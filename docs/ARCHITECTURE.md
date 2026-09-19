@@ -1,0 +1,139 @@
+# Architecture — Phase 1 WSI Viewer
+
+> Verified against source as of 2026-09-20. See `docs/DECISIONS.md` for rationale.
+
+## System overview
+
+```
+Browser (React + OpenSeadragon 4.1)
+  │  GET /api/slides, /api/slides/{id}        → JSON metadata
+  │  GET /api/slides/{id}/slide.dzi           → DZI XML descriptor
+  │  GET /api/slides/{id}/slide_files/{L}/{C}_{R}.jpeg → tile JPEG
+  │  (same-origin via Vite proxy /api → :8000)
+  ▼
+FastAPI backend
+  ├─ SlideRegistry   discovery, stable opaque IDs, path/symlink safety
+  ├─ SlideManager    bounded LRU pool, per-slide lock, FileVersion invalidation
+  └─ TileService     DeepZoomGenerator → PIL → JPEG bytes (on demand)
+  │
+  └─ OpenSlide + libopenslide0 (native pyramidal I/O, never full-res in memory)
+```
+
+## Component boundaries
+
+### Backend (`src/backend/app/`)
+
+| Component | File | Responsibility |
+|-----------|------|----------------|
+| Settings | `core/config.py` | Env-driven config (`WSI_` prefix, pydantic-settings) |
+| Schemas | `schemas/slides.py` | Pydantic response models (Health, Summary, Metadata, Error) |
+| Registry | `services/slide_registry.py` | File discovery (stat-only), opaque `slide_id`, path safety |
+| Manager | `services/slide_manager.py` | LRU handle pool, per-slide locks, version invalidation, metadata extraction |
+| TileService | `services/tile_service.py` | DeepZoomGenerator build, DZI XML, tile JPEG encode, ICC→sRGB |
+| Routes | `api/routes/slides.py`, `api/routes/tiles.py` | HTTP endpoints, ETag/Cache-Control |
+| Errors | `errors.py` | WsiError hierarchy + structured handlers (no path leakage) |
+| App | `main.py` | `create_app()` factory, lifespan, CORS, router registration |
+
+### Frontend (`src/frontend/src/`)
+
+| Component | File | Responsibility |
+|-----------|------|----------------|
+| App | `App.tsx` | Root layout (header / body / status bar) |
+| API client | `services/api.ts` | Fetch wrappers, `ApiError`, `API_BASE="/api"` |
+| SlideBrowser | `features/slide-browser/` | Slide list, selection, refresh |
+| WSIViewer | `features/wsi-viewer/WSIViewer.tsx` | OpenSeadragon lifecycle, click→coords, zoom HUD |
+| MetadataPanel | `features/slide-metadata/` | Metadata display, level table |
+| StatusBar | `components/StatusBar.tsx` | Slide count, error, zoom |
+| Styles | `styles/global.css` | Flexbox layout, dark theme |
+
+## Request / data flow
+
+### Tile render flow (SVS → OpenSlide → Deep Zoom → OpenSeadragon)
+
+```
+1. Browser: OpenSeadragon.open(dziUrl)
+2. GET /api/slides/{id}/slide.dzi
+   → SlideManager.get_dzi(id)
+     → Registry.resolve(id) → SlideRecord (path safety check)
+     → Manager._acquire(id) → OpenSlide.open(path) [lazy, LRU]
+     → TileService.dzi_xml(DeepZoomGenerator) → XML string
+3. Browser: OSD parses DZI XML, computes tile URLs
+4. GET /api/slides/{id}/slide_files/{level}/{col}_{row}.jpeg
+   → SlideManager.get_tile(id, level, col, row)
+     → Manager._acquire(id) → reuse or open handle
+     → TileService.tile_bytes(dzg, level, col, row)
+       → dzg.get_tile(level, (col, row)) → PIL Image
+       → _to_srgb (ICC→sRGB best-effort, RGB fallback)
+       → JPEG encode (quality 85)
+   → Response with ETag + Cache-Control
+5. Browser: OSD draws tile to <canvas>
+```
+
+### Metadata flow
+
+```
+GET /api/slides/{id}
+  → SlideManager.get_metadata(id)
+    → OpenSlide.dimensions, .level_dimensions, .level_downsamples
+    → properties: mpp-x, mpp-y, objective-power, vendor
+    → SlideMetadata (level-0 pixel dimensions)
+```
+
+## API contracts
+
+All endpoints under `/api` prefix. CORS: `GET, HEAD, OPTIONS` only.
+
+| Method | Path | Response | Notes |
+|--------|------|----------|-------|
+| GET | `/api/health` | `HealthResponse` | openslide_version, data_dir, slides_count |
+| GET | `/api/slides` | `list[SlideSummary]` | slide_id, display_name, file_size, status |
+| GET | `/api/slides/{id}` | `SlideMetadata` | width, height, levels, mpp, objective_power, vendor |
+| GET | `/api/slides/{id}/slide.dzi` | `application/xml` | DZI descriptor; ETag + Cache-Control |
+| GET | `/api/slides/{id}/slide_files/{L}/{C}_{R}.jpeg` | `image/jpeg` | Tile; ETag + Cache-Control |
+
+Errors return `ErrorResponse` (`{error: {code, detail}}`) with no internal path leakage.
+
+## Coordinate conventions
+
+- **Level-0 WSI pixels**: origin top-left, x right, y down (OpenSlide native).
+- **Deep Zoom levels**: 0 = smallest overview, `level_count-1` = full resolution
+  (distinct from OpenSlide native pyramid levels).
+- **Tile coordinates**: `(column, row)` at a Deep Zoom level.
+- Frontend click → `tiled.viewportToImageCoordinates()` → level-0 pixels.
+
+## Cache strategy
+
+| Layer | Mechanism |
+|-------|-----------|
+| HTTP tiles | `ETag` (sha256 of version+coords+tile params) + `Cache-Control: public, max-age=300, must-revalidate` |
+| HTTP DZI | Same ETag + Cache-Control |
+| Slide handles | Bounded LRU (`OrderedDict`, max 4), per-slide `threading.Lock` |
+| File invalidation | `FileVersion` (size + mtime_ns + inode) — changed file re-opened |
+| OpenSlide cache | `OpenSlideCache` feature-detected; silently ignored if unavailable |
+| ICC transforms | Bounded cache (max 8) of ICC→sRGB transforms keyed by profile hash |
+
+## Resource lifecycle
+
+- **Lifespan** (`main.py`): `SlideRegistry`, `TileService`, `SlideManager` created
+  at startup, stored in `app.state`. `manager.close_all()` on shutdown.
+- **Slide handles**: opened lazily on first request, evicted by LRU when capacity
+  exceeded (only idle handles evicted; busy handles block eviction temporarily).
+- **DeepZoomGenerator**: built once per opened slide, reused across tile requests.
+- **Frontend viewer**: OpenSeadragon instance created once (callback ref),
+  `viewer.destroy()` on cleanup (StrictMode-safe).
+
+## Implemented vs. future
+
+| Component | Status |
+|-----------|--------|
+| WSI file serving (OpenSlide + Deep Zoom) | ✅ Implemented |
+| OpenSeadragon viewer (pan/zoom/navigator) | ✅ Implemented |
+| Metadata display + coordinate readout | ✅ Implemented |
+| Bounded LRU + thread safety | ✅ Implemented |
+| HTTP caching (ETag + Cache-Control) | ✅ Implemented |
+| Path traversal / symlink protection | ✅ Implemented |
+| Synthetic pyramidal TIFF test fixture | ✅ Implemented |
+| Browser integration test (Playwright) | ✅ Implemented |
+| Tissue detection / segmentation | ❌ Future (Phase 2) |
+| Patch extraction | ❌ Future (Phase 2) |
+| MIL model training / inference | ❌ Future (Phase 3+) |

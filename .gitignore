@@ -216,3 +216,35 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ============================================================
+# Phase 1: WSI viewer
+# ============================================================
+
+# Real WSI datasets and generated tile/runtime caches (never commit patient data)
+data/raw/*
+!data/raw/README.txt
+data/processed/
+data/cache/
+*.tiles/
+.dzi_cache/
+
+# Node / frontend
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+.eslintcache
+coverage/
+*.tsbuildinfo
+
+# Backend local env + virtualenv (already covered above but explicit per-project)
+src/backend/.env
+src/backend/.venv/
+.venv/
+
+# Test / perf artifacts
+perf_results/
+*.perf.json
+

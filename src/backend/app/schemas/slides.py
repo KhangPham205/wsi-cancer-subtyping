@@ -1,0 +1,79 @@
+"""Pydantic response schemas for the Phase 1 WSI API.
+
+Coordinate conventions
+-----------------------
+All spatial dimensions exposed here are **native level-0 WSI pixels**:
+origin top-left, x increasing right, y increasing downward. Native pyramid
+levels are ordered from level 0 (full resolution) to the coarsest level,
+matching OpenSlide's ``level_dimensions`` / ``level_downsamples`` ordering.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+from pydantic import BaseModel, Field
+
+
+class SlideStatus(str, Enum):
+    READY = "ready"
+    MISSING = "missing"
+    UNSUPPORTED = "unsupported"
+    ERROR = "error"
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    openslide_version: str | None = None
+    data_dir: str
+    slides_count: int
+
+
+class SlideSummary(BaseModel):
+    slide_id: str
+    display_name: str
+    file_size_bytes: int
+    status: SlideStatus
+
+
+class SlideMetadata(BaseModel):
+    slide_id: str
+    display_name: str
+    # Full-resolution (level 0) dimensions in pixels.
+    width: int
+    height: int
+    # Number of native OpenSlide pyramid levels.
+    level_count: int
+    # [(w0, h0), (w1, h1), ...] from level 0 (full res) to coarsest.
+    level_dimensions: list[list[int]]
+    # Downsample factor per native level (1.0 at level 0).
+    level_downsamples: list[float]
+    # Microns-per-pixel. null when the slide has no valid MPP metadata.
+    mpp_x: float | None = None
+    mpp_y: float | None = None
+    # Scanner objective power. null when unavailable — do NOT infer from zoom.
+    objective_power: float | None = None
+    vendor: str | None = None
+    file_size_bytes: int
+    dzi_url: str
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    detail: str
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorDetail
+
+
+class TileInfo(BaseModel):
+    """Debug info returned in X-Tile-Info header (JSON). Not part of the body."""
+
+    slide_id: str
+    level: int
+    column: int
+    row: int
+    slide_version: str
+    tile_size: int
+    overlap: int
