@@ -122,18 +122,60 @@ Errors return `ErrorResponse` (`{error: {code, detail}}`) with no internal path 
 - **Frontend viewer**: OpenSeadragon instance created once (callback ref),
   `viewer.destroy()` on cleanup (StrictMode-safe).
 
+## Operation types (clarification)
+
+| Type | Description | Phase |
+|------|-------------|-------|
+| Viewer tile requests | HTTP GET for DZI/tile JPEG, served by `TileService` via OpenSlide. Stateless, cacheable, low-latency. | 1 ✅ |
+| Image-processing operations | Tissue segmentation, patch extraction on WSI regions. CPU-bound, chunked, bounded memory. Reads via `SlideManager` or dedicated OpenSlide handles. | 2 (planned) |
+| AI background jobs | Feature extraction, MIL inference. Long-running, async with progress reporting. Separate process manages own OpenSlide resources. | 3–4 (future) |
+
+## Directory boundaries
+
+| Directory | Status | Purpose |
+|-----------|--------|---------|
+| `src/backend/` | ✅ Exists | FastAPI API integration |
+| `src/frontend/` | ✅ Exists | Interactive visualization, ROI selection |
+| `src/ai/` | ❌ Not yet created | Reusable image-processing + AI algorithms (Phase 2+) |
+| `experiments/` | ❌ Not yet created | Training/evaluation scripts importing `src/ai/` (Phase 3+) |
+
+## Planned Phase 2 integration
+
+Phase 2 adds an interactive image-processing workspace that reuses Phase 1
+components. **None of this exists yet** — this section describes the plan only.
+
+```
+src/ai/                    (new) reusable algorithms: tissue segmentation, patch extraction
+src/backend/app/api/routes/  (extend) tissue mask + patch endpoints
+src/frontend/src/features/   (extend) ROI selection, mask overlay, patch grid
+```
+
+**Reuse from Phase 1:**
+- `SlideManager` for reading WSI regions (or dedicated OpenSlide handles in `src/ai/`).
+- Level-0 pixel coordinate convention for mask/patch alignment.
+- `slide_id` opaque addressing.
+- OpenSeadragon viewer for overlay and interactive ROI selection.
+
+**Key constraint:** MPP and magnification are read from slide metadata, not
+assumed. Native pyramid level ≠ optical magnification without verification.
+
 ## Implemented vs. future
 
-| Component | Status |
-|-----------|--------|
-| WSI file serving (OpenSlide + Deep Zoom) | ✅ Implemented |
-| OpenSeadragon viewer (pan/zoom/navigator) | ✅ Implemented |
-| Metadata display + coordinate readout | ✅ Implemented |
-| Bounded LRU + thread safety | ✅ Implemented |
-| HTTP caching (ETag + Cache-Control) | ✅ Implemented |
-| Path traversal / symlink protection | ✅ Implemented |
-| Synthetic pyramidal TIFF test fixture | ✅ Implemented |
-| Browser integration test (Playwright) | ✅ Implemented |
-| Tissue detection / segmentation | ❌ Future (Phase 2) |
-| Patch extraction | ❌ Future (Phase 2) |
-| MIL model training / inference | ❌ Future (Phase 3+) |
+| Component | Status | Phase |
+|-----------|--------|-------|
+| WSI file serving (OpenSlide + Deep Zoom) | ✅ Implemented | 1 |
+| OpenSeadragon viewer (pan/zoom/navigator) | ✅ Implemented | 1 |
+| Metadata display + coordinate readout | ✅ Implemented | 1 |
+| Bounded LRU + thread safety | ✅ Implemented | 1 |
+| HTTP caching (ETag + Cache-Control) | ✅ Implemented | 1 |
+| Path traversal / symlink protection | ✅ Implemented | 1 |
+| Synthetic pyramidal TIFF test fixture | ✅ Implemented | 1 |
+| Browser integration test (Playwright) | ✅ Implemented | 1 |
+| Tissue detection / segmentation | ❌ Planned | 2 |
+| Interactive ROI selection | ❌ Planned | 2 |
+| Patch extraction | ❌ Planned | 2 |
+| Tissue-mask overlay | ❌ Planned | 2 |
+| Feature extraction + AI pipeline | ❌ Future | 3 |
+| MIL training / inference | ❌ Future | 3 |
+| Visualization & evaluation | ❌ Future | 4 |
+| Performance optimization & packaging | ❌ Future | 5 |

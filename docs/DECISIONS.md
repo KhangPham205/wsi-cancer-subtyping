@@ -105,3 +105,69 @@ via `scripts/copy-osd-images.js` (postinstall).
 environments.
 
 **Revisit if:** OSD is upgraded and image filenames change.
+
+---
+
+## Decisions for Phase 2+ (accepted, not yet implemented)
+
+## ADR-10: Shared Python AI package in `src/ai/`
+
+**Decision:** Reusable image-processing and AI algorithms live in `src/ai/`,
+imported by both `src/backend/` (API integration) and `experiments/` (training).
+
+**Rationale:** Single source of truth for algorithms; no duplication between
+serving and training code.
+
+**Trade-off:** `src/ai/` must be importable from multiple contexts (backend
+venv, experiment environments).
+
+**Revisit if:** algorithm dependencies conflict between serving and training
+(e.g., different torch versions).
+
+## ADR-11: Separate experiment code in `experiments/`
+
+**Decision:** Training and evaluation scripts live in root-level `experiments/`,
+importing `src/ai/` as a package. No model or preprocessing code duplicated.
+
+**Rationale:** Clean separation between production software (`src/`) and
+research experiments. Experiments can vary freely without polluting the app.
+
+**Revisit if:** an experiment's code stabilizes enough to belong in `src/ai/`.
+
+## ADR-12: On-demand SVS reading (never full-res in memory)
+
+**Decision:** All WSI access reads tiles/regions on demand via OpenSlide.
+No component loads the full-resolution image into memory.
+
+**Rationale:** WSI files can exceed 10 GB; in-memory loading is infeasible.
+OpenSlide's pyramidal access enables efficient region reads at any level.
+
+**Trade-off:** Slightly higher per-tile overhead vs. pre-loaded arrays.
+
+**Revisit if:** a use case requires bulk processing where a different strategy
+(e.g., memory-mapped) would be faster — but still bounded.
+
+## ADR-13: AI worker manages own OpenSlide resources
+
+**Decision:** If an AI worker runs in a separate process, it opens its own
+OpenSlide handles. It does not share the FastAPI process's `SlideManager`.
+
+**Rationale:** OpenSlide handles are not safely shareable across processes.
+The FastAPI handle pool is tuned for low-latency tile serving, not batch
+processing.
+
+**Trade-off:** Duplicate file opens in worker vs. API. Acceptable since they
+serve different workloads.
+
+**Revisit if:** a shared-memory OpenSlide strategy becomes available and
+measurably beneficial.
+
+---
+
+## Not yet decided
+
+- Tissue segmentation algorithm (Otsu, ML-based, or hybrid) — Phase 2 design.
+- Patch extraction target resolution and default magnification — Phase 2 config.
+- MIL model architecture and feature encoder — Phase 3 design.
+- Evaluation protocol and ground truth annotation — Phase 2/4 prerequisite.
+- Deployment target (container, bare metal, cloud) — Phase 5.

@@ -5,9 +5,13 @@
 
 ## Project
 
-Cancer subtyping from histopathological whole-slide images (WSI). Phase 1
-delivers a local-first WSI viewer (OpenSlide + Deep Zoom + OpenSeadragon).
-Future phases add tissue detection, patch extraction, and MIL inference.
+Cancer subtyping from histopathological whole-slide images (WSI). Five-phase
+roadmap (see `docs/PLAN.md`):
+1. WSI Viewer ✅ implemented
+2. WSI Image Processing — **current priority** (tissue detection, ROI, patches)
+3. Feature Extraction & AI Pipeline (future)
+4. Visualization & Evaluation (future)
+5. Performance Optimization & Packaging (future)
 
 ## Tech stack (verified)
 
@@ -31,6 +35,8 @@ src/backend/tests/          28 passed, 2 skipped (real .svs)
 src/backend/scripts/        make_synthetic_wsi.py, perf_check.py
 src/frontend/src/           React app (features/, services/, components/)
 src/frontend/tests/browser/ Playwright integration
+src/ai/                     (planned) reusable image-processing + AI algorithms
+experiments/                (planned) training/evaluation scripts
 docs/                       Architecture, plan, decisions, dev guide
 data/raw/                   WSI files (.svs, .tif, .tiff) — git-ignored
 ```
@@ -44,7 +50,10 @@ data/raw/                   WSI files (.svs, .tif, .tiff) — git-ignored
   API never accepts filesystem paths.
 - **Tiles:** size=254, overlap=1, JPEG quality=85, `limit_bounds=False`.
 - **Slide handles:** bounded LRU (max 4), per-slide `threading.Lock`.
-- **No AI/inference code** in Phase 1. Do not add model loading or prediction.
+- **MPP/magnification:** read from slide metadata, never assumed (not all
+  slides are 40×; native pyramid level ≠ optical magnification).
+- **Phase 2 code:** reusable algorithms in `src/ai/`, API in `src/backend/`,
+  UI in `src/frontend/`. Training in `experiments/` (Phase 3+).
 
 ## Development commands (verified)
 
