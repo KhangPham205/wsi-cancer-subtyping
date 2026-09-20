@@ -8,6 +8,8 @@ from app.core.config import Settings
 from app.services.slide_manager import SlideManager
 from app.services.slide_registry import SlideRegistry
 from app.services.tile_service import TileService
+from app.services.tissue_service import TissueService
+from app.services.patch_service import PatchService
 
 
 def get_settings(request: Request) -> Settings:
@@ -24,3 +26,11 @@ def get_manager(request: Request) -> SlideManager:
 
 def get_tile_service(request: Request) -> TileService:
     return request.app.state.tile_service
+
+
+def get_tissue_service(request: Request) -> TissueService:
+    return request.app.state.tissue_service
+
+
+def get_patch_service(request: Request) -> PatchService:
+    return request.app.state.patch_service

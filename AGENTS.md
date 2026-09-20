@@ -8,8 +8,8 @@
 Cancer subtyping from histopathological whole-slide images (WSI). Five-phase
 roadmap (see `docs/PLAN.md`):
 1. WSI Viewer ✅ implemented
-2. WSI Image Processing — **current priority** (tissue detection, ROI, patches)
-3. Feature Extraction & AI Pipeline (future)
+2. WSI Image Processing ✅ implemented (tissue detection, ROI, patches)
+3. Feature Extraction & AI Pipeline (future) — **current priority**
 4. Visualization & Evaluation (future)
 5. Performance Optimization & Packaging (future)
 
@@ -19,7 +19,8 @@ roadmap (see `docs/PLAN.md`):
 |-------|-------|
 | Backend | FastAPI + OpenSlide + DeepZoomGenerator + Pillow + Pydantic v2 |
 | Frontend | React 18 + TypeScript + Vite 5 + OpenSeadragon 4.1 |
-| Tests | pytest (backend), vitest (frontend unit), Playwright (browser) |
+| AI/Imaging | wsi_ai package: OpenCV + scikit-image + NumPy + HDF5 |
+| Tests | pytest (backend + wsi_ai), vitest (frontend unit), Playwright (browser) |
 | Runtime | Python ≥3.11,<3.15 · Node 18+ · libopenslide0 3.4.1 |
 
 ## Repository map
@@ -27,18 +28,22 @@ roadmap (see `docs/PLAN.md`):
 ```
 src/backend/app/            FastAPI application
   core/config.py            Settings (env prefix WSI_)
-  schemas/slides.py         Pydantic response models
-  services/                 slide_registry, slide_manager, tile_service
-  api/routes/               slides.py, tiles.py
+  schemas/                  slides.py, tissue.py (Pydantic models)
+  services/                 slide_registry, slide_manager, tile_service,
+                            tissue_service, patch_service
+  api/routes/               slides.py, tiles.py, tissue.py, patches.py
   errors.py, main.py        Error handlers, app factory + lifespan
-src/backend/tests/          28 passed, 2 skipped (real .svs)
+src/backend/tests/          54 passed, 2 skipped; 7 real-SVS passed
 src/backend/scripts/        make_synthetic_wsi.py, perf_check.py
+src/ai/wsi_ai/imaging/      Reusable algorithms: tissue_detection,
+                            coordinate_transform, patch_extraction, patch_sampling
+src/ai/tests/               58 passed (unit tests for algorithms)
 src/frontend/src/           React app (features/, services/, components/)
 src/frontend/tests/browser/ Playwright integration
-src/ai/                     (planned) reusable image-processing + AI algorithms
 experiments/                (planned) training/evaluation scripts
 docs/                       Architecture, plan, decisions, dev guide
 data/raw/                   WSI files (.svs, .tif, .tiff) — git-ignored
+data/processed/             Generated masks, patch coords — git-ignored
 ```
 
 ## Critical conventions
@@ -52,13 +57,18 @@ data/raw/                   WSI files (.svs, .tif, .tiff) — git-ignored
 - **Slide handles:** bounded LRU (max 4), per-slide `threading.Lock`.
 - **MPP/magnification:** read from slide metadata, never assumed (not all
   slides are 40×; native pyramid level ≠ optical magnification).
-- **Phase 2 code:** reusable algorithms in `src/ai/`, API in `src/backend/`,
+- **Phase 2 code:** reusable algorithms in `src/ai/wsi_ai/`, API in `src/backend/`,
   UI in `src/frontend/`. Training in `experiments/` (Phase 3+).
+- **Tissue detection:** HSV+Otsu on thumbnail (≤1024px), configurable. Mask is
+  thumbnail-resolution — coarse at high zoom. Tissue fraction is descriptive, not accuracy.
+- **Patch extraction:** target_mpp / native_level modes. Never assumes 40×.
+  HDF5 + JSON manifest for persistence. Coordinates are level-0 WSI pixels.
 
 ## Development commands (verified)
 
 ```bash
-cd src/backend && .venv/bin/python -m pytest     # 28 passed, 2 skipped
+cd src/backend && .venv/bin/python -m pytest     # 54 passed, 2 skipped
+cd src/ai && <backend>/.venv/bin/python -m pytest  # 58 passed (wsi_ai)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload
 cd src/frontend && npx vitest run                 # 10 passed
 cd src/frontend && npx tsc --noEmit               # clean

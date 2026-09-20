@@ -36,28 +36,36 @@ backend.
 
 ---
 
-## Phase 2 — WSI Image Processing [NEXT]
+## Phase 2 — WSI Image Processing ✅ IMPLEMENTED
 
-Interactive image-processing workspace, not a standalone preprocessing script.
-Must reuse the existing WSI viewer and level-0 coordinate convention.
+Interactive image-processing workspace reusing the Phase 1 viewer and level-0
+coordinate convention.
 
-**Scope:**
-- Tissue/background detection from WSI.
-- Configurable tissue segmentation and visual quality inspection.
-- Tissue-mask overlay aligned with the WSI viewer.
-- Interactive ROI selection using OpenSeadragon.
-- ROI coordinate conversion to native level-0 WSI pixels.
-- Patch extraction directly from original SVS files.
-- Explicit target spatial resolution, patch size, and magnification.
-- Correct handling of MPP, native pyramid levels, and missing metadata.
-- Patch-grid visualization and selected-patch inspection.
-- Tissue coverage calculation and configurable patch filtering.
-- Persistent patch coordinates and metadata.
-- Deterministic, reproducible extraction.
-- Chunked processing with bounded memory usage.
+**Delivered:**
+- `src/ai/wsi_ai/` reusable algorithm package:
+  - `imaging/coordinate_transform.py` — level-0 ↔ mask ↔ native level conversions,
+    ROI validation/clipping.
+  - `imaging/tissue_detection.py` — HSV+Otsu tissue detection on thumbnails
+    (`TissueDetectionConfig`, `detect_tissue` → `TissueMaskResult`).
+  - `imaging/patch_extraction.py` — resolution-aware patch extraction
+    (`target_mpp` / `native_level` modes), footprint computation, `read_patch`.
+  - `imaging/patch_sampling.py` — deterministic patch grid with tissue-fraction
+    filtering via summed-area table.
+- Backend: tissue mask generation/caching/overlay (`tissue_service.py`),
+  patch grid preview/extraction/persistence (`patch_service.py`, HDF5+JSON),
+  6 new API endpoints, `processed_dir` config, new error types, CORS allows POST.
+- Frontend: tissue-mask overlay (OSD overlay API), ROI drag selection,
+  patch-grid canvas overlay, `ProcessingPanel.tsx` workspace, Phase 2 API client.
+
+**Test status (verified 2026-09-20):**
+- wsi_ai unit tests: 58 passed (coordinate transform, tissue detection, patch extraction).
+- Backend: 54 passed, 2 skipped (Phase 1 real SVS fixtures).
+- Frontend: 10 passed, TypeScript clean, Vite build success.
+- Real SVS integration: 7 passed against CMU-1.svs (46000×32914, MPP=0.499,
+  18.32% tissue, 4524 patches extracted).
 
 **Directory boundaries:**
-- `src/ai/` — reusable image-processing algorithms (to be created).
+- `src/ai/` — reusable image-processing algorithms (✅ created).
 - `src/backend/` — API integration.
 - `src/frontend/` — interactive visualization and ROI selection.
 
@@ -86,7 +94,7 @@ Must reuse the existing WSI viewer and level-0 coordinate convention.
 
 ---
 
-## Phase 3 — Feature Extraction & AI Pipeline [FUTURE]
+## Phase 3 — Feature Extraction & AI Pipeline [NEXT]
 
 **Scope:**
 - On-demand patch reading from original SVS files.

@@ -1,0 +1,315 @@
+"""Unit tests for patch extraction and grid generation."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from wsi_ai.imaging.coordinate_transform import ROI
+from wsi_ai.imaging.patch_extraction import (
+    BoundaryPolicy,
+    ExtractionResolutionMode,
+    PatchExtractionConfig,
+    compute_level0_footprint,
+    compute_stride,
+    select_native_level,
+)
+from wsi_ai.imaging.patch_sampling import (
+    PatchGridConfig,
+    generate_patch_grid,
+    compute_tissue_fractions,
+)
+from wsi_ai.imaging.tissue_detection import (
+    TissueDetectionConfig,
+    TissueMaskResult,
+    detect_tissue,
+)
+
+
+# --------------------------------------------------------------------------- #
+# Footprint computation
+# --------------------------------------------------------------------------- #
+class TestFootprintTargetMpp:
+    def test_basic_footprint(self):
+        """256px output at 0.5 MPP target, slide at 0.25 MPP → 512px level-0 footprint."""
+        config = PatchExtractionConfig(
+            output_width=256,
+            output_height=256,
+            resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+            target_mpp_x=0.5,
+            target_mpp_y=0.5,
+        )
+        fp_w, fp_h, nl, ds = compute_level0_footprint(config, 0.25, 0.25, [1.0, 2.0, 4.0])
+        assert fp_w == 512
+        assert fp_h == 512
+
+    def test_anisotropic_mpp(self):
+        """Different X/Y MPP → different X/Y footprints."""
+        config = PatchExtractionConfig(
+            output_width=256,
+            output_height=256,
+            resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+            target_mpp_x=0.5,
+            target_mpp_y=1.0,
+        )
+        # slide_mpp_x=0.25, slide_mpp_y=0.5
+        fp_w, fp_h, nl, ds = compute_level0_footprint(config, 0.25, 0.5, [1.0, 2.0, 4.0])
+        assert fp_w == 512  # 256 * 0.5 / 0.25
+        assert fp_h == 512  # 256 * 1.0 / 0.5
+
+    def test_missing_mpp_raises(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+            target_mpp_x=0.5,
+            target_mpp_y=0.5,
+        )
+        with pytest.raises(ValueError, match="MPP"):
+            compute_level0_footprint(config, None, None, [1.0, 2.0])
+
+    def test_no_upsampling_by_default(self):
+        """Requesting finer-than-native resolution should raise."""
+        config = PatchExtractionConfig(
+            output_width=256,
+            output_height=256,
+            resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+            target_mpp_x=0.01,  # Very fine → effective downsample < 1.0
+            target_mpp_y=0.01,
+        )
+        with pytest.raises(ValueError, match="finer"):
+            compute_level0_footprint(config, 0.25, 0.25, [1.0, 2.0, 4.0])
+
+
+class TestFootprintNativeLevel:
+    def test_level0(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+        )
+        fp_w, fp_h, nl, ds = compute_level0_footprint(config, None, None, [1.0, 2.0, 4.0])
+        assert fp_w == 256 and fp_h == 256
+        assert nl == 0 and ds == 1.0
+
+    def test_level1(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=1,
+        )
+        fp_w, fp_h, nl, ds = compute_level0_footprint(config, None, None, [1.0, 2.0, 4.0])
+        assert fp_w == 512 and fp_h == 512
+        assert nl == 1 and ds == 2.0
+
+    def test_invalid_level(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=5,
+        )
+        with pytest.raises(ValueError, match="out of range"):
+            compute_level0_footprint(config, None, None, [1.0, 2.0, 4.0])
+
+
+class TestSelectNativeLevel:
+    def test_selects_coarsest_acceptable(self):
+        # effective ds=3.0, levels [1,2,4] → level 1 (ds=2.0)
+        nl, ds = select_native_level(3.0, [1.0, 2.0, 4.0])
+        assert nl == 1 and ds == 2.0
+
+    def test_exact_match(self):
+        nl, ds = select_native_level(4.0, [1.0, 2.0, 4.0])
+        assert nl == 2 and ds == 4.0
+
+    def test_finer_than_level0(self):
+        with pytest.raises(ValueError):
+            select_native_level(0.5, [1.0, 2.0, 4.0])
+
+
+# --------------------------------------------------------------------------- #
+# Stride
+# --------------------------------------------------------------------------- #
+class TestStride:
+    def test_default_non_overlapping(self):
+        config = PatchExtractionConfig()
+        sx, sy = compute_stride(config, 256, 256)
+        assert sx == 256 and sy == 256
+
+    def test_custom_stride(self):
+        config = PatchExtractionConfig(stride_x=128, stride_y=128)
+        sx, sy = compute_stride(config, 256, 256)
+        assert sx == 128 and sy == 128
+
+
+# --------------------------------------------------------------------------- #
+# Patch grid generation
+# --------------------------------------------------------------------------- #
+class TestPatchGrid:
+    def _make_tissue_mask(self, slide_w=4096, slide_h=4096, mask_size=256):
+        """Full-tissue mask (all pixels = tissue)."""
+        mask = np.full((mask_size, mask_size), 255, dtype=np.uint8)
+        return TissueMaskResult(
+            mask=mask,
+            mask_width=mask_size,
+            mask_height=mask_size,
+            level0_width=slide_w,
+            level0_height=slide_h,
+            tissue_fraction=1.0,
+        )
+
+    def test_full_slide_grid(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+        )
+        grid_config = PatchGridConfig(extraction=config)
+        tissue = self._make_tissue_mask()
+        result = generate_patch_grid(
+            grid_config, 4096, 4096, [1.0, 2.0, 4.0],
+            tissue_mask=tissue,
+        )
+        # 4096/256 = 16 patches per axis → 256 total.
+        assert result.patch_count == 256
+        assert result.accepted_count == 256
+        assert result.rejected_count == 0
+
+    def test_roi_grid(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+        )
+        roi = ROI(0, 0, 1024, 1024)
+        grid_config = PatchGridConfig(extraction=config, roi=roi)
+        tissue = self._make_tissue_mask()
+        result = generate_patch_grid(
+            grid_config, 4096, 4096, [1.0, 2.0, 4.0],
+            tissue_mask=tissue,
+        )
+        # 1024/256 = 4 per axis → 16 patches.
+        assert result.patch_count == 16
+
+    def test_deterministic(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+        )
+        grid_config = PatchGridConfig(extraction=config)
+        tissue = self._make_tissue_mask()
+        r1 = generate_patch_grid(grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue)
+        r2 = generate_patch_grid(grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue)
+        assert r1.patch_count == r2.patch_count
+        for p1, p2 in zip(r1.patches, r2.patches):
+            assert p1.x_level0 == p2.x_level0
+            assert p1.y_level0 == p2.y_level0
+
+    def test_tissue_filtering(self):
+        """Mask with tissue only in one quadrant → patches in other quadrants rejected."""
+        mask = np.zeros((256, 256), dtype=np.uint8)
+        mask[:128, :128] = 255  # top-left quadrant = tissue
+        tissue = TissueMaskResult(
+            mask=mask, mask_width=256, mask_height=256,
+            level0_width=4096, level0_height=4096, tissue_fraction=0.25,
+        )
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+            min_tissue_fraction=0.5,
+        )
+        grid_config = PatchGridConfig(extraction=config)
+        result = generate_patch_grid(
+            grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue,
+        )
+        # Only patches in the top-left quadrant should be accepted.
+        for patch in result.patches:
+            assert patch.x_level0 < 2048 and patch.y_level0 < 2048
+
+    def test_stride_overlap(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+            stride_x=128,
+            stride_y=128,
+        )
+        grid_config = PatchGridConfig(extraction=config)
+        tissue = self._make_tissue_mask()
+        result = generate_patch_grid(
+            grid_config, 1024, 1024, [1.0, 2.0, 4.0], tissue_mask=tissue,
+        )
+        # 1024px slide, 256px footprint, 128px stride.
+        # Positions: 0,128,256,384,512,640,768 → 7 per axis (768+256=1024 ≤ boundary).
+        # 896+256=1152 > 1024 → excluded. So 7×7 = 49.
+        assert result.patch_count == 49
+
+    def test_empty_tissue_no_patches(self):
+        mask = np.zeros((256, 256), dtype=np.uint8)
+        tissue = TissueMaskResult(
+            mask=mask, mask_width=256, mask_height=256,
+            level0_width=4096, level0_height=4096, tissue_fraction=0.0,
+        )
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+            min_tissue_fraction=0.1,
+        )
+        grid_config = PatchGridConfig(extraction=config)
+        result = generate_patch_grid(
+            grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue,
+        )
+        assert result.patch_count == 0
+        assert result.accepted_count == 0
+
+    def test_patch_record_fields(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+        )
+        grid_config = PatchGridConfig(extraction=config)
+        tissue = self._make_tissue_mask()
+        result = generate_patch_grid(
+            grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue,
+        )
+        p = result.patches[0]
+        assert p.patch_id == "p000000"
+        assert p.width_level0 == 256
+        assert p.height_level0 == 256
+        assert p.output_width == 256
+        assert p.output_height == 256
+        assert p.native_level == 0
+
+    def test_max_patch_count_limit(self):
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+        )
+        grid_config = PatchGridConfig(extraction=config, max_grid_patches=10)
+        tissue = self._make_tissue_mask()
+        result = generate_patch_grid(
+            grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue,
+        )
+        assert result.total_candidates <= 10
+
+
+class TestTissueFractions:
+    def test_full_tissue(self):
+        mask = np.full((64, 64), 255, dtype=np.uint8)
+        tissue = TissueMaskResult(
+            mask=mask, mask_width=64, mask_height=64,
+            level0_width=4096, level0_height=4096, tissue_fraction=1.0,
+        )
+        fractions = compute_tissue_fractions([(0, 0)], 4096, 4096, tissue)
+        assert fractions[0] == pytest.approx(1.0)
+
+    def test_no_tissue(self):
+        mask = np.zeros((64, 64), dtype=np.uint8)
+        tissue = TissueMaskResult(
+            mask=mask, mask_width=64, mask_height=64,
+            level0_width=4096, level0_height=4096, tissue_fraction=0.0,
+        )
+        fractions = compute_tissue_fractions([(0, 0)], 4096, 4096, tissue)
+        assert fractions[0] == pytest.approx(0.0)
+
+    def test_half_tissue(self):
+        mask = np.zeros((64, 64), dtype=np.uint8)
+        mask[:32, :] = 255  # top half = tissue
+        tissue = TissueMaskResult(
+            mask=mask, mask_width=64, mask_height=64,
+            level0_width=4096, level0_height=4096, tissue_fraction=0.5,
+        )
+        fractions = compute_tissue_fractions([(0, 0)], 4096, 4096, tissue)
+        assert fractions[0] == pytest.approx(0.5, abs=0.05)

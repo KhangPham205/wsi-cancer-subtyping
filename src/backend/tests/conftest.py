@@ -83,7 +83,7 @@ def client(app):
 
 
 @pytest.fixture
-def slide_id(client) -> str:
+def slide_id(client, wsi_path) -> str:
     """ID of the (single) registered slide, via the API."""
     resp = client.get("/api/slides")
     assert resp.status_code == 200, resp.text

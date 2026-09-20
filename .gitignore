@@ -238,6 +238,8 @@ dist-ssr/
 .eslintcache
 coverage/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Backend local env + virtualenv (already covered above but explicit per-project)
 src/backend/.env

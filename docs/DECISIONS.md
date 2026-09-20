@@ -108,7 +108,7 @@ environments.
 
 ---
 
-## Decisions for Phase 2+ (accepted, not yet implemented)
+## Decisions for Phase 2+ (accepted)
 
 ## ADR-10: Shared Python AI package in `src/ai/`
 
@@ -162,12 +162,69 @@ serve different workloads.
 **Revisit if:** a shared-memory OpenSlide strategy becomes available and
 measurably beneficial.
 
+## ADR-14: HSV + Otsu tissue detection on thumbnails
+
+**Decision:** Tissue/background segmentation uses HSV color-space filtering with
+Otsu thresholding on saturation, morphological opening, and connected-component
+cleanup. Operates on a bounded-resolution thumbnail (default max 1024px), never
+the full-resolution slide. Algorithm ID: `hsv_otsu_v1`.
+
+**Rationale:** Classical, deterministic, no training data required. HSV separates
+tissue (colored, non-white) from background (white/near-white). Otsu adapts the
+threshold per slide. Thumbnail resolution is sufficient for patch-level filtering.
+
+**Trade-off:** Thumbnail-resolution mask is coarse — no pixel-level segmentation
+at full resolution. Tissue fraction is a descriptive statistic, not an accuracy
+metric. Assumes brightfield H&E staining.
+
+**Revisit if:** slides with non-standard staining (dark-field, fluorescent)
+require different color-space logic, or an ML-based segmenter is needed for
+accuracy (requires annotated ground truth — TBD).
+
+## ADR-15: Resolution-aware patch extraction (target_mpp / native_level)
+
+**Decision:** Patch extraction supports two explicit modes:
+- `target_mpp` — extract at a requested physical resolution (microns/pixel).
+  Level-0 footprint = `output_size * target_mpp / slide_mpp`. Requires valid MPP
+  metadata.
+- `native_level` — extract at a selected native pyramid level using its actual
+  downsample factor.
+
+The finest native level that is at least as coarse as the target is selected;
+the patch is read at that level and resized to output dimensions. Upsampling is
+rejected by default (`allow_upsampling=False`).
+
+**Rationale:** Never assumes 40× or equates pyramid level with magnification.
+MPP is read from slide metadata, not assumed. Each patch record preserves both
+its level-0 footprint and output dimensions for unambiguous reconstruction.
+
+**Trade-off:** If the target resolution falls between native levels, the patch
+is read at the finer level and downsampled — slightly more I/O than reading at
+the exact coarser level.
+
+**Revisit if:** anisotropic MPP handling needs refinement, or a use case
+requires sub-native-level extraction (upsampling).
+
+## ADR-16: HDF5 + JSON persistence for patch coordinates
+
+**Decision:** Persistent patch extraction writes patch coordinates to HDF5
+(`patches.h5`) and a human-readable JSON manifest (`patch_manifest.json`) under
+`data/processed/{slide_id}/patches/{extraction_id}/`.
+
+**Rationale:** HDF5 is efficient for large coordinate arrays and integrates with
+downstream ML pipelines. JSON manifest provides human-inspectable metadata
+(slide ID, extraction config, counts, file references) without loading HDF5.
+
+**Trade-off:** Two files per extraction instead of one. HDF5 adds a dependency
+(`h5py`).
+
+**Revisit if:** a single-format persistence is preferred, or downstream
+consumers require a different format (e.g., Parquet, Zarr).
+
 ---
 
 ## Not yet decided
 
-- Tissue segmentation algorithm (Otsu, ML-based, or hybrid) — Phase 2 design.
-- Patch extraction target resolution and default magnification — Phase 2 config.
 - MIL model architecture and feature encoder — Phase 3 design.
-- Evaluation protocol and ground truth annotation — Phase 2/4 prerequisite.
+- Evaluation protocol and ground truth annotation — Phase 4 prerequisite.
 - Deployment target (container, bare metal, cloud) — Phase 5.

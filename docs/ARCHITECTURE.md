@@ -1,4 +1,4 @@
-# Architecture — Phase 1 WSI Viewer
+# Architecture — Phases 1–2 (WSI Viewer + Image Processing)
 
 > Verified against source as of 2026-09-20. See `docs/DECISIONS.md` for rationale.
 
@@ -9,14 +9,25 @@ Browser (React + OpenSeadragon 4.1)
   │  GET /api/slides, /api/slides/{id}        → JSON metadata
   │  GET /api/slides/{id}/slide.dzi           → DZI XML descriptor
   │  GET /api/slides/{id}/slide_files/{L}/{C}_{R}.jpeg → tile JPEG
+  │  POST /api/slides/{id}/tissue-mask        → tissue mask metadata + overlay
+  │  POST /api/slides/{id}/patches/preview    → patch grid preview
+  │  POST /api/slides/{id}/patches/extract    → persistent extraction (HDF5+JSON)
   │  (same-origin via Vite proxy /api → :8000)
   ▼
 FastAPI backend
   ├─ SlideRegistry   discovery, stable opaque IDs, path/symlink safety
   ├─ SlideManager    bounded LRU pool, per-slide lock, FileVersion invalidation
-  └─ TileService     DeepZoomGenerator → PIL → JPEG bytes (on demand)
+  ├─ TileService     DeepZoomGenerator → PIL → JPEG bytes (on demand)
+  ├─ TissueService   tissue mask generation, caching, overlay PNG rendering
+  ├─ PatchService    patch grid preview, patch preview, HDF5+JSON persistence
   │
   └─ OpenSlide + libopenslide0 (native pyramidal I/O, never full-res in memory)
+
+src/ai/wsi_ai/ (reusable algorithms, imported by backend)
+  ├─ imaging/coordinate_transform.py  level-0 ↔ mask ↔ native level conversions
+  ├─ imaging/tissue_detection.py      HSV+Otsu tissue detection on thumbnails
+  ├─ imaging/patch_extraction.py      resolution-aware patch extraction + read_patch
+  └─ imaging/patch_sampling.py        deterministic patch grid + tissue-fraction filter
 ```
 
 ## Component boundaries
@@ -25,26 +36,38 @@ FastAPI backend
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| Settings | `core/config.py` | Env-driven config (`WSI_` prefix, pydantic-settings) |
-| Schemas | `schemas/slides.py` | Pydantic response models (Health, Summary, Metadata, Error) |
+| Settings | `core/config.py` | Env-driven config (`WSI_` prefix, pydantic-settings), `processed_dir` |
+| Schemas | `schemas/slides.py`, `schemas/tissue.py` | Pydantic models (Health, Summary, Metadata, Error; Tissue, ROI, Patch) |
 | Registry | `services/slide_registry.py` | File discovery (stat-only), opaque `slide_id`, path safety |
 | Manager | `services/slide_manager.py` | LRU handle pool, per-slide locks, version invalidation, metadata extraction |
 | TileService | `services/tile_service.py` | DeepZoomGenerator build, DZI XML, tile JPEG encode, ICC→sRGB |
-| Routes | `api/routes/slides.py`, `api/routes/tiles.py` | HTTP endpoints, ETag/Cache-Control |
-| Errors | `errors.py` | WsiError hierarchy + structured handlers (no path leakage) |
-| App | `main.py` | `create_app()` factory, lifespan, CORS, router registration |
+| TissueService | `services/tissue_service.py` | Tissue mask generation, caching, overlay PNG rendering |
+| PatchService | `services/patch_service.py` | Patch grid preview, patch preview, HDF5+JSON persistence |
+| Routes | `api/routes/slides.py`, `tiles.py`, `tissue.py`, `patches.py` | HTTP endpoints, ETag/Cache-Control |
+| Errors | `errors.py` | WsiError hierarchy + structured handlers (slide, tissue, patch errors) |
+| App | `main.py` | `create_app()` factory, lifespan, CORS (GET+POST), router registration |
 
 ### Frontend (`src/frontend/src/`)
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| App | `App.tsx` | Root layout (header / body / status bar) |
-| API client | `services/api.ts` | Fetch wrappers, `ApiError`, `API_BASE="/api"` |
+| App | `App.tsx` | Root layout (header / body / status bar), Phase 2 state management |
+| API client | `services/api.ts` | Fetch wrappers, `ApiError`, Phase 2 tissue/patch functions |
 | SlideBrowser | `features/slide-browser/` | Slide list, selection, refresh |
-| WSIViewer | `features/wsi-viewer/WSIViewer.tsx` | OpenSeadragon lifecycle, click→coords, zoom HUD |
+| WSIViewer | `features/wsi-viewer/WSIViewer.tsx` | OSD lifecycle, click→coords, zoom HUD, tissue overlay, ROI drag, patch grid |
+| ProcessingPanel | `features/processing/ProcessingPanel.tsx` | Phase 2 processing workspace (tissue, ROI, patches) |
 | MetadataPanel | `features/slide-metadata/` | Metadata display, level table |
 | StatusBar | `components/StatusBar.tsx` | Slide count, error, zoom |
-| Styles | `styles/global.css` | Flexbox layout, dark theme |
+| Styles | `styles/global.css` | Flexbox layout, dark theme, processing panel + overlay styles |
+
+### AI algorithms (`src/ai/wsi_ai/`)
+
+| Module | Responsibility |
+|--------|----------------|
+| `imaging/coordinate_transform.py` | Level-0 ↔ mask ↔ native level conversions, ROI validation/clipping |
+| `imaging/tissue_detection.py` | HSV+Otsu tissue detection on thumbnails (`TissueDetectionConfig`, `detect_tissue`) |
+| `imaging/patch_extraction.py` | Resolution-aware patch extraction (`target_mpp`/`native_level`), `read_patch` |
+| `imaging/patch_sampling.py` | Deterministic patch grid generation, tissue-fraction filtering (summed-area table) |
 
 ## Request / data flow
 

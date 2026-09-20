@@ -56,6 +56,26 @@ class InvalidTileCoordinateError(WsiError):
     status_code = 404
 
 
+class TissueMaskNotFoundError(WsiError):
+    code = "tissue_mask_not_found"
+    status_code = 404
+
+
+class InvalidProcessingConfigError(WsiError):
+    code = "invalid_processing_config"
+    status_code = 422
+
+
+class PatchNotFoundError(WsiError):
+    code = "patch_not_found"
+    status_code = 404
+
+
+class ExtractionConfigError(WsiError):
+    code = "extraction_config_error"
+    status_code = 422
+
+
 # --------------------------------------------------------------------------- #
 # Handlers
 # --------------------------------------------------------------------------- #

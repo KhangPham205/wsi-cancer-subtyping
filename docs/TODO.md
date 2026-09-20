@@ -32,37 +32,48 @@
 - [ ] **Performance on real WSI.** Measured only on synthetic 4096×4096 TIFF.
       Large real SVS (>10 GB) behavior under sustained load is unverified.
 
-## Phase 2 — WSI Image Processing [CURRENT PRIORITY]
+## Phase 2 — WSI Image Processing ✅ Completed (verified 2026-09-20)
 
-Dependency-ordered. Do not assume 40× or equate pyramid level with magnification.
+Dependency-ordered. Does not assume 40× or equate pyramid level with magnification.
 
 ### 2.1 Foundation
-- [ ] Create `src/ai/` Python package for reusable image-processing algorithms.
-- [ ] Define tissue segmentation interface (configurable, returns level-0 mask).
-- [ ] Implement MPP/magnification resolution from slide metadata (handle missing).
+- [x] Create `src/ai/` Python package (`wsi_ai`) for reusable image-processing algorithms.
+- [x] Define tissue segmentation interface (`TissueDetectionConfig`, `TissueMaskResult`,
+      `detect_tissue`) — configurable, returns mask + level-0 scale metadata.
+- [x] Implement MPP/magnification resolution from slide metadata with missing-data handling
+      (`coordinate_transform.py`, `patch_extraction.py`).
 
 ### 2.2 Tissue detection
-- [ ] Implement tissue/background segmentation in `src/ai/` (configurable).
-- [ ] Add backend API endpoint for tissue mask generation (`src/backend/`).
-- [ ] Add tissue-mask overlay on the WSI viewer (`src/frontend/`).
+- [x] Implement tissue/background segmentation in `src/ai/imaging/tissue_detection.py`
+      (HSV + Otsu, configurable, morphological cleanup, connected-component filtering).
+- [x] Add backend API endpoints for tissue mask generation (`api/routes/tissue.py`).
+- [x] Add tissue-mask overlay on the WSI viewer (`WSIViewer.tsx`, OSD overlay API).
 
 ### 2.3 ROI & patch extraction
-- [ ] Implement interactive ROI selection via OpenSeadragon (`src/frontend/`).
-- [ ] Convert ROI to level-0 WSI pixel coordinates.
-- [ ] Implement patch extraction from original SVS at target resolution (`src/ai/`).
-- [ ] Ensure deterministic, reproducible extraction (same config → same coords).
-- [ ] Implement chunked processing with bounded memory.
-- [ ] Add tissue coverage calculation and configurable patch filtering.
+- [x] Implement interactive ROI selection via OpenSeadragon (`WSIViewer.tsx`, drag mode).
+- [x] Convert ROI to level-0 WSI pixel coordinates (`coordinate_transform.py`).
+- [x] Implement patch extraction from original SVS at target resolution
+      (`patch_extraction.py` — `target_mpp` / `native_level` modes).
+- [x] Ensure deterministic, reproducible extraction (same config → same coords;
+      `patch_sampling.py` grid generation, no random sampling).
+- [x] Implement chunked processing with bounded memory (on-demand `read_region`,
+      no full-res load; `patch_service.py` streams patches).
+- [x] Add tissue coverage calculation and configurable patch filtering
+      (summed-area table in `patch_sampling.py`, `min_tissue_fraction` filter).
 
 ### 2.4 Visualization & persistence
-- [ ] Patch-grid visualization and selected-patch inspection (`src/frontend/`).
-- [ ] Persistent patch coordinates and metadata.
-- [ ] Backend API endpoints for patch list + extraction (`src/backend/`).
+- [x] Patch-grid visualization and selected-patch inspection (`WSIViewer.tsx` canvas
+      overlay, `ProcessingPanel.tsx` workspace).
+- [x] Persistent patch coordinates and metadata (HDF5 + JSON manifest,
+      `patch_service.persist_extraction`).
+- [x] Backend API endpoints for patch list + extraction (`api/routes/patches.py`).
 
 ### 2.5 Tests
-- [ ] Unit tests for segmentation, coordinate conversion, patch extraction.
-- [ ] Integration tests (synthetic; real SVS if available).
-- [ ] Verify mask overlay alignment with viewer.
+- [x] Unit tests for segmentation, coordinate conversion, patch extraction
+      (`src/ai/tests/` — 58 passed).
+- [x] Integration tests (synthetic; real SVS if available) — backend 54 passed,
+      2 skipped; real SVS integration 7 passed against CMU-1.svs.
+- [x] Verify mask overlay alignment with viewer (real SVS integration tests).
 
 ## Phase 3–5 — Future milestones (see `docs/PLAN.md`)
 

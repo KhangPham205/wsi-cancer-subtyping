@@ -17,6 +17,8 @@ dependencies = [
     "Pillow>=10.0",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
+    "wsi-ai>=0.1.0",
+    "h5py>=3.10",
 ]
 
 [project.optional-dependencies]

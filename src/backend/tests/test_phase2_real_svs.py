@@ -1,0 +1,189 @@
+"""Integration tests against a genuine SVS file (CMU-1.svs).
+
+These tests run only when a real .svs file is present in data/raw/.
+They verify the full Phase 2 pipeline: tissue detection → overlay → patch grid →
+patch preview → persistence, all against a real scanner-produced WSI.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+# Detect real SVS files in the actual data/raw directory.
+_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "raw"
+_REAL_SVS = sorted(_DATA_DIR.glob("*.svs")) if _DATA_DIR.is_dir() else []
+
+
+@pytest.fixture(scope="module")
+def real_svs_path() -> Path:
+    if not _REAL_SVS:
+        pytest.skip("No genuine .svs file in data/raw/")
+    return _REAL_SVS[0]
+
+
+@pytest.fixture(scope="module")
+def real_client(real_svs_path: Path):
+    """TestClient pointed at the real data directory."""
+    from fastapi.testclient import TestClient
+
+    from app.core.config import Settings
+    from app.main import create_app
+
+    settings = Settings(
+        data_dir=real_svs_path.parent,
+        max_open_slides=2,
+        openslide_cache_bytes=0,
+        cors_origins="*",
+    )
+    app = create_app(settings)
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(scope="module")
+def real_slide_id(real_client) -> str:
+    resp = real_client.get("/api/slides")
+    assert resp.status_code == 200
+    slides = resp.json()
+    assert slides, "No slides discovered in data/raw/"
+    return slides[0]["slide_id"]
+
+
+class TestRealSVSPhase2:
+    """Full Phase 2 pipeline against a genuine SVS."""
+
+    def test_metadata_has_mpp(self, real_client, real_slide_id):
+        """CMU-1.svs should have MPP metadata."""
+        resp = real_client.get(f"/api/slides/{real_slide_id}")
+        meta = resp.json()
+        assert meta["width"] > 0 and meta["height"] > 0
+        print(f"\nReal SVS: {meta['width']}×{meta['height']}, "
+              f"mpp=({meta['mpp_x']}, {meta['mpp_y']}), "
+              f"vendor={meta['vendor']}, levels={meta['level_count']}")
+
+    def test_tissue_detection(self, real_client, real_slide_id):
+        """Tissue detection on real SVS produces a non-trivial mask."""
+        resp = real_client.post(f"/api/slides/{real_slide_id}/tissue-mask")
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        print(f"\nTissue fraction: {data['tissue_fraction']:.4f}")
+        print(f"Mask size: {data['mask_width']}×{data['mask_height']}")
+        print(f"Algorithm: {data['algorithm_name']} v{data['algorithm_version']}")
+        # A real tissue slide should have some tissue.
+        assert data["tissue_fraction"] > 0.0
+        assert data["tissue_fraction"] < 1.0  # And some background.
+
+    def test_overlay_png_valid(self, real_client, real_slide_id):
+        """Overlay PNG is a valid image."""
+        mask = real_client.post(f"/api/slides/{real_slide_id}/tissue-mask").json()
+        resp = real_client.get(f"/api/slides/{real_slide_id}/tissue-mask/{mask['mask_id']}/overlay")
+        assert resp.status_code == 200
+        assert resp.content[:4] == b"\x89PNG"
+        print(f"\nOverlay PNG: {len(resp.content)} bytes")
+
+    def test_patch_grid_native_level(self, real_client, real_slide_id):
+        """Patch grid at native level 0 on real SVS."""
+        resp = real_client.post(
+            f"/api/slides/{real_slide_id}/patches/preview",
+            json={
+                "extraction": {
+                    "resolution_mode": "native_level",
+                    "native_level": 0,
+                    "min_tissue_fraction": 0.1,
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        print(f"\nPatch grid (native L0): {data['accepted_count']} accepted "
+              f"out of {data['total_candidates']} candidates")
+        assert data["total_candidates"] > 0
+
+    def test_patch_grid_target_mpp(self, real_client, real_slide_id):
+        """Patch grid at target MPP on real SVS (if MPP available)."""
+        meta = real_client.get(f"/api/slides/{real_slide_id}").json()
+        if meta["mpp_x"] is None or meta["mpp_y"] is None:
+            pytest.skip("Slide has no MPP metadata")
+
+        resp = real_client.post(
+            f"/api/slides/{real_slide_id}/patches/preview",
+            json={
+                "extraction": {
+                    "resolution_mode": "target_mpp",
+                    "target_mpp_x": 0.5,
+                    "target_mpp_y": 0.5,
+                    "min_tissue_fraction": 0.1,
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        print(f"\nPatch grid (target MPP 0.5): {data['accepted_count']} accepted, "
+              f"footprint={data['footprint_w']}×{data['footprint_h']}")
+        assert data["footprint_w"] > 0
+
+    def test_patch_preview_real(self, real_client, real_slide_id):
+        """Read a real patch from the SVS and verify it's a valid JPEG."""
+        # First generate a mask for tissue filtering.
+        mask = real_client.post(f"/api/slides/{real_slide_id}/tissue-mask").json()
+
+        grid = real_client.post(
+            f"/api/slides/{real_slide_id}/patches/preview",
+            json={
+                "extraction": {
+                    "resolution_mode": "native_level",
+                    "native_level": 0,
+                    "min_tissue_fraction": 0.1,
+                },
+                "tissue_mask_id": mask["mask_id"],
+            },
+        ).json()
+
+        if not grid["patches"]:
+            pytest.skip("No accepted patches")
+
+        p0 = grid["patches"][0]
+        resp = real_client.get(
+            f"/api/slides/{real_slide_id}/patches/{grid['extraction_id']}/preview/{p0['patch_id']}"
+        )
+        assert resp.status_code == 200
+        assert resp.content[:2] == b"\xff\xd8"  # JPEG magic
+        print(f"\nPatch preview: {len(resp.content)} bytes, "
+              f"pos=({p0['x_level0']}, {p0['y_level0']}), "
+              f"tissue={p0['estimated_tissue_fraction']:.3f}")
+
+    def test_persistent_extraction(self, real_client, real_slide_id):
+        """Full persistent extraction with HDF5 + manifest."""
+        mask = real_client.post(f"/api/slides/{real_slide_id}/tissue-mask").json()
+        resp = real_client.post(
+            f"/api/slides/{real_slide_id}/patches/extract",
+            json={
+                "extraction": {
+                    "resolution_mode": "native_level",
+                    "native_level": 0,
+                    "min_tissue_fraction": 0.1,
+                    "max_patch_count": 5000,
+                },
+                "tissue_mask_id": mask["mask_id"],
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        print(f"\nPersistent extraction: {data['patch_count']} patches saved to {data['output_dir']}")
+
+        import h5py
+        import json
+
+        out_dir = Path(data["output_dir"])
+        assert (out_dir / "patches.h5").exists()
+        assert (out_dir / "patch_manifest.json").exists()
+
+        with h5py.File(str(out_dir / "patches.h5"), "r") as f:
+            count = f["x_level0"].shape[0]
+            assert count == data["patch_count"]
+
+        manifest = json.loads((out_dir / "patch_manifest.json").read_text())
+        assert manifest["slide_id"] == real_slide_id
+        assert manifest["coordinate_system"] == "level0_wsi_pixels"

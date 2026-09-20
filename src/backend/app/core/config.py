@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # --- slide data ---------------------------------------------------------
     # Relative paths resolve against the process CWD (normally src/backend).
     data_dir: Path = Path("../../data/raw")
+    # Generated artifacts (tissue masks, patch coords) — never in data/raw.
+    processed_dir: Path = Path("../../data/processed")
 
     # --- Deep Zoom generation (OpenSeadragon convention: 254 + 2*1 = 256) --
     tile_size: int = 254
@@ -55,6 +57,11 @@ class Settings(BaseSettings):
     def resolved_data_dir(self) -> Path:
         """Absolute, normalized data directory."""
         return self.data_dir.resolve()
+
+    @property
+    def resolved_processed_dir(self) -> Path:
+        """Absolute, normalized processed-data directory."""
+        return self.processed_dir.resolve()
 
     @property
     def cors_origin_list(self) -> list[str]:
