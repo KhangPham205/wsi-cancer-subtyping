@@ -1,6 +1,6 @@
 # Development Roadmap
 
-> Single source of truth for the project roadmap. Last verified: 2026-09-20.
+> Single source of truth for the project roadmap. Last verified: 2026-09-23.
 > See `docs/TODO.md` for actionable tasks.
 
 ## Phase 1 — WSI Viewer ✅ IMPLEMENTED
@@ -17,12 +17,12 @@ backend.
 - HTTP caching (ETag + Cache-Control).
 - Tests and performance measurements.
 
-**Test status (verified 2026-09-20):**
-- Backend: 28 automated tests passed. 2 integration tests **skipped** — they
-  require a genuine `.svs` in `data/raw/` and were not executed.
+**Test status (verified 2026-09-20; updated 2026-09-23):**
+- Backend: 28 automated tests passed. The 2 real-SVS integration tests were
+  skipped until 2026-09-23 because of a wrong data path in the test; after the
+  fix they run and pass against CMU-1.svs.
 - Frontend: 10 unit tests passed. TypeScript typecheck clean.
 - Browser integration (Playwright): 1 test passed (synthetic pyramidal TIFF).
-- Real-SVS validation has **not** been performed.
 
 **Performance (measured on synthetic 4096×4096, 4-level TIFF, single machine):**
 - Metadata: mean 1.3 ms, p95 5.3 ms.
@@ -94,28 +94,54 @@ coordinate convention.
 
 ---
 
-## Phase 3 — Feature Extraction & AI Pipeline [NEXT]
+## Phase 3 — Feature Extraction, MIL Training & WSI Inference ✅ ENGINEERING IMPLEMENTED · ⛔ REAL-DATA VALIDATION BLOCKED
 
-**Scope:**
-- On-demand patch reading from original SVS files.
-- Streaming and bounded producer-consumer processing.
-- Configurable batch processing for pathology feature encoders.
-- GPU/CPU resource management.
-- Persistent feature embeddings and coordinate caching.
-- Cache identity based on slide, preprocessing config, encoder, and model version.
-- Asynchronous background jobs with progress reporting.
-- Multiple Instance Learning models.
-- Cancer subtype training and evaluation in `experiments/`.
-- MIL inference using the shared Python AI package (`src/ai/`).
+Implemented 2026-09-23. See `docs/phase3-report.md` for the full report.
 
-**Constraints:**
-- Avoid loading all WSI patches into memory at once.
-- Training code in `experiments/` imports `src/ai/`; do not duplicate model or
-  preprocessing code.
-- If an AI worker runs in a separate process, it must manage its own OpenSlide
-  resources safely — do not share the FastAPI process's slide handles.
+**Delivered (in `src/ai/wsi_ai/`, shared by worker and `experiments/`):**
+- `imaging/patch_manifest.py` — single reader/writer of Phase 2 manifests
+  (content fingerprint, atomic publish); backend now delegates to it.
+- `features/` — `encoder_specs` (torch-free), `encoder` (frozen ResNet-50
+  trunc, ImageNet baseline), `patch_dataset` (on-demand `read_patch`, per-process
+  OpenSlide handles), `extractor` (bounded DataLoader, fp16/fp32, OOM split
+  policy), `feature_store` (versioned HDF5 cache, atomic, locked), `weights` CLI.
+- `models/` — ABMIL (exact chunked inference), checkpoint contract + safe
+  loading, trusted model registry.
+- `tasks/` — task config, validated label manifest, patient-grouped splits.
+- `training/` + `evaluation/` — MIL training with validation-based selection;
+  accuracy, macro-F1, confusion matrix, per-class P/R/F1/AUROC (undefined → None).
+- `inference/` — end-to-end slide inference callable without FastAPI;
+  deterministic `inference_id`; result JSON + attention HDF5.
+- `workers/` — SQLite job store + worker process entrypoint.
+- Backend: `JobService` (dispatcher, max 1 concurrent worker, restart
+  recovery), `AnalysisService`, 10 endpoints (`/api/encoders`, `/api/models`,
+  `/api/slides/{id}/analysis-status|patch-extractions|features|features/extract|features/{fid}|predict`,
+  `/api/inference/{id}`, `/api/jobs/{id}`). The API process never imports torch.
+- Frontend: `AnalysisPanel` (patch data → features → model → prediction, real
+  job progress, honest unavailable states).
+- `experiments/`: `prepare_features.py`, `train_mil.py`, `register_model.py`,
+  configs, benchmarks.
 
-**Acceptance criteria:** TBD — define after Phase 2 review.
+**Status by level (no success claimed beyond what was executed):**
+
+| Level | Status |
+|-------|--------|
+| Implemented | ✅ all components above |
+| Tested (automated) | ✅ wsi_ai 207 · backend 88 (75 synthetic + 13 real-SVS) · experiments 4 · frontend 16 · Playwright 1 |
+| Verified on real SVS | ✅ CMU-1.svs: 4524 patches → 4524×1024 embeddings via API + worker on CUDA (8.98 s, 504 patches/s); cache reuse; pixel parity with Phase 2 preview |
+| Trained on real labeled data | ⛔ BLOCKED — no labeled dataset available |
+| Real WSI-level prediction | ⛔ BLOCKED — no trained checkpoint; API/UI report "Model unavailable — training/checkpoint required." |
+
+**Encoder:** `resnet50_trunc_imagenet` — ImageNet-pretrained engineering
+baseline (not a pathology foundation model). See ADR-18.
+
+**Acceptance criteria:**
+- Engineering (met): Phase 1/2 unchanged and passing; patches streamed from
+  Phase 2 coordinates without loading the WSI; batched frozen encoder; versioned
+  persistent embeddings; ABMIL trainable on a labeled feature dataset; checkpoint
+  contract validated at load; background jobs do not block tiles; honest UI.
+- Real-data validation (not met): requires a genuine labeled dataset, training
+  with patient-level splits, and held-out evaluation. Steps: `experiments/README.md`.
 
 ---
 
@@ -133,6 +159,12 @@ coordinate convention.
 
 **Constraint:** Attention maps must not be described as clinically validated
 diagnostic evidence.
+
+**Inputs available from Phase 3:** per-slide `result.json` (probabilities,
+model/encoder metadata) and `attention.h5` (attention per patch row with
+level-0 coordinates) under `data/processed/<slide_id>/inference/<inference_id>/`;
+per-slide train/val/test predictions in `experiments/runs/<run>/report.json`.
+Phase 4 needs a real trained checkpoint first.
 
 **Acceptance criteria:** TBD.
 
@@ -155,3 +187,18 @@ additional infrastructure without evidence that the current architecture
 requires them.
 
 **Acceptance criteria:** TBD.
+
+---
+
+## Phase 6 — Data Management & Usability [FUTURE, NOT STARTED]
+
+**Scope:**
+- Browser-based SVS upload, including large-file resumable/chunked upload.
+- Slide and dataset management (registration, labels, metadata).
+- Persistent application records and processing/prediction history.
+- Usability improvements for non-developer users.
+
+**Compatibility already in place:** all phases address slides by opaque
+`slide_id` resolved through the slide registry; generated artifacts live
+outside `src/`; APIs never expose filesystem paths. Uploaded slides can reuse
+the Phase 2/3 pipelines once they are registered.

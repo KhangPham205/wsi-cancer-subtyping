@@ -1,0 +1,46 @@
+# ABMIL baseline training configuration. Paths are relative to this file.
+run_name: abmil_baseline
+task_config: task_template.yaml        # replace with your real task config
+data_dir: ../../data/raw               # verifies slide_id <-> slide_ref
+processed_dir: ../../data/processed    # feature caches from prepare_features.py
+output_dir: ../runs                    # run directories (git-ignored)
+
+model_id: replace_me_abmil_v1          # registry name after register_model.py
+model_version: 1.0.0
+
+# Which feature caches to use. All slides must share the same encoder,
+# preprocessing, and physical patch definition.
+features:
+  encoder_id: resnet50_trunc_imagenet
+  encoder_weights_dir: ../../data/models/encoders   # pins the exact weights (SHA-256)
+  patch_extraction:
+    resolution_mode: target_mpp
+    output_width: 256
+    output_height: 256
+    target_mpp_x: 0.5
+    target_mpp_y: 0.5
+    native_level: null
+missing_features: error                # or "skip" (reported in report.json)
+
+split:
+  strategy: stratified_group           # or "predefined" (uses the CSV split column)
+  val_fraction: 0.15
+  test_fraction: 0.15
+  seed: 1337
+
+model:
+  hidden_dim: 256
+  attention_dim: 128
+  dropout: 0.25
+  gated: true
+
+training:
+  seed: 1337
+  epochs: 50
+  learning_rate: 0.0002
+  weight_decay: 0.0001
+  early_stopping_patience: 10
+  selection_metric: val_macro_f1       # val_macro_f1 | val_accuracy | val_loss
+  class_weighting: inverse_frequency   # or none
+  max_instances_train: 8192            # random patch subset per bag during training only
+  device: auto

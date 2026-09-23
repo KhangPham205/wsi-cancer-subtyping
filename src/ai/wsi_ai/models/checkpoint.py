@@ -1,0 +1,319 @@
+"""Trained-checkpoint contract, safe loading, and compatibility checks.
+
+A checkpoint directory contains::
+
+    checkpoint.json     the contract (task, labels, architecture, encoder,
+                        patch/feature configuration, training provenance,
+                        software versions, weights SHA-256)
+    model_weights.pt    the model ``state_dict`` only
+
+Loading policy:
+
+* ``checkpoint.json`` is validated before any weights are read.
+* The weights file must match the SHA-256 recorded in the contract.
+* Weights are loaded with ``torch.load(..., weights_only=True)``, which only
+  reconstructs tensors and primitive containers — no arbitrary Python objects.
+* Checkpoints are only loaded from a configured, trusted local registry
+  directory (see ``model_registry``); API callers pass a ``model_id``, never
+  a path.
+
+The contract parsing and compatibility checks in this module do not import
+PyTorch, so the API process can validate checkpoints without it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import shutil
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from wsi_ai.tasks.task_config import validate_label_mapping
+
+CHECKPOINT_FORMAT_VERSION = "1.0"
+CHECKPOINT_JSON = "checkpoint.json"
+WEIGHTS_FILE = "model_weights.pt"
+MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+SUPPORTED_ARCHITECTURES = ("abmil",)
+
+PROVENANCE_TRAINED = "trained_on_labeled_data"
+PROVENANCE_SYNTHETIC = "synthetic_test_fixture"
+VALID_PROVENANCE = (PROVENANCE_TRAINED, PROVENANCE_SYNTHETIC)
+
+# Patch-extraction fields that define the physical meaning of a patch.
+PATCH_SIGNATURE_FIELDS = (
+    "resolution_mode", "output_width", "output_height",
+    "target_mpp_x", "target_mpp_y", "native_level",
+)
+
+
+class CheckpointError(RuntimeError):
+    """The checkpoint is invalid or cannot be loaded."""
+
+
+class IncompatibleCheckpointError(CheckpointError):
+    """The checkpoint cannot be applied to the given features/patches."""
+
+
+@dataclass
+class CheckpointContract:
+    model_id: str
+    model_version: str
+    architecture: str
+    model_config: dict[str, Any]
+    task: dict[str, Any]
+    embedding_dim: int
+    encoder: dict[str, Any]
+    patch_extraction: dict[str, Any]
+    feature_algorithm: dict[str, str]
+    training: dict[str, Any]
+    software: dict[str, Any]
+    provenance: str
+    weights_file: str = WEIGHTS_FILE
+    weights_sha256: str | None = None
+    created_at: str | None = None
+    format_version: str = CHECKPOINT_FORMAT_VERSION
+    notes: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    # -- convenience -----------------------------------------------------------
+    @property
+    def label_mapping(self) -> dict[str, int]:
+        return {str(k): int(v) for k, v in self.task["label_mapping"].items()}
+
+    @property
+    def class_names(self) -> list[str]:
+        return [n for n, _ in sorted(self.label_mapping.items(), key=lambda kv: kv[1])]
+
+    @property
+    def num_classes(self) -> int:
+        return int(self.task["num_classes"])
+
+    @property
+    def is_synthetic(self) -> bool:
+        return self.provenance == PROVENANCE_SYNTHETIC
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CheckpointContract:
+        known = set(cls.__dataclass_fields__)
+        missing = [
+            k for k in ("model_id", "model_version", "architecture", "model_config", "task",
+                        "embedding_dim", "encoder", "patch_extraction", "feature_algorithm",
+                        "training", "software", "provenance")
+            if k not in data
+        ]
+        if missing:
+            raise CheckpointError(f"checkpoint.json is missing keys: {missing}.")
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+        if self.format_version != CHECKPOINT_FORMAT_VERSION:
+            errors.append(f"Unsupported checkpoint format_version '{self.format_version}'.")
+        if not MODEL_ID_PATTERN.match(self.model_id or ""):
+            errors.append(f"Invalid model_id '{self.model_id}'.")
+        if self.architecture not in SUPPORTED_ARCHITECTURES:
+            errors.append(f"Unsupported architecture '{self.architecture}'.")
+        if self.provenance not in VALID_PROVENANCE:
+            errors.append(f"Unknown provenance '{self.provenance}'.")
+        mapping = self.task.get("label_mapping")
+        if not isinstance(mapping, dict):
+            errors.append("task.label_mapping is missing.")
+        else:
+            errors.extend(validate_label_mapping(mapping))
+            if int(self.task.get("num_classes", -1)) != len(mapping):
+                errors.append("task.num_classes does not match label_mapping.")
+            if int(self.model_config.get("num_classes", -1)) != len(mapping):
+                errors.append("model_config.num_classes does not match label_mapping.")
+        if not self.task.get("task_id"):
+            errors.append("task.task_id is missing.")
+        if int(self.model_config.get("in_dim", -1)) != int(self.embedding_dim):
+            errors.append("model_config.in_dim does not match embedding_dim.")
+        for key in ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint"):
+            if not self.encoder.get(key):
+                errors.append(f"encoder.{key} is missing.")
+        for key in PATCH_SIGNATURE_FIELDS:
+            if key not in self.patch_extraction:
+                errors.append(f"patch_extraction.{key} is missing.")
+        return errors
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "model_id": self.model_id,
+            "model_version": self.model_version,
+            "architecture": self.architecture,
+            "task_id": self.task.get("task_id"),
+            "task_name": self.task.get("task_name"),
+            "class_names": self.class_names,
+            "num_classes": self.num_classes,
+            "embedding_dim": self.embedding_dim,
+            "encoder_id": self.encoder.get("encoder_id"),
+            "encoder_version": self.encoder.get("encoder_version"),
+            "patch_extraction": {k: self.patch_extraction.get(k) for k in PATCH_SIGNATURE_FIELDS},
+            "provenance": self.provenance,
+            "selection_metric": self.training.get("selection_metric"),
+            "created_at": self.created_at,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Compatibility
+# --------------------------------------------------------------------------- #
+def patch_signature(extraction_config: dict[str, Any]) -> dict[str, Any]:
+    return {k: extraction_config.get(k) for k in PATCH_SIGNATURE_FIELDS}
+
+
+def check_patch_compatibility(contract: CheckpointContract, extraction_config: dict[str, Any]) -> list[str]:
+    """Patches must have the same physical definition the model was trained on."""
+    problems: list[str] = []
+    expected = contract.patch_extraction
+    actual = patch_signature(extraction_config)
+    mode = expected.get("resolution_mode")
+    compare = ["resolution_mode", "output_width", "output_height"]
+    compare += ["target_mpp_x", "target_mpp_y"] if mode == "target_mpp" else ["native_level"]
+    for key in compare:
+        a, e = actual.get(key), expected.get(key)
+        if isinstance(a, float) or isinstance(e, float):
+            same = a is not None and e is not None and math.isclose(float(a), float(e), rel_tol=1e-6)
+        else:
+            same = a == e
+        if not same:
+            problems.append(f"patch {key}: model expects {e!r}, patches have {a!r}")
+    return problems
+
+
+def check_feature_compatibility(contract: CheckpointContract, feature_manifest: dict[str, Any]) -> list[str]:
+    """All conditions under which the model may consume a feature cache."""
+    problems: list[str] = []
+    identity = feature_manifest.get("identity", {})
+    for key in ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint"):
+        if identity.get(key) != contract.encoder.get(key):
+            problems.append(
+                f"{key}: model expects {contract.encoder.get(key)!r}, features have {identity.get(key)!r}"
+            )
+    for key in ("feature_algorithm", "feature_algorithm_version"):
+        want = contract.feature_algorithm.get("name" if key == "feature_algorithm" else "version")
+        if identity.get(key) != want:
+            problems.append(f"{key}: model expects {want!r}, features have {identity.get(key)!r}")
+    if int(feature_manifest.get("embedding_dim", -1)) != int(contract.embedding_dim):
+        problems.append(
+            f"embedding_dim: model expects {contract.embedding_dim}, features have "
+            f"{feature_manifest.get('embedding_dim')}"
+        )
+    source = feature_manifest.get("source_patch_manifest", {})
+    problems.extend(check_patch_compatibility(contract, source.get("extraction_config", {})))
+    return problems
+
+
+# --------------------------------------------------------------------------- #
+# Save / load
+# --------------------------------------------------------------------------- #
+def read_contract(directory: Path) -> CheckpointContract:
+    path = Path(directory) / CHECKPOINT_JSON
+    if not path.is_file():
+        raise CheckpointError(f"No {CHECKPOINT_JSON} in checkpoint '{Path(directory).name}'.")
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CheckpointError(f"{CHECKPOINT_JSON} is unreadable.") from exc
+    contract = CheckpointContract.from_dict(data)
+    errors = contract.validate()
+    if errors:
+        raise CheckpointError("Invalid checkpoint contract: " + "; ".join(errors))
+    return contract
+
+
+def save_checkpoint(directory: Path, contract: CheckpointContract, model) -> CheckpointContract:
+    """Write weights + contract into ``directory`` (atomically published)."""
+    import torch
+
+    from wsi_ai.imaging.patch_manifest import atomic_publish_dir
+
+    directory = Path(directory)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    tmp = directory.parent / f".{directory.name}.tmp-{uuid.uuid4().hex[:8]}"
+    tmp.mkdir()
+    try:
+        state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
+        weights_path = tmp / WEIGHTS_FILE
+        torch.save(state, str(weights_path))
+        contract.weights_file = WEIGHTS_FILE
+        contract.weights_sha256 = _sha256(weights_path)
+        contract.created_at = contract.created_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        errors = contract.validate()
+        if errors:
+            raise CheckpointError("Refusing to save invalid contract: " + "; ".join(errors))
+        (tmp / CHECKPOINT_JSON).write_text(json.dumps(contract.to_dict(), indent=2))
+        atomic_publish_dir(tmp, directory)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return contract
+
+
+def load_checkpoint(directory: Path, *, device: str = "cpu", allow_synthetic: bool = False):
+    """Validate and load a checkpoint. Returns ``(contract, model)`` in eval mode."""
+    import torch
+
+    from wsi_ai.models.abmil import ABMIL, ABMILConfig
+
+    directory = Path(directory)
+    contract = read_contract(directory)
+    if contract.is_synthetic and not allow_synthetic:
+        raise CheckpointError(
+            f"Checkpoint '{contract.model_id}' is a synthetic test fixture and cannot be used "
+            "for real predictions."
+        )
+    weights_path = directory / contract.weights_file
+    if weights_path.parent != directory or not weights_path.is_file():
+        raise CheckpointError("Checkpoint weights file is missing.")
+    if _sha256(weights_path) != contract.weights_sha256:
+        raise CheckpointError("Checkpoint weights do not match the SHA-256 in checkpoint.json.")
+
+    state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
+    if not isinstance(state, dict) or not all(isinstance(v, torch.Tensor) for v in state.values()):
+        raise CheckpointError("Checkpoint weights are not a plain tensor state_dict.")
+    model = ABMIL(ABMILConfig.from_dict(contract.model_config))
+    try:
+        model.load_state_dict(state, strict=True)
+    except RuntimeError as exc:
+        raise CheckpointError(f"Weights do not match the declared architecture: {exc}") from exc
+    return contract, model.to(device).eval()
+
+
+def software_versions() -> dict[str, str | None]:
+    import platform
+
+    import numpy as np
+
+    import wsi_ai
+
+    try:
+        import torch
+
+        torch_version = torch.__version__
+    except ImportError:  # pragma: no cover
+        torch_version = None
+    return {
+        "python": platform.python_version(),
+        "torch": torch_version,
+        "numpy": np.__version__,
+        "wsi_ai": wsi_ai.__version__,
+    }
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()

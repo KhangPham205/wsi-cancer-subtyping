@@ -1,0 +1,22 @@
+# TEMPLATE — not a real task. Copy, rename, and fill in with a genuinely
+# labeled dataset before training. Never infer labels from slide appearance,
+# folder names, or filenames; never treat histological and molecular subtypes
+# as interchangeable.
+
+task_id: replace_me_task
+task_name: "Replace with the classification task name"
+label_source: ""   # REQUIRED for real training: where the labels come from (e.g. pathology reports, study metadata)
+
+# Class name -> integer label (must be exactly 0..C-1). Class names must match
+# the class_label values in the dataset manifest exactly.
+label_mapping:
+  replace_class_a: 0
+  replace_class_b: 1
+
+prediction_unit: slide        # Phase 3 trains slide-level classifiers
+grouping: patient             # leakage-free splitting by patient_id (required column)
+# grouping: slide             # only if each patient has exactly one slide, and then:
+# grouping_justification: "..."
+
+# CSV with columns: slide_id, slide_ref, patient_id, class_label [, split]
+dataset_manifest: replace_me_labels.csv

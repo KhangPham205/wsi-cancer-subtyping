@@ -279,3 +279,48 @@ def _fill_small_holes(mask: np.ndarray, max_hole_area: int) -> np.ndarray:
         if stats[i, cv2.CC_STAT_AREA] <= max_hole_area:
             result[labels == i] = 255  # Fill the hole.
     return result
+
+
+# --------------------------------------------------------------------------- #
+# Slide helpers shared by the backend and batch scripts
+# --------------------------------------------------------------------------- #
+def read_thumbnail(osr, max_dimension: int) -> np.ndarray:
+    """Read a bounded-resolution RGB thumbnail from an OpenSlide handle.
+
+    Reads the finest native level whose downsample does not exceed the target
+    downsample, then resizes to fit ``max_dimension``. Only that pyramid level
+    is decoded — never full resolution when a coarser level exists.
+    """
+    from PIL import Image
+
+    level0_w, level0_h = osr.dimensions
+    target_downsample = max(level0_w, level0_h) / max_dimension
+    best_level = 0
+    for i, ds in enumerate(osr.level_downsamples):
+        if float(ds) <= target_downsample:
+            best_level = i
+
+    level_w, level_h = osr.level_dimensions[best_level]
+    region = osr.read_region((0, 0), best_level, (level_w, level_h))
+
+    if region.mode == "RGBA":
+        bg = Image.new("RGB", region.size, (255, 255, 255))
+        bg.paste(region, mask=region.getchannel("A"))
+        region = bg
+    elif region.mode != "RGB":
+        region = region.convert("RGB")
+
+    if max(region.size) > max_dimension:
+        ratio = max_dimension / max(region.size)
+        new_size = (int(region.width * ratio), int(region.height * ratio))
+        region = region.resize(new_size, Image.LANCZOS)
+
+    return np.array(region)
+
+
+def compute_mask_id(slide_id: str, slide_version: str, cache_key: str) -> str:
+    """Deterministic tissue-mask ID for a slide version + detection config."""
+    import hashlib
+
+    raw = f"{slide_id}|{slide_version}|{cache_key}"
+    return "mask_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]

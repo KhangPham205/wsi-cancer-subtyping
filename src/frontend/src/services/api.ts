@@ -245,3 +245,180 @@ export function getPatchPreviewUrl(
 ): string {
   return `${API_BASE}/slides/${encodeURIComponent(slideId)}/patches/${encodeURIComponent(extractionId)}/preview/${encodeURIComponent(patchId)}`;
 }
+
+// ---- Phase 3: AI analysis (features, models, jobs, inference) --------------
+export type ProcessingStatus = "queued" | "running" | "completed" | "failed";
+
+export interface PatchExtractionSummary {
+  extraction_id: string;
+  status: "ready" | "stale" | "empty";
+  patch_count: number;
+  extraction_config: Record<string, unknown>;
+  native_level: number;
+  native_level_downsample: number;
+  footprint?: { width: number; height: number } | null;
+  roi?: ROISpec | null;
+  tissue_mask_id?: string | null;
+  created_at?: string | null;
+}
+
+export interface EncoderInfo {
+  encoder_id: string;
+  encoder_version: string;
+  display_name: string;
+  category: string;
+  pretraining_domain: string;
+  embedding_dim: number;
+  license: string;
+  source: string;
+  available: boolean;
+  unavailable_reason?: string | null;
+}
+
+export interface ModelInfo {
+  model_id: string;
+  status: "available" | "invalid";
+  reason?: string | null;
+  model_version?: string | null;
+  architecture?: string | null;
+  task_id?: string | null;
+  task_name?: string | null;
+  class_names: string[];
+  encoder_id?: string | null;
+  patch_extraction?: Record<string, unknown> | null;
+  provenance?: string | null;
+  created_at?: string | null;
+}
+
+export interface JobInfo {
+  job_id: string;
+  job_type: "feature_extraction" | "inference" | string;
+  slide_id: string;
+  status: ProcessingStatus;
+  stage?: string | null;
+  progress_done?: number | null;
+  progress_total?: number | null;
+  message?: string | null;
+  result?: Record<string, unknown> | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  updated_at: string;
+}
+
+export interface FeatureCacheInfo {
+  feature_id: string;
+  extraction_id: string;
+  patch_count: number;
+  embedding_dim: number;
+  encoder_id: string;
+  encoder_version: string;
+  encoder_category?: string | null;
+  runtime?: Record<string, unknown> | null;
+  created_at?: string | null;
+}
+
+export interface FeatureStatusResponse {
+  feature_id: string;
+  slide_id: string;
+  extraction_id: string;
+  encoder_id: string;
+  status: ProcessingStatus;
+  cache?: FeatureCacheInfo | null;
+  job?: JobInfo | null;
+}
+
+export interface InferenceResult {
+  inference_id: string;
+  status: "completed";
+  slide_id: string;
+  slide_version: string;
+  extraction_id: string;
+  task_id: string | null;
+  task_name: string | null;
+  model_id: string;
+  model_version: string;
+  model_architecture: string;
+  model_provenance: string;
+  encoder_id: string;
+  encoder_version: string;
+  encoder_category?: string | null;
+  feature_cache_id: string;
+  feature_cache_hit: boolean;
+  class_names: string[];
+  predicted_class: string;
+  predicted_index: number;
+  class_probabilities: Record<string, number>;
+  patch_count: number;
+  attention_available: boolean;
+  device: { device?: string; name?: string; fallback_reason?: string | null } & Record<string, unknown>;
+  runtime: { total_seconds?: number; mil_inference_seconds?: number } & Record<string, unknown>;
+  pipeline_version: string;
+  disclaimer: string;
+  created_at: string;
+}
+
+export interface InferenceStatusResponse {
+  inference_id: string;
+  slide_id: string;
+  model_id: string;
+  feature_id: string;
+  status: ProcessingStatus;
+  result?: InferenceResult | null;
+  job?: JobInfo | null;
+}
+
+export interface AnalysisStatusResponse {
+  slide_id: string;
+  patch_extractions: PatchExtractionSummary[];
+  feature_caches: FeatureCacheInfo[];
+  encoders: EncoderInfo[];
+  models: ModelInfo[];
+  active_jobs: JobInfo[];
+  recent_jobs: JobInfo[];
+  inference_results: InferenceResult[];
+  model_unavailable_message: string;
+}
+
+export interface ExtractionOverrides {
+  device?: "auto" | "cpu" | "cuda";
+  precision?: "auto" | "fp32" | "fp16" | "bf16";
+  batch_size?: number;
+  num_workers?: number;
+}
+
+function postJson(url: string, body: unknown): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function fetchAnalysisStatus(slideId: string): Promise<AnalysisStatusResponse> {
+  return jsonOrThrow(await fetch(`${API_BASE}/slides/${encodeURIComponent(slideId)}/analysis-status`));
+}
+
+export async function startFeatureExtraction(
+  slideId: string,
+  request: { extraction_id: string; encoder_id?: string } & ExtractionOverrides,
+): Promise<FeatureStatusResponse> {
+  return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/features/extract`, request));
+}
+
+export async function startPrediction(
+  slideId: string,
+  request: { extraction_id: string; model_id: string } & ExtractionOverrides,
+): Promise<InferenceStatusResponse> {
+  return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/predict`, request));
+}
+
+export async function fetchInference(inferenceId: string): Promise<InferenceStatusResponse> {
+  return jsonOrThrow(await fetch(`${API_BASE}/inference/${encodeURIComponent(inferenceId)}`));
+}
+
+export async function fetchJob(jobId: string): Promise<JobInfo> {
+  return jsonOrThrow(await fetch(`${API_BASE}/jobs/${encodeURIComponent(jobId)}`));
+}

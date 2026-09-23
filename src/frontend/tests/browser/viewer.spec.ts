@@ -59,4 +59,14 @@ test("viewer opens a WSI and renders real Deep Zoom tiles", async ({ page }) => 
   await page.getByTestId("wsi-canvas").click();
   await expect(page.getByTestId("coord-readout")).toBeVisible({ timeout: 5_000 });
   await expect(page.getByTestId("coord-readout")).toContainText(/img \(\d+, \d+\) px/);
+
+  // Phase 3: the AI Analysis panel reports real prerequisites honestly
+  // (no saved patch data, no encoder weights, no trained model in this setup).
+  const analysis = page.getByTestId("analysis-panel");
+  await expect(analysis.getByTestId("analysis-no-patch-data")).toBeVisible({ timeout: 10_000 });
+  await expect(analysis.getByTestId("analysis-model-unavailable")).toContainText(
+    "Model unavailable — training/checkpoint required.",
+  );
+  await expect(analysis.getByTestId("analysis-encoder-unavailable")).toBeVisible();
+  await expect(analysis.getByTestId("analysis-prediction")).toHaveCount(0);
 });

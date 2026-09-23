@@ -1,0 +1,280 @@
+"""Batched, streaming patch feature extraction with persistent caching.
+
+Pipeline for one slide::
+
+    Phase 2 manifest --> ManifestPatchDataset (on-demand read_patch)
+                     --> bounded DataLoader (batch_size x prefetch_factor)
+                     --> frozen Encoder (inference_mode, optional autocast)
+                     --> FeatureCacheWriter (incremental HDF5, atomic publish)
+
+Only ``batch_size x (num_workers x prefetch_factor + 1)`` preprocessed patches
+exist in memory at any time; embeddings are copied to CPU and written to disk
+batch by batch, so neither patch images nor the slide's embeddings accumulate
+in RAM or VRAM.
+
+CUDA out-of-memory policy (``oom_policy``):
+
+* ``split_batch`` (default) — free cached memory, split the failing batch in
+  halves and retry, down to ``min_batch_size``. No patch is ever skipped; each
+  split is counted in ``runtime.oom_events``. If a batch of ``min_batch_size``
+  still fails, extraction stops with ``ExtractionOOMError`` (and the partial
+  output is discarded). Retry with a smaller ``batch_size`` or ``device=cpu``.
+* ``fail`` — stop at the first OOM with ``ExtractionOOMError``.
+"""
+
+from __future__ import annotations
+
+import platform
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+import wsi_ai
+from wsi_ai.features.encoder import Encoder
+from wsi_ai.features.feature_store import (
+    FeatureCacheEntry,
+    FeatureCacheIdentity,
+    FeatureCacheWriter,
+    find_feature_cache,
+)
+from wsi_ai.features.patch_dataset import ManifestPatchDataset
+from wsi_ai.imaging.patch_manifest import PatchManifest
+from wsi_ai.runtime.device import is_cuda_oom, release_cuda_memory, resolve_precision
+
+ProgressCallback = Callable[[str, int, int], None]
+
+
+class StaleManifestError(RuntimeError):
+    """The slide file changed after the patch manifest was created."""
+
+
+class EmptyManifestError(ValueError):
+    """The patch manifest contains no patches."""
+
+
+class ExtractionOOMError(RuntimeError):
+    """CUDA ran out of memory and the OOM policy could not recover."""
+
+
+@dataclass(frozen=True)
+class FeatureExtractionConfig:
+    batch_size: int = 32
+    num_workers: int = 2
+    prefetch_factor: int = 2
+    pin_memory: bool | None = None  # None -> True on CUDA
+    device: str = "auto"
+    precision: str = "auto"
+    oom_policy: str = "split_batch"
+    min_batch_size: int = 1
+    multiprocessing_context: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.batch_size < 1 or self.min_batch_size < 1:
+            raise ValueError("batch_size and min_batch_size must be >= 1.")
+        if self.num_workers < 0 or self.prefetch_factor < 1:
+            raise ValueError("num_workers must be >= 0 and prefetch_factor >= 1.")
+        if self.oom_policy not in ("split_batch", "fail"):
+            raise ValueError("oom_policy must be 'split_batch' or 'fail'.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ExtractionOutcome:
+    entry: FeatureCacheEntry
+    cache_hit: bool
+
+
+def build_feature_identity(manifest: PatchManifest, encoder: Encoder) -> FeatureCacheIdentity:
+    return FeatureCacheIdentity.build(
+        manifest,
+        encoder_id=encoder.encoder_id,
+        encoder_version=encoder.encoder_version,
+        encoder_weights_sha256=encoder.weights_sha256,
+        preprocessing_fingerprint=encoder.preprocessing.fingerprint(),
+    )
+
+
+def extract_features(
+    *,
+    slide_path: str | Path,
+    current_slide_version: str,
+    manifest: PatchManifest,
+    encoder: Encoder,
+    processed_dir: Path,
+    config: FeatureExtractionConfig,
+    progress: ProgressCallback | None = None,
+    force: bool = False,
+) -> ExtractionOutcome:
+    """Extract (or reuse) embeddings for every patch in ``manifest``."""
+    if current_slide_version != manifest.slide_version:
+        raise StaleManifestError(
+            f"Slide {manifest.slide_id} changed since patch manifest {manifest.extraction_id} "
+            "was created; re-run Phase 2 patch extraction."
+        )
+    if manifest.patch_count == 0:
+        raise EmptyManifestError(f"Patch manifest {manifest.extraction_id} contains no patches.")
+
+    identity = build_feature_identity(manifest, encoder)
+    if not force:
+        hit = find_feature_cache(
+            processed_dir, identity,
+            expected_patch_count=manifest.patch_count, expected_dim=encoder.embedding_dim,
+        )
+        if hit is not None:
+            if progress:
+                progress("cache_hit", manifest.patch_count, manifest.patch_count)
+            return ExtractionOutcome(entry=hit, cache_hit=True)
+
+    autocast_dtype, precision_label = resolve_precision(config.precision, encoder.resolved_device)
+    use_cuda = encoder.resolved_device.is_cuda
+    pin_memory = use_cuda if config.pin_memory is None else config.pin_memory
+
+    dataset = ManifestPatchDataset(slide_path, manifest, encoder.preprocessing)
+    loader_kwargs: dict[str, Any] = {
+        "batch_size": config.batch_size,
+        "shuffle": False,
+        "num_workers": config.num_workers,
+        "pin_memory": pin_memory,
+        "drop_last": False,
+    }
+    if config.num_workers > 0:
+        loader_kwargs["prefetch_factor"] = config.prefetch_factor
+        loader_kwargs["persistent_workers"] = False
+        if config.multiprocessing_context:
+            loader_kwargs["multiprocessing_context"] = config.multiprocessing_context
+    loader = DataLoader(dataset, **loader_kwargs)
+
+    stats = {"oom_events": 0, "smallest_batch_used": config.batch_size}
+    total = manifest.patch_count
+    done = 0
+    if use_cuda:
+        torch.cuda.reset_peak_memory_stats(encoder.device)
+    started = time.perf_counter()
+    read_wait = 0.0
+    encode_time = 0.0
+
+    encoder_metadata = encoder.identity() | {
+        "display_name": encoder.spec.display_name,
+        "architecture": encoder.spec.architecture,
+        "license": encoder.spec.license,
+        "source": encoder.spec.source,
+    }
+    try:
+        with FeatureCacheWriter(
+            processed_dir, identity, manifest, encoder.embedding_dim, encoder_metadata
+        ) as writer:
+            if progress:
+                progress("feature_extraction", 0, total)
+            t_wait = time.perf_counter()
+            for images, rows in loader:
+                read_wait += time.perf_counter() - t_wait
+                t_enc = time.perf_counter()
+                emb = _encode_resilient(encoder, images, autocast_dtype, config, stats)
+                emb_np = emb.cpu().numpy()
+                encode_time += time.perf_counter() - t_enc
+                writer.write_batch(rows.numpy(), emb_np)
+                done += int(rows.shape[0])
+                del images, emb, emb_np
+                if progress:
+                    progress("feature_extraction", done, total)
+                t_wait = time.perf_counter()
+
+            elapsed = time.perf_counter() - started
+            runtime = {
+                "device": encoder.resolved_device.to_dict(),
+                "precision": precision_label,
+                "batch_size": config.batch_size,
+                "num_workers": config.num_workers,
+                "prefetch_factor": config.prefetch_factor if config.num_workers > 0 else None,
+                "pin_memory": pin_memory,
+                "oom_policy": config.oom_policy,
+                "oom_events": stats["oom_events"],
+                "smallest_batch_used": stats["smallest_batch_used"],
+                "patch_count": done,
+                "runtime_seconds": round(elapsed, 3),
+                "patches_per_second": round(done / elapsed, 2) if elapsed > 0 else None,
+                "main_process_wait_for_data_seconds": round(read_wait, 3),
+                "encode_seconds": round(encode_time, 3),
+                "peak_gpu_memory_allocated_bytes": (
+                    int(torch.cuda.max_memory_allocated(encoder.device)) if use_cuda else None
+                ),
+                "process_peak_rss_bytes": _peak_rss_bytes(),
+                "software": software_versions(),
+            }
+            entry = writer.commit(runtime)
+    finally:
+        del loader
+        dataset.close()
+        if use_cuda:
+            release_cuda_memory()
+    return ExtractionOutcome(entry=entry, cache_hit=False)
+
+
+def _encode_resilient(
+    encoder: Encoder,
+    batch: torch.Tensor,
+    autocast_dtype,
+    config: FeatureExtractionConfig,
+    stats: dict[str, int],
+) -> torch.Tensor:
+    try:
+        return encoder.encode_batch(batch, autocast_dtype)
+    except Exception as exc:  # noqa: BLE001 - re-raised unless it is a CUDA OOM
+        if not is_cuda_oom(exc):
+            raise
+        release_cuda_memory()
+        size = int(batch.shape[0])
+        if config.oom_policy == "fail" or size <= config.min_batch_size:
+            raise ExtractionOOMError(
+                f"CUDA out of memory encoding a batch of {size} patches "
+                f"(batch_size={config.batch_size}, precision={config.precision}, "
+                f"device={encoder.resolved_device.device}). Retry with a smaller "
+                "batch_size, precision=fp16, or device=cpu."
+            ) from exc
+        stats["oom_events"] += 1
+        half = size // 2
+        stats["smallest_batch_used"] = min(stats["smallest_batch_used"], half)
+        first = _encode_resilient(encoder, batch[:half], autocast_dtype, config, stats).cpu()
+        second = _encode_resilient(encoder, batch[half:], autocast_dtype, config, stats).cpu()
+        return torch.cat([first, second], dim=0)
+
+
+def software_versions() -> dict[str, str | None]:
+    import torchvision
+
+    try:
+        import openslide
+
+        openslide_version = getattr(openslide, "__version__", None)
+        library_version = getattr(openslide, "__library_version__", None)
+    except Exception:  # pragma: no cover
+        openslide_version = library_version = None
+    return {
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "torchvision": torchvision.__version__,
+        "cuda_runtime": torch.version.cuda,
+        "numpy": np.__version__,
+        "openslide_python": openslide_version,
+        "openslide_library": library_version,
+        "wsi_ai": wsi_ai.__version__,
+    }
+
+
+def _peak_rss_bytes() -> int | None:
+    try:
+        import resource  # POSIX only
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    except Exception:  # pragma: no cover
+        return None
+    # Linux reports KiB, macOS reports bytes.
+    return int(peak if platform.system() == "Darwin" else peak * 1024)

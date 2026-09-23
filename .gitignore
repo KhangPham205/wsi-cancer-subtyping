@@ -226,6 +226,10 @@ data/raw/*
 !data/raw/README.txt
 data/processed/
 data/cache/
+# Phase 3: encoder weights, trained checkpoints, job store, experiment runs
+data/models/
+data/jobs/
+experiments/runs/
 *.tiles/
 .dzi_cache/
 

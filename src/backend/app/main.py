@@ -1,4 +1,4 @@
-"""FastAPI application factory and lifespan for the Phase 1 WSI viewer backend."""
+"""FastAPI application factory and lifespan for the WSI backend."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import slides, tiles, tissue, patches
+from app.api.routes import analysis, slides, tiles, tissue, patches
 from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
@@ -16,6 +16,9 @@ from app.services.slide_registry import SlideRegistry
 from app.services.tile_service import TileService
 from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
+from app.services.analysis_service import AnalysisService
+from app.services.job_service import JobService
+from wsi_ai.workers.job_store import JobStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -55,13 +58,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.tissue_service = tissue_service
         app.state.patch_service = patch_service
 
+        # Phase 3: AI jobs run in separate worker processes; the API only
+        # validates, enqueues, and reports status.
+        jobs_dir = settings.resolved_jobs_dir
+        job_service = JobService(
+            JobStore(jobs_dir / "jobs.sqlite3"),
+            jobs_dir / "logs",
+            max_concurrent=settings.ai_max_concurrent_jobs,
+        )
+        app.state.job_service = job_service
+        app.state.analysis_service = AnalysisService(settings, registry, job_service)
+        if settings.ai_worker_enabled:
+            job_service.start()
+
         logger.info("WSI data dir: %s", data_dir)
         logger.info("WSI processed dir: %s", processed_dir)
         logger.info("OpenSlide handles pool: %d", settings.max_open_slides)
-        yield
-        manager.close_all()
+        logger.info("Model registry: %s", settings.resolved_models_dir)
+        try:
+            yield
+        finally:
+            job_service.stop()
+            manager.close_all()
 
-    app = FastAPI(title="WSI Viewer API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="WSI Viewer API", version="0.3.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -73,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tiles.router, prefix="/api")
     app.include_router(tissue.router, prefix="/api")
     app.include_router(patches.router, prefix="/api")
+    app.include_router(analysis.router, prefix="/api")
     register_exception_handlers(app)
     return app
 

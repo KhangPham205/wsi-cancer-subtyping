@@ -1,56 +1,43 @@
 # wsi-cancer-subtyping
 
-Deep learning-based cancer subtyping from histopathological whole-slide images using multiple instance learning, with a focus on efficient image processing and interpretable predictions.
+Cancer subtyping from histopathological whole-slide images (WSI) with multiple
+instance learning — a university medical-image-processing software project.
 
----
+## Status (2026-09-23)
 
-## Phase 1 — WSI Viewer
+| Phase | Status |
+|-------|--------|
+| 1 — WSI Viewer (OpenSlide + Deep Zoom + OpenSeadragon) | ✅ implemented |
+| 2 — Image processing (tissue detection, ROI, patch manifests) | ✅ implemented |
+| 3 — Feature extraction, ABMIL training, WSI-level inference | ✅ engineering implemented and verified on a real SVS · ⛔ real supervised training blocked (no labeled dataset; no trained checkpoint) |
+| 4 — Visualization & evaluation · 5 — Performance & packaging · 6 — Data management & usability | future |
 
-A local-first web app that opens genuine pyramidal whole-slide images (.svs,
-.tif, .tiff) directly from the backend filesystem and displays them with
-smooth pan/zoom in the browser. **No AI models, training, or inference** —
-this phase establishes the WSI viewing infrastructure only.
+The app never shows invented predictions: without a trained checkpoint it
+reports "Model unavailable — training/checkpoint required." The bundled
+encoder is an ImageNet-pretrained engineering baseline, not a pathology
+foundation model.
 
-**Stack:** FastAPI + OpenSlide + DeepZoom + Pillow + Pydantic (backend);
-React + TypeScript + Vite + OpenSeadragon (frontend).
-
-### Quick start
+## Quick start
 
 ```bash
-# Backend
 cd src/backend
-python -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"
-uvicorn app.main:app --reload          # http://localhost:8000
+python -m venv .venv
+.venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
+.venv/bin/python -m wsi_ai.features.weights download \
+    --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders   # optional, for AI features
+.venv/bin/uvicorn app.main:app --reload                                    # http://localhost:8000
 
-# Frontend (separate terminal)
-cd src/frontend
-npm install && npm run dev             # http://localhost:5173
+cd src/frontend && npm install && npm run dev                              # http://localhost:5173
 ```
 
-Place WSI files in `data/raw/` and open http://localhost:5173.
+Place WSI files (`.svs`, `.tif`, `.tiff`) in `data/raw/`.
 
-### API
+## Documentation
 
-| Endpoint | Description |
-|----------|-------------|
-| `GET /api/health` | Liveness probe |
-| `GET /api/slides` | List slide summaries |
-| `GET /api/slides/{id}` | Slide metadata (dimensions, levels, mpp) |
-| `GET /api/slides/{id}/slide.dzi` | Deep Zoom XML descriptor |
-| `GET /api/slides/{id}/slide_files/{L}/{C}_{R}.jpeg` | Tile JPEG (OpenSeadragon-compatible) |
-
-### Tests
-
-```bash
-cd src/backend && pytest                    # 28 passed, 2 skipped
-cd src/frontend && npx vitest run           # 10 passed
-cd src/frontend && npx playwright test      # 1 passed (browser integration)
-```
-
-### Documentation
-
-- **[docs/phase1-viewer.md](docs/phase1-viewer.md)** — design decisions, API
-  contract, coordinate conventions, test limitations, performance.
-- **[.env.example](.env.example)** — backend configuration template.
-- **[perf_results/phase1.json](perf_results/phase1.json)** — performance measurements.
+- [`AGENTS.md`](AGENTS.md) — entry point for contributors and AI agents
+- [`docs/PLAN.md`](docs/PLAN.md) — roadmap and phase status · [`docs/TODO.md`](docs/TODO.md) — task status
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flows, API
+- [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md) — setup, configuration, tests, troubleshooting
+- [`docs/DECISIONS.md`](docs/DECISIONS.md) — architectural decisions
+- [`experiments/README.md`](experiments/README.md) — preparing features, training, registering models
+- Phase reports: [`phase1-viewer.md`](docs/phase1-viewer.md), [`phase2-report.md`](docs/phase2-report.md), [`phase3-report.md`](docs/phase3-report.md)

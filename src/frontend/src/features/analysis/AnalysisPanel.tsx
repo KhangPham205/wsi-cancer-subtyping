@@ -1,0 +1,384 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  fetchAnalysisStatus,
+  startFeatureExtraction,
+  startPrediction,
+} from "../../services/api";
+import type {
+  AnalysisStatusResponse,
+  InferenceResult,
+  JobInfo,
+  ModelInfo,
+  PatchExtractionSummary,
+} from "../../services/api";
+
+interface AnalysisPanelProps {
+  slideId: string | null;
+  /** Incremented by the parent when Phase 2 persists a new patch manifest. */
+  refreshKey?: number;
+}
+
+const POLL_MS = 1000;
+
+/**
+ * Phase 3 AI Analysis workspace.
+ *
+ * Shows only real backend state: saved Phase 2 patch data, feature caches,
+ * available trained checkpoints, background job progress (actual stage and
+ * patch counts), and model-generated predictions. When a prerequisite is
+ * missing it shows an explicit unavailable state — never an example result.
+ */
+export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
+  const [status, setStatus] = useState<AnalysisStatusResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [extractionId, setExtractionId] = useState<string | null>(null);
+  const [modelId, setModelId] = useState<string | null>(null);
+  const [trackedJobIds, setTrackedJobIds] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [tick, setTick] = useState(0);
+
+  // Reset per-slide selections.
+  useEffect(() => {
+    setStatus(null);
+    setExtractionId(null);
+    setModelId(null);
+    setTrackedJobIds([]);
+    setActionError(null);
+    setLoadError(null);
+  }, [slideId]);
+
+  // Load (and re-load) the aggregated analysis status.
+  useEffect(() => {
+    if (!slideId) return;
+    let cancelled = false;
+    fetchAnalysisStatus(slideId)
+      .then((s) => {
+        if (!cancelled) {
+          setStatus(s);
+          setLoadError(null);
+        }
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setLoadError(e instanceof Error ? e.message : "Failed to load analysis status.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slideId, refreshKey, tick]);
+
+  // Poll while background jobs are active.
+  const hasActiveJobs = (status?.active_jobs.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const t = setInterval(() => setTick((x) => x + 1), POLL_MS);
+    return () => clearInterval(t);
+  }, [hasActiveJobs]);
+
+  const extractions = status?.patch_extractions ?? [];
+  const selectedExtraction: PatchExtractionSummary | null =
+    extractions.find((e) => e.extraction_id === extractionId) ??
+    extractions.find((e) => e.status === "ready") ??
+    null;
+  const encoder = status?.encoders[0] ?? null;
+  const availableModels: ModelInfo[] = useMemo(
+    () => (status?.models ?? []).filter((m) => m.status === "available"),
+    [status],
+  );
+  const invalidModels = (status?.models ?? []).filter((m) => m.status === "invalid");
+  const selectedModel = availableModels.find((m) => m.model_id === modelId) ?? availableModels[0] ?? null;
+
+  const featureCache =
+    status?.feature_caches.find(
+      (f) => f.extraction_id === selectedExtraction?.extraction_id && f.encoder_id === encoder?.encoder_id,
+    ) ?? null;
+  const activeFeatureJob = status?.active_jobs.find((j) => j.job_type === "feature_extraction") ?? null;
+  const activeInferenceJob = status?.active_jobs.find((j) => j.job_type === "inference") ?? null;
+  const failedJob =
+    status?.recent_jobs.find((j) => trackedJobIds.includes(j.job_id) && j.status === "failed") ?? null;
+  const result: InferenceResult | null =
+    status?.inference_results.find(
+      (r) => r.model_id === selectedModel?.model_id && r.extraction_id === selectedExtraction?.extraction_id,
+    ) ?? null;
+
+  const extractionReady = selectedExtraction?.status === "ready";
+  const encoderReady = encoder?.available === true;
+
+  const handleExtractFeatures = useCallback(async () => {
+    if (!slideId || !selectedExtraction || !encoder) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await startFeatureExtraction(slideId, {
+        extraction_id: selectedExtraction.extraction_id,
+        encoder_id: encoder.encoder_id,
+      });
+      if (res.job) setTrackedJobIds((ids) => [...ids, res.job!.job_id]);
+      setTick((x) => x + 1);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Feature extraction request failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  }, [slideId, selectedExtraction, encoder]);
+
+  const handlePredict = useCallback(async () => {
+    if (!slideId || !selectedExtraction || !selectedModel) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await startPrediction(slideId, {
+        extraction_id: selectedExtraction.extraction_id,
+        model_id: selectedModel.model_id,
+      });
+      if (res.job) setTrackedJobIds((ids) => [...ids, res.job!.job_id]);
+      setTick((x) => x + 1);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Prediction request failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  }, [slideId, selectedExtraction, selectedModel]);
+
+  if (!slideId) {
+    return (
+      <aside className="analysis-panel" data-testid="analysis-panel">
+        <h2>AI Analysis</h2>
+        <p className="muted">Select a slide.</p>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="analysis-panel" data-testid="analysis-panel">
+      <h2>AI Analysis</h2>
+      {loadError && <p className="error" data-testid="analysis-load-error">{loadError}</p>}
+      {!status && !loadError && <p className="muted">Loading analysis status…</p>}
+
+      {status && (
+        <>
+          {/* ---- Phase 2 patch data ---- */}
+          <section className="processing-section">
+            <h3>Patch data (Phase 2)</h3>
+            {extractions.length === 0 ? (
+              <p className="muted" data-testid="analysis-no-patch-data">
+                No saved patch data. Run Processing → “Extract &amp; Save” first.
+              </p>
+            ) : (
+              <>
+                <select
+                  className="analysis-select"
+                  value={selectedExtraction?.extraction_id ?? ""}
+                  onChange={(e) => setExtractionId(e.target.value)}
+                  data-testid="analysis-extraction-select"
+                >
+                  {extractions.map((e) => (
+                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"}>
+                      {e.extraction_id} · {e.patch_count} patches · {e.status}
+                    </option>
+                  ))}
+                </select>
+                {selectedExtraction ? (
+                  <p className="processing-stat" data-testid="analysis-patch-ready">
+                    Patch data ready: {selectedExtraction.patch_count} patches ·{" "}
+                    {describePatchConfig(selectedExtraction)}
+                  </p>
+                ) : (
+                  <p className="error">No usable patch data: saved manifests are stale or empty. Re-run Phase 2.</p>
+                )}
+              </>
+            )}
+          </section>
+
+          {/* ---- Features ---- */}
+          <section className="processing-section">
+            <h3>Features</h3>
+            {encoder && (
+              <p className="processing-stat">
+                Encoder: {encoder.display_name}{" "}
+                <span className="analysis-badge" title={encoder.source}>{encoder.category}</span>
+              </p>
+            )}
+            {encoder && !encoderReady && (
+              <p className="error" data-testid="analysis-encoder-unavailable">
+                Encoder unavailable: {encoder.unavailable_reason}
+              </p>
+            )}
+            {activeFeatureJob ? (
+              <JobProgress job={activeFeatureJob} label="Feature extraction running" testId="analysis-feature-running" />
+            ) : featureCache ? (
+              <div data-testid="analysis-features-ready">
+                <p className="processing-stat">
+                  Features ready: {featureCache.patch_count} × {featureCache.embedding_dim}
+                </p>
+                <p className="processing-stat muted">
+                  <code>{featureCache.feature_id}</code> {describeRuntime(featureCache.runtime)}
+                </p>
+              </div>
+            ) : (
+              selectedExtraction && (
+                <p className="muted" data-testid="analysis-features-missing">Features not extracted.</p>
+              )
+            )}
+            {!featureCache && !activeFeatureJob && (
+              <button
+                className="processing-btn"
+                onClick={handleExtractFeatures}
+                disabled={submitting || !extractionReady || !encoderReady}
+                data-testid="analysis-extract-features"
+              >
+                Extract features
+              </button>
+            )}
+          </section>
+
+          {/* ---- Model & prediction ---- */}
+          <section className="processing-section">
+            <h3>Slide-level prediction</h3>
+            {availableModels.length === 0 ? (
+              <p className="analysis-unavailable" data-testid="analysis-model-unavailable">
+                {status.model_unavailable_message}
+              </p>
+            ) : (
+              <>
+                <select
+                  className="analysis-select"
+                  value={selectedModel?.model_id ?? ""}
+                  onChange={(e) => setModelId(e.target.value)}
+                  data-testid="analysis-model-select"
+                >
+                  {availableModels.map((m) => (
+                    <option key={m.model_id} value={m.model_id}>
+                      {m.model_id} · {m.task_name ?? m.task_id} ({m.class_names.length} classes)
+                    </option>
+                  ))}
+                </select>
+                {selectedModel?.provenance === "synthetic_test_fixture" && (
+                  <p className="error" data-testid="analysis-synthetic-model">
+                    Synthetic test fixture — not a trained classifier; outputs are meaningless.
+                  </p>
+                )}
+                {activeInferenceJob ? (
+                  <JobProgress job={activeInferenceJob} label="Inference running" testId="analysis-inference-running" />
+                ) : (
+                  <button
+                    className="processing-btn"
+                    onClick={handlePredict}
+                    disabled={submitting || !extractionReady || !encoderReady || !selectedModel}
+                    data-testid="analysis-predict"
+                  >
+                    {result ? "Re-run prediction" : "Run prediction"}
+                  </button>
+                )}
+              </>
+            )}
+            {invalidModels.length > 0 && (
+              <details className="analysis-details">
+                <summary>{invalidModels.length} invalid checkpoint(s)</summary>
+                <ul>
+                  {invalidModels.map((m) => (
+                    <li key={m.model_id}>
+                      <code>{m.model_id}</code>: {m.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {result && <PredictionView result={result} />}
+          </section>
+
+          {failedJob && (
+            <p className="error" data-testid="analysis-job-failed">
+              Processing failed [{failedJob.error_code}]: {failedJob.error_message}
+            </p>
+          )}
+          {actionError && <p className="error" data-testid="analysis-action-error">{actionError}</p>}
+        </>
+      )}
+    </aside>
+  );
+}
+
+function JobProgress({ job, label, testId }: { job: JobInfo; label: string; testId: string }) {
+  const done = job.progress_done ?? 0;
+  const total = job.progress_total ?? 0;
+  const pct = total > 0 ? Math.min(100, (100 * done) / total) : null;
+  return (
+    <div className="analysis-job" data-testid={testId}>
+      <p className="processing-stat">
+        {label} — {job.status}
+        {job.stage ? ` · ${job.stage}` : ""}
+        {total > 0 ? ` · ${done} / ${total} patches` : ""}
+      </p>
+      {pct !== null && (
+        <div className="analysis-progress" aria-label={`${done} of ${total} patches`}>
+          <div className="analysis-progress__fill" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PredictionView({ result }: { result: InferenceResult }) {
+  return (
+    <div className="analysis-result" data-testid="analysis-prediction">
+      <p className="analysis-result__class">
+        Predicted class: <strong data-testid="analysis-predicted-class">{result.predicted_class}</strong>
+      </p>
+      <ul className="analysis-probs">
+        {result.class_names.map((name) => {
+          const p = result.class_probabilities[name] ?? 0;
+          return (
+            <li key={name} className={name === result.predicted_class ? "analysis-probs__top" : undefined}>
+              <span className="analysis-probs__name">{name}</span>
+              <span className="analysis-probs__bar">
+                <span style={{ width: `${(p * 100).toFixed(1)}%` }} />
+              </span>
+              <span className="analysis-probs__value">{(p * 100).toFixed(1)}%</span>
+            </li>
+          );
+        })}
+      </ul>
+      <dl className="metadata-grid analysis-meta">
+        <dt>Task</dt>
+        <dd>{result.task_name ?? result.task_id}</dd>
+        <dt>Model</dt>
+        <dd>
+          {result.model_id} v{result.model_version} ({result.model_architecture})
+        </dd>
+        <dt>Provenance</dt>
+        <dd>{result.model_provenance}</dd>
+        <dt>Encoder</dt>
+        <dd>
+          {result.encoder_id} {result.encoder_category ? `· ${result.encoder_category}` : ""}
+        </dd>
+        <dt>Patches</dt>
+        <dd>{result.patch_count}</dd>
+        <dt>Device</dt>
+        <dd>{result.device.name ?? result.device.device}</dd>
+        <dt>Runtime</dt>
+        <dd>{result.runtime.total_seconds != null ? `${result.runtime.total_seconds.toFixed(2)} s` : "n/a"}</dd>
+        <dt>Features</dt>
+        <dd>
+          <code>{result.feature_cache_id}</code> {result.feature_cache_hit ? "(cached)" : "(extracted)"}
+        </dd>
+      </dl>
+      <p className="muted analysis-disclaimer">{result.disclaimer}</p>
+    </div>
+  );
+}
+
+function describePatchConfig(e: PatchExtractionSummary): string {
+  const c = e.extraction_config as Record<string, unknown>;
+  const size = `${c.output_width}×${c.output_height}px`;
+  if (c.resolution_mode === "target_mpp") return `${size} @ ${c.target_mpp_x} µm/px`;
+  return `${size} @ native level ${e.native_level} (downsample ${e.native_level_downsample.toFixed(2)})`;
+}
+
+function describeRuntime(runtime: Record<string, unknown> | null | undefined): string {
+  if (!runtime) return "";
+  const device = runtime.device as { device?: string } | undefined;
+  const secs = runtime.runtime_seconds as number | undefined;
+  const parts = [device?.device, runtime.precision as string | undefined, secs != null ? `${secs.toFixed(1)} s` : null];
+  return parts.filter(Boolean).join(" · ");
+}

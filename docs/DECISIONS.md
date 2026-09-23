@@ -209,7 +209,9 @@ requires sub-native-level extraction (upsampling).
 
 **Decision:** Persistent patch extraction writes patch coordinates to HDF5
 (`patches.h5`) and a human-readable JSON manifest (`patch_manifest.json`) under
-`data/processed/{slide_id}/patches/{extraction_id}/`.
+`data/processed/{slide_id}/{extraction_id}/`. Since Phase 3 the reader/writer
+lives in `wsi_ai/imaging/patch_manifest.py` (shared by backend, worker, and
+experiments) and publishes atomically (temp dir + rename).
 
 **Rationale:** HDF5 is efficient for large coordinate arrays and integrates with
 downstream ML pipelines. JSON manifest provides human-inspectable metadata
@@ -223,8 +225,123 @@ consumers require a different format (e.g., Parquet, Zarr).
 
 ---
 
+## Decisions for Phase 3 (accepted)
+
+## ADR-17: Extend `wsi_ai`; the API process never imports PyTorch
+
+**Decision:** Phase 3 code lives in the existing `wsi_ai` package (`features/`,
+`models/`, `tasks/`, `training/`, `evaluation/`, `inference/`, `workers/`).
+Modules the FastAPI process needs (`encoder_specs`, `feature_store`,
+`checkpoint` contract, `model_registry`, `inference/results`, `job_store`) are
+torch-free; PyTorch is an optional extra (`wsi-ai[ml]`) used only by worker
+processes and experiments. A backend test asserts `torch` is never imported.
+
+**Rationale:** One implementation shared by training and inference; the tile
+server stays small and fast.
+
+**Revisit if:** the API needs GPU work directly (it should not).
+
+## ADR-18: ImageNet ResNet-50 (truncated) as the engineering baseline encoder
+
+**Decision:** The only registered encoder is `resnet50_trunc_imagenet`:
+torchvision `IMAGENET1K_V1` ResNet-50, conv1..layer3 + global average pooling
+(1024-d), ImageNet normalization, Phase 2 patch size used as is. It is labelled
+everywhere as an **ImageNet-pretrained engineering baseline**, not a pathology
+foundation model. Weights are installed explicitly
+(`python -m wsi_ai.features.weights download ...`, SHA-256 prefix checked);
+the loader never downloads.
+
+**Rationale (audit 2026-09-23):** no pathology weights were available locally;
+UNI requires gated HF access + CC-BY-NC-ND acceptance; Phikon uses a custom
+license; Midnight (MIT) is ViT-g (1.1B params), too large for the 4 GB GPU.
+torchvision weights are public, BSD-3, and small.
+
+**Revisit if:** a pathology encoder with compatible license and access is
+approved — add an `EncoderSpec`; feature identities keep caches separate.
+
+## ADR-19: Feature cache identity and integrity
+
+**Decision:** `feature_id` hashes slide ID + file version, Phase 2 manifest ID
++ content fingerprint (patch geometry + extraction config), encoder
+ID/version, encoder weights SHA-256, preprocessing fingerprint, and feature
+algorithm version. Runtime settings (device, batch size, workers,
+fp16/fp32 autocast) are recorded but excluded. Embeddings (float32, HDF5,
+preallocated and chunked) are written batch by batch into a temp directory
+under an exclusive `flock`, verified (all rows written, finite values, row i ==
+manifest row i) and published by rename.
+
+**Rationale:** Never reuse embeddings across encoders or patch sets; never
+expose partial caches; keep precision a runtime choice (fp16 vs fp32 cosine
+similarity > 0.999 measured).
+
+**Revisit if:** precision-sensitive encoders require precision in the identity.
+
+## ADR-20: ABMIL baseline with exact chunked inference
+
+**Decision:** The MIL baseline is gated-attention ABMIL (Ilse et al., 2018) with
+a linear multi-class head, one variable-size bag per step. Inference always
+uses the full bag; large bags use an exact two-pass chunked softmax pooling
+(tested equal to unchunked). Training may subsample at most
+`max_instances_train` patches per bag with a seeded generator. Not CLAM.
+
+**Rationale:** Simple, well-understood, deterministic at inference.
+
+**Revisit if:** the baseline is validated on real data and a comparison is
+planned (Phase 4+).
+
+## ADR-21: Local worker processes + SQLite job store
+
+**Decision:** Feature extraction and inference run as separate OS processes
+(`python -m wsi_ai.workers.analysis_worker`) launched by a dispatcher thread in
+the backend; job state lives in SQLite (WAL). Max concurrent workers = 1 by
+default. Workers own their OpenSlide handles, model, and CUDA context. On
+startup, `running` jobs with dead workers are marked `failed/interrupted`; on
+shutdown, running workers are terminated and marked failed. Duplicate
+requests return the active job (dedup key = feature_id / inference_id).
+
+**Rationale:** Keeps the event loop and tile serving unaffected (measured:
+tile p95 11.4 → 17.6 ms during a real extraction) without Redis/Celery.
+
+**Revisit if:** multi-user or multi-GPU operation is required.
+
+## ADR-22: Trusted checkpoint registry and safe loading
+
+**Decision:** Checkpoints are directories `<models_dir>/<model_id>/` with
+`checkpoint.json` (task, label mapping, architecture/config, embedding dim,
+encoder identity, patch definition, training provenance, software versions,
+weights SHA-256) and `model_weights.pt` (state_dict). Loading validates the
+contract, verifies the SHA-256, and uses `torch.load(weights_only=True)`. The
+API accepts only a `model_id` (pattern + confinement checks). Checkpoints are
+promoted deliberately with `experiments/register_model.py`, which never
+overwrites. `provenance: synthetic_test_fixture` checkpoints are hidden and
+refused unless `WSI_ALLOW_SYNTHETIC_MODELS` is set (tests only).
+
+**Rationale:** No arbitrary deserialization, no fake predictions.
+
+## ADR-23: Explicit task and label contracts; patient-grouped splits
+
+**Decision:** Every experiment uses a `TaskConfig` (task_id, label_mapping 0..C-1,
+prediction unit, grouping, label_source) and a validated CSV (`slide_id`,
+`slide_ref`, `patient_id`, `class_label`[, `split`]). Unknown/empty labels are
+errors, never inferred. Splits keep all slides of a patient in one partition
+(or use a predefined split, still leakage-checked). The validation set selects
+checkpoints and early-stops; the test set is evaluated once. Real training
+requires a documented `label_source`.
+
+**Rationale:** Prevent leakage, fabricated labels, and optimistic metrics.
+
+## ADR-24: Deterministic inference IDs; honest unavailable states
+
+**Decision:** `inference_id` = hash(feature_id, model_id, model weights SHA-256,
+pipeline version); results (`result.json` + `attention.h5`) are stored per
+slide and reused. With no trained checkpoint, the API returns
+`model_unavailable` ("Model unavailable — training/checkpoint required.") and
+the UI shows that state — never an example distribution.
+
+---
+
 ## Not yet decided
 
-- MIL model architecture and feature encoder — Phase 3 design.
+- Pathology foundation-model encoder (license/access) — after Phase 3 review.
 - Evaluation protocol and ground truth annotation — Phase 4 prerequisite.
 - Deployment target (container, bare metal, cloud) — Phase 5.

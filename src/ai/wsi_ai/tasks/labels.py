@@ -1,0 +1,218 @@
+"""Validated labeled-dataset manifest (CSV).
+
+Each supervised sample links an opaque ``slide_id`` to its registered file
+reference and to an explicit ``class_label``. Labels are never inferred from
+slide appearance, folder names, or filenames: a row without a valid label is a
+validation error, not an implicit class.
+
+Required columns
+----------------
+slide_id      Opaque slide ID (``slide_`` + 16 hex chars), as produced by the
+              slide registry for ``slide_ref``.
+slide_ref     Path of the slide file relative to the slide data root.
+class_label   Class name; must be a key of the task's ``label_mapping``.
+patient_id    Required when the task groups by patient (the default).
+
+Optional columns
+----------------
+split         ``train`` / ``val`` / ``test`` for a predefined (e.g. official)
+              split. Any other column is preserved as metadata.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from wsi_ai.slide_identity import compute_slide_id, is_valid_slide_id
+from wsi_ai.tasks.task_config import GroupingStrategy, PredictionUnit, TaskConfig
+
+REQUIRED_COLUMNS = ("slide_id", "slide_ref", "class_label")
+VALID_SPLITS = ("train", "val", "test")
+
+
+class LabelValidationError(ValueError):
+    """The labeled dataset manifest failed validation."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = errors
+        preview = "; ".join(errors[:10])
+        more = f" (+{len(errors) - 10} more)" if len(errors) > 10 else ""
+        super().__init__(f"Labeled dataset is invalid: {preview}{more}")
+
+
+@dataclass(frozen=True)
+class LabeledSample:
+    slide_id: str
+    slide_ref: str
+    class_label: str
+    label_index: int
+    patient_id: str | None = None
+    split: str | None = None
+    extra: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class LabeledDataset:
+    task: TaskConfig
+    samples: list[LabeledSample]
+    source_name: str
+    sha256: str
+    warnings: list[str] = field(default_factory=list)
+
+    def group_id(self, sample: LabeledSample) -> str:
+        """Leakage-prevention group: the patient, or the slide when documented."""
+        if self.task.grouping == GroupingStrategy.PATIENT:
+            assert sample.patient_id is not None
+            return sample.patient_id
+        return sample.slide_id
+
+    def by_slide_id(self) -> dict[str, LabeledSample]:
+        return {s.slide_id: s for s in self.samples}
+
+    def class_counts(self, slide_ids: list[str] | None = None) -> dict[str, int]:
+        wanted = set(slide_ids) if slide_ids is not None else None
+        counts = Counter(s.class_label for s in self.samples if wanted is None or s.slide_id in wanted)
+        return {name: counts.get(name, 0) for name in self.task.class_names}
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "source": self.source_name,
+            "sha256": self.sha256,
+            "num_slides": len(self.samples),
+            "num_groups": len({self.group_id(s) for s in self.samples}),
+            "grouping": self.task.grouping.value,
+            "class_counts": self.class_counts(),
+            "warnings": list(self.warnings),
+        }
+
+
+def load_labeled_dataset(
+    csv_path: str | Path,
+    task: TaskConfig,
+    *,
+    data_dir: Path | None = None,
+    require_files: bool = False,
+) -> LabeledDataset:
+    """Load and validate a labeled dataset CSV against ``task``.
+
+    If ``data_dir`` is given, each ``slide_id`` must equal the registry ID
+    derived from ``slide_ref`` (proving the sample links to that file). With
+    ``require_files`` the referenced file must also exist.
+    """
+    csv_path = Path(csv_path)
+    raw = csv_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    rows = list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
+    columns = set(rows[0].keys()) if rows else set()
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not rows:
+        raise LabelValidationError(["Dataset manifest has no rows."])
+
+    need = list(REQUIRED_COLUMNS)
+    if task.grouping == GroupingStrategy.PATIENT:
+        need.append("patient_id")
+    missing_cols = [c for c in need if c not in columns]
+    if missing_cols:
+        raise LabelValidationError([f"Missing required columns: {missing_cols}."])
+
+    samples: list[LabeledSample] = []
+    seen_ids: dict[str, int] = {}
+    seen_refs: dict[str, int] = {}
+    known_cols = set(REQUIRED_COLUMNS) | {"patient_id", "split"}
+
+    for line_no, row in enumerate(rows, start=2):  # header is line 1
+        where = f"line {line_no}"
+        slide_id = (row.get("slide_id") or "").strip()
+        slide_ref = (row.get("slide_ref") or "").strip()
+        label = (row.get("class_label") or "").strip()
+        patient = (row.get("patient_id") or "").strip() or None
+        split = (row.get("split") or "").strip().lower() or None
+
+        if not is_valid_slide_id(slide_id):
+            errors.append(f"{where}: invalid slide_id {slide_id!r}.")
+        if not slide_ref:
+            errors.append(f"{where}: empty slide_ref.")
+        else:
+            ref = PurePosixPath(slide_ref)
+            if ref.is_absolute() or ".." in ref.parts or "\\" in slide_ref:
+                errors.append(f"{where}: slide_ref must be a relative path inside the data root.")
+        if not label:
+            errors.append(f"{where}: missing class_label (unlabeled slides are not allowed).")
+        elif label not in task.label_mapping:
+            errors.append(
+                f"{where}: class_label {label!r} is not in label_mapping {sorted(task.label_mapping)}."
+            )
+        if task.grouping == GroupingStrategy.PATIENT and not patient:
+            errors.append(f"{where}: missing patient_id (task groups by patient).")
+        if split is not None and split not in VALID_SPLITS:
+            errors.append(f"{where}: split must be one of {VALID_SPLITS}, got {split!r}.")
+
+        if slide_id in seen_ids:
+            errors.append(f"{where}: duplicate slide_id {slide_id} (first at line {seen_ids[slide_id]}).")
+        seen_ids.setdefault(slide_id, line_no)
+        if slide_ref in seen_refs:
+            errors.append(f"{where}: duplicate slide_ref (first at line {seen_refs[slide_ref]}).")
+        seen_refs.setdefault(slide_ref, line_no)
+
+        if data_dir is not None and slide_ref and is_valid_slide_id(slide_id):
+            try:
+                expected = compute_slide_id(PurePosixPath(slide_ref))
+            except ValueError:
+                expected = None
+            if expected != slide_id:
+                errors.append(f"{where}: slide_id does not match the registry ID of slide_ref.")
+            if require_files and not (data_dir / slide_ref).is_file():
+                errors.append(f"{where}: referenced slide file does not exist.")
+
+        if label in task.label_mapping:
+            samples.append(
+                LabeledSample(
+                    slide_id=slide_id,
+                    slide_ref=slide_ref,
+                    class_label=label,
+                    label_index=task.label_mapping[label],
+                    patient_id=patient,
+                    split=split,
+                    extra={k: v for k, v in row.items() if k not in known_cols and k is not None},
+                )
+            )
+
+    # Patient-level label consistency.
+    if task.grouping == GroupingStrategy.PATIENT:
+        labels_by_patient: dict[str, set[str]] = defaultdict(set)
+        for s in samples:
+            if s.patient_id:
+                labels_by_patient[s.patient_id].add(s.class_label)
+        conflicting = sorted(p for p, labels in labels_by_patient.items() if len(labels) > 1)
+        if conflicting:
+            msg = f"{len(conflicting)} patient(s) have slides with different labels: {conflicting[:5]}"
+            if task.prediction_unit == PredictionUnit.PATIENT:
+                errors.append(msg + " (not allowed for patient-level prediction).")
+            else:
+                warnings.append(msg + ".")
+
+    if errors:
+        raise LabelValidationError(errors)
+
+    counts = Counter(s.class_label for s in samples)
+    empty = [c for c in task.class_names if counts.get(c, 0) == 0]
+    if empty:
+        warnings.append(f"Classes with no samples: {empty}.")
+    small = [c for c in task.class_names if 0 < counts.get(c, 0) < 10]
+    if small:
+        warnings.append(f"Classes with fewer than 10 slides (small-sample risk): {small}.")
+
+    return LabeledDataset(
+        task=task,
+        samples=samples,
+        source_name=csv_path.name,
+        sha256=sha,
+        warnings=warnings,
+    )

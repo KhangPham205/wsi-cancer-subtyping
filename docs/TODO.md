@@ -1,6 +1,7 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
+> Last updated: 2026-09-23.
 > Mark `[x]` only when verified. See `docs/PLAN.md` for roadmap.
 
 ## Phase 1 — Completed (verified 2026-09-20)
@@ -26,9 +27,9 @@
 
 ## Phase 1 — Remaining limitations
 
-- [ ] **Real .svs integration tests.** `tests/test_integration_real_svs.py` has 2
-      skipped tests. Place a genuine `.svs` in `data/raw/` to exercise them.
-      Real-SVS validation has not been performed.
+- [x] **Real .svs integration tests.** Fixed the test's data path (it pointed at
+      `src/data/raw`) and its namespaced-DZI assertion; 2 tests pass on CMU-1.svs
+      (2026-09-23).
 - [ ] **Performance on real WSI.** Measured only on synthetic 4096×4096 TIFF.
       Large real SVS (>10 GB) behavior under sustained load is unverified.
 
@@ -75,6 +76,44 @@ Dependency-ordered. Does not assume 40× or equate pyramid level with magnificat
       2 skipped; real SVS integration 7 passed against CMU-1.svs.
 - [x] Verify mask overlay alignment with viewer (real SVS integration tests).
 
-## Phase 3–5 — Future milestones (see `docs/PLAN.md`)
+### Phase 2 — compatibility fixes made during Phase 3 (2026-09-23)
+- [x] Manifest writer moved to `wsi_ai/imaging/patch_manifest.py` (same format,
+      atomic publish) + reader; backend delegates to it.
+- [x] Thumbnail/mask-ID/slide-ID helpers shared from `wsi_ai` (no duplicates).
+- [x] Test fixtures isolate `processed_dir` (tests wrote into `data/processed/`;
+      the leaked synthetic manifest `slide_5ba9d48a1b38abdf/` can be deleted).
+- [ ] `POST /patches/extract` still returns an absolute `output_dir` (minor leak).
+- [ ] Tissue thumbnail reads a whole pyramid level; a non-pyramidal WSI would be
+      read at full resolution (no such slide in use).
 
-Not yet actionable. Define after each preceding phase review.
+## Phase 3 — Feature Extraction, MIL & Inference (2026-09-23)
+
+Status legend: **I** implemented · **S** tested with synthetic fixtures ·
+**R** verified on real SVS · **L** trained/evaluated on real labeled data.
+
+- [x] Task / label / split contracts (`wsi_ai/tasks/`) — I, S
+- [x] Streaming patch dataset reusing Phase 2 `read_patch` — I, S, R (byte-identical to preview)
+- [x] Frozen encoder `resnet50_trunc_imagenet` (ImageNet baseline) + weights CLI — I, S, R
+- [x] Batched extraction: device policy, fp16/fp32, OOM split policy — I, S, R (CUDA)
+- [x] Versioned, atomic, locked feature cache — I, S, R (CMU-1: 4524×1024, 18.4 MB)
+- [x] ABMIL (variable bags, empty-bag error, exact chunked inference) — I, S
+- [x] Training pipeline (patient-grouped split, val selection, test once) — I, S
+- [x] Metrics (accuracy, macro-F1, confusion, per-class P/R/AUROC) — I, S
+- [x] Checkpoint contract, trusted registry, safe loading — I, S
+- [x] Inference pipeline + result/attention persistence — I, S (real features: mechanics only)
+- [x] Background worker + SQLite job store + dispatcher — I, S, R
+- [x] Backend API (10 endpoints) — I, S, R
+- [x] Frontend AI Analysis panel — I, S (vitest + Playwright)
+- [x] Performance measured (`experiments/benchmarks/`, numbers in `docs/phase3-report.md`)
+- [ ] **BLOCKED — real labeled dataset.** Needed to train/evaluate (L). See
+      `experiments/README.md` for the exact steps.
+- [ ] **BLOCKED — trained checkpoint.** Without it the app correctly reports
+      "Model unavailable — training/checkpoint required."
+- [ ] Optional: pathology foundation-model encoder (needs license/access approval).
+- [ ] Patient-level prediction unit (contract exists; training/inference are slide-level only).
+
+## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
+
+Not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
+management & usability: browser upload, dataset management, history) is on
+the roadmap only.

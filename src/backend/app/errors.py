@@ -76,6 +76,61 @@ class ExtractionConfigError(WsiError):
     status_code = 422
 
 
+class PatchManifestNotFoundError(WsiError):
+    code = "patch_manifest_not_found"
+    status_code = 404
+
+
+class InvalidPatchManifestError(WsiError):
+    code = "invalid_patch_manifest"
+    status_code = 422
+
+
+class StalePatchManifestError(WsiError):
+    code = "stale_patch_manifest"
+    status_code = 409
+
+
+class EmptyPatchManifestError(WsiError):
+    code = "empty_patch_manifest"
+    status_code = 409
+
+
+class UnknownEncoderError(WsiError):
+    code = "unknown_encoder"
+    status_code = 422
+
+
+class EncoderUnavailableError(WsiError):
+    code = "encoder_unavailable"
+    status_code = 409
+
+
+class ModelUnavailableError(WsiError):
+    code = "model_unavailable"
+    status_code = 404
+
+
+class IncompatibleModelError(WsiError):
+    code = "incompatible_model"
+    status_code = 422
+
+
+class FeatureNotFoundError(WsiError):
+    code = "feature_not_found"
+    status_code = 404
+
+
+class InferenceNotFoundError(WsiError):
+    code = "inference_not_found"
+    status_code = 404
+
+
+class JobNotFoundError(WsiError):
+    code = "job_not_found"
+    status_code = 404
+
+
 # --------------------------------------------------------------------------- #
 # Handlers
 # --------------------------------------------------------------------------- #

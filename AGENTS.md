@@ -5,94 +5,78 @@
 
 ## Project
 
-Cancer subtyping from histopathological whole-slide images (WSI). Five-phase
-roadmap (see `docs/PLAN.md`):
-1. WSI Viewer ✅ implemented
-2. WSI Image Processing ✅ implemented (tissue detection, ROI, patches)
-3. Feature Extraction & AI Pipeline (future) — **current priority**
-4. Visualization & Evaluation (future)
+Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
+(canonical: `docs/PLAN.md`):
+1. WSI Viewer ✅
+2. WSI Image Processing ✅ (tissue detection, ROI, patches)
+3. Feature Extraction, MIL & Inference ✅ engineering · ⛔ real-data training BLOCKED (no labeled dataset)
+4. Visualization & Evaluation (future) — needs a real trained checkpoint
 5. Performance Optimization & Packaging (future)
+6. Data Management & Usability (future: upload, dataset management, history)
 
-## Tech stack (verified)
+## Tech stack (verified 2026-09-23)
 
 | Layer | Stack |
 |-------|-------|
-| Backend | FastAPI + OpenSlide + DeepZoomGenerator + Pillow + Pydantic v2 |
+| Backend | FastAPI + OpenSlide + DeepZoom + Pydantic v2; SQLite job store; worker subprocesses |
 | Frontend | React 18 + TypeScript + Vite 5 + OpenSeadragon 4.1 |
-| AI/Imaging | wsi_ai package: OpenCV + scikit-image + NumPy + HDF5 |
-| Tests | pytest (backend + wsi_ai), vitest (frontend unit), Playwright (browser) |
-| Runtime | Python ≥3.11,<3.15 · Node 18+ · libopenslide0 3.4.1 |
+| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5; `[ml]` extra: PyTorch 2.14 + torchvision |
+| Tests | pytest (wsi_ai, backend, experiments), vitest, Playwright |
+| Runtime | Python ≥3.11,<3.15 · Node 18+ · libopenslide0 3.4.1 · optional CUDA GPU |
 
 ## Repository map
 
 ```
-src/backend/app/            FastAPI application
-  core/config.py            Settings (env prefix WSI_)
-  schemas/                  slides.py, tissue.py (Pydantic models)
-  services/                 slide_registry, slide_manager, tile_service,
-                            tissue_service, patch_service
-  api/routes/               slides.py, tiles.py, tissue.py, patches.py
-  errors.py, main.py        Error handlers, app factory + lifespan
-src/backend/tests/          54 passed, 2 skipped; 7 real-SVS passed
-src/backend/scripts/        make_synthetic_wsi.py, perf_check.py
-src/ai/wsi_ai/imaging/      Reusable algorithms: tissue_detection,
-                            coordinate_transform, patch_extraction, patch_sampling
-src/ai/tests/               58 passed (unit tests for algorithms)
-src/frontend/src/           React app (features/, services/, components/)
-src/frontend/tests/browser/ Playwright integration
-experiments/                (planned) training/evaluation scripts
-docs/                       Architecture, plan, decisions, dev guide
-data/raw/                   WSI files (.svs, .tif, .tiff) — git-ignored
-data/processed/             Generated masks, patch coords — git-ignored
+src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
+  services/             slide_registry, slide_manager, tile_service, tissue_service,
+                        patch_service, analysis_service (Phase 3), job_service (Phase 3)
+src/backend/tests/      88 passed (incl. 13 real-SVS: Phase 1/2/3)
+src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
+src/ai/tests/           207 passed
+src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
+experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, tests/
+docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
+data/ (git-ignored)     raw/ processed/ models/{encoders,checkpoints}/ jobs/
 ```
 
 ## Critical conventions
 
-- **Supported formats:** `.svs`, `.tif`, `.tiff` only
-  (`slide_registry.py:SUPPORTED_EXTENSIONS`).
-- **Coordinates:** level-0 WSI pixels, origin top-left, x right, y down.
-- **slide_id:** opaque — `"slide_" + sha256(relative_path)[:16]`.
-  API never accepts filesystem paths.
-- **Tiles:** size=254, overlap=1, JPEG quality=85, `limit_bounds=False`.
-- **Slide handles:** bounded LRU (max 4), per-slide `threading.Lock`.
-- **MPP/magnification:** read from slide metadata, never assumed (not all
-  slides are 40×; native pyramid level ≠ optical magnification).
-- **Phase 2 code:** reusable algorithms in `src/ai/wsi_ai/`, API in `src/backend/`,
-  UI in `src/frontend/`. Training in `experiments/` (Phase 3+).
-- **Tissue detection:** HSV+Otsu on thumbnail (≤1024px), configurable. Mask is
-  thumbnail-resolution — coarse at high zoom. Tissue fraction is descriptive, not accuracy.
-- **Patch extraction:** target_mpp / native_level modes. Never assumes 40×.
-  HDF5 + JSON manifest for persistence. Coordinates are level-0 WSI pixels.
+- **Formats:** `.svs`, `.tif`, `.tiff`. **Coordinates:** level-0 WSI pixels, top-left origin.
+- **IDs, never paths, in APIs:** `slide_id` (`wsi_ai.slide_identity`), `extraction_id`,
+  `feature_id`, `model_id`, `inference_id`, `job_id`.
+- **MPP/magnification** from metadata only; never assume 40× or level = magnification.
+- **One implementation:** algorithms/models live in `wsi_ai`; backend orchestrates,
+  `experiments/` imports. The FastAPI process must not import torch (tested).
+- **Heavy AI work** runs only in worker processes (`wsi_ai.workers.analysis_worker`),
+  each owning its OpenSlide handles and CUDA context; max 1 concurrent by default.
+- **Phase 2 manifests** are read/written only via `wsi_ai/imaging/patch_manifest.py`.
+- **Feature caches** are keyed by slide version + manifest fingerprint + encoder weights
+  + preprocessing; written atomically; row i == manifest row i.
+- **Encoder:** `resnet50_trunc_imagenet` = ImageNet engineering baseline, not a
+  pathology foundation model. Weights installed explicitly; never auto-downloaded.
+- **Models:** only from the trusted registry (`WSI_MODELS_DIR`), `weights_only` loading,
+  contract-checked. No trained model → "Model unavailable — training/checkpoint required."
+- **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
+  test set evaluated once. Synthetic fixtures must never be reported as performance.
 
 ## Development commands (verified)
 
 ```bash
-cd src/backend && .venv/bin/python -m pytest     # 54 passed, 2 skipped
-cd src/ai && <backend>/.venv/bin/python -m pytest  # 58 passed (wsi_ai)
-cd src/backend && .venv/bin/uvicorn app.main:app --reload
-cd src/frontend && npx vitest run                 # 10 passed
-cd src/frontend && npx tsc --noEmit               # clean
-cd src/frontend && npx vite build                 # success
-cd src/frontend && npm run dev
-cd src/frontend && npx playwright test            # 1 passed (browser)
+cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
+.venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
+cd src/backend && .venv/bin/python -m pytest              # 88 passed
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 207 passed
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 4 passed
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 16 passed
+cd src/frontend && npx playwright test                    # 1 passed
+cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
 
-See `docs/DEV_GUIDE.md` for full setup and troubleshooting.
-
-## Documentation
-
-| Doc | Content |
-|-----|---------|
-| `docs/ARCHITECTURE.md` | Component boundaries, data flows, API contracts |
-| `docs/PLAN.md` | Roadmap, phase status, acceptance criteria |
-| `docs/TODO.md` | Prioritized actionable checklist |
-| `docs/DECISIONS.md` | Architectural decisions and rationale |
-| `docs/DEV_GUIDE.md` | Setup, run, test, troubleshooting |
-| `docs/phase1-viewer.md` | Phase 1 design detail (existing) |
+Details: `docs/DEV_GUIDE.md`, `experiments/README.md`.
 
 ## Updating context
 
-- After a milestone: update `docs/TODO.md` + only the docs affected by the change.
+- After a milestone: update `docs/TODO.md` + only the docs affected.
 - If code and docs disagree: inspect code, fix the discrepancy, update docs.
-- Keep one source of truth per topic; link instead of duplicating.
-- Never commit secrets, credentials, or patient data.
+- One source of truth per topic; link instead of duplicating.
+- Never commit secrets, patient data, slides, embeddings, or checkpoints.

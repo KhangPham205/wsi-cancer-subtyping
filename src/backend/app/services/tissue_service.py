@@ -12,7 +12,6 @@ into memory — never the full-resolution slide.
 
 from __future__ import annotations
 
-import hashlib
 import io
 import logging
 import time
@@ -30,7 +29,9 @@ from wsi_ai.imaging.tissue_detection import (
     TissueDetectionConfig,
     TissueMaskResult,
     ThresholdingMethod as AiThresholdingMethod,
+    compute_mask_id,
     detect_tissue,
+    read_thumbnail,
 )
 
 logger = logging.getLogger(__name__)
@@ -89,7 +90,7 @@ class TissueService:
                 level0_w, level0_h = osr.dimensions
 
                 # Read a thumbnail at the configured max dimension.
-                thumb = _get_thumbnail(osr, config.thumbnail_max_dimension)
+                thumb = read_thumbnail(osr, config.thumbnail_max_dimension)
 
                 current_version = manager.registry.file_version(entry.record.abs_path)
 
@@ -97,7 +98,7 @@ class TissueService:
         result = detect_tissue(thumb, level0_w, level0_h, config)
 
         # Build metadata.
-        mask_id = _compute_mask_id(slide_id, str(current_version), cache_key)
+        mask_id = compute_mask_id(slide_id, str(current_version), cache_key)
         created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
         metadata = TissueMaskMetadata(
@@ -154,48 +155,6 @@ class TissueService:
 
 
 # --------------------------------------------------------------------------- #
-# Internal: thumbnail extraction
-# --------------------------------------------------------------------------- #
-def _get_thumbnail(osr, max_dimension: int) -> np.ndarray:
-    """Get a bounded-resolution RGB thumbnail from OpenSlide.
-
-    Uses OpenSlide's built-in thumbnail if available, otherwise reads from
-    the coarsest pyramid level and resizes.
-    """
-    level0_w, level0_h = osr.dimensions
-
-    # Find the best native level for the thumbnail.
-    target_downsample = max(level0_w, level0_h) / max_dimension
-    best_level = 0
-    best_ds = 1.0
-    for i, ds in enumerate(osr.level_downsamples):
-        if float(ds) <= target_downsample:
-            best_level = i
-            best_ds = float(ds)
-
-    level_w, level_h = osr.level_dimensions[best_level]
-
-    # Read the entire level (it's small — that's the point).
-    region = osr.read_region((0, 0), best_level, (level_w, level_h))
-
-    # Convert to RGB.
-    if region.mode == "RGBA":
-        bg = Image.new("RGB", region.size, (255, 255, 255))
-        bg.paste(region, mask=region.getchannel("A"))
-        region = bg
-    elif region.mode != "RGB":
-        region = region.convert("RGB")
-
-    # Resize to fit within max_dimension if needed.
-    if max(region.size) > max_dimension:
-        ratio = max_dimension / max(region.size)
-        new_size = (int(region.width * ratio), int(region.height * ratio))
-        region = region.resize(new_size, Image.LANCZOS)
-
-    return np.array(region)
-
-
-# --------------------------------------------------------------------------- #
 # Internal: overlay rendering
 # --------------------------------------------------------------------------- #
 def _render_overlay(mask: np.ndarray) -> bytes:
@@ -231,8 +190,3 @@ def _to_ai_config(params: TissueDetectionParams) -> TissueDetectionConfig:
         minimum_hole_area=params.minimum_hole_area,
         morphology_kernel_size=params.morphology_kernel_size,
     )
-
-
-def _compute_mask_id(slide_id: str, version: str, cache_key: str) -> str:
-    raw = f"{slide_id}|{version}|{cache_key}"
-    return "mask_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]

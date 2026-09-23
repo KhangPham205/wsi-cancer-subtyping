@@ -1,6 +1,6 @@
 # Báo cáo Phase 2 — Xử lý ảnh WSI
 
-> Ngày hoàn thành: 2026-09-20 · Commit: `5c1a64f`
+> Ngày hoàn thành: 2026-09-20 · Commit: `e4dc50d`
 > Ngôn ngữ báo cáo: Tiếng Việt · Code: Tiếng Anh
 
 ---
@@ -315,4 +315,4 @@ Phase 3 (Feature Extraction & AI Pipeline) có thể xây dựng trên:
   model và (tùy chọn) GPU.
 
 **Kết luận:** Phase 2 hoàn thành đầy đủ từ Bước A đến Bước L, đã commit tại
-`5c1a64f`, 130 bài kiểm thử vượt qua, kiểm chứng SVS thật thành công.
+`e4dc50d`, 130 bài kiểm thử vượt qua, kiểm chứng SVS thật thành công.

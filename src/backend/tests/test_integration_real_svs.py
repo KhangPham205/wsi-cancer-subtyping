@@ -19,8 +19,8 @@ from app.main import create_app
 
 JPEG_MAGIC = b"\xff\xd8\xff"
 
-# Repo data/raw, resolved from src/backend.
-REPO_DATA_RAW = Path(__file__).resolve().parents[2] / "data" / "raw"
+# Repo data/raw: tests/ -> backend/ -> src/ -> repo root.
+REPO_DATA_RAW = Path(__file__).resolve().parents[3] / "data" / "raw"
 
 
 def _find_real_svs() -> Path | None:
@@ -37,8 +37,11 @@ pytestmark = pytest.mark.skipif(REAL_SVS is None, reason="No genuine .svs file i
 
 
 @pytest.fixture
-def real_client():
-    settings = Settings(data_dir=REPO_DATA_RAW, max_open_slides=2, openslide_cache_bytes=0)
+def real_client(tmp_path):
+    settings = Settings(
+        data_dir=REPO_DATA_RAW, max_open_slides=2, openslide_cache_bytes=0,
+        processed_dir=tmp_path / "processed", jobs_dir=tmp_path / "jobs", ai_worker_enabled=False,
+    )
     with TestClient(create_app(settings)) as c:
         yield c
 
@@ -60,6 +63,7 @@ def test_real_svs_dzi_and_tiles(real_client) -> None:
     sid = slides[0]["slide_id"]
     dzi = real_client.get(f"/api/slides/{sid}/slide.dzi")
     assert dzi.status_code == 200
-    assert ET.fromstring(dzi.content).tag == "Image"
+    # DZI root element is namespaced: {http://schemas.microsoft.com/deepzoom/2008}Image
+    assert ET.fromstring(dzi.content).tag.endswith("}Image")
     low = real_client.get(f"/api/slides/{sid}/slide_files/0/0_0.jpeg")
     assert low.status_code == 200 and low.content[:3] == JPEG_MAGIC

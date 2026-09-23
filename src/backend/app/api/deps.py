@@ -10,6 +10,7 @@ from app.services.slide_registry import SlideRegistry
 from app.services.tile_service import TileService
 from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
+from app.services.analysis_service import AnalysisService
 
 
 def get_settings(request: Request) -> Settings:
@@ -34,3 +35,7 @@ def get_tissue_service(request: Request) -> TissueService:
 
 def get_patch_service(request: Request) -> PatchService:
     return request.app.state.patch_service
+
+
+def get_analysis_service(request: Request) -> AnalysisService:
+    return request.app.state.analysis_service

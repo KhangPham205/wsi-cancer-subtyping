@@ -1,11 +1,19 @@
-"""Reusable WSI image-processing algorithms.
+"""Reusable WSI image-processing and AI package.
 
-This package is independent of FastAPI, React, or any HTTP layer. It provides
-deterministic, configurable algorithms for tissue detection, coordinate
-transformation, and patch extraction from whole-slide images via OpenSlide.
+Independent of FastAPI, React, or any HTTP layer. Subpackages:
 
-Importable by both ``src/backend/`` (API integration) and ``experiments/``
-(training/research) without duplicating algorithm code.
+* ``imaging``    Phase 2 tissue detection, coordinates, patch grids, manifests
+* ``features``   frozen patch encoder, streaming patch dataset, feature cache
+* ``models``     ABMIL, checkpoint contract, trusted model registry
+* ``tasks``      task/label contracts and leakage-free splits
+* ``training``   supervised MIL training
+* ``evaluation`` classification metrics
+* ``inference``  WSI-level inference pipeline
+* ``workers``    background job store + worker process
+
+Imported by ``src/backend/`` (API/orchestration) and ``experiments/``
+(training/evaluation) so both use one implementation. Importing this package
+does not import PyTorch.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

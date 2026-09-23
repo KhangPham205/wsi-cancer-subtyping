@@ -24,15 +24,20 @@ def real_svs_path() -> Path:
 
 
 @pytest.fixture(scope="module")
-def real_client(real_svs_path: Path):
+def real_client(real_svs_path: Path, tmp_path_factory):
     """TestClient pointed at the real data directory."""
     from fastapi.testclient import TestClient
 
     from app.core.config import Settings
     from app.main import create_app
 
+    # Explicit processed_dir: the persisted CMU-1 manifest is the real Phase 2
+    # artifact consumed by the Phase 3 real-SVS feature-extraction test.
     settings = Settings(
         data_dir=real_svs_path.parent,
+        processed_dir=real_svs_path.parent.parent / "processed",
+        jobs_dir=tmp_path_factory.mktemp("jobs"),
+        ai_worker_enabled=False,
         max_open_slides=2,
         openslide_cache_bytes=0,
         cors_origins="*",

@@ -32,6 +32,8 @@ interface ProcessingPanelProps {
   onPatchGridChange: (grid: PatchGridPreviewResponse | null) => void;
   showPatchGrid: boolean;
   onShowPatchGridChange: (show: boolean) => void;
+  // Phase 3: notify the AI Analysis panel that a manifest was persisted.
+  onExtractionSaved?: (extractionId: string) => void;
 }
 
 export function ProcessingPanel({
@@ -51,6 +53,7 @@ export function ProcessingPanel({
   onPatchGridChange,
   showPatchGrid,
   onShowPatchGridChange,
+  onExtractionSaved,
 }: ProcessingPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,12 +121,13 @@ export function ProcessingPanel({
         tissue_mask_id: maskMetadata?.mask_id ?? undefined,
       });
       setExtractionResult(result);
+      onExtractionSaved?.(result.extraction_id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Extraction failed.");
     } finally {
       setBusy(false);
     }
-  }, [slideId, slideMetadata, roi, maskMetadata]);
+  }, [slideId, slideMetadata, roi, maskMetadata, onExtractionSaved]);
 
   const hasMpp = slideMetadata?.mpp_x != null && slideMetadata?.mpp_y != null;
 

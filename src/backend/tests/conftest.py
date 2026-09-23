@@ -62,9 +62,16 @@ def wsi_path(data_dir: Path) -> Path:
 
 
 @pytest.fixture
-def settings(data_dir: Path) -> Settings:
+def settings(data_dir: Path, tmp_path: Path) -> Settings:
+    # processed_dir must be isolated too, otherwise tests write artifacts into
+    # the real data/processed directory.
     return Settings(
         data_dir=data_dir,
+        processed_dir=tmp_path / "processed",
+        models_dir=tmp_path / "models",
+        encoder_weights_dir=tmp_path / "encoders",
+        jobs_dir=tmp_path / "jobs",
+        ai_worker_enabled=False,
         max_open_slides=2,
         openslide_cache_bytes=0,
         cors_origins="*",

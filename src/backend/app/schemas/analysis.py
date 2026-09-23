@@ -1,0 +1,185 @@
+"""Pydantic schemas for Phase 3 AI analysis (features, models, jobs, inference).
+
+No schema exposes filesystem paths: slides, manifests, feature caches, models,
+jobs, and inference results are addressed by opaque IDs only.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+EXTRACTION_ID_REGEX = r"^ext_[0-9a-f]{16}$"
+MODEL_ID_REGEX = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$"
+
+DeviceChoice = Literal["auto", "cpu", "cuda"]
+PrecisionChoice = Literal["auto", "fp32", "fp16", "bf16"]
+
+
+class PatchDataStatus(str, Enum):
+    READY = "ready"
+    STALE = "stale"  # the slide file changed after extraction
+    EMPTY = "empty"  # no accepted patches
+
+
+class ProcessingStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class PatchExtractionSummary(BaseModel):
+    extraction_id: str
+    status: PatchDataStatus
+    patch_count: int
+    extraction_config: dict[str, Any]
+    native_level: int
+    native_level_downsample: float
+    footprint: dict[str, int] | None = None
+    roi: dict[str, int] | None = None
+    tissue_mask_id: str | None = None
+    created_at: str | None = None
+
+
+class EncoderInfo(BaseModel):
+    encoder_id: str
+    encoder_version: str
+    display_name: str
+    category: str
+    pretraining_domain: str
+    embedding_dim: int
+    license: str
+    source: str
+    available: bool
+    unavailable_reason: str | None = None
+
+
+class ModelInfo(BaseModel):
+    model_id: str
+    status: Literal["available", "invalid"]
+    reason: str | None = None
+    model_version: str | None = None
+    architecture: str | None = None
+    task_id: str | None = None
+    task_name: str | None = None
+    class_names: list[str] = Field(default_factory=list)
+    encoder_id: str | None = None
+    patch_extraction: dict[str, Any] | None = None
+    provenance: str | None = None
+    created_at: str | None = None
+
+
+class JobInfo(BaseModel):
+    job_id: str
+    job_type: str
+    slide_id: str
+    status: ProcessingStatus
+    stage: str | None = None
+    progress_done: int | None = None
+    progress_total: int | None = None
+    message: str | None = None
+    result: dict[str, Any] | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    updated_at: str
+
+
+class ExtractionOverrides(BaseModel):
+    """Bounded per-request worker settings (defaults come from server config)."""
+
+    device: DeviceChoice | None = None
+    precision: PrecisionChoice | None = None
+    batch_size: int | None = Field(default=None, ge=1, le=256)
+    num_workers: int | None = Field(default=None, ge=0, le=8)
+
+
+class FeatureExtractionRequest(ExtractionOverrides):
+    extraction_id: str = Field(pattern=EXTRACTION_ID_REGEX)
+    encoder_id: str = "resnet50_trunc_imagenet"
+
+
+class FeatureCacheInfo(BaseModel):
+    feature_id: str
+    extraction_id: str
+    patch_count: int
+    embedding_dim: int
+    encoder_id: str
+    encoder_version: str
+    encoder_category: str | None = None
+    runtime: dict[str, Any] | None = None
+    created_at: str | None = None
+
+
+class FeatureStatusResponse(BaseModel):
+    feature_id: str
+    slide_id: str
+    extraction_id: str
+    encoder_id: str
+    status: ProcessingStatus
+    cache: FeatureCacheInfo | None = None
+    job: JobInfo | None = None
+
+
+class PredictionRequest(ExtractionOverrides):
+    extraction_id: str = Field(pattern=EXTRACTION_ID_REGEX)
+    model_id: str = Field(pattern=MODEL_ID_REGEX)
+
+
+class InferenceResult(BaseModel):
+    inference_id: str
+    status: Literal["completed"]
+    slide_id: str
+    slide_version: str
+    extraction_id: str
+    task_id: str | None
+    task_name: str | None
+    model_id: str
+    model_version: str
+    model_architecture: str
+    model_provenance: str
+    encoder_id: str
+    encoder_version: str
+    encoder_category: str | None = None
+    feature_cache_id: str
+    feature_cache_hit: bool
+    class_names: list[str]
+    predicted_class: str
+    predicted_index: int
+    class_probabilities: dict[str, float]
+    patch_count: int
+    attention_available: bool
+    device: dict[str, Any]
+    runtime: dict[str, Any]
+    pipeline_version: str
+    disclaimer: str
+    created_at: str
+
+
+class InferenceStatusResponse(BaseModel):
+    inference_id: str
+    slide_id: str
+    model_id: str
+    feature_id: str
+    status: ProcessingStatus
+    result: InferenceResult | None = None
+    job: JobInfo | None = None
+
+
+class AnalysisStatusResponse(BaseModel):
+    """Everything the AI Analysis panel needs for one slide, in one request."""
+
+    slide_id: str
+    patch_extractions: list[PatchExtractionSummary]
+    feature_caches: list[FeatureCacheInfo]
+    encoders: list[EncoderInfo]
+    models: list[ModelInfo]
+    active_jobs: list[JobInfo]
+    recent_jobs: list[JobInfo]
+    inference_results: list[InferenceResult]
+    model_unavailable_message: str

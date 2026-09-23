@@ -8,11 +8,8 @@ manifest.
 
 from __future__ import annotations
 
-import hashlib
 import io
-import json
 import logging
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,7 +27,7 @@ from app.schemas.tissue import (
 )
 from app.services.slide_manager import SlideManager
 from app.services.tissue_service import CachedMask, TissueService
-from wsi_ai.imaging.coordinate_transform import ROI, validate_roi
+from wsi_ai.imaging.coordinate_transform import validate_roi
 from wsi_ai.imaging.patch_extraction import (
     BoundaryPolicy as AiBoundaryPolicy,
     ExtractionResolutionMode as AiExtractionMode,
@@ -38,6 +35,7 @@ from wsi_ai.imaging.patch_extraction import (
     PatchRecord,
     read_patch,
 )
+from wsi_ai.imaging.patch_manifest import compute_extraction_id, write_patch_manifest
 from wsi_ai.imaging.patch_sampling import PatchGridConfig, PatchGridResult, generate_patch_grid
 
 logger = logging.getLogger(__name__)
@@ -111,7 +109,7 @@ class PatchService:
             raise ExtractionConfigError(str(exc)) from exc
 
         # Build extraction_id.
-        extraction_id = _compute_extraction_id(slide_id, config, ai_roi, tissue_mask_id)
+        extraction_id = compute_extraction_id(slide_id, config, ai_roi, tissue_mask_id)
 
         # Cache.
         cached = CachedGrid(
@@ -208,7 +206,11 @@ class PatchService:
         extraction_id: str,
         tissue_mask_id: str | None = None,
     ) -> Path:
-        """Persist patch coordinates and manifest to disk (HDF5 + JSON)."""
+        """Persist patch coordinates and manifest to disk (HDF5 + JSON).
+
+        Delegates to ``wsi_ai.imaging.patch_manifest`` so batch scripts and the
+        Phase 3 feature extractor read/write the identical format.
+        """
         cached = self._cache.get(extraction_id)
         if cached is None:
             raise PatchNotFoundError(f"Extraction '{extraction_id}' not found.")
@@ -218,86 +220,18 @@ class PatchService:
                 slide_w, slide_h = entry.osr.dimensions
                 slide_version = str(manager.registry.file_version(entry.record.abs_path))
 
-        result = cached.result
-        config = cached.config
-
-        # Output directory.
         out_dir = self.processed_dir / slide_id / extraction_id
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        # Write HDF5 patch coordinates.
-        import h5py
-
-        h5_path = out_dir / "patches.h5"
-        n = len(result.patches)
-        with h5py.File(str(h5_path), "w") as f:
-            dt = h5py.special_dtype(vlen=str)
-            ds_ids = f.create_dataset("patch_id", (n,), dtype=dt)
-            ds_x = f.create_dataset("x_level0", (n,), dtype="int64")
-            ds_y = f.create_dataset("y_level0", (n,), dtype="int64")
-            ds_w = f.create_dataset("width_level0", (n,), dtype="int64")
-            ds_h = f.create_dataset("height_level0", (n,), dtype="int64")
-            ds_ow = f.create_dataset("output_width", (n,), dtype="int32")
-            ds_oh = f.create_dataset("output_height", (n,), dtype="int32")
-            ds_tf = f.create_dataset("tissue_fraction", (n,), dtype="float32")
-            ds_acc = f.create_dataset("accepted", (n,), dtype="bool")
-
-            for i, p in enumerate(result.patches):
-                ds_ids[i] = p.patch_id
-                ds_x[i] = p.x_level0
-                ds_y[i] = p.y_level0
-                ds_w[i] = p.width_level0
-                ds_h[i] = p.height_level0
-                ds_ow[i] = p.output_width
-                ds_oh[i] = p.output_height
-                ds_tf[i] = p.estimated_tissue_fraction
-                ds_acc[i] = p.accepted
-
-        # Write manifest JSON.
-        manifest = {
-            "slide_id": slide_id,
-            "slide_version": slide_version,
-            "extraction_id": extraction_id,
-            "original_dimensions": {"width": slide_w, "height": slide_h},
-            "tissue_mask_id": tissue_mask_id,
-            "extraction_config": {
-                "output_width": config.output_width,
-                "output_height": config.output_height,
-                "resolution_mode": cached.resolution_mode.value,
-                "target_mpp_x": config.target_mpp_x,
-                "target_mpp_y": config.target_mpp_y,
-                "native_level": config.native_level,
-                "stride_x": config.stride_x,
-                "stride_y": config.stride_y,
-                "min_tissue_fraction": config.min_tissue_fraction,
-                "boundary_policy": config.boundary_policy.value,
-                "max_patch_count": config.max_patch_count,
-            },
-            "footprint": {"width": result.footprint_w, "height": result.footprint_h},
-            "stride": {"x": result.stride_x, "y": result.stride_y},
-            "native_level": result.native_level,
-            "native_level_downsample": result.native_level_downsample,
-            "roi": {
-                "x": result.roi.x, "y": result.roi.y,
-                "width": result.roi.width, "height": result.roi.height,
-            } if result.roi else None,
-            "coordinate_system": "level0_wsi_pixels",
-            "extraction_algorithm": "patch_extraction_v1",
-            "algorithm_version": "1.0.0",
-            "patch_count": len(result.patches),
-            "total_candidates": result.total_candidates,
-            "accepted_count": result.accepted_count,
-            "rejected_count": result.rejected_count,
-            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "files": {
-                "patches_h5": "patches.h5",
-                "manifest": "patch_manifest.json",
-            },
-        }
-        manifest_path = out_dir / "patch_manifest.json"
-        manifest_path.write_text(json.dumps(manifest, indent=2))
-
-        return out_dir
+        return write_patch_manifest(
+            out_dir,
+            slide_id=slide_id,
+            slide_version=slide_version,
+            slide_width=slide_w,
+            slide_height=slide_h,
+            extraction_id=extraction_id,
+            tissue_mask_id=tissue_mask_id,
+            config=cached.config,
+            result=cached.result,
+        )
 
     # --------------------------------------------------------------- internals
     def _find_patch(
@@ -380,13 +314,3 @@ def _get_mpp(osr, axis: str) -> float | None:
         return float(val)
     except (TypeError, ValueError):
         return None
-
-
-def _compute_extraction_id(
-    slide_id: str,
-    config: PatchExtractionConfig,
-    roi: ROI | None,
-    tissue_mask_id: str | None,
-) -> str:
-    raw = f"{slide_id}|{config.cache_key()}|{roi}|{tissue_mask_id}"
-    return "ext_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]

@@ -15,7 +15,6 @@ Design notes
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from pathlib import Path
 
 from app.errors import SlideNotFoundError
 from app.schemas.slides import SlideStatus, SlideSummary
+from wsi_ai.slide_identity import compute_slide_id
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +128,7 @@ class SlideRegistry:
         )
 
     def _compute_slide_id(self, rel_path: Path) -> str:
-        digest = hashlib.sha256(rel_path.as_posix().encode("utf-8")).hexdigest()[:16]
-        return f"slide_{digest}"
+        return compute_slide_id(rel_path)
 
     def _is_within_data_dir(self, path: Path) -> bool:
         try:

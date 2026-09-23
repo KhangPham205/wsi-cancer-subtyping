@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wsi-backend"
-version = "0.1.0"
-description = "Phase 1 WSI viewer backend: OpenSlide + Deep Zoom tile serving for histopathology slides."
+version = "0.3.0"
+description = "WSI backend: OpenSlide/Deep Zoom viewer, image processing, and background AI analysis orchestration."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
 license = { text = "MIT" }
@@ -17,7 +17,9 @@ dependencies = [
     "Pillow>=10.0",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
-    "wsi-ai>=0.1.0",
+    # [ml] installs PyTorch for the background worker processes; the API
+    # process itself never imports it.
+    "wsi-ai[ml]>=0.2.0",
     "h5py>=3.10",
 ]
 

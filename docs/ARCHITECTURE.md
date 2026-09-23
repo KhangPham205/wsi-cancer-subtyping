@@ -1,204 +1,180 @@
-# Architecture — Phases 1–2 (WSI Viewer + Image Processing)
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis)
 
-> Verified against source as of 2026-09-20. See `docs/DECISIONS.md` for rationale.
+> Verified against source as of 2026-09-23. Rationale: `docs/DECISIONS.md`.
+> Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
 
 ```
 Browser (React + OpenSeadragon 4.1)
-  │  GET /api/slides, /api/slides/{id}        → JSON metadata
-  │  GET /api/slides/{id}/slide.dzi           → DZI XML descriptor
-  │  GET /api/slides/{id}/slide_files/{L}/{C}_{R}.jpeg → tile JPEG
-  │  POST /api/slides/{id}/tissue-mask        → tissue mask metadata + overlay
-  │  POST /api/slides/{id}/patches/preview    → patch grid preview
-  │  POST /api/slides/{id}/patches/extract    → persistent extraction (HDF5+JSON)
+  │  Phase 1  GET  /api/slides, /api/slides/{id}, slide.dzi, slide_files/...
+  │  Phase 2  POST /api/slides/{id}/tissue-mask | patches/preview | patches/extract
+  │  Phase 3  GET  /api/encoders, /api/models, /api/slides/{id}/analysis-status ...
+  │           POST /api/slides/{id}/features/extract | predict  (202 + job)
   │  (same-origin via Vite proxy /api → :8000)
   ▼
-FastAPI backend
-  ├─ SlideRegistry   discovery, stable opaque IDs, path/symlink safety
-  ├─ SlideManager    bounded LRU pool, per-slide lock, FileVersion invalidation
-  ├─ TileService     DeepZoomGenerator → PIL → JPEG bytes (on demand)
-  ├─ TissueService   tissue mask generation, caching, overlay PNG rendering
-  ├─ PatchService    patch grid preview, patch preview, HDF5+JSON persistence
-  │
-  └─ OpenSlide + libopenslide0 (native pyramidal I/O, never full-res in memory)
+FastAPI process (never imports PyTorch)
+  ├─ SlideRegistry     opaque slide_id ↔ file, path/symlink safety, FileVersion
+  ├─ SlideManager      bounded LRU OpenSlide pool, per-slide locks (tiles, Phase 2)
+  ├─ TileService       DeepZoomGenerator → JPEG on demand
+  ├─ TissueService     tissue masks (in-memory cache) + overlay PNG
+  ├─ PatchService      patch grids, patch preview, manifest persistence
+  ├─ AnalysisService   Phase 3 validation, cache/result lookup, job submission
+  └─ JobService        dispatcher thread → worker processes (max 1 by default)
+          │  SQLite job store (data/jobs/jobs.sqlite3): queued/running/completed/failed
+          ▼
+AI worker process  (python -m wsi_ai.workers.analysis_worker --job-id ...)
+  owns its OpenSlide handles, encoder/MIL model, CUDA context
+  └─ wsi_ai: manifest → streaming patches → frozen encoder → feature cache
+             → ABMIL → result.json + attention.h5
 
-src/ai/wsi_ai/ (reusable algorithms, imported by backend)
-  ├─ imaging/coordinate_transform.py  level-0 ↔ mask ↔ native level conversions
-  ├─ imaging/tissue_detection.py      HSV+Otsu tissue detection on thumbnails
-  ├─ imaging/patch_extraction.py      resolution-aware patch extraction + read_patch
-  └─ imaging/patch_sampling.py        deterministic patch grid + tissue-fraction filter
+src/ai/wsi_ai/  (shared package; imported by backend, worker, experiments/)
+experiments/    (batch preparation, training, registration, benchmarks)
+data/           raw/ slides · processed/ derived artifacts · models/ · jobs/  (git-ignored)
 ```
 
-## Component boundaries
+## Components
 
 ### Backend (`src/backend/app/`)
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| Settings | `core/config.py` | Env-driven config (`WSI_` prefix, pydantic-settings), `processed_dir` |
-| Schemas | `schemas/slides.py`, `schemas/tissue.py` | Pydantic models (Health, Summary, Metadata, Error; Tissue, ROI, Patch) |
-| Registry | `services/slide_registry.py` | File discovery (stat-only), opaque `slide_id`, path safety |
-| Manager | `services/slide_manager.py` | LRU handle pool, per-slide locks, version invalidation, metadata extraction |
-| TileService | `services/tile_service.py` | DeepZoomGenerator build, DZI XML, tile JPEG encode, ICC→sRGB |
-| TissueService | `services/tissue_service.py` | Tissue mask generation, caching, overlay PNG rendering |
-| PatchService | `services/patch_service.py` | Patch grid preview, patch preview, HDF5+JSON persistence |
-| Routes | `api/routes/slides.py`, `tiles.py`, `tissue.py`, `patches.py` | HTTP endpoints, ETag/Cache-Control |
-| Errors | `errors.py` | WsiError hierarchy + structured handlers (slide, tissue, patch errors) |
-| App | `main.py` | `create_app()` factory, lifespan, CORS (GET+POST), router registration |
+| Settings | `core/config.py` | `WSI_` env config: data/processed/models/encoder/jobs dirs, AI defaults |
+| Schemas | `schemas/slides.py`, `tissue.py`, `analysis.py` | Pydantic contracts (no filesystem paths in Phase 3 schemas) |
+| Registry | `services/slide_registry.py` | Discovery, opaque `slide_id` (via `wsi_ai.slide_identity`), path safety |
+| Manager | `services/slide_manager.py` | LRU OpenSlide pool, per-slide locks, version invalidation |
+| TileService | `services/tile_service.py` | Deep Zoom tiles, ICC→sRGB |
+| TissueService | `services/tissue_service.py` | Tissue detection via `wsi_ai`, mask cache, overlay PNG |
+| PatchService | `services/patch_service.py` | Grid preview, patch preview, manifest persistence via `wsi_ai` |
+| AnalysisService | `services/analysis_service.py` | Manifest readiness, encoder availability, feature/inference IDs, job submission, status aggregation |
+| JobService | `services/job_service.py` | Worker process lifecycle, bounded concurrency, crash/restart recovery |
+| Routes | `api/routes/{slides,tiles,tissue,patches,analysis}.py` | HTTP endpoints |
+| Errors | `errors.py` | `WsiError` hierarchy → `{error: {code, detail}}` |
+| App | `main.py` | Factory, lifespan (starts/stops dispatcher), CORS, routers |
+
+### AI package (`src/ai/wsi_ai/`)
+
+| Module | Torch? | Responsibility |
+|--------|:------:|----------------|
+| `slide_identity.py` | no | `compute_slide_id`, `slide_file_version` |
+| `imaging/tissue_detection.py` | no | HSV+Otsu detection, `read_thumbnail`, `compute_mask_id` |
+| `imaging/coordinate_transform.py` | no | level-0 ↔ mask ↔ native level, ROI validation |
+| `imaging/patch_extraction.py` | no | Footprints, level selection, `read_patch` |
+| `imaging/patch_sampling.py` | no | Deterministic tissue-filtered grid (summed-area table) |
+| `imaging/patch_manifest.py` | no | Manifest read/write (atomic), content fingerprint, `compute_extraction_id` |
+| `features/encoder_specs.py` | no | Encoder registry, preprocessing config/fingerprint, weights availability |
+| `features/weights.py` | CLI | Explicit, checksum-verified weight download |
+| `features/encoder.py` | yes | `load_encoder`, `preprocess_patch`, `Encoder.encode_batch` |
+| `features/patch_dataset.py` | yes | On-demand patch dataset, per-process OpenSlide handle |
+| `features/extractor.py` | yes | Bounded DataLoader extraction, autocast, OOM policy, runtime metadata |
+| `features/feature_store.py` | no | Feature identity, incremental locked writer, validated reader |
+| `models/abmil.py` | yes | Gated-attention ABMIL, exact chunked pooling |
+| `models/checkpoint.py` | lazy | Checkpoint contract, compatibility checks, safe save/load |
+| `models/model_registry.py` | lazy | Trusted registry listing/loading by `model_id` |
+| `tasks/*` | no | `TaskConfig`, labeled CSV validation, leakage-free splits |
+| `training/*` | yes | Bag datasets from caches, training with validation selection |
+| `evaluation/metrics.py` | no | Accuracy, macro-F1, confusion matrix, per-class P/R/F1/AUROC |
+| `inference/results.py` | no | `inference_id`, result storage/lookup |
+| `inference/predictor.py`, `pipeline.py` | yes | Full-bag prediction; end-to-end slide inference |
+| `runtime/device.py` | yes | auto/cpu/cuda policy, precision, OOM detection |
+| `workers/job_store.py` | no | SQLite job state machine |
+| `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
 
 ### Frontend (`src/frontend/src/`)
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| App | `App.tsx` | Root layout (header / body / status bar), Phase 2 state management |
-| API client | `services/api.ts` | Fetch wrappers, `ApiError`, Phase 2 tissue/patch functions |
-| SlideBrowser | `features/slide-browser/` | Slide list, selection, refresh |
-| WSIViewer | `features/wsi-viewer/WSIViewer.tsx` | OSD lifecycle, click→coords, zoom HUD, tissue overlay, ROI drag, patch grid |
-| ProcessingPanel | `features/processing/ProcessingPanel.tsx` | Phase 2 processing workspace (tissue, ROI, patches) |
-| MetadataPanel | `features/slide-metadata/` | Metadata display, level table |
-| StatusBar | `components/StatusBar.tsx` | Slide count, error, zoom |
-| Styles | `styles/global.css` | Flexbox layout, dark theme, processing panel + overlay styles |
+| App | `App.tsx` | Layout, Phase 2/3 state, refresh wiring |
+| API client | `services/api.ts` | Typed fetch wrappers for Phases 1–3 |
+| WSIViewer | `features/wsi-viewer/` | Single OSD viewer: tiles, tissue overlay, ROI, patch grid |
+| ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
+| AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states |
+| SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide list, metadata, status |
 
-### AI algorithms (`src/ai/wsi_ai/`)
+## Data flows
 
-| Module | Responsibility |
-|--------|----------------|
-| `imaging/coordinate_transform.py` | Level-0 ↔ mask ↔ native level conversions, ROI validation/clipping |
-| `imaging/tissue_detection.py` | HSV+Otsu tissue detection on thumbnails (`TissueDetectionConfig`, `detect_tissue`) |
-| `imaging/patch_extraction.py` | Resolution-aware patch extraction (`target_mpp`/`native_level`), `read_patch` |
-| `imaging/patch_sampling.py` | Deterministic patch grid generation, tissue-fraction filtering (summed-area table) |
-
-## Request / data flow
-
-### Tile render flow (SVS → OpenSlide → Deep Zoom → OpenSeadragon)
+### Phase 3 feature extraction
 
 ```
-1. Browser: OpenSeadragon.open(dziUrl)
-2. GET /api/slides/{id}/slide.dzi
-   → SlideManager.get_dzi(id)
-     → Registry.resolve(id) → SlideRecord (path safety check)
-     → Manager._acquire(id) → OpenSlide.open(path) [lazy, LRU]
-     → TileService.dzi_xml(DeepZoomGenerator) → XML string
-3. Browser: OSD parses DZI XML, computes tile URLs
-4. GET /api/slides/{id}/slide_files/{level}/{col}_{row}.jpeg
-   → SlideManager.get_tile(id, level, col, row)
-     → Manager._acquire(id) → reuse or open handle
-     → TileService.tile_bytes(dzg, level, col, row)
-       → dzg.get_tile(level, (col, row)) → PIL Image
-       → _to_srgb (ICC→sRGB best-effort, RGB fallback)
-       → JPEG encode (quality 85)
-   → Response with ETag + Cache-Control
-5. Browser: OSD draws tile to <canvas>
+POST /api/slides/{id}/features/extract {extraction_id}
+ → AnalysisService: resolve slide → load manifest (must match current slide version,
+   non-empty) → encoder spec + weights SHA-256 → feature_id (torch-free)
+ → cache hit? 200 {status: completed}
+ → else JobStore.submit(dedup_key=feature_id) → 202 {status: queued, job}
+JobService thread: claim → spawn worker process
+Worker: load manifest → ManifestPatchDataset (read_patch per item, own OpenSlide handle)
+ → DataLoader(batch_size, num_workers, prefetch) → Encoder (eval, inference_mode, autocast)
+ → FeatureCacheWriter (row i = manifest row i) → atomic publish → job completed
+UI polls GET /api/slides/{id}/analysis-status every 1 s while jobs are active.
 ```
 
-### Metadata flow
+### Phase 3 prediction
 
 ```
-GET /api/slides/{id}
-  → SlideManager.get_metadata(id)
-    → OpenSlide.dimensions, .level_dimensions, .level_downsamples
-    → properties: mpp-x, mpp-y, objective-power, vendor
-    → SlideMetadata (level-0 pixel dimensions)
+POST /api/slides/{id}/predict {extraction_id, model_id}
+ → registry contract (404 model_unavailable if none) → patch-definition + encoder checks
+   (422 incompatible_model) → feature_id → inference_id (deterministic)
+ → stored result? 200 completed : 202 job
+Worker: run_slide_inference → cache hit or extract → MILPredictor (full bag, chunked)
+ → data/processed/<slide_id>/inference/<inference_id>/{result.json, attention.h5}
 ```
 
 ## API contracts
 
-All endpoints under `/api` prefix. CORS: `GET, HEAD, OPTIONS` only.
+All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
 
-| Method | Path | Response | Notes |
-|--------|------|----------|-------|
-| GET | `/api/health` | `HealthResponse` | openslide_version, data_dir, slides_count |
-| GET | `/api/slides` | `list[SlideSummary]` | slide_id, display_name, file_size, status |
-| GET | `/api/slides/{id}` | `SlideMetadata` | width, height, levels, mpp, objective_power, vendor |
-| GET | `/api/slides/{id}/slide.dzi` | `application/xml` | DZI descriptor; ETag + Cache-Control |
-| GET | `/api/slides/{id}/slide_files/{L}/{C}_{R}.jpeg` | `image/jpeg` | Tile; ETag + Cache-Control |
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/health`, `/slides`, `/slides/{id}` | Phase 1 |
+| GET | `/slides/{id}/slide.dzi`, `/slides/{id}/slide_files/{L}/{C}_{R}.jpeg` | Phase 1, ETag |
+| POST/GET | `/slides/{id}/tissue-mask[/{mask_id}[/overlay]]` | Phase 2 |
+| POST | `/slides/{id}/patches/preview`, `/slides/{id}/patches/extract` | Phase 2 |
+| GET | `/slides/{id}/patches/{extraction_id}/preview/{patch_id}` | Phase 2, JPEG |
+| GET | `/encoders` | Encoder specs + weight availability |
+| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden) |
+| GET | `/slides/{id}/analysis-status` | Aggregate for the AI panel |
+| GET | `/slides/{id}/patch-extractions` | Saved manifests (`ready`/`stale`/`empty`) |
+| GET | `/slides/{id}/features`, `/slides/{id}/features/{feature_id}` | Caches / status |
+| POST | `/slides/{id}/features/extract` | 200 cached · 202 queued/running |
+| POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model` |
+| GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result |
 
-Errors return `ErrorResponse` (`{error: {code, detail}}`) with no internal path leakage.
+## On-disk artifacts (outside `src/`)
+
+```
+data/processed/<slide_id>/
+  <extraction_id>/patches.h5, patch_manifest.json        Phase 2 manifest
+  features/<feature_id>/features.h5, feature_manifest.json  Phase 3 cache
+  features/.tmp-* , .lock-*                               in-progress (never read as cache)
+  inference/<inference_id>/result.json, attention.h5      Phase 3 results
+data/models/encoders/<encoder_id>/<weights file>          installed encoder weights
+data/models/checkpoints/<model_id>/checkpoint.json, model_weights.pt   trusted registry
+data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker logs
+experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
+```
 
 ## Coordinate conventions
 
-- **Level-0 WSI pixels**: origin top-left, x right, y down (OpenSlide native).
-- **Deep Zoom levels**: 0 = smallest overview, `level_count-1` = full resolution
-  (distinct from OpenSlide native pyramid levels).
-- **Tile coordinates**: `(column, row)` at a Deep Zoom level.
-- Frontend click → `tiled.viewportToImageCoordinates()` → level-0 pixels.
+- Level-0 WSI pixels, origin top-left, x right, y down — for masks, patches,
+  feature rows, and attention values alike.
+- Deep Zoom levels (viewer) are distinct from OpenSlide native levels.
+- MPP/magnification come from slide metadata; never assumed.
+
+## Resource lifecycle
+
+- API lifespan creates registry, manager, services, `JobService`; on shutdown
+  the dispatcher stops, running workers are terminated (jobs → failed), handles close.
+- Worker process: lazily opens OpenSlide per process (DataLoader workers too),
+  loads the encoder once per job, releases CUDA memory, exits.
+- One GPU job at a time by default (`WSI_AI_MAX_CONCURRENT_JOBS=1`).
 
 ## Cache strategy
 
 | Layer | Mechanism |
 |-------|-----------|
-| HTTP tiles | `ETag` (sha256 of version+coords+tile params) + `Cache-Control: public, max-age=300, must-revalidate` |
-| HTTP DZI | Same ETag + Cache-Control |
-| Slide handles | Bounded LRU (`OrderedDict`, max 4), per-slide `threading.Lock` |
-| File invalidation | `FileVersion` (size + mtime_ns + inode) — changed file re-opened |
-| OpenSlide cache | `OpenSlideCache` feature-detected; silently ignored if unavailable |
-| ICC transforms | Bounded cache (max 8) of ICC→sRGB transforms keyed by profile hash |
-
-## Resource lifecycle
-
-- **Lifespan** (`main.py`): `SlideRegistry`, `TileService`, `SlideManager` created
-  at startup, stored in `app.state`. `manager.close_all()` on shutdown.
-- **Slide handles**: opened lazily on first request, evicted by LRU when capacity
-  exceeded (only idle handles evicted; busy handles block eviction temporarily).
-- **DeepZoomGenerator**: built once per opened slide, reused across tile requests.
-- **Frontend viewer**: OpenSeadragon instance created once (callback ref),
-  `viewer.destroy()` on cleanup (StrictMode-safe).
-
-## Operation types (clarification)
-
-| Type | Description | Phase |
-|------|-------------|-------|
-| Viewer tile requests | HTTP GET for DZI/tile JPEG, served by `TileService` via OpenSlide. Stateless, cacheable, low-latency. | 1 ✅ |
-| Image-processing operations | Tissue segmentation, patch extraction on WSI regions. CPU-bound, chunked, bounded memory. Reads via `SlideManager` or dedicated OpenSlide handles. | 2 (planned) |
-| AI background jobs | Feature extraction, MIL inference. Long-running, async with progress reporting. Separate process manages own OpenSlide resources. | 3–4 (future) |
-
-## Directory boundaries
-
-| Directory | Status | Purpose |
-|-----------|--------|---------|
-| `src/backend/` | ✅ Exists | FastAPI API integration |
-| `src/frontend/` | ✅ Exists | Interactive visualization, ROI selection |
-| `src/ai/` | ❌ Not yet created | Reusable image-processing + AI algorithms (Phase 2+) |
-| `experiments/` | ❌ Not yet created | Training/evaluation scripts importing `src/ai/` (Phase 3+) |
-
-## Planned Phase 2 integration
-
-Phase 2 adds an interactive image-processing workspace that reuses Phase 1
-components. **None of this exists yet** — this section describes the plan only.
-
-```
-src/ai/                    (new) reusable algorithms: tissue segmentation, patch extraction
-src/backend/app/api/routes/  (extend) tissue mask + patch endpoints
-src/frontend/src/features/   (extend) ROI selection, mask overlay, patch grid
-```
-
-**Reuse from Phase 1:**
-- `SlideManager` for reading WSI regions (or dedicated OpenSlide handles in `src/ai/`).
-- Level-0 pixel coordinate convention for mask/patch alignment.
-- `slide_id` opaque addressing.
-- OpenSeadragon viewer for overlay and interactive ROI selection.
-
-**Key constraint:** MPP and magnification are read from slide metadata, not
-assumed. Native pyramid level ≠ optical magnification without verification.
-
-## Implemented vs. future
-
-| Component | Status | Phase |
-|-----------|--------|-------|
-| WSI file serving (OpenSlide + Deep Zoom) | ✅ Implemented | 1 |
-| OpenSeadragon viewer (pan/zoom/navigator) | ✅ Implemented | 1 |
-| Metadata display + coordinate readout | ✅ Implemented | 1 |
-| Bounded LRU + thread safety | ✅ Implemented | 1 |
-| HTTP caching (ETag + Cache-Control) | ✅ Implemented | 1 |
-| Path traversal / symlink protection | ✅ Implemented | 1 |
-| Synthetic pyramidal TIFF test fixture | ✅ Implemented | 1 |
-| Browser integration test (Playwright) | ✅ Implemented | 1 |
-| Tissue detection / segmentation | ❌ Planned | 2 |
-| Interactive ROI selection | ❌ Planned | 2 |
-| Patch extraction | ❌ Planned | 2 |
-| Tissue-mask overlay | ❌ Planned | 2 |
-| Feature extraction + AI pipeline | ❌ Future | 3 |
-| MIL training / inference | ❌ Future | 3 |
-| Visualization & evaluation | ❌ Future | 4 |
-| Performance optimization & packaging | ❌ Future | 5 |
+| HTTP tiles/DZI | ETag + `Cache-Control: public, max-age=300, must-revalidate` |
+| Slide handles | LRU (max 4), per-slide lock, `FileVersion` invalidation |
+| Tissue masks / grids | In-memory, keyed by slide + config (lost on restart) |
+| Patch manifests | Disk; content fingerprint |
+| Feature caches | Disk; `feature_id` = slide version + manifest fingerprint + encoder weights + preprocessing + algorithm |
+| Inference results | Disk; `inference_id` = feature_id + model weights |

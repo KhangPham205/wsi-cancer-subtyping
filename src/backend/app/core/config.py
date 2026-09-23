@@ -1,4 +1,4 @@
-"""Application configuration for the Phase 1 WSI viewer backend.
+"""Application configuration for the WSI backend (viewer, processing, AI analysis).
 
 All settings come from environment variables (prefix ``WSI_``) with safe defaults,
 optionally overridden by a ``.env`` file next to ``pyproject.toml``. Settings are
@@ -48,6 +48,25 @@ class Settings(BaseSettings):
     # installed openslide-python binding exposes OpenSlideCache.
     openslide_cache_bytes: int = 134_217_728
 
+    # --- Phase 3: AI analysis ------------------------------------------------
+    # Trusted local registry of trained MIL checkpoints (<models_dir>/<model_id>/).
+    models_dir: Path = Path("../../data/models/checkpoints")
+    # Installed encoder weights (see `python -m wsi_ai.features.weights`).
+    encoder_weights_dir: Path = Path("../../data/models/encoders")
+    # SQLite job store and per-job worker logs.
+    jobs_dir: Path = Path("../../data/jobs")
+    # Worker defaults (per-request overrides are bounded by the API schemas).
+    ai_device: str = "auto"
+    ai_precision: str = "auto"
+    ai_batch_size: int = 32
+    ai_num_workers: int = 2
+    # Concurrent AI worker processes. Keep 1 on a single GPU unless measured.
+    ai_max_concurrent_jobs: int = 1
+    # Start the background job dispatcher with the app.
+    ai_worker_enabled: bool = True
+    # Synthetic test-fixture checkpoints are refused unless enabled (tests only).
+    allow_synthetic_models: bool = False
+
     # --- CORS ---------------------------------------------------------------
     # Comma-separated origins. The Vite dev server defaults are included.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -62,6 +81,18 @@ class Settings(BaseSettings):
     def resolved_processed_dir(self) -> Path:
         """Absolute, normalized processed-data directory."""
         return self.processed_dir.resolve()
+
+    @property
+    def resolved_models_dir(self) -> Path:
+        return self.models_dir.resolve()
+
+    @property
+    def resolved_encoder_weights_dir(self) -> Path:
+        return self.encoder_weights_dir.resolve()
+
+    @property
+    def resolved_jobs_dir(self) -> Path:
+        return self.jobs_dir.resolve()
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -42,7 +42,17 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     make.on("close", (c) => (c === 0 ? res() : rej(new Error(`make_synthetic_wsi exited ${c}`))));
   });
 
-  const env = { ...process.env, WSI_DATA_DIR: dataDir, WSI_MAX_OPEN_SLIDES: "4" };
+  // Every backend artifact directory is isolated in the temp dir so browser
+  // tests never write into the repository's data/ tree.
+  const env = {
+    ...process.env,
+    WSI_DATA_DIR: dataDir,
+    WSI_PROCESSED_DIR: join(dataDir, "processed"),
+    WSI_JOBS_DIR: join(dataDir, "jobs"),
+    WSI_MODELS_DIR: join(dataDir, "models"),
+    WSI_ENCODER_WEIGHTS_DIR: join(dataDir, "encoders"),
+    WSI_MAX_OPEN_SLIDES: "4",
+  };
   const uv = spawn(
     VENV_PY,
     ["-m", "uvicorn", "app.main:app", "--port", "8000", "--no-access-log"],

@@ -1,0 +1,387 @@
+"""Phase 3 AI analysis orchestration (validation + job submission + status).
+
+This service validates requests and reports status; the actual work (patch
+streaming, encoding, MIL inference) is implemented once in ``wsi_ai`` and runs
+in the background worker. It never imports PyTorch: feature-cache and
+inference IDs are computed from metadata (manifest fingerprint, encoder spec,
+weights checksum, checkpoint contract), so a finished result can be found or
+a duplicate job detected before anything heavy starts.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from wsi_ai.features.encoder_specs import (
+    ENCODER_SPECS,
+    EncoderSpec,
+    encoder_availability,
+    get_encoder_spec,
+)
+from wsi_ai.features.encoder_specs import (
+    UnknownEncoderError as AiUnknownEncoderError,
+)
+from wsi_ai.features.feature_store import (
+    FEATURE_ID_PATTERN,
+    FeatureCacheIdentity,
+    find_feature_cache,
+    list_feature_caches,
+)
+from wsi_ai.imaging.patch_manifest import (
+    EXTRACTION_ID_PATTERN,
+    PatchManifest,
+    PatchManifestError,
+    list_patch_manifests,
+    load_patch_manifest,
+)
+from wsi_ai.inference.results import (
+    INFERENCE_ID_PATTERN,
+    compute_inference_id,
+    list_inference_results,
+    load_inference_result,
+)
+from wsi_ai.models.checkpoint import CheckpointError, check_patch_compatibility
+from wsi_ai.models.model_registry import (
+    MODEL_UNAVAILABLE_MESSAGE,
+    ModelNotFoundError,
+    ModelRegistry,
+)
+from wsi_ai.workers.analysis_worker import JOB_FEATURE_EXTRACTION, JOB_INFERENCE
+from wsi_ai.workers.job_store import JOB_ID_PATTERN, JobRecord
+
+from app.core.config import Settings
+from app.errors import (
+    EmptyPatchManifestError,
+    EncoderUnavailableError,
+    FeatureNotFoundError,
+    IncompatibleModelError,
+    InferenceNotFoundError,
+    InvalidPatchManifestError,
+    JobNotFoundError,
+    ModelUnavailableError,
+    PatchManifestNotFoundError,
+    StalePatchManifestError,
+    UnknownEncoderError,
+)
+from app.schemas.analysis import (
+    AnalysisStatusResponse,
+    EncoderInfo,
+    ExtractionOverrides,
+    FeatureCacheInfo,
+    FeatureExtractionRequest,
+    FeatureStatusResponse,
+    InferenceResult,
+    InferenceStatusResponse,
+    JobInfo,
+    ModelInfo,
+    PatchDataStatus,
+    PatchExtractionSummary,
+    PredictionRequest,
+    ProcessingStatus,
+)
+from app.services.job_service import JobService
+from app.services.slide_registry import SlideRecord, SlideRegistry
+
+_SLIDE_DIR_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
+
+
+class AnalysisService:
+    def __init__(self, settings: Settings, registry: SlideRegistry, jobs: JobService) -> None:
+        self.settings = settings
+        self.registry = registry
+        self.jobs = jobs
+        self.processed_dir = settings.resolved_processed_dir
+        self.models_dir = settings.resolved_models_dir
+        self.encoder_weights_dir = settings.resolved_encoder_weights_dir
+        self.model_registry = ModelRegistry(self.models_dir, allow_synthetic=settings.allow_synthetic_models)
+
+    # ------------------------------------------------------------------ catalogues
+    def list_encoders(self) -> list[EncoderInfo]:
+        infos = []
+        for spec in ENCODER_SPECS.values():
+            avail = encoder_availability(spec, self.encoder_weights_dir)
+            infos.append(EncoderInfo(
+                encoder_id=spec.encoder_id,
+                encoder_version=spec.encoder_version,
+                display_name=spec.display_name,
+                category=spec.category,
+                pretraining_domain=spec.pretraining_domain,
+                embedding_dim=spec.embedding_dim,
+                license=spec.license,
+                source=spec.source,
+                available=avail["available"],
+                unavailable_reason=avail["reason"],
+            ))
+        return infos
+
+    def list_models(self) -> list[ModelInfo]:
+        out = []
+        for entry in self.model_registry.list_models():
+            s = entry.summary or {}
+            out.append(ModelInfo(
+                model_id=entry.model_id,
+                status=entry.status,
+                reason=entry.reason,
+                model_version=s.get("model_version"),
+                architecture=s.get("architecture"),
+                task_id=s.get("task_id"),
+                task_name=s.get("task_name"),
+                class_names=s.get("class_names", []),
+                encoder_id=s.get("encoder_id"),
+                patch_extraction=s.get("patch_extraction"),
+                provenance=s.get("provenance"),
+                created_at=s.get("created_at"),
+            ))
+        return out
+
+    # ------------------------------------------------------------------ Phase 2 data
+    def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:
+        record = self.registry.resolve(slide_id)
+        current = str(self.registry.file_version(record.abs_path))
+        out = []
+        for meta in list_patch_manifests(self.processed_dir, slide_id):
+            count = int(meta.get("patch_count", 0))
+            if meta.get("slide_version") != current:
+                status = PatchDataStatus.STALE
+            elif count == 0:
+                status = PatchDataStatus.EMPTY
+            else:
+                status = PatchDataStatus.READY
+            out.append(PatchExtractionSummary(
+                extraction_id=meta["extraction_id"],
+                status=status,
+                patch_count=count,
+                extraction_config=meta.get("extraction_config", {}),
+                native_level=int(meta.get("native_level", 0)),
+                native_level_downsample=float(meta.get("native_level_downsample", 1.0)),
+                footprint=meta.get("footprint"),
+                roi=meta.get("roi"),
+                tissue_mask_id=meta.get("tissue_mask_id"),
+                created_at=meta.get("created_at"),
+            ))
+        return out
+
+    def _ready_manifest(self, slide_id: str, extraction_id: str) -> tuple[SlideRecord, str, PatchManifest]:
+        record = self.registry.resolve(slide_id)
+        if not EXTRACTION_ID_PATTERN.match(extraction_id):
+            raise PatchManifestNotFoundError(f"Invalid extraction id '{extraction_id}'.")
+        directory = self.processed_dir / slide_id / extraction_id
+        if not directory.is_dir():
+            raise PatchManifestNotFoundError(
+                f"No saved patch manifest '{extraction_id}' for this slide. Run Phase 2 'Extract & Save' first."
+            )
+        try:
+            manifest = load_patch_manifest(directory)
+        except PatchManifestError as exc:
+            raise InvalidPatchManifestError(str(exc)) from exc
+        if manifest.slide_id != slide_id:
+            raise InvalidPatchManifestError("Patch manifest belongs to a different slide.")
+        current = str(self.registry.file_version(record.abs_path))
+        if manifest.slide_version != current:
+            raise StalePatchManifestError(
+                "The slide file changed after this patch manifest was created; re-run Phase 2 extraction."
+            )
+        if manifest.patch_count == 0:
+            raise EmptyPatchManifestError("The patch manifest contains no patches.")
+        return record, current, manifest
+
+    # ------------------------------------------------------------------ features
+    def _encoder(self, encoder_id: str) -> tuple[EncoderSpec, str]:
+        try:
+            spec = get_encoder_spec(encoder_id)
+        except AiUnknownEncoderError as exc:
+            raise UnknownEncoderError(str(exc)) from exc
+        avail = encoder_availability(spec, self.encoder_weights_dir)
+        if not avail["available"]:
+            raise EncoderUnavailableError(avail["reason"])
+        return spec, avail["weights_sha256"]
+
+    @staticmethod
+    def _identity(manifest: PatchManifest, spec: EncoderSpec, weights_sha256: str) -> FeatureCacheIdentity:
+        return FeatureCacheIdentity.build(
+            manifest,
+            encoder_id=spec.encoder_id,
+            encoder_version=spec.encoder_version,
+            encoder_weights_sha256=weights_sha256,
+            preprocessing_fingerprint=spec.preprocessing.fingerprint(),
+        )
+
+    def _extraction_settings(self, overrides: ExtractionOverrides) -> dict[str, Any]:
+        s = self.settings
+        return {
+            "batch_size": overrides.batch_size or s.ai_batch_size,
+            "num_workers": s.ai_num_workers if overrides.num_workers is None else overrides.num_workers,
+            "device": overrides.device or s.ai_device,
+            "precision": overrides.precision or s.ai_precision,
+        }
+
+    def list_features(self, slide_id: str) -> list[FeatureCacheInfo]:
+        self.registry.resolve(slide_id)
+        return [_feature_info(m) for m in list_feature_caches(self.processed_dir, slide_id)]
+
+    def submit_feature_extraction(self, slide_id: str, req: FeatureExtractionRequest) -> FeatureStatusResponse:
+        record, version, manifest = self._ready_manifest(slide_id, req.extraction_id)
+        spec, weights_sha = self._encoder(req.encoder_id)
+        identity = self._identity(manifest, spec, weights_sha)
+        feature_id = identity.feature_id()
+        base = dict(feature_id=feature_id, slide_id=slide_id, extraction_id=manifest.extraction_id, encoder_id=spec.encoder_id)
+
+        entry = find_feature_cache(
+            self.processed_dir, identity, expected_patch_count=manifest.patch_count, expected_dim=spec.embedding_dim
+        )
+        if entry is not None:
+            return FeatureStatusResponse(**base, status=ProcessingStatus.COMPLETED, cache=_feature_info(entry.manifest))
+
+        job, _ = self.jobs.submit(JOB_FEATURE_EXTRACTION, slide_id, feature_id, {
+            "slide_id": slide_id,
+            "slide_path": str(record.abs_path),
+            "expected_slide_version": version,
+            "extraction_dir": str(manifest.directory),
+            "encoder_id": spec.encoder_id,
+            "encoder_weights_dir": str(self.encoder_weights_dir),
+            "processed_dir": str(self.processed_dir),
+            "extraction": self._extraction_settings(req),
+        })
+        return FeatureStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
+
+    def get_feature(self, slide_id: str, feature_id: str) -> FeatureStatusResponse:
+        self.registry.resolve(slide_id)
+        if not FEATURE_ID_PATTERN.match(feature_id):
+            raise FeatureNotFoundError(f"Invalid feature id '{feature_id}'.")
+        for meta in list_feature_caches(self.processed_dir, slide_id):
+            if meta["feature_id"] == feature_id:
+                ident = meta["identity"]
+                return FeatureStatusResponse(
+                    feature_id=feature_id, slide_id=slide_id, extraction_id=ident["extraction_id"],
+                    encoder_id=ident["encoder_id"], status=ProcessingStatus.COMPLETED, cache=_feature_info(meta),
+                )
+        job = self.jobs.latest(feature_id)
+        if job is None or job.slide_id != slide_id:
+            raise FeatureNotFoundError(f"Feature cache '{feature_id}' not found for this slide.")
+        return FeatureStatusResponse(
+            feature_id=feature_id, slide_id=slide_id,
+            extraction_id=Path(job.spec["extraction_dir"]).name, encoder_id=job.spec["encoder_id"],
+            status=ProcessingStatus(job.status), job=_job_info(job),
+        )
+
+    # ------------------------------------------------------------------ prediction
+    def submit_prediction(self, slide_id: str, req: PredictionRequest) -> InferenceStatusResponse:
+        record, version, manifest = self._ready_manifest(slide_id, req.extraction_id)
+        try:
+            contract = self.model_registry.load_contract(req.model_id)
+        except ModelNotFoundError as exc:
+            raise ModelUnavailableError(str(exc)) from exc
+        except CheckpointError as exc:
+            raise ModelUnavailableError(f"Model '{req.model_id}' has an invalid checkpoint: {exc}") from exc
+
+        problems = check_patch_compatibility(contract, manifest.extraction_config)
+        if problems:
+            raise IncompatibleModelError(
+                f"Model '{contract.model_id}' was trained on differently defined patches: " + "; ".join(problems)
+            )
+        spec, weights_sha = self._encoder(contract.encoder["encoder_id"])
+        if weights_sha != contract.encoder.get("encoder_weights_sha256"):
+            raise IncompatibleModelError("Installed encoder weights differ from the weights the model was trained with.")
+        if spec.preprocessing.fingerprint() != contract.encoder.get("preprocessing_fingerprint"):
+            raise IncompatibleModelError("Encoder preprocessing differs from the preprocessing the model was trained with.")
+
+        feature_id = self._identity(manifest, spec, weights_sha).feature_id()
+        inference_id = compute_inference_id(feature_id, contract.model_id, contract.weights_sha256 or "")
+        base = dict(inference_id=inference_id, slide_id=slide_id, model_id=contract.model_id, feature_id=feature_id)
+
+        existing = load_inference_result(self.processed_dir, slide_id, inference_id)
+        if existing is not None:
+            return InferenceStatusResponse(**base, status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(existing)))
+
+        job, _ = self.jobs.submit(JOB_INFERENCE, slide_id, inference_id, {
+            "slide_id": slide_id,
+            "slide_path": str(record.abs_path),
+            "expected_slide_version": version,
+            "extraction_dir": str(manifest.directory),
+            "model_id": contract.model_id,
+            "models_dir": str(self.models_dir),
+            "encoder_weights_dir": str(self.encoder_weights_dir),
+            "processed_dir": str(self.processed_dir),
+            "extraction": self._extraction_settings(req),
+            "allow_synthetic_models": self.settings.allow_synthetic_models,
+            "feature_id": feature_id,
+        })
+        return InferenceStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
+
+    def get_inference(self, inference_id: str) -> InferenceStatusResponse:
+        if not INFERENCE_ID_PATTERN.match(inference_id):
+            raise InferenceNotFoundError(f"Invalid inference id '{inference_id}'.")
+        job = self.jobs.latest(inference_id)
+        slide_ids = [job.slide_id] if job is not None else self._slide_dirs()
+        for sid in slide_ids:
+            result = load_inference_result(self.processed_dir, sid, inference_id)
+            if result is not None:
+                return InferenceStatusResponse(
+                    inference_id=inference_id, slide_id=sid, model_id=result["model_id"],
+                    feature_id=result["feature_cache_id"], status=ProcessingStatus.COMPLETED,
+                    result=InferenceResult(**_result_fields(result)),
+                    job=_job_info(job) if job is not None else None,
+                )
+        if job is None:
+            raise InferenceNotFoundError(f"Inference '{inference_id}' not found.")
+        return InferenceStatusResponse(
+            inference_id=inference_id, slide_id=job.slide_id, model_id=job.spec["model_id"],
+            feature_id=job.spec.get("feature_id", ""), status=ProcessingStatus(job.status), job=_job_info(job),
+        )
+
+    def _slide_dirs(self) -> list[str]:
+        if not self.processed_dir.is_dir():
+            return []
+        return [p.name for p in self.processed_dir.iterdir() if p.is_dir() and _SLIDE_DIR_PATTERN.match(p.name)]
+
+    # ------------------------------------------------------------------ jobs / aggregate
+    def get_job(self, job_id: str) -> JobInfo:
+        job = self.jobs.get(job_id) if JOB_ID_PATTERN.match(job_id) else None
+        if job is None:
+            raise JobNotFoundError(f"Job '{job_id}' not found.")
+        return _job_info(job)
+
+    def analysis_status(self, slide_id: str) -> AnalysisStatusResponse:
+        extractions = self.list_patch_extractions(slide_id)  # validates slide_id
+        jobs = self.jobs.list_jobs(slide_id, limit=20)
+        return AnalysisStatusResponse(
+            slide_id=slide_id,
+            patch_extractions=extractions,
+            feature_caches=[_feature_info(m) for m in list_feature_caches(self.processed_dir, slide_id)],
+            encoders=self.list_encoders(),
+            models=self.list_models(),
+            active_jobs=[_job_info(j) for j in jobs if j.is_active],
+            recent_jobs=[_job_info(j) for j in jobs[:10]],
+            inference_results=[
+                InferenceResult(**_result_fields(r)) for r in list_inference_results(self.processed_dir, slide_id)[:10]
+            ],
+            model_unavailable_message=MODEL_UNAVAILABLE_MESSAGE,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Conversions
+# --------------------------------------------------------------------------- #
+def _job_info(job: JobRecord) -> JobInfo:
+    return JobInfo(**job.public_dict())
+
+
+def _feature_info(meta: dict[str, Any]) -> FeatureCacheInfo:
+    ident = meta["identity"]
+    return FeatureCacheInfo(
+        feature_id=meta["feature_id"],
+        extraction_id=ident["extraction_id"],
+        patch_count=int(meta["patch_count"]),
+        embedding_dim=int(meta["embedding_dim"]),
+        encoder_id=ident["encoder_id"],
+        encoder_version=ident["encoder_version"],
+        encoder_category=(meta.get("encoder") or {}).get("category"),
+        runtime=meta.get("runtime"),
+        created_at=meta.get("created_at"),
+    )
+
+
+def _result_fields(result: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in result.items() if k in InferenceResult.model_fields}

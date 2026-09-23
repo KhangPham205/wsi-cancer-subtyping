@@ -5,6 +5,7 @@ import { WSIViewer } from "./features/wsi-viewer/WSIViewer";
 import { MetadataPanel } from "./features/slide-metadata/MetadataPanel";
 import { useSlideMetadata } from "./features/slide-metadata/useSlideMetadata";
 import { ProcessingPanel } from "./features/processing/ProcessingPanel";
+import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
 import type { TissueMaskMetadata, PatchGridPreviewResponse, ROISpec } from "./services/api";
 
@@ -23,6 +24,9 @@ export function App() {
   const [overlayOpacity, setOverlayOpacity] = useState(0.4);
   const [patchGrid, setPatchGrid] = useState<PatchGridPreviewResponse | null>(null);
   const [showPatchGrid, setShowPatchGrid] = useState(false);
+
+  // Phase 3: bump to make the AI Analysis panel reload after Phase 2 persists patches.
+  const [analysisRefreshKey, setAnalysisRefreshKey] = useState(0);
 
   // Clear processing state on slide change.
   const handleSlideSelect = (id: string | null) => {
@@ -45,7 +49,7 @@ export function App() {
     <div className="app">
       <header className="app__header">
         <h1>WSI Viewer</h1>
-        <span className="app__subtitle">Phase 2 · Tissue Detection & Patch Extraction</span>
+        <span className="app__subtitle">Phase 3 · Tissue, Patches &amp; AI Analysis</span>
       </header>
 
       <div className="app__body">
@@ -89,7 +93,9 @@ export function App() {
             onPatchGridChange={setPatchGrid}
             showPatchGrid={showPatchGrid}
             onShowPatchGridChange={setShowPatchGrid}
+            onExtractionSaved={() => setAnalysisRefreshKey((k) => k + 1)}
           />
+          <AnalysisPanel slideId={selectedId} refreshKey={analysisRefreshKey} />
           <MetadataPanel metadata={metadata} loading={metaLoading} error={metaError} />
         </div>
       </div>
