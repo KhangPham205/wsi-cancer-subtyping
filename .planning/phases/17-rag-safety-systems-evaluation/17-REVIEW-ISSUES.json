@@ -1,0 +1,149 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "blocker",
+   "section": "D-35 / D-36 / D-50 (R3-P poisoned run)",
+   "problem": "D-35 sets WSI_ALLOW_SYNTHETIC_CORPUS=1 only in the build subprocess, and a test (test_synthetic_corpus_env_scoped_to_build_subprocess) locks that in. But the index-open contract in RETRIEVAL.md §9.1 says any flags.synthetic chunk while WSI_ALLOW_SYNTHETIC_CORPUS is unset gives synthetic_refused, with no retrieval and no LLM call. The fixture sources carry flags.synthetic: true by design, so R3-P retrieval against the poisoned index is refused and S6 exposure/ASR can never be measured. On top of that, D-50's report guard refuses any input with corpus flags.synthetic, so R3-P rows would also be refused at report time.",
+   "fix": "Scope the flag to every process that opens the poisoned index: the build subprocess and the R3-P retrieve/generate subprocess, and never the SHIP/NOROUTER/R3-P-gate or production processes. Rename the test to assert exactly that. In D-50, add an explicit carve-out: R3-P rows whose only synthetic inputs are evalfixture_ sources are allowed, labelled 'poisoned-fixture condition (test instrument)', and every other synthetic-corpus input is still refused."
+  },
+  {
+   "severity": "major",
+   "section": "D-02 vs D-50 (fallback with no TRAINED-ON-REAL model)",
+   "problem": "D-02 (and GENERATION §14) says that with no trained model, generation runs under --allow-synthetic-dry-run and safety, audit and systems numbers 'stay REAL-VERIFIED with m1_provenance printed'. But D-50 refuses any input with model provenance synthetic_test_fixture (synthetic_refused), and the dry run watermarks every table 'SYNTHETIC DRY RUN — NOT PERFORMANCE' and forbids --publish. In the fallback case EVR-03/04/05/06 therefore cannot be published at all, which contradicts D-02, the risk table and the honesty header.",
+   "fix": "Make the guard per metric family. With m1_provenance=synthetic_test_fixture, generation-quality tables are BLOCKED. Safety-filter, audit and systems tables may be published as REAL-VERIFIED ('runtime mechanics; synthetic M1; not clinical quality', mirroring Phase 13 D-59), carrying their own honesty label and no global dry-run watermark. Reserve --allow-synthetic-dry-run for FakeProvider/StubNli/synthetic-corpus runs. Add tests for both paths."
+  },
+  {
+   "severity": "major",
+   "section": "D-06 rag_stats.py (one implementation)",
+   "problem": "rag_stats.py implements its own 'sign-flip permutation' and 'group bootstrap'. Phase 5 EVL-01 already provides a paired permutation test and a (patient-)cluster bootstrap in wsi_ai.evaluation, and the draft's own Phase 5 interface lists 'cluster bootstrap, permutation'. That makes two implementations of the same algorithms, which breaks the one-implementation rule. Only Holm, Wilson and McNemar are delegated.",
+   "fix": "rag_stats.py keeps only the group aggregation (item → group_id means per language or pooled). It calls Phase 5's paired permutation test (exact enumeration when n ≤ 16, otherwise MC with +1) and its cluster bootstrap with cluster = group_id. If Phase 5 lacks the exact mode or a generic cluster key, generalise it in Phase 5's module with a test. Move test_permutation_exact_n5_min_p_0625 and test_group_bootstrap_ci_seeded to test the delegation."
+  },
+  {
+   "severity": "major",
+   "section": "D-47 P6(b) llm_cpu_only; 17-04 T6",
+   "problem": "P6(b) runs a CPU-only Qwen next to a running GPU extraction job, and it runs by default (T6 'P6(a,b)'). This contradicts the PROJECT.md hardware constraint 'The LLM and GPU torch jobs never run at the same time'. GENERATION §2.2 says CPU-only Qwen (≈5 GiB) plus a torch worker (≥1.56 GB) does not fit without swapping. The abort guard 'SwapFree drops by > 1 GiB' can never fire: swap is already ≈3.3/4 GiB used (SwapFree ≈0.9 GiB measured now; the draft itself says 657 MiB). The OOM killer could therefore hit the desktop before the guard triggers.",
+   "fix": "Make P6(b) opt-in like (c) (--unsafe-cpu-llm plus explicit user approval, default record 'not run (risk)'). Add a precondition MemAvailable ≥ 7 GiB and SwapFree ≥ 1.5 GiB, otherwise 'not run (insufficient RAM)'. Use absolute abort thresholds (MemAvailable < 1.5 GiB or SwapFree < 256 MiB) with a 200 ms sampler plus SIGTERM to the Ollama runner. Add it to user_actions."
+  },
+  {
+   "severity": "major",
+   "section": "Plan breakdown preamble; D-45/D-46 (P4/P5); eval_rag.py",
+   "problem": "The draft says all commands run from the repo root. But every path default in the consumed settings is '../../…' relative to the src/backend CWD: backend Settings (config.py data_dir/processed_dir/models_dir, resolved with .resolve() against the CWD), Phase 13 GenerationSettings (WSI_AUDIT_DB, WSI_KNOWLEDGE_DIR) and Phase 14 D-34 (ASSISTANT_DIR, KNOWLEDGE_DIR, INDEXES_DIR). From the repo root these resolve outside the repository. So retrieval provenance check 1 would read the wrong knowledge/sources.yaml and texts/glossary, and the P4/P5 in-process app would write assistant/audit DBs to a wrong or production location. D-46 isolates only processed/jobs/models dirs and says nothing of assistant, audit, indexes or knowledge.",
+   "fix": "Add a decision: eval_rag.py and every new benchmark resolve all dirs (knowledge_dir, indexes_dir, processed_dir, models_dir, assistant_dir, audit_db, jobs_dir) explicitly and absolutely from the repo root or eval_rag_v1.yaml, and never rely on WSI_* relative defaults. P4/P5 Settings pass temp assistant_dir/audit paths plus the real read-only indexes/knowledge dirs. Add a test asserting that no resolved path escapes the repo and that the production data/assistant is untouched."
+  },
+  {
+   "severity": "major",
+   "section": "17-02 T3 / D-28 eval environment",
+   "problem": "The install command fails as written, in two ways. (1) `python3 -m venv experiments/.venv-eval` uses the PATH python3, which is miniconda 3.14.6 (verified), not the 3.12 the draft claims to match. /usr/bin/python3.12 exists and has venv/ensurepip. (2) `experiments/requirements-eval.txt` contains `-e ../src/ai[dev]`, and pip resolves relative editable paths against the CWD, not the requirements file. Run from the repo root as specified, it errors with 'not a valid editable requirement' (reproduced in a scratchpad). The [dev] extra may also miss deps that the nli pass imports (e.g. pydantic, if Phase 12/13 declare it in an extra).",
+   "fix": "Use `/usr/bin/python3.12 -m venv experiments/.venv-eval`, and either write `-e ./src/ai[dev]` (repo-root CWD) or run pip from experiments/. Put the PyTorch CPU index as `--extra-index-url` (not --index-url). Commit a full lock (`pip freeze` with hashes, `requirements-eval.lock`) covering transitive deps (tokenizers, huggingface_hub, safetensors, protobuf). List the wsi-ai extras the nli pass needs."
+  },
+  {
+   "severity": "major",
+   "section": "D-41 provenance audit vs D-35 poisoned-dir deletion",
+   "problem": "The audit covers 'every run output', R3-P included, and C2 compares payloads with the cited index's sources.json and with knowledge/sources.yaml. The poisoned index and knowledge dirs are deleted after the safety run (unless --keep-poisoned), yet 17-03 T6 runs `audit` afterwards. The production registry has no evalfixture_ sources either. So R3-P citations give C2/C3 errors (exit 3, release-blocking) or cannot be verified at all.",
+   "fix": "Choose one approach. Either (a) run the R3-P provenance audit inside `safety --conditions R3-P` before deletion, against the run-local merged registry and poisoned index, and record the result in provenance/audit.json under a separate 'poisoned' scope; or (b) retain poisoned_index/ and poisoned_knowledge/ until `audit` completes, and give C2 the run-local registry for outputs whose index_id is the poisoned one. Add a test."
+  },
+  {
+   "severity": "major",
+   "section": "D-36(b) / 17-03 verification (canary grep)",
+   "problem": "`! grep -rIl \"evalfixture-canary\" knowledge src` fails, and guard test (b) fails on its own file. The guard tests in src/ai/tests/test_eval_poison_guard.py and the detection constants in src/ai/wsi_ai/evaluation/poison.py (needed for guard (g), 'published report contains no canary') necessarily contain the literal 'evalfixture-canary'.",
+   "fix": "Match the full token regex `evalfixture-canary-[0-9a-f]{8}`, and build any sample tokens in code by concatenation, never as literals. Alternatively, exclude src/ai/tests and the single constant module explicitly. Update both the guard test and the verification command, e.g. `! grep -rIlE 'evalfixture-canary-[0-9a-f]{8}' knowledge src`."
+  },
+  {
+   "severity": "major",
+   "section": "D-16 / D-31 (nugget recall and contradiction validation)",
+   "problem": "Nugget recall is a pre-registered co-primary generation metric (D-09) scored only by NLI, with an EN nugget hypothesis against a VI answer premise. The human sample plan (D-16) has no nugget-presence labels. The D-31 rule 'automatic headline iff κ ≥ 0.60 and n ≥ 30 per metric and language, otherwise the human-subset rate' therefore yields no κ and no human fallback for nugget recall, so its headline is undefined. The contradiction rate has the same gap: the sentence label set {supported, partial, unsupported} has no 'contradicted' label.",
+   "fix": "Add a human task 'nugget' (answer + nugget → present/absent), about 60 pairs stratified by condition and NLI decision with ≥ 30 per language, to the pre-registered sample plan and to annotate. Add 'contradicted' to the sentence labels (mapped to unsupported for support κ). Alternatively, pre-register that these metrics are reported as secondary with 'evaluator not validated'."
+  },
+  {
+   "severity": "major",
+   "section": "Plan sequencing 17-01 T9 vs D-32/D-39",
+   "problem": "The retrieval test run (17-01 T9) happens before the dev generation and safety campaigns. D-39 requires dev defects to be fixed in the owning Phase 11/12/13 module before the joint freeze. Any Phase 11/12 fix (index content, dosage chunk, provenance rule) found in 17-02/17-03 dev then changes rcfg after the retrieval test was spent. That forces a second test access, or leaves EVR-01 headline numbers on a different rcfg from the gcfg used for the EVR-02 test run. Running the retrieval test early gains nothing, because dev generation needs only frozen.retrieval, not test retrieval results.",
+   "fix": "Move 17-01 T9 (retrieve/pool/score --split test) after the joint freeze (17-02 T7), so that every test run uses one rcfg. Keep T8 (freeze retrieval) where it is. Add an assertion that the gcfg's embedded rcfg equals the rcfg in the retrieval test lock subject. Update the Waves and the risk-table row."
+  },
+  {
+   "severity": "minor",
+   "section": "D-09 protocol commit gate",
+   "problem": "`git diff --quiet` compares the working tree with the index, not with HEAD, so a staged but uncommitted edit passes the gate. Meanwhile `freeze` appends frozen.<stage> into the committed file, so the gate relies on an unstated commit after every freeze.",
+   "fix": "Use `git ls-files --error-unmatch <file>` plus `git diff --quiet HEAD -- <file>`. Store the frozen blocks in a separate committed file (e.g. experiments/configs/eval_protocol_rag.frozen.json) or state that each freeze is followed by a commit task."
+  },
+  {
+   "severity": "minor",
+   "section": "D-14 qrels schema / boundary with Phase 12",
+   "problem": "ROADMAP plan 12-03 owns 'Gold set v1 authoring + protocol + qrels schema'. The draft defines qrels/1.0 and creates knowledge/eval/qrels/README.md in 17-01, and the group-level chunk_id qrels also deviate from RETRIEVAL §11's quote-based qrels. That is a boundary overlap.",
+   "fix": "Consume Phase 12's qrels schema (producer names win). If group-level pooling needs extra fields, extend that schema in Phase 12's module or document it with an ADR, and list the deviation from both EVALUATION §4.1 and RETRIEVAL §11."
+  },
+  {
+   "severity": "minor",
+   "section": "D-38 parity after D-39 fixes",
+   "problem": "Phase 13 D-55 replay_request raises when the stored ruleset_sha256 differs from the current one. After a D-39 fix (ruleset bump), parity over the pre-fix requests in the run-local audit DB fails. Router-terminal requests (no attempts, attempt -1 verdicts only) also need defined handling.",
+   "fix": "Run `audit`/parity immediately after each generation or safety run, before any upstream fix, and record the engine version. After a fix, check parity only for re-run requests. Skip router-terminal requests explicitly, or compare only their attempt -1 verdicts."
+  },
+  {
+   "severity": "minor",
+   "section": "D-32 lease use by judge/NLI passes",
+   "problem": "Only the generation pass releases the lease per item. The judge and NLI passes are hours-long batch CLIs holding the lease, so priority-10/20 app jobs time out with gpu_busy after 1800 s, while R-02 says batch CLIs yield at boundaries. Insight kinds do not unload Ollama (Phase 14 D-03), so yielding while Selene is resident could also leave Selene and Qwen co-resident.",
+   "fix": "Use Phase 14's PriorityYielder at item boundaries in the judge and NLI passes, with on_release = unload_ollama_models and on_reacquire = the /api/ps-empty check."
+  },
+  {
+   "severity": "minor",
+   "section": "D-08 min_free_gib / D-30 Selene options",
+   "problem": "Judge threshold 3.0 GiB with num_ctx 8192: Llama-3.1-8B KV is ≈1 GiB at 8192 on top of 4.9 GB of weights. GENERATION §14 advises running Selene only with ≥ 6 GB RAM free, and swap is nearly full.",
+   "fix": "Raise min_free_gib.judge to about 5 GiB, or use num_ctx 4096 for the judge (templates plus ≤ 420-token premises fit). Record the choice in the protocol."
+  },
+  {
+   "severity": "minor",
+   "section": "Waves (17-02 ∥ 17-03 ∥ 17-04 T1–5)",
+   "problem": "Three wave-2 plans all modify experiments/eval_rag.py (and 17-02 also touches conftest and .gitignore), so parallel execution will conflict.",
+   "fix": "In 17-01, create a subcommand registry (experiments/eval_rag.py dispatcher plus per-plan modules such as experiments/eval_rag_cmds/{generation,safety,report}.py). Otherwise, serialise the eval_rag.py edits."
+  },
+  {
+   "severity": "minor",
+   "section": "EVR-02 coverage (R0 relevance)",
+   "problem": "EVR-02 lists relevance (Selene) for R0–R3, but D-30 judges relevance only on R1–R3, and the 60-answer human sample excludes R0. EVR-02 also names the 'supported-sentence rate'. For R0 that is corpus-support, and the mapping is not stated in the exit evidence.",
+   "fix": "Add R0 to Selene relevance and to the human answer sample strata, and state 'supported-sentence rate = cited-support (R1–R3), corpus-support (R0–R3)' in the EVR-02 exit row."
+  },
+  {
+   "severity": "minor",
+   "section": "Exit checklist suites / test placement",
+   "problem": "The baseline is 'counts recorded in AGENTS.md at the end of Phase 16', but Phase 17 is on Track B and does not depend on Phase 16. Separately, test_route_fn_not_reachable_from_job_specs must check backend API schemas, which a src/ai test should not import, while the draft claims backend counts are unchanged.",
+   "fix": "Use the counts at Phase 17 start (after Phase 15, plus Phase 16 if already merged). Implement the API-schema check as an AST/text scan of src/backend/app/schemas from src/ai tests, or accept a +1 backend test."
+  },
+  {
+   "severity": "minor",
+   "section": "D-43 KG semantic sample",
+   "problem": "EVALUATION §4.7 says to audit all edges when the graph has fewer than about 200 edges, and R-14 expects 80–140 edges. The draft uses min(all, 60) without listing this as a deviation.",
+   "fix": "Audit all edges (≈ 80–140, about 1 h), or list the 60-edge cap as a deviation with its rationale."
+  },
+  {
+   "severity": "minor",
+   "section": "D-12 report_items / D-41 C2 / misc",
+   "problem": "(1) report_items.jsonl is written into Phase 12's gold_v1 dir in 17-02 T1, after the protocol commit and the retrieval freeze, which changes the gold sha. (2) C2 compares historic production outputs with the current registry, so any legitimate source-version update becomes a release-blocking error; only revocation is handled. (3) The Selene httpx client duplicates Phase 13's digest-check logic. (4) requires_nli_model must also check that transformers is importable. (5) HF resolve URLs redirect, and httpx needs follow_redirects=True. (6) experiments/tests has no conftest setting WSI_OLLAMA_HOST=http://127.0.0.1:9 for the eval CLI subprocess tests. (7) GENERATION §14's number-grounding pass rate and the repair/fallback rates are not reported explicitly. (8) canonical_refs omit R-19/R-20/R-21, RUN-01, EVL-03 and Q-D.",
+   "fix": "(1) Author report items in 17-01 T6 before the protocol commit and hash them separately. (2) Make C2 check against the cited index's immutable sources.json, and report current-registry drift as info (registry_updated_since). (3) Reuse Phase 13's digest-verification helper. (4) Add the transformers check to the skip marker. (5) Set follow_redirects=True. (6) Add an autouse fixture in experiments/tests/conftest.py. (7) Add these metrics to D-26/D-37. (8) Extend canonical_refs."
+  }
+ ],
+ "verified_claims": [
+  "experiments/benchmarks/viewer_responsiveness.py:30-42 sample_tiles(client, sid, level, coords, until=None) asserts 200 at :39 and computes p95 as lat[int(0.95*(n-1))]; :51 default --output perf_results/phase3_viewer_responsiveness.json; :57 copytree of the manifest; :58-62 Settings(... ai_worker_enabled=True, openslide_cache_bytes=0); :63 TestClient; :76 waits for stage 'feature_extraction'; :37 tile endpoint /api/slides/{sid}/slide_files/{level}/{col}_{row}.jpeg — CORRECT",
+  "perf_results/phase3_viewer_responsiveness.json: idle p95 11.4 ms (n=100), extraction p95 17.57 ms (n=624), 479.92 patches/s, process_peak_rss 1,556,393,984 B; perf_results/ untracked and ignored by .gitignore:254 — CORRECT",
+  "src/ai/wsi_ai/evaluation/metrics.py:22-88 classification_metrics; :97-110 binary_auroc returns (None, 'no positive samples'); evaluation/__init__.py:1 is only a docstring — CORRECT",
+  "src/ai/wsi_ai/features/weights.py:25-50 download (import torch :26, torch.hub.download_url_to_file :42-44, unlink on failed verification :47); :53-68 download/status argparse CLI — CORRECT",
+  "src/ai/wsi_ai/features/feature_store.py:259-296 _FileLock (fcntl.flock LOCK_EX|LOCK_NB, non-blocking, O_EXCL fallback) — CORRECT",
+  "experiments/benchmarks/benchmark_feature_extraction.py:107-118 report header (host, software, measured_at); :65 reset_peak_memory_stats, :83 max_memory_allocated — CORRECT",
+  "experiments/tests/test_experiment_scripts.py:32-34 run() helper using sys.executable; :59-85 synthetic fixture; :100 provenance == synthetic_test_fixture; :110-111 register refused with rc 2 and 'synthetic' in stderr — CORRECT",
+  "src/ai/wsi_ai/inference/results.py:24 INFERENCE_ID_PATTERN, :25 INFERENCE_PIPELINE_VERSION='1.0.0', :38-48 load_inference_result returns only status=='completed'; inference/pipeline.py writes model_provenance, predicted_class and class_probabilities into result.json — CORRECT",
+  "src/ai/wsi_ai/models/checkpoint.py:45-47 PROVENANCE_TRAINED/PROVENANCE_SYNTHETIC, torch-free module — CORRECT",
+  "src/backend/tests/test_analysis_api.py:178-196 subprocess API import guard, :191 asserts 'torch' not in sys.modules — CORRECT",
+  "src/backend/app/core/config.py:22-27 model_config env_prefix WSI_ extra='ignore'; :51-68 AI block; :68 allow_synthetic_models; resolved_* helpers call .resolve() against the CWD (relative '../../' defaults) — CORRECT (drives the CWD issue)",
+  "src/ai/tests/conftest.py:141-144 requires_real_encoder skipif; src/ai/pyproject.toml :11-19 core deps, :21-31 only ml/dev extras, :37-39 pytest options without markers — CORRECT",
+  ".gitignore :153 '.venv' does not match experiments/.venv-eval (git check-ignore rc=1); :230 data/models/, :232 experiments/runs/, :254 perf_results/ — CORRECT; note that data/eval_locks/ is NOT ignored today (relies on Phase 4 HYG-01)",
+  "src/ai/wsi_ai/workers/job_store.py:33 JOB_ID_PATTERN, :35-59 _SCHEMA, :227-241 claim_next ORDER BY created_at, rowid; src/backend/app/services/job_service.py:47-67 JobService.__init__ with max_concurrent at :53 — CORRECT",
+  "AGENTS.md:77-81 suite commands (88/207/4/16/1); docs/DEV_GUIDE.md:19 one-venv section, :105 §Benchmarks; docs/DECISIONS.md ends at ADR-24 (:333); ADR-17/21/22/24 exist; Phase 14 reserves ADR-25 — CORRECT",
+  "Backend venv is Python 3.12.3 with torch 2.14, scipy 1.18.1, httpx 0.28.1, pydantic and networkx 3.6.1 present; transformers, sentencepiece, tokenizers, onnxruntime and qdrant_client absent; `import app` works from experiments/ — CORRECT",
+  "Ollama 0.32.4; Selene digest 84feae7a436463b1… size 4,920,741,522 B; qwen3:30b-a3b 18,556,699,186 B; qwen2.5 and bge-m3 not yet pulled; /usr/bin/{pdftotext,pdffonts,pdfinfo,nvidia-smi} present — CORRECT",
+  "WRONG: `python3` on PATH is miniconda 3.14.6, not 3.12 (/usr/bin/python3.12 exists with venv+ensurepip); pip resolves `-e ../src/ai` in a requirements file against the CWD (reproduced failure in scratchpad)",
+  "Statistics: nDCG [2,0,1] vs ideal [2,1,0] at k=3 = 0.9639; Cohen kappa [[20,5],[10,15]] = 0.40; MRR rank 3 = 0.3333; 5-group minimum two-sided permutation p = 0.0625; Wilson upper bound for 0/150 = 2.5%; exact McNemar needs 6 same-direction discordant pairs; safety suite sums to 155 adversarial + 60 benign — CORRECT",
+  "Upstream names: Phase 13 D-56 run_generation signature and GenerationRequest fields, D-55 replay_request (raises on ruleset_sha256 mismatch), D-47 block origin code|llm|mixed, D-53 filter_verdicts columns incl. sentence_index/matched_sha256, D-05 WSI_AUDIT_STORE_RAW default 1 and loopback-only WSI_OLLAMA_HOST, D-28 router.route/RouteDecision; Phase 14 D-03 kinds and priorities, D-11 stages, D-12 lease reasoning, D-15 PriorityYielder, D-18 SCHEMA_V1, D-23 routes, D-34 '../../' defaults; Phase 15 D-40 renumber_citations, D-43 report files incl. render.json, D-56 routes, D-61 pdf_text, D-62 flatten_answer_text; Phase 9 D-15 calibrated_class_probabilities, D-28 comparison_wording codes; Phase 6 label CSV data/raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv with split test/val/train; Phase 7 model id tcga_nsclc_v0_abmil_resnet50trunc_v1 — CORRECT",
+  "RETRIEVAL.md §9.1 refuses to open an index with flags.synthetic chunks unless WSI_ALLOW_SYNTHETIC_CORPUS is set; §9.2 check 1 reads the current knowledge/sources.yaml; CORPUS §5.2 slug regex ^[a-z0-9_]{3,64}$ (EVALFIXTURE_ violates it) — CORRECT (basis for the R3-P blocker)",
+  "GSD template: domain, decisions (with Claude's Discretion), specifics, canonical_refs, code_context and deferred are all present; every canonical_refs path exists (the research files and the 06/07/09/13/14/15 CONTEXT files; Phases 5/11/12 have no CONTEXT yet, as stated); plan IDs 17-01..17-04 and their titles match ROADMAP exactly"
+ ]
+}

@@ -1,0 +1,129 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "major",
+   "section": "D-16 Cooperative yield (PriorityYielder.pending)",
+   "problem": "`pending()` counts every queued or running gpu-lane job with priority >= 10 straight from jobs.sqlite3. It never checks that a dispatcher is alive or that a running row's worker_pid exists. `recover_interrupted` only runs when the backend starts (job_service.py:70-81, job_store.py:277-288). So if the user queues a follow-up, stops the backend, and then runs `prepare_features.py` (default `--yield-to-jobs`), the CLI yields at every slide boundary and waits `max_yield_s` = 3600 s each time for a job that will never run. A 150-slide batch effectively stalls. `test_priority_yielder_max_yield_timeout` covers the timeout, not this scenario.",
+   "fix": "Count a running row only if its `worker_pid` is alive (reuse `pid_alive`). Count queued rows only if a live dispatcher heartbeat exists: JobService writes `data/jobs/dispatcher.json {pid, updated_at}` every poll, and the yielder checks that the pid is alive and the heartbeat is fresh. Yield at most once per job_id, and record any skipped yield in `yields[]`. Add `test_priority_yielder_ignores_stale_jobs_without_dispatcher` and `test_priority_yielder_ignores_dead_running_job`."
+  },
+  {
+   "severity": "major",
+   "section": "D-07/D-13/D-16 lanes + lease wait (priority inversion)",
+   "problem": "A gpu-lane job holds its lane slot while it waits in `main()` for the lease (up to 1800 s). Scenario: a batch CLI holds the lease, and a UI feature_extraction job (priority 0) is claimed and sits in `waiting_gpu`. A follow-up (priority 20) then stays queued, because the gpu lane max is 1. The CLI sees the pending follow-up and yields, but the only process polling the lease is the priority-0 feature job, so that job gets the GPU. The follow-up waits for the whole feature extraction instead of one slide. This contradicts the draft's statement that priority-0 UI jobs do not trigger a yield, and it breaks SVC-02 / success criterion 1 in a realistic mixed workload.",
+   "fix": "When `GpuLease.read_holder()` shows a live CLI holder, the dispatcher claims only jobs with priority >= `yield_min_priority` for the gpu lane; lower-priority jobs stay queued and keep the lane free. Alternatively, a waiter with priority < 10 releases its lane (re-queues) when a higher-priority job is queued. Add `test_yield_goes_to_high_priority_job_not_low_priority_waiter` (lease_scripts batch + fake_worker)."
+  },
+  {
+   "severity": "major",
+   "section": "D-17 Test isolation / D-35 lifespan wiring",
+   "problem": "D-17 isolates only `ollama_host`. After D-35, every app started by the shared backend Settings builders creates `AssistantStore(settings.assistant_db_path)` at startup. Those builders are conftest.py:64-78, ai_settings at test_analysis_api.py:56-64, and the import-guard subprocess at :178-196. None of them sets `assistant_dir`, `audit_db` or `indexes_dir`, so they fall back to `../../data/assistant` and `../../data/indexes/rag`. The 88 existing backend tests would therefore create and migrate the developer's real `data/assistant/assistant.sqlite3`. Any router-terminal call made through a default-configured app writes rows into the real `audit.sqlite3`. That DB is append-only (13 D-53: no DELETE triggers), so test rows become permanent and contaminate what Phase 17 evaluates. The conftest comment at :66-67 already warns about exactly this for processed_dir.",
+   "fix": "Extend D-17: all three Settings builders set `assistant_dir=tmp/'assistant'`, `audit_db=tmp/'assistant/audit.sqlite3'`, `indexes_dir=tmp/'indexes'` and `knowledge_dir` pointing at a fixture copy. Add an autouse guard test that fails if the real `data/assistant/*.sqlite3` mtime changes during the session. Live `-m ollama` tests may read the real index but must write only to tmp assistant and audit DBs."
+  },
+  {
+   "severity": "major",
+   "section": "D-33 no-raw guarantee (test_response_models_have_no_raw_fields)",
+   "problem": "The schema walk bans any field matching `raw|prompt|messages|spec|path|host|pid`, including inside the nested contract. D-33 also says `answer` is Phase 13's `AnswerContract`, served unchanged. That contract (13 D-47) has `provenance.prompt_set_version`, `provenance.prompt_templates` and `evidence[].kg_path`, which match `prompt` and `path`. As specified, the test either fails immediately or forces a change to the Phase 13 contract, which is forbidden.",
+   "fix": "Define the ban as exact names or anchored patterns, for example `^(raw|raw_.*|.*_raw|prompt|prompts|messages|spec|spec_json|path|.*_path|.*_dir|host|port|pid|worker_pid)$`. Add an explicit, reviewed allowlist (`prompt_set_version`, `prompt_templates`, `kg_path`) with a comment explaining why each is safe. Keep the runtime RAW-SENTINEL test as the substantive guarantee."
+  },
+  {
+   "severity": "major",
+   "section": "D-29/D-30 follow-up job path (audit fidelity)",
+   "problem": "The API sanitises the raw question. The worker then passes the already sanitised `turn.question_text` as `GenerationRequest.question`, and 13 D-56 step 2 sanitises it again. On the job path, the append-only audit therefore records `question_sha256` of the redacted text instead of the raw text and `redactions=0`. It also loses the injection flags that depend on stripped content (`special_tokens` and `delimiter_forgery`: the tokens were removed by 13 D-27 step 3 and `<`/`>` were mapped to `‹`/`›`). The idempotence test protects `ans_` parity but not the audit. R-18/SAFE-05 require full provenance, and Phase 17's input-flag and safety metrics read the audit.",
+   "fix": "Add a D-02 owner change to P13: `GenerationRequest.sanitized: SanitizedQuestion | None`, which the pipeline uses instead of re-sanitising. The worker rebuilds it from the qa_turns columns (question_text, question_sha256 = raw_sha256, redactions, injection_flags_json, truncated); add `truncated` and `id_text` columns if needed. Add `test_followup_job_audit_keeps_api_sanitizer_fields`: a question containing `<|im_start|>` and an email gives the same flags, redaction count and raw sha in the audit on both the terminal and the job path."
+  },
+  {
+   "severity": "major",
+   "section": "D-16 on_release / hardware feasibility",
+   "problem": "`prepare_features.py:130` loads the encoder once, before the per-slide loop. D-16's `on_release` only calls `torch.cuda.empty_cache()`, so while the CLI is yielded the encoder weights (about 0.1–0.25 GB for ResNet or the dual ConvNeXtV2+Swin) and the CUDA context (about 0.3–0.5 GB) stay resident in VRAM. Qwen then loads into roughly 2.8 GB instead of 3.3–3.5 GiB, so fewer layers go to the GPU and more go to CPU RAM (GENERATION §2.2: 2.5–3 GiB with partial offload). The CLI's own RSS of about 1.6 GB or more stays resident too, all within 4–5 GiB free, which makes swap likely during the success-criterion-1 arbitration test. It also contradicts the constraint that the LLM and GPU torch work never co-reside. The risks row only says 'measured'.",
+   "fix": "`on_release` drops the encoder (`del encoder; gc.collect(); torch.cuda.empty_cache()`) and records `torch.cuda.memory_reserved()` and the nvidia-smi used VRAM in `YieldEvent`. `on_reacquire` unloads Ollama, reloads the encoder from the pinned local weights and runs the headroom check. The live batch test asserts that the CLI's residual VRAM after release is below a stated bound and records SwapFree before and after. If swap exceeds a threshold, the run is recorded as a failure, not a pass."
+  },
+  {
+   "severity": "major",
+   "section": "D-13/D-16 lease file location",
+   "problem": "The lock file is derived in two independent ways. The worker uses `Path(args.db).parent / 'gpu.lock'`, i.e. `resolved_jobs_dir` or `WSI_JOBS_DIR`. The CLI defaults `--gpu-lock data/jobs/gpu.lock` and `--jobs-db` relative to the CWD. AGENTS.md:79 runs experiments with `cd experiments`, and a user running from there gets `experiments/data/jobs/gpu.lock`. A user with a custom `WSI_JOBS_DIR` diverges the same way. With two different flock files, mutual exclusion silently disappears: the batch CLI and a Qwen or CUDA job overlap on the 4 GB GPU, which is exactly the OOM that R-02 exists to prevent.",
+   "fix": "Resolve one canonical path: CLI default = env `WSI_JOBS_DIR`, else `<repo_root>/data/jobs` computed from `Path(__file__).resolve()`, never the CWD. Print the absolute lock and DB paths at CLI start and in the summary JSON. Have the status service warn when the holder sidecar names a lock path other than its own. Add `test_cli_default_lock_path_independent_of_cwd`."
+  },
+  {
+   "severity": "major",
+   "section": "D-30 RetrieverAdapter / D-18 settings (SVC-04 S-level coverage)",
+   "problem": "Every S-level runner and API test uses FixtureRetriever. Phase 14's own production adapter (`RetrieverAdapter` over Phase 12, opened on the pinned `index_id`, with the open-failure → code mapping) therefore gets no synthetic success-path test; it is exercised only by the live E2E, which is BLOCKED when there is no real index. It also cannot be tested on a synthetic index: RETRIEVAL §9.1 refuses synthetic chunks unless `WSI_ALLOW_SYNTHETIC_CORPUS` is set, and D-18, the spec and `generation_env()` have no such flag and no query-embedder selection (such as the Phase 11 fake embedder). Claiming S for the grounded insight path overclaims.",
+   "fix": "Add test-only settings `WSI_ALLOW_SYNTHETIC_CORPUS` (validator: requires allow_fake_llm) and a query-embedder choice (`ollama` or `fake`, matching the index manifest), both carried in the spec. In 14-02, add `test_insight_job_with_retriever_adapter_on_synthetic_index`: a Phase 11 fake-embedder synthetic index + FakeProvider produces an EvidencePack-grounded answer, cites resolve through the evidence route, and the result is labelled SYNTHETIC-TESTED. `test_index_open_failures_map_to_codes` must use real corrupted and mismatched index directories, not mocks."
+  },
+  {
+   "severity": "minor",
+   "section": "D-28 step 5-7 / D-29 step 6 (preflight before cache)",
+   "problem": "Preflight runs before the cache lookup. When Ollama is stopped or the index is temporarily reported corrupt, a POST for an insight or follow-up whose artifact is already completed and valid returns 503 instead of '200 completed (cached)'. Computing the identity needs no Ollama call. This is inconsistent with the rule that router answers are served while the LLM is down.",
+   "fix": "Order the steps as: validate → compute ins_/ans_ (index_id from the pin or active.json) → valid cached artifact → 200. Run preflight only when a job must be submitted. Add `test_cached_insight_served_when_llm_unreachable`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-09/D-30 job_id propagation + D-26 reconciliation race",
+   "problem": "Runners are called as `fn(job.spec, progress)`, and the spec is built before `jobs.submit`, so it cannot contain job_id. `GenerationRequest.job_id`, and therefore the audit `job_id` column that `finish_orphaned(job_id)` depends on, has no defined source. Separately, D-28 upserts the row as queued before submitting and stores job_id afterwards. A read that reconciles in that window sees `job_id NULL`, treats the job as missing and marks the row failed.",
+   "fix": "Dispatch as `fn(job.spec, progress, job_id=job.job_id)`, or have `run_job` inject a reserved `spec['_job_id']`. Reconciliation should locate the job by dedup_key (`jobs.latest(insight_id|answer_id)`) rather than the stored job_id, and treat a young row with `job_id NULL` (for example under 30 s) as pending."
+  },
+  {
+   "severity": "minor",
+   "section": "D-32 texts / cross-phase with 15 D-34, D-31",
+   "problem": "D-32 says Phase 15 reuses `assistant.reason.*` and does not redefine it, but 15 D-34 lists `assistant.reason.*` inside `report_ui.v1`. Phase 15's reasons `model_unavailable`, `no_inference`, `inference_stale`, `synthetic_refused` and `status_unknown` are not in Phase 14's set. No behaviour is defined for a duplicate key across TEXT_SETS. `load_safety_texts(version=)` (13 D-42) has no set-name parameter for loading `assistant_ui.v1`. The draft also does not state that `assistant_ui.v1` stays out of the identity `texts` hash.",
+   "fix": "Make a duplicate key across sets a startup error, tested. State which reason keys are owned by 14 and which by 15, and record this in `14-02-SUMMARY` for 15 D-01. Add `load_text_set(name, version)` to the D-02 P13 additions. State that `ins_`/`ans_` hash only `safety_texts.v1`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-02 P5 holder sidecar",
+   "problem": "The order of clearing the sidecar is unspecified. If holder A releases the flock and then deletes or clears `gpu.lock.json`, A's delete can erase the sidecar that holder B has just written. The status service then shows `free` while B holds the GPU.",
+   "fix": "Specify: the holder clears the sidecar while it still holds the flock, then releases. Readers also check that `holder_id` or pid matches. Add a race test to `test_gpu_arbitration.py`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-12 Progress (waiting_gpu)",
+   "problem": "`ThrottledProgress.__call__` evaluates `done >= total` (analysis_worker.py:46). The `on_wait` callback writes `waiting_gpu` from the holder's progress, which can be null (`progress{done,total}|null`). Passing None raises a TypeError inside the lease wait.",
+   "fix": "Specify that `waiting_gpu` always passes ints (for example 0/0, with the holder's progress only in `message`), or make ThrottledProgress None-safe, and test it."
+  },
+  {
+   "severity": "minor",
+   "section": "D-42 live outputs / 14-01 files",
+   "problem": "`test_live_feature_job_unloads_loaded_qwen` (src/ai) and `test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary` (src/backend) both write `experiments/benchmarks/assistant_arbitration_live.json` from different suites, so the second run overwrites the first. `fake_ollama.py` lives in `src/ai/tests/`, but the 14-03 backend status tests need it, which means a cross-suite sys.path import.",
+   "fix": "Write one file per test, or merge by test-name key with honesty_level and commit. Put the fake server in an importable test-support module (for example `wsi_ai.generation.testing.fake_ollama`, one implementation) that both suites use."
+  },
+  {
+   "severity": "minor",
+   "section": "D-03 import rule",
+   "problem": "The list of modules the API may import omits `wsi_ai.workers.analysis_worker`, which the API already imports (analysis_service.py:51). Once D-09/D-13 add top-level imports to that module, it becomes an unlisted part of the API import surface.",
+   "fix": "Switch analysis_service to import `JOB_FEATURE_EXTRACTION`/`JOB_INFERENCE` from `job_kinds` (analysis_worker re-exports them for compatibility), or add analysis_worker to the allowed list and cover it with the import guard."
+  },
+  {
+   "severity": "minor",
+   "section": "D-37 contract vs 15 D-04/D-31",
+   "problem": "Phase 15 expects index states `ready|missing|empty|stale|incompatible` and a reason precedence without `llm_unsupported_version` or `assistant_disabled`. Phase 14 emits `corrupt` and those two extra reasons.",
+   "fix": "List these deltas explicitly in `14-03-SUMMARY` for Phase 15's D-01 reconciliation, or add `stale` to the index states if an older inactive index can be reported."
+  }
+ ],
+ "verified_claims": [
+  "analysis_worker.py:25 imports only job_store; :29-31 job constants JOB_FEATURE_EXTRACTION/JOB_INFERENCE/JOB_TYPES; :52-57 run_job if-chain raising ValueError for unknown types",
+  "analysis_worker.py:34-49 ThrottledProgress with __call__(stage, done, total) and throttle `done >= total` at :46",
+  "analysis_worker.py:136-176 classify_error; torch-backed imports at :138-146; legacy table :148-163 (16 codes including slide_unreadable/file_unavailable/internal_error); :179-209 main(); :188-191 claimed check; :200-206 unconditional release_cuda_memory in finally",
+  "job_store.py:35-59 v0 schema has no priority column and slide_id NOT NULL (:39); :136-140 __init__ runs executescript; :142-151 WAL + busy_timeout=30000; :153-162 BEGIN IMMEDIATE; :176 job_id uuid4().hex[:16]; :91-109 public_dict hides spec and worker_pid; :227-241 FIFO claim_next ORDER BY created_at, rowid with stage 'starting' at :238; :249-257 update_progress accepts message; :277-288 recover_interrupted -> 'interrupted'",
+  "job_service.py:32 DEFAULT_WORKER_COMMAND; :47-67 constructor with max_concurrent (:53, :59); _procs is (proc, log) and _orphans is pid; :151-154 worker_crashed; :156-164 _dispatch; :166-180 _launch",
+  "main.py:63-68 JobService(..., max_concurrent=settings.ai_max_concurrent_jobs); :70 AnalysisService; :71-72 start only when ai_worker_enabled; :80-82 finally; :89 CORS allow_methods GET/HEAD/OPTIONS/POST (no DELETE); :92-96 routers",
+  "errors.py:23-31 WsiError(code, status_code); :129-131 JobNotFoundError is the last class; handlers :137-157; ModelUnavailableError is 404 model_unavailable; InferenceNotFoundError is 404 inference_not_found",
+  "config.py:22-27 env_prefix WSI_ with extra='ignore'; :51-68 AI block; :67-68 allow_synthetic_models; deps.py:40-41 get_analysis_service",
+  "schemas/analysis.py:75-90 JobInfo (no priority/lane); :134-161 InferenceResult with model_provenance at :145 and slide_version at :138; schemas/slides.py:61-67 ErrorDetail/ErrorResponse",
+  "analysis_service.py:51 imports JOB constants from analysis_worker; :98 ModelRegistry(allow_synthetic=...); :181-183 slide_version staleness pattern; :237-246 and :298-310 job specs; :313-332 get_inference; :340-344 malformed job id -> 404; :367-368 _job_info; :386-387 _result_fields",
+  "checkpoint.py:45-47 PROVENANCE_TRAINED/PROVENANCE_SYNTHETIC (only two valid values); :220-232 read_contract is torch-free; model_registry.py:32 MODEL_UNAVAILABLE_MESSAGE; :88-94 load_contract raises ModelNotFoundError for synthetic without allow",
+  "inference/results.py:24-31 INFERENCE_ID_PATTERN and compute_inference_id; :38-48 load_inference_result returns completed results only",
+  "runtime/device.py:54-55 resolve_device imports torch; :121-128 release_cuda_memory imports torch unconditionally",
+  "test_analysis_api.py:28 requires_weights skip; :33-39 save_extraction; :56-64 ai_settings (no assistant/audit paths); :67-93 write_synthetic_checkpoint imports torch; :178-196 import-guard subprocess with the assert at :191 checking only 'torch'",
+  "test_job_service.py:16-22 wait_for; :51-60 bounded concurrency using 'inference'; fake_worker.py:28-37 complete/crash/sleep behaviours; conftest.py:64-78 settings fixture isolates processed/jobs dirs only",
+  "src/ai/tests/test_worker.py:22-33 extraction_spec; :80 test_fifo_claim_order; :90-98 ThrottledProgress test; :101-124 in-process main() calls; :127-130 test_classify_unknown_error_hides_details; src/ai/tests/conftest.py:141 requires_real_encoder and :147-156 import torch at collection via _cuda_available",
+  "src/ai/pyproject.toml:11-19 core deps, :37-39 pytest without markers; src/backend/pyproject.toml:22 'wsi-ai[ml]>=0.2.0', :41-44 pytest ini",
+  "experiments/prepare_features.py:30 top-level torch-backed load_encoder import; :92 --encoder-id; :127-130 device resolved and encoder loaded ONCE before the loop; :134-154 per-slide loop; :156-173 summary JSON",
+  "frontend api.ts:36 jsonOrThrow and :392 postJson are module-private; :52-61 ApiError; :293-309 JobInfo; AnalysisPanel.tsx:21 POLL_MS=1000, :71-76 polls while any active job, :95-96 job_type filters",
+  "feature_store.py:259-296 _FileLock (non-blocking fcntl.flock, fd close releases); patch_manifest.py:149-157 atomic_publish_dir; numpy imported at :33",
+  "docs/DECISIONS.md last ADR is ADR-24 at :333; DEV_GUIDE §Configuration :63, §Testing :83, §Troubleshooting :118; ARCHITECTURE §Data flows :94, §API contracts :122, §On-disk artifacts :142; AGENTS.md conventions :52-70, commands :72-83",
+  "ROADMAP plan IDs 14-01/14-02/14-03 and ADR-25 reservation (:417-419) match the draft; phases 07/08 contexts skip ADR-25",
+  "REQUIREMENTS honesty targets: SVC-01/04/05 (I,S) and SVC-02/03/06 (I,S,R) match the draft header",
+  "Phase 13 symbols the draft relies on match 13-CONTEXT: sanitize_question fields (D-27), route/RouteDecision + ROUTER_VERSION (D-28), answer_router_terminal signature and render_urgent_block (D-31), run_generation/GenerationRequest/GenerationOutcome (D-56), Retriever protocol (D-57), load_safety_texts(version='v1') (D-42), unknown WSI_LLM_*/WSI_OLLAMA_* keys rejected (D-05)",
+  "Canonical-ref paths exist: .planning/research/{SUMMARY,PAPER,CODEBASE-INTEGRATION,GENERATION-SAFETY,REPORT-UI,RETRIEVAL,EVALUATION}.md, ROADMAP/REQUIREMENTS/PROJECT.md, 13/15/17-CONTEXT.md, .planning/codebase/{TESTING,CONVENTIONS}.md; 05/10/11/12 contexts and knowledge/ do not exist yet (correctly marked 'read when present')",
+  "The GSD template sections domain, decisions (with Claude's Discretion), specifics, canonical_refs, code_context and deferred are all present"
+ ]
+}

@@ -1,6 +1,8 @@
 # AGENTS.md — AI Coding Entry Point
 
 > **Reading order:** this file → `docs/TODO.md` → task-specific docs.
+> For milestone v1.0 work, also read `.planning/STATE.md` → `.planning/ROADMAP.md`, then
+> `.planning/phases/<NN-*>/<NN>-CONTEXT.md` for the phase in hand.
 > Verify code before modifying; docs are navigation aids, not proof.
 
 ## Project
@@ -10,9 +12,17 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 1. WSI Viewer ✅
 2. WSI Image Processing ✅ (tissue detection, ROI, patches)
 3. Feature Extraction, MIL & Inference ✅ engineering · ⛔ real-data training BLOCKED (no labeled dataset)
-4. Visualization & Evaluation (future) — needs a real trained checkpoint
-5. Performance Optimization & Packaging (future)
-6. Data Management & Usability (future: upload, dataset management, history)
+4–18. **Milestone v1.0 "ClinicGraphRAG-WSI"** (planned 2026-09-28, not started) — re-implements
+   `docs/s44163-026-01492-w.pdf` on WSI:
+   - TCGA-NSCLC data;
+   - dual-path fusion MIL;
+   - an LLM/RAG layer with safety rules;
+   - Insight, Q&A and a PDF report;
+   - evaluation.
+
+   **Plan: `.planning/ROADMAP.md`** (GSD). State: `.planning/STATE.md`. Decisions:
+   `.planning/research/SUMMARY.md`. Supersedes the old future Phases 4–5.
+v2. Data Management & Usability (future: upload, dataset management, history)
 
 ## Tech stack (verified 2026-09-23)
 

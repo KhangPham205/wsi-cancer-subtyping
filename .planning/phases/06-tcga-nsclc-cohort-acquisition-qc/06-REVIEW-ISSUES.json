@@ -1,0 +1,141 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "major",
+   "section": "plan_breakdown (Wave lines of 06-01, 06-02, 06-03)",
+   "problem": "The wave plan does not match the code dependencies. 06-02 tasks 2–5 are said to run in wave 1 in parallel with 06-01, but header_probe.probe_remote_header(client, …) and download_one(client, …) need GdcClient.stream_range, parse_content_range and md5_file. Those live in gdc.py, which 06-01 task 3 creates. The 06-02 CLI tests (tasks 3 and 5) use experiments/tests/fake_gdc_server.py, which 06-01 creates ('so 06-02 never edits it'). 06-01 also creates datasets/__init__.py. Two executors running at once would either fail at import or write conflicting copies. In the same way, 06-03 task 5's E2E ('fake-server fetch of the replacement') needs 06-02's download engine and CLI, yet 06-03 is only gated on '06-01 code merged'.",
+   "fix": "Keep only 06-02 task 1 (tiff_header, stdlib only) parallel with 06-01. Move 06-02 tasks 2–5 to start after 06-01 tasks 2, 3 and the fake-server task. Alternatively, move the package skeleton, gdc.py and fake_gdc_server.py into a first 06-01 'wave 0' task that lands before either plan continues. Gate 06-03 tasks 4–5 on 06-02 tasks 4–5 as well as 06-01. State these edges explicitly in each plan's depends_on."
+  },
+  {
+   "severity": "major",
+   "section": "D-32 / test_public_dataset_summary_has_no_paths_barcodes_uuids (06-01 tests; DATA-06 exit row)",
+   "problem": "The locked test says the public_dataset_summary output 'contains no `/`'. The same allowlist contains `acknowledgement` (TCGA_ACKNOWLEDGEMENT includes 'https://www.cancer.gov/tcga') and `gdc_citation` ('doi:10.1056/NEJMp1607591'). Both contain '/', so the test cannot pass as specified. It is part of the DATA-06 exit evidence, so the executor would have to weaken it without guidance.",
+   "fix": "Redefine the assertion: no filesystem-path-like strings (no 'data/', 'tcga_nsclc/', '.svs', '.csv', leading '/' or '~', or backslash), no TCGA barcode regex, no UUID regex. Allow http(s) URLs and DOIs only in the `acknowledgement`, `attribution` and `gdc_citation` fields, and check every other value with a strict no-'/' rule."
+  },
+  {
+   "severity": "major",
+   "section": "exit_checklist DATA-06 row; domain 'Not in this phase'; deferred",
+   "problem": "DATA-06 (I) requires the acknowledgement and GDC citation in 'the README, the docs and the report footer'. REQUIREMENTS says a requirement is Complete only at its full target level. The draft marks DATA-06 as met at Phase 6 exit and calls the footer a 'tracked forward dependency (Phase 15 RPT)', but Phase 15 does not track it. RPT-01 fixes the footer as 'Page X of Y · report_id · Not for diagnostic use'. 15-CONTEXT puts the TCGA text only in the provenance appendix (and only 'when the model card says the training data is TCGA'), and it 'copies' the text rather than reading the single source. As written, DATA-06 would be reported as higher than it is, and the footer part is owned by nobody.",
+   "fix": "At Phase 6 exit, record DATA-06 in REQUIREMENTS traceability as 'Partial: README/docs/API redaction I+S; report part pending Phase 15'. Add an explicit handoff item: Phase 15 RPT must render TCGA_ACKNOWLEDGEMENT, GDC_CITATION and the attribution, taken from tcga_nsclc constants or public_dataset_summary and not copied. Add a pdftotext test for it in RPT-03. Or propose amending the DATA-06 wording to 'report (footer or provenance appendix)'. Either way the user or roadmap owner must confirm."
+  },
+  {
+   "severity": "major",
+   "section": "D-09/D-13 label rule and D-34/D-35/D-40 downloader and prune (safety)",
+   "problem": "The downloader and prune build filesystem paths directly from remote GDC metadata: final = <data-dir>/tcga_nsclc/slides/<gdc_file_id>/<file_name>, and quarantine/<gdc_file_id>/. Neither value is validated. The only check, file_name.startswith(slide_submitter_id), does not stop '/', '\\\\', '..' or odd suffixes later in the name. The metadata is tamper-hashed only against a local freeze_v1.json. The project treats path handling as a security invariant (ADR-1; the registry re-checks containment), and this new write path has no such guard.",
+   "fix": "In frame (D-09/D-13), reject with X_META_INCOMPLETE (or a new X_UNSAFE_NAME code) any row where gdc_file_id does not match the UUID regex, or file_name does not match ^[A-Za-z0-9][A-Za-z0-9._-]*\\\\.svs$ (no separators, no '..'). In download_one, prune and slide_ref generation, re-validate and assert final.resolve() is inside slides_root (and the quarantine root) before any open, write or move. Add unit tests with traversal names."
+  },
+  {
+   "severity": "minor",
+   "section": "D-31 task YAML / interfaces JSON (experiments/configs/tcga_nsclc_luad_lusc.yaml)",
+   "problem": "The listed core keys omit `task_name`. TaskConfig.from_dict raises TaskConfigError if task_id, task_name or label_mapping is missing (task_config.py:96-98). DATASET §8.2 has task_name and description, but the interface contract other phases read does not.",
+   "fix": "Add `task_name` (the DATASET §8.2 string) and `description` to the D-31 core keys and to the interface definition."
+  },
+  {
+   "severity": "minor",
+   "section": "D-33 verify / D-22 draw inputs (ROADMAP SC1)",
+   "problem": "SC1 requires that rerunning the builder 'on the frozen metadata' reproduces the outputs. D-33 only re-runs `draw` from summary_v1.json.parameters, and D-22 takes `frame`. It is unclear whether draw and verify rebuild the frame, and the metadata-stage exclusions, from load_frozen_metadata or trust manifest/frame_v1.csv and summary_v1.json. verify also does not compare the on-disk files with the committed SHA256SUMS.v1.",
+   "fix": "State that draw and verify always rebuild the frame from load_frozen_metadata (tamper-checked) + headers_v1.jsonl + qc_failures.csv. verify byte-compares frame_v1.csv and exclusions_v1.csv too, and checks every output against the committed SHA256SUMS.v1 (exit 7 on mismatch)."
+  },
+  {
+   "severity": "minor",
+   "section": "D-31 dataset_manifest / D-08 --config-out / D-02 --root vs --data-dir",
+   "problem": "dataset_manifest is hard-coded as ../../data/raw/tcga_nsclc/labels/…. Tests write the YAML to --config-out <tmp> with --root <tmp>, and verify writes into a temp dir and byte-compares. The draft does not say how the relative path is computed, so either the loader-acceptance test resolves to the real repo data or verify output differs. --root and --data-dir are independent flags, even though slide_ref assumes root == data_dir/tcga_nsclc.",
+   "fix": "Define dataset_manifest = relpath(<root>/labels/<csv>, <config_out>.parent) as POSIX. verify must regenerate with the same logical --root and --config-out and redirect only the physical write location. Derive --root from --data-dir, or refuse when root != data_dir/'tcga_nsclc'."
+  },
+  {
+   "severity": "minor",
+   "section": "D-19 magnification policy (Q-B, R-09)",
+   "problem": "`auto` applies 40x_only unless balance yields ≥ 5 20× pairs. R-09 says 'balance 20×/40× within site × class if feasible', and Q-B's default is 'prefer balancing'. Balance stays feasible with 1–4 pairs, so the threshold of 5 is a new, unratified rule that can override the stated preference.",
+   "fix": "Present `auto`'s threshold to the user at the Q-B checkpoint as a proposal rather than a default, or change it to 'balance unless balance raises E_FRAME_TOO_SMALL/E_TEST_UNREACHABLE'. Record the rule and its rationale in the ADR either way."
+  },
+  {
+   "severity": "minor",
+   "section": "D-25 expected fold sizes",
+   "problem": "The expected fold sizes '24/24/24/24/22' add up to 118, but dev = 120 patients (60 pairs). The figure is copied from DATASET §7.1 and is internally inconsistent, so a test or summary check built on it would be wrong.",
+   "fix": "Use sizes that total 120 (e.g. ≈24 each, ± whole-site granularity), or state the constraint only as 'sum = dev size, max−min ≤ 2 pairs'."
+  },
+  {
+   "severity": "minor",
+   "section": "D-44 contact sheet (blinding)",
+   "problem": "Captions are blinded, but tile order is left to discretion. If tiles are ordered by patient_id (the default sort for every other artifact), barcodes and thus TSS codes, which are a perfect class proxy, group tiles by project and site. That partly un-blinds the manual review.",
+   "fix": "Order tiles by slide_id (or a seeded hash rank) and state this in D-44. Add a test asserting the tile order is independent of patient_id and class."
+  },
+  {
+   "severity": "minor",
+   "section": "D-11 annotation reconciliation (06-01 task 9)",
+   "problem": "The executor reconciles unknown GDC annotation categories 'in code and tests'. That changes eligibility, which is a data-governance decision. Categories plausibly present in the 626 rows are in neither list (e.g. 'Subject withdrew consent', 'Pathology outside specification', 'Center QC failed', 'Tumor class but appears normal').",
+   "fix": "Require that each newly classified category, with its exclude/keep rationale, is listed in the runbook and ADR and shown to the user before the real draw. Make consent withdrawal and pathology/identity problems exclude by rule."
+  },
+  {
+   "severity": "minor",
+   "section": "Cross-phase contracts (07-CONTEXT D-02, model card, 15-CONTEXT)",
+   "problem": "Phase 7 D-02 consumes `qc/headers.jsonl`, but Phase 6 makes that the non-canonical working log and headers_v1.jsonl the canonical file. Phase 7's model card wants dataset_sha256/selection_sha256 and takes the acknowledgement 'from DATASET §6', not from D-32. The D-32 allowlist has no sha256 fields, so the 'one source / one channel' claim does not hold downstream.",
+   "fix": "State in the interfaces that Phase 7 must read qc/headers_v1.jsonl (or only slides_qc.csv). Add label_csv_sha256 and selection_manifest_sha256 to the public_dataset_summary allowlist; they are not identifying. Add a deferred note that Phases 7 and 15 must read the texts from tcga_nsclc/public_dataset_summary."
+  },
+  {
+   "severity": "minor",
+   "section": "06-02 tests / Claude's Discretion fixtures (layering)",
+   "problem": "test_part_file_never_discovered_by_registry_extension_rule is placed in src/ai/tests but must import the backend's SUPPORTED_EXTENSIONS (app.services.slide_registry). That makes wsi_ai tests depend on the backend package. Also, experiments/tests/fake_gdc_server.py needs the synthetic metadata generator in src/ai/tests/gdc_fixtures.py, which is not on sys.path when the experiments suite runs.",
+   "fix": "Move the registry-extension test to src/backend/tests. Make the fixture generator importable by both suites (e.g. the experiments conftest inserts src/ai/tests via REPO path, or the fake server generates its own data from a shared JSON fixture spec)."
+  },
+  {
+   "severity": "minor",
+   "section": "code_context /api/health; D-50 leak test coverage",
+   "problem": "The absolute data_dir in /api/health (routes/slides.py:25) breaks the 'IDs never paths' rule. The draft defers it to 'Phase 18 hardening / v2 DMU-02', but no requirement (DOC-01..04, HYG-03) tracks it. The D-50 leak test also hand-lists routes and misses /api/jobs/{id}, /api/slides/{id}/features, /api/inference/{id} and the tissue routes.",
+   "fix": "Record the /api/health item as a tracked TODO (docs/TODO.md) or propose adding it to HYG-03. Have test_no_barcode_uuid_filename_or_path_in_api_bodies enumerate every GET route from app.routes, filling slide_id/job_id path params from fixtures, instead of a fixed list."
+  },
+  {
+   "severity": "minor",
+   "section": "risks (Phase 4 spike slides) / D-49 timing",
+   "problem": "Phase 4 SPK-04 downloads 2 real TCGA slides before Phase 6 starts. If they sit under data/raw with barcode filenames, display_name exposes the barcode from Phase 4 until 06-01 task 1 lands. 'D-49 lands first in 06-01' does not cover that window.",
+   "fix": "Add a handoff note to 04-04: put spike slides outside WSI_DATA_DIR (e.g. data/staging/spike/) or run the backend only after 06-01 task 1. D-35 'adopt' can then take them into the final layout."
+  },
+  {
+   "severity": "minor",
+   "section": "D-08 synthetic guard",
+   "problem": "The guard only refuses to write the canonical YAML and SHA256SUMS.v1. Synthetic metadata run against the default --root (data/raw/tcga_nsclc) would still write synthetic label CSVs and manifests into the real cohort directory.",
+   "fix": "Also refuse (exit 2) when synthetic metadata is combined with the canonical --root or --data-dir, and mark every synthetic output with synthetic:true in summary_v1.json."
+  },
+  {
+   "severity": "minor",
+   "section": "exit_checklist / honesty (R-23)",
+   "problem": "The checklist does not say what is reported if a user-owned step (full download, manual review) is not completed. There is no BLOCKED or partial-level wording for DATA-04/05 R.",
+   "fix": "Add: if the download or manual review is not finished, DATA-04/05 are recorded at I,S with R = BLOCKED (reason stated) in REQUIREMENTS traceability, never rounded up."
+  },
+  {
+   "severity": "minor",
+   "section": "D-41 QcConfig vs D-30 SelectionConfig (one implementation)",
+   "problem": "QcConfig re-declares mpp_40x, mpp_20x and min_tissue_patches (and the patch definition) already in SelectionConfig, and the patch definition also exists in Phase 7 D-10. That gives two sources for the MPP ranges and tissue threshold that the header stage and QC must agree on.",
+   "fix": "Build QcConfig from SelectionConfig (a single constant set in tcga_nsclc.py). Add a test that header classification and QC classification use the same ranges."
+  },
+  {
+   "severity": "minor",
+   "section": "D-03 dependency ownership",
+   "problem": "'Add httpx unless Phase 4 already did' leaves out Phase 5. RUN-01's Ollama unload helper (Phase 5) also needs httpx as a wsi-ai runtime dependency (SUMMARY stack table).",
+   "fix": "Say 'unless Phase 4 or Phase 5 already declared it', and make the task idempotent."
+  }
+ ],
+ "verified_claims": [
+  "src/backend/app/services/slide_registry.py:125 sets display_name=path.stem; :121-122 compute rel and slide_id; :25 imports compute_slide_id; :32 SUPPORTED_EXTENSIONS={.svs,.tif,.tiff}; :69-70 cache keyed on top-level dir mtime; :77-89 os.walk discovery; :91 sort by display_name - all correct",
+  "src/ai/wsi_ai/slide_identity.py:23-29 compute_slide_id(relative_path) and :38-39 is_valid_slide_id - correct",
+  "src/ai/wsi_ai/tasks/task_config.py:29 TASK_ID_PATTERN accepts 'tcga_nsclc_luad_lusc'; :79-92 to_dict() drops extra; :113-118 dataset_manifest resolved against config dir; :120-136 unknown keys -> extra; :174-186 load_task_config; from_dict requires task_name (:96-98), which D-31 omits",
+  "src/ai/wsi_ai/tasks/labels.py:94-218 load_labeled_dataset(csv_path, task, *, data_dir=None, require_files=False); :108-110 sha256 of raw bytes + utf-8-sig; :128 known_cols; :164-170 slide_id==compute_slide_id(slide_ref); :171-172 require_files; :183 extra; :187-199 patient label consistency - correct",
+  "src/ai/wsi_ai/tasks/splits.py:89-101 make_split, :123-137 _predefined_split, :124-126 split required on every row - correct",
+  "src/backend/app/schemas/slides.py:28 HealthResponse.data_dir, :34 SlideSummary.display_name, :41 SlideMetadata.display_name; api/routes/slides.py:25 returns the absolute resolved data_dir - correct",
+  "src/backend/app/services/slide_manager.py:134-140 path-free OpenSlide error messages; :202-215 whitelisted properties only; :205 display_name=rec.display_name - correct",
+  "src/ai/wsi_ai/workers/job_store.py:91-109 public_dict omits spec; workers/analysis_worker.py:136 classify_error; schemas/analysis.py:60-72 ModelInfo has no path fields - correct",
+  "Imaging contracts: tissue_detection.py:54 TissueDetectionConfig (:61 thumbnail_max_dimension=1024), :122 detect_tissue(thumb, w, h, config), :287 read_thumbnail(osr, max_dimension); patch_sampling.py:33 PatchGridConfig(extraction, roi, max_grid_patches), :70 generate_patch_grid, result has total_candidates/accepted_count; patch_extraction.py:51-98 positional order output_width, output_height, resolution_mode, target_mpp_x, target_mpp_y - correct",
+  "experiments/prepare_features.py:86 main(argv)->int, :96-98 defaults (256, 0.1, 100000), :106-109 load_labeled_dataset(..., require_files=True), :124 TissueDetectionConfig(), :184 sys.exit(main()) - correct",
+  "src/ai/pyproject.toml:11-19 core deps have no httpx; :30 tifffile in dev; src/backend/pyproject.toml:30 httpx in backend dev - correct",
+  "Installed in src/backend/.venv (Python 3.12.3): httpx 0.28.1, tifffile 2026.9.15, Pillow 12.3.0, openslide-python 1.4.6 / libopenslide 3.4.1, PyYAML 6.0.3 - correct; no HF 'datasets' or timm installed",
+  "The .gitignore rules at :11,14,17,19,21 are build/, downloads/, lib/, parts/, var/. The data rules at :225-231 are data/raw/*, !README.txt, processed/, cache/, models/, jobs/. git check-ignore confirms that data/staging is NOT ignored, data/raw/tcga_nsclc is ignored via :225, and the YAML and SHA256SUMS.v1 paths are not ignored.",
+  "src/backend/tests/test_analysis_api.py:178-196 torch-free API subprocess test with assert at :191; src/ai/tests/conftest.py:25 REPO_ROOT, :31 make_textured_tiff; src/backend/tests/conftest.py:22 make_pyramidal_tiff, :46 make_corrupt_svs, :53 data_dir; experiments/tests/test_experiment_scripts.py:25-26 EXPERIMENTS/REPO, :32 run() - correct",
+  "src/backend/app/core/config.py:31 data_dir default ../../data/raw; Settings uses env_prefix WSI_ with extra='ignore', so the new WSI_GDC_API_URL does not break backend settings",
+  "Frontend display_name renders at StatusBar.tsx:14, SlideBrowser.tsx:54, MetadataPanel.tsx:20 - correct; existing backend tests assert display_name 'sample'/'broken', which D-49 keeps unchanged",
+  "src/ai/wsi_ai/__init__.py:3-16 docstring with torch-free promise at :14-16; importing wsi_ai.imaging.* and wsi_ai.tasks.* loads neither torch nor httpx (checked by running it)",
+  "docs/DECISIONS.md ends at ADR-24 (ADR-1, ADR-15, ADR-23 exist); ROADMAP 14-03 reserves ADR-25; plan IDs 06-01..06-03 match ROADMAP; Phase 4/5 phase dirs are absent",
+  "Canonical refs exist: DATASET/EVALUATION/CODEBASE-INTEGRATION/PAPER/SUMMARY/REPORT-UI §3.2 (class_display_names)/GENERATION-SAFETY §5.1 (task_id 'tcga_nsclc_luad_lusc_v1'), docs/ARCHITECTURE.md §On-disk artifacts (:142), docs/DEV_GUIDE.md §Configuration (:63) and §Experiments (:101), docs/s44163-026-01492-w.pdf",
+  "07-CONTEXT D-07 failure codes (slide_unreadable, no_mpp, mpp_out_of_tolerance, candidate_cap_reached, too_few_patches; refused slide_id_mismatch, cuda_out_of_memory, feature_cache_error, internal_error) match D-46 PREPARE_FAILURE_REASONS; 07-CONTEXT D-12 repeat 0 from fold column + seeds 1338/1339 matches D-25; 08-CONTEXT 08-03 task 4 picks a 40x slide from slides_qc.csv"
+ ]
+}

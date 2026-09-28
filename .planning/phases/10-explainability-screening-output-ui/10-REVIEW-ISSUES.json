@@ -1,0 +1,155 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "blocker",
+   "section": "plan_breakdown (execution order, 10-01 task 7, 10-03 tasks 1-4)",
+   "problem": "The main schedule splits one plan across waves (10-03 tasks 1–4 in wave 1, tasks 5–8 in wave 3). `.planning/config.json` sets `parallelization.task_level: false`, so waves can only be assigned per plan and this schedule cannot run; only the fallback can. In either case, 10-01 task 7 (the D-18 import guard) GETs `/api/assistant/safety-texts?lang=vi`, and that route is created by 10-03 task 3. Task 3 runs either in parallel with 10-01 (wave 1) or after it (in 10-02, wave 2, under the fallback). The existing guard asserts status 200 for every URL, so the test fails when 10-01 runs. On top of that, in wave 1 both 10-01 (explainability/screening routers) and 10-03 (assistant router) modify `src/backend/app/main.py`, which is a same-wave file overlap.",
+   "fix": "Re-cut the waves at plan level. One option: 10-01 (wave 1) carries the safety-texts library, YAML and endpoint (D-45/D-46). Alternatively, keep D-18's safety-texts GET out of 10-01 and extend the guard in the plan that creates the route. Give router wiring in main.py to a single plan per wave. State the dependency explicitly (10-02 depends on 10-01 and on the i18n core). Drop the task-level split wording, or make the fallback the primary schedule."
+  },
+  {
+   "severity": "major",
+   "section": "exit_checklist XAI-03 / D-26 / 10-02 task 2",
+   "problem": "The exit gate requires `grep -rn clearOverlays src/frontend/src` to return 0 hits. But 10-02 adds `clearOverlays` spies to the OSD mock and a test titled \"never calls clearOverlays…\" in `src/frontend/src/features/wsi-viewer/WSIViewer.test.tsx`, which is inside `src/frontend/src`. The gate cannot pass as written.",
+   "fix": "Grep only production sources, e.g. `grep -rn clearOverlays src/frontend/src --exclude=*.test.ts --exclude=*.test.tsx`, or grep `WSIViewer.tsx` only. Keep the behavioural check as `expect(clearOverlaysSpy).not.toHaveBeenCalled()`."
+  },
+  {
+   "severity": "major",
+   "section": "10-02 Verification commands",
+   "problem": "10-02 runs `npx playwright test --project clean` in wave 2. The `clean`/`seeded` projects are only defined by D-52 in 10-03 task 6 (wave 3). The current `playwright.config.ts` defines no projects, so the command fails with \"Project(s) 'clean' not found\".",
+   "fix": "Use `npx playwright test` in 10-02 (it runs the existing viewer.spec.ts with the tab click), or move the playwright.config/vite.config/global.setup project changes into 10-02."
+  },
+  {
+   "severity": "major",
+   "section": "D-37 forbidden-term rule vs D-21/D-23/D-38 content",
+   "problem": "D-37 forbids EN `diagnos\\w*` anywhere in the rendered Screening tab, except fragments listed in YAML `allowed_negations`. Content this phase must render contains the term:\n- the Phase 7 card `task.scope_statement.en` (the REPORT-UI §3.2 text \"…on H&E diagnostic slides\"), which D-23 uses as the primary scope_text;\n- the card `training_data` dataset text (\"TCGA-LUAD/LUSC diagnostic (DX, FFPE) slides\");\n- the pipeline DISCLAIMER \"Not a clinical diagnosis…\" (`pipeline.py:55-58`), which screening/1 returns as `disclaimer` and the paper's disclaimer line reproduces.\nA real card breaks the rule, and a Phase-7-shaped synthetic card makes `ScreeningOutput.test.tsx` fail.",
+   "fix": "Define explicit term-level exemptions: the TCGA term \"diagnostic slide(s)\"/\"DX\" and the exact pipeline DISCLAIMER string (add it to `allowed_negations`). Alternatively, limit the check to Phase-10-authored chrome plus safety texts, and scan card/data fields with a separate, documented allowlist. Add a test fixture card with Phase 7 D-28 wording."
+  },
+  {
+   "severity": "major",
+   "section": "D-23 / D-45 (scope statement source) vs R-21 and Phase 13 D-42",
+   "problem": "The scope text comes first from the model card `task.scope_statement[lang]`, and only then from the v0 safety text `scope_note`. Phase 7 D-28 sets `vi: null`, so EN would come from the card and VI from the YAML. Phase 13 D-42 puts `tasks.<task_id>.scope.{en,vi}` in `safety_texts.v1.yaml` for the renderer and the PDF. As a result, the Screening tab can show a different scope statement from the Insight and the PDF. R-21 and REPORT-UI §8 make the scope note a backend-owned safety text from one versioned YAML precisely so the three cannot drift.",
+   "fix": "Take `scope_text` from the safety texts: v0 `scope_note` filled with the class list, then v1 `tasks.<task_id>.scope` once Phase 13 lands. Show the card's `scope_statement` only inside the ModelCard section, or add a test that the two are identical. Record the precedence in D-23 and add a row to the risks table."
+  },
+  {
+   "severity": "major",
+   "section": "D-28/D-35/D-39/D-40 vs R-19 caption rule",
+   "problem": "R-19 requires the caption \"association, not localisation\" everywhere the heatmap appears. The draft captions it only in HeatmapControls (Screening tab) and through `gallery_note`. Two surfaces have no caption and no test:\n- The viewer overlay: panels stay mounted and `heatmap.enabled` persists, so the heatmap stays visible on the slide after the user switches to Processing or AI Analysis.\n- The heatmap overview thumbnail (OverviewThumbs).",
+   "fix": "Add a HUD caption (e.g. `data-testid=\"heatmap-caption\"`, text from the safety texts) whenever WSIViewer receives a non-null `heatmap`, and a caption under the heatmap overview thumbnail. Assert both in WSIViewer.test/OverviewThumbs tests and in screening.spec. Alternatively, turn the heatmap off automatically when leaving the Screening tab, and still caption the thumbnail."
+  },
+  {
+   "severity": "major",
+   "section": "D-53 / D-54 (performance gates vs success criterion 2)",
+   "problem": "ROADMAP criterion 2 and XAI-03 require pan/zoom p95 *frame time* < 16 ms. D-53 gates only on the `performance.now()` duration of our own overlay draw. That excludes OSD's world draw in the same main-thread frame, so the criterion could be reported as met while real frames exceed 16 ms, which overclaims an honesty-labelled result. Similarly, D-54 turns \"tile p95 unchanged vs 11.4 ms\" into \"≤ 1.10 × same-run idle\" with only a ±20 % drift flag, and never says what happens when idle p95 drifts.",
+   "fix": "Gate on per-frame main-thread work: from OSD `viewport-change` (raised before drawWorld, openseadragon.js:11339) to the end of our `update-viewport` handler (:11428), or wrap `viewer.world.draw` plus the overlay. Keep overlay-only time as a diagnostic. Record the operationalisation of both gates explicitly, and put the honesty label per entry in the JSON (CMU-1 = real slide, dense = synthetic). Define the action when idle p95 drifts more than 20 % from 11.4 ms: re-run, or report as not comparable."
+  },
+  {
+   "severity": "major",
+   "section": "D-36 honest state matrix (Playwright column) vs success criterion 3",
+   "problem": "Criterion 3 says every state-matrix row passes in vitest *and* Playwright. D-36 leaves these rows without Playwright coverage and gives no recorded justification:\n- loading / load_error\n- inference_running\n- card missing / invalid\n- screening_error\n- texts_unavailable\n- ready-evaluated\n\nSeveral are cheap to cover: seed with `write_card=False` or an invalid card, and inject faults with `page.route` (500 on safety-texts, screening or analysis-status; delayed responses for loading).",
+   "fix": "Add seeded slides (e.g. nocard.tif, badcard.tif) and `page.route` fault-injection cases to screening.spec.ts. For rows that cannot be produced synthetically (ready-evaluated needs Phase 16; ready-real needs Phase 7), list them as explicit, justified exceptions in the exit_checklist."
+  },
+  {
+   "severity": "minor",
+   "section": "specifics (Reference values) / D-13 example",
+   "problem": "The draft says CMU-1 gives 179×128 cells (22,912), with origin 0,0 in D-13, \"computed from patch_manifest.json\". Applying D-06 (origin = min x/y) to the actual manifest gives origin (2560, 1024) and 164×118 = 19,352 cells. 179×128 is the full-slide bound, not the D-06 grid.",
+   "fix": "Correct the reference values and the D-13 example to origin (2560, 1024), cols 164, rows 118, or label 179×128 as the full-slide upper bound only."
+  },
+  {
+   "severity": "minor",
+   "section": "D-01, D-14, D-15, D-18, D-36 cross-references",
+   "problem": "Several D-number references point to the wrong item:\n- D-01 and the D-36 table cite D-57, which does not exist (real verification is D-55).\n- D-14 and D-15 say \"measured in D-56\"; D-56 is docs/ADRs, and the benchmark is D-54.\n- D-18 says \"seeds a synthetic inference (D-52)\"; D-52 is the Playwright harness, and the fixture writer is D-50.",
+   "fix": "Correct the references: D-57→D-55, D-56→D-54 (in D-14 and D-15), D-52→D-50 (in D-18)."
+  },
+  {
+   "severity": "minor",
+   "section": "D-19 / D-20 model-card route",
+   "problem": "Phase 7's `load_model_card` returns None for both a missing and an invalid card (07-CONTEXT `test_load_model_card_missing_or_invalid_returns_none`). So 409 `model_card_invalid` with up to 3 messages cannot be derived from it. Also, `model_registry.load_contract` can raise a plain `CheckpointError` (invalid contract), which D-20 does not map, so it would become an unhandled 500.",
+   "fix": "In ScreeningService, check whether `model_card.json` exists, then parse it and call `validate_model_card` directly: missing → 404 `model_card_not_found`, errors → 409. Map `CheckpointError` to 404 `model_unavailable`, as `submit_prediction` does (`analysis_service.py:272-277`)."
+  },
+  {
+   "severity": "minor",
+   "section": "D-12 ETag scope",
+   "problem": "The ETag formula (inference_id|route|params|renderer version) does not cover the mutable inputs of the JSON responses (screening/1, model-card-view/1). Phase 16 atomically replaces `model_card.json` (07 D-28), and the safety texts change version. If this ETag is applied to those routes, `If-None-Match` returns 304 and the browser keeps showing a stale card (\"not yet evaluated\").",
+   "fix": "Restrict the hm1 ETag to heatmap, cells and image routes, and include the card file sha256 (and the texts sha) in the ETag of screening and card responses. Alternatively, send no ETag for them."
+  },
+  {
+   "severity": "minor",
+   "section": "D-08 require_fresh_inference",
+   "problem": "The staleness check (step 5) runs before the hidden-synthetic check (step 6). A synthetic result on a changed slide therefore returns 409 `stale_inference` instead of 404, which reveals that a hidden result exists. `manifest_dir` is also built from `result[\"extraction_id\"]` without re-validating `EXTRACTION_ID_PATTERN`.",
+   "fix": "Run the synthetic/provenance check before the staleness check, and validate `extraction_id` against `EXTRACTION_ID_PATTERN` before joining the path (defence in depth)."
+  },
+  {
+   "severity": "minor",
+   "section": "cross-phase reconciliation (D-19, D-35, D-45, D-46)",
+   "problem": "Other phase contexts assume different ownership:\n- Phase 14 D-33 mounts AssistantStatusPanel in \"the Phase 10 'AI Insight' tab, or a new tab\", while the draft decides there is no Insight tab and uses a slot.\n- Phase 13 D-42 says \"Otherwise Phase 10 consumes this loader\" when Phase 13 lands first, but the draft always creates `generation/{__init__,safety_texts}.py`.\n- Phase 7 07-03 and Phase 14 list `model_card.py`, `routes/assistant.py` and `schemas/assistant.py` as files to create, and Phase 10 may create them first.\n- Phase 13's v1 key list names only 3 of the 11 v0 keys as \"Phase 10 v0 keys\".",
+   "fix": "Add an explicit branch: if Phase 13 landed first, add the v0 keys and YAML to its loader and do not create a second loader. Record the consuming-phase amendments (14 D-33 → `assistantSlot`; 07-03/14-02 'create' → 'create or extend'; 13 D-42 must include all 11 v0 keys) in the SUMMARY or user_actions."
+  },
+  {
+   "severity": "minor",
+   "section": "D-33 right-column CSS",
+   "problem": "With `flex: 0 0 380px`, the flex-basis wins over the inline `width` that CSS `resize: horizontal` sets, so the column will not actually resize.",
+   "fix": "Use `flex: 0 0 auto; width: 380px; min-width: 380px; max-width: 50vw; resize: horizontal; overflow: auto`, and add a check that the computed width changes after a style change."
+  },
+  {
+   "severity": "minor",
+   "section": "D-36 (clean project rows, precedence)",
+   "problem": "Backend A has no saved manifest (viewer.spec asserts analysis-no-patch-data), and `no_patch_data` comes before `no_model` in the matrix. So the `no_model` row marked \"clean\" cannot be reached in `screening-clean.spec.ts` without creating a manifest. The derivation precedence is also never stated.",
+   "fix": "State the precedence order in `deriveScreeningState`. For the clean `no_model` row, create a manifest through the API (POST extract, then save) in the spec, or seed a manifest-only slide in backend A."
+  },
+  {
+   "severity": "minor",
+   "section": "10-01 tests (test_patch_image_after_restart)",
+   "problem": "The test says \"pixels equal read_patch\", but the endpoint returns JPEG q85, so exact equality is impossible.",
+   "fix": "Use the D-55 tolerance (mean absolute difference < 3), or compare against `read_patch` output encoded with the same JPEG settings."
+  },
+  {
+   "severity": "minor",
+   "section": "D-55 real verification / UAT",
+   "problem": "Three gaps:\n- The real test uses \"one completed real inference\" without requiring a development-split slide; after Phase 16, test-slide inferences can exist.\n- UAT screenshots are committed under `.planning/` and can show TCGA barcodes in the slide list (Phase 7 D-33 treats `TCGA-` in the UI as a defect).\n- Criterion 1's \"hover shows rank and attention\" is not in the UAT list.",
+   "fix": "Select the inference through the label CSV (split=dev) or the Phase 7 D-04 pick. Crop or redact the screenshots to the viewer and panel. Add a hover-tooltip step to the UAT."
+  },
+  {
+   "severity": "minor",
+   "section": "D-21 example",
+   "problem": "The screening/1 example shows `calibration.method: \"temperature_scaling\"`, while Phase 9 D-10 (Phase 5 key names) uses `\"method\": \"temperature\"`.",
+   "fix": "Use `\"temperature\"` in the example, and keep D-22 keyed on the presence of `calibration.method`, not on its value."
+  }
+ ],
+ "verified_claims": [
+  "WSIViewer.tsx:157 calls viewer.clearOverlays() inside the tissue effect :151-180 — correct",
+  "WSIViewer.tsx:70-112 init effect (deps []) registers only zoom/pan (:102-103) and calls the first-render redrawOverlay at :99; redrawOverlay is a useCallback at :301 with deps [roi, patchGrid, showPatchGrid] — correct (stale-closure defect is real)",
+  "WSIViewer.tsx:310-311 resize the canvas every frame with no DPR; :320-321 pixelFromPoint without current; :343 MAX_RENDER=2000; :359-361 redraw effect; :386 data-testid=wsi-overlay — correct",
+  "openseadragon.js is 4.1.1: pixelFromPoint(point, current=false → target) at :21222-21226; viewport-change at :11339 (before draw); update-viewport at :11428 raised in drawWorld right after world.draw; resize at :21029 — correct",
+  "results.py:25 INFERENCE_PIPELINE_VERSION = \"1.0.0\" is the only grep hit in src/ai/wsi_ai; :24 INFERENCE_ID_PATTERN; :38-48 load_inference_result; :51-63 list_inference_results — correct",
+  "pipeline.py:204-212 writes attention/patch_index/x,y,width,height_level0 plus attrs inference_id and note; :195-217 _write_result; :156-188 result.json keys; :55-58 DISCLAIMER contains 'Not a clinical diagnosis' — correct",
+  "feature_store patch_index is np.arange(n) (feature_store.py:209-210, 359), so load_attention's arange assertion holds",
+  "patch_manifest.py:119-123 original_dimensions/footprint/stride; :149-157 atomic_publish_dir; :255-270 read_config; :272-289 patch_record; :305-370 load_patch_manifest — correct",
+  "patch_extraction.py:263-299 read_patch(osr, patch, config) with a LANCZOS resize; patch_sampling.py:191-226 generates the grid row-major from the region origin in stride steps — correct",
+  "analysis_service.py:313-332 get_inference (jobs.latest, else _slide_dirs :334-337) has no staleness check; :386-387 _result_fields drops unknown keys — correct",
+  "errors.py:23-31 WsiError(code, status_code); handlers at :144-157; existing codes inference_not_found/model_unavailable/patch_not_found/slide_not_found are all 404 — correct",
+  "main.py:11 router imports, :61-72 AI wiring, :89 CORS GET/HEAD/OPTIONS/POST, :92-96 include_router; deps.py:40-41; config.py:22-27 WSI_ prefix with extra=ignore, :51-68 AI block — correct",
+  "slide_registry.py:44-52 FileVersion size:mtime_ns:inode; :98-109 resolve; :111-113 file_version — correct",
+  "model_registry.py:32 MODEL_UNAVAILABLE_MESSAGE; :80-94 resolve_dir/load_contract hide synthetic models; checkpoint.py:220-232 read_contract validates JSON only (never reads weights); abmil.py:73-81 instance_encoder/attention_v/u/w/classifier — correct",
+  "tissue_detection.py:287 read_thumbnail returns np.ndarray (not a PIL Image) and reads one pyramid level; tissue_service.py:86-93 reads the thumbnail under manager.lease + entry.lock — correct",
+  "slide_manager.py:80-86 lease and :99-103 get_tile under entry.lock — correct",
+  "test_analysis_api.py:178-196 import guard checks only torch after 3 GETs; :67-94 write_synthetic_checkpoint; test_request_validation at :144 — correct",
+  "conftest.py:31-45 make_textured_tiff and :48-90 build_manifest (no tissue mask, generate_patch_grid) — correct",
+  "AnalysisPanel.tsx:21 POLL_MS; :70-76 polls only while jobs are active; :78-102 derivations; :83 encoders[0]; :302-320 JobProgress; :322-369 PredictionView; :366 disclaimer — correct",
+  "App.tsx:19-26, :44-46, :65-76, :78-100, :98; main.tsx:6-10; index.html:2 lang=\"en\"; vite.config.ts:13 and :22 hard-coded proxy targets; playwright.config.ts has a single baseURL 4173 and no projects — correct",
+  "global.css:2-14 tokens, :104 .app__main relative, :107-112 overlay z-index 10, :132-138 .app__right 340px, :226-232 .analysis-probs, :272-275 ≤980px breakpoint — correct",
+  "api.ts:36-50 jsonOrThrow, :52-61 ApiError, :278-291 ModelInfo, :333-361 InferenceResult, :392-398 postJson, :418-424 end of file — correct",
+  "global.setup.ts:36-43 make_synthetic_wsi, :47-55 isolated WSI_* env, :56-65 spawns uvicorn :8000 and vite preview :4173; viewer.spec.ts:25 metadata assertion, :65-71 analysis assertions — correct",
+  "docs/phase3-report.md:234-235: tile p95 11.4 ms idle and 17.6 ms during extraction (§12) — correct",
+  "OpenCV 5.0.0 COLORMAP_VIRIDIS endpoints are (68,1,84) and (253,231,37); the 9 stops at round(i·255/8) run #440154…#fde725 (verified by running)",
+  "CMU-1 manifest: 46000×32914, stride 256, 4524 patches; the D-06 grid is origin (2560,1024), 164×118 = 19,352 cells — the draft's 179×128 / origin 0,0 is WRONG",
+  "Dense fixture math holds: (4096−32)//23+1 = 177, and 177² = 31,329; sample.tif 2048/128 = 16×16 = 256",
+  "ADR-1..24 exist in docs/DECISIONS.md; ADR-25 is reserved for 14-03 in the ROADMAP — correct",
+  "src/ai/pyproject.toml has PyYAML>=6.0 as a core dependency (the API can load YAML) and no package-data section yet — correct",
+  "The data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74 manifest used by D-54 exists locally; experiments/runs/ and test-results/ are git-ignored",
+  "experiments/benchmarks/viewer_responsiveness.py:30 sample_tiles copies the manifest into a temp processed dir and uses TestClient in-process — correct",
+  "WSIViewer.test.tsx:5-30 OSD mock has no addOverlay/removeOverlay/getBounds — correct; the test file lives under src/frontend/src (breaks the clearOverlays grep gate)",
+  ".planning/config.json has parallelization.plan_level=true and task_level=false (plans cannot be split across waves)",
+  "All canonical_refs paths exist (SUMMARY, REQUIREMENTS, ROADMAP, PROJECT, REPORT-UI, EVALUATION, CODEBASE-INTEGRATION, PAPER, 07/09/13/14/15-CONTEXT, docs/*, the code files, openseadragon.js); plan IDs 10-01..10-03 match the ROADMAP"
+ ]
+}

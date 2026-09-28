@@ -1,0 +1,155 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "blocker",
+   "section": "D-03(e) / D-17 run layout / test_run_cv_end_to_end_synthetic",
+   "problem": "D-17 puts a byte copy of cv_split.json into every CV run dir. D-13 says that file holds test{slide_ids, site_ids} and extraction_ids for dev+test slides. D-03(e) then scans every file under the run dir and exits 4 if any test slide_id string appears. As specified, every pilot-G and CV run, including the synthetic end-to-end test that checks for both the D-17 files and 'no test id in the run dir', will exit 4.",
+   "fix": "Do not copy cv_split.json into the run dir. Record its path and sha256 in run_manifest.json and verify the sha at start. Alternatively, write a dev-only projection (for example cv_split_dev.json with test ids replaced by a count and a sha) and scan that. Update the D-17 layout, D-13's 'pairing guarantee' text and test_run_cv_end_to_end_synthetic to match."
+  },
+  {
+   "severity": "blocker",
+   "section": "D-05 / D-06 / D-10 command / D-14 / D-35 (lease lock path)",
+   "problem": "The `--jobs-dir data/jobs` default is relative to the working directory, like every existing prepare_features Path argument. The canonical D-10 command runs from `src/backend` without `--jobs-dir`, so it takes the lease at `src/backend/data/jobs/gpu.lock`. Backend workers use `../../data/jobs/gpu.lock`, i.e. `<repo>/data/jobs` (config.py jobs_dir). The two processes would not exclude each other, which breaks R-02, and data would be created under src/. The same applies to `--processed-dir data/cache/pilot_workers_trial`. tcga_nsclc_v0_cv.yaml (D-14) has `lease: {enabled, wait_s}` with no lock path at all, and the D-35 real test uses `jobs_dir=tmp`, so its worker lease is not shared either.",
+   "fix": "Resolve the defaults against the repo root, or `$WSI_JOBS_DIR`, rather than the cwd. Add `--jobs-dir ../../data/jobs` to the D-10 and pilot commands, and add `jobs_dir: ../../data/jobs` (resolved relative to the file, the train_mil `_resolve` convention) to the D-14 lease block. Make `--preflight` print and assert that the lock resolves to `<repo>/data/jobs/gpu.lock`. Keep the pilot worker trial dir under `<repo>/data/cache`. Note that the D-35 test's worker lease is isolated, and skip or require it while a CLI holds the real lease."
+  },
+  {
+   "severity": "major",
+   "section": "D-05 `--min-patches 50` default / 07-01 task 2",
+   "problem": "The new default `--min-patches 50` fails every slide in the existing `test_prepare_features_on_synthetic_slides`. That test asserts `0 < patch_count <= 16` and exit 0 (test_experiment_scripts.py:169). It is not skipped here, because data/models/encoders/resnet50_trunc_imagenet is installed. This contradicts the draft's claim that the test 'stays green'. That test also reads `manifest_reused` and `feature_cache_hit` at :173, while D-05 introduces `from_cache` without saying the old keys stay.",
+   "fix": "Keep today's behaviour as the default: only patch_count == 0 fails, so `--min-patches` defaults to 1. Pass `--min-patches 50` explicitly in the D-10, pilot and D-08 commands and in the preflight. State that the existing row keys `manifest_reused` and `feature_cache_hit` are kept alongside the new fields."
+  },
+  {
+   "severity": "major",
+   "section": "D-03(d) legacy train_mil.py guard",
+   "problem": "The test guard only works if someone remembers to add `test_policy: locked` to the config. Running `experiments/train_mil.py` with the real TCGA task YAML (for example with `split.strategy: predefined`) and no `test_policy` key still resolves test bags (:136-139), evaluates them (:175-182) and writes test metrics and predictions into report.json and checkpoint.json. That is a test access before Phase 16 which the Phase 5 lock never sees, violating R-10 and 'test set evaluated once'.",
+   "fix": "Deny by default: when the labeled dataset has predefined `split == test` rows and the task YAML declares a held-out test (`extra.dataset.test_split` / `cohort_id`), train_mil exits 4 unless the config says `test_policy: evaluate` and the Phase 5 test lock grants access (`--new-test-access --reason`). The synthetic fixture has no split column, so test_experiment_scripts.py:88-117 stays green. Add `test_train_mil_refuses_real_cohort_test_by_default`."
+  },
+  {
+   "severity": "major",
+   "section": "D-05 `--gpu-lease auto|off` / D-06 order / D-14 lease.enabled",
+   "problem": "'auto = on iff the device resolves to cuda' requires calling `resolve_device` first, as prepare_features.py:127 does today. That function calls `torch.cuda.get_device_properties` (runtime/device.py), which initialises CUDA before the lease is acquired and before `unload_ollama_models` runs. R-02 says 'Before any CUDA init: unload the Ollama models', and the 14-CONTEXT worker order is lease → unload → resolve_device. On top of that, `--gpu-lease off` allows CUDA use without the lease, while R-02 says every GPU consumer holds it.",
+   "fix": "Decide whether a lease is needed from the requested device string (plus `torch.cuda.is_available()`, which creates no context), or always acquire first. Move `resolve_device` and the `--allow-cpu` check after acquire → unload → check_cuda_headroom. Allow `--gpu-lease off` / `lease.enabled: false` only together with `--device cpu`, and exit 2 otherwise. Apply the same rule to run_cv, refit_model and freeze/analyze (the last two are CPU-only)."
+  },
+  {
+   "severity": "major",
+   "section": "D-28 / D-30 / deferred (Phase 16 interface)",
+   "problem": "The draft says Phase 16 atomically replaces the registered V0's model_card.json with test results. But 09 D-24 refits every variant V0–V5 again, and its `refit/frozen_set.json` 'is the Phase 16 refit set'. The V0 that gets tested would therefore be Phase 9's refit, not the registered `tcga_nsclc_v0_abmil_resnet50trunc_v1`, which 09 D-29 keeps registered. That breaks EVALUATION §3.3 (the tested checkpoint is exactly the registered one), and the card could end up carrying another checkpoint's test metrics.",
+   "fix": "In D-28/D-30, make the Phase 7 registered V0 (model_id + weights_sha256 + contract sha) the V0 member of the Phase 16 set. Add a cross-phase note that Phase 9 D-24 must reuse it: skip the V0 refit, or refit and assert an identical weights sha. At minimum, require Phase 16 to update a card only when the card's weights_sha256 equals the evaluated checkpoint's."
+  },
+  {
+   "severity": "minor",
+   "section": "D-07 failure codes vs prepare_features.py:109",
+   "problem": "`load_labeled_dataset(..., data_dir, require_files=True)` rejects the whole dataset when any file is missing or any slide_id/slide_ref pair mismatches (labels.py:169-172). So the per-slide codes `slide_missing` and `slide_id_mismatch` can never be reached, and a single missing replacement slide aborts the whole batch instead of being reported per slide (BAS-01).",
+   "fix": "Load with `require_files=False`, and without data_dir if needed, then run the file-existence and slide_id checks per slide as explicit D-07 pre-checks."
+  },
+  {
+   "severity": "minor",
+   "section": "D-05 exit-code rule vs D-31",
+   "problem": "D-05 says 'Code 5 means gpu_busy in every Phase 7 and Phase 9 CLI', but D-31 gives register_model exit 5 = card invalid.",
+   "fix": "Renumber the register exits (for example 7 = card invalid, 8 = shortcut review), or limit the rule to the GPU-using CLIs."
+  },
+  {
+   "severity": "minor",
+   "section": "D-32 / interfaces (result.json field names)",
+   "problem": "The draft says `calibrated`, `calibration` and `calibrated_class_probabilities` 'are the 09 D-15 names'. 09 D-15 and D-17 define only `calibration` and `calibrated_class_probabilities`; there is no `calibrated`. Phase 13 reads `result.json[\"calibrated\"]`, so if Phase 9's v1.1 writer omits it, Phase 13 will treat V4 as uncalibrated.",
+   "fix": "State that Phase 7 introduces `calibrated: bool`, and add a cross-phase note that Phase 9 D-15/D-17 must keep writing and serving it."
+  },
+  {
+   "severity": "minor",
+   "section": "D-13 `--verify` byte-compare",
+   "problem": "cv_split.json contains `created_at`, so recomputing it can never be byte-identical, and `--verify` (exit 3 on mismatch) always fails.",
+   "fix": "Move created_at into the split run_manifest.json. Alternatively, have `--verify` reuse the stored created_at, or compare canonical JSON with created_at excluded."
+  },
+  {
+   "severity": "minor",
+   "section": "D-11 / D-12 pre-registration",
+   "problem": "Protocol v1 names `training_defaults: train_paper_defaults.yaml` but does not pin its sha, so that file can change after the freeze without an amendment. D-12 also requires a git-clean file only for CV and refit, not for `--pilot-g`, so pilot G can run on an uncommitted v1.",
+   "fix": "Add `training_defaults_sha256` (and the v0 config's split sha) to v1. Make `--pilot-g` also require that v1 is committed and git-clean (synthetic runs exempt)."
+  },
+  {
+   "severity": "minor",
+   "section": "D-25 confounder baseline assertion",
+   "problem": "The pooled OOF AUC for `site_id` is exactly 0.5 only if every outer-val fold is exactly class balanced. D-13 allows |LUAD−LUSC| ≤ 2 per fold. Per-fold constant scores (the outer-train prior) then differ between folds, so the pooled AUC can deviate from 0.5 and the assertion fails for no real reason.",
+   "fix": "Assert per-fold AUC == 0.5 (or undefined) and report the pooled value without asserting it."
+  },
+  {
+   "severity": "minor",
+   "section": "D-34 wording rule",
+   "problem": "'No \"severity\" … wording' contradicts the required heading 'Model confidence (not severity)'. A literal vitest text assertion would fail on the heading.",
+   "fix": "Phrase the rule as: no severity, diagnosis or detection claims; the only allowed occurrence of 'severity' is the '(not severity)' disclaimer. Write the test to match."
+  },
+  {
+   "severity": "minor",
+   "section": "07-02 tests: test_run_cv.py synthetic cohort",
+   "problem": "'36 patients × 6 balanced sites, 3 folds × 2 repeats' cannot include test sites and still pass D-13's ±25 % fold-size assertion: 5 dev sites give folds of 12/12/6. But test_run_cv_refuses_test_in_eval_sets and the test-id scan both need test ids.",
+   "fix": "Specify for example 8 sites × 6 patients: 2 whole test sites plus 6 dev sites, 2 per fold."
+  },
+  {
+   "severity": "minor",
+   "section": "D-11 / D-18 repeat indexing",
+   "problem": "R-11, EVALUATION §3.2.4/§3.10 and 09 (`--estimate` 'repeat 1 fold 0', paper_style `repeat: 1`) say 'repeat 1', while this draft uses 0-based `repeat: 0` / `rep_{0..2}`. Phase 9 could end up using a different repeat.",
+   "fix": "State explicitly that repeat indices are 0-based and that R-11/EVALUATION 'repeat 1' = index 0. Flag the 09 references for alignment."
+  },
+  {
+   "severity": "minor",
+   "section": "D-13 construction (one implementation)",
+   "problem": "The split is assembled inside an experiments CLI from site_preserved_kfold plus '_stratified_group_split semantics' plus its own refit split and assertions. Phase 5 `make_cv_split` (CV-01) already produces folds × repeats with inner splits and a persisted cv_split.json, so doing this in the CLI risks a second implementation.",
+   "fix": "Call `make_cv_split(dataset, CVConfig(grouping=SITE, fold_columns, inner_fraction, seed rule))`. Put any additions (refit inner split, extraction pinning, extra assertions) in a torch-free wsi_ai module, and keep freeze_cv_split.py a thin CLI."
+  },
+  {
+   "severity": "minor",
+   "section": "D-08 pilot JSON / D-30 validation",
+   "problem": "The pilot JSON copies the D-05 row fields, including `error` text. OpenSlide and loader messages contain absolute paths and barcoded filenames, so assert_public_json would reject the committed file. The barcode, UUID and path checks are also implemented twice (cohort_batch.assert_public_json and model_card.validate_model_card).",
+   "fix": "Drop `error` from the committed pilot JSON and keep error_code. Implement the leak patterns once, reusing Phase 6's D-46/D-47 helper, and call that from both places."
+  },
+  {
+   "severity": "minor",
+   "section": "D-07 manual_review.csv append",
+   "problem": "06 D-43 defines manual_review.csv as `slide_id,page,tile,decision,detail`. The draft's appended rows give only decision and detail, and a phase7 failure is logged as X_QC_MANUAL.",
+   "fix": "Specify the page and tile values (empty is fine if Phase 6's parser accepts it), and require the Phase 6 CLI test to accept a phase7_prepare row."
+  },
+  {
+   "severity": "minor",
+   "section": "D-23 acquisition metadata",
+   "problem": "`site_id` is read from `LabeledSample.extra` (labels.py:183), but CV-02 makes `site_id` (and `fold`) first-class columns in Phase 5, so they will likely no longer be in `extra`.",
+   "fix": "Read site_id and folds through Phase 5's accessor and only the acquisition columns from `extra`, then check this in preflight."
+  },
+  {
+   "severity": "minor",
+   "section": "07-02 test_temperature_recovers_planted_T",
+   "problem": "'logits × 1/2.5 → T = 2.5' is backwards if it describes the observed logits: dividing observed logits by 2.5 gives an optimal T of 0.4.",
+   "fix": "Define the fixture as labels drawn from softmax(z/2.5), with T fitted on z, giving T ≈ 2.5 ± 0.2."
+  },
+  {
+   "severity": "minor",
+   "section": "D-01 honesty per artifact",
+   "problem": "'Real runs write run_manifest.honesty_level: TRAINED-ON-REAL' would also label the prepare and freeze-split manifests, which involve no training.",
+   "fix": "Set it per artifact kind: prepare and freeze-split REAL-VERIFIED; pilot G, CV and refit TRAINED-ON-REAL; synthetic SYNTHETIC-TESTED."
+  }
+ ],
+ "verified_claims": [
+  "experiments/prepare_features.py: prepare_manifest :53-83, extraction_id :70, reuse :73-75, require_files=True :109, TissueDetectionConfig() :124, CPU-fallback NOTE :127-129, load_encoder :130, per-slide loop :134-154, slide_ref row :136, summary :156-168, exit 1 :173. All correct.",
+  "features/extractor.py runtime block :191-211; runtime_seconds :202 and main_process_wait_for_data_seconds :204. Correct.",
+  "training/trainer.py: compute_class_weights :86-94 = N/(K·n_c); train_mil :97-187; class-weighted criterion :113 used for val loss :142; history record :143-151; restore-best :156-160,:174; early stop :168-171; evaluate_bags :190-226; per-slide dicts :214-222. Correct.",
+  "training/bag_dataset.py: FeatureSelector :38-67; resolve_bags :81-125, filter at :98, newest-candidate note :102-104; full-bag read :160; subsample seeded by (seed, epoch, i) :162. Correct. The feature identity carries extraction_id (feature_store.py:70), so the extraction_ids filter is feasible.",
+  "experiments/train_mil.py: split :103-109; resolves test :136-139; evaluates test :175-182; contract 1.0 :185-212; dataset_manifest basename :190. Correct.",
+  "experiments/register_model.py: synthetic refusal exit 2 :35-37; no-overwrite exit 3 :41-44; tmp copytree :46-47; rename :48. Correct.",
+  "experiments/tests/test_experiment_scripts.py: run() :32-34; fixture :37-85; register test :88-117; '/' assertion :107; weights skip :142; '--device cpu' :164. Correct. Resnet weights ARE installed (data/models/encoders/resnet50_trunc_imagenet), so the prepare test runs; this is the basis of the min-patches issue.",
+  "inference: results.py INFERENCE_PIPELINE_VERSION '1.0.0' :25, compute_inference_id :28-31; pipeline.py inference_id :136, predictor.predict :151, class_probabilities :176, pipeline_version :185; predictor.py Prediction dataclass :27-36 with logits, logits computed :81-88. Correct.",
+  "backend analysis_service.py: list_models :119-137; encoder sha/fingerprint checks :284-288; analysis_status :346-361 embeds list_models at :354; _result_fields :386-387. Correct.",
+  "backend schemas/analysis.py ModelInfo :60-72 and InferenceResult :134-161 (required fields unless defaulted); config.py models_dir default ../../data/models/checkpoints :53; test_analysis_api.py no-torch test :178-196, tmp models_dir :58; conftest.py :71. Correct.",
+  "frontend api.ts ModelInfo :278-291, InferenceResult :333-361; AnalysisPanel.tsx encoders[0] :83, availableModels[0] :89, result match :99-102, model select :244-255, synthetic warning :256-260, PredictionView :322-369, disclaimer :366; global.setup.ts WSI_MODELS_DIR :52; viewer.spec.ts 'Model unavailable' :67-68. Correct.",
+  "models/model_registry.py MODEL_UNAVAILABLE_MESSAGE :32, sorted listing :59, synthetic hidden :69 and :92-93; checkpoint.py from_dict ignores unknown keys :105-116, save_checkpoint atomic :235-260; MODEL_ID_PATTERN accepts 'tcga_nsclc_v0_abmil_resnet50trunc__r0f0' and '_v1'. Correct.",
+  "feature_store.py FeatureCacheEntry.load_embeddings (h5py, torch-free) :133-137; _FileLock :259; list_feature_caches sorts newest first :252. Correct.",
+  "tasks/task_config.py to_dict :79-92 drops extra, which is filled at :136; labels.py LabeledSample.extra :183; splits.py assert_no_group_leakage :104-120, _stratified_group_split :140-196 (test_fraction 0 allowed); metrics.py classification_metrics :22, binary_auroc :97. Correct.",
+  "slide_registry.py os.walk :77 and display_name=path.stem :125; test_phase3_real_svs.py skip :29-35 and empty tmp models dir :42. Correct.",
+  ".gitignore:225-232 covers data/processed/, data/models/, data/jobs/, experiments/runs/. Correct, but data/cache/ is already ignored there (line 228), not newly by Phase 4's data/*. docs/TODO.md:108-111 and experiments/README.md:7-10 are the BLOCKED lines. train_abmil.yaml:13-22 is the features block. All correct.",
+  "wsi_ai/models/__init__.py is torch-free, so model_card.py can live in wsi_ai.models without breaking the API no-torch test. wsi_ai/datasets/ does not exist yet (Phase 6 creates it).",
+  "Cross-phase: the 14-CONTEXT GpuLease table (GpuLease(lock_path, *, holder_kind, holder_id, purpose).acquire(timeout_s, on_wait), update_holder(progress), unload_ollama_models(host, timeout_s), check_cuda_headroom(required_bytes, retry_s)) matches D-06; 14 D-15 hooks the yield into prepare_features :134-154; ADR-24 is the last ADR and ROADMAP 14-03 reserves ADR-25.",
+  "Cross-phase: 06-CONTEXT D-24 (fold, fold_r1, fold_r2; split val = fold 0), D-27 columns incl. mag_class/scanner_id/scan_year/compression, D-30 YAML extra keys, D-41 slides_qc.csv incl. est_tissue_patches, D-44 replacement inherits split and folds, D-45 loop run → draw --qc-failures → fetch → run --only-new → finalize → verify, and X_QC_TISSUE < 50. All match the draft. manual_review.csv columns are slide_id,page,tile,decision,detail.",
+  "Cross-phase: 09 D-13 Prediction.calibrated_probabilities(temperature) matches; 09 D-15/D-17 lack a 'calibrated' field while 13-CONTEXT reads result.json['calibrated']; 09 D-24 refits V0 and names frozen_set.json the Phase 16 set.",
+  "ROADMAP plan IDs 07-01/07-02/07-03 and titles match; requirement honesty targets BAS-01 R, BAS-02 I,S,R, BAS-03 L, BAS-04 L,R match REQUIREMENTS.md; all canonical_refs paths exist except the Phase 5 artifacts the draft already marks as future.",
+  "AGENTS.md test commands (src/ai via ../backend/.venv, src/backend .venv, experiments tests, vitest/tsc/vite build, playwright) match the draft's Verify commands."
+ ]
+}

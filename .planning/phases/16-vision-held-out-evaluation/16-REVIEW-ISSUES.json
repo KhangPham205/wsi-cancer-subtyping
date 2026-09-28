@@ -1,0 +1,142 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "blocker",
+   "section": "D-14 Outputs / 16-01 tests (test_outputs_have_no_paths_or_barcodes, test_run_outputs_contain_no_paths_or_barcodes)",
+   "problem": "The predictions.jsonl schema includes `patient_id`. Phase 6 defines that field as `cases.submitter_id` with pattern `^TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}$` (06-CONTEXT line 113; DATASET §8.1 example `TCGA-91-A4BD`), so it is a TCGA case barcode. D-14 still asserts that neither predictions.jsonl nor attention.h5 holds a barcode, and two tests scan the run outputs for barcodes. As written, one of two things fails. (a) The synthetic CLI test fails, because the Phase 6 fixture generator emits `TCGA-Z*` barcodes. (b) With non-TCGA fixture ids the tests pass, but the runtime assertion fires on the real run. That happens during `--stage run`, after the lock has already recorded access 1. The strata join and the patient-cluster bootstrap also key on `patient_id`, so simply dropping the field is not an option.",
+   "fix": "Choose one rule and state it. Option 1: every Phase 16 output (predictions.jsonl, attention.h5 attrs, strata, aux files) carries a pseudonymous `patient_key = 'pat_' + sha256(task_id|patient_id)[:16]`, used for clustering, paired indices and joins; the real barcode stays in memory only. Option 2: explicitly allow the `patient_id` field in the git-ignored run files (as Phase 7 D-18 OOF already does) and limit the barcode assertion to slide_ref, file names, paths and every published, card or API output. With either option, make the synthetic fixture use `TCGA-Z*` ids so the test covers the real pattern, and run the output-sanitisation check in preflight, before the lock is acquired."
+  },
+  {
+   "severity": "major",
+   "section": "D-33 validate_model_card rules vs D-01 LABEL_HELD_OUT / D-33 text",
+   "problem": "The validator rejects any held-out block value that contains `/`. But `LABEL_HELD_OUT = 'held-out estimate (site-disjoint test, n = {n_patients} patients / {n_institutions} institutions, evaluated once)'` and the example `text` ('30 patients / 5 institutions') both contain ' / '. So `apply_held_out_results` produces a block that its own validator rejects. `test_apply_held_out_results_sets_evaluated_block_v1_1` fails, and `update_model_card.py` always exits 6.",
+   "fix": "Either change the wording (for example '30 patients, 5 institutions'), or replace the bare `/` rule with path-like patterns: absolute POSIX or Windows paths, `data/`, `.svs`, `TCGA-`, `slide_[0-9a-f]{16}`, applied as Phase 7 D-28 does to file-name-like values. Add a test that the default label and text pass validation."
+  },
+  {
+   "severity": "major",
+   "section": "16-01 / 16-02 Verification commands (real sequence)",
+   "problem": "The commands are run from `cd experiments` but pass `--run-dir ../runs/<run_id>`, which resolves to `<repo>/runs/<run_id>`. The config's `output_dir: ../runs` resolves relative to experiments/configs, so the real run directory is `experiments/runs/<run_id>`. The seed-refits, freeze, run and attention stages, plus heldout_report.py and update_model_card.py, would all point at a non-existent directory. If any CLI created the directory, test outputs would land in `<repo>/runs/`, which is not git-ignored (only `experiments/runs/` is, .gitignore:232). The other relative paths in the same commands (`../data/models/checkpoints`, `../docs/...`) are correct.",
+   "fix": "Use `--run-dir runs/<run_id>` from `experiments/`, or resolve `--run-dir` against the config's `output_dir`. Also make all three CLIs refuse any run dir outside `experiments/runs/`, and add a test for that."
+  },
+  {
+   "severity": "minor",
+   "section": "D-13 Parity gate fallback",
+   "problem": "The fallback runs `run_slide_inference` in-process, but the draft does not give it a device. `SlideInferenceRequest.extraction` defaults to `FeatureExtractionConfig(device='auto')` (extractor.py:71), and `run_slide_inference` resolves that at pipeline.py:105 and uses it for the MIL predictor at :145-147. With a GPU present, this initialises CUDA without the GpuLease or the Ollama unload, which R-02 requires of every experiments CLI.",
+   "fix": "Pass `FeatureExtractionConfig(device=<plan inference.device>)`, which is cpu by default. With cuda, take the GpuLease, unload Ollama and run the `mem_get_info` check first. Record the device actually used in `parity.json.device_app`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-22 Attention-check implementations (one-implementation rule)",
+   "problem": "If Phase 10's XAI-06 functions are missing, 16-02 adds `attention_probe.py` and `attention_checks.py`, and D-22 says 'the semantics below are fixed here'. XAI-06 is specified as 'implemented in experiments' and Phase 10 is not written yet, so this can produce two implementations: Phase 10 scripts in experiments/ plus new wsi_ai modules. It can also silently override Phase 10's semantics, for example Phase 10 re-initialising the classifier as EVALUATION §3.9 suggests.",
+   "fix": "Phase 16 must call the single Phase 10 implementation. If it lives in experiments/ scripts, move it into `wsi_ai` and have both callers import it. If its semantics differ from D-23..D-25, change that one module (with tests) and record the change; never add parallel helpers. If XAI-06 is missing, record it as a Phase 10 gap."
+  },
+  {
+   "severity": "minor",
+   "section": "D-02 / Risks (rerun after the unlock)",
+   "problem": "The rules for re-running after the unlock contradict each other. The risk table says code fixes 'rerun on the same subject', while D-02 says access-1 outputs are never overwritten. The seed-refit checkpoints live inside the run directory, so rerunning in a fresh run directory retrains them. GPU nondeterminism then gives new weights and a new subject, which becomes a second access. Silently recomputing metrics after seeing them is also an unreported forking path.",
+   "fix": "A rerun must reuse the original run's access set (`--run-dir` only, never a fresh freeze). It writes versioned outputs (`test/rerun_<n>/`) or appends `reruns[]` {reason, code commit, files changed} to the run manifest. REPORT and the card print the rerun count next to the access count."
+  },
+  {
+   "severity": "minor",
+   "section": "D-03 / D-05 preflight leakage checks",
+   "problem": "Preflight re-checks split identity and site disjointness, but it never checks that each member's training data excluded the test slides. It also never asserts that the lock count is 0 before the first unlock. The 'held-out' claim depends on Phase 7/9 guards (`slides_used.json`, `test_ids_absent`) that Phase 16 does not re-read.",
+   "fix": "Preflight reads each member's training slide lists: Phase 9 `slides_used.json`, fold `report.json` or `training.cv`, the refit split, the seed-refit inputs, and the Phase 7/9 `run_manifest.test_ids_absent`. It asserts they do not intersect the test set, asserts that the lock file is absent or at count 0 before the first `--confirm-unlock`, and records the results in `preflight.json`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-01 LABEL_HELD_OUT / D-36 UI text",
+   "problem": "The label and the AnalysisPanel line hard-code 'evaluated once'. D-02 explicitly allows a reported access #2, and in that case the label becomes false. This conflicts with the rule that honesty levels are never rounded up.",
+   "fix": "Render the text from `test_access_count` ('test accessed N time(s)'). Make `validate_model_card` reject 'evaluated once' when the count is greater than 1."
+  },
+  {
+   "severity": "minor",
+   "section": "D-08 budget rule vs EVV-02 exit",
+   "problem": "EVV-02 (L) requires fold and seed stability. D-08 lets the seed refits be skipped, and the exit checklist accepts 'seed stability (or the deviation)'. REQUIREMENTS says a requirement is Complete only at its target level.",
+   "fix": "If the seed refits are skipped, report EVV-02 as partial (seed stability BLOCKED or deferred) in TODO and REQUIREMENTS with the user's approval, instead of closing it at L."
+  },
+  {
+   "severity": "minor",
+   "section": "D-33 card attention_checks for registered V0",
+   "problem": "The Phase 7 registered V0 is a separate member from `refit:V0`, but the attention checks run only on `attention.variants` (`refit:V0`, `refit:V4`). The V0 card's `attention_checks` would then describe a different checkpoint.",
+   "fix": "For members without their own checks, set `attention_checks` to null with a reason, or label it 'computed on refit:V0 (different checkpoint)'. Alternatively, add the registered V0 to `attention.variants`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-10 git-clean check vs experiments/tests/test_evaluate_test.py",
+   "problem": "The synthetic CLI tests use tmp configs that are not git-tracked. D-10 exits 3 for an untracked or dirty plan, and `--allow-synthetic-fixture` does not relax that check. Every staged test except `test_plan_uncommitted_or_protocol_mismatch_exit_3` would therefore exit 3.",
+   "fix": "Either have the fixture `git init` a tmp repo and commit the plan and protocol, or have `--allow-synthetic-fixture` skip only the git check (documented) while the exit-3 test still covers it."
+  },
+  {
+   "severity": "minor",
+   "section": "D-15 heldout.bootstrap_indices / D-10 plan metrics",
+   "problem": "`bootstrap_indices` re-implements the EVL-01 patient-cluster stratified bootstrap that Phase 5 already provides and Phase 7 `pooled_oof_metrics` uses, which breaks the one-implementation rule. The plan also duplicates `bootstrap{B, seed}` and `ece_bins` from `eval_protocol.yaml` with no equality check.",
+   "fix": "Expose or extend the Phase 5 uncertainty function so it returns the shared index matrix, and let heldout.py only wrap it. Preflight asserts that the plan's bootstrap, ECE and temperature settings equal `eval_protocol.yaml` (exit 3 otherwise)."
+  },
+  {
+   "severity": "minor",
+   "section": "Internal consistency (D-03, D-05, D-13/D-28 vs 16-01 Done-when, Risks)",
+   "problem": "Four inconsistencies. (1) `parity.json` sits at the run top level in D-13/D-28 but is listed inside `test/` in 16-01 'Done when'. (2) The risk table says the lock sha is recorded in the card, but the D-33 block has no such field. (3) The D-05 table cites D-22 for the randomisation recipe, which is defined in D-23. (4) D-03 says n_patients == n_slides is asserted, yet also describes a fallback for when it fails.",
+   "fix": "Align each: put `parity.json` in one location; add `lock_file_sha256_after` to the card block or drop the claim; fix the cross-reference; pick either a hard assert (exit 3) or the labelled fallback."
+  },
+  {
+   "severity": "minor",
+   "section": "D-08 seed choice",
+   "problem": "Seeds 1338 and 1339 are the Phase 7 per-unit seeds of fold r0f1 and r0f2 (seed = 1337+100·r+k), and the refit seed 1337 equals r0f0. The seed refits therefore share init and subsampling streams with specific fold models, which blurs the partition-vs-init separation that EVALUATION §3.7 intends.",
+   "fix": "Use seeds outside the fold range (for example 2338 and 2339), or document the overlap."
+  },
+  {
+   "severity": "minor",
+   "section": "D-11 coverage check",
+   "problem": "`prepare_features.py --verify-only` writes Phase 8's R evidence to `experiments/runs/features_tcga_nsclc_v1/coverage.json` (08 D-41). Re-running it in Phase 16 preflight would overwrite that file unless redirected.",
+   "fix": "Call the torch-free verification function directly, or pass `--report <heldout_run>/preflight_coverage.json` together with `--partition test` or `--slide-ids`."
+  },
+  {
+   "severity": "minor",
+   "section": "Specifics / D-31 paper reference values",
+   "problem": "The quoted Table 3 'best rows' come from different configurations. ConvNeXt-Tiny 98.17/97.82 and ResNet50+MobileNetV2 95.80/95.43 are at batch 32; ResNet50 95.38/95.02 is at lr 1e-5. The paper's text on p.15 claims 'the same configuration', and Table 4 claims a unified lr 1e-4 / batch 16 setting. This is verified with pdftotext on p.16.",
+   "fix": "Record the optimizer, lr and batch size for every best row in `paper_reference_values.yaml`, and add a `protocol_note` describing this paper inconsistency."
+  },
+  {
+   "severity": "minor",
+   "section": "D-30 / D-36 banned wording",
+   "problem": "Banning 'severity' in UI strings collides with the XAI-04 required text 'model confidence (not severity)' if the ban is checked over the whole ModelCard or AnalysisPanel. A plain substring ban on 'validated' also blocks honest negations such as 'not clinically validated' and the pipeline DISCLAIMER 'not validated explanations'.",
+   "fix": "Limit the ban to the new held-out strings and the REPORT body, and use phrase-level patterns that allow negations (for example forbid 'clinically validated' unless preceded by 'not')."
+  },
+  {
+   "severity": "minor",
+   "section": "Missing from EVALUATION §3.9",
+   "problem": "EVALUATION §3.9 also calls for a student-reviewed top-k patch gallery on test slides, labelled 'not pathologist-reviewed'. The draft includes only the caveat text.",
+   "fix": "Add an optional 16-02 task that renders the gallery from `attention.h5` (ids only, not published) and records the student review, or list it explicitly under Deferred."
+  }
+ ],
+ "verified_claims": [
+  "predictor.py:39-50 MILPredictor(contract, model, device: ResolvedDevice, instance_chunk_size=16384); default at :45; predict at :71-90 (inference_mode, chunked); Prediction dataclass at :27-36 — correct",
+  "pipeline.py run_slide_inference :75-192; inference_id at :136; result reuse :137-142; predictor built at :145-147 and predict at :151; _write_result spans :195-217 with its datasets at :204-212 (the draft's :195-212 is approximate)",
+  "results.py: INFERENCE_PIPELINE_VERSION='1.0.0' at :25; load_inference_result :38-48 returns completed results only; list_inference_results at :51 — correct",
+  "checkpoint.py load_checkpoint :263-290 (synthetic refusal :271-275, SHA check :279-280, weights_only :282, hard-coded ABMIL :285); read_contract :220-232 is torch-free — correct",
+  "abmil.py: instance_encoder :73-77, attention_v/u/w :78-80, classifier :81, _attention_logits :83-87 (does not use the classifier), forward :89-106, _chunked_pool :108-119 — correct",
+  "metrics.py classification_metrics :22-88; binary_auroc :97-110 returns None plus a reason at :103-106; average ranks :113-124 — correct",
+  "trainer.py evaluate_bags :190-226 runs an unchunked model(bag) at :207 — correct, so avoiding it for the test is justified",
+  "bag_dataset.py:161-164 subsamples only when training — correct",
+  "feature_store.py load_embeddings :133, open_feature_cache :169, list_feature_caches :237 — correct",
+  "model_registry.py hides synthetic models at :69 and :92-93; resolve_dir :80-86 confines paths — correct",
+  "register_model.py :34-48: exit 2 synthetic, exit 3 no-overwrite, tmp copytree + rename — correct",
+  "analysis_service.py list_models :119-137; schemas/analysis.py ModelInfo :60-72; import guard test_analysis_api.py:178-196 — correct",
+  "api.ts ModelInfo :278-291 and AnalysisPanel.tsx exist; no i18n files yet (Phase 10) — consistent with the draft",
+  "experiments/tests/test_experiment_scripts.py run() :32-34 and synthetic_cache() :37-58; train_mil.py _resolve at :55 and the legacy test-evaluation loop at :175 — correct",
+  "splits.py assert_no_group_leakage :104-120; .gitignore :227 data/processed, :230 data/models, :232 experiments/runs — correct",
+  "The working tree under src/ is unmodified at 8b2dd35 (git status shows only AGENTS.md, docs/PLAN.md, .planning/ and the PDF)",
+  "FeatureExtractionConfig.device defaults to 'auto' (extractor.py:71), so the D-13 in-process fallback would pick CUDA without a lease unless configured",
+  "Paper (pdftotext): Table 3 on p.16 has 45 rows (5 models x 9); Table 4 on p.17 with the quoted CV and Holm values; Table 5 on p.19 (96.85/96.40, 97.42/96.98, 97.88/97.45, 98.67/98.21); per-class AUC on p.17 and AUPRC on p.18; Grad-CAM 'association … not causal localization' on p.18; Fig. 7 on p.19",
+  "Wilson 95% CI for 27/30 = [0.7438, 0.9654], matching [0.744, 0.965] within 1e-3; exact McNemar b=6, c=0 gives p=0.03125 (b=5 gives 0.0625) — the test references are correct",
+  "Phase 6 06-CONTEXT:113 defines patient_id = cases.submitter_id matching ^TCGA-..-....$, which conflicts with D-14's no-barcode assertion",
+  "Phase 7 D-14 keeps fold checkpoints under cv/fold_{k}_rep_{r}/checkpoint/<prefix>__r{r}f{k}/; D-11 eval_protocol has bootstrap B 10000 / seed 1337, ece_bins 5/10 and test policy locked_until_phase16; D-12 cv-split/1.0 has test.slide_ids/site_ids and refit ids; D-28 model-card/1.0 with HELD_OUT_NOT_EVALUATED; D-31 held_out_test_status Literal includes 'evaluated'; D-32 analysis-held-out-status",
+  "Phase 9 D-24 refit/frozen_set.json {variant -> model_id, weights_sha256, contract_sha256} plus the protocol and split sha; D-26 comparisons.json has a/b/wording fields; D-04 channel_gate_means; D-13 predict(return_contributions); D-15 result.json class_logits; D-28 wording.py with banned phrases; test-lock count stays 0",
+  "Phase 8 D-41 --verify-only writes experiments/runs/features_tcga_nsclc_v1/coverage.json; Phase 17 D-09/D-10 use a separate eval_protocol_rag.yaml and data/eval_locks/rag_gold_v1 locks — consistent with Phase 16's lock layout",
+  "Canonical ref paths exist: SUMMARY/ROADMAP/REQUIREMENTS/PROJECT, EVALUATION §3.3-3.9/§7/§8, VISION §5.1/§6, DATASET §3.4/§7.1-7.3, PAPER §4/§7/§8, REPORT-UI §3.2/§3.4, docs/DECISIONS ADR-22..24, ARCHITECTURE §Data flows/§On-disk artifacts, DEV_GUIDE §Experiments, experiments/README.md, AGENTS.md, docs/s44163-026-01492-w.pdf; the 05 and 10 CONTEXT files are correctly marked not yet written",
+  "Plan IDs and titles 16-01/16-02 match ROADMAP; requirement IDs EVV-01..03 at L match REQUIREMENTS; the GSD template sections domain/decisions (with Claude's Discretion)/specifics/canonical_refs/code_context/deferred and the footer are all present",
+  "Test-count arithmetic matches the exit checklist: wsi_ai 13+1+7+4=25, backend 3, experiments 12+7=19, vitest 2",
+  "Runtime and RAM feasibility on CPU are plausible: about 39 members x 30 slides, about 5k deletion passes and 600 randomisation passes at roughly 12 GFLOP per 10k-patch fused bag; a 30k x 1536 fp32 bag is about 184 MB, which fits in 4-5 GiB free RAM"
+ ]
+}

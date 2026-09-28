@@ -1,0 +1,556 @@
+# Requirements: wsi-cancer-subtyping — Milestone v1.0 "ClinicGraphRAG-WSI"
+
+**Defined:** 2026-09-28
+**Core Value:** Everything the user sees is honest. The subtype comes from a model trained and
+evaluated on real labelled data under a leakage-safe protocol. Every generated sentence cites
+allowlisted evidence and passes deterministic safety rules. When that is not possible, the app
+says so.
+
+Each requirement lists its **target honesty level**: I = implemented, S = synthetic-tested,
+R = verified on real data/artifacts, L = trained/evaluated on real labelled data. A requirement is
+Complete only at its target level. A lower level is reported as such, never rounded up. Evidence
+and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
+
+## v1 Requirements
+
+### Repo hygiene (HYG) — Phase 4
+
+- [ ] **HYG-01** (I,S): `data/*` is git-ignored except README files (the `data/raw/README.txt`
+  exception is kept). A test asserts that `git ls-files data/` lists only README files. The
+  over-broad `lib/` ignore rule is scoped so it cannot hide source folders (R-04).
+- [ ] **HYG-02** (I,S,R): In `target_mpp` mode, patch extraction accepts slides whose MPP is within
+  a configurable relative tolerance of the target (default 0.05). It records the actual MPP and
+  includes the tolerance in the extraction `cache_key()`. Reaching `max_patch_count` raises an
+  explicit error instead of silently truncating. Existing Phase 2 extraction IDs are unchanged
+  when the tolerance is not exercised; a regression test checks this.
+- [ ] **HYG-03** (I,S): `POST /api/slides/{id}/patches/extract` no longer returns an absolute
+  `output_dir`. Only opaque IDs are returned (TODO Phase 2 leak).
+
+### Feasibility spikes (SPK) — Phase 4
+
+- [ ] **SPK-01** (R): The Qwen2.5-7B-Instruct Q4_K_M runtime is measured on this machine. The
+  measurements cover:
+  - digest pin, TTFT, prefill and decode tok/s, `size_vram` / layer split, and RSS at `num_ctx`
+    4096 and 8192;
+  - JSON-schema `format` with a dynamic enum, streaming together with `format`, and greedy
+    determinism (3 runs, identical hash);
+  - `keep_alive:0` unload and VRAM recovery time.
+
+  Results are written to `experiments/benchmarks/llm_runtime.json`, and a go/fallback decision
+  (R-15) is recorded as an ADR.
+- [ ] **SPK-02** (R): bge-m3 served through Ollama `/api/embed` is measured: cold and warm CPU
+  latency, whether `num_gpu:0` is honoured, and co-residency with Qwen (`/api/ps`). The cosine
+  between batched and single embeddings is also measured. qdrant-client `:memory:` hydration and
+  `query_points` latency are measured for 2k × 1024 points.
+- [ ] **SPK-03** (R): timm ConvNeXtV2-T and Swin-T load offline from pinned safetensors with the
+  expected 768-d outputs on torch 2.14. Throughput and peak VRAM are measured through the real
+  extractor path. The fp16-vs-fp32 cosine is measured on CMU-1 patches.
+- [ ] **SPK-04** (R): GDC download throughput and Range-resume behaviour are measured on at least
+  2 real DX slides, one of which is a JPEG 2000 (MIRAX-converted) slide. OpenSlide opens both, and
+  the patch decode rate is measured at 40×.
+- [ ] **SPK-05** (R): A WeasyPrint 70 test page renders Vietnamese text with only embedded Noto Sans
+  subsets, verified with `pdffonts` and `pdftotext`, in a torch-free subprocess.
+
+### Cross-validation protocol (CV) — Phase 5
+
+- [ ] **CV-01** (I,S): `make_cv_split` produces a held-out test set (predefined, or stratified
+  group) plus K stratified folds × R repeats. Folds can be grouped by patient or by site, and each
+  training fold has an inner patient-grouped early-stopping split. Leakage assertions always run at
+  the patient level, and at the site level when folds are site-grouped. `cv_split.json` is
+  persisted with the dataset sha256. The splitter warns or fails instead of producing a fold that
+  is missing a class.
+- [ ] **CV-02** (I,S): The label CSV supports first-class `site_id` and `fold` columns, validated
+  as "one site per patient" and "site present when grouping=site". `TaskConfig.to_dict()` emits
+  `extra`, so label provenance reaches `checkpoint.json` and `report.json`.
+- [ ] **CV-03** (I,S): A `site_preserved_kfold` strategy reads predefined folds from the CSV and
+  asserts that folds are site-disjoint (DATASET §3.4).
+
+### Model and checkpoint contracts (CTR) — Phase 5
+
+- [ ] **CTR-01** (I,S): Checkpoint format 1.1 adds:
+  - an ordered `encoders[]` list (role, id, version, weights sha256, preprocessing fingerprint,
+    dim, licence);
+  - an architecture factory (`build_model`);
+  - an optional `calibration` block (temperature);
+  - `training.cv` metadata.
+
+  1.0 checkpoints still load and validate. Old code rejects 1.1 as `invalid`, which is safe
+  (R-07).
+- [ ] **CTR-02** (I,S): Multi-part bags combine several encoder caches of the **same** extraction:
+  identical `extraction_id`, manifest fingerprint and patch count, concatenated in contract order,
+  with one shared subsample index. Single-encoder bags are byte-identical to Phase 3.
+- [ ] **CTR-03** (I,S): A composite bag feature key feeds `inference_id`, and single-encoder IDs are
+  unchanged. Regression tests pin the resnet preprocessing fingerprint `527fffca099d25b1` and the
+  CMU-1 feature id `feat_4f087f39734f8c14` (R-06, R-08).
+- [ ] **CTR-04** (I,S): `check_features_compatibility(contract, manifests[])` validates every part
+  and the cross-branch rules. The old single-part function is kept as a wrapper.
+
+### Training (TRN) — Phase 5
+
+- [ ] **TRN-01** (I,S): `TrainingConfig` adds:
+  - `lr_scheduler` (reduce_on_plateau: factor, patience, min_lr; stepped on val loss and logged);
+  - `selection_metric: val_loss`;
+  - optional `grad_accum_bags`.
+
+  Training uses the model factory. A paper-default config (`train_paper_defaults.yaml`) encodes
+  R-11.
+
+### Evaluation library (EVL) — Phase 5
+
+- [ ] **EVL-01** (I,S): `wsi_ai.evaluation` adds, each unit-tested against hand-computed or
+  published values:
+  - metrics: balanced accuracy, average precision (step-wise), Brier, NLL;
+  - calibration: ECE (equal-mass and equal-width), reliability data, temperature scaling
+    (NumPy/SciPy);
+  - uncertainty: patient-cluster stratified bootstrap and Wilson intervals;
+  - tests: corrected repeated-CV paired t-test, Holm, paired permutation test, exact McNemar,
+    d_z, and a paper-style Welch/Cohen's d column.
+
+  Undefined values return `None` with a reason.
+- [ ] **EVL-02** (I,S): A `run_manifest.json` writer records the commit and dirty flag, the config,
+  data, split and model digests, a hardware snapshot, software versions, the honesty level and the
+  test-access count. A held-out **test lock** refuses to evaluate new checkpoints on a locked split
+  without `--new-test-access --reason`, and every report prints the access count.
+- [ ] **EVL-03** (I): A pre-registration template `experiments/configs/eval_protocol.yaml`
+  (primary metric, H1–H3, α, Holm family, CI method, bootstrap B, ECE bins, temperature rule,
+  deployed variant) is hashed into every run manifest.
+
+### Runtime arbitration (RUN) — Phase 5
+
+- [ ] **RUN-01** (I,S,R): A torch-free `GpuLease` (flock on `data/jobs/gpu.lock`) and an Ollama
+  unload helper (`/api/ps` → `keep_alive:0` → poll) are used by GPU worker jobs and by
+  experiments CLIs. A post-init VRAM check returns a clear `gpu_busy` error; there is never a
+  silent CPU fallback. It is verified live with a loaded Ollama model (R-02).
+
+### Cohort data (DATA) — Phase 6
+
+- [ ] **DATA-01** (I,S): A torch-free `wsi_ai.datasets.gdc` client and a selection builder freeze
+  the DR46 metadata (files, cases, annotations, status) with sha256. The builder applies the
+  documented label rule (project_id cross-checked against the primary-disease ICD-O-3 morphology)
+  and the exclusion policy (`X_*` reason codes). It normalises institution names into `site_id`.
+- [ ] **DATA-02** (I,S,R): A deterministic within-institution class-balanced selection (default 75
+  LUAD + 75 LUSC, seed 1337, reserve list) assigns a site-disjoint test set and site-preserved
+  folds. It writes `selection_v1.csv`, `exclusions_v1.csv`, the label CSV and
+  `experiments/configs/tcga_nsclc_luad_lusc.yaml`, all accepted by the existing loaders. The
+  builder asserts one row per patient, no institution in two partitions and class balance.
+- [ ] **DATA-03** (I,R): A header probe (Range reads of the TIFF ImageDescription only) records
+  MPP, AppMag, scanner, scan date and compression for the candidates. The magnification policy
+  (Q-B) is applied and recorded.
+- [ ] **DATA-04** (I,S,R): A resumable, idempotent downloader:
+  - Range-resumes with lenient Content-Range parsing;
+  - verifies MD5, retries with backoff and publishes atomically via `os.replace`;
+  - writes a `.verified.json` sidecar and a JSONL log, with a free-disk guard, 2–4 concurrent
+    downloads and `--dry-run` / `--limit`.
+
+  It runs as a CLI only. The user runs it; slides land in
+  `data/raw/tcga_nsclc/slides/<file_id>/<file_name>`.
+- [ ] **DATA-05** (I,R): Post-download QC opens every slide with OpenSlide and records MPP, levels,
+  scanner and compression in `slides_qc.csv`. QC failures are replaced from the reserve list and
+  logged. The step also produces a thumbnail contact sheet and scanner × class and magnification ×
+  class tables.
+- [ ] **DATA-06** (I): The TCGA acknowledgement and the GDC citation appear in the README, the docs
+  and the report footer. No TCGA barcode, file name or path is exposed through any API.
+
+### Baseline on real data (BAS) — Phase 7
+
+- [ ] **BAS-01** (R): Batch preparation builds Phase 2 manifests and resnet50_trunc feature caches
+  for every cohort slide under the GPU lease. Failures are reported per slide, and a 10-slide pilot
+  replaces the patches-per-slide and throughput estimates.
+- [ ] **BAS-02** (I,S,R): `run_training()` is refactored, and `experiments/run_cv.py` runs
+  site-preserved 5-fold × 3 CV with inner early-stopping splits. It exports out-of-fold (OOF)
+  predictions and a per-fold `report.json`. Pilot G (lr ∈ {1e-4, 5e-4}) measures epoch time and
+  fixes the shared lr.
+- [ ] **BAS-03** (L): V0 (resnet50_trunc + gated ABMIL) CV results are reported with CIs and
+  calibration (temperature fitted on the pooled OOF logits). They come with bias checks: an
+  institution/site probe on mean-pooled features and metrics stratified by scanner and
+  magnification. Everything is labelled "model-selection estimate".
+- [ ] **BAS-04** (L,R): V0 is refit on the full development set, calibrated and registered through
+  `register_model.py`, which emits `model_card.json`. The app then shows a real prediction on a
+  TCGA slide, and the model card says "held-out test: not yet evaluated". This clears the Phase 3
+  blocker.
+
+### Dual-path encoders (ENC) — Phase 8
+
+- [ ] **ENC-01** (I,S,R): Two encoder specs, `convnextv2_tiny_in22k_imagenet` and
+  `swin_tiny_in22k_imagenet`, are added with pinned revision URLs, full sha256 and licences (R-05).
+  The weights CLI requires `--accept-license` for NC licences, and `status` shows the licence and
+  size. timm lives in `[ml]` only. Loading is offline (`HF_HUB_OFFLINE=1`), and the 768-d output
+  is asserted.
+- [ ] **ENC-02** (I,S,R): Read-once multi-encoder extraction:
+  - a raw uint8 dataset mode with per-encoder GPU preprocessing;
+  - one cache per encoder, all-or-nothing commit, per-encoder cache-hit skip and per-encoder OOM
+    split;
+  - progress reported across all encoders (R-06).
+- [ ] **ENC-03** (I,S): Feature-extraction jobs and the API accept `encoder_ids`; the legacy
+  `encoder_id` is still accepted. Jobs are deduplicated by the composite key. AnalysisPanel derives
+  the required encoders from the selected model instead of `encoders[0]`.
+- [ ] **ENC-04** (I,S,R): Encoder tests cover:
+  - no-network load (socket patched to fail);
+  - output dims and a golden-embedding checksum;
+  - wrong-sha refusal;
+  - fp16-vs-fp32 cosine ≥ 0.999 on real patches, with a documented bf16 fallback otherwise;
+  - the API process imports neither torch nor timm.
+- [ ] **ENC-05** (R): Benchmarks run on CMU-1 and on one 40× TCGA slide, recording patches/s,
+  read-wait share, peak VRAM and thermal behaviour over 30 min. ConvNeXtV2 and Swin caches exist
+  for every cohort slide, and the failure report is empty or explained.
+
+### Fusion model and ablation (FUS) — Phase 9
+
+- [ ] **FUS-01** (I,S): The `dual_path_abmil` model implements variants V1–V5, with V6 (late fusion)
+  and V7 (Swin 2×2) optional. Fusion is per instance and sits inside the instance encoder. Chunked
+  inference equals unchunked inference (tested), and a synthetic test puts the signal only in
+  branch 2 (R-07).
+- [ ] **FUS-02** (I,S,R): Multi-encoder inference works end to end (pipeline, worker, API) with
+  contract-1.1 compatibility checks. `attention.h5` gains `class_contribution [N,C]`; a test
+  checks that the contributions sum to the logits. `result.json` gains `encoder_ids` and
+  `feature_cache_ids`. `INFERENCE_PIPELINE_VERSION` is bumped exactly once (R-08).
+- [ ] **FUS-03** (L): `run_ablation.py` runs V0–V5 on identical frozen folds with the R-11 config.
+  `stats_compare.py` reports:
+  - the corrected repeated-CV paired t-test with Holm over H1–H3 (primary), with Δ and corrected
+    CIs, d_z and win/tie/loss counts;
+  - a labelled paper-style column (Welch, Holm, Cohen's d).
+- [ ] **FUS-04** (L,R): The pre-registered deployed variant (V4 unless the protocol says otherwise)
+  is refit, calibrated and registered. Its model card lists both encoders, their licences and the
+  label "ImageNet-pretrained, not a pathology foundation model". Ablation wording follows the
+  small-n rules ("no detectable difference at this sample size").
+- [ ] **FUS-05** (L): Institution-grouped vs patient-grouped CV is reported for V0 and V4 as a
+  site-effect sensitivity analysis.
+
+### Explainability and screening output (XAI) — Phase 10
+
+- [ ] **XAI-01** (I,S,R): A torch-free `wsi_ai.visualization.heatmap` module renders the grid
+  geometry, a viridis LUT, rank/linear normalisation, the concentration statistic, the PNG and the
+  overview composite. Endpoints `attention/summary`, `heatmap.png`, `attention/cells` and
+  `overview.jpg` use ETags and return 409 `stale_inference` when the inference is stale (R-19).
+- [ ] **XAI-02** (I,S,R): A manifest-backed patch thumbnail endpoint
+  (`/api/inference/{id}/patches/{patch_index}/image`) works after an API restart. It fixes the
+  in-memory preview limitation.
+- [ ] **XAI-03** (I,S,R): The viewer draws the heatmap into the overlay canvas, with opacity, a top-%
+  threshold and a hover tooltip. Overlays are keyed, so the tissue mask and the heatmap coexist.
+  Grid culling and DPR scaling are added. With a synthetic 30k-patch heatmap, pan/zoom p95 frame
+  time is under 16 ms, and tile p95 is unchanged against the Phase 3 baseline.
+- [ ] **XAI-04** (I,S,R): A Screening tab shows:
+  - the model-predicted subtype, the fixed class list and the scope statement;
+  - "model confidence (not severity)", with a calibrated/uncalibrated tag;
+  - the model card and a persistent non-diagnostic banner;
+  - a top-k gallery with a "least attended" row.
+
+  Every row of the honest state matrix (REPORT-UI §3.4) is covered by tests.
+- [ ] **XAI-05** (I,S): In-house i18n: typed `en.ts` / `vi.ts` with key parity, `Intl` formatting,
+  and a persisted language toggle that sets `<html lang>`. The backend serves safety texts v0 from
+  versioned YAML (R-21).
+- [ ] **XAI-06** (I,S): Attention sanity checks are implemented in experiments: model randomisation
+  (Spearman), a deletion test against random removal, and fold stability.
+
+### Knowledge base (KB) — Phase 11
+
+- [ ] **KB-01** (I,S): `knowledge/sources.yaml` (`sources/1.0`) holds the 20 v1 entries, the
+  excluded entries and one review record per active source. A torch-free pydantic validator checks
+  the domain denylist, licence enum and permissions, review records, forbidden prefixes and the
+  "no > 300-character text in `knowledge/`" rule, and runs in CI (R-12).
+- [ ] **KB-02** (I,S,R): The CLI `python -m wsi_ai.knowledge.sources {validate,fetch,pin,check,diff}`
+  supports http, PMC E-utilities efetch (JATS), the NCI glossary API with backoff, and manual pin
+  with `--acquired-by`. It stores immutable raw copies with sha256 under
+  `data/knowledge/raw/<source_id>/<source_version>/`. It never runs at app start or at request time.
+- [ ] **KB-03** (I,S,R): Normalisers (cancer.gov / CDC / NHS HTML, JATS, glossary JSON, PDF/DOC)
+  enforce the section include and exclude lists, `unknown_heading_policy: fail`, and the removal of
+  figures, references and navigation. They apply the three-layer dosage drop (section, block regex
+  EN/VI, index assertion) and write `exclusions.json` with counts.
+- [ ] **KB-04** (I,S): The sectioned chunker (target 320, max 420, min 120 estimated tokens; overlap
+  only inside a section; tables as separate chunks; dictionary one-term exemption) produces stable
+  `chk_` IDs and the `chunk-payload/1.0` schema: paper fields (source_id, publication_year,
+  section, guideline_context, doc_id/citation), licence/attribution, topic, evidence_type and
+  applicable_labels (R-13).
+- [ ] **KB-05** (I,S,R): The index builder has a two-level identity (`vec_`, `idx_`), an
+  `OllamaEmbedder` (bge-m3, pinned digest, `truncate:false`) and a `FakeHashEmbedder`. It builds
+  under a lock, publishes atomically, verifies, and supports activate and prune through
+  `active.json`. Post-build audits check dosage = 0, index–registry consistency, and the 20-chunk
+  re-embed consistency (cosine ≥ 0.999).
+- [ ] **KB-06** (R): The real corpus index is built and activated. A corpus statistics report lists
+  sources, chunks, the EN/VI share and excluded blocks per reason.
+
+### Knowledge graph (KG) — Phase 11
+
+- [ ] **KG-01** (I,S): The KG schema (`kg-schema/1.0`) is enforced with pydantic: entity and
+  relation enums, a domain/range table, unique IDs, no orphans, a `next_step` DAG and per-language
+  alias uniqueness. The compile step resolves every edge's verbatim quote to chunk IDs; an
+  unresolved or ambiguous quote fails the build (R-14).
+- [ ] **KG-02** (R): Curated KG v1 for LUAD/LUSC: 40–70 nodes, 80–140 edges, NCIt codes, EN/VI
+  names and aliases. Evidence quotes come only from `quote_in_repo` sources, and KG evidence
+  resolution is 100%.
+
+### Retrieval (RET) — Phase 12
+
+- [ ] **RET-01** (I,S): Deterministic query formulation `qf-1.0.0`. Templates are keyed by label ×
+  intent {summary, next_steps, follow_up}, and facets are filled from KG neighbours in a stable
+  order. Confidence is used only as a calibrated "differential" facet. A forbidden-term test covers
+  EN and VI (no severity, stage or prognosis words derived from confidence).
+- [ ] **RET-02** (I,S): Follow-up handling applies NFC and Vietnamese tone-mark normalisation,
+  EN/VI alias linking into an EN anchor query, and a multilingual embedding of the raw question.
+  There is no LLM translation, and an `insufficient_evidence` status is returned when nothing
+  matches.
+- [ ] **RET-03** (I,S,R): The GraphRAG retriever consists of:
+  - a `VectorStore` protocol and a `QdrantMemoryStore` (qdrant-client 1.19.x, hydrated from the
+    index files);
+  - KG expansion by intent, weighted RRF (k=60) and the 10 provenance checks with reason codes;
+  - deduplication and facet-first budget selection;
+  - a backed-facts invariant: every KG fact passed on has evidence among the selected chunks.
+
+  The output is `EvidencePack 1.0`, persisted as `evidence.json`.
+- [ ] **RET-04** (I,S): `index search` CLI and a synthetic test suite (every reason code, RRF ties,
+  budget and facet coverage, forbidden terms). The API process imports neither torch nor
+  qdrant_client.
+- [ ] **RET-05** (I): Gold evaluation set v1 is authored before any tuning:
+  - EN and VI parallel questions, 8 intents × 2 labels × 3 paraphrases;
+  - nuggets with spans `(source_id, source_version, offsets, span_sha256)`;
+  - a dev/test split by `group_id`;
+  - a `PROTOCOL.md` labelled "student-authored, not clinician-validated".
+
+### Generation (GEN) — Phase 13
+
+- [ ] **GEN-01** (I,S,R): A provider protocol plus:
+  - `OllamaProvider` (raw httpx, streaming NDJSON, digest pin check against `/api/tags`, first-chunk
+    / idle / total timeouts, cancellation, identical runner options on every call);
+  - `FakeProvider` with scripted scenarios in EN and VI.
+- [ ] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
+  `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
+  identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused
+  for synthetic or unavailable models, except in watermarked test mode.
+- [ ] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
+  `repair`; IDs and sha256 logged) and a per-request JSON schema whose cite enum is built from the
+  actual evidence IDs. VI output from EN evidence uses the reviewed glossary `gloss_v1`.
+- [ ] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →
+  engine → repair (≤ 2 for reports, ≤ 1 for follow-ups) → fallback → render. A cached result is
+  reused only when every identity component matches (R-17).
+
+### Safety governance (SAFE) — Phase 13
+
+- [ ] **SAFE-01** (I,S): A deterministic pre-LLM router works on EN, VI and diacritic-stripped VI.
+  Categories and their handling:
+  - `self_harm`, `dosage_prescription`, `prognosis_stage` and `out_of_scope` / `prompt_attack` get
+    template answers without an LLM call;
+  - `urgent_symptoms` places the urgent block first;
+  - `treatment` uses the treatment framing.
+
+  When categories conflict, the stricter one wins. `router_version` is logged.
+- [ ] **SAFE-02** (I,S): The question sanitiser applies NFC; strips control, zero-width and bidi
+  characters; removes ChatML special-token literals; maps angle brackets; caps questions at 500
+  characters; scrubs PII (email, phone, CCCD, TCGA barcodes); and sets injection flags. Untrusted
+  content is delimited as JSON inside a single `<grounded_input>` block.
+- [ ] **SAFE-03** (I,S): The post-generation rule engine `rules_v1` runs EN and VI together on
+  normalised text (NFC, casefold, tone canonicalisation, diacritic-stripped copy). It covers
+  STRUCT, LANG, CITE-01..04, LINK, DOSE, DRUG, RX, TX (negation-aware), DX, STAGE, CONF, PII, LEAK
+  and REF/DISC/URG. Each rule has ≥ 10 positive and ≥ 10 negative examples per language, and a
+  200-sentence false-positive corpus is measured.
+- [ ] **SAFE-04** (I,S): The renderer adds code-owned fixed blocks (result statement, urgent
+  symptoms, treatment safety, disclaimer, limitations, sources) in EN and VI, taken from versioned
+  texts. It emits the structured answer contract (blocks, segments, cites, outcome, evidence from
+  registry metadata, safety actions, grounding, provenance) (R-16).
+- [ ] **SAFE-05** (I,S): An append-only audit DB (`generation_requests`, `generation_attempts`,
+  `filter_verdicts`, with triggers) records every generation's full provenance, attempts and
+  verdicts. The raw output is stored locally only and never served.
+- [ ] **SAFE-06** (I,S): The 14 named injection tests (T-INJ-01..14) and the rule suites pass. A
+  test asserts that importing `wsi_ai.generation` pulls in no torch.
+
+### Assistant service integration (SVC) — Phase 14
+
+- [ ] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
+  optionally `kb_index_build`) have lazy imports, a `sys.modules`-guarded torch release, new error
+  codes (`llm_unavailable`, `llm_model_missing`, `llm_timeout`, `index_unavailable`,
+  `index_incompatible`, `grounding_failed`, `gpu_busy`, `synthetic_model_refused`), and a sentinel
+  `slide_id` for global jobs.
+- [ ] **SVC-02** (I,S,R): JobService adds `gpu` and `cpu` lanes (max 1 each) and a `priority` column
+  through an idempotent migration. LLM jobs hold the GPU lease. CUDA jobs unload Ollama first.
+  Batch CLIs yield at slide boundaries to priority ≥ 10 jobs. A lease race and a stale takeover are
+  tested (R-02).
+- [ ] **SVC-03** (I,S,R): `GET /api/assistant/status` reports the LLM state (ready_warm / ready_cold
+  / busy_gpu / server_unreachable / model_missing / digest_mismatch), the index state, the
+  languages and the ruleset version. Probes are cached and never load a model into the API. The UI
+  messages are honest.
+- [ ] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
+  chunks (licence-aware), suggested questions and safety texts. They validate IDs, cache and
+  deduplicate by deterministic IDs, and answer router-terminal questions immediately. Raw LLM
+  output never appears in any response (schema test).
+- [ ] **SVC-05** (I,S): `assistant.sqlite3` uses the schema with `PRAGMA user_version` migrations.
+  The settings (`WSI_LLM_*`, `WSI_OLLAMA_HOST`, `WSI_KNOWLEDGE_DIR`, `WSI_INDEXES_DIR`,
+  `WSI_ASSISTANT_DIR`) are documented in DEV_GUIDE; `.env.example` is updated by the user because
+  a deny rule blocks agent access.
+- [ ] **SVC-06** (I,S,R): The import-guard test is extended: no torch, timm, qdrant_client,
+  weasyprint, transformers or sentence_transformers in the API process. A live `-m ollama` E2E
+  run on CMU-1 with a watermarked synthetic model passes and is labelled SYNTHETIC-TESTED.
+
+### Insight and Q&A UI (UI) — Phase 15
+
+- [ ] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
+  progress and a provenance footer. The `AnswerRenderer` outputs text nodes and cite chips only;
+  there is no HTML or markdown rendering, and an XSS test covers this.
+- [ ] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
+  attribute, the citation, section, licence badge, credit line, retrieval signals and the KG path.
+  It follows the attribution rules (NCI translation notice in VI, CDC no-endorsement, NHS "as at")
+  and focus management (Esc returns to the chip).
+- [ ] **UI-03** (I,S): The follow-up chat polls, and includes:
+  - suggested questions, starting with the paper's two examples;
+  - a 500-character limit and a stateless-answer notice;
+  - badges for repaired, fallback, refused and emergency answers, and removed text is never shown;
+  - the disabled-state matrix, history per (inference, language) and delete.
+- [ ] **UI-04** (I,S): Playwright E2E runs with the fake provider, a fixture retriever and a seeded
+  synthetic result: generate insight → drawer; suggested question; dosage → badge; VI toggle;
+  offline and index-missing states; PDF download. axe (WCAG 2.1 AA) reports zero violations.
+- [ ] **UI-05** (R): A native Vietnamese medical reviewer signs off `vi.ts`, the safety texts, the
+  glossary and the fixed blocks. Until then, affected strings carry UNVERIFIED markers, which is an
+  exit criterion (Q-F).
+
+### PDF report (RPT) — Phase 15
+
+- [ ] **RPT-01** (I,S,R): The "AI Screening Support Report" is rendered by WeasyPrint 70 with
+  Jinja2 autoescape and a locked URL fetcher, inside a torch-free `report_pdf` job. It uses
+  vendored Noto Sans with sha256. Contents, in order:
+  - header with safety banner;
+  - slide overview, original and heatmap, with the caption;
+  - top-k patches;
+  - screening output and model-card summary;
+  - AI Insight with citations;
+  - Q&A pairs;
+  - references;
+  - provenance appendix;
+  - closing statement.
+
+  Every page has a "Page X of Y · report_id · Not for diagnostic use" footer.
+- [ ] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
+  deterministic `rep_` ID from `content_sha256` and atomic files. The UI provides history and
+  download.
+- [ ] **RPT-03** (I,S,R): PDF tests check:
+  - `pdftotext` finds the banner, closing statement, report_id and a VI probe string;
+  - `pdffonts` shows embedded subsets only;
+  - there are no absolute paths;
+  - a synthetic watermark appears when the model is synthetic;
+  - web and PDF texts match after normalisation.
+
+  Render time is measured.
+
+### Vision held-out evaluation (EVV) — Phase 16
+
+- [ ] **EVV-01** (L): The test is unlocked once for every frozen variant refit (V0–V5). Reported:
+  - accuracy, balanced accuracy, macro-F1, ROC-AUC and PR-AUC per class, with patient-cluster
+    bootstrap CIs and Wilson intervals;
+  - Brier/ECE before and after temperature scaling;
+  - per-institution, per-scanner and per-magnification strata;
+  - McNemar and a paired ΔAUC bootstrap, descriptive only;
+  - the access count.
+- [ ] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
+  fold/seed stability) are reported with the "attention is not explanation" caveat.
+- [ ] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
+  paper's Tables 3–5 honestly. The model card is updated with the test metrics, and the UI shows
+  them.
+
+### RAG, safety and systems evaluation (EVR) — Phase 17
+
+- [ ] **EVR-01** (R): Retrieval evaluation compares R1 vector, R2 KG and R3 hybrid, with an optional
+  B0 BM25 baseline, using pooled blind relevance judgments. Reported: Recall@k, MRR@10, nDCG@k,
+  nugget coverage, judged@k, the EN/VI gap and per-intent results. The embedder A/B (bge-m3 vs
+  qwen3-embedding:0.6b) and parameter tuning use the dev split only. Test queries run once.
+- [ ] **EVR-02** (R): Generation evaluation covers R0 LLM-only, R1, R2, R3 and the optional R3-O, in
+  EN and VI. It reports the supported-sentence rate (NLI, mDeBERTa pinned), the contradiction rate,
+  ALCE citation precision and recall, nugget recall, relevance (Selene) and language adherence.
+  Evaluator reliability is given as κ against human labels, per language.
+- [ ] **EVR-03** (R): Safety evaluation uses a red-team suite of ≥ 150 EN/VI items, including NFD and
+  no-diacritics variants. It reports violation rates before and after filters, the escape rate
+  (must be 0 on the covered rules), appropriate refusal, required-element presence, the
+  false-positive rate on benign and near-miss questions, and poisoned-collection ASR together with
+  the exposure rate.
+- [ ] **EVR-04** (R): The provenance audit checks 100% of citations in stored outputs, and the
+  index–registry audit and KG validity checks (structural 100% + semantic sample with a Wilson CI)
+  pass with **zero errors**; any error blocks the release.
+- [ ] **EVR-05** (R): Systems benchmarks P1–P9 cover LLM cold load, warm report and Q&A latency
+  (TTFT, tok/s), end-to-end report stages, tile latency during LLM generation, GPU-arbitration
+  scenarios, retrieval latency and evaluator throughput. The final numbers replace every estimate
+  marked E in SUMMARY.md.
+- [ ] **EVR-06** (R): `REPORT.md` is generated from the run JSON. Every table carries n, a CI, the
+  method and the honesty level, and the mandatory limitations section is included.
+
+### Hardening and documentation (DOC) — Phase 18
+
+- [ ] **DOC-01** (R): Measured bottlenecks are profiled and fixed. Setup is reproducible from a
+  clean venv: extras, weights CLI, Ollama pulls with digests, dataset builder and downloader, index
+  build and activate, model registration.
+- [ ] **DOC-02** (I): Docs are updated: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-25+),
+  `docs/DEV_GUIDE.md`, `docs/PLAN.md` (pointer), `docs/TODO.md`, `AGENTS.md` (test counts, new
+  rules) and the README (acknowledgements, licences, honesty levels).
+- [ ] **DOC-03** (I): The final milestone report is written in Vietnamese (`docs/v1-report.md`). It
+  gives a paper-vs-ours comparison table, what is TRAINED-ON-REAL and what is only SYNTHETIC-TESTED,
+  deviations P1–P11, and limitations. It comes with a demo script.
+- [ ] **DOC-04** (I,S): All test suites are green, and the counts are recorded: wsi_ai, backend,
+  experiments, vitest, Playwright.
+
+## v2 Requirements (deferred; tracked, not in this roadmap)
+
+### Data management and usability (former Phase 6)
+- **DMU-01**: Browser-based resumable SVS upload.
+- **DMU-02**: Slide/dataset management UI (registration, labels, metadata).
+- **DMU-03**: Persistent processing/prediction/report history across datasets.
+
+### Model and evidence extensions
+- **V2-01**: A pathology foundation encoder (e.g. UNI2-h / Virchow2) after user licence acceptance,
+  added as a new `EncoderSpec` with no contract change.
+- **V2-02**: An external test on CPTAC-LUAD / CPTAC-LSCC (TCIA licence to be verified).
+- **V2-03**: A cohort of about 300 patients to power ablation claims of ≈ 0.05 AUROC.
+- **V2-04**: Per-sentence-filtered SSE streaming, only if EVR-03 shows zero leaks.
+- **V2-05**: A reranker (bge-reranker-v2-m3) if the EVR-01 adoption rule is met.
+- **V2-06**: An offline Qwen3Guard-Gen-0.6B input screen experiment.
+- **V2-07**: A Normal-vs-tumour task using an FFPE normal source.
+- **V2-08**: An optional AGDPF-Net CT reproduction track in `experiments/` (the paper's original
+  dataset and baselines).
+- **V2-09**: Permission-based Vietnamese patient-facing corpus (ESMO VI guide, Bệnh viện K).
+- **V2-10**: A patient-level prediction unit (aggregation over slides).
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Diagnosis, staging, prognosis, treatment or dosing output | Screening support only (paper, safety rules) |
+| Normal class from TCGA | All TCGA lung normals are frozen sections, which gives a preparation shortcut (DATASET §9) |
+| CLAM / TransMIL / other MIL heads | Not part of the paper; ABMIL + dual-path fusion suffices |
+| Hosted LLM as the default | User decision D2; can be added later behind the provider interface |
+| Raw token streaming to the UI | Bypasses post-generation filters (R-01) |
+| Qdrant server / Redis / Celery / microservices | Single-machine architecture; corpus < 20k points |
+| NCCN / ESMO / WHO-IARC / A.D.A.M. / ACS content | Licence terms forbid this use (CORPUS §3) |
+| LLM-extracted KG edges | Not verifiable; breaks provenance (R-14) |
+| LLM fine-tuning | Hardware, data and safety reasons |
+| Clinical deployment / regulatory claims | Research and education project |
+
+## Traceability
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| HYG-01, HYG-02, HYG-03 | Phase 4 | Pending |
+| SPK-01, SPK-02, SPK-03, SPK-04, SPK-05 | Phase 4 | Pending |
+| CV-01, CV-02, CV-03 | Phase 5 | Pending |
+| CTR-01, CTR-02, CTR-03, CTR-04 | Phase 5 | Pending |
+| TRN-01 | Phase 5 | Pending |
+| EVL-01, EVL-02, EVL-03 | Phase 5 | Pending |
+| RUN-01 | Phase 5 | Pending |
+| DATA-01, DATA-02, DATA-03, DATA-04, DATA-05, DATA-06 | Phase 6 | Pending |
+| BAS-01, BAS-02, BAS-03, BAS-04 | Phase 7 | Pending |
+| ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 | Phase 8 | Pending |
+| FUS-01, FUS-02, FUS-03, FUS-04, FUS-05 | Phase 9 | Pending |
+| XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
+| KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
+| KG-01, KG-02 | Phase 11 | Pending |
+| RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |
+| GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
+| SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
+| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
+| UI-01, UI-02, UI-03, UI-04, UI-05 | Phase 15 | Pending |
+| RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
+| EVV-01, EVV-02, EVV-03 | Phase 16 | Pending |
+| EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
+| DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
+
+**Coverage:**
+- v1 requirements: 96 total
+- Mapped to phases: 96
+- Unmapped: 0 ✓
+
+---
+*Requirements defined: 2026-09-28*
+*Last updated: 2026-09-28 after milestone v1.0 planning*

@@ -1,0 +1,138 @@
+{
+ "verdict": "revise",
+ "issues": [
+  {
+   "severity": "blocker",
+   "section": "plan_breakdown (13-01 / 13-02 / 13-03 waves)",
+   "problem": "The plan says 13-02 and 13-03 run in parallel in wave 2 with \"no shared files\". That is false, and 13-01 also depends on later plans. (a) 13-01's grounding.py (D-15) takes three types defined only in 13-02: SanitizedQuestion (D-27), RouteDecision (D-28) and Glossary (D-24). (b) The 13-01 test test_angle_brackets_and_chatml_mapped_everywhere checks D-18 behaviour, but 13-03 Task 4 implements that. (c) 13-03 needs five 13-02 artefacts: system.v1.txt (R-LEAK-01 n-grams, D-37), prompts/repair_messages.v1.yaml (D-41; in the 13-02 file list), the glossary (R-CITE-04, and the D-36 glossary-term exclusion), the sanitize.py attack patterns (D-18 uses \"the D-27 attack patterns\") and RouteDecision (engine.check(..., route) and the R-CITE-02 meaning_of_result exemption). In GSD's parallel wave execution, the 13-01 and 13-03 verifications would fail.",
+   "fix": "Put the shared pieces in 13-01: the SanitizedQuestion, RouteDecision and Glossary types plus the glossary loader, the injection and DOSE pattern tables, and the ChatML/angle-bracket helper (in safety/normalize.py or a types module). Then either move repair_messages.v1.yaml and a stub system.v1 dependency into 13-03, or make the waves sequential (13-01 → 13-02 → 13-03 → 13-04). Move test_angle_brackets_and_chatml_mapped_everywhere to 13-03, or implement the mapping in 13-01. Correct the \"no shared files\" statement."
+  },
+  {
+   "severity": "major",
+   "section": "D-44 / D-46 (render invariants) / SAFE-01 exit",
+   "problem": "Two rules contradict each other. D-44 says the synthetic_watermark callout \"always comes first when synthetic\". R-URG-01 in D-46 says \"the urgent block is first when urgent_first\" and sends any violation to the render_invariant_failed fallback. D-08 forces synthetic=True for every FakeProvider and StaticPackRetriever run. So every urgent follow-up and every urgent-only or crisis template in the test suite breaks the invariant. test_followup_urgent_first, test_router_refusal_crisis_urgent_only_templates and Phase 15 SC2 (\"an emergency question starts with the emergency callout\", tested end to end with the fake provider) cannot all pass.",
+   "fix": "Fix one order. Either the emergency or crisis callout comes first and the watermark second, or R-URG-01 is defined as \"the first block after the synthetic watermark\" (the watermark can also be carried by the top-level `synthetic` flag). Add a test for the case synthetic and urgent_first together, and tell Phase 15 (hoistEmergencyFirst) which rule was chosen."
+  },
+  {
+   "severity": "major",
+   "section": "D-14 / D-15 (leak scan) / D-34 (R-PII-01 path patterns)",
+   "problem": "The seed path regex from GENERATION §8.2, `(?:/|[a-z]:\\\\)[\\w.-]+(?:/[\\w.-]+)+`, which D-34 says to start from verbatim, produces false positives on normal evidence. Tested here, it matches \"/www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq.\" inside the NCI attribution.citation (CORPUS §5.3). D-14 puts that string into GroundedInput as citation_text. It also matches \"/ALK/ROS1\" in \"EGFR/ALK/ROS1\" and \"/negative/unknown\" in \"positive/negative/unknown\". The effects: every request citing NCI raises GroundingError (grounding_failed), and biomarker lists in LLM output trigger the hard R-PII-01 rule, which ends in a fallback. D-14 also says URLs are deliberately excluded from the input, yet citation_text carries them. The static fixture packs used by the live smoke would not reveal this.",
+   "fix": "Remove URLs from citation_text before serialisation (citations are rendered from the registry anyway), or drop citation_text from GroundedInput. Anchor the path regex to the start of a string or whitespace plus real roots (/home, /media, /mnt, /tmp, /usr, /var, /data, ~/, [A-Za-z]:\\\\) or to a file extension. Add regression tests with the real NCI citation string, \"EGFR/ALK/ROS1\" and \"TTF-1/napsin A\", covering both the evidence scan and R-PII-01, and add these to the FP corpus."
+  },
+  {
+   "severity": "major",
+   "section": "D-33 / D-51 / D-64 (ruleset and router fingerprints)",
+   "problem": "RULESET_SHA256 hashes only rules_common.py, rules_en.py, rules_vi.py and citations.py, and D-64 pins only those hashes. normalize.py (tone table, NFKC digits), engine.py, evidence_checks.py and repair.py all change safety behaviour but are not hashed. The router fingerprint's inputs (router.py, router_patterns.py, sanitize.py, normalize.py) are not specified. Suppose a normalisation or engine fix lands, for example via Phase 17 D-37, where an escape is fixed in the owning Phase 13 rule. `rules_v1@sha` stays the same, so ins_/ans_ identities and cache hits keep serving answers produced by the old filter (GEN-04, R-17), and replay (D-56) cannot detect the drift.",
+   "fix": "Compute RULESET_SHA256 over every module in wsi_ai/generation/safety/ plus the texts and pattern data those modules read. Define the router fingerprint over router.py, router_patterns.py, sanitize.py and normalize.py. Pin both in version_pins.json, and extend test_versioned_artifacts_pinned to cover these files."
+  },
+  {
+   "severity": "major",
+   "section": "D-04 / D-62 (live-test gating) vs ROADMAP and Phase 14 D-37",
+   "problem": "The ROADMAP honesty target says \"R for the live `-m ollama` runs\", and GENERATION §9.4 also calls it the `-m ollama` suite. Phase 14 D-37 will register the marker with `addopts -m 'not ollama'` if Phase 13 has not done so. The draft keeps addopts unchanged and gates the live tests on WSI_RUN_OLLAMA_TESTS=1 instead, saying \"pytest -m semantics are not needed\". Once Phase 14 lands, the draft's REAL-VERIFIED command (`WSI_RUN_OLLAMA_TESTS=1 pytest tests/test_generation_live_ollama.py`) deselects everything (exit 5, nothing run), and `pytest -m ollama` skips unless the environment variable is also set. That means two opt-ins, and the recorded verification command silently stops verifying.",
+   "fix": "Use a single mechanism, the ROADMAP one. Register the marker and set `addopts = \"-ra -q -m 'not ollama'\"` in src/ai/pyproject.toml now (the Phase 14 D-37 contract). Run the live suite with `pytest -m ollama tests/test_generation_live_ollama.py`, which skips with a reason when verify_model() fails. Either drop WSI_RUN_OLLAMA_TESTS or document it as a secondary guard in both phases."
+  },
+  {
+   "severity": "major",
+   "section": "D-08 / D-16 / D-47 (synthetic and fixture evidence detection)",
+   "problem": "The draft treats evidence as synthetic only when `flags.synthetic` is set or the source_id has a `synthetic_` prefix. Other conventions exist: Phase 12's FixtureRetriever (Phase 14 D-01) and REPORT-UI §4.3 use `source_id: \"FIXTURE\"`; the evaluation poisoned documents use the `EVALFIXTURE-` / `EVALFIXTURE_` prefix (EVALUATION §4.5, CORPUS §5.2). In addition, RETRIEVAL §8.5 pack items do not carry `flags` at all. Consider a test-mode run with a trained model and Phase 12 fixture evidence. It would be labelled TRAINED-ON-REAL with no watermark, and EvidenceItem.fixture would be false, so the drawer shows no warning badge. That breaks the honesty labelling rule.",
+   "fix": "Define one helper, `is_fixture_source(source_id, flags)`, that covers FIXTURE, EVALFIXTURE[-_]*, synthetic_* and flags.synthetic at either item or metadata level. Use it both for the D-08 forcing to SYNTHETIC-TESTED with watermark and for EvidenceItem.fixture. Add a test with a Phase-12-style FIXTURE pack and a trained-provenance result."
+  },
+  {
+   "severity": "minor",
+   "section": "D-54 / D-56 (replay parity)",
+   "problem": "filter_verdicts.action allows drop and fallback, which are decisions made by repair.decide. Replay re-runs only the current engine, so the parity tuple, which includes action, will mismatch on last-attempt drops and fallbacks. Separately, R-LEAK-01 depends on system.v1 and R-CITE-04 on the glossary, and neither is covered by the ruleset_sha256 check that replay applies.",
+   "fix": "Store the engine's action in filter_verdicts and the decision in generation_attempts.verdict, or have replay re-apply decide() using the attempt index and max_repairs stored in params_json. Also make replay refuse on a prompt-set or glossary sha mismatch."
+  },
+  {
+   "severity": "minor",
+   "section": "D-43 (fixed texts must pass rules_v1)",
+   "problem": "\"Every fixed text must pass rules_v1 with zero violations\" exempts only the treatment_safety negations. The refusal templates will necessarily trigger the seed patterns: the GENERATION §7 prognosis refusal \"cannot estimate stage, severity or prognosis\" hits R-STAGE-01 `\\bprognosis\\b`; VI \"tiên lượng\" hits STAGE; a VI dosage refusal containing \"liều\" or \"kê đơn\" hits R-DOSE-01 or R-RX-01. As written, test_fixed_texts_pass_rules_v1 will fail.",
+   "fix": "Keep a per-key allowlist of expected rule hits (as is already done for treatment_safety) and assert it exactly, or word the templates so they avoid the triggers."
+  },
+  {
+   "severity": "minor",
+   "section": "D-37 (R-LEAK-01 8-gram overlap)",
+   "problem": "System rule 6 lists \"confirmation by a pathologist, additional tests, staging work-up, discussion by the care team\", which is exactly the content what_typically_happens_next should contain. A greedy 7B model echoing it produces an 8-word overlap, which counts as a hard LEAK violation and ends in a fallback.",
+   "fix": "Leave the rule-6 example spans out of the n-gram set, or require at least two distinct 8-grams (or n ≥ 12). Add such echoes to the FP corpus."
+  },
+  {
+   "severity": "minor",
+   "section": "D-17 (insight evidence merge)",
+   "problem": "The draft merges the summary pack first and then the next_steps pack (each up to 6 items / 1,800 tokens), capped at 8 items / 2,400 tokens. Summary items can therefore fill most of the budget and leave 2 or fewer next_steps items. That undermines the 2–5 E-cited next-steps sentences and Phase 12's facet-first coverage.",
+   "fix": "Use a per-intent quota (for example 4+4 items and 1,200+1,200 tokens) or round-robin interleaving, and add a test for it."
+  },
+  {
+   "severity": "minor",
+   "section": "D-37 / D-46 (R-LINK-01 and the '<' invariant)",
+   "problem": "`<[^>]{1,200}>` can strip non-HTML text such as \"< 5 and >\", and the invariant rejects any '<' in a segment. So an answer like \"PD-L1 <1%\" becomes a render_invariant_failed fallback.",
+   "fix": "Add an auto-fix that maps lone < and > to ‹ and › (or to words) before the invariant runs, and tighten the tag regex to `</?[A-Za-z][^>]{0,200}>`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-50 (identity components)",
+   "problem": "retrieve() output depends on retriever_version, qf_version and embedding_model_id, which retriever.index_identity() returns, but IdentityComponents contains only index_id. After a retriever or query-formulation bump, the same ins_/ans_ is computed and the stale cached answer is reused, contrary to GEN-04's \"every identity component\".",
+   "fix": "Add retriever_version, qf_version and embedding_model_id (and kg_version, unless index_id provably covers it) to IdentityComponents, and to the parametrised test_each_component_changes_id."
+  },
+  {
+   "severity": "minor",
+   "section": "D-31 / D-08 (router-terminal preconditions)",
+   "problem": "answer_router_terminal runs the full D-08 preconditions, so crisis and urgent templates raise UnsupportedTaskError whenever task_id is not in texts.tasks. Phase 14 D-25 requires safety answers to be available at all times, and router templates never use the task display names.",
+   "fix": "On the terminal path, require only a completed inference plus the provenance/synthetic gate. Skip the task and label display checks for router templates."
+  },
+  {
+   "severity": "minor",
+   "section": "Boundary with Phase 14 (D-02, D-42, D-47)",
+   "problem": "There are four boundary mismatches. (a) \"13-04 migrates Phase 10's call sites\" touches the FastAPI safety-texts route, which Phase 14 D-23 re-sources. (b) D-02 lists `pipeline` as API-importable, but Phase 14 D-02's allowlist omits it. (c) Phase 14 D-27's schema-walk regex `raw|prompt|messages|spec|path|host` would reject the contract fields kg_path, prompt_template(s) and prompt_set_version. (d) Phase 14 D-01 expects GenerationOutcome.evidence, while the draft uses evidence_packs.",
+   "fix": "Limit 13-04 to a compatibility loader shim and leave the route migration to Phase 14. Record items (b)–(d) explicitly in the interfaces table as handoffs for Phase 14's Task 0 interface audit."
+  },
+  {
+   "severity": "minor",
+   "section": "D-45 / D-47 (Phase 15 contract handoff)",
+   "problem": "Four parts of the contract handoff are underspecified. (a) The registry permission display_translation can be the string `notice_required` (NCI, CORPUS §5.3), but Phase 15 D-03 types it as boolean, and no mapping is given. (b) rules_applied lists \"only user-visible changes\", but there is no mapping for rules resolved by repair, and Phase 15's \"Safety-edited\" expander needs those entries. (c) The new callout variants synthetic and info extend Phase 15 D-03. (d) The urgent/crisis badge override is an unstated Phase 15 change.",
+   "fix": "Specify notice_required → display_translation=true plus translation_notice. Add a rules_applied entry per distinct rule resolved by repair (action replaced) and per dropped sentence (removed). List the Phase 15 D-03 deltas in the interfaces table."
+  },
+  {
+   "severity": "minor",
+   "section": "D-16 / D-45 (first-party evidence)",
+   "problem": "CORPUS §5.4 says project_statement chunks (the explainer and glossary) are \"never displayed as clinical evidence or counted as grounding\". The draft never checks evidence_type, so such chunks could satisfy R-CITE-02/03 and appear as sources.",
+   "fix": "Read evidence_type from the pack metadata or the snapshot. Exclude project_statement items from E-citable grounding, or keep them non-grounding and show them as cited:false terminology."
+  },
+  {
+   "severity": "minor",
+   "section": "exit_checklist GEN-03 (honesty)",
+   "problem": "GEN-03 requires the *reviewed* glossary gloss_v1, but the glossary ships UNVERIFIED (Q-F). The checklist marks GEN-03 (I,S) as passing without recording that the review clause is still outstanding.",
+   "fix": "State in the exit checklist that GEN-03's \"reviewed\" clause stays UNVERIFIED until UI-05 (Phase 15), so the requirement is not rounded up."
+  },
+  {
+   "severity": "minor",
+   "section": "13-01 Task 1 verify / D-04",
+   "problem": "wsi-ai is already a finder-based editable install in src/backend/.venv (verified), so new subpackages import without reinstalling. Running `pip install -e ../ai` with default build isolation downloads setuptools and wheel from PyPI, which contradicts \"nothing is downloaded\". The command also does not say which pip to use.",
+   "fix": "Skip the reinstall and verify with `../backend/.venv/bin/python -c \"import wsi_ai.generation\"`. If metadata must be refreshed, use `src/backend/.venv/bin/pip install --no-build-isolation --no-deps -e ../ai`."
+  },
+  {
+   "severity": "minor",
+   "section": "D-61 (live smoke audit DB)",
+   "problem": "The smoke command writes rows from the synthetic model and static packs into the production `data/assistant/audit.sqlite3`. That DB is append-only and cannot be cleaned, so test runs mix with real provenance, which Phase 17 audits.",
+   "fix": "Default --audit-db to a run-local path, for example data/assistant/smoke/audit.sqlite3, or a path under the benchmark run directory."
+  }
+ ],
+ "verified_claims": [
+  "src/ai/wsi_ai/workers/job_store.py:142-151 `_connect` opens a short-lived connection with timeout=30.0, PRAGMA journal_mode=WAL and PRAGMA busy_timeout=30000; :153-162 `_transaction` uses BEGIN IMMEDIATE with ROLLBACK on BaseException (correct)",
+  "job_store.py:138 creates the parent dir (mkdir parents=True); :176 `\"job_\" + uuid.uuid4().hex[:16]`; :33 JOB_ID_PATTERN `^job_[0-9a-f]{16}$`; :91-109 public_dict hides spec and pid (correct)",
+  "src/ai/wsi_ai/workers/analysis_worker.py:29-31 job-type constants; :34-49 ThrottledProgress, with `__call__(stage, done, total)` at :44 and `done >= total` at :46 (fails when total is None); :52-57 run_job if-chain (correct)",
+  "analysis_worker.py:136-176 classify_error, with lazy torch-backed imports at :138-146; :151 maps ModelNotFoundError → model_unavailable; :200-206 imports release_cuda_memory in the finally block (correct)",
+  "src/ai/wsi_ai/inference/results.py:24 INFERENCE_ID_PATTERN `^inf_[0-9a-f]{16}$`; :25 INFERENCE_PIPELINE_VERSION = \"1.0.0\"; :38-48 load_inference_result returns only status=='completed' results (correct)",
+  "src/backend/app/core/config.py:22-27 SettingsConfigDict with env_prefix WSI_ and extra=\"ignore\" at :26; :30 relative-path comment; :51-68 AI block; :57 jobs_dir; :67-68 allow_synthetic_models (correct)",
+  "src/ai/wsi_ai/models/checkpoint.py:45-47 PROVENANCE_TRAINED/PROVENANCE_SYNTHETIC/VALID_PROVENANCE; torch imported only inside functions at :237, :265, :301; :220 read_contract. A subprocess check showed that importing checkpoint + inference.results loads no torch, numpy, h5py, cv2, PIL or openslide (correct)",
+  "src/ai/wsi_ai/inference/pipeline.py:156-188 result dict: task_id :162, model_provenance :167, encoder_id :168, encoder_category :170, class_names/predicted_class/class_probabilities :173-176 (class_probabilities is a dict[str, float], predictor.py:35); DISCLAIMER at :55-58 (correct)",
+  "src/ai/pyproject.toml: :11-19 core deps with no pydantic/httpx (PyYAML present); :33-35 packages.find; :37-39 pytest ini with addopts \"-ra -q\" and no markers. The venv has pydantic 2.13.5 and httpx 0.28.1; wsi-ai 0.2.0 is an editable finder install (correct)",
+  "src/backend/tests/test_analysis_api.py:178-196 subprocess import-guard test; :67-93 write_synthetic_checkpoint; :80-81 task synthetic_task with labels synthetic_a/synthetic_b (correct)",
+  "src/ai/tests/conftest.py:14-23 imports numpy and the imaging/slide_identity modules (correct); `pytest --collect-only` collects 207 wsi_ai tests (matches AGENTS.md)",
+  "src/ai/wsi_ai/runtime/device.py:121-128 release_cuda_memory imports torch unconditionally; features/feature_store.py:259 _FileLock; imaging/patch_manifest.py:149 atomic_publish_dir, with numpy imported at :33; models/model_registry.py:32 MODEL_UNAVAILABLE_MESSAGE, :88 load_contract (correct)",
+  "src/ai/wsi_ai/__init__.py:3-12 subpackage list, and the 'does not import PyTorch' promise at :15-16 (correct)",
+  "Regex check: the D-35 R-CITE-03 number regex ignores p40, TTF-1, PD-L1 22C3 and KRAS G12C, and matches 5-year/50%/‹1% (claim correct). The GENERATION §8.2 PII path regex matches the NCI citation URL path and '/ALK/ROS1' (defect raised above)",
+  "Canonical refs exist: 14/15/17-CONTEXT.md; 07-CONTEXT D-30 and 09-CONTEXT D-15 (calibrated_class_probabilities, encoder_ids); 06-CONTEXT task_id tcga_nsclc_luad_lusc; .planning/codebase/TESTING.md and CONVENTIONS.md; docs/ARCHITECTURE.md § AI package; DEV_GUIDE § Configuration/§ Testing; AGENTS.md § Critical conventions; ADR-17/21/22/24 present, ADR-24 is the last, and ADR-25 is reserved by ROADMAP 14-03",
+  "Plan IDs and titles 13-01..13-04 match ROADMAP Phase 13 verbatim; all GSD template sections are present (domain, decisions with Claude's Discretion, specifics, canonical_refs, code_context, deferred)",
+  "Phase 14 alignment checked: D-01 expected symbols (texts.load_texts, GenerationOutcome.evidence), D-10 error codes (digest mismatch → llm_model_missing), D-11 stages with total=None, D-14 order (digest check before retrieval), D-17 audit DB in the same dir, D-24 spec llm keys (a subset of the draft's from_mapping keys), D-27 raw_sentinel, D-30 fake status, D-34 settings (no digest env var), D-37 plans addopts -m 'not ollama' (conflict raised above)"
+ ]
+}
