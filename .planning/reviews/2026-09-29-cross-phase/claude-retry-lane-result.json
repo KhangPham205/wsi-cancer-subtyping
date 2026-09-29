@@ -1,0 +1,9 @@
+{
+  "slug": "claude",
+  "ok": true,
+  "stubbed": false,
+  "model": {
+    "value": null,
+    "source": "unknown"
+  }
+}

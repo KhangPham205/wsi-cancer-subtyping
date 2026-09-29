@@ -1,31 +1,33 @@
 ---
 phase: "11"
+contexts_reviewed: ["11-CONTEXT.md"]
 scope: context_and_plan_breakdown
-reviewers: [codex_host]
-attempted_reviewers: [claude]
+reviewers: [codex_host, claude]
 models:
   codex_host: "unknown"
+  claude: "unknown"
 model_sources:
   codex_host: "unknown"
-reviewed_at: "2026-09-29T03:30:17.727061+00:00"
+  claude: "unknown"
+reviewed_at: "2026-09-29T05:14:15.620030+00:00"
 plans_reviewed: []
-contexts_reviewed: ["11-CONTEXT.md"]
-cross_ai_status: BLOCKED_EXTERNAL_QUOTA
-consensus_available: false
+cross_ai_status: COMPLETED_NEEDS_REVISION
+consensus_available: true
+consensus_independence: prior_host_findings_visible
 verdict: NEEDS_REVISION
 ---
 
 # Phase 11 review input
 
-This reviews the CONTEXT.md and its proposed plan breakdown; no execution PLAN.md exists. Claude returned a session-limit message, so these are host findings, not independent consensus or execution approval.
+This reviews CONTEXT.md and its proposed plan breakdown; no execution PLAN.md exists. Claude retry completed. The external reviewer had access to prior host findings; agreement is not blind consensus or execution approval. Both passes used targeted interface coverage.
 
-**Inspected scope:** Index lifecycle, verification ownership, paths, fixture policy and pins.
-
-Canonical review and evidence: [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md), [detailed host findings](../../reviews/2026-09-29-cross-phase/HOST-REVIEW.md).
+Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md), [adjudication](../../reviews/2026-09-29-cross-phase/ADJUDICATION.md), [raw Claude response](../../reviews/2026-09-29-cross-phase/CLAUDE-REVIEW.md).
 
 ## Applicable findings
 
 ### XR-04 — HIGH: Assistant worker calls an obsolete RAG opener signature
+
+**Status:** open.
 
 The public retrieval opener is open_rag_index(settings, index_id=None, *, embedder=None). Phase 14 still passes indexes_dir, knowledge_dir, ollama_host and allow_synthetic directly. Those positional/keyword arguments are unsupported; real assistant jobs and the production-adapter fixture path cannot open their index.
 
@@ -37,6 +39,8 @@ The public retrieval opener is open_rag_index(settings, index_id=None, *, embedd
 
 ### XR-05 — HIGH: Poisoned evaluation enables the wrong generation gate
 
+**Status:** open.
+
 Phase 13 uses allow_synthetic only for synthetic model provenance and requires allow_fake_llm for fixture evidence, including evalfixture_ sources. Phase 17 claims allow_synthetic=True admits poisoned evidence. Its R3-P run therefore fails with TestDoubleRefusedError before generation, even though the index environment gate is set. The model-provenance and evidence gates are separate.
 
 **Required reconciliation:** Keep the distinct Phase 13 gates and specify the fixture-evidence permission in the isolated R3-P worker. Assert a real provider, the pinned SHIP model results and evalfixture_-only synthetic evidence; permission to use fixtures must not permit FakeProvider results into a real report.
@@ -46,6 +50,8 @@ Phase 13 uses allow_synthetic only for synthetic model provenance and requires a
 **Evidence:** `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md:168`; `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md:169`; `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md:436`; `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md:437`; `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md:592`.
 
 ### XR-06 — HIGH: Pre-publication index verification contradicts the public opener
+
+**Status:** open.
 
 The builder writes into a .tmp-* directory with status verifying, then runs the open_rag_index checks before publishing. Those checks require status completed and a directory name equal to index_id. No staging verification contract is defined, so literal reuse rejects every new build. The existing feature-cache reader also intentionally refuses unpublished/incomplete artifacts; weakening the public opener would remove a useful boundary.
 
@@ -57,6 +63,8 @@ The builder writes into a .tmp-* directory with status verifying, then runs the 
 
 ### XR-08 — MEDIUM: The shared paths module has conflicting semantics and parallel owners
 
+**Status:** open.
+
 Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative to the repository and may create the same runtime/paths.py before Phase 5. Phase 11 also expects data_dir(), whereas Phase 5 names data_root()/raw_data_dir(). With the allowed parallel tracks and no hard ordering edge, a shared module can be overwritten or acquire different behavior depending on which plan lands first. The backend already has separate CWD-relative defaults, so the distinction needs an explicit adapter.
 
 **Required reconciliation:** Specify one shared path API and one environment-value policy, then serialize creation/extension of runtime/paths.py or extract a common prerequisite. Keep backend compatibility explicit and document how KnowledgeSettings/ RetrievalSettings normalize values before calling shared helpers.
@@ -66,6 +74,8 @@ Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative 
 **Evidence:** `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md:61`; `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md:81`; `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md:962`; `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md:95`; `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md:102`; `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md:731`; `src/backend/app/core/config.py:30`.
 
 ### XR-10 — MEDIUM: Index verification ownership is duplicated across knowledge and retrieval
+
+**Status:** open.
 
 Phase 11 supplies the verified opener and error classes, explicitly owning Phase 12 checks 1–3 and 5–8. Phase 12 still assigns 5–8 to retrieval and defines the same public errors locally. This can produce two verification implementations and exception identities, with diverging fixture/digest behavior or exceptions not caught by the assistant adapter.
 
@@ -77,6 +87,8 @@ Phase 11 supplies the verified opener and error classes, explicitly owning Phase
 
 ### XR-13 — MEDIUM: Reproduction still uses the superseded corpus pin source and unresolved storage paths
 
+**Status:** open.
+
 Phase 18 R05 says to re-hash raw documents against sources.yaml and leaves the raw-store variable/CLI unverified. Phase 11 now puts pins in sources.lock.yaml and provides WSI_KNOWLEDGE_DATA_DIR plus explicit raw_dirs/normalized_dir build inputs. Defaulting these in a clean clone can miss the real raw files; pointing the entire data root at the real store can write normalization output where reproduction promised read-only access.
 
 **Required reconciliation:** Use the Phase 11 sources validate + sources verify commands and sources.lock.yaml. Specify the clean-clone environment and builder inputs: real pinned raw input only, temporary normalization/index output, cloned reviewed registry/lock, and no networked check.
@@ -87,6 +99,8 @@ Phase 18 R05 says to re-hash raw documents against sources.yaml and leaves the r
 
 ### XR-14 — MEDIUM: Alias ambiguity exceptions contradict the canonical collision rule
 
+**Status:** open.
+
 Canonical R-31 says per-language, cross-language and stripped-key collisions fail the build. Both phase contexts introduce an ambiguous_ok exception that links every candidate. The contexts agree with each other but relax their stated authority, so the planner has no single source of truth for ambiguous query expansion.
 
 **Required reconciliation:** Follow R-31 by removing the exception, or record an explicit amendment to the canonical decision before planning it. Do not let the exception enter implementation merely because two consumer documents repeat it.
@@ -95,6 +109,18 @@ Canonical R-31 says per-language, cross-language and stripped-key collisions fai
 
 **Evidence:** `.planning/research/SUMMARY.md:195`; `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md:173`; `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md:178`; `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md:176`.
 
+### XR-19 — LOW: Historical context status still lists existing contexts as missing
+
+**Status:** deferred.
+
+The historical _context_status.json lists Phases 5 and 11 as missing despite both context files being present. STATE already marks that file historical and stale and forbids using it to restart completed context agents. This is known metadata debt, not a newly discovered readiness blocker; no current consumer reliance has been demonstrated.
+
+**Required reconciliation:** Retain STATE as the current inventory authority. Archive or regenerate the historical status after contract reconciliation; bind remaining future-code references when executable plans are generated rather than marking unimplemented symbols verified.
+
+**Acceptance:** The authoritative inventory matches disk and historical status is not consumed as current by automation. Archive/update the historical file as part of reconciliation.
+
+**Evidence:** `.planning/phases/_context_status.json:3`; `.planning/phases/_context_status.json:9`; `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md:3`; `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md:3`; `.planning/STATE.md:89`.
+
 ## Planning handoff
 
-Review the cited owner/consumer contracts before incorporating a finding. Do not treat it as a user decision or silently amend locked choices. No finding has been fixed in this review round. Rerun the independent review when Claude quota permits.
+Review the cited owner/consumer contracts before incorporating a finding. Apply the adjudicated wording, retain canonical decisions, and distinguish synthetic development from real integration gates. No context or implementation fix was applied. Resolve applicable open findings before generating affected executable plans; then review those actual artifacts.

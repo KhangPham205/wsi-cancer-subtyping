@@ -1,6 +1,6 @@
 {
   "schema": "cross-phase-review/1.0",
-  "reviewed_at": "2026-09-29T03:30:17.727061+00:00",
+  "reviewed_at": "2026-09-29T05:14:15.620030+00:00",
   "source_commit": "0968395d912461185c617c34bc1ac864871b4af5",
   "scope": "targeted_context_and_plan_breakdown_review",
   "plans_reviewed": [],
@@ -8,17 +8,19 @@
   "roadmap_plan_entries": 48,
   "execution_plan_files": 0,
   "design_verdict": "NEEDS_REVISION",
-  "cross_ai_status": "BLOCKED_EXTERNAL_QUOTA",
+  "cross_ai_status": "COMPLETED_NEEDS_REVISION",
   "completed_reviewers": [
-    "codex_host"
+    "codex_host",
+    "claude"
   ],
   "attempted_reviewers": [
     "claude"
   ],
-  "consensus_available": false,
+  "consensus_available": true,
   "severity_counts": {
     "HIGH": 7,
-    "MEDIUM": 7
+    "MEDIUM": 10,
+    "LOW": 2
   },
   "findings": [
     {
@@ -59,7 +61,10 @@
       "proposed_resolution": "Keep the Phase 5 owner contract. Replace consumer paths and preflight calls with test.slide_ids_sha256; retain cv_split_sha256 only as provenance. Carry the same key through Phase 9 preflights and Phase 16 access records.",
       "acceptance": "Changing only development folds or split serialization must leave the lock path and access count unchanged; a new checkpoint set against the same test IDs must be refused without a recorded new-access reason.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-02",
@@ -105,7 +110,10 @@
       "proposed_resolution": "Use one make_cv_split(full_dataset, CVConfig(..., n_repeats=3, fold_columns=(\"fold\", None, None), inner_val_fraction=0.15)) call and Phase 5 write_cv_split/load_cv_split. Define the patient-grouped sensitivity config explicitly, including its test strategy; store extensions through the owner schema.",
       "acceptance": "Exercise the exact Phase 7 and Phase 9 call sites against Phase 5 fixtures; assert exactly 15 outer folds, one refit split, identical seed rules, a single test membership hash and byte-identical freeze/verify output.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-03",
@@ -151,7 +159,10 @@
       "proposed_resolution": "Make Phase 7 CVContext extend TrainingContext and specify the explicit compatibility mapping for model_config. Consume Phase 5 logits/history/extraction pinning rather than scheduling them as new implementations. Phase 9 should only supply variant overrides.",
       "acceptance": "Run a synthetic Phase 7 CV unit and a Phase 9 variant through the same Phase 5 runner, verifying effective model parameters, extraction pins, logits and learning-rate history.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-04",
@@ -189,7 +200,10 @@
       "proposed_resolution": "Construct RetrievalSettings from the worker spec, including absolute directories and the single synthetic-corpus environment gate, then call open_rag_index(settings, index_id, embedder=...). Remove the instruction to add a separate allow_synthetic keyword.",
       "acceptance": "The Phase 14 production RetrieverAdapter must open an index built by Phase 11 through the Phase 12 wrapper; verify both normal operation and refusal when the synthetic switch is absent.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-05",
@@ -232,7 +246,10 @@
       "proposed_resolution": "Keep the distinct Phase 13 gates and specify the fixture-evidence permission in the isolated R3-P worker. Assert a real provider, the pinned SHIP model results and evalfixture_-only synthetic evidence; permission to use fixtures must not permit FakeProvider results into a real report.",
       "acceptance": "An isolated R3-P run reaches the real provider with a fixture watermark; the identical input without the evidence permission fails. SHIP and the parent process retain their existing fixture refusals.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-06",
@@ -274,7 +291,10 @@
       "proposed_resolution": "Define a private staged-artifact validator with an explicit expected index ID and staging lifecycle. Share content/hash/schema checks with the public reader, but keep publication-state checks strict at the public boundary. Finish audits, write completed metadata and atomically publish only after staged validation succeeds.",
       "acceptance": "A valid new build passes staging audits and becomes publicly readable only after rename. Readers reject .tmp-* and verifying artifacts; crash injection before publication never exposes a completed index.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-07",
@@ -327,7 +347,10 @@
       "proposed_resolution": "Add an explicit 09-02 prerequisite to the real-persistence path, while allowing isolated synthetic development earlier. Define a stale/unsupported pipeline-version check before creating persisted assistant artifacts and apply it to cached and follow-up paths as appropriate.",
       "acceptance": "A parallel-track integration fixture with a real-provenance 1.0.0 inference cannot persist a production insight before the bump; a fresh 1.1.0 inference works. Synthetic early-development fixtures remain explicitly isolated.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-08",
@@ -377,7 +400,10 @@
       "proposed_resolution": "Specify one shared path API and one environment-value policy, then serialize creation/extension of runtime/paths.py or extract a common prerequisite. Keep backend compatibility explicit and document how KnowledgeSettings/ RetrievalSettings normalize values before calling shared helpers.",
       "acceptance": "Run parity fixtures for backend, CLI, knowledge and retrieval settings with unset, absolute and relative WSI_* values from two working directories; verify a single gpu.lock path and an unambiguous acceptance/refusal policy.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-09",
@@ -419,7 +445,10 @@
       "proposed_resolution": "Choose the intended artifact policy explicitly. Prefer separating committed measurement summaries with role labels from git-ignored per-slide registries, or formally document a narrow permitted-ID exception in the owner contract and its consumers. Continue rejecting barcodes, UUIDs and filenames in either case.",
       "acceptance": "Run the exact Phase 7/8 benchmark payloads through the shared scanner and verify the agreed public schema passes while disallowed identifiers still fail.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-10",
@@ -461,7 +490,10 @@
       "proposed_resolution": "Update Phase 12 to delegate to the Phase 11 opener, re-export its exception classes and add only template compatibility plus Qdrant hydration. Retain intentional defense-in-depth checks only with a documented shared implementation.",
       "acceptance": "One corrupt-index/fixture/digest matrix must produce the same error class and reason through the knowledge opener, retrieval wrapper and assistant error mapping. A plain API import still loads no Qdrant.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-11",
@@ -501,7 +533,10 @@
       "proposed_resolution": "Adopt one display contract for code-owned confidence strings and share its case fixtures between the generation renderer, frontend and PDF. Keep the raw probability numeric in stored contracts; do not introduce a second source for calibration status.",
       "acceptance": "The same 0.874, 0, 1 and rounding-boundary inputs produce matching EN/VI confidence strings across insight, Screening and PDF, with Phase 17 C5 consuming the shared fixture.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-12",
@@ -547,7 +582,10 @@
       "proposed_resolution": "Align Phase 16 with the shared table, reserving 5 for gpu_busy and 6 for missing/misaligned features. Update its commands, tests, risk table and exit checklist together.",
       "acceptance": "A held lease returns exit 5; a missing test cache returns exit 6; both retain distinct machine-readable reason codes and neither silently switches to CPU.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-13",
@@ -592,7 +630,10 @@
       "proposed_resolution": "Use the Phase 11 sources validate + sources verify commands and sources.lock.yaml. Specify the clean-clone environment and builder inputs: real pinned raw input only, temporary normalization/index output, cloned reviewed registry/lock, and no networked check.",
       "acceptance": "An offline reproduction with read-only raw inputs verifies pins and rebuilds the expected index ID while all generated files and active.json remain in temporary locations.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
     },
     {
       "id": "XR-14",
@@ -629,7 +670,290 @@
       "proposed_resolution": "Follow R-31 by removing the exception, or record an explicit amendment to the canonical decision before planning it. Do not let the exception enter implementation merely because two consumer documents repeat it.",
       "acceptance": "Pin the chosen policy with a two-node collision fixture in each collision category and assert the same outcome at KG compilation and retrieval opening/linking.",
       "status": "open",
-      "reviewer": "codex_host"
+      "reviewer": "codex_host",
+      "corroborated_by": [
+        "claude"
+      ]
+    },
+    {
+      "id": "XR-15",
+      "severity": "MEDIUM",
+      "title": "Attention CLI adds a conflicting held-out test access path",
+      "phases": [
+        10,
+        16
+      ],
+      "plans": [
+        "10-03",
+        "16-01",
+        "16-02"
+      ],
+      "evidence": [
+        {
+          "path": ".planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md",
+          "line": 520
+        },
+        {
+          "path": ".planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md",
+          "line": 531
+        },
+        {
+          "path": ".planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md",
+          "line": 28
+        },
+        {
+          "path": ".planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md",
+          "line": 221
+        },
+        {
+          "path": ".planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md",
+          "line": 665
+        }
+      ],
+      "mechanism": "Phase 10 permits test slides through its attention CLI when --split test --new-test-access --reason obtains a TestLock grant. Phase 16 says it uses the attention library under its frozen evaluation subject, with no second access. The extra CLI grant creates a competing path and can record an unintended second held-out access; it is not a silent bypass of the explicit reason gate.",
+      "proposed_resolution": "Remove the test-unlock branch from the attention CLI and route held-out attention through the Phase 16 library call under its existing frozen subject. Keep legitimate Phase 5 training and Phase 17 evaluation TestLock users.",
+      "acceptance": "The attention CLI rejects test-split access without acquiring a new grant. Phase 16 attention reuses the same subject and access count as its evaluation; other legitimate TestLock entry points remain supported.",
+      "status": "open",
+      "reviewer": "claude",
+      "verified_by": [
+        "codex_host"
+      ],
+      "adjudication": "accepted_with_qualifications"
+    },
+    {
+      "id": "XR-16",
+      "severity": "MEDIUM",
+      "title": "Shared evidence_io contract is missing from consumer plans",
+      "phases": [
+        12,
+        13,
+        14
+      ],
+      "plans": [
+        "12-02",
+        "13-01",
+        "13-04",
+        "14-02"
+      ],
+      "evidence": [
+        {
+          "path": ".planning/phases/12-graphrag-retrieval/12-CONTEXT.md",
+          "line": 386
+        },
+        {
+          "path": ".planning/phases/12-graphrag-retrieval/12-CONTEXT.md",
+          "line": 389
+        },
+        {
+          "path": ".planning/phases/12-graphrag-retrieval/12-CONTEXT.md",
+          "line": 391
+        },
+        {
+          "path": ".planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md",
+          "line": 83
+        },
+        {
+          "path": ".planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md",
+          "line": 547
+        },
+        {
+          "path": ".planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md",
+          "line": 576
+        },
+        {
+          "path": ".planning/phases/14-assistant-service-integration/14-CONTEXT.md",
+          "line": 345
+        },
+        {
+          "path": ".planning/phases/14-assistant-service-integration/14-CONTEXT.md",
+          "line": 346
+        }
+      ],
+      "mechanism": "Phase 12 owns canonical pack hashing and the atomic evidence.json array writer/reader and explicitly mandates consumer reuse. Phase 13 allows text.normalize but omits evidence_io from its import allowlist; Phase 14 describes generic atomic artifact IO without binding the shared writer. Independent implementations can diverge on pack format, order and audit checksums. Evidence-pack hashes are not themselves IdentityComponents, so automatic ins_/ans_ invalidation is not established.",
+      "proposed_resolution": "Permit the shared stdlib evidence_io helpers in Phase 13 and bind Phase 14 evidence persistence to Phase 12 write_evidence_json/read_evidence_json. Phase 13 constructs packs without owning file IO; retain the existing text.normalize allowance.",
+      "acceptance": "Round-trip Phase 14 evidence output through the Phase 12 reader; verify canonical array ordering, timing-independent content hashes and checksum parity, while the generation import guard still excludes retrieval implementations.",
+      "status": "open",
+      "reviewer": "claude",
+      "verified_by": [
+        "codex_host"
+      ],
+      "adjudication": "accepted_with_qualifications"
+    },
+    {
+      "id": "XR-17",
+      "severity": "MEDIUM",
+      "title": "Roadmap dependencies omit cross-track prerequisites",
+      "phases": [
+        8,
+        10,
+        13,
+        14,
+        15,
+        16
+      ],
+      "plans": [
+        "08-03",
+        "10-01",
+        "13-01",
+        "14-02",
+        "15-03",
+        "16-01"
+      ],
+      "evidence": [
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 66
+        },
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 230
+        },
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 286
+        },
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 370
+        },
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 451
+        },
+        {
+          "path": ".planning/phases/08-dual-path-encoders-cohort-features/08-CONTEXT.md",
+          "line": 671
+        },
+        {
+          "path": ".planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md",
+          "line": 692
+        },
+        {
+          "path": ".planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md",
+          "line": 768
+        },
+        {
+          "path": ".planning/phases/14-assistant-service-integration/14-CONTEXT.md",
+          "line": 804
+        },
+        {
+          "path": ".planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md",
+          "line": 532
+        },
+        {
+          "path": ".planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md",
+          "line": 441
+        }
+      ],
+      "mechanism": "The roadmap presents parallel vision/knowledge tracks and phase dependencies that do not encode all hard prerequisites recorded in plan breakdowns: Phase 8 consumes Phase 7 split work, Phase 10 consumes Phase 6 constants, Phase 13 consumes vision and screening outputs, and Phase 16 consumes Phase 10 attention tooling. A scheduler using only the roadmap can start consumers before their required interfaces exist. Some dependencies are transitive and early Phase 11/12 work can still proceed in parallel.",
+      "proposed_resolution": "Reconcile the phase dependency graph with required plan-level edges, including XR-07 real-persistence ordering. Distinguish synthetic development from real-data integration gates and preserve parallel work where its prerequisites are satisfied.",
+      "acceptance": "Every hard plan prerequisite is reachable in the scheduling graph, with explicit partial-phase gates where needed; a topological schedule cannot start real integration early. Do not require redundant direct edges for dependencies already guaranteed transitively.",
+      "status": "open",
+      "reviewer": "claude",
+      "verified_by": [
+        "codex_host"
+      ],
+      "adjudication": "accepted_with_qualifications"
+    },
+    {
+      "id": "XR-18",
+      "severity": "LOW",
+      "title": "Roadmap deliverables are stale after plan ownership changes",
+      "phases": [
+        10,
+        17
+      ],
+      "plans": [
+        "10-01",
+        "10-02",
+        "10-03",
+        "17-01",
+        "17-04"
+      ],
+      "evidence": [
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 309
+        },
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 493
+        },
+        {
+          "path": ".planning/ROADMAP.md",
+          "line": 496
+        },
+        {
+          "path": ".planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md",
+          "line": 683
+        },
+        {
+          "path": ".planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md",
+          "line": 684
+        },
+        {
+          "path": ".planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md",
+          "line": 645
+        },
+        {
+          "path": ".planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md",
+          "line": 648
+        },
+        {
+          "path": ".planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md",
+          "line": 910
+        }
+      ],
+      "mechanism": "Roadmap 10-03 still includes i18n and the safety-text endpoint, now assigned to 10-02 and 10-01 in the context. Roadmap 17-01 describes a one-time test run even though its context now assigns tooling there and the joint freeze plus all held-out runs to 17-04. This can duplicate work or schedule evaluation before the required freeze.",
+      "proposed_resolution": "Update roadmap plan bullets to match owning context deliverables: safety backend in 10-01, i18n in 10-02, evaluation tooling in 17-01, and joint freeze plus held-out runs in 17-04.",
+      "acceptance": "Each roadmap bullet matches the context Plan Breakdown owner; 17-01 cannot be read as permission to run held-out evaluation before 17-04.",
+      "status": "open",
+      "reviewer": "claude",
+      "verified_by": [
+        "codex_host"
+      ],
+      "adjudication": "accepted_with_qualifications"
+    },
+    {
+      "id": "XR-19",
+      "severity": "LOW",
+      "title": "Historical context status still lists existing contexts as missing",
+      "phases": [
+        5,
+        11
+      ],
+      "plans": [],
+      "evidence": [
+        {
+          "path": ".planning/phases/_context_status.json",
+          "line": 3
+        },
+        {
+          "path": ".planning/phases/_context_status.json",
+          "line": 9
+        },
+        {
+          "path": ".planning/phases/05-training-evaluation-contracts/05-CONTEXT.md",
+          "line": 3
+        },
+        {
+          "path": ".planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md",
+          "line": 3
+        },
+        {
+          "path": ".planning/STATE.md",
+          "line": 89
+        }
+      ],
+      "mechanism": "The historical _context_status.json lists Phases 5 and 11 as missing despite both context files being present. STATE already marks that file historical and stale and forbids using it to restart completed context agents. This is known metadata debt, not a newly discovered readiness blocker; no current consumer reliance has been demonstrated.",
+      "proposed_resolution": "Retain STATE as the current inventory authority. Archive or regenerate the historical status after contract reconciliation; bind remaining future-code references when executable plans are generated rather than marking unimplemented symbols verified.",
+      "acceptance": "The authoritative inventory matches disk and historical status is not consumed as current by automation. Archive/update the historical file as part of reconciliation.",
+      "status": "deferred",
+      "reviewer": "claude",
+      "verified_by": [
+        "codex_host"
+      ],
+      "adjudication": "known_historical_metadata"
     }
   ],
   "source_contexts": [
@@ -725,5 +1049,32 @@
     "model": "unknown",
     "model_source": "unknown",
     "approval": "User explicitly allowed the 434 KB Claude prompt in this conversation."
+  },
+  "consensus_scope": "Corroborated concerns; external reviewer had access to prior host findings. Not blind consensus or execution approval.",
+  "coverage_limitations": "Targeted cross-phase interfaces across all 15 contexts, not exhaustive line-by-line review. Claude performed limited existing-source verification; original host source evidence is retained.",
+  "status_counts": {
+    "open": 18,
+    "deferred": 1
+  },
+  "external_retry": {
+    "adapter": "claude",
+    "runner_result": {
+      "slug": "claude",
+      "ok": true,
+      "stubbed": false,
+      "model": {
+        "value": null,
+        "source": "unknown"
+      }
+    },
+    "content_status": "substantive_review_19_findings",
+    "model": "unknown",
+    "model_source": "unknown",
+    "retry_at": "2026-09-29T04:58:15.956721+00:00",
+    "retry_head": "a21eefe08e63dc51a753a9a649cf421302dc045e",
+    "prompt_sha256": "37a43f0a5e89b3365237a8a3ecaec2a1e630452e0ffadd8e911b6ff0b389a955",
+    "source_inputs_unchanged": true,
+    "prior_host_findings_visible": true,
+    "raw_review": "CLAUDE-REVIEW.md"
   }
 }

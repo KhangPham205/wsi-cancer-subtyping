@@ -1,0 +1,11 @@
+{
+  "retry_at": "2026-09-29T04:58:15.956721+00:00",
+  "retry_head": "a21eefe08e63dc51a753a9a649cf421302dc045e",
+  "head": "0968395d912461185c617c34bc1ac864871b4af5",
+  "prompt_sha256": "37a43f0a5e89b3365237a8a3ecaec2a1e630452e0ffadd8e911b6ff0b389a955",
+  "input_contexts_unchanged": true,
+  "raw_review_sha256": "abfb80a2f305d9ee52d455229cce244e37e15979001fb9a3a51503b97f49cc74",
+  "model": "unknown",
+  "model_source": "unknown",
+  "stderr_bytes": 0
+}

@@ -1,31 +1,33 @@
 ---
 phase: "18"
+contexts_reviewed: ["18-CONTEXT.md"]
 scope: context_and_plan_breakdown
-reviewers: [codex_host]
-attempted_reviewers: [claude]
+reviewers: [codex_host, claude]
 models:
   codex_host: "unknown"
+  claude: "unknown"
 model_sources:
   codex_host: "unknown"
-reviewed_at: "2026-09-29T03:30:17.727061+00:00"
+  claude: "unknown"
+reviewed_at: "2026-09-29T05:14:15.620030+00:00"
 plans_reviewed: []
-contexts_reviewed: ["18-CONTEXT.md"]
-cross_ai_status: BLOCKED_EXTERNAL_QUOTA
-consensus_available: false
+cross_ai_status: COMPLETED_NEEDS_REVISION
+consensus_available: true
+consensus_independence: prior_host_findings_visible
 verdict: NEEDS_REVISION
 ---
 
 # Phase 18 review input
 
-This reviews the CONTEXT.md and its proposed plan breakdown; no execution PLAN.md exists. Claude returned a session-limit message, so these are host findings, not independent consensus or execution approval.
+This reviews CONTEXT.md and its proposed plan breakdown; no execution PLAN.md exists. Claude retry completed. The external reviewer had access to prior host findings; agreement is not blind consensus or execution approval. Both passes used targeted interface coverage.
 
-**Inspected scope:** Offline reproduction and corpus storage/pin contract.
-
-Canonical review and evidence: [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md), [detailed host findings](../../reviews/2026-09-29-cross-phase/HOST-REVIEW.md).
+Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md), [adjudication](../../reviews/2026-09-29-cross-phase/ADJUDICATION.md), [raw Claude response](../../reviews/2026-09-29-cross-phase/CLAUDE-REVIEW.md).
 
 ## Applicable findings
 
 ### XR-06 — HIGH: Pre-publication index verification contradicts the public opener
+
+**Status:** open.
 
 The builder writes into a .tmp-* directory with status verifying, then runs the open_rag_index checks before publishing. Those checks require status completed and a directory name equal to index_id. No staging verification contract is defined, so literal reuse rejects every new build. The existing feature-cache reader also intentionally refuses unpublished/incomplete artifacts; weakening the public opener would remove a useful boundary.
 
@@ -37,6 +39,8 @@ The builder writes into a .tmp-* directory with status verifying, then runs the 
 
 ### XR-13 — MEDIUM: Reproduction still uses the superseded corpus pin source and unresolved storage paths
 
+**Status:** open.
+
 Phase 18 R05 says to re-hash raw documents against sources.yaml and leaves the raw-store variable/CLI unverified. Phase 11 now puts pins in sources.lock.yaml and provides WSI_KNOWLEDGE_DATA_DIR plus explicit raw_dirs/normalized_dir build inputs. Defaulting these in a clean clone can miss the real raw files; pointing the entire data root at the real store can write normalization output where reproduction promised read-only access.
 
 **Required reconciliation:** Use the Phase 11 sources validate + sources verify commands and sources.lock.yaml. Specify the clean-clone environment and builder inputs: real pinned raw input only, temporary normalization/index output, cloned reviewed registry/lock, and no networked check.
@@ -47,4 +51,4 @@ Phase 18 R05 says to re-hash raw documents against sources.yaml and leaves the r
 
 ## Planning handoff
 
-Review the cited owner/consumer contracts before incorporating a finding. Do not treat it as a user decision or silently amend locked choices. No finding has been fixed in this review round. Rerun the independent review when Claude quota permits.
+Review the cited owner/consumer contracts before incorporating a finding. Apply the adjudicated wording, retain canonical decisions, and distinguish synthetic development from real integration gates. No context or implementation fix was applied. Resolve applicable open findings before generating affected executable plans; then review those actual artifacts.

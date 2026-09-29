@@ -23,8 +23,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 4 of 18 (Feasibility spikes & repo hygiene) — milestone v1.0 phases 4–18
 Plan: 0 of 4 in current phase
-Status: Context review needs reconciliation; independent cross-AI review blocked by reviewer quota
-Last activity: 2026-09-29 — Reviewed cross-phase contracts for all 15 contexts; 14 host findings recorded (7 HIGH, 7 MEDIUM). Claude returned a session-limit response, not a review.
+Status: Cross-AI context review completed; contract reconciliation required
+Last activity: 2026-09-29 — Claude retry completed for all 15 contexts; 19 tracked findings: 18 open (7 HIGH, 10 MEDIUM, 1 LOW) and 1 deferred LOW metadata item. Verdict: NEEDS REVISION.
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **0 executable PLAN.md files** on disk
 (verified with `gsd-tools roadmap analyze`). All 15 CONTEXT.md files exist and have completion markers.
@@ -61,11 +61,11 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 ### Pending Todos
 
 - Reconcile the owner/consumer contracts in `.planning/reviews/2026-09-29-cross-phase/REVIEWS.md` before generating the affected execution plans.
-- Retry the authorized Claude review after its reported quota reset; no independent consensus is available yet.
+- After reconciliation, generate executable plans and review those artifacts; the current review covers context/plan breakdowns only.
 
 ### Blockers/Concerns
 
-- [Review] Claude CLI reported a session limit, resetting 2026-09-29 11:30 Asia/Ho_Chi_Minh. The user authorized the prepared prompt; retain that authorization for the same retry. The GSD runner's `ok: true` was rejected as review success after inspecting the quota-only output.
+- [Review] Claude retry returned substantive findings. The 18 open issues require reconciliation; agreement is not blind consensus because Claude read the prior host report. No fixes or execution approval are recorded.
 - [Phase 4] Qwen2.5-7B feasibility on RTX 3050 4 GB + ~4.5 GB free RAM is UNVERIFIED; fallback per R-15.
 - [Phase 6] Open user decisions Q-A (cohort size), Q-B (magnification policy), Q-G (commit manifest).
 - [Phase 8/11] Q-C non-commercial confirmation (CC-BY-NC ConvNeXtV2 weights, CC BY-NC sources).
@@ -89,17 +89,17 @@ Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 - All 15 contexts are present with the completion markers from the previous revision round.
   `_context_status.json` is historical and stale; do not use it to rerun completed context agents.
 - GSD `init.review` was run for phases 04–18, together with `roadmap analyze` and `validate health`.
-- The targeted host review found 14 open contract conflicts. Detailed evidence, proposed fixes and
-  acceptance checks are in `.planning/reviews/2026-09-29-cross-phase/HOST-REVIEW.md`; each phase has
-  an `NN-REVIEWS.md` handoff for planning. No context or implementation fix was applied.
-- Independent Claude review was attempted after explicit user authorization, but its output was only
-  a session-limit message. The round is **not cross-AI approved or converged**. The approved prompt
-  and init outputs remain in `/tmp/gsd-wsi-cross-review-zy1yvbtj/`; reconstruction/retry instructions
-  and the captured response are in the review directory.
+- The original host review found 14 contract conflicts; Claude corroborated those and added five leads.
+  The adjudicated register tracks 18 open findings and one known/deferred metadata issue (XR-19).
+  Detailed evidence and acceptance checks are in `.planning/reviews/2026-09-29-cross-phase/findings.json`;
+  each phase has an updated `NN-REVIEWS.md` handoff. No context or implementation fix was applied.
+- Claude retry completed through `gsd-tools query review-lane invoke`; the raw response and original
+  quota attempt are retained separately. Source inputs were unchanged. Claude saw the prior host
+  report and inspected targeted sections; this round is **not blind consensus or execution approval**.
 - Health: no errors; existing W019 for `.planning/OVERVIEW.vi.md` remains. No application tests were
   needed for review-only artifacts. The old issue files and `_crossphase_notes.md` remain until
   reconciliation is verified.
 
-Next: retry independent review when quota recovers, reconcile the recorded contracts, then generate
-execution plans with `/gsd-plan-phase <N> --reviews`. Phase 4 remains the first execution phase.
+Next: reconcile the recorded contracts, then generate execution plans with
+`/gsd-plan-phase <N> --reviews`. Phase 4 remains the first execution phase.
 Resume file: `.planning/reviews/2026-09-29-cross-phase/REVIEWS.md`

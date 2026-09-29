@@ -25,3 +25,7 @@ Source commit: `0968395d912461185c617c34bc1ac864871b4af5`. Exact combined prompt
 The request included PROJECT.md (first 80 lines), ROADMAP.md, REQUIREMENTS.md, research/SUMMARY.md and every phase Plan Breakdown section, with repository access requested for full contexts and source. The exact approved prompt and init outputs are retained at `/tmp/gsd-wsi-cross-review-zy1yvbtj/` for retry. Regenerate from the source commit if that temporary directory no longer exists. No reviewer model override was requested.
 
 Run through `gsd-tools query review-lane invoke --slug claude` after the reported quota reset. Inspect the output content as well as the JSON runner status; a quota response is not a review. If inputs change before retry, rebuild the source hashes and identify the new revision.
+
+## Completed retry
+
+The same authorized prompt was rerun at `2026-09-29T04:58:15.956721+00:00` through GSD against `a21eefe08e63dc51a753a9a649cf421302dc045e`; all 21 checked source inputs matched the original content. Claude returned a substantive NEEDS REVISION review with 19 findings. See [raw response](CLAUDE-REVIEW.md) and [adjudication](ADJUDICATION.md). No quota retry is currently pending. Claude read the prior host report during repository inspection.

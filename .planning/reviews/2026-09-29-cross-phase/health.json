@@ -4,7 +4,7 @@
   "warnings": [
     {
       "code": "W019",
-      "message": "Unrecognized .planning/ file: OVERVIEW.vi.md — not a canonical GSD artifact",
+      "message": "Unrecognized .planning/ file: OVERVIEW.vi.md \u2014 not a canonical GSD artifact",
       "fix": "Move to .planning/milestones/ archive subdir or delete if stale. See templates/README.md for the canonical artifact list.",
       "repairable": false
     }
