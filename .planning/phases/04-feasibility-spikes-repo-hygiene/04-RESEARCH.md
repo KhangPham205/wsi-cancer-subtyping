@@ -573,7 +573,10 @@ surface is narrow but not zero.
 | A3 | The `/api/tags` digest for a freshly-pulled `qwen2.5:7b-instruct-q4_K_M` will equal the digest `sha256:845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e` pinned in 04-CONTEXT.md D-22 | SPK-01 preflight | If wrong, D-22's own BLOCKED-on-mismatch path (with `--allow-digest-mismatch` as an explicit override) already handles it correctly — this is a genuine open question, not a planning gap |
 | A4 | qdrant-client's `create_collection` call in the eventual spike script uses the keyword form `create_collection(name, vectors_config=VectorParams(...))` rather than D-29's shorthand `create_collection(VectorParams(...))` | Resolved Unknowns → qdrant-client | Low risk — this is a minor API-shape correction the planner should pass to the executor verbatim; using the wrong form would simply raise a `TypeError` at spike-script write time, caught immediately by the offline logic tests, not a silent measurement error |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+All three questions are resolved at the planning level: each is handled by a concrete plan task and
+its live answer is measured during execution (2026-09-29, `/gsd-plan-phase 4`).
 
 1. **Does `/api/tags`'s locally-computed digest equal the digest ollama.com's registry publishes
    for `qwen2.5:7b-instruct-q4_K_M`?**
@@ -583,6 +586,8 @@ surface is narrow but not zero.
      registry API/web page shows for the same tag, across all Ollama versions.
    - Recommendation: D-22 already records both and treats a mismatch as BLOCKED-unless-overridden.
      No change needed; this is correctly deferred to the live SPK-01 measurement.
+   - RESOLVED: 04-03-PLAN.md Tasks 1 and 5 (digest check in the preflight; mismatch → BLOCKED unless
+     `--allow-digest-mismatch`, which is recorded; threat T-04-14).
 
 2. **Will `torch.hub.download_url_to_file` follow the Hugging Face 302 redirect for the two pinned
    encoder weight files without modification?**
@@ -592,6 +597,8 @@ surface is narrow but not zero.
    - What's unclear: whether this specific CDN/xet redirect chain is one of the edge cases.
    - Recommendation: D-31's urllib fallback (already specified) is the correct hedge; no plan
      change needed.
+   - RESOLVED: 04-04-PLAN.md Task 2 (`fetch` falls back to a streamed urllib download with sha256 + size
+     verification and records `download_method` / `redirect_followed`).
 
 3. **What does the D-19 `pip install --dry-run` actually resolve `huggingface_hub` and `safetensors`
    to, and does that pull in `httpx2` as a net-new package (as this research's static PyPI check
@@ -604,6 +611,8 @@ surface is narrow but not zero.
    - Recommendation: the D-19 dry-run review step (already in the plan) is exactly the right place
      to confirm this; flag in the executor's task notes that seeing a new `httpx2` package in the
      dry-run output is expected and not itself a red flag.
+   - RESOLVED: 04-03-PLAN.md Tasks 8–9 (dry-run report lists `httpx2` as an expected newcomer; the task
+     fails if torch, torchvision, numpy, pydantic or httpx would change; user approval is a blocking checkpoint).
 
 ## Sources
 

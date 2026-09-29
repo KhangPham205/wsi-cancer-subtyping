@@ -1,10 +1,18 @@
 ---
-gsd_state_version: '1.0'
-status: planning
+gsd_state_version: 1.0
+milestone: v1.0
+milestone_name: ClinicGraphRAG-WSI
+current_phase: 4
+current_phase_name: Feasibility spikes & repo hygiene
+status: ready_to_execute
+last_updated: "2026-09-29T15:58:25.335Z"
+last_activity: 2026-09-29
+last_activity_desc: "Phase 4 planned: 4 plans in 4 waves (research + pattern map + plans); plan-checker VERIFICATION PASSED (0 blockers, 2 advisory warnings)."
+state_head: da124559e00af0a267438c14337b88d4b01b7fad
 progress:
   total_phases: 15
   completed_phases: 0
-  total_plans: 0
+  total_plans: 4
   completed_plans: 0
   percent: 0
 ---
@@ -21,19 +29,20 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 4 of 18 (Feasibility spikes & repo hygiene) — milestone v1.0 phases 4–18
+Phase: 4 (Feasibility spikes & repo hygiene) — READY TO EXECUTE
 Plan: 0 of 4 in current phase
-Status: Contracts reconciled (R-41..R-52); ready to generate executable plans
-Last activity: 2026-09-29 — Claude retry completed for all 15 contexts; 19 tracked findings: 18 open (7 HIGH, 10 MEDIUM, 1 LOW) and 1 deferred LOW metadata item. Verdict: NEEDS REVISION.
+Status: Ready to execute (Phase 4 plans verified; phases 5–18 not yet planned)
+Last activity: 2026-09-29 — Phase 4 planned with `/gsd-plan-phase 4 --reviews`: 04-RESEARCH.md, 04-VALIDATION.md, 04-PATTERNS.md, COVERAGE.md and 04-01..04-04-PLAN.md (waves 1–4, strictly serial). Plan-checker VERIFICATION PASSED (0 blockers; 2 advisory warnings: research open-questions marker, fixed; 04-03/04-04 task counts above guideline, segmented by user checkpoints).
 
-Planning inventory: 48 prospective plan entries in ROADMAP.md; **0 executable PLAN.md files** on disk
-(verified with `gsd-tools roadmap analyze`). All 15 CONTEXT.md files exist and have completion markers.
+Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
+All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
 **Velocity:**
+
 - Total plans completed: 0
 - Average duration: -
 - Total execution time: 0 hours
@@ -61,7 +70,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 ### Pending Todos
 
 - Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
-- After reconciliation, generate executable plans and review those artifacts; the current review covers context/plan breakdowns only.
+- Generate executable plans for phases 5–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
+- Phase 4 execution needs user actions: Ollama pulls, the constrained spike install approval, the `--accept-license cc-by-nc-4.0` fetch, the TCGA download approval and ADR-28..31 draft acceptance (04-CONTEXT <user_actions>).
 
 ### Blockers/Concerns
 
@@ -88,20 +98,25 @@ Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
   `_context_status.json` is historical and stale; do not use it to rerun completed context agents.
+
 - GSD `init.review` was run for phases 04–18, together with `roadmap analyze` and `validate health`.
 - The original host review found 14 contract conflicts; Claude corroborated those and added five leads.
   The adjudicated register tracks 18 open findings and one known/deferred metadata issue (XR-19).
   Detailed evidence and acceptance checks are in `.planning/reviews/2026-09-29-cross-phase/findings.json`;
   each phase has an updated `NN-REVIEWS.md` handoff. No context or implementation fix was applied.
+
 - Claude retry completed through `gsd-tools query review-lane invoke`; the raw response and original
   quota attempt are retained separately. Source inputs were unchanged. Claude saw the prior host
   report and inspected targeted sections; this round is **not blind consensus or execution approval**.
+
 - Health: no errors; existing W019 for `.planning/OVERVIEW.vi.md` remains. No application tests were
   needed for review-only artifacts. The old issue files and `_crossphase_notes.md` remain until
   reconciliation is verified.
 
 Update 2026-09-29 (reconciliation): six per-file-group agents plus orchestrator edits applied R-41..R-52 to all 15 contexts, ROADMAP (cross-track gates, plan bullets) and REQUIREMENTS (ENC-05). The temporary files `_context_status.json`, `*-REVIEW-ISSUES.json` and `_crossphase_notes.md` were removed; git history keeps them.
 
-Next: generate execution plans with
-`/gsd-plan-phase <N> --reviews`. Phase 4 remains the first execution phase.
-Resume file: `.planning/reviews/2026-09-29-cross-phase/REVIEWS.md`
+Update 2026-09-29 (Phase 4 planning): research → validation strategy → pattern map → planner → plan-checker (passed first iteration). The decision-coverage gate could not parse 04-CONTEXT `- **D-NN** …` bullets; they were normalized to the colon form (`- **D-NN:** …`, content unchanged) and the gate then passed 41/41. Post-planning gap analysis: 49/49 covered.
+
+Next: `/gsd-execute-phase 4` (plans 04-01 → 04-04, one per wave), or plan the next phase with
+`/gsd-plan-phase 5 --reviews`.
+Resume file: `.planning/phases/04-feasibility-spikes-repo-hygiene/04-01-PLAN.md`

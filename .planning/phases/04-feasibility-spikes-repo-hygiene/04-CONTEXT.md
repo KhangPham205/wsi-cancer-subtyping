@@ -48,7 +48,7 @@
 ## Implementation Decisions
 
 ### A. Repository data boundary (HYG-01; R-04, CODEBASE F12)
-- **D-01** `.gitignore` lines 224–231 (the comment through `data/jobs/`) are replaced by the block below. Lines 232–234 (`experiments/runs/`, `*.tiles/`, `.dzi_cache/`) and 253–255 (`perf_results/`, `*.perf.json`) are kept.
+- **D-01:** `.gitignore` lines 224–231 (the comment through `data/jobs/`) are replaced by the block below. Lines 232–234 (`experiments/runs/`, `*.tiles/`, `.dzi_cache/`) and 253–255 (`perf_results/`, `*.perf.json`) are kept.
   ```
   # data/ is local-only: slides, derived artifacts, weights, indexes, DBs, reviews, staging.
   /data/*
@@ -57,8 +57,8 @@
   !/data/raw/README.txt
   ```
   The directory has to be re-included (`!/data/raw/`) because git never descends into an ignored directory, so R-04's literal `data/*` + `!data/raw/README.txt` would not re-include the file. The README is tracked today (`git ls-files data/` → `data/raw/README.txt`).
-- **D-02** `.gitignore:17` `lib/` → `/lib/` and `:18` `lib64/` → `/lib64/`. No other PyPA rule is changed. The forward-path test (D-03) catches any future collision with `build/`, `dist/`, `env/`, `downloads/`, `*.manifest` or `*.spec`.
-- **D-03** New `src/backend/tests/test_repo_hygiene.py`. It uses `git -C <repo> check-ignore --no-index -q <path>` (exit 0 = ignored, 1 = not ignored), with the repo root at `Path(__file__).resolve().parents[3]`. The module is skipped if git is missing or the tree is not a work tree.
+- **D-02:** `.gitignore:17` `lib/` → `/lib/` and `:18` `lib64/` → `/lib64/`. No other PyPA rule is changed. The forward-path test (D-03) catches any future collision with `build/`, `dist/`, `env/`, `downloads/`, `*.manifest` or `*.spec`.
+- **D-03:** New `src/backend/tests/test_repo_hygiene.py`. It uses `git -C <repo> check-ignore --no-index -q <path>` (exit 0 = ignored, 1 = not ignored), with the repo root at `Path(__file__).resolve().parents[3]`. The module is skipped if git is missing or the tree is not a work tree.
   - `--no-index` is required. Without it, git reports every **tracked** file as "not ignored", so the `data/raw/README.txt` case would pass even under the broken R-04 literal block (VERIFIED in a scratch repo: naive `data/*` + `!data/raw/README.txt` → index mode "not ignored", `--no-index` "ignored"; the D-01 block → "not ignored" in both).
   - **Ignored (must be):**
     - `data/raw/CMU-1.svs`, `data/raw/tcga_nsclc/slides/f/x.svs`, `…/x.svs.part`
@@ -73,7 +73,7 @@
     - `knowledge/sources.yaml`, `knowledge/kg/nsclc_luad_lusc.kg.yaml`
     - `experiments/spikes/spike_llm_runtime.py`, `experiments/benchmarks/llm_runtime.json`, `experiments/configs/eval_protocol.yaml`
     - `src/ai/wsi_ai/reporting/fonts/NotoSans-Regular.ttf`, `src/ai/wsi_ai/generation/texts/safety_texts_v1.yaml`
-- **D-04 Benchmark JSON policy (R-27, R-28 patterns).** Committed JSON under `experiments/benchmarks/` holds measurements only. Every key and string value is scanned with anchored patterns (never a bare "no `/`" rule, R-28). It must not contain:
+- **D-04 Benchmark JSON policy (R-27, R-28 patterns):** Committed JSON under `experiments/benchmarks/` holds measurements only. Every key and string value is scanned with anchored patterns (never a bare "no `/`" rule, R-28). It must not contain:
   - a path (`PATH_LIKE`): a string starting with `/` other than an endpoint name `/api/…`; a Windows root `^[A-Za-z]:[\\/]`; `~/` or `file://`; a string starting with `data/` or containing `tcga_nsclc/`, `/home/`, `/media/` or `/Users/`; a token ending in `.svs`, `.tif`, `.tiff`, `.csv`, `.h5`, `.pt`, `.safetensors` or `.part`;
   - a TCGA barcode (`TCGA-[0-9A-Z]{2}-[0-9A-Z]{4}`), a GDC or other UUID (`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`, case-insensitive) or a slide file name. R-27: experiment outputs never carry these; the role → GDC-UUID map stays in git-ignored `data/spikes/gdc/`;
   - an http(s) URL (R-28 allows URLs only in citation/attribution fields, which benchmark JSON does not have; pinned URLs live in code);
@@ -84,10 +84,10 @@
   `spikelib.sanitize()` implements these rules at write time. `experiments/tests/test_benchmark_json_hygiene.py` (repo root from `Path(__file__)`) applies them to **every** `experiments/benchmarks/*.json`, so later phases' files (07 `tcga_resnet_pilot.json`, 08 `phase8_*.json`, 10, 13, 15, 17) inherit the guard. These rules equal R-28's `PATH_LIKE`/`TCGA_BARCODE`/`GDC_UUID` patterns, so they never conflict with Phase 6's canonical `wsi_ai/privacy.py`. When that module lands, Phase 6 switches `sanitize()` and this test to `scan_public_payload` (deferred).
 
 ### B. MPP tolerance and explicit limits (HYG-02; DATASET §4.2, ADR-15)
-- **D-05** New constants in `src/ai/wsi_ai/imaging/patch_extraction.py`: `DEFAULT_MPP_TOLERANCE = 0.05` and `MAX_MPP_TOLERANCE = 0.10`.
+- **D-05:** New constants in `src/ai/wsi_ai/imaging/patch_extraction.py`: `DEFAULT_MPP_TOLERANCE = 0.05` and `MAX_MPP_TOLERANCE = 0.10`.
   - A new field `mpp_tolerance: float = DEFAULT_MPP_TOLERANCE` is **appended after** `allow_upsampling`, so that positional construction still works. Phase 6 D-42 uses `PatchExtractionConfig(256, 256, TARGET_MPP, 0.5, 0.5, min_tissue_fraction=0.1, max_patch_count=100_000, mpp_tolerance=0.05)` (valid against the field order at `patch_extraction.py:54-85`).
   - A new `__post_init__` (the frozen dataclass has none today) raises `ValueError` unless `0.0 ≤ mpp_tolerance ≤ 0.10`.
-- **D-06 Algorithm (target_mpp only; native_level ignores the tolerance).** This is DATASET §4.2's rule ("if `1 − tol ≤ eff_ds < 1`, read at level 0 with footprint = output size").
+- **D-06 Algorithm (target_mpp only; native_level ignores the tolerance):** This is DATASET §4.2's rule ("if `1 − tol ≤ eff_ds < 1`, read at level 0 with footprint = output size").
   - For each axis: `fp = out × target / slide_mpp` (unrounded float, as at `patch_extraction.py:175-180`), `eff = fp / out` = `target / slide_mpp`.
   - If `allow_upsampling is False` and `(1 − tol) ≤ eff < 1 − 1e-9`, set `fp := out` (a level-0 read of exactly the output size, with no resize), set `eff := 1.0`, and mark the axis as clamped.
   - If `allow_upsampling is False` and `eff < min(1 − tol, 1 − 1e-9)` on either axis (so `tol = 0` reproduces today's strict check at `patch_extraction.py:250` exactly), raise the new `MppOutOfToleranceError(ValueError)` (attributes `slide_mpp_x/y`, `target_mpp_x/y`, `mpp_tolerance`). The message keeps the word "finer" (`test_patch_extraction.py:78` matches it) and adds the tolerance. It is still a `ValueError`, so the backend 422 mapping (`patch_service.py:108-109`) is unchanged; Phase 6 maps it to `mpp_out_of_tolerance → X_QC_MPP_RANGE` (06-CONTEXT D-46 `PREPARE_FAILURE_REASONS`).
@@ -100,7 +100,7 @@
     - 0.5005 / 0.5023 / 0.504 / 0.525 → clamped to 256 (today these raise "finer than the finest native level");
     - 0.53 → still raises, because eff 0.9434 < 0.95.
   - Boundary: 0.5263 is accepted (eff ≈ 0.9500); 0.5264 is rejected.
-- **D-07 Resolution result.**
+- **D-07 Resolution result:**
   ```python
   @dataclass(frozen=True)
   class FootprintResolution:
@@ -113,7 +113,7 @@
   ```
   - `effective_mpp_axis = slide_mpp_axis × footprint_axis / output_axis`, or None without MPP.
   - `compute_level0_footprint(...)` keeps its 4-tuple signature as `resolve_level0_footprint(...).as_tuple()`, so the existing tests and callers are untouched.
-- **D-08 Identity rule (existing IDs unchanged when not applied).** HYG-02 asks for the tolerance "in the extraction `cache_key()`" *and* for unchanged IDs "when the tolerance is not exercised". Both hold: the tolerance enters the key exactly when it changed the geometry.
+- **D-08 Identity rule (existing IDs unchanged when not applied):** HYG-02 asks for the tolerance "in the extraction `cache_key()`" *and* for unchanged IDs "when the tolerance is not exercised". Both hold: the tolerance enters the key exactly when it changed the geometry.
   - `PatchExtractionConfig.cache_key(self, *, mpp_tolerance_applied: bool = False)`: the base string is byte-identical to today's. When applied, it appends `|mpt={self.mpp_tolerance}`.
   - Only two call sites compute an extraction ID (VERIFIED by grep): `patch_service.py:112` and `prepare_features.py:70`. Both pass the flag (D-12, D-13). `write_patch_manifest` takes it from `result.mpp_tolerance_applied`, so its signature is unchanged.
   - `compute_extraction_id(slide_id, config, roi, tissue_mask_id, *, mpp_tolerance_applied: bool = False)` (`patch_manifest.py:63-71`).
@@ -123,21 +123,21 @@
     - Synthetic: `slide_5ba9d48a1b38abdf` + native L0 defaults + no mask → `ext_71127863600863c3`.
     - Target mode, not applied: CMU-1 slide + target 0.5/0.5, mtf 0.1, `mc=100000` + `mask_bca7…` → `ext_71d11269347b7894`.
     - Applied key: `…|mc=100000|mpt=0.05`.
-- **D-09** `PatchGridResult` (`patch_sampling.py:46-64`) gains fields with defaults, appended after `roi`: `mpp_tolerance: float | None = None`, `mpp_tolerance_applied: bool = False`, `slide_mpp_x/y: float | None = None`, `effective_mpp_x/y: float | None = None`.
+- **D-09:** `PatchGridResult` (`patch_sampling.py:46-64`) gains fields with defaults, appended after `roi`: `mpp_tolerance: float | None = None`, `mpp_tolerance_applied: bool = False`, `slide_mpp_x/y: float | None = None`, `effective_mpp_x/y: float | None = None`.
   - `generate_patch_grid` calls `resolve_level0_footprint` (`:103-105`).
   - `PatchRecord.actual_mpp_x/y` keeps today's meaning, the slide level-0 MPP (`:149-150`), which is documented. The output-pixel MPP is `effective_mpp_*`.
-- **D-10 Manifest `resolution` block.** `write_patch_manifest` adds this top-level key:
+- **D-10 Manifest `resolution` block:** `write_patch_manifest` adds this top-level key:
   `"resolution": {resolution_mode, slide_mpp_x, slide_mpp_y, target_mpp_x, target_mpp_y, effective_mpp_x, effective_mpp_y, relative_mpp_error_x, relative_mpp_error_y, mpp_tolerance, mpp_tolerance_applied}`
   - `relative_error = (effective − target) / target`, signed, 6 dp. The target and tolerance fields are null in native mode.
   - The key is not in `_REQUIRED_KEYS` (`:295-298`) or `geometry_config()`, so fingerprints are unchanged. Old manifests without it still load.
   - `manifest_summary` (`patch_manifest.py:373-387`) adds `"resolution"`, and backend `PatchExtractionSummary` (`schemas/analysis.py:34-44`) gains `resolution: dict[str, Any] | None = None`.
-- **D-11 Explicit limits.** A new `PatchCountLimitError(ValueError)` in `patch_extraction.py` with attributes `limit_name: Literal["max_grid_patches", "max_patch_count"]`, `limit: int`, `required: int | None`.
+- **D-11 Explicit limits:** A new `PatchCountLimitError(ValueError)` in `patch_extraction.py` with attributes `limit_name: Literal["max_grid_patches", "max_patch_count"]`, `limit: int`, `required: int | None`.
   - (a) `_grid_positions` (`patch_sampling.py:191-226`) raises once candidates would exceed `PatchGridConfig.max_grid_patches` (default 200 000), instead of silently returning at `:221-222`. Exactly `max` candidates is allowed.
   - (b) `generate_patch_grid` raises when **accepted** patches exceed `config.max_patch_count` (default 100 000; the docstring at `patch_extraction.py:81-82` is corrected to "accepted patches"). No on-disk manifest exceeds its `mc` (CMU-1 4 524 ≤ 5 000; synthetic 256 ≤ 100 000, VERIFIED), and neither the UI (`ProcessingPanel.tsx:96-97`, no `max_patch_count` sent → 100 000) nor `prepare_features.py:98` (`--max-patches` default 100 000) sets a lower value.
   - Research correction: the silent cap is `max_grid_patches`, not `max_patch_count`. Today `max_patch_count` limits nothing and only enters `cache_key` (VERIFIED by grep).
   - The accepted-count semantics keep CMU-1 valid: `mc=5000`, 22 912 candidates, 4 524 accepted.
   - Phase 6 maps this error to `X_QC_GRID_CAP` (06-CONTEXT D-42, D-46 `candidate_cap_reached`). Phase 7 consumes it.
-- **D-12 Backend.**
+- **D-12 Backend:**
   - `PatchExtractionParams` (`schemas/tissue.py:77-91`) gains `mpp_tolerance: float = Field(default=0.05, ge=0.0, le=0.10)`.
   - `_to_ai_config` (`patch_service.py:261-275`) passes it through.
   - `generate_grid_preview` (`:97-112`):
@@ -145,15 +145,15 @@
     - computes the id with `mpp_tolerance_applied=result.mpp_tolerance_applied`.
   - `PatchGridPreviewResponse` and `PatchExtractionResponse` gain `effective_mpp_x/y: float | None = None` and `mpp_tolerance_applied: bool = False`.
   - The TS types in `api.ts` gain the matching optional fields. No UI change is required.
-- **D-13 Batch consistency.** `experiments/prepare_features.py:70` computes the ID **before** the grid. It must call `resolve_level0_footprint(patch_cfg, mpp_x, mpp_y, downsamples)` first and pass `mpp_tolerance_applied`, so that the backend and batch paths produce the same `ext_` for the same slide and config. No CLI flag is added (Phase 7 D-05 owns `--mpp-tolerance`). The dataclass default of 0.05 already applies.
+- **D-13 Batch consistency:** `experiments/prepare_features.py:70` computes the ID **before** the grid. It must call `resolve_level0_footprint(patch_cfg, mpp_x, mpp_y, downsamples)` first and pass `mpp_tolerance_applied`, so that the backend and batch paths produce the same `ext_` for the same slide and config. No CLI flag is added (Phase 7 D-05 owns `--mpp-tolerance`). The dataclass default of 0.05 already applies.
 
 ### C. No paths in API responses (HYG-03)
-- **D-14** Delete `output_dir` from `PatchExtractionResponse` (`routes/patches.py:26`, `:86`) and from the TS `PatchExtractionResponse` (`api.ts:182`). `ProcessingPanel.tsx:286-292` shows only `patch_count` and `extraction_id`.
-- **D-15** Delete `data_dir` from `HealthResponse` (`schemas/slides.py:28`, `routes/slides.py:25`) and from the TS `HealthResponse` (`api.ts:32`). No component calls `fetchHealth`. Playwright only waits for a 200 (`global.setup.ts:69`).
-- **D-16** Tests read files through `settings.processed_dir / slide_id / extraction_id` instead of the response.
+- **D-14:** Delete `output_dir` from `PatchExtractionResponse` (`routes/patches.py:26`, `:86`) and from the TS `PatchExtractionResponse` (`api.ts:182`). `ProcessingPanel.tsx:286-292` shows only `patch_count` and `extraction_id`.
+- **D-15:** Delete `data_dir` from `HealthResponse` (`schemas/slides.py:28`, `routes/slides.py:25`) and from the TS `HealthResponse` (`api.ts:32`). No component calls `fetchHealth`. Playwright only waits for a 200 (`global.setup.ts:69`).
+- **D-16:** Tests read files through `settings.processed_dir / slide_id / extraction_id` instead of the response.
 
 ### D. Spike framework (all SPK)
-- **D-17 Layout (not product code; nothing in `src/` imports it).** Under `experiments/spikes/`:
+- **D-17 Layout (not product code; nothing in `src/` imports it):** Under `experiments/spikes/`:
   - `README.md`, `requirements-spikes.txt`, `constraints-spikes.txt`, `spikelib.py`, `ollamalib.py`;
   - `spike_llm_runtime.py`, `spike_embedder_runtime.py`, `spike_qdrant_memory.py`, `spike_timm_encoders.py`, `spike_gdc_download.py`, `spike_weasyprint_vi.py`, `build_estimates_ledger.py`;
   - `fixtures/{llm_prompt_en.json, llm_prompt_vi.json, embed_texts.json}` — synthetic, student-written, `"synthetic": true`, no copyrighted text.
@@ -163,7 +163,7 @@
   - A relative CLI path resolves against `repo_root()`, never the CWD. A relative `WSI_*` value is refused (exit 2), because the backend resolves it against its own CWD.
   - `--out` must resolve inside `benchmarks_dir()`, and local-only artifacts (selections with UUIDs, downloads, rendered PDFs, temp manifests) must resolve inside `<repo>/data/` or a `WSI_*` directory; anything else exits 2.
   - Resolved absolute paths are printed to stdout for the operator and never written into committed JSON (D-04).
-- **D-18 Envelope `spike-result/1.0`**:
+- **D-18 Envelope `spike-result/1.0`:**
   `{schema, spike_id: "SPK-0n", name, honesty_level: "REAL-VERIFIED"|"BLOCKED", blocked_reason?, measured_at (UTC ISO), git: {commit, dirty}, host: {platform, cpu_model, logical_cpus, ram_total_bytes, gpu_name, gpu_total_mib, nvidia_driver}, software: {python, packages{...via importlib.metadata}, ollama_version?}, conditions: {gpu_used_mib_before, mem_available_bytes_before, swap_used_bytes_before, notes[]}, results: {...}, decision: {verdict, reasons[], recommended{...}, adr: "ADR-2n"}, unverified: [], notes: []}`.
   - Every spike fills `decision` (the go/fallback proposal its ADR draft cites, D-39). When results are mixed (e.g. Swin measured, ConvNeXtV2 BLOCKED on the licence), each result item carries its own `honesty_level`, and the envelope carries the weakest.
   - `spikelib` API (torch-free):
@@ -174,11 +174,11 @@
     - `sanitize(obj)`, which raises `SanitizeError` under the D-04 rules;
     - `make_envelope(...)`, and `write_result(path, env)` (confinement check → sanitize → `json.dumps(indent=2, sort_keys=True)` → tmp + `os.replace`);
     - the path helpers above (`repo_root`, `raw_dir`, `processed_dir`, `encoder_weights_dir`, `spike_local_dir`, `benchmarks_dir`, `resolve_cli_path`).
-- **D-19 Installs.**
+- **D-19 Installs:**
   - `experiments/spikes/requirements-spikes.txt` pins `timm==1.0.30`, `qdrant-client==1.19.1` and `weasyprint==70.0` (PyPI versions verified by research on 2026-09-28).
   - Install sequence: `pip install --dry-run -r … -c experiments/spikes/constraints-spikes.txt` → review that `torch==2.14.0+cu130`, `torchvision 0.29.0+cu130`, `numpy 2.5.3` and `pydantic 2.13.5` (installed versions, VERIFIED) do **not** change → real install into `src/backend/.venv` with the same constraints. `constraints-spikes.txt` pins exactly those four installed versions, so pip fails instead of replacing the CUDA stack.
   - **`src/ai/pyproject.toml` is not edited.** The owning phases declare the extras (08 `[ml]` timm, 12/14 `[rag]` qdrant-client, 15 `[report]` weasyprint).
-- **D-20 Measurement hygiene.** Measurement sessions are serialized, in this order:
+- **D-20 Measurement hygiene:** Measurement sessions are serialized, in this order:
   1. SPK-01;
   2. SPK-02 embedder;
   3. unload everything;
@@ -192,19 +192,19 @@
   - SPK-03 follows the R-26 order, with no lease yet (Phase 5): `/api/ps` must be empty (with `--unload-ollama`: `keep_alive:0` → poll until empty; otherwise abort with instructions) → headroom via `nvidia-smi` (no CUDA context) → only then CUDA init → confirm `torch.cuda.mem_get_info()` free ≥ 2 GiB (VISION §7.3), else `gpu_busy` BLOCKED → model load.
   - Unloading a model the user loaded (e.g. `qwen3:30b-a3b…`) is logged as a warning in `notes`.
   - A failure is written as `honesty_level: "BLOCKED"` with a reason, never as a fabricated number.
-- **D-21** Prompt and embedding content is a synthetic fixture: the numbers are runtime measurements only, and the JSON says so (`"content": "synthetic fixture; runtime measurement only"`). Derived numbers carry `"derived": true` plus a formula.
+- **D-21:** Prompt and embedding content is a synthetic fixture: the numbers are runtime measurements only, and the JSON says so (`"content": "synthetic fixture; runtime measurement only"`). Derived numbers carry `"derived": true` plus a formula.
 
 ### E. SPK-01 — Qwen2.5-7B runtime (GENERATION §2, §14 LLM-0; R-15)
 - **D-22 CLI:** `spike_llm_runtime.py --model qwen2.5:7b-instruct-q4_K_M --expect-digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e [--ollama-url http://127.0.0.1:11434] [--threads auto,4,8,12] [--overflow-test] [--cpu-only-test] [--repeat-penalty-test] --out experiments/benchmarks/llm_runtime.json`.
   - A missing model or an unreachable server gives BLOCKED.
   - A digest mismatch gives BLOCKED unless `--allow-digest-mismatch`, which is recorded.
   - `/api/tags` digest vs the registry manifest digest is **UNVERIFIED** as identical. Record both, with the `sha256:` prefix normalised.
-- **D-23 Request options (the same as Phase 13 `RunnerOptions`/sampling).**
+- **D-23 Request options (the same as Phase 13 `RunnerOptions`/sampling):**
   - `/api/chat`, `stream: true`, `keep_alive: "10m"`;
   - `options: {num_ctx, num_batch: 512, temperature: 0, seed: 42, top_k: 20, top_p: 0.8, repeat_penalty: 1.0, num_predict}`, plus `num_thread` only in the sweep; `num_gpu` is never sent, except `num_gpu: 0` in the optional `--cpu-only-test` (D-24);
   - `format` = inline JSON schema for structured runs;
   - `ollamalib` has no pull method (the ADR-28 rule, tested).
-- **D-24 Matrix.**
+- **D-24 Matrix:**
   - (1) Preflight: version, tags, digest, ps, `systemctl show ollama -p Environment` (`OLLAMA_*`), baseline GPU/RAM/swap.
   - (2) Cold at `num_ctx` 8192 with the ≈2.5k-token EN fixture and `num_predict` 450.
   - (3) Warm at 8192: 3 runs with distinct suffixes.
@@ -218,7 +218,7 @@
     - `--overflow-test`: ≈9.5k tokens at `num_ctx` 8192 → `truncation_behaviour ∈ {truncated_silently, error, unknown}`, which feeds Phase 13 D-20;
     - `--cpu-only-test`: `num_gpu: 0`, only if MemAvailable ≥ 6.5 GiB;
     - `--repeat-penalty-test`: 1.05.
-- **D-25 Metrics.**
+- **D-25 Metrics:**
   - `ttft_s` = client wall time to the first non-empty `message.content` chunk.
   - `load_s` = `load_duration`/1e9. "Cold" means not resident in Ollama (after a `keep_alive:0` unload). The OS page cache is not dropped (that needs sudo), and `conditions.notes` says so.
   - `prefill_tok_s` = `prompt_eval_count/prompt_eval_duration`; `decode_tok_s` = `eval_count/eval_duration`.
@@ -229,7 +229,7 @@
   - `deterministic: bool`, and `reload_detected` (a warm `load_s` > 1 s).
   - `recommended_num_thread` = the argmax only if it beats auto by ≥ 5 %, otherwise null (omit). This feeds Phase 13 `WSI_LLM_NUM_THREAD`.
   - Derived: `est_report_s = 2600/prefill + 450/decode (+cold_load if cold)` and `est_followup_s = 2000/prefill + 300/decode`.
-- **D-26 Decision (R-15), written to `decision`.** It uses R-15's criteria only: speed and swap.
+- **D-26 Decision (R-15), written to `decision`:** It uses R-15's criteria only: speed and swap.
   - **BLOCKED** if the model is missing, the digest mismatches, Ollama is unreachable, or `size_vram == 0` with the GPU free (`ollama_no_gpu`).
   - **GO** if, at 8192 warm, `decode_tok_s` median ≥ 2.0 AND `swap_out_pages_delta` ≤ 2 560 (10 MiB) over the measured runs.
   - **FALLBACK** if decode < 2.0 tok/s or the swap limit is exceeded. The spike is re-run after a user-approved pull:
@@ -242,10 +242,10 @@
   - **Any FALLBACK changes locked decision D2** (Qwen2.5-7B-Instruct, `PROJECT.md` Key Decisions). It is therefore only a proposal until the user accepts the ADR-29 draft. Phase 13 pins (`LLMSpec`, 13-CONTEXT D-06) follow the accepted ADR.
   - `OLLAMA_KV_CACHE_TYPE=q8_0` (Q-I) is offered only when swap is the sole failure, with user approval.
   - `recommended = {num_ctx: 8192, num_thread, kv_cache_type, keep_alive_after_job: "10m"}`.
-- **D-27** ADR-28 and ADR-29 (see K).
+- **D-27:** ADR-28 and ADR-29 (see K).
 
 ### F. SPK-02 — embedder and qdrant `:memory:` (RETRIEVAL §4.3, §12 S1–S3; R-13)
-- **D-28** `spike_embedder_runtime.py --model bge-m3:567m --expect-digest-prefix 790764642607 --llm-model qwen2.5:7b-instruct-q4_K_M --out experiments/benchmarks/embedder_runtime.json`.
+- **D-28:** `spike_embedder_runtime.py --model bge-m3:567m --expect-digest-prefix 790764642607 --llm-model qwen2.5:7b-instruct-q4_K_M --out experiments/benchmarks/embedder_runtime.json`.
   - A missing model, an unreachable server or a digest-prefix mismatch gives BLOCKED. The script never pulls (the ADR-28 rule).
   - Body: `{"model", "input": [...], "truncate": false, "keep_alive": "0"|"5m", "options": {"num_gpu": 0}}`. These are the Phase 12 query-embedder options (12-CONTEXT `make_query_embedder`).
   - Measures:
@@ -257,17 +257,17 @@
     - co-residency: Qwen warm (a short chat), then an embed with `num_gpu: 0` → `/api/ps` before/after gives `num_gpu0_honoured` (bge `size_vram == 0`), `qwen_evicted`, `qwen_size_vram_before/after`, MemAvailable min and swap delta;
     - a `truncate:false` overflow (≈10k tokens) → `http_status`, `error_head` (200 chars).
   - The full bge-m3 digest measured here becomes the pin.
-- **D-29** `spike_qdrant_memory.py --points 2000 [--points-extra 5000] --dim 1024 --queries 200 --seed 0 --out experiments/benchmarks/qdrant_memory.json`.
+- **D-29:** `spike_qdrant_memory.py --points 2000 [--points-extra 5000] --dim 1024 --queries 200 --seed 0 --out experiments/benchmarks/qdrant_memory.json`.
   - Setup: random unit float32 vectors plus payloads `{chunk_id, source_id (20 values), applicable_labels, topic (8), section, language}` → `vectors.npy` (`allow_pickle=False`) + `chunks.jsonl` in a temp dir.
   - Times:
     - `import_s`;
     - `hydrate_from_files_s`, broken down into load, `QdrantClient(location=":memory:")`, `create_collection(VectorParams(1024, COSINE))` and `upload_points(batch_size=256)`, with point IDs `uuid5(NS, chunk_id)`;
     - `query_points(limit=20, with_payload=True)` unfiltered, and filtered with `MatchAny` on `source_id`/`applicable_labels`/`topic`, both p50/p95.
   - Also records `exact_top1_agreement` against a numpy brute force (expected 1.0), `rss_delta_mb`, and `torch_in_sys_modules_after_import` (must be false).
-- **D-30** ADR-30 (see K).
+- **D-30:** ADR-30 (see K).
 
 ### G. SPK-03 — timm encoders (VISION §2.5, §7; R-05, R-06)
-- **D-31 `spike_timm_encoders.py fetch --accept-license cc-by-nc-4.0 [--dest DIR]`** (default `spikelib.encoder_weights_dir()`). Pinned table (R-05; CODEBASE §2.4):
+- **D-31 `spike_timm_encoders.py fetch --accept-license cc-by-nc-4.0 [--dest DIR]`:** (default `spikelib.encoder_weights_dir()`). Pinned table (R-05; CODEBASE §2.4):
 
   | encoder_id | timm name | revision | sha256 | bytes | licence |
   |---|---|---|---|---|---|
@@ -278,7 +278,7 @@
   - The NC licence without `--accept-license cc-by-nc-4.0` → exit 3 **before any network access**. The flag is typed by the user (user action 3), never by the executor on the user's behalf.
   - Download with `torch.hub.download_url_to_file(url, tmp, hash_prefix=<full sha>)` (the `weights.py:42-44` pattern). If the HF 302 redirect is not followed (UNVERIFIED), fall back to a streamed `urllib.request` with sha256 + size + `os.replace`. Record `download_method` and `redirect_followed`, which feed Phase 8 D-17. The JSON records `encoder_id`, the timm name, revision, sha256 and bytes.
   - The spike does **not** write `LICENSE_ACCEPTED.json`; that is Phase 8 D-15.
-- **D-32 `run [--weights-dir DIR] --slide-ref CMU-1.svs --extraction-id ext_8517d0cebf0b6e74 --out experiments/benchmarks/timm_encoders.json`.** The slide is `raw_dir()/<slide-ref>`, and the manifest is `processed_dir()/compute_slide_id(slide_ref)/<extraction-id>` (`compute_slide_id("CMU-1.svs")` = `slide_f1b85e66658ec8c9`, VERIFIED). IDs, not paths, are the interface (D-17). The GPU order is D-20's.
+- **D-32 `run [--weights-dir DIR] --slide-ref CMU-1.svs --extraction-id ext_8517d0cebf0b6e74 --out experiments/benchmarks/timm_encoders.json`:** The slide is `raw_dir()/<slide-ref>`, and the manifest is `processed_dir()/compute_slide_id(slide_ref)/<extraction-id>` (`compute_slide_id("CMU-1.svs")` = `slide_f1b85e66658ec8c9`, VERIFIED). IDs, not paths, are the interface (D-17). The GPU order is D-20's.
   - (a) Versions: timm, torch, safetensors, huggingface_hub.
   - (b) Offline load with `HF_HUB_OFFLINE=1` and `socket.socket` patched to raise: `timm.create_model(name, pretrained=True, pretrained_cfg_overlay={"file": path})` (strict) → `reset_classifier(0)`. Output `[B,768]`, plus `head_equivalence_max_abs_diff` between `model(x)` and the manual pre-logits (ConvNeXtV2 `forward_head(forward_features(x), pre_logits=True)`; Swin `forward_features(x).mean((1,2))`). This resolves CODEBASE §6.
   - (c) Golden-like reference with Phase 8 D-13's recipe: seed 1234, uint8 `[2,3,256,256]`, torch bicubic antialias → 224, ImageNet normalisation, CPU fp32 → per-row L2 norms, sum and `first8` of row 0. It is labelled a spike-local cross-check; Phase 8 writes the committed golden file.
@@ -286,22 +286,22 @@
   - (e) **Real extractor path.** Build a spike-local `EncoderSpec(...)` with `PreprocessingConfig(224, "bicubic", IMAGENET_MEAN, IMAGENET_STD)` (positional order VERIFIED at `encoder_specs.py:37-47`; no new fields; CPU PIL resize) → `Encoder(spec, module, device, sha)` (`encoder.py:64-81`) → `extract_features(...)` (`extractor.py:105-115`, keyword-only, no registry lookup) into a temp `processed_dir`, fp16 auto, bs 32, `num_workers` 2 and 4. Run it for resnet (baseline re-check), ConvNeXtV2 and Swin, recording `patches_per_second`, `main_process_wait_for_data_seconds`, `read_wait_share`, `peak_gpu_memory_allocated_bytes`, `process_peak_rss_bytes`, `encode_seconds` and the swap delta.
     - RAM guard: Phase 3 measured 2.47 GB RSS on this path. A `num_workers 4` run starts only if MemAvailable ≥ 4.5 GiB; otherwise it is recorded as skipped with the reason.
   - (f) Precision parity on the first 256 CMU-1 rows (same tensors): fp16-vs-fp32 and bf16-vs-fp32 `cosine_stats` per encoder, with `meets_min_0999` (rule = the minimum over patches, matching Phase 8 D-18). The per-encoder precision recommendation goes into `decision` (ADR-31).
-- **D-33** Nothing is written to `data/processed/`. If the spike's temp manifests or caches are ever persisted, their identity fingerprints will differ from Phase 8's (which adds `antialias`/`resize_backend`); that is expected and documented.
+- **D-33:** Nothing is written to `data/processed/`. If the spike's temp manifests or caches are ever persisted, their identity fingerprints will differ from Phase 8's (which adds `antialias`/`resize_backend`); that is expected and documented.
 
 ### H. SPK-04 — GDC download and OpenSlide (DATASET §4.1, §5.1; Phase 6 D-34..D-36)
-- **D-34 `spike_gdc_download.py select [--prefer-case CASE] [--include-20x] [--max-probes 20] [--max-slide-gib 1.5] --out data/spikes/gdc/selection.json`.** The selection holds GDC UUIDs and file names, so it is local-only (git-ignored `data/spikes/`, D-17). The step records `/status` `data_release`, then uses the DATASET §1.1 filter to pick:
+- **D-34 `spike_gdc_download.py select [--prefer-case CASE] [--include-20x] [--max-probes 20] [--max-slide-gib 1.5] --out data/spikes/gdc/selection.json`:** The selection holds GDC UUIDs and file names, so it is local-only (git-ignored `data/spikes/`, D-17). The step records `/status` `data_release`, then uses the DATASET §1.1 filter to pick:
   - **A (J2K):** first the MIRAX-converted J2K case recorded in DATASET §4.1 (case `TCGA-05-4249`, J2K/KDU, MPP 0.2325), supplied at run time as `--prefer-case`. The barcode is never hard-coded in committed spike code or written to committed JSON (R-27). If that file is not J2K or is too large, take the smallest-first probed file whose `ImageDescription` contains `J2K`.
   - **B (Aperio JPEG 40×):** the smallest-first probed file with JPEG compression and MPP < 0.30. The probed file `f28b9a47-68b8-4549-abfd-06e3038dad7b` (230 713 723 B, probed in DATASET §1.2) is a candidate. Its compression is UNVERIFIED.
   - **C (optional, `--include-20x`):** the smallest with MPP ∈ (0.5000, 0.5263], i.e. inside the default tolerance (D-06), so that the tolerance path is actually exercised. The observed TCGA 20× values are 0.5005/0.5023 (DATASET §4.1).
 
   The header probe is 4 Range reads (TIFF header → IFD → `ImageDescription`). It is metadata-only network access, covered by user approval 4. If no J2K is found, record BLOCKED(`no_j2k_candidate`).
-- **D-35 `download --selection data/spikes/gdc/selection.json --interrupt-at-mib 64 --max-total-gib 2.5`** (slides root = `raw_dir()`).
+- **D-35 `download --selection data/spikes/gdc/selection.json --interrupt-at-mib 64 --max-total-gib 2.5`:** (slides root = `raw_dir()`).
   - Stream to `<raw_dir>/tcga_nsclc/slides/<gdc_file_id>/<file_name>.part` in 8 MiB chunks. This is the Phase 6 D-34 layout, and `.part` is never discovered by the registry.
   - Deliberately close the connection at 64 MiB, then resume with `Range: bytes=<len>-`. Require 206 and parse Content-Range with `^(?:bytes\s+)?(\d+)-(\d+)/(\d+|\*)$` (Phase 6 D-36).
   - Verify MD5 == metadata `md5sum` == `Content-MD5`, then `os.replace` → sidecar `slides/<gdc_file_id>/.verified.json` = `{gdc_file_id, file_name, md5, size, gdc_data_release, verified_at, downloader: "spike/1"}`. This is Phase 6 D-34's schema and location, so Phase 6 D-35 skips the file (sidecar md5 matches) or adopts it.
   - Guards: disk free ≥ size × 1.1, max total 2.5 GiB. HEAD returns 400 (informational).
   - Local results go to `data/spikes/gdc/download_results.json`.
-- **D-36 `report --selection data/spikes/gdc/selection.json --out experiments/benchmarks/gdc_download.json`.** Per slide role:
+- **D-36 `report --selection data/spikes/gdc/selection.json --out experiments/benchmarks/gdc_download.json`:** Per slide role:
   - network: `ttfb_s`, `mb_s_overall`, `mb_s_p50_10s`, `resume_http_status`, `content_range_raw`, `resume_offset_ok`, `md5_ok`, `content_md5_matches`;
   - OpenSlide: open ok, vendor, levels, downsamples, `mpp_x/y`, objective-power, compression, `thumbnail_s`;
   - `prepare_manifest(...)` (target 0.5, 256, mtf 0.1, into `data/spikes/gdc/processed/`, never `data/processed/`) → `grid_candidates`, `tissue_patches`, `footprint`, `mpp_tolerance_applied`, `effective_mpp`. These fields exist only after 04-02, hence 04-04 `depends_on` 04-02;
@@ -311,7 +311,7 @@
   The committed JSON carries role labels only (`A_j2k`, `B_jpeg40x`, `C_20x`), with no GDC UUIDs, file names or barcodes (R-27, D-04). The role → UUID map stays in the git-ignored selection file. `decision` records whether the direct GDC API download (Phase 6 D-35/D-36) is viable or the `gdc-client` fallback (DATASET §5.2) is needed, and whether J2K decode is usable (ADR-31).
 
 ### I. SPK-05 — WeasyPrint VI (REPORT-UI §6; Phase 15 D-49/D-50)
-- **D-37 `spike_weasyprint_vi.py --out experiments/benchmarks/weasyprint_vi.json`.** The parent spawns `--child` in a subprocess; the child renders, records `torch_imported_in_child = "torch" in sys.modules` (must be false), and prints JSON. The rendered PDFs stay in git-ignored `data/spikes/pdf/`. `decision` records WeasyPrint GO, or the ReportLab fallback behind `ReportRenderer` (R-20) with the reason (ADR-31).
+- **D-37 `spike_weasyprint_vi.py --out experiments/benchmarks/weasyprint_vi.json`:** The parent spawns `--child` in a subprocess; the child renders, records `torch_imported_in_child = "torch" in sys.modules` (must be false), and prints JSON. The rendered PDFs stay in git-ignored `data/spikes/pdf/`. `decision` records WeasyPrint GO, or the ReportLab fallback behind `ReportRenderer` (R-20) with the reason (ADR-31).
   - Fonts: system `/usr/share/fonts/truetype/noto/NotoSans-{Regular,Bold}.ttf` and `NotoSansMono-Regular.ttf` (sha256 prefixes `89c3c497f618fdaa`, `e83493c945848ecd`, `6b692c4b6d15ccf5`, measured), embedded as `data:font/ttf;base64,` `@font-face` URIs.
   - Content: the title "AI Screening Support Report", the VI line "Báo cáo hỗ trợ sàng lọc bằng AI" (wording UNVERIFIED), an NFD-input paragraph normalised to NFC, and an `@page` footer with `counter(page)`/`counter(pages)`.
   - A custom `url_fetcher` allows only `data:` (delegating to WeasyPrint's default). It refuses a probe `https://example.invalid/x.png` and a `file:` link. Record `fetcher_api` (the v70 form, UNVERIFIED), `refused_count == 2` and `render_ok_with_refusals`.
@@ -319,7 +319,7 @@
   - Measures: `render_ms_1p`, `render_ms_5p`, pages, `child_peak_rss_mb`, and the WeasyPrint and Pango versions.
 
 ### J. Estimates ledger
-- **D-38** `build_estimates_ledger.py --out experiments/benchmarks/estimates_ledger.json` (schema `estimates-ledger/1.0`). Each entry is `{id, quantity, planning_value, source_ref, status ∈ measured|derived|deferred|analytic, measured_value?, evidence?: "<file>#<json-pointer>", deferred_to?, honesty_level}`. Entries:
+- **D-38:** `build_estimates_ledger.py --out experiments/benchmarks/estimates_ledger.json` (schema `estimates-ledger/1.0`). Each entry is `{id, quantity, planning_value, source_ref, status ∈ measured|derived|deferred|analytic, measured_value?, evidence?: "<file>#<json-pointer>", deferred_to?, honesty_level}`. Entries:
   - patches/slide (partial from A/B/C → deferred Phase 7 BAS-01);
   - triple-pass cohort extraction (derived from SPK-03 → Phase 8 ENC-05);
   - Qwen decode, prefill and cold load (measured SPK-01);
@@ -330,7 +330,7 @@
   - embed latency, qdrant hydration, GDC MB/s, J2K decode rate, WeasyPrint render time, timm GRN speed and fp16 cosine (measured).
 
 ### K. ADRs and docs
-- **D-39** 04-01 creates a "## Decisions for milestone v1.0 (Phase 4)" section in `docs/DECISIONS.md`, inserted **before** "## Not yet decided" (`docs/DECISIONS.md:343`). ADRs use the existing format (Decision / Rationale / Trade-off / Revisit if) plus a `**Status:**` line. **ADR-25 is reserved for Phase 14** (14-CONTEXT D-43), and no other phase context claims ADR-26..31 (VERIFIED by grep).
+- **D-39:** 04-01 creates a "## Decisions for milestone v1.0 (Phase 4)" section in `docs/DECISIONS.md`, inserted **before** "## Not yet decided" (`docs/DECISIONS.md:343`). ADRs use the existing format (Decision / Rationale / Trade-off / Revisit if) plus a `**Status:**` line. **ADR-25 is reserved for Phase 14** (14-CONTEXT D-43), and no other phase context claims ADR-26..31 (VERIFIED by grep).
   - **ADR-26** Repository data boundary: `/data/*`, anchored `/lib/`, benchmark JSON policy (D-04). Status: Accepted when 04-01 merges (it implements R-04).
   - **ADR-27** MPP tolerance and explicit patch-count limits (amends ADR-15; D-06 semantics, identity rule D-08). Status: Accepted when 04-02 merges (it implements DATASET §4.2).
   - **ADR-28** "Ollama as an external, digest-pinned runtime" (Q-E default):
@@ -354,7 +354,7 @@
   - `experiments/README.md`: the `spikes/` and benchmark JSON rows;
   - `docs/ARCHITECTURE.md` §On-disk artifacts: the `data/*` note and the manifest `resolution` block;
   - `docs/phase4-report.md`: Vietnamese summary with honesty labels, matching the phase2/3 report practice.
-- **D-41** `test_api_process_does_not_import_torch` (`test_analysis_api.py:178-196`) also asserts that `timm`, `qdrant_client` and `weasyprint` are absent from `sys.modules`, because Phase 4 installs them into the API venv. Phase 14 SVC-06 completes the guard.
+- **D-41:** `test_api_process_does_not_import_torch` (`test_analysis_api.py:178-196`) also asserts that `timm`, `qdrant_client` and `weasyprint` are absent from `sys.modules`, because Phase 4 installs them into the API venv. Phase 14 SVC-06 completes the guard.
 
 ### Claude's Discretion
 - Exact message wording and the `required` computation in `PatchCountLimitError` (an analytic count or "> limit").
