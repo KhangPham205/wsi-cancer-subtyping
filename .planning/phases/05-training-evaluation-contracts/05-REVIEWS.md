@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-01 — HIGH: Held-out access uses two incompatible lock namespaces
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 5 keys TestLock by the hash of sorted test slide IDs. Phase 7 reads a lock keyed by the CV split file hash, and Phase 16 explicitly writes that second path. A preflight can read zero from a different lock, and changing development folds can create another counter for the same held-out patients. This defeats the test-once invariant.
 
@@ -39,7 +39,7 @@ Phase 5 keys TestLock by the hash of sorted test slide IDs. Phase 7 reads a lock
 
 ### XR-02 — HIGH: CV consumers call fields the owning CVConfig does not provide
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 7 still supplies strategy, fold_column and inner_fraction; Phase 9 also supplies inner_fraction. Phase 5 instead defines fold_columns, inner_val_fraction and one repeated-CV call. A direct implementation raises TypeError. Repeated calls with the default n_repeats=3 also risk generating unintended repeat sets. Phase 7 describes fixed-separator canonical bytes while Phase 5 specifies indented JSON, so independent writers can produce different pinned hashes.
 
@@ -51,7 +51,7 @@ Phase 7 still supplies strategy, fold_column and inner_fraction; Phase 9 also su
 
 ### XR-03 — HIGH: CVContext is not aligned with the shared training runner
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 5 run_training reads ctx.model_overrides. Phase 7 defines its independent CVContext with model_config, and Phase 9 assumes that context is already the generic runner input. The documents do not apply the owner handoff requiring inheritance and the model_config-to-model_overrides mapping. Following the consumer definition can fail at runtime or cause a second runner implementation to be created.
 
@@ -63,7 +63,7 @@ Phase 5 run_training reads ctx.model_overrides. Phase 7 defines its independent 
 
 ### XR-08 — MEDIUM: The shared paths module has conflicting semantics and parallel owners
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-42 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative to the repository and may create the same runtime/paths.py before Phase 5. Phase 11 also expects data_dir(), whereas Phase 5 names data_root()/raw_data_dir(). With the allowed parallel tracks and no hard ordering edge, a shared module can be overwritten or acquire different behavior depending on which plan lands first. The backend already has separate CWD-relative defaults, so the distinction needs an explicit adapter.
 
@@ -75,7 +75,7 @@ Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative 
 
 ### XR-12 — MEDIUM: Held-out evaluation remaps GPU-busy and missing-feature exit codes
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The shared CLI convention is 5=gpu_busy and 6=missing features. Phase 16 instead uses 75=gpu_busy and 5=missing test features. A caller following the shared convention can retry a deterministic missing-data failure as contention or fail to recognize actual GPU contention.
 
@@ -87,7 +87,7 @@ The shared CLI convention is 5=gpu_busy and 6=missing features. Phase 16 instead
 
 ### XR-19 — LOW: Historical context status still lists existing contexts as missing
 
-**Status:** deferred.
+**Status:** reconciled 2026-09-29 — historical _context_status.json removed (git history keeps it) (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The historical _context_status.json lists Phases 5 and 11 as missing despite both context files being present. STATE already marks that file historical and stale and forbids using it to restart completed context agents. This is known metadata debt, not a newly discovered readiness blocker; no current consumer reliance has been demonstrated.
 

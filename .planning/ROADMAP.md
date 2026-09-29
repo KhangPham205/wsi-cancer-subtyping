@@ -68,8 +68,14 @@ parallel:
 
 | Track | Phases |
 |---|---|
-| **A — Vision** | 6 → 7 → 8 → 9 → 16. Phase 10 may start on synthetic data after Phase 5 and must finish after Phase 7. |
-| **B — Knowledge & LLM** | 11 → 12 → 13 → 14 → 15 → 17. Phase 11 can start right after Phase 4. |
+| **A — Vision** | 6 → 7 → 8 → 9 → 16. Phase 10 may start on synthetic data after Phase 5 + 06-01 and must finish after 07-03; Phase 16 needs 10-03. |
+| **B — Knowledge & LLM** | 11 → 12 → 13 → 14 → 15 → 17. Phase 11 can start once 05-04 has landed (paths module, R-42). |
+
+**Cross-track gates (hard, from the 2026-09-29 contract reconciliation, R-41..R-51):**
+- 13 needs 07-03 (confidence helpers) and 10-01 (safety texts v0); 14 needs 10-01/10-03 and 11-04/12-02.
+- **Real-data integration** of Track B (persisting trained-model insights, answers and reports; live runs with the
+  trained model) waits for 09-02 (`INFERENCE_PIPELINE_VERSION` 1.1.0, R-47). Synthetic development does not.
+- 08-03's cohort run needs 07-01/07-02; 16 needs 10-03; 17-04 (held-out campaigns) needs a TRAINED-ON-REAL model.
 
 The cohort download in Phase 6 takes hours, which makes it a natural time to work on Phase 11.
 
@@ -227,7 +233,7 @@ Plans:
 
 ### Phase 8: Dual-path encoders & cohort features
 **Goal**: The paper's two frozen branches, ConvNeXtV2-T (IN-22k) and Swin-T (IN-22k→1k), are first-class encoders. They are installed explicitly with licence acceptance and loaded offline. Their cached 768-d features exist for every cohort slide, produced by read-once multi-encoder extraction whose throughput and VRAM are measured.
-**Depends on**: Phase 4 (timm spike), Phase 5 (contracts), Phase 6 (cohort)
+**Depends on**: Phase 4 (timm spike), Phase 5 (contracts), Phase 6 (cohort); Phase 7 07-01 registry + 07-02 split freeze for the real-data run in 08-03 only (CMU-1/synthetic work in 08-01/08-02 can start earlier)
 **Requirements**: ENC-01, ENC-02, ENC-03, ENC-04, ENC-05
 **Honesty target**: I+S; R on CMU-1, one TCGA slide and the full cohort
 **User actions**:
@@ -283,8 +289,7 @@ Plans:
 
 ### Phase 10: Explainability & screening output UI
 **Goal**: The user sees what the paper's Fig. 8 shows, adapted honestly to WSI: a model-predicted subtype with a fixed class list and scope statement; model confidence explicitly labelled "not severity"; a model card; an attention heatmap overlay with a legend and concentration statistic; a top-k patch gallery. Every unavailable state is honest. i18n scaffolding is in place for EN/VI.
-**Depends on**: Phase 5 (contracts; development can start on synthetic fixtures), Phase 7 (real
-verification)
+**Depends on**: Phase 5 (contracts), Phase 6 06-01 (`wsi_ai.privacy` + acknowledgement constants — hard), Phase 7 07-03 **code tasks** (model card, `model_confidence`, `format_confidence_percent` + fixture — hard for 10-01; partial-plan gate that opens before 07-03's real refit) and all of 07-03 for the real verification (D-55)
 **Requirements**: XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06
 **Honesty target**: I+S on synthetic fixtures; R on a real registered model (V0 from Phase 7; V4
 after Phase 9)
@@ -302,16 +307,13 @@ after Phase 9)
 **Plans**: 3 plans
 
 Plans:
-- [ ] 10-01: `wsi_ai.visualization.heatmap` + torch-free endpoints (summary, png, cells, overview,
-  manifest-backed patch image) + screening/model-card endpoints
-- [ ] 10-02: WSIViewer heatmap layer (canvas `drawImage`, keyed overlays, culling/DPR, hover) +
-  right-column tabs + ScreeningOutput / ModelCard / HeatmapControls / TopPatchGallery
-- [ ] 10-03: i18n scaffolding + safety-texts v0 endpoint + attention sanity-check scripts +
-  perf/E2E tests
+- [ ] 10-01: `wsi_ai.visualization.heatmap` + torch-free endpoints (summary, png, cells, overview, manifest-backed patch image) + screening/model-card endpoints + safety-texts v0 backend + About data + extended import guard
+- [ ] 10-02: WSIViewer heatmap layer (canvas `drawImage`, keyed overlays, culling/DPR, hover, R-19 caption) + right-column tabs + ScreeningOutput / ModelCard / HeatmapControls / TopPatchGallery + frontend i18n core (`useSafetyTexts`)
+- [ ] 10-03: i18n migration of existing chrome + attention sanity-check library/CLI (no held-out access, R-49) + perf/E2E tests + real verification
 
 ### Phase 11: Knowledge base, corpus & KG
 **Goal**: A licence-audited, allowlisted clinical corpus (20 v1 documents) is fetched or pinned reproducibly. It is normalised with curator section rules and zero dosage content, then chunked with the paper's metadata schema plus our provenance fields. It is linked to a hand-curated knowledge graph whose every edge is backed by a verbatim quote. The result is compiled into an immutable, verified, activatable RAG index.
-**Depends on**: Phase 4 (`.gitignore`, embedder spike)
+**Depends on**: Phase 4 (`.gitignore`, embedder spike), Phase 5 05-04 (`wsi_ai/runtime/paths.py`, which 11-01 extends — R-42)
 **Requirements**: KB-01, KB-02, KB-03, KB-04, KB-05, KB-06, KG-01, KG-02
 **Honesty target**: I+S for the tooling; R for the real index build
 **User actions**:
@@ -341,7 +343,7 @@ Plans:
 
 ### Phase 12: GraphRAG retrieval
 **Goal**: Given a predicted label, an intent and an optional EN/VI question, a deterministic, auditable retriever returns an `EvidencePack`. It uses template facets expanded through the KG, multilingual dense search in Qdrant `:memory:`, KG evidence, weighted RRF, ten provenance checks, facet-first budgeting and backed KG facts. A student-authored gold set exists before any tuning.
-**Depends on**: Phase 11
+**Depends on**: Phase 11, Phase 5 05-04 (paths, stats)
 **Requirements**: RET-01, RET-02, RET-03, RET-04, RET-05
 **Honesty target**: I+S (fake embedder, synthetic corpus); R on the real index (retrieval runs;
 quality numbers wait for Phase 17)
@@ -367,8 +369,7 @@ Plans:
 
 ### Phase 13: Grounded generation & safety engine
 **Goal**: The paper's domain-constrained LLM stage becomes a testable, torch-free library: Qwen2.5-7B via a digest-pinned Ollama provider, fed only a forbid-extra grounded input; versioned prompts with decoding-enforced citation IDs; a deterministic EN/VI router that answers the riskiest questions without the LLM; a post-generation EN+VI rule engine with a repair loop and a safe fallback; code-owned fixed safety blocks, a structured answer contract, and an append-only audit log.
-**Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack contract; a fixture retriever allows
-starting in parallel)
+**Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack + `evidence_io`; a fixture retriever allows starting in parallel), Phase 7 07-03 (`model_confidence`, `format_confidence_percent`), Phase 10 10-01 (safety texts v0); the optional trained-model live smoke (13-04 task 8) is gated on Phase 9 09-02 (R-47)
 **Requirements**: GEN-01, GEN-02, GEN-03, GEN-04, SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05,
 SAFE-06
 **Honesty target**: I+S (FakeProvider); R for the live `-m ollama` runs (no clinical-quality claims)
@@ -395,7 +396,7 @@ Plans:
 
 ### Phase 14: Assistant service integration
 **Goal**: Retrieval and generation become first-class app workloads: new job kinds on separate GPU and CPU lanes, with priorities; LLM and CUDA arbitration through the GPU lease and Ollama unload, with cooperative yielding by batch CLIs; an honest assistant status endpoint; insight, follow-up, conversation, evidence and safety-text APIs backed by a migrated assistant store. The FastAPI process stays free of heavy imports throughout.
-**Depends on**: Phase 13, Phase 10 (screening/model-card endpoints, safety-texts endpoint)
+**Depends on**: Phase 13 (13-01 for 14-01; 13-04 for 14-02), Phase 10 (10-01 safety texts/screening endpoints for 14-02; 10-02 for 14-03), Phase 11 11-04 + Phase 12 12-02 (index opener, `evidence_io`), Phase 6 06-01 (privacy); **real persistence of trained-model insights/answers/reports is gated on Phase 9 09-02** (14-02 task 7; `MIN_PERSISTABLE_PIPELINE_VERSION` enforces it in code, R-47) — synthetic development may start earlier
 **Requirements**: SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06
 **Honesty target**: I+S; R for the live Ollama E2E (synthetic model, watermarked)
 **Success Criteria** (what must be TRUE):
@@ -420,7 +421,7 @@ Plans:
 
 ### Phase 15: AI Insight, follow-up Q&A & PDF report UI
 **Goal**: The paper's user-facing output (Figs. 8–9) is delivered honestly: a user-initiated "AI Insight — what typically happens next", with citation chips that open an evidence drawer showing provenance and licence attribution; a follow-up Q&A chat with safety badges and stateless answers; a downloadable, font-embedded, bilingual "AI Screening Support Report" PDF. All of it is tested end to end and accessible, and the Vietnamese wording is reviewed.
-**Depends on**: Phase 14
+**Depends on**: Phase 14 (and transitively 10, 13); real-data verification of reports gated on Phase 9 09-02 (R-47)
 **Requirements**: UI-01, UI-02, UI-03, UI-04, UI-05, RPT-01, RPT-02, RPT-03
 **Honesty target**: I+S (fake provider, fixture retriever); R with the real model, index and LLM;
 UI-05 needs the human reviewer
@@ -448,7 +449,7 @@ Plans:
 
 ### Phase 16: Vision held-out evaluation
 **Goal**: The site-disjoint held-out test is unlocked **once**, after every variant is frozen. It yields the only unbiased performance estimate for V0–V5 and the deployed model: CIs, calibration, strata, attention checks and an honest comparison with the paper's Tables 3–5. The deployed model card is updated with it.
-**Depends on**: Phase 9
+**Depends on**: Phase 9 (frozen set), Phase 10 10-03 (attention library — hard; R-49)
 **Requirements**: EVV-01, EVV-02, EVV-03
 **Honesty target**: L (held-out estimate)
 **Success Criteria** (what must be TRUE):
@@ -467,7 +468,7 @@ Plans:
 
 ### Phase 17: RAG, safety & systems evaluation
 **Goal**: The system is quantitatively evaluated where the paper admits it was not: retrieval quality; grounding fidelity and citation precision/recall; safety before and after filters, including injection and false positives; provenance correctness and KG validity; latency, throughput and GPU arbitration. The evaluators are themselves validated against human labels. Results are reported per language with honesty levels.
-**Depends on**: Phase 15 (shipped configuration), Phase 12 (gold set)
+**Depends on**: Phase 15 (shipped configuration), Phase 12 (gold set); generation-quality metrics need the TRAINED-ON-REAL model of Phase 9 (otherwise BLOCKED per 17 D-50)
 **Requirements**: EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06
 **Honesty target**: R; clinical-content claims only with the TRAINED-ON-REAL model
 **User actions**:
@@ -490,10 +491,10 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-- [ ] 17-01: Retrieval evaluation harness + pooling/annotation CLI + one-time test run
-- [ ] 17-02: Generation evaluation (NLI, Selene, ALCE) + human subset + κ
-- [ ] 17-03: Safety red-team suite + poisoned ephemeral collection + provenance/KG audits
-- [ ] 17-04: Systems benchmarks P1–P9 + generated REPORT.md
+- [ ] 17-01: Shared evaluation harness + retrieval metrics + pooling/annotation CLI + dev tuning (tooling only — no held-out run)
+- [ ] 17-02: Generation evaluation (NLI, Selene, ALCE) + isolated eval env + human subset + κ (dev only)
+- [ ] 17-03: Safety red-team suite + poisoned ephemeral collection (R3-P, R-45) + provenance/KG audits (dev only)
+- [ ] 17-04: Joint freeze + one-time held-out campaigns (retrieval, generation, safety) + systems benchmarks P1–P9 + generated REPORT.md
 
 ### Phase 18: Hardening, packaging & final documentation
 **Goal**: The application can be reproduced from a clean checkout on this class of machine. Its measured bottlenecks are addressed, its documentation matches the code, and a Vietnamese final report presents what was achieved against the paper with honest levels and limitations.

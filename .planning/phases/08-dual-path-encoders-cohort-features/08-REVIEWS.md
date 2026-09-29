@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-09 — MEDIUM: Committed benchmark IDs contradict the public-payload policy
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-43 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 6 requires forbid_internal_ids=True for committed benchmark/pilot JSON and tells Phase 7 assert_public_json to use it. Phase 8 explicitly sets False for its artifacts and requires slide_id/extraction_id in committed benchmark JSON. An artifact cannot satisfy both contracts; using the common helper fails publication, while disabling it silently changes the owning policy.
 
@@ -39,7 +39,7 @@ Phase 6 requires forbid_internal_ids=True for committed benchmark/pilot JSON and
 
 ### XR-12 — MEDIUM: Held-out evaluation remaps GPU-busy and missing-feature exit codes
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The shared CLI convention is 5=gpu_busy and 6=missing features. Phase 16 instead uses 75=gpu_busy and 5=missing test features. A caller following the shared convention can retry a deterministic missing-data failure as contention or fail to recognize actual GPU contention.
 
@@ -51,7 +51,7 @@ The shared CLI convention is 5=gpu_busy and 6=missing features. Phase 16 instead
 
 ### XR-17 — MEDIUM: Roadmap dependencies omit cross-track prerequisites
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-47 + ROADMAP cross-track gates (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The roadmap presents parallel vision/knowledge tracks and phase dependencies that do not encode all hard prerequisites recorded in plan breakdowns: Phase 8 consumes Phase 7 split work, Phase 10 consumes Phase 6 constants, Phase 13 consumes vision and screening outputs, and Phase 16 consumes Phase 10 attention tooling. A scheduler using only the roadmap can start consumers before their required interfaces exist. Some dependencies are transitive and early Phase 11/12 work can still proceed in parallel.
 

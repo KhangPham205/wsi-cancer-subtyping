@@ -1,8 +1,9 @@
 # Phase 11: Knowledge base, corpus & KG - Context
 
-**Gathered:** 2026-09-29
+**Gathered:** 2026-09-29 (reconciled 2026-09-29)
 **Status:** Ready for planning
-**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** KB-01, KB-02, KB-03, KB-04, KB-05, KB-06, KG-01, KG-02 · **Honesty target:** KB-01, KB-04 and KG-01 are IMPLEMENTED + SYNTHETIC-TESTED. KB-02, KB-03 and KB-05 are I + S + REAL-VERIFIED: real pinned files, real normalisation, a real build with the digest-pinned bge-m3. KB-06 and KG-02 are REAL-VERIFIED: the real index is built and activated, and the curated KG resolves 100% of its quotes; it is student-reviewed but not clinician-validated. This phase makes **no retrieval-quality claim** (Phase 17 does), and synthetic fixtures are never reported as corpus statistics (R-23). · **Depends on:** Phase 4, hard: 04-01 (`/data/*` git-ignored) before any fetch, and 04-03 (the full SPK-02 `bge-m3:567m` digest in ADR-30) before the real build. Soft: Phase 5 05-04 (`GpuLease`, `unload_ollama_models`, `wsi_ai/runtime/paths.py`) and Phase 6 (canonical `task_id = tcga_nsclc_luad_lusc`; `wsi_ai/privacy.py`). Consumers: Phases 12, 13, 14, 15, 17 and 18.
+**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** KB-01, KB-02, KB-03, KB-04, KB-05, KB-06, KG-01, KG-02 · **Honesty target:** KB-01, KB-04 and KG-01 are IMPLEMENTED + SYNTHETIC-TESTED. KB-02, KB-03 and KB-05 are I + S + REAL-VERIFIED: real pinned files, real normalisation, a real build with the digest-pinned bge-m3. KB-06 and KG-02 are REAL-VERIFIED: the real index is built and activated, and the curated KG resolves 100% of its quotes; it is student-reviewed but not clinician-validated. This phase makes **no retrieval-quality claim** (Phase 17 does), and synthetic fixtures are never reported as corpus statistics (R-23). · **Depends on:** Phase 4, hard: 04-01 (`/data/*` git-ignored) before any fetch, and 04-03 (the full SPK-02 `bge-m3:567m` digest in ADR-30) before the real build. **Hard: Phase 5 05-04 before 11-01** (R-42: 11-01 extends 05-04's `wsi_ai/runtime/paths.py` and reuses its `runtime/filelock.py`, `GpuLease` and `unload_ollama_models`; Phase 11 creates no `runtime/*` module). Soft: Phase 6 (canonical `task_id = tcga_nsclc_luad_lusc`; `wsi_ai/privacy.py`). Consumers: Phases 12, 13, 14, 15, 17 and 18.
+**Reconciliation 2026-09-29:** applies SUMMARY R-41..R-51 from the cross-phase review (`.planning/reviews/2026-09-29-cross-phase/`, `11-REVIEWS.md`); these win over any older wording below. Phase 11 is the owner for XR-06/XR-10 (R-46: public verifier/opener with strict publication-state checks, a private staged validator run by the builder before publish, the index exception classes; D-37, D-39, D-06), XR-13 (R-51: offline, read-only-raw reproduction inputs; D-17, D-37), XR-14 (R-48: no `ambiguous_ok`; D-08) and the opener side of XR-04 (D-02, D-39). It consumes R-42 (XR-08: extend Phase 5's paths module, absolute-only env values; D-05).
 
 <domain>
 ## Phase Boundary
@@ -20,7 +21,7 @@
 4. **Normalisers (KB-03)** for cancer.gov, CDC, NHS and NCBI Bookshelf HTML, JATS, glossary JSON, PDF, DOCX and Markdown. They apply the curator section rules with `unknown_heading_policy: fail`, remove figures, references and navigation, apply the three-layer dosage drop and the instruction-like quarantine, and write `exclusions.json`.
 5. **Sectioned chunker and `chunk-payload/1.0` (KB-04).** Target 320, max 420, min 120 estimated tokens; content-addressed `chk_` IDs.
 6. **KG `kg-schema/1.0` validation and compile (KG-01), and curated KG v1 (KG-02).** Every edge carries a verbatim quote, resolved to chunk IDs at build time. The compile fails on per-language, cross-language and stripped-key alias collisions.
-7. **Embedders and the immutable index store (KB-05).** `OllamaEmbedder` (bge-m3, digest pin, `truncate:false`) and `FakeHashEmbedder`. The index has a two-level identity (`vec_`/`idx_`), is built under a lock, published atomically and verified by post-build audits. It supports `activate`/`prune` through `active.json`, and the **verified opener contract `open_rag_index`** that Phase 12 hydrates Qdrant from.
+7. **Embedders and the immutable index store (KB-05).** `OllamaEmbedder` (bge-m3, digest pin, `truncate:false`) and `FakeHashEmbedder`. The index has a two-level identity (`vec_`/`idx_`), is built under a lock, published atomically and verified by post-build audits. It supports `activate`/`prune` through `active.json`, and the **verified opener contract `open_verified_index`** that Phase 12 hydrates Qdrant from. Phase 11 owns every artifact, identity, hash, schema, fixture and embedder-digest check and the index exception classes (R-46): the public verifier/opener keeps strict publication-state checks, and a private staged validator (`verify_staged_index`) runs inside the builder before the atomic publish.
 8. **Real corpus index built and activated, with a corpus statistics report (KB-06).**
 
 **Not in this phase:**
@@ -46,8 +47,8 @@
     - Acquisition: `fetch`.
     - Normalisation: `normalizers/{__init__,model,sections,html,jats,glossary_json,pdf,docx,markdown,run}.py`, plus `dosage` and `quarantine`.
     - Chunks and KG: `payload`, `chunking`, `quotes`, `kg`.
-    - Index: `embedders`, `identity`, `index_files`, `index_store`, `index_build`, `audits`, `report`, `index_refs`.
-    - Testing: `testing/{__init__,synthetic}.py` and `testing/corpus/**` (package data).
+    - Index: `embedders`, `identity`, `index_files`, `index_store`, `index_build`, `audits`, `report`, `index_refs`, plus the **private** `_index_checks` (the shared check functions and `verify_staged_index`, D-39; imported only by `index_store` and `index_build`).
+    - Testing: `testing/{__init__,synthetic,index_corruptions}.py` and `testing/corpus/**` (package data).
   - **API-safe modules** (stdlib, pydantic and PyYAML only; Phase 14 may import them into FastAPI): `text.normalize`, `knowledge.{errors,settings,canonical,ids,registry,glossary,index_files,payload}`.
   - httpx is imported only in `fetch` and `embedders`. numpy is imported only in `embedders`, `index_store`, `index_build` and `audits`, and lazily in `index_files.load_vectors`. bs4, lxml and pypdf are imported lazily inside the normaliser functions.
 - **D-02 Interface ledger** (what consumers import; the names are final and replace the UNVERIFIED guesses in 12 D-05 and 14 D-01):
@@ -56,20 +57,21 @@
   |---|---|
   | 12, 13 | `wsi_ai.text.normalize.{nfc, strip_invisible, unify_hyphens, collapse_ws, clean_text, canonical_vi_tones, strip_vi_diacritics, fold, alias_key, stripped_alias_key, alias_keys, syllable_count, TEXTNORM_VERSION}` |
   | 12, 14 | `wsi_ai.knowledge.index_files.{INDEX_ID_PATTERN, IndexManifest, read_active_index, read_index_manifest, read_chunk, iter_chunk_rows, read_sources_snapshot, list_indexes, load_vectors}` |
-  | 12, 14, 17 | `wsi_ai.knowledge.index_store.{open_rag_index, OpenedRagIndex, verify_index, VerifyReport, activate_index, prune_indexes}`. `index_store` also re-exports `read_active_index`, `INDEX_ID_PATTERN` |
-  | 12, 14 | `wsi_ai.knowledge.errors.{IndexUnavailableError, IndexIncompatibleError, EmbedderUnavailableError}`, each with `.reason` and class-level `error_code` (D-06) |
+  | 12, 14, 17, 18 | `wsi_ai.knowledge.index_store.{open_verified_index, OpenedRagIndex, verify_index, VerifyReport, activate_index, prune_indexes}`. `index_store` also re-exports `read_active_index`, `INDEX_ID_PATTERN`. These are the **public** readers with strict publication-state checks (D-39). `verify_staged_index` is private (`wsi_ai.knowledge._index_checks`), is used only by `index_build`, and is deliberately absent from this ledger (R-46) |
+  | 12, 14, 17 | `wsi_ai.knowledge.errors.{IndexUnavailableError, IndexIncompatibleError, EmbedderUnavailableError}`, each with `.reason` and class-level `error_code` (D-06). Phase 11 is their **only** definer, with the D-06 reason codes; consumers re-export the same class objects and never define parallel classes (R-46) |
   | 12, 14, 17 | `wsi_ai.knowledge.ids.{CHUNK_ID_PATTERN, DOC_ID_PATTERN, VECTORS_ID_PATTERN, KG_VERSION_PATTERN, compute_chunk_id, compute_doc_id}` |
   | 12 | `wsi_ai.knowledge.payload.{ChunkPayload, PAYLOAD_SCHEMA, TOPICS, EVIDENCE_TYPES}`; `wsi_ai.knowledge.canonical.{canonical_json_bytes, sha256_hex}` |
   | 12, 17 | `wsi_ai.knowledge.kg.{KnowledgeGraphFile, CompiledKG, NODE_TYPES, RELATIONS, validate_kg, compile_kg, validate_compiled_kg}` |
   | 12, 17 | `wsi_ai.knowledge.embedders.{EmbedderSpec, EMBEDDER_SPECS, Embedder, OllamaEmbedder, FakeHashEmbedder, make_embedder}` |
   | 12, 13, 14, 15, 17 | `wsi_ai.knowledge.registry.{load_registry, Registry, SourceEntry, SnapshotEntry, is_fixture_source, synthetic_corpus_allowed, FIXTURE_SOURCE_PREFIXES}` |
   | 12, 17 | `wsi_ai.knowledge.normalizers.model.{NormalizedDoc, load_normalized_doc}`; `wsi_ai.knowledge.quotes.{resolve_quote, QuoteSpan, QuoteUnresolvedError, QuoteAmbiguousError}` |
-  | 12, 14, 17 | `wsi_ai.knowledge.testing.{build_synthetic_index, SyntheticIndex, SYNTHETIC_CORPUS_DIR}` |
+  | 12, 14, 17 | `wsi_ai.knowledge.testing.{build_synthetic_index, SyntheticIndex, SYNTHETIC_CORPUS_DIR, INDEX_CORRUPTION_CASES, apply_index_corruption}` (the one corrupt-index/fixture/digest matrix, D-39; Phase 12 runs it through its wrapper and Phase 14 through its error mapping) |
+  | 12, 14, 17, 18 (owner Phase 5) | `wsi_ai.runtime.paths.{knowledge_dir, knowledge_data_dir, rag_indexes_dir}`, which 11-01 **adds to** 05-04's module (05 D-01), with Phase 5's absolute-only env policy and `PathConfigError` (R-42, D-05) |
   | 13, 15 | `idx_*/sources.json` (`sources-snapshot/1.0`, D-36); `knowledge/glossary/nsclc_terms.en-vi.yaml` plus `wsi_ai.knowledge.glossary.{GlossaryFile, load_glossary_file}` |
   | 14 | The `index prune` CLI; `wsi_ai.knowledge.index_refs.external_reference_ids(settings) -> set[str]` (returns an empty set until Phase 14 fills it) |
   | 17 | `wsi_ai.knowledge.index_build.{BuildRequest, build_index, BuildResult}`, which takes a registry override, `raw_dirs`, `normalized_dir` and `indexes_dir`, and never activates; `wsi_ai.knowledge.fetch.pin_file`; `index verify --audits --reembed`; activation refusal `index_contains_fixture`; `EMBEDDER_SPECS` open for a challenger key |
-  | 12 (wrapper) | `wsi_ai.retrieval.index.open_rag_index(settings, …)` stays Phase 12's public name and delegates to `wsi_ai.knowledge.index_store.open_rag_index` (D-39) |
-  | 18 | Offline R05: `python -m wsi_ai.knowledge.sources validate` + `verify`, which re-hashes the raw files against `knowledge/sources.lock.yaml`, not `sources.yaml`. `check` is the online variant. R06: `index build --device cpu` with `WSI_INDEXES_DIR=<abs tmp>` reproduces the same `idx_` (an input identity) |
+  | 12 (wrapper), 14 | `wsi_ai.retrieval.index.open_rag_index(settings: RetrievalSettings, index_id: str \| None = None, *, embedder: Embedder \| None = None) -> RagIndex` stays Phase 12's public name and is Phase 14's **only** entry point. It delegates to `wsi_ai.knowledge.index_store.open_verified_index` with `indexes_dir`, `knowledge_dir`, `pinned_index_id`, `embedder` and `environ` taken from `settings` (D-39), and adds only the query-template check and Qdrant hydration (R-46). Phase 14 never calls Phase 11's opener directly and passes no directory keyword to the wrapper |
+  | 18 | Offline R05 (R-51): `python -m wsi_ai.knowledge.sources validate --knowledge-dir <clone>/knowledge` + `sources verify --knowledge-dir <clone>/knowledge --raw-dir <abs real raw>`, which re-hashes the raw files **read-only** against `knowledge/sources.lock.yaml`, not `sources.yaml`. `check` is the online variant and is excluded. R06: `index build --device cpu --raw-dir <abs real raw> --normalized-dir <abs tmp> --indexes-dir <abs tmp>` reproduces the same `idx_` (an input identity) without writing outside the temp dirs (D-37); after publish the index is checked **only** with the public `index verify --audits --reembed` and `open_verified_index` (D-39), never the staged validator |
 
 - **D-03 Precedence and deviations.** SUMMARY R-xx wins over the research files. Each item below is recorded in an ADR (D-44):
   1. **Chunk sizes:** 380/500 → **320/420, min 120** (R-13).
@@ -82,37 +84,45 @@
   8. **Fixture prefix:** `EVALFIXTURE_` (CORPUS §5.2/§6.1/§6.4) → `evalfixture_` (R-32).
   9. `knowledge/safety/` is **not** created (R-21).
   10. `kb/`, `data/kb`, `wsi_ai/rag`, `kbi_` and `vectors.h5` (CODEBASE-INTEGRATION §4) are superseded by R-03 and R-13.
-  11. **`open_rag_index`** is RETRIEVAL §2 step 1 (verify); step 2 (hydrate) is Phase 12.
+  11. **`open_verified_index`** is RETRIEVAL §2 step 1 (verify); step 2 (hydrate) is Phase 12.
   12. **CLIs:** both `python -m wsi_ai.knowledge.sources …` (the KB-02 literal) and `python -m wsi_ai.knowledge.cli sources …` exist, with one implementation.
   13. **Legacy `.doc`:** it is converted by the user to `.docx` or `.pdf`; there is no binary `.doc` parser.
   14. **Topics:** RETRIEVAL §6.4 + `symptoms`, `terminology`, `ai_output`.
   15. **NHS 999/111** are not masked at index time. The text stays verbatim with `display_allowed:false` (R-12); Phase 13's prompt screen handles masking.
+  16. **Paths (R-42, reconciled 2026-09-29):** the first draft's create-or-extend `paths.py` and repo-relative env values → extend-only (05-04 creates the module) and absolute-only env values (D-05).
+  17. **Alias ambiguity (R-48):** the first draft's `ambiguous_ok` exception is removed; every collision fails the build (D-08).
+  18. **Pre-publication verification (R-46):** the builder no longer runs the public opener on its `.tmp-*` dir; it runs the private `verify_staged_index` (D-37, D-39).
 - **D-04 Dependencies** (`src/ai/pyproject.toml`; core deps are at `:11-19` and extras at `:21-31`):
   - Core: add `"pydantic>=2.6"` and `"httpx>=0.27"` unless Phase 6 or 13 already added them.
   - New extra `rag-build = ["beautifulsoup4>=4.15,<5", "lxml>=6.1,<7", "pypdf>=6.19,<7"]`, verified missing from `src/backend/.venv` on 2026-09-29. There is **no** `rag` extra here; Phase 12 owns it (qdrant-client, networkx).
   - `[tool.setuptools.package-data] "wsi_ai.knowledge" = ["testing/corpus/**/*"]`.
   - Pytest: if absent, register the R-33 marker with **13 D-04's exact text**, `markers = ["ollama: needs a live local Ollama with the pinned model; run with -m ollama"]`, and change `addopts` to `"-ra -q -m 'not ollama'"` (currently `-ra -q` at `:39`). Whichever phase lands first writes it, and the other keeps the single entry.
-- **D-05 Settings and paths (R-25).**
+- **D-05 Settings and paths (R-25, R-42; reconciled 2026-09-29).**
   - `settings.KnowledgeSettings` is a frozen dataclass created by `from_env(environ=os.environ)`.
-  - Dirs come from `WSI_*` or the repo root and **never from the CWD**. The semantics are identical to 12 D-06:
-    - an absolute value is used as given;
-    - a relative value resolves against `paths.repo_root()`;
-    - a relative value that resolves **outside the repo** raises `ConfigError("path_outside_repo")`. This catches the backend-style `../../knowledge`, which is relative to `src/backend`.
+  - Dirs come from `WSI_*` or the repo-root defaults and **never from the CWD**. There is **one** policy for every `WSI_*` directory value (R-42, 05 D-01), identical to 12 D-06:
+    - the value passes through `expanduser()` and must then be absolute; it is used as given;
+    - a relative value raises Phase 5's `PathConfigError` (CLI reason `path_relative`). It is **never** resolved against the repo root or the CWD, so the backend-style `../../knowledge` (relative to `src/backend`) is refused like any other relative value;
+    - an unset value falls back to the repo-root default in the table.
   - An unknown `WSI_KB_*` key raises `ConfigError`. No new `WSI_RAG_*`, `WSI_LLM_*` or `WSI_OLLAMA_*` key is introduced, because 12 D-06 and 13 D-05 reject unknown keys with those prefixes.
-  - `wsi_ai/runtime/paths.py`: create-or-extend. If Phase 5 has not landed, 11-01 creates it with `repo_root()` (= `Path(__file__).resolve().parents[4]`, checked by the presence of `AGENTS.md`, else `ConfigError`), `data_dir()`, `jobs_dir()` and `gpu_lock_path()` per R-25. It adds `knowledge_dir()`, `knowledge_data_dir()` and `rag_indexes_dir()`. Phase 5 extends it later.
+  - **`wsi_ai/runtime/paths.py` is extended, never created (R-42).** 05-04 creates it (05 D-01: `PathConfigError`, `repo_root()`, `data_root()`, `raw_data_dir()`, `jobs_dir()`, `gpu_lock_path()`, …), and 11-01 depends on 05-04. 11-01 appends three helpers that go through Phase 5's own env-resolution code, so the absolute-only rule has one implementation:
+    - `knowledge_dir(environ=None)`: `$WSI_KNOWLEDGE_DIR` or `repo_root()/knowledge`;
+    - `knowledge_data_dir(environ=None)`: `$WSI_KNOWLEDGE_DATA_DIR` or `data_root()/knowledge`;
+    - `rag_indexes_dir(environ=None)`: `$WSI_INDEXES_DIR` or `data_root()/indexes/rag`.
+
+    `environ=None` means `os.environ`; tests pass a mapping. If Phase 5's private resolver takes no mapping, 11-01 adds an optional `environ` keyword to it without changing any Phase 5 public signature or behaviour, with a test in Phase 5's `test_runtime_paths.py`. `KnowledgeSettings.from_env(environ)` calls these helpers with the same mapping. 11-01 also adds the three helpers to the `python -m wsi_ai.runtime.paths --json` probe output (05 D-01), and changes no function Phase 5 lists. Everywhere in this file, "data dir" means Phase 5's `data_root()`; Phase 11 neither defines nor calls a `data_dir()` (backend `WSI_DATA_DIR` is the raw-slide dir, `raw_data_dir()`, and is unrelated to the knowledge store).
 
   | Field | Env | Default |
   |---|---|---|
-  | knowledge_dir | `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` |
-  | knowledge_data_dir | `WSI_KNOWLEDGE_DATA_DIR` | `<repo>/data/knowledge` (`raw/`, `staging/`, `normalized/`) |
-  | indexes_dir | `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` |
+  | knowledge_dir | `WSI_KNOWLEDGE_DIR` | `paths.knowledge_dir()` = `repo_root()/knowledge` |
+  | knowledge_data_dir | `WSI_KNOWLEDGE_DATA_DIR` | `paths.knowledge_data_dir()` = `data_root()/knowledge` (`raw/`, `staging/`, `normalized/`) |
+  | indexes_dir | `WSI_INDEXES_DIR` | `paths.rag_indexes_dir()` = `data_root()/indexes/rag` |
   | pinned_index_id | `WSI_RAG_INDEX_ID` | unset; `^idx_[0-9a-f]{16}$` |
   | ollama_host | `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434`; loopback only |
   | embed_timeout_s / http_timeout_s | `WSI_KB_EMBED_TIMEOUT_S` / `WSI_KB_HTTP_TIMEOUT_S` | `120` / `30` |
   | ncbi_tool / ncbi_email / ncbi_api_key | `WSI_NCBI_TOOL` / `WSI_NCBI_EMAIL` / `WSI_NCBI_API_KEY` | unset; set by the user, never hard-coded, logged or persisted (CORPUS §10 KB-1) |
   | (synthetic switch) | `WSI_ALLOW_SYNTHETIC_CORPUS` | unset; only the value `"1"` enables it (D-13) |
 
-  Every CLI prints the absolute resolved dirs in its summary JSON.
+  Every CLI prints the absolute resolved dirs in its summary JSON. Explicit CLI directory **arguments** (`--knowledge-dir`, `--raw-dir`, `--normalized-dir`, `--indexes-dir`) are not env values: following 05 D-01, they may be relative and then resolve against `repo_root()`, **never** the CWD, and the absolute result is printed. Only `sources pin --file` (a user input file) resolves against the CWD (D-17).
 - **D-06 Errors and exit codes** (`errors.py`). Every class carries a class-level `error_code`, which Phase 14's `classify_error` path reads.
   - The base class is `KnowledgeError(RuntimeError)` with `error_code = "knowledge_error"`. Subclasses:
 
@@ -125,18 +135,19 @@
     | `NormalizationError(reason)` | `normalization_failed` | `unknown_heading`, `rule_unmatched`, `licence_mismatch`, `parse_error`, `empty_document`, `unsupported_format` |
     | `ChunkingError` | `chunking_failed` | — |
     | `KgValidationError(issues)` | `kg_invalid` | — |
-    | `IndexBuildError(reason)` | `index_build_failed` | `audit_failed:<name>`, `index_exists_invalid`, `lock_busy`, `gpu_lease_unavailable` |
+    | `IndexBuildError(reason)` | `index_build_failed` | `staged_verify_failed:<reason>` (D-37 step 9), `audit_failed:<name>`, `index_exists_invalid`, `lock_busy` |
     | `ActivationError(reason)` | `index_activation_refused` | `index_contains_fixture`, `verify_failed` |
     | `IndexUnavailableError(reason)` | `index_unavailable` | `index_missing`, `index_corrupt`, `registry_missing` |
-    | `IndexIncompatibleError(reason)` | `index_incompatible` | `schema_unsupported`, `embedder_mismatch`, `embedder_missing`, `alias_collision`, `synthetic_refused` |
+    | `IndexIncompatibleError(reason)` | `index_incompatible` | `schema_unsupported`, `embedder_mismatch`, `embedder_missing`, `alias_collision`, `synthetic_refused`, and `templates_incompatible` (reserved: raised only by Phase 12's wrapper for its query-template check, never by Phase 11) |
     | `EmbedderUnavailableError` | `llm_unavailable` | Ollama unreachable or timed out; the same server as the LLM |
 
-    These reason strings match 12 D-08 exactly; Phase 12 re-exports the classes rather than redefining them.
+    **One definition (R-46).** `wsi_ai.knowledge.errors` is the only module that defines `IndexUnavailableError`, `IndexIncompatibleError` and `EmbedderUnavailableError` and their reason codes. Phase 12's `wsi_ai.retrieval.errors` re-exports the same class objects (`is` identity), and Phase 14 maps them by `error_code` and `.reason`. An AST test (`test_exception_classes_defined_once`) fails if any other module under `src/ai/wsi_ai` or `src/backend/app` defines a class with one of these names. Every raised instance also carries `.detail` (a short machine string such as `not_a_published_index` or `status_not_completed`), which is diagnostic only and never changes the class or reason.
+  - Phase 5's `PathConfigError` (R-42) is not a `KnowledgeError`; it propagates from the settings, and both CLIs map it to `{code: "config_invalid", reason: "path_relative"}`, exit 2.
   - **CLI exit codes** (both CLIs):
     - `0`: ok or no-op;
-    - `2`: usage, validation or refusal (`registry_invalid`, `synthetic_refused`, `index_contains_fixture`, `index_exists_invalid`, `data_not_gitignored`, `path_outside_repo`, `retrieval_unavailable`);
-    - `3`: integrity, build or verify failure (`raw_*`, `unknown_heading`, `rule_unmatched`, `kg_invalid`, `unresolved_evidence`, `ambiguous_evidence`, `audit_failed:*`, `index_corrupt`);
-    - `4`: runtime unavailable or busy (`fetch_failed`, `llm_unavailable`, `embedder_*`, `gpu_busy`, `gpu_lease_unavailable`, `lock_busy`, `rag_build_extra_missing`);
+    - `2`: usage, validation or refusal (`registry_invalid`, `synthetic_refused`, `index_contains_fixture`, `index_exists_invalid`, `data_not_gitignored`, `path_relative`, `retrieval_unavailable`);
+    - `3`: integrity, build or verify failure (`raw_*`, `unknown_heading`, `rule_unmatched`, `kg_invalid`, `alias_collision`, `unresolved_evidence`, `ambiguous_evidence`, `staged_verify_failed:*`, `audit_failed:*`, `index_corrupt`);
+    - `4`: runtime unavailable or busy (`fetch_failed`, `llm_unavailable`, `embedder_*`, `gpu_busy`, `lock_busy`, `rag_build_extra_missing`);
     - `5`: internal error.
 
     stdout carries one JSON object `{ok, command, error{code, reason, message}|null, paths{…absolute}, …}`; logs go to stderr. These codes align with 12 D-35.
@@ -170,12 +181,13 @@
     - `thyroid transcription factor-1 = … factor 1 → … factor1`;
     - `hoá mô miễn dịch` (NFC, NFD and title case) `→ hóa mô miễn dịch`, stripped to `hoa mo mien dich`;
     - `thuỷ → thủy`; `khoẻ → khỏe`; `quý` unchanged.
-- **D-08 Alias collision policy** (KG compile; R-31). Keys come from each node's `name` and `aliases` in both languages. The compile fails with `alias_collision` when two **different** nodes share:
+- **D-08 Alias collision policy** (KG compile; R-31, R-48; reconciled 2026-09-29). Keys come from each node's `name` and `aliases` in both languages. The compile fails with `alias_collision` when two **different** nodes share:
   - (a) an exact key in the same language;
   - (b) an exact key across languages (EN key of A = VI key of B);
   - (c) a stripped VI key that equals any exact or stripped key of another node.
 
-  The only exception is a key listed in `ambiguous_ok` by **every** colliding node. The linker then links every candidate (12 D-12). Duplicate keys within one node produce the warning `redundant_alias`. `kg.json` stores per-node `alias_keys{en, vi, vi_stripped}` and `textnorm_version`, so Phase 12's parity test compares against the imported `alias_key` and can never be skipped.
+  **There is no exception (R-48).** No `ambiguous_ok` field exists: the node model (`extra="forbid"`) rejects it with `kg_invalid`, and no code path links several nodes for one key. A genuinely shared term is settled during curation by removing or qualifying the alias on one node, never at runtime. Phase 12 linking therefore assumes collision-free keys (12 D-12). Duplicate keys within one node produce the warning `redundant_alias`. `kg.json` stores per-node `alias_keys{en, vi, vi_stripped}` and `textnorm_version`, so Phase 12's parity test compares against the imported `alias_key` and can never be skipped.
+  - **Two-node fixtures, one per category** (`src/ai/tests/fixtures/knowledge/alias_collisions/{per_language,cross_language,stripped_key}.kg.yaml`, each a minimal valid KG with exactly two colliding nodes): (a) `PD-L1` on node A and `PDL1` on node B (EN, both `pdl1`); (b) EN `napsin a` on A and VI `Napsin A` on B; (c) VI `hóa mô` on A and VI `hòa mô` on B (different exact keys, same stripped key `hoa mo`). Each fixture fails `compile_kg` and `kg validate` with `alias_collision`. Injected into a built index's `kg.json` (the `kg_alias_collision_*` rows of the D-39 matrix), each fails the public opener with `IndexIncompatibleError("alias_collision")`. Phase 12 reuses the same three files for its linking assertion (12 D-12), so compile, open and linking give one outcome.
 
 ### C. Registry and governance (KB-01)
 
@@ -247,7 +259,7 @@
 - **D-13 Fixture and synthetic policy (R-32, owner).**
   - `FIXTURE_SOURCE_PREFIXES = ("synthetic_", "evalfixture_")`.
   - `is_fixture_source(source_id, flags=None) -> bool` returns True when the casefolded id starts with a fixture prefix, or when `flags` (a mapping or `SourceFlags`, item level or metadata level) has a truthy `synthetic`.
-  - `synthetic_corpus_allowed(environ=None) -> bool` returns `environ.get("WSI_ALLOW_SYNTHETIC_CORPUS") == "1"`. This is **the only switch**: build, `open_rag_index`, `FakeHashEmbedder.verify` and activation all call it. No function has a boolean parameter that bypasses it; tests pass an `environ` mapping.
+  - `synthetic_corpus_allowed(environ=None) -> bool` returns `environ.get("WSI_ALLOW_SYNTHETIC_CORPUS") == "1"`. This is **the only switch**: build, `open_verified_index`, `FakeHashEmbedder.verify` and activation all call it. No function has a boolean parameter that bypasses it; tests pass an `environ` mapping.
   - A fake-embedder index is synthetic by definition (`manifest.synthetic: true`).
   - Phase 14's "requires `allow_fake_llm`" rule and Phase 17's scoping to its build and R3-P subprocesses belong to those phases.
 - **D-14 Tree guards** (`guards.scan_knowledge_tree(knowledge_dir) -> list[GuardIssue]`, run by `validate`):
@@ -307,9 +319,10 @@
     - `--from-repo`.
   - `check [--source-id X | --all] [--write-staging]`.
   - `diff --source-id X [--to staging:<ts> | raw:<version>]`.
-  - `verify [--source-id X]`: re-hashes `raw/` against the lock.
+  - `verify [--source-id X] [--knowledge-dir DIR] [--raw-dir DIR]…`: re-hashes every pinned raw file against `knowledge/sources.lock.yaml` (the lock of the given `--knowledge-dir`). `--raw-dir` (repeatable, first match wins, like `BuildRequest.raw_dirs`) defaults to `knowledge_data_dir/raw`. It is **read-only and offline** (R-51): it opens raw files for reading only, never writes the lock, `raw/`, `staging/` or any other file, and makes no network call, so it works on a read-only mount.
+  - `validate` is offline as well; only `fetch` and `check` touch the network.
 
-  Only `--file` may be CWD-relative, because it is a user input file; it is printed as an absolute path.
+  Only `--file` may be CWD-relative, because it is a user input file; it is printed as an absolute path. Relative directory flags resolve against `repo_root()` (D-05).
 - **D-18 Fetchers** (`fetch.py`; httpx with `follow_redirects=True`, timeouts from `WSI_KB_HTTP_TIMEOUT_S`, UA `wsi-cancer-subtyping-kb/1.0 (academic, non-commercial)`, a 10 MB cap, retries 1, 2, 4 s on 429/5xx/timeout).
   - **http:** GET with the expected content type (`text/html`) and ≤ 1 request/s per host.
   - **efetch:** `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=<digits>&retmode=xml`, with optional `tool`, `email` and `api_key` from the environment, ≤ 3 requests/s (sleep ≥ 0.34 s). The response must be JATS `<article>` with the matching PMCID and a `<license>` element.
@@ -321,7 +334,7 @@
   - `pin` is a thin wrapper over the library `fetch.pin_file(...)`. It atomically moves (or copies, for manual/repo) the file into `raw/<id>/<source_version>/<raw_file>`, writes `fetch.json` there, then rewrites the lock.
   - An existing version directory with different bytes raises `raw_version_conflict`; the curator must set a new `source_version`, for example `2025-05-15+r2`.
   - A manual pin requires `--acquired-by` and `--retrieved-at`. `retrieved_at = <date>T00:00:00Z` drives the NHS "as at" date.
-  - `verify` re-hashes every pinned raw file, giving `raw_missing` or `raw_sha_mismatch` (exit 3).
+  - `verify` re-hashes every pinned raw file (read-only; D-17), giving `raw_missing` or `raw_sha_mismatch` (exit 3).
 - **D-20 `check` and `diff`** (CORPUS §6.3; never automatic; they never modify `raw/` or the registry).
   - **`check` by source type:**
     - http: a conditional GET with ETag/If-Modified-Since, then a sha compare;
@@ -437,7 +450,7 @@
 
 - **D-30 `kg-schema/1.0`** (`kg.py`; YAML `knowledge/kg/<corpus_id>.kg.yaml`; `kg_id == corpus_id`).
   - **File:** `{kg_schema_version: "1.0", kg_id, kg_label, ncit_version: "26.08e", vi_review{status ∈ UNVERIFIED|STUDENT_REVIEWED|CLINICIAN_REVIEWED, reviewer, reviewed_at}, nodes[], edges[]}`.
-  - **Node:** `{id, type, name{en, vi}, aliases{en[], vi[]}, task_labels{task_id: label}` (Subtype nodes only)`, codes{ncit | null, ncit_note}, ambiguous_ok[]}`.
+  - **Node:** `{id, type, name{en, vi}, aliases{en[], vi[]}, task_labels{task_id: label}` (Subtype nodes only)`, codes{ncit | null, ncit_note}}`. There is no `ambiguous_ok` field (R-48; D-08).
     - The id prefix must match the type: `subtype:` Subtype, `feature:` HistologicFeature, `marker:` IHCMarker, `test:` MolecularTest, `procedure:` DiagnosticProcedure, `role:` SpecialistRole, `step:` CarePathwayStep; the suffix is `[a-z0-9_]{2,48}`.
   - **Edge:** `{id = "e:{src_suffix}.{relation}.{tgt_suffix}", source, relation, target, qualifier{en ≤ 200}|null, priority?, evidence[{source_id, section?, quote}] (≥ 1; quote 20–300 chars, ≥ 4 words, NFC), curated_by, reviewed_by, reviewed_at, status ∈ proposed|active|retired}`.
   - **Relations** (RETRIEVAL §8.2; the priorities equal 12 D-15):
@@ -479,7 +492,7 @@
      - header fields `{kg_schema_version, kg_compiler_version, textnorm_version, kg_id, kg_version, source_yaml_sha256, relations{rel: {domain[], range[], priority}}}`;
      - `nodes[]` with `alias_keys`;
      - `edges[]`: active **and** retired edges, each with its `status`. A retired edge carries no resolved evidence (`evidence_chunk_ids: []`), and Phase 12's `load_kg` ignores it (12 D-24 retired-edge test). Each active evidence item carries `{source_id, source_version, section, quote, quote_sha256, span{start, end}, chunk_ids[], chunk_ids_full[]}`, plus the edge-level `evidence_chunk_ids[]` (ordered by chunk_ordinal);
-     - `alias_index{key: {node_ids[], langs[], kind: exact|stripped, ambiguous}}`;
+     - `alias_index{key: {node_id, langs[], kind: exact|stripped}}`, with exactly one node per key (R-48);
      - `counts`.
 
   The output is canonical and byte-identical for identical inputs (EVALUATION §4.7).
@@ -562,23 +575,25 @@
     - `runtime{created_at, build_seconds, embed_seconds, embed_calls, vectors_reused_from, ollama_version, device, batch_size, python, wsi_ai_version, git_commit}`.
 
     The manifest is written with `indent=2, sort_keys=True`. It contains **no paths**; this is tested.
-- **D-37 Build** (`index_build.build_index(BuildRequest) -> BuildResult`; CLI `index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--reembed] [--dry-run] [--keep-failed-tmp]`).
+- **D-37 Build** (`index_build.build_index(BuildRequest) -> BuildResult`; CLI `index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]… [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run] [--keep-failed-tmp]`; the directory flags map one-to-one to the `BuildRequest` fields; relative ones resolve against `repo_root()`, D-05).
   - **`BuildRequest` fields:** `settings`, `embedder_key` or `embedder`, `device`, `batch_size`, `registry: Registry | None` (override), `kg_path | None`, `raw_dirs: tuple[Path, …]` (first match wins; default `(knowledge_data_dir/raw,)`), `normalized_dir | None`, `indexes_dir | None`, `gpu_lease: bool`, `reembed: bool | None`, `environ`.
+  - **Inputs vs outputs (R-51).** `raw_dirs`, the registry, the lock and the KG YAML are **read-only inputs**: the build opens them for reading only and works when they sit on a read-only mount. The only paths it writes are `normalized_dir` (default `knowledge_data_dir/normalized`) and `indexes_dir` (the `.tmp-*`, `.lock-*` and published `idx_*` entries). It never writes `active.json` (only `index activate` does), never writes under `knowledge_data_dir/staging` or `raw/`, and never imports `fetch` or opens a non-loopback connection (the embedder host is loopback-only, D-05). A clean-clone reproduction therefore passes the real raw root as `--raw-dir`, temp dirs as `--normalized-dir`/`--indexes-dir`, and the clone's `knowledge/` as `--knowledge-dir`, and gets the same `idx_`, because no identity input depends on where the outputs live (D-35).
   - There is **no `activate` field**: building never activates, which covers 17 D-35's `activate=False`.
   - **Phase 17's poisoned build:** it copies `knowledge/` into its run dir, merges the fixture entries into that copy, and pins the fixture raws with the library `fetch.pin_file(knowledge_dir, source_id, file, *, method, pinned_by, retrieved_at, raw_root)`, the same code as `sources pin`. It then passes `registry=load_registry(<copy>, allow_fixtures=True)` together with `raw_dirs`, `normalized_dir` and `indexes_dir` inside the run dir.
   - **Steps:**
     1. Load and validate the registry. Select the `active` sources; other statuses go to `skipped_sources`. Apply the fixture policy (D-13) → `synthetic_refused`.
     2. Verify each raw file against its pin (`raw_*`). Normalise, or reuse, per D-21.
     3. Chunk and validate the payloads. Compute both identities. `kg_version` comes from the validated YAML.
-    4. If `indexes_dir/index_id` exists and verifies, stop (no-op `already_built`, exit 0). If it exists but is invalid, raise `index_exists_invalid` (exit 2).
+    4. If `indexes_dir/index_id` exists and passes the public `verify_index`, stop (no-op `already_built`, exit 0). If it exists but is invalid, raise `index_exists_invalid` (exit 2).
     5. Acquire `.lock-idx_<id>` (non-blocking; `lock_busy`, exit 4) and create the tmp dir.
     6. **Vectors:** if a completed index with the same `vectors_id` exists, verify its `vectors.npy` sha and `chunk_id_list_sha256`, then copy it (`vectors_reused_from`, `embed_calls: 0`). Otherwise take the **GpuLease** (R-02/R-26; `purpose="kb_index_build"`; Ollama unload first) whenever the embedder is Ollama, call `embedder.verify()` and embed the chunks.
     7. Compile the KG (D-32).
-    8. Write the 5 files and the manifest with `status: "verifying"`.
-    9. Verify with the `open_rag_index` checks and the audits (D-38).
-    10. Set `status: "completed"`, fsync, then `os.replace(tmp, final)`. Publishing happens only while `final` is absent, under the lock; a published index is never overwritten. Release the lock and print the summary.
-  - Any failure removes the tmp dir unless `--keep-failed-tmp` is given. A SIGKILL leaves only `.tmp-*` and `.lock-*` (SC-3).
-  - **Lease fallback:** without Phase 5's lease module, only `--device cpu` is allowed, with the warning `gpu_lease_unavailable`. `--gpu-lease off` requires `--device cpu` (R-26). The lease order is lease → unload → embed; there is no CUDA init in this process.
+    8. Write the 5 files and the manifest with `status: "verifying"` into `.tmp-idx_<id>-<8hex>/`.
+    9. **Staged validation (R-46).** Run the private `verify_staged_index(tmp_dir, index_id, registry=<the build's Registry>, embedder_spec=<the build's spec>, environ=…)` (D-39), then the audits (D-38). A staged-check failure raises `IndexBuildError("staged_verify_failed:<reason>")` and an audit failure `IndexBuildError("audit_failed:<name>")`, both exit 3. The public opener and verifier are **not** run on the tmp dir: they would, correctly, refuse it.
+    10. **Only after step 9 succeeds:** rewrite the manifest with `status: "completed"` and the audit results (tmp file + `os.replace` inside the tmp dir), fsync every file and the tmp dir, then `os.replace(tmp, final)` and fsync `indexes_dir`. Publishing happens only while `final` is absent, under the lock; a published index is never overwritten. `index_build` calls a no-op module hook `_publish_checkpoint(stage)` at `files_written`, `staged_verified`, `audits_passed` and `completed_written`, which the crash-injection test replaces with a SIGKILL.
+    11. **Post-publish check:** re-open `final` through the public `verify_index` (no audits; `knowledge_dir` = the directory the build's `Registry` was loaded from, which `Registry.knowledge_dir` records; the build's `environ`) and record `published_verified: true` in the summary, following the `FeatureCacheWriter.commit` pattern (`feature_store.py:403-440`). A failure here is a bug (exit 5); the published directory is left in place for diagnosis and is never activated automatically. Release the lock and print the summary.
+  - Any failure before step 10's rename removes the tmp dir unless `--keep-failed-tmp` is given. A SIGKILL at any point leaves only `.tmp-*` and `.lock-*` (SC-3). A tmp dir may already hold a `completed` manifest (a crash between `completed_written` and the rename), but its `.tmp-` name means no public reader, `list_indexes`, `read_active_index` or activation ever sees it (D-39 checks 1–2), and `index prune --clean-tmp` removes it.
+  - **Lease:** 05-04 is a hard prerequisite of 11-01, so `wsi_ai.runtime.gpu_lease` always exists and there is no fallback path. `--gpu-lease off` requires `--device cpu` (R-26). The lease order is lease → unload → embed; there is no CUDA init in this process. Locks (`.lock-idx_*`, `.lock-active`, prune probes) use 05-04's `wsi_ai.runtime.filelock.FileLock` (05 D-40); its `LockBusyError` maps to `IndexBuildError("lock_busy")`.
   - `--dry-run` prints the identities, counts and reuse candidate without writing anything.
 - **D-38 Post-build audits** (`audits.py`; stored in `manifest.audits`; any failure gives `audit_failed:<name>`):
   - `dosage_chunks` = the layer-2 patterns re-run over the chunk texts; must be 0.
@@ -594,33 +609,42 @@
   - `kg_resolution` must be `{quotes, resolved, rate: 1.0}`: every evidence chunk exists, contains the quote or overlaps the span, and its source is allowed.
   - `reembed`: n = 20, sampled with `random.Random(int(index_id[4:], 16))`. Each sampled chunk is re-embedded alone with the **CPU** options, and its reconstructed embed text must match `embed_text_sha256`. The cosine against the stored vector must be ≥ 0.999; the fake embedder must match exactly (±1e-6). For reused vectors, the source index's result is copied with `skipped_reason: "vectors_reused_from:<idx>"` unless `--reembed` is given.
   - `nli_budget_warnings`: chunks whose `token_count_embedder` exceeds 480 (warning only; R-13).
-- **D-39 `open_rag_index` contract** (`index_store.py`; the verified opener that Phase 12 hydrates from).
+- **D-39 `open_verified_index` contract, public verifier and private staged validator** (`index_store.py`, `_index_checks.py`; the verified opener that Phase 12 hydrates from; R-46, reconciled 2026-09-29).
 
   ```python
-  def open_rag_index(indexes_dir: Path, index_id: str | None = None, *, knowledge_dir: Path,
+  def open_verified_index(indexes_dir: Path, index_id: str | None = None, *, knowledge_dir: Path,
                      pinned_index_id: str | None = None, embedder: Embedder | None = None,
                      load_vectors: bool = True, environ: Mapping[str, str] | None = None) -> OpenedRagIndex
   ```
 
+  This signature is pinned by `test_open_verified_index_signature_pinned` (`inspect.signature`). Its only callers are Phase 12's wrapper, Phase 11's own CLI and Phase 17/18 tooling; Phase 14 goes through Phase 12's wrapper (XR-04).
   - **Resolution:** explicit `index_id` > `pinned_index_id` (the caller passes `WSI_RAG_INDEX_ID`) > `active.json`. None of them gives `IndexUnavailableError("index_missing")`. There is **never** a fallback to another index.
-  - **Ordered checks** (the first failure raises):
-    1. The pattern matches and the dir exists → `index_missing`.
-    2. The manifest parses; `status == completed`; the name equals the `index_id`; both identities recompute and are consistent → `index_corrupt`.
-    3. The payload, KG and index format versions are supported, and `textnorm_version` equals the running `TEXTNORM_VERSION` → `schema_unsupported`.
-    4. Every file sha256 matches → `index_corrupt`.
-    5. Every `chunks.jsonl` line validates as `ChunkPayload` (chunk_id and text sha recomputed); the count equals `n_chunks`; ids are unique; the list sha matches → `index_corrupt`.
-    6. `vectors` is `<f4` with shape `(n, dim)`, all finite, norms 1 ± 1e-3 → `index_corrupt`.
-    7. `kg.json` parses, `kg_version` matches, and every evidence chunk id exists → `index_corrupt`. The alias collisions are recomputed with `alias_key` → `alias_collision`.
-    8. `sources.json` parses and `corpus_version` matches → `index_corrupt`.
-    9. A synthetic manifest, `flags.synthetic` chunk or `is_fixture_source` id requires `synthetic_corpus_allowed(environ)` → `synthetic_refused`.
-    10. `load_registry(knowledge_dir, allow_fixtures=synthetic_corpus_allowed(environ))` succeeds → `registry_missing`.
-    11. If an `embedder` is passed: its spec equals the manifest embedder → `embedder_mismatch`; then `embedder.verify()` → `embedder_missing`, `embedder_mismatch` or `EmbedderUnavailableError`.
+  - **Ordered checks** (the first failure raises). Column **P** = publication state, run only by the public opener and verifier; **S** = shared with the staged validator (the same function in `_index_checks`, same order, same class and reason); **O** = opener and verifier only, because it needs the live environment.
+
+    | # | Kind | Check | Failure |
+    |---|---|---|---|
+    | 1 | P | `index_id` matches `INDEX_ID_PATTERN` and `indexes_dir/index_id` is a directory. A `.tmp-*`, `.lock-*` or other non-pattern name can never be addressed; `verify_index` given such a path fails here with detail `not_a_published_index` | `index_missing` |
+    | 2 | P | The manifest parses, `status == "completed"` (`verifying` or anything else: detail `status_not_completed`), and `manifest.index_id == dir name == index_id` | `index_corrupt` |
+    | 3 | S | Both identities recompute to `index_id`/`vectors_id` and are consistent | `index_corrupt` |
+    | 4 | S | Payload, KG and index format versions are supported, and `textnorm_version` equals the running `TEXTNORM_VERSION` | `schema_unsupported` |
+    | 5 | S | Every file sha256 matches the manifest | `index_corrupt` |
+    | 6 | S | Every `chunks.jsonl` line validates as `ChunkPayload` (chunk_id and text sha recomputed); the count equals `n_chunks`; ids are unique; the list sha matches | `index_corrupt` |
+    | 7 | S | `vectors` is `<f4` with shape `(n, dim)`, all finite, norms 1 ± 1e-3 | `index_corrupt` |
+    | 8 | S | `kg.json` parses, `kg_version` matches, every evidence chunk id exists (`index_corrupt`); alias collisions recomputed with `alias_key` over every category of D-08 | `index_corrupt` / `alias_collision` |
+    | 9 | S | `sources.json` parses and `corpus_version` matches | `index_corrupt` |
+    | 10 | S | A synthetic manifest, a `flags.synthetic` chunk or an `is_fixture_source` id requires `synthetic_corpus_allowed(environ)` | `synthetic_refused` |
+    | 11 | O | `load_registry(knowledge_dir, allow_fixtures=synthetic_corpus_allowed(environ))` succeeds | `registry_missing` |
+    | 12 | S + O | If an `embedder` is passed: its spec equals the manifest embedder (S; `embedder_mismatch`); then `embedder.verify()` checks presence and digest against the running Ollama (O) | `embedder_mismatch`, `embedder_missing`, or `EmbedderUnavailableError` |
+
   - **Returns** the frozen `OpenedRagIndex{index_id, index_dir, manifest: IndexManifest, chunks: tuple[ChunkPayload], row_sha256: tuple[str], by_chunk_id: Mapping[str, int], vectors: np.ndarray | None (read-only), kg: CompiledKG, sources_snapshot, live_registry: Registry, revoked_sources: tuple[str], synthetic, embedder_verified: bool, verified: bool, open_ms}`. `verified` is true only when built by this function; test builders set it false.
-  - **Layering with Phase 12 (one implementation).** Phase 12 keeps its public, same-named wrapper `wsi_ai.retrieval.index.open_rag_index(settings, index_id=None, *, embedder=None) -> RagIndex` (12 D-20), which is Phase 14's entry point. That wrapper calls this function with `indexes_dir`, `knowledge_dir` and `pinned_index_id` taken from `settings`, and `environ` carrying the same switch. This function already performs 12 D-20 checks 1–3 and 5–8 with 12 D-08's reason codes. Retrieval adds **only** row 4 (templates vs manifest `topics`/KG relations) and the Qdrant hydration.
-  - **`verify_index(index_dir, *, audits=False, reembed_embedder=None, environ=None) -> VerifyReport(ok, index_id, errors[{check, reason, detail}], audits|None, registry_drift[])`.** It runs the same check functions but collects the failures instead of raising.
+  - **Private staged validator (R-46).** `wsi_ai.knowledge._index_checks.verify_staged_index(staging_dir: Path, expected_index_id: str, *, registry: Registry, embedder_spec: EmbedderSpec, environ: Mapping[str, str]) -> VerifyReport`. It replaces checks 1–2 with **staging-lifecycle** checks: `staging_dir.name` matches `^\.tmp-(idx_[0-9a-f]{16})-[0-9a-f]{8}$` with group 1 == `expected_index_id`, the manifest `status == "verifying"` and `manifest.index_id == expected_index_id` (failure: `index_corrupt`, detail `staging_state`). It then runs checks 3–10 and the spec half of 12 through the same functions. It skips 11 and the live half of 12, because the build already validated its `Registry` (step 1) and verified the embedder (step 6). It never accepts a `completed` manifest and is never used on a published directory. Only `index_build` imports it (AST test); it is not exported from `index_store` or `wsi_ai.knowledge`, and no consumer phase calls it.
+  - **Layering with Phase 12 (one implementation, R-46).** Phase 12 keeps its public wrapper `wsi_ai.retrieval.index.open_rag_index` (a different name from Phase 11's `open_verified_index`, so the two can never be confused, XR-04). Its signature is
+    `wsi_ai.retrieval.index.open_rag_index(settings: RetrievalSettings, index_id: str | None = None, *, embedder: Embedder | None = None) -> RagIndex` (12 D-20), which is Phase 14's only entry point. The wrapper calls this function with `indexes_dir`, `knowledge_dir` and `pinned_index_id` taken from `settings`, `embedder` (the caller's, or one it builds from the manifest's embedder spec so that check 12 always runs), and an `environ` whose only relevant key is `WSI_ALLOW_SYNTHETIC_CORPUS` as `settings` captured it. Checks 1–12 with their classes and reasons are **Phase 11's alone**; the wrapper re-implements none of them, re-exports the D-06 classes, and adds only its query-template compatibility check (`IndexIncompatibleError("templates_incompatible")`) and the Qdrant hydration.
+  - **One failure matrix (XR-10).** `wsi_ai.knowledge.testing.index_corruptions` exports `INDEX_CORRUPTION_CASES: tuple[CorruptionCase(case_id, kind: file|env|registry|embedder, expected_error: type, expected_reason: str | None), …]` and `apply_index_corruption(built: SyntheticIndex, case_id) -> CorruptionSetup(indexes_dir, knowledge_dir, index_id, environ, embedder)`. It covers every check above: `missing_dir`, `bad_pattern`, `tmp_dir_name`, `status_verifying`, `dir_name_mismatch`, `identity_mismatch`, `schema_unsupported`, `textnorm_mismatch`, `file_sha_flip`, `chunk_row_tamper`, `vector_bad_norm`, `kg_evidence_chunk_missing`, `kg_alias_collision_{per_language,cross_language,stripped_key}`, `sources_version_mismatch`, `synthetic_without_switch`, `evalfixture_without_switch`, `registry_missing`, `embedder_spec_mismatch`, `embedder_digest_mismatch`, `embedder_model_absent` and `embedder_unreachable`. The embedder cases use an `httpx.MockTransport` Ollama. Phase 11 runs the matrix through `open_verified_index` and `verify_index`, Phase 12 through its wrapper (12 D-20), and Phase 14 through its adapter's error mapping. Each must yield the **same class object, `.reason` and `error_code`**.
+  - **`verify_index(index_dir, *, knowledge_dir: Path | None = None, audits=False, reembed_embedder=None, environ=None) -> VerifyReport(ok, index_id, errors[{check, reason, detail}], audits|None, registry_drift[])`.** It is public, runs checks 1–12 through the same functions (check 12 only when `reembed_embedder` is given), and collects the failures instead of raising. `knowledge_dir=None` means `KnowledgeSettings.from_env(environ).knowledge_dir`. Given a `.tmp-*` path or a `verifying` manifest, it reports checks 1–2 and never `ok`.
   - **API-safe readers** (`index_files.py`):
     - `read_active_index(indexes_dir, pinned_id=None) -> str | None`; a malformed `active.json` raises `index_corrupt`.
-    - `read_index_manifest(indexes_dir, index_id)`: checks 1–2 only, no hashing.
+    - `read_index_manifest(indexes_dir, index_id)`: publication-state checks 1–2 only, no hashing, so it never returns a `.tmp-*` or `verifying` manifest.
     - `read_chunk(index_dir, chunk_id) -> ChunkPayload | None`: an LRU (maxsize 4) holds `chunk_id → byte offset` maps keyed by `(dir, size, mtime_ns)`.
     - `iter_chunk_rows`, `read_sources_snapshot`, `list_indexes` (completed only, newest first, mirroring `feature_store.py:237-253`) and `load_vectors`.
 - **D-40 Activate and prune.**
@@ -629,7 +653,8 @@
     - Protected: the active index, the pinned index, `--protect`, `--protect-file`, `index_refs.external_reference_ids(settings)` (Phase 14 plugs `AssistantStore.referenced_index_ids()` in here) and the N newest completed indexes.
     - `--clean-tmp` removes old `.tmp-idx_*` dirs and stale `.lock-*` files whose flock is not held (probed with a non-blocking flock, as in `feature_store.py:280`).
     - Output: `{kept, protected, would_remove|removed, tmp_removed, invalid}`.
-  - **`index list`**, **`index verify --index-id X [--audits] [--reembed]`** (exit 3 on any error; this is what Phase 17 D-42 re-runs). `--reembed` calls Ollama, so it holds the GpuLease like a build (R-02).
+  - **`index list`**, **`index verify --index-id X [--audits] [--reembed]`** (exit 3 on any error; this is what Phase 17 D-42 and Phase 18 R06 re-run on a **published** index; it is the public `verify_index`, never the staged validator). `--reembed` calls Ollama, so it holds the GpuLease like a build (R-02).
+  - Every `index` subcommand accepts `--indexes-dir DIR` and `--knowledge-dir DIR` (relative values resolve against `repo_root()`, D-05), which override `WSI_INDEXES_DIR` and `WSI_KNOWLEDGE_DIR`.
   - **`index search …`:** a stub that lazily imports `wsi_ai.retrieval.cli` and calls `main(["search", *argv])`. If the module is absent it exits 2 with `retrieval_unavailable`, so Phase 12 need not edit this CLI.
   - **`kg validate [--kg PATH] [--resolve] [--v1-size] [--allow-proposed] [--compiled idx_…]`** and **`kg find-quote --source-id X --text "…"`**, which prints the count, offsets, section path and ±80 characters of context to the terminal only.
 - **D-41 Corpus report (KB-06; SC-4).**
@@ -646,6 +671,7 @@
     4. builds with `environ={**os.environ, "WSI_ALLOW_SYNTHETIC_CORPUS": "1"}`.
 
     It refuses a production `indexes_dir`. Phase 12's `build_synthetic_index(tmp, knowledge_src)` (12 D-43) and Phase 14's synthetic-index test must be thin wrappers that pass their own `corpus_dir`; neither re-implements the build.
+  - `testing/index_corruptions.py` holds the D-39 failure matrix (`INDEX_CORRUPTION_CASES`, `apply_index_corruption`). It mutates only copies under the caller's tmp root and refuses a production `indexes_dir`.
   - **Corpus `synthetic_kb`** (all text starts "SYNTHETIC TEST TEXT — not medical guidance"; project-authored, never real excerpts):
     - `synthetic_html_guideline_a` (html generic, en; figure, references, navigation, table, excluded "Treatment" section, dose paragraph, injection paragraph, near-miss negatives);
     - `synthetic_jats_review_b` (label and title secs, xref, fig, back);
@@ -672,7 +698,7 @@
     2. normalisation: section rules, the three-layer dosage drop and quarantine;
     3. the chunker and payload, with the D-03 deviations;
     4. the curated evidence-quoted KG and its alias-collision compile;
-    5. the immutable RAG index: two-level identity, `open_rag_index`, activation and the Ollama embedder pin. Phase 12's Qdrant ADR amends this one.
+    5. the immutable RAG index: two-level identity, the private staged validation before the atomic publish vs the strict public `open_verified_index`/`verify_index` (R-46), the single owner of the index exception classes, activation and the Ollama embedder pin. Phase 12's Qdrant ADR amends this one.
 
 ### Claude's Discretion
 - Internal helper splits, log wording and CLI table formatting.
@@ -700,23 +726,24 @@
     - `src/ai/wsi_ai/knowledge/{__init__,errors,settings,canonical,ids,registry,guards,glossary,sources}.py`;
     - `knowledge/{README.md, sources.yaml, sources.lock.yaml, CHANGELOG.md}`, `knowledge/reviews/{_TEMPLATE.md, <22 ids>.md, approvals/README.md}`, `knowledge/glossary/nsclc_terms.en-vi.yaml` and `knowledge/firstparty/ai_output_explainer.{en,vi}.md`;
     - tests and `src/ai/tests/fixtures/knowledge/registries/*.yaml`.
-  - Create or extend `src/ai/wsi_ai/runtime/paths.py`.
   - Modify:
+    - `src/ai/wsi_ai/runtime/paths.py` (**extend only**; 05-04 creates it, R-42): append `knowledge_dir`, `knowledge_data_dir` and `rag_indexes_dir` (D-05), plus, only if needed, the optional `environ` keyword on Phase 5's private resolver with its test in `src/ai/tests/test_runtime_paths.py`;
     - `src/ai/pyproject.toml` (D-04 core deps and marker);
     - `src/ai/wsi_ai/__init__.py` (the docstring list at `:3-12` gains `text` and `knowledge`);
-    - `src/ai/tests/conftest.py` (D-43: the autouse R-40 real-data guard and the dead-port `WSI_OLLAMA_HOST`).
+    - `src/ai/tests/conftest.py` (D-43: the autouse R-40 real-data guard and the dead-port `WSI_OLLAMA_HOST`);
+    - `src/backend/tests/test_paths_parity.py` (append the `KnowledgeSettings` row to 05-04's `PATH_CONSUMERS` table; 05 D-03, R-42).
 - **Tasks:**
-  0. **Interface audit.** Check whether `runtime/paths.py`, `runtime/locks.py`, `wsi_ai/privacy.py`, `wsi_ai/text/`, core httpx/pydantic, the `ollama` marker and the Phase 4 `.gitignore` block exist. Record the results in `11-01-SUMMARY.md`. *Verify:* each row reads "reuse" or "create here".
+  0. **Interface audit.** Confirm that 05-04's `runtime/paths.py` (05 D-01: `PathConfigError`, `repo_root`, `data_root`, `jobs_dir`, `gpu_lock_path`), `runtime/filelock.py` (05 D-40) and `runtime/gpu_lease.py` (05 D-41) exist. If any is missing, 11-01 is **BLOCKED on 05-04** and nothing is created in its place (R-42). Also check `wsi_ai/privacy.py`, `wsi_ai/text/`, core httpx/pydantic, the `ollama` marker and the Phase 4 `.gitignore` block. Record the results in `11-01-SUMMARY.md`. *Verify:* each row reads "reuse (owner plan)", "create here (Phase 11-owned)" or "BLOCKED on <plan>"; no `runtime/*` row reads "create here".
   1. Dependencies and marker (D-04). *Verify:* `"$PY" -c "import pydantic, httpx"`; `pytest --markers | grep ollama`.
   2. `text/normalize.py` (D-07). *Verify:* `test_text_normalize.py`.
-  3. `errors`, `settings`, paths, `canonical`, `ids` (D-05, D-06, D-27). *Verify:* the settings and ids tests.
+  3. `errors`, `settings`, the paths extension, `canonical`, `ids` (D-05, D-06, D-27). *Verify:* the settings, paths and ids tests; this plan's diff of `src/ai/wsi_ai/runtime/paths.py` only adds the three helpers (and at most the optional `environ` keyword), and Phase 5's `test_runtime_paths.py` stays green.
   4. `registry.py` (D-10–D-13). *Verify:* `test_knowledge_registry.py` (one fixture registry per V-rule).
   5. `guards.py` and `glossary.py` (D-14, D-16). *Verify:* the guard and glossary tests.
   6. `sources.py` `validate|list` with JSON output and exit codes. *Verify:* the CLI tests.
   7. Author the `knowledge/` content (D-09, D-15, D-16): 20 v1 entries drafted `proposed` (BYT `pending_acquisition`), 14+ excluded entries, 2 first-party entries, 22 review records (licence evidence from CORPUS §3; `dosage_scan_count: null`), gloss_v1 (≥ 40 terms), the EN/VI explainers, `CHANGELOG ## 2026.10.0` and the README. *Verify:* `sources validate` exits 0; the repo-content tests pass.
 - **Tests** (file: test names; the key assertion is in parentheses):
   - `test_text_normalize.py`: `test_alias_key_contract_pairs` (parametrised over every D-07 pair); `test_tone_table_word_final_only` (`hoàng`, `ngoài`, `quý` unchanged); `test_nfd_equals_nfc_after_fold`; `test_strip_invisible_bidi_controls`; `test_stripped_key_only_vi_multisyllable`; `test_egfr_alk_ros1_not_merged`; `test_module_is_stdlib_only` (AST).
-  - `test_knowledge_settings_paths.py`: `test_defaults_from_repo_root_not_cwd` (chdir to tmp; the paths are unchanged); `test_relative_env_resolves_against_repo_root`; `test_relative_env_escaping_repo_rejected` (`../../knowledge` → `path_outside_repo`); `test_unknown_wsi_kb_key_rejected`; `test_non_loopback_ollama_rejected`; `test_pinned_index_id_pattern`.
+  - `test_knowledge_settings_paths.py`: `test_defaults_from_repo_root_not_cwd` (chdir to tmp; the paths are unchanged); `test_relative_env_rejected_path_config_error` (`knowledge`, `./k`, `../../knowledge` for each of `WSI_KNOWLEDGE_DIR`, `WSI_KNOWLEDGE_DATA_DIR`, `WSI_INDEXES_DIR` → Phase 5's `PathConfigError`; the CLI maps it to exit 2 `path_relative`); `test_expanduser_then_absolute_accepted` (`~/x` accepted as `$HOME/x`); `test_paths_helpers_extend_phase5_module` (the three helpers live in `wsi_ai.runtime.paths`, use Phase 5's resolver, and no `data_dir` attribute exists); `test_knowledge_settings_match_paths_helpers` (unset and absolute values: `KnowledgeSettings` dirs equal the `paths.*` helpers from two CWDs); `test_unknown_wsi_kb_key_rejected`; `test_non_loopback_ollama_rejected`; `test_pinned_index_id_pattern`.
   - `test_knowledge_ids.py`: `test_chunk_id_golden` (a fixed input gives a pinned hex); `test_chunk_id_separator_no_collision` (`["A/B"]` ≠ `["A","B"]`); `test_dup_index_changes_id`; `test_doc_id_matches_corpus_formula`.
   - `test_knowledge_registry.py`: `test_rule[V1..V15]` (each invalid fixture yields exactly its code); `test_is_fixture_source_prefixes_and_flags` (covers `synthetic_`, `synthetic_fixture_x`, `evalfixture_`, item and metadata flags); `test_synthetic_switch_only_env_value_1` (`"true"`, `"yes"` → False); `test_lock_merged_into_entry`; `test_snapshot_entry_fields_cover_phase13_resolver` (every 13 D-45 field is derivable); `test_licence_class_max_table`.
   - `test_knowledge_guards.py`: `test_long_yaml_scalar_flagged`; `test_md_blockquote_over_300_flagged`; `test_md_prose_allowed`; `test_forbidden_file_types`; `test_firstparty_marker_required`; `test_review_subdirs_not_treated_as_source_records`.
@@ -726,9 +753,10 @@
 - **Commands:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q tests/test_text_normalize.py tests/test_knowledge_settings_paths.py tests/test_knowledge_ids.py tests/test_knowledge_registry.py tests/test_knowledge_guards.py tests/test_knowledge_glossary.py tests/test_knowledge_repo_content.py tests/test_knowledge_import_guard.py`
   - `"$PY" -m wsi_ai.knowledge.sources validate`
+  - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q tests/test_paths_parity.py`
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q`
-- **Done when:** `validate` exits 0 on the real `knowledge/`; the contract pairs pass; the API-safe import guard passes; the full wsi_ai suite is green.
-- **Wave:** 1. **depends_on:** Phase 4 04-01 (the data boundary; required before 11-02 writes data; 11-01 writes none).
+- **Done when:** `validate` exits 0 on the real `knowledge/`; the `KnowledgeSettings` parity cells pass; the contract pairs pass; the API-safe import guard passes; the full wsi_ai suite is green.
+- **Wave:** 1. **depends_on:** **Phase 5 05-04 (hard, R-42: the paths module this plan extends, plus `filelock` and `gpu_lease`)**; Phase 4 04-01 (the data boundary; required before 11-02 writes data; 11-01 writes none).
 
 ### 11-02: Fetch/pin/check/diff CLI + normalisers (HTML, JATS, glossary JSON, PDF/DOCX, MD) + section rules + dosage drop
 - **Objective:** Build the acquisition tooling and every normaliser with rules, dosage and quarantine. Then acquire, pin and normalise the real corpus (R).
@@ -754,11 +782,12 @@
   10. **R: normalise.** For every pinned source run `normalize --source-id X --dry-run`, then set `html.main_selector` and `drop_selectors` and adjust the section rules until there are 0 unknown headings and 0 unmatched includes. Record the `dosage_scan_count` in the review. **[USER]** The student approves; the supervisor second approvals are recorded; the statuses become `active`. Then run `normalize --all-active`. *Verify:* exit 0; the `exclusions.json` counts are listed in `11-02-SUMMARY.md`.
 - **Tests** (file: test names; the key assertion is in parentheses):
   - `test_knowledge_fetch.py`: `test_http_fetch_to_staging_with_fetch_json`; `test_efetch_params_rate_and_jats_checks` (the MockTransport records ≥ 0.34 s spacing via an injected clock); `test_efetch_missing_license_rejected`; `test_glossary_api_backoff_and_bundle_sorted`; `test_size_cap_and_content_type`; `test_refuses_when_data_not_gitignored`; `test_ncbi_email_never_persisted`; `test_fetch_only_reachable_from_cli` (AST).
-  - `test_knowledge_pin_verify.py`: `test_pin_promotes_staging_and_writes_lock_sorted`; `test_pin_file_library_equals_cli`; `test_manual_pin_requires_acquired_by_and_date`; `test_raw_version_conflict`; `test_verify_detects_sha_mismatch`; `test_check_conditional_get_unchanged_304`; `test_check_retraction_flag` (recorded Europe PMC JSON); `test_diff_reports_headings_and_dosage_delta`; `test_lock_host_rules_http_efetch_api` (V12).
+  - `test_knowledge_pin_verify.py`: `test_pin_promotes_staging_and_writes_lock_sorted`; `test_pin_file_library_equals_cli`; `test_manual_pin_requires_acquired_by_and_date`; `test_raw_version_conflict`; `test_verify_detects_sha_mismatch`; `test_verify_readonly_raw_dirs_no_writes_no_network` (R-51: raw tree and knowledge dir chmod read-only, `--raw-dir` pointing at them; `sources validate` and `sources verify` exit 0, the lock and the raw/staging trees are byte- and mtime-identical afterwards, and a socket guard that fails on any non-loopback connect records no attempt); `test_verify_raw_dir_first_match_wins`; `test_check_conditional_get_unchanged_304`; `test_check_retraction_flag` (recorded Europe PMC JSON); `test_diff_reports_headings_and_dosage_delta`; `test_lock_host_rules_http_efetch_api` (V12).
   - `test_knowledge_sections.py`: `test_path_covers_descendants`; `test_self_only`; `test_most_specific_wins`; `test_tie_goes_to_exclude`; `test_unknown_heading_fails`; `test_unmatched_include_fails`.
   - `test_knowledge_normalizers.py`: `test_html_profile_drops_figures_refs_nav`; `test_html_table_rows_header_value`; `test_html_citation_markers_removed`; `test_jats_label_title_heading`; `test_jats_license_mismatch_fails`; `test_glossary_one_block_per_term`; `test_pdf_headers_footers_removed_and_heading_rules`; `test_docx_heading_styles_vi_nfc`; `test_markdown_firstparty_marker_dropped`; `test_offsets_exact` (`full_text[char_start:char_end] == block.text`); `test_doc_reuse_on_same_fingerprint`.
   - `test_knowledge_dosage_quarantine.py`: `test_dose_positive[<example>]` and `test_dose_negative[<example>]` (the D-24 lists); `test_drug_list_three_hits`; `test_injection_patterns_en_vi`; `test_role_tag_mid_block_quarantined` ("… . SYSTEM: …"); `test_medical_text_not_quarantined`; `test_exclusions_json_counts_no_full_text`.
-  - `test_knowledge_sources_cli.py`: `test_exit_codes_and_json_shape`; `test_paths_printed_absolute`.
+  - `test_knowledge_sources_cli.py`: `test_exit_codes_and_json_shape`; `test_paths_printed_absolute`; `test_relative_dir_flags_resolve_against_repo_root` (from a tmp CWD, `--raw-dir data/x` resolves to `<repo>/data/x`, never `<cwd>/data/x`); `test_relative_env_exit_2_path_relative`.
+  - `src/backend/tests/test_paths_parity.py` (05 D-03; **extended, never forked**): 11-01 appends a `KnowledgeSettings` row to its `PATH_CONSUMERS` table for `WSI_KNOWLEDGE_DIR`, `WSI_KNOWLEDGE_DATA_DIR` and `WSI_INDEXES_DIR` (R-42: {unset, absolute, relative} × the two CWDs; unset and absolute agree with the `paths.*` helpers, relative is refused with `PathConfigError` in every cell, and the single-`gpu.lock` final assertion still holds). The row imports `wsi_ai.knowledge.settings`, which is API-safe.
 - **Commands:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q -rs tests/test_knowledge_fetch.py tests/test_knowledge_pin_verify.py tests/test_knowledge_sections.py tests/test_knowledge_normalizers.py tests/test_knowledge_dosage_quarantine.py tests/test_knowledge_sources_cli.py` (0 skips)
   - `"$PY" -m wsi_ai.knowledge.sources verify`
@@ -786,7 +815,7 @@
   - `test_knowledge_payload.py`: `test_extra_forbidden`; `test_contains_dosage_literal_false`; `test_hashes_and_chunk_id_recompute`; `test_first_party_flag_consistency`; `test_fixture_prefix_forces_synthetic_flag`; `test_topics_superset_of_phase12_templates` (the 12 D-15 topic lists ⊆ `TOPICS`); `test_json_schema_snapshot`.
   - `test_knowledge_chunking.py`: `test_never_crosses_section`; `test_max_never_exceeded`; `test_tail_merge_below_min`; `test_overlap_bounds_same_section_only`; `test_tables_and_terms_standalone`; `test_short_sibling_merge_parent_path`; `test_root_level_short_stays_undersized`; `test_text_equals_full_text_span` (contiguous spans); `test_deterministic_across_processes`; `test_token_estimate_factors`.
   - `test_knowledge_quotes.py`: `test_exactly_once`; `test_ambiguous_twice`; `test_unresolved_hint_in_excluded_block`; `test_whitespace_and_nfd_insensitive`.
-  - `test_knowledge_kg.py`: `test_rule[domain_range|dup_id|edge_id_format|self_loop|dup_triple|orphan|next_step_cycle|task_label_mapping|unreviewed_active]`; `test_alias_collision_per_language`, `test_alias_collision_cross_language`, `test_alias_collision_stripped_key` (the PD-L1/PDL1-on-two-nodes case is included, as in 12 D-12's acceptance test); `test_ambiguous_ok_requires_all_nodes`; `test_evidence_source_rules` (not `quote_in_repo`, `display_allowed:false`, first-party and non-active are all rejected); `test_compile_maps_chunk_ids_full_and_partial`; `test_retired_edges_kept_without_evidence`; `test_proposed_edges_never_compiled`; `test_kg_version_ignores_yaml_formatting`; `test_compile_byte_identical_twice`; `test_v1_size_gate`; `test_alias_keys_in_kg_json_equal_alias_key`.
+  - `test_knowledge_kg.py`: `test_rule[domain_range|dup_id|edge_id_format|self_loop|dup_triple|orphan|next_step_cycle|task_label_mapping|unreviewed_active]`; `test_alias_collision_per_language`, `test_alias_collision_cross_language`, `test_alias_collision_stripped_key` (each loads its two-node fixture from `fixtures/knowledge/alias_collisions/` (D-08) and asserts `alias_collision` from both `validate_kg` and `compile_kg`; the PD-L1/PDL1 case is the per-language fixture, as in 12 D-12's acceptance test); `test_ambiguous_ok_field_rejected` (R-48: a node carrying `ambiguous_ok` fails schema validation with `kg_invalid`; a repo-wide grep for `ambiguous_ok` under `src/ai/wsi_ai` and `knowledge/` is empty); `test_evidence_source_rules` (not `quote_in_repo`, `display_allowed:false`, first-party and non-active are all rejected); `test_compile_maps_chunk_ids_full_and_partial`; `test_retired_edges_kept_without_evidence`; `test_proposed_edges_never_compiled`; `test_kg_version_ignores_yaml_formatting`; `test_compile_byte_identical_twice`; `test_v1_size_gate`; `test_alias_keys_in_kg_json_equal_alias_key`.
   - `test_knowledge_kg_repo.py`: `test_repo_kg_schema_valid` (no data needed); `test_repo_kg_resolves_on_real_corpus` (skipped without `data/knowledge/normalized`; the R evidence is the CLI run).
 - **Commands:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q tests/test_knowledge_payload.py tests/test_knowledge_chunking.py tests/test_knowledge_quotes.py tests/test_knowledge_kg.py tests/test_knowledge_kg_repo.py`
@@ -795,23 +824,23 @@
 - **Wave:** 3. **depends_on:** 11-02 (NormalizedDoc, the normalisers and the real normalised corpus); 11-01.
 
 ### 11-04: Embedders (Ollama bge-m3, fake) + index store (identity, atomic publish, verify, activate, prune) + audits + real build
-- **Objective:** Build the embedders, identities, readers, the writer and `open_rag_index`, the builder, audits, activation, prune, the report and the index CLI. Then build, verify, activate and report the real index. Finish with the docs and ADRs.
+- **Objective:** Build the embedders, identities, readers, the writer and `open_verified_index`, the builder, audits, activation, prune, the report and the index CLI. Then build, verify, activate and report the real index. Finish with the docs and ADRs.
 - **Requirements:** KB-05 (I,S,R), KB-06 (R). It closes SC-2..SC-4.
 - **Files:**
-  - Create `src/ai/wsi_ai/knowledge/{embedders,identity,index_files,index_store,index_build,audits,report,index_refs}.py`.
+  - Create `src/ai/wsi_ai/knowledge/{embedders,identity,index_files,index_store,_index_checks,index_build,audits,report,index_refs}.py` and `testing/index_corruptions.py`.
   - Extend `testing/synthetic.py` (`build_synthetic_index`) and `cli.py` (the `index` group, including the `search` stub).
-  - Create or reuse `src/ai/wsi_ai/runtime/locks.py`. If it is absent, move `_FileLock` (`feature_store.py:259-296`) there as `FileLock(path, *, busy_error)`; `feature_store._FileLock` stays a subclass raising `FeatureCacheBusyError`, which keeps `test_feature_cache_and_extraction.py:133` green.
+  - Reuse, never create, 05-04's `src/ai/wsi_ai/runtime/filelock.py` (`FileLock`, `LockBusyError`; 05 D-40) for the index and activation locks and the prune probes. Phase 11 creates no `runtime/locks.py` and no other `runtime/*` module (R-42).
   - Tests, `src/ai/tests/fixtures/knowledge/version_pins.json`, `docs/corpus/corpus_report_<corpus_version>.md`, `docs/phase11-report.md` (VI) and the docs/ADRs.
 - **Tasks:**
   0. Copy the full bge-m3 digest from ADR-30 or `experiments/benchmarks/embedder_runtime.json` into `EMBEDDER_SPECS`. If it is absent, R is BLOCKED (Phase 4). *Verify:* `test_embedder_specs_full_digest`.
   1. `embedders.py` (D-34). *Verify:* the embedder tests.
   2. `identity.py` and `index_files.py` (D-35, D-36, D-39 readers). *Verify:* the identity and reader tests.
-  3. `index_store.py`: the writer, `open_rag_index` and `verify_index` (D-39). *Verify:* the open tests.
-  4. `index_build.py` and `audits.py` (D-37, D-38). *Verify:* the build tests, including the kill test.
+  3. `_index_checks.py` (the shared check functions and the private `verify_staged_index`), then `index_store.py`: the writer, `open_verified_index` and `verify_index` on top of them (D-39), and `testing/index_corruptions.py`. *Verify:* the open tests, including the failure matrix.
+  4. `index_build.py` and `audits.py` (D-37, D-38): staged validation before the `completed` manifest and the atomic publish, then the post-publish public check. *Verify:* the build tests, including the kill test and the crash-injection test.
   5. `activate`, `prune`, `index_refs` and `report` (D-40, D-41). *Verify:* the activation, prune and report tests.
   6. The CLI `index` group and the `search` stub; the version pins. *Verify:* the CLI tests and `test_knowledge_version_pins.py`.
   7. **R [USER: machine idle, no GPU job]:**
-     - `index build --embedder ollama:bge-m3:567m --device gpu` (or `--device cpu` without Phase 5);
+     - `index build --embedder ollama:bge-m3:567m --device gpu` (or `--device cpu`; the lease is taken either way, D-37);
      - `index verify --index-id <idx> --audits --reembed`;
      - `index activate --index-id <idx> --note "corpus 2026.10.0 v1"`;
      - `index report --index-id <idx> --format md --out docs/corpus/corpus_report_2026.10.0.md`;
@@ -834,10 +863,12 @@
   - `test_knowledge_embedders.py`: `test_embed_body_truncate_false_and_options`; `test_verify_digest_prefix_stripped`; `test_digest_mismatch_and_missing`; `test_unreachable_llm_unavailable`; `test_queries_single_request`; `test_bad_dim_nonfinite_norm_rejected`; `test_never_calls_pull_chat_generate`; `test_fake_deterministic_across_processes`; `test_fake_verify_requires_switch`; `test_embedder_specs_full_digest`.
   - `test_knowledge_identity.py`: `test_vectors_id_golden`; `test_kg_change_new_index_same_vectors`; `test_metadata_change_same_vectors` (an attribution edit); `test_query_template_change_same_vectors_new_index`; `test_runtime_fields_not_in_identity`.
   - `test_knowledge_index_build.py`: `test_build_synthetic_all_files_and_audits`; `test_rebuild_noop_same_idx`; `test_two_roots_byte_identical_files`; `test_kg_only_change_reuses_vectors_zero_embed_calls`; `test_kill_mid_embed_leaves_only_tmp` (a subprocess with a slow embedder and SIGKILL; afterwards only `.tmp-*`/`.lock-*` remain, and a new build succeeds); `test_lock_busy_exit_4`; `test_index_exists_invalid_refused`; `test_dose_fixture_zero_dose_chunks`; `test_fixture_sources_need_switch`; `test_fixture_source_fully_quarantined_warns`; `test_proposed_edges_excluded_with_warning`; `test_audit_failure_removes_tmp`; `test_registry_override_raw_dirs_normalized_dir` (the Phase 17 parameters; never activates); `test_no_paths_in_index_files` (uses `wsi_ai.privacy` `PATH_LIKE` when present, R-28, else an anchored local regex).
-  - `test_knowledge_index_open.py`: `test_resolution_order_explicit_pin_active`; `test_no_fallback_to_other_index`; `test_check_reason[index_missing|index_corrupt(manifest|sha|rows|norm|kg)|schema_unsupported|alias_collision|synthetic_refused|registry_missing|embedder_mismatch|embedder_missing]`; `test_embedder_unreachable_llm_unavailable`; `test_returns_readonly_vectors_and_row_hashes`; `test_verify_index_collects_all_errors`; `test_read_chunk_lru_and_missing`; `test_read_index_manifest_no_hashing`.
+    - **R-46 staging (XR-06):** `test_staged_verify_runs_before_completed_and_publish` (spies record the order: files written with `status: verifying` → `verify_staged_index` → audits → `completed` manifest → rename → public `verify_index`; the public opener is never called on the tmp dir); `test_crash_before_publish_never_exposes_completed_index[files_written|staged_verified|audits_passed|completed_written]` (a subprocess whose `_publish_checkpoint` SIGKILLs at that stage; afterwards `list_indexes` is empty, `open_verified_index(index_id)` raises `index_missing`, `verify_index(<the .tmp dir>)` reports `index_missing` / `not_a_published_index` even when its manifest already says `completed`, `read_active_index` is unchanged, and a rebuild publishes the same `idx_`); `test_publicly_readable_only_after_rename` (a valid build passes staging, and `open_verified_index` fails before the rename and succeeds after it); `test_staged_verify_failure_removes_tmp_exit_3` (a planted row tamper gives `staged_verify_failed:index_corrupt`, exit 3, and nothing is published); `test_staged_validator_is_private` (AST: only `index_build` imports `verify_staged_index`; it is not reachable from `wsi_ai.knowledge.index_store`, `wsi_ai.knowledge` or any consumer package).
+    - **R-51 reproduction (XR-13):** `test_offline_clean_clone_rebuild_readonly_raw` (copy the synthetic `knowledge/` to a "clone" dir, chmod the raw tree and the clone read-only, build with `raw_dirs=(<ro raw>,)`, a temp `normalized_dir` and a temp `indexes_dir` under a socket guard that fails on any non-loopback connect; the `idx_` equals the reference build's, the raw tree and the clone's lock are byte- and mtime-identical afterwards, nothing is written outside the two temp dirs, and `active.json` exists only after an explicit `activate` inside the temp `indexes_dir`); `test_build_never_imports_fetch` (subprocess: after a build, `wsi_ai.knowledge.fetch` is not in `sys.modules`).
+  - `test_knowledge_index_open.py`: `test_resolution_order_explicit_pin_active`; `test_no_fallback_to_other_index`; `test_failure_matrix[<case_id>]` (XR-10: every `INDEX_CORRUPTION_CASES` row, run through both `open_verified_index` and `verify_index`, yields the expected class **object** from `wsi_ai.knowledge.errors`, its `.reason` and its `error_code`; `test_every_corruption_case_exercised` fails if a check in D-39 has no case); `test_public_reader_rejects_tmp_and_verifying` (a `.tmp-idx_*-*` dir and a pattern-named dir whose manifest says `verifying` are refused by `open_verified_index`, `verify_index`, `read_index_manifest`, `list_indexes` and `index activate`); `test_staged_and_public_share_check_functions` (checks 3–10 are the same function objects in the same order in both paths, and a planted corruption gives the same reason from `verify_staged_index` as from the public opener after a forced publish); `test_open_verified_index_signature_pinned` (`inspect.signature` equals D-39); `test_exception_classes_defined_once` (AST over `src/ai/wsi_ai` and `src/backend/app`: only `wsi_ai.knowledge.errors` defines `IndexUnavailableError`, `IndexIncompatibleError` and `EmbedderUnavailableError`); `test_returns_readonly_vectors_and_row_hashes`; `test_verify_index_collects_all_errors`; `test_read_chunk_lru_and_missing`; `test_read_index_manifest_no_hashing`.
   - `test_knowledge_index_activate_prune.py`: `test_activate_writes_active_json_atomic`; `test_activate_refuses_fixture_in_production_dir`; `test_activate_refuses_evalfixture_everywhere`; `test_synthetic_activation_tmp_dir_with_switch`; `test_prune_dry_run_default`; `test_prune_protects_active_pinned_keep_external`; `test_clean_tmp_skips_held_lock`.
   - `test_knowledge_audits_report.py`: `test_each_audit_detects_planted_error[dosage|instruction|registry|coverage|span|kg|reembed]`; `test_report_counts_en_vi_share_and_reasons`; `test_report_md_has_no_chunk_text`.
-  - `test_knowledge_index_cli.py`: `test_build_verify_activate_list_prune_report_exit_codes`; `test_search_stub_retrieval_unavailable`; `test_search_stub_forwards`.
+  - `test_knowledge_index_cli.py`: `test_build_verify_activate_list_prune_report_exit_codes`; `test_build_dir_flags_resolve_against_repo_root` (`--raw-dir`, `--normalized-dir`, `--indexes-dir`, `--knowledge-dir`; relative values resolve against `repo_root()` from any CWD); `test_search_stub_retrieval_unavailable`; `test_search_stub_forwards`.
   - `test_knowledge_version_pins.py::test_versions_pinned_to_sources`.
   - `test_knowledge_live_ollama.py` (`-m ollama`): `test_bge_m3_digest_matches_pin`; `test_single_vs_batch_cosine_ge_0_999`; `test_active_index_opens_with_pinned_embedder` (skipped without `active.json`).
 - **Commands:**
@@ -848,8 +879,8 @@
   - `"$PY" -m wsi_ai.knowledge.cli index activate --index-id idx_<hex> --note "corpus 2026.10.0 v1"`
   - `"$PY" -m wsi_ai.knowledge.cli index report --index-id idx_<hex> --format md --out "$REPO/docs/corpus/corpus_report_2026.10.0.md"`
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q`, `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q`, `cd "$REPO/experiments" && ../src/backend/.venv/bin/python -m pytest -q tests`
-- **Done when:** the synthetic suite is green, and the real `idx_` is active with `dosage_chunks 0`, `registry_errors 0`, `kg_resolution.rate 1.0`, `reembed.min_cosine ≥ 0.999`, `instruction_like_chunks 0` and `coverage_gaps 0`. The SC-3 evidence is recorded, the corpus report is committed, and the docs and ADRs are merged. The backend count (88) is unchanged.
-- **Wave:** 4. **depends_on:** 11-03, 11-02, 11-01; Phase 4 04-03 (**hard for R**: the full bge-m3 digest in ADR-30); Phase 5 05-04 (**optional**: GpuLease and `unload_ollama_models`; without them only `--device cpu`).
+- **Done when:** the synthetic suite is green, and the real `idx_` is active with `dosage_chunks 0`, `registry_errors 0`, `kg_resolution.rate 1.0`, `reembed.min_cosine ≥ 0.999`, `instruction_like_chunks 0` and `coverage_gaps 0`. The SC-3 evidence is recorded, the corpus report is committed, and the docs and ADRs are merged. The backend count is unchanged by 11-04 (only 11-01 adds backend cases: the `KnowledgeSettings` parity row).
+- **Wave:** 4. **depends_on:** 11-03, 11-02, 11-01; Phase 4 04-03 (**hard for R**: the full bge-m3 digest in ADR-30); Phase 5 05-04 (**hard**, already required by 11-01: `GpuLease`, `unload_ollama_models`, `FileLock`).
 
 </plan_breakdown>
 
@@ -884,7 +915,9 @@
 **Downstream agents MUST read these before planning or implementing.**
 
 ### Decisions and scope
-- `.planning/research/SUMMARY.md`: R-03, R-04, R-12, R-13, R-14, R-17, R-23, R-25, R-31 (owner), R-32 (owner), R-33, R-37, R-40; Q-C, Q-D, Q-F.
+- `.planning/research/SUMMARY.md`: R-03, R-04, R-12, R-13, R-14, R-17, R-23, R-25, R-31 (owner), R-32 (owner), R-33, R-37, R-40; the contract reconciliation R-42 (paths; consumer), R-46 (index verification; owner), R-48 (no alias exceptions; owner), R-51 (offline corpus reproduction; owner); Q-C, Q-D, Q-F.
+- `.planning/reviews/2026-09-29-cross-phase/{REVIEWS,ADJUDICATION}.md`, `findings.json` (XR-04, XR-06, XR-08, XR-10, XR-13, XR-14) and `.planning/phases/11-knowledge-base-corpus-kg/11-REVIEWS.md`.
+- `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md` D-01 (the paths API and env policy that 11-01 extends), D-03 (backend parity test), D-40 (`FileLock`), D-41 (`GpuLease`).
 - `.planning/ROADMAP.md` § Phase 11 (goal, success criteria SC-1..4, plans 11-01..04, user actions) and § Progress (Track B).
 - `.planning/REQUIREMENTS.md` § KB (KB-01..06) and § KG (KG-01, KG-02); RET-01..05 and EVR-01/04 (consumers).
 - `.planning/PROJECT.md` § Constraints (licensing, data governance, honesty); `AGENTS.md`; `CLAUDE.md`.
@@ -906,7 +939,7 @@
 - `.planning/phases/14-assistant-service-integration/14-CONTEXT.md`: D-01, D-02, D-03, D-15, D-17, D-18, D-23, D-25, D-30, D-31; and `14-REVIEW-ISSUES.json`.
 - `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md`: D-11, D-13, D-14, D-20, D-35, D-36, D-41–D-43; and `17-REVIEW-ISSUES.json`.
 - `.planning/phases/04-feasibility-spikes-repo-hygiene/04-CONTEXT.md`: D-01–D-04 (the data boundary and benchmark JSON policy), D-28 (SPK-02, bge-m3 digest), D-39 (ADR-26..31; ADR-30 is a draft until the user accepts it).
-- `.planning/phases/18-hardening-packaging-final-documentation/18-CONTEXT.md` (R05/R06 reproduction, tmp cleanup naming).
+- `.planning/phases/18-hardening-packaging-final-documentation/18-CONTEXT.md` D-24 (R05/R06 reproduction per R-51, using the D-02 row 18 commands), D-16 (tmp cleanup naming).
 
 ### Code and conventions
 - `.planning/codebase/CONVENTIONS.md`, `.planning/codebase/TESTING.md`.
@@ -914,7 +947,7 @@
 
 ### Produced by earlier phases (read when present)
 - Phase 4: `docs/DECISIONS.md` ADR-26 (data boundary) and ADR-30 (bge-m3 digest); `experiments/benchmarks/embedder_runtime.json`; `src/backend/tests/test_repo_hygiene.py`.
-- Phase 5: `src/ai/wsi_ai/runtime/{gpu_lease,paths,locks}.py`.
+- Phase 5: `src/ai/wsi_ai/runtime/{paths,filelock,gpu_lease}.py` (05-04; hard prerequisite of 11-01).
 - Phase 6: `experiments/configs/tcga_nsclc_luad_lusc.yaml` (`task_id`, `label_mapping`); `src/ai/wsi_ai/privacy.py`.
 
 </canonical_refs>
@@ -930,7 +963,7 @@
   - `:169-212`: `open_feature_cache`, whose check order is the model for D-39: pattern (`:180`), files (`:184`), `status` (`:187`), name equals ID (`:189`), identity recompute (`:193`).
   - `:215-234`: `find_feature_cache`, which returns None and never a partial cache.
   - `:237-253`: `list_feature_caches` (completed only, newest first), the model for `list_indexes`.
-  - `:259-296`: `_FileLock`. It uses a non-blocking `fcntl.flock(LOCK_EX|LOCK_NB)` at `:280`, an `O_EXCL` fallback at `:271-277`, and releases by closing the fd at `:288-296`. D-37 locks and prune probes reuse it through `runtime/locks.py`.
+  - `:259-296`: `_FileLock`. It uses a non-blocking `fcntl.flock(LOCK_EX|LOCK_NB)` at `:280`, an `O_EXCL` fallback at `:271-277`, and releases by closing the fd at `:288-296`. 05-04 moves this code into `runtime/filelock.py` (05 D-40); D-37 locks and prune probes reuse that `FileLock`.
   - `:299-452`: `FeatureCacheWriter`:
     - `:330`: tmp dir `.tmp-{id}-{8hex}`;
     - `:331`: lock `.lock-{id}`;
@@ -948,7 +981,8 @@
 - **Flat tests under `src/ai/tests/`.** `conftest.py:16-23` imports imaging modules at import time, so import guards use a subprocess. `REPO_ROOT = Path(__file__).resolve().parents[3]` at `:25` is the test-side repo-root pattern (R-25).
 - **Backend settings:** `WSI_` prefix with `extra="ignore"` (`src/backend/app/core/config.py:15-26`). The library settings (D-05) are strict instead.
 - **`src/ai/pyproject.toml`:** core deps at `:11-19` (no pydantic or httpx yet: `wsi_ai` currently imports neither), extras at `:21-31` (`ml`, `dev`), packages at `:33-35`, pytest at `:37-39` (no markers). The venv has pydantic 2.13.5, httpx 0.28.1, numpy 2.5.3 and PyYAML 6.0.3; bs4, lxml, pypdf and qdrant_client are **missing** (checked 2026-09-29).
-- **`src/ai/wsi_ai/runtime/`** contains only `device.py`, so `paths.py` and `locks.py` do not exist yet (D-05, 11-04 Files).
+- **`src/ai/wsi_ai/runtime/`** contains only `device.py` today. 05-04 creates `paths.py`, `filelock.py`, `gpu_lease.py` and `gpu_session.py` before 11-01 runs; Phase 11 extends `paths.py` and reuses the others (D-05, R-42).
+- **Backend `Settings`** (`src/backend/app/core/config.py:30`) keep their CWD-relative defaults for compatibility (R-42); Phase 11 does not touch them. The Phase 14 knowledge and index settings take their defaults from the D-05 helpers and reject relative values.
 
 ### Integration points
 - **`.gitignore:224-234`** ignores only `data/raw/*`, `processed/`, `cache/`, `models/` and `jobs/`, and `:17` has an unanchored `lib/`. Phase 4 D-01 replaces this with `/data/*`. Until then `data/knowledge/` and `data/indexes/` would be committed, hence the D-18 runtime guard and the 11-02 hard dependency. `git ls-files` lists no `knowledge/` path today.
@@ -972,14 +1006,17 @@
 | Quarantine false positives in medical prose | Lost evidence | Narrow patterns (no "act as"); counts reported per source | `instruction_like_quarantined` in the report; `test_medical_text_not_quarantined` |
 | KG quotes break on re-fetch (RETRIEVAL risk 8) | The build fails | Intended loud failure; `kg find-quote` context; the corpus frozen for evaluation | `unresolved_evidence` |
 | Fewer than 80 quote-backed edges | KG-02 range unmet | Honest shortfall plus a user decision and ADR; no padding | `kg validate --v1-size` |
-| VI alias collisions (short syllables) | The compile fails | `ambiguous_ok` with student review; the stripped key only for ≥ 2 syllables | `test_alias_collision_*` |
+| VI alias collisions (short syllables) | The compile fails | No runtime exception (R-48): the student removes or qualifies the alias on one node during review; the stripped key only for ≥ 2 syllables | `test_alias_collision_*` (two-node fixtures); `kg validate` |
+| Staged and public verifiers drift apart (R-46) | A build passes staging but the public opener refuses it, or a check exists on one side only | One `_index_checks` module; the public side adds only publication-state and live checks; the post-publish `verify_index` (D-37 step 11) catches any gap loudly | `test_staged_and_public_share_check_functions`; `test_publicly_readable_only_after_rename` |
+| A crash leaves a `completed` manifest in a tmp dir | A half-published index looks valid | Readers address indexes only by `idx_` name and require `status: completed` there; `.tmp-*` never qualifies; `prune --clean-tmp` | `test_crash_before_publish_never_exposes_completed_index[*]` |
+| A reproduction writes into the real knowledge store (R-51) | The read-only raw promise is broken | Raw dirs are read-only inputs; outputs only under explicit temp `--normalized-dir`/`--indexes-dir`; `verify` never writes | `test_offline_clean_clone_rebuild_readonly_raw`; `test_verify_readonly_raw_dirs_no_writes_no_network` |
 | A bge-m3 re-pull changes the digest | The index is refused (correctly) | Full digest pinned in code; `ollama pull bge-m3:567m` documented | `embedder_mismatch`; the live test |
 | GPU or RAM contention during the build | OOM or evicting Qwen | GpuLease + Ollama unload (R-02/R-26); explicit `--device cpu` | Lease holder file; build summary |
 | Copyrighted text enters git | Licence breach | `/data/*`, the runtime gitignore guard, G1–G3, no chunk text in reports | `test_refuses_when_data_not_gitignored`; guard tests |
 | Normalisation drift across Phases 12 and 13 | Linking or rules silently diverge | One `wsi_ai.text.normalize`; version pin; consumer changes reported | `test_versions_pinned_to_sources`; Phase 12's parity test |
 | A normaliser bump invalidates gold spans | Stale relevance | `full_text_sha256` per source in the manifest; Phase 12/17 stale detection | `gold_span_stale` (Phase 17) |
 | Consumer names or layouts drift | Adapter breakage | D-02 ledger; Phase 12/14 Task 0 audits; the conflicts listed for the orchestrator | Consumer SUMMARY tables |
-| The Phase 5 lease or paths are absent at execution time | A GPU build is impossible | Create-or-extend `paths.py`; a CPU-only build with a warning | `gpu_lease_unavailable` in the summary |
+| The Phase 5 paths, lock or lease modules are absent at execution time | Two owners of `runtime/*`, or different env semantics depending on landing order (XR-08) | 11-01 depends on 05-04 (hard, R-42); Task 0 stops as BLOCKED instead of creating anything; absolute-only env values everywhere | 11-01 Task 0 table; `test_paths_helpers_extend_phase5_module`; the `KnowledgeSettings` row of `test_paths_parity.py` |
 
 </risks>
 
@@ -1012,7 +1049,7 @@
 
 **Runs and configuration:**
 - Allow the live `-m ollama` tests and the real build with the machine idle, no GPU job running and no large Ollama model loaded (≈ 5–15 min).
-- Optionally add `WSI_KNOWLEDGE_DIR`, `WSI_KNOWLEDGE_DATA_DIR`, `WSI_INDEXES_DIR`, `WSI_RAG_INDEX_ID`, `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_NCBI_TOOL` and `WSI_NCBI_EMAIL` to `.env.example`. A deny rule blocks agents from that file.
+- Optionally add `WSI_KNOWLEDGE_DIR`, `WSI_KNOWLEDGE_DATA_DIR`, `WSI_INDEXES_DIR`, `WSI_RAG_INDEX_ID`, `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_NCBI_TOOL` and `WSI_NCBI_EMAIL` to `.env.example`. Directory values must be absolute (`~` is expanded); a relative value is refused (R-42). A deny rule blocks agents from that file.
 
 </user_actions>
 
@@ -1042,9 +1079,17 @@
   - `kg validate --resolve --v1-size` exits 0 on `knowledge/kg/nsclc_luad_lusc.kg.yaml`: 40–70 nodes, 80–140 active edges (or an accepted shortfall), NCIt codes, EN/VI names and aliases, every edge student-reviewed, and the `kg_label` present.
   - The index manifest shows `kg_resolution.rate: 1.0`.
 
+**Cross-phase reconciliation (R-42, R-46, R-48, R-51; each line proves one XR acceptance check):**
+- **XR-06 (R-46, owner):** green: `test_staged_verify_runs_before_completed_and_publish`, `test_crash_before_publish_never_exposes_completed_index[files_written|staged_verified|audits_passed|completed_written]`, `test_publicly_readable_only_after_rename`, `test_public_reader_rejects_tmp_and_verifying`, `test_staged_and_public_share_check_functions`, `test_staged_verify_failure_removes_tmp_exit_3` and `test_staged_validator_is_private`. The real build's summary JSON shows `published_verified: true`.
+- **XR-10 (R-46, owner):** `test_failure_matrix[*]` is green for every `INDEX_CORRUPTION_CASES` row through both `open_verified_index` and `verify_index`, `test_every_corruption_case_exercised` passes, and `test_exception_classes_defined_once` passes. The matrix is exported for Phases 12 and 14 (D-02).
+- **XR-08 (R-42, consumer):** green: `test_relative_env_rejected_path_config_error`, `test_expanduser_then_absolute_accepted`, `test_paths_helpers_extend_phase5_module`, `test_knowledge_settings_match_paths_helpers`, `test_relative_env_exit_2_path_relative`, `test_relative_dir_flags_resolve_against_repo_root`, `test_build_dir_flags_resolve_against_repo_root`, plus Phase 5's `test_runtime_paths.py` and the `KnowledgeSettings` cells of `src/backend/tests/test_paths_parity.py` (unset/absolute/relative × two CWDs, single `gpu.lock`). 11-01's Task 0 table shows every `runtime/*` row as "reuse (05-04)". `grep -rn "def data_dir\|path_outside_repo" src/ai/wsi_ai` finds nothing.
+- **XR-13 (R-51, owner):** green: `test_offline_clean_clone_rebuild_readonly_raw`, `test_verify_readonly_raw_dirs_no_writes_no_network` and `test_build_never_imports_fetch`. R: `sources verify --raw-dir "$REPO/data/knowledge/raw"` exits 0 on the real lock.
+- **XR-14 (R-48, owner):** green: the three two-node `test_alias_collision_*` tests and `test_ambiguous_ok_field_rejected`. The failure-matrix rows `kg_alias_collision_*` give `alias_collision` at open. `grep -rn ambiguous_ok src/ai/wsi_ai knowledge/` is empty.
+- **XR-04 (opener side):** `test_open_verified_index_signature_pinned` is green, and D-02 names Phase 12's wrapper as Phase 14's only entry point.
+
 **Suites:**
 - wsi_ai: the count at phase start plus the new tests. Record the exact number; the base of 207 grows in Phases 4–10.
-- backend: 88, unchanged.
+- backend: the count at phase start (Phase 5 adds backend tests before this phase) plus only the `KnowledgeSettings` cells appended to `test_paths_parity.py`.
 - experiments: unchanged.
 - vitest 16 and Playwright 1: untouched.
 - `-m ollama` live: green, or skipped with a reason and recorded.
@@ -1067,7 +1112,7 @@
 - **Phase 14:** `external_reference_ids` → `AssistantStore.referenced_index_ids()`; the evidence route over `read_chunk`; the `index.*` status states; the Settings keys; the optional `kb_index_build` job, still deferred per R-01.
 - **Phase 15:** the licence badges, NCI VI translation notice, CDC no-endorsement and NHS "as at" display.
 - **Phase 17:** the `ollama:qwen3-embedding:0.6b` challenger spec and build; the poisoned index via `build_index` overrides; the KG semantic audit; the release re-run of `index verify --audits --reembed`; the corpus freeze for the test run.
-- **Phase 18:** the clean-checkout rebuild that reproduces `idx_`; tmp cleanup.
+- **Phase 18:** the clean-checkout rebuild that reproduces `idx_` with the D-02 row 18 commands (R-51: `sources validate` + `sources verify` against the clone's lock, `index build --raw-dir <ro> --normalized-dir <tmp> --indexes-dir <tmp>`, then only the public `index verify`/`open_verified_index`); tmp cleanup.
 - **v1.1:** MedlinePlus Genetics "Lung cancer", PMC4417108, PMC11899415 and PMC13171280 (WHO 2021); the PDQ patient treatment overview without drug lists.
 - **v2:** ESMO VI guide and Bệnh viện K permission requests (V2-09); a per-chunk embedding cache; `OnnxEmbedder` as an offline fallback; `QdrantServerStore` for more than 20k points; an LLM-assisted edge-suggestion tool with mandatory human approval.
 

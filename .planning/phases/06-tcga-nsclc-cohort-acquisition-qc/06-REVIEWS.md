@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-09 — MEDIUM: Committed benchmark IDs contradict the public-payload policy
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-43 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 6 requires forbid_internal_ids=True for committed benchmark/pilot JSON and tells Phase 7 assert_public_json to use it. Phase 8 explicitly sets False for its artifacts and requires slide_id/extraction_id in committed benchmark JSON. An artifact cannot satisfy both contracts; using the common helper fails publication, while disabling it silently changes the owning policy.
 

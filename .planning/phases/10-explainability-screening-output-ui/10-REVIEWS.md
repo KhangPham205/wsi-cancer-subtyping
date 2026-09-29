@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-11 — MEDIUM: Confidence formatting differs between generation, UI and PDF
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-44 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 For confidence 0.874, Phase 13 emits 0.87/0,87 while Phase 10/15 require 87.4%/87,4%. Phase 17 assumes the conflict is resolved upstream and tests one locale formatter. The same model output therefore has two representations and cannot satisfy the planned cross-surface parity check.
 
@@ -39,7 +39,7 @@ For confidence 0.874, Phase 13 emits 0.87/0,87 while Phase 10/15 require 87.4%/8
 
 ### XR-15 — MEDIUM: Attention CLI adds a conflicting held-out test access path
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-49 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 10 permits test slides through its attention CLI when --split test --new-test-access --reason obtains a TestLock grant. Phase 16 says it uses the attention library under its frozen evaluation subject, with no second access. The extra CLI grant creates a competing path and can record an unintended second held-out access; it is not a silent bypass of the explicit reason gate.
 
@@ -51,7 +51,7 @@ Phase 10 permits test slides through its attention CLI when --split test --new-t
 
 ### XR-17 — MEDIUM: Roadmap dependencies omit cross-track prerequisites
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-47 + ROADMAP cross-track gates (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The roadmap presents parallel vision/knowledge tracks and phase dependencies that do not encode all hard prerequisites recorded in plan breakdowns: Phase 8 consumes Phase 7 split work, Phase 10 consumes Phase 6 constants, Phase 13 consumes vision and screening outputs, and Phase 16 consumes Phase 10 attention tooling. A scheduler using only the roadmap can start consumers before their required interfaces exist. Some dependencies are transitive and early Phase 11/12 work can still proceed in parallel.
 
@@ -63,7 +63,7 @@ The roadmap presents parallel vision/knowledge tracks and phase dependencies tha
 
 ### XR-18 — LOW: Roadmap deliverables are stale after plan ownership changes
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — ROADMAP plan bullets (10-01..03, 17-01..04) (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Roadmap 10-03 still includes i18n and the safety-text endpoint, now assigned to 10-02 and 10-01 in the context. Roadmap 17-01 describes a one-time test run even though its context now assigns tooling there and the joint freeze plus all held-out runs to 17-04. This can duplicate work or schedule evaluation before the required freeze.
 

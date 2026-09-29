@@ -84,3 +84,29 @@ Evidence, mechanisms, proposed resolutions and acceptance checks: [findings.json
 4. Verify changes against each acceptance check, then rerun affected review scope. None of these findings is resolved by merely recording it.
 
 Validation: source-input hashes, evidence references and local report links checked; GSD health has no errors and retains existing W019 for `.planning/OVERVIEW.vi.md`. No application tests were needed for review-only changes. See [artifact-validation.json](artifact-validation.json), [retry metadata](retry-metadata.json) and [input validation](retry-input-validation.json).
+
+## Reconciliation (2026-09-29)
+
+All 19 findings are **reconciled at the planning level**. The canonical decisions are
+`.planning/research/SUMMARY.md` R-41..R-52. Owner and consumer contexts were updated by six
+per-file-group agents, plus orchestrator edits to ROADMAP and SUMMARY. Each finding's acceptance
+check now appears as named tests in the owning or consuming phase's exit checklist. It is proven
+only when those plans execute.
+
+| Findings | Decision | Main files |
+|---|---|---|
+| XR-01, 02, 03, 12 | R-41: Phase 5 owns the TestLock key `test_set_sha256`, the single `make_cv_split(SITE_CV_5X3)` call, `PATIENT_SENSITIVITY_CV_5X3`, `CVContext(TrainingContext)` and the shared exit codes (5 `gpu_busy`, 6 missing features) | 05, 07, 09, 16, 08 |
+| XR-08 | R-42: one `runtime/paths.py` (05-04) with absolute-only `WSI_*` values; Phase 11 extends it; parity test | 05, 11, 12, 14 |
+| XR-09 | R-43: committed JSON uses role labels only (`assert_committed_json_clean`); ids live in git-ignored registries | 06, 07, 08 |
+| XR-11 | R-44: `format_confidence_percent` (07-03) with exact-binary half-up rounding and a shared fixture; TypeScript pre-rounds with `toFixed(3)` | 07, 10, 13, 15, 17 |
+| XR-05 | R-45: `allow_fixture_evidence`, separate from `allow_fake_llm` and `allow_synthetic` | 13, 14, 17 |
+| XR-04, 06, 10 | R-46: Phase 11 `verify_index` / `open_verified_index` plus a private `verify_staged_index`; Phase 12 `open_rag_index(settings, …)` delegates; Phase 14 builds `RetrievalSettings` | 11, 12, 14, 17, 18 |
+| XR-07, 17 | R-47: the `pipeline_version` gate (`MIN_PERSISTABLE_PIPELINE_VERSION`) with router-terminal safety answers exempt; cross-track gates in ROADMAP | 09, 13, 14, 15, ROADMAP |
+| XR-14 | R-48: no `ambiguous_ok` | 11, 12 |
+| XR-15 | R-49: no held-out branch in the attention CLI | 10, 16 |
+| XR-16 | R-50: `evidence_io` is the only evidence I/O | 12, 13, 14 |
+| XR-13 | R-51: offline reproduction via `sources validate` / `sources verify` + the lock file | 11, 18 |
+| XR-18, XR-19 | ROADMAP bullets updated; historical `_context_status.json` removed | ROADMAP |
+
+Status: **reconciled, pending re-review** of the affected scope. The next step is to generate
+executable plans with `/gsd-plan-phase <N> --reviews`, starting at Phase 4.

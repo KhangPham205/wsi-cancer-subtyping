@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-01 — HIGH: Held-out access uses two incompatible lock namespaces
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 5 keys TestLock by the hash of sorted test slide IDs. Phase 7 reads a lock keyed by the CV split file hash, and Phase 16 explicitly writes that second path. A preflight can read zero from a different lock, and changing development folds can create another counter for the same held-out patients. This defeats the test-once invariant.
 
@@ -39,7 +39,7 @@ Phase 5 keys TestLock by the hash of sorted test slide IDs. Phase 7 reads a lock
 
 ### XR-12 — MEDIUM: Held-out evaluation remaps GPU-busy and missing-feature exit codes
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-41 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The shared CLI convention is 5=gpu_busy and 6=missing features. Phase 16 instead uses 75=gpu_busy and 5=missing test features. A caller following the shared convention can retry a deterministic missing-data failure as contention or fail to recognize actual GPU contention.
 
@@ -51,7 +51,7 @@ The shared CLI convention is 5=gpu_busy and 6=missing features. Phase 16 instead
 
 ### XR-15 — MEDIUM: Attention CLI adds a conflicting held-out test access path
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-49 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 10 permits test slides through its attention CLI when --split test --new-test-access --reason obtains a TestLock grant. Phase 16 says it uses the attention library under its frozen evaluation subject, with no second access. The extra CLI grant creates a competing path and can record an unintended second held-out access; it is not a silent bypass of the explicit reason gate.
 
@@ -63,7 +63,7 @@ Phase 10 permits test slides through its attention CLI when --split test --new-t
 
 ### XR-17 — MEDIUM: Roadmap dependencies omit cross-track prerequisites
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-47 + ROADMAP cross-track gates (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The roadmap presents parallel vision/knowledge tracks and phase dependencies that do not encode all hard prerequisites recorded in plan breakdowns: Phase 8 consumes Phase 7 split work, Phase 10 consumes Phase 6 constants, Phase 13 consumes vision and screening outputs, and Phase 16 consumes Phase 10 attention tooling. A scheduler using only the roadmap can start consumers before their required interfaces exist. Some dependencies are transitive and early Phase 11/12 work can still proceed in parallel.
 

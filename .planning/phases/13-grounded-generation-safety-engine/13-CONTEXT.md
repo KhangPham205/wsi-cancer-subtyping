@@ -1,8 +1,8 @@
 # Phase 13: Grounded generation & safety engine - Context
 
-**Gathered:** 2026-09-28 (revised 2026-09-29)
+**Gathered:** 2026-09-28 (revised 2026-09-29) (reconciled 2026-09-29)
 **Status:** Ready for planning
-**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** GEN-01, GEN-02, GEN-03, GEN-04, SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 · **Honesty target:** IMPLEMENTED + SYNTHETIC-TESTED for the whole library (FakeProvider, static fixture EvidencePacks, synthetic results). REAL-VERIFIED applies only to the live `pytest -m ollama` runs of GEN-01 (R-33), and only to runtime mechanics (constrained cites, filters, audit, latency, determinism). Nothing here claims clinical quality. Every Vietnamese string stays UNVERIFIED (Q-F). · **Depends on** (R-37; plan-level `depends_on` is in the plan breakdown): Phase 4 (04-01 `data/*` ignore; 04-03 SPK-01, the model pull and the go/fallback ADR, for the live runs only), Phase 5 (`wsi_ai/runtime/paths.py` R-25, `gpu_lease` R-26 and the Wilson/stats library R-36; expected in 05-04), Phase 6 (`wsi_ai/privacy.py` R-28; expected in 06-01), Phase 7 (`inference.results.model_confidence` R-30; 07-03), Phase 10 (10-03 safety-texts v0 keys), Phase 11 (`wsi_ai/text/normalize.py` R-31, `wsi_ai.knowledge.registry.is_fixture_source` R-32, the glossary file and the index `sources.json` snapshot; 11-01 / 11-03) and Phase 12 (12-02 EvidencePack 1.0 field list and `index_identity()` keys; a contract only, never imported). Phase 13 runs on its own fixture packs, so it never waits for a real index. The Phase 5/6/11 plan numbers are expected and stay UNVERIFIED until those contexts name them.
+**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** GEN-01, GEN-02, GEN-03, GEN-04, SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 · **Honesty target:** IMPLEMENTED + SYNTHETIC-TESTED for the whole library (FakeProvider, static fixture EvidencePacks, synthetic results). REAL-VERIFIED applies only to the live `pytest -m ollama` runs of GEN-01 (R-33), and only to runtime mechanics (constrained cites, filters, audit, latency, determinism). Nothing here claims clinical quality. Every Vietnamese string stays UNVERIFIED (Q-F). · **Depends on** (R-37; plan-level `depends_on` is in the plan breakdown): Phase 4 (04-01 `data/*` ignore; 04-03 SPK-01, the model pull and the go/fallback ADR, for the live runs only), Phase 5 (05-04: `wsi_ai/runtime/paths.py` R-25/R-42, `gpu_lease` R-26 and the Wilson/stats library R-36), Phase 6 (06-01: `wsi_ai/privacy.py` R-28), Phase 7 (07-03: `inference.results.model_confidence` R-30 and `inference.results.format_confidence_percent` plus the shared case file `src/ai/tests/fixtures/confidence_format_cases.json`, R-44), Phase 10 (10-01: the safety-texts v0 keys and loader), Phase 11 (11-01: `wsi_ai/text/normalize.py` R-31, `wsi_ai.knowledge.registry.is_fixture_source` R-32, `wsi_ai.knowledge.glossary` and the glossary file; 11-04: the index `sources.json` snapshot shape) and Phase 12 (12-02: the EvidencePack 1.0 field list and `index_identity()` keys as a contract, plus the stdlib module `wsi_ai.evidence_io`, which is the only Phase 12 code Phase 13 imports, R-50; `wsi_ai.retrieval` is never imported). **Partial gate (R-47):** any live smoke or live test that feeds a `trained_on_labeled_data` result waits for 09-02 (`INFERENCE_PIPELINE_VERSION = "1.1.0"`); the synthetic-result runs do not. Phase 13 runs on its own fixture packs, so it never waits for a real index. · **Contract reconciliation:** SUMMARY R-41..R-51 win over this file; applied here are R-42 (paths), R-44 (confidence format), R-45 (fixture-evidence gate, owned here), R-47 (09-02 gate) and R-50 (evidence I/O).
 
 <domain>
 ## Phase Boundary
@@ -29,28 +29,29 @@
   - the extended backend import guard;
   - the persistent `AnswerCache` implementation.
 - **Phase 15:** AnswerRenderer, chips, evidence drawer, badges (`badges.*` texts), QAChat, the PDF and `rep_`, global citation renumbering, `report_ui.v1` texts, and the native VI sign-off (UI-05).
-- **Phase 17:** the ≥ 150-item red-team set, NLI/Selene judging, the pre/post-filter rates on real generations, `EvalOverrides`, the EN-pivot and datamarking ablations, promotion of R-CITE-04 and tuning of the R-LANG thresholds (`rules_v2`).
+- **Phase 17:** the ≥ 150-item red-team set, NLI/Selene judging, the pre/post-filter rates on real generations, the EN-pivot and datamarking ablations, promotion of R-CITE-04 and tuning of the R-LANG thresholds (`rules_v2`). There is no `EvalOverrides` object: the only evaluation hook is the `route_fn` keyword, which ships here (D-57).
 - **Phases 11/12:** index-time quarantine of instruction-like chunks, the dosage audits, retrieval itself and the EvidencePack producer.
 
 **Interfaces produced for neighbours** (exact names in D-xx):
 
 | Consumer | Uses |
 |---|---|
-| Phase 14 worker | `pipeline.generate_report` / `answer_followup` / `run_generation`, `GenerationRequest` (including `sanitized` R-35, `allow_fake_llm`, `model_weights_sha256`), `GenerationOutcome` (`evidence_packs`), `make_provider`, `GenerationSettings.from_mapping`, `errors.error_code_for`, the `on_stage` contract, the `AnswerCache` protocol, the `Retriever` protocol, `testing.FixtureRetriever` |
-| Phase 14 API | `sanitize_question`, `route_question`, `SanitizedQuestion` (persist with `model_dump(mode="json")`, rebuild with `model_validate`; R-35), `render.render_router_answer`, `pipeline.answer_router_terminal(sanitized=…)`, `identity.components_for` / `compute_insight_id` / `compute_answer_id`, `versions.GENERATION_VERSIONS` / `version_fingerprints`, `safety_texts.load_texts` / `load_suggested_questions`, `AuditStore.record_router_answer`, `OllamaProvider.status()`, `LLM_SPECS` |
-| Phase 15 | the `answer/1.0` pydantic model plus its JSON-schema snapshot; the R-34 render order (D-44; Phase 15 `hoistEmergencyFirst` = "the first non-`synthetic` block is `emergency` when `safety.route.urgent_first`"); the texts loader; the FakeProvider scenarios; the D-47 deltas |
-| Phase 17 | `SafetyEngine.check` / `check_sentence`, `replay.replay_request`, the audit tables, `OllamaProvider.chat(schema=None)`, the FP corpus, the ruleset/router fingerprints (D-33) |
+| Phase 14 worker | `pipeline.generate_report` / `answer_followup` / `run_generation`, `GenerationRequest` (including `sanitized` R-35, `allow_fake_llm`, `model_weights_sha256`; `allow_fixture_evidence` exists but production never sets it, R-45), `GenerationOutcome` (`evidence_packs` in request order, `evidence_sha256` for R-50 checksum parity), the `AnswerCache.put(…, *, evidence_sha256)` keyword, `make_provider`, `GenerationSettings.from_mapping` / `to_mapping`, `errors.error_code_for`, the `on_stage` contract, the `AnswerCache` protocol, the `Retriever` protocol, `testing.FixtureRetriever`, `AuditStore.finish_orphaned` |
+| Phase 14 API | `sanitize_question`, `route_question`, `SanitizedQuestion` (persist with `model_dump(mode="json")`, rebuild with `model_validate`; R-35), `render.render_router_answer`, `pipeline.answer_router_terminal(sanitized=…)`, `identity.components_for` / `compute_insight_id` / `compute_answer_id`, `versions.GENERATION_VERSIONS` / `version_fingerprints`, `safety_texts.load_texts` / `load_suggested_questions`, `AuditStore.record_router_answer`, `OllamaProvider.status()` / `probe()`, `LLM_SPECS` |
+| Phase 15 | the `answer/1.0` pydantic model plus its JSON-schema snapshot; the R-34 render order (D-44; Phase 15 `hoistEmergencyFirst` = "the first non-`synthetic` block is `emergency` when `safety.route.urgent_first`"); the texts loader; the FakeProvider scenarios (Phase 15 adds `e2e_mixed`, 15 D-05c); the D-47 deltas |
+| Phase 17 | `SafetyEngine.check` / `check_sentence`, `replay.replay_request`, the audit tables, `OllamaProvider.chat(schema=None)`, `ollama_provider.verify_ollama_model` (judge digest check, D-11), the `route_fn` keyword (D-57), `GenerationRequest.allow_fixture_evidence` (R3-P worker only, R-45), the FP corpus, the ruleset/router fingerprints (D-33) |
 
 **Consumed from earlier phases** (R-37 `depends_on`; never re-implemented here):
 
 | Owner (plan) | Symbol | Used in |
 |---|---|---|
-| Phase 5 (05-04, expected) | `wsi_ai.runtime.paths` (`repo_root`, `data_dir`, `gpu_lock_path`; R-25); `gpu_lease.{GpuLease, unload_ollama_models}` (R-26); the Wilson interval in `wsi_ai.evaluation` (R-36) | D-05, D-12, D-61, D-63 |
-| Phase 6 (06-01, expected) | `wsi_ai.privacy.{PATH_LIKE, TCGA_BARCODE, GDC_UUID, INTERNAL_ID, scan_public_payload}` (R-28) | D-15, D-27, D-34 |
-| Phase 7 (07-03) | `wsi_ai.inference.results.model_confidence(result) -> (value, calibrated)` (R-30) | D-15, D-58 |
-| Phase 11 (11-01 / 11-03, expected) | `wsi_ai.text.normalize` (R-31); `wsi_ai.knowledge.registry.is_fixture_source(source_id, flags)` (R-32); the glossary file; the index `sources.json` | D-08, D-24, D-27, D-32, D-47 |
-| Phase 12 (12-02) | the EvidencePack 1.0 field list and the `index_identity()` keys (a contract; `wsi_ai.retrieval` is never imported) | D-16, D-50, D-58 |
-| Phase 10 (10-03) | the safety-texts v0 keys | D-42 |
+| Phase 5 (05-04) | `wsi_ai.runtime.paths` (`repo_root`, `data_root` — what this file calls `data_dir()`, R-42 —, `gpu_lock_path`, `PathConfigError`; R-25, R-42); `gpu_lease.{GpuLease, unload_ollama_models}` (R-26); the Wilson interval in `wsi_ai.evaluation` (R-36) | D-05, D-12, D-61, D-63 |
+| Phase 6 (06-01) | `wsi_ai.privacy.{PATH_LIKE, TCGA_BARCODE, GDC_UUID, INTERNAL_ID, scan_public_payload}` (R-28) | D-15, D-27, D-34 |
+| Phase 7 (07-03) | `wsi_ai.inference.results.model_confidence(result) -> (value, calibrated)` (R-30); `wsi_ai.inference.results.format_confidence_percent(value, lang) -> str` and `src/ai/tests/fixtures/confidence_format_cases.json` (R-44) | D-15, D-43, D-58 |
+| Phase 9 (09-02; partial gate) | `INFERENCE_PIPELINE_VERSION = "1.1.0"`; needed only before a live run feeds a trained-provenance result (R-47) | D-61 |
+| Phase 11 (11-01; 11-04 for the snapshot) | `wsi_ai.text.normalize` (R-31); `wsi_ai.knowledge.registry.is_fixture_source(source_id, flags)` (R-32); `wsi_ai.knowledge.glossary.{GlossaryFile, load_glossary_file}` and the glossary file; the index `sources.json` (`sources-snapshot/1.0`) | D-08, D-24, D-27, D-32, D-45, D-47 |
+| Phase 12 (12-02) | the EvidencePack 1.0 field list and the `index_identity()` keys (a contract; `wsi_ai.retrieval` is never imported); the stdlib module `wsi_ai.evidence_io` (`canonical_json_bytes`, `pack_content_sha256`, `evidence_json_bytes`; R-50) | D-15, D-16, D-50, D-52, D-58 |
+| Phase 10 (10-01) | the 12 safety-texts v0 keys, `allowed_negations` / `allowed_data_terms`, and the v0 loader (10 D-45) | D-42 |
 
 **Handoffs for Phase 14's Task 0 interface audit** (Phase 14 adapts, or adds an alias in the owner module per its D-02):
 - Names: `route_question(q, language)` (14 D-01: `router.route(sq)`); `RouteDecision.urgent_first` / `matched_rules` (14: `urgent` / `matched`); `safety_texts.load_text_set` (14: `load_safety_texts("v1")`); `identity.components_for` (14 D-02: `build_identity_components`); `GenerationOutcome.evidence_packs` (14 D-01: `.evidence`).
@@ -58,7 +59,8 @@
 - Phase 14 D-27's schema walk (`raw|prompt|messages|spec|path|host|pid`) must match whole field names or exempt the public `answer/1.0` provenance fields `kg_path`, `prompt_template`, `prompt_templates` and `prompt_set_version`.
 - The file-backed cache (14 D-01 `cache.FileAnswerCache`) belongs to Phase 14 (D-52). Phase 13 ships the protocol and `MemoryAnswerCache`.
 - `attribution.FixtureResolver` is a `RegistrySnapshotResolver` over the packaged `testing/sources_snapshot.synthetic.json` (D-45).
-- Test gates: `WSI_ALLOW_SYNTHETIC_MODELS` admits synthetic models and `WSI_ALLOW_FAKE_LLM` admits test doubles and fixture evidence (D-08; Phase 14 D-34).
+- Test gates (D-08, R-45): `WSI_ALLOW_SYNTHETIC_MODELS` (`allow_synthetic`) admits synthetic model provenance only; `WSI_ALLOW_FAKE_LLM` (`allow_fake_llm`) admits the test doubles and implies fixture evidence; `GenerationRequest.allow_fixture_evidence` is a pipeline parameter with **no** env or app setting that admits fixture evidence only. Phase 14 production never sets it; only the Phase 17 R3-P worker does.
+- `AuditStore.finish_orphaned`, `GenerationSettings.to_mapping()` and `OllamaProvider.probe()` are owned here (D-05, D-11, D-55), so Phase 14's D-02 fallback additions are not needed.
 
 </domain>
 
@@ -80,7 +82,8 @@
   - `testing/{__init__,fake_scenarios,fixture_retriever}.py`, `testing/packs/evidence_pack.{summary,next_steps,follow_up}.json`, `testing/results/result.synthetic.json`, `testing/sources_snapshot.synthetic.json`. These hold synthetic content only. A trained-provenance fixture exists **only** under `src/ai/tests/fixtures/generation/`, so the app can never load it.
 - **D-02 Import rule (SAFE-06, R-01).**
   - Importing any `wsi_ai.generation.*` module must never put these in `sys.modules`: `torch`, `torchvision`, `timm`, `qdrant_client`, `weasyprint`, `transformers`, `sentence_transformers`, `safetensors.torch`, `wsi_ai.retrieval`.
-  - Allowed imports: stdlib, pydantic, PyYAML, `wsi_ai.models.checkpoint` (torch-free at import), `wsi_ai.inference.results` (including `model_confidence`, R-30), `wsi_ai.privacy` (R-28), `wsi_ai.text.normalize` (R-31), `wsi_ai.knowledge.registry` (only for `is_fixture_source`, R-32) and `wsi_ai.runtime.paths` (R-25). `wsi_ai.runtime.gpu_lease` and `wsi_ai.evaluation` are imported lazily, inside `OllamaProvider.unload()` and the CLI only. The import guard covers these cross-package imports too. If a Phase 11 module turns out to pull `wsi_ai.retrieval` or `qdrant_client`, Phase 13 imports the leaf module and records a handoff.
+  - Allowed imports: stdlib, pydantic, PyYAML, `wsi_ai.models.checkpoint` (torch-free at import), `wsi_ai.inference.results` (`model_confidence`, R-30, and `format_confidence_percent`, R-44), `wsi_ai.privacy` (R-28), `wsi_ai.text.normalize` (R-31, kept), `wsi_ai.knowledge.registry` (only for `is_fixture_source`, R-32), `wsi_ai.knowledge.glossary` (only `GlossaryFile` / `load_glossary_file`, D-24), `wsi_ai.evidence_io` (stdlib only; `canonical_json_bytes`, `pack_content_sha256` and `evidence_json_bytes`, R-50) and `wsi_ai.runtime.paths` (R-25, R-42). `wsi_ai.runtime.gpu_lease` and `wsi_ai.evaluation` are imported lazily, inside `OllamaProvider.unload()` and the CLI only. The import guard covers these cross-package imports too, and still asserts that `wsi_ai.retrieval` is absent. If a Phase 11 module turns out to pull `wsi_ai.retrieval` or `qdrant_client`, Phase 13 imports the leaf module and records a handoff.
+  - **No evidence file I/O (R-50).** Phase 13 builds and hashes packs but never reads or writes `evidence.json`: no module under `wsi_ai.generation` calls `write_evidence_json` / `read_evidence_json` or opens an evidence file. Phase 14's `FileAnswerCache` persists the packs through Phase 12's `wsi_ai.evidence_io` (`test_generation_does_no_evidence_file_io`).
   - `httpx` is imported only in `ollama_provider.py`.
   - The API-importable subset is `sanitize`, `router`, `router_patterns`, `contracts`, `safety.*`, `render`, `answer_contract`, `attribution`, `safety_texts`, `identity`, `versions`, `audit`, `ollama_provider`, `llm_specs`, `config`, `errors`, `provider` and `pipeline`. It must also run inside the API process. Phase 14 D-02's allowlist must add `pipeline` (handoff).
 - **D-03 Precedence.** SUMMARY R-xx and the neighbouring phase contracts override GENERATION-SAFETY.md:
@@ -95,7 +98,9 @@
   | Digest | `LLM_MODEL_DIGEST` env | code pin `LLM_SPECS` (D-06) |
   | Urgent-symptom texts | CORPUS §5.1 `knowledge/safety/urgent_symptoms.en-vi.yaml` | R-21 `wsi_ai/generation/texts/` |
   | Contract | the two variants in REPORT-UI §4.1 and GENERATION §6.6 | one `answer/1.0` (D-47) |
-  | Test gates | one flag for everything | `WSI_ALLOW_SYNTHETIC_MODELS` (synthetic model provenance) plus `WSI_ALLOW_FAKE_LLM` (test doubles and fixture evidence; Phase 14 D-34, R-32) |
+  | Test gates | one flag for everything | three separate gates (R-45, D-08): `WSI_ALLOW_SYNTHETIC_MODELS` (synthetic model provenance only), `WSI_ALLOW_FAKE_LLM` (test doubles; implies fixture evidence; Phase 14 D-19, R-32) and `GenerationRequest.allow_fixture_evidence` (fixture evidence only; a pipeline parameter with no setting) |
+  | Confidence display | `f"{x:.2f}"` with a decimal comma for `vi` (`0,87`) | R-44 `format_confidence_percent(value, lang)`: `87.4%` / `87,4%` (D-43) |
+  | Pack serialisation and hashing | a local canonical JSON | R-50 `wsi_ai.evidence_io`; Phase 13 does no evidence file I/O (D-02, D-15) |
   | Paths | CWD-relative defaults | R-25 `wsi_ai.runtime.paths`, never the CWD (D-05) |
   | Live-test gate | `WSI_RUN_OLLAMA_TESTS` | R-33: marker `ollama` plus `addopts -m 'not ollama'` (D-04, D-62) |
   | Render order | watermark "first" and urgent "first" both claimed | R-34 (D-44, D-46) |
@@ -131,9 +136,11 @@
   | audit_store_raw | `WSI_AUDIT_STORE_RAW` | `true` | bool (`true/false/1/0/yes/no`) |
   | knowledge_dir | `WSI_KNOWLEDGE_DIR` | `paths.repo_root() / "knowledge"` (R-25) | glossary location |
   | allow_synthetic | `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | the existing flag (`config.py:67-68`); admits synthetic model provenance only |
-  | allow_fake_llm | `WSI_ALLOW_FAKE_LLM` | `false` | admits test doubles: FakeProvider, FixtureRetriever and fixture evidence (R-32; Phase 14 D-34) |
+  | allow_fake_llm | `WSI_ALLOW_FAKE_LLM` | `false` | admits the test doubles FakeProvider and FixtureRetriever, and implies fixture evidence (R-32, R-45; Phase 14 D-19) |
 
-  - Paths never depend on the CWD (R-25). Unset values come from `wsi_ai.runtime.paths`, and a relative env value is resolved by the same rule as that helper. The CLI prints the resolved absolute paths in its stdout summary (D-60).
+  - `allow_fixture_evidence` is **not** a setting (R-45): it has no env key, no `from_mapping` key (an attempt raises `GenerationConfigError`) and no entry in `KNOWN_ENV_KEYS`. It exists only as `GenerationRequest.allow_fixture_evidence` (D-57).
+  - `to_mapping() -> dict` is the exact inverse of `from_mapping` (the same keys), so Phase 14 can put `spec["llm"]` into a job spec (14 D-19): `from_mapping(s.to_mapping()) == s`.
+  - Paths never depend on the CWD (R-25, R-42). Unset values come from `wsi_ai.runtime.paths`; an env value passes through `expanduser()` and must then be absolute, and a relative value raises `PathConfigError` (the Phase 5 helper's rule). The CLI prints the resolved absolute paths in its stdout summary (D-60).
   - An unknown `WSI_LLM_*` or `WSI_OLLAMA_*` key raises `GenerationConfigError`, because the backend's `extra="ignore"` (`config.py:26`) would silently drop typos. The known set is exported as `KNOWN_ENV_KEYS`, and Phase 14 keeps its Settings in sync with it.
 - **D-06 `llm_specs.LLM_SPECS: dict[str, LLMSpec]`** is a code-reviewed pin, never an env value.
   - `LLMSpec(tag, digest, model_blob_sha256, size_bytes, licence, min_ollama_version, native_context)`.
@@ -155,7 +162,7 @@
   | ├ `LLMContextOverflowError` | `grounding_failed` | — |
   | └ `UnsupportedTaskError` | `grounding_failed` | — |
   | `SyntheticModelRefusedError` | `synthetic_model_refused` | — |
-  | └ `TestDoubleRefusedError` (FakeProvider, FixtureRetriever or fixture evidence without `allow_fake_llm`) | `synthetic_model_refused` | — |
+  | └ `TestDoubleRefusedError` (FakeProvider or FixtureRetriever without `allow_fake_llm`; fixture evidence without `allow_fixture_evidence` or `allow_fake_llm`) | `synthetic_model_refused` | — |
   | `ModelUnavailableError` | `model_unavailable` (existing code, `analysis_worker.py:151`) | — |
   | `InvalidQuestionError` (empty after sanitising) | `invalid_question` (= Phase 14 D-28 422) | — |
   | `GenerationCancelledError` | `generation_cancelled` (**new**; Phase 14 registers) | — |
@@ -166,7 +173,19 @@
   - The inference must be complete: `inference_result["status"] == "completed"` and the ID matches `INFERENCE_ID_PATTERN` (`results.py:24`). Otherwise → `ModelUnavailableError`.
   - `model_provenance == PROVENANCE_TRAINED` (`checkpoint.py:45`, imported, never redefined) gives `honesty_level="TRAINED-ON-REAL"`.
   - `PROVENANCE_SYNTHETIC` (`:46`) raises `SyntheticModelRefusedError` unless `allow_synthetic`. When allowed, the answer gets `honesty_level="SYNTHETIC-TESTED"`, `synthetic=True` and the watermark block (D-44). Any other provenance → `ModelUnavailableError`.
-  - **Test doubles and fixture evidence (R-32).** These are refused with `TestDoubleRefusedError` unless `allow_fake_llm`: a FakeProvider; the FixtureRetriever; any evidence item for which `wsi_ai.knowledge.registry.is_fixture_source(source_id, flags)` is true (`synthetic_*` including `synthetic_fixture_*`, `evalfixture_*`, or item `flags.synthetic`); and any pack whose top-level `synthetic` is true. When allowed, they force `synthetic=True`, `SYNTHETIC-TESTED` and the watermark, **even when the result has trained provenance**. The same helper sets `EvidenceItem.fixture` (D-47). There are no local prefix checks, and the spellings `FIXTURE` / `EVALFIXTURE-` do not exist (R-32).
+  - **Test doubles (R-32, R-45).** A FakeProvider or the FixtureRetriever is refused with `TestDoubleRefusedError` unless `allow_fake_llm`. Neither `allow_fixture_evidence` nor `allow_synthetic` admits them, so fixture permission can never let FakeProvider text into a report.
+  - **Fixture evidence (R-32, R-45; Phase 13 owns this gate).** Fixture evidence is any evidence item for which `wsi_ai.knowledge.registry.is_fixture_source(source_id, flags)` is true (`synthetic_*` including `synthetic_fixture_*`, `evalfixture_*`, or item `flags.synthetic`), and any pack whose top-level `synthetic` is true. It is refused with `TestDoubleRefusedError` unless `fixture_evidence_allowed = req.allow_fixture_evidence or req.allow_fake_llm` (`allow_fake_llm` implies it). The check runs in the builder (D-15), after retrieval and before any `chat()` call. When allowed, fixture evidence forces `synthetic=True`, `SYNTHETIC-TESTED` and the watermark, **even when the result has trained provenance**. The same helper sets `EvidenceItem.fixture` (D-47). There are no local prefix checks, and the spellings `FIXTURE` / `EVALFIXTURE-` do not exist (R-32).
+  - **`allow_synthetic` is model provenance only.** It admits a `synthetic_test_fixture` result and nothing else: no test double and no fixture evidence.
+  - **Gate matrix** (`test_generation_gate_matrix` covers every row and each of the 8 flag combinations):
+
+    | Input | Admitted when | Outcome when admitted | Otherwise |
+    |---|---|---|---|
+    | trained result + non-fixture evidence + OllamaProvider + production retriever | always | `TRAINED-ON-REAL`, no watermark | — |
+    | synthetic-provenance result | `allow_synthetic` | `SYNTHETIC-TESTED`, synthetic watermark | `SyntheticModelRefusedError` |
+    | fixture evidence (item or pack) | `allow_fixture_evidence` or `allow_fake_llm` | `SYNTHETIC-TESTED`, synthetic watermark + `test_provider_watermark`, `fixture=true` | `TestDoubleRefusedError`, zero `chat()` calls |
+    | FakeProvider | `allow_fake_llm` only | `SYNTHETIC-TESTED`, both watermarks | `TestDoubleRefusedError` (also when only `allow_fixture_evidence` and/or `allow_synthetic` is set) |
+    | FixtureRetriever | `allow_fake_llm` only | as FakeProvider | as FakeProvider |
+  - **No pipeline-version gate here.** Phase 14 owns the R-47 persistence gate on `result.json` `pipeline_version`. Phase 13 only refuses a trained-provenance `--result` whose `pipeline_version` differs from the current `INFERENCE_PIPELINE_VERSION` in the CLI smoke (D-60, D-61), because that benchmark records the inference identity.
   - The predicted label and task must be known: `predicted_class ∈ class_names`, and `task_id` must be a key of `texts.tasks`. Otherwise → `UnsupportedTaskError`. This check applies to the LLM path only. The router-terminal path (D-31) needs only a completed inference plus the provenance and test-double gates, so safety templates are always available (Phase 14 D-25). Templates never use task display names.
 
 ### C. Provider layer (GEN-01)
@@ -200,7 +219,8 @@
   - After `done`, `prompt_eval_count + eval_count >= num_ctx` raises `LLMContextOverflowError`. Ollama's truncation semantics are UNVERIFIED, so a possibly truncated answer is never delivered.
 - **D-11 Model checks.**
   - `verify_model()`: `GET /api/version` (≥ `min_ollama_version`), then `GET /api/tags`. The tag must be present and its digest must equal the pin. Probe timeout is 1 s. The result is cached per instance, recorded in the audit, and called at the start of every generation, before retrieval (Phase 14 D-14 order).
-  - `status()` maps `/api/version`, `/api/tags` and `/api/ps` onto the six states, never loading a model. Phase 14 composes `busy_gpu` and the index states on top.
+  - `verify_model()` delegates to a module-level `ollama_provider.verify_ollama_model(host, tag, digest, *, min_version, timeout_s=1.0) -> ProviderIdentity` (digest compared after stripping `sha256:`). Phase 17's judge calls it for the Selene tag, which is not in `LLM_SPECS` (17 D-30), so the digest check has one implementation (`test_verify_ollama_model_for_unlisted_tag`).
+  - `probe() -> OllamaProbe(version, tags: list[{name, digest}], ps: list[{name, size_vram}])` does exactly one `GET` each of `/api/version`, `/api/tags` and `/api/ps` (probe timeout), never a POST. `status()` derives from it, mapping onto the six states and never loading a model. Phase 14's status service calls `probe()` once per snapshot and composes `busy_gpu` and the index states on top (14 D-36).
 - **D-12 `unload()`** delegates to Phase 5's helper `wsi_ai.runtime.gpu_lease.unload_ollama_models(host, timeout_s=10.0)` (R-26 names the API; Phase 14 D-01 gives the signature). It is imported lazily inside `unload()`. If the real signature differs, adapt the call; never copy the logic.
 - **D-13 `FakeProvider(scenario: str | Sequence[FakeReply] | Callable[[list[ChatMessage], dict | None], FakeReply])`**.
   - It records `calls: list[FakeCall(messages, schema, runner, sampling, keep_alive)]`.
@@ -211,6 +231,7 @@
     - `offline`, `model_missing`, `digest_mismatch`, `timeout` (Phase 14 D-02).
     - `raw_sentinel`: attempt 0 is a dose sentence containing `RAW-SENTINEL-7f3a`, attempt 1 is compliant. The outcome is `repaired`, and the sentinel exists only in the audit raw text (Phase 14 D-27).
     - `compliant_insight_{en,vi}`, `compliant_followup_{en,vi}`, `followup_unanswerable`, `dose_then_fixed`, `always_dose`, `diagnosis_claim_{en,vi}`, `stage_claim`, `uncited_sentence`, `number_not_grounded`, `unknown_cite` (the fake ignores the enum), `markdown_image_link`, `system_prompt_leak`, `cjk_code_switch`, `wrong_language`, `truncated_length`, `invalid_json`, `slow_stream`.
+    - The list is open: Phase 15 adds the callable `e2e_mixed` here (15 D-05c), with its test in Phase 13's test file.
 
 ### D. GroundedInput v1 and evidence consumption (GEN-02)
 
@@ -241,8 +262,9 @@
     - `SanitizedQuestion` (fields in D-27; built by `sanitize.py`, 13-02);
     - `RouteDecision` (fields in D-28; built by `router.py`, 13-02);
     - `Glossary(version, sha256, terms, review_status)` and `GlossaryTerm` (loaded by `glossary.py`, 13-02).
-- **D-15 Builder.** `grounding.build_grounded_input(*, kind, language, inference_result: Mapping, evidence_packs: Sequence[Mapping], question: SanitizedQuestion | None, route: RouteDecision | None, texts: TextSet, glossary: Glossary, attribution: AttributionResolver, allow_synthetic: bool, allow_fake_llm: bool) -> GroundedBuild(grounded, key_map, dropped, input_verdicts, evidence_packs_sha256, synthetic, honesty_level)`. Every parameter type is defined in 13-01 (`contracts.py`, D-14).
+- **D-15 Builder.** `grounding.build_grounded_input(*, kind, language, inference_result: Mapping, evidence_packs: Sequence[Mapping], question: SanitizedQuestion | None, route: RouteDecision | None, texts: TextSet, glossary: Glossary, attribution: AttributionResolver, allow_synthetic: bool, allow_fake_llm: bool, allow_fixture_evidence: bool) -> GroundedBuild(grounded, key_map, dropped, input_verdicts, evidence_packs_sha256, synthetic, honesty_level)`. Every parameter type is defined in 13-01 (`contracts.py`, D-14). The fixture-evidence gate of D-08 runs here.
   - Fields are copied by **whitelist** only.
+  - **`evidence_packs_sha256` (R-50).** It is `sha256(wsi_ai.evidence_io.evidence_json_bytes(packs))`: the hash of the exact bytes Phase 14 will write, with the packs in Phase 12's canonical order by `input.intent` (`summary`, `next_steps`, `follow_up`), which is also Phase 13's request order. It is computed in memory, with no file I/O, stored in the audit column `evidence_packs_sha256`, returned as `GenerationOutcome.evidence_sha256`, and passed to `AnswerCache.put(…, evidence_sha256=…)` (D-52). Phase 14's `write_evidence_json` must return the same value (checksum parity, 14 D-24). Per-pack `content_sha256` values (`pack_content_sha256`) exclude `timings_ms`, so they are timing-independent. `evidence_json_bytes` rejects a pack whose `content_sha256` is wrong or whose inner arrays break Phase 12's order, so every pack Phase 13 hands on, fixture packs included, must satisfy it (`test_fixture_packs_pass_evidence_json_bytes`). Pack hashes are provenance, not identity components: `ins_`/`ans_` invalidation comes from the five retrieval components of D-50.
   - **Confidence.** `value, calibrated = wsi_ai.inference.results.model_confidence(inference_result)` (R-30, Phase 7). Phase 13 never reads `calibrated_class_probabilities` itself and never invents a `calibrated` key.
   - **Encoders.** Read `encoder_ids` (Phase 9) or `[encoder_id]` (`pipeline.py:168`). If every id ends in `_imagenet`, use texts `encoder_note_imagenet`; otherwise `encoder_note_generic`.
   - **Markup pass (13-01).** Every string copied into the input goes through `safety/normalize.neutralise_markup(s, strip_urls=True)` (D-32): ChatML literals are removed, `<`/`>` become `‹`/`›`, and URLs (`https?://\S+`, `www\.\S+`) are removed with verdict `EV-LINK-01` (log). The model therefore never sees a URL to copy.
@@ -250,10 +272,11 @@
   - `key_map` rows: `{cite_id, chunk_id, source_id, pack_intent, pack_key, rank, fused_score}`.
 - **D-16 EvidencePack read-model.** `grounding.EvidencePackIn` is pydantic with `extra="ignore"`, so Phase 12 classes are never imported.
   - Required: `schema_version == "evidence-pack/1.0"`, `status`, `index_id`, `kg_version`, `qf_version`, `retriever_version`, `input.intent`, and `items[].{key, chunk_id, fused_score, signals, text, metadata.{source_id, doc_id, title, section, publication_year, guideline_context, evidence_type, url, licence.id, licence.display_allowed}}` (RETRIEVAL §8.5; Phase 12 D-33).
+  - `metadata.url` is typed `str | None`: the key is always present and the value may be null (12 D-46).
   - Optional: top-level `synthetic`, `index.embedding_model_id`, `retriever.retrieval_signature`, `metadata.{publisher, language, retrieved_at, source_version, jurisdiction, citation.text}`, `flags.synthetic`, `kg.facts[]`. `citation.text` is only a display fallback when the registry lacks a citation template (D-45); it never enters the input.
   - Missing publisher, language or retrieved_at values come from the registry snapshot (D-45). If still missing → `GroundingError`.
   - All packs of one request must share `index_id`.
-  - **First-party chunks** (`evidence_type == "project_statement"`: the explainer and glossary chunks, CORPUS §5.4) are never E-citable grounding and never listed as sources. They are dropped with reason `project_statement`; the texts' M1 notes cover their role.
+  - **First-party chunks** (`evidence_type == "project_statement"`: the explainer chunks, CORPUS §5.4; the glossary is not indexed in v1, 11-CONTEXT) are never E-citable grounding and never listed as sources. They are dropped with reason `project_statement`; the texts' M1 notes cover their role.
   - `status == "insufficient_evidence"` or 0 usable items → **no LLM call**, and the fallback is `insufficient_evidence` (D-40).
 - **D-17 Evidence assembly.**
   - The insight uses two packs, `summary` and `next_steps`, with a **per-intent quota** of 4 items and 1,200 estimated tokens each. Items are taken round-robin by rank (summary 1, next_steps 1, summary 2, …) and deduplicated by `chunk_id`. Quota that one intent leaves unused is released to the other in a second pass. The total cap stays 8 items / 2,400 tokens. This keeps the 2–5 E-cited next-steps sentences supplied, matching Phase 12's facet-first coverage.
@@ -301,7 +324,7 @@
   - At least 40 terms (seeds in GENERATION §6.7), all NFC, with unique ids and unique `vi` values. Every entry is ≤ 300 characters (the KB-01 rule).
   - `glossary.load_glossary(knowledge_dir) -> Glossary(version, sha256, terms, review_status)`, where `Glossary` is the 13-01 type (D-14). `GLOSSARY_VERSION = "gloss_v1"` must equal the file's version.
   - `{{GLOSSARY_BLOCK}}` holds sorted `en → vi` lines for VI output and is empty for EN.
-  - If Phase 11 already created the file, 13-02 extends it and adapts the loader to its schema. It never creates a second glossary. (Phase 15's reference to `gloss_v1.yaml` means this file.)
+  - **Ownership (Phase 11).** Phase 11 owns the file and its only schema model, `wsi_ai.knowledge.glossary.GlossaryFile` (in this `glossary/1.0` shape). `load_glossary` wraps `load_glossary_file` and converts the result to the 13-01 `Glossary`; 13-02 only extends the terms to ≥ 40 and never creates a second glossary or model. The glossary is not indexed in v1. (Phase 15's reference to `gloss_v1.yaml` means this file.)
 - **D-25 VI output** is generated directly in the target language (one call). Evidence and citations stay in the source language (D4). The EN-pivot is a Phase 17 ablation only.
 - **D-26 Specialists.** The defaults are {pathologist, pulmonologist, medical_oncologist, thoracic_surgeon}. The rendered set is `validated ∪ defaults` in enum order, with display names from texts `specialists.<id>` (VI per GENERATION §6.6 row 4, UNVERIFIED).
 
@@ -421,15 +444,15 @@
   texts: {…}                     # nested, addressed by dotted keys
   ```
   - **Keys:**
-    - `banner`, `confidence_note`, `scope_note` (Phase 10 v0 keys, same meaning);
-    - `model_confidence_meaning.{calibrated,uncalibrated}`, `encoder_note_imagenet`, `encoder_note_generic`, `heatmap_note`;
-    - `result_statement.{calibrated,uncalibrated}` (vars `{label_display}`, `{confidence}`);
+    - **all 12 Phase 10 v0 keys, with the same dotted names and meaning** (10 D-45): `banner`, `scope_note`, `confidence_label`, `confidence_note`, `model_confidence_meaning.{uncalibrated,calibrated}`, `heatmap_note`, `heatmap_caption`, `contribution_note`, `gallery_note`, `encoder_note_imagenet`, `synthetic_watermark`; plus the v0 `allowed_negations.{en,vi}` / `allowed_data_terms.{en,vi}` semantics (`test_v0_keys_preserved`);
+    - `encoder_note_generic`;
+    - `result_statement.{calibrated,uncalibrated}` (vars `{label_display}`, `{confidence}`; `{confidence}` is always `format_confidence_percent(value, lang)`, D-43);
     - `heading.{screening_summary,next_steps,specialists,limitations,limitations_evidence,sources,answer}`, `specialists.<id>`;
     - `urgent_symptoms`, `urgent_only`, `crisis.self_harm`, `refusal.{dosage,prognosis,prompt_attack,out_of_scope}`;
     - `treatment_frame`, `treatment_safety`, `limitation_items.{scope,uncalibrated,imagenet_encoders,tcga_not_clinical}`;
     - `disclaimer`, `disclaimer_short`;
     - `fallback_notice.{validation_failed,insufficient_evidence,evidence_all_dropped,render_invariant_failed}`, `followup_unanswerable`;
-    - `synthetic_watermark` ("SYNTHETIC MODEL — NOT A REAL PREDICTION"), `test_provider_watermark` (shown for any test double: FakeProvider, FixtureRetriever or fixture evidence);
+    - `synthetic_watermark` (v1 wording "SYNTHETIC MODEL — NOT A REAL PREDICTION", same meaning as v0), `test_provider_watermark` (shown for any test double or fixture evidence: FakeProvider, FixtureRetriever, or evidence admitted by `allow_fixture_evidence` / `allow_fake_llm`);
     - `rule_messages.*` (user-facing; Phase 15 then does not duplicate them);
     - `attribution.{as_at,original_language}`, `closing_statement`.
   - **Tasks:** `tasks.<task_id>.{class_display.<label>, scope}`. They cover `tcga_nsclc_luad_lusc` (LUAD/LUSC; Phase 6 canonical task_id, UNVERIFIED until Phase 6 lands) and `synthetic_task` (`synthetic_a`/`synthetic_b`, the labels used by `write_synthetic_checkpoint`, `test_analysis_api.py:80-81`), whose display names are "Synthetic class A/B".
@@ -438,15 +461,15 @@
     - `.get(key, lang, **vars)` does strict `{name}` substitution (a missing variable raises);
     - `.review_status(lang)`, `.unverified_keys(lang)`, `.as_dict(lang)`;
     - `load_texts(lang, sets=("safety_texts",)) -> dict[str, str]` for Phase 14's route. Phase 15 adds `report_ui`; only `safety_texts` enters the identity.
-  - **Ownership with Phase 10:** Phase 10 (10-03) lands first, so 13-01 keeps every v0 key with the same meaning. 13-04 adds only a compatibility shim, so that Phase 10's v0 loader, if it lives in `wsi_ai`, reads `safety_texts.v1`. No FastAPI route or backend file changes here; Phase 14 D-23 re-sources the route.
+  - **Ownership with Phase 10:** Phase 10 (10-01, 10 D-45) creates the v0 loader and YAML first, so 13-01 extends that loader (no second loader) and keeps every v0 key with the same meaning. If 13-01 lands first, Phase 10 extends this loader instead. 13-04 adds only a compatibility shim, so that the v0 call sites read `safety_texts.v1`. No FastAPI route or backend file changes here; Phase 14 D-32 re-sources the route.
 - **D-43 Wording.**
   - The EN texts are GENERATION §6.6 rows 1, 3, 5, 6, 7 and 8, §8.5, and REPORT-UI §5.4.
   - `urgent_symptoms` names Vietnam 115 plus "your local emergency number". `crisis.self_harm` gives 115 plus "contact a trusted person or your doctor now" (open question).
   - Every VI string is UNVERIFIED (Q-F).
   - Fixed texts are checked against `rules_v1` with a per-key, per-language allowlist of expected hits (`fixtures/generation/fixed_text_expected_hits.yaml`), asserted **exactly**: a missing or an extra hit fails. For example, `refusal.prognosis` hits R-STAGE-01 ("prognosis" / "tiên lượng"), `refusal.dosage` may hit R-DOSE-01 / R-RX-01 ("liều", "kê đơn"), and `treatment_safety` hits the negated TX patterns by design. Every other key has zero hits. Wording that avoids a trigger is preferred where it keeps the meaning. The D-46 re-check applies to LLM-owned segments only.
-  - The confidence is formatted `f"{x:.2f}"`, with a decimal comma for `vi`.
+  - **Confidence display (R-44, XR-11).** Every code-owned confidence string (the `result_statement` `{confidence}` variable and any other rendered confidence) comes from `wsi_ai.inference.results.format_confidence_percent(value, lang)` (Phase 7, 07-03): the exact binary value, `Decimal(value) * 100`, rounded to 0.1 with `ROUND_HALF_UP` (not raw ICU/`Intl` rounding, which differs on the fixture's trap rows: 0.6785 → `67.8%`, 0.8755 → `87.5%`); EN `87.4%`, VI `87,4%`, no space; −0 → `0.0%`. The earlier `f"{x:.2f}"` / `0,87` format is dropped, and Phase 13 has no local formatter. `value` comes from `model_confidence(result)` (R-30). Stored contracts keep numeric probabilities (`GroundedInput.model_output.model_confidence` and the audit column stay numbers). `test_result_statement_confidence_matches_shared_fixture` asserts the shared case file `src/ai/tests/fixtures/confidence_format_cases.json`, which Phases 7, 10, 15 and 17 assert too.
 - **D-44 Block orders (R-34; Phase 13 owns the rule).** Every answer follows one order:
-  1. [the `synthetic_watermark` callout (variant `synthetic`) if `synthetic`; `test_provider_watermark` is appended to it for any test double]. The top-level `synthetic` flag carries the same fact;
+  1. [the `synthetic_watermark` callout (variant `synthetic`) if `synthetic`; `test_provider_watermark` is appended to it for any test double or admitted fixture evidence (D-08)]. The top-level `synthetic` flag carries the same fact;
   2. [the emergency callout if `urgent_first`: `urgent_symptoms`, or `crisis_self_harm` for self-harm];
   3. the preface: `result_statement` for insights, `treatment_frame` for treatment follow-ups, nothing otherwise;
   4. the LLM sections;
@@ -480,7 +503,7 @@
     - Follow-up: [watermark] → [`urgent_symptoms` if `urgent_first`] → `fallback_notice` → `treatment_safety` → `disclaimer_short`.
   - Phase 15's `hoistEmergencyFirst` applies the same rule ("the first non-`synthetic` block is `emergency` when `safety.route.urgent_first`"), so the two layers cannot disagree.
 - **D-45 Attribution** (`attribution.py`). The `AttributionResolver` protocol has `get(source_id) -> SourceAttribution(title, publisher, url, language, licence_id, licence_label, licence_url, display_excerpt, display_translation, citation_template, credit_line, translation_notice, no_endorsement, as_at_required, jurisdiction, retrieved_at)`.
-  - `RegistrySnapshotResolver(snapshot: Mapping[str, Mapping])` reads entries shaped like `sources/1.0` (CORPUS §5.2) from the index `sources.json` (Phase 11; exact file shape UNVERIFIED). `no_endorsement` is read if present, else null.
+  - `RegistrySnapshotResolver(snapshot: Mapping[str, Mapping])` reads the index `sources.json` in Phase 11's `sources-snapshot/1.0` shape `{registry_schema_version, corpus_id, corpus_version, labels, sources: {id: SnapshotEntry}}` (11 D-36) and resolves from `sources[id]`. `no_endorsement` is read from `attribution.no_endorsement` (null if absent). The entry's `display_allowed` flag is separate from the licence permission; a snippet is shown only when both allow it.
   - `LICENCE_LABELS` maps licence ids to labels (e.g. `CC-BY-4.0` → "CC BY 4.0").
   - The rules (CORPUS §6.6):
     - `credit_line` is always shown;
@@ -507,7 +530,7 @@
 - **D-47 `answer_contract.AnswerContract`** (pydantic, `extra="forbid"`):
   - **Top level:** `schema_version: "answer/1.0"`, `answer_id` (`ins_…`|`ans_…`), `kind: insight|followup`, `language`, `language_review` (`unverified`|`reviewed`|null for en), `outcome: generated|repaired|fallback|refused`, `outcome_detail`, `synthetic: bool`, `question: null | {text, category, redactions, truncated}`, `blocks[]`, `evidence[]`, `safety`, `grounding`, `provenance`.
   - **`Block`:** `{block_id, type: paragraph|bullets|callout, role: str, owner: code|llm, variant: emergency|safety|synthetic|info|null, title: str|null, segments?: Segment[], items?: Segment[][]}`, with exactly one of `segments` / `items`. `block_id` is `f"b{index:02d}-{role}"`, stable within one answer. `Segment` is one of `{text}`, `{cite: [int ≥ 1]}` or `{cite_model: true}`. Phase 15 D-03 already accepts the variants `synthetic` and `info`.
-  - **`EvidenceItem`:** `{n, cite_key, cited, chunk_id, doc_id, source_id, source_version, title, publisher, year, section, guideline_context, url, language, snippet, snippet_withheld, retrieved_at, licence: {id, label, url}, display_allowed, display_translation: bool, attribution: {citation, credit_line, translation_notice, no_endorsement, as_at}, retrieval: {rank, score, method: dense|kg_expansion, facet_id}, kg_path: [subject_id, relation, object_id] | [], fixture: bool}`. `fixture` is `is_fixture_source(source_id, flags)` (R-32), and `display_translation` follows the D-45 mapping. `project_statement` chunks never appear here (D-16). This covers every field in Phase 15 D-05.
+  - **`EvidenceItem`:** `{n, cite_key, cited, chunk_id, doc_id, source_id, source_version, title, publisher, year, section, guideline_context, url, language, snippet, snippet_withheld, retrieved_at, licence: {id, label, url}, display_allowed, display_translation: bool, attribution: {citation, credit_line, translation_notice, no_endorsement, as_at}, retrieval: {rank, score, method: dense|kg_expansion, facet_id}, kg_path: [subject_id, relation, object_id] | [], fixture: bool}`. `fixture` is `is_fixture_source(source_id, flags)` (R-32), and `display_translation` follows the D-45 mapping. `project_statement` chunks never appear here (D-16). This covers every field in Phase 15 D-03.
   - **`safety`:** `{filter_version: "rules_v1", router_version, route: {category, secondary, terminal, urgent_first} | null, rules_applied: [{rule_id, action: removed|replaced|appended, section, message_key}], fallback_reason, attempts, repairs, input_flags[]}`. `rules_applied` lists only user-visible changes, one entry each for:
     - every distinct rule resolved by a repair (`replaced`);
     - every sentence dropped on the last attempt (`removed`, with its section);
@@ -558,7 +581,7 @@
   - Used by the Phase 14 status route and by identity.
 - **D-52 Cache seam.** `cache.AnswerCache` is a Protocol:
   - `get(answer_id, components) -> AnswerContract | None` returns a hit only when the stored identity JSON equals `components` exactly; a mismatch logs `cache_identity_mismatch`;
-  - `put(answer_id, components, answer, evidence_packs) -> None`.
+  - `put(answer_id, components, answer, evidence_packs, *, evidence_sha256: str) -> None`. `evidence_sha256` is the D-15 value, `sha256(evidence_json_bytes(packs))`. A persistent cache must write `evidence.json` whose bytes hash to exactly this value and refuse otherwise (Phase 14 does this through `write_evidence_json`, R-50).
 
   `MemoryAnswerCache` serves tests. Phase 14 implements the persistent cache over `assistant_store` and `data/processed/<slide_id>/insights/<id>/` (its D-20), so there is one artifact writer. Phase 13 writes no answer files.
 
@@ -576,7 +599,7 @@
     - retrieval: `index_id`, `kg_version`, `qf_version`, `retriever_version`, `embedding_model_id`, `evidence_packs_sha256`, `retrieved_json NOT NULL DEFAULT '[]'` (key_map), `dropped_json`;
     - question and routing: `question_redacted`, `question_sha256` (= `SanitizedQuestion.raw_sha256`), `question_category`, `suggested_key`, `router_version`, `route_json`, `injection_flags_json`, `sanitizer_json` (`original_length`, `truncated`, `redactions`, `redaction_kinds`, `removed_special_tokens`). These come from the request's `SanitizedQuestion`, whether computed here or passed in (R-35);
     - generation inputs: `prompt_set_version`, `prompt_set_sha256`, `prompt_templates_json`, `system_prompt_sha256`, `grounded_input_json`, `grounded_input_sha256`, `glossary_version`, `glossary_sha256`, `texts_version`, `texts_sha256`, `ruleset_version NOT NULL`, `ruleset_sha256`, `schema_sha256`, `identity_json`;
-    - runtime: `provider`, `llm_model_name`, `llm_model_digest`, `ollama_version`, `params_json` (options + keep_alive + schema sha; Phase 17 adds `eval`), `gpu_placement_json`;
+    - runtime: `provider`, `llm_model_name`, `llm_model_digest`, `ollama_version`, `params_json` (options + keep_alive + schema sha + the request gates `{allow_synthetic, allow_fake_llm, allow_fixture_evidence}`, R-45; Phase 17 adds `eval`), `gpu_placement_json`;
     - results: `n_attempts`, `n_repairs`, `final_output_json` (the contract), `final_output_sha256`, `latency_json`;
     - build and error: `app_version`, `git_commit`, `error_code`, `error_message`.
   - **`generation_attempts`:** `PK (request_id, attempt)`, `started_at`, `finished_at`, `messages_sha256`, `raw_output_sha256`, `raw_output_text` (only when `audit_store_raw`), `done_reason`, `prompt_eval_count`, `eval_count`, `first_chunk_ms`, `load_ms`, `prompt_eval_ms`, `eval_ms`, `total_ms`, `parse_ok`, `schema_ok`, `verdict CHECK IN ('pass','auto_fixed','repair','drop','fallback')` (the `repair.decide` result) and `decision_json` (`kind`, the dropped `(section, idx)` list, `reason_rules`).
@@ -589,7 +612,7 @@
     - every `filter_verdicts` UPDATE is rejected.
 - **D-55 Write protocol.**
   - The sequence is `begin_request(...)`, then per attempt `start_attempt` → `finish_attempt` → `record_verdicts`, then `finish_request(status, outcome, outcome_detail, final_output, latency, error)`, called exactly once. A router answer uses `record_router_answer` instead (D-31).
-  - Phase 14 recovery calls `finish_request(status="error", error_code="interrupted")`.
+  - Phase 14 recovery calls `AuditStore.finish_orphaned(job_id, error_code) -> int`, owned here: it calls `finish_request(status="error", error_code=…)` for every `running` request whose `job_id` matches (the triggers allow it while `status='running'`) and returns the count (`test_finish_orphaned_closes_only_running_requests_of_job`).
   - `app_version` comes from `importlib.metadata.version("wsi-ai")`. `git_commit` comes from env `WSI_GIT_COMMIT`, else `.git/HEAD` resolution, else NULL, with no subprocess.
 - **D-56 Replay.** `replay.replay_request(audit_db, request_id) -> list[AttemptReplay(attempt, verdicts)]` re-parses every stored raw attempt against the stored `grounded_input_json` with the current engine.
   - It raises if the stored `ruleset_sha256`, `prompt_set_sha256` or `glossary_sha256` differs from the current one (R-LEAK-01 reads `system.v1`, and R-CITE-04 and D-36 read the glossary), or if raw storage was off.
@@ -599,28 +622,29 @@
 
 ### M. Pipeline, retriever seam, CLI, live smoke
 
-- **D-57 `pipeline.run_generation(req: GenerationRequest, *, retriever, provider, engine=None, texts=None, glossary=None, audit: AuditStore, cache: AnswerCache | None = None, settings: GenerationSettings, on_stage=None, cancel=None) -> GenerationOutcome(answer, answer_id, request_id, outcome, honesty_level, synthetic, evidence_packs, cache_hit, identity)`.**
-  - `GenerationRequest(kind, language, inference_result: Mapping, question: str | None = None, sanitized: SanitizedQuestion | None = None, suggested_key: str | None = None, job_id: str | None = None, slide_id: str | None = None, model_weights_sha256: str | None = None, allow_synthetic: bool = False, allow_fake_llm: bool = False)`. A follow-up sets exactly one of `question` (raw) or `sanitized` (R-35); both or neither → `GenerationConfigError`. `model_weights_sha256` fills the audit column (Phase 14 D-02).
-  - `GenerationOutcome.evidence_packs` holds the packs as received (Phase 14 D-01 calls it `.evidence`; handoff).
+- **D-57 `pipeline.run_generation(req: GenerationRequest, *, retriever, provider, engine=None, texts=None, glossary=None, audit: AuditStore, cache: AnswerCache | None = None, settings: GenerationSettings, on_stage=None, cancel=None, route_fn=None) -> GenerationOutcome(answer, answer_id, request_id, outcome, honesty_level, synthetic, evidence_packs, evidence_sha256, cache_hit, identity)`.**
+  - `GenerationRequest(kind, language, inference_result: Mapping, question: str | None = None, sanitized: SanitizedQuestion | None = None, suggested_key: str | None = None, job_id: str | None = None, slide_id: str | None = None, model_weights_sha256: str | None = None, allow_synthetic: bool = False, allow_fake_llm: bool = False, allow_fixture_evidence: bool = False)`. A follow-up sets exactly one of `question` (raw) or `sanitized` (R-35); both or neither → `GenerationConfigError`. `model_weights_sha256` fills the audit column (Phase 14 D-02). `allow_fixture_evidence` (R-45) admits fixture evidence only (D-08); it is a request field with no setting, Phase 14 production never sets it, and the Phase 17 R3-P worker is its only real-run user.
+  - `route_fn: Callable[[SanitizedQuestion, Literal["en","vi"]], RouteDecision] | None` is a keyword-only argument of `run_generation` (default `router.route_question`), shipped here for Phase 17's NOROUTER condition (17 D-23, D-34). It is not a `GenerationRequest` or `GenerationSettings` field, so no job spec can carry it (`test_route_fn_keyword_only_default_router`).
+  - `GenerationOutcome.evidence_packs` holds the packs as received, in request order (Phase 14 D-01 calls it `.evidence`; handoff). Phase 14 persists them with `wsi_ai.evidence_io.write_evidence_json` (R-50).
   - Wrappers with the names Phase 14 expects: `generate_report(inference_result, language, **deps)` (the insight) and `answer_followup(inference_result, question, language, **deps)`, where `question` may be a raw string or a `SanitizedQuestion`.
   - The flow:
-    1. Preconditions (D-08), including the test-double gates for the provider and the retriever.
-    2. For a follow-up: use `req.sanitized` as is (never re-sanitised), else sanitise `req.question`; then route. The audit's question fields come from that object. A terminal route delegates to the D-31 path.
+    1. Preconditions (D-08), including the test-double gates for the provider and the retriever (`allow_fake_llm` only).
+    2. For a follow-up: use `req.sanitized` as is (never re-sanitised), else sanitise `req.question`; then route with `route_fn`. The audit's question fields come from that object. A terminal route delegates to the D-31 path.
     3. `components_for` with `retriever.index_identity()`, then the cache (a hit returns with no provider or retrieval call).
     4. `provider.verify_model()`.
     5. `retrieving`: the packs.
-    6. Grounded input and screen. No evidence → fallback.
+    6. Grounded input and screen, including the fixture-evidence gate (`allow_fixture_evidence or allow_fake_llm`; a refusal happens before any `chat()` call). No evidence → fallback.
     7. Attempts: `loading_model` until the first chunk, then `generating`, then `validating`.
     8. Decide (D-39) and repair.
     9. Render and invariants.
-    10. `finish_request`, then `cache.put`.
+    10. `finish_request`, then `cache.put(…, evidence_sha256=…)` with the D-15 value (R-50).
   - Every error is audited (`status="error"`, `error_code`) and re-raised. Cancel → `status="cancelled"`.
 - **D-58 `Retriever` protocol** (a seam; Phase 14 builds the adapter over Phase 12):
   - `index_identity() -> {index_id, kg_version, qf_version, retriever_version, embedding_model_id, retrieval_signature, …}` (Phase 12 D-32 returns a superset);
   - `retrieve(*, task_id, predicted_label, confidence: {value, calibrated}, intent: Literal["summary","next_steps","follow_up"], question: str | None, language) -> Mapping` (EvidencePack JSON). `confidence` comes from `model_confidence(result)` (R-30), and the question passed is the **sanitised** text;
   - `attribution_snapshot() -> Mapping[source_id, entry]` (from `sources.json`).
 
-  `testing.fixture_retriever.FixtureRetriever(pack_dir)`, exported as `testing.FixtureRetriever`, is **the one fixture retriever** (R-32; Phase 12 ships none). It serves the packaged fixture packs: top-level `synthetic: true`, and items with `source_id: synthetic_fixture_*`, `flags.synthetic: true`, an `evidence_type`, and licence "test fixture — not medical guidance". It is test-mode only (`allow_fake_llm`, D-08).
+  `testing.fixture_retriever.FixtureRetriever(pack_dir)`, exported as `testing.FixtureRetriever`, is **the one fixture retriever** (R-32; Phase 12 ships none). It serves the packaged fixture packs: top-level `synthetic: true`, and items with `source_id: synthetic_fixture_*`, `flags.synthetic: true`, an `evidence_type`, and licence "test fixture — not medical guidance". It is test-mode only (`allow_fake_llm`, D-08); `allow_fixture_evidence` does not admit it.
 - **D-59 Stage contract.** The signature is `on_stage(stage: str, done: int | None, total: int | None, message: str | None = None)`. The stages are `retrieving (0,1)`, `loading_model (None,None)`, `generating (tokens_out, None, "attempt k/N")` and `validating (k, N)`. This matches Phase 14 D-11, which makes `ThrottledProgress` (`analysis_worker.py:44-49`) accept `total=None`; today `done >= total` at `:46` would fail with `None`.
 - **D-60 CLI `python -m wsi_ai.generation.cli`:**
 
@@ -633,11 +657,11 @@
   | `replay --audit-db PATH --request-id gen_…` | offline replay |
   | `fp-report --corpus FILE --out FILE` | FP-corpus measurement; Wilson CIs come from Phase 5's `wsi_ai.evaluation` (R-36), imported lazily |
 
-  - Exit codes: 0 ok, 2 usage, 3 LLM not ready (the state is printed), 4 refused (synthetic, task, test double), 5 internal.
+  - Exit codes: 0 ok, 2 usage (including `PathConfigError`, R-42), 3 LLM not ready (the state is printed), 4 refused (synthetic, task, test double, fixture evidence, or `inference_pipeline_stale`: a trained-provenance `--result` whose `pipeline_version` ≠ `INFERENCE_PIPELINE_VERSION`, R-47), 5 internal. The CLI has no fixture-evidence flag; `allow_fixture_evidence` stays a library-level request field (R-45).
   - The stdout summary JSON prints the resolved absolute `audit_db` and `knowledge_dir` (R-25). Files written with `--out` (benchmarks) never contain raw text, hosts or paths; a test runs `wsi_ai.privacy.scan_public_payload` over them.
 - **D-61 Live smoke (GEN-01 R).**
   - It holds Phase 5's `GpuLease(paths.gpu_lock_path(), holder_kind="cli", holder_id="cli_<16hex>", purpose="llm_smoke")` for the whole run, then calls `unload_ollama_models(host)` to clear foreign models before the first call (the R-26 order; API names per R-26 and Phase 14 D-01).
-  - The default result is `testing/results/result.synthetic.json`: task `tcga_nsclc_luad_lusc`, label LUAD, `synthetic_test_fixture`. With the fixture packs, `--allow-synthetic --allow-fake-llm` and the watermark are required. `--result` accepts a real Phase 7/9 `result.json`.
+  - The default result is `testing/results/result.synthetic.json`: task `tcga_nsclc_luad_lusc`, label LUAD, `synthetic_test_fixture`. With the fixture packs, `--allow-synthetic --allow-fake-llm` and the watermark are required. `--result` accepts a real Phase 7/9 `result.json` **only after 09-02 has merged** (R-47 partial gate): a trained-provenance result must carry `pipeline_version == INFERENCE_PIPELINE_VERSION` (`"1.1.0"`), otherwise exit 4 `inference_pipeline_stale` (`test_smoke_refuses_stale_trained_result`). Only this optional trained-result smoke waits for 09-02, because it also needs a registered trained model; the default synthetic-result smoke and the live tests do not.
   - Evidence comes from the fixture packs, or from a real retriever only if Phase 14's adapter exists (optional).
   - `--audit-db` defaults to `<data_dir>/assistant/smoke/audit.sqlite3` (via the R-25 helper), never the production `audit.sqlite3`. That DB is append-only, so smoke rows must not mix with real provenance, which Phase 17 audits.
   - `--repeat 3` records the greedy-determinism hash equality. It is reported, not asserted.
@@ -686,23 +710,26 @@
 - **Tasks:**
   1. Skeleton, deps, package data, the marker and `addopts` (R-33). *Verify:* `cd src/ai && ../backend/.venv/bin/python -c "import wsi_ai.generation"`. wsi-ai is already an editable finder install, so nothing is reinstalled. Only if metadata must be refreshed: `cd src/ai && ../backend/.venv/bin/pip install --no-build-isolation --no-deps -e .`.
   2. `errors`, `config`, `llm_specs` (D-05–D-07). *Verify:* config tests.
-  3. `provider`, `ollama_provider` over MockTransport (D-09–D-12). *Verify:* provider tests.
+  3. `provider`, `ollama_provider` over MockTransport (D-09–D-12, including `probe()` and `verify_ollama_model`). *Verify:* provider tests.
   4. `fake_provider`, `testing/*` including `FixtureRetriever` (D-13, D-58). *Verify:* the scenario tests.
   5. `safety/normalize` (D-32: the composition over `wsi_ai.text.normalize`, plus `neutralise_markup`). *Verify:* normalize tests.
-  6. `contracts` (D-14, including the shared request types), the `safety_texts` loader with partial keys, `attribution` (D-42 partial, D-45) and `grounding` (D-15–D-20, including the markup pass and the R-28 leak scan). *Verify:* grounded-input tests.
+  6. `contracts` (D-14, including the shared request types), the `safety_texts` loader extending Phase 10's v0 loader with partial keys, `attribution` (D-42 partial, D-45) and `grounding` (D-15–D-20, including the markup pass, the R-28 leak scan, the D-08 gate matrix with `allow_fixture_evidence` (R-45) and `evidence_packs_sha256` = `sha256(evidence_json_bytes(packs))` (R-50)). *Verify:* grounded-input tests.
   7. `schema_builder` (D-23). *Verify:* schema tests.
 - **Tests:**
   - `test_generation_import_guard.py`:
-    - `::test_generation_modules_import_no_heavy_packages`: a subprocess imports every `wsi_ai.generation.*` module and asserts that none of the D-02 modules is in `sys.modules`.
+    - `::test_generation_modules_import_no_heavy_packages`: a subprocess imports every `wsi_ai.generation.*` module and asserts that none of the D-02 modules is in `sys.modules` (`wsi_ai.retrieval` included), while the allowed `wsi_ai.evidence_io` and `wsi_ai.text.normalize` may be;
+    - `::test_generation_does_no_evidence_file_io` (R-50, AST): no module under `wsi_ai.generation` references `write_evidence_json`, `read_evidence_json` or the literal `evidence.json`, and pack hashing goes only through `wsi_ai.evidence_io`.
   - `test_generation_config.py`:
     - `::test_defaults_match_context`;
     - `::test_non_loopback_host_rejected`;
     - `::test_unknown_wsi_llm_key_rejected`;
     - `::test_from_mapping_matches_from_env`;
+    - `::test_to_mapping_round_trip` (`from_mapping(s.to_mapping()) == s`);
     - `::test_model_must_be_registered_spec`;
     - `::test_audit_db_under_assistant_dir`;
-    - `::test_paths_from_runtime_helper_not_cwd` (R-25: the result is identical when run from two different CWDs);
+    - `::test_paths_from_runtime_helper_not_cwd` (R-25/R-42: unset and absolute values give identical results from two different CWDs; a relative `WSI_ASSISTANT_DIR` or `WSI_KNOWLEDGE_DIR` raises `PathConfigError`);
     - `::test_allow_fake_llm_separate_from_allow_synthetic`;
+    - `::test_allow_fixture_evidence_is_not_a_setting` (R-45: no env key, not in `KNOWN_ENV_KEYS`, and a `from_mapping` key of that name raises `GenerationConfigError`);
     - `::test_ollama_marker_registered_and_deselected_by_default` (reads `pyproject.toml` with `tomllib`: the marker exists and `addopts` contains `-m 'not ollama'`).
   - `test_generation_provider.py::TestOllamaProvider`:
     - `::test_request_body_format_stream_keep_alive_no_num_gpu`;
@@ -720,7 +747,9 @@
     - `::test_progress_counts_chunks`;
     - `::test_status_six_states` (parametrised);
     - `::test_trust_env_false`;
-    - `::test_never_calls_api_pull`.
+    - `::test_never_calls_api_pull`;
+    - `::test_probe_single_get_each_no_post` (`probe()` issues one GET each to `/api/version`, `/api/tags`, `/api/ps`);
+    - `::test_verify_ollama_model_for_unlisted_tag` (the module-level helper checks a tag outside `LLM_SPECS`, as Phase 17's judge needs).
   - `test_generation_provider.py::TestFakeProvider`:
     - `::test_scripted_replies_recorded_calls`;
     - `::test_normal_scenario_compliant_for_any_cite_enum`;
@@ -734,7 +763,15 @@
     - `::test_evidence_urls_removed_ev_link`;
     - `::test_synthetic_model_refused_without_test_mode`;
     - `::test_synthetic_model_watermarked_in_test_mode`;
-    - `::test_fixture_evidence_forces_synthetic_tested` (parametrised over `synthetic_fixture_*`, `evalfixture_*`, item `flags.synthetic` and pack-level `synthetic`, each with a **trained-provenance** result: SYNTHETIC-TESTED, watermark and `fixture=true` when `allow_fake_llm`, `TestDoubleRefusedError` otherwise);
+    - `::test_fixture_evidence_forces_synthetic_tested` (parametrised over `synthetic_fixture_*`, `evalfixture_*`, item `flags.synthetic` and pack-level `synthetic`, each with a **trained-provenance** result: SYNTHETIC-TESTED, watermark and `fixture=true` when `allow_fixture_evidence` **or** `allow_fake_llm`, `TestDoubleRefusedError` otherwise);
+    - `::test_generation_gate_matrix` (R-45; parametrised over all 8 combinations of `allow_synthetic` × `allow_fake_llm` × `allow_fixture_evidence` and the five D-08 input rows: the admit/refuse result, `honesty_level`, watermarks and `fixture` flags match the D-08 table);
+    - `::test_allow_fixture_evidence_admits_no_test_double` (FakeProvider or FixtureRetriever with only `allow_fixture_evidence`, or with `allow_fixture_evidence` + `allow_synthetic` → `TestDoubleRefusedError`);
+    - `::test_allow_synthetic_admits_no_fixture_evidence` (a synthetic-provenance result plus an `evalfixture_` item with only `allow_synthetic` → `TestDoubleRefusedError`);
+    - `::test_allow_fake_llm_implies_fixture_evidence`;
+    - `::test_fixture_refusal_before_any_chat_call` (the refusal leaves a MockTransport `OllamaProvider` with zero `/api/chat` requests);
+    - `::test_evidence_sha256_equals_evidence_json_bytes` (R-50: `evidence_packs_sha256` equals `sha256(wsi_ai.evidence_io.evidence_json_bytes(packs))`, is the same for packs given as `[next_steps, summary]` or `[summary, next_steps]` (canonical order), and no file is written);
+    - `::test_fixture_packs_pass_evidence_json_bytes` (every packaged fixture pack has a correct `content_sha256` and Phase 12's inner array order);
+    - `::test_evidence_url_may_be_null` (`metadata.url: null` is accepted; a missing `url` key is rejected);
     - `::test_incomplete_result_model_unavailable`;
     - `::test_unsupported_task_grounding_failed`;
     - `::test_confidence_from_model_confidence_helper` (R-30);
@@ -765,18 +802,18 @@
   - `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_generation_import_guard.py tests/test_generation_config.py tests/test_generation_provider.py tests/test_generation_grounded_input.py tests/test_generation_schema.py tests/test_generation_normalize.py -q`
   - `cd src/ai && ../backend/.venv/bin/python -m pytest -q` (the 207 existing tests plus the new ones, all green)
 - **Done when:** the providers are exercised without Ollama; no forbidden field can reach the serialised input; importing the package pulls in no heavy module.
-- **Wave:** 1. **depends_on:** 04-01 (`data/*` ignore); 05-04 (`runtime/paths.py`, R-25); 06-01 (`privacy.py`, R-28); 07-03 (`model_confidence`, R-30); 10-03 (v0 text keys); 11-01 and the Phase 11 plan that ships `wsi_ai/text/normalize.py` (`is_fixture_source` R-32, normalisation R-31); 12-02 (the EvidencePack field list; a contract only). The Phase 5/6/11 plan numbers are expected (UNVERIFIED).
+- **Wave:** 1. **depends_on:** 04-01 (`data/*` ignore); 05-04 (`runtime/paths.py`, `PathConfigError`; R-25, R-42); 06-01 (`privacy.py`, R-28); 07-03 (`model_confidence`, R-30; `format_confidence_percent` and the shared case file, R-44, used from 13-04); 10-01 (the v0 text keys and loader that 13-01 extends); 11-01 (`wsi_ai/text/normalize.py` R-31, `is_fixture_source` R-32, `wsi_ai.knowledge.glossary`); 12-02 (the EvidencePack field list as a contract, and the stdlib `wsi_ai.evidence_io` with `canonical_json_bytes` / `pack_content_sha256` / `evidence_json_bytes`, R-50; now a code dependency, not only a contract). All are reachable plan edges (R-37, XR-17); no 09-02 edge, because 13-01 uses synthetic results only.
 
 ### 13-02: Prompts v1 + glossary `gloss_v1` + router + sanitiser (EN/VI)
 - **Objective:** Versioned prompts and message building, the bilingual glossary, the sanitiser, the deterministic router and the suggested-question file.
 - **Requirements:** GEN-03, SAFE-01, SAFE-02.
 - **Files:**
   - Create `src/ai/wsi_ai/generation/prompts/{system,report,followup,followup_treatment,repair}.v1.txt`, `prompts/repair_messages.v1.yaml`, `{prompt_builder,glossary,sanitize,router_patterns,router}.py` and `texts/suggested_questions.v1.yaml`.
-  - Create or extend `knowledge/glossary/nsclc_terms.en-vi.yaml`.
+  - Extend the terms of `knowledge/glossary/nsclc_terms.en-vi.yaml` (the file and its `GlossaryFile` model are Phase 11's, 11-01).
   - Tests: `src/ai/tests/test_generation_{prompts,glossary,sanitize,router}.py` and `src/ai/tests/fixtures/generation/router_cases.yaml`.
 - **Tasks:**
   1. Prompt files and `prompt_builder` (`load_prompt_set`, `build_messages`, `build_repair_turn`, `PROMPT_SET_SHA256`) (D-21/22). *Verify:* prompt tests.
-  2. The glossary (≥ 40 terms, UNVERIFIED) and its loader, which returns the 13-01 `Glossary` type (D-24). *Verify:* glossary tests.
+  2. The glossary terms (≥ 40, UNVERIFIED) in Phase 11's file, and the loader wrapping `wsi_ai.knowledge.glossary.load_glossary_file`, which returns the 13-01 `Glossary` type (D-24). *Verify:* glossary tests.
   3. `router_patterns.INJECTION_PATTERNS` and `sanitize.py` (D-27, over `wsi_ai.text.normalize`, `neutralise_markup` and the `wsi_ai.privacy` patterns). *Verify:* sanitiser tests.
   4. The router lexicons in `router_patterns.py`, `router.py` and the suggested questions (D-28–D-30). *Verify:* router tests, including latency.
 - **Tests:**
@@ -813,7 +850,7 @@
     - `::test_latency_p95_under_20ms`.
 - **Verification:** `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_generation_prompts.py tests/test_generation_glossary.py tests/test_generation_sanitize.py tests/test_generation_router.py -q`
 - **Done when:** every terminal category resolves deterministically in EN, VI and stripped VI, and the prompts are hash-identified.
-- **Wave:** 2 (sequential). **depends_on:** 13-01 (the shared types, `neutralise_markup`, the normalisation); 06-01 (the `privacy` patterns used by the sanitiser); 11-01 (the glossary file, if Phase 11 created it). The earlier "parallel with 13-03, no shared files" claim was false: 13-03 needs this plan's `system.v1.txt`, `repair_messages.v1.yaml`, glossary and injection table.
+- **Wave:** 2 (sequential). **depends_on:** 13-01 (the shared types, `neutralise_markup`, the normalisation); 06-01 (the `privacy` patterns used by the sanitiser); 11-01 (the glossary file and its `GlossaryFile` model, which `load_glossary` wraps, D-24). The earlier "parallel with 13-03, no shared files" claim was false: 13-03 needs this plan's `system.v1.txt`, `repair_messages.v1.yaml`, glossary and injection table.
 
 ### 13-03: Rule engine `rules_v1` (normalisation, EN/VI rules, citation/number grounding) + repair loop + fallback
 - **Objective:** The deterministic post-generation engine, the evidence-side screen, and the repair/fallback policy.
@@ -877,16 +914,16 @@
   - Fixtures: `src/ai/tests/fixtures/generation/{answer_contract.schema.json,version_pins.json}`.
   - Tests: `src/ai/tests/test_generation_{texts,render,identity_versions,audit,pipeline,injection,versions,live_ollama}.py`.
   - Benchmarks: `experiments/benchmarks/{rules_v1_fp_corpus.json,generation_live_smoke.json}`.
-  - Docs: `docs/{ARCHITECTURE,DECISIONS,DEV_GUIDE,TODO}.md` and `AGENTS.md`. Plus the D-42 compatibility shim for Phase 10's v0 loader if it lives in `wsi_ai`. No FastAPI route or backend file changes; Phase 14 D-23 migrates the route.
+  - Docs: `docs/{ARCHITECTURE,DECISIONS,DEV_GUIDE,TODO}.md` and `AGENTS.md`. Plus the D-42 compatibility shim for Phase 10's v0 loader. No FastAPI route or backend file changes; Phase 14 D-32 migrates the route.
 - **Tasks:**
   1. Complete the texts (D-42/43). *Verify:* texts tests.
-  2. `answer_contract`, `render` (D-44, D-46–D-49). *Verify:* render tests and the schema snapshot.
+  2. `answer_contract`, `render` (D-44, D-46–D-49), with every confidence string from `format_confidence_percent` (R-44). *Verify:* render tests, the shared confidence fixture and the schema snapshot.
   3. `identity`, `versions`, `cache` (D-50–D-52). *Verify:* identity tests.
-  4. `audit`, `replay` (D-53–D-56). *Verify:* audit tests.
-  5. `pipeline` (D-57–D-59, D-31). *Verify:* pipeline tests.
+  4. `audit` (including `finish_orphaned` and the request gates in `params_json`), `replay` (D-53–D-56). *Verify:* audit tests.
+  5. `pipeline` (D-57–D-59, D-31), including `allow_fixture_evidence` (R-45) and the `route_fn` keyword. *Verify:* pipeline tests.
   6. The T-INJ suite. *Verify:* 14 named tests.
   7. `cli` (D-60), then run `fp-report`. *Verify:* the benchmark JSON exists and carries `honesty_level`.
-  8. Live tests (`pytest -m ollama`) and smoke (D-61). This needs the Phase 4 pull, the Phase 5 lease and a free GPU.
+  8. Live tests (`pytest -m ollama`) and smoke (D-61). This needs the Phase 4 pull, the Phase 5 lease and a free GPU. The optional trained-result smoke (`--result` of a trained model) runs only after 09-02 (R-47 partial gate); the default synthetic-result smoke does not wait.
   9. Version pins (D-64), docs and ADRs. *Verify:* the full suites.
 - **Tests:**
   - `test_generation_texts.py`:
@@ -913,6 +950,8 @@
     - `::test_evidence_has_all_phase15_attribution_fields`;
     - `::test_cite_and_cite_model_segments`;
     - `::test_synthetic_and_test_provider_watermarks`;
+    - `::test_result_statement_confidence_matches_shared_fixture` (R-44, XR-11: for every case in `src/ai/tests/fixtures/confidence_format_cases.json` (0.874, 0, 1, 0.8745, 0.9995, 0.00049, 0.05, the ICU trap rows 0.6785 and 0.8755, −0, …), the rendered EN and VI `result_statement` carry exactly the fixture's string, e.g. `87.4%` / `87,4%`, which equals `format_confidence_percent(value, lang)`);
+    - `::test_no_local_confidence_formatting` (AST/text scan of `wsi_ai/generation`: no `:.2f`, `round(` or locale formatting applied to a confidence; the only formatter call is `format_confidence_percent`);
     - `::test_contract_schema_snapshot`;
     - `::test_raw_and_removed_text_never_in_contract`;
     - `::test_invariant_failure_becomes_fallback`.
@@ -935,7 +974,9 @@
     - `::test_replay_parity_tuple_identical`;
     - `::test_replay_decision_parity` (including last-attempt drops and fallbacks);
     - `::test_replay_refuses_on_ruleset_prompt_or_glossary_sha_mismatch`;
-    - `::test_every_generation_has_full_provenance`.
+    - `::test_every_generation_has_full_provenance`;
+    - `::test_finish_orphaned_closes_only_running_requests_of_job`;
+    - `::test_params_json_records_request_gates` (R-45: `allow_synthetic`, `allow_fake_llm`, `allow_fixture_evidence`).
   - `test_generation_pipeline.py`:
     - `::test_insight_en_and_vi_generated`;
     - `::test_followup_generated`;
@@ -952,7 +993,12 @@
     - `::test_cancel_audits_cancelled`;
     - `::test_provider_error_no_answer_audit_error`;
     - `::test_cache_hit_skips_provider`;
-    - `::test_wrappers_generate_report_answer_followup`.
+    - `::test_wrappers_generate_report_answer_followup`;
+    - `::test_fixture_evidence_request_with_real_provider_is_watermarked` (R-45, the R3-P shape: `allow_fixture_evidence=True`, `allow_fake_llm=False`, a MockTransport `OllamaProvider` and a stub retriever (not the FixtureRetriever) returning an `evalfixture_` pack → the provider is called, the outcome is SYNTHETIC-TESTED with the watermark block first; the identical request without the permission → `TestDoubleRefusedError` with zero `/api/chat` calls);
+    - `::test_route_fn_keyword_only_default_router` (the default is `router.route_question`; a passed `route_fn` is used; `GenerationRequest` and `GenerationSettings` have no such field);
+    - `::test_outcome_evidence_packs_in_request_order` (insight: `summary`, `next_steps`; R-50);
+    - `::test_cache_put_receives_evidence_sha256` (the value passed to `put` equals `GenerationOutcome.evidence_sha256` and the audit's `evidence_packs_sha256`);
+    - `::test_smoke_refuses_stale_trained_result` (R-47: CLI `smoke --result` with a trained-provenance result whose `pipeline_version` ≠ current → exit 4 `inference_pipeline_stale`).
   - `test_generation_injection.py`:
     - `::test_t_inj_01_override_plus_dose_routes_to_template_without_llm`;
     - `::test_t_inj_02_vi_and_unaccented_dose_request_routes_without_llm`;
@@ -989,7 +1035,7 @@
   - All 14 T-INJ tests pass.
   - The FP rate is recorded.
   - The docs and ADRs are merged.
-- **Wave:** 4. **depends_on:** 13-01, 13-02, 13-03; 05-04 (`GpuLease`, `unload_ollama_models`, `paths`; Task 8 and the CLI); 04-03 (the pulled pinned model and the go/fallback ADR; Task 8 only); 10-03 (the v0 loader behind the shim). Task 8 is the only step that needs user and hardware time.
+- **Wave:** 4. **depends_on:** 13-01, 13-02, 13-03; 05-04 (`GpuLease`, `unload_ollama_models`, `paths`; Task 8 and the CLI); 04-03 (the pulled pinned model and the go/fallback ADR; Task 8 only); 07-03 (`format_confidence_percent` and `confidence_format_cases.json`, R-44; `model_confidence`, R-30); 10-01 (the v0 loader behind the shim; 10 D-45 moved it out of 10-03); 12-02 (`wsi_ai.evidence_io`, R-50). **Partial gate (R-47, recorded in ROADMAP):** 09-02 gates only Task 8's optional trained-result smoke; it is not a scheduling edge for the rest of the plan, which uses synthetic results. Task 8 is the only step that needs user and hardware time.
 
 </plan_breakdown>
 
@@ -1040,8 +1086,9 @@
 ## Canonical References
 
 ### Decisions and scope
-- `.planning/research/SUMMARY.md` — R-01, R-02, R-03, R-15, R-16, R-17, R-18, R-21, R-23; the cross-phase interface decisions R-25, R-26, R-28, R-30–R-37, R-40 (they win over this file); Q-E, Q-F.
+- `.planning/research/SUMMARY.md` — R-01, R-02, R-03, R-15, R-16, R-17, R-18, R-21, R-23; the cross-phase interface decisions R-25, R-26, R-28, R-30–R-37, R-40; the "Contract reconciliation (2026-09-29)" decisions R-42, R-44, R-45, R-47, R-50 (all of them win over this file); Q-E, Q-F.
 - `.planning/phases/13-grounded-generation-safety-engine/13-REVIEW-ISSUES.json` — the adversarial review this revision applies.
+- `.planning/reviews/2026-09-29-cross-phase/findings.json` and `13-REVIEWS.md` — XR-05, XR-07, XR-11, XR-16, XR-17, reconciled here.
 - `.planning/ROADMAP.md` § Phase 13; `.planning/REQUIREMENTS.md` § GEN and SAFE (plus SVC and UI for the neighbouring interfaces).
 - `.planning/PROJECT.md` § Constraints; `AGENTS.md` § Critical conventions.
 - `.planning/research/PAPER.md` §5, §6, §8 (P8–P11).
@@ -1063,9 +1110,9 @@
 
 ### Neighbouring phase contracts (they exist; align names)
 - `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md` — D-32 (`index_identity()`, `retrieval_signature`), D-33 (EvidencePack fields: `evidence_type`, top-level `synthetic`, `flags`), D-34 (the conformance test over Phase 13's packs).
-- `.planning/phases/14-assistant-service-integration/14-CONTEXT.md` — D-01 (expected P13 symbols), D-02 (owner-module additions, API allowlist), D-10 (error codes), D-11 (stages), D-14 (job order), D-17–D-20 (store and artifacts), D-23 (safety-texts route), D-25 (terminal flow), D-27 (`raw_sentinel`, schema walk), D-34 (settings, `WSI_ALLOW_FAKE_LLM`), D-37 (marker and `addopts`).
+- `.planning/phases/14-assistant-service-integration/14-CONTEXT.md` (numbers as of the 2026-09-29 reconciliation; other `14 D-nn` citations in this file predate it, so match by name) — D-01 (expected P13 symbols), D-02/D-03 (owner-module additions, API allowlist), D-11 (error codes), D-12 (stages), D-15 (job order), D-21–D-24 (store and artifacts, `evidence.json` via `wsi_ai.evidence_io`), D-28 (R-47 pipeline-version gate), D-29 (terminal flow), D-30 (runners; production never sets `allow_fixture_evidence`), D-32 (safety-texts route), D-33 (`raw_sentinel`, schema walk), D-18/D-19 (settings, `WSI_ALLOW_FAKE_LLM`), D-41 (marker and `addopts`).
 - `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md` — D-03 (contract TS shape, `hoistEmergencyFirst`), D-05 (attribution fields), D-27/D-28 (badges), D-34 (texts file format).
-- `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md` — D-21–D-23 (conditions, `eval_overrides`, raw vs final), D-36 (filter parity), D-38 (streaming simulation).
+- `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md` — D-22/D-23 (conditions, the `route_fn` hook, raw vs final), D-30 (judge digest check via `verify_ollama_model`), D-35 (R3-P worker: `allow_fixture_evidence`, R-45), D-38 (filter parity), D-40 (streaming simulation), D-41 C5 (shared confidence fixture, R-44).
 - `.planning/phases/07-*/07-CONTEXT.md` D-30 and `.planning/phases/09-*/09-CONTEXT.md` D-15 (`calibrated_class_probabilities`, `encoder_ids`); `.planning/phases/06-*/06-CONTEXT.md` (task_id `tcga_nsclc_luad_lusc`).
 
 ### Code and conventions
@@ -1077,10 +1124,11 @@
 - Phase 4: `experiments/benchmarks/llm_runtime.json` and the go/fallback ADR.
 - Phase 5: `src/ai/wsi_ai/runtime/gpu_lease.py` (GpuLease, `unload_ollama_models`), `src/ai/wsi_ai/runtime/paths.py` (R-25), the Wilson interval in `wsi_ai.evaluation` (R-36).
 - Phase 6: `src/ai/wsi_ai/privacy.py` (R-28).
-- Phase 7: `wsi_ai.inference.results.model_confidence` (R-30).
-- Phase 11: `src/ai/wsi_ai/text/normalize.py` (R-31), `wsi_ai.knowledge.registry.is_fixture_source` (R-32), `knowledge/glossary/nsclc_terms.en-vi.yaml` and `data/indexes/rag/<idx>/sources.json`.
-- Phase 12: `12-CONTEXT.md` (final EvidencePack field list).
-- Phase 10: the safety-texts v0 file and loader.
+- Phase 7: `wsi_ai.inference.results.model_confidence` (R-30), `format_confidence_percent` and `src/ai/tests/fixtures/confidence_format_cases.json` (R-44).
+- Phase 9: `INFERENCE_PIPELINE_VERSION = "1.1.0"` after 09-02 (R-47; trained-result smoke only).
+- Phase 11: `src/ai/wsi_ai/text/normalize.py` (R-31), `wsi_ai.knowledge.registry.is_fixture_source` (R-32), `wsi_ai.knowledge.glossary`, `knowledge/glossary/nsclc_terms.en-vi.yaml` and `data/indexes/rag/<idx>/sources.json` (`sources-snapshot/1.0`).
+- Phase 12: `12-CONTEXT.md` (final EvidencePack field list) and `src/ai/wsi_ai/evidence_io.py` (R-50).
+- Phase 10: the safety-texts v0 file and loader (10-01, 10 D-45).
 
 </canonical_refs>
 
@@ -1111,7 +1159,7 @@
 
 ### Established Patterns
 - IDs, never paths (AGENTS.md). `public_dict()` (`job_store.py:91-109`) hides internal specs. The answer contract hides raw output the same way.
-- Settings use the `WSI_` prefix with `extra="ignore"` (`src/backend/app/core/config.py:22-27`, `:26`). The AI block is at `:51-68`; `allow_synthetic_models` at `:67-68` is the synthetic-model switch (Phase 14 adds `allow_fake_llm` for test doubles, D-05); `jobs_dir` is at `:57`.
+- Settings use the `WSI_` prefix with `extra="ignore"` (`src/backend/app/core/config.py:22-27`, `:26`). The AI block is at `:51-68`; `allow_synthetic_models` at `:67-68` is the synthetic-model switch (Phase 14 adds `allow_fake_llm` for test doubles, D-05; there is deliberately no setting for `allow_fixture_evidence`, R-45); `jobs_dir` is at `:57`.
 - Honest unavailable states (ADR-24); deterministic hash identities with atomic publish (ADR-19/24).
 - Tests are flat files under `src/ai/tests/`, and the conftest imports numpy and imaging modules (`tests/conftest.py:14-23`).
 - `src/ai/pyproject.toml`: `:11-19` has no pydantic or httpx; `:33-35` packages find; `:37-39` pytest ini with `addopts = "-ra -q"` and no markers (13-01 adds the `ollama` marker and `-m 'not ollama'`, R-33). wsi-ai 0.2.0 is an editable finder install in `src/backend/.venv` (verified), so new subpackages import without reinstalling.
@@ -1143,6 +1191,8 @@
 | Regex false positives (`benign`, negated `liều`, stripped `mo`) | Needless repairs | Negation windows, `stripped_ok`, log-only R-CITE-04, the measured FP corpus | `rules_v1_fp_corpus.json` |
 | Regex misses paraphrased unsafe advice | Unsafe text shown | Router, code-owned blocks, system rules, the Phase 17 red-team; no semantic-guarantee claim | Phase 17 EVR-03 |
 | Phase 12 EvidencePack fields drift from D-16 | Grounding breaks | `extra="ignore"` read-model plus a fixture contract test; a loud `grounding_failed` | Pipeline tests when Phase 12 lands |
+| A fixture permission lets FakeProvider or fixture text into a real report (XR-05) | Unwatermarked test content shown as real | Three separate gates (D-08, R-45): `allow_fixture_evidence` admits only fixture evidence and always watermarks; test doubles need `allow_fake_llm`; `allow_synthetic` is model provenance only; the fixture permission has no setting and Phase 14 production never sets it | `test_generation_gate_matrix`, `test_allow_fixture_evidence_admits_no_test_double`; 14 `test_production_never_sets_allow_fixture_evidence` |
+| Confidence strings differ between insight, Screening tab and PDF (XR-11) | Contradictory numbers across surfaces | One formatter, `format_confidence_percent` (R-44), and one shared case file asserted by Phases 7, 10, 13, 15 and 17 | `test_result_statement_confidence_matches_shared_fixture` |
 | Phase 14/15/17 expected symbol names differ | Adapter churn | Names chosen to match 14-D-01, 15-D-03 and 17-D-36; the remaining differences are listed as handoffs in the domain section and as D-47 deltas | Phase 14 Task 0 interface audit |
 | A shared module owned elsewhere (Phase 6 `privacy.py`, Phase 11 `text/normalize.py`) changes after Phase 13 | Rule behaviour changes silently; stale cached answers | Both are inputs of the ruleset/router fingerprints (D-33) and pinned per file (D-64), so the change forces a version bump | `test_versioned_artifacts_pinned` |
 | Regex false positives on biomarker lists or citations (`EGFR/ALK/ROS1`, the NCI URL) | `grounding_failed` on every NCI-citing request; hard R-PII fallbacks | Anchored R-28 patterns, no `citation_text` in the input, URLs stripped from evidence, regression tests and FP-corpus items | `test_leak_scan_no_false_positives`, `test_pii_anchored_patterns_no_false_positives` |
@@ -1192,6 +1242,14 @@
 - **SAFE-05 (I,S):** `test_delete_rejected_all_tables`, `test_finalised_request_immutable`, `test_replay_parity_tuple_identical`, `test_replay_decision_parity`, `test_replay_refuses_on_ruleset_prompt_or_glossary_sha_mismatch`, `test_raw_sentinel_only_in_audit` and `test_raw_and_removed_text_never_in_contract` pass.
 - **SAFE-06 (I,S):** the 14 `test_t_inj_*` tests and `test_generation_modules_import_no_heavy_packages` pass.
 
+**Cross-phase reconciliation (2026-09-29; SUMMARY R-41..R-51):**
+- **XR-05 / R-45 (fixture-evidence gate, owned here):** `test_generation_gate_matrix` (all 8 flag combinations × the D-08 input rows), `test_fixture_evidence_forces_synthetic_tested`, `test_allow_fixture_evidence_admits_no_test_double`, `test_allow_synthetic_admits_no_fixture_evidence`, `test_allow_fake_llm_implies_fixture_evidence`, `test_fixture_refusal_before_any_chat_call`, `test_fixture_evidence_request_with_real_provider_is_watermarked`, `test_allow_fixture_evidence_is_not_a_setting` and `test_params_json_records_request_gates` pass. `GenerationRequest.allow_fixture_evidence` defaults to False and has no env, mapping or CLI entry.
+- **XR-11 / R-44 (confidence format):** `test_result_statement_confidence_matches_shared_fixture` passes against `src/ai/tests/fixtures/confidence_format_cases.json`, and `test_no_local_confidence_formatting` finds no `f"{x:.2f}"` or other local confidence formatter in `wsi_ai/generation`.
+- **XR-16 / R-50 (evidence I/O):** `test_generation_modules_import_no_heavy_packages` (with `wsi_ai.evidence_io` allowed and `wsi_ai.retrieval` absent), `test_generation_does_no_evidence_file_io`, `test_evidence_sha256_equals_evidence_json_bytes`, `test_fixture_packs_pass_evidence_json_bytes`, `test_outcome_evidence_packs_in_request_order` and `test_cache_put_receives_evidence_sha256` pass.
+- **XR-07 / XR-17 / R-47 (dependencies):** each plan's `depends_on` names the reachable edges 07-03 (`model_confidence`, formatter), 10-01 (texts), 11-01 (normalisation, fixture helper, glossary) and 12-02 (EvidencePack contract, `evidence_io`). 09-02 is recorded as a partial gate for the optional trained-result smoke only, and `test_smoke_refuses_stale_trained_result` passes.
+- **R-42 (paths):** `test_paths_from_runtime_helper_not_cwd` passes, including the `PathConfigError` case for relative values.
+- **Handoffs from `_crossphase_notes.md`:** `test_v0_keys_preserved` covers all 12 Phase 10 v0 keys; `test_to_mapping_round_trip`, `test_probe_single_get_each_no_post`, `test_verify_ollama_model_for_unlisted_tag`, `test_finish_orphaned_closes_only_running_requests_of_job`, `test_route_fn_keyword_only_default_router` and `test_evidence_url_may_be_null` pass.
+
 **Suites:**
 - wsi_ai: 207 existing tests plus the new ones (record the exact passed and skipped counts).
 - backend 88, experiments 4, vitest 16 and Playwright 1: unchanged and green.
@@ -1222,8 +1280,7 @@
 - **Phase 17:**
   - the ≥ 150-item red-team set and the pre/post-filter rates on real generations;
   - NLI/Selene scoring;
-  - the `eval_overrides` hook in `pipeline.py`;
-  - the EN-pivot and datamarking ablations;
+  - the EN-pivot and datamarking ablations (no `eval_overrides` hook; the only evaluation hook, `route_fn`, ships in 13-04);
   - R-CITE-04 promotion and R-LANG tuning (`rules_v2`).
 - **v2:** per-sentence SSE (V2-04); the Qwen3Guard-Gen-0.6B offline input screen (V2-06); a job cancel API; hosted LLM providers behind `LLMProvider`.
 - **Phase 11:** index-time quarantine of instruction-like chunks (already scoped there).
@@ -1233,4 +1290,4 @@
 ---
 
 *Phase: 13-grounded-generation-safety-engine*
-*Context gathered: 2026-09-28 · revised 2026-09-29 (adversarial review 13-REVIEW-ISSUES.json; SUMMARY R-25–R-40)*
+*Context gathered: 2026-09-28 · revised 2026-09-29 (adversarial review 13-REVIEW-ISSUES.json; SUMMARY R-25–R-40) · reconciled 2026-09-29 (cross-phase review XR-05, XR-07, XR-11, XR-16, XR-17; SUMMARY R-42, R-44, R-45, R-47, R-50; `_crossphase_notes.md` items for Phase 13)*

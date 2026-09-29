@@ -1,15 +1,19 @@
 # Phase 10: Explainability & screening output UI - Context
 
-**Gathered:** 2026-09-28 (revised 2026-09-29)
+**Gathered:** 2026-09-28 (revised 2026-09-29) (reconciled 2026-09-29)
 **Status:** Ready for planning
 **Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 · **Honesty target:** XAI-01..XAI-04 are IMPLEMENTED + SYNTHETIC-TESTED (seeded synthetic fixtures and a synthetic 31k-patch heatmap). They become REAL-VERIFIED on a real prediction from the registered TRAINED-ON-REAL V0 model on a TCGA **development** slide (Phase 7). The class-contribution layer stays SYNTHETIC-TESTED until Phase 9's V4 writes `attention.h5` v1.1; it is then re-verified. XAI-05 and XAI-06 are IMPLEMENTED + SYNTHETIC-TESTED. This phase makes no performance claims. Attention is always captioned "association, not localisation". Success criterion 2 can close as "NOT MET, environment-limited" (D-53). It is never reported as met on the basis of overlay-only timing. · **Depends on** (R-37, plan level; the plan table is in §plan_breakdown):
 - Phase 4: 04-01 (HYG-01 `data/*` ignore).
 - Phase 5, needed to start:
-  - 05-02 (checkpoint 1.1, `check_features_compatibility`);
-  - 05-04 (`wsi_ai.evaluation.stats`, run-manifest writer, test lock, GpuLease, `wsi_ai.runtime.paths`; R-25/R-26/R-36).
-- Phase 6: 06-01, needed by 10-01 (`wsi_ai.privacy`, R-28; `wsi_ai.datasets.tcga_nsclc` acknowledgement constants, R-39).
-- Phase 7, needed to finish: 07-03 (registered V0, `model_card.py`, calibrated fields and `model_confidence()`, R-30). 10-01 creates only the missing symbols if 07-03 has not landed (D-19).
-- Phase 9 (soft): 09-02 (`attention.h5` v1.1 `class_contribution`).
+  - 05-02 (checkpoint 1.1, `check_features_compatibility`), hard for 10-01;
+  - 05-04 (`wsi_ai.evaluation.stats`, run-manifest writer, GpuLease, `wsi_ai.runtime.paths`; R-25/R-26/R-36/R-42), hard for 10-03. Phase 10 uses **no** test lock (R-49, D-48).
+- Phase 6: **06-01, hard `depends_on` of 10-01** (`wsi_ai.privacy`, R-28; `wsi_ai.datasets.tcga_nsclc.TCGA_ACKNOWLEDGEMENT`/`GDC_CITATION`, R-39). 06-01 lands both modules (06 D-56, D-51).
+- Phase 7: **07-03, hard `depends_on` of 10-01** (XR-17), through two gates (§plan_breakdown):
+  - *code gate* (starts 10-01; synthetic development): 07-03's code tasks have committed `model_card.py`, the calibrated result fields with `model_confidence()` (R-30), and `format_confidence_percent` with the shared fixture `src/ai/tests/fixtures/confidence_format_cases.json` (R-44). The real V0 is not needed for this gate;
+  - *real gate* (10-03 task 7, D-55 only): 07-03 complete, i.e. the registered TRAINED-ON-REAL V0 plus one real dev-slide inference.
+
+  Phase 10 creates none of the Phase 7 symbols (D-19; the earlier create-if-absent branch is withdrawn).
+- Phase 9 (soft): 09-02 (`attention.h5` v1.1 `class_contribution`), for the V4 addendum only.
 
 Phases 13, 14, 15 and 16 consume the outputs of this phase.
 
@@ -32,8 +36,8 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
    - an "About data" section. It renders the Phase 6 acknowledgement constants (R-39, D-57).
 
    Every surface that shows the heatmap carries the caption "association, not localisation" (R-19): the viewer HUD, the overview thumbnail, the controls and the gallery. Every row of the honest state matrix (D-36) is tested.
-6. **i18n (XAI-05).** In-house typed `en.ts`/`vi.ts` with key parity, `Intl` formatting and a persisted EN|VI toggle that sets `<html lang>`. Backend-owned safety texts v0 are served from versioned YAML at `GET /api/assistant/safety-texts`, with VI marked UNVERIFIED.
-7. **Attention sanity checks (XAI-06).** Implemented in `wsi_ai` plus the CLI `experiments/attention_checks.py`: model randomisation (Spearman), deletion vs random removal, and fold stability. Synthetic-tested only here.
+6. **i18n (XAI-05).** In-house typed `en.ts`/`vi.ts` with key parity, `Intl` formatting (confidence per the shared R-44 contract, D-43) and a persisted EN|VI toggle that sets `<html lang>`. Backend-owned safety texts v0 are served from versioned YAML at `GET /api/assistant/safety-texts`, with VI marked UNVERIFIED. Ownership (XR-18): safety-texts backend → 10-01; i18n core and `useSafetyTexts` → 10-02; migration of the existing chrome → 10-03.
+7. **Attention sanity checks (XAI-06).** Implemented in `wsi_ai` plus the CLI `experiments/attention_checks.py`: model randomisation (Spearman), deletion vs random removal, and fold stability. Synthetic-tested only here. The CLI is development-split only and refuses `--split test` without acquiring any grant; held-out attention is Phase 16's, through the library (R-49).
 8. **Harness and measurements.** A seeded synthetic E2E harness, a per-frame main-thread frame-time measurement and a tile-latency benchmark (success criteria 2 and 3).
 
 **Not in this phase:**
@@ -41,12 +45,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 | Item | Owner |
 |---|---|
 | `class_contribution`/`logits` in `attention.h5`, the single `INFERENCE_PIPELINE_VERSION` bump, multi-encoder result fields | Phase 9 (consumed; Phase 10 never bumps the version) |
-| Writing `model_card.json` (`build_model_card`, `register_model.py`); calibration fields in `result.json`; `model_confidence()` | Phase 7 (consumed; create-if-absent only, D-19) |
+| Writing `model_card.json` (`build_model_card`, `register_model.py`); `model_card.py`; calibration fields in `result.json`; `model_confidence()`; `format_confidence_percent` and `confidence_format_cases.json` | Phase 7, 07-03 (consumed through a hard `depends_on`; never created here, D-19; R-30/R-44) |
 | `wsi_ai.privacy` (`scan_public_payload`), `TCGA_ACKNOWLEDGEMENT` / `GDC_CITATION` | Phase 6 (consumed; never duplicated, R-28/R-39) |
 | AI Insight, evidence drawer, Q&A chat, PDF report, axe WCAG scans, native VI sign-off (UI-05) | Phase 15 |
 | `/api/assistant/status`, insight/follow-up APIs, safety-texts v1 source switch, `assistant.status.*` i18n keys | Phase 14 |
 | Safety texts v1 (`safety_texts.v1.*.yaml`, rule engine, fixed blocks) | Phase 13 (keeps every v0 key) |
-| Attention checks on the held-out test, model-card test metrics, channel-gate/branch-weight summary | Phase 16 |
+| Attention checks on the held-out test (the D-47 library under Phase 16's own frozen subject and access count, never this CLI; R-49), model-card test metrics, channel-gate/branch-weight summary | Phase 16 |
 | SSE streaming, OSD upgrade, confidence bands without card thresholds, pathology encoders | v2 |
 
 </domain>
@@ -66,7 +70,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 - **D-02 No artifact-format changes.**
   - Phase 10 never edits `INFERENCE_PIPELINE_VERSION` (`results.py:25`), the `result.json` writer or the `attention.h5` writer (`pipeline.py:195-217`).
   - It reads v1.1 datasets only when they are present (R-08; 09-CONTEXT D-12/D-14).
-  - A create-if-absent `model_confidence()` helper (D-19) is a pure reader, not a format change.
+  - It creates no Phase 7 symbol (D-19); `model_confidence()` and `format_confidence_percent` are consumed readers.
   - An exit grep asserts a single `INFERENCE_PIPELINE_VERSION = ` hit.
 - **D-03 Superseded proposals.** CODEBASE-INTEGRATION §2.7/§2.8 proposed:
   - `overlay.png`, `top-patches` and `/slides/{id}/patch-extractions/{ext}/patches/{row}.jpeg`;
@@ -86,6 +90,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - `class HeatmapError(ValueError)` has `.reason` ∈ {`attention_missing`, `attention_invalid`, `manifest_missing`, `manifest_mismatch`, `grid_misaligned`, `no_class_contribution`}.
 - **D-06 Functions** (all pure except the I/O helpers):
   - `load_attention(path) -> AttentionData`. It reads the v1.0 datasets (`pipeline.py:204-212`). If present, it also reads `class_contribution` (attr `class_names` as a JSON list), `logits` and the file attr `pipeline_version`. It asserts `patch_index == arange(N)`, finite values, and a sum of 1 ± 1e-3.
+    - **One `attention.h5` reader** (09 "one reader, never two"). If Phase 9's `load_attention_arrays` (09-02) already exists when 10-01 runs, `load_attention` wraps it and opens no HDF5 file itself; otherwise `load_attention` is the single reader and 09-02 extends it. `grep -rn "h5py.File" src/ai/wsi_ai` shows no second `attention.h5` reader.
   - `grid_from_manifest(manifest) -> HeatmapGrid`:
     - the stride comes from `metadata["stride"]` (`patch_manifest.py:123`). In real manifests this is a `{x, y}` dict; CMU-1 has `{"x": 256, "y": 256}`, verified 2026-09-29. Otherwise it comes from `extraction_config.stride_x/y`, else from the footprint (`metadata["footprint"]`, `{width, height}`);
     - `origin = min(x), min(y)`;
@@ -130,6 +135,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   7. `result["extraction_id"]` must match `EXTRACTION_ID_PATTERN` (`patch_manifest.py:53`, defence in depth), else 404 `inference_not_found`. Only then `manifest_dir = processed_dir/slide_id/extraction_id`.
 
   Phase 14 D-28 (staleness step) calls this method.
+  - Phase 10's routes are reads, not persistence, so they are **not** subject to the R-47 pipeline-version gate: a result with an older `pipeline_version` still renders (the screening payload echoes `pipeline_version`, D-21). Phase 14 and Phase 15 apply the R-47 gate (409 `inference_pipeline_stale`) **after** this check, reading `FreshInference.result["pipeline_version"]`; Phase 10 adds no pipeline check of its own.
 - **D-09 New `WsiError` classes** (`app/errors.py`, pattern `:23-31`):
 
   | Class | Code | HTTP |
@@ -216,22 +222,23 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   10-02 and 10-03 add no backend route. Phase 14 (14-03) extends the same test and keeps these GETs.
 
 ### D. Screening and model card
-- **D-19 Model-card and confidence ownership.** Phase 10 consumes two Phase 7 modules.
-  - The first is `src/ai/wsi_ai/models/model_card.py` (07-CONTEXT D-30):
+- **D-19 Model-card, confidence and formatter ownership (hard dependency on 07-03; XR-17).** Phase 10 consumes three Phase 7 (07-03) contracts and creates **none** of them.
+  - `src/ai/wsi_ai/models/model_card.py` (07-CONTEXT D-30):
     - `load_model_card(model_dir) -> dict | None` returns None for a missing card *and* for an invalid one;
     - `validate_model_card(card) -> list[str]`;
     - `HELD_OUT_NOT_EVALUATED`;
-    - schema `model-card/1.0`.
-  - The second is `wsi_ai.inference.results.model_confidence(result) -> (value: float, calibrated: bool)` (R-30).
-  - If 07-03 tasks 1–2 have not landed when 10-01 runs, 10-01 creates only these symbols. It uses the same signatures, the 07 D-30 validation rules and the R-30 semantics (calibrated ⇔ calibrated probabilities present). 07-03 then *extends* them (`build_model_card`, …) without renaming.
-  - No other Phase 10 code re-implements either helper.
+    - schema chain `model-card/1.0` (07 D-30) → `1.1` (Phase 9) → `1.2` (Phase 16, additive held-out block); the validator accepts all three, and the D-20 projection reads each tolerantly.
+  - `wsi_ai.inference.results.model_confidence(result) -> (value: float, calibrated: bool)` (R-30).
+  - `wsi_ai.inference.results.format_confidence_percent(value, lang)` and its shared case file `src/ai/tests/fixtures/confidence_format_cases.json` (R-44). The backend does not format confidence for Phase 10's JSON (numbers stay numeric, R-44); the file is the oracle for the TS twin `formatPercent` (D-43).
+  - **The earlier create-if-absent branch is withdrawn.** 10-01 starts only after 07-03's code tasks have committed these symbols (the code gate in §plan_breakdown). If one is missing when 10-01 starts, 10-01 is blocked and says so; it never writes a stand-in, so 07-03 simply creates them.
+  - No other Phase 10 code re-implements any of these helpers.
 - **D-20 `GET /api/models/{model_id}/card` → `model-card-view/1`.** An explicit pydantic projection (`app/schemas/explainability.py::ModelCardView`) that ignores unknown keys. The raw file is never served (07-CONTEXT D-33). Fields:
   - `model_id`, `model_version`, `created_at`, `weights_sha256_prefix` (12 chars), `variant`;
   - `architecture{name, description}`;
   - `encoders[{encoder_id, encoder_version, license, category, note}]`;
   - `task{task_id, task_name, class_names, class_display_names, vi_status, scope_statement{en, vi}}`;
   - `training_data{dataset, source, gdc_data_release, label_source, n_patients, n_slides, n_institutions}`. The card's `acknowledgement`/`attribution` are **not** projected, because About data (D-57) is their single rendering (R-39);
-  - `protocol: dict`, `metrics{cv: dict | None, held_out_test{status, text, test_access_count, …}}`;
+  - `protocol: dict`, `metrics{cv: dict | None, held_out_test{status, text, test_access_count, …}}`. `held_out_test` is read with defaults, and its unknown keys are dropped like any other. Phase 16 (16 D-33) extends this schema **additively** with a typed `HeldOutTestView` for the `model-card/1.2` block; Phase 10 names no 1.2 field itself, and D-38 renders evaluated metrics generically;
   - `calibration: dict | None`, `bias_checks: dict | None`;
   - `honesty_level`, `honesty_note`, `limitations[]`;
   - `provenance{git_commit, git_dirty, cv_run_id, refit_run_id, task_config_sha256}`.
@@ -459,10 +466,16 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - Every visible string in App, StatusBar, SlideBrowser, MetadataPanel, ProcessingPanel, AnalysisPanel and the WSIViewer HUD goes through `t()`. The new components use `t()` from 10-02 on.
   - The EN values are byte-identical to today's strings, so the 16 existing vitest tests and the `viewer.spec.ts` assertions keep passing.
   - Strings added later by Phases 8 and 9 follow the same rule (DEV_GUIDE).
-- **D-43 `format.ts`.**
-  - `formatPercent(v, lang, digits = 1)` uses `Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US", {style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1})`.
-  - `formatNumber`, `formatInteger` and `formatDateTime(iso, lang)` follow the same pattern.
-  - Test: 0.874 gives `/87\.4\s?%/` in EN and `/87,4\s?%/` in VI. Phase 15 D-36 measured "87,4%" (no space) with Node 24.18 ICU; the regex tolerates either.
+- **D-43 `format.ts`** (one confidence display contract, R-44; XR-11).
+  - `formatPercent(v, lang, digits = 1)` stays `Intl`-based: `new Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US", {style: "percent", minimumFractionDigits: digits, maximumFractionDigits: digits}).format(Number(v.toFixed(digits + 2)))`.
+  - **Semantics, identical to Phase 7's `wsi_ai.inference.results.format_confidence_percent` (07 D-37, 07-03):** take the exact binary value of the IEEE-754 double (the number parsed from JSON), multiply by 100 exactly, and round to 0.1 half-up (Python: `Decimal(value) * 100` quantised to `0.1` with `ROUND_HALF_UP`; never `Decimal(str(value))`, never float `value * 100`). EN renders `87.4%` and VI `87,4%`, always one decimal, with no space or NBSP before `%`, and `-0` renders `0.0%`. The domain is finite probabilities in [0, 1]: anything else throws `RangeError`, mirroring the Python `ValueError`. Confidence always uses `digits = 1`, the only value the fixture covers.
+  - **Why the `toFixed` pre-quantisation.** `Number.prototype.toFixed` rounds the exact binary value and, on an exact tie, picks the larger candidate (ECMA-262), which equals `ROUND_HALF_UP` for v ≥ 0; it also maps `-0` to `"0.000"`. ICU instead rounds the *shortest round-trip* decimal of the double, so a bare `Intl` call breaks the contract. Measured 2026-09-29 (Node 24.18, ICU 78.3): bare `Intl` gives 0.6785 → `67.9%`, 0.8755 → `87.6%`, 0.1235 → `12.4%` and -0 → `-0.0%`, where the exact-binary rule gives `67.8%`, `87.5%`, `12.3%` and `0.0%`. Phase 7 found the same result independently (07 D-37 "measured conflict") and put trap rows in the fixture. With the pre-quantisation, `Intl` only renders the separator and sign (its own `halfExpand` is a no-op on a 3-decimal value). All 13 rows of the 07 D-37 table, including the traps 0.0015, 0.6785, 0.8755 and -0.0, pass in EN and VI. A scratch comparison of 50,014 further values (10,000 computed 0.1 % ties, 20,000 float32-derived and 20,000 random doubles) gave 0 mismatches. R-44's remark that the exact-binary rule "equals ICU `halfExpand`" therefore holds only after this pre-quantisation.
+  - `formatNumber`, `formatInteger` and `formatDateTime(iso, lang)` follow the same `Intl` pattern.
+  - Every confidence string in Phase 10 goes through `formatPercent`: the Screening headline, the per-class bars, the raw-softmax `<details>`, and the heatmap `top10_mass` statistic. No other percent formatting exists in production sources: `grep -rn 'style: *"percent"' src/frontend/src --exclude='*.test.ts' --exclude='*.test.tsx'` hits only `i18n/format.ts`.
+  - **Tests** (`i18n.test.tsx`; exact string equality, no regex):
+    - `formatPercent matches the shared confidence fixture`: reads `src/ai/tests/fixtures/confidence_format_cases.json` (schema `confidence-format-cases/1.0`; Phase 7 07-03 owns it together with the Python formatter) with `node:fs`, resolved from the repo root, never copied into `src/frontend`, and asserts every case in EN and VI. The file must contain at least 0.874, 0, 1, 0.8745, 0.9995, 0.00049 and 0.05 (R-44), plus the ICU trap rows 0.0015, 0.6785, 0.8755 and -0.0 (07 D-37). A missing file fails the test instead of skipping it.
+    - `formatPercent does not use raw Intl rounding`: 0.6785 → `67.8%`/`67,8%` and 0.1235 → `12.3%`/`12,3%` (bare `Intl` gives 67.9 %/12.4 %). This guards the pre-quantisation even if a fixture row is removed.
+    - `formatPercent rejects non-finite and out-of-range values` (`NaN`, `Infinity`, -0.01, 1.01 → `RangeError`).
 - **D-44 VI review markers.**
   - `review.ts` exports `VI_REVIEW = {status: "UNVERIFIED", reviewer: null, reviewed_at: null, en_sha256: null}`. Phase 15 UI-05 replaces it with a hash-bound record.
   - When `lang === "vi"` and the status is not `REVIEWED`, `LanguageReviewNotice` (`lang-review-notice`) is shown under the header.
@@ -517,6 +530,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - `randomize_cascade(model, stage, seed) -> nn.Module`. It works on a deep copy and re-initialises `classifier` → `attention_w` → `attention_u`/`attention_v` → `instance_encoder`, the modules at `abmil.py:73-81`. A dual-path model's fusion lives inside `instance_encoder`;
     - `attention_for_bag(model, bag, chunk)`;
     - `deletion_probe(model, bag, attention, target_index, qs = (1, 5, 10, 20), n_random = 20, seed = 1337) -> DeletionRecord`.
+  - **The library is split-agnostic and holds no lock** (R-49). It takes models, bags and arrays, never slide lists or label CSVs, and imports no test-lock API. The only split guard lives in the CLI (D-48). Phase 16 computes held-out attention by calling these functions under its **own** frozen evaluation subject and access count (16 D-22..D-26). The cascade stage names and `summarize_deletion` (B, `patient_key` clusters) are the contract Phase 16 consumes; where Phase 16 needs a missing semantic, it extends this module (16-02), never a copy.
 - **D-48 CLI `experiments/attention_checks.py`.**
   - Flags: `--models-dir DIR --model-id ID`, `--processed-dir DIR`, `--inference-id inf_…` (repeatable) or `--inference-list FILE`, `--checks randomization,deletion,stability`, `--fold-checkpoint DIR` (repeatable; Phase 7 `cv/fold_{k}_rep_{r}/checkpoint/…`), `--label-csv PATH`, `--split dev`, `--device cpu|cuda` (default cpu), `--gpu-lease on|off` (default on), `--allow-synthetic`, `--out-root DIR`.
   - **Paths (R-25).**
@@ -528,7 +542,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - Bags are loaded from `result.json` `feature_cache_ids` (else `feature_cache_id`), concatenated in contract order after the Phase 5 compatibility check.
   - Guards:
     - a trained model requires `--label-csv`. The slide → patient/split mapping lives in memory only (R-27);
-    - slides with `split == test` are refused (exit code 3) unless `--split test --new-test-access --reason …` passes the Phase 5 test lock. Phase 10 never runs that; Phase 16 does.
+    - **single path to held-out attention (R-49; XR-15).** The CLI has **no** test-unlock branch:
+      - `--split` accepts only `dev`. The value `test` is recognised explicitly (not left to an argparse `choices` error) and exits **4** (`test_access_refused`) during argument validation, before any model, label, feature or result file is opened. Any other value exits 2;
+      - there are no `--new-test-access` or `--reason` flags; passing them is an argparse error (exit 2);
+      - a dev run whose inference list contains a slide whose patient is `split == "test"` in the label CSV also exits 4, fail-closed, before any bag is loaded and without writing a run directory;
+      - the CLI imports and calls **no** Phase 5 test-lock or grant API, so it can never create, extend or count a held-out access. No phase runs it on the test split; Phase 16 uses the D-47 library instead.
+  - Exit codes follow the R-41 / 07 D-05 table: 2 config, 3 integrity, 4 test access refused, 5 `gpu_busy` (lease held elsewhere under `--device cuda`), 6 missing or misaligned features (the Phase 5 compatibility check).
 - **D-49 Output.**
   - Location: `experiments/runs/<UTC-stamp>_attention-checks_<sha8>/{attention_checks.json, run_manifest.json}` (Phase 5 writer).
   - Schema `attention-checks/1`: `{honesty_level, model_id, n_slides, split, split_check: "label_csv|not_performed", randomization: {cascade: [{stage, median_rho, iqr, per_slide}], differs_heuristic: median_rho < 0.5}, deletion: {qs, n_random, per_q: [{q, mean_drop_top, mean_drop_random, mean_diff, ci95, ci_method, B}]}, stability: {models, pairwise_median_rho, per_slide}, caveat}`.
@@ -563,6 +582,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     | `badcard.tif` | 2048 | result from model `synthetic_fixture_badcard` (`card="invalid"`) | 256 |
 
   - It writes the fixture JSON `{slides: {name: {slide_id, extraction_id, inference_id, model_id, peak_patch_index, low_patch_index, patch_count}}}`.
+  - **Accepted Phase 15 extension (15 D-05h).** 15-03 adds `--only NAME` (repeatable; seeds only the named slides) and a top-level `processed_dir` field in the fixture JSON. Phase 10's specs read only `slides.*`, so both additions are backward compatible; there is still one seeder.
   - If the extraction config rejects output 32 or stride 23, the executor picks the nearest accepted values, ≥ 30k patches with overlap, and records them.
 - **D-52 Playwright harness** (10-03).
   - Before 10-03, the pre-existing single-project config applies (`playwright.config.ts`: one `baseURL` 4173, no projects). 10-02 therefore runs `npx playwright test` without `--project`.
@@ -590,11 +610,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - Informational: rAF-interval p95 and long-animation-frame counts. rAF deltas are always ≈ 16.7 ms at 60 Hz, so they are not a gate.
   - The spec writes `test-results/heatmap-perf.json`. The executor copies it to `experiments/benchmarks/heatmap_frame_time.json` with a hardware snapshot and `honesty_level: "SYNTHETIC-TESTED"`.
 - **D-54 Tile-latency gate.** `experiments/benchmarks/heatmap_overhead.py`:
-  - flags `--data-dir` (default `paths.data_dir()`), `--manifest data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74`, `--tiles 100`, `--output experiments/benchmarks/heatmap_overhead.json`. Relative paths resolve against `repo_root()`, never the CWD (R-25);
+  - flags `--data-dir` (default `paths.data_root()`, R-42), `--manifest data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74`, `--tiles 100`, `--output experiments/benchmarks/heatmap_overhead.json`. Relative paths resolve against `repo_root()`, never the CWD (R-25);
   - reuses `sample_tiles` from `viewer_responsiveness.py:30`, running in-process with TestClient as Phase 3 did;
   - seeds synthetic attention over a copy of the CMU-1 manifest, plus the `dense` fixture;
   - measures 100 distinct uncached tiles idle, then again while a thread cycles through summary, png, cells, overview (cold, then warm) and the 12 thumbnails;
   - records cold/warm endpoint latencies, PNG bytes, and cells bytes raw and gzip, each entry with its `honesty_level` (D-01).
+  - **Committed JSON carries no internal IDs (R-43).** Entries are keyed by role labels (`cmu1`, `dense`) and hold aggregates only: no `slide_`/`ext_`/`inf_`/`job_` IDs, file names or `data/` paths (the `--manifest` value is never written). `heatmap_overhead.py` and the frame-time copy step (D-53) run `scan_public_payload(obj, forbid_internal_ids=True)` before writing and refuse to write on a finding.
   - **Operationalisation of "tile p95 unchanged against the Phase 3 baseline (11.4 ms idle)":**
     - (a) **Gate:** tile p95 during heatmap traffic ≤ 1.10 × the same-run idle p95. A same-run comparison removes machine-state drift.
     - (b) **Comparability:** the same-run idle p95 lies within ±20 % of 11.4 ms (`docs/phase3-report.md:234`).
@@ -671,29 +692,33 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 
 **Execution order.** R-37 applies: `.planning/config.json` sets `parallelization.task_level: false`, so waves are assigned per plan and no plan is split across waves.
 
-| Wave | Plan | depends_on |
+| Wave | Plan | depends_on (all hard unless marked) |
 |---|---|---|
-| 1 | 10-01 | 05-02 (checkpoint 1.1); 06-01 (`wsi_ai.privacy`, `tcga_nsclc` constants); soft: 07-03 tasks 1–2 (D-19 create-if-absent) |
-| 2 | 10-02 | 10-01 (routes, schemas, safety-texts endpoint, seed CLI) |
-| 3 | 10-03 | 10-01, 10-02, 05-04 (stats, run manifest, test lock, GpuLease, paths). The R part of task 7 also needs 07-03 (hard) and, for the V4 addendum, 09-02/09-03 |
+| 1 | 10-01 | 05-02 (checkpoint 1.1); **06-01** (`wsi_ai.privacy`, `tcga_nsclc` acknowledgement constants; R-28/R-39); **07-03, code gate** (`model_card.py`, calibrated fields + `model_confidence()`, `format_confidence_percent` + `confidence_format_cases.json`; R-30/R-44) |
+| 2 | 10-02 | 10-01 (routes, schemas, safety-texts endpoint, seed CLI). The 07-03 fixture read by the `formatPercent` vitest is reached transitively through 10-01, so no extra edge |
+| 3 | 10-03 | 10-01, 10-02, 05-04 (stats, run manifest, GpuLease, paths; no test lock, R-49). **Real gate** for task 7 (D-55): 07-03 complete. Soft, V4 addendum only: 09-02/09-03 |
 
+- **Gates: synthetic development vs real verification (XR-17).**
+  - *Code gates* are the hard edges above. A plan starts only when the plans it lists have committed the code it imports. For 07-03 the edge is a **partial-plan gate**: it is met once 07-03's code tasks (model card, calibrated fields + `model_confidence()`, formatter + fixture) are committed, which precedes 07-03's user-approved real refit. So 10-01 and 10-02, and 10-03 tasks 1–6, run on the seeded synthetic fixtures (D-50/D-51) without waiting for the real V0. If the scheduler supports only whole-plan edges, it treats 07-03 as a whole-plan edge of 10-01; that delays Phase 10 but breaks nothing. The ROADMAP records the partial gate.
+  - The *real gate* covers only 10-03 task 7 (the D-55 real test and UAT): it needs 07-03 **complete**, i.e. a registered TRAINED-ON-REAL V0 plus one completed real inference on a development-split slide. The contribution-layer addendum additionally needs 09-02/09-03.
+  - Every hard prerequisite is thus reachable from the plan graph, and a topological schedule cannot start the R-level verification early.
 - One plan runs per wave, so no two plans share a file within a wave.
 - Only 10-01 edits `main.py`, `deps.py`, `config.py` and `test_analysis_api.py`.
-- The ROADMAP one-line plan titles stay, but this re-cut moves content relative to them:
-  - the safety-texts v0 library, YAML and endpoint (ROADMAP 10-03) are in 10-01, because the screening service and the import guard need them in the same plan;
-  - the i18n core and `useSafetyTexts` (ROADMAP 10-03 "i18n scaffolding") are in 10-02, because the new components use them;
-  - 10-03 keeps the string migration, the attention checks and the perf/E2E/R evidence.
+- **Ownership (authoritative for the ROADMAP plan bullets; XR-18).** The orchestrator updates the ROADMAP bullets to match:
+  - **10-01** owns the **safety-texts v0 backend**: the library `wsi_ai/generation/safety_texts.py`, `texts/safety_texts.v0.yaml` and the `GET /api/assistant/safety-texts` route and schema (D-45/D-46 backend). It also owns the heatmap library, every backend read endpoint, About data and the import guard. The safety-texts backend sits here because the screening service and the import guard need it in the same plan.
+  - **10-02** owns the **i18n core**: `en.ts`/`vi.ts`, `I18nProvider`, `format.ts` (D-43), `review.ts`, `LanguageToggle`, `LanguageReviewNotice`, `UnverifiedMark`, and the frontend `fetchSafetyTexts`/`useSafetyTexts` hook (D-41, D-43, D-44, D-46 frontend). It also owns the viewer heatmap layer, tabs and Screening components.
+  - **10-03** owns only the migration of the *existing* components' strings (D-42), the attention checks (D-47..D-49), the Playwright harness, the perf/E2E evidence and the real verification. It creates no i18n core file and no safety-texts backend.
 
-  Each SUMMARY records the move.
+  Each SUMMARY records this ownership, its `depends_on` and which gate each task needed.
 
 ### 10-01: `wsi_ai.visualization.heatmap` + torch-free endpoints + screening/model-card endpoints (+ safety texts v0 backend, About data)
 - **Objective:** a tested, torch-free renderer plus every backend read endpoint of the phase: the freshness check, the manifest-backed thumbnail, the screening/card projections, the safety texts v0 and About data. It includes the extended import guard.
 - **Requirements:** XAI-01, XAI-02, XAI-04 (backend half), XAI-05 (backend safety texts).
-- **depends_on:** 05-02, 06-01; soft 07-03 tasks 1–2.
+- **depends_on:** 05-02, 06-01 (hard), 07-03 (hard, code gate; §Gates above).
 - **Files to create:**
   - `src/ai/wsi_ai/visualization/{__init__,colormaps,heatmap}.py`;
   - `src/ai/wsi_ai/inference/synthetic_fixture.py`;
-  - `src/ai/wsi_ai/models/model_card.py` and `model_confidence()` in `wsi_ai/inference/results.py`, only if Phase 7 has not landed them (D-19);
+  - no Phase 7 module: `model_card.py`, `model_confidence()` and `format_confidence_percent` come from 07-03 (D-19);
   - `src/ai/wsi_ai/generation/{__init__.py, safety_texts.py, texts/safety_texts.v0.yaml}`, or an extension of Phase 13's loader if it exists (D-45 branch);
   - `src/ai/tests/{test_visualization_heatmap,test_synthetic_fixture,test_safety_texts_v0}.py`;
   - `src/backend/app/services/{explainability_service,screening_service,render_cache}.py`;
@@ -709,7 +734,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 - **Ordered tasks:**
   1. `colormaps.py` + `heatmap.py` core (D-04..D-07). *Verify:* unit tests.
   2. `load_attention` / `check_alignment` (v1.0 + v1.1 datasets) + `synthetic_fixture.py` (D-50). *Verify:* fixture tests.
-  3. Model-card and `model_confidence` symbols, only if absent (D-19). *Verify:* the Phase 7 tests pass, or `test_model_card_subset_*` and `test_model_confidence_subset_*`.
+  3. Confirm the 07-03 code gate (D-19): import `load_model_card`, `validate_model_card`, `HELD_OUT_NOT_EVALUATED`, `model_confidence` and `format_confidence_percent` torch-free, and record their exact names in the SUMMARY. A missing symbol blocks the plan; nothing is stubbed. *Verify:* 07-03's `test_model_card.py`/`test_inference.py` stay green, and the subprocess import check passes.
   4. Safety texts v0 library + YAML (D-45, including the ownership branch). *Verify:* `test_safety_texts_v0.py`.
   5. Errors, the setting, `ByteLRU`, `require_fresh_inference`, schemas (D-08, D-09, D-17). *Verify:* stale/404/order tests.
   6. `ExplainabilityService` + routes (D-10..D-16). *Verify:* API tests, including restart and 304.
@@ -776,9 +801,9 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - the viewer draws an aligned, culled, DPR-correct heatmap with hover, outlines, focus and the R-19 HUD caption;
   - the right column is tabbed;
   - the Screening tab renders the full state matrix;
-  - the i18n core and backend safety texts are in place for the new components.
+  - the i18n core (including `format.ts` per R-44) and the frontend safety-texts hook are in place for the new components. The safety-texts backend is 10-01's.
 - **Requirements:** XAI-03, XAI-04, XAI-05 (core).
-- **depends_on:** 10-01.
+- **depends_on:** 10-01 (hard; the 07-03 fixture is reached through it).
 - **Files to create:**
   - `src/frontend/src/i18n/{en.ts, vi.ts, I18nProvider.tsx, format.ts, review.ts, safetyTexts.ts, LanguageToggle.tsx, LanguageReviewNotice.tsx, index.ts, i18n.test.tsx}`;
   - `src/frontend/src/features/wsi-viewer/{heatmapLayer.ts, heatmapLayer.test.ts}`;
@@ -812,7 +837,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 - **Tests to add:**
   - `i18n.test.tsx`:
     - `key parity en/vi at runtime`, `no empty values`, `all NFC`, `no untranslated EN outside allowlist`;
-    - `formatPercent en/vi`, `toggle sets html lang and persists`, `review notice shown for UNVERIFIED vi`, `useT defaults to EN without provider`;
+    - `formatPercent matches the shared confidence fixture` (EN and VI, exact strings, D-43), `formatPercent does not use raw Intl rounding` (0.6785, 0.1235), `formatPercent rejects non-finite and out-of-range values`, `toggle sets html lang and persists`, `review notice shown for UNVERIFIED vi`, `useT defaults to EN without provider`;
     - `useSafetyTexts accepts a payload with only lang/texts/unverified_keys`.
   - `heatmapLayer.test.ts`: `visibleCellRect whole grid`, `clamps sub-cell view at extreme zoom`, `null outside grid`, `cellAt edges exclusive`, `overlap grid uses stride area`, `buildCellLookup empty = -1`, `cullRects level-0 filter`, `expandRect x4 clamped`.
   - `WSIViewer.test.tsx`:
@@ -845,8 +870,9 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 - **Verification commands:**
   - `cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build && npx playwright test`. This uses the pre-existing single-project config: `viewer.spec.ts` with the tab click. There is no `--project` flag, because the projects are created in 10-03.
   - `grep -rn clearOverlays src/frontend/src --exclude='*.test.ts' --exclude='*.test.tsx'`: 0 hits.
+  - `grep -rn 'style: *"percent"' src/frontend/src --exclude='*.test.ts' --exclude='*.test.tsx'`: only `src/frontend/src/i18n/format.ts`; `find src/frontend -name 'confidence_format_cases*'`: no copy.
 - **Done when:**
-  - all vitest tests are green;
+  - all vitest tests are green, including the shared-fixture `formatPercent` test (not skipped);
   - `viewer.spec.ts` is green with the tab click;
   - a manual `npm run dev` against a backend seeded with `seed_e2e_fixture.py --root <tmp>` (and `WSI_ALLOW_SYNTHETIC_MODELS=1`) shows the heatmap following pan/zoom without lag, with the HUD caption.
 - **Wave:** 2.
@@ -854,7 +880,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 ### 10-03: i18n migration + attention sanity-check scripts + perf/E2E tests + real verification
 - **Objective:** bilingual chrome everywhere, the attention-check implementation, and the E2E, perf and real evidence for the phase.
 - **Requirements:** XAI-05 (migration and E2E), XAI-06, plus the evidence for XAI-01..04 (perf, E2E, R).
-- **depends_on:** 10-01, 10-02, 05-04. The R part of task 7 also needs 07-03; the V4 addendum needs 09-02/09-03.
+- **depends_on:** 10-01, 10-02, 05-04 (hard). Real gate: task 7 needs 07-03 complete (registered V0 and one real dev-slide inference). Soft: the V4 addendum needs 09-02/09-03. Tasks 1–6 are synthetic and never wait for the real gate.
 - **Files to create:**
   - `src/ai/wsi_ai/evaluation/attention_checks.py`, `src/ai/wsi_ai/inference/attention_probes.py`, `src/ai/tests/test_attention_checks.py`;
   - `experiments/attention_checks.py`, `experiments/tests/test_attention_checks_cli.py`;
@@ -868,7 +894,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - no backend `main.py`, `deps.py` or `config.py` edits.
 - **Ordered tasks:**
   1. Migrate the existing strings (D-42) + the `index.html` title. *Verify:* all 16 existing vitest tests unchanged and green; VI toggle test on the existing chrome.
-  2. Attention checks (D-47..D-49). *Verify:* synthetic tests plus a CLI run on a synthetic bag set.
+  2. Attention checks (D-47..D-49), with no test-unlock branch (R-49). *Verify:* synthetic tests, a CLI run on a synthetic bag set, `test_cli_refuses_test_split_without_grant`, and the no-grant grep (§exit_checklist).
   3. Playwright harness (D-52): env proxy targets, backend B + preview :4174, the `clean`/`seeded` projects. *Verify:* `npx playwright test --project clean` (viewer.spec still green).
   4. Specs for the D-36 rows, captions and D-53 (`screening-clean`, `screening`, `heatmap-perf`). *Verify:* `npx playwright test`.
   5. `heatmap_overhead.py` on CMU-1 + dense (D-54) → JSON; copy the frame-time JSON. *Verify:* both gates, the drift fields and the per-entry honesty labels in the JSON.
@@ -881,10 +907,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - `test_randomized_attention_decorrelates` (tiny ABMIL trained on a planted signal);
     - `test_deletion_top_beats_random_on_planted_signal`;
     - `test_stability_identical_models_rho_one`;
-    - `test_summaries_have_ci_and_method` (the CI comes from the Phase 5 cluster bootstrap).
+    - `test_summaries_have_ci_and_method` (the CI comes from the Phase 5 cluster bootstrap);
+    - `test_attention_library_split_agnostic_no_lock_import` (subprocess: importing `wsi_ai.evaluation.attention_checks` and `wsi_ai.inference.attention_probes` loads no Phase 5 test-lock module; R-49).
   - `test_attention_checks_cli.py`:
     - `test_cli_synthetic_run_writes_json_labelled_synthetic`;
-    - `test_cli_refuses_test_split_and_trained_without_labels`;
+    - `test_cli_refuses_test_split_without_grant` (R-49): (a) `--split test` exits 4 before any file is opened; (b) `--new-test-access --reason x` exits 2 (unknown flags); (c) a dev run whose inference list holds a test-split patient exits 4 and writes no run directory. In every case a monkeypatched spy on the Phase 5 test-lock acquire function is never called, and the tmp eval-locks directory (R-40) stays byte-identical;
+    - `test_cli_refuses_trained_without_labels`;
     - `test_cli_paths_resolve_from_repo_root_not_cwd` (R-25);
     - `test_cli_gpu_lease_off_requires_cpu` (R-26);
     - `test_cli_output_passes_privacy_scan` (R-27/R-28).
@@ -917,9 +945,10 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - VI shows UNVERIFIED markers;
   - both perf gates are recorded with their operationalisation. Criterion 2 is marked met only if `frame_main_ms` p95 < 16 ms and the tile ratio holds; otherwise the exact D-53/D-54 status is recorded;
   - every Playwright project is green;
-  - the attention-check CLI writes a `SYNTHETIC-TESTED` JSON;
-  - after Phase 7, the real test passes and the cropped UAT screenshots exist.
-- **Wave:** 3. The R part of task 7 is blocked on Phase 7.
+  - the attention-check CLI writes a `SYNTHETIC-TESTED` JSON and refuses `--split test` without acquiring a grant;
+  - both committed benchmark JSON files pass `scan_public_payload(..., forbid_internal_ids=True)` (R-43);
+  - after 07-03 is complete (real gate), the real test passes and the cropped UAT screenshots exist.
+- **Wave:** 3. The R part of task 7 is blocked on the real gate (07-03 complete).
 
 </plan_breakdown>
 
@@ -960,7 +989,9 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 ### Decisions and requirements
 - `.planning/research/SUMMARY.md`:
   - R-01, R-08 (single version bump), R-16, R-19 (heatmap, captions), R-21 (i18n and backend texts), R-23, R-24;
-  - the cross-phase interface decisions R-25 (paths), R-26 (GPU order), R-27 (`patient_key`), R-28 (`scan_public_payload`), R-30 (`model_confidence`), R-36 (one statistics implementation), R-37 (plan-level waves), R-39 (acknowledgement source), R-40 (test isolation).
+  - the cross-phase interface decisions R-25 (paths), R-26 (GPU order), R-27 (`patient_key`), R-28 (`scan_public_payload`), R-30 (`model_confidence`), R-36 (one statistics implementation), R-37 (plan-level waves), R-39 (acknowledgement source), R-40 (test isolation);
+  - the contract reconciliation of 2026-09-29 (these win): R-41 (exit-code table, adopted by the attention CLI), R-42 (`paths.data_root()`), R-43 (committed JSON without internal IDs), R-44 (confidence format; D-43), R-47 (pipeline-version gate, applied by Phases 14/15 after D-08), R-49 (single path to held-out attention; D-47/D-48).
+- `.planning/reviews/2026-09-29-cross-phase/{REVIEWS,ADJUDICATION}.md`, `findings.json` and `10-REVIEWS.md`: XR-11, XR-15, XR-17 and XR-18 are resolved here (D-43; D-47/D-48; the header and §plan_breakdown gates; §plan_breakdown ownership).
 - `.planning/REQUIREMENTS.md` §XAI (XAI-01..06), DATA-06 (About data), and the honesty levels.
 - `.planning/ROADMAP.md` §Phase 10 (goal, success criteria 1–4, plans 10-01..03).
 - `.planning/PROJECT.md` (constraints, core value).
@@ -986,9 +1017,10 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - D-32 (calibrated inference output);
   - D-33/D-34 (ModelInfo fields, minimal AnalysisPanel);
   - D-35 (real verification);
-  - 07-03 tasks 1–2;
+  - 07-03 code tasks (model card, `model_confidence()`, `format_confidence_percent` + `confidence_format_cases.json`; R-44), the code gate of 10-01;
   - the fold checkpoint layout (§C).
-- `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md`: D-10 (calibration keys), D-12 (bump to 1.1.0), D-14 (`attention.h5` v1.1), D-15/D-17 (`result.json`/schema fields).
+- `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md`: D-10 (calibration keys), D-12 (bump to 1.1.0), D-14 (`attention.h5` v1.1), D-15/D-17 (`result.json`/schema fields), the "one `attention.h5` reader" rule (`load_attention_arrays` vs `load_attention`, D-06).
+- `.planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md`: D-22..D-26 (held-out attention through the D-47 library under its own subject), D-33 (`model-card/1.2`, `HeldOutTestView` extending D-20).
 - `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` D-42 (safety texts v1, `tasks.<task_id>.{class_display, scope}`, loader API, ownership rule).
 - `.planning/phases/14-assistant-service-integration/14-CONTEXT.md`:
   - D-17 (test isolation);
@@ -998,7 +1030,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - D-33 (schemas in `schemas/assistant.py`);
   - D-39 (`AssistantStatusPanel` mounted in the Screening tab);
   - 14-02 (creates `routes/assistant.py` and `schemas/assistant.py`, now "create or extend").
-- `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md`: D-01/D-02 (consumed Phase 10 routes), D-11 (slot inside the Screening tab), D-33..D-37 (i18n use; D-36 measured VI percent format), D-64 (reuses the seed/harness).
+- `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md`: D-01/D-02 (consumed Phase 10 routes), D-11 (slot inside the Screening tab), D-33..D-37 (i18n use; D-36: the PDF `format_percent` delegates to the R-44 formatter and the web uses D-43), D-05h/D-64 (reuses the seed/harness; `--only`, `processed_dir`).
 
 ### Project docs and ADRs
 - `docs/DECISIONS.md`: ADR-7 (canvas drawer), ADR-8 (flexbox), ADR-13, ADR-17 (no torch in the API), ADR-21, ADR-22 (registry hides synthetic models), ADR-24 (deterministic IDs, honest unavailable).
@@ -1117,11 +1149,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 | Phase 8/9 edit AnalysisPanel/api.ts concurrently | Merge conflicts | Phase 10 changes are additive (callback prop, `t()` calls, new functions); rebase on the 08/09 SUMMARY | CI suites |
 | Phase 10 and Phase 13 both own the safety-texts loader | Drifting texts | D-45 branch: no second loader if Phase 13 landed first; all 12 v0 keys in v1 spelling; same method names | `test_v0_keys_preserved` (Phase 13) |
 | Phase 14 switches the safety-texts response shape | Frontend hook breaks | The TS type requires only `lang`/`texts`/`unverified_keys` (D-46) | `i18n.test.tsx` payload test; 14 `test_safety_texts_merged_sets_single_route` |
-| `model_card.py` / `model_confidence()` built twice (Phase 7 and 10) | API mismatch | D-19: only the missing symbols, with Phase 7's exact names; 07-03 "create or extend" | Phase 7 tests |
-| PuOr hex, OpenCV viridis or VI percent format are wrong | Wrong colours or strings | Checked against sources; tolerance tests; UNVERIFIED notes in the SUMMARY | `test_viridis_endpoints`; manual check |
+| `model_card.py` / `model_confidence()` built twice (Phase 7 and 10) | API mismatch | D-19: Phase 10 creates none of them; hard `depends_on` 07-03 (code gate); a missing symbol blocks 10-01 | 10-01 task 3 import check; no Phase 7 module in the 10-01 file list |
+| Confidence strings differ between Screening, Insight and PDF, or bare `Intl` rounds the shortest decimal (0.1235 → 12.4 %) | Contradictory numbers across surfaces; Phase 17 C5 fails | R-44 contract; `toFixed` pre-quantisation (D-43); vitest against Phase 7's shared fixture, which pytest (Phases 7, 13, 15, 17) also asserts | `i18n.test.tsx` fixture and pre-quantisation tests; the `style: "percent"` grep |
+| PuOr hex or OpenCV viridis are wrong | Wrong colours | Checked against sources; tolerance tests; UNVERIFIED notes in the SUMMARY | `test_viridis_endpoints`; manual check |
 | A stale inference is shown after the slide file is replaced | Wrong result displayed | D-08 on every route; 304 only after the fresh check; stale row in the UI | `test_stale_inference_409_all_routes`; E2E `stale.tif` |
 | A stale card or old texts served from the browser cache | "Not yet evaluated" shown after Phase 16 | Content-hash ETags for screening/card/texts (D-12) | `test_screening_etag_changes_when_card_replaced` |
-| Attention checks accidentally run on held-out test slides | Test contamination | `--label-csv` is mandatory for trained models; test split refused without the Phase 5 lock | `test_cli_refuses_test_split_and_trained_without_labels` |
+| Attention checks accidentally run on held-out test slides, or a second held-out access is recorded | Test contamination; a competing access path next to Phase 16 | `--label-csv` is mandatory for trained models; the CLI accepts only `--split dev`, refuses test with exit 4 and has no grant path; Phase 16 uses the library under its own subject (R-49) | `test_cli_refuses_test_split_without_grant`; `test_attention_library_split_agnostic_no_lock_import`; the no-grant grep |
 | Barcodes leak through payloads, experiment JSON or UAT screenshots | Privacy defect (R-27/R-28) | `scan_public_payload` in tests; `patient_key` in outputs; cropped screenshots checked before commit | privacy-scan tests; screenshot review |
 | VI medical wording is wrong | Unsafe or incorrect VI UI | Every VI string marked UNVERIFIED; notice banner; review is a Phase 15 gate | `i18n` tests; Q-F |
 
@@ -1142,8 +1175,8 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - run or review the D-55 UAT on a TCGA dev slide, and check the cropped screenshots for barcodes before they are committed;
   - decide what to do if criterion 2 is "NOT MET, environment-limited" (D-53).
 - **Blocked until others finish:**
-  - 10-01 needs 05-02 and 06-01 (`wsi_ai.privacy`, the acknowledgement constants); 10-03 needs 05-04;
-  - the R-level exit (D-55) is blocked until Phase 7 07-03 has registered V0 and one real TCGA dev-slide inference exists;
+  - 10-01 needs 05-02, 06-01 (`wsi_ai.privacy`, the acknowledgement constants) and the 07-03 code gate (model card, `model_confidence()`, `format_confidence_percent` + fixture); 10-03 needs 05-04;
+  - the R-level exit (D-55) is blocked until 07-03 is complete: V0 registered and one real TCGA dev-slide inference exists;
   - contribution-layer R is blocked until Phase 9 09-02/09-03.
 - **Consuming-phase amendments.** Record these in the 10-0x SUMMARY and apply them when those phases are planned:
   - **13 D-42 / 13-01:** v1 keeps **all 12** v0 keys with the same dotted names and meaning:
@@ -1161,7 +1194,9 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - the 14-03 import-guard extension keeps Phase 10's GETs;
     - the R-40 builder and guard apply to Phase 10 tests.
   - **14 D-39:** `AssistantStatusPanel` mounts through `assistantSlot` (`screening-assistant-slot`).
-  - **07-03 tasks 1–2:** "create or extend" `model_card.py` and `model_confidence()`, keeping the D-19 names.
+  - **07-03:** create `model_card.py`, `model_confidence()`, `format_confidence_percent` and `confidence_format_cases.json` with the D-19 names (07 D-37). Phase 10 no longer lands stand-ins, so the "or extend" wording in 07-03 tasks 1–2 is moot. Order the code tasks before the user-approved real refit so that the 10-01 code gate can open early. Keep the ICU trap rows (0.0015, 0.6785, 0.8755, -0.0) in the fixture, because D-43's vitest depends on them.
+  - **Orchestrator (SUMMARY R-44):** the sentence "this equals ICU `halfExpand` for values ≥ 0" is false for raw `Intl` (counterexamples 0.6785, 0.8755, 0.1235, measured on Node 24.18/ICU 78.3, and corroborated by 07 D-37). It holds only after the D-43 `toFixed` pre-quantisation, which Phase 10 adopts. Amend the sentence.
+  - **16 D-22..D-26 / 16-02:** held-out attention goes only through the D-47 library under Phase 16's subject (R-49); this CLI has no `--new-test-access` path. **16 D-33:** `HeldOutTestView` extends `ModelCardView` additively (D-20).
   - **Phase 15:**
     - heatmap figures in the Insight and the PDF carry `heatmap_caption` (R-19);
     - the PDF scope and class names use the same keys (`tasks.<task_id>.scope` → `scope_note`);
@@ -1202,6 +1237,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 - **XAI-06 (I, S):**
   - `test_attention_checks.py::*` and `test_attention_checks_cli.py::*` pass, including the R-25/R-26/R-28 tests;
   - a synthetic `experiments/runs/<stamp>_attention-checks_<sha8>/attention_checks.json` exists with `honesty_level: "SYNTHETIC-TESTED"`.
+- **Cross-phase review resolutions (2026-09-29):**
+  - **XR-11 / R-44:** `i18n.test.tsx::formatPercent matches the shared confidence fixture` passes (not skipped) against `src/ai/tests/fixtures/confidence_format_cases.json`, the 07-03 file that pytest also asserts, in EN and VI with exact strings (`87.4%` / `87,4%`, no space). This includes the 07 D-37 trap rows 0.0015, 0.6785, 0.8755 and -0.0. `formatPercent does not use raw Intl rounding` (0.6785 → `67.8%`, 0.1235 → `12.3%`) and the `RangeError` test pass. The `style: "percent"` grep hits only `i18n/format.ts`, and no fixture copy exists under `src/frontend`.
+  - **XR-15 / R-49:** `test_cli_refuses_test_split_without_grant` and `test_attention_library_split_agnostic_no_lock_import` pass. `grep -rnE "new[-_]test[-_]access|TestLock|test_lock|acquire_test" experiments/attention_checks.py src/ai/wsi_ai/evaluation/attention_checks.py src/ai/wsi_ai/inference/attention_probes.py` gives 0 hits.
+  - **XR-17:** 10-01's SUMMARY records 06-01 and the 07-03 code gate as met before its first task (with commit hashes). 10-03's SUMMARY records that task 7 ran only after 07-03 was complete. No Phase 7 module appears in any 10-0x file list.
+  - **XR-18:** the 10-01 SUMMARY lists the safety-texts backend (library, v0 YAML, route, schema), and the 10-02 SUMMARY lists the i18n core. The 10-03 SUMMARY states that it created neither; its only i18n change is the D-42 migration.
+  - **R-43:** `experiments/benchmarks/heatmap_overhead.json` and `heatmap_frame_time.json` pass `scan_public_payload(..., forbid_internal_ids=True)` and use only the role labels `cmu1`/`dense`.
 - **Cross-phase rules:**
   - R-19: caption tests on the HUD, thumbnail, controls and gallery.
   - R-21/D-23: the scope text comes from the safety texts.
@@ -1224,7 +1265,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 
 - AI Insight, evidence drawer, Q&A, the PDF report (which reuses `compose_overview`, the endpoints and `heatmap_caption`), axe WCAG scans, VI sign-off (UI-05): **Phase 15**.
 - `/api/assistant/status`, the safety-texts v1 source switch, `assistant.status.*` keys: **Phase 14**. Safety texts v1 content: **Phase 13**.
-- Attention randomisation, deletion and stability on the held-out test, the channel-gate/branch-weight summary for V4, and model-card test metrics: **Phase 16**.
+- Attention randomisation, deletion and stability on the held-out test (through the D-47 library under Phase 16's own frozen subject and access count; never this CLI, R-49), the channel-gate/branch-weight summary for V4, and model-card test metrics: **Phase 16**.
 - Confidence bands (they need card-defined thresholds from a calibration analysis): **Phase 16 / v2**.
 - **v2:**
   - SSE streaming;

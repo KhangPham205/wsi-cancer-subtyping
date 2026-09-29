@@ -1,8 +1,9 @@
 # Phase 18: Hardening, packaging & final documentation - Context
 
-**Gathered:** 2026-09-28 (reviewed 2026-09-29)
+**Gathered:** 2026-09-28 (reviewed 2026-09-29) (reconciled 2026-09-29)
 **Status:** Ready for planning
 **Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** DOC-01, DOC-02, DOC-03, DOC-04 · **Honesty target:** DOC-01 R (REAL-VERIFIED reproduction run and real-data profiling) · DOC-02 I · DOC-03 I · DOC-04 I+S · **Depends on:** Phase 16 (held-out vision results, updated model card), Phase 17 (RAG/safety/systems evaluation, `systems_v1.json`, `docs/phase17-report.md`, frozen config fingerprints). It also consumes artefacts of Phases 4–15 (listed in D-01). The cross-phase decisions R-25..R-40 (SUMMARY.md, 2026-09-29) apply to every script, test and document here and win over any older wording (D-05a).
+**Reconciliation 2026-09-29:** applies SUMMARY R-41..R-51 from the cross-phase review (`.planning/reviews/2026-09-29-cross-phase/`, `18-REVIEWS.md`) and the now-existing 05- and 11-CONTEXT; these win over any older wording below. XR-06 (R-46): the reproduction checks the rebuilt index only through the public verifier/opener after publish; staged validation is internal to Phase 11's builder (D-24 R06). XR-13 (R-51): R05/R06 use Phase 11's exact `sources validate` + `sources verify` against `knowledge/sources.lock.yaml` and the `index build` directory flags, with read-only real raw inputs, temp normalized/index/`active.json` outputs, the cloned registry and lock, and no network; the former "UNVERIFIED Phase 11 CLI/env name" notes are replaced by 11-CONTEXT's exact names (D-01, D-22, D-24). R-42: every `WSI_*` directory value is absolute (D-05a).
 
 <domain>
 ## Phase Boundary
@@ -50,7 +51,7 @@
 
 ### A. Inputs, release manifest and release freeze
 
-- **D-01 Consumed artefacts.** Paths are the ones fixed by the owning phase's CONTEXT. CONTEXT files exist for Phases 04, 06–10 and 12–17; they do not exist for 05 and 11. Items marked UNVERIFIED come from a phase without a CONTEXT, and the executor takes the path from that phase's `NN-SUMMARY.md`. If an artefact is missing, its triage row becomes `not_measured` or its report row BLOCKED, naming the owner phase. **Nothing is estimated in its place.**
+- **D-01 Consumed artefacts.** Paths are the ones fixed by the owning phase's CONTEXT. CONTEXT files now exist for every Phase 04–17, including 05 and 11 (both reconciled 2026-09-29). Items still marked UNVERIFIED are names a CONTEXT leaves open, and the executor takes them from that phase's `NN-SUMMARY.md`. If an artefact is missing, its triage row becomes `not_measured` or its report row BLOCKED, naming the owner phase. **Nothing is estimated in its place.**
   - **Phase 4:**
     - `experiments/benchmarks/{llm_runtime, embedder_runtime, qdrant_memory, timm_encoders, gdc_download, weasyprint_vi, estimates_ledger}.json`, plus `llm_runtime_<slug>.json` on fallback;
     - ADR-26..ADR-30. ADR-29 is the go/fallback decision that fixes `llm.tag` (Qwen2.5-7B Q4_K_M, or the R-15 fallback). ADR-28 is the external, digest-pinned Ollama runtime.
@@ -63,7 +64,9 @@
     - V4 is `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1` (09 D-26), and T1 still reads it from the registry.
     - The older spelling `tcga_nsclc_dual_path_abmil_v4_v1` is wrong and must not appear in any Phase 18 output.
   - **Phase 10:** `experiments/benchmarks/heatmap_frame_time.json` (overlay p95 at DPR 1 and 2) and `heatmap_overhead.json` (tile p95 under heatmap traffic).
-  - **Phase 11:** `data/indexes/rag/active.json`, the index manifest, and the corpus statistics report (names UNVERIFIED).
+  - **Phase 11** (11 D-11, D-36, D-41):
+    - git-ignored: `data/indexes/rag/active.json` (`rag-active/1.0`), `data/indexes/rag/<idx>/index_manifest.json` (`index-manifest/1.0`, read with `wsi_ai.knowledge.index_files.read_index_manifest`), `data/indexes/rag/<idx>/corpus_report.json` (`corpus-report/1.0`), and the pinned raw documents under `data/knowledge/raw/<source_id>/<source_version>/`;
+    - committed: `knowledge/sources.yaml`, `knowledge/sources.lock.yaml` (`sources-lock/1.0`, the pin source for R05) and `docs/corpus/corpus_report_<corpus_version>.md`.
   - **Phases 12–13:** `experiments/benchmarks/{retrieval_real_smoke, generation_live_smoke, rules_v1_fp_corpus}.json`.
   - **Phase 14:** `experiments/benchmarks/assistant_e2e_cmu1.json`.
   - **Phase 15:** `experiments/benchmarks/report_render.json`, and the UI-05 record `knowledge/reviews/language/vi_wording_v1.yaml` (or its BLOCKED state).
@@ -128,7 +131,8 @@
   System measurements are never presented as model performance (R-23).
 - **D-05a Cross-phase rules for every Phase 18 script, CLI and test.**
   - **Paths (R-25).**
-    - Directories come from `wsi_ai.runtime.paths`: the `WSI_*` env first, else the repo root from `Path(__file__).resolve()`. The CWD is never used.
+    - Directories come from `wsi_ai.runtime.paths` (05 D-01, plus Phase 11's `knowledge_dir`, `knowledge_data_dir` and `rag_indexes_dir`): the `WSI_*` env first, else the repo root from `Path(__file__).resolve()`. The CWD is never used.
+    - Every `WSI_*` directory value must be absolute after `expanduser()`; a relative one raises `PathConfigError` (R-42). `reproduce_v1.py`, `doctor.py` and the other scripts therefore only ever export absolute directories. Existing backend `Settings` fields keep their CWD-relative defaults for compatibility (R-42), which is exactly what the doctor's `paths.consistent` check compares against the helpers.
     - A script that needs backend `Settings` passes explicit directories from the helper, so it behaves the same from the repo root or from `src/backend`. Today `config.py:30` resolves relative defaults against the CWD.
     - `bootstrap.sh` and `run_demo.sh` locate the repo from `${BASH_SOURCE[0]}`.
   - **Committed JSON.**
@@ -216,7 +220,7 @@
 - **D-16 H-5 `python -m wsi_ai.maintenance`** (torch-free CLI; never run at app start; not a job kind).
   - **`du --data-root DIR [--json PATH]`.** Reports bytes per class: raw slides, manifests, feature caches per `encoder_id`, inference results, assistant (insights, reports), indexes, encoders, checkpoints, job logs, knowledge raw, and `.tmp-*` leftovers.
   - **`prune-tmp --data-root DIR [--min-age-hours 24] [--apply]`.**
-    - **Candidates** match `^\.tmp-.+-[0-9a-f]{8}$` (`feature_store.py:330`; the Phase 11 `.tmp-idx_…` names too) or `^\..+\.tmp-[0-9a-f]{8}$` (`patch_manifest.py:94`, `checkpoint.py:243`).
+    - **Candidates** match `^\.tmp-.+-[0-9a-f]{8}$` (`feature_store.py:330`; also Phase 11's `.tmp-idx_<16hex>-<8hex>` staging dirs, 11 D-36, whose `.lock-idx_<16hex>` sibling is the lock probed below) or `^\..+\.tmp-[0-9a-f]{8}$` (`patch_manifest.py:94`, `checkpoint.py:243`). A Phase 11 staging dir can hold a `completed` manifest after a crash; it is still only a tmp candidate, because Phase 11's public readers never treat it as an index (11 D-37, D-39).
     - **Skipped:** candidates younger than `--min-age-hours`, and any candidate whose sibling `.lock-<id>` is held, probed with a non-blocking `flock` as in `_FileLock` (`feature_store.py:259-284`).
     - **Safety:** dry-run by default; never follows symlinks; never touches non-matching names. It will not remove the leaked `data/processed/slide_5ba9d48a1b38abdf/` (U-8).
 - **D-17 H-6 Lint gate.**
@@ -265,7 +269,7 @@
   - **Paths:** JSON output uses repo-relative paths only.
   - **Check IDs:**
     - install scope: `python.version`, `python.venv_config` (pyvenv.cfg `version` vs the running interpreter), `pkg.constraints`, `pkg.extras.{ml,rag,report}` (subprocess imports), `sys.openslide`, `sys.pango` (`ctypes.util.find_library("pango-1.0")`; WeasyPrint itself is covered by `pkg.extras.report`), `sys.poppler`, `sys.node`, `paths.consistent` (backend `Settings` resolved from `src/backend` equal the `wsi_ai.runtime.paths` dirs, including `gpu_lock_path()`; R-25);
-    - runtime scope adds: `gpu.nvidia_smi` (via `nvidia-smi --query-gpu`; never creates a CUDA context), `weights.<encoder_id>` (Phase 8 availability + licence acceptance), `models.deployed`, `models.baseline`, `models.synthetic_hidden`, `ollama.server` (≥ 0.5.0), `ollama.llm_digest` (== `LLM_SPECS[release.llm.tag]` == `release.llm.digest`), `ollama.embedder_digest` (== the index manifest), `index.active` (== `release.index_id`, manifest-level), `knowledge.registry`, `disk.free` (warn < 20 GiB), `frontend.deps`, `frontend.build`, `env.unknown_wsi_keys` (`WSI_*` env vars not in `Settings.model_fields`, because `extra="ignore"` at `config.py:26` silently drops misspelt keys), `env.test_doubles_off` (fail if `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ALLOW_SYNTHETIC_MODELS` or `WSI_ALLOW_FAKE_LLM` is truthy, or `WSI_LLM_PROVIDER=fake` / `WSI_RETRIEVER=fixture` / `WSI_ASSISTANT_QUERY_EMBEDDER=fake`; R-32), so a demo can never show test doubles as real;
+    - runtime scope adds: `gpu.nvidia_smi` (via `nvidia-smi --query-gpu`; never creates a CUDA context), `weights.<encoder_id>` (Phase 8 availability + licence acceptance), `models.deployed`, `models.baseline`, `models.synthetic_hidden`, `ollama.server` (≥ 0.5.0), `ollama.llm_digest` (== `LLM_SPECS[release.llm.tag]` == `release.llm.digest`), `ollama.embedder_digest` (== the index manifest), `index.active` (`wsi_ai.knowledge.index_files.read_active_index` == `release.index_id`, and `read_index_manifest` succeeds, i.e. Phase 11's publication-state checks only, no hashing), `knowledge.registry` (the library behind `python -m wsi_ai.knowledge.sources validate`, offline; 11 D-12, D-17), `disk.free` (warn < 20 GiB), `frontend.deps`, `frontend.build`, `env.unknown_wsi_keys` (`WSI_*` env vars not in `Settings.model_fields`, because `extra="ignore"` at `config.py:26` silently drops misspelt keys), `env.test_doubles_off` (fail if `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ALLOW_SYNTHETIC_MODELS` or `WSI_ALLOW_FAKE_LLM` is truthy, or `WSI_LLM_PROVIDER=fake` / `WSI_RETRIEVER=fixture` / `WSI_ASSISTANT_QUERY_EMBEDDER=fake`; R-32), so a demo can never show test doubles as real;
     - full scope adds: `cohort.labels` (sha256 == release), `cohort.slides` (verified sidecar count), `git.data_ignored`, `release.frozen_tree`.
   - **Ollama probes** use only `/api/version`, `/api/tags` and `/api/ps`, never `/api/pull|generate|chat|embed`. The doctor reuses Phase 14 `LLMStatusService` if it can be built without the app; otherwise it uses Phase 13 `OllamaProvider.status()` plus `read_active_index`.
   - It never opens or echoes `.env*` files. It does report whether `src/backend/.env` exists, because pydantic-settings loads that file (`config.py:24`) and it can change the effective values.
@@ -281,19 +285,23 @@
   - **Guards:**
     - It refuses to run on a dirty working tree, so 18-01 tasks 1–5 are committed before task 6.
     - It clones with `git clone --no-hardlinks <repo> DIR` at `HEAD` and records that commit.
-    - It never deletes anything, and never touches the real `active.json`, the real registry or the real assistant data.
+    - It never deletes anything, and never touches the real `active.json`, the real registry, the real knowledge store or the real assistant data.
     - It downloads only when the matching flag is given. `--accept-license` is passed through only when the user supplied it in their own message (Q-C; 08-CONTEXT).
-  - **Environment** (every path resolved per D-05a):
+    - The temp `WSI_JOBS_DIR` gives the clone its own `gpu.lock` (05 D-01: `gpu_lock_path()` follows `WSI_JOBS_DIR`), so the clone's lease cannot arbitrate with the real app (R-02). Before R01 the script therefore checks that no other GPU consumer is active: `wsi_ai.runtime.gpu_lease.read_holder(<data-root>/jobs/gpu.lock)` reports no live holder and Ollama `/api/ps` lists no loaded model. Otherwise it refuses with exit 1 and `gpu_busy_elsewhere`. U-1 therefore includes stopping the dev app and any batch CLI.
+  - **Environment** (resolved per D-05a; every `WSI_*` directory value is absolute, R-42; the script sets the variables per step):
     - **real, read-only:**
       - `WSI_DATA_DIR=<data-root>/raw`;
       - `WSI_ENCODER_WEIGHTS_DIR=<data-root>/models/encoders`;
       - R12 only: `WSI_MODELS_DIR=<data-root>/models/checkpoints` and `WSI_INDEXES_DIR=<data-root>/indexes/rag`;
-      - the Phase 11 raw-document store under `<data-root>/knowledge/raw` (variable name per 11-SUMMARY; UNVERIFIED);
-    - **temp:**
+      - the real pinned raw documents `<data-root>/knowledge/raw`, passed **only** as the `--raw-dir` input of R05 and R06 (R-51; 11 D-17, D-37). Phase 11 has no raw-dir environment variable, and `WSI_KNOWLEDGE_DATA_DIR` is deliberately **not** pointed at `<data-root>/knowledge`, because the build writes `normalized/` under it by default;
+    - **temp** (under one `<tmp>` root that the script creates and records):
       - `WSI_JOBS_DIR`, `WSI_ASSISTANT_DIR` and `WSI_AUDIT_DB`;
-      - the R06 indexes dir and the R09 models dir;
+      - R05–R06: `WSI_KNOWLEDGE_DATA_DIR=<tmp>/knowledge-data` (so `normalized/` and any `staging/` land there), the normalized dir `<tmp>/knowledge-data/normalized`, and the indexes dir `<tmp>/indexes/rag`, also exported as `WSI_INDEXES_DIR`. The indexes dir receives the builder's `.tmp-*`/`.lock-*` entries, the published `idx_*` and the temp `active.json`;
+      - the R09 models dir;
       - for R12, a `WSI_PROCESSED_DIR` copy of the demo slides' extraction, feature and inference dirs (the Phase 17 D-45 P4-store pattern), so insights and reports never land in the real `data/processed/`;
-    - `WSI_KNOWLEDGE_DIR` is the clone's own `knowledge/`.
+    - **cloned:** `WSI_KNOWLEDGE_DIR=<clone>/knowledge`, i.e. the clone's reviewed `sources.yaml`, `sources.lock.yaml`, review records and KG YAML;
+    - **unset:** `WSI_RAG_INDEX_ID` and `WSI_ALLOW_SYNTHETIC_CORPUS` (a real index needs neither, R-32);
+    - **no network** for R05–R06: `sources fetch` and `sources check` are never run, the build never imports `fetch` (11 D-37), and `WSI_OLLAMA_HOST` is loopback, so Ollama is the only peer (tags and embeddings).
   - **Steps:**
     - **R01** bootstrap in the clone (`--python /usr/bin/python3.12 --with-frontend`).
     - **R02** doctor install scope.
@@ -303,12 +311,15 @@
     - **R04** Ollama digests: `/api/tags` digests == `LLM_SPECS[release.llm.tag]` == `release.llm.digest`, and the embedder digest == the index manifest.
       - There is no pull by default. The store is a shared system runtime (ADR-28), and a pull can replace the pinned blob when the upstream tag has moved.
       - `--pull-models` (U-1) pulls both tags and fails closed on any digest mismatch.
-    - **R05** knowledge registry, offline only: `validate`, plus a re-hash of the pinned raw documents against `knowledge/sources.yaml`.
-      - CLI names follow 11-SUMMARY. CORPUS §6.3 has `python -m wsi_ai.knowledge.sources`; RETRIEVAL §10.3 has `python -m wsi_ai.knowledge.cli sources verify` (UNVERIFIED).
-      - The networked `check` is excluded, because upstream drift is not a reproduction failure.
-    - **R06** index build and activate.
-      - `python -m wsi_ai.knowledge.cli index build --device cpu` into the temp indexes dir. `idx_` must equal `release.index_id` (an input identity, RETRIEVAL §10.1), and the Phase 11 verify (re-embed cosine ≥ 0.999) must pass.
-      - Then `index activate --index-id <idx>` **inside the temp dir**, and `read_active_index` resolves it. This covers DOC-01 "index build and activate".
+    - **R05** knowledge registry and pins, offline only (R-51; 11 D-17, D-19):
+      - `python -m wsi_ai.knowledge.sources validate --knowledge-dir <clone>/knowledge` exits 0 (registry, lock, review records, glossary, tree guards and KG schema).
+      - `python -m wsi_ai.knowledge.sources verify --knowledge-dir <clone>/knowledge --raw-dir <data-root>/knowledge/raw` exits 0. It re-hashes every pinned raw file, read-only, against the clone's `knowledge/sources.lock.yaml` (pins live in the lock, not in `sources.yaml`; 11 D-11). `raw_missing` or `raw_sha_mismatch` (exit 3) fails R05.
+      - The networked `sources check` and `sources fetch` are excluded, because upstream drift is not a reproduction failure.
+    - **R06** index build, public verification and activation (R-46, R-51; 11 D-37, D-39, D-40):
+      - `python -m wsi_ai.knowledge.cli index build --device cpu --knowledge-dir <clone>/knowledge --raw-dir <data-root>/knowledge/raw --normalized-dir <tmp>/knowledge-data/normalized --indexes-dir <tmp>/indexes/rag`. The summary's `index_id` must equal `release.index_id` (an input identity, 11 D-35), and its `published_verified` must be true. Phase 11's staged validation runs inside the builder before the atomic publish (11 D-37). The reproduction never calls `verify_staged_index`, never reads a `.tmp-*` directory, and does not count staging as verification.
+      - **After publish, only the public readers verify the index:** `python -m wsi_ai.knowledge.cli index verify --index-id <idx> --audits --reembed --indexes-dir <tmp>/indexes/rag --knowledge-dir <clone>/knowledge` exits 0. This is Phase 11's public `verify_index`: checks 1–12, all audits, and a re-embed cosine ≥ 0.999.
+      - Then `index activate --index-id <idx> --indexes-dir <tmp>/indexes/rag` runs **inside the temp dir**, `read_active_index(<tmp>/indexes/rag)` resolves it, and `python -m wsi_ai.retrieval.cli open` (with `WSI_INDEXES_DIR=<tmp>/indexes/rag` and `WSI_KNOWLEDGE_DIR=<clone>/knowledge`) opens it through Phase 12's wrapper over Phase 11's public `open_verified_index`, including the pinned embedder digest and the template check (12 D-20, D-35). This covers DOC-01 "index build and activate".
+      - **Post-conditions**, recorded in `checks{}`: no `.tmp-idx_*` entry is left in `<tmp>/indexes/rag`; the sha256 listing of `<data-root>/knowledge/raw` and the clone's `knowledge/sources.lock.yaml` are identical before and after R05–R06; the real `<data-root>/indexes/rag/active.json` sha256 is unchanged; nothing was created under `<data-root>/knowledge`.
     - **R07** dataset builder and downloader:
       - `build_selection.py verify` exits 0 with a byte-identical re-draw;
       - `download.py status` shows `verified == selected` and `failed == 0`;
@@ -593,10 +604,11 @@ SCRATCH="$(mktemp -d)"
   - the evaluated inputs: 16-02 (evaluated cards, `REPORT.md`, `docs/vision-heldout-report.md`) and 17-04 (`systems_v1.json`, `docs/phase17-report.md`; the 17-01/17-02 freezes come before it);
   - the code it calls:
     - 04-01 (JSON hygiene test, health change);
-    - 05-04 (GpuLease; the R-25 `wsi_ai.runtime.paths` helper, plan per 05-SUMMARY);
+    - 05-04 (`wsi_ai.runtime.{paths,gpu_lease}`: the R-25/R-42 path helper and `GpuLease`/`read_holder`; 05 D-01, D-41);
     - 06-02 and 06-03 (downloader, builder `verify`);
     - 07-03 (`register_model.py`, V0), 08-01 (weights CLI), 09-03 (registered V4);
-    - 11-04 (index build, verify, activate);
+    - 11-02 (`sources validate`/`verify` with `--knowledge-dir`/`--raw-dir`) and 11-04 (`index build` with the R-51 directory flags, the public `index verify`, `index activate`);
+    - 12-02 (`python -m wsi_ai.retrieval.cli open`, the public-opener check in R06);
     - 13-04 (pipeline, `LLM_SPECS`, versions), 14-03 (`LLMStatusService`, import guard), 15-03 (`report_pdf`, `report_render.json`).
 - **Create:**
   - `experiments/configs/release_v1.yaml`
@@ -656,9 +668,12 @@ SCRATCH="$(mktemp -d)"
     - `::test_run_demo_binds_localhost_only`;
     - `::test_freeze_constraints_filters_editable_and_tools`;
     - `::test_reproduce_dry_run_plans_all_steps_and_refuses_dirty_tree`;
+    - `::test_reproduce_knowledge_steps_offline_readonly_temp_outputs` (R-51, XR-13: in the dry-run plan, R05 is exactly `sources validate` + `sources verify --knowledge-dir <clone>/knowledge --raw-dir <data-root>/knowledge/raw`; R06's `index build` gets the real raw dir only as `--raw-dir` and temp `--normalized-dir`/`--indexes-dir`; `WSI_KNOWLEDGE_DIR` is the clone's `knowledge/`; no planned env value points `WSI_KNOWLEDGE_DATA_DIR` or `WSI_INDEXES_DIR` for R05–R06 at the data root; no `sources check`/`fetch` step exists; every `WSI_*` directory value is absolute);
+    - `::test_reproduce_verifies_index_only_via_public_opener` (R-46, XR-06: after `index build`, the plan checks the index only with `index verify --audits --reembed`, `index activate` in the temp dir and `retrieval.cli open`; no planned command references `verify_staged_index` or a `.tmp-*` path, and a fixture run whose temp indexes dir still contains a `.tmp-idx_*` entry marks R06 failed);
+    - `::test_reproduce_refuses_when_gpu_busy_elsewhere` (a live holder in the real `gpu.lock` sidecar, or a loaded Ollama model, gives exit 1 `gpu_busy_elsewhere` before R01);
     - `::test_perf_triage_marks_missing_artefacts_not_measured`;
     - `::test_perf_triage_applies_budgets`;
-    - `::test_scripts_resolve_paths_independent_of_cwd` (doctor `--scope install --json` and `perf_triage` give the same output from the repo root and from a tmp CWD; R-25).
+    - `::test_scripts_resolve_paths_independent_of_cwd` (doctor `--scope install --json` and `perf_triage` give the same output from the repo root and from a tmp CWD, R-25; with a relative `WSI_JOBS_DIR` the `wsi_ai.runtime.paths` helpers raise `PathConfigError`, and the doctor reports `paths.consistent: fail` instead of resolving it against the CWD, R-42).
 - **Verification commands:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q`
   - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q`
@@ -788,6 +803,7 @@ SCRATCH="$(mktemp -d)"
 ### Milestone decisions and scope
 - `.planning/research/SUMMARY.md`:
   - R-01..R-40, especially R-01, R-02, R-03, R-17, R-23, R-24 and the cross-phase interface decisions R-25..R-40, which win (R-25 paths, R-26 GPU order, R-27/R-28 identifiers and leak scans, R-29 tested = registered, R-30 confidence, R-32 fixture switches, R-33 `ollama` marker, R-34 render order, R-36 statistics, R-37 waves, R-38 gold-set label, R-39 acknowledgement, R-40 isolation);
+  - the contract reconciliation R-41..R-51 (2026-09-29), which wins over older wording here, in particular R-42 (absolute-only `WSI_*` directories), R-46 (index verification: public opener after publish, staged validation internal to the builder) and R-51 (offline corpus reproduction);
   - open questions Q-A..Q-J;
   - Key numbers.
 - `.planning/ROADMAP.md` §Phase 18 (goal, success criteria, plans 18-01/18-02).
@@ -821,7 +837,10 @@ SCRATCH="$(mktemp -d)"
   - D-40..D-42 (guard, `ollama` marker, live runs);
   - D-43 (ADR-25).
 - `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` D-06 (`LLM_SPECS`), D-28 (router), D-33 (ruleset), D-51 (`GENERATION_VERSIONS`), D-60/D-62 (CLI, live-test markers). The revised ruleset hash also covers `privacy.py` and `text/normalize.py`.
-- `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md` (`retrieval_real_smoke.json`; the index CLI expectation).
+- `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md` (`retrieval_real_smoke.json`; D-20 the public-opener wrapper; D-35 `retrieval.cli open` and `index search`).
+- `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md` (reconciled 2026-09-29): D-02 row 18 (the exact R05/R06 commands), D-05 (knowledge env names: `WSI_KNOWLEDGE_DIR`, `WSI_KNOWLEDGE_DATA_DIR`, `WSI_INDEXES_DIR`, `WSI_RAG_INDEX_ID`), D-11 (`sources.lock.yaml`), D-17/D-19 (`sources validate`/`verify`), D-35–D-37 (identity, layout, build inputs vs outputs), D-39/D-40 (public `verify_index`/`open_verified_index`, `index verify`/`activate`), D-41 (corpus report).
+- `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md` D-01 (paths API, absolute-only env policy), D-41 (`GpuLease`, `read_holder`).
+- `.planning/reviews/2026-09-29-cross-phase/{REVIEWS,ADJUDICATION}.md`, `findings.json` (XR-06, XR-13) and `.planning/phases/18-hardening-packaging-final-documentation/18-REVIEWS.md`.
 - `.planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md` (heatmap perf gates and outputs; ETag endpoints).
 - `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md` (variant ids table, report wording, deferred fp16 cache).
 - `.planning/phases/08-dual-path-encoders-cohort-features/08-CONTEXT.md` D-14..D-16 (weights CLI, `--accept-license`, availability), D-45.
@@ -831,7 +850,7 @@ SCRATCH="$(mktemp -d)"
   - D-49..D-52 (redaction, leak test, acknowledgement constants, docs);
   - Deferred (the registry refresh, and the `file_size_bytes` quasi-identifier).
 - `.planning/phases/04-feasibility-spikes-repo-hygiene/04-CONTEXT.md` D-04 (benchmark-JSON policy), D-14/D-15 (HYG-03 path removals), D-39 (ADR-26..ADR-30).
-- Not present yet: 05- and 11-CONTEXT, and every `NN-SUMMARY.md`. Take exact artefact and CLI names from the SUMMARY files once they exist.
+- 05- and 11-CONTEXT now exist (listed above); their names are used here verbatim. Not present yet: every `NN-SUMMARY.md`. Take the names that actually landed from the SUMMARY files once they exist, and report any difference from the CONTEXT names as a deviation.
 
 ### Docs to rewrite or verify
 - `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-1..24, plus ADR-25 and later from earlier phases), `docs/DEV_GUIDE.md`, `docs/PLAN.md`, `docs/TODO.md`, `AGENTS.md`, `README.md`, `experiments/README.md`.
@@ -943,6 +962,9 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
 | `ollama pull` replaces a pinned digest because the tag moved upstream | The evaluated LLM is gone; generation numbers go stale | No pull in verify mode; pulling is a user action; fail closed on a mismatch (D-24 R04, D-26) | doctor `ollama.llm_digest` |
 | The report cites git-ignored run artefacts | Its numbers cannot be checked from the repo | Committed `v1_report_sources.json` snapshot with origin sha256 (D-42) | `check_report_sources.py check` on a clone; `--verify-origins` here |
 | Test doubles left enabled during the demo or R12 | Fake output presented as real | `env.test_doubles_off` doctor check (R-32); `run_demo.sh` requires the doctor to pass | `test_doctor_fails_when_test_doubles_enabled` |
+| The reproduction writes into the real knowledge store, or defaults miss the real raw files (XR-13) | The read-only promise is broken, or R05/R06 verify nothing | Real raw only as `--raw-dir`; `WSI_KNOWLEDGE_DATA_DIR`, normalized and index outputs under `<tmp>`; cloned registry and lock; no network (R-51) | `test_reproduce_knowledge_steps_offline_readonly_temp_outputs`; R06 `checks{}` sha listings |
+| The reproduction "verifies" a staged or half-published index (XR-06) | A false REAL-VERIFIED claim | Verification only through the public `index verify`, `read_active_index` and `retrieval.cli open` after publish; staged validation stays internal to the builder (R-46) | `test_reproduce_verifies_index_only_via_public_opener`; no `.tmp-idx_*` left |
+| The clone's temp `gpu.lock` does not arbitrate with a running dev app (R-02) | GPU/RAM contention or OOM during R06/R12 | Pre-run GPU-idle check on the real lock and Ollama `/api/ps`; U-1 asks the user to stop the dev app | `test_reproduce_refuses_when_gpu_busy_elsewhere` |
 </risks>
 
 <user_actions>
@@ -950,7 +972,8 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
 
 - **U-1 Approve the clean-checkout reproduction run.**
   - **Default:** verify mode. A fresh `git clone` goes to `~/wsi-repro-v1` and a fresh venv is created. The pip and npm caches may be reused; otherwise torch and CUDA wheels, several GB (UNVERIFIED), are downloaded.
-  - **Rebuilt:** the RAG index (built and activated inside a temp dir) and the model registration (into a temp dir).
+  - **Rebuilt:** the RAG index (built from the real pinned raw documents, read-only, and activated inside a temp dir; R-51) and the model registration (into a temp dir).
+  - **Before the run:** stop the dev app and any batch CLI, and leave no Ollama model loaded; the script refuses otherwise (`gpu_busy_elsewhere`, D-24).
   - **Verified by hash, not downloaded again:** slides, features, runs and the Ollama models (digest check only).
   - **Optional:**
     - `--fresh-weights` re-downloads the 3 encoders. `--accept-license cc-by-nc-4.0` for ConvNeXtV2 is passed only if the user gives it in their own message (Q-C).
@@ -981,7 +1004,10 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
     - all steps are `ok`, or `skipped_by_policy` with a reason;
     - doctor full scope has `fail = 0`;
     - `idx_`, `model_id` and weights sha256 equal `release_v1.yaml`;
-    - the weights CLI, the digest check, the builder and downloader, index build and activate (temp), and registration (temp) are all covered.
+    - the weights CLI, the digest check, the builder and downloader, index build and activate (temp), and registration (temp) are all covered;
+    - **XR-13 (R-51):** R05 shows `sources validate` and `sources verify` exit 0 against the clone's `knowledge/sources.lock.yaml` with `--raw-dir <data-root>/knowledge/raw`. R06's `checks{}` show the raw-tree and lock sha256 listings unchanged, nothing created under `<data-root>/knowledge`, the real `active.json` unchanged, and the normalized, index and `active.json` outputs only under the recorded `<tmp>` root. `test_reproduce_knowledge_steps_offline_readonly_temp_outputs` is green;
+    - **XR-06 (R-46):** R06 records the build's `published_verified: true`, then `index verify --audits --reembed` exit 0, `read_active_index` in the temp dir, and `retrieval.cli open` ok, with no `.tmp-idx_*` left behind. `test_reproduce_verifies_index_only_via_public_opener` is green;
+    - `test_reproduce_refuses_when_gpu_busy_elsewhere` is green, and `repro_v1.json` records the pre-run GPU-idle check.
   - `python -m wsi_ai.release check` exits 0, covering the frozen tree, the Phase 17 fingerprints and the R-29 weights.
   - Phase 4's `test_benchmark_json_hygiene.py` is green over every new `experiments/benchmarks/*.json`.
   - Tests green:

@@ -1,9 +1,10 @@
 # Phase 12: GraphRAG retrieval - Context
 
-**Gathered:** 2026-09-28 (revised 2026-09-29)
+**Gathered:** 2026-09-28 (revised 2026-09-29) (reconciled 2026-09-29)
 **Status:** Ready for planning
 **Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** RET-01, RET-02, RET-03, RET-04, RET-05 · **Honesty target:** RET-01, RET-02 and RET-04 are IMPLEMENTED + SYNTHETIC-TESTED. RET-03 is I + S + REAL-VERIFIED: the retrieval mechanics (provenance, backed facts, determinism) are verified on the real active index with the pinned bge-m3. It makes **no retrieval-quality claim**; that belongs to Phase 17. RET-05 is IMPLEMENTED: authored, validated and frozen, with a **truthful authorship label** (R-38, Q-J): "student-authored" by default, or "drafted with AI assistance and reviewed/edited by the student" if the user chooses AI drafting; "not clinician-validated" always. · **Depends on** (plan-level `depends_on` in the plan breakdown, R-37): Phase 11 (hard: registry and `is_fixture_source`, `wsi_ai/text/normalize.py`, `chunk-payload/1.0`, compiled KG, embedders, index store and CLI, normalised corpus; plans 11-01..11-04); Phase 5 (hard, always earlier in the execution order: `GpuLease` and `wsi_ai/runtime/paths.py`, plan 05-04); Phase 4 (qdrant-client installed, `bge-m3:567m` pulled, SPK-02 numbers still **to be measured**, plan 04-03). Soft: Phase 6 (canonical `task_id = tcga_nsclc_luad_lusc`) and Phase 7 (`wsi_ai.inference.results.model_confidence`, R-30; used by CLI `--result` only, Track A may land later).
 **Revision 2026-09-29:** applies `12-REVIEW-ISSUES.json` and SUMMARY R-25..R-40. The main changes: the gold-set authorship is a blocking user decision (Q-J) and defaults to the student; parameter decisions come from dev items only; there is one alias normaliser (Phase 11's, R-31); the confidence comes from R-30's helper; plans have per-plan waves and explicit `depends_on`.
+**Reconciliation 2026-09-29:** applies SUMMARY R-41..R-51 from the cross-phase review (`.planning/reviews/2026-09-29-cross-phase/`, `12-REVIEWS.md`) and the reconciled 11-CONTEXT; these win over any older wording below. XR-04/XR-06/XR-10 (R-46): `open_rag_index(settings, index_id=None, *, embedder=None)` stays, delegates every artifact check to Phase 11's public opener, re-exports Phase 11's exception classes and adds only the query-template check and Qdrant hydration; D-06 states exactly what Phase 14 passes (D-06, D-08, D-20, D-23). XR-08 (R-42): absolute-only `WSI_*` directory values and `data_root()` naming (D-05, D-06). XR-14 (R-48): no `ambiguous_ok` (D-12). XR-16 (R-50): Phase 12 owns `wsi_ai/evidence_io.py` as the only `evidence.json` I/O, with consumer obligations and a round-trip test (D-34, D-46).
 
 <domain>
 ## Phase Boundary
@@ -13,7 +14,7 @@
   - the request contract;
   - deterministic query formulation `qf-1.0.0` from `knowledge/queries/templates.yaml`;
   - EN/VI question normalisation (with Phase 11's R-31 primitives) and KG alias linking;
-  - verified index opening;
+  - index opening through Phase 11's public verified opener, plus the query-template check (R-46);
   - a `VectorStore` protocol with `QdrantMemoryStore`, hydrated from the Phase 11 index files;
   - one embedding call per request;
   - KG expansion by intent;
@@ -23,15 +24,15 @@
   - backed KG facts;
   - `EvidencePack 1.0` and `evidence.json`;
   - the `mode`/trace hooks Phase 17 needs.
-- **A neutral, stdlib-only `wsi_ai/evidence_io.py`**: canonical pack bytes and the `evidence.json` reader and writer, which Phases 13 and 14 import without importing `wsi_ai.retrieval` (D-34).
+- **A neutral, stdlib-only `wsi_ai/evidence_io.py`**: canonical pack bytes and the `evidence.json` reader and writer, the **only** code that reads or writes `evidence.json` (R-50). Phases 13 and 14 import it without importing `wsi_ai.retrieval` (D-34).
 - **No text normaliser of its own.** All NFC, invisible-character, tone, casefold, stripped-key and `alias_key` logic is imported from Phase 11's `wsi_ai/text/normalize.py` (R-31).
-- **CLI** `python -m wsi_ai.retrieval.cli`, plus an `index search` subcommand in the Phase 11 index CLI that delegates to it.
+- **CLI** `python -m wsi_ai.retrieval.cli`. Phase 11's index CLI already ships the `index search` forwarding stub that delegates to it (11 D-40); Phase 12 does not edit that CLI.
 - **Synthetic test assets:** a synthetic retrieval corpus, test doubles (`wsi_ai.retrieval.testing`), the full synthetic suite, golden packs and a JSON-schema snapshot.
 - **Gold set v1** in `knowledge/eval/gold_v1/`, with its `PROTOCOL.md`, the `gold-set/1.0` and `qrels/1.0` schemas, and the authoring **tooling** in `wsi_ai.evaluation.gold`: loader, quote finder, span resolver, validators, split and freeze. By default the student writes the questions and nuggets (Q-J, R-38).
 - **REAL-VERIFIED run of the retrieval mechanics** on the real index. It runs after the gold set is frozen. Parameter decisions use dev items only. Output: `experiments/benchmarks/retrieval_real_smoke.json`, which holds IDs, counts and hashes only.
 
 **Not in this phase:**
-- **Phase 11** owns the corpus, registry (including `is_fixture_source`, R-32), normalisers, `wsi_ai/text/normalize.py` (R-31), chunker, payload, KG YAML and compile (including alias-collision rejection), embedders, and index build/verify/activate/prune. Phase 12 changes no KG content, alias, chunk or index.
+- **Phase 11** owns the corpus, registry (including `is_fixture_source`, R-32), normalisers, `wsi_ai/text/normalize.py` (R-31), chunker, payload, KG YAML and compile (including alias-collision rejection, R-48), embedders, and index build/verify/activate/prune. It also owns **every** artifact, identity, hash, schema, fixture and embedder-digest check at index open and the exception classes `IndexUnavailableError`, `IndexIncompatibleError` and `EmbedderUnavailableError` with their reason codes (R-46; 11 D-06, D-39). Phase 12 changes no KG content, alias, chunk or index.
 - **Phase 13** owns:
   - GroundedInput;
   - the prompt-time evidence screen (instruction-like text, inline doses, UK numbers; 13 D-18);
@@ -57,7 +58,7 @@
 
 - **D-01 Layout.** `src/ai/wsi_ai/retrieval/` contains:
   - `__init__.py`: `RETRIEVER_VERSION = "graphrag-rrf-1.0.0"`, `EVIDENCE_PACK_SCHEMA = "evidence-pack/1.0"`, `SUPPORTED_QF_VERSIONS = ("qf-1.0.0",)`, a docstring, and **no eager submodule imports**. A PEP 562 module-level `__getattr__` lazily resolves `open_rag_index` (from `index`) and `GraphRAGRetriever` (from `retriever`), so `from wsi_ai.retrieval import open_rag_index` works while a plain `import wsi_ai.retrieval` loads nothing else (import-guard test). The canonical paths remain `wsi_ai.retrieval.index.open_rag_index` and `wsi_ai.retrieval.retriever.GraphRAGRetriever`.
-  - The modules `errors`, `config`, `canonical`, `knowledge_io`, `request`, `templates`, `forbidden_terms`, `linking`, `kg_runtime`, `query_formulation`, `embedding`, `vector_store`, `index`, `fusion`, `provenance`, `selection`, `evidence_pack`, `retriever` and `cli`. `knowledge_io` is the **only** module that imports `wsi_ai.knowledge.*`. `linking`, `request` and `forbidden_terms` import `wsi_ai.text.normalize` (Phase 11, R-31) directly.
+  - The modules `errors` (it defines only the retrieval-specific classes and re-exports Phase 11's index exception classes, D-08), `config`, `canonical`, `knowledge_io`, `request`, `templates`, `forbidden_terms`, `linking`, `kg_runtime`, `query_formulation`, `embedding`, `vector_store`, `index`, `fusion`, `provenance`, `selection`, `evidence_pack`, `retriever` and `cli`. `knowledge_io` is the **only** module that imports `wsi_ai.knowledge.*`. `linking`, `request` and `forbidden_terms` import `wsi_ai.text.normalize` (Phase 11, R-31) directly.
   - `testing/{__init__,fakes,synthetic,regen_golden}.py` and `testing/corpus/**` (package data).
 
   Also new: `src/ai/wsi_ai/evidence_io.py` (D-34) and `src/ai/wsi_ai/evaluation/gold.py` (D-36–D-42). Phase 12 creates **no** `wsi_ai/text/*` module (R-31).
@@ -67,7 +68,7 @@
   - `request`, `templates`, `linking`, `forbidden_terms`, `query_formulation` and `evidence_pack` use only stdlib, pydantic, PyYAML and `wsi_ai.text.normalize`. `wsi_ai.evidence_io` uses only the stdlib.
   - The FastAPI process never imports `wsi_ai.retrieval` (R-01; 14 D-02 allowlist).
   - The retrieval code calls only the Ollama endpoints `/api/tags` and `/api/embed`, never `/api/chat`, `/api/generate` or `/api/pull`. There is no LLM translation (RET-02).
-- **D-03 Precedence.** SUMMARY R-xx and the neighbouring contexts override RETRIEVAL.md. The cross-phase decisions R-25..R-40 override everything else, including this file's first draft: R-25 (paths), R-26 (lease), R-30 (confidence), R-31 (normaliser), R-32 (fixture sources), R-33 (`ollama` marker), R-37 (waves), R-38 (gold label) and R-40 (test isolation).
+- **D-03 Precedence.** SUMMARY R-xx and the neighbouring contexts override RETRIEVAL.md. The cross-phase decisions R-25..R-40 override everything else, including this file's first draft: R-25 (paths), R-26 (lease), R-30 (confidence), R-31 (normaliser), R-32 (fixture sources), R-33 (`ollama` marker), R-37 (waves), R-38 (gold label) and R-40 (test isolation). The contract reconciliation R-41..R-51 (2026-09-29) wins in turn over any older wording here, in particular R-42 (absolute-only paths), R-46 (index verification owned by Phase 11), R-48 (no alias exceptions) and R-50 (evidence I/O).
   - Chunk sizes: 380/500 → 320/420 (R-13). Budgeting uses the payload's `token_count_est`.
   - Job and routes: the job type `insight` and `/api/slides/{id}/insight` (§2) → Phase 14's `insight_report`/`insight_followup` and its routes.
   - Output directory: `…/insight/` → `data/processed/<slide>/insights/` (R-03).
@@ -81,46 +82,50 @@
   - The `rag` extra holds `"qdrant-client>=1.19.1,<1.20"` and `"networkx>=3.6"` (extend Phase 11's extra if it exists).
   - `pydantic>=2.6` and `httpx>=0.27` are **added as core dependencies unless Phase 4, 11 or 13 already did**. Today neither is in `src/ai/pyproject.toml:11-19`; both are backend dependencies.
   - Package data: `"wsi_ai.retrieval" = ["testing/corpus/**/*"]`.
-  - Pytest marker, exactly as R-33 specifies: register `ollama` in `[tool.pytest.ini_options]` (`:37-39`) with the text `"ollama: needs a live local Ollama with the pinned model (deselected by default; run with -m ollama)"`, and append `-m 'not ollama'` to the existing `addopts = "-ra -q"`. Phase 12 runs before Phase 13 in Track B, so it may be the first to register the marker; Phase 13 then reuses it. An environment variable is at most a secondary guard.
+  - Pytest marker (R-33): 11-01 registers `ollama` first, with 13 D-04's exact text `"ollama: needs a live local Ollama with the pinned model; run with -m ollama"` and `addopts = "-ra -q -m 'not ollama'"` (11 D-04). Phase 12 keeps that single entry and only registers it, with the same text, if Task 0 finds it missing. An environment variable is at most a secondary guard.
   - The backend `pyproject.toml` is not changed here; Phase 14 changes it.
   - No other packages. A venv check while this context was written found qdrant-client MISSING, which Phase 4 installs, while networkx 3.6.1, httpx 0.28.1 and pydantic 2.13.5 were present.
-- **D-05 Consumed interfaces.** The Phase 11 names below are the ones fixed by RETRIEVAL.md §10 and SUMMARY R-31/R-32. Everything else in the table is an **expected** name and **UNVERIFIED**: `11-CONTEXT.md` was being written in parallel when this revision was made. Task 0 of 12-01 reads 11-CONTEXT, the Phase 5/11 SUMMARY files and the code, and records the real names in `12-01-SUMMARY.md`. Only `knowledge_io.py` adapts to them. A missing capability is added in the owning module, with a test in that module's test file (one-implementation rule). For example, if the KG compile does not yet reject cross-language or stripped-key alias collisions (R-31), 12-01 adds that check to Phase 11's compile.
+- **D-05 Consumed interfaces** (reconciled 2026-09-29). The reconciled `11-CONTEXT.md` D-02 interface ledger is now the authority for every Phase 11 name, and 05-CONTEXT D-01 for the paths API; the table restates the names Phase 12 uses, so nothing here is a guess any more. Task 0 of 12-01 still checks them against the landed code and records the result in `12-01-SUMMARY.md`. Only `knowledge_io.py` adapts to them. A missing capability is added in the owning module, with a test in that module's test file (one-implementation rule): a missing collision category goes into Phase 11's `kg.py`, a missing index check into Phase 11's `_index_checks.py` with a row in its failure matrix, and never into `wsi_ai.retrieval`.
 
-  | Owner (plan) | Interface | Status | Used by |
-  |---|---|---|---|
-  | P11 (11-02 or 11-03) | `wsi_ai/text/normalize.py`: `alias_key()`, plus the R-31 primitives: NFC; zero-width, bidi and control stripping; the VI tone-mark table; casefold; the diacritic-stripped key (đ→d); hyphen/space collapse in short alphanumeric tokens. Expected helper names: `nfc`, `strip_invisible`, `canonical_vi_tones`, `strip_vi_diacritics`, `collapse_ws` | `alias_key` and the module path are fixed (R-31); the helper names are UNVERIFIED | D-11, D-12, D-13, D-18 |
-  | P11 (11-03) | The KG compile **fails the build** on per-language, cross-language or stripped-key alias collisions not marked `ambiguous_ok` (R-31) | fixed (R-31) | D-12, D-20 check 5 |
-  | P11 (11-01) | `wsi_ai.knowledge.registry.is_fixture_source(source_id, flags)`; the prefixes `synthetic_`, `synthetic_fixture_*` and `evalfixture_` (R-32); a registry loader for `knowledge/sources.yaml` (`sources/1.0`, including `licence.permissions`), expected `load_registry(knowledge_dir)` | the helper is fixed (R-32); the loader name is UNVERIFIED | D-20 check 6, D-21, D-26 check 1, D-33, D-40 |
-  | P11 (11-04) | `RagVectorsIdentity.vectors_id()`, `RagIndexIdentity.index_id()`, `INDEX_ID_PATTERN = ^idx_[0-9a-f]{16}$` (RETRIEVAL §10.1) | fixed (§10.1) | D-20 |
-  | P11 (11-04) | Layout (§10.2): `data/indexes/rag/active.json` `{index_id, activated_at, note}`; `idx_<16hex>/{index_manifest.json, chunks.jsonl, vectors.npy, kg.json, sources.json}`; `WSI_RAG_INDEX_ID` takes precedence over `active.json` (§10.3) | fixed (§10.2–10.3) | D-06, D-20 |
-  | P11 (11-04) | The library functions behind `index verify` and active-index resolution, expected `read_active_index(indexes_dir, pinned_id=None)` and `verify_index(index_dir)` | UNVERIFIED | D-20 checks 1–3 |
-  | P11 (11-04) | Index CLI `python -m wsi_ai.knowledge.cli index {build, verify --index-id, list, activate --index-id, search, prune --keep N}` (§10.3); the index-build Python API | the CLI is fixed (§10.3); the API name is UNVERIFIED | D-35, D-43 |
-  | P11 (11-04) | Manifest keys `index_id, vectors_id, status, identity, files{name: sha256}, counts.n_chunks, embedder{provider, model, digest, dim, query_template, document_template}, payload_schema_version, kg_schema_version, kg_version, corpus_version, sources{source_id: {sections[], doc_length?}}, topics[]` | UNVERIFIED | D-20, D-26 |
-  | P11 (11-03) | `ChunkPayload` (`chunk-payload/1.0`: RETRIEVAL §6.4 plus the CORPUS §10 KB-3 fields `licence.{id, display_allowed, attribution}`, `jurisdiction`, `retrieved_at`, `source_version`, `char_start/char_end`, `token_count_est`, `flags`); the chunk-ID function, expected `compute_chunk_id(source_id, section_path, text, dup_index)` | the schema name is fixed (R-13); the fields and function are UNVERIFIED | D-26, D-33 |
-  | P11 (11-03) | `kg.json` (`kg-schema/1.0`): nodes `{id, type, name{en,vi}, aliases{en[],vi[]}, task_labels{task_id: label}, ambiguous_ok?}`; edges `{id, source, relation, target, qualifier{en}, evidence[{source_id, quote, span?}], evidence_chunk_ids[], status, priority?}`; relation enum; the compiled alias index (§10.2) | UNVERIFIED | D-12, D-24, check 10 |
-  | P11 (11-04) | `OllamaEmbedder` and `FakeHashEmbedder` (KB-05) with `embed_queries(list[str]) -> float32[n, dim]`; an `EmbedderSpec` | the class names are fixed (KB-05); the method is UNVERIFIED | D-23 |
-  | P11 (11-02, 11-03) | `data/knowledge/normalized/<source_id>/<source_version>/doc.json` (`NormalizedDoc.full_text`), its loader, and the quote→span resolver used by the KG compile | UNVERIFIED | D-40 |
-  | P5 (05-04) | `wsi_ai.runtime.gpu_lease.{GpuLease, read_holder, unload_ollama_models, check_cuda_headroom}` (R-26); `GpuLease(lock_path, *, holder_kind, holder_id, purpose)` | fixed (R-26) | D-35 |
-  | P5 (05-04, expected) | `wsi_ai.runtime.paths.{repo_root, data_dir, jobs_dir, gpu_lock_path, experiments_runs_dir}` (R-25) | fixed (R-25) | D-06, D-35, D-44 |
-  | P7 (soft) | `wsi_ai.inference.results.model_confidence(result) -> (value: float, calibrated: bool)` (R-30) | fixed (R-30) | D-17, D-35 `--result` |
-  | P6 (soft) | `wsi_ai.privacy.scan_public_payload(obj, url_fields=…)` (R-28) | fixed (R-28) | D-34 scan test |
-  | P4 (04-03) | The SPK-02 JSON in `experiments/benchmarks/` (qdrant hydrate time, `num_gpu` honoured or not); **not yet measured** | pending | D-23, specifics |
+  | Owner (plan) | Interface | Used by |
+  |---|---|---|
+  | P11 (11-01) | `wsi_ai.text.normalize.{nfc, strip_invisible, unify_hyphens, collapse_ws, clean_text, canonical_vi_tones, strip_vi_diacritics, fold, alias_key, stripped_alias_key, alias_keys, syllable_count, TEXTNORM_VERSION}` (R-31; 11 D-07) | D-11, D-12, D-13, D-18 |
+  | P11 (11-03) | The KG compile **fails the build** on every per-language, cross-language and stripped-key alias collision, with **no exception** (R-31, R-48; 11 D-08). Two-node fixtures: `src/ai/tests/fixtures/knowledge/alias_collisions/{per_language,cross_language,stripped_key}.kg.yaml` | D-12 |
+  | P11 (11-01) | `wsi_ai.knowledge.registry.{load_registry, Registry, SourceEntry, SnapshotEntry, is_fixture_source, synthetic_corpus_allowed, FIXTURE_SOURCE_PREFIXES}` (R-32; 11 D-10, D-13) | D-06, D-21, D-26 check 1, D-33, D-40 |
+  | P11 (11-04) | `wsi_ai.knowledge.index_store.{open_verified_index, OpenedRagIndex, verify_index, VerifyReport}` and `wsi_ai.knowledge.index_files.{INDEX_ID_PATTERN, IndexManifest, read_active_index, read_index_manifest, read_chunk, iter_chunk_rows, read_sources_snapshot, list_indexes, load_vectors}`. Phase 11's opener performs **all** artifact, identity, hash, schema, fixture and embedder-digest checks (11 D-39 checks 1–12, R-46) | D-20, D-21 |
+  | P11 (11-01, 11-04) | `wsi_ai.knowledge.errors.{IndexUnavailableError, IndexIncompatibleError, EmbedderUnavailableError}` with their reason codes (11 D-06), re-exported unchanged (D-08) | D-08, D-20, D-23 |
+  | P11 (11-04) | `wsi_ai.knowledge.testing.{build_synthetic_index, SyntheticIndex, SYNTHETIC_CORPUS_DIR, INDEX_CORRUPTION_CASES, apply_index_corruption}` (11 D-39, D-42) | D-20, D-43 |
+  | P11 (11-04) | Layout (11 D-36): `active.json` (`rag-active/1.0`); `idx_<16hex>/{index_manifest.json, chunks.jsonl, vectors.npy, kg.json, sources.json, corpus_report.json}`; manifest `index-manifest/1.0` with `status`, `identity`, `files{name: sha256}`, `counts.n_chunks`, `embedder{key, provider, model, digest, dim, max_tokens, query_template, document_template}`, `payload_schema_version`, `kg_schema_version`, `kg_version`, `corpus_version`, `topics[]` and `sources{id: {source_version, source_sha256, doc_id, full_text_sha256, doc_length, sections, …}}`; `WSI_RAG_INDEX_ID` takes precedence over `active.json` | D-06, D-20, D-26 |
+  | P11 (11-04) | Index CLI `python -m wsi_ai.knowledge.cli index {build, verify, list, activate, prune, report, search}`. `index search` is Phase 11's forwarding stub: it lazily imports `wsi_ai.retrieval.cli` and calls `main(["search", *argv])`, exiting 2 `retrieval_unavailable` if the module is absent (11 D-40). The build API is `wsi_ai.knowledge.index_build.{BuildRequest, build_index, BuildResult}` | D-35, D-43 |
+  | P11 (11-03) | `wsi_ai.knowledge.payload.{ChunkPayload, PAYLOAD_SCHEMA, TOPICS, EVIDENCE_TYPES}` (`chunk-payload/1.0`, 11 D-28); `wsi_ai.knowledge.ids.{CHUNK_ID_PATTERN, DOC_ID_PATTERN, compute_chunk_id, compute_doc_id}`; `wsi_ai.knowledge.canonical.{canonical_json_bytes, sha256_hex}` | D-15, D-26, D-33 |
+  | P11 (11-03) | `wsi_ai.knowledge.kg.{KnowledgeGraphFile, CompiledKG, NODE_TYPES, RELATIONS, validate_kg, compile_kg, validate_compiled_kg}`; `kg.json` (`kg-compiled/1.0`, 11 D-32): nodes `{id, type, name{en,vi}, aliases{en[],vi[]}, task_labels, codes, alias_keys}` (no `ambiguous_ok`), active and retired edges with `evidence[…]` and `evidence_chunk_ids[]`, `alias_index{key: {node_id, langs[], kind}}` | D-12, D-24, D-26 check 10 |
+  | P11 (11-04) | `wsi_ai.knowledge.embedders.{EmbedderSpec, EMBEDDER_SPECS, Embedder, OllamaEmbedder, FakeHashEmbedder, make_embedder}`; `Embedder` has `spec`, `verify()` and `embed_queries(texts) -> float32[n, d]` (one request) (11 D-34) | D-20, D-23 |
+  | P11 (11-02, 11-03) | `wsi_ai.knowledge.normalizers.model.{NormalizedDoc, load_normalized_doc}` over `data/knowledge/normalized/<source_id>/<source_version>/doc.json`; `wsi_ai.knowledge.quotes.{resolve_quote, QuoteSpan, QuoteUnresolvedError, QuoteAmbiguousError}` | D-40 |
+  | P5 (05-04) | `wsi_ai.runtime.gpu_lease.{GpuLease, read_holder, unload_ollama_models, check_cuda_headroom}` (R-26); `GpuLease(lock_path, *, holder_kind, holder_id, purpose)` | D-35 |
+  | P5 (05-04) + P11 (11-01) | `wsi_ai.runtime.paths.{PathConfigError, repo_root, data_root, jobs_dir, gpu_lock_path, experiments_runs_dir, assert_run_dir_allowed}` (05 D-01), plus `{knowledge_dir, knowledge_data_dir, rag_indexes_dir}`, which 11-01 adds to the same module (R-42; 11 D-05). There is **no** `data_dir()`: the first draft's `data_dir()` means Phase 5's `data_root()` | D-06, D-35, D-44 |
+  | P7 (soft) | `wsi_ai.inference.results.model_confidence(result) -> (value: float, calibrated: bool)` (R-30) | D-17, D-35 `--result` |
+  | P6 (soft) | `wsi_ai.privacy.scan_public_payload(obj, url_fields=…)` (R-28) | D-34 scan test |
+  | P4 (04-03) | The SPK-02 JSON in `experiments/benchmarks/` (qdrant hydrate time, `num_gpu` honoured or not); **not yet measured** | D-23, specifics |
 
 ### B. Configuration, errors, hashing
 
-- **D-06 `RetrievalSettings`** is a frozen dataclass built by `from_env(environ)`. Paths follow R-25: an absolute env value is used as given; a relative env value or a default resolves against `wsi_ai.runtime.paths.repo_root()`, **never against the CWD**. Phase 14 passes the absolute directories from its job spec. An unknown `WSI_RAG_*` key raises `ConfigError`, the same strictness as 13 D-05.
+- **D-06 `RetrievalSettings`** (R-25, R-32, R-42, R-46; reconciled 2026-09-29) is a frozen dataclass built only by `RetrievalSettings.from_env(environ: Mapping[str, str] = os.environ, *, indexes_dir: Path | None = None, knowledge_dir: Path | None = None, ollama_host: str | None = None, embed_timeout_s: float | None = None)`.
+  - **Paths (R-42).** Every `WSI_*` directory value passes through `expanduser()` and must then be absolute; a relative value raises Phase 5's `PathConfigError`. It is never resolved against the repo root or the CWD. Unset values default to `wsi_ai.runtime.paths.rag_indexes_dir(environ)` and `knowledge_dir(environ)` (Phase 11's additions to Phase 5's module), so `RetrievalSettings` and Phase 11's `KnowledgeSettings` (11 D-05) always resolve to the same directories. The keyword directories (Phase 14's job-spec values) must be absolute too and override the env; a relative one raises `PathConfigError`.
+  - **Synthetic switch (R-32).** `allow_synthetic_corpus = wsi_ai.knowledge.registry.synthetic_corpus_allowed(environ)`, which is true only when the given `environ` has `WSI_ALLOW_SYNTHETIC_CORPUS == "1"`. `from_env` has **no keyword** for it, and no CLI flag or function parameter duplicates it. `settings.opener_environ()` returns `{"WSI_ALLOW_SYNTHETIC_CORPUS": "1"}` when it is true and `{}` otherwise; the wrapper passes exactly that to Phase 11's opener, so Phase 11's `synthetic_corpus_allowed` sees the value `from_env` read and nothing else.
+  - An unknown `WSI_RAG_*` key raises `ConfigError`, the same strictness as 13 D-05.
+  - **What Phase 14 must pass (XR-04, R-46).** Phase 14's worker builds `settings = RetrievalSettings.from_env(environ, indexes_dir=spec["indexes_dir"], knowledge_dir=spec["knowledge_dir"], ollama_host=spec["ollama_host"])` with the absolute directories of its job spec, where `environ` carries `WSI_ALLOW_SYNTHETIC_CORPUS="1"` **only** when Phase 14's own `WSI_ALLOW_SYNTHETIC_CORPUS`-sourced setting is on together with `allow_fake_llm` (Phase 14's rule), i.e. Phase 14 passes its worker process environment (`os.environ`), into which `JobService(worker_env=…)` injects `WSI_ALLOW_SYNTHETIC_CORPUS="1"` only in that test configuration; there is no spec key for the switch (14 D-28). It then calls `open_rag_index(settings, spec["index_id"], embedder=…)`, passing Phase 11's `FakeHashEmbedder` when `query_embedder == "fake"` and `None` otherwise (the wrapper then builds the pinned Ollama query embedder from the manifest, D-20). It passes no directory, host or `allow_synthetic` keyword, never calls Phase 11's opener directly, and maps failures by the re-exported classes' `error_code` and `.reason` (D-08).
 
   | Field | Env | Default |
   |---|---|---|
-  | indexes_dir | `WSI_INDEXES_DIR` | `data_dir()/indexes/rag` |
-  | knowledge_dir | `WSI_KNOWLEDGE_DIR` | `repo_root()/knowledge` |
+  | indexes_dir | `WSI_INDEXES_DIR` | `paths.rag_indexes_dir()` = `data_root()/indexes/rag` |
+  | knowledge_dir | `WSI_KNOWLEDGE_DIR` | `paths.knowledge_dir()` = `repo_root()/knowledge` |
   | pinned_index_id | `WSI_RAG_INDEX_ID` | unset (must match `^idx_[0-9a-f]{16}$`) |
   | ollama_host | `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` (loopback only, otherwise `ConfigError`) |
   | embed_timeout_s | `WSI_RAG_EMBED_TIMEOUT_S` | `60` |
-  | allow_synthetic_corpus | `WSI_ALLOW_SYNTHETIC_CORPUS` | `0`. This is **the only switch** that lets an index with fixture or synthetic chunks open (R-32). It is for tests and evaluation only; Phase 14 enforces that the app also needs `allow_fake_llm`. No CLI flag or function keyword duplicates it. |
+  | allow_synthetic_corpus | `WSI_ALLOW_SYNTHETIC_CORPUS` | false. True only for the value `"1"` in the `environ` given to `from_env`. This is **the only switch** that lets an index with fixture or synthetic chunks open (R-32). It is for tests and evaluation only; Phase 14 enforces that the app also needs `allow_fake_llm`. No CLI flag or function keyword duplicates it. |
   | gpu_lock (CLI only) | via `WSI_JOBS_DIR` | `wsi_ai.runtime.paths.gpu_lock_path()` (R-25) |
 
-  The names match 14 D-34. Explicit CLI path arguments are made absolute at parse time. Every test builds these settings with a tmp `indexes_dir` and a fixture copy of `knowledge_dir` (R-40); only the opt-in `ollama` tests and the smoke read the real index, read-only. Edits to `.env.example` are the user's job, because a deny rule blocks agents from that file.
+  The names match 14 D-34. Explicit CLI directory arguments are not env values: following 05 D-01 they may be relative and then resolve against `repo_root()`, never the CWD, and they are made absolute at parse time. Every test builds these settings with a tmp `indexes_dir` and a fixture copy of `knowledge_dir` (R-40); only the opt-in `ollama` tests and the smoke read the real index, read-only. Edits to `.env.example` are the user's job, because a deny rule blocks agents from that file.
 - **D-07 `RetrieverConfig`** is a frozen dataclass. It is not read from the environment; Phase 17 tunes it through constructor overrides.
 
   | Field | Default | Note |
@@ -137,15 +142,17 @@
 
   - `config_sha256 = sha256(canonical_json(asdict(config)))`.
   - `src/ai/tests/fixtures/retrieval/version_pins.json` pins `{retriever_version, default_config_sha256, qf_version, templates_sha256}`. A test fails when a hash changes without its version string (the 13 D-62 pattern). Changing a default bumps `RETRIEVER_VERSION` and needs an ADR.
-- **D-08 Errors** (`errors.py`). Every class sets `error_code` as a class attribute, so Phase 14's `classify_error` protocol path (14 D-09) needs no import table.
+- **D-08 Errors** (`errors.py`; reconciled 2026-09-29, R-46). Every class sets `error_code` as a class attribute, so Phase 14's `classify_error` protocol path (14 D-09) needs no import table.
+  - **Re-exported, never redefined.** `errors.py` does `from wsi_ai.knowledge.errors import IndexUnavailableError, IndexIncompatibleError, EmbedderUnavailableError` and lists them in `__all__`. They are the **same class objects** as Phase 11's (`wsi_ai.retrieval.errors.IndexUnavailableError is wsi_ai.knowledge.errors.IndexUnavailableError`), with Phase 11's `error_code`s and reason codes (11 D-06). They subclass Phase 11's `KnowledgeError`, not `RetrievalError`, so callers catch them by class or map them by `error_code`/`.reason`. `wsi_ai.knowledge.errors` is stdlib-only, so importing `wsi_ai.retrieval.errors` still loads no Qdrant, numpy or httpx.
+  - Phase 12 raises these classes only with Phase 11 reasons: `templates_incompatible` (reserved for Phase 12 in 11 D-06; D-20 step 4), plus at query time `embedder_mismatch` (bad query-vector shape, non-finite value or norm, D-23) and `EmbedderUnavailableError` (the embed call fails). Every index-open reason (`index_missing`, `index_corrupt`, `registry_missing`, `schema_unsupported`, `alias_collision`, `synthetic_refused`, `embedder_missing`, `embedder_mismatch`) comes from Phase 11's opener, unchanged.
 
   | Class | error_code | Reasons / when |
   |---|---|---|
-  | `RetrievalError(RuntimeError)` | `internal_error` | base class |
+  | `RetrievalError(RuntimeError)` | `internal_error` | base class of the retrieval-specific classes below |
   | `ConfigError` | `config_invalid` | D-06 |
-  | `IndexUnavailableError(reason)` | `index_unavailable` | `index_missing`, `index_corrupt`, `registry_missing` |
-  | `IndexIncompatibleError(reason)` | `index_incompatible` | `embedder_mismatch`, `embedder_missing`, `schema_unsupported`, `templates_incompatible`, `alias_collision` (defence in depth; Phase 11 rejects collisions at build time, R-31), `synthetic_refused` |
-  | `EmbedderUnavailableError` | `llm_unavailable` | Ollama unreachable or timed out (it is the same server as the LLM) |
+  | `IndexUnavailableError(reason)` (re-exported) | `index_unavailable` | 11 D-06: `index_missing`, `index_corrupt`, `registry_missing` |
+  | `IndexIncompatibleError(reason)` (re-exported) | `index_incompatible` | 11 D-06: `schema_unsupported`, `embedder_mismatch`, `embedder_missing`, `alias_collision`, `synthetic_refused`, and `templates_incompatible` (raised by Phase 12 only) |
+  | `EmbedderUnavailableError` (re-exported) | `llm_unavailable` | Ollama unreachable or timed out (it is the same server as the LLM) |
   | `TaskUnsupportedError` | `task_unsupported` | `kg_label_unmapped`; the same code string as 13 D-07 |
   | `BackedFactsInvariantError` | `grounding_failed` | D-29 (14 D-10) |
   | `QueryFormulationError` | `internal_error` | a forbidden term or a bad placeholder |
@@ -173,7 +180,8 @@
     - `Napsin A` stays `napsin a`.
   - VI aliases of at least 2 syllables also get the R-31 diacritic-stripped key.
   - `AliasIndex.build(kg)` is built at load time from the node `name` and `aliases` of **both** languages. It never trusts a precomputed index.
-  - **Collisions are rejected at Phase 11 build time** (R-31: per-language, cross-language and stripped-key collisions fail `index build` unless `ambiguous_ok`). Interface requirement: Phase 11's check covers at least the key set Phase 12 links with, namely the exact keys of every name and alias in both languages plus the stripped keys of VI aliases of at least 2 syllables. At index open, Phase 12 repeats the check only as **defence in depth** against a tampered or pre-R-31 index. A key shared by two nodes is allowed only when the KG marks it `ambiguous_ok`, and the linker then links every candidate. Otherwise the index is refused with `IndexIncompatibleError("alias_collision")`, which a Phase 11-built index should never trigger.
+  - **Collisions (R-31, R-48; reconciled 2026-09-29).** There is **no** `ambiguous_ok` and no multi-candidate linking. Phase 11 fails the KG build on every per-language, cross-language and stripped-key collision (11 D-08), and its public opener recomputes them on every open (11 D-39 check 8, `IndexIncompatibleError("alias_collision")`), so a tampered or pre-R-31 `kg.json` never reaches linking. Phase 12 runs no collision check of its own at open. Phase 11's key set covers the one Phase 12 links with: the exact keys of every name and alias in both languages plus the stripped keys of VI aliases of at least 2 syllables. Linking therefore **assumes collision-free keys**: `AliasIndex.build(kg)` maps each key to exactly one node, and if it ever meets a second node for a key it raises the re-exported `IndexIncompatibleError("alias_collision")` instead of choosing. That assertion is unreachable for a Phase 11-opened index and exists only so linking can never pick silently.
+  - **Same outcome at compile, open and linking (XR-14 acceptance).** For each of Phase 11's two-node fixtures (`src/ai/tests/fixtures/knowledge/alias_collisions/{per_language,cross_language,stripped_key}.kg.yaml`): Phase 11's compile fails with `alias_collision`; the fixture injected into a built index's `kg.json` makes this phase's `open_rag_index` raise `IndexIncompatibleError("alias_collision")` (through Phase 11's check); and `AliasIndex.build` on the parsed fixture raises the same class and reason.
   - **Parity test, never skipped:** `linking.alias_key is wsi_ai.text.normalize.alias_key`, and every key in the alias index of the synthetic index's `kg.json` (built through Phase 11's API in every test run) equals `alias_key(alias)`.
 - **D-13 `link_entities(question, alias_index) -> list[LinkedEntity(node_id, matched_key, lang, start, end, via: exact|stripped)]`.**
   - Matching is longest-first, then leftmost, on word boundaries `(?<!\w)key(?!\w)`.
@@ -225,7 +233,7 @@
     low_band_facet: {id: differential, w: 0.8, intents: [summary, next_steps],
       t: "distinguishing {label_en} from {other_labels_en}: immunohistochemistry panel and pathologist confirmation when morphology is ambiguous"}
   ```
-  The topic names must be members of Phase 11's topic enum, which is UNVERIFIED; this is checked by D-20 row 4 and in CI.
+  The topic names must be members of Phase 11's `wsi_ai.knowledge.payload.TOPICS` (11 D-28, which covers every topic above; Phase 11's `test_topics_superset_of_phase12_templates` pins it). This is checked by the D-20 step 4 template check at open and in CI.
 - **D-16 Expansion rules.**
   - `{label_en}` is the `name.en` of the single `Subtype` node with `task_labels[task_id] == predicted_label`. Anything else raises `TaskUnsupportedError`.
   - `{other_labels_en}` is the `name.en` of the other labels' nodes, sorted by label and joined with " or ".
@@ -259,27 +267,22 @@
 
 ### E. Index opening, vector store, embedder (RET-03)
 
-- **D-20 `open_rag_index(settings: RetrievalSettings, index_id: str | None = None, *, embedder=None) -> RagIndex`.** Phase 14's adapter opens an index through this function. The directories, host, timeout and synthetic switch all come from `settings` (D-06); there is no separate `allow_synthetic` keyword (R-32). The index is resolved in the order explicit `index_id` > `WSI_RAG_INDEX_ID` > `active.json`, and there is **never** a fallback to another index. Checks run in order (RETRIEVAL §9.1).
+- **D-20 `open_rag_index(settings: RetrievalSettings, index_id: str | None = None, *, embedder: Embedder | None = None) -> RagIndex`** (R-46; reconciled 2026-09-29). This exact signature, pinned by `test_signature_pinned`, is Phase 14's **only** entry point (D-06 states what Phase 14 passes). Directories, pinned id, host, timeout and the synthetic switch all come from `settings`; there is no `allow_synthetic`, directory or host keyword (R-32). `embedder` is a Phase 11 `Embedder` (`spec`, `verify()`, `embed_queries`). Steps, in order:
+  1. **Resolve** explicit `index_id` > `settings.pinned_index_id` (`WSI_RAG_INDEX_ID`) > `active.json`, with Phase 11's `read_active_index`. Nothing resolved → `IndexUnavailableError("index_missing")`. There is **never** a fallback to another index.
+  2. **Query embedder.** If `embedder` is None, read the manifest with Phase 11's `read_index_manifest` (publication-state checks only) and build the pinned query embedder from `manifest.embedder` with `make_query_embedder` (D-23), so Phase 11's embedder-digest check always runs. A caller-supplied `embedder` (Phase 14's fake query embedder, a test double) is passed through unchanged.
+  3. **Delegate every artifact check** to `wsi_ai.knowledge.index_store.open_verified_index(settings.indexes_dir, index_id, knowledge_dir=settings.knowledge_dir, pinned_index_id=settings.pinned_index_id, embedder=embedder, environ=settings.opener_environ())`. Phase 11 runs its checks 1–12 (11 D-39): publication state (status `completed`, directory name = `index_id`, `.tmp-*`/`verifying` refused), identity, schema and textnorm versions, file hashes, chunk rows, vectors, KG and alias collisions, `sources.json`, the fixture/synthetic policy (`is_fixture_source`, R-32), the registry, and the embedder spec and digest, each with its class and reason. Phase 12 re-implements none of them, catches none of them, and lets them propagate unchanged. Any check found missing is added in Phase 11's `_index_checks.py` with a failure-matrix row (D-05 rule), never here.
+  4. **The one retrieval-specific check:** the templates' `qf_version` is in `SUPPORTED_QF_VERSIONS`, every template topic is in the manifest `topics`, and every template relation is in `wsi_ai.knowledge.kg.RELATIONS`. A failure raises `IndexIncompatibleError("templates_incompatible")` (Phase 11's class; the reason is reserved for Phase 12 in 11 D-06).
+  5. **Hydrate** the store (D-22) and record `hydrate_ms`. `qdrant_client` is imported only here, inside `QdrantMemoryStore.__init__`, so a plain `import wsi_ai.retrieval` (and the API process) still loads no Qdrant.
 
-  **Checks 1–3 belong to Phase 11's index verifier** (the KB-05 `verify_index` behind `index verify`). Retrieval calls that verifier and maps its failures; it does not re-implement them. Anything the verifier lacks is added there, with a test (D-05 rule). **Retrieval itself adds only checks 4–8.**
-
-  | # | Check | Owner | Failure |
-  |---|---|---|---|
-  | 1 | ID pattern; directory exists; manifest `status: completed`; directory name = `index_id`; recomputed identity = `index_id` | P11 verifier | `IndexUnavailableError(index_missing \| index_corrupt)` |
-  | 2 | sha256 of the 4 files equals the manifest | P11 verifier | `index_corrupt` |
-  | 3 | `vectors.shape == (n_chunks, dim)`; all finite; ‖v‖ = 1 ± 1e-3; row i ↔ line i (chunk-ID list hash) | P11 verifier | `index_corrupt` |
-  | 4 | payload schema is `chunk-payload/1.0`; KG schema is `1.0`; templates `qf_version` is supported; template topics ⊆ manifest `topics`; template relations ⊆ KG enum | retrieval | `IndexIncompatibleError(schema_unsupported \| templates_incompatible)` |
-  | 5 | alias collisions without `ambiguous_ok` (D-12); defence in depth, because Phase 11 fails the build on them (R-31) | retrieval | `alias_collision` |
-  | 6 | any chunk or source for which `wsi_ai.knowledge.registry.is_fixture_source(source_id, flags)` is true (the `synthetic_`, `synthetic_fixture_*` and `evalfixture_` prefixes or `flags.synthetic`, R-32) while `settings.allow_synthetic_corpus` is false | retrieval | `synthetic_refused` |
-  | 7 | `knowledge/sources.yaml` loads | retrieval | `IndexUnavailableError(registry_missing)` |
-  | 8 | Embedder, provider `ollama`: `GET /api/tags` (1 s connect, 5 s read); the model is present and its digest (with any `sha256:` prefix stripped) equals the manifest. Provider `fake`: needs `WSI_ALLOW_SYNTHETIC_CORPUS=1` | retrieval | `embedder_missing \| embedder_mismatch`; unreachable → `EmbedderUnavailableError` |
-
-  Then the store is hydrated (D-22) and `hydrate_ms` is recorded. On any failure there is no retrieval and no LLM call.
+  On any failure there is no retrieval and no LLM call. The first draft's table of checks 1–8 is superseded: its rows 1–3 and 5–8 are Phase 11 checks, and the payload/KG-schema half of its row 4 is Phase 11's check 4.
+  - **Failure matrix (XR-10 acceptance).** `test_phase11_failure_matrix_through_wrapper[<case_id>]` runs every `wsi_ai.knowledge.testing.INDEX_CORRUPTION_CASES` row through this wrapper and asserts the same class object, `.reason` and `error_code` as Phase 11's own run of the matrix. Phase 14 runs the same matrix through its adapter's error mapping (D-46).
+  - **Staged index state is invisible here.** Phase 12 never sees a `.tmp-*` or `verifying` index: the builder validates staging privately before publishing (11 D-37), and the public opener refuses both (11 D-39 checks 1–2).
 - **D-21 `RagIndex`** is a frozen dataclass with `close()`. Fields:
   - identity: `index_id`, `vectors_id`, `kg_version`, `corpus_version`, `manifest`, `embedder_spec`;
   - chunks: `chunks`, `by_chunk_id`, `vectors` (read-only float32);
   - knowledge: `kg: KnowledgeGraph`, `alias_index`, `registry_snapshot` (`sources.json`), `live_registry` (`sources.yaml`), `templates`;
   - runtime: `store`, `synthetic` (true when any chunk satisfies `is_fixture_source`), `hydrate_ms`, `verified: bool`.
+  - `opened: OpenedRagIndex`: Phase 11's verified result (11 D-39). `chunks`, `by_chunk_id`, `vectors`, `kg`, `registry_snapshot`, `live_registry`, `synthetic` and `verified` are taken from it, never re-read or re-checked.
 
   `testing.make_index(...)` builds one from in-memory synthetic components for unit tests. It runs none of the open checks and sets `synthetic=True` and `verified=False`. Production modules never import `wsi_ai.retrieval.testing`, which an import-guard test asserts.
 - **D-22 `VectorStore` protocol:** `upsert_many(chunk_ids, vectors, payloads)`, `search(vector, *, filter: SearchFilter, limit) -> list[VectorHit]`, `count()` and `close()`. Supporting types: `SearchFilter(source_ids, labels | None, topics | None)` and `VectorHit(chunk_id, score, payload)`.
@@ -293,7 +296,7 @@
   - `testing.NumpyVectorStore` does exact brute-force search. It is a test double for parity tests only.
 - **D-23 Query embedding** (`embedding.py`).
   - Protocol: `QueryEmbedder{spec; embed_queries(texts) -> float32[n, dim]}`.
-  - `make_query_embedder(manifest_embedder, *, host, timeout_s, allow_fake)` wraps Phase 11's `OllamaEmbedder` with `options: {"num_gpu": 0}`, `keep_alive: "0"` and `truncate: false` (RETRIEVAL §4.3). If Phase 11's class cannot take these, they are added there.
+  - `make_query_embedder(manifest_embedder, *, host, timeout_s, environ)` returns Phase 11's `OllamaEmbedder(spec, host=…, timeout_s=…, options={"num_gpu": 0}, keep_alive="0")` (it always sends `truncate: false`; RETRIEVAL §4.3) for provider `ollama`, or Phase 11's `FakeHashEmbedder(spec, environ=environ)` for provider `fake`, whose `verify()` needs the synthetic switch. The result satisfies Phase 11's `Embedder` protocol (`spec` and `verify()`, used by Phase 11's check 12) and Phase 12's `QueryEmbedder`. If Phase 11's class cannot take these options, they are added there. The wrapper calls it with `environ=settings.opener_environ()` (D-20 step 2).
   - There is **exactly one `/api/embed` call per retrieval**, carrying every query of the plan.
   - A wrong shape, a non-finite value, or a norm that is not 1 ± 1e-3 raises `IndexIncompatibleError(embedder_mismatch)`.
   - SPK-02 (Phase 4, **not yet run**) will measure whether `num_gpu` is honoured. If it is ignored, the request stays as it is, and VRAM safety comes from the lease: the CLI always holds it (D-35), and jobs follow the lease-ordered steps of 14 D-14.
@@ -382,13 +385,18 @@
   - `budget{max_items, max_tokens_est, per_source_cap, used_items, used_tokens_est}`, `content_sha256`, and `timings_ms{hydrate, embed, search, kg, fuse, provenance, select, total}`.
 
   `display_allowed=false` chunks, such as NHS pages, stay in the pack as grounding (R-12); Phases 13 and 15 withhold their display.
-- **D-34 Serialisation and fixtures.**
-  - **One implementation of the pack format: `src/ai/wsi_ai/evidence_io.py`.** It is stdlib only, imports nothing from `wsi_ai.retrieval`, and is importable by Phase 13 (which may not import `wsi_ai.retrieval`, 13 D-02) and by Phase 14. It exports:
+- **D-34 Serialisation and fixtures** (R-50; reconciled 2026-09-29).
+  - **One implementation of evidence I/O: `src/ai/wsi_ai/evidence_io.py`, owned by Phase 12.** It is the **only** code that reads or writes `evidence.json`. It is stdlib only, imports nothing from `wsi_ai.retrieval`, and is importable by Phase 13 (which may not import `wsi_ai.retrieval`, 13 D-02) and by Phase 14. It exports:
     - `canonical_json_bytes(obj) -> bytes` (the D-09 encoding);
-    - `pack_content_sha256(pack: Mapping) -> str`, computed over the pack without `timings_ms` and `content_sha256`;
-    - `write_evidence_json(path, packs: Sequence[Mapping]) -> str`, which writes a canonical JSON **array** of packs in request order (tmp file + `os.replace`) and returns the file's sha256;
-    - `read_evidence_json(path) -> list[dict]`, which re-verifies each pack's `content_sha256`.
-  - `evidence_pack.dump_pack`/`load_pack` delegate to it. `evidence.json` is the "packs as received" file that Phase 14's single artifact writer stores (14 D-24; 13 D-52 writes no files). Phases 13 and 14 **must** use these functions and write no second serialiser (D-46).
+    - `pack_content_sha256(pack: Mapping) -> str`, computed over the pack without `timings_ms` and `content_sha256`, so it does not depend on timings;
+    - `evidence_json_bytes(packs: Sequence[Mapping]) -> bytes`: the exact file bytes, `canonical_json_bytes` of the packs in **canonical array order**, i.e. ordered by `input.intent` (`summary`, `next_steps`, `follow_up`), which is also the order Phase 13 requests them in. It raises `ValueError` on a duplicate intent, on a pack whose `content_sha256` ≠ `pack_content_sha256(pack)`, and on a pack whose inner arrays break their D-33 order (`items` by contiguous E-key, `dropped` by stage then chunk_id);
+    - `write_evidence_json(path, packs: Sequence[Mapping]) -> str`, which writes `evidence_json_bytes(packs)` atomically (tmp file + `os.replace`) and returns the sha256 of exactly those bytes (`evidence_sha256`);
+    - `read_evidence_json(path, *, expected_sha256: str | None = None) -> list[dict]`, which checks the file sha256 (when given), the canonical array order and each pack's `content_sha256`, then returns the packs in file order.
+  - `evidence_pack.dump_pack`/`load_pack` and the CLI `--out` writer delegate to it. `evidence.json` is the "packs as received" file that Phase 14's single artifact writer stores (14 D-24; 13 D-52 writes no files).
+  - **Consumer obligations (R-50):**
+    - **Phase 13** adds `wsi_ai.evidence_io` to its 13 D-02 import allowlist. It builds and merges packs in memory and may call `canonical_json_bytes`, `pack_content_sha256` and `evidence_json_bytes` (for example to record `evidence_sha256` in the audit without touching a file), but it performs **no file I/O**: it never calls `write_evidence_json`/`read_evidence_json` and never opens `evidence.json`. Its generation import guard still excludes `wsi_ai.retrieval`.
+    - **Phase 14** persists `evidence.json` **only** with `write_evidence_json` inside its single artifact writer, stores the returned `evidence_sha256`, and reads the file back only with `read_evidence_json(path, expected_sha256=…)`. It writes no second serialiser. Its round-trip test writes the packs of a synthetic insight job, reads them back, and asserts checksum parity: the stored `evidence_sha256` equals `sha256(evidence_json_bytes(packs))` as recorded by Phase 13's audit, and every pack's `content_sha256` is unchanged.
+  - **Round-trip test (Phase 12, XR-16 acceptance):** `test_evidence_io_roundtrip_order_and_checksum_parity`. Packs given as `[next_steps, summary]` are written as `[summary, next_steps]`. The returned sha equals both the sha256 of the file on disk and `sha256(evidence_json_bytes(packs))`. Two packs that differ only in `timings_ms` have equal `content_sha256` (the files differ only in those bytes). `read_evidence_json` returns the canonical order and rejects an edited pack, a reordered array and an `expected_sha256` mismatch.
   - Snapshots and golden packs:
     - `src/ai/tests/fixtures/retrieval/evidence_pack.schema.json` holds `model_json_schema()`;
     - golden packs `packs/{summary_luad,next_steps_luad_low,follow_up_vi,insufficient}.json` come from `python -m wsi_ai.retrieval.testing.regen_golden` (`make_index` plus `ScriptedQueryEmbedder`) and are all flagged synthetic;
@@ -412,9 +420,9 @@
   - **`formulate`** prints the QueryPlan. It needs no vectors and no Ollama.
   - **`link --question`** prints the linked entities.
   - **`check-templates`** validates the templates against the KG and the forbidden terms.
-  - **`open`** runs the D-20 checks and prints the index status JSON, including the resolved absolute directories (R-25).
+  - **`open`** runs D-20 (Phase 11's public opener plus the template check) and prints the index status JSON, including the resolved absolute directories (R-25). Phase 18's reproduction uses it as the post-publish public check (18 D-24 R06).
   - **Exit codes:** 0 ok, including `insufficient_evidence` (with `--fail-on-insufficient` that case exits 6); 2 usage or refused (`invalid_request`, `gold_not_frozen`, `model_confidence_unavailable`, `--out` outside runs, `--gold-split test`); 3 index unavailable or incompatible; 4 `llm_unavailable`, `gpu_busy` or `gpu_lease_unavailable`; 5 internal error.
-  - **Delegation:** the Phase 11 index CLI gains `index search`, which lazily imports this module and forwards its arguments. Both entry points are tested. The **exact ROADMAP SC-1 commands** are:
+  - **Delegation:** Phase 11's index CLI already ships `index search` (11 D-40), which lazily imports this module and calls `main(["search", *argv])`; Phase 12 implements `main` and does **not** edit Phase 11's CLI. Both entry points are tested. The **exact ROADMAP SC-1 commands** are:
     - `python -m wsi_ai.knowledge.cli index search --label LUAD --intent next_steps`;
     - `python -m wsi_ai.knowledge.cli index search --label LUAD --question "<VI question of a dev qid>" --lang vi`, which is the same as `--intent follow_up`.
     
@@ -525,10 +533,11 @@
     - Four project-authored sources: `synthetic_guideline_a`, `synthetic_review_b` and `synthetic_glossary_c` (EN), and `synthetic_patient_vi_d` (VI). The `synthetic_` prefix follows R-32, and `is_fixture_source` is true for all of them.
     - All are `flags.synthetic`, and their text starts "SYNTHETIC TEST TEXT — not medical guidance".
     - A KG of about 12 nodes and 18 edges covers every relation in RETRIEVAL §8.2, including a 3-step `next_step` DAG.
-    - EN/VI aliases include tone and hyphen variants.
+    - EN/VI aliases include tone and hyphen variants, and are collision-free, because Phase 11's compile rejects any collision (R-48).
     - `task_labels` cover `tcga_nsclc_luad_lusc` (LUAD/LUSC) and `synthetic_task` (`synthetic_a`/`synthetic_b`, the labels of `write_synthetic_checkpoint`, `src/backend/tests/test_analysis_api.py:80-81`). Phase 14/15 synthetic-model flows can then use a real `GraphRAGRetriever` over this index. The first draft's `synthetic_fixture_task` was renamed, because `synthetic_fixture_*` is the R-32 source prefix of Phase 13's FixtureRetriever.
   - **Builders:**
-    - `build_synthetic_index(tmp, knowledge_src)` builds through Phase 11's API with `FakeHashEmbedder`, using the real templates. Its `kg.json` feeds the non-skippable alias parity test (D-12).
+    - `build_synthetic_index(tmp, knowledge_src)` is a thin wrapper over Phase 11's `wsi_ai.knowledge.testing.build_synthetic_index(out_root, corpus_dir=<this phase's corpus>)` (11 D-42), with `FakeHashEmbedder` and the real templates; it re-implements no build step. Its `kg.json` feeds the non-skippable alias parity test (D-12).
+    - The index-open failure cases come from Phase 11's `INDEX_CORRUPTION_CASES` and `apply_index_corruption` (11 D-39); Phase 12 defines no corruption cases of its own.
     - `make_index()` builds in-memory components with `ScriptedQueryEmbedder`.
   - **Live tests** carry `pytest.mark.ollama` and are deselected by default through `addopts` (R-33). Run them with `pytest -m ollama …`. They skip with a reason when the pinned bge-m3 digest is not installed, when no non-synthetic active index exists, or when the gold manifest has no `frozen_at` (no system outputs before the freeze). No environment variable is required.
 - **D-44 R verification.** This is 12-03 task 6 and runs only **after `gold freeze`**.
@@ -555,18 +564,21 @@
   - **Phase 13:**
     - build `retrieve(confidence=…)` from `model_confidence(result)` (R-30); 13 D-15 already keys on `calibrated_class_probabilities` but must call the helper;
     - type `EvidencePackIn.items[].metadata.url` as `str | None` (key present, value nullable);
-    - add `wsi_ai.evidence_io` and `wsi_ai.text.normalize` to the 13 D-02 allowed imports, and use `evidence_io` for any pack serialisation;
+    - add `wsi_ai.evidence_io` and `wsi_ai.text.normalize` to the 13 D-02 allowed imports (R-50); build packs in memory and use only `canonical_json_bytes`, `pack_content_sha256` and `evidence_json_bytes` from it, with **no file I/O** (D-34);
     - fold `retrieval_signature` into `ins_`/`ans_` (D-09);
     - keep the one `FixtureRetriever` with `synthetic_fixture_*` sources (R-32).
-  - **Phase 14:**
-    - write `evidence.json` only with `wsi_ai.evidence_io.write_evidence_json`;
-    - open indexes with `open_rag_index(settings, index_id)` (D-20), using settings built from the job spec's absolute directories;
-    - pass `WSI_ALLOW_SYNTHETIC_CORPUS` through only together with `allow_fake_llm` (R-32);
+  - **Phase 14 (R-46, R-50):**
+    - build `RetrievalSettings.from_env(environ, indexes_dir=…, knowledge_dir=…, ollama_host=…)` from the job spec's absolute directories and call `open_rag_index(settings, spec["index_id"], embedder=<FakeHashEmbedder | None>)` exactly as D-06 states; no `allow_synthetic`, directory or host keyword, and no direct call to Phase 11's opener;
+    - let `WSI_ALLOW_SYNTHETIC_CORPUS="1"` reach that `environ` only together with `allow_fake_llm` (R-32);
+    - map index failures by the re-exported Phase 11 classes' `error_code` and `.reason` (D-08), and run Phase 11's `INDEX_CORRUPTION_CASES` through the adapter's error mapping, asserting the same class, reason and code (XR-10 acceptance);
+    - test both normal operation and the refusal without the switch: the production `RetrieverAdapter` opens a Phase 11-built synthetic index through this wrapper with the switch, and gets `IndexIncompatibleError("synthetic_refused")` without it (XR-04 acceptance);
+    - write `evidence.json` only with `wsi_ai.evidence_io.write_evidence_json`, read it only with `read_evidence_json(…, expected_sha256=…)`, and add the D-34 round-trip parity test;
     - treat FixtureRetriever as a P13 symbol, as 14 D-01 already does.
-  - **Phase 11 (R-31, R-32):**
-    - the KG compile rejects per-language, cross-language and stripped-key alias collisions over at least the D-12 key set;
-    - `is_fixture_source` recognises `synthetic_`, `synthetic_fixture_*`, `evalfixture_` and `flags.synthetic`;
-    - `verify_index` covers D-20 checks 1–3.
+  - **Phase 11 (R-31, R-32, R-46, R-48):** all satisfied by the reconciled 11-CONTEXT:
+    - the KG compile rejects every per-language, cross-language and stripped-key alias collision, with no `ambiguous_ok` (11 D-08);
+    - `is_fixture_source` recognises `synthetic_`, `synthetic_fixture_*`, `evalfixture_` and `flags.synthetic` (11 D-13);
+    - the public opener performs every artifact check, and Phase 11 alone defines the three index exception classes (11 D-06, D-39); `templates_incompatible` is reserved for Phase 12 there;
+    - `index search` is Phase 11's forwarding stub (11 D-40).
   - **Phase 17 (R-38):** print the gold set's `authorship_label` from `manifest.json` instead of the hard-coded student label (17-CONTEXT line 62). Treat report-group retrieval results as unblinded (D-42), and do not reuse Phase 12's mechanics_only runs for any tuning.
 
 ### Claude's Discretion
@@ -591,7 +603,8 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 - **Requirements:** RET-01 (I,S); RET-02 (I,S) for normalisation and linking (the `insufficient_evidence` status comes in 12-02); RET-04, partly (the import guard).
 - **depends_on (R-37):** `05-04` (`wsi_ai/runtime/paths.py`, R-25; if Phase 5 shipped it in another plan, name that plan), `11-01` (registry, `is_fixture_source`), `11-03` (`wsi_ai/text/normalize.py` with `alias_key` and build-time collision rejection, `chunk-payload/1.0`, KG schema and compile → `kg.json`). 11-03 transitively covers 11-02.
 - **Files:**
-  - Modify `src/ai/pyproject.toml` (the `rag` extra, core deps unless already present, the R-33 marker and `addopts`) and `src/ai/wsi_ai/__init__.py` (add `retrieval`, `evidence_io` and `evaluation.gold` to the docstring list at `:3-16`).
+  - Modify `src/ai/pyproject.toml` (the `rag` extra, core deps unless already present, and the R-33 marker only if Task 0 finds 11-01's entry missing) and `src/ai/wsi_ai/__init__.py` (add `retrieval`, `evidence_io` and `evaluation.gold` to the docstring list at `:3-16`).
+  - Modify `src/backend/tests/test_paths_parity.py` (05 D-03; extend, never fork): append a `RetrievalSettings` row to its `PATH_CONSUMERS` table (R-42).
   - Create:
     - `src/ai/wsi_ai/evidence_io.py` (`canonical_json_bytes` only; the reader and writer come in 12-02);
     - `src/ai/wsi_ai/retrieval/{__init__,errors,config,canonical,knowledge_io,request,templates,forbidden_terms,linking,kg_runtime,query_formulation,cli}.py`;
@@ -599,7 +612,7 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `knowledge/queries/templates.yaml` and `src/ai/tests/fixtures/retrieval/version_pins.json`.
   - Modify, only if the task 0 audit finds a gap and following the D-05 rule: `wsi_ai/text/normalize.py` and the Phase 11 KG compile (R-31 collision rules), each with a test in its own test file.
 - **Tasks:**
-  0. Interface audit (D-05), including 11-CONTEXT, which was being written in parallel with this revision. Record the real symbols in `12-01-SUMMARY.md`. *Verify:* every D-05 row is resolved, or marked "missing → added in <module>".
+  0. Interface audit (D-05) against the landed Phase 5/11 code and the reconciled 11-CONTEXT D-02 ledger. Record the real symbols in `12-01-SUMMARY.md`. *Verify:* every D-05 row is resolved, or marked "missing → added in <owner module>"; no index check, exception class or `runtime/*` module is created in `wsi_ai.retrieval`.
   1. Skeleton (including the lazy `__getattr__`), extras, marker, errors, settings (R-25 paths, R-32 switch), canonical (D-01, D-02, D-04, D-06, D-08, D-09). *Verify:* `python -c "import wsi_ai.retrieval"`; the config tests.
   2. Adopt `wsi_ai.text.normalize` (D-10, R-31). No new text module is created; the D-12 acceptance pairs and any R-31 collision rule missing from the Phase 11 compile are fixed in Phase 11's module with tests there. *Verify:* the linking parity tests below; `! test -e src/ai/wsi_ai/text/vi.py`.
   3. `knowledge_io.py`, plus `kg_runtime.load_kg/neighbours/pathway_roots`. *Verify:* the loader tests on the synthetic KG.
@@ -610,11 +623,14 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 - **Tests:**
   - No `test_retrieval_text_vi.py`: the primitives' own tests live with Phase 11's module (R-31).
   - **`test_retrieval_config.py`:**
-    - `test_defaults` (resolved against `repo_root()`, never the CWD: the test runs from a different CWD);
+    - `test_defaults` (from `paths.rag_indexes_dir()`/`paths.knowledge_dir()`, never the CWD: the test runs from a different CWD);
+    - `test_relative_env_rejected_path_config_error` (R-42: relative `WSI_INDEXES_DIR`/`WSI_KNOWLEDGE_DIR` values, including `../../knowledge`, and relative keyword directories raise Phase 5's `PathConfigError`; `~/x` is accepted after `expanduser()`);
+    - `test_retrieval_settings_match_knowledge_settings` (unset and absolute values: `RetrievalSettings` dirs equal Phase 11's `KnowledgeSettings` dirs and the `paths.*` helpers, from two CWDs);
+  - **`src/backend/tests/test_paths_parity.py`** (05 D-03): the appended `RetrievalSettings` row covers `WSI_INDEXES_DIR` and `WSI_KNOWLEDGE_DIR` over {unset, absolute, relative} × the two CWDs; unset and absolute agree with the helpers, relative raises `PathConfigError` in every cell, and the single-`gpu.lock` final assertion still holds. The row imports `wsi_ai.retrieval.config` inside the test (never at module import), so the backend's API import guard is unaffected;
     - `test_non_loopback_host_rejected`;
     - `test_unknown_wsi_rag_key_rejected`;
     - `test_pinned_index_id_pattern`;
-    - `test_synthetic_switch_only_from_env`.
+    - `test_synthetic_switch_only_from_env` (only `WSI_ALLOW_SYNTHETIC_CORPUS == "1"` in the given `environ` enables it; `from_env` has no keyword for it; `opener_environ()` is `{}` or `{"WSI_ALLOW_SYNTHETIC_CORPUS": "1"}`).
   - **`test_retrieval_linking.py`:**
     - `test_marker_token_variants_link_same_node`;
     - `test_word_boundary_p40_not_p400`;
@@ -622,9 +638,10 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `test_vi_nfd_and_tone_variants_link`;
     - `test_no_diacritics_fallback_only_multisyllable`;
     - `test_en_and_vi_aliases_same_node`;
-    - `test_ambiguous_ok_links_all_else_collision_error` (the defence-in-depth open check on a tampered `kg.json`);
+    - `test_alias_collision_same_outcome_compile_open_link[per_language|cross_language|stripped_key]` (R-48, XR-14 acceptance: each Phase 11 two-node fixture fails Phase 11's compile with `alias_collision`, makes the wrapper's `open_rag_index` raise `IndexIncompatibleError("alias_collision")` when injected into a built index's `kg.json`, and makes `AliasIndex.build` raise the same class and reason; nothing is ever linked to two nodes);
     - `test_alias_keys_match_kg_compile_normaliser`, **never skipped**: `linking.alias_key is wsi_ai.text.normalize.alias_key`, and the synthetic index's compiled alias keys equal `alias_key(alias)`;
-    - `test_phase11_build_rejects_alias_collisions` (a consumer acceptance test: PD-L1/PDL1 on two nodes, a cross-language duplicate and a stripped-key clash each fail Phase 11's build, R-31).
+    - `test_phase11_build_rejects_alias_collisions` (a consumer acceptance test over the same three fixtures: PD-L1/PDL1 on two nodes, a cross-language duplicate and a stripped-key clash each fail Phase 11's build, R-31);
+    - `test_no_ambiguous_ok_anywhere` (`grep` over `src/ai/wsi_ai/retrieval` and `knowledge/` finds no `ambiguous_ok`).
   - **`test_retrieval_templates.py`:**
     - `test_repo_templates_validate`;
     - `test_unknown_placeholder_rejected`;
@@ -652,9 +669,11 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `test_label_display_strings_clean`.
   - **`test_retrieval_import_guard.py`:**
     - `test_foundation_modules_import_no_heavy` asserts that torch, qdrant_client, networkx and httpx are all absent from `sys.modules`;
-    - `test_package_import_is_lazy`: `import wsi_ai.retrieval` loads no submodule, while `from wsi_ai.retrieval import open_rag_index` resolves via `__getattr__`.
+    - `test_package_import_is_lazy`: `import wsi_ai.retrieval` loads no submodule, while `from wsi_ai.retrieval import open_rag_index` resolves via `__getattr__`;
+    - `test_errors_reexport_phase11_classes`: `wsi_ai.retrieval.errors.{IndexUnavailableError, IndexIncompatibleError, EmbedderUnavailableError}` are the `wsi_ai.knowledge.errors` objects (`is`), and importing `wsi_ai.retrieval.errors` loads no `qdrant_client`.
 - **Verification:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q tests/test_retrieval_config.py tests/test_retrieval_linking.py tests/test_retrieval_templates.py tests/test_retrieval_query_formulation.py tests/test_retrieval_forbidden_terms.py tests/test_retrieval_import_guard.py`
+  - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q tests/test_paths_parity.py`
   - `cd "$REPO" && src/backend/.venv/bin/python -m wsi_ai.retrieval.cli formulate --label LUAD --intent next_steps --kg src/ai/wsi_ai/retrieval/testing/corpus/kg/synthetic.kg.yaml`
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q`
 - **Done when:** the same input always yields the same `plan_sha256`, and the forbidden-term grid is clean. `check-templates` passes against the real Phase 11 KG when it exists, and against the synthetic KG otherwise. No second normaliser exists in `wsi_ai.retrieval`.
@@ -671,15 +690,15 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `testing/synthetic.py` and `testing/corpus/**` (sources.yaml, raw documents).
   - Extend `kg_runtime.py` (`expand`) and `cli.py` (`search`, `open`).
   - Modify, following the D-05 rule:
-    - Phase 11's index CLI (add `index search`);
     - Phase 11's `OllamaEmbedder` (query-time options), if needed;
-    - Phase 11's index verifier, if it lacks any of D-20 checks 1–3.
+    - Phase 11's `_index_checks.py`, if the audit finds an index check missing, with a new `INDEX_CORRUPTION_CASES` row in Phase 11's test file (never a check in `wsi_ai.retrieval`).
+    - Phase 11's index CLI is **not** modified: `index search` already ships there as a forwarding stub (11 D-40).
   - Modify `src/backend/tests/test_analysis_api.py`: after `:191`, add `assert "qdrant_client" not in sys.modules`.
   - Create `src/ai/tests/test_retrieval_live_ollama.py`, which is run in 12-03.
 - **Tasks:**
   1. `vector_store.py` with `NumpyVectorStore` (D-22). *Verify:* the store tests.
   2. `embedding.py` (D-23), tested with `httpx.MockTransport`. *Verify:* the embedding tests.
-  3. `index.py` and `testing/synthetic.py` (D-20, D-21, D-43). *Verify:* the index-open tests.
+  3. `index.py` (the D-20 wrapper over Phase 11's opener, with no check of its own apart from the templates) and `testing/synthetic.py` as a thin wrapper over Phase 11's builder (D-20, D-21, D-43). *Verify:* the index-open tests, including the Phase 11 failure matrix.
   4. `kg_runtime.expand` (D-24). *Verify:* the expansion tests.
   5. `fusion.py` (D-25). *Verify:* the fusion tests.
   6. `provenance.py` (D-26). *Verify:* one test per reason code.
@@ -697,18 +716,14 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `test_one_batched_embed_call_with_cpu_options` (checks `num_gpu:0`, `keep_alive:"0"` and `truncate:false`);
     - `test_bad_shape_or_norm_rejected`;
     - `test_unreachable_raises_llm_unavailable`.
-  - **`test_retrieval_index_open.py`:**
+  - **`test_retrieval_index_open.py`** (reconciled 2026-09-29, R-46):
+    - `test_signature_pinned` (`inspect.signature(open_rag_index)` equals D-20: `(settings, index_id=None, *, embedder=None)`);
+    - `test_phase11_failure_matrix_through_wrapper[<case_id>]` (XR-10: every `INDEX_CORRUPTION_CASES` row, including byte flips, row misalignment, schema, textnorm, alias collisions, `synthetic_`/`synthetic_fixture_*`/`evalfixture_` without the switch, registry missing, embedder spec/digest mismatch, embedder absent and unreachable, yields the same class **object**, `.reason` and `error_code` as Phase 11's own run);
+    - `test_wrapper_delegates_all_artifact_checks` (a spy shows exactly one call to `wsi_ai.knowledge.index_store.open_verified_index` with `indexes_dir`, `knowledge_dir`, `pinned_index_id`, `embedder` and `environ=settings.opener_environ()` from settings; an AST check finds no hash, identity, schema, fixture, registry or digest check in `wsi_ai/retrieval/index.py`);
+    - `test_wrapper_builds_query_embedder_when_none` (with `embedder=None` the manifest's pinned embedder is built through `make_query_embedder`, so the digest check runs);
+    - `test_wrapper_opens_phase11_built_index_and_refuses_without_switch` (XR-04: an index built by Phase 11's `build_synthetic_index` opens and hydrates with the switch in `environ`, and gives `IndexIncompatibleError("synthetic_refused")` without it);
+    - `test_template_topic_unknown_incompatible` and `test_qf_version_unsupported_incompatible` (both `templates_incompatible`, the one retrieval-owned check);
     - `test_pin_overrides_active`;
-    - `test_missing_index_unavailable`;
-    - `test_byte_flip_index_corrupt`;
-    - `test_row_misalignment_corrupt`;
-    - `test_embedder_digest_mismatch`;
-    - `test_embedder_missing`;
-    - `test_unsupported_schema_incompatible`;
-    - `test_template_topic_unknown_incompatible`;
-    - `test_synthetic_refused_without_env` and `test_synthetic_allowed_with_env` (`WSI_ALLOW_SYNTHETIC_CORPUS=1` only), plus `test_evalfixture_and_fixture_prefixes_refused` (via `is_fixture_source`, R-32);
-    - `test_checks_1_to_3_delegate_to_phase11_verifier`;
-    - `test_registry_missing`;
     - `test_no_fallback_to_older_index`.
   - **`test_retrieval_kg_expansion.py`:**
     - `test_relation_max_hops_respected`;
@@ -750,6 +765,8 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `test_keys_contiguous_facts_reference_keys`;
     - `test_content_sha_excludes_timings`;
     - `test_evidence_json_array_roundtrip` (through `wsi_ai.evidence_io`);
+    - `test_evidence_io_roundtrip_order_and_checksum_parity` (R-50, XR-16: canonical intent order, file sha = returned sha = `sha256(evidence_json_bytes(packs))`, timing-independent `content_sha256`, and edited, reordered or sha-mismatched files rejected; D-34);
+    - `test_evidence_json_bytes_rejects_bad_packs` (duplicate intent, wrong `content_sha256`, non-canonical `items`/`dropped` order);
     - `test_evidence_io_is_stdlib_only` (subprocess: no pydantic and no `wsi_ai.retrieval` in `sys.modules`);
     - `test_url_key_always_present_nullable`;
     - `test_no_local_paths_or_internal_ids`.
@@ -774,7 +791,7 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
   - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q tests/test_analysis_api.py -k does_not_import`
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q`
   - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q`
-- **Done when:** on the synthetic index, `search` returns EvidencePacks for all three intents, and every provenance reason code has a passing test. The backend count is unchanged **by this phase** (recorded at phase start), because an existing test is modified rather than added.
+- **Done when:** on the synthetic index, `search` returns EvidencePacks for all three intents, and every provenance reason code has a passing test. 12-02 adds no backend test (an existing test is modified); the only backend cases this phase adds are the 12-01 `RetrievalSettings` parity cells.
 - **Wave:** 2 (R-37).
 
 ### 12-03: Gold set v1 authoring + protocol + qrels schema + synthetic suite completion
@@ -821,7 +838,7 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
     - `test_gold_items_have_phase17_fields`.
   - **`test_retrieval_suite_coverage.py`:**
     - `test_every_reason_code_exercised`;
-    - `test_every_index_failure_reason_exercised`;
+    - `test_every_index_failure_reason_exercised` (every Phase 11 index reason through the wrapper via `INDEX_CORRUPTION_CASES`, plus `templates_incompatible`);
     - `test_every_drop_stage_exercised`.
   - **`test_retrieval_golden_packs.py`:**
     - `test_schema_snapshot`;
@@ -890,7 +907,9 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 ## Canonical References
 
 ### Decisions and scope
-- `.planning/research/SUMMARY.md`: R-01, R-03, R-04, R-12, R-13, R-14, R-17 and R-23 (these win over any research file); the cross-phase interface decisions R-25, R-26, R-28, R-30, R-31, R-32, R-33, R-37, R-38 and R-40 (these win over everything, including this file's first draft); Q-C, Q-D and **Q-J** (gold authorship).
+- `.planning/research/SUMMARY.md`: R-01, R-03, R-04, R-12, R-13, R-14, R-17 and R-23 (these win over any research file); the cross-phase interface decisions R-25, R-26, R-28, R-30, R-31, R-32, R-33, R-37, R-38 and R-40 (these win over everything, including this file's first draft); the contract reconciliation R-42 (paths), R-46 (index verification ownership), R-48 (no alias exceptions) and R-50 (evidence I/O owner), which win over any older wording here; Q-C, Q-D and **Q-J** (gold authorship).
+- `.planning/reviews/2026-09-29-cross-phase/{REVIEWS,ADJUDICATION}.md`, `findings.json` (XR-04, XR-06, XR-08, XR-10, XR-14, XR-16) and `.planning/phases/12-graphrag-retrieval/12-REVIEWS.md`.
+- `.planning/phases/05-training-evaluation-contracts/05-CONTEXT.md` D-01 (paths API and absolute-only env policy), D-41 (`GpuLease`).
 - `.planning/phases/12-graphrag-retrieval/12-REVIEW-ISSUES.json`: the adversarial review this revision applies.
 - `.planning/ROADMAP.md` § Phase 12 (goal, success criteria, plans 12-01..03) and § Progress (Track B; Phase 5 always precedes it).
 - `.planning/REQUIREMENTS.md`: § Retrieval (RET-01..05; RET-05 was amended for the truthful label), § KB/KG (the consumed side) and EVR-01 (the consumer).
@@ -931,7 +950,7 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 - `docs/DEV_GUIDE.md` § Configuration and § Testing.
 
 ### Produced by earlier phases (read when present)
-- `.planning/phases/11-*/11-CONTEXT.md` and the `11-*-SUMMARY.md` files: created by Phase 11 planning and execution. 11-CONTEXT was **being written in parallel with this revision**; until 12-01 task 0 reads it, Phase 11 symbols use the RETRIEVAL.md §10 and R-31/R-32 names (D-05).
+- `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md` (reconciled 2026-09-29): D-02 (interface ledger; authoritative for every Phase 11 name used in D-05), D-05 (paths), D-06 (exception classes and reasons), D-08 (no alias exceptions), D-37 (staged build), D-39 (public opener, checks 1–12, failure matrix), D-40 (`index search` stub), D-42 (synthetic builder). The `11-*-SUMMARY.md` files record what actually landed.
 - Phase 11 artefacts: `knowledge/sources.yaml`, `knowledge/kg/nsclc_luad_lusc.kg.yaml`, `knowledge/glossary/nsclc_terms.en-vi.yaml`, `data/indexes/rag/active.json` and the `idx_*` files, `data/knowledge/normalized/…`, `src/ai/wsi_ai/text/normalize.py` and `src/ai/wsi_ai/knowledge/registry.py`.
 - Phase 4: the SPK-02 JSON in `experiments/benchmarks/`. It does not exist yet: today that directory holds only `benchmark_feature_extraction.py` and `viewer_responsiveness.py`.
 - Phase 5: `src/ai/wsi_ai/runtime/gpu_lease.py` and `src/ai/wsi_ai/runtime/paths.py`.
@@ -989,8 +1008,10 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 
 | Risk | Impact | Mitigation | How detected |
 |---|---|---|---|
-| Phase 11 symbol names or file shapes differ from D-05 (only the RETRIEVAL §10 and R-31/R-32 names are fixed; 11-CONTEXT was written in parallel) | Adapter breakage; drift | The Task 0 audit; one adapter (`knowledge_io.py`); gaps fixed in the Phase 11 module | `12-01-SUMMARY.md` table; index-open tests |
-| A second alias normaliser appears, or a KG that passes Phase 11 is refused at index open | VI/EN linking silently misses; real index blocked | One `alias_key` in `wsi_ai/text/normalize.py` (R-31), imported by linking; Phase 11 rejects all collision kinds at build time; the index-open check is defence in depth only | `test_alias_keys_match_kg_compile_normaliser` (never skipped); `test_phase11_build_rejects_alias_collisions` |
+| Landed Phase 11 symbol names or file shapes differ from D-05 (taken from the reconciled 11 D-02 ledger) | Adapter breakage; drift | The Task 0 audit; one adapter (`knowledge_io.py`); gaps fixed in the Phase 11 module | `12-01-SUMMARY.md` table; index-open tests |
+| Two index-check implementations or two exception identities (XR-10) | Diverging fixture/digest behaviour; Phase 14 fails to catch a retrieval-raised error | Phase 11 owns every artifact check and the classes; the wrapper delegates and re-exports (R-46) | `test_phase11_failure_matrix_through_wrapper[*]`; `test_errors_reexport_phase11_classes`; `test_wrapper_delegates_all_artifact_checks` |
+| Relative `WSI_*` values resolved differently by knowledge, retrieval and backend settings (XR-08) | Two processes read different index dirs or lock files | Absolute-only env values; defaults from the shared `paths` helpers (R-42) | the `RetrievalSettings` row of `test_paths_parity.py`; `test_relative_env_rejected_path_config_error` |
+| A second alias normaliser appears, or a KG that passes Phase 11 is refused at index open | VI/EN linking silently misses; real index blocked | One `alias_key` in `wsi_ai/text/normalize.py` (R-31), imported by linking; Phase 11 rejects all collision kinds at build time with no exception (R-48) and recomputes them in its public opener with the same `alias_key`; Phase 12 adds no open-time check of its own | `test_alias_keys_match_kg_compile_normaliser` (never skipped); `test_phase11_build_rejects_alias_collisions`; `test_alias_collision_same_outcome_compile_open_link[*]` |
 | The CLI and the production pipeline compute `calibrated` differently | The RET-01 differential facet fires in one path only | Both use `model_confidence(result)` (R-30); no `calibrated` key is read | `test_result_confidence_via_model_confidence`; D-46 notes |
 | τ = 0.40 is wrong for bge-m3 | Empty packs, or off-topic evidence | No tuning in Phase 12; the D-44 sanity rule counts decision_eligible (dev) runs only, with a version bump and an ADR; Phase 17 dev tuning | Status counts in `retrieval_real_smoke.json`; `test_tau_rule_counts_decision_eligible_runs_only` |
 | qdrant-client API churn, or `MatchAny` behaving differently on list payloads | Wrong filtering | Pin `<1.20`; use only `upload_points`/`query_points`; `NumpyVectorStore` parity | `test_parity_with_numpy_store` |
@@ -1077,9 +1098,17 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
   - `test_eval_gold_set.py` is green.
   - PROTOCOL.md carries the **generated, truthful** authorship label for the recorded modes (R-38), which always includes "not clinician-validated", plus the independence, counterpart-leak and unblinded-report-input limitations.
 
+**Cross-phase reconciliation (R-42, R-46, R-48, R-50; each line proves one XR acceptance check):**
+- **XR-04 (R-46):** green: `test_signature_pinned` and `test_wrapper_opens_phase11_built_index_and_refuses_without_switch`. D-06 states exactly what Phase 14 passes; Phase 14's `RetrieverAdapter` test (normal operation plus refusal without the switch) is Phase 14's exit item (D-46).
+- **XR-06 (R-46, consumer):** Phase 12 never opens a staged index. `test_wrapper_delegates_all_artifact_checks` shows every publication-state check comes from Phase 11's public opener, and the matrix rows `tmp_dir_name` and `status_verifying` are refused through the wrapper.
+- **XR-10 (R-46):** green: `test_phase11_failure_matrix_through_wrapper[*]` (same class object, reason and code as Phase 11's run), `test_errors_reexport_phase11_classes`, `test_wrapper_delegates_all_artifact_checks` and `test_package_import_is_lazy`; the backend `test_api_process_does_not_import_torch` still asserts that `qdrant_client` is absent. Phase 11's `test_exception_classes_defined_once` is green with `wsi_ai.retrieval` present.
+- **XR-08 (R-42):** green: `test_relative_env_rejected_path_config_error`, `test_retrieval_settings_match_knowledge_settings`, `test_defaults` and the `RetrievalSettings` cells of `src/backend/tests/test_paths_parity.py` (unset/absolute/relative × two CWDs, single `gpu.lock`). `grep -rn "data_dir()" src/ai/wsi_ai/retrieval` finds nothing.
+- **XR-14 (R-48):** green: `test_alias_collision_same_outcome_compile_open_link[per_language|cross_language|stripped_key]`, `test_phase11_build_rejects_alias_collisions` and `test_no_ambiguous_ok_anywhere`.
+- **XR-16 (R-50):** green: `test_evidence_io_roundtrip_order_and_checksum_parity`, `test_evidence_json_bytes_rejects_bad_packs`, `test_evidence_io_is_stdlib_only` and `test_evidence_io_canonical_bytes_pinned`. The Phase 13 allowlist entry and the Phase 14 persistence round trip are exit items of those phases (D-34, D-46).
+
 **Suites** (the count at phase start is recorded in `12-01-SUMMARY.md` for every suite, because Phases 4–11 add tests to all of them):
 - wsi_ai: count at phase start + N new tests.
-- backend: count at phase start; unchanged in count by this phase (one test modified).
+- backend: count at phase start plus only the `RetrievalSettings` parity cells (one other test is modified, not added).
 - experiments: count at phase start + the new smoke-script tests.
 - vitest and Playwright: count at phase start, unchanged by this phase, and green.
 
@@ -1102,8 +1131,8 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 ## Deferred Ideas
 - **Phase 13:** the prompt-time evidence screen; pack merging and renumbering; citation validation; the one `FixtureRetriever`; folding `retrieval_signature` into `ins_`/`ans_`; `url: str | None`; confidence via `model_confidence` (R-30); pack I/O via `wsi_ai.evidence_io`; importing Phase 11's `wsi_ai/text/normalize.py` into `safety/normalize.py` (R-31). See D-46.
 - **Phase 14:**
-  - the job kinds `insight_report`/`insight_followup` and the worker adapter around `open_rag_index(settings, index_id)`/`GraphRAGRetriever`;
-  - writing `evidence.json` with `wsi_ai.evidence_io.write_evidence_json` only;
+  - the job kinds `insight_report`/`insight_followup` and the worker adapter around `open_rag_index(settings, index_id, embedder=…)` (settings built per D-06) and `GraphRAGRetriever`, with the Phase 11 failure matrix run through its error mapping;
+  - writing `evidence.json` with `wsi_ai.evidence_io.write_evidence_json` only, reading it with `read_evidence_json(…, expected_sha256=…)`, and the D-34 round-trip parity test;
   - lease holding and the embed → generate order;
   - the evidence-chunk route, the `index.*` status states and the Settings keys;
   - passing `WSI_ALLOW_SYNTHETIC_CORPUS` to the worker only together with `allow_fake_llm` (R-32);

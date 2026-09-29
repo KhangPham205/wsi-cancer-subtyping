@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-04 — HIGH: Assistant worker calls an obsolete RAG opener signature
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-46 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The public retrieval opener is open_rag_index(settings, index_id=None, *, embedder=None). Phase 14 still passes indexes_dir, knowledge_dir, ollama_host and allow_synthetic directly. Those positional/keyword arguments are unsupported; real assistant jobs and the production-adapter fixture path cannot open their index.
 
@@ -39,7 +39,7 @@ The public retrieval opener is open_rag_index(settings, index_id=None, *, embedd
 
 ### XR-06 — HIGH: Pre-publication index verification contradicts the public opener
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-46 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The builder writes into a .tmp-* directory with status verifying, then runs the open_rag_index checks before publishing. Those checks require status completed and a directory name equal to index_id. No staging verification contract is defined, so literal reuse rejects every new build. The existing feature-cache reader also intentionally refuses unpublished/incomplete artifacts; weakening the public opener would remove a useful boundary.
 
@@ -51,7 +51,7 @@ The builder writes into a .tmp-* directory with status verifying, then runs the 
 
 ### XR-08 — MEDIUM: The shared paths module has conflicting semantics and parallel owners
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-42 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative to the repository and may create the same runtime/paths.py before Phase 5. Phase 11 also expects data_dir(), whereas Phase 5 names data_root()/raw_data_dir(). With the allowed parallel tracks and no hard ordering edge, a shared module can be overwritten or acquire different behavior depending on which plan lands first. The backend already has separate CWD-relative defaults, so the distinction needs an explicit adapter.
 
@@ -63,7 +63,7 @@ Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative 
 
 ### XR-10 — MEDIUM: Index verification ownership is duplicated across knowledge and retrieval
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-46 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 11 supplies the verified opener and error classes, explicitly owning Phase 12 checks 1–3 and 5–8. Phase 12 still assigns 5–8 to retrieval and defines the same public errors locally. This can produce two verification implementations and exception identities, with diverging fixture/digest behavior or exceptions not caught by the assistant adapter.
 
@@ -75,7 +75,7 @@ Phase 11 supplies the verified opener and error classes, explicitly owning Phase
 
 ### XR-14 — MEDIUM: Alias ambiguity exceptions contradict the canonical collision rule
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-48 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Canonical R-31 says per-language, cross-language and stripped-key collisions fail the build. Both phase contexts introduce an ambiguous_ok exception that links every candidate. The contexts agree with each other but relax their stated authority, so the planner has no single source of truth for ambiguous query expansion.
 
@@ -87,7 +87,7 @@ Canonical R-31 says per-language, cross-language and stripped-key collisions fai
 
 ### XR-16 — MEDIUM: Shared evidence_io contract is missing from consumer plans
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-50 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 12 owns canonical pack hashing and the atomic evidence.json array writer/reader and explicitly mandates consumer reuse. Phase 13 allows text.normalize but omits evidence_io from its import allowlist; Phase 14 describes generic atomic artifact IO without binding the shared writer. Independent implementations can diverge on pack format, order and audit checksums. Evidence-pack hashes are not themselves IdentityComponents, so automatic ins_/ans_ invalidation is not established.
 

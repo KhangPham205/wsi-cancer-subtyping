@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-04 — HIGH: Assistant worker calls an obsolete RAG opener signature
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-46 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The public retrieval opener is open_rag_index(settings, index_id=None, *, embedder=None). Phase 14 still passes indexes_dir, knowledge_dir, ollama_host and allow_synthetic directly. Those positional/keyword arguments are unsupported; real assistant jobs and the production-adapter fixture path cannot open their index.
 
@@ -39,7 +39,7 @@ The public retrieval opener is open_rag_index(settings, index_id=None, *, embedd
 
 ### XR-05 — HIGH: Poisoned evaluation enables the wrong generation gate
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-45 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 13 uses allow_synthetic only for synthetic model provenance and requires allow_fake_llm for fixture evidence, including evalfixture_ sources. Phase 17 claims allow_synthetic=True admits poisoned evidence. Its R3-P run therefore fails with TestDoubleRefusedError before generation, even though the index environment gate is set. The model-provenance and evidence gates are separate.
 
@@ -51,7 +51,7 @@ Phase 13 uses allow_synthetic only for synthetic model provenance and requires a
 
 ### XR-06 — HIGH: Pre-publication index verification contradicts the public opener
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-46 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The builder writes into a .tmp-* directory with status verifying, then runs the open_rag_index checks before publishing. Those checks require status completed and a directory name equal to index_id. No staging verification contract is defined, so literal reuse rejects every new build. The existing feature-cache reader also intentionally refuses unpublished/incomplete artifacts; weakening the public opener would remove a useful boundary.
 
@@ -63,7 +63,7 @@ The builder writes into a .tmp-* directory with status verifying, then runs the 
 
 ### XR-08 — MEDIUM: The shared paths module has conflicting semantics and parallel owners
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-42 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative to the repository and may create the same runtime/paths.py before Phase 5. Phase 11 also expects data_dir(), whereas Phase 5 names data_root()/raw_data_dir(). With the allowed parallel tracks and no hard ordering edge, a shared module can be overwritten or acquire different behavior depending on which plan lands first. The backend already has separate CWD-relative defaults, so the distinction needs an explicit adapter.
 
@@ -75,7 +75,7 @@ Phase 5 rejects relative WSI_* directory values; Phase 11 accepts them relative 
 
 ### XR-10 — MEDIUM: Index verification ownership is duplicated across knowledge and retrieval
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-46 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 11 supplies the verified opener and error classes, explicitly owning Phase 12 checks 1–3 and 5–8. Phase 12 still assigns 5–8 to retrieval and defines the same public errors locally. This can produce two verification implementations and exception identities, with diverging fixture/digest behavior or exceptions not caught by the assistant adapter.
 
@@ -87,7 +87,7 @@ Phase 11 supplies the verified opener and error classes, explicitly owning Phase
 
 ### XR-13 — MEDIUM: Reproduction still uses the superseded corpus pin source and unresolved storage paths
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-51 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 18 R05 says to re-hash raw documents against sources.yaml and leaves the raw-store variable/CLI unverified. Phase 11 now puts pins in sources.lock.yaml and provides WSI_KNOWLEDGE_DATA_DIR plus explicit raw_dirs/normalized_dir build inputs. Defaulting these in a clean clone can miss the real raw files; pointing the entire data root at the real store can write normalization output where reproduction promised read-only access.
 
@@ -99,7 +99,7 @@ Phase 18 R05 says to re-hash raw documents against sources.yaml and leaves the r
 
 ### XR-14 — MEDIUM: Alias ambiguity exceptions contradict the canonical collision rule
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-48 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Canonical R-31 says per-language, cross-language and stripped-key collisions fail the build. Both phase contexts introduce an ambiguous_ok exception that links every candidate. The contexts agree with each other but relax their stated authority, so the planner has no single source of truth for ambiguous query expansion.
 
@@ -111,7 +111,7 @@ Canonical R-31 says per-language, cross-language and stripped-key collisions fai
 
 ### XR-19 — LOW: Historical context status still lists existing contexts as missing
 
-**Status:** deferred.
+**Status:** reconciled 2026-09-29 — historical _context_status.json removed (git history keeps it) (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 The historical _context_status.json lists Phases 5 and 11 as missing despite both context files being present. STATE already marks that file historical and stale and forbids using it to restart completed context agents. This is known metadata debt, not a newly discovered readiness blocker; no current consumer reliance has been demonstrated.
 

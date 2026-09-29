@@ -27,7 +27,7 @@ Canonical [cross-phase report](../../reviews/2026-09-29-cross-phase/REVIEWS.md),
 
 ### XR-05 — HIGH: Poisoned evaluation enables the wrong generation gate
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-45 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Phase 13 uses allow_synthetic only for synthetic model provenance and requires allow_fake_llm for fixture evidence, including evalfixture_ sources. Phase 17 claims allow_synthetic=True admits poisoned evidence. Its R3-P run therefore fails with TestDoubleRefusedError before generation, even though the index environment gate is set. The model-provenance and evidence gates are separate.
 
@@ -39,7 +39,7 @@ Phase 13 uses allow_synthetic only for synthetic model provenance and requires a
 
 ### XR-11 — MEDIUM: Confidence formatting differs between generation, UI and PDF
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — R-44 (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 For confidence 0.874, Phase 13 emits 0.87/0,87 while Phase 10/15 require 87.4%/87,4%. Phase 17 assumes the conflict is resolved upstream and tests one locale formatter. The same model output therefore has two representations and cannot satisfy the planned cross-surface parity check.
 
@@ -51,7 +51,7 @@ For confidence 0.874, Phase 13 emits 0.87/0,87 while Phase 10/15 require 87.4%/8
 
 ### XR-18 — LOW: Roadmap deliverables are stale after plan ownership changes
 
-**Status:** open.
+**Status:** reconciled 2026-09-29 — ROADMAP plan bullets (10-01..03, 17-01..04) (see `.planning/research/SUMMARY.md`). The acceptance check is specified as tests in this phase's CONTEXT exit checklist; re-review pending.
 
 Roadmap 10-03 still includes i18n and the safety-text endpoint, now assigned to 10-02 and 10-01 in the context. Roadmap 17-01 describes a one-time test run even though its context now assigns tooling there and the joint freeze plus all held-out runs to 17-04. This can duplicate work or schedule evaluation before the required freeze.
 

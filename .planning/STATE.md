@@ -23,7 +23,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 4 of 18 (Feasibility spikes & repo hygiene) — milestone v1.0 phases 4–18
 Plan: 0 of 4 in current phase
-Status: Cross-AI context review completed; contract reconciliation required
+Status: Contracts reconciled (R-41..R-52); ready to generate executable plans
 Last activity: 2026-09-29 — Claude retry completed for all 15 contexts; 19 tracked findings: 18 open (7 HIGH, 10 MEDIUM, 1 LOW) and 1 deferred LOW metadata item. Verdict: NEEDS REVISION.
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **0 executable PLAN.md files** on disk
@@ -60,12 +60,12 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ### Pending Todos
 
-- Reconcile the owner/consumer contracts in `.planning/reviews/2026-09-29-cross-phase/REVIEWS.md` before generating the affected execution plans.
+- Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
 - After reconciliation, generate executable plans and review those artifacts; the current review covers context/plan breakdowns only.
 
 ### Blockers/Concerns
 
-- [Review] Claude retry returned substantive findings. The 18 open issues require reconciliation; agreement is not blind consensus because Claude read the prior host report. No fixes or execution approval are recorded.
+- [Review] The 19 cross-phase findings are reconciled at the planning level (R-41..R-52). Each acceptance check is a named test in a phase exit checklist and is proven only at execution. This is not execution approval.
 - [Phase 4] Qwen2.5-7B feasibility on RTX 3050 4 GB + ~4.5 GB free RAM is UNVERIFIED; fallback per R-15.
 - [Phase 6] Open user decisions Q-A (cohort size), Q-B (magnification policy), Q-G (commit manifest).
 - [Phase 8/11] Q-C non-commercial confirmation (CC-BY-NC ConvNeXtV2 weights, CC BY-NC sources).
@@ -100,6 +100,8 @@ Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
   needed for review-only artifacts. The old issue files and `_crossphase_notes.md` remain until
   reconciliation is verified.
 
-Next: reconcile the recorded contracts, then generate execution plans with
+Update 2026-09-29 (reconciliation): six per-file-group agents plus orchestrator edits applied R-41..R-52 to all 15 contexts, ROADMAP (cross-track gates, plan bullets) and REQUIREMENTS (ENC-05). The temporary files `_context_status.json`, `*-REVIEW-ISSUES.json` and `_crossphase_notes.md` were removed; git history keeps them.
+
+Next: generate execution plans with
 `/gsd-plan-phase <N> --reviews`. Phase 4 remains the first execution phase.
 Resume file: `.planning/reviews/2026-09-29-cross-phase/REVIEWS.md`

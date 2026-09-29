@@ -1,6 +1,6 @@
 # Phase 5: Training & evaluation contracts - Context
 
-**Gathered:** 2026-09-29
+**Gathered:** 2026-09-29 (reconciled 2026-09-29)
 **Status:** Ready for planning
 **Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** CV-01, CV-02, CV-03, CTR-01, CTR-02, CTR-03, CTR-04, TRN-01, EVL-01, EVL-02, EVL-03, RUN-01 · **Honesty target:** every requirement IMPLEMENTED + SYNTHETIC-TESTED (EVL-03: IMPLEMENTED). RUN-01 is also REAL-VERIFIED by one live run with a loaded Ollama model on this machine. Nothing produced here is a performance number. · **Depends on:** Phase 4 — 04-01 (`data/*` ignore rule, `src/backend/tests/test_repo_hygiene.py`), 04-02 (extraction-ID invariance that the CTR-03 pins re-assert) and 04-03 (a pulled Ollama model, needed only for the RUN-01 live check). Consumed by Phases 6, 7, 8, 9, 10, 12, 13, 14, 16 and 17.
 
@@ -8,10 +8,11 @@
 ## Phase Boundary
 
 **Delivers** every data-independent contract that real training and evaluation need, each proven on
-synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27, R-36, R-37):
+synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27, R-36, R-37, and the
+2026-09-29 reconciliation R-41..R-43, in which Phase 5's training/evaluation contracts are authoritative):
 
-1. **Paths and test isolation (R-25).** Torch-free `wsi_ai/runtime/paths.py`, plus autouse isolation in
-   the three pytest suites.
+1. **Paths and test isolation (R-25, R-42).** Torch-free `wsi_ai/runtime/paths.py`, created **only** by
+   05-04, plus autouse isolation in the three pytest suites.
 2. **Labels and CV (CV-01..03, R-27).**
    - First-class `site_id`/`fold` columns and `GroupingStrategy.SITE`.
    - `TaskConfig.to_dict()` emits `extra`; `patient_key()`.
@@ -68,9 +69,14 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   def jobs_dir() -> Path             # $WSI_JOBS_DIR             or <repo>/data/jobs
   def gpu_lock_path(jobs_dir: Path | None = None) -> Path    # <jobs_dir>/gpu.lock; an explicit argument must be absolute
   def eval_locks_dir() -> Path       # $WSI_EVAL_LOCKS_DIR       or <repo>/data/eval_locks
+  def splits_dir() -> Path           # $WSI_SPLITS_DIR           or <repo>/data/splits (Phase 7 cv_split_v1 / cohort_extractions_v1 live in <splits_dir>/<task_id>/)
   def experiments_runs_dir() -> Path # $WSI_EXPERIMENTS_RUNS_DIR or <repo>/experiments/runs
   def experiments_dir() / experiments_configs_dir() / eval_protocol_path() -> Path
   def assert_run_dir_allowed(path: Path) -> Path   # resolved path strictly inside experiments_runs_dir(), else RunDirError
+  def resolve_run_dir(ref: str | Path, *, must_exist: bool = True) -> Path
+      # the run-dir resolver Phases 7/9/16 asked for: a run id (^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$) → experiments_runs_dir()/ref;
+      # a path → resolved (relative against repo_root(), symlinks followed); the result must be a DIRECT child of
+      # experiments_runs_dir(), else RunDirError. Nested outputs (e.g. Phase 9 `refit/<V>`) use assert_run_dir_allowed.
   def relative_to_repo(path: Path) -> str          # posix relpath; "$WSI_<VAR>/<rel>" for env-rooted dirs; else basename
   def is_absolute_path_string(s: str) -> bool      # POSIX "/", "~/", "C:\" or "C:/", UNC "\\"
   def assert_no_absolute_paths(obj, *, where: str) -> None   # recursive over dict/list/str; PathLeakError
@@ -80,8 +86,23 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     both sides read the same variables.
   - Env values pass through `expanduser()` and must then be absolute. A relative value raises
     `PathConfigError`, so nothing is ever CWD-relative. Unset variables fall back to the repo-root default.
+    This one policy covers **every** `WSI_*` directory value read by `wsi_ai`, including the later
+    knowledge, retrieval, generation and evaluation settings (R-42). CLI *arguments* (not env values) may
+    still be relative; they resolve against `repo_root()`.
   - Backend `Settings` are unchanged; their CWD-relative defaults (`config.py:30-33,53-57`) keep their
-    meaning.
+    meaning (R-42 compatibility). New backend path settings (Phase 14: knowledge, indexes, assistant,
+    audit) take their defaults from these helpers and reject relative env values. The backend passes
+    absolute paths to workers (`--db`), and D-49 closes the one remaining divergence.
+  - **Ownership (R-42, resolved 2026-09-29).** `paths.py` is created **only** by 05-04; no other plan
+    creates, forks or rewrites it, and Phases 6, 7, 8, 9, 11, 12, 14, 16 and 17 depend on 05-04 for it.
+    Phase 11 (11-01, `depends_on: 05-04`) **extends** it after 05-04 with `knowledge_dir()`,
+    `knowledge_data_dir()` and `rag_indexes_dir()` under the same absolute-only policy, without changing
+    any function listed here. `splits_dir()` and `resolve_run_dir()` above are the helpers Phases 7, 9 and
+    16 asked for, so none of them edits `paths.py`. Wherever another context says `data_dir()`, it means
+    `data_root()` here (the raw-slide dir is `raw_data_dir()`, backend `WSI_DATA_DIR`).
+  - `python -m wsi_ai.runtime.paths --json` prints `resolved_paths_summary(...)` for every helper plus
+    `gpu_lock`, or exits 2 with the `PathConfigError` message (no traceback); D-03 uses it as the CLI
+    probe.
 - **D-02 Uses in this phase.**
   - `GpuLease` default path.
   - Worker lock `gpu_lock_path(Path(args.db).resolve().parent)`. The backend passes an absolute DB
@@ -92,19 +113,38 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     `repo_root()/perf_results/phase3_feature_extraction.json` (today CWD-relative, `:99`).
   - CLIs print `resolved_paths_summary(...)` in their stdout summary JSON. No absolute path is written
     to `run_manifest.json`, `report.json`, `cv_split.json`, checkpoints, lock files or benchmark JSON.
-- **D-03 Parity test (R-25)** `src/backend/tests/test_paths_parity.py`:
-  - With CWD = `src/backend` (`monkeypatch.chdir`) and every `WSI_*` dir variable deleted,
-    `Settings(_env_file=None).resolved_jobs_dir / "gpu.lock" == gpu_lock_path()`, and the processed,
-    models and encoders dirs equal the helper's.
-  - With `WSI_JOBS_DIR=<absolute tmp>`, both sides give `<tmp>/gpu.lock`.
+- **D-03 Parity test (R-25, R-42)** `src/backend/tests/test_paths_parity.py`, a table-driven matrix
+  `PATH_CONSUMERS × VALUE_KINDS × CWDS` (≥ 18 parametrised cases):
+  - **Consumers.** Backend `Settings(_env_file=None)` (existing fields); the CLI probe
+    `python -m wsi_ai.runtime.paths --json` (subprocess); the worker lock rule
+    `gpu_lock_path(Path(db).resolve().parent)` with the D-49 guard. Phase 11 appends a `KnowledgeSettings`
+    row and Phase 12 a `RetrievalSettings` row to the same `PATH_CONSUMERS` table (they extend this file,
+    never fork it); their rows assert the same accept/refuse policy for their own dir variables.
+  - **Values** of `WSI_JOBS_DIR` (and each row's own dir variables): unset · absolute tmp · relative
+    `rel/jobs`. **CWDs:** `src/backend` and a tmp dir outside the repo (`monkeypatch.chdir`, and `cwd=` for
+    subprocesses).
+  - **Expected policy (one table, asserted cell by cell):**
+    - unset → every `wsi_ai` consumer gives `<repo>/data/jobs/gpu.lock` from both CWDs; the backend equals
+      it from `src/backend` (its documented launch CWD);
+    - absolute → every consumer, backend included, gives `<tmp>/gpu.lock` from both CWDs;
+    - relative → every `wsi_ai` consumer refuses (`PathConfigError`; CLI exit 2, message without a
+      traceback) from both CWDs. The backend's existing fields still accept it CWD-relative (R-42
+      compatibility), but any job it launches is refused by the D-49 guard;
+    - backend with the variable unset, launched from the tmp CWD → resolves outside the repo → the D-49
+      guard refuses the job (`path_config`).
+  - **Final assertion:** for each value kind, the set of `gpu.lock` paths that any *accepted* cell can
+    acquire has exactly one element. The processed, models and encoders dirs are compared the same way
+    for the backend-vs-helper pairs.
 - **D-04 Test isolation.**
   - An autouse fixture `_isolate_wsi_env` goes into `src/ai/tests/conftest.py`,
     `src/backend/tests/conftest.py` and a new `experiments/tests/conftest.py` (modified if Phase 4 created
     one). Per test it sets:
     - `WSI_OLLAMA_HOST=http://127.0.0.1:9` (a closed port, so unload is "unreachable → skip");
-    - `WSI_JOBS_DIR=<tmp>/jobs` and `WSI_EVAL_LOCKS_DIR=<tmp>/eval_locks`;
+    - `WSI_JOBS_DIR=<tmp>/jobs`, `WSI_EVAL_LOCKS_DIR=<tmp>/eval_locks` and `WSI_SPLITS_DIR=<tmp>/splits`;
     - `WSI_EXPERIMENTS_RUNS_DIR=<tmp>`. In experiments this is `tmp_path` itself, so `output_dir: runs`
       (`test_experiment_scripts.py:78`) stays allowed.
+  - 05-04 creates `experiments/tests/conftest.py`; later phases (07-01: `WSI_PROCESSED_DIR`,
+    `WSI_MODELS_DIR`) **extend** `_isolate_wsi_env` in place and never re-create the file.
   - Subprocess CLIs inherit these. No test touches the real `data/jobs/gpu.lock*`, `data/eval_locks/`
     or a running Ollama. This resolves 08-REVIEW's isolation issue before Phase 14 D-17.
   - As a defensive measure, the Playwright backend env (`src/frontend/tests/browser/global.setup.ts:47-54`,
@@ -114,6 +154,22 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     - a stdlib `ThreadingHTTPServer` on 127.0.0.1:0 serving `GET /api/version|tags|ps`;
     - `POST /api/generate`, where `keep_alive: 0` removes the model after `unload_delay_s`;
     - request recording and an `ignore_unload` mode.
+- **D-49 Worker jobs-dir guard (R-42 parity; added 2026-09-29).** In `analysis_worker.main()`, inside
+  the existing `try` (`:193-206`) and before `gpu_session` (D-45), so the refusal is recorded like any
+  other failure:
+  - `jobs_dir()` is called first, so a relative `WSI_JOBS_DIR` in the worker's environment raises
+    `PathConfigError`.
+  - If `WSI_JOBS_DIR` is **unset**, `Path(args.db).resolve().parent` must equal `jobs_dir()` (the repo
+    default). Otherwise the worker refuses. This catches a backend started from another CWD, or one that
+    reads `WSI_JOBS_DIR` only from its `.env` file (CLIs never read `.env`), either of which would give a
+    second `gpu.lock`.
+  - If it is set (absolute), the D-02 rule applies unchanged (lock next to the DB), so tmp-DB tests and
+    the D-47 scenario A keep working. Every suite sets it through D-04.
+  - A refusal fails the claimed job with the error code `path_config`: `classify_error` maps
+    `PathConfigError` → `path_config`, right after the `gpu_busy` row. The message is user-safe, contains
+    no path, and says "start the backend from src/backend or export an absolute WSI_JOBS_DIR". The worker
+    returns 1, as it does for any recorded failure, and no GPU work starts.
+  - Backend `Settings` are not modified (R-42).
 
 ### B. Labels, sites, patient key, task extra (CV-02, R-27)
 - **D-05 `LabeledSample`** gains `site_id: str | None = None` and `fold: int | None = None`, after `extra`.
@@ -173,11 +229,33 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       fold_class_balance_tolerance: int | None = None     # max |n_c - n_c'| within a val fold
       fold_size_tolerance: float | None = None            # max |size - mean| / mean over val folds
       def to_dict(self) -> dict; @classmethod def from_dict(cls, d) -> "CVConfig"
+      @classmethod def from_protocol_cv(cls, cv_block: Mapping, *, sensitivity: bool = False) -> "CVConfig"   # D-36/D-37 keys
   ```
   - Validation raises `CVSplitError(SplitError)` unless: `n_folds >= 2`, `n_repeats >= 1`,
     `0 < inner_val_fraction <= 0.5`, `0 < test_fraction < 0.5`, the `fold_columns` length equals
-    `n_repeats`, and `grouping=site` has a `site_id` for every sample.
+    `n_repeats` (when not `None`; `None` = seeded assignment for every repeat), and `grouping=site` has a
+    `site_id` for every sample.
   - The seeds reproduce Phase 6 (repeats 1–2 = 1338/1339) and Phase 7 D-11 (`1337+100*r+k`).
+  - There are no `strategy`, `fold_column` or `inner_fraction` fields. The dataclass constructor raises
+    `TypeError` for them, and `from_dict` raises `CVSplitError` naming the canonical field
+    (`fold_columns`, `inner_val_fraction`), so a consumer using the old names fails loudly.
+  - **The two protocol configs (R-41), module constants in `splits.py`:**
+    ```python
+    SITE_CV_5X3 = CVConfig(grouping="site", n_folds=5, n_repeats=3, fold_columns=("fold", None, None),
+                           inner_val_fraction=0.15, seed=1337, fold_class_balance_tolerance=2, fold_size_tolerance=0.25)
+    PATIENT_SENSITIVITY_CV_5X3 = dataclasses.replace(SITE_CV_5X3, grouping="patient", test_strategy="predefined",
+                                                     fold_columns=None)
+    ```
+    - Phases 7, 9 and 16 derive **everything** from one call,
+      `make_cv_split(full_dataset, SITE_CV_5X3)`: the 15 outer folds, their inner splits, the refit split
+      and the test set. `full_dataset` includes the `split == "test"` rows, because
+      `test_strategy="predefined"` takes the test set from them. Writing the R-41 literal in place of the
+      constant is equivalent (tested). Nobody calls `make_cv_split` once per repeat.
+    - The patient-grouped sensitivity split (Phase 9, FUS-05) is the second, **explicit** config. It uses
+      the same test ids (same `test_set_sha256`), n_folds, n_repeats, seed, `inner_val_fraction` and
+      tolerances. `fold_columns=None` is deliberate: Phase 6's `fold` column is site-preserved by
+      construction, so reading it would make sensitivity repeat 0 site-grouped. Every sensitivity repeat is
+      therefore a seeded patient assignment (seeds 1337/1338/1339).
 - **D-11 `make_cv_split(dataset, config) -> CrossValidationSplit`:**
   1. **Test set.**
      - `predefined` = the rows with `split == "test"`; none → `CVSplitError`.
@@ -211,15 +289,23 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       task_id: str; dataset_sha256: str; config: CVConfig; test: tuple[str, ...]
       folds: tuple[CVFold, ...]            # ordered (repeat, fold)
       refit: RefitSplit; warnings: list[str]
+      extra: Mapping[str, Any] = MappingProxyType({})   # filled by load_cv_split from the file's `extra` (D-16)
       def repeat(self, r) -> list[CVFold]; def fold(self, r, k) -> CVFold; @property def test_set_sha256(self) -> str
       def to_dict(self, dataset, *, extra: Mapping | None = None) -> dict; def describe(self, dataset) -> dict
   def site_preserved_kfold(dataset, *, fold_column: str = "fold", n_folds: int | None = None) -> list[OuterFold]
   def assert_partitions_disjoint(partitions: Mapping[str, Sequence[str]], dataset, *, check_sites: bool) -> None
   def assert_cv_leakage_free(split: CrossValidationSplit, dataset) -> None
   def test_set_sha256(slide_ids: Iterable[str]) -> str    # sha256("\n".join(sorted(ids)).encode()); also the test-lock key (D-39)
+  def cv_split_canonical_bytes(split, dataset, *, extra=None) -> bytes   # the D-16 bytes; write_cv_split writes exactly these
   def write_cv_split(path, split, dataset, *, extra=None, overwrite=False, sha256_sidecar=True) -> str
   def load_cv_split(path, dataset) -> CrossValidationSplit
   ```
+  - `CrossValidationSplit.test_set_sha256` = `test_set_sha256(split.test)` = the file's
+    `test.slide_ids_sha256`. It is the only held-out identity (the D-39 lock key). The file sha
+    (`cv_split_sha256`) is provenance only.
+  - `write_cv_split` / `load_cv_split` / `cv_split_canonical_bytes` are the **only** reader, writer and
+    serialiser of `cv-split/1.0` (R-41). Consumer freeze/verify steps compare against
+    `cv_split_canonical_bytes` and never call `json.dumps` on a split themselves.
   - `test_set_sha256.__test__ = False`. Without it, pytest would collect the function as a test whenever
     it is imported into a test module (it matches `test_*`). The same guard applies to the D-39 classes.
 - **D-13 `site_preserved_kfold` (CV-03).**
@@ -268,6 +354,11 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     - returns the file sha256;
     - raises `CVSplitError` if a raw `patient_id` of the dataset occurs anywhere in the bytes, including a
       caller's `extra` (for example Phase 7's `cohort_id` or extraction map).
+  - **Extensions go through the owner schema.** A consumer's extra fields live under the top-level
+    `extra` object, never as new top-level keys. For Phase 7 these are `cohort_id`, `label_csv_sha256`,
+    `eval_protocol_sha256`, `cohort_extractions_sha256`, `repeat_index_base: 0` and
+    `extraction_ids{slide_id: ext_…}`. `extra` must be JSON-safe; it is sorted by the canonical dump and
+    returned unchanged by `load_cv_split` (`split.extra`, a read-only mapping).
   - `load_cv_split` checks the schema and `dataset_sha256`, recomputes the test ids (from the split
     column, or by re-running the seeded carve-out), checks them against `test.slide_ids` and
     `slide_ids_sha256`, then re-runs D-14.
@@ -490,6 +581,20 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       `{"cv": {...}}`).
   - `val_ids` is the model-selection set (the inner split in CV). The seam never evaluates a set it was
     not given, so test access stays with the caller (D-43).
+  - **`TrainingContext` is the base of every consumer context (R-41, resolved 2026-09-29).**
+    - It is a frozen dataclass designed for subclassing: every field after the five required ones has a
+      default, so a subclass may add defaulted fields. `run_training` / `evaluate_ids` accept any
+      subclass and read only the base fields.
+    - Phase 7 defines `CVContext(TrainingContext)`, adding only `cfg`, `test_ids`, `test_policy` and
+      `lease` (all defaulted). Its `model_config` is a read-only property returning `model_overrides`
+      (Phase 7's `model_config` **is** `model_overrides`; there is no second field and no copy).
+    - Phase 9 supplies only variant overrides: `architecture`, `selectors`, `model_overrides` and
+      `encoder_roles`.
+    - The runner, the logits in predictions (D-28), the `lr` / `epoch_seconds` / `load_seconds` history
+      keys (D-28) and the extraction pins (`TrainingContext.extraction_ids` → D-21) are delivered **here**.
+      Consumers call `run_training` and never re-implement or re-schedule them.
+    - The effective model config is always `{in_dim: Σ part dims, num_classes, **ctx.model_overrides}`,
+      recorded unchanged in `contract.model_config`.
 - **D-31 `experiments/train_mil.py`** becomes a thin CLI over the seam. The behaviour and strings asserted
   in `test_experiment_scripts.py:88-136` are kept.
   - **New optional config keys:**
@@ -517,6 +622,14 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     - 6: missing features.
     - The message strings asserted by `test_experiment_scripts.py:120-136` are unchanged, and those tests
       assert only `returncode != 0`.
+    - **Shared convention (R-41, XR-12, resolved 2026-09-29).** The 07 D-05 table is the one exit-code
+      table for every CLI in Phases 5–9 and 16: 2 config · 3 integrity · 4 test access refused ·
+      **5 `gpu_busy`** · **6 missing or misaligned features**. Phase 16's former `75 = gpu_busy` and
+      `5 = missing features` are retired.
+      - 5 always goes with stderr JSON `{"error": "gpu_busy", "reason": <GpuBusyError.reason>, "message"}`.
+      - 6 always goes with `{"error": "missing_features", "n_missing": N, "message"}` (no slide ids or
+        paths).
+      - Neither code ever falls back to CPU, and the two reason codes are never merged.
   - **`report.json`** keeps every existing key and adds `schema: "train-report/1.1"`, `architecture`,
     `encoders[]`, `feature_selection.selectors[]` (`selector` = the first, kept),
     `test_access{status, count, access_index, is_new, test_set_sha256, lock_file_rel}` and
@@ -588,6 +701,11 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     - The result reports `method ∈ {"exact", "monte_carlo"}` and `n_permutations`.
   - **Undefined cases** return `None` + reason, never 0 or 1: J < 2 or s² = 0 (t-test), n = 0
     (permutation), b + c = 0 (McNemar), no clusters (bootstrap).
+  - **Generic Monte-Carlo p-value** (requested by Phase 7 D-24 for the site/scanner probe permutations):
+    `monte_carlo_p_value(observed: float, null_values: Sequence[float], *, alternative="greater") -> tuple[float | None, str | None]`.
+    It returns `p = (1 + #{null ≥ observed}) / (1 + B)`, using `|·|` for `"two-sided"` and `≤` for
+    `"less"`. B = 0 gives `None` + reason. `paired_permutation_test`'s Monte-Carlo branch calls it, so the
+    +1 correction exists once.
 - **D-35 `evaluation/uncertainty.py`.**
   - `wilson_interval(successes, n, *, confidence=0.95) -> ((low, high) | None, reason)`, closed form.
   - `patient_cluster_bootstrap(metric_fn, y_true, y_score, patient_keys, *, n_boot=10000, seed=1337, confidence=0.95, stratify_by_label=True) -> BootstrapResult`.
@@ -612,6 +730,12 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     - `deployed_variant`; `cv.{grouping, n_folds, n_repeats}`; `test.policy`; `amendments` (a list).
   - With `require_frozen`: `status: frozen`, plus non-null `task_id`, `cohort_id` and a 64-hex
     `label_csv_sha256`.
+  - The protocol → `CVConfig` mapping lives in `splits.py` (05-01), so 05-04 does not import 05-01:
+    `CVConfig.from_protocol_cv(cv_block: Mapping, *, sensitivity=False) -> CVConfig` reads the D-37 `cv`
+    keys (or `cv.sensitivity` overlaid on them). The 05-03 test
+    `test_template_cv_block_equals_r41_configs` asserts that the committed template maps onto
+    `SITE_CV_5X3` / `PATIENT_SENSITIVITY_CV_5X3` (D-10, R-41). Phase 7's freeze asserts the same for the
+    frozen protocol and exits 3 on drift, so nobody builds a `CVConfig` from YAML by hand.
 - **D-37 `experiments/configs/eval_protocol.yaml`** (a committed template). The key names follow 07 D-11,
   so Phase 7 only fills in values and freezes it:
   ```yaml
@@ -630,10 +754,12 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     test_strategy: predefined
     fold_columns: [fold, null, null]   # null = make_cv_split seeded assignment (seed + r); Phase 6 writes only `fold` (06 D-25, 07 D-13)
     seed: 1337
+    fold_class_balance_tolerance: 2
+    fold_size_tolerance: 0.25
     inner_split: {grouping: patient, stratified: true, fraction: 0.15, seed_rule: "seed+100*r+k"}
     unit_seed_rule: "seed+100*r+k"
-    refit: {inner_fraction: 0.15, seed: 1337}
-    sensitivity: {grouping: patient, variants: [V0, V4]}
+    refit: {inner_val_fraction: 0.15, seed: 1337}
+    sensitivity: {grouping: patient, test_strategy: predefined, fold_columns: null, variants: [V0, V4]}   # = PATIENT_SENSITIVITY_CV_5X3 (D-10)
   training_defaults: train_paper_defaults.yaml
   lr_selection: {grid: [1.0e-4, 5.0e-4], variant: V0, repeat: 0, metric: mean_fold_roc_auc, tie_tolerance_auc: 0.005, tie_break: lower_lr}
   shared_hparams: {learning_rate: null, selected_by: pilot_g, pilot_run_id: null, pilot_summary_sha256: null}
@@ -693,7 +819,8 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   ```python
   class TestAccessRefused(RuntimeError): error_code = "test_access_refused"   # attrs: reason_code, access_count
   @dataclass(frozen=True)
-  class TestAccessGrant: access_index: int; test_access_count: int; subject_sha256: str; is_new: bool
+  class TestAccessGrant: task_id: str; test_set_sha256: str                 # the lock key, always recorded (16 D-07)
+                         access_index: int; test_access_count: int; subject_sha256: str; is_new: bool
                          acquired_at: str; reason: str | None; lock_file_rel: str; lock_file_sha256_after: str
   def canonical_json(obj) -> str             # json.dumps(obj, sort_keys=True, separators=(",", ":"))
   def subject_sha256(subject: Mapping) -> str    # sha256(canonical_json(subject)); the caller drops created_at (= 16 D-06)
@@ -705,12 +832,27 @@ The existing convention (`metrics.py:1-13`) holds throughout:
                   protocol_sha256: str | None = None, new_access: bool = False, reason: str | None = None,
                   confirm_first_access: bool = False) -> TestAccessGrant
   def write_test_access_record(run_dir: Path, grant: TestAccessGrant) -> Path    # <run_dir>/test/test_access.json
+      # schema "test-access/1.0": {schema, task_id, test_set_sha256, access_index, test_access_count, subject_sha256, is_new,
+      #  acquired_at, reason, lock_file_rel, lock_file_sha256_after} — every field of the grant; no absolute path; required, not optional
   def access_count_line(count: int) -> str       # "Held-out test accessed {count} time(s)"
   ```
   - **Key.** `task_id` must match `TASK_ID_PATTERN` and `test_set_sha256` must be 64-hex, which rules out
     path traversal. The key is the **content of the test set** (`splits.test_set_sha256`), not the sha of
     a split file, so regenerating a split file cannot reset the counter. The subject is a generic mapping,
     which covers Phase 17 D-10.
+  - **Key contract for consumers (R-41, XR-01, resolved 2026-09-29).**
+    - `test_set_sha256` = `cv_split.json` `test.slide_ids_sha256` = `CrossValidationSplit.test_set_sha256`
+      = 16 D-06 `test_slide_ids_sha256`. `cv_split_sha256` (the file sha) is **provenance only**: it may
+      appear in a subject, a run manifest or an access record, never in the lock path.
+    - Changing dev folds, repeat seeds or serialisation changes the file sha but never the lock path or
+      the access count.
+    - The Phase 7 and Phase 9 preflights and the Phase 16 access records all use this one key.
+    - One helper keeps consumers from keying by the file:
+      `TestLock.from_cv_split_dict(cv_split: Mapping, *, root=None) -> TestLock`. It requires
+      `schema == "cv-split/1.0"`, takes `task_id` and `test.slide_ids_sha256`, and recomputes the sha from
+      `test.slide_ids` with a stdlib copy of `test_set_sha256`, so `test_lock.py` stays numpy-free. A
+      mismatch raises `ValueError`.
+    - The status CLI accepts `--cv-split PATH` as an alternative to `--task-id`/`--test-set-sha256`.
   - **Rules:**
     1. A subject already accepted → an idempotent grant (`is_new=False`, count unchanged, and an
        evaluation `{run_id, at}` is appended).
@@ -727,8 +869,9 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     file atomically. Nothing else writes it.
   - **Names.** `TestLock`, `TestAccessRefused` and `TestAccessGrant` keep the names consumers expect
     (07 D-03), and each sets `__test__ = False` so pytest never collects them from test modules.
-  - **CLI (read-only):** `python -m wsi_ai.evaluation.test_lock status --task-id T --test-set-sha256 S [--root DIR]`
-    prints a JSON summary. The Phase 7/9 preflights read the count this way or through `access_count()`.
+  - **CLI (read-only):** `python -m wsi_ai.evaluation.test_lock status (--task-id T --test-set-sha256 S | --cv-split PATH) [--root DIR]`
+    prints a JSON summary `{task_id, test_set_sha256, lock_file_rel, access_count}`. The Phase 7/9
+    preflights read the count this way or through `TestLock.from_cv_split_dict(...).access_count()`.
 
 ### I. GPU arbitration (RUN-01, R-02, R-26)
 - **D-40 `src/ai/wsi_ai/runtime/filelock.py`** (stdlib).
@@ -739,6 +882,10 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   - `_FileLock` stays in `feature_store.py` as a subclass that raises `FeatureCacheBusyError` with the
     same messages, so `test_feature_cache_and_extraction.py:133` is unchanged.
   - This is one implementation, and `gpu_lease.py` therefore imports neither numpy nor `patch_manifest`.
+  - The public `pid_alive(pid: int, proc_start_ticks: int | None = None) -> bool` also lives here: it
+    uses `os.kill(pid, 0)` and, on Linux, compares the `/proc/<pid>/stat` start ticks. `read_holder`
+    (D-41) uses it. It is the shared home Phase 14 asked for (14 D-02 moves the `job_service.py:35-44`
+    copy onto it), so there is one liveness rule.
 - **D-41 `src/ai/wsi_ai/runtime/gpu_lease.py`** (stdlib only; importable by the API, Phase 14 D-03):
   ```python
   GPU_LOCK_FILENAME = "gpu.lock"; HOLDER_SCHEMA = "gpu-lease-holder/1"; HOLDER_KINDS = ("job", "cli")
@@ -905,11 +1052,24 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     so no real run dir or lock file is created.
     - Scenario B uses the production `gpu_lock_path()`, so it exercises the real lock.
     - Scenario A's worker locks next to its temporary DB (D-45 rule); it never touches `data/jobs/jobs.sqlite3`.
+      Its subprocess sets `WSI_JOBS_DIR=<temp jobs dir>` (absolute), which the D-49 guard requires.
   - **Pass rule per scenario:** either the job completed on `cuda:*` and the model is gone from `/api/ps`
     afterwards, or it failed with `gpu_busy` / exit 5. Anything that ran on CPU fails the check.
   - **Output `gpu-lease-live/1.0`:**
     `{honesty_level: "REAL-VERIFIED", measured_at, gpu{name, driver, vram_total_mib}, ollama{version, model, digest}, scenarios[{name, llm_loaded_before, size_vram_bytes, unload_seconds, vram_free_before_mib, vram_free_after_mib, outcome, error_code, device, lease_waited_s}], passed}`.
     It has no paths and is committed. Temporary files live under `tempfile.mkdtemp()` and are deleted.
+  - **No internal IDs (R-43, resolved 2026-09-29).**
+    - The committed file is a closed schema: exactly the keys above, so there is no `job_id`, slide,
+      extraction, feature or inference id and no file name.
+    - `scenarios[].name` is a role label from `("worker_feature_extraction", "cli_train_mil")`.
+    - `outcome ∈ {"completed_cuda", "gpu_busy", "ran_on_cpu", "failed"}`, and `error_code` is a worker or
+      CLI code.
+    - The synthetic TIFF and caches are referred to by role only.
+    - The writer validates the closed key set before writing.
+    - `test_gpu_lease_live_json_public` scans the committed file with
+      `wsi_ai.privacy.scan_public_payload(obj, forbid_internal_ids=True)`. It skips with the reason
+      "wsi_ai.privacy lands in 06-01" until Phase 6 exists, because 06-01 depends on 05-04 and not the
+      reverse. Phase 6's committed-artifact scan covers the file thereafter.
 
 ### J. Documentation
 - **D-48 ADRs** use the next free numbers after Phase 4's ADR-26..30, never ADR-25:
@@ -993,7 +1153,7 @@ The wave-1 plans own disjoint files:
   - `test_task_from_dict_roundtrip_and_duplicate_key_rejected`;
   - `test_public_task_dict_strips_nested_paths` (the DATASET §8.2 YAML shape → basenames only);
   - `test_grouping_site_enum_and_group_id`.
-- **Tests.** `test_cv_splits.py` (≥ 16). The synthetic cohort has 12 sites × 5 patients per class, with
+- **Tests.** `test_cv_splits.py` (≥ 22). The synthetic cohort has 12 sites × 5 patients per class, with
   one site a whole predefined test site, plus a patient-only variant:
   - `test_make_split_assignments_pinned`;
   - `test_patient_grouped_5x3_every_dev_slide_val_once`;
@@ -1013,6 +1173,30 @@ The wave-1 plans own disjoint files:
     `test.slide_ids_sha256 == test_set_sha256(test.slide_ids)`; `patient_keys` only; a raw `patient_id`
     in `extra` → `CVSplitError`;
   - `test_write_refuses_overwrite_and_load_verifies_dataset_sha`.
+  - **Cross-phase acceptance (XR-02, R-41).** A second fixture has the Phase 6 shape: 12 dev sites plus 2
+    whole test sites, 5 patients per class per site, and a CSV `fold` column for repeat 0 only (no
+    `fold_r*`). It is used by:
+    - `test_r41_call_shape_15_outer_folds_one_refit_one_test_hash`: the exact R-41 literal
+      `make_cv_split(full_dataset, CVConfig(grouping="site", n_folds=5, n_repeats=3, fold_columns=("fold", None, None), inner_val_fraction=0.15, seed=1337, fold_class_balance_tolerance=2, fold_size_tolerance=0.25))`
+      gives `len(split.folds) == 15`, exactly one `refit` (seed 1337), repeat seeds 1337/1338/1339, unit
+      seeds `1337+100r+k`, `fold_source` `column:fold` for r = 0 and `assigned` otherwise, and
+      `split.test_set_sha256 == test_set_sha256(<rows with split == test>)`. It also asserts
+      `SITE_CV_5X3 == <that literal>`;
+    - `test_patient_sensitivity_config_explicit_same_test_ids`: `PATIENT_SENSITIVITY_CV_5X3` differs from
+      `SITE_CV_5X3` only in `grouping="patient"`, `test_strategy="predefined"` and `fold_columns=None`.
+      Its split has 15 patient-disjoint folds, the **same** `test_set_sha256` as the main split, and at
+      least one repeat-0 val fold that differs from the site-preserved one;
+    - `test_freeze_verify_byte_identical`: two `write_cv_split` calls on separately built splits, in two
+      subprocesses with different `PYTHONHASHSEED`, give identical bytes and `.sha256` sidecars, both
+      equal to `cv_split_canonical_bytes(...)`. `load_cv_split` → re-serialise → the same bytes;
+    - `test_extra_roundtrip_through_owner_schema`: Phase 7's extras (`cohort_id`, `label_csv_sha256`,
+      `eval_protocol_sha256`, `cohort_extractions_sha256`, `repeat_index_base`, `extraction_ids`) sit
+      under `extra` only, with no new top-level keys, and come back as `split.extra`;
+    - `test_legacy_cvconfig_field_names_rejected`: `strategy=`, `fold_column=` and `inner_fraction=` →
+      `TypeError`; the same keys in `from_dict` → `CVSplitError` naming `fold_columns` /
+      `inner_val_fraction`;
+    - `test_from_protocol_cv_maps_template_keys` (a literal D-37 `cv` mapping → `SITE_CV_5X3`; with
+      `sensitivity=True` → `PATIENT_SENSITIVITY_CV_5X3`).
 - **Verify:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest tests/test_labels_sites_folds.py tests/test_cv_splits.py tests/test_tasks_and_splits.py tests/test_training.py -q`
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -c "import sys, wsi_ai.tasks.splits, wsi_ai.tasks.labels; assert 'torch' not in sys.modules"`
@@ -1108,7 +1292,9 @@ The wave-1 plans own disjoint files:
     - `src/backend/tests/test_repo_hygiene.py` (Phase 4): add `data/eval_locks/t/x.json` and
       `data/jobs/gpu.lock.json` to the ignored cases.
 - **Tasks:**
-  1. `paths.py` + D-04 fixtures + parity test. Verify: `test_runtime_paths.py`, `test_paths_parity.py`.
+  1. `paths.py` (including `splits_dir`, `resolve_run_dir` and the `--json` probe; this plan alone creates
+     the file, R-42) + D-04 fixtures + the D-03 parity matrix. Verify: `test_runtime_paths.py`,
+     `test_paths_parity.py`.
   2. `filelock.py`; `_FileLock` becomes a subclass. Verify: `test_feature_cache_and_extraction.py` (19)
      stays green.
   3. `metrics` additions, `calibration`, `uncertainty`, `stats`. Verify with the hand-value tests.
@@ -1118,13 +1304,14 @@ The wave-1 plans own disjoint files:
   7. `gpu_lease.py` + `fake_ollama.py`. Verify: `test_gpu_lease.py`.
   8. `device.py` post-init policy + `gpu_session.py`. Verify: `test_device_headroom.py`,
      `test_gpu_session.py`, and the existing `test_metrics_and_device.py` (13).
-  9. Worker wiring. Verify: `test_worker_gpu_arbitration.py` and the existing `test_worker.py` (11).
+  9. Worker wiring + the D-49 jobs-dir guard. Verify: `test_worker_gpu_arbitration.py` and the existing
+     `test_worker.py` (11).
   10. CLI wiring for `prepare_features` and the benchmark. Verify: `test_gpu_lease_cli.py` and the
       existing experiments tests.
   11. Hygiene cases + pyproject. Verify: `git check-ignore`.
   12. Full suites.
   13. **User-approved live run (RUN-01 R):** D-47 with a pulled model. Verify: `passed: true` in the JSON,
-      which is committed.
+      which is committed, and the closed-schema / no-internal-ID check (R-43) passes.
 - **Tests (hand values from `<specifics>`):**
   - `test_eval_metrics_ext.py` (≥ 8): `test_balanced_accuracy_hand`, `test_average_precision_stepwise_hand`,
     `test_average_precision_ties_grouped`, `test_brier_binary_and_multiclass`, `test_nll_hand_and_clipping`,
@@ -1153,16 +1340,44 @@ The wave-1 plans own disjoint files:
   - `test_run_manifest.py` (≥ 7): `test_make_run_id_format`, `test_required_fields_and_protocol_sha`,
     `test_honesty_level_validated`, `test_absolute_paths_refused`, `test_run_dir_outside_runs_refused`,
     `test_extra_merged_without_collision`, `test_snapshot_imports_no_torch`.
-  - `test_test_lock.py` (≥ 12):
+  - `test_test_lock.py` (≥ 16):
     - `test_first_synthetic_access_granted`, `test_same_subject_idempotent`,
       `test_new_subject_refused_without_reason`, `test_new_access_with_reason_counts_two`,
       `test_short_reason_refused`, `test_real_first_access_requires_confirmation`;
     - `test_lock_path_and_key_validation`, `test_subject_sha_matches_phase16_definition`,
       `test_refusals_logged`, `test_concurrent_acquirers_no_lost_update` (2 processes),
-      `test_access_record_has_no_absolute_path`, `test_status_cli_json`.
-  - `test_runtime_paths.py` (≥ 7): `test_repo_root_detected`, `test_env_absolute_override`,
+      `test_access_record_has_no_absolute_path`, `test_status_cli_json`,
+      `test_grant_and_access_record_carry_task_id_and_test_set_sha256` (both fields are present in the
+      grant and in `test/test_access.json`, equal to the lock key, for new and idempotent grants; 16 D-07);
+    - **cross-phase acceptance (XR-01, R-41).** These use hand-written `cv-split/1.0` dicts, so 05-04
+      stays independent of 05-01:
+      - `test_lock_key_invariant_to_dev_folds_and_serialisation`: split dicts A and B have the same
+        `test.slide_ids` but different dev folds and repeat seeds; C is A re-serialised with another key
+        order and indent. Their file shas all differ, yet `TestLock.from_cv_split_dict` gives one `path`.
+        After one access through A, the counts read through B and C are 1. No lock file is named after a
+        file sha;
+      - `test_new_checkpoint_set_same_test_ids_refused_without_reason`: access 1 is checkpoint set S1
+        through A. Checkpoint set S2 through B (same test ids, new dev folds) →
+        `TestAccessRefused(reason_code="new_test_access_requires_reason")`, the count stays 1 and a refusal
+        is logged. With `new_access=True` and a ≥ 10-character reason → the count is 2 and the reason is
+        recorded;
+      - `test_from_cv_split_dict_rejects_mismatched_or_foreign_schema` (a recorded
+        `slide_ids_sha256` ≠ the recomputed one, or a schema ≠ `cv-split/1.0` → `ValueError`).
+  - `test_runtime_paths.py` (≥ 10): `test_repo_root_detected`, `test_env_absolute_override`,
     `test_relative_env_rejected`, `test_cwd_independent`, `test_gpu_lock_path_default_and_explicit`,
-    `test_assert_run_dir_allowed_inside_outside_symlink`, `test_relative_to_repo`.
+    `test_assert_run_dir_allowed_inside_outside_symlink`, `test_relative_to_repo`,
+    `test_splits_dir_default_and_override`, `test_resolve_run_dir_id_path_direct_child_only`,
+    `test_paths_cli_json_and_relative_exit_2`.
+  - `test_stats.py` also gains `test_monte_carlo_p_value_plus_one_and_alternatives` (obs 3.0, null
+    [1, 2, 3, 4] → p = 3/5 for `greater`; B = 0 → `None` + reason).
+  - `test_worker_gpu_arbitration.py` also gains `test_worker_jobs_dir_guard` (D-49): with
+    `WSI_JOBS_DIR` unset and a DB outside `jobs_dir()` → the job fails `path_config` and the lease is
+    never acquired; with a relative `WSI_JOBS_DIR` → `path_config`; with an absolute one → it runs.
+  - `experiments/tests/test_gpu_lease_cli.py` also gains
+    `test_gpu_lease_live_payload_closed_schema_no_internal_ids`: a synthetic payload built by the D-47
+    writer has exactly the D-47 keys, and an injected `job_…`/`slide_…` value or an extra key is refused
+    before writing. It also gains `test_gpu_lease_live_json_public`, the committed file under
+    `scan_public_payload(..., forbid_internal_ids=True)`, which skips until `wsi_ai.privacy` exists (R-43).
   - `test_gpu_lease.py` (≥ 16):
     - `test_acquire_release_sidecar_schema`, `test_second_lease_same_process_times_out_with_holder`,
       `test_lock_released_on_process_kill`, `test_read_holder_ignores_dead_pid`,
@@ -1183,7 +1398,9 @@ The wave-1 plans own disjoint files:
   - `test_worker_gpu_arbitration.py` (≥ 5): `test_worker_holds_lease_during_runner`,
     `test_worker_gpu_busy_when_lease_held`, `test_worker_unloads_ollama_before_runner` (FakeOllama order),
     `test_worker_headroom_failure_never_runs_on_cpu`, `test_classify_error_gpu_busy`.
-  - `test_paths_parity.py` (≥ 2), in the backend suite.
+  - `test_paths_parity.py` (≥ 18 parametrised cells: 3 Phase 5 consumers × 3 value kinds × 2 CWDs), in
+    the backend suite, per D-03 (XR-08, R-42), plus `test_single_gpu_lock_per_value_kind`. Phases 11 and
+    12 append their rows.
   - `experiments/tests/test_gpu_lease_cli.py` (≥ 2): `test_prepare_features_gpu_busy_exit_5`,
     `test_prepare_features_lease_off_with_cuda_exit_2`.
 - **Verify:**
@@ -1232,20 +1449,42 @@ The wave-1 plans own disjoint files:
   - `test_scheduler_config_coercion_mapping_string_none`, `test_invalid_scheduler_rejected`;
   - `test_evaluate_bags_returns_logits_consistent_with_probabilities`;
   - `test_history_has_lr_epoch_and_load_seconds`.
-- **Tests.** `test_training_runner.py` (≥ 7):
+- **Tests.** `test_training_runner.py` (≥ 10):
   - `test_run_training_single_part_contract_11`;
   - `test_two_part_bag_training_with_plateau_and_val_loss_stop` (success criterion 3);
   - `test_seed_and_lr_override`, `test_training_meta_cv_merged_and_validated`;
   - `test_public_task_block_no_paths`, `test_missing_features_message_kept`;
-  - `test_paper_defaults_yaml_encodes_R11_and_requires_lr`.
+  - `test_paper_defaults_yaml_encodes_R11_and_requires_lr`;
+  - **cross-phase acceptance (XR-03, R-41):**
+    - `test_consumer_context_subclass_runs_through_run_training`. A test-local
+      `class _CVLike(TrainingContext)` has exactly Phase 7's added fields (`cfg`, `test_ids`,
+      `test_policy`, `lease`) and a `model_config` property returning `model_overrides`. Run through
+      `run_training` with `val_ids` = an inner split, it gives:
+      - `contract.model_config == {in_dim, num_classes, **model_overrides}` (the effective parameters),
+        and the trained module's hidden size matches;
+      - every prediction row carries `logits` consistent with `probabilities`;
+      - every history row carries `lr`, `epoch_seconds` and `load_seconds`;
+      - a newer, non-pinned cache for one slide is ignored in favour of `extraction_ids[slide]` (the
+        extraction pin);
+      - a pin with no matching cache → the missing-features error;
+    - `test_variant_overrides_only` (a Phase 9-style variant): changing only `architecture` (registered
+      test architecture), `selectors` (two parts), `model_overrides` and `encoder_roles` changes the 1.1
+      contract (`encoders[].role`, `model_config`) through the **same** `run_training`, with no other code
+      path;
+    - `test_template_cv_block_equals_r41_configs` (the committed `eval_protocol.yaml` `cv` block →
+      `CVConfig.from_protocol_cv` == `SITE_CV_5X3`; `sensitivity=True` →
+      `PATIENT_SENSITIVITY_CV_5X3`).
 - **Tests.** `test_train_mil_contracts.py` (≥ 10):
   - `test_second_test_access_refused_exit_4` (a new seed → a new checkpoint sha);
   - `test_new_test_access_with_reason_counts_two`;
   - `test_real_provenance_first_access_needs_confirmation`;
   - `test_run_manifest_written_with_protocol_sha_and_access_count`;
   - `test_report_task_extra_sanitised_and_no_raw_patient_ids`;
-  - `test_run_dir_outside_runs_exit_2`, `test_gpu_busy_exit_5`, `test_lease_off_with_cuda_exit_2`,
-    `test_missing_features_exit_6`;
+  - `test_run_dir_outside_runs_exit_2`, `test_lease_off_with_cuda_exit_2`;
+  - `test_gpu_busy_exit_5` and `test_missing_features_exit_6` (XR-12): a held lease → exit 5 with stderr
+    `{"error": "gpu_busy", "reason": "lease_timeout"}`, and `report.json` is not written with a CPU
+    device. A missing cache → exit 6 with `{"error": "missing_features"}`. The two error codes differ,
+    and neither run trains on CPU;
   - `test_paper_defaults_config_scheduler_logged`;
   - `test_two_encoder_config_contract_11_registers`.
 - **Verify:**
@@ -1315,8 +1554,12 @@ belong to Phase 9 (`wording.py`), and this phase supplies the numbers.
 **Downstream agents MUST read these before planning or implementing.**
 
 ### Decisions and scope
-- `.planning/research/SUMMARY.md`: R-02, R-06, R-07, R-08, R-10, R-11, R-23, R-24, and R-25..R-40 (the
-  table wins).
+- `.planning/research/SUMMARY.md`: R-02, R-06, R-07, R-08, R-10, R-11, R-23, R-24, R-25..R-40, and the
+  "Contract reconciliation (2026-09-29)" table R-41..R-51, in particular R-41 (Phase 5 contracts are
+  authoritative), R-42 (one path module / env policy) and R-43 (no internal IDs in committed JSON). The
+  tables win.
+- `.planning/reviews/2026-09-29-cross-phase/{REVIEWS,ADJUDICATION}.md`, `findings.json` (XR-01, XR-02,
+  XR-03, XR-08, XR-12 mechanism/acceptance) and `.planning/phases/05-training-evaluation-contracts/05-REVIEWS.md`.
 - `.planning/ROADMAP.md` §Phase 5 (goal, success criteria 1–4, plans 05-01..05-04), and the
   §Phases 6–9, 14, 16, 17 interfaces.
 - `.planning/REQUIREMENTS.md`: CV-01..03, CTR-01..04, TRN-01, EVL-01..03, RUN-01 (the amended CV-02,
@@ -1340,7 +1583,10 @@ belong to Phase 9 (`wording.py`), and this phase supplies the numbers.
 - `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md` D-02, D-13..D-19, D-25,
   D-29, D-32.
 - `.planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md` D-47..D-49.
-- `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md` (the CLI lease).
+- `.planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md` (extends `paths.py` after 05-04 with the
+  knowledge helpers under the absolute-only policy, R-42; appends its parity row).
+- `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md` (the CLI lease; appends the `RetrievalSettings`
+  parity row).
 - `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` D-12, D-61.
 - `.planning/phases/14-assistant-service-integration/14-CONTEXT.md` D-01/D-02 (the lease API table),
   D-10..D-17.
@@ -1444,12 +1690,15 @@ belong to Phase 9 (`wording.py`), and this phase supplies the numbers.
 | The post-init check trips on the process's own allocations | False `gpu_busy` mid-run | Checked only while `memory_reserved == 0` | `test_policy_applies_only_before_first_allocation` |
 | A legacy `train_mil.py` run consumes the real held-out access | Phase 16 no longer "evaluated once" | Real first access needs `--confirm-test-access`; content-keyed lock; exit 4 on a new subject | `test_real_provenance_first_access_needs_confirmation` |
 | A split file carrying test ids is copied into a training run dir | Phase 7/9 test-id scans fail | Consumers record path + sha and never copy (07 D-03e); canonical bytes; no raw patient ids | `test_cv_split_json_canonical_and_test_identity`; Phase 7 scan |
-| The lock is keyed by a split-file sha, so a regenerated split resets the count | Test evaluated twice without it being counted | Key = test-set content sha (D-39), identical to 16 D-06 `test_slide_ids_sha256` | `test_lock_path_and_key_validation` |
+| The lock is keyed by a split-file sha, so a regenerated split resets the count | Test evaluated twice without it being counted | Key = test-set content sha (D-39), identical to 16 D-06 `test_slide_ids_sha256`; consumers use `TestLock.from_cv_split_dict` (R-41) | `test_lock_path_and_key_validation`, `test_lock_key_invariant_to_dev_folds_and_serialisation` |
+| A consumer calls `make_cv_split` per repeat, uses the old field names, or writes its own split JSON | TypeError, unintended repeat sets, or pinned hashes that differ between writers | `SITE_CV_5X3` / `PATIENT_SENSITIVITY_CV_5X3`; old names rejected; one serialiser (D-12/D-16, R-41) | `test_r41_call_shape_…`, `test_legacy_cvconfig_field_names_rejected`, `test_freeze_verify_byte_identical` |
+| A consumer builds its own runner or context instead of subclassing `TrainingContext` | Two runner implementations; `model_config` ignored | D-30 base-class contract; `model_config` ≡ `model_overrides` | `test_consumer_context_subclass_runs_through_run_training` |
+| `paths.py` is created or rewritten by a parallel phase (e.g. Phase 11 before 05-04) | Divergent env policy; two lock files | 05-04 is the only creator; Phase 11 extends after 05-04 (R-42); parity matrix | `test_paths_parity.py`; creating commit is 05-04 |
 | Site folds miss a class or are unbalanced | Undefined AUC; biased CV | Within-site balance (R-09); greedy; fail/warn; tolerances | `test_missing_class_…`; `test_balance_tolerances_raise` |
 | A statistics error propagates to every later phase | Wrong claims | Hand values; MC vs brute force; scipy only as a cross-check | `test_stats.py` |
 | Exact permutation is too slow | Slow tests | n ≤ 16 → 65,536 vectorised sign vectors | Test timing |
 | Wave-1 plans edit the same files | Merge conflicts | The file-ownership split in `<plan_breakdown>` | Plan checker |
-| The path helper diverges from backend `Settings` | Two lock files → no mutual exclusion | Absolute-only env; parity test | `test_paths_parity.py` |
+| The path helper diverges from backend `Settings` (another launch CWD, `.env`-only `WSI_JOBS_DIR`, relative values) | Two lock files → no mutual exclusion | Absolute-only env; backend passes absolute `--db`; D-49 worker guard refuses a divergent jobs dir (`path_config`); parity matrix | `test_paths_parity.py`, `test_worker_jobs_dir_guard` |
 | Paper defaults silently use lr 2e-4 | Unregistered hyper-parameter | `required_overrides`, exit 2 | `test_paper_defaults_yaml_encodes_R11_and_requires_lr` |
 | A CLI holds the lease for hours | App jobs wait, then fail `gpu_busy` | Documented; holder status CLI; Phase 14 yield | `gpu_lease status` |
 | Unloading other apps' Ollama models | User surprise | Warning that names them; `foreign` in the report | Worker log; `UnloadReport` |
@@ -1505,25 +1754,74 @@ belong to Phase 9 (`wording.py`), and this phase supplies the numbers.
   `experiments/benchmarks/gpu_lease_live.json` is committed with `honesty_level: REAL-VERIFIED` and
   `passed: true` — the loaded model was unloaded, or the job failed `gpu_busy`, and no scenario ran on CPU.
   Otherwise RUN-01 is recorded as I+S with the reason.
+- **Cross-phase contracts (R-41..R-43; findings XR-01/02/03/08/12).** Each line is proven by the named
+  tests:
+  - **XR-01 (lock key):** `test_lock_key_invariant_to_dev_folds_and_serialisation` shows that changing
+    only dev folds or serialisation leaves the lock path and count unchanged.
+    `test_new_checkpoint_set_same_test_ids_refused_without_reason` shows that a new checkpoint set on the
+    same test ids is refused without a recorded reason. `test_from_cv_split_dict_rejects_…` and
+    `test_grant_and_access_record_carry_task_id_and_test_set_sha256` (the key is recorded in every access
+    record, 16 D-07) are also green.
+  - **XR-02 (one CV call):** `test_r41_call_shape_15_outer_folds_one_refit_one_test_hash` (15 outer
+    folds, one refit split, the seed rules, one test-membership hash),
+    `test_patient_sensitivity_config_explicit_same_test_ids`, `test_freeze_verify_byte_identical`
+    (byte-identical freeze/verify), `test_extra_roundtrip_through_owner_schema`,
+    `test_legacy_cvconfig_field_names_rejected` and `test_template_cv_block_equals_r41_configs` are green.
+  - **XR-03 (runner base):** `test_consumer_context_subclass_runs_through_run_training` and
+    `test_variant_overrides_only` are green, verifying effective model parameters, extraction pins,
+    logits and lr history through the one `run_training`.
+  - **XR-08 (paths):**
+    - `test_paths_parity.py` is green over backend × CLI × worker (Phases 11/12 add knowledge/retrieval
+      rows) × unset/absolute/relative × two CWDs;
+    - `test_single_gpu_lock_per_value_kind` shows one `gpu.lock` and one accept/refuse policy, and
+      `test_worker_jobs_dir_guard` is green;
+    - `git log --diff-filter=A -- src/ai/wsi_ai/runtime/paths.py` shows the file created by a 05-04
+      commit.
+  - **XR-12 (exit codes):** `test_gpu_busy_exit_5` / `test_missing_features_exit_6` (distinct stderr
+    codes, no CPU run) and `test_prepare_features_gpu_busy_exit_5` are green.
+  - **R-43:** `test_gpu_lease_live_payload_closed_schema_no_internal_ids` is green, and
+    `test_gpu_lease_live_json_public` is green once `wsi_ai.privacy` exists (a skip before 06-01 is the
+    only allowed state).
 - **Suites:** all green. The expected counts are the Phase 4 exit counts (baseline before Phase 4:
-  207 / 88 / 4 / 16 / 1) plus ≥ 178 (wsi_ai), ≥ 3 (backend), ≥ 12 (experiments), 0 (vitest) and
+  207 / 88 / 4 / 16 / 1) plus ≥ 195 (wsi_ai), ≥ 20 (backend), ≥ 14 (experiments), 0 (vitest) and
   0 (Playwright). The exact numbers go into `AGENTS.md`. `test_api_process_does_not_import_torch` is green.
 - **Docs and ADRs:** three ADRs (D-48, next free numbers, not ADR-25); ARCHITECTURE, DEV_GUIDE, TODO,
   AGENTS and `experiments/README.md` updated; `.planning/REQUIREMENTS.md` traceability at the achieved
   honesty levels.
 
-**Coordination notes for consumers** (open as of 2026-09-29; they adapt to these names, semantics
-unchanged):
-- **07 D-03(f) and 16 D-07:** the lock file is `<eval_locks_dir>/<task_id>/<test_set_sha256>.json`, keyed
-  by `cv_split.json` `test.slide_ids_sha256` (= 16 D-06 `test_slide_ids_sha256`), not `<cv_split_sha256>`.
-- **07 D-13:** make one call, `make_cv_split(full_dataset, CVConfig(grouping="site", n_folds=5, n_repeats=3, fold_columns=("fold", None, None), inner_val_fraction=0.15, seed=1337))`.
-  The refit split comes from the same call. `CVConfig` has no `strategy`, `fold_column` or
-  `inner_fraction` fields.
-- **07 D-15/D-16 and 09 D-25:** `CVContext` subclasses Phase 5's `TrainingContext`, adding `cfg`,
-  `test_ids`, `test_policy` and `lease`; its `model_config` is `model_overrides`. The logits/lr/timing
-  history keys and `resolve_bags(extraction_ids=)` are already delivered here, so Phase 7 drops those
-  tasks and tests.
-- **16:** `gpu_busy` is exit 5 everywhere (the 07 D-05 table); 16 still mentions 75 in places.
+**Consumer contract (resolved 2026-09-29, R-41..R-43; binding on Phases 6, 7, 8, 9, 11, 12, 14, 16 and 17).**
+- **Held-out identity (XR-01, D-39).** The `TestLock` file is
+  `<eval_locks_dir()>/<task_id>/<test_set_sha256>.json`, where `test_set_sha256` = `cv_split.json`
+  `test.slide_ids_sha256` (= 16 D-06 `test_slide_ids_sha256`). Consumers obtain the lock with
+  `TestLock.from_cv_split_dict(...)`. `cv_split_sha256` is provenance only and never forms a lock path.
+  This applies to the 07 D-03(f) preflight, the Phase 9 preflights and the Phase 16 D-07 access records.
+  Every `TestAccessGrant` and `test/test_access.json` carries `task_id` and `test_set_sha256`; they are
+  owner-defined and required, so Phase 16 adds no optional arguments.
+- **One CV call (XR-02, D-10..D-16).**
+  - Phases 7, 9 and 16 derive the 15 outer folds, the inner splits, the refit split and the test set
+    from exactly `make_cv_split(full_dataset, SITE_CV_5X3)`. The literal is
+    `CVConfig(grouping="site", n_folds=5, n_repeats=3, fold_columns=("fold", None, None), inner_val_fraction=0.15, seed=1337, fold_class_balance_tolerance=2, fold_size_tolerance=0.25)`.
+  - The patient-grouped sensitivity split is `make_cv_split(full_dataset, PATIENT_SENSITIVITY_CV_5X3)`
+    (explicit `grouping="patient"`, `test_strategy="predefined"`, `fold_columns=None`, otherwise
+    identical; same test ids).
+  - Splits are read and written only through `write_cv_split` / `load_cv_split` /
+    `cv_split_canonical_bytes` (D-16 bytes), and consumer fields go under `extra`. `CVConfig` has no
+    `strategy`, `fold_column` or `inner_fraction`.
+- **Runner base (XR-03, D-30).** `TrainingContext` is the base of consumer contexts. Phase 7
+  `CVContext(TrainingContext)` adds `cfg`, `test_ids`, `test_policy` and `lease`, and its `model_config`
+  is `model_overrides`. The runner, prediction logits, lr/timing history and extraction pins are
+  delivered here; Phase 7 schedules no task or test for them. Phase 9 supplies only variant overrides.
+- **Paths (XR-08, D-01/D-03/D-49).**
+  - `paths.py` is created only by 05-04. Phase 11 extends it with `knowledge_dir()`,
+    `knowledge_data_dir()` and `rag_indexes_dir()` after 05-04.
+  - Every `WSI_*` dir value is absolute or refused, and `data_dir()` elsewhere means `data_root()`.
+  - `splits_dir()` and `resolve_run_dir()` are provided here, so Phases 7, 9 and 16 do not edit
+    `paths.py`.
+- **Exit codes (XR-12, D-31).** The 07 D-05 table is the shared convention for every CLI in Phases 5–9
+  and 16: 2 config, 3 integrity, 4 test access refused, 5 `gpu_busy`, 6 missing or misaligned features.
+  Phase 16's `75` and `5 = missing features` are gone.
+- **Committed JSON (R-43, D-47).** `experiments/benchmarks/gpu_lease_live.json` carries role labels and
+  aggregates only, with no internal IDs.
 
 </exit_checklist>
 

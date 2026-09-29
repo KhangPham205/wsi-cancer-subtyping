@@ -201,7 +201,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - the API process imports neither torch nor timm.
 - [ ] **ENC-05** (R): Benchmarks run on CMU-1 and on one 40× TCGA slide, recording patches/s,
   read-wait share, peak VRAM and thermal behaviour over 30 min. ConvNeXtV2 and Swin caches exist
-  for every cohort slide, and the failure report is empty or explained.
+  for every cohort slide (N/N coverage), and the failure report is empty at close; run-time
+  failures that were re-run are explained.
 
 ### Fusion model and ablation (FUS) — Phase 9
 
