@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "phase_reviews": 15,
+  "findings": 14,
+  "evidence_references": 73,
+  "local_links_checked": 36,
+  "source_context_hashes_unchanged": 15,
+  "execution_plan_files": 0,
+  "independent_review_status": "blocked_external_quota",
+  "application_tests_run": false
+}
