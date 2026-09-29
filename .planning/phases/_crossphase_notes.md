@@ -483,3 +483,12 @@ not change (e.g. ROADMAP plan titles). The consistency pass reconciles these.
   - U-4: index the VI first-party explainer marked UNVERIFIED (default yes);
   - install `wsi-ai[rag-build]`;
   - accept a smaller KG (via an ADR) if fewer than 80 edges can be backed by quotes.
+
+## From Phase 5 (new) — open conflicts
+- The test-lock file is `<test_set_sha256>.json`, not `<cv_split_sha256>.json`. Fix in 07 D-03(f)
+  and 16 D-07.
+- 07 D-13: make one `make_cv_split` call with `fold_columns` and `inner_val_fraction`.
+- 07 D-15/16 and 09 D-25: `CVContext` subclasses `TrainingContext`. Phase 7 drops its
+  logits/lr-history and extraction-pin tasks, which Phase 5 delivers.
+- 16: `gpu_busy` is exit 5, not 75.
+- 8 D-33: only the API-side 422 remains Phase 8's; the pipeline refusal moves to Phase 5.

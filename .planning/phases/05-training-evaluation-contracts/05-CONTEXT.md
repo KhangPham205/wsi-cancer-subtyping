@@ -597,10 +597,12 @@ The existing convention (`metrics.py:1-13`) holds throughout:
 
 ### H. Pre-registration, run manifest, test lock (EVL-02, EVL-03)
 - **D-36 `evaluation/protocol.py`** (torch-free).
-  - API: `load_protocol(path=None, *, require_frozen=False) -> dict` (default path
+  - API: `load_protocol(path=None, *, require_frozen=True) -> dict` (default path
     `eval_protocol_path()`), `validate_protocol(data, *, require_frozen) -> list[str]`,
     `protocol_file_sha256(path=None) -> str` (sha256 of the file bytes), `PROTOCOL_SCHEMA = "eval-protocol/1.0"`
     and `REQUIRED_KEYS`. Phase 7 adds `check_amendment` and `record_pilot_g` here.
+  - The default fails closed, so 07 D-11's `load_protocol(path)` refuses a template. The run-manifest
+    writer and the template test pass `require_frozen=False` explicitly.
   - Always required:
     - `schema`; `protocol_version` (int ≥ 1); `status ∈ {template, frozen}`; `primary_metric == cv_roc_auc`;
     - `hypotheses.H1/H2/H3.{a,b}`; `alpha ∈ (0,1)`; `multiplicity.{method: holm, family ⊆ hypotheses}`;
@@ -1145,9 +1147,9 @@ The wave-1 plans own disjoint files:
       `test_win_tie_loss_tolerance`, `test_welch_hand`, `test_cohens_d_pooled_hand`,
       `test_paper_style_label`;
     - `test_cluster_bootstrap_indices_order_independent_and_strata_constant`.
-  - `test_eval_protocol_template.py` (≥ 4): `test_template_validates_as_template`,
-    `test_require_frozen_reports_missing_keys`, `test_template_values_match_R10_R11_evaluation`,
-    `test_protocol_sha_is_file_bytes`.
+  - `test_eval_protocol_template.py` (≥ 4): `test_template_validates_as_template` (`require_frozen=False`),
+    `test_default_load_refuses_template_and_reports_missing_keys`,
+    `test_template_values_match_R10_R11_evaluation`, `test_protocol_sha_is_file_bytes`.
   - `test_run_manifest.py` (≥ 7): `test_make_run_id_format`, `test_required_fields_and_protocol_sha`,
     `test_honesty_level_validated`, `test_absolute_paths_refused`, `test_run_dir_outside_runs_refused`,
     `test_extra_merged_without_collision`, `test_snapshot_imports_no_torch`.
