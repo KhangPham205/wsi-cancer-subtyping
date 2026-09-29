@@ -87,13 +87,22 @@ limit was near. No code has been written. Per-phase status is in
 - Phases 6–10, 12–14, 16 and 17: draft written; review issues are saved in
   `NN-REVIEW-ISSUES.json`, but the fixes are not yet applied.
 
-Resume options:
-- **Same conversation:** Workflow with `scriptPath` = `phase-context-writers-wf_b8f05f7b-f35.js`
-  and `resumeFromRunId` = `wf_b8f05f7b-f35`. Completed agents come from the cache.
-- **New session:** write the Phase 5 and 11 contexts, apply the issues in each
-  `NN-REVIEW-ISSUES.json` to its CONTEXT.md, review Phases 4, 15 and 18, then run the
-  cross-phase consistency review and `gsd-tools validate health`. After that, delete
-  `_context_status.json` and the `*-REVIEW-ISSUES.json` files.
+Update 2026-09-29 09:30: finishing the contexts no longer uses the workflow. Resuming it re-ran
+every completed agent, so individual agents are used instead:
+- Cross-phase decisions R-25..R-40 and Q-J were added to `research/SUMMARY.md`, and the wording
+  of 7 requirements was aligned with them.
+- 15 agents were launched: they write Phases 5 and 11, apply the review issues for Phases 6–10,
+  12–14, 16 and 17, and review and fix Phases 4, 15 and 18.
+
+**Completion marker:** a file is finished when its `**Gathered:**` line says "revised 2026-09-29"
+or "reviewed 2026-09-29", or, for Phases 5 and 11, "2026-09-29". Any file without the marker still
+needs its task done.
+
+After all 15 are finished:
+1. Run the cross-phase consistency review.
+2. Run `gsd-tools validate health`.
+3. Delete `_context_status.json` and the `*-REVIEW-ISSUES.json` files.
+4. Commit.
 
 Next: finish the contexts, then `/gsd-plan-phase 4`.
 Resume file: None

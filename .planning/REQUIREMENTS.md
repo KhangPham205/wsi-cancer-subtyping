@@ -61,7 +61,9 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   is missing a class.
 - [ ] **CV-02** (I,S): The label CSV supports first-class `site_id` and `fold` columns, validated
   as "one site per patient" and "site present when grouping=site". `TaskConfig.to_dict()` emits
-  `extra`, so label provenance reaches `checkpoint.json` and `report.json`.
+  `extra`, so label provenance reaches `checkpoint.json` and `report.json`. A torch-free
+  `patient_key(task_id, patient_id)` helper is the only patient identifier written to experiment
+  outputs, model cards, reports and APIs (R-27).
 - [ ] **CV-03** (I,S): A `site_preserved_kfold` strategy reads predefined folds from the CSV and
   asserts that folds are site-disjoint (DATASET §3.4).
 
@@ -103,8 +105,10 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - calibration: ECE (equal-mass and equal-width), reliability data, temperature scaling
     (NumPy/SciPy);
   - uncertainty: patient-cluster stratified bootstrap and Wilson intervals;
-  - tests: corrected repeated-CV paired t-test, Holm, paired permutation test, exact McNemar,
-    d_z, and a paper-style Welch/Cohen's d column.
+  - tests: corrected repeated-CV paired t-test, Holm, paired permutation test (exact for
+    n ≤ 16, Monte-Carlo with +1 otherwise), a cluster bootstrap with a generic cluster key, exact
+    McNemar, d_z, and a paper-style Welch/Cohen's d column. Later phases delegate to these
+    functions (R-36).
 
   Undefined values return `None` with a reason.
 - [ ] **EVL-02** (I,S): A `run_manifest.json` writer records the commit and dirty flag, the config,
@@ -117,10 +121,12 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Runtime arbitration (RUN) — Phase 5
 
-- [ ] **RUN-01** (I,S,R): A torch-free `GpuLease` (flock on `data/jobs/gpu.lock`) and an Ollama
-  unload helper (`/api/ps` → `keep_alive:0` → poll) are used by GPU worker jobs and by
-  experiments CLIs. A post-init VRAM check returns a clear `gpu_busy` error; there is never a
-  silent CPU fallback. It is verified live with a loaded Ollama model (R-02).
+- [ ] **RUN-01** (I,S,R): A torch-free `GpuLease` (flock on `gpu_lock_path()`, i.e.
+  `$WSI_JOBS_DIR/gpu.lock` or `<repo>/data/jobs/gpu.lock`, **never CWD-relative**) and an Ollama
+  unload helper (`/api/ps` → `keep_alive:0` → poll) are used by GPU worker jobs and by experiments
+  CLIs. Every GPU consumer follows the order lease → unload → headroom check → CUDA init. A
+  post-init VRAM check returns a clear `gpu_busy` error; there is never a silent CPU fallback. It
+  is verified live with a loaded Ollama model (R-02, R-25, R-26).
 
 ### Cohort data (DATA) — Phase 6
 
@@ -148,8 +154,11 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   scanner and compression in `slides_qc.csv`. QC failures are replaced from the reserve list and
   logged. The step also produces a thumbnail contact sheet and scanner × class and magnification ×
   class tables.
-- [ ] **DATA-06** (I): The TCGA acknowledgement and the GDC citation appear in the README, the docs
-  and the report footer. No TCGA barcode, file name or path is exposed through any API.
+- [ ] **DATA-06** (I,S): The TCGA acknowledgement and the GDC citation appear in the README and the
+  docs, from one constant (`wsi_ai.datasets.tcga_nsclc.TCGA_ACKNOWLEDGEMENT` / `GDC_CITATION`). The
+  Phase 10 "About data" section and the Phase 15 report render that constant, and RPT-03 verifies
+  it in the PDF. No TCGA barcode, GDC UUID, file name or path is exposed through any API; a
+  `wsi_ai.privacy` scan test checks this (R-28, R-39).
 
 ### Baseline on real data (BAS) — Phase 7
 
@@ -304,7 +313,9 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - EN and VI parallel questions, 8 intents × 2 labels × 3 paraphrases;
   - nuggets with spans `(source_id, source_version, offsets, span_sha256)`;
   - a dev/test split by `group_id`;
-  - a `PROTOCOL.md` labelled "student-authored, not clinician-validated".
+  - a `PROTOCOL.md` whose authorship label is truthful: "student-authored" by default, or
+    "drafted with AI assistance and reviewed/edited by the student" if the user chooses that
+    (Q-J). It always states "not clinician-validated" (R-38).
 
 ### Generation (GEN) — Phase 13
 
@@ -412,7 +423,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - AI Insight with citations;
   - Q&A pairs;
   - references;
-  - provenance appendix;
+  - provenance appendix, including the data acknowledgement (TCGA + GDC citation from the single
+    source constant, R-39);
   - closing statement.
 
   Every page has a "Page X of Y · report_id · Not for diagnostic use" footer.
@@ -420,7 +432,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   deterministic `rep_` ID from `content_sha256` and atomic files. The UI provides history and
   download.
 - [ ] **RPT-03** (I,S,R): PDF tests check:
-  - `pdftotext` finds the banner, closing statement, report_id and a VI probe string;
+  - `pdftotext` finds the banner, closing statement, report_id, the data acknowledgement and a VI
+    probe string;
   - `pdffonts` shows embedded subsets only;
   - there are no absolute paths;
   - a synthetic watermark appears when the model is synthetic;

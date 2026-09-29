@@ -1,8 +1,8 @@
 # Phase 8: Dual-path encoders & cohort features - Context
 
-**Gathered:** 2026-09-28
+**Gathered:** 2026-09-28 (revised 2026-09-29)
 **Status:** Ready for planning
-**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 · **Honesty target:** ENC-01 I+S+R · ENC-02 I+S+R · ENC-03 I+S · ENC-04 I+S+R · ENC-05 R. "R" means measured on CMU-1, on one 40× TCGA development slide, and over the full cohort (caches, throughput, VRAM, thermal behaviour). No TRAINED-ON-REAL claim is made: no feature is evaluated for classification in this phase. · **Depends on:** Phase 4 (SPK-03 timm spike, HYG-01 `.gitignore data/*`, HYG-02 MPP tolerance), Phase 5 (checkpoint 1.1 `encoders[]`, regression pins, `GpuLease` + Ollama unload + CUDA headroom check, `gpu_busy`), Phase 6 (cohort on disk, label CSV, task YAML, `slides_qc.csv`). Plan 08-03's cohort run also consumes Phase 7 outputs (`cohort_extractions_v1.json`, frozen `cv_split_v1.json`, resnet caches, the pilot JSON, `wsi_ai.datasets.cohort_batch`), following the Track-A order 6 → 7 → 8.
+**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 · **Honesty target:** ENC-01 I+S+R · ENC-02 I+S+R · ENC-03 I+S · ENC-04 I+S+R · ENC-05 R. "R" means measured on CMU-1, on one 40× TCGA development slide, and over the full cohort (caches, throughput, VRAM, thermal behaviour). No TRAINED-ON-REAL claim is made: no feature is evaluated for classification in this phase. · **Depends on:** Phase 4 (SPK-03 timm spike, HYG-01 `.gitignore data/*`, HYG-02 MPP tolerance), Phase 5 (checkpoint 1.1 `encoders[]`, regression pins, `GpuLease` + Ollama unload + CUDA headroom check, `gpu_busy`, `wsi_ai/runtime/paths.py` per R-25), Phase 6 (cohort on disk, label CSV, task YAML, `qc/slides_qc.csv`). **Plan 08-03 also hard-requires Phase 7:** plan 07-01 (`wsi_ai.datasets.cohort_batch`, the Phase 7 prepare flags, and the real prepare run that writes the pinned-extraction registry and the resnet caches) and the split freeze in 07-02 (task 6). This follows the Track-A order 6 → 7 → 8. ROADMAP §Phase 8 does not list Phase 7 yet; that is a pending edit (see canonical_refs). Per-plan `depends_on` lists are in the plan breakdown (R-37).
 
 <domain>
 ## Phase Boundary
@@ -21,13 +21,13 @@
    - The encoder catalogue gains licence fields, and `ModelInfo` gains `encoder_ids`.
    - AnalysisPanel derives the required encoders from the selected model instead of `encoders[0]`.
 7. Measured benchmarks on CMU-1 and on one 40× TCGA development slide (including a 30-min thermal run).
-8. ConvNeXtV2 and Swin caches for every cohort slide, built on the **Phase 7 extraction IDs**. The phase produces a coverage registry and a failure report that is empty or explained.
+8. ConvNeXtV2 and Swin caches for every cohort slide, built on the **Phase 7 extraction IDs**. The phase produces a coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` that must be N/N, and a failure report that is **empty at close**. Failures that occur during the run are resolved by rerunning and explained in the phase report (D-43).
 
 **Explicitly NOT in this phase (owner):**
 - `dual_path_abmil`, V1–V7, dual-path contract validation, training, the ablation, the deployed V4, and model-card licences → **Phase 9** (FUS-01..05).
 - Multi-encoder inference → **Phase 9** (09-02, R-08). This covers predict extracting the missing roles, `bag_feature_key` in `inference_id`, `result.json` `encoder_ids`/`feature_cache_ids`, `class_contribution`, and the single `INFERENCE_PIPELINE_VERSION` bump. Phase 8 only adds an explicit refusal guard (D-33), which 09-02 removes.
 - The Swin 2×2 spec (`swin_tiny_in22k_imagenet_avg2x2`, V7) and the ConvNeXtV2-Nano fallback are **not registered**. 09-CONTEXT lists V7 as optional/v2.
-- `GpuLease`, Ollama unload and the headroom check → **Phase 5** (RUN-01). Job lanes, priority, lease acquisition in the worker `main()`, and cooperative yield in `prepare_features.py` → **Phase 14** (SVC-02).
+- `GpuLease`, Ollama unload, the headroom check and `wsi_ai/runtime/paths.py` (R-25) → **Phase 5** (RUN-01). Job lanes, priority, lease acquisition in the worker `main()`, and cooperative yield in `prepare_features.py` → **Phase 14** (SVC-02).
 - Cohort download, QC and labels → **Phase 6**. Cohort Phase 2 manifests, resnet caches, the extraction registry and the CV split → **Phase 7** (BAS-01/02).
 - Heatmap, Screening tab, model-card UI and i18n of the AnalysisPanel strings → **Phase 10**.
 - Pathology foundation encoders → **v2** (V2-01).
@@ -43,12 +43,29 @@
     - `GpuLease(lock_path, *, holder_kind, holder_id, purpose)`;
     - `GpuBusyError` (`error_code="gpu_busy"`);
     - `unload_ollama_models(host, timeout_s=10.0)`;
-    - `check_cuda_headroom(required_bytes, retry_s=30)`.
-  - Where Phase 5 wired the lease and unload for the `feature_extraction` kind.
+    - `check_cuda_headroom(required_bytes, retry_s=30)`;
+    - `read_holder(lock_path)`: a module function per R-26, or `GpuLease.read_holder` per 14-CONTEXT.
+  - The R-25 helper `wsi_ai.runtime.paths`: `repo_root()`, `data_dir()`, `processed_dir()`, `jobs_dir()`, `gpu_lock_path()`, `experiments_runs_dir()`, and the `data/splits` resolver that 07 D-02 adds if Phase 5 lacks it. Also record whether a test pins backend `jobs_dir` to the same `gpu.lock`.
+  - Where Phase 5 wired the lease and unload for the `feature_extraction` kind, and whether that wiring runs before `resolve_device` (D-47).
+  - Whether Phase 5 already added a dead-host Ollama autouse fixture (`WSI_OLLAMA_HOST=http://127.0.0.1:9`) to the conftests (D-48).
   - The checkpoint-1.1 accessor for `encoders[]`, and whether `CheckpointContract.summary()` emits `encoder_ids`.
-  - The Phase 7 `prepare_features.py` flags (`--gpu-lease`, `--partition`, `--mpp-tolerance`, `--allow-cpu`, `--slide-ids`, `--limit`, exit code 75).
-  - The `wsi_ai.datasets.cohort_batch` functions.
-  - The registry paths under `data/splits/tcga_nsclc_luad_lusc/`.
+  - **Phase 6 vocabulary** (06-CONTEXT D-43 `qc/slides_qc.csv`, D-28 label CSV):
+    - `qc_status ∈ {pass, fail}`;
+    - `mag_class ∈ {40x, 20x, other, unknown}`;
+    - `compression ∈ {JPEG, J2K, other, unknown}`;
+    - `split ∈ {train, val, test}`;
+    - join key `slide_id`; `slide_ref` is relative to `data/raw`.
+
+    Also record the R-28 helper `wsi_ai.privacy.scan_public_payload(obj, *, url_fields=(), forbid_internal_ids=False)` (06-CONTEXT). Phase 8 artifacts keep `forbid_internal_ids=False`.
+  - **Phase 7 artifacts, flags and codes** (07-CONTEXT as revised 2026-09-29; 09 and 16 use the same names):
+    - **The pinned-extraction registry**, the input to `--extractions-in`: `data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json` plus `.sha256`, schema `cohort-extractions/1.0` (07 D-09). It is written by `cohort_batch.write_cohort_extractions` **only when every slide is ok**. Phase 8 reads only `slides[].{slide_id, partition ∈ {dev, test}, extraction_id, patch_count, feature_id}` (resnet `feature_id`; dev = `split ∈ {train, val}`).
+    - **The frozen split:** `data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json` plus a `cv_split_v1.json.sha256` sidecar (07 D-13).
+    - **The `gpu_busy` exit code:** **5** in GPU-using CLIs (07 D-05, 09). This draft used 75 before revision.
+    - **The `prepare_features.py` flags:** `--gpu-lease`, `--lease-wait-s`, `--ollama-host`, `--partition`, `--mpp-tolerance`, `--min-patches` (default 1; real commands pass 50), `--allow-cpu`, `--slide-ids`, `--limit`, `--preflight`.
+      - There is no `--jobs-dir`: the lock is `gpu_lock_path()`.
+      - Path defaults come from `wsi_ai.runtime.paths`, and relative arguments are resolved against the repo root (07 D-02/D-10).
+    - **The patch flags of 07 D-10.**
+  - The `wsi_ai.datasets.cohort_batch` functions: `classify_failure`, `redact_error`, `assert_public_json` (which wraps `wsi_ai.privacy`), `read_wait_share`, `write_cohort_extractions`.
 
 ### B. Encoder registry (ENC-01; R-05; values VERIFIED in VISION §2.1/§2.4 on 2026-09-28)
 - **D-02.** Append to `ENCODER_SPECS` (`src/ai/wsi_ai/features/encoder_specs.py:85-111`) in this order, after resnet.
@@ -127,11 +144,23 @@
   - If `spec.license_requires_acceptance` and the flag does not equal `spec.license_id` (case-insensitive), the CLI prints the notice to stderr and **exits 3 before any network access**. The notice gives the licence, `license_url`, `source`, and "non-commercial use only; any checkpoint trained on these features inherits the restriction".
   - Exit codes: 0 installed or already verified · 2 verification or download failure · 3 licence not accepted.
   - The flag is optional for non-NC specs.
+  - **Verification is checksum-only, never licence-aware.** Today `download()` checks "already installed" (`weights.py:36`) and verifies after download (`:45-48`, unlink + "Verification failed") through `encoder_availability`. Under D-15 that function returns `available=False` until the record exists. So the first `download --accept-license` would delete the freshly verified 114 MB file, and every retry would exit 2.
+    - New torch-free helper `verify_weights_file(spec, dest) -> str | None` in `encoder_specs.py`. It returns the digest when the file exists and matches the pin (D-06), otherwise None. `encoder_availability` uses it for its checksum step.
+    - `download` flow:
+      1. Run the licence gate: exit 3, no network.
+      2. If `verify_weights_file` returns a digest, report "already installed and verified" and skip the download.
+      3. Otherwise download, then call `verify_weights_file` again. If it returns None, unlink the file and exit 2.
+      4. If the spec needs acceptance, write the D-15 record with that digest.
+      5. Print `encoder_availability`. If it is still not available, exit 2 with its reason.
+    - An installed, verified file without a record is therefore never re-downloaded: `download --accept-license` on it only writes the record.
 - **D-15.** The acceptance record is `DIR/<encoder_id>/LICENSE_ACCEPTED.json`, written atomically (tmp + `os.replace`) after a verified install.
   - Schema `license-acceptance/1.0`: `{encoder_id, license_id, license, license_url, weights_url, weights_sha256, accepted_at (UTC ISO), accepted_via: "download"|"accept"}`.
   - `encoder_availability` (`encoder_specs.py:151-172`, torch-free) adds `license_accepted: bool | None`, which is None when no acceptance is needed. The record counts only if its `weights_sha256` equals the installed file's digest.
   - Reason precedence: not installed → checksum failed → licence not accepted. The last reason reads "Licence cc-by-nc-4.0 has not been accepted. Run: python -m wsi_ai.features.weights accept --encoder ID --dest <weights_dir> --accept-license cc-by-nc-4.0". No reason ever contains a filesystem path.
-  - `accept --encoder ID --dest DIR --accept-license ID` verifies a file already in place (for example a copy from the Phase 4 spike) and writes the record.
+  - `accept --encoder ID --dest DIR --accept-license ID` handles a file already in place (for example a copy from the Phase 4 spike).
+    - It verifies the file with `verify_weights_file`; on failure it exits 2 with "not installed or checksum failed".
+    - It checks the licence flag; on mismatch it exits 3.
+    - It then writes the record with `accepted_via: "accept"`.
 - **D-16.** `status --dest DIR` prints a JSON list: the availability keys plus `license`, `license_id`, `license_url`, `license_requires_acceptance`, `license_accepted`, `expected_size_bytes`, `installed_size_bytes`, `weights_revision`, `library` and `library_model_name`.
 - **D-17.** Downloads and layout.
   - Layout: `data/models/encoders/<encoder_id>/model.safetensors`. It is git-ignored (`data/models/`, `.gitignore:230`) and never committed.
@@ -172,10 +201,15 @@
   - Publishing starts only after all writers are finalized, and runs in input order.
   - Documented semantics: if the process dies between two publishes, it leaves complete, independently valid caches plus `.tmp-*`, and a rerun cache-hits the finished ones.
   - A busy lock raises `FeatureCacheBusyError`, and every writer is aborted.
-- **D-23.** Progress: `("loading_encoder", i, k)` while encoders load; `("feature_extraction", done, patch_count)`, where `done` counts patches that **all** missing encoders have embedded. This is the unit the UI shows (`AnalysisPanel.tsx:311`). Progress still goes through the existing `ThrottledProgress` (`analysis_worker.py:34-49`).
+- **D-23.** Progress has two forms, both in **patch units**:
+  - `("loading_encoder", 0, patch_count)`, emitted once before the missing encoders load. This is today's form (`analysis_worker.py:81`, `pipeline.py:120`). An encoder count would render as "1 / 3 patches", because `JobProgress` always appends "patches" (`AnalysisPanel.tsx:311`).
+  - `("feature_extraction", done, patch_count)`, where `done` counts patches that **all** missing encoders have embedded.
+
+  Progress still goes through the existing `ThrottledProgress` (`analysis_worker.py:34-49`). The frontend needs no change.
 - **D-24.** Each cache's runtime block keeps the keys of `extractor.py:191-211`.
   - Per-encoder values: `precision`, `oom_events`, `smallest_batch_used`, `encode_seconds` (forward + `.cpu()`).
   - Pass-wide values: `runtime_seconds`, `patches_per_second`, `main_process_wait_for_data_seconds`, `peak_gpu_memory_allocated_bytes`, `process_peak_rss_bytes`, `software`.
+  - `process_peak_rss_bytes` stays as is. It is `RUSAGE_SELF` (`extractor.py:272-280`), so it covers the **main process only**; DataLoader workers are not counted. Docs and reports label it that way, and no RAM decision uses it (D-49).
   - Added: `multi_encoder_pass: {pass_id: uuid4().hex[:16], written_encoder_ids, cache_hit_encoder_ids, shared_read: true, rows_loaded, preprocess_seconds}`.
   - The feature manifest's `encoder` metadata additionally gets `library`, `library_model_name`, `weights_revision`, `license_id` and `pooling`. These keys are written **only by the multi path**, and none of them is a path.
 - **D-25.** `extract_features` (`extractor.py:105-218`) delegates to `extract_features_multi([encoder], …)[0]` when `encoder.preprocessing.resize_backend == "torch"`. Otherwise its body is **unchanged**, so Phase 3 behaviour and tests stay identical. The single-encoder inference path (`inference/pipeline.py:123`) therefore works for new-encoder caches with no Phase 8 edit.
@@ -185,11 +219,19 @@
   - Spec: `encoder_ids: list[str]` (≤ 4, unique) and `feature_ids: list[str]`, aligned with each other. The legacy `encoder_id` is kept and equals `encoder_ids[0]`. The worker reads `spec.get("encoder_ids") or [spec["encoder_id"]]`.
   - Result: the legacy part-0 keys (`feature_id, cache_hit, patch_count, embedding_dim, encoder_id, extraction_id, runtime`), plus `feature_ids, encoder_ids, cache_hits, embedding_dims` in spec order.
 - **D-27.** Changes to `run_feature_extraction_job` (`:60-104`):
-  1. Resolve specs and availability for **all** ids, then compute identities and hits before loading any network.
-  2. Check that the recomputed `feature_ids == spec["feature_ids"]`. On mismatch, raise `EncoderUnavailableError("Installed encoder weights changed after the job was submitted.")`.
-  3. Handle CPU fallback: if `resolve_device` fell back to CPU (`fallback_reason` set) and any timm encoder is requested, raise `DeviceUnavailableError`, with a message saying that `device=cpu` must be set explicitly to force CPU. This never happens silently.
-  4. On CUDA with any timm encoder, call Phase 5 `check_cuda_headroom(MULTI_ENCODER_MIN_FREE_BYTES)` before loading. Failure raises `gpu_busy`.
-  5. Load only the missing encoders, then call `extract_features_multi`. In `finally`, delete the encoders and call `release_cuda_memory()`.
+  1. Resolve specs and availability for **all** ids, then compute identities and hits before loading any network. This step is torch-free.
+  2. **Only when the spec carries `feature_ids`**, check that the recomputed list equals `spec["feature_ids"]`. On mismatch, raise `EncoderUnavailableError("Installed encoder weights changed after the job was submitted.")`. Legacy specs, including the `test_worker.py:22-33` `extraction_spec` helper, have no `feature_ids` and skip the check. An unconditional lookup would raise KeyError and surface as `internal_error`.
+  3. If every part hits, return the result. No device work and no encoder load happen.
+  4. Decide the device **without initialising CUDA** (R-26), using only `config.device` and `torch.cuda.is_available()`.
+     - If the request would fall back to CPU (`auto` with no CUDA) and any missing encoder is timm, raise `DeviceUnavailableError`. Its message says that `device=cpu` must be set explicitly to force CPU. This never happens silently.
+     - An explicit `cpu` is allowed.
+  5. For a CUDA request, follow the D-47 order:
+     - Phase 5's lease and Ollama unload for this kind (wherever Phase 5 wired them) must already have run.
+     - Then, if any missing encoder is timm, call `check_cuda_headroom(MULTI_ENCODER_MIN_FREE_BYTES)`. Failure raises `gpu_busy`.
+     - Only then call `resolve_device`, which calls `torch.cuda.get_device_properties` (`device.py:70-71`).
+
+     Today `resolve_device` runs first (`analysis_worker.py:80`). If the audit (D-01) finds Phase 5's wiring after it, 08-02 moves `resolve_device` below the wiring.
+  6. Load only the missing encoders, then call `extract_features_multi`. In `finally`, delete the encoders and call `release_cuda_memory()`.
 
   Lease acquisition and Ollama unload stay wherever Phase 5 wired them for this job kind; Phase 14 later moves them into `main()`. **Phase 8 adds no second lease acquisition.**
 - **D-28.** `classify_error` (`:136-176`) gets **no new code**. `UnsupportedPreprocessingError` and licence-not-accepted both surface as `encoder_unavailable` through the existing `EncoderUnavailableError` row. `gpu_busy` is mapped by Phase 5.
@@ -205,7 +247,12 @@
   - Otherwise it submits **one** job whose dedup key is `feature_job_key(missing_feature_ids)`. This new torch-free helper in `feature_store.py` returns `"+".join(sorted(set(ids)))`, or the id itself when there is one, so single-encoder keys are unchanged.
   - The spec carries the missing encoders only, in request order.
   - Behaviour of the key: a repeat request, or a superset whose extra parts are cached, maps to the same job. Overlapping but different sets create separate jobs. That is safe because the GPU runs one job at a time (max 1) and the later job cache-hits.
-- **D-31.** Response and schema additions, all optional with defaults, and mirrored in `src/frontend/src/services/api.ts`:
+- **D-31.** Response and schema additions, all optional with defaults, and mirrored in `src/frontend/src/services/api.ts`.
+  - **Every new TypeScript field is optional:** `library?: string`, `license_id?: string | null`, `license_url?: string | null`, `license_requires_acceptance?: boolean`, `license_accepted?: boolean | null`, `weights_size_bytes?: number | null`, `encoder_ids?: string[]`, `feature_ids?: string[]`, `caches?: FeatureCacheInfo[]`.
+  - Reason: `tsconfig` includes `src`, so test files are type-checked. The existing fixtures (`AnalysisPanel.test.tsx:8-19`, `:135-136`) lack these fields, and they must stay unchanged and pass `tsc --noEmit`.
+  - The panel treats a missing value as its default (`[]`, `false`, `null`).
+
+  The additions:
   - `FeatureStatusResponse` (`:119-126`, TS `:323-331`) gains `feature_ids: list[str] = []`, `encoder_ids: list[str] = []` and `caches: list[FeatureCacheInfo] = []`, in request order. `feature_id`, `encoder_id` and `cache` stay as part 0.
   - `EncoderInfo` (`:47-57`, TS `:265-276`) gains `library`, `license_id`, `license_url`, `license_requires_acceptance`, `license_accepted` and `weights_size_bytes`.
   - `ModelInfo` (`:60-72`, TS `:278-291`) gains `encoder_ids: list[str] = []`. The value is `summary().get("encoder_ids")`, falling back to `[encoder_id]` if one is set. If Phase 5 did not add `encoder_ids` to `CheckpointContract.summary()` (`checkpoint.py:149-165`), 08-02 adds it there, torch-free.
@@ -213,7 +260,11 @@
   - SQL: `WHERE job_type = ? AND (dedup_key = ? OR instr('+' || dedup_key || '+', '+' || ? || '+') > 0) ORDER BY created_at DESC, rowid DESC LIMIT 1`.
   - It runs only after `FEATURE_ID_PATTERN` validation.
   - The encoder id is looked up as `spec["encoder_ids"][spec["feature_ids"].index(feature_id)]`, falling back to `spec["encoder_id"]`.
-- **D-33.** A refusal guard stays in place until Phase 9. `submit_prediction` (`:270-311`) raises `IncompatibleModelError` (422 `incompatible_model`) with the message "Multi-encoder inference is not available in this version." when the contract has more than one `encoders[]` entry. `run_slide_inference` raises the same message as `IncompatibleCheckpointError`. This stops `contract.encoder` (= part 0, `:284`, `pipeline.py:94-103`) from being used silently. 09-02 removes both guards.
+- **D-33.** A refusal guard stays in place until Phase 9. `submit_prediction` (`:270-311`) raises `IncompatibleModelError` (422 `incompatible_model`) with the message "Multi-encoder inference is not available in this version." when the contract has more than one `encoders[]` entry. `run_slide_inference` raises the same message as `IncompatibleCheckpointError`. This stops `contract.encoder` (= part 0, `:284`, `pipeline.py:94-103`) from being used silently.
+  - **Hand-off to Phase 9.** 09-02 must delete or invert **both** guards and **both** Phase 8 tests, in the commits that land multi-encoder inference:
+    - `test_predict_refuses_multi_encoder_model`: 09-02 task 5 already rewrites it as `test_predict_multi_encoder_model_submits_one_job`;
+    - `test_pipeline_refuses_multi_encoder_contract`: **not yet named in 09-CONTEXT**. It belongs to 09 D-19 / 09-02 task 3.
+  - The revised 09-CONTEXT removes both guards (09 D-19, D-23) but names only the API test. The pending edit that names the pipeline test is listed in canonical_refs.
 - **D-34.** No new `WSI_` settings, so `.env.example` (blocked for agents) needs no edit. `HF_HUB_OFFLINE` is set in code (D-11).
 
 ### J. Frontend (ENC-03)
@@ -232,67 +283,173 @@
 ### K. Experiments, benchmarks and the cohort run (ENC-05)
 - **D-38.** `experiments/prepare_features.py` changes, on top of Phase 7's flags:
   - **Repeatable `--encoder-id`.** `action="append"`, default None, filled with `[DEFAULT_ENCODER_ID]` after parsing (this avoids the argparse append-to-default bug). Duplicates exit 2. All encoders load once (`:130`), and each slide calls `extract_features_multi` instead of `:144-146`.
-  - **`--extractions-in PATH`** (Phase 7's `cohort_extractions_v1.json`, schema `cohort-extractions/1.0`).
-    - For each slide, the CLI computes the extraction id exactly as `prepare_manifest` (`:53-83`) does, but **never writes**.
+  - **`--extractions-in PATH`**: the Phase 7 pinned-extraction registry `data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json` (07 D-09).
+    - It must match its `.sha256` sidecar and carry `schema == "cohort-extractions/1.0"`; otherwise the CLI exits 2.
+    - The CLI reads only the D-01 row fields.
+    - For each slide, it computes the extraction id exactly as `prepare_manifest` (`:53-83`) does, but **never writes**.
     - It fails with `manifest_mismatch` if the id differs from the registry, and with `manifest_missing` if the directory or manifest is absent or stale.
     - This guarantees the Phase 7 grid, and with it the CTR-02 alignment.
-  - **`--split-file PATH`.** The file must match its `.sha256` sidecar, which Phase 7 writes; otherwise the CLI exits 2. The sha256 is recorded in the report (EVALUATION §3.2: the split is frozen before new-encoder extraction).
-  - **`--verify-only`.** Loads no encoders and no torch model (D-39).
-  - **`--features-out PATH`**, used together with `--verify-only`.
+  - **`--split-file PATH`**: the Phase 7 frozen split `data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json` (07 D-13). The file must match its `.sha256` sidecar; otherwise the CLI exits 2. The sha256 is recorded in the report and in `cohort_features_v1.json` (EVALUATION §3.2: the split is frozen before new-encoder extraction).
+  - **`--verify-only` is not a GPU consumer** (D-47).
+    - It skips lease acquisition, Ollama unload, device resolution and encoder loading, and never imports torch (D-39).
+    - It has its own command without `--gpu-lease`, `--device` or `--num-workers` (user action 5b).
+    - `--gpu-lease on` together with `--verify-only` exits 2.
+  - **`--features-out PATH`** is **required** with `--verify-only` and has no default. The file is written atomically (tmp + `os.replace`).
+    - Phase 8's evidence is `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`, consumed by 09 D-02(e).
+    - Phase 16 calls `verify_cohort_features` directly (16-CONTEXT), so this file is never overwritten by accident.
   - **`--min-free-gb 20`.** The CLI refuses to start below this much free disk.
-  - **Lease.** Phase 7's `--gpu-lease {auto,on,off}` acquires the lease once, before CUDA init, for the whole run (07-CONTEXT D-06). Phase 14 adds the yield.
-  - **Report rows** gain `feature_ids {encoder_id: feat_id}`, `cache_hits {…}`, per-encoder `encode_seconds` and `error_code`. Error codes come from Phase 7's `cohort_batch.classify_failure`, which Phase 8 extends with `manifest_missing`, `manifest_mismatch`, `encoder_unavailable`, `device_unavailable` and `gpu_busy`.
-  - Exit codes: 0 · 1 some slides failed · 2 usage/config · 75 `gpu_busy`.
+  - **Lease.** Phase 7's `--gpu-lease {auto,on,off}` acquires the lease once for the whole run, in the D-47 order (07-CONTEXT D-06), on the lock `wsi_ai.runtime.paths.gpu_lock_path()` (D-46). `off` is accepted only with `--device cpu` (R-26). Phase 14 adds the yield.
+  - **Report rows** gain `feature_ids {encoder_id: feat_id}`, `cache_hits {…}`, per-encoder `encode_seconds` and `error_code`.
+    - Error codes come from Phase 7's `cohort_batch.classify_failure`. Phase 8 extends it with `manifest_missing`, `manifest_mismatch`, `encoder_unavailable`, `device_unavailable` and `gpu_busy`.
+    - Rows carry no slide path, file name or raw exception text (R-27). A message, if kept, goes through Phase 7's `cohort_batch.redact_error`.
+    - The report's top level adds the D-49 `memory` aggregate.
+  - **Exit codes are Phase 7's, unchanged:** 0 · 1 some slides failed · 2 usage/config · **5 `gpu_busy`** (07 D-05). This draft previously said 75.
 - **D-39.** Verification and the registry. New torch-free function `verify_cohort_features(processed_dir, extraction_rows, encoder_identities) -> dict` in `src/ai/wsi_ai/datasets/cohort_batch.py`.
   - Per slide, it requires exactly one completed cache per encoder, with identical `extraction_id`, `manifest_fingerprint`, `slide_version` and `patch_count`, checked through `open_feature_cache` validation.
-  - Output `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` (git-ignored), schema `cohort-features/1.0`: `{task_id, dataset_sha256, cohort_extractions_sha256, cv_split_sha256, created_at, encoders:[{encoder_id, encoder_version, weights_sha256, preprocessing_fingerprint, embedding_dim, license_id}], slides:[{slide_id, partition, extraction_id, patch_count, feature_ids:{…}, status: ok|missing|misaligned, error_code}], summary:{n_slides, n_ok, n_failed, bytes_by_encoder}}`.
-  - It contains no paths, file names or barcodes.
+  - Output: the coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`, git-ignored (`data/*`), beside the Phase 7 registries. This is the path 09 D-02(e) consumes; 09 calls it "`coverage.json` in earlier drafts". The directory is resolved through `wsi_ai.runtime.paths` (D-46). Schema `cohort-features/1.0`:
+    ```
+    {task_id, dataset_sha256, cohort_extractions_sha256, cv_split_sha256, created_at,
+     encoders:[{encoder_id, encoder_version, weights_sha256, preprocessing_fingerprint, embedding_dim, license_id}],
+     slides:[{slide_id, partition, extraction_id, patch_count, feature_ids:{…}, status: ok|missing|misaligned, error_code}],
+     summary:{n_slides, n_ok, n_failed, bytes_by_encoder}}
+    ```
+  - It contains no paths, file names or barcodes. It is checked with the R-28 patterns (`PATH_LIKE`, `TCGA_BARCODE`, `GDC_UUID`) before writing; internal `slide_`/`ext_`/`feat_` ids are allowed in this experiment artifact.
 - **D-40.** `experiments/benchmarks/benchmark_feature_extraction.py` changes. The benchmark imports `wsi_ai` functions only; there is no duplicated extraction logic.
-  - `--encoder-id` becomes repeatable, replacing the hard-coded `DEFAULT_ENCODER_ID` at `:35,:58,:106,:142`.
+  - `--encoder-id` becomes repeatable. It replaces the hard-coded `DEFAULT_ENCODER_ID` at `:35,:58,:106,:113,:142` (`:113` is `"encoder_id": DEFAULT_ENCODER_ID` in the report).
+  - **Slide source: exactly one of two modes**, in an argparse mutually exclusive group. `--slide`/`--manifest` lose `required=True` (`:93-94`); giving both modes, or neither, exits 2.
+    - `--slide PATH --manifest DIR` (CMU-1 or ad hoc). The two flags must be given together.
+    - `--auto-select 40x`. It requires `--task-config`, `--extractions-in` (D-38 registry), `--split-file` and `--qc-csv`.
+  - **`--auto-select` resolution.**
+    1. D-42 picks the `slide_id`.
+    2. The label CSV named by the task config's `dataset_manifest` is loaded with `load_labeled_dataset(..., data_dir=--data-dir)`. That loader checks `slide_id == compute_slide_id(slide_ref)`. The slide path is `--data-dir / slide_ref`.
+    3. The manifest dir is `--manifests-root / <slide_id> / <extraction_id>`, using the registry row. `load_patch_manifest` must report the same slide_id and extraction_id; otherwise the CLI exits 2.
+    4. The expected resnet feature id for `resnet_parity` is the registry row's `feature_id`.
+
+    The slide path and file name are never printed or written (R-27).
+  - **Directory flags.**
+    - `--manifests-root` (new, read-only) is where Phase 2 manifests and the existing caches live.
+    - `--processed-dir` keeps its current meaning (`:96`, `:139-140`): the output of the cold extraction, a temporary directory by default. The benchmark never writes into `data/processed`.
+    - The defaults of `--data-dir`, `--manifests-root` and `--weights-dir` come from `wsi_ai.runtime.paths` (D-46).
+  - **`--split-file`** is verified against its sidecar (exit 2 on mismatch), and its sha is recorded as `cv_split_sha256`. This gates the 40× run on the frozen split (EVALUATION §3.2).
   - **`--multi`**, in raw mode, measures:
     - read throughput with 0, 2 and 4 workers;
     - each single encoder;
     - the dual pair (ConvNeXtV2 + Swin);
-    - the triple set, at bs 32 (`--batch-sizes 32,64` and `--num-workers-list 2,4` are optional).
-  - It then runs a cold triple `extract_features_multi` into a temp `--processed-dir`, measures the cache-hit time, and measures precision parity (fp32 vs the D-18 precision, 256 seeded rows).
+    - the triple set, at bs 32. `--batch-sizes 32,64` is optional. `--num-workers-list 2,4` is **required for the 40× run**, because the D-43 worker rule needs the dual config at both 2 and 4 workers.
+  - It then runs a cold triple `extract_features_multi` into `--processed-dir`, measures the cache-hit time, and measures precision parity (fp32 vs the D-18 precision, 256 seeded rows).
   - `--expect-feature-id resnet50_trunc_imagenet=feat_…` asserts the ID is unchanged. `--compare-cache DIR` reports the min and mean cosine of resnet embeddings against the existing cache.
   - `--thermal-minutes N` loops the dual config over the slide. Every 30 s it records the window's patches/s and `nvidia-smi --query-gpu=temperature.gpu,clocks.sm,power.draw,utilization.gpu --format=csv,noheader,nounits` (this query works on this machine today).
-  - `--auto-select 40x --task-config … --extractions-in … --qc-csv …` picks the TCGA slide by the D-42 rule.
-  - Phase 7's `--gpu-lease` semantics apply.
+  - **GPU order (D-47).**
+    1. Parse the arguments and select the slide (torch-free).
+    2. Decide the lease from `--device` and `torch.cuda.is_available()` only. Then take `GpuLease(gpu_lock_path(), holder_kind="cli", holder_id=f"benchmark_feature_extraction:{pid}", purpose="benchmark")`, then `unload_ollama_models(host)`, then `check_cuda_headroom(MULTI_ENCODER_MIN_FREE_BYTES)`.
+    3. Take `gpu_idle_snapshot` (nvidia-smi, no context in this process).
+    4. Only then call `resolve_device`, the `host.gpu` probe `torch.cuda.get_device_name` (`:115`, which creates a context) and the encoder loads.
+
+    Every mode that touches CUDA takes the lease first, including the legacy CPU+CUDA loop. `--gpu-lease {auto,on,off}` defaults to `auto`; `off` is accepted only with `--device cpu`. `gpu_busy` uses Phase 7's exit code (D-38).
+  - **Memory.** Every `read_throughput[]` and `configs[]` run and the thermal loop run inside the D-49 sampler.
   - `"slide": args.slide.name` (`:108`) is replaced by `slide_id` everywhere.
+  - The exact commands are in user action 4. All Phase 8 commands run from the repo root (D-46).
 - **D-41.** Committed artifacts hold measurements only: `experiments/benchmarks/phase8_multi_encoder_cmu1.json` and `experiments/benchmarks/phase8_multi_encoder_tcga40x.json`, schema `phase8_multi_encoder_benchmark/1.0`.
   - Top-level keys: `honesty_level: "REAL-VERIFIED"`, `measured_at`, `slide_id`, `extraction_id`, `patch_count`, `slide{mpp_x, mag_class, objective_power, compression}`, `host`, `software`, `gpu_idle_snapshot`, `lease{used, wait_seconds, hold_seconds}` and `read_throughput[]`.
-  - `configs[]`: `{encoders, batch_size, num_workers, precision{}, patches, seconds, patches_per_second, read_wait_share, per_encoder_encode_seconds{}, preprocess_seconds, peak_gpu_memory_allocated_mib, peak_gpu_memory_reserved_mib, process_peak_rss_mib}`.
+  - 40× file only (null for CMU-1): `cv_split_sha256`, `cohort_extractions_sha256`, and `selection{rule: "D-42", mag_class, compression, compression_relaxed, n_candidates}`.
+  - `configs[]`: `{encoders, batch_size, num_workers, precision{}, patches, seconds, patches_per_second, read_wait_share, per_encoder_encode_seconds{}, preprocess_seconds, peak_gpu_memory_allocated_mib, peak_gpu_memory_reserved_mib, main_process_peak_rss_mib, memory{}}`. `memory` holds the D-49 summary; `read_throughput[]` entries carry it too.
+  - Resolved absolute paths go to stdout only (R-25), never into these committed files (R-28).
   - `full_extraction`: `{cold_wall_seconds, cache_hit_seconds, rows_loaded, feature_ids{}, cache_size_mb{}, runtime{}}`.
   - Parity and thermal: `resnet_parity{expected_feature_id, feature_id_equal, min_cos, mean_cos}|null`, `precision_parity{enc:{rows, candidate, min_cos, mean_cos, passes}}`, and `thermal{minutes, samples[], rate_first_5min, rate_last_5min, drift_pct}|null`.
   - Also `cohort_projection{total_patches, projected_hours_dual}|null` and `comparison_to_research`, which holds the VISION §7.1 numbers.
-  - `read_wait_share = main_process_wait_for_data_seconds / runtime_seconds`. **No slide file name, barcode or path** is written (DATA-06).
-- **D-42.** 40× slide selection. New `select_benchmark_slide(qc_rows, extraction_rows, *, mag_class="40x", compression="JPEG") -> str` in `cohort_batch.py`.
-  - Candidates: `partition == "dev"`, `qc_status == ok`, matching `mag_class` and `compression`, extraction status ok.
-  - It picks the candidate whose `patch_count` is closest to the candidates' median, breaking ties by the smallest `slide_id`.
-  - If there is no JPEG candidate, compression is ignored. If there is still none, the result is BLOCKED and reported.
-  - Test slides are never used.
+  - `read_wait_share = main_process_wait_for_data_seconds / runtime_seconds`. **No slide file name, barcode or path** is written (DATA-06, R-27). The output is checked with the R-28 patterns before writing; a hit exits 2.
+- **D-42.** 40× slide selection. New torch-free `select_benchmark_slide(qc_rows, extraction_rows, *, mag_class="40x", compression="JPEG") -> str` in `cohort_batch.py`.
+  - **Vocabulary is Phase 6's `qc/slides_qc.csv`** (06-CONTEXT D-43):
+    - `qc_status ∈ {pass, fail}`, **not** `ok`;
+    - `mag_class ∈ {40x, 20x, other, unknown}`;
+    - `compression ∈ {JPEG, J2K, other, unknown}`;
+    - `split ∈ {train, val, test}`.
+
+    Any other value raises ValueError, so vocabulary drift fails loudly instead of ending as BLOCKED.
+  - Rows are joined on `slide_id`. **`partition` comes from the Phase 7 registry rows** (`dev|test`); qc rows carry `split`, not a partition.
+  - Candidates must satisfy all of:
+    - registry `partition == "dev"`. Every registry row is ok by construction (07 D-09);
+    - qc `qc_status == "pass"`;
+    - qc `split ∈ {train, val}`. A registry/qc disagreement raises ValueError.
+    - matching `mag_class` and `compression`.
+  - It picks the candidate whose registry `patch_count` is closest to the candidates' median, breaking ties by the smallest `slide_id`.
+  - If there is no JPEG candidate, the compression filter is dropped and `compression_relaxed: true` is recorded. If there is still none, it raises `LookupError`; the benchmark reports BLOCKED and exits 2.
+  - Test slides are never used. The function returns only a `slide_id`; barcodes and `gdc_file_id` from the qc rows never leave it.
 - **D-43.** Cohort run protocol: **user-run, overnight**.
   - Preconditions:
-    - Phase 7's `cohort_extractions_v1.json` lists every cohort slide as ok, and `cv_split_v1.json` is frozen;
+    - the Phase 7 registry `cohort_extractions_v1.json` exists and matches its sidecar; it is written only when every cohort slide is ok;
+    - `cv_split_v1.json` is frozen and matches its sidecar;
     - both new encoders are `available` with the licence accepted;
     - the 40× benchmark is done;
-    - Ollama is idle;
+    - Ollama is idle (the lease step unloads resident models);
     - the laptop is on AC power in performance mode.
   - Settings: batch 32, precision `auto` (D-18), `--partition all`, since test features are extracted label-free, as in 07-CONTEXT D-03.
-  - `--num-workers 4` if the 40× `read_wait_share` at 2 workers is > 0.10 and peak RSS at 4 workers is ≤ 3.5 GiB; otherwise 2.
+  - **Worker rule.** Use `--num-workers 4` only if **all** of these hold in the 40× benchmark; otherwise use 2:
+    - `read_wait_share` at 2 workers is > 0.10;
+    - the 4-worker dual config kept all three D-49 memory limits: `memory.system_mem_available_min_mib ≥ 1024`, `memory.process_tree_peak_pss_mib ≤ 3584` (3.5 GiB) and `memory.swap_used_delta_mib == 0`.
+
+    `process_peak_rss_bytes` (main process only) plays no part in this decision.
   - Pass all three encoders. resnet cache-hits, so only the dual pass runs.
   - If `cohort_projection.projected_hours_dual` is > 8 h, the default is to split the run across nights with Phase 7's `--slide-ids`/`--limit`. Nano (D-04) is used only with a user decision and an ADR.
   - To resume, rerun the identical command; cached encoders are skipped.
-  - Outputs: `experiments/runs/features_tcga_nsclc_v1/{prepare_report.json, verify_report.json, failures.json}` (git-ignored) and `cohort_features_v1.json`.
+  - **Closure rule: one rule for ENC-02 R and ENC-05.**
+    - `cohort_features_v1.json` must reach `n_ok == n_slides` (N/N) over every registry slide, dev and test, and `failures.json` must be **empty at close**.
+    - Failures during the run (transient OOM, `gpu_busy`, disk) are resolved by rerunning. They are listed with their resolution in the phase report.
+    - A failure that survives reruns keeps ENC-05 **BLOCKED** and goes to the user. Phase 6 reserve replacement is closed once the split is frozen (07 D-07), so the remedy is a user decision recorded in DECISIONS, for example a new split version under Phase 7's procedure.
+    - A slide is never skipped silently: Phase 9 pairing needs N/N (09 D-02(e)).
+  - `failures.json` rows: `{slide_id, partition, error_code, missing_encoder_ids}`, with no exception text (R-27).
+  - Outputs, all git-ignored:
+    - `experiments/runs/features_tcga_nsclc_v1/{prepare_report.json, verify_report.json, failures.json}`, inside `experiments/runs/` (R-25);
+    - `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` (D-39).
 - **D-44.** `docs/phase8-report.md` is written in English. It puts an honesty label (MEASURED/REAL-VERIFIED vs E) on every number.
-  - Contents: measured vs VISION §7.1 tables, the precision decision, the chosen cohort parameters, wall time and lease hold time, storage used, and the failure table using slide_id only.
+  - Contents: measured vs VISION §7.1 tables, the precision decision, the chosen cohort parameters (with the D-43 memory evidence), wall time and lease hold time, storage used, and a table of failures that occurred during the run with how each was resolved (slide_id and error_code only).
   - It makes no classification claims.
 
 ### L. Docs and ADRs
 - **D-45.** One ADR: "Dual-path frozen encoders: IN-22k matched ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction". It takes the next free number in `docs/DECISIONS.md`, which currently ends at ADR-24. **ADR-25 is not used**; 14-03 reserves it.
   - A conditional ADR is added only for a bf16/fp32 precision change (D-18) or for Nano (D-04).
   - Docs to update: `docs/ARCHITECTURE.md`, `docs/DEV_GUIDE.md`, `experiments/README.md`, `docs/TODO.md`, `AGENTS.md` and a README licence note (see the exit checklist).
+
+### M. Paths, GPU order, memory measurement and test isolation (R-25, R-26, R-40)
+- **D-46 Paths (R-25).**
+  - Every Phase 8 CLI path (the benchmark, and the Phase 8 additions to `prepare_features.py`) takes its default from `wsi_ai.runtime.paths`, never from the CWD.
+  - **The GPU lock is always `gpu_lock_path()`** (`$WSI_JOBS_DIR/gpu.lock`, otherwise `<repo>/data/jobs/gpu.lock`). There is no `--jobs-dir` flag and no lock path in any config. A benchmark run from `src/backend` and a cohort run from the repo root therefore exclude each other.
+  - Relative path arguments are resolved against the repo root, not the CWD, exactly as 07 D-10 does for `prepare_features.py`. The new flags and the benchmark follow the same rule.
+  - The documented Phase 8 commands are written repo-relative and run from the repo root. Their arguments and lock would resolve the same way from any other directory.
+  - The weights CLI keeps its explicit required `--dest`.
+  - CLIs print the resolved absolute paths on stdout (R-25); committed JSON never contains them (R-28).
+  - Run outputs live inside `experiments/runs/`. Cohort registries live under `data/splits/tcga_nsclc_luad_lusc/` (07 D-09/D-13, D-39).
+- **D-47 GPU order (R-26)** for every Phase 8 GPU consumer: the worker job (D-27), `prepare_features.py` (D-38) and the benchmark (D-40).
+  1. Acquire `GpuLease`.
+  2. `unload_ollama_models`.
+  3. `check_cuda_headroom` (`MULTI_ENCODER_MIN_FREE_BYTES` whenever a timm encoder is loaded).
+  4. Only then `resolve_device`, CUDA init and encoder loads.
+
+  Rules:
+  - Whether a lease is needed is decided only from the requested device string and `torch.cuda.is_available()`, which creates no context.
+  - `--gpu-lease off` is accepted only with `--device cpu`; any other combination exits 2.
+  - `--verify-only` and the torch-free CLIs are not GPU consumers and never take the lease.
+- **D-48 Test isolation (R-40; Ollama).**
+  - Phase 8 tests point every data directory they touch (processed, models/encoders, jobs, report and features outputs) at tmp.
+    - Backend tests build Settings only through the existing isolating `settings` fixture (`src/backend/tests/conftest.py:64-78`).
+    - Experiments tests set `WSI_JOBS_DIR` to tmp and run `--device cpu --gpu-lease off`.
+  - **Dead Ollama host.** Phase 8 tests reach the Phase 5 lease + unload wiring. Phase 14 D-16's isolation arrives later, so without this they could unload the developer's real models.
+    - If Phase 5 has not already done so, 08-01/08-02/08-03 add an autouse fixture setting `WSI_OLLAMA_HOST=http://127.0.0.1:9` to `src/ai/tests/conftest.py`, `src/backend/tests/conftest.py` and `experiments/tests/conftest.py` (created if absent). Tests marked `ollama` (R-33) are exempt.
+    - Worker specs and Settings built by tests carry that host whenever the audited API reads it from them.
+    - Tests that assert unload order monkeypatch `unload_ollama_models` with a recorder.
+  - Real-CUDA tests never acquire the real lease. `gpu_lease_free` only reads the holder of the real `gpu_lock_path()` (`read_holder`) and skips with "GPU lease held by …". The small race with a CLI starting afterwards is accepted and documented.
+- **D-49 Memory measurement.**
+  - New torch-free `wsi_ai.runtime.memory.ProcessTreeMemorySampler`: a context manager with a background thread sampling every 0.5 s from `/proc`. Its `summary()` returns:
+    - `system_mem_available_min_mib`: the minimum of `MemAvailable` in `/proc/meminfo`;
+    - `process_tree_peak_rss_mib`: the peak summed `VmRSS` of the main pid plus all descendants (DataLoader workers), from `/proc/<pid>/status`. It is an upper bound, because copy-on-write pages are shared;
+    - `process_tree_peak_pss_mib`: the same sum from `/proc/<pid>/smaps_rollup` `Pss`;
+    - `swap_used_delta_mib`: `SwapTotal − SwapFree` at the end minus at the start.
+
+    Off Linux, every field is None.
+  - Users:
+    - the benchmark, per `read_throughput[]` / `configs[]` entry and for the thermal loop;
+    - `prepare_features.py`, one run-level `memory` aggregate in the report.
+  - The D-43 worker rule uses these values. `process_peak_rss_bytes` stays, labelled main-process only (D-24).
 
 ### Claude's Discretion
 - Internal helper names beyond the public signatures above, and whether `TimmPooledBackbone` lives in `timm_backbones.py` or `encoder.py`.
@@ -320,7 +477,7 @@
   3. `EncoderSpec` fields and the two specs, appended (D-02/D-03/D-05/D-06). Verify: the pin and order tests.
   4. `preprocess_uint8_batch`, `UnsupportedPreprocessingError` and the torch branch of `preprocess_patch` (D-08). Verify: the parity, shape and range tests.
   5. `timm_backbones.py` and the `load_encoder` dispatch (D-11/D-12). Verify: the synthetic offline-load test (`requires_timm`).
-  6. Weights CLI `--accept-license`, `accept`, the `status` fields, the acceptance record and the availability rule (D-14..D-16). Verify: CLI tests with a mocked downloader; the licence check never reaches it.
+  6. Weights CLI `--accept-license`, `accept`, the `status` fields, the acceptance record, `verify_weights_file` and the availability rule (D-14..D-16). Verify: CLI tests with a mocked downloader, including the successful NC install path. The licence check never reaches the downloader.
   7. `software_versions` additions (D-13).
   8. **User action:** install the weights. Then run the real tests:
      - 768-d output with the socket patched;
@@ -337,6 +494,8 @@
     - `test_preprocessing_config_validation` (parametrised invalid combinations);
     - `test_encoder_specs_and_weights_import_torch_free` (subprocess: no torch/timm in `sys.modules`);
     - `test_download_nc_refused_without_accept_license` (exit 3; downloader not called);
+    - `test_download_nc_with_accept_license_installs_and_records` (the mocked downloader writes the synthetic spec's pinned bytes; exit 0; file kept; record sha == file sha; availability True);
+    - `test_download_nc_already_installed_only_writes_record` (verified file, no record; downloader not called; record written; exit 0);
     - `test_accept_license_value_must_match`;
     - `test_download_mit_needs_no_flag`;
     - `test_status_reports_license_and_size`;
@@ -355,19 +514,23 @@
     - `requires_cuda` + `cmu1_manifest`: `test_fp16_matches_fp32_on_real_cmu1_patches` (≥ 256 rows, min cos ≥ 0.999, or the D-18 fallback) and `test_gpu_resize_matches_cpu_resize` (atol 1e-4).
   - `conftest.py` additions:
     - `requires_timm` and `requires_dual_weights` markers;
-    - `gpu_lease_free`, which skips real CUDA tests with the reason "GPU lease held by …" when `GpuLease.read_holder()` reports a holder;
+    - `gpu_lease_free`, which skips real CUDA tests with the reason "GPU lease held by …" when `GpuLease.read_holder(gpu_lock_path())` reports a holder (the 07/14 form; D-01 records whether R-26's module-level `read_holder` landed instead). It only reads and never acquires (D-48);
+    - the dead-host Ollama autouse fixture, unless Phase 5 already added one (D-48);
     - the `cmu1_manifest` fixture (`data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74`; skip if absent);
     - new `make_tiny_encoder(..., encoder_id=, resize_to=, resize_backend=, weights_sha256=)` keywords, keeping the current defaults (`conftest.py:91`).
 - **Verification:**
   - `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_encoder_specs_dual.py tests/test_timm_encoders.py -q -rs`
   - `cd src/ai && ../backend/.venv/bin/python -m pytest -q`
-  - `cd src/backend && .venv/bin/python -m wsi_ai.features.weights status --dest ../../data/models/encoders`
+  - `src/backend/.venv/bin/python -m wsi_ai.features.weights status --dest data/models/encoders` (from the repo root)
 - **Done when:**
   - `status` shows both encoders with `available: true`, `license_accepted: true` (ConvNeXtV2) and `installed_size_bytes` equal to the expected size.
   - The real tests pass without skips on this machine.
   - The resnet fingerprint and the CMU-1 id are unchanged.
   - The golden file is committed and the precision decision is recorded.
-- **Wave:** 1. It needs Phase 4 (timm installed) and Phase 5 (pins), plus CMU-1 only. It can run while Phase 6 downloads or Phase 7 trains; real CUDA tests skip while the lease is held. Tasks 1–7 are code only; task 8 blocks on the user.
+- **Wave:** 1.
+  - **depends_on:** 04-01 (`data/*` ignore), 04-04 (SPK-03 timm), 05-02 (checkpoint 1.1, CTR-03 pins), 05-04 (`GpuLease`, `read_holder`, unload, headroom), and whichever Phase 5 plan lands `runtime/paths.py` (D-01 records it). Beyond these it needs only CMU-1.
+  - Tasks run in order. Tasks 1–7 are code only. Task 8 is a user checkpoint, and **the plan is complete only after it**: weights installed, golden file written, precision decided.
+  - It can run while Phase 6 downloads or Phase 7 trains. Real CUDA tests skip while the real lease is held.
 
 ### 08-02: Raw-uint8 dataset + GPU preprocessing + `extract_features_multi` + job/API `encoder_ids` + AnalysisPanel encoder selection
 - **Objective:** Read each patch once, preprocess on the device per fingerprint, and write one atomic cache per encoder. Expose this through the worker, API and panel with no torch or timm in the API process.
@@ -376,7 +539,7 @@
   - `src/ai/wsi_ai/features/{patch_dataset,extractor,feature_store}.py`, `src/ai/wsi_ai/workers/{analysis_worker,job_store}.py`, `src/ai/wsi_ai/inference/pipeline.py` (D-33 guard only), `src/ai/wsi_ai/models/checkpoint.py` (only if `summary()` lacks `encoder_ids`);
   - `src/backend/app/services/{analysis_service,job_service}.py`, `src/backend/app/schemas/analysis.py`;
   - `src/frontend/src/services/api.ts`, `src/frontend/src/features/analysis/AnalysisPanel.tsx` and `.test.tsx`;
-  - `src/backend/tests/test_analysis_api.py`, `src/ai/tests/test_worker.py`;
+  - `src/backend/tests/test_analysis_api.py`, `src/ai/tests/test_worker.py`, and `src/backend/tests/conftest.py` (only for the D-48 Ollama fixture, if Phase 5 did not add it);
   - `docs/ARCHITECTURE.md` (§Data flows "Phase 3 feature extraction", §API contracts, §On-disk artifacts).
 - **Files to create:** `src/ai/tests/test_multi_encoder_extraction.py`, `src/ai/tests/test_features_import_guard.py`, `src/backend/tests/test_multi_encoder_api.py`.
 - **Tasks:**
@@ -384,7 +547,7 @@
   2. Writer `finalize`/`publish` split (D-22). Verify: the existing 19 cache tests pass unchanged, plus the new tests.
   3. `extract_features_multi`, the `extract_features` delegation and the runtime block (D-20..D-25). Verify: the tiny-encoder CPU suite and the CUDA test.
   4. `feature_job_key`, `JobStore.latest_containing` and `JobService.latest_for_feature` (D-30/D-32). Verify: the unit tests.
-  5. Worker multi spec and result, the CPU-fallback refusal and the headroom call (D-26..D-28). Verify: in-process tests with a monkeypatched `load_encoder`.
+  5. Worker multi spec and result, the conditional `feature_ids` check, the CPU-fallback refusal, and the headroom call in the D-47 order (D-26..D-28). Verify: in-process tests with a monkeypatched `load_encoder` and recorders for headroom and `resolve_device`.
   6. Backend schema, service and the D-33 guards. Extend the no-torch subprocess test (`test_analysis_api.py:178-196`) to assert that `torch`, `torchvision`, `timm` and `safetensors.torch` are all absent, and add a `POST /features/extract` with `encoder_ids` inside it.
   7. Frontend types and AnalysisPanel (D-35..D-37). Verify: vitest, `tsc` and build.
   8. REAL-VERIFIED on CMU-1 through the running app. Submit `encoder_ids=[resnet, convnextv2, swin]` for `ext_8517d0cebf0b6e74`.
@@ -414,10 +577,19 @@
     - `test_pipeline_refuses_multi_encoder_contract`;
     - `requires_cuda`: `test_multi_cuda_extraction_records_per_encoder_precision`;
     - `requires_real_encoder` + `cmu1_manifest`: `test_resnet_identity_via_multi_equals_pinned_cmu1_id`.
-  - `test_features_import_guard.py::test_torch_free_modules_import_without_torch_or_timm` (subprocess over `encoder_specs`, `feature_store`, `weights`, `workers.analysis_worker`, `workers.job_store`, `datasets.cohort_batch`).
+  - `test_features_import_guard.py::test_torch_free_modules_import_without_torch_or_timm`: a subprocess, parametrised over `encoder_specs`, `feature_store`, `weights`, `workers.analysis_worker`, `workers.job_store`, `datasets.cohort_batch` and `runtime.paths`.
+    - A module whose spec is absent (`importlib.util.find_spec`) skips with a reason, for example "Phase 7 07-01 not merged" for `cohort_batch`. 08-02 therefore has no Phase 7 dependency.
+    - 08-03 adds `runtime.memory` and runs the test with no skips.
   - `test_worker.py`:
     - `test_worker_multi_encoder_job_result_shape`;
-    - `test_worker_legacy_encoder_id_spec_unchanged`;
+    - `test_worker_legacy_encoder_id_spec_unchanged` (the existing `extraction_spec` helper has no `feature_ids`: no KeyError and no mismatch check; result keys as today);
+    - `test_worker_checks_headroom_before_resolving_device` (D-47 order, via recorders; an all-hit spec calls neither);
+    - `requires_dual_weights` + `requires_cuda` + `cmu1_manifest` + `gpu_lease_free`: `test_real_worker_multi_encoder_extraction_end_to_end`. This is **SC2 evidence** and moved here from `test_multi_encoder_api.py`. It runs one `feature_extraction` job with the three `encoder_ids` on CMU-1 (`ext_8517d0cebf0b6e74`) into a tmp `processed_dir`, and asserts:
+      - three caches written in one pass (`cache_hits == [false, false, false]`);
+      - `runtime.multi_encoder_pass.rows_loaded == 4524`;
+      - `written_encoder_ids` lists all three;
+      - the resnet `feature_id == feat_4f087f39734f8c14`;
+      - every cache has the same `extraction_id`.
     - `test_worker_rejects_weights_changed_after_submit`;
     - `test_worker_refuses_timm_encoder_on_cpu_fallback`;
     - `test_classify_unsupported_preprocessing_as_encoder_unavailable`;
@@ -431,9 +603,10 @@
     - `test_get_feature_finds_composite_job`;
     - `test_models_expose_encoder_ids` (Phase 5 synthetic 1.1 two-encoder fixture);
     - `test_predict_refuses_multi_encoder_model` (422 `incompatible_model`);
-    - `test_nc_encoder_without_acceptance_is_409_encoder_unavailable`;
-    - `requires_dual_weights`: `test_real_worker_multi_encoder_extraction_end_to_end` (the resnet id equals the single-run id).
-  - `AnalysisPanel.test.tsx`: `requests every encoder the selected model needs`, `shows a non-commercial licence badge for CC-BY-NC encoders`, `disables extraction and prediction when any required encoder is unavailable`, `treats features as ready only when every required cache exists`. The 6 existing tests stay unchanged.
+    - `test_nc_encoder_without_acceptance_is_409_encoder_unavailable`.
+
+    Every test uses the isolating `settings` fixture (D-48).
+  - `AnalysisPanel.test.tsx`: `requests every encoder the selected model needs`, `shows a non-commercial licence badge for CC-BY-NC encoders`, `disables extraction and prediction when any required encoder is unavailable`, `treats features as ready only when every required cache exists`. The 6 existing tests and their fixtures stay unchanged, because the new TS fields are optional (D-31).
 - **Verification:**
   - `cd src/ai && ../backend/.venv/bin/python -m pytest -q`
   - `cd src/backend && .venv/bin/python -m pytest -q`
@@ -441,46 +614,67 @@
 - **Done when:**
   - All suites are green.
   - The CMU-1 app run produced two new caches in one job, with the resnet cache hit and its id unchanged.
+  - `test_real_worker_multi_encoder_extraction_end_to_end` passed without a skip: three caches from one job and one read, which is SC2.
   - The API subprocess guard passes with timm absent.
-- **Wave:** 2, after 08-01 tasks 2–4 (D-07/D-08). Within the plan:
-  - tasks 4–6 run in parallel after task 3;
-  - task 7 (frontend) runs in parallel once the D-29..D-31 schema is fixed;
+- **Wave:** 2.
+  - **depends_on:** 08-01 (the **whole** plan), 05-02 (the synthetic 1.1 two-encoder fixture, `summary()`), 05-04 (lease/unload wiring, headroom).
+  - The whole of 08-01 is needed because:
+    - the licence-aware availability and `license_accepted` (08-01 task 6) feed the D-31 `EncoderInfo` fields and `test_nc_encoder_without_acceptance_is_409_encoder_unavailable`;
+    - the weights and the precision decision (08-01 task 8) come first, so no 08-02 cache (task 8's CMU-1 app run) is persisted before the precision decision. Precision is runtime-only (ADR-19), so caches written before and after a bf16 switch would share `feature_id`s.
+  - Tasks run in order; there is no task-level parallelism (R-37).
+  - No Phase 7 dependency: see the import-guard skip rule.
   - Phase 9's 09-01 may run in parallel with this plan.
 
 ### 08-03: Benchmarks (CMU-1, TCGA 40×) + cohort multi-encoder extraction run + failure report
 - **Objective:** Replace the VISION §7 estimates with measurements taken through the real multi path. Produce aligned ConvNeXtV2 and Swin caches for every cohort slide.
 - **Requirements:** ENC-05 (R); ENC-02 at R on the TCGA slide and the cohort.
-- **Files to modify:** `experiments/prepare_features.py`, `experiments/benchmarks/benchmark_feature_extraction.py`, `src/ai/wsi_ai/datasets/cohort_batch.py` (Phase 7 module), `src/ai/tests/test_cohort_batch.py`, `experiments/tests/test_experiment_scripts.py`, `experiments/README.md`, `docs/DEV_GUIDE.md` §Benchmarks, `docs/DECISIONS.md`, `docs/TODO.md`, `AGENTS.md`, `README.md`.
-- **Files to create:** `experiments/tests/test_prepare_features_multi.py`, `experiments/benchmarks/phase8_multi_encoder_cmu1.json`, `experiments/benchmarks/phase8_multi_encoder_tcga40x.json`, `docs/phase8-report.md`.
-- **Git-ignored outputs:** `experiments/runs/features_tcga_nsclc_v1/*` and `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`.
+- **Files to modify:** `experiments/prepare_features.py`, `experiments/benchmarks/benchmark_feature_extraction.py`, `src/ai/wsi_ai/datasets/cohort_batch.py` (Phase 7 module), `src/ai/tests/test_cohort_batch.py`, `src/ai/tests/test_features_import_guard.py` (adds `runtime.memory`), `experiments/tests/test_experiment_scripts.py`, `experiments/README.md`, `docs/DEV_GUIDE.md` §Benchmarks, `docs/DECISIONS.md`, `docs/TODO.md`, `AGENTS.md`, `README.md`.
+- **Files to create:** `src/ai/wsi_ai/runtime/memory.py` (D-49), `src/ai/tests/test_runtime_memory.py`, `experiments/tests/test_prepare_features_multi.py`, `experiments/tests/conftest.py` (D-48, if absent), `experiments/benchmarks/phase8_multi_encoder_cmu1.json`, `experiments/benchmarks/phase8_multi_encoder_tcga40x.json`, `docs/phase8-report.md`.
+- **Git-ignored outputs:** `experiments/runs/features_tcga_nsclc_v1/{prepare_report.json, verify_report.json, failures.json}` and `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`.
 - **Tasks:**
-  1. `cohort_batch` additions: `select_benchmark_slide`, `verify_cohort_features` and the new failure codes (D-39/D-42). Verify: unit tests.
-  2. `prepare_features.py` (D-38). Verify: the experiments tests.
+  1. `cohort_batch` additions (D-39/D-42): `select_benchmark_slide` with the Phase 6 vocabulary, `verify_cohort_features`, and the new failure codes. Also `runtime/memory.py` (D-49). Verify: unit tests.
+  2. `prepare_features.py` (D-38, D-46, D-47). Verify: the experiments tests.
   3. Benchmark script (D-40/D-41). Verify: a CMU-1 dry run with `--subset 256 --thermal-minutes 0`.
-  4. CMU-1 benchmark (verification command below). Verify: `jq` shows the required keys, `resnet_parity.feature_id_equal == true`, and no file name.
-  5. **User present:** the 40× benchmark with `--auto-select 40x --thermal-minutes 30`, written to `phase8_multi_encoder_tcga40x.json`.
-  6. Fix the cohort parameters by the D-43 rules and record them in the report.
-  7. **User runs** the overnight command (see user actions). Rerun it for transient failures.
-  8. `--verify-only --features-out …`, then write `failures.json`.
+  4. CMU-1 benchmark (command in user action 4). Verify: `jq` shows the required keys, `resnet_parity.feature_id_equal == true`, and no file name.
+  5. **User present:** the 40× benchmark (command in user action 4), written to `phase8_multi_encoder_tcga40x.json`.
+     - **Gate:** the Phase 7 split is frozen and matches its sidecar. The benchmark refuses otherwise and records `cv_split_sha256` (EVALUATION §3.2).
+  6. Fix the cohort parameters by the D-43 rules, including the memory evidence, and record them in the report.
+  7. **User runs** the overnight command (user action 5a). Rerun it for transient failures.
+  8. Run the separate verify command (user action 5b), then write `failures.json`, which must be empty at close (D-43).
   9. Phase report (D-44), ADR (D-45), docs, new test counts; run every suite.
 - **Tests to add:**
-  - `test_cohort_batch.py`: `test_select_benchmark_slide_rule` (dev only, 40×, JPEG, closest to median, tie by slide_id), `test_verify_cohort_features_detects_misalignment`, `test_cohort_features_schema_has_no_paths`, `test_classify_failure_new_codes`.
-  - `experiments/tests/test_prepare_features_multi.py` (in-process, with monkeypatched `load_encoder` returning tiny encoders and synthetic specs, so no weights are needed): `test_prepare_features_rejects_duplicate_encoder_ids`, `test_prepare_features_extractions_in_mismatch_fails_loudly`, `test_prepare_features_split_sha_mismatch_exits_2`, `test_prepare_features_multi_then_verify_only_ok`, `test_benchmark_multi_dry_run_schema_has_no_filenames`.
-- **Verification:**
+  - `test_cohort_batch.py`:
+    - `test_select_benchmark_slide_rule`, built with Phase 6 vocabulary rows: `qc_status` pass/fail, `mag_class` 40x/20x, `compression` JPEG/J2K, `split` train/val/test, plus registry rows with `partition` dev/test. It checks: fail, test and 20x rows excluded; JPEG preferred; J2K fallback flagged `compression_relaxed`; closest to median; tie by slide_id; `LookupError` when empty;
+    - `test_select_benchmark_slide_rejects_unknown_vocabulary` (`qc_status="ok"` → ValueError);
+    - `test_verify_cohort_features_detects_misalignment`;
+    - `test_cohort_features_schema_has_no_paths`;
+    - `test_classify_failure_new_codes`.
+  - `test_runtime_memory.py::test_process_tree_sampler_counts_children`: a child process allocates about 64 MiB, and the tree RSS/PSS exceeds main-only by at least 48 MiB. It skips off Linux.
+  - `experiments/tests/test_prepare_features_multi.py`: in-process, with monkeypatched `load_encoder` returning tiny encoders (`resize_backend="torch"`) and synthetic specs, so no weights are needed; `--device cpu --gpu-lease off`; tmp `WSI_JOBS_DIR`.
+    - `test_prepare_features_rejects_duplicate_encoder_ids`;
+    - `test_prepare_features_extractions_in_mismatch_fails_loudly`;
+    - `test_prepare_features_split_sha_mismatch_exits_2`;
+    - `test_prepare_features_multi_then_verify_only_ok`. It asserts that `--verify-only` constructs no `GpuLease`, calls no `load_encoder` and no `resolve_device`, and that `--gpu-lease on --verify-only` exits 2;
+    - `test_benchmark_multi_dry_run_schema_has_no_filenames`;
+    - `test_benchmark_cli_guards`: `--auto-select` together with `--slide`/`--manifest` exits 2, neither mode exits 2, and `--gpu-lease off` without `--device cpu` exits 2;
+    - `test_benchmark_lock_path_independent_of_cwd`: the lock resolved from CWD = tmp and from CWD = `src/backend` is `gpu_lock_path()` under a tmp `WSI_JOBS_DIR`.
+- **Verification** (from the repo root unless a `cd` is shown):
   - `cd experiments && ../src/backend/.venv/bin/python -m pytest tests -q`
-  - `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_cohort_batch.py -q`
-  - `cd src/backend && .venv/bin/python ../../experiments/benchmarks/benchmark_feature_extraction.py --slide ../../data/raw/CMU-1.svs --manifest ../../data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74 --weights-dir ../../data/models/encoders --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet --multi --expect-feature-id resnet50_trunc_imagenet=feat_4f087f39734f8c14 --compare-cache ../../data/processed --thermal-minutes 0 --output ../../experiments/benchmarks/phase8_multi_encoder_cmu1.json`
-  - The cohort and verify commands under User Actions.
-  - `grep -c "TCGA-" experiments/benchmarks/phase8_*.json` must give 0 for both files.
+  - `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_cohort_batch.py tests/test_runtime_memory.py tests/test_features_import_guard.py -q -rs` (no skips once 07-01 has landed)
+  - The CMU-1 and 40× benchmark commands, and the cohort and verify commands, under User Actions 4–5.
+  - `grep -c "TCGA-" experiments/benchmarks/phase8_*.json` must give 0 for both files. The R-28 scan also runs inside the writers.
 - **Done when:**
-  - Both benchmark JSONs are committed with measured patches/s, read_wait_share, peak VRAM, thermal drift (40×) and precision parity.
-  - `cohort_features_v1.json` has `n_ok == n_slides`, or every `failures.json` entry is explained in `docs/phase8-report.md`.
+  - Both benchmark JSONs are committed with measured patches/s, read_wait_share, peak VRAM, the D-49 memory fields, thermal drift (40×) and precision parity.
+  - `cohort_features_v1.json` has `n_ok == n_slides` (N/N) and `failures.json` is empty (D-43). Failures that occurred during the run are explained in `docs/phase8-report.md`.
   - The ADR is added and all suites are green, with the counts recorded.
 - **Wave:** 3.
-  - Tasks 1–3 can be coded in parallel with 08-02 tasks 6–7 once `extract_features_multi` exists.
-  - Tasks 4–5 need 08-01 task 8 (the weights).
-  - Tasks 6–8 need the Phase 6 slides, Phase 7 BAS-01 (`cohort_extractions_v1.json`, resnet caches), the frozen `cv_split_v1.json`, and the user.
-  - Phase 9's 09-03 real runs wait for task 8.
+  - **depends_on:** 08-01, 08-02, and 07-01 for code (`cohort_batch` and the Phase 7 `prepare_features.py` flags).
+  - **Artifact preconditions**, checked by the CLIs (exit 2) rather than by GSD:
+    - Phase 6 real QC complete: `qc/slides_qc.csv`, from 06-03;
+    - the 07-01 real prepare run: the registry and resnet caches;
+    - the frozen split with a matching sidecar, from 07-02 task 6. This gates task 5 as well as tasks 6–8.
+  - Tasks run in order. Tasks 4, 5, 7 and 8 are user checkpoints.
+  - Phase 9's 09-03 real runs wait for task 8 (`cohort_features_v1.json` N/N).
 </plan_breakdown>
 
 <specifics>
@@ -512,7 +706,11 @@
     - CMU-1 cold triple pass ≈ 40 s.
     - Cohort dual pass ≈ 2.9 h at 10k patches/slide, plus 10–30 % for 40× reads (≈ 508² level-0 reads, DATASET §4.1) and thermal effects.
     - Storage ≈ 30.7 MB per encoder per 10k patches in fp32, so ≈ 9.2 GB for both new encoders over 150 slides.
-  - **Thresholds:** fp16 cosine ≥ 0.999 (ADR-19 practice; the existing resnet test `test_cuda_fp16_matches_fp32` uses the same bound); VRAM headroom ≥ 2 GiB; free disk ≥ 20 GB.
+  - **Thresholds:**
+    - fp16 cosine ≥ 0.999 (ADR-19 practice; the existing resnet test `test_cuda_fp16_matches_fp32` uses the same bound);
+    - VRAM headroom ≥ 2 GiB;
+    - free disk ≥ 20 GB;
+    - 4 loader workers only with `MemAvailable` min ≥ 1 GiB, process-tree PSS ≤ 3.5 GiB and no swap growth (D-43/D-49).
   - **Licence consequence:** CC-BY-NC propagates to every checkpoint trained on ConvNeXtV2 features (V1, V3–V5). It is shown in the spec, `/api/encoders`, the AnalysisPanel badge, and later the model card and PDF.
 </specifics>
 
@@ -522,7 +720,7 @@
 **Downstream agents MUST read these before planning or implementing.**
 
 ### Milestone decisions and scope
-- `.planning/research/SUMMARY.md`: R-05 (encoder pair), R-06 (preprocessing, pins, single pass), R-02 (GPU lease), R-07/R-08 (what Phase 9 consumes), R-23 (honesty), R-24 (deviations), Q-C.
+- `.planning/research/SUMMARY.md`: R-05 (encoder pair), R-06 (preprocessing, pins, single pass), R-02 (GPU lease), R-07/R-08 (what Phase 9 consumes), R-23 (honesty), R-24 (deviations), Q-C. **Cross-phase interface decisions, which win over this file:** R-25 (paths, `gpu_lock_path()`; D-46), R-26 (GPU order; D-47), R-27 (no barcodes or file names in outputs), R-28 (leak patterns), R-33 (`ollama` marker), R-37 (waves per plan, explicit `depends_on`), R-40 (test isolation; D-48).
 - `.planning/ROADMAP.md` §Phase 8 (goal, success criteria, plans 08-01..03) and §Phase 9 (the boundary).
 - `.planning/REQUIREMENTS.md` §Dual-path encoders ENC-01..05 and §FUS-01/02 (the boundary).
 - `.planning/PROJECT.md` §Constraints (no torch/timm in the API, pinned weights, licences reported).
@@ -533,16 +731,39 @@
 - `.planning/research/PAPER.md` §3 and §8 (P1, P5). `.planning/research/EVALUATION.md` §3.2 (split frozen before new-encoder extraction) and §9 (time budget). `.planning/research/DATASET.md` §4.1–§4.5 (40× reads, patches per slide, time and disk budgets).
 
 ### Neighbouring phases (exist now)
-- `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/07-CONTEXT.md` D-05..D-10 and D-12: prepare flags, lease, failure codes, pilot, `cohort_extractions_v1.json`, the fixed patch definition, `cv_split_v1.json`.
-- `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md` D-09..D-18: what Phase 9 consumes (specs, `extract_features_multi`, `ModelInfo.encoder_ids`) and the guard removal.
+- `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/07-CONTEXT.md`:
+  - D-05: prepare flags, report `prepare-report/1.0`, and exit code 5 for `gpu_busy`;
+  - D-06: lease;
+  - D-07: failure codes, and reserve replacement only before the freeze;
+  - D-08: pilot;
+  - D-09: the stable prepare report and the derived pinned-extraction registry `cohort_extractions_v1.json`, written only when every slide is ok;
+  - D-10: the fixed patch definition;
+  - D-13: the frozen split and its sidecar.
+
+  09 and 16 use the same names (D-01).
+- `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md`:
+  - D-02(e): coverage N/N;
+  - D-19: the `run_slide_inference` per-part loop;
+  - D-23: backend. It removes the API guard, and 09-02 task 5 rewrites `test_predict_refuses_multi_encoder_model`.
+
+  09 D-19 now removes the pipeline guard too, but 09-CONTEXT does **not** name `test_pipeline_refuses_multi_encoder_contract` (D-33 hand-off; pending edit below).
 - `.planning/phases/14-assistant-service-integration/14-CONTEXT.md` D-01 (expected Phase 5 lease API), D-12..D-15 (lease in the worker, unload, yield in `prepare_features.py`).
-- `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/06-CONTEXT.md` D-27 (label CSV, `slide_ref`) and D-41 (`qc/slides_qc.csv` columns).
+- `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/06-CONTEXT.md`:
+  - D-28: label CSV, `slide_ref` relative to `data/raw`;
+  - D-25: `split` values;
+  - D-43: `qc/slides_qc.csv` columns and the vocabulary `qc_status pass|fail`, `mag_class`, `compression`. This is the locked contract for the D-42 slide pick.
 
 ### Created by earlier phases (read when present)
 - Phase 4: `.planning/phases/04-*/04-CONTEXT.md` and the SUMMARY files, plus the SPK-03 JSON under `experiments/benchmarks/` (its name is set by 04-04).
-- Phase 5: `.planning/phases/05-*/05-CONTEXT.md` and the SUMMARY files; `src/ai/wsi_ai/runtime/gpu_lease.py`; the 1.1 checkpoint fixtures; the CTR-03 pin tests.
+- Phase 5: `.planning/phases/05-*/05-CONTEXT.md` and the SUMMARY files; `src/ai/wsi_ai/runtime/{gpu_lease,paths}.py` (R-25/R-26); the 1.1 checkpoint fixtures; the CTR-03 pin tests.
 - Phase 6: `experiments/configs/tcga_nsclc_luad_lusc.yaml`, `data/raw/tcga_nsclc/{slides,labels,qc}/`.
-- Phase 7: `src/ai/wsi_ai/datasets/cohort_batch.py`, `data/splits/tcga_nsclc_luad_lusc/{cohort_extractions_v1.json, cv_split_v1.json, cv_split_v1.json.sha256}`, `experiments/benchmarks/tcga_resnet_pilot.json`.
+- Phase 7: `src/ai/wsi_ai/datasets/cohort_batch.py`, `data/splits/tcga_nsclc_luad_lusc/{cohort_extractions_v1.json, cv_split_v1.json}` (each with a `.sha256` sidecar), `experiments/runs/tcga_nsclc_prepare_resnet_v1/prepare_report.json`, `experiments/benchmarks/tcga_resnet_pilot.json`.
+
+### Pending edits in other planning files (not made here)
+- **ROADMAP §Phase 8 "Depends on":** add "Phase 7 (07-01 registry + resnet caches; the 07-02 split freeze), for 08-03 only".
+- **REQUIREMENTS ENC-05:** "the failure report is empty or explained" should become "the failure report is empty at close; run-time failures and their resolution are explained" (D-43 closure rule, which aligns with 09 D-02(e) N/N).
+- **09-CONTEXT 09-02 task 3 (D-19):** name `test_pipeline_refuses_multi_encoder_contract` as deleted or inverted together with the `run_slide_inference` guard (D-33). 09-02 task 5 already rewrites the API test.
+- **07-CONTEXT:** one stale Phase 8 number remains: "Phase 8 D-34 replaces `encoders[0]`" should read D-35 (code_context).
 
 ### Project docs and ADRs
 - `docs/DECISIONS.md`: ADR-17 (API never imports torch), ADR-18 (ImageNet baseline encoder), ADR-19 (cache identity and integrity), ADR-21 (worker processes), ADR-24 (deterministic IDs, honest unavailable).
@@ -575,7 +796,7 @@
 - **API honesty.** IDs are computed from metadata only (`analysis_service.py:201-209`). The API returns 200 for a cached result and 202 for a job (`routes/analysis.py:60-70`). Error codes and statuses are in `errors.py:99-131`.
 - **Tests skip, never fake.** Real-weight and CUDA tests skip with a reason, and synthetic fixtures are labelled.
 
-### Integration Points (verified by reading the tree at `8b2dd35` + working copy, 2026-09-28)
+### Integration Points (verified by reading the tree at `8b2dd35` + working copy, 2026-09-28; review claims re-verified 2026-09-29, code unchanged at `72ea79c`)
 - `encoder_specs.py`:
   - `:37-57` `PreprocessingConfig` (`to_dict` `:49-53`, `fingerprint` `:55-57`);
   - `:60-82` `EncoderSpec`;
@@ -605,13 +826,28 @@
 - `AnalysisPanel.tsx`: `:83` `encoders[0]`; `:91-94` cache match; `:95-96` job filters; `:105` `encoderReady`; `:107-123` POST body (`:112-115`); `:196-206` encoder display; `:227`/`:267` button gating. `AnalysisPanel.test.tsx:83-102` asserts the exact body `{extraction_id, encoder_id}`, and the fixtures use `models: []` (`:36`).
 - `api.ts`: `:265-276` `EncoderInfo`, `:278-291` `ModelInfo`, `:311-321` `FeatureCacheInfo`, `:323-331` `FeatureStatusResponse`, `:404-409` `startFeatureExtraction`.
 - `experiments/prepare_features.py`: `:92` single `--encoder-id`; `:125-130` extraction config and encoder load; `:134-154` per-slide loop (the yield hook goes here in Phase 14); `:156-173` summary.
-- `benchmark_feature_extraction.py`: `:35,:58,:106,:142` hard-coded default encoder; `:108` `args.slide.name`.
+- `benchmark_feature_extraction.py`:
+  - `:35,:58,:106,:113,:142`: hard-coded default encoder;
+  - `:93-94`: `--slide`/`--manifest` `required=True`;
+  - `:96`, `:139-140`: `--processed-dir` is the cold-extraction output (temp by default);
+  - `:108`: `args.slide.name`;
+  - `:115`: `torch.cuda.get_device_name`, which creates a CUDA context and moves after the D-47 GPU order.
 - `src/ai/pyproject.toml:24-27`: the `[ml]` extra. `.gitignore:225-232`: `data/raw/*`, `data/processed/`, `data/models/`, `data/jobs/`, `experiments/runs/`. Phase 4 generalises these to `data/*`.
 - **Verified today:**
   - resnet fingerprint `527fffca099d25b1`; planned dual fingerprint `9762f2843cec838d`;
   - the CMU-1 cache `feat_4f087f39734f8c14` (4,524 × 1024, `ext_8517d0cebf0b6e74`, native level 0, 256 px, `max_patch_count` 5000);
   - `timm` and `safetensors` are **not installed** in `src/backend/.venv` (torch 2.14.0+cu130, torchvision 0.29.0+cu130);
   - only resnet weights exist under `data/models/encoders/`.
+- **Re-verified 2026-09-29 (review round):**
+  - `_peak_rss_bytes` uses `RUSAGE_SELF`, so it covers the main process only (`extractor.py:272-280`);
+  - `weights.download` checks "already installed" (`:36`) and verifies after download (`:45-48`, unlink) through `encoder_availability`;
+  - `JobProgress` renders `${done} / ${total} patches` (`AnalysisPanel.tsx:311`);
+  - `test_worker.py:22-33` `extraction_spec` has no `feature_ids`;
+  - `tsconfig` includes `src`;
+  - `resolve_device` calls `torch.cuda.get_device_properties` (`device.py:70-71`) and runs before `load_encoder` (`analysis_worker.py:80-82`);
+  - the backend `settings` fixture already isolates processed/models/encoders/jobs to tmp (`src/backend/tests/conftest.py:64-78`);
+  - `experiments/tests/` has no `conftest.py`;
+  - `/tmp` is on ext4, not tmpfs.
 </code_context>
 
 <risks>
@@ -630,7 +866,11 @@
 | 40× read bottleneck (≈ 508² level-0 reads + LANCZOS) | +30–50 % run time | Measure `read_wait_share`; 4-worker rule (D-43) | `phase8_multi_encoder_tcga40x.json` |
 | Laptop thermal throttling overnight | Longer, unstable run | 30-min thermal benchmark; AC power and performance mode; resumable rerun; split across nights beyond 8 h | `thermal.drift_pct`; per-slide rates in `prepare_report.json` |
 | Ollama or a desktop app holding VRAM | OOM or `gpu_busy` | Phase 5 lease + unload + ≥ 2 GiB headroom; no CPU fallback | `error_code=gpu_busy`; `gpu_idle_snapshot` |
-| RAM pressure (4 loader workers, 3 encoders, ~4–5 GiB free) | Swapping | uint8 batches (4× smaller than float); RSS recorded; fall back to 2 workers | `process_peak_rss_bytes` |
+| RAM pressure (4 loader workers, each with its own OpenSlide handle and 40× decode buffers, 3 encoders, ~4–5 GiB free) | Swapping during the unattended run | uint8 batches (4× smaller than float). The whole process tree and `MemAvailable` are measured, not main-process `ru_maxrss` (D-49). 4 workers only under the D-43 memory rule, otherwise 2 | `memory.{system_mem_available_min_mib, process_tree_peak_pss_mib, swap_used_delta_mib}` in the benchmark and the prepare report. `process_peak_rss_bytes` is main-process only |
+| Phase 6/7 vocabulary or artifact names drift (`qc_status` pass vs ok; registry schema or row fields; exit codes) | 40× pick finds nothing (BLOCKED); CLIs read the wrong file | D-01 audits the Phase 6 vocabulary and the Phase 7 artifacts; `select_benchmark_slide` validates the vocabulary; `--extractions-in` checks `schema` | `test_select_benchmark_slide_rejects_unknown_vocabulary`; exit 2 on a schema mismatch |
+| Lock path depends on the CWD (benchmark from `src/backend`, cohort run from the repo root) | Two GPU consumers do not exclude each other | The lock is always `gpu_lock_path()` (D-46) | `test_benchmark_lock_path_independent_of_cwd` |
+| Tests unload the developer's Ollama models or touch the real `data/jobs` | Lost work; flaky tests | Dead-host autouse fixture; tmp data dirs; `gpu_lease_free` only reads the real lock (D-48) | Fixture present in all three conftests; R-40 guard (Phase 14) |
+| Weights CLI verifies through licence-aware availability | First `download --accept-license` deletes the verified NC file; retries exit 2 | Checksum-only `verify_weights_file`; record written after the checksum passes (D-14) | `test_download_nc_with_accept_license_installs_and_records`, `test_download_nc_already_installed_only_writes_record` |
 | CC-BY-NC licence overlooked downstream | Non-commercial terms violated | Acceptance record bound to the sha; API fields; UI badge; ADR; Phase 9 model card | `test_download_nc_refused_without_accept_license`; catalogue test |
 | HF revision removed or rewritten | Weights unobtainable | sha256 pin, never substituted; report BLOCKED | CLI exit 2 with its reason |
 | timm or huggingface_hub reaches the API process | Violates ADR-17 | Metadata-only specs; lazy builder; two import guards | `test_api_process_does_not_import_torch` (extended); `test_torch_free_modules_import_without_torch_or_timm` |
@@ -645,35 +885,67 @@
 1. **Q-C: confirm strictly non-commercial use of the CC-BY-NC-4.0 ConvNeXtV2 weights.**
    - Default applied: yes (course project, SUMMARY Q-C).
    - The licence flag stays an explicit user act. An agent passes `--accept-license cc-by-nc-4.0` only after the user confirms Q-C in their own message.
-   - **Blocked until done:** every real-weight test (they skip), ENC-01/ENC-04 at R, and all of 08-03 tasks 4–8.
+   - **Blocked until done:** every real-weight test (they skip), ENC-01/ENC-04 at R, the completion of 08-01 and therefore all of 08-02 (`depends_on: 08-01`, R-37), and 08-03 tasks 4–8.
 2. **Approve the dependency install:** `cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]"`. It adds or re-resolves `timm>=1.0.30,<1.1` and `safetensors>=0.4`; Phase 4 already approved timm. **Blocks:** 08-01 task 1 onwards.
-3. **Approve and run the weight downloads** (≈ 229 MB from huggingface.co, pinned revisions):
+3. **Approve and run the weight downloads** (≈ 229 MB from huggingface.co, pinned revisions), from the repo root:
    ```bash
-   cd src/backend
-   .venv/bin/python -m wsi_ai.features.weights download --encoder convnextv2_tiny_in22k_imagenet --dest ../../data/models/encoders --accept-license cc-by-nc-4.0
-   .venv/bin/python -m wsi_ai.features.weights download --encoder swin_tiny_in22k_imagenet --dest ../../data/models/encoders
-   .venv/bin/python -m wsi_ai.features.weights status --dest ../../data/models/encoders
+   src/backend/.venv/bin/python -m wsi_ai.features.weights download --encoder convnextv2_tiny_in22k_imagenet --dest data/models/encoders --accept-license cc-by-nc-4.0
+   src/backend/.venv/bin/python -m wsi_ai.features.weights download --encoder swin_tiny_in22k_imagenet --dest data/models/encoders
+   src/backend/.venv/bin/python -m wsi_ai.features.weights status --dest data/models/encoders
    ```
-   If Phase 4 already holds verified copies, copying them to `data/models/encoders/<id>/model.safetensors` and running `weights accept --encoder <id> --dest ../../data/models/encoders --accept-license <licence>` is equivalent.
-4. **Benchmarks** (the user is present):
-   - CMU-1 takes ≈ 10 min.
-   - The 40× TCGA slide takes ≈ 45–60 min, including the 30-min thermal run.
+   If Phase 4 already holds verified copies, copying them to `data/models/encoders/<id>/model.safetensors` and running `weights accept --encoder <id> --dest data/models/encoders --accept-license <licence>` is equivalent. Rerunning `download --accept-license` on a verified copy only writes the record (D-14).
+4. **Benchmarks** (the user is present), from the repo root. The lock is `gpu_lock_path()` whatever the CWD (D-46).
+   - CMU-1 takes ≈ 10 min:
+     ```bash
+     src/backend/.venv/bin/python experiments/benchmarks/benchmark_feature_extraction.py \
+       --slide data/raw/CMU-1.svs --manifest data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74 \
+       --weights-dir data/models/encoders \
+       --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
+       --multi --device cuda --gpu-lease on \
+       --expect-feature-id resnet50_trunc_imagenet=feat_4f087f39734f8c14 --compare-cache data/processed \
+       --thermal-minutes 0 --output experiments/benchmarks/phase8_multi_encoder_cmu1.json
+     ```
+   - The 40× TCGA slide takes ≈ 45–60 min, including the 30-min thermal run. It needs the frozen split (08-03 task 5 gate):
+     ```bash
+     src/backend/.venv/bin/python experiments/benchmarks/benchmark_feature_extraction.py \
+       --auto-select 40x --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+       --data-dir data/raw --manifests-root data/processed --weights-dir data/models/encoders \
+       --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+       --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+       --qc-csv data/raw/tcga_nsclc/qc/slides_qc.csv \
+       --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
+       --multi --num-workers-list 2,4 --device cuda --gpu-lease on \
+       --compare-cache data/processed --thermal-minutes 30 \
+       --output experiments/benchmarks/phase8_multi_encoder_tcga40x.json
+     ```
+     `--processed-dir` is omitted, so the cold extraction writes to a temp dir. The expected resnet id comes from the registry row.
    - Conditions: laptop on AC power in performance mode, no GPU-heavy apps, Ollama idle, no Phase 7 run holding the lease.
-5. **Overnight cohort extraction** (≈ 3–4 h estimated, resumable by rerunning). The command runs from the repo root; `--num-workers` is fixed by 08-03 task 6, and the patch flags are Phase 7 D-10 verbatim:
-   ```bash
-   src/backend/.venv/bin/python experiments/prepare_features.py \
-     --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
-     --data-dir data/raw --processed-dir data/processed --weights-dir data/models/encoders \
-     --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
-     --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-tissue-fraction 0.1 --max-patches 100000 \
-     --partition all --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
-     --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
-     --device cuda --precision auto --batch-size 32 --num-workers <2|4> --gpu-lease on \
-     --report experiments/runs/features_tcga_nsclc_v1/prepare_report.json
-   ```
-   Then rerun the same command with `--verify-only --features-out data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json --report experiments/runs/features_tcga_nsclc_v1/verify_report.json`.
-   - **Blocks:** ENC-05 and Phase 9's real runs (09-03 task 9).
-6. **Review `failures.json`** and confirm the explanations in `docs/phase8-report.md`. ENC-05 is not closed until every failure is explained.
+5. **Overnight cohort extraction** (≈ 3–4 h estimated, resumable by rerunning), from the repo root.
+   - **5a. Extraction.** `--num-workers` is fixed by 08-03 task 6. The patch flags are Phase 7 D-10's as landed (D-01); `--extractions-in` rejects any grid drift.
+     ```bash
+     src/backend/.venv/bin/python experiments/prepare_features.py \
+       --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+       --data-dir data/raw --processed-dir data/processed --weights-dir data/models/encoders \
+       --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
+       --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-tissue-fraction 0.1 --max-patches 100000 --min-patches 50 \
+       --partition all --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+       --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+       --device cuda --precision auto --batch-size 32 --num-workers <2|4> --gpu-lease on \
+       --report experiments/runs/features_tcga_nsclc_v1/prepare_report.json
+     ```
+   - **5b. Verification.** This is a separate command. It is not a GPU consumer: no `--gpu-lease`, `--device` or `--num-workers`, no lease, no torch (D-38).
+     ```bash
+     src/backend/.venv/bin/python experiments/prepare_features.py \
+       --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+       --data-dir data/raw --processed-dir data/processed --weights-dir data/models/encoders \
+       --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
+       --partition all --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+       --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+       --verify-only --features-out data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json \
+       --report experiments/runs/features_tcga_nsclc_v1/verify_report.json
+     ```
+   - **Blocks:** ENC-05 and Phase 9's 09-03 real runs.
+6. **Review `failures.json` and `cohort_features_v1.json`.** ENC-05 closes only at N/N with `failures.json` empty (D-43). Rerun 5a/5b for transient failures. A failure that survives reruns is escalated as BLOCKED for a user decision, recorded in DECISIONS; it is never skipped.
 7. **Contingency decision, only if triggered.**
    - If the projected dual time is > 8 h, the default is a multi-night split, with no Nano.
    - If fp16 **and** bf16 fail the cosine gate, fp32 is used for that encoder, and its slower throughput is reported.
@@ -684,12 +956,15 @@
 ## Exit Checklist
 
 - **ENC-01 (I,S,R):**
-  - I,S: `test_encoder_specs_dual.py` (pins, order, licence gating, acceptance bound to the sha, tampered refusal) and `test_timm_offline_load_from_local_safetensors` pass. timm and safetensors appear only in `[ml]` of `src/ai/pyproject.toml`.
+  - I,S: `test_encoder_specs_dual.py` (pins, order, licence gating, successful NC install with record, record-only reinstall, acceptance bound to the sha, tampered refusal) and `test_timm_offline_load_from_local_safetensors` pass. timm and safetensors appear only in `[ml]` of `src/ai/pyproject.toml`.
   - R: `weights status` shows both encoders `available: true`, with licence and `installed_size_bytes` equal to 114561694 / 114286722. `test_real_dual_encoders_output_768_offline` passes with the socket patched.
 - **ENC-02 (I,S,R):**
   - S: the `test_multi_encoder_extraction.py` suite passes (single read, per-encoder hit skip, per-encoder OOM split, all-or-nothing, progress).
-  - R on CMU-1: `phase8_multi_encoder_cmu1.json` `full_extraction.rows_loaded == 4524`, with three caches from one pass, and `resnet_parity.feature_id_equal == true` (`feat_4f087f39734f8c14`).
-  - R on the cohort: `cohort_features_v1.json` has `n_ok == n_slides`.
+  - R on CMU-1, ROADMAP SC2 ("one extraction **job** … three caches … single patch read"):
+    - `test_real_worker_multi_encoder_extraction_end_to_end` passes without a skip: one `feature_extraction` job, 3 caches written, `rows_loaded == 4524`, resnet id `feat_4f087f39734f8c14`;
+    - `phase8_multi_encoder_cmu1.json` has `full_extraction.rows_loaded == 4524` with three caches from one pass, and `resnet_parity.feature_id_equal == true`;
+    - the 08-02 app run adds the cache-hit case: two caches written, resnet hit.
+  - R on the cohort: `cohort_features_v1.json` has `n_ok == n_slides` (N/N; D-43).
 - **ENC-03 (I,S):** `test_multi_encoder_api.py` passes (legacy `encoder_id`, `encoder_ids`, composite dedup, composite GET, `ModelInfo.encoder_ids`, the predict guard, NC → 409). The worker multi tests pass. The 4 new AnalysisPanel vitests pass and the 6 existing ones are unchanged.
 - **ENC-04 (I,S,R):**
   - no-network load; 768-d output;
@@ -698,24 +973,24 @@
   - `test_fp16_matches_fp32_on_real_cmu1_patches`: min cosine ≥ 0.999, or the D-18 fallback plus an ADR;
   - the extended `test_api_process_does_not_import_torch` (timm, torchvision, safetensors.torch) and `test_torch_free_modules_import_without_torch_or_timm`.
 - **ENC-05 (R):**
-  - Both `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json` files hold patches/s, read_wait_share, peak VRAM, precision parity and, for 40×, 30-min thermal drift. `grep "TCGA-"` finds 0 matches.
-  - The cohort has ConvNeXtV2 and Swin caches for every slide, aligned with the resnet caches. `failures.json` is empty, or each entry is explained in `docs/phase8-report.md`.
+  - Both `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json` files hold patches/s, read_wait_share, peak VRAM, the D-49 memory fields, precision parity and, for 40×, 30-min thermal drift and `cv_split_sha256`. `grep "TCGA-"` finds 0 matches.
+  - The cohort has ConvNeXtV2 and Swin caches for every slide, aligned with the resnet caches. Under the **same rule as ENC-02 R** (D-43), `cohort_features_v1.json` is N/N and `failures.json` is **empty at close**. `docs/phase8-report.md` explains every failure that occurred during the run and its resolution. A failure that cannot be resolved leaves ENC-05 BLOCKED (reported), never closed.
 - **Regression:**
   - the resnet fingerprint `527fffca099d25b1` and the CMU-1 `feat_4f087f39734f8c14` are unchanged;
   - `FEATURE_ALGORITHM_VERSION == "1.0.0"`;
   - `INFERENCE_PIPELINE_VERSION` is not bumped; that bump belongs to Phase 9.
 - **Suites:** wsi_ai, backend, experiments, vitest, `tsc`, `vite build` and Playwright are all green. Record the collected counts in `AGENTS.md` and `docs/TODO.md` as the Phase 8 start count plus the planned additions:
-  - wsi_ai ≈ +58 test functions (some parametrised or skipped without weights/CUDA);
-  - backend ≈ +10;
-  - experiments +5;
+  - wsi_ai ≈ +64 test functions (some parametrised or skipped without weights/CUDA). The real worker test moved here from the backend;
+  - backend ≈ +9;
+  - experiments +7;
   - vitest +4;
   - Playwright +0.
 
   The v0.3 baseline was 207 / 88 / 4 / 16 / 1.
 - **Docs updated:**
-  - `docs/ARCHITECTURE.md`: the multi-encoder data flow, API fields, encoder registry, `LICENSE_ACCEPTED.json` and `cohort_features_v1.json` in on-disk artifacts;
-  - `docs/DEV_GUIDE.md`: weights with `--accept-license`, `accept`, `status` and exit codes; the multi benchmark commands;
-  - `experiments/README.md`: repeatable `--encoder-id`, `--extractions-in`, `--split-file`, `--verify-only`;
+  - `docs/ARCHITECTURE.md`: the multi-encoder data flow, API fields, encoder registry, and in on-disk artifacts `LICENSE_ACCEPTED.json` and `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`;
+  - `docs/DEV_GUIDE.md`: weights with `--accept-license`, `accept`, `status` and exit codes; the multi benchmark commands from the repo root; the `gpu_lock_path()` rule; memory fields labelled (main process vs process tree);
+  - `experiments/README.md`: repeatable `--encoder-id`, `--extractions-in`, `--split-file`, `--verify-only` (separate command, requires `--features-out`), `--auto-select` / `--manifests-root`;
   - `docs/TODO.md`; `AGENTS.md` (encoder convention: three encoders, CC-BY-NC note, test counts); the README licence note; the new `docs/phase8-report.md`.
 - **ADRs added:** one per D-45, taking the next free number and not 25. A conditional ADR only for a precision change (D-18) or Nano (D-04).
 - **Honesty:** every number in the phase report is labelled MEASURED/REAL-VERIFIED or E. No classification or quality claim is made for any encoder.
@@ -744,4 +1019,4 @@
 
 ---
 *Phase: 08-dual-path-encoders-cohort-features*
-*Context gathered: 2026-09-28*
+*Context gathered: 2026-09-28; revised 2026-09-29 (adversarial review 08-REVIEW-ISSUES.json + SUMMARY R-25..R-40)*

@@ -1,8 +1,8 @@
 # Phase 18: Hardening, packaging & final documentation - Context
 
-**Gathered:** 2026-09-28
+**Gathered:** 2026-09-28 (reviewed 2026-09-29)
 **Status:** Ready for planning
-**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** DOC-01, DOC-02, DOC-03, DOC-04 · **Honesty target:** DOC-01 R (REAL-VERIFIED reproduction run and real-data profiling) · DOC-02 I · DOC-03 I · DOC-04 I+S · **Depends on:** Phase 16 (held-out vision results, updated model card), Phase 17 (RAG/safety/systems evaluation, `systems_v1.json`, `docs/phase17-report.md`, frozen config fingerprints). It also consumes artefacts of Phases 4–15 (listed in D-01 and in `interfaces`).
+**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** DOC-01, DOC-02, DOC-03, DOC-04 · **Honesty target:** DOC-01 R (REAL-VERIFIED reproduction run and real-data profiling) · DOC-02 I · DOC-03 I · DOC-04 I+S · **Depends on:** Phase 16 (held-out vision results, updated model card), Phase 17 (RAG/safety/systems evaluation, `systems_v1.json`, `docs/phase17-report.md`, frozen config fingerprints). It also consumes artefacts of Phases 4–15 (listed in D-01). The cross-phase decisions R-25..R-40 (SUMMARY.md, 2026-09-29) apply to every script, test and document here and win over any older wording (D-05a).
 
 <domain>
 ## Phase Boundary
@@ -11,8 +11,8 @@
 
 1. **Profiling and bottleneck triage.** Every measurement from the earlier phases goes into one budget table, `experiments/benchmarks/bottlenecks_v1.json`. Phase 18 adds only the three measurements nobody has taken yet: API endpoint latency, vision predict end to end, and slide-registry cost on the cohort layout. At most three **non-semantic** performance fixes are applied, each with before/after evidence.
 2. **Hardening that is always applied:**
-   - the `/api/health` path leak;
-   - nested-directory slide discovery;
+   - `/api/health`: re-verify that no path is served (Phase 4 HYG-03 already removes `data_dir`) and add `app_version`;
+   - nested-directory slide discovery (Phase 6 deferred it here);
    - a path-leak test and an ID-fuzz test over every route;
    - a temp-dir cleanup and disk-usage CLI;
    - a bug-class lint gate.
@@ -33,6 +33,12 @@
 
 **Not in this phase:**
 - **No new model training, evaluation, corpus, KG or index content.** Phases 7–9, 11, 12, 16 and 17 own these. Phase 18 re-verifies their outputs by hash or determinism and never regenerates them semantically.
+- **Re-doing work that Phases 4–17 own.** Phase 18 re-verifies and reuses the following:
+  - from Phase 4: the health `data_dir` removal and the Phase 2 path-leak test (HYG-03, 04 D-14/D-15), the benchmark-JSON hygiene test (04 D-04), and the ADR-28 Ollama policy;
+  - from Phase 5: the paths and GpuLease helpers (R-25/R-26);
+  - from Phase 6: the privacy patterns (R-28), and the TCGA acknowledgement constants with their README section (R-39);
+  - from Phase 16: the paper reference values;
+  - from Phase 17: the published-report guards.
 - **Changes to prompts, rules, router, retriever parameters, LLM runner options, checkpoints, calibration or `INFERENCE_PIPELINE_VERSION`** (bumped once, in Phase 9, R-08). The release freeze forbids them (D-03). A proposed semantic change becomes a v2 recommendation, or goes to the user under U-7 together with a re-run of the affected Phase 17 subset.
 - **The Vietnamese medical wording review** (UI-05, Phase 15, Q-F). Phase 18 only reports its status.
 - **New UI features.** This includes an About/licences page (Phase 15 deferred it as "docs polish"; v1 relies on the README plus the existing `AboutLicences` block), SSE streaming, a job cancel endpoint, upload and dataset management (all v2).
@@ -44,26 +50,42 @@
 
 ### A. Inputs, release manifest and release freeze
 
-- **D-01 Consumed artefacts.** Paths are the ones fixed by the owning phase's CONTEXT. Items marked UNVERIFIED have no CONTEXT yet; the executor takes the path from that phase's `NN-SUMMARY.md`. If an artefact is missing, its triage row becomes `not_measured` or its report row BLOCKED, naming the owner phase. **Nothing is estimated in its place.**
-  - **Phase 4:** `experiments/benchmarks/llm_runtime.json`, other spike JSONs under `experiments/benchmarks/` (names UNVERIFIED), and the go/fallback ADR, which decides `llm.tag` (Qwen2.5-7B Q4_K_M, or the R-15 fallback).
-  - **Phase 7:** the pilot report (patches/slide, read-wait share), `data/models/checkpoints/tcga_nsclc_v0_abmil_resnet50trunc_v1/`, and `model_card.json` (`model-card/1.0`).
-  - **Phase 8:** `experiments/benchmarks/phase8_multi_encoder_cmu1.json`, `…_tcga40x.json` and `docs/phase8-report.md`.
-  - **Phase 9:** `experiments/runs/<ablation>/stats/comparisons.json` and the registered `tcga_nsclc_dual_path_abmil_v4_v1`.
-  - **Phase 10:** the heatmap frame-time and tile p95 perf output (name UNVERIFIED).
-  - **Phase 11:** `data/indexes/rag/active.json` and the corpus statistics report.
+- **D-01 Consumed artefacts.** Paths are the ones fixed by the owning phase's CONTEXT. CONTEXT files exist for Phases 04, 06–10 and 12–17; they do not exist for 05 and 11. Items marked UNVERIFIED come from a phase without a CONTEXT, and the executor takes the path from that phase's `NN-SUMMARY.md`. If an artefact is missing, its triage row becomes `not_measured` or its report row BLOCKED, naming the owner phase. **Nothing is estimated in its place.**
+  - **Phase 4:**
+    - `experiments/benchmarks/{llm_runtime, embedder_runtime, qdrant_memory, timm_encoders, gdc_download, weasyprint_vi, estimates_ledger}.json`, plus `llm_runtime_<slug>.json` on fallback;
+    - ADR-26..ADR-30. ADR-29 is the go/fallback decision that fixes `llm.tag` (Qwen2.5-7B Q4_K_M, or the R-15 fallback). ADR-28 is the external, digest-pinned Ollama runtime.
+  - **Phase 6:**
+    - committed: `experiments/configs/tcga_nsclc_luad_lusc.yaml`, `SHA256SUMS.v1` and the runbook `docs/dataset-tcga-nsclc.md`;
+    - git-ignored, under `data/raw/tcga_nsclc/`: `summary_v1.json`, `qc/qc_final_v1.json` and `_logs/download_status.json` (sub-paths per 06-CONTEXT).
+  - **Phase 7:** `experiments/benchmarks/tcga_resnet_pilot.json` (patches/slide, read-wait share), and the registered `tcga_nsclc_v0_abmil_resnet50trunc_v1` with its `model_card.json` (`model-card/1.0`, 07 D-30/D-31).
+  - **Phase 8:** `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json` and `docs/phase8-report.md`.
+  - **Phase 9:** `experiments/runs/<ablation>/stats/comparisons.json` and the registered V4.
+    - V4 is `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1` (09 D-26), and T1 still reads it from the registry.
+    - The older spelling `tcga_nsclc_dual_path_abmil_v4_v1` is wrong and must not appear in any Phase 18 output.
+  - **Phase 10:** `experiments/benchmarks/heatmap_frame_time.json` (overlay p95 at DPR 1 and 2) and `heatmap_overhead.json` (tile p95 under heatmap traffic).
+  - **Phase 11:** `data/indexes/rag/active.json`, the index manifest, and the corpus statistics report (names UNVERIFIED).
+  - **Phases 12–13:** `experiments/benchmarks/{retrieval_real_smoke, generation_live_smoke, rules_v1_fp_corpus}.json`.
   - **Phase 14:** `experiments/benchmarks/assistant_e2e_cmu1.json`.
-  - **Phase 15:** `experiments/benchmarks/report_render.json`.
-  - **Phase 16:** `test/test_access.json`, `test/predictions.jsonl`, `test/metrics.json`, the model `REPORT.md` and the updated model card, all under the Phase 16 test-run directory (path UNVERIFIED).
-  - **Phase 17:** `experiments/benchmarks/systems_v1.json`, `experiments/runs/<run>/systems/*.json`, `docs/phase17-report.md`, the `rcfg_`/`gcfg_` fingerprints from `eval_rag.py freeze`, and the reconciled SUMMARY.md "Key numbers".
+  - **Phase 15:** `experiments/benchmarks/report_render.json`, and the UI-05 record `knowledge/reviews/language/vi_wording_v1.yaml` (or its BLOCKED state).
+  - **Phase 16:**
+    - `experiments/runs/<run_id>/test/{test_access.json, predictions.jsonl, metrics.json, calibration.json, comparisons.json, cv_vs_test.json}`;
+    - `model_cards/<model_id>.{before,after}.json` and `REPORT.md` (16 D-28);
+    - the committed aggregate `docs/vision-heldout-report.md`;
+    - `experiments/configs/paper_reference_values.yaml` (16 D-31: paper values with page numbers).
+  - **Phase 17:**
+    - `experiments/benchmarks/systems_v1.json` and `experiments/runs/<run>/systems/*.json`;
+    - `docs/phase17-report.md`;
+    - the `rcfg_`/`gcfg_` fingerprints from `eval_rag.py freeze` (17 D-01);
+    - the reconciled SUMMARY.md "Key numbers" (17 D-48).
 - **D-02 `experiments/configs/release_v1.yaml`** (committed; schema `release/1`; IDs, digests and sha256 values only; no absolute paths; no TCGA barcodes):
   ```yaml
   schema_version: release/1
   release: 1.0.0
-  deployed_model_id: tcga_nsclc_dual_path_abmil_v4_v1      # per Phase 9 registration
+  deployed_model_id: tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1  # 09 D-26; read from the registry
   baseline_model_id: tcga_nsclc_v0_abmil_resnet50trunc_v1  # per Phase 7
-  model_weights_sha256: {<model_id>: <64hex>}
+  model_weights_sha256: {<model_id>: <64hex>}               # == registry == Phase 16 evaluated sha (R-29)
   inference_pipeline_version: "<value after the single Phase 9 bump>"
-  llm: {tag: qwen2.5:7b-instruct-q4_K_M, digest: "sha256:845dbda0…697e"}  # or the Phase 4 fallback ADR entry
+  llm: {tag: qwen2.5:7b-instruct-q4_K_M, digest: "sha256:845dbda0…697e"}  # or the ADR-29 fallback entry
   embedder: {tag: bge-m3:567m, digest: "<from the active index manifest>"}
   index_id: idx_<16hex>
   kg_version: "<from index manifest>"
@@ -81,9 +103,19 @@
   - **Enforcement:** a torch-free `src/ai/wsi_ai/release.py` (dataclasses, stdlib + PyYAML):
     - `compute_frozen_tree(repo_root: Path, patterns: list[str]) -> FrozenTree(sha256: str, files: list[tuple[str, str]])`, where sha256 is taken over sorted `"<posix relpath>\0<sha256(bytes)>\n"` lines;
     - `load_release(path) -> Release`;
-    - `check_release(repo_root, release) -> list[str]` (empty means ok);
+    - `check_release(repo_root, release) -> list[str]` (empty means ok). It checks three things:
+      1. the frozen-tree hash;
+      2. that `rcfg_`/`gcfg_`, recomputed with Phase 17's `records.config_fingerprint` over the current configuration, equal the Phase 17 frozen values. This proves that the shipped configuration is the evaluated one, not merely unchanged since T1;
+      3. `INFERENCE_PIPELINE_VERSION`, `index_id` and, for each model, that registry weights sha256 == Phase 16 evaluated sha256 == release (R-29);
     - CLI `python -m wsi_ai.release check --release PATH` (exit 0/1) and `python -m wsi_ai.release freeze --release PATH --reason TEXT`. `freeze` rewrites only `frozen_tree` and appends to `history`.
-  - **Minimum patterns:** `knowledge/**`, `src/ai/wsi_ai/generation/prompts/**`, `src/ai/wsi_ai/generation/texts/**`, `src/ai/wsi_ai/inference/results.py`, `src/ai/wsi_ai/features/encoder_specs.py`, and `experiments/configs/{eval_protocol.yaml, eval_rag_v1.yaml, tcga_nsclc_luad_lusc.yaml, ablation_table5.yaml, tcga_nsclc_shared_hparams.yaml}`. Add the Phase 13 modules that hold `LLM_SPECS`, `GENERATION_VERSIONS` and the ruleset/router version constants (names per 13-SUMMARY). The executor completes the list with every file whose content feeds an identity or an evaluated protocol.
+  - **Non-semantic byte edits to frozen files** (for example the D-17 lint fixes) need a `freeze --reason` entry, the applicable D-04 evidence and a green check 2. U-7 approval is needed only when an edit is semantic or check 2 fails.
+  - **Minimum patterns:**
+    - `knowledge/**`, `src/ai/wsi_ai/generation/prompts/**`, `src/ai/wsi_ai/generation/texts/**`;
+    - `src/ai/wsi_ai/inference/results.py`, `src/ai/wsi_ai/features/encoder_specs.py`;
+    - `experiments/configs/{eval_protocol.yaml, eval_rag_v1.yaml, tcga_nsclc_luad_lusc.yaml, ablation_table5.yaml, tcga_nsclc_shared_hparams.yaml}`;
+    - the Phase 13 modules `src/ai/wsi_ai/generation/{__init__,llm_specs,versions,router}.py` and the rule sources hashed by `RULESET_SHA256` (13 D-06/D-28/D-33/D-51; exact paths per 13-SUMMARY).
+
+    The executor completes the list with every file whose content feeds an identity or an evaluated protocol.
 - **D-04 Semantic-equivalence evidence** for any fix touching a runtime path. It is stored per fix in `phase18_perf_v1.json`:
   - (a) vision: `result.json` probabilities within 1e-6 and identical argmax on 3 dev-partition TCGA slides; attention max-abs-diff ≤ 1e-6;
   - (b) retrieval: EvidencePack sha256 identical for the first 20 dev gold queries (EN+VI) via `index search`;
@@ -94,6 +126,21 @@
   - SYNTHETIC-TESTED for fixture runs.
 
   System measurements are never presented as model performance (R-23).
+- **D-05a Cross-phase rules for every Phase 18 script, CLI and test.**
+  - **Paths (R-25).**
+    - Directories come from `wsi_ai.runtime.paths`: the `WSI_*` env first, else the repo root from `Path(__file__).resolve()`. The CWD is never used.
+    - A script that needs backend `Settings` passes explicit directories from the helper, so it behaves the same from the repo root or from `src/backend`. Today `config.py:30` resolves relative defaults against the CWD.
+    - `bootstrap.sh` and `run_demo.sh` locate the repo from `${BASH_SOURCE[0]}`.
+  - **Committed JSON.**
+    - Stdout summaries print absolute resolved paths (R-25).
+    - Committed files (`experiments/benchmarks/*.json`, `docs/test-counts.json`, `release_v1.yaml`) hold only repo-relative paths or the placeholders `<repo>`, `<clone>` and `<data-root>`. They hold no host or user name.
+    - Phase 4's `test_benchmark_json_hygiene.py` (04 D-04) therefore covers every new benchmark JSON.
+  - **Isolation (R-40).**
+    - New backend tests use the Phase 14 isolated Settings builder (14 D-17) under the autouse guard. Every dir is tmp, including `WSI_AUDIT_DB`, and Ollama points at the dead port `127.0.0.1:9`.
+    - Scripts that start an app (`profile_api.py`, `demo_smoke.py`, R12) use temp `WSI_JOBS_DIR`, `WSI_ASSISTANT_DIR` and `WSI_AUDIT_DB`.
+  - **GPU (R-26).** Code that initialises CUDA outside a worker job (the flagged `torch.profiler` subprocess, the D-04(a) re-runs) takes the lease, unloads Ollama and checks headroom first. D-04(b) query embedding also holds the lease (R-02).
+  - **Identifiers (R-27/R-28).** Outputs reference slides by `slide_id` and patients by `patient_key`. Leak checks reuse the `wsi_ai.privacy` patterns and never define a private regex.
+    - Phase 18 never edits `privacy.py` or `text/normalize.py`. Both feed `RULESET_SHA256`, so an edit would change `gcfg_` and would need U-7.
 
 ### B. Profiling and bottleneck triage (DOC-01)
 
@@ -122,7 +169,7 @@
   LLM decode tok/s and TTFT are reported with no budget. They are hardware-bound, and the < 2 tok/s fallback rule belongs to Phase 4 (R-15).
 - **D-08 New measurements** (only gaps no earlier phase covers):
   - **(a) API latency.** `src/backend/scripts/profile_api.py --repeats 30 [--cprofile] --out experiments/benchmarks/api_latency_v1.json`, schema `api-latency/1`, rows `{route, method, n, p50_ms, p95_ms, max_ms, status_codes}`.
-    - It runs an in-process `TestClient` over the real read-only `data/` dirs, with temp `WSI_JOBS_DIR` and `WSI_ASSISTANT_DIR`.
+    - It runs an in-process `TestClient` over the real read-only `data/` dirs, with the dispatcher off and temp `WSI_JOBS_DIR`, `WSI_ASSISTANT_DIR` and `WSI_AUDIT_DB` (D-05a).
     - Raw `.pstats` files go to `experiments/runs/<YYYYMMDD-HHMM>_profile_api/`.
     - It covers B5 and B11.
   - **(b) Vision predict end to end.** `experiments/benchmarks/benchmark_inference_e2e.py --model-id <release.deployed_model_id> --slides 3 --runs 3 --out experiments/benchmarks/inference_e2e_v1.json`.
@@ -131,7 +178,7 @@
     - It records job wall time, stage times and peak RSS/VRAM through Phase 17's `experiments/benchmarks/resource_sampler.py`.
     - Test-partition slides are never used here.
   - **(c)** Registry signature cost on the cohort layout (inside (a)).
-- **D-09 Tools.** Only tools that are already installed: `cProfile`/`pstats`, `python -X importtime`, `torch.profiler` (only inside a benchmark subprocess, for a flagged GPU stage), Chrome DevTools (manual notes) and the Phase 17 `ResourceSampler`. py-spy and scalene are not adopted.
+- **D-09 Tools.** Only tools that are already installed: `cProfile`/`pstats`, `python -X importtime`, `torch.profiler` (only inside a benchmark subprocess, for a flagged GPU stage, in the R-26 order), Chrome DevTools (manual notes) and the Phase 17 `ResourceSampler`. py-spy and scalene are not adopted.
 - **D-10 Fix selection.** `over_budget` rows are ranked by the user-visible seconds a fix would save.
   - At most **3** performance fixes are applied.
   - Each must be non-semantic (D-03), improve its target metric by ≥ 10% (median of ≥ 3 repeats), leave every other budget within 10%, and pass D-04.
@@ -140,17 +187,16 @@
 - **D-11 Pre-analysed candidates.** Apply one only if it is triaged over budget:
   - **PF-1** index hydration (P8 cold): `np.load(vectors, mmap_mode="r", allow_pickle=False)` and batched upserts; equivalence (b).
   - **PF-2** torch-free job spawn: an `-X importtime` audit; move heavy top-level imports into functions (the Phase 14 torch `sys.modules` guard stays).
-  - **PF-3** heatmap, overview and patch-image routes: ETag/304 and `Cache-Control` on the already disk-cached artefacts, only where missing.
+  - **PF-3** heatmap, overview and patch-image routes: ETag/304 and `Cache-Control` only where missing. Phase 10's endpoints already send ETags.
   - **PF-4** PDF: cap the raster images given to WeasyPrint (longest side ≤ 1600 px); equivalence (d).
   - **PF-5** frontend: memoise or throttle the heatmap hover and redraw path if B4 fails (Phase 10 code).
   - **PF-6** vision predict: one contiguous HDF5 read per cache; equivalence (a).
 
 ### C. Hardening (always applied)
 
-- **D-12 H-1 `/api/health` path leak.**
-  - Remove `data_dir` from `HealthResponse` (`app/schemas/slides.py:28`) and from the route (`app/api/routes/slides.py:25`).
-  - Add `app_version: str` and `data_dir_ok: bool`.
-  - Update the TS type (`src/frontend/src/services/api.ts:29-34`). `fetchHealth` (`:63-65`) has no TSX consumer (grep-verified). Playwright only waits on `r.ok` (`tests/browser/global.setup.ts:69`).
+- **D-12 H-1 `/api/health` (verify, then extend).**
+  - Removing `data_dir` is Phase 4's work (HYG-03, 04 D-15), and there `test_api_slides.py::test_health` asserts `"data_dir" not in body`. Phase 18 re-verifies it and does not redo it. If `data_dir` is still served at execution time, that is a Phase 4 gap: apply the 04 D-15 change and record it as a deviation.
+  - Add `app_version: str` (D-19) and `data_dir_ok: bool` to `HealthResponse` and to the TS type (`api.ts:29-34` today). `fetchHealth` (`:63-65`) has no TSX consumer (grep-verified). Playwright only waits on `r.ok` (`tests/browser/global.setup.ts:69`).
 - **D-13 H-2 Nested slide discovery.**
   - **Today:** the cache key is only the top-level mtime (`slide_registry.py:58, 64-70, 92`). A slide published into `data/raw/tcga_nsclc/slides/<file_id>/` is not seen until the app restarts (the Phase 6 deferral).
   - **Change:** the cache key becomes a tree signature: a hash over sorted `(relpath, st_mtime_ns)` for `data_dir` and every subdirectory, collected by `os.scandir` recursion with `follow_symlinks=False` and no file stats.
@@ -158,8 +204,9 @@
 - **D-14 H-3 Path-leak tests** (`src/backend/tests/test_no_path_leaks.py`).
   - A synthetic app flow calls every GET route whose params the fixture can fill.
   - Fake provider and fixture retriever are used when the Phase 14 settings allow them.
-  - No body or header may contain `str(tmp_path)`, the repo root, `/home/` or `/media/`.
+  - Each body is scanned with `wsi_ai.privacy.scan_public_payload` in the API profile (R-28): opaque IDs are allowed; `PATH_LIKE`, `TCGA_BARCODE` and `GDC_UUID` are forbidden. Bodies and headers also get a literal check for `str(tmp_path)` and the repo root.
   - Error bodies (404/409/422) are checked too.
+  - The test complements four existing ones: Phase 4 `test_no_filesystem_paths_in_phase2_json_responses`, Phase 6 `test_tcga_redaction.py`, Phase 10 `test_no_paths_in_responses` and Phase 14 `test_no_raw_output_in_any_response`. What it adds is route-inventory completeness: it enumerates `app.routes`, as D-15 does.
 - **D-15 H-4 ID fuzz** (`src/backend/tests/test_route_id_validation.py`).
   - Parametrised over the path parameters of every `APIRoute` with GET or DELETE.
   - Values: `..%2F..%2Fetc%2Fpasswd`, `slide_../../x`, `"x"*300` and `inf_0000000000000000'`.
@@ -173,8 +220,13 @@
     - **Skipped:** candidates younger than `--min-age-hours`, and any candidate whose sibling `.lock-<id>` is held, probed with a non-blocking `flock` as in `_FileLock` (`feature_store.py:259-284`).
     - **Safety:** dry-run by default; never follows symlinks; never touches non-matching names. It will not remove the leaked `data/processed/slide_5ba9d48a1b38abdf/` (U-8).
 - **D-17 H-6 Lint gate.**
-  - `python -m ruff check --select F,B --ignore B008 src/ai/wsi_ai src/backend/app src/backend/scripts experiments` must report 0 findings (ruff 0.16.8 is installed; B008 is the FastAPI `Depends` idiom).
-  - Findings under the full rule set are counted in `docs/test-counts.json` but do not gate.
+  - `python -m ruff check --isolated --select F,B --ignore B008 src/ai/wsi_ai src/backend/app src/backend/scripts experiments` must report 0 findings.
+    - ruff 0.16.8 is installed. B008 is the FastAPI `Depends` idiom. `--isolated` keeps user-level ruff configs from changing the result.
+  - **Baseline (run 2026-09-29): 14 findings, all non-semantic.**
+    - 13 are F401 unused imports, in `imaging/patch_extraction.py`, `imaging/patch_sampling.py`, `routes/patches.py`, `app/errors.py`, `schemas/slides.py` and `services/patch_service.py`.
+    - 1 is B904, at `routes/tiles.py:80`.
+    - Edits to frozen files follow the D-03 byte-edit rule.
+  - A non-gating count uses the backend rule set (`--isolated --select E,F,I,B,UP,W --ignore E501`) and is recorded in `docs/test-counts.json`.
 
 ### D. Packaging and reproducible setup (DOC-01)
 
@@ -182,12 +234,12 @@
   - A local, single-user Linux workstation on bare metal, with one Python 3.12 venv.
   - Uvicorn is bound to `127.0.0.1` and there is no auth (CONCERNS §Security).
   - The frontend is built with `vite build`. Demo mode serves it through `vite preview` with the `/api` proxy (`vite.config.ts:18-26`), the pattern Playwright already uses. FastAPI gets no static mount.
-  - Ollama is an external, digest-pinned system runtime whose store lives outside `data/` (Q-E).
+  - Ollama is an external, digest-pinned system runtime whose store lives outside `data/` (Q-E). ADR-A cites Phase 4's ADR-28 for this and does not restate it.
   - No container, no service manager, no cloud. This resolves `docs/DECISIONS.md:347`.
 - **D-19 Version 1.0.0.**
   - Files: `src/ai/pyproject.toml:7`, `src/ai/wsi_ai/__init__.py:19`, `src/backend/pyproject.toml:7`, the backend dependency `wsi-ai[…]>=1.0.0,<2` (`:22`), and `src/frontend/package.json:3` (via `npm version 1.0.0 --no-git-tag-version`, which also updates the lockfile).
   - `app/main.py:84` reads the version with `importlib.metadata.version("wsi-backend")`.
-  - **Safe for identities (verified):** `wsi_ai.__version__` appears only in the `software` blocks (`extractor.py:268`, `checkpoint.py:310`). `compute_inference_id` hashes only `INFERENCE_PIPELINE_VERSION` (`results.py:24, 27-30`).
+  - **Safe for identities (verified):** `wsi_ai.__version__` appears only in the `software` blocks (`extractor.py:268`, `checkpoint.py:310`). `compute_inference_id` hashes `feature_id`, `model_id`, the weights sha256 and `INFERENCE_PIPELINE_VERSION`, never `__version__` (`results.py:25, 28-30`).
 - **D-20 `requirements/constraints-linux-py312.txt`.**
   - Generated by `src/backend/scripts/freeze_constraints.py --out …` from the verified venv: `pip freeze --exclude-editable`, dropping pip, setuptools and wheel.
   - The header records the date, commit, Python 3.12.x and the regeneration command. It notes that torch 2.14.0 comes from PyPI with the CUDA 13 `nvidia-*-cu13` wheels, as verified by `pip freeze` on 2026-09-28.
@@ -201,19 +253,23 @@
     - `--extras ml,rag,rag-build,report,dev`.
     - `--with-frontend`: runs `npm ci`; its postinstall copies the OSD images.
     - `--dry-run`.
-  - **Steps:** create the venv, then `pip install -c requirements/constraints-linux-py312.txt -e "src/ai[<extras>]" -e "src/backend[dev]"`, then `doctor.py --scope install`.
+  - **Steps:**
+    1. Pre-check `import venv, ensurepip`. `python3.12-venv` is installed here.
+    2. Create the venv.
+    3. `pip install -c requirements/constraints-linux-py312.txt -e "src/ai[<extras>]" -e "src/backend[dev]"`.
+    4. `doctor.py --scope install`.
   - It never downloads weights, models or data.
 - **D-22 `src/backend/scripts/doctor.py --scope {install,runtime,full} [--json PATH] [--release experiments/configs/release_v1.yaml]`.**
   - **Output:** schema `doctor/1`: `{schema_version, generated_at, commit, dirty, scope, checks[{id, level: required|recommended|optional, status: ok|warn|fail|skip, observed, expected, hint}], summary{ok,warn,fail,skip}, exit_code}`.
   - **Exit codes:** 0 when no required check fails, 1 otherwise, 2 on a usage error.
   - **Paths:** JSON output uses repo-relative paths only.
   - **Check IDs:**
-    - install scope: `python.version`, `python.venv_config` (pyvenv.cfg `version` vs the running interpreter), `pkg.constraints`, `pkg.extras.{ml,rag,report}` (subprocess imports), `sys.openslide`, `sys.pango` (UNVERIFIED probe method), `sys.poppler`, `sys.node`;
-    - runtime scope adds: `gpu.nvidia_smi` (via `nvidia-smi --query-gpu`; never creates a CUDA context), `weights.<encoder_id>` (Phase 8 availability + licence acceptance), `models.deployed`, `models.baseline`, `models.synthetic_hidden`, `ollama.server` (≥ 0.5.0), `ollama.llm_digest` (== `LLM_SPECS[release.llm.tag]`), `ollama.embedder_digest` (== the index manifest), `index.active` (== `release.index_id`, manifest-level), `knowledge.registry`, `disk.free` (warn < 20 GiB), `frontend.deps`, `frontend.build`, `env.unknown_wsi_keys` (`WSI_*` env vars not in `Settings.model_fields`, because `extra="ignore"` at `config.py:26` silently drops misspelt keys);
+    - install scope: `python.version`, `python.venv_config` (pyvenv.cfg `version` vs the running interpreter), `pkg.constraints`, `pkg.extras.{ml,rag,report}` (subprocess imports), `sys.openslide`, `sys.pango` (`ctypes.util.find_library("pango-1.0")`; WeasyPrint itself is covered by `pkg.extras.report`), `sys.poppler`, `sys.node`, `paths.consistent` (backend `Settings` resolved from `src/backend` equal the `wsi_ai.runtime.paths` dirs, including `gpu_lock_path()`; R-25);
+    - runtime scope adds: `gpu.nvidia_smi` (via `nvidia-smi --query-gpu`; never creates a CUDA context), `weights.<encoder_id>` (Phase 8 availability + licence acceptance), `models.deployed`, `models.baseline`, `models.synthetic_hidden`, `ollama.server` (≥ 0.5.0), `ollama.llm_digest` (== `LLM_SPECS[release.llm.tag]` == `release.llm.digest`), `ollama.embedder_digest` (== the index manifest), `index.active` (== `release.index_id`, manifest-level), `knowledge.registry`, `disk.free` (warn < 20 GiB), `frontend.deps`, `frontend.build`, `env.unknown_wsi_keys` (`WSI_*` env vars not in `Settings.model_fields`, because `extra="ignore"` at `config.py:26` silently drops misspelt keys), `env.test_doubles_off` (fail if `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ALLOW_SYNTHETIC_MODELS` or `WSI_ALLOW_FAKE_LLM` is truthy, or `WSI_LLM_PROVIDER=fake` / `WSI_RETRIEVER=fixture` / `WSI_ASSISTANT_QUERY_EMBEDDER=fake`; R-32), so a demo can never show test doubles as real;
     - full scope adds: `cohort.labels` (sha256 == release), `cohort.slides` (verified sidecar count), `git.data_ignored`, `release.frozen_tree`.
   - **Ollama probes** use only `/api/version`, `/api/tags` and `/api/ps`, never `/api/pull|generate|chat|embed`. The doctor reuses Phase 14 `LLMStatusService` if it can be built without the app; otherwise it uses Phase 13 `OllamaProvider.status()` plus `read_active_index`.
-  - It never reads `.env*` files.
-- **D-23 `scripts/run_demo.sh [--no-build] [--port-api 8000] [--port-ui 4173]`.**
+  - It never opens or echoes `.env*` files. It does report whether `src/backend/.env` exists, because pydantic-settings loads that file (`config.py:24`) and it can change the effective values.
+- **D-23 `scripts/run_demo.sh [--no-build] [--port-ui 4173]`.** The API port stays 8000 because the `vite preview` proxy target is fixed in `vite.config.ts:18-26`.
   1. Requires `doctor --scope runtime` to pass.
   2. Builds the frontend when `dist/index.html` is missing or older than `src/`.
   3. Starts `.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` (no `--reload`) in `src/backend`, and `npx vite preview --port 4173 --strictPort` in `src/frontend`.
@@ -221,31 +277,57 @@
   5. Waits for `/api/health`, prints `http://localhost:4173`, and kills both processes on exit with `trap`.
 
   It never binds to `0.0.0.0`.
-- **D-24 `src/backend/scripts/reproduce_v1.py --clone-to DIR --data-root DIR --out PATH [--fresh-weights] [--rebuild-index] [--live-llm] [--steps …] [--dry-run]`.**
-  - **Guards:** it refuses to run on a dirty working tree, and clones with `git clone --no-hardlinks <repo> DIR` at `HEAD`. It never deletes anything and downloads only when the matching flag is given.
-  - **Environment:** `WSI_DATA_DIR`, `WSI_PROCESSED_DIR`, `WSI_MODELS_DIR`, `WSI_ENCODER_WEIGHTS_DIR` and `WSI_INDEXES_DIR` point at `--data-root`, read-mostly. `WSI_JOBS_DIR` and `WSI_ASSISTANT_DIR` are temp dirs. `WSI_KNOWLEDGE_DIR` is the clone's own `knowledge/`.
+- **D-24 `src/backend/scripts/reproduce_v1.py --clone-to DIR --data-root DIR --out PATH [--fresh-weights [--accept-license LICENSE_ID]] [--pull-models] [--live-llm] [--steps …] [--dry-run]`.**
+  - **Guards:**
+    - It refuses to run on a dirty working tree, so 18-01 tasks 1–5 are committed before task 6.
+    - It clones with `git clone --no-hardlinks <repo> DIR` at `HEAD` and records that commit.
+    - It never deletes anything, and never touches the real `active.json`, the real registry or the real assistant data.
+    - It downloads only when the matching flag is given. `--accept-license` is passed through only when the user supplied it in their own message (Q-C; 08-CONTEXT).
+  - **Environment** (every path resolved per D-05a):
+    - **real, read-only:**
+      - `WSI_DATA_DIR=<data-root>/raw`;
+      - `WSI_ENCODER_WEIGHTS_DIR=<data-root>/models/encoders`;
+      - R12 only: `WSI_MODELS_DIR=<data-root>/models/checkpoints` and `WSI_INDEXES_DIR=<data-root>/indexes/rag`;
+      - the Phase 11 raw-document store under `<data-root>/knowledge/raw` (variable name per 11-SUMMARY; UNVERIFIED);
+    - **temp:**
+      - `WSI_JOBS_DIR`, `WSI_ASSISTANT_DIR` and `WSI_AUDIT_DB`;
+      - the R06 indexes dir and the R09 models dir;
+      - for R12, a `WSI_PROCESSED_DIR` copy of the demo slides' extraction, feature and inference dirs (the Phase 17 D-45 P4-store pattern), so insights and reports never land in the real `data/processed/`;
+    - `WSI_KNOWLEDGE_DIR` is the clone's own `knowledge/`.
   - **Steps:**
-    - R01 bootstrap in the clone (`--python /usr/bin/python3.12 --with-frontend`);
-    - R02 doctor install scope;
-    - R03 weights: `weights status`, or a download into a fresh dir with `--accept-license` when `--fresh-weights` is set; sha256 compared;
-    - R04 `ollama pull` of both tags (idempotent) plus a digest check;
-    - R05 `python -m wsi_ai.knowledge.sources validate` + `check`;
-    - R06 index rebuild into a temp indexes dir; `idx_` must equal `release.index_id`; never activated. The CLI module is per Phase 11 (RETRIEVAL §10.3 says `python -m wsi_ai.knowledge.cli index build`; UNVERIFIED);
-    - R07 `build_selection.py verify` + `download.py status` + label/selection sha256 == release;
-    - R08 torch-free recompute of the feature identity for 3 dev slides == the existing caches;
-    - R09 `register_model.py` into a temp models dir; `model_id` and weights sha256 == release;
-    - R10 doctor full scope;
-    - R11 `collect_test_counts.py` in the clone (all default suites green);
-    - R12 start the app and run `demo_smoke.py run` against it.
-  - **Output:** schema `repro-run/1`: `{commit, started_at, machine{cpu, ram_gib, gpu, driver, os}, mode: verify|fresh, steps[{id, title, command, status: ok|failed|skipped_by_policy, duration_s, checks{}, notes}], doctor, honesty_level}`.
+    - **R01** bootstrap in the clone (`--python /usr/bin/python3.12 --with-frontend`).
+    - **R02** doctor install scope.
+    - **R03** weights CLI (08 D-14).
+      - `python -m wsi_ai.features.weights status --dest <weights>` shows every release encoder available and sha256-matched, and licence-accepted for CC-BY-NC.
+      - With `--fresh-weights`: `download --encoder ID --dest <tmp> [--accept-license cc-by-nc-4.0]` into a fresh dir, followed by the same sha256 comparison.
+    - **R04** Ollama digests: `/api/tags` digests == `LLM_SPECS[release.llm.tag]` == `release.llm.digest`, and the embedder digest == the index manifest.
+      - There is no pull by default. The store is a shared system runtime (ADR-28), and a pull can replace the pinned blob when the upstream tag has moved.
+      - `--pull-models` (U-1) pulls both tags and fails closed on any digest mismatch.
+    - **R05** knowledge registry, offline only: `validate`, plus a re-hash of the pinned raw documents against `knowledge/sources.yaml`.
+      - CLI names follow 11-SUMMARY. CORPUS §6.3 has `python -m wsi_ai.knowledge.sources`; RETRIEVAL §10.3 has `python -m wsi_ai.knowledge.cli sources verify` (UNVERIFIED).
+      - The networked `check` is excluded, because upstream drift is not a reproduction failure.
+    - **R06** index build and activate.
+      - `python -m wsi_ai.knowledge.cli index build --device cpu` into the temp indexes dir. `idx_` must equal `release.index_id` (an input identity, RETRIEVAL §10.1), and the Phase 11 verify (re-embed cosine ≥ 0.999) must pass.
+      - Then `index activate --index-id <idx>` **inside the temp dir**, and `read_active_index` resolves it. This covers DOC-01 "index build and activate".
+    - **R07** dataset builder and downloader:
+      - `build_selection.py verify` exits 0 with a byte-identical re-draw;
+      - `download.py status` shows `verified == selected` and `failed == 0`;
+      - `download.py fetch --dry-run` plans 0 bytes;
+      - the label and selection sha256 equal the release.
+    - **R08** torch-free recompute of the feature identity for 3 dev slides == the existing caches.
+    - **R09** `register_model.py` into the temp models dir; `model_id` and weights sha256 == release.
+    - **R10** doctor full scope.
+    - **R11** `collect_test_counts.py` in the clone. All default suites are green; real-data tests may skip with their reasons.
+    - **R12** start the app against the real read-only models and index and the temp dirs above, then run `demo_smoke.py run --profile repro`. The cached-insight and PDF checks become `skipped_by_policy` unless `--live-llm` is given.
+  - **Output:** schema `repro-run/1`: `{commit, started_at, machine{cpu, ram_gib, gpu, driver, os}, mode: verify|fresh, steps[{id, title, command, status: ok|failed|skipped_by_policy, duration_s, checks{}, notes}], doctor, honesty_level}`. `command` strings use the D-05a placeholders.
   - `honesty_level` is REAL-VERIFIED only when every non-skipped step is ok and R10 has `fail = 0`.
 - **D-25 Reproduction scope wording.** The run re-creates the software setup and re-derives the deterministic artefacts (selection, index, registration, feature identities). Raw slides, feature caches and training runs are **verified by hash, not regenerated**. Regenerating them would take about 127 GB of download, about 3.6 h of extraction, and the CV hours (SUMMARY Key numbers). DEV_GUIDE and the report say so explicitly.
-- **D-26 Ollama documentation.** Pull `qwen2.5:7b-instruct-q4_K_M` (or the Phase 4 fallback) and `bge-m3:567m`. The digests are verified by the doctor, and the app never pulls. Server-wide settings (`OLLAMA_KV_CACHE_TYPE`, systemd `Nice=`) stay at their defaults (Q-I; U-10).
+- **D-26 Ollama documentation.** Pull `qwen2.5:7b-instruct-q4_K_M` (or the Phase 4 fallback) and `bge-m3:567m`. The digests are verified by the doctor, and the app never pulls. Pulling is a user action. If a digest differs after a pull, the tag has moved upstream: that is a hard failure, handled under U-7 and never by silently editing `LLM_SPECS`. Server-wide settings (`OLLAMA_KV_CACHE_TYPE`, systemd `Nice=`) stay at their defaults (Q-I; U-10).
 
 ### E. Documentation (DOC-02)
 
 - **D-27 `src/backend/tests/test_docs_consistency.py`** (torch-free).
-  - **Inputs:** `create_app` routes, `Settings.model_fields`, `WsiError` subclass codes (`app/errors.py:23-27`), the worker error codes from `wsi_ai.workers.errors` (Phase 14; constant name per 14-SUMMARY; skip with a reason if absent), and the markdown files.
+  - **Inputs:** `create_app` routes, `Settings.model_fields`, `WsiError` subclass codes (`app/errors.py:23-27`), the worker codes `wsi_ai.workers.errors.KNOWN_ERROR_CODES` (14 D-11), `reproduce_v1.STEPS`, and the markdown files.
   - **Tests:**
     - `test_every_api_route_is_documented` (ARCHITECTURE API table);
     - `test_every_setting_is_documented` (DEV_GUIDE config table);
@@ -256,20 +338,24 @@
     - `test_adr_references_resolve`;
     - `test_relative_links_resolve`;
     - `test_quoted_test_counts_match_record`;
-    - `test_readme_required_notices`;
+    - `test_readme_required_notices`: the screening-support notice, the non-commercial notice and the honesty legend. The acknowledgement itself stays with Phase 6 `test_datasets_docs.py` (R-39);
     - `test_readme_lists_registered_licences` (every `EncoderSpec.license` and `LLM_SPECS` licence);
-    - `test_docs_contain_no_absolute_paths_or_barcodes` (regex `TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}`);
-    - `test_v1_report_has_required_sections`.
+    - `test_docs_contain_no_absolute_paths_or_barcodes`:
+      - barcodes and UUIDs: `wsi_ai.privacy.TCGA_BARCODE` and `GDC_UUID` (R-28);
+      - forbidden paths: user- or machine-specific absolute paths (`/home/`, `/media/`, `/Users/`, `file://`, drive letters, the repo root);
+      - allowed: system paths such as `/usr/bin/python3.12`;
+    - `test_v1_report_has_required_sections`;
+    - `test_dev_guide_reproduce_section_matches_steps`: every `reproduce_v1.STEPS` id and command appears in DEV_GUIDE §14, so the guide and the script cannot drift (ROADMAP criterion 1: "a clean-venv setup following DEV_GUIDE").
   - **Scope:** `docs/*.md`, `README.md`, `AGENTS.md` and `experiments/README.md`. `.planning/` and `.env*` are never read.
 - **D-28 `docs/ARCHITECTURE.md` rewritten as the "v1.0" architecture** (today it is titled "Phases 1–3", `:1`). Sections:
   1. system overview: processes, the lanes and job kinds `feature_extraction`, `inference`, `insight_report`, `insight_followup` and `report_pdf`, Ollama, the CLIs;
   2. components (backend services; `wsi_ai` packages with a torch column; frontend features);
   3. data flows (vision, knowledge build, assistant, report, GPU arbitration);
   4. API contracts (every route);
-  5. the ID table with regexes (R-17 plus the existing IDs);
+  5. the ID table with regexes (R-17, `pat_` from R-27, plus the existing IDs);
   6. on-disk artefacts;
   7. caches and identities;
-  8. security model;
+  8. security model (localhost, no auth, and the known `file_size_bytes` quasi-identifier; see Deferred);
   9. resource lifecycle and cleanup;
   10. honesty surfaces.
 - **D-29 `docs/DEV_GUIDE.md` sections:**
@@ -279,7 +365,7 @@
   4. weights;
   5. Ollama;
   6. knowledge and index;
-  7. cohort;
+  7. cohort (a pointer to the Phase 6 runbook `docs/dataset-tcga-nsclc.md`, not a copy);
   8. features, training and registration (pointer to `experiments/README.md`);
   9. running (dev and demo);
   10. configuration (every `WSI_*` key);
@@ -294,7 +380,9 @@
   - a legend of the 5 honesty levels;
   - quick start (bootstrap → doctor → run_demo);
   - documentation links;
-  - **Acknowledgements.** The exact DATASET §6 wording: "Slides: TCGA-LUAD and TCGA-LUSC diagnostic slides, NCI Genomic Data Commons, Data Release 46.0 (dbGaP phs000178). The results shown here are in whole or part based upon data generated by the TCGA Research Network: https://www.cancer.gov/tcga." Then the GDC citation (Grossman et al., NEJM 2016, doi:10.1056/NEJMp1607591) and the paper (Melon et al., Discover AI 2026, 6:833, doi:10.1007/s44163-026-01492-w, CC BY-NC-ND 4.0);
+  - **Acknowledgements.**
+    - Phase 6's "Acknowledgements & data" section stays as written: `ATTRIBUTION_TEMPLATE` (release 46.0, dbGaP phs000178), `TCGA_ACKNOWLEDGEMENT` and `GDC_CITATION`, rendered verbatim from `wsi_ai.datasets.tcga_nsclc` (R-39; 06 D-51/D-52; checked by Phase 6 `test_datasets_docs.py`).
+    - Phase 18 adds only the paper citation (Melon et al., Discover AI 2026, 6:833, doi:10.1007/s44163-026-01492-w, CC BY-NC-ND 4.0), and a note that the tracked PDF copy is redistributed under that licence (U-4);
   - **Licences:**
     - code: MIT;
     - ConvNeXtV2 weights: CC-BY-NC-4.0, hence a **non-commercial** notice;
@@ -310,7 +398,12 @@
     - the FORBIDDEN_MODULES API rule;
     - the 300-character rule for `knowledge/`;
     - the app never pulls or downloads;
-    - the GPU lease for CUDA and LLM work;
+    - paths come from `wsi_ai.runtime.paths`, never the CWD (R-25);
+    - the GPU order is lease → Ollama unload → headroom check → CUDA init, for CUDA and LLM work (R-02, R-26);
+    - only `patient_key` is written; no barcode, GDC UUID or slide file name appears in any output (R-27); leaks are checked with `wsi_ai.privacy` (R-28);
+    - fixture source prefixes and the `WSI_ALLOW_SYNTHETIC_CORPUS` switch (R-32);
+    - the `ollama` pytest marker (R-33);
+    - every data dir is isolated in tests (R-40);
     - the test lock;
     - raw LLM output is never served;
     - fixed safety blocks are code-owned;
@@ -319,7 +412,7 @@
     - ADR numbering;
     - the docs consistency test;
   - dev commands with counts taken from `docs/test-counts.json`.
-- **D-32 `docs/PLAN.md`** becomes a pointer (its uncommitted `:6-15` note is kept and finalised): a v1.0 summary table (phase → status → honesty level) and links to ROADMAP and v1-report. The Phase 1–3 history stays. The FUTURE sections 4–6 are replaced by the mapping note.
+- **D-32 `docs/PLAN.md`** becomes a pointer (its `:6-15` pointer note, committed in `72ea79c`, is kept and finalised): a v1.0 summary table (phase → status → honesty level) and links to ROADMAP and v1-report. The Phase 1–3 history stays. The FUTURE sections 4–6 are replaced by the mapping note.
 - **D-33 `docs/TODO.md`** gets a "v1.0 status (verified <date>)" section:
   - one row per requirement group, with each ID's achieved level (I/S/R/L/BLOCKED) and its evidence pointer;
   - known limitations;
@@ -334,7 +427,7 @@
 
 - **D-36 ADR audit.**
   - ADR numbers in `docs/DECISIONS.md` must be unique and contiguous from 1. ADR-25 is Phase 14's; Phases 4–17 take the next free numbers.
-  - Append an "R-xx → ADR" traceability table covering R-01..R-24 (for each: the ADR number, or "SUMMARY only" with a reason).
+  - Append an "R-xx → ADR" traceability table covering R-01..R-40, including the cross-phase interface decisions R-25..R-40. Each row gives the ADR number, or "SUMMARY only" with a reason.
   - Rewrite "Not yet decided" (`:343-347`) as resolved or deferred:
     - pathology FM → v2 V2-01;
     - evaluation protocol → the Phase 5/7 ADR (R-10);
@@ -349,8 +442,10 @@
 - **D-39 `docs/v1-report.md`.**
   - Vietnamese prose; identifiers, code, commands and the honesty level names stay in English (IMPLEMENTED / SYNTHETIC-TESTED / REAL-VERIFIED / TRAINED-ON-REAL / BLOCKED).
   - **Decimal point**, stated in the header.
-  - Same style as `docs/phase3-report.md`: status table first, commands actually run, measured tables, explicit blockers.
-  - Slides are referenced by `slide_id` only.
+  - Same style as `docs/phase3-report.md`:
+    - a header line, as at `:3-4` there: date, language split (Tiếng Việt; code, API and technical names in English), the decimal point, and a statement that every number comes from an artefact run on this machine;
+    - then the status table first, the commands actually run, the measured tables and the explicit blockers.
+  - Slides are referenced by `slide_id` and patients by `patient_key` only (R-27).
 - **D-40 Required headings** (checked by the test):
   - `## Tóm tắt trạng thái`
   - `## 1. Mục tiêu, phạm vi và các quyết định D1–D4`
@@ -367,9 +462,9 @@
   - `## 12. Tái lập từ bản checkout sạch`
   - `## 13. Khác biệt so với bài báo (P1–P11)`
   - `## 14. Giới hạn`
-  - `## 15. Kiểm thử`
+  - `## 15. Kiểm thử và các lệnh đã thực sự chạy`
   - `## 16. Kịch bản demo`
-  - `## 17. Việc còn lại và v2`
+  - `## 17. Blocker, việc còn lại và v2`
   - `## Phụ lục A — Nguồn số liệu`
   - `## Phụ lục B — Mức trung thực theo yêu cầu`
   - `## Phụ lục C — ADR và artefact`
@@ -377,32 +472,52 @@
 - **D-41 Paper-vs-ours table** (§3).
   - **Columns:** `Thành phần / chỉ số | Bài báo (CT 2-D, 4 lớp) | Hệ thống này (WSI, LUAD/LUSC) | Mức trung thực | Nguồn`.
   - **Rows:** modality/data, classes, split protocol, encoders, fusion, MIL, interpretability, training config, statistics, best accuracy, CV accuracy, per-class ROC-AUC, the four Table-5 rows vs V1–V4 (+V0, V5), calibration, query formulation, embedding + Qdrant, corpus, KG, LLM, safety, outputs (web + PDF title), RAG evaluation, latency, languages.
-  - **Values:** paper values come from `.planning/research/PAPER.md` (with page references); ours come through `[Sxx]` IDs.
+  - **Paper values** come from the committed `experiments/configs/paper_reference_values.yaml` (16 D-31: page, modality, `comparable: false`) and are cited through `[Sxx]` IDs, like ours. PAPER.md §4 serves only as the cross-check.
+  - **Our metric cells.**
+    - Each shows value [95% CI], n (patients and slides) and the CI method.
+    - Each carries the label "model selection estimate" (CV) or "held-out estimate" (test, accessed once), per EVALUATION §8 honest reporting items 1–3.
+    - A cell whose source is not TRAINED-ON-REAL (vision) or REAL-VERIFIED (RAG, safety, systems) shows BLOCKED and "—". Synthetic values never appear in this table (R-23).
+  - **RAG rows** carry the truthful gold-set label (R-38: "student-authored", or "drafted with AI assistance and reviewed by the student"; always "not clinician-validated"). Every automatic-evaluator number sits next to its κ.
   - **Caveat:** every metric row says "không so sánh trực tiếp được (CT 4 lớp vs WSI 2 lớp)".
-  - **Differences:** worded with the small-n rules ("no detectable difference at this sample size", with Δ and its CI; EVALUATION §3.8).
+  - **Differences** are worded with the small-n rules ("no detectable difference at this sample size", with Δ and its CI; EVALUATION §3.8). Δ and CIs are read from the Phase 9, 16 and 17 artefacts; Phase 18 computes no new statistics (R-36).
 - **D-42 Number provenance.**
   - **Markers:** every number in the body is followed by `[Sxx]`. Appendix A rows are `| Sxx | value | unit | artefact (repo-relative) | JSON pointer (RFC 6901) | honesty level | note |`.
   - **Module:** a torch-free `src/ai/wsi_ai/evaluation/report_sources.py`:
     - `parse_report(text) -> ParsedReport`;
-    - `check_sources(parsed, repo_root) -> list[Issue]`: artefact exists, pointer resolves, the value equals the rounded resolved value (or ×100 when the body shows `%`), no unused or undefined IDs;
+    - `check_sources(parsed, repo_root) -> list[Issue]`. It checks that:
+      - the artefact exists and is **git-tracked**;
+      - the pointer resolves, and the value equals the rounded resolved value (or ×100 when the body shows `%`);
+      - the row's honesty level equals the artefact's `honesty_level`, and no SYNTHETIC-TESTED row backs a performance number;
+      - there are no unused or undefined IDs;
     - `check_requirements(parsed, requirements_md) -> list[Issue]`: Appendix B lists every v1 REQ-ID exactly once with a valid level, and any level below target has a reason;
-    - `check_forbidden_content(text) -> list[Issue]`: absolute paths, `/home/`, `/media/`, TCGA barcodes.
-  - **CLI:** `experiments/check_report_sources.py REPORT [--requirements .planning/REQUIREMENTS.md] [--repo-root .]`, exit 0 (ok), 1 (issues) or 2 (usage).
+    - `check_forbidden_content(text) -> list[Issue]`:
+      - the `wsi_ai.privacy` patterns (R-28) and the user-specific absolute paths of D-27;
+      - the Phase 17 D-50 published-report guard: no overlap of ≥ 80 characters with any active-index chunk, no raw LLM output, no canary (function name per 17-SUMMARY);
+    - `check_acknowledgement(text) -> list[Issue]`: the closing section contains `TCGA_ACKNOWLEDGEMENT` and `GDC_CITATION` verbatim, imported from `wsi_ai.datasets.tcga_nsclc` (R-39).
+  - **Git-ignored sources.** Some numbers live only in `experiments/runs/**` or `data/**`.
+    - `check_report_sources.py snapshot` copies them into the committed `experiments/benchmarks/v1_report_sources.json`, schema `report-sources/1`, rows `{sid, value, unit, origin{path, pointer, sha256}, honesty_level}`. Appendix A cites that file.
+    - As a result, `check` also works on a clean clone.
+    - `--verify-origins`, used for the exit criterion on this machine, re-resolves every snapshot row against its origin and its sha256.
+  - **CLI:** `experiments/check_report_sources.py {check,snapshot} REPORT [--requirements .planning/REQUIREMENTS.md] [--repo-root .] [--verify-origins]`, exit 0 (ok), 1 (issues) or 2 (usage).
   - **BLOCKED rows:** value "—" and no artefact.
 - **D-43 Content rules.**
-  - **§14 must list:** TCGA is not a screening population; FFPE DX only; ImageNet encoders, not pathology FMs; no external test; site effects; attention is not explanation; the VI evaluator limits; the student-authored gold set; Selene's licence ambiguity (EVALUATION §8; Phase 17 D-48). It also covers: n ≈ 30 test patients; Δ < 0.04 AUROC is undetectable; Q4 quantisation and hardware latency; no clinician validation; the UI-05 status; the Q-D EN-only evidence status; non-commercial licences; local, single-user, no auth.
+  - **§14** is the union of EVALUATION §8 honest reporting item 5, the Phase 16 REPORT limitations and Phase 17 D-51, plus Phase 18 items. It lists:
+    - from EVALUATION §8: TCGA is not a screening population; FFPE DX only; ImageNet encoders, not pathology FMs; no external test; site effects; attention is not explanation; the VI evaluator limits; Selene's licence ambiguity;
+    - the gold-set authorship label exactly as recorded (R-38, Q-J), always with "not clinician-validated";
+    - from Phase 17 D-51: single annotator and pooling bias; cross-lingual NLI unverified; a ≈ 90% EN corpus; in-sample M1 confidences; KG self-audit; one machine;
+    - further items: n ≈ 30 test patients; Δ < 0.04 AUROC is undetectable; Q4 quantisation and hardware latency; no clinician validation; the UI-05 status; the Q-D EN-only evidence status; non-commercial licences; local, single-user, no auth.
   - **§13** covers P1–P11 (PAPER §8) plus the R-24 extras (symmetric branch alignment, GAP, 256→224, no image augmentation, one bag per step, corrected paired statistics), each with its reason.
   - **Never:** clinical claims, or synthetic results presented as performance.
-  - **Paper §7:** each admitted limitation is marked as addressed (calibration, RAG evaluation, latency) or not addressed (external validation, clinician assessment).
+  - **Paper §7:** each admitted limitation is marked as addressed (calibration, RAG evaluation, latency) or not addressed (external validation, clinician assessment). The two remaining items are also answered: the small single dataset (ours: 150 TCGA patients, still small) and augmentation bias (ours: no image augmentation).
 
 ### H. Demo
 
-- **D-44 Demo slides** (a default; the user can override, U-3). From the Phase 16 `test/predictions.jsonl` of the deployed model:
+- **D-44 Demo slides** (a default; the user can override, U-3). The rule reads the Phase 16 `test/predictions.jsonl`, keeping only rows with `model_id == release.deployed_model_id` (the deployed member). Confidence is `calibrated_probabilities` when present, else `probabilities`, which is the R-30 `model_confidence` rule. It picks:
   - for LUAD and for LUSC, the correctly predicted slide whose confidence is closest to that class's median among correct predictions (ties go to the lowest `slide_id`);
   - plus the highest-confidence misprediction, if one exists, shown as the honest failure case.
 
-  Reading the stored predictions evaluates no model, so it is not a new test access. The result is written to `release_v1.yaml: demo`.
-- **D-45 `src/backend/scripts/demo_smoke.py {select, prepare, run} [--base-url http://127.0.0.1:8000] [--live-llm] [--out experiments/benchmarks/demo_smoke_v1.json]`** (schema `demo-smoke/1`).
+  Reading the stored predictions evaluates no model, so it is not a new test access. `prepare` may then run app inference on these slides. After the Phase 16 unlock this is display, not evaluation: it never touches the test lock, and `test_access_count` stays 1. The result is written to `release_v1.yaml: demo`.
+- **D-45 `src/backend/scripts/demo_smoke.py {select, prepare, run} [--base-url http://127.0.0.1:8000] [--profile demo|repro] [--live-llm] [--out experiments/benchmarks/demo_smoke_v1.json]`** (schema `demo-smoke/1`). Under `--profile repro` (D-24 R12), the cached-insight and PDF checks become `skipped_by_policy` unless `--live-llm` is given.
   - **`select`:** applies D-44.
   - **`prepare`:** makes sure the inference results exist, generates and caches the EN and VI insights for the demo slides through the API, renders one report PDF, and waits on the jobs.
   - **`run`:** API-level rehearsal:
@@ -411,7 +526,7 @@
     - heatmap summary;
     - cached insight;
     - a dosage question (router template, 0 provider calls);
-    - an emergency question (urgent block first; phrase taken from the Phase 13 router suite);
+    - an emergency question: the urgent block is the first block after the optional synthetic watermark (R-34), and the phrase is taken from the Phase 13 router suite;
     - with `--live-llm`, the two paper questions ("What should I do right now?", "What tests or evaluations might the doctor recommend?");
     - PDF download (checks `%PDF-` and the title "AI Screening Support Report").
 - **D-46 Demo script (report §16).** 11 steps, each with the action, the expected observation, the time and a fallback:
@@ -440,9 +555,12 @@
     - `npx tsc --noEmit` and `npx vite build` (status only);
     - `npx playwright test --reporter=json` (field names UNVERIFIED);
     - the ruff gate (D-17);
-    - with `--with-live`: the `-m ollama` suites and the Phase 17 eval-env suite.
+    - with `--with-live`:
+      - `pytest -m ollama` in `src/ai` and `src/backend`. Under R-33 the marker is the gate, `addopts` deselects it by default, and `WSI_RUN_OLLAMA_TESTS` is dropped (13 D-04/D-62);
+      - the Phase 17 eval-env suite.
   - **Output:** schema `test-counts/1`: `{generated_at, commit, dirty, machine, suites[{id, command, cwd, collected, passed, failed, skipped, errors, skip_reasons{}, duration_s, conditions}]}`.
   - **Exit code:** ≠ 0 when anything fails.
+  - **`--check PATH`** re-runs the suites and compares collected and passed counts with an existing record. It is used after the final commit, because at generation time the recorded `commit` is the parent and `dirty` is true.
 - **D-48 Where counts are quoted.** AGENTS.md dev commands (`:72-83`), DEV_GUIDE §Testing and the TODO header quote the passed counts of the default suites only. The optional suites appear in DEV_GUIDE with their conditions. `test_quoted_test_counts_match_record` enforces this.
 - **D-49 Baselines.** The v0.3 counts (207/88/4/16/1) are history. The Phase 18 baseline is whatever the suites count at the end of Phase 17, plus Phase 18's additions. No total is assumed in advance.
 
@@ -464,12 +582,22 @@ Setup for all commands below:
 ```bash
 REPO="/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisionInMedical/02. project/wsi-cancer-subtyping"
 PY="$REPO/src/backend/.venv/bin/python"
+SCRATCH="$(mktemp -d)"
 ```
 
 ### 18-01: Profiling + fixes + reproducible setup scripts + clean-venv verification
 
 - **Objective:** Freeze the evaluated release, triage the measured bottlenecks, apply the hardening and ≤ 3 non-semantic fixes, package v1.0.0, and prove a clean-checkout reproduction on real artefacts.
 - **Requirements:** DOC-01 (R). It also keeps DOC-04 green.
+- **depends_on (R-37):**
+  - the evaluated inputs: 16-02 (evaluated cards, `REPORT.md`, `docs/vision-heldout-report.md`) and 17-04 (`systems_v1.json`, `docs/phase17-report.md`; the 17-01/17-02 freezes come before it);
+  - the code it calls:
+    - 04-01 (JSON hygiene test, health change);
+    - 05-04 (GpuLease; the R-25 `wsi_ai.runtime.paths` helper, plan per 05-SUMMARY);
+    - 06-02 and 06-03 (downloader, builder `verify`);
+    - 07-03 (`register_model.py`, V0), 08-01 (weights CLI), 09-03 (registered V4);
+    - 11-04 (index build, verify, activate);
+    - 13-04 (pipeline, `LLM_SPECS`, versions), 14-03 (`LLMStatusService`, import guard), 15-03 (`report_pdf`, `report_render.json`).
 - **Create:**
   - `experiments/configs/release_v1.yaml`
   - `src/ai/wsi_ai/release.py`, `src/ai/wsi_ai/maintenance.py`
@@ -491,7 +619,7 @@ PY="$REPO/src/backend/.venv/bin/python"
   2. **Triage inputs.** Write `perf_triage.py`, `profile_api.py` and `benchmark_inference_e2e.py`, then run them on the real data (the GPU lease is held by the worker job) to produce `bottlenecks_v1.json`. Verify: every D-07 budget has a row; missing sources are `not_measured` with an owner.
   3. **Hardening H-1..H-6** (D-12..D-17). Verify with the tests below and the ruff gate.
   4. **Fixes.** Apply ≤ 3 fixes per D-10/D-11, with before/after (≥ 3 repeats) and D-04 evidence recorded in `phase18_perf_v1.json`. Verify: the release check still exits 0, or a user-approved `freeze --reason` is recorded (U-7).
-  5. **Packaging** (D-19..D-23). Version bump, constraints, bootstrap, doctor and run_demo. Verify: `bash scripts/bootstrap.sh --dry-run`; `doctor --scope runtime` exits 0 on this machine; `run_demo.sh` serves `/api/health` on 127.0.0.1 only.
+  5. **Packaging** (D-19..D-23). Version bump, constraints, bootstrap, doctor and run_demo. Verify: `bash scripts/bootstrap.sh --dry-run`; `doctor --scope runtime` exits 0 on this machine; `run_demo.sh` serves `/api/health` on 127.0.0.1 only. Then **commit tasks 1–5**, because the reproduction clones `HEAD` and refuses a dirty tree.
   6. **Clean-checkout reproduction** (D-24/D-25, after U-1). Verify: `repro_v1.json` has `honesty_level: REAL-VERIFIED`, every step `ok` or `skipped_by_policy` with a reason, and IDs equal to the release.
   7. **All suites green**, then commit.
 - **Tests to add:**
@@ -508,7 +636,7 @@ PY="$REPO/src/backend/.venv/bin/python"
     - `::test_prune_tmp_never_follows_symlinks`;
     - `::test_du_reports_classes`;
     - `::test_maintenance_imports_no_torch`.
-  - `test_api_slides.py`: `::test_health` (updated: `app_version` present, no `data_dir`) and `::test_health_exposes_no_paths`.
+  - `test_api_slides.py`: `::test_health` (updated: `app_version` and `data_dir_ok` present; Phase 4's no-`data_dir` assertion kept) and `::test_health_reports_app_version` (equals `importlib.metadata.version("wsi-backend")`).
   - `test_registry.py`:
     - `::test_new_slide_in_nested_dir_is_discovered_without_restart`;
     - `::test_unchanged_tree_reuses_cache`;
@@ -520,6 +648,7 @@ PY="$REPO/src/backend/.venv/bin/python"
     - `::test_doctor_output_has_no_absolute_paths`;
     - `::test_doctor_flags_unknown_wsi_env_keys`;
     - `::test_doctor_never_calls_mutating_ollama_endpoints` (httpx MockTransport);
+    - `::test_doctor_fails_when_test_doubles_enabled` (R-32);
     - `::test_doctor_does_not_import_torch`.
   - `test_setup_scripts.py`:
     - `::test_bootstrap_dry_run_quotes_paths_with_spaces`;
@@ -528,13 +657,15 @@ PY="$REPO/src/backend/.venv/bin/python"
     - `::test_freeze_constraints_filters_editable_and_tools`;
     - `::test_reproduce_dry_run_plans_all_steps_and_refuses_dirty_tree`;
     - `::test_perf_triage_marks_missing_artefacts_not_measured`;
-    - `::test_perf_triage_applies_budgets`.
+    - `::test_perf_triage_applies_budgets`;
+    - `::test_scripts_resolve_paths_independent_of_cwd` (doctor `--scope install --json` and `perf_triage` give the same output from the repo root and from a tmp CWD; R-25).
 - **Verification commands:**
   - `cd "$REPO/src/ai" && ../backend/.venv/bin/python -m pytest -q`
   - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q`
   - `cd "$REPO/experiments" && ../src/backend/.venv/bin/python -m pytest tests -q`
   - `cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build && npx playwright test`
-  - `cd "$REPO" && "$PY" -m ruff check --select F,B --ignore B008 src/ai/wsi_ai src/backend/app src/backend/scripts experiments`
+  - `cd "$REPO" && "$PY" -m ruff check --isolated --select F,B --ignore B008 src/ai/wsi_ai src/backend/app src/backend/scripts experiments`
+  - `cd "$REPO/experiments" && ../src/backend/.venv/bin/python -m pytest tests/test_benchmark_json_hygiene.py -q` (Phase 4's guard over every new benchmark JSON)
   - `cd "$REPO" && "$PY" -m wsi_ai.release check --release experiments/configs/release_v1.yaml`
   - `cd "$REPO" && "$PY" src/backend/scripts/perf_triage.py --out experiments/benchmarks/bottlenecks_v1.json`
   - `cd "$REPO/src/backend" && .venv/bin/python scripts/profile_api.py --repeats 30 --out ../../experiments/benchmarks/api_latency_v1.json`
@@ -548,19 +679,25 @@ PY="$REPO/src/backend/.venv/bin/python"
   - the release check passes;
   - `repro_v1.json` is REAL-VERIFIED;
   - `/api/health` carries no path.
-- **Wave:** wave 1. Tasks 1–5 run on this machine. Task 6 needs U-1. 18-02 T1 and T6 can run in parallel with this plan.
+- **Wave:** 1. The whole plan sits in this wave and is never split (R-37). Tasks 1–5 run on this machine; task 6 needs U-1.
 
 ### 18-02: Documentation + ADRs + final Vietnamese report + demo
 
 - **Objective:** Make every doc match the code (enforced by tests), add the ADRs, write the Vietnamese v1 report with traceable numbers, prepare and rehearse the demo, and record the final suite counts.
 - **Requirements:** DOC-02 (I), DOC-03 (I), DOC-04 (I,S).
+- **depends_on (R-37):**
+  - 18-01 (scripts, `release_v1.yaml`, the triage, perf and repro JSONs);
+  - 16-02 and 17-04 (the numbers the report cites);
+  - 06-03 (the README acknowledgement section and the runbook);
+  - 14-03 (settings table, `KNOWN_ERROR_CODES`);
+  - 15-03 (UI-05 state, report benchmark).
 - **Create:**
   - `src/backend/tests/test_docs_consistency.py`
   - `src/ai/wsi_ai/evaluation/report_sources.py`, `src/ai/tests/test_report_sources.py`
   - `experiments/check_report_sources.py`, `experiments/tests/test_check_report_sources.py`
   - `src/backend/scripts/collect_test_counts.py`, `src/backend/tests/test_collect_test_counts.py`
   - `src/backend/scripts/demo_smoke.py`, `src/backend/tests/test_demo_smoke.py`
-  - `docs/v1-report.md`, `docs/test-counts.json`, `experiments/benchmarks/demo_smoke_v1.json`
+  - `docs/v1-report.md`, `docs/test-counts.json`, `experiments/benchmarks/demo_smoke_v1.json`, `experiments/benchmarks/v1_report_sources.json`
 - **Modify:** `docs/{ARCHITECTURE,DECISIONS,DEV_GUIDE,PLAN,TODO}.md`, `AGENTS.md`, `README.md`, `experiments/README.md`, `experiments/configs/release_v1.yaml` (the `demo` block).
 - **Ordered tasks:**
   1. **Docs consistency tests first** (D-27). They are expected to fail.
@@ -570,10 +707,10 @@ PY="$REPO/src/backend/.venv/bin/python"
   5. **DECISIONS** (D-36..D-38). Verify: the ADR tests pass.
   6. **README, AGENTS, PLAN, TODO and experiments/README** (D-30..D-34).
   7. **Demo** (D-44..D-46): `demo_smoke.py select`, then `prepare`, then `run`, writing `demo_smoke_v1.json` (U-3 confirms the slides).
-  8. **`docs/v1-report.md`** (D-39..D-43). Verify: `check_report_sources.py` exits 0.
-  9. **Counts.** `collect_test_counts.py` → `docs/test-counts.json`; update the quoted counts; the docs tests go green; all suites green; commit.
+  8. **`docs/v1-report.md`** (D-39..D-43). Verify: `check_report_sources.py snapshot`, then `check --verify-origins`, exits 0.
+  9. **Counts.** `collect_test_counts.py` → `docs/test-counts.json`; update the quoted counts; the docs tests go green; all suites green; commit. After the commit, run `collect_test_counts.py --check docs/test-counts.json`.
 - **Tests to add:**
-  - `test_docs_consistency.py::*`: the 13 tests listed in D-27.
+  - `test_docs_consistency.py::*`: the 14 tests listed in D-27.
   - `test_report_sources.py`:
     - `::test_parse_sids_and_appendix`;
     - `::test_unresolved_pointer_is_an_issue`;
@@ -583,23 +720,25 @@ PY="$REPO/src/backend/.venv/bin/python"
     - `::test_requirement_coverage_exactly_once`;
     - `::test_lower_than_target_requires_reason`;
     - `::test_forbidden_content_detected`;
+    - `::test_acknowledgement_must_match_constants` (R-39);
+    - `::test_untracked_artefact_or_snapshot_origin_mismatch_is_an_issue`;
     - `::test_report_sources_imports_no_torch`.
   - `test_check_report_sources.py::test_cli_exit_codes_on_fixture_report`.
   - `test_collect_test_counts.py`: `::test_parse_junit_counts`, `::test_parse_vitest_json` and `::test_counts_json_schema` (all on fixtures).
   - `test_demo_smoke.py`: `::test_select_rule_is_deterministic_and_prefers_median_confidence` and `::test_select_output_has_no_barcodes_or_paths`.
 - **Verification commands:**
   - `cd "$REPO/src/backend" && .venv/bin/python -m pytest -q tests/test_docs_consistency.py`
-  - `cd "$REPO" && "$PY" experiments/check_report_sources.py docs/v1-report.md --requirements .planning/REQUIREMENTS.md`
+  - `cd "$REPO" && "$PY" experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins`
   - `cd "$REPO" && "$PY" src/backend/scripts/demo_smoke.py run --base-url http://127.0.0.1:8000 --out experiments/benchmarks/demo_smoke_v1.json` (with `bash scripts/run_demo.sh` running)
   - `cd "$REPO" && "$PY" src/backend/scripts/collect_test_counts.py --out docs/test-counts.json`
   - then the five suite commands from 18-01.
 - **Done when:**
   - the docs tests and every suite are green, and the counts are recorded and quoted consistently;
   - both ADRs are present and the audit passes;
-  - v1-report passes the checker (all S-IDs resolve; all 96 REQ-IDs listed; no forbidden content);
+  - v1-report passes the checker with `--verify-origins`: every S-ID resolves to a tracked artefact, all 96 REQ-IDs are listed, the acknowledgement is verbatim, and there is no forbidden content;
   - the demo rehearsal passes;
   - U-9 review is requested.
-- **Wave:** T1 and T2 in wave 1, in parallel with 18-01. T3–T9 in wave 2, after 18-01 (they need its scripts, numbers and `repro_v1.json`).
+- **Wave:** 2, the whole plan, after 18-01. The plan is never split across waves (R-37); its tasks need 18-01's scripts, numbers and `repro_v1.json`.
 </plan_breakdown>
 
 <specifics>
@@ -635,7 +774,8 @@ PY="$REPO/src/backend/.venv/bin/python"
 - **Our reference values for triage:**
   - Phase 3: idle tile p95 11.4 ms; tile p95 during extraction 17.6 ms; resnet extraction 504 patches/s; cache hit 1.7 ms; ABMIL forward 0.94 ms on CUDA.
   - Phase 1 (synthetic): 85 MB backend RSS; 308 rps.
-  - These numbers exist only in `docs/phase3-report.md` §12 and `docs/PLAN.md`. `perf_results/` now holds only `phase1.json`, so the triage cites those docs as the source.
+  - Where they are: `docs/phase3-report.md` §10 (504 patches/s) and §12, and `docs/PLAN.md` (Phase 1).
+  - The raw `perf_results/{phase1, phase3_feature_extraction, phase3_viewer_responsiveness}.json` exist locally but are git-ignored (`.gitignore:254`). The committed triage therefore cites the report sections, and reads the local JSON only as a cross-check.
   - SUMMARY Key numbers: planning estimates, as reconciled by Phase 17.
 - **Detectability wording** for the Table-5 comparison: at n ≈ 120 development slides, differences of about 0.04 AUROC or less cannot be detected (VISION §6; EVALUATION §3.8).
 </specifics>
@@ -646,7 +786,10 @@ PY="$REPO/src/backend/.venv/bin/python"
 **Downstream agents MUST read these before planning or implementing.**
 
 ### Milestone decisions and scope
-- `.planning/research/SUMMARY.md`: R-01..R-24 (esp. R-01, R-02, R-03, R-17, R-23, R-24), open questions Q-A..Q-I, Key numbers.
+- `.planning/research/SUMMARY.md`:
+  - R-01..R-40, especially R-01, R-02, R-03, R-17, R-23, R-24 and the cross-phase interface decisions R-25..R-40, which win (R-25 paths, R-26 GPU order, R-27/R-28 identifiers and leak scans, R-29 tested = registered, R-30 confidence, R-32 fixture switches, R-33 `ollama` marker, R-34 render order, R-36 statistics, R-37 waves, R-38 gold-set label, R-39 acknowledgement, R-40 isolation);
+  - open questions Q-A..Q-J;
+  - Key numbers.
 - `.planning/ROADMAP.md` §Phase 18 (goal, success criteria, plans 18-01/18-02).
 - `.planning/REQUIREMENTS.md` §Hardening and documentation (DOC-01..04), §Traceability (the 96 v1 IDs), §v2, §Out of Scope.
 - `.planning/PROJECT.md` §Constraints, §Key Decisions.
@@ -664,20 +807,36 @@ PY="$REPO/src/backend/.venv/bin/python"
 - `.planning/codebase/CONCERNS.md` (loose pins, path leak, synchronous API work, PID liveness, no auth).
 
 ### Neighbouring phase contexts (interfaces consumed)
-- `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md` D-01 (fingerprints), D-41..D-48 (systems, reconciliation, report generator, limitations).
-- `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md` D-63 (render benchmark), D-70 (UI-05 closure), Deferred.
-- `.planning/phases/14-assistant-service-integration/14-CONTEXT.md` D-02 (import rule), D-30..D-35 (status, settings table), D-36/D-37 (guard, `ollama` marker), D-39 (ADR-25), Deferred.
-- `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` (`LLM_SPECS` entry, versions).
-- `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md` (deployed model id, report wording, deferred fp16 cache).
-- `.planning/phases/08-dual-path-encoders-cohort-features/08-CONTEXT.md` D-13 (weights CLI), D-41..D-43.
-- `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/07-CONTEXT.md` D-28/D-29 (model card, `register_model.py`).
-- `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/06-CONTEXT.md` (dataset CLIs; the deferred health leak and registry refresh).
-- Created by earlier phases, not present yet: the 04-, 05-, 10-, 11-, 12- and 16-CONTEXT/SUMMARY files. Take exact artefact and CLI names from their SUMMARY files.
+- `.planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md`:
+  - D-01 (fingerprints);
+  - D-41..D-43 (audits);
+  - D-44..D-48 (systems method, P1–P9, reconciliation);
+  - D-49..D-51 (report generator, published-report guards, wording and mandatory limitations).
+- `.planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md` D-03/D-04 (test identity, prior-peek disclosure), D-28 (run layout), D-30/D-31 (report, `paper_reference_values.yaml`), D-33/D-34 (model card 1.1).
+- `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md` D-63 (render benchmark), D-70 (UI-05 closure), Deferred (the About/licences page).
+- `.planning/phases/14-assistant-service-integration/14-CONTEXT.md`:
+  - D-03 (import rule) and D-11 (`KNOWN_ERROR_CODES`, `PUBLIC_MESSAGES`);
+  - D-17 (test isolation) and D-18 (settings table);
+  - D-36/D-37 (`LLMStatusService`, `assistant-status/1`);
+  - D-40..D-42 (guard, `ollama` marker, live runs);
+  - D-43 (ADR-25).
+- `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` D-06 (`LLM_SPECS`), D-28 (router), D-33 (ruleset), D-51 (`GENERATION_VERSIONS`), D-60/D-62 (CLI, live-test markers). The revised ruleset hash also covers `privacy.py` and `text/normalize.py`.
+- `.planning/phases/12-graphrag-retrieval/12-CONTEXT.md` (`retrieval_real_smoke.json`; the index CLI expectation).
+- `.planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md` (heatmap perf gates and outputs; ETag endpoints).
+- `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md` (variant ids table, report wording, deferred fp16 cache).
+- `.planning/phases/08-dual-path-encoders-cohort-features/08-CONTEXT.md` D-14..D-16 (weights CLI, `--accept-license`, availability), D-45.
+- `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/07-CONTEXT.md` D-04 (no test-slide predictions before Phase 16), D-30/D-31 (model card, `register_model.py`).
+- `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/06-CONTEXT.md`:
+  - D-07 (offline builder), D-40 (downloader CLI);
+  - D-49..D-52 (redaction, leak test, acknowledgement constants, docs);
+  - Deferred (the registry refresh, and the `file_size_bytes` quasi-identifier).
+- `.planning/phases/04-feasibility-spikes-repo-hygiene/04-CONTEXT.md` D-04 (benchmark-JSON policy), D-14/D-15 (HYG-03 path removals), D-39 (ADR-26..ADR-30).
+- Not present yet: 05- and 11-CONTEXT, and every `NN-SUMMARY.md`. Take exact artefact and CLI names from the SUMMARY files once they exist.
 
 ### Docs to rewrite or verify
 - `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-1..24, plus ADR-25 and later from earlier phases), `docs/DEV_GUIDE.md`, `docs/PLAN.md`, `docs/TODO.md`, `AGENTS.md`, `README.md`, `experiments/README.md`.
 - `docs/phase3-report.md`: the style template for `docs/v1-report.md`.
-- `docs/phase8-report.md`, `docs/phase17-report.md` (created by Phases 8 and 17).
+- `docs/phase8-report.md`, `docs/dataset-tcga-nsclc.md`, `docs/vision-heldout-report.md` and `docs/phase17-report.md` (created by Phases 8, 6, 16 and 17).
 - `.planning/templates` (GSD): `/home/khangpt4/.claude/gsd-core/templates/context.md`.
 </canonical_refs>
 
@@ -726,7 +885,7 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
 - `uv` exists (miniconda) but is not part of the documented setup.
 
 ### Integration Points
-- **Health leak:** `src/backend/app/api/routes/slides.py:17-27` (`:25` puts `data_dir` in the response); `src/backend/app/schemas/slides.py:25-29` (`:28`); `src/frontend/src/services/api.ts:29-34` type, `:63-65` `fetchHealth` (no TSX consumer); `src/backend/tests/test_api_slides.py:10-16`.
+- **Health route** (Phase 4 HYG-03 removes `data_dir` first, so these lines will shift): `src/backend/app/api/routes/slides.py:17-27` (`:25` puts `data_dir` in the response today); `src/backend/app/schemas/slides.py:25-29` (`:28`); `src/frontend/src/services/api.ts:29-34` type, `:63-65` `fetchHealth` (no TSX consumer); `src/backend/tests/test_api_slides.py:10-16`.
 - **Registry:** `src/backend/app/services/slide_registry.py:58` (cache field), `:61-70` (top-level mtime check), `:77` (`os.walk`), `:92` (cache set), `:98-109` (`resolve` scans `discover()`).
 - **Versions:**
   - `src/backend/app/main.py:84` (`version="0.3.0"`);
@@ -735,8 +894,8 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
   - `src/backend/pyproject.toml:7`, `:22` (`wsi-ai[ml]>=0.2.0`);
   - `src/frontend/package.json:3` (`0.1.0`).
 - **App factory:** `src/backend/app/main.py:61-72` (lifespan, JobService), `:85-91` (CORS; `allow_headers=["*"]`).
-- **Settings:** `src/backend/app/core/config.py:22-27` (`WSI_` prefix, `extra="ignore"`), `:31-68` (fields), `:75-95` (resolved dirs).
-- **Identity:** `src/ai/wsi_ai/inference/results.py:24` (`INFERENCE_PIPELINE_VERSION`), `:27-30` (`compute_inference_id`).
+- **Settings:** `src/backend/app/core/config.py:22-27` (`WSI_` prefix, `env_file=".env"` at `:24`, `extra="ignore"` at `:26`), `:30` (the comment says relative paths resolve against the process CWD, which is why D-05a is needed), `:31-68` (fields), `:75-95` (resolved dirs).
+- **Identity:** `src/ai/wsi_ai/inference/results.py:25` (`INFERENCE_PIPELINE_VERSION`), `:28-30` (`compute_inference_id`).
 - **Worker error table:** `src/ai/wsi_ai/workers/analysis_worker.py:148-162` (local to `_classify`; not enumerable, hence D-27 uses `wsi_ai.workers.errors` from Phase 14).
 - **Job lifecycle:** `src/backend/app/services/job_service.py:35-39` (PID liveness via `os.kill`; PID-reuse fragility deferred); `src/ai/wsi_ai/workers/job_store.py:147-148` (WAL, `busy_timeout`).
 - **Git-ignore:** `.gitignore:225-235` (data rules; Phase 4 rewrites them), `:153` (`.venv`), `:254-255` (`perf_results/`, `*.perf.json`).
@@ -746,7 +905,7 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
   - `docs/DEV_GUIDE.md:63-81` (config), `:83-99` (testing), `:118-130` (troubleshooting);
   - `AGENTS.md:72-83` (commands with counts);
   - `README.md:6-13` (status);
-  - `docs/PLAN.md:6-15` (uncommitted pointer note);
+  - `docs/PLAN.md:6-15` (pointer note, committed in `72ea79c`);
   - `docs/TODO.md:115-119`.
 - **Environment facts:**
   - `src/backend/.venv/pyvenv.cfg` says `version = 3.14.6` with miniconda as `home`, but `bin/python → /usr/bin/python3.12` (3.12.3) is what actually runs. This is a mixed venv; D-21 and D-22 handle it.
@@ -756,6 +915,9 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
   - The disk has 589 GB free (ntfs3, `fmask=0022`).
   - Scripts are tracked as mode 100644.
   - The leaked synthetic manifest `data/processed/slide_5ba9d48a1b38abdf/ext_71127863600863c3` is still present.
+  - `docs/s44163-026-01492-w.pdf` is tracked (committed in `72ea79c`), not untracked.
+  - `python3.12-venv` is installed (`import venv, ensurepip` works), and Pango is found as `libpango-1.0.so.0`.
+  - The ruff F/B gate currently reports 14 findings (D-17), identical with and without `--isolated`.
 </code_context>
 
 <risks>
@@ -777,6 +939,10 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
 | ADR number collisions from parallel phases | Broken references | Audit test; renumber on landing | `test_adr_numbers_unique_and_contiguous` |
 | Fix scope creep | The phase never closes | ≤ 3 fixes; everything else deferred with a reason | `bottlenecks_v1.json` verdicts |
 | Spaces in the repo path; ntfs3 exec bits | Scripts break | Quote every path; invoke with `bash` and `python`; test with a space in the tmp dir | `test_bootstrap_dry_run_quotes_paths_with_spaces` |
+| Scripts resolve data dirs from the CWD (`config.py:30`) | Wrong or empty dirs; false reproduction results | D-05a path helper (R-25); explicit dirs into `Settings` | `test_scripts_resolve_paths_independent_of_cwd`; doctor `paths.consistent` |
+| `ollama pull` replaces a pinned digest because the tag moved upstream | The evaluated LLM is gone; generation numbers go stale | No pull in verify mode; pulling is a user action; fail closed on a mismatch (D-24 R04, D-26) | doctor `ollama.llm_digest` |
+| The report cites git-ignored run artefacts | Its numbers cannot be checked from the repo | Committed `v1_report_sources.json` snapshot with origin sha256 (D-42) | `check_report_sources.py check` on a clone; `--verify-origins` here |
+| Test doubles left enabled during the demo or R12 | Fake output presented as real | `env.test_doubles_off` doctor check (R-32); `run_demo.sh` requires the doctor to pass | `test_doctor_fails_when_test_doubles_enabled` |
 </risks>
 
 <user_actions>
@@ -784,13 +950,18 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
 
 - **U-1 Approve the clean-checkout reproduction run.**
   - **Default:** verify mode. A fresh `git clone` goes to `~/wsi-repro-v1` and a fresh venv is created. The pip and npm caches may be reused; otherwise torch and CUDA wheels, several GB (UNVERIFIED), are downloaded.
-  - **Rebuilt:** the RAG index (into a temp dir) and the model registration (into a temp dir).
-  - **Verified by hash, not downloaded again:** slides, features and runs.
-  - **Optional:** `--fresh-weights` (re-download the 3 encoders, with `--accept-license cc-by-nc-4.0` for ConvNeXtV2) and `--live-llm`.
+  - **Rebuilt:** the RAG index (built and activated inside a temp dir) and the model registration (into a temp dir).
+  - **Verified by hash, not downloaded again:** slides, features, runs and the Ollama models (digest check only).
+  - **Optional:**
+    - `--fresh-weights` re-downloads the 3 encoders. `--accept-license cc-by-nc-4.0` for ConvNeXtV2 is passed only if the user gives it in their own message (Q-C).
+    - `--pull-models` can replace blobs in the system Ollama store, so it is off by default.
+    - `--live-llm`.
   - **Blocks:** DOC-01 at R.
 - **U-2 Update `.env.example` and `src/backend/.env.example`** from the DEV_GUIDE configuration table. Agents and tests never read or edit them.
 - **U-3 Confirm the demo slides** chosen by D-44, including showing a misprediction, or name other slides. Then rehearse the demo once. **Blocks:** the final demo section.
-- **U-4 Decide on committing `docs/s44163-026-01492-w.pdf`** (untracked today). **Default:** do not commit it; cite the DOI. CC BY-NC-ND would allow verbatim non-commercial redistribution.
+- **U-4 Keep or remove the tracked paper PDF `docs/s44163-026-01492-w.pdf`** (committed in `72ea79c`).
+  - **Default:** keep it. CC BY-NC-ND 4.0 allows verbatim non-commercial redistribution with attribution, and the README states this (D-30).
+  - Removing it (`git rm --cached`) is the user's call; git history keeps the blob either way.
 - **U-5 Decide whether to recreate the main `src/backend/.venv`** (mixed pyvenv.cfg) after the reproduction passes. **Default:** keep it; recreating is recommended.
 - **U-6 Q-F / UI-05.** If the native Vietnamese medical review is not signed off, the report shows UI-05 as BLOCKED and **the milestone cannot be marked complete**. Phase 18 itself can still close at its own levels.
 - **U-7 Approve any semantic change** after the freeze, together with a re-run of the affected Phase 17 subset. **Default:** none are made.
@@ -806,11 +977,17 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
   - `experiments/benchmarks/bottlenecks_v1.json` covers every D-07 budget, each row with a verdict and a source (or `not_measured` plus the owner phase).
   - `experiments/benchmarks/phase18_perf_v1.json` has before/after (≥ 3 repeats, ≥ 10% improvement) and D-04 evidence for each applied fix (≤ 3).
   - `api_latency_v1.json` and `inference_e2e_v1.json` are REAL-VERIFIED.
-  - `experiments/benchmarks/repro_v1.json` is `REAL-VERIFIED`: all steps `ok` or `skipped_by_policy` with a reason, doctor full scope `fail = 0`, `idx_`/`model_id`/weights sha256 equal to `release_v1.yaml`.
-  - `python -m wsi_ai.release check` exits 0.
+  - `experiments/benchmarks/repro_v1.json` is `REAL-VERIFIED`:
+    - all steps are `ok`, or `skipped_by_policy` with a reason;
+    - doctor full scope has `fail = 0`;
+    - `idx_`, `model_id` and weights sha256 equal `release_v1.yaml`;
+    - the weights CLI, the digest check, the builder and downloader, index build and activate (temp), and registration (temp) are all covered.
+  - `python -m wsi_ai.release check` exits 0, covering the frozen tree, the Phase 17 fingerprints and the R-29 weights.
+  - Phase 4's `test_benchmark_json_hygiene.py` is green over every new `experiments/benchmarks/*.json`.
   - Tests green:
-    - `test_health_exposes_no_paths`
+    - Phase 4 `test_health` (no `data_dir`) and `test_health_reports_app_version`
     - `test_new_slide_in_nested_dir_is_discovered_without_restart`
+    - `test_scripts_resolve_paths_independent_of_cwd`
     - `test_get_responses_contain_no_filesystem_paths`
     - `test_every_path_parameter_rejects_malformed_ids`
     - `test_route_inventory_is_complete`
@@ -818,19 +995,25 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
     - `test_setup_scripts.py::*`
     - `test_maintenance.py::*`
     - `test_release.py::*`
-  - The ruff F/B gate reports 0 findings.
+  - The ruff F/B gate (`--isolated`) reports 0 findings, down from 14.
 - **DOC-02 (I):**
-  - `test_docs_consistency.py::*` (13 tests) green.
+  - `test_docs_consistency.py::*` (14 tests) green.
   - Updated: `docs/ARCHITECTURE.md` (v1.0), `docs/DEV_GUIDE.md` (15 sections, including Reproduce R01–R12), `docs/DECISIONS.md` (ADR audit, R-xx table, "Not yet decided" resolved), `docs/PLAN.md` (pointer), `docs/TODO.md` (v1.0 status by requirement), `AGENTS.md` (rules, map, counts), `README.md` (status, legend, acknowledgements, licences), `experiments/README.md` (pointer).
 - **DOC-03 (I):**
   - `docs/v1-report.md` exists with the D-40 headings, the D-41 table, P1–P11 plus the R-24 extras, the §14 limitations and the §16 demo script.
-  - `experiments/check_report_sources.py docs/v1-report.md --requirements .planning/REQUIREMENTS.md` exits 0: every `[Sxx]` resolves, all 96 v1 REQ-IDs are listed once with their achieved level, and nothing forbidden appears.
+  - `experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins` exits 0:
+    - every `[Sxx]` resolves to a tracked artefact with a matching honesty level;
+    - all 96 v1 REQ-IDs are listed once with their achieved level;
+    - the TCGA acknowledgement and GDC citation are verbatim (R-39);
+    - nothing forbidden appears.
+  - The paper-vs-ours table shows no synthetic value, and every metric cell has n, a CI and a model-selection or held-out label.
   - `demo_smoke_v1.json` passes.
   - U-9 review requested.
 - **DOC-04 (I,S):**
   - `docs/test-counts.json` (from `collect_test_counts.py`) shows 0 failures across wsi_ai, backend, experiments, vitest and Playwright, plus tsc, vite build and the ruff gate.
   - The counts quoted in AGENTS.md, DEV_GUIDE §Testing and TODO equal the record (`test_quoted_test_counts_match_record`).
-  - New counts = end-of-Phase-17 baseline + Phase 18 additions (about +45 backend, including parametrised fuzz items; about +20 wsi_ai; +1 experiments; 0 vitest/Playwright). The exact values come from the JSON.
+  - New counts = end-of-Phase-17 baseline + Phase 18 additions. The expected additions are about +22 wsi_ai; about +40 backend plus 4 × the number of fuzzed path parameters; +1 experiments; 0 vitest and Playwright. The exact values come from the JSON.
+  - `collect_test_counts.py --check docs/test-counts.json` passes after the final commit.
 - **Invariants:**
   - the API import guard (FORBIDDEN_MODULES) is still green;
   - `527fffca099d25b1` and `feat_4f087f39734f8c14` are still pinned;
@@ -852,6 +1035,7 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
   - a job cancel endpoint: v2;
   - PID-reuse-robust worker liveness: v2.
 - **An About/licences UI page:** v2 (README plus the `AboutLicences` block suffice).
+- **The `file_size_bytes` quasi-identifier** (a Phase 6 deferral): GDC file sizes are public, so a size can be matched to a file. This is accepted for v1 because the app is local and single-user and already holds the slides. ARCHITECTURE §8 documents it, and removal goes to v2 DMU-02.
 - **Stricter tooling:**
   - a hash-locked requirements file (`--require-hashes`): v2;
   - a mypy gate: v2;
@@ -863,4 +1047,4 @@ Line numbers were verified on 2026-09-28 at commit `8b2dd35`. Earlier phases wil
 
 ---
 *Phase: 18-hardening-packaging-final-documentation*
-*Context gathered: 2026-09-28*
+*Context gathered: 2026-09-28 · adversarial review and revision: 2026-09-29*
