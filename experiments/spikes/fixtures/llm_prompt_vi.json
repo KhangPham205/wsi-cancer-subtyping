@@ -1,0 +1,44 @@
+{
+  "synthetic": true,
+  "content": "synthetic fixture; runtime measurement only",
+  "author": "student-written",
+  "language": "vi",
+  "notes": "UNVERIFIED Vietnamese wording: a shortened student translation of the English fixture about a fictional logistics workflow. It is used only to time a Vietnamese-language prompt and must never be used to judge answer quality. No clinical, patient or copied text.",
+  "approx_tokens": 2500,
+  "system_prompt": "Bạn là trợ lý cẩn thận cho một chương trình sàng lọc cộng đồng hư cấu tên là Riverbend. Chỉ trả lời bằng tiếng Việt. Chỉ dùng các mục bằng chứng đánh số từ E1 đến E8 do người dùng cung cấp. Khi nêu một sự kiện, hãy trích dẫn mục bằng chứng hỗ trợ trong ngoặc vuông, ví dụ [E3]. Nếu bằng chứng không trả lời được câu hỏi, hãy nói rõ thay vì đoán. Giữ câu trả lời ngắn gọn, có cấu trúc và trung lập.",
+  "evidence": [
+    {
+      "id": "E1",
+      "text": "Quy trình tại quầy đăng ký. Mỗi khách đến chương trình sàng lọc Riverbend trước hết gặp nhân viên đăng ký, người kiểm tra danh sách hẹn và đối chiếu tên khách với danh sách đã in. Nhân viên in ba nhãn dán mang cùng một mã lượt khám ngắn: một nhãn dán lên bìa đồng ý, một lên bộ lấy mẫu và một lên thẻ theo dõi mà khách giữ. Nhân viên không bao giờ viết mã bằng tay; nếu máy in hỏng, khách chờ tại quầy cho đến khi máy in dự phòng ở văn phòng phía sau được bật. Khách vãng lai chỉ được nhận khi chưa đủ hạn mức sáu mươi lượt mỗi ngày, và mỗi trường hợp bị từ chối được ghi vào bảng đếm để điều phối viên biết có bao nhiêu người phải quay về. Cuối ngày, nhân viên đếm số nhãn chưa dùng và ghi vào phiếu đóng ca, do một nhân viên thứ hai ký. Nhãn bị mất được báo cho điều phối viên vào sáng hôm sau, trước khi khách đầu tiên đến, vì chỉ một nhãn mất cũng có thể làm đứt mối liên kết giữa bìa và bộ lấy mẫu."
+    },
+    {
+      "id": "E2",
+      "text": "Dán nhãn mẫu và kiểm tra mã vạch. Sau khi lấy mẫu, trợ lý tại chỗ quét mã lượt khám trên nhãn bộ lấy mẫu bằng máy đọc cầm tay và so số hiện trên màn hình với số trên thẻ theo dõi. Nếu hai số khác nhau, bộ lấy mẫu được đặt vào khay đỏ và không ai được xử lý cho đến khi điều phối viên xem xét. Bộ khớp số được đặt vào khay xanh. Trợ lý cũng phải kiểm tra nắp đã đóng, hạn dùng in trên bộ chưa quá hạn và nhãn phẳng, đọc được. Nhãn nhăn được thay bằng nhãn in lại, và việc in lại được ghi cùng giờ và chữ cái đầu tên trợ lý. Hai lần quét cùng một bộ trong vòng năm phút được coi là nhầm lẫn và phần mềm bỏ qua lần quét thứ hai. Khay xanh được đổ vào hộp vận chuyển kín mỗi ba mươi phút, và số bộ trong hộp được viết lên nắp để bàn tiếp nhận so sánh với số đếm của mình."
+    },
+    {
+      "id": "E3",
+      "text": "Thu gom bằng xe và ghi nhiệt độ hộp lạnh. Người giao hàng đến lấy các hộp vận chuyển kín hai lần mỗi ngày, lúc mười một giờ sáng và bốn giờ chiều. Mỗi hộp đi trong thùng lạnh cách nhiệt cùng hai túi gel đông lạnh, và trợ lý ghi nhiệt độ hiển thị trên màn hình nhỏ của thùng vào phiếu giao hàng trước khi bàn giao. Khoảng chấp nhận in trên phiếu là từ hai đến tám độ C. Khi màn hình hiển thị giá trị ngoài khoảng này, trợ lý ghi chú thêm và gọi cho bàn tiếp nhận để nhân viên ở đó chuẩn bị cho chuyến giao trễ hoặc đáng ngờ. Người giao hàng ký phiếu, ghi giờ lấy hàng và giữ một bản sao. Nếu giao hàng muộn hơn hai giờ sau khi lấy, bàn tiếp nhận dán nhãn vàng lên mọi bộ trong hộp đó và báo cáo sự chậm trễ trong bản tóm tắt hằng tuần."
+    },
+    {
+      "id": "E4",
+      "text": "Kiểm tra tại bàn tiếp nhận. Tại tòa nhà trung tâm, kỹ thuật viên mở từng hộp vận chuyển trên bàn tiếp nhận và đếm số bộ. Số đếm được so với số viết trên nắp. Chênh lệch dù chỉ một bộ cũng làm dừng việc mở hộp, và kỹ thuật viên gọi cho điểm gửi trước mọi việc khác. Sau đó kỹ thuật viên đọc nhật ký nhiệt độ trên phiếu giao hàng và ghi vào sổ tiếp nhận. Mỗi bộ được kiểm tra rò rỉ, nứt và nhãn ẩm; bộ hư hỏng được chụp ảnh bằng máy ảnh của bàn rồi chuyển sang kệ cách ly. Bộ được chấp nhận được đặt vào giá đánh số, và số giá được nhập vào sổ cạnh mã lượt khám. Một kỹ thuật viên thứ hai xem xét mọi bộ bị cách ly vào ngày làm việc kế tiếp và quyết định có thể giải phóng, lặp lại hay loại bỏ, kèm lý do ghi trong cột văn bản tự do."
+    },
+    {
+      "id": "E5",
+      "text": "Hàng đợi quét và thứ tự ưu tiên. Các mẫu đã chuẩn bị được số hóa bằng một máy quét để bàn duy nhất, mỗi lần xử lý một khay mười hai mẫu. Hàng đợi sắp theo ngày nhận bộ, nên bộ cũ nhất được quét trước. Có hai ngoại lệ. Thứ nhất, mẫu được điều phối viên đánh dấu khẩn được đưa lên đầu và điều phối viên phải ghi lý do vào ghi chú hàng đợi. Thứ hai, mẫu quét lỗi một lần sẽ được quét lại vào cuối cùng ca đó, không phải ngay lập tức, để máy quét không bị chặn bởi một mẫu khó. Một lần quét mất từ sáu đến mười một phút tùy kích thước mẫu, và người vận hành chỉ bắt đầu khay tiếp theo sau khi khay trước đã được kiểm tra độ nét. Kết quả mờ bị loại bỏ và mẫu được đưa lại vào hàng đợi cùng bộ đếm số lần quét. Sau ba lần thất bại, người vận hành dừng lại và hỏi ý kiến kỹ thuật viên phụ trách."
+    },
+    {
+      "id": "E6",
+      "text": "Thời gian trả kết quả. Chương trình hứa gửi khách thông báo bằng văn bản trong vòng mười ngày làm việc sau lượt khám. Điều phối viên theo dõi cam kết này trên một bảng treo tường, mỗi tuần một cột. Một thông báo được tính là đúng hạn khi được gửi qua bưu điện hoặc thư điện tử vào hoặc trước ngày làm việc thứ mười, và ngày lễ không tính là ngày làm việc. Trong quý vừa qua chương trình giữ được cam kết với phần lớn các lượt khám, nhưng hai tuần bận vào mùa thu đã đẩy mức trung bình lên mười một ngày làm việc. Thông báo trễ được liệt kê cùng nguyên nhân trong bản tóm tắt hằng tuần, và ba nguyên nhân thường gặp nhất là thiếu chữ ký, bộ bị cách ly và lỗi máy quét. Điều phối viên xem lại danh sách vào mỗi thứ Sáu cùng các trưởng nhóm và quyết định có thêm ca tạm thời hay không; ca tạm thời chỉ thêm được khi báo trước hai ngày vì lịch phân công được công bố vào thứ Tư cho tuần sau."
+    },
+    {
+      "id": "E7",
+      "text": "Nhập liệu và kiểm tra chéo. Mỗi thông báo và mỗi dòng sổ đều được một nhân viên gõ vào cơ sở dữ liệu của chương trình rồi một nhân viên khác gõ lại, cách làm gọi là nhập kép. Cơ sở dữ liệu so sánh hai lần nhập theo từng trường và cuối ngày hiển thị danh sách khác biệt cho trưởng nhóm. Khác biệt phổ biến nhất là đảo chữ số trong mã lượt khám, tiếp theo là thiếu ngày. Khác biệt được giải quyết bằng cách xem bản giấy gốc, không bao giờ chọn giá trị có vẻ hợp lý theo trí nhớ. Trưởng nhóm ghi chữ cái đầu tên vào từng khác biệt đã giải quyết trong nhật ký và gửi nhật ký cho điều phối viên vào thứ Sáu. Cơ sở dữ liệu được sao lưu mỗi đêm sang một ổ đĩa thứ hai trong tủ khóa, và mỗi tháng một lần điều phối viên khôi phục một bản sao lưu ngẫu nhiên trên máy tính dự phòng để chứng minh bản sao đọc được."
+    },
+    {
+      "id": "E8",
+      "text": "Bảo trì thiết bị và thời gian ngừng hoạt động. Máy in nhãn, máy đọc cầm tay và máy quét đều có thẻ bảo trì gắn trên vỏ. Thẻ ghi ngày vệ sinh gần nhất, ngày bảo dưỡng theo kế hoạch tiếp theo và tên người chịu trách nhiệm. Máy quét được nhà cung cấp bảo dưỡng sáu tháng một lần, và trong lần bảo dưỡng chương trình chạy ở điểm thứ hai, nghĩa là hạn mức hằng ngày giảm từ sáu mươi xuống bốn mươi lượt. Thời gian ngừng ngoài kế hoạch được ghi vào nhật ký sự cố với giờ bắt đầu, giờ kết thúc và mô tả ngắn. Khi sự cố kéo dài hơn một ngày làm việc, điều phối viên thông báo cho các khách đã đặt lịch trong ba ngày tới và đề nghị ngày mới. Máy in nhãn dự phòng và một máy đọc dự phòng được cất ở văn phòng phía sau và được thử vào thứ Hai đầu tiên của mỗi tháng. Vật tư như nhãn, túi gel và pin thùng lạnh được đặt khi tồn kho xuống dưới nguồn cung hai tuần, và đơn đặt hàng phải được điều phối viên và cán bộ tài chính phê duyệt."
+    }
+  ],
+  "question": "Một bộ lấy mẫu đến muộn hai tiếng rưỡi sau khi lấy và hộp vận chuyển hiển thị 9 độ C trên phiếu giao hàng. Những bước nào của quy trình áp dụng cho bộ này, theo thứ tự, và ai được thông báo? Trả lời không quá 150 từ."
+}

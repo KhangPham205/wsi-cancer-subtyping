@@ -100,6 +100,28 @@ def _head(text: str) -> str:
     return text[:ERROR_HEAD_CHARS]
 
 
+_SANITIZE_LABELS = {"path": "PATH_LIKE", "tcga_barcode": "TCGA_BARCODE", "gdc_uuid": "GDC_UUID", "url": "URL"}
+
+
+def safe_error_head(text: str | None) -> str | None:
+    """First 200 characters of an error body, or ``"redacted: <kind>"`` when unsafe.
+
+    Error bodies can echo paths or URLs. ``spikelib.sanitize`` decides what is
+    unsafe for committed JSON; the matched text itself is never kept.
+    """
+    if text is None:
+        return None
+    import spikelib  # local import: ollamalib stays usable without the spike helpers
+
+    head = _head(text)
+    try:
+        spikelib.sanitize(head)
+    except spikelib.SanitizeError as exc:
+        kind = exc.kind.split(":")[0]
+        return f"redacted: {_SANITIZE_LABELS.get(kind, kind.upper())}"
+    return head
+
+
 class OllamaClient:
     """Minimal synchronous client over ``httpx`` (``transport`` is for offline tests)."""
 

@@ -94,11 +94,11 @@ def _args(out, **over):
 
 
 def test_llm_spike_offline_pipeline_writes_clean_envelope(tmp_path):
-    transport, paths = _fake_ollama()
-    client = ollamalib.OllamaClient(transport=transport)
+    fake = FakeOllama()
+    client = ollamalib.OllamaClient(transport=fake.transport())
     out = tmp_path / "llm_runtime.json"
 
-    written = s.run(client, _args(out), allowed_root=tmp_path)
+    written = s.run(client, _matrix_args(out), allowed_root=tmp_path, probes=_probes())
 
     assert written == out.resolve()
     env = json.loads(out.read_text(encoding="utf-8"))
@@ -116,8 +116,8 @@ def test_llm_spike_offline_pipeline_writes_clean_envelope(tmp_path):
     assert env["decision"]["adr"] == "ADR-29"
     assert env["decision"]["verdict"] in {"go", "fallback", "blocked"}
     spikelib.sanitize(env, forbid_internal_ids=True)
-    assert "/api/pull" not in paths
-    assert set(paths) <= ollamalib.ALLOWED_PATHS
+    assert "/api/pull" not in fake.paths
+    assert set(fake.paths) <= ollamalib.ALLOWED_PATHS
 
 
 def test_llm_spike_blocks_on_digest_mismatch_without_chatting(tmp_path):
@@ -631,3 +631,10 @@ def test_fallback_mode_requires_a_fallback_verdict_on_the_primary(tmp_path):
             probes=_probes(mem=8 * GIB),
         )
     assert fake.paths == []  # refused before any network call
+
+
+def test_safe_error_head_truncates_and_redacts():
+    assert ollamalib.safe_error_head(None) is None
+    assert ollamalib.safe_error_head("x" * 500) == "x" * 200
+    assert ollamalib.safe_error_head("cannot open /home/someone/model.gguf") == "redacted: PATH_LIKE"
+    assert ollamalib.safe_error_head("see http://example.org/x") == "redacted: URL"
