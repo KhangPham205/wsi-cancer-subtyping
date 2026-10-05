@@ -189,6 +189,9 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
             for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
                 assert c.get(url).status_code == 200, url
         assert "torch" not in sys.modules, "torch was imported by the API process"
+        assert "timm" not in sys.modules, "timm was imported by the API process"
+        assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
+        assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
         print("OK")
     """)
     proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
