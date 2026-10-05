@@ -159,7 +159,7 @@ class TestRealSVSPhase2:
               f"pos=({p0['x_level0']}, {p0['y_level0']}), "
               f"tissue={p0['estimated_tissue_fraction']:.3f}")
 
-    def test_persistent_extraction(self, real_client, real_slide_id):
+    def test_persistent_extraction(self, real_client, real_slide_id, real_svs_path):
         """Full persistent extraction with HDF5 + manifest."""
         mask = real_client.post(f"/api/slides/{real_slide_id}/tissue-mask").json()
         resp = real_client.post(
@@ -176,12 +176,16 @@ class TestRealSVSPhase2:
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        print(f"\nPersistent extraction: {data['patch_count']} patches saved to {data['output_dir']}")
+        print(
+            f"\nPersistent extraction: {data['patch_count']} patches saved "
+            f"as {data['extraction_id']}"
+        )
 
         import h5py
         import json
 
-        out_dir = Path(data["output_dir"])
+        # Artifacts are located via the processed dir, not through the response (D-16).
+        out_dir = real_svs_path.parent.parent / "processed" / real_slide_id / data["extraction_id"]
         assert (out_dir / "patches.h5").exists()
         assert (out_dir / "patch_manifest.json").exists()
 

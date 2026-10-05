@@ -4,6 +4,85 @@ from __future__ import annotations
 
 import pytest
 
+# Exact key set of POST /patches/extract (HYG-03, D-14): IDs and counts only.
+# 04-02 extends this with the tolerance fields in one place.
+EXTRACT_RESPONSE_KEYS = {
+    "extraction_id",
+    "slide_id",
+    "patch_count",
+    "total_candidates",
+    "accepted_count",
+    "rejected_count",
+}
+
+_NATIVE_L0 = {"extraction": {"resolution_mode": "native_level", "native_level": 0}}
+
+
+def _walk_strings(obj, path="$"):
+    """Yield (location, text) for every dict key and string value, recursively."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            yield f"{path}.<key {key!r}>", str(key)
+            yield from _walk_strings(value, f"{path}.{key}")
+    elif isinstance(obj, (list, tuple)):
+        for i, value in enumerate(obj):
+            yield from _walk_strings(value, f"{path}[{i}]")
+    elif isinstance(obj, str):
+        yield path, obj
+
+
+def test_extract_response_has_only_ids_and_counts(client, slide_id):
+    """HYG-03 / D-14: the extract response carries no filesystem path."""
+    resp = client.post(f"/api/slides/{slide_id}/patches/extract", json=_NATIVE_L0)
+    assert resp.status_code == 200, resp.text
+    assert set(resp.json()) == EXTRACT_RESPONSE_KEYS
+
+
+def test_no_filesystem_paths_in_phase2_json_responses(
+    client, slide_id, settings, tmp_path
+):
+    """HYG-03 / D-15: no Phase 2 JSON body leaks the tmp, data or processed dir."""
+    bodies: dict[str, object] = {}
+
+    def record(label: str, resp) -> object:
+        assert resp.status_code == 200, f"{label}: {resp.status_code} {resp.text}"
+        bodies[label] = resp.json()
+        return bodies[label]
+
+    record("GET /api/health", client.get("/api/health"))
+    record("GET /api/slides", client.get("/api/slides"))
+    record("GET /api/slides/{id}", client.get(f"/api/slides/{slide_id}"))
+    mask = record(
+        "POST tissue-mask", client.post(f"/api/slides/{slide_id}/tissue-mask")
+    )
+    record(
+        "GET tissue-mask/{mask_id}",
+        client.get(f"/api/slides/{slide_id}/tissue-mask/{mask['mask_id']}"),
+    )
+    record(
+        "POST patches/preview",
+        client.post(f"/api/slides/{slide_id}/patches/preview", json=_NATIVE_L0),
+    )
+    record(
+        "POST patches/extract",
+        client.post(f"/api/slides/{slide_id}/patches/extract", json=_NATIVE_L0),
+    )
+    record(
+        "GET patch-extractions",
+        client.get(f"/api/slides/{slide_id}/patch-extractions"),
+    )
+    assert len(bodies) == 8
+
+    forbidden = {
+        "tmp_path": str(tmp_path),
+        "resolved_data_dir": str(settings.resolved_data_dir),
+        "resolved_processed_dir": str(settings.resolved_processed_dir),
+    }
+    for label, body in bodies.items():
+        for location, text in _walk_strings(body):
+            for name, needle in forbidden.items():
+                assert needle not in text, f"{label} leaks {name} at {location}"
+
 
 class TestPatchGridAPI:
     def test_preview_native_level(self, client, slide_id):
@@ -172,7 +251,7 @@ class TestPatchPreviewAPI:
 
 
 class TestPatchExtractionPersistence:
-    def test_extract_persists_to_disk(self, client, slide_id):
+    def test_extract_persists_to_disk(self, client, slide_id, settings):
         """POST /patches/extract saves HDF5 + manifest."""
         resp = client.post(
             f"/api/slides/{slide_id}/patches/extract",
@@ -188,10 +267,8 @@ class TestPatchExtractionPersistence:
         assert data["extraction_id"].startswith("ext_")
         assert data["patch_count"] > 0
 
-        # Check files exist.
-        import pathlib
-
-        out_dir = pathlib.Path(data["output_dir"])
+        # Check files exist: located via settings, not through the response (D-16).
+        out_dir = settings.processed_dir / slide_id / data["extraction_id"]
         assert (out_dir / "patches.h5").exists()
         assert (out_dir / "patch_manifest.json").exists()
 
