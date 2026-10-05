@@ -159,6 +159,7 @@ class AnalysisService:
                 footprint=meta.get("footprint"),
                 roi=meta.get("roi"),
                 tissue_mask_id=meta.get("tissue_mask_id"),
+                resolution=meta.get("resolution"),
                 created_at=meta.get("created_at"),
             ))
         return out

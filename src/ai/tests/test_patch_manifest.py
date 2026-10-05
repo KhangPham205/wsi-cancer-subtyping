@@ -95,3 +95,82 @@ def test_rewrite_replaces_atomically(slide_path, data_dir, processed_dir):
     assert first.extraction_id == second.extraction_id
     assert second.fingerprint == first.fingerprint
     assert len(list((processed_dir / first.slide_id).iterdir())) == 1
+
+
+def _build_target_mode_manifest(tmp_path, slide_mpp):
+    """Write a manifest for a target_mpp=0.5 extraction of a synthetic slide at ``slide_mpp``."""
+    from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode
+    from wsi_ai.imaging.patch_manifest import compute_extraction_id, write_patch_manifest
+    from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
+
+    config = PatchExtractionConfig(
+        resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+        target_mpp_x=0.5,
+        target_mpp_y=0.5,
+    )
+    result = generate_patch_grid(
+        PatchGridConfig(extraction=config), 1024, 1024, [1.0, 2.0], slide_mpp, slide_mpp
+    )
+    extraction_id = compute_extraction_id(
+        "slide_0123456789abcdef", config, None, None,
+        mpp_tolerance_applied=result.mpp_tolerance_applied,
+    )
+    out = write_patch_manifest(
+        tmp_path / "slide_0123456789abcdef" / extraction_id,
+        slide_id="slide_0123456789abcdef",
+        slide_version="v1",
+        slide_width=1024,
+        slide_height=1024,
+        extraction_id=extraction_id,
+        tissue_mask_id=None,
+        config=config,
+        result=result,
+    )
+    return out, result
+
+
+def test_resolution_block_written_not_in_fingerprint(tmp_path):
+    out, _ = _build_target_mode_manifest(tmp_path, 0.5023)
+    with_block = load_patch_manifest(out)
+    res = with_block.metadata["resolution"]
+    assert res["mpp_tolerance_applied"] is True
+    assert res["effective_mpp_x"] == pytest.approx(0.5023)
+    assert res["relative_mpp_error_x"] == pytest.approx(0.0046)
+    assert res["target_mpp_x"] == 0.5 and res["mpp_tolerance"] == 0.05
+    assert res["resolution_mode"] == "target_mpp"
+
+    path = out / MANIFEST_FILENAME
+    meta = json.loads(path.read_text())
+    del meta["resolution"]
+    path.write_text(json.dumps(meta))
+    without_block = load_patch_manifest(out)
+    assert without_block.fingerprint == with_block.fingerprint
+
+
+def test_manifest_without_resolution_block_loads(manifest):
+    path = manifest.directory / MANIFEST_FILENAME
+    meta = json.loads(path.read_text())
+    meta.pop("resolution", None)  # what every pre-HYG-02 manifest looks like
+    path.write_text(json.dumps(meta))
+    old = load_patch_manifest(manifest.directory)
+    assert old.summary()["resolution"] is None
+    assert old.read_config().mpp_tolerance == 0.05
+
+
+def test_native_manifest_resolution_has_null_targets(manifest):
+    res = manifest.metadata["resolution"]
+    assert res["resolution_mode"] == "native_level"
+    assert res["target_mpp_x"] is None and res["mpp_tolerance"] is None
+    assert res["mpp_tolerance_applied"] is False
+    assert "mpp_tolerance" not in manifest.extraction_config
+
+
+def test_tolerance_manifest_extraction_config_has_mpp_tolerance(tmp_path):
+    out, _ = _build_target_mode_manifest(tmp_path, 0.5023)
+    loaded = load_patch_manifest(out)
+    assert loaded.extraction_config["mpp_tolerance"] == 0.05
+    assert loaded.read_config().mpp_tolerance == 0.05
+
+    out2, result = _build_target_mode_manifest(tmp_path / "plain", 0.499)
+    assert result.mpp_tolerance_applied is False
+    assert "mpp_tolerance" not in load_patch_manifest(out2).extraction_config

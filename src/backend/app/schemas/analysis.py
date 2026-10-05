@@ -41,6 +41,7 @@ class PatchExtractionSummary(BaseModel):
     footprint: dict[str, int] | None = None
     roi: dict[str, int] | None = None
     tissue_mask_id: str | None = None
+    resolution: dict[str, Any] | None = None
     created_at: str | None = None
 
 
