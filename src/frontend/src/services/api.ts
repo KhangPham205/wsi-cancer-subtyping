@@ -29,7 +29,6 @@ export interface SlideMetadata {
 export interface HealthResponse {
   status: string;
   openslide_version: string | null;
-  data_dir: string;
   slides_count: number;
 }
 
@@ -179,7 +178,6 @@ export interface PatchGridPreviewResponse {
 export interface PatchExtractionResponse {
   extraction_id: string;
   slide_id: string;
-  output_dir: string;
   patch_count: number;
   total_candidates: number;
   accepted_count: number;

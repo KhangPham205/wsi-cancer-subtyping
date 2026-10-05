@@ -23,7 +23,6 @@ class PatchExtractionResponse(BaseModel):
 
     extraction_id: str
     slide_id: str
-    output_dir: str
     patch_count: int
     total_candidates: int
     accepted_count: int
@@ -73,7 +72,9 @@ def extract_patches(
         request.tissue_mask_id,
     )
 
-    out_dir = patch_service.persist_extraction(
+    # Artifacts are published under processed_dir/<slide_id>/<extraction_id>;
+    # the response carries IDs and counts only, never a filesystem path (D-14).
+    patch_service.persist_extraction(
         manager,
         slide_id,
         preview.extraction_id,
@@ -83,7 +84,6 @@ def extract_patches(
     return PatchExtractionResponse(
         extraction_id=preview.extraction_id,
         slide_id=slide_id,
-        output_dir=str(out_dir),
         patch_count=preview.accepted_count,
         total_candidates=preview.total_candidates,
         accepted_count=preview.accepted_count,
