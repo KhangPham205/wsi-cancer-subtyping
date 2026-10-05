@@ -88,7 +88,7 @@ class PatchExtractionConfig:
     """How to handle patches crossing the slide boundary."""
 
     max_patch_count: int = 100_000
-    """Safety limit on total candidate patches."""
+    """Safety limit on accepted patches; exceeding it raises PatchCountLimitError."""
 
     allow_upsampling: bool = False
     """If True, allow requests for finer-than-native resolution."""
@@ -179,6 +179,29 @@ class MppOutOfToleranceError(ValueError):
         self.target_mpp_x = target_mpp_x
         self.target_mpp_y = target_mpp_y
         self.mpp_tolerance = mpp_tolerance
+
+
+class PatchCountLimitError(ValueError):
+    """A grid exceeded ``max_grid_patches`` or ``max_patch_count`` (never truncated)."""
+
+    def __init__(
+        self,
+        limit_name: Literal["max_grid_patches", "max_patch_count"],
+        limit: int,
+        required: int | None = None,
+    ) -> None:
+        what = (
+            "candidate patches" if limit_name == "max_grid_patches" else "accepted patches"
+        )
+        needs = f" (needs {required})" if required is not None else ""
+        super().__init__(
+            f"The extraction would produce more than {limit_name}={limit} {what}{needs}. "
+            f"Restrict the region of interest, use a larger stride or footprint, "
+            f"or raise {limit_name}."
+        )
+        self.limit_name = limit_name
+        self.limit = limit
+        self.required = required
 
 
 @dataclass(frozen=True)

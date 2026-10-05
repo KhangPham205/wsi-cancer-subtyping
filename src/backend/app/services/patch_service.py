@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.errors import ExtractionConfigError, PatchNotFoundError
+from app.errors import ExtractionConfigError, PatchCountLimitExceededError, PatchNotFoundError
 from app.schemas.tissue import (
     BoundaryPolicy,
     ExtractionResolutionMode,
@@ -31,6 +31,7 @@ from wsi_ai.imaging.coordinate_transform import validate_roi
 from wsi_ai.imaging.patch_extraction import (
     BoundaryPolicy as AiBoundaryPolicy,
     ExtractionResolutionMode as AiExtractionMode,
+    PatchCountLimitError,
     PatchExtractionConfig,
     PatchRecord,
     read_patch,
@@ -105,6 +106,9 @@ class PatchService:
                 slide_mpp_y=slide_mpp_y,
                 tissue_mask=tissue_mask,
             )
+        except PatchCountLimitError as exc:
+            # Must precede the generic ValueError branch (it is a ValueError).
+            raise PatchCountLimitExceededError(str(exc)) from exc
         except ValueError as exc:
             raise ExtractionConfigError(str(exc)) from exc
 

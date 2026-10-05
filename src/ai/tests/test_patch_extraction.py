@@ -10,6 +10,7 @@ from wsi_ai.imaging.patch_extraction import (
     BoundaryPolicy,
     ExtractionResolutionMode,
     MppOutOfToleranceError,
+    PatchCountLimitError,
     PatchExtractionConfig,
     compute_level0_footprint,
     compute_stride,
@@ -274,18 +275,6 @@ class TestPatchGrid:
         assert p.output_height == 256
         assert p.native_level == 0
 
-    def test_max_patch_count_limit(self):
-        config = PatchExtractionConfig(
-            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
-            native_level=0,
-        )
-        grid_config = PatchGridConfig(extraction=config, max_grid_patches=10)
-        tissue = self._make_tissue_mask()
-        result = generate_patch_grid(
-            grid_config, 4096, 4096, [1.0, 2.0, 4.0], tissue_mask=tissue,
-        )
-        assert result.total_candidates <= 10
-
 
 class TestTissueFractions:
     def test_full_tissue(self):
@@ -533,3 +522,78 @@ class TestExtractionIdentityRegression:
         d = _config_to_dict(_target_config(), mpp_tolerance_applied=True)
         assert len(d) == 12
         assert d["mpp_tolerance"] == 0.05
+
+
+# --------------------------------------------------------------------------- #
+# Explicit patch-count limits (HYG-02, D-11)
+# --------------------------------------------------------------------------- #
+class TestPatchLimits:
+    """4096x4096 native-L0 grid: 16 x 16 = 256 candidates, all tissue."""
+
+    @staticmethod
+    def _config(**overrides) -> PatchExtractionConfig:
+        return PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+            native_level=0,
+            **overrides,
+        )
+
+    @staticmethod
+    def _tissue() -> TissueMaskResult:
+        return TissueMaskResult(
+            mask=np.full((256, 256), 255, dtype=np.uint8),
+            mask_width=256,
+            mask_height=256,
+            level0_width=4096,
+            level0_height=4096,
+            tissue_fraction=1.0,
+        )
+
+    def _grid(self, extraction, **grid_kwargs):
+        return generate_patch_grid(
+            PatchGridConfig(extraction=extraction, **grid_kwargs),
+            4096, 4096, [1.0, 2.0, 4.0], tissue_mask=self._tissue(),
+        )
+
+    def test_candidate_cap_raises(self):
+        with pytest.raises(PatchCountLimitError) as exc_info:
+            self._grid(self._config(), max_grid_patches=10)
+        err = exc_info.value
+        assert isinstance(err, ValueError)
+        assert err.limit_name == "max_grid_patches"
+        assert err.limit == 10
+        assert err.required == 256  # analytic columns x rows, not the truncated 10
+        assert "max_grid_patches=10" in str(err)
+
+    def test_candidate_cap_exact_limit_ok(self):
+        result = self._grid(self._config(), max_grid_patches=256)
+        assert result.total_candidates == 256
+
+    def test_accepted_cap_raises(self):
+        with pytest.raises(PatchCountLimitError) as exc_info:
+            self._grid(self._config(max_patch_count=100))
+        err = exc_info.value
+        assert err.limit_name == "max_patch_count"
+        assert err.limit == 100
+        assert err.required == 256
+
+    def test_accepted_cap_exact_limit_ok(self):
+        result = self._grid(self._config(max_patch_count=256))
+        assert result.accepted_count == 256
+
+    def test_grid_result_reports_tolerance_and_effective_mpp(self):
+        target = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+            target_mpp_x=0.5,
+            target_mpp_y=0.5,
+        )
+        result = generate_patch_grid(
+            PatchGridConfig(extraction=target), 4096, 4096, [1.0, 2.0, 4.0],
+            slide_mpp_x=0.5023, slide_mpp_y=0.5023,
+        )
+        assert result.mpp_tolerance == 0.05
+        assert result.mpp_tolerance_applied is True
+        assert result.effective_mpp_x == pytest.approx(0.5023)
+        native = self._grid(self._config())
+        assert native.mpp_tolerance is None
+        assert native.mpp_tolerance_applied is False

@@ -18,6 +18,7 @@ import numpy as np
 
 from wsi_ai.imaging.coordinate_transform import ROI, clip_roi_to_bounds, validate_roi
 from wsi_ai.imaging.patch_extraction import (
+    PatchCountLimitError,
     PatchExtractionConfig,
     PatchRecord,
     compute_stride,
@@ -40,7 +41,7 @@ class PatchGridConfig:
     """Region of interest. None = full slide."""
 
     max_grid_patches: int = 200_000
-    """Hard limit on candidate patches before tissue filtering."""
+    """Hard limit on candidate patches before tissue filtering (exceeding it raises)."""
 
 
 @dataclass
@@ -165,6 +166,9 @@ def generate_patch_grid(
         else:
             rejected += 1
 
+    if accepted > config.max_patch_count:
+        raise PatchCountLimitError("max_patch_count", config.max_patch_count, accepted)
+
     return PatchGridResult(
         patches=patches,
         total_candidates=total_candidates,
@@ -234,13 +238,44 @@ def _grid_positions(
                 if x + fp_w > slide_w or y + fp_h > slide_h:
                     break
 
-            positions.append((x, y))
             if len(positions) >= max_patches:
-                return positions
+                # Never truncate silently: a partial grid would look complete.
+                raise PatchCountLimitError(
+                    "max_grid_patches",
+                    max_patches,
+                    _analytic_candidate_count(
+                        region, fp_w, fp_h, sx, sy, slide_w, slide_h, boundary_policy
+                    ),
+                )
+            positions.append((x, y))
             x += sx
         y += sy
 
     return positions
+
+
+def _analytic_candidate_count(
+    region: ROI,
+    fp_w: int,
+    fp_h: int,
+    sx: int,
+    sy: int,
+    slide_w: int,
+    slide_h: int,
+    boundary_policy,
+) -> int:
+    """Candidate count of the grid (columns x rows) without enumerating it."""
+
+    def axis(start: int, end: int, fp: int, stride: int, limit: int) -> int:
+        if boundary_policy.value == "pad":
+            span = end - start
+            return 0 if span <= 0 else -(-span // stride)
+        avail = min(end, limit) - fp - start
+        return 0 if avail < 0 else avail // stride + 1
+
+    cols = axis(region.x, region.x + region.width, fp_w, sx, slide_w)
+    rows = axis(region.y, region.y + region.height, fp_h, sy, slide_h)
+    return cols * rows
 
 
 # --------------------------------------------------------------------------- #

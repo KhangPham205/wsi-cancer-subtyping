@@ -76,6 +76,11 @@ class ExtractionConfigError(WsiError):
     status_code = 422
 
 
+class PatchCountLimitExceededError(WsiError):
+    code = "patch_count_limit_exceeded"
+    status_code = 422
+
+
 class PatchManifestNotFoundError(WsiError):
     code = "patch_manifest_not_found"
     status_code = 404

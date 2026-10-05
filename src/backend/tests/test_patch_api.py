@@ -325,3 +325,13 @@ def test_preview_target_mpp_within_tolerance(client, slide_id, monkeypatch):
 
     # The key gains the tolerance only when it changed the geometry (D-08).
     assert a["extraction_id"] != b["extraction_id"]
+
+
+def test_extract_patch_count_limit_is_422(client, slide_id):
+    """HYG-02 / D-11: exceeding max_patch_count is an explicit 422, never a truncation."""
+    resp = client.post(
+        f"/api/slides/{slide_id}/patches/extract",
+        json={"extraction": {**_NATIVE_L0["extraction"], "max_patch_count": 1}},
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "patch_count_limit_exceeded"
