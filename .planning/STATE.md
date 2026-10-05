@@ -2,18 +2,19 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 4
+current_phase: 04
 current_phase_name: Feasibility spikes & repo hygiene
-status: ready_to_execute
-last_updated: "2026-09-29T15:58:25.335Z"
-last_activity: 2026-09-29
-last_activity_desc: "Phase 4 planned: 4 plans in 4 waves (research + pattern map + plans); plan-checker VERIFICATION PASSED (0 blockers, 2 advisory warnings)."
-state_head: da124559e00af0a267438c14337b88d4b01b7fad
+status: executing
+stopped_at: Completed 04-01-PLAN.md
+last_updated: "2026-10-05T04:20:13.620Z"
+last_activity: 2026-10-05
+last_activity_desc: Phase 04 execution started
+state_head: c619d160849bd8d9a5f6a0cef9797f07e614562a
 progress:
   total_phases: 15
   completed_phases: 0
   total_plans: 4
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -25,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-09-28)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 4 — Feasibility spikes & repo hygiene
+**Current focus:** Phase 04 — Feasibility spikes & repo hygiene
 
 ## Current Position
 
-Phase: 4 (Feasibility spikes & repo hygiene) — READY TO EXECUTE
-Plan: 0 of 4 in current phase
-Status: Ready to execute (Phase 4 plans verified; phases 5–18 not yet planned)
-Last activity: 2026-09-29 — Phase 4 planned with `/gsd-plan-phase 4 --reviews`: 04-RESEARCH.md, 04-VALIDATION.md, 04-PATTERNS.md, COVERAGE.md and 04-01..04-04-PLAN.md (waves 1–4, strictly serial). Plan-checker VERIFICATION PASSED (0 blockers; 2 advisory warnings: research open-questions marker, fixed; 04-03/04-04 task counts above guideline, segmented by user checkpoints).
+Phase: 04 (Feasibility spikes & repo hygiene) — EXECUTING
+Plan: 2 of 4
+Status: Ready to execute
+Last activity: 2026-10-05 — Phase 04 execution started
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
 All 15 CONTEXT.md files exist and have completion markers.
@@ -54,6 +55,11 @@ Progress: [░░░░░░░░░░] 0%
 | - | - | - | - |
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 04 P01 | 15 min | 4 tasks | 22 files |
 
 ## Accumulated Context
 
@@ -66,6 +72,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Planning]: D2 Qwen2.5-7B-Instruct via local Ollama; D3 TCGA-NSCLC LUAD vs LUSC; D4 EN/VI output
 - [Planning]: R-01 all RAG/LLM/PDF work in worker jobs; R-02 flock GPU lease + Ollama unload
 - [Planning]: R-10 site-preserved 5×3 CV + site-disjoint test unlocked once
+- [Phase 04]: ADR-26 Accepted: ordered data/ ignore block, anchored /lib/ and /lib64/, benchmark JSON policy enforced by spikelib.sanitize + global guard — Deny-by-default boundary proven by read-only git check-ignore --no-index test (R-04)
+- [Phase 04]: R-43 as write-time switch: sanitize() default allows internal IDs, write_result() and benchmark guard forbid slide_/ext_/feat_/inf_/job_ — Committed JSON carries role labels only; drop-in for Phase 6 privacy scan
 
 ### Pending Todos
 
@@ -93,7 +101,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-Last session: 2026-09-29 — cross-phase review round
+**Stopped at:** Completed 04-01-PLAN.md
+
+Last session: 2026-10-05T04:20:13.599Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
@@ -119,4 +129,4 @@ Update 2026-09-29 (Phase 4 planning): research → validation strategy → patte
 
 Next: `/gsd-execute-phase 4` (plans 04-01 → 04-04, one per wave), or plan the next phase with
 `/gsd-plan-phase 5 --reviews`.
-Resume file: `.planning/phases/04-feasibility-spikes-repo-hygiene/04-01-PLAN.md`
+Resume file: None
