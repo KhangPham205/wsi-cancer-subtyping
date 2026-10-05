@@ -369,7 +369,8 @@ def test_qdrant_memory_small_roundtrip(tmp_path):
     env = json.loads(out.read_text(encoding="utf-8"))
     r = env["results"]
     assert r["exact_top1_agreement"] == 1.0
-    assert r["torch_in_sys_modules_after_import"] is False
+    if not r["torch_in_sys_modules_before_import"]:  # inside a pytest run torch may already be imported
+        assert r["torch_in_sys_modules_after_import"] is False
     assert set(r["hydrate_from_files_s"]) >= {"load", "client", "create_collection", "upload_points", "total"}
     assert r["unfiltered"]["n"] == 10 and r["filtered"]["source_id"]["p95_ms"] >= r["filtered"]["source_id"]["p50_ms"]
     assert env["decision"]["verdict"] == "go"
