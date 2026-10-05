@@ -427,6 +427,39 @@ two errors mapped to its reasons (`MppOutOfToleranceError` to `X_QC_MPP_RANGE`,
 
 ---
 
+## ADR-28: Ollama as an external, digest-pinned runtime
+
+**Status:** Proposed (draft) — evidence: experiments/benchmarks/llm_runtime.json#/results/preflight
+
+**Decision:** The local LLM and the query embedder run in Ollama, an external
+system service outside the FastAPI and worker process trees. The model store
+stays at Ollama's default location, outside `data/`, and `OLLAMA_MODELS` is
+left untouched. Neither the app nor any spike ever calls `/api/pull`: the user
+pulls models. The spike client (`experiments/spikes/ollamalib.py`) enforces
+this with a path allowlist (version, tags, ps, show, chat, generate, embed),
+has no pull method, and a test (`test_ollamalib_never_calls_pull`) pins both
+facts. Runtime pins are the tag plus the full sha256 digest, kept in code; the
+tested server version is 0.32.4 and the SPK-01/SPK-02 spikes are re-run when
+the server is upgraded. A model that is missing or whose digest differs from
+the pin is reported as BLOCKED, never measured silently.
+
+**Rationale:** The 7B model needs a runtime that manages quantized weights and
+GPU offload, and Ollama is already installed and shared with the user's own
+models. Keeping it out of the API process preserves the rule that the FastAPI
+process never imports heavy AI libraries, and a user-only pull path keeps
+multi-gigabyte downloads and licence acceptance an explicit user decision.
+
+**Trade-off:** The app depends on a service it does not control: a server
+upgrade can change speed, placement or request behaviour without any code
+change, and a tag can be re-published under the same name (hence the digest
+pin). The `/api/tags` digest and the registry manifest digest are not proven
+identical (UNVERIFIED); both are recorded where available.
+
+**Revisit if:** the Ollama server version changes, a pinned digest changes, or
+a later phase needs a runtime that the app starts and owns itself.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
