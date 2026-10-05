@@ -109,7 +109,13 @@ class PatchService:
             raise ExtractionConfigError(str(exc)) from exc
 
         # Build extraction_id.
-        extraction_id = compute_extraction_id(slide_id, config, ai_roi, tissue_mask_id)
+        extraction_id = compute_extraction_id(
+            slide_id,
+            config,
+            ai_roi,
+            tissue_mask_id,
+            mpp_tolerance_applied=result.mpp_tolerance_applied,
+        )
 
         # Cache.
         cached = CachedGrid(
@@ -144,6 +150,9 @@ class PatchService:
             target_mpp_y=params.target_mpp_y,
             actual_mpp_x=slide_mpp_x,
             actual_mpp_y=slide_mpp_y,
+            effective_mpp_x=result.effective_mpp_x,
+            effective_mpp_y=result.effective_mpp_y,
+            mpp_tolerance_applied=result.mpp_tolerance_applied,
             roi=roi,
             patches=patches_summary,
             truncated=truncated,
@@ -272,6 +281,7 @@ def _to_ai_config(params: PatchExtractionParams) -> PatchExtractionConfig:
         boundary_policy=AiBoundaryPolicy(params.boundary_policy.value),
         max_patch_count=params.max_patch_count,
         allow_upsampling=params.allow_upsampling,
+        mpp_tolerance=params.mpp_tolerance,
     )
 
 

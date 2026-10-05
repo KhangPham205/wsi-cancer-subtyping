@@ -313,3 +313,64 @@ class TestTissueFractions:
         )
         fractions = compute_tissue_fractions([(0, 0)], 4096, 4096, tissue)
         assert fractions[0] == pytest.approx(0.5, abs=0.05)
+
+
+# --------------------------------------------------------------------------- #
+# Extraction identity regression goldens (HYG-02, D-08)
+# --------------------------------------------------------------------------- #
+CMU1_SLIDE_ID = "slide_f1b85e66658ec8c9"
+CMU1_MASK_ID = "mask_bca7cc324f46078c"
+SYNTHETIC_SLIDE_ID = "slide_5ba9d48a1b38abdf"
+
+
+def _cmu1_native_config() -> PatchExtractionConfig:
+    return PatchExtractionConfig(
+        resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL,
+        native_level=0,
+        min_tissue_fraction=0.1,
+        max_patch_count=5000,
+    )
+
+
+class TestExtractionIdentityRegression:
+    """Pinned identities of artifacts that already exist on disk or in caches."""
+
+    def test_cache_key_golden_native_cmu1(self):
+        assert _cmu1_native_config().cache_key() == (
+            "patch_extraction_v1:1.0.0|ow=256|oh=256|rm=native_level|tmx=None|tmy=None"
+            "|nl=0|sx=None|sy=None|mtf=0.1|bp=skip|mc=5000"
+        )
+
+    def test_extraction_id_golden_cmu1(self):
+        from wsi_ai.imaging.patch_manifest import compute_extraction_id
+
+        assert (
+            compute_extraction_id(CMU1_SLIDE_ID, _cmu1_native_config(), None, CMU1_MASK_ID)
+            == "ext_8517d0cebf0b6e74"
+        )
+
+    def test_extraction_id_golden_synthetic(self):
+        from wsi_ai.imaging.patch_manifest import compute_extraction_id
+
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL, native_level=0
+        )
+        assert (
+            compute_extraction_id(SYNTHETIC_SLIDE_ID, config, None, None)
+            == "ext_71127863600863c3"
+        )
+
+    def test_extraction_id_golden_target_mode_not_applied(self):
+        from wsi_ai.imaging.patch_manifest import compute_extraction_id
+
+        config = PatchExtractionConfig(
+            resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+            target_mpp_x=0.5,
+            target_mpp_y=0.5,
+            min_tissue_fraction=0.1,
+            max_patch_count=100_000,
+        )
+        assert (
+            compute_extraction_id(CMU1_SLIDE_ID, config, None, CMU1_MASK_ID)
+            == "ext_71d11269347b7894"
+        )

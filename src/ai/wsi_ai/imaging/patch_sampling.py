@@ -20,8 +20,8 @@ from wsi_ai.imaging.coordinate_transform import ROI, clip_roi_to_bounds, validat
 from wsi_ai.imaging.patch_extraction import (
     PatchExtractionConfig,
     PatchRecord,
-    compute_level0_footprint,
     compute_stride,
+    resolve_level0_footprint,
 )
 from wsi_ai.imaging.tissue_detection import TissueMaskResult
 
@@ -58,6 +58,14 @@ class PatchGridResult:
     native_level: int
     native_level_downsample: float
     roi: ROI | None = None
+    mpp_tolerance: float | None = None
+    """The tolerance in force (target_mpp mode only; None in native_level mode)."""
+    mpp_tolerance_applied: bool = False
+    """True if the tolerance changed the geometry (clamped footprint)."""
+    slide_mpp_x: float | None = None
+    slide_mpp_y: float | None = None
+    effective_mpp_x: float | None = None
+    effective_mpp_y: float | None = None
 
     @property
     def patch_count(self) -> int:
@@ -100,9 +108,10 @@ def generate_patch_grid(
         region = ROI(x=0, y=0, width=slide_width, height=slide_height)
 
     # Compute footprint and native level.
-    fp_w, fp_h, native_level, native_ds = compute_level0_footprint(
+    resolution = resolve_level0_footprint(
         config, slide_mpp_x, slide_mpp_y, level_downsamples
     )
+    fp_w, fp_h, native_level, native_ds = resolution.as_tuple()
     if fp_w <= 0 or fp_h <= 0:
         raise ValueError(f"Patch footprint must be positive, got ({fp_w}, {fp_h}).")
 
@@ -168,6 +177,14 @@ def generate_patch_grid(
         native_level=native_level,
         native_level_downsample=native_ds,
         roi=grid_config.roi,
+        mpp_tolerance=(
+            config.mpp_tolerance if config.resolution_mode.value == "target_mpp" else None
+        ),
+        mpp_tolerance_applied=resolution.mpp_tolerance_applied,
+        slide_mpp_x=resolution.slide_mpp_x,
+        slide_mpp_y=resolution.slide_mpp_y,
+        effective_mpp_x=resolution.effective_mpp_x,
+        effective_mpp_y=resolution.effective_mpp_y,
     )
 
 

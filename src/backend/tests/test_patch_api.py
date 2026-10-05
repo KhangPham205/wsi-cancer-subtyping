@@ -287,3 +287,41 @@ class TestPatchExtractionPersistence:
             assert "patch_id" in f
             assert "x_level0" in f
             assert f["x_level0"].shape[0] == data["patch_count"]
+
+
+# --------------------------------------------------------------------------- #
+# MPP tolerance (HYG-02, D-05..D-12)
+# --------------------------------------------------------------------------- #
+def _target_mpp_body(**extra) -> dict:
+    extraction = {
+        "resolution_mode": "target_mpp",
+        "target_mpp_x": 0.5,
+        "target_mpp_y": 0.5,
+        **extra,
+    }
+    return {"extraction": extraction}
+
+
+def _set_slide_mpp(monkeypatch, value: float) -> None:
+    monkeypatch.setattr("app.services.patch_service._get_mpp", lambda osr, axis: value)
+
+
+def test_preview_target_mpp_within_tolerance(client, slide_id, monkeypatch):
+    """Tracer: a 0.5023 um/px slide previews in target_mpp mode, tolerance recorded."""
+    _set_slide_mpp(monkeypatch, 0.499)
+    strict = client.post(f"/api/slides/{slide_id}/patches/preview", json=_target_mpp_body())
+    assert strict.status_code == 200, strict.text
+    a = strict.json()
+    assert a["mpp_tolerance_applied"] is False
+
+    _set_slide_mpp(monkeypatch, 0.5023)
+    tolerant = client.post(f"/api/slides/{slide_id}/patches/preview", json=_target_mpp_body())
+    assert tolerant.status_code == 200, tolerant.text
+    b = tolerant.json()
+    assert b["mpp_tolerance_applied"] is True
+    assert b["effective_mpp_x"] == pytest.approx(0.5023)
+    assert b["effective_mpp_y"] == pytest.approx(0.5023)
+    assert b["footprint_w"] == 256 and b["footprint_h"] == 256
+
+    # The key gains the tolerance only when it changed the geometry (D-08).
+    assert a["extraction_id"] != b["extraction_id"]

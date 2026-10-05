@@ -65,9 +65,17 @@ def compute_extraction_id(
     config: PatchExtractionConfig,
     roi: ROI | None,
     tissue_mask_id: str | None,
+    *,
+    mpp_tolerance_applied: bool = False,
 ) -> str:
-    """Deterministic extraction ID (same formula as the Phase 2 backend)."""
-    raw = f"{slide_id}|{config.cache_key()}|{roi}|{tissue_mask_id}"
+    """Deterministic extraction ID (same formula as the Phase 2 backend).
+
+    ``mpp_tolerance_applied`` is True only when the MPP tolerance changed the
+    footprint (``PatchGridResult.mpp_tolerance_applied``); the ID of every
+    extraction that did not need the tolerance is unchanged.
+    """
+    key = config.cache_key(mpp_tolerance_applied=mpp_tolerance_applied)
+    raw = f"{slide_id}|{key}|{roi}|{tissue_mask_id}"
     return "ext_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
