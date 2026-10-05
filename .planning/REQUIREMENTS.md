@@ -18,7 +18,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - [x] **HYG-01** (I,S): `data/*` is git-ignored except README files (the `data/raw/README.txt`
   exception is kept). A test asserts that `git ls-files data/` lists only README files. The
   over-broad `lib/` ignore rule is scoped so it cannot hide source folders (R-04).
-- [ ] **HYG-02** (I,S,R): In `target_mpp` mode, patch extraction accepts slides whose MPP is within
+- [x] **HYG-02** (I,S,R): In `target_mpp` mode, patch extraction accepts slides whose MPP is within
   a configurable relative tolerance of the target (default 0.05). It records the actual MPP and
   includes the tolerance in the extraction `cache_key()`. Reaching `max_patch_count` raises an
   explicit error instead of silently truncating. Existing Phase 2 extraction IDs are unchanged

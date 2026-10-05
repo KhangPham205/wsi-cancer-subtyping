@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 04
 current_phase_name: Feasibility spikes & repo hygiene
 status: executing
-stopped_at: Completed 04-01-PLAN.md
-last_updated: "2026-10-05T04:20:13.620Z"
+stopped_at: Completed 04-02-PLAN.md
+last_updated: "2026-10-05T04:45:15.528Z"
 last_activity: 2026-10-05
 last_activity_desc: Phase 04 execution started
-state_head: c619d160849bd8d9a5f6a0cef9797f07e614562a
+state_head: 9e8873fa0d308e4aaa5a605853c441855f0a360b
 progress:
   total_phases: 15
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 04 (Feasibility spikes & repo hygiene) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-10-05 — Phase 04 execution started
 
@@ -60,6 +60,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 04 P01 | 15 min | 4 tasks | 22 files |
+| Phase 04 P02 | 17 min | 5 tasks | 18 files |
 
 ## Accumulated Context
 
@@ -74,6 +75,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Planning]: R-10 site-preserved 5×3 CV + site-disjoint test unlocked once
 - [Phase 04]: ADR-26 Accepted: ordered data/ ignore block, anchored /lib/ and /lib64/, benchmark JSON policy enforced by spikelib.sanitize + global guard — Deny-by-default boundary proven by read-only git check-ignore --no-index test (R-04)
 - [Phase 04]: R-43 as write-time switch: sanitize() default allows internal IDs, write_result() and benchmark guard forbid slide_/ext_/feat_/inf_/job_ — Committed JSON carries role labels only; drop-in for Phase 6 privacy scan
+- [Phase 04]: ADR-27: mpp_tolerance bounds downsample shortfall (0.5263 accepted at 0.05); tolerance enters cache key/extraction_config only when it changed geometry; caps raise PatchCountLimitError
 
 ### Pending Todos
 
@@ -101,9 +103,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 04-01-PLAN.md
+**Stopped at:** Completed 04-02-PLAN.md
 
-Last session: 2026-10-05T04:20:13.599Z
+Last session: 2026-10-05T04:45:15.511Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
