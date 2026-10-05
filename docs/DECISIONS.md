@@ -338,6 +338,48 @@ slide and reused. With no trained checkpoint, the API returns
 `model_unavailable` ("Model unavailable — training/checkpoint required.") and
 the UI shows that state — never an example distribution.
 
+## Decisions for milestone v1.0 (Phase 4)
+
+ADR-25 is reserved for Phase 14; ADR-26 and ADR-27 are implementation decisions
+accepted when their plans merge. ADR-28..ADR-31 (the spike go/fallback
+decisions) are drafts until the user accepts them at phase verification.
+
+## ADR-26: Repository data boundary and benchmark JSON policy
+
+**Status:** Accepted (04-01; implements R-04)
+
+**Decision:** Everything under `data/` is local-only except `data/raw/README.txt`.
+`.gitignore` uses the ordered block `/data/*`, `!/data/raw/`, `/data/raw/*`,
+`!/data/raw/README.txt` (git applies the last matching rule, and never descends
+into an ignored directory, so the directory re-include comes first). The PyPA
+build rules `lib/` and `lib64/` are anchored as `/lib/` and `/lib64/`, so
+`src/frontend/src/lib/` and `wsi_ai/lib/` style source directories are not
+silently ignored. `src/backend/tests/test_repo_hygiene.py` proves the boundary
+with `git check-ignore --no-index` (index mode would report tracked files as
+"not ignored") and `git ls-files data/`. Committed JSON under
+`experiments/benchmarks/` holds measurements only: no path, TCGA barcode, GDC
+UUID, slide file name, URL, host name or user name (D-04). `spikelib.sanitize`
+enforces this at write time and `test_benchmark_json_hygiene.py` rescans every
+file. R-43 role labels (`cmu1`, `A_j2k`, ...) instead of `slide_`/`ext_`/`feat_`/
+`inf_`/`job_` IDs are enforced at write time through
+`sanitize(forbid_internal_ids=True)`. The Phase 2 JSON responses
+(`POST /patches/extract`, `GET /api/health`) no longer carry filesystem paths.
+
+**Rationale:** The earlier literal `data/raw/` style ignores did not cover the
+derived-data directories added by milestone v1.0 (knowledge, indexes,
+assistant, audit, staging, reviews, splits, spikes), so patient-derived
+artifacts were one `git add` away from history. A deny-by-default block plus a
+read-only test makes the boundary checkable.
+
+**Trade-off:** Any new tracked file under `data/` needs an explicit negation
+rule and a test update. Anchoring only `/lib/` and `/lib64/` leaves other
+unanchored PyPA rules able to hide same-named source directories; the
+forward-path test is the guard, anchoring them is backlog.
+
+**Revisit if:** Phase 6 `wsi_ai.privacy` lands (switch `sanitize` and the guard
+to `scan_committed_json`), or the forward-path test flags another PyPA
+collision.
+
 ---
 
 ## Not yet decided

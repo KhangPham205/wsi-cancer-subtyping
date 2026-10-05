@@ -82,7 +82,8 @@ Dependency-ordered. Does not assume 40× or equate pyramid level with magnificat
 - [x] Thumbnail/mask-ID/slide-ID helpers shared from `wsi_ai` (no duplicates).
 - [x] Test fixtures isolate `processed_dir` (tests wrote into `data/processed/`;
       the leaked synthetic manifest `slide_5ba9d48a1b38abdf/` can be deleted).
-- [ ] `POST /patches/extract` still returns an absolute `output_dir` (minor leak).
+- [x] `POST /patches/extract` still returns an absolute `output_dir` (minor leak)
+      (fixed in Phase 4 / 04-01; `/api/health` data dir also removed).
 - [ ] Tissue thumbnail reads a whole pyramid level; a non-pyramidal WSI would be
       read at full resolution (no such slide in use).
 
@@ -112,8 +113,26 @@ Status legend: **I** implemented · **S** tested with synthetic fixtures ·
 - [ ] Optional: pathology foundation-model encoder (needs license/access approval).
 - [ ] Patient-level prediction unit (contract exists; training/inference are slide-level only).
 
+## Phase 4 — Feasibility spikes & repo hygiene (milestone v1.0)
+
+Plan: `.planning/phases/04-feasibility-spikes-repo-hygiene/`. Legend as in Phase 3
+(**I** implemented · **S** synthetic tests · **R** real-hardware measurement).
+
+- [x] HYG-01 `data/` git boundary (`/data/*` block, anchored `/lib/`) + `test_repo_hygiene.py` — I, S (04-01)
+- [ ] HYG-02 MPP tolerance and explicit patch-count limits — I, S, R (04-02)
+- [x] HYG-03 No filesystem path in Phase 2 JSON responses (extract, health) — I, S (04-01)
+- [x] Spike framework `experiments/spikes/spikelib.py` + benchmark JSON guard — I, S (04-01)
+- [ ] SPK-01 Qwen2.5-7B runtime — R (04-03)
+- [ ] SPK-02 bge-m3 embedder + qdrant `:memory:` — R (04-03)
+- [ ] SPK-03 timm encoders on torch 2.14 — R (04-03)
+- [ ] SPK-04 GDC download and J2K decode — R (04-04)
+- [ ] SPK-05 WeasyPrint 70 Vietnamese PDF — R (04-04)
+- [x] ADR-26 Repository data boundary and benchmark JSON policy — Accepted (04-01)
+- [ ] ADR-27 MPP tolerance and patch-count limits (04-02)
+- [ ] ADR-28..31 spike go/fallback decisions — drafts until the user accepts them
+
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 
-Not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
+Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
 management & usability: browser upload, dataset management, history) is on
 the roadmap only.

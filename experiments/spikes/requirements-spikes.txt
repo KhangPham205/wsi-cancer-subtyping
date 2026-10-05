@@ -1,0 +1,10 @@
+# Spike-only packages (Phase 4, D-19). NOT installed by default.
+# Install only after the dry-run review in 04-03, always with the constraints file:
+#   cd src/backend && .venv/bin/pip install --dry-run \
+#       -r ../../experiments/spikes/requirements-spikes.txt \
+#       -c ../../experiments/spikes/constraints-spikes.txt
+# src/ai/pyproject.toml is not edited here: the owning phases (08, 12, 14, 15)
+# declare the real extras (timm, qdrant-client, weasyprint).
+timm==1.0.30
+qdrant-client==1.19.1
+weasyprint==70.0

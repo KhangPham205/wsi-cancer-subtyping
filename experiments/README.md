@@ -19,6 +19,8 @@ encoder, or model code here.
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
 | `register_model.py` | Validate and promote a checkpoint into the trusted registry |
 | `benchmarks/` | Feature-extraction and viewer-responsiveness measurements |
+| `benchmarks/*.json` | Spike results (`spike-result/1.0`), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
+| `spikes/` | Phase 4 feasibility spikes and the torch-free `spikelib.py` (see `spikes/README.md`) |
 | `runs/` | Run outputs (git-ignored) |
 
 ## Steps to complete real-data validation

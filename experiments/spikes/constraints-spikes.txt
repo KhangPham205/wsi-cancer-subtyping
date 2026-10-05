@@ -1,0 +1,7 @@
+# Pins of the CUDA / numpy / pydantic stack installed in src/backend/.venv (D-19).
+# Used with `pip install -c`, so pip fails instead of replacing these packages.
+# Verified read-only with: python -c "import torch, torchvision, numpy, pydantic"
+torch==2.14.0+cu130
+torchvision==0.29.0+cu130
+numpy==2.5.3
+pydantic==2.13.5

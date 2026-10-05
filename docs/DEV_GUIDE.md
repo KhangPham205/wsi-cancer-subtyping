@@ -84,8 +84,8 @@ Relative paths resolve against the backend working directory (`src/backend`).
 
 ```bash
 cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 207 passed
-cd src/backend && .venv/bin/python -m pytest                  # 88 passed (incl. 13 real-SVS)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 4 passed
+cd src/backend && .venv/bin/python -m pytest                  # 119 passed (incl. 13 real-SVS, 29 repo-hygiene)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 60 passed
 cd src/frontend && npx vitest run                             # 16 passed
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
 cd src/frontend && npx playwright test                        # 1 passed (uses dist/: build first)
@@ -98,9 +98,37 @@ cd src/frontend && npx playwright test                        # 1 passed (uses d
 - All synthetic fixtures (tiny CNN, random-init checkpoints, synthetic feature
   caches) verify software behavior only — never classification performance.
 
+## Data policy
+
+`data/` is local-only: slides, derived artifacts, weights, indexes, databases,
+reviews, staging and spike outputs are never committed. The only tracked file
+is `data/raw/README.txt`. `src/backend/tests/test_repo_hygiene.py` proves it
+(`git check-ignore --no-index` plus `git ls-files data/`); API responses carry
+IDs, never filesystem paths (ADR-26).
+
 ## Experiments
 
 See `experiments/README.md` (prepare features → train → register).
+
+## Feasibility spikes
+
+Phase 4 measurement scripts live in `experiments/spikes/` (see its `README.md`).
+They are not product code; results are `spike-result/1.0` JSON in
+`experiments/benchmarks/`, guarded by `experiments/tests/test_benchmark_json_hygiene.py`.
+
+```bash
+# Install sequence (after review; the user approves installs): dry-run with constraints first
+cd src/backend && .venv/bin/pip install --dry-run \
+  -r ../../experiments/spikes/requirements-spikes.txt -c ../../experiments/spikes/constraints-spikes.txt
+# review: torch 2.14.0+cu130, torchvision 0.29.0+cu130, numpy 2.5.3, pydantic 2.13.5 must not change; then rerun without --dry-run
+# Run (from any CWD, always the shared venv)
+src/backend/.venv/bin/python experiments/spikes/<script>.py --out experiments/benchmarks/<name>.json
+```
+
+- Measurement hygiene (D-20): serialized sessions, no test suite / build / pip /
+  download during a window; GPU spikes refuse below 3.5 GiB MemAvailable.
+- Outputs: committed JSON only inside `experiments/benchmarks/`; local artifacts
+  (selections, downloads, PDFs) only under `data/spikes/` or a `WSI_*` directory.
 
 ## Benchmarks
 
