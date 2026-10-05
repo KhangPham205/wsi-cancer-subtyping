@@ -382,6 +382,51 @@ collision.
 
 ---
 
+## ADR-27: MPP tolerance and explicit patch-count limits
+
+**Status:** Accepted (04-02; implements DATASET §4.2; amends ADR-15)
+
+**Decision:** `target_mpp` extraction accepts a slide whose MPP is slightly
+coarser than the request, controlled by `mpp_tolerance` in [0, 0.10] (default
+0.05; validated in `PatchExtractionConfig` and at the API, 422 outside the
+range). The tolerance bounds the downsample shortfall `1 - target / slide_mpp`
+per axis: a slide is accepted up to `slide_mpp <= target / (1 - tol)` (0.5263
+at the default tolerance for a 0.5 target; 0.5264 raises
+`MppOutOfToleranceError`, a `ValueError` whose message keeps the word "finer"),
+and an in-tolerance axis is clamped to a level-0 read of the output size.
+`mpp_tolerance = 0` reproduces the strict check exactly; `native_level` mode and
+`allow_upsampling=True` ignore the tolerance. The recorded signed
+`relative_mpp_error` can therefore reach `tol / (1 - tol)` (about 0.0526 at the
+boundary), not `tol`. The tolerance enters the extraction cache key
+(`|mpt=<tol>`) and `extraction_config` (`mpp_tolerance`) only when it changed
+the geometry, so every existing extraction ID, manifest fingerprint and feature
+ID is byte-identical (pinned by four ID goldens and a real CMU-1 gate on a
+temporary `processed_dir`). Manifests gain a top-level `resolution` block
+(slide, target and effective MPP, signed relative error, tolerance, applied
+flag) that is informational and not part of the fingerprint. Both caps now raise
+`PatchCountLimitError` instead of truncating: `max_grid_patches` (candidates)
+and `max_patch_count` (accepted patches); exactly the limit is allowed; the API
+answers 422 `patch_count_limit_exceeded`. `prepare_manifest` resolves the
+footprint before computing the ID, so the batch path and the backend name the
+same extraction with and without the tolerance applied.
+
+**Rationale:** 20x TCGA slides report MPP 0.5005-0.5023 and were rejected as
+"finer than native" by a hairline, which would have blocked cohort extraction
+(HYG-02). A silent `return positions` at the candidate cap produced a partial
+grid that looked complete. Conditional serialization keeps the cache-orphaning
+blast radius at zero for artifacts that exist today.
+
+**Trade-off:** A tolerance-applied extraction reads pixels at slightly coarser
+than the requested MPP (at most about 5%); this is recorded in the manifest, not
+corrected by resampling. Callers that relied on truncation now get an error and
+must restrict the ROI or raise the limit.
+
+**Revisit if:** a scanner needs a tolerance above 0.10, or Phase 6 QC needs the
+two errors mapped to its reasons (`MppOutOfToleranceError` to `X_QC_MPP_RANGE`,
+`PatchCountLimitError` to `X_QC_GRID_CAP`).
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

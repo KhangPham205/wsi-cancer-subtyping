@@ -153,6 +153,17 @@ data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker log
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
 ```
 
+- Only `data/raw/README.txt` is tracked under `data/`; everything else is
+  local-only (ADR-26). Feasibility-spike artifacts live under `data/spikes/`
+  (`data/spikes/backup/` holds local safety copies of real artifacts).
+- `patch_manifest.json` carries a top-level `resolution` block (resolution mode,
+  slide / target / effective MPP, signed relative MPP error, `mpp_tolerance`,
+  `mpp_tolerance_applied`). It is informational and not part of the manifest
+  fingerprint; manifests without it (written before ADR-27) load unchanged.
+- `extraction_config.mpp_tolerance` and the `|mpt=` suffix of the extraction
+  cache key appear only when the MPP tolerance changed the footprint (ADR-27),
+  so existing extraction IDs and fingerprints are unchanged.
+
 ## Coordinate conventions
 
 - Level-0 WSI pixels, origin top-left, x right, y down — for masks, patches,
