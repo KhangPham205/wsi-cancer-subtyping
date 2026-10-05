@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 # Exact key set of POST /patches/extract (HYG-03, D-14): IDs and counts only.
-# 04-02 extends this with the tolerance fields in one place.
+# 04-02 extended it with the tolerance fields (numbers/booleans, never paths).
 EXTRACT_RESPONSE_KEYS = {
     "extraction_id",
     "slide_id",
@@ -13,6 +13,9 @@ EXTRACT_RESPONSE_KEYS = {
     "total_candidates",
     "accepted_count",
     "rejected_count",
+    "effective_mpp_x",
+    "effective_mpp_y",
+    "mpp_tolerance_applied",
 }
 
 _NATIVE_L0 = {"extraction": {"resolution_mode": "native_level", "native_level": 0}}
@@ -335,3 +338,86 @@ def test_extract_patch_count_limit_is_422(client, slide_id):
     )
     assert resp.status_code == 422, resp.text
     assert resp.json()["error"]["code"] == "patch_count_limit_exceeded"
+
+
+def test_preview_target_mpp_outside_tolerance_is_422(client, slide_id, monkeypatch):
+    _set_slide_mpp(monkeypatch, 0.53)
+    resp = client.post(f"/api/slides/{slide_id}/patches/preview", json=_target_mpp_body())
+    assert resp.status_code == 422, resp.text
+    err = resp.json()["error"]
+    assert err["code"] == "extraction_config_error"
+    assert "finer" in err["detail"]
+
+
+def test_preview_strict_when_tolerance_zero(client, slide_id, monkeypatch):
+    _set_slide_mpp(monkeypatch, 0.5023)
+    resp = client.post(
+        f"/api/slides/{slide_id}/patches/preview",
+        json=_target_mpp_body(mpp_tolerance=0),
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "extraction_config_error"
+
+
+def test_mpp_tolerance_out_of_range_is_422(client, slide_id, monkeypatch):
+    _set_slide_mpp(monkeypatch, 0.5023)
+    for bad in (-0.01, 0.1001):
+        resp = client.post(
+            f"/api/slides/{slide_id}/patches/preview",
+            json=_target_mpp_body(mpp_tolerance=bad),
+        )
+        assert resp.status_code == 422, (bad, resp.text)
+    # Exactly 0.10 is accepted and tolerates 0.5023.
+    resp = client.post(
+        f"/api/slides/{slide_id}/patches/preview",
+        json=_target_mpp_body(mpp_tolerance=0.10),
+    )
+    assert resp.status_code == 200, resp.text
+    # Exactly 0.0 passes validation and then fails the strict geometry check.
+    resp = client.post(
+        f"/api/slides/{slide_id}/patches/preview",
+        json=_target_mpp_body(mpp_tolerance=0.0),
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "extraction_config_error"
+
+
+def test_extract_under_tolerance_writes_resolution_block(client, slide_id, settings, monkeypatch):
+    import json
+
+    _set_slide_mpp(monkeypatch, 0.5023)
+    resp = client.post(
+        f"/api/slides/{slide_id}/patches/extract", json=_target_mpp_body()
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["mpp_tolerance_applied"] is True
+    assert data["effective_mpp_x"] == pytest.approx(0.5023)
+
+    manifest = json.loads(
+        (settings.processed_dir / slide_id / data["extraction_id"] / "patch_manifest.json").read_text()
+    )
+    res = manifest["resolution"]
+    assert res["mpp_tolerance_applied"] is True
+    assert res["effective_mpp_x"] == pytest.approx(0.5023)
+    assert res["relative_mpp_error_x"] == pytest.approx(0.0046)
+    assert manifest["extraction_config"]["mpp_tolerance"] == 0.05
+
+    # The persisted extraction is listed with its resolution block.
+    listed = client.get(f"/api/slides/{slide_id}/patch-extractions").json()
+    mine = next(e for e in listed if e["extraction_id"] == data["extraction_id"])
+    assert mine["resolution"]["mpp_tolerance_applied"] is True
+
+
+def test_extraction_id_unchanged_for_native_request(client, slide_id, settings):
+    """A request the tolerance did not touch keeps today's ID formula (D-08)."""
+    from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode, PatchExtractionConfig
+    from wsi_ai.imaging.patch_manifest import compute_extraction_id
+
+    resp = client.post(f"/api/slides/{slide_id}/patches/extract", json=_NATIVE_L0)
+    assert resp.status_code == 200, resp.text
+    config = PatchExtractionConfig(
+        resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL, native_level=0
+    )
+    assert resp.json()["extraction_id"] == compute_extraction_id(slide_id, config, None, None)
+    assert resp.json()["mpp_tolerance_applied"] is False

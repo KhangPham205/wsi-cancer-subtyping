@@ -127,6 +127,8 @@ export interface PatchExtractionParams {
   boundary_policy?: "skip" | "pad";
   max_patch_count?: number;
   allow_upsampling?: boolean;
+  /** Allowed downsample shortfall in target_mpp mode, within [0, 0.10]. */
+  mpp_tolerance?: number;
 }
 
 export interface PatchGridPreviewRequest {
@@ -170,6 +172,9 @@ export interface PatchGridPreviewResponse {
   target_mpp_y?: number | null;
   actual_mpp_x?: number | null;
   actual_mpp_y?: number | null;
+  effective_mpp_x?: number | null;
+  effective_mpp_y?: number | null;
+  mpp_tolerance_applied?: boolean;
   roi?: ROISpec | null;
   patches: PatchRecordSummary[];
   truncated: boolean;
@@ -182,6 +187,9 @@ export interface PatchExtractionResponse {
   total_candidates: number;
   accepted_count: number;
   rejected_count: number;
+  effective_mpp_x?: number | null;
+  effective_mpp_y?: number | null;
+  mpp_tolerance_applied?: boolean;
 }
 
 export async function generateTissueMask(
@@ -257,6 +265,7 @@ export interface PatchExtractionSummary {
   footprint?: { width: number; height: number } | null;
   roi?: ROISpec | null;
   tissue_mask_id?: string | null;
+  resolution?: Record<string, unknown> | null;
   created_at?: string | null;
 }
 

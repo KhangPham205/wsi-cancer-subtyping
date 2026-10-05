@@ -30,7 +30,11 @@ from pathlib import Path, PurePosixPath
 from wsi_ai.features.encoder import EncoderConfig, load_encoder
 from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID
 from wsi_ai.features.extractor import FeatureExtractionConfig, extract_features
-from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode, PatchExtractionConfig
+from wsi_ai.imaging.patch_extraction import (
+    ExtractionResolutionMode,
+    PatchExtractionConfig,
+    resolve_level0_footprint,
+)
 from wsi_ai.imaging.patch_manifest import (
     PatchManifestError,
     compute_extraction_id,
@@ -67,7 +71,13 @@ def prepare_manifest(slide_path: Path, slide_id: str, processed_dir: Path, patch
         osr.close()
     mask = detect_tissue(thumb, width, height, tissue_cfg)
     mask_id = compute_mask_id(slide_id, version, tissue_cfg.cache_key())
-    extraction_id = compute_extraction_id(slide_id, patch_cfg, None, mask_id)
+    # Same geometry resolution as the backend: the ID gains the tolerance only
+    # when it changed the footprint, so both paths name the same extraction (D-13).
+    resolution = resolve_level0_footprint(patch_cfg, mpp_x, mpp_y, downsamples)
+    extraction_id = compute_extraction_id(
+        slide_id, patch_cfg, None, mask_id,
+        mpp_tolerance_applied=resolution.mpp_tolerance_applied,
+    )
     out_dir = processed_dir / slide_id / extraction_id
     try:
         existing = load_patch_manifest(out_dir)
