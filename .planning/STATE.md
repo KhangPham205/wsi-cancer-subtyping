@@ -5,17 +5,17 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
 status: executing
-stopped_at: Completed 05-05-PLAN.md
-last_updated: "2026-10-06T17:33:37.513Z"
+stopped_at: Completed 05-06-PLAN.md
+last_updated: "2026-10-06T17:45:33.694Z"
 last_activity: 2026-10-07
 last_activity_desc: Phase 05 execution started
-state_head: c8e423d80f6f79eeef229b3e2c58374d3f62c5c5
+state_head: 3b1a36bc1a33dee8e85a4cd2b960f6fbc25d2c2a
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 21
-  completed_plans: 2
-  percent: 10
+  completed_plans: 3
+  percent: 13
 ---
 
 # Project State
@@ -31,14 +31,14 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 3 of 17
+Plan: 4 of 17
 Status: Ready to execute
 Last activity: 2026-10-07 — Phase 05 execution started
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [█░░░░░░░░░] 10%
+Progress: [█░░░░░░░░░] 13%
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Progress: [█░░░░░░░░░] 10%
 |------|----------|-------|-------|
 | Phase 05 P04 | 25min | 3 tasks | 13 files |
 | Phase 05 P05 | 25 min | 3 tasks | 4 files |
+| Phase 05 P06 | 17 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -79,6 +80,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 05]: 05-05: make_split pin sha256 7642a149...0534 recorded under numpy 2.5.2 before any tasks edit — Pin-first rule D-14; guards Generator-stream drift across the CV refactor
 - [Phase 05]: 05-05: patient_key is the only patient identifier emitted by wsi_ai.tasks (pat_ + 16 hex of sha256 task_id|patient_id, UTF-8, no normalisation) — D-07 / R-27 privacy; raw ids removed from warnings and errors
 - [Phase 05]: 05-05: public_task_dict strips path-like values (dataset_manifest and *_manifest/_path/_dir/_file/_csv in extra) to basenames — D-09; checkpoints and reports must not carry filesystem paths
+- [Phase 05]: 05-06: legacy checkpoint encoder is kept as a mirror of encoders[0] (validate() enforces equality); new consumers read contract.encoders
+- [Phase 05]: 05-06: contract 1.0 files must not contain encoders/calibration; to_dict drops the 1.1-only keys for 1.0; build_model is a lazy module:Class allow-list
 
 ### Pending Todos
 
@@ -106,9 +109,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 05-05-PLAN.md
+**Stopped at:** Completed 05-06-PLAN.md
 
-Last session: 2026-10-06T17:33:37.460Z
+Last session: 2026-10-06T17:45:33.639Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
