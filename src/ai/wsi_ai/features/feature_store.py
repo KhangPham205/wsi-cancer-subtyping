@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import time
@@ -44,6 +43,7 @@ from typing import Any
 import numpy as np
 
 from wsi_ai.imaging.patch_manifest import PatchManifest, atomic_publish_dir
+from wsi_ai.runtime.filelock import FileLock, LockBusyError
 
 FEATURE_ALGORITHM = "frozen_encoder_patch_features"
 FEATURE_ALGORITHM_VERSION = "1.0.0"
@@ -256,44 +256,19 @@ def list_feature_caches(processed_dir: Path, slide_id: str) -> list[dict[str, An
 # --------------------------------------------------------------------------- #
 # Writing
 # --------------------------------------------------------------------------- #
-class _FileLock:
-    """Exclusive, non-blocking advisory lock (fcntl on POSIX, O_EXCL fallback)."""
+class _FileLock(FileLock):
+    """Feature-cache writer lock: the shared ``FileLock`` raising ``FeatureCacheBusyError`` (D-40)."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self._fd: int | None = None
-        self._exclusive_file = False
-
-    def acquire(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def acquire(self, timeout_s: float = 0.0, poll_s: float = 0.1) -> _FileLock:
         try:
-            import fcntl
-        except ImportError:  # pragma: no cover - non-POSIX fallback
-            try:
-                self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                self._exclusive_file = True
-            except FileExistsError:
+            super().acquire(timeout_s=timeout_s, poll_s=poll_s)
+        except LockBusyError:
+            if not self.uses_flock():  # pragma: no cover - non-POSIX fallback
                 raise FeatureCacheBusyError(f"Feature cache '{self.path.name}' is locked.") from None
-            return
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o644)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
             raise FeatureCacheBusyError(
                 f"Another process is writing feature cache '{self.path.name[len('.lock-'):]}'."
             ) from None
-        self._fd = fd
-
-    def release(self) -> None:
-        if self._fd is None:
-            return
-        try:
-            os.close(self._fd)  # closing the fd releases the flock
-        finally:
-            self._fd = None
-            if self._exclusive_file:
-                self.path.unlink(missing_ok=True)
+        return self
 
 
 class FeatureCacheWriter:

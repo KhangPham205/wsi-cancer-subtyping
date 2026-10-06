@@ -1,3 +1,6 @@
+# Phase 5 runtime state (05-04); redundant once Phase 4's /data/* rule lands
+/data/eval_locks/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
