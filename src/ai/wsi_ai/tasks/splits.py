@@ -314,6 +314,100 @@ class CVConfig:
             raise CVSplitError(f"Unknown CVConfig key(s): {unknown}.")
         return cls(**dict(data))
 
+    @classmethod
+    def from_protocol_cv(cls, cv_block: Mapping[str, Any], *, sensitivity: bool = False) -> CVConfig:
+        """Map the ``cv`` block of the evaluation protocol (D-37) onto a ``CVConfig`` (D-36, SF-3).
+
+        Only the allow-listed keys are read; ``inner_split.fraction`` becomes ``inner_val_fraction``.
+        The documentation-only keys must carry their fixed values (a changed value raises) and are
+        otherwise ignored, as is ``sensitivity.variants``. With ``sensitivity=True`` the block's
+        ``sensitivity`` overlay (grouping, test_strategy, fold_columns) is applied on top.
+        """
+        if not isinstance(cv_block, Mapping):
+            raise CVSplitError("The protocol cv block must be a mapping.")
+        unknown = sorted(
+            str(k) for k in cv_block if k not in _PROTOCOL_CV_KEYS and k not in _PROTOCOL_DOC_KEYS
+        )
+        if unknown:
+            raise CVSplitError(f"Unknown protocol cv key(s): {unknown}.")
+        defaults = {f.name: f.default for f in dataclasses.fields(cls)}
+        values: dict[str, Any] = {k: cv_block[k] for k in _PROTOCOL_CV_KEYS if k in cv_block}
+
+        def block(name: str) -> Mapping[str, Any] | None:
+            sub = cv_block.get(name)
+            if sub is not None and not isinstance(sub, Mapping):
+                raise CVSplitError(f"cv.{name} must be a mapping.")
+            return sub
+
+        def fixed(where: str, found: Mapping[str, Any], key: str, want: Any) -> None:
+            if key in found and found[key] != want:
+                raise CVSplitError(f"cv.{where}.{key} must be {want!r}, got {found[key]!r}.")
+
+        inner = block("inner_split")
+        if inner is not None:
+            fixed("inner_split", inner, "grouping", "patient")
+            fixed("inner_split", inner, "stratified", True)
+            fixed("inner_split", inner, "seed_rule", _SEED_RULE)
+            if "fraction" not in inner:
+                raise CVSplitError("cv.inner_split.fraction is required.")
+            values["inner_val_fraction"] = inner["fraction"]
+        if "unit_seed_rule" in cv_block and cv_block["unit_seed_rule"] != _SEED_RULE:
+            raise CVSplitError(f"cv.unit_seed_rule must be {_SEED_RULE!r}, got {cv_block['unit_seed_rule']!r}.")
+        refit = block("refit")
+        if refit is not None:
+            fixed("refit", refit, "seed", values.get("seed", defaults["seed"]))
+            fixed(
+                "refit",
+                refit,
+                "inner_val_fraction",
+                values.get("inner_val_fraction", defaults["inner_val_fraction"]),
+            )
+        overlay = block("sensitivity")
+        if overlay is not None:
+            bad = sorted(str(k) for k in overlay if k not in _SENSITIVITY_KEYS and k != "variants")
+            if bad:
+                raise CVSplitError(f"Unknown cv.sensitivity key(s): {bad}.")
+        if sensitivity:
+            if overlay is None:
+                raise CVSplitError("cv.sensitivity is required when sensitivity=True.")
+            for key in _SENSITIVITY_KEYS:
+                if key in overlay:
+                    values[key] = overlay[key]
+        return cls.from_dict(values)
+
+
+_PROTOCOL_CV_KEYS = (
+    "grouping",
+    "n_folds",
+    "n_repeats",
+    "test_strategy",
+    "fold_columns",
+    "seed",
+    "fold_class_balance_tolerance",
+    "fold_size_tolerance",
+)
+_PROTOCOL_DOC_KEYS = ("inner_split", "unit_seed_rule", "refit", "sensitivity")
+_SENSITIVITY_KEYS = ("grouping", "test_strategy", "fold_columns")
+_SEED_RULE = "seed+100*r+k"
+
+# The two protocol configurations (R-41). Phases 7, 9 and 16 derive every split from ONE call,
+# ``make_cv_split(full_dataset, SITE_CV_5X3)`` (never one call per repeat); the patient-grouped
+# sensitivity split is the explicit second config. fold_columns=None there is deliberate: the
+# label table's ``fold`` column is site-preserved, so reading it would make repeat 0 site-grouped.
+SITE_CV_5X3 = CVConfig(
+    grouping="site",
+    n_folds=5,
+    n_repeats=3,
+    fold_columns=("fold", None, None),
+    inner_val_fraction=0.15,
+    seed=1337,
+    fold_class_balance_tolerance=2,
+    fold_size_tolerance=0.25,
+)
+PATIENT_SENSITIVITY_CV_5X3 = dataclasses.replace(
+    SITE_CV_5X3, grouping="patient", test_strategy="predefined", fold_columns=None
+)
+
 
 @dataclass(frozen=True)
 class OuterFold:
