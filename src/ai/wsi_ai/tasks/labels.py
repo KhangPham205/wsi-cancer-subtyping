@@ -40,6 +40,8 @@ REQUIRED_COLUMNS = ("slide_id", "slide_ref", "class_label")
 VALID_SPLITS = ("train", "val", "test")
 SITE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
 PATIENT_KEY_PATTERN = re.compile(r"^pat_[0-9a-f]{16}$")
+FOLD_RANGE = (0, 99)
+_FOLD_TEXT = re.compile(r"-?[0-9]+")
 
 
 def patient_key(task_id: str, patient_id: str) -> str:
@@ -96,6 +98,14 @@ class LabeledDataset:
             return sample.site_id
         return sample.slide_id
 
+    def patient_group_id(self, sample: LabeledSample) -> str:
+        """Patient identity for counting: the patient, or the slide under ``grouping: slide``."""
+        if sample.patient_id is not None:
+            return sample.patient_id
+        if self.task.grouping == GroupingStrategy.SLIDE:
+            return sample.slide_id
+        raise ValueError(f"Sample {sample.slide_id} has no patient_id.")
+
     def patient_key(self, sample: LabeledSample) -> str:
         """Pseudonymous key of the sample's patient (``pat_`` + 16 hex)."""
         return patient_key(self.task.task_id, sample.patient_id or "")
@@ -114,6 +124,8 @@ class LabeledDataset:
             "sha256": self.sha256,
             "num_slides": len(self.samples),
             "num_groups": len({self.group_id(s) for s in self.samples}),
+            "num_patients": len({self.patient_group_id(s) for s in self.samples}),
+            "num_sites": len({s.site_id for s in self.samples if s.site_id is not None}),
             "grouping": self.task.grouping.value,
             "class_counts": self.class_counts(),
             "warnings": list(self.warnings),
@@ -145,8 +157,10 @@ def load_labeled_dataset(
         raise LabelValidationError(["Dataset manifest has no rows."])
 
     need = list(REQUIRED_COLUMNS)
-    if task.grouping == GroupingStrategy.PATIENT:
+    if task.grouping in (GroupingStrategy.PATIENT, GroupingStrategy.SITE):
         need.append("patient_id")
+    if task.grouping == GroupingStrategy.SITE:
+        need.append("site_id")
     missing_cols = [c for c in need if c not in columns]
     if missing_cols:
         raise LabelValidationError([f"Missing required columns: {missing_cols}."])
@@ -165,7 +179,7 @@ def load_labeled_dataset(
         split = (row.get("split") or "").strip().lower() or None
         site_id = (row.get("site_id") or "").strip() or None
         fold_text = (row.get("fold") or "").strip()
-        fold = int(fold_text) if fold_text.lstrip("-").isdigit() else None
+        fold: int | None = None
 
         if not is_valid_slide_id(slide_id):
             errors.append(f"{where}: invalid slide_id {slide_id!r}.")
@@ -181,8 +195,21 @@ def load_labeled_dataset(
             errors.append(
                 f"{where}: class_label {label!r} is not in label_mapping {sorted(task.label_mapping)}."
             )
-        if task.grouping == GroupingStrategy.PATIENT and not patient:
-            errors.append(f"{where}: missing patient_id (task groups by patient).")
+        if task.grouping in (GroupingStrategy.PATIENT, GroupingStrategy.SITE) and not patient:
+            errors.append(f"{where}: missing patient_id (task groups by {task.grouping.value}).")
+        if site_id is not None and not SITE_ID_PATTERN.match(site_id):
+            errors.append(f"{where}: invalid site_id {site_id!r} (must match {SITE_ID_PATTERN.pattern}).")
+        if task.grouping == GroupingStrategy.SITE and site_id is None:
+            errors.append(f"{where}: missing site_id (task groups by site).")
+        if fold_text:
+            if _FOLD_TEXT.fullmatch(fold_text) and FOLD_RANGE[0] <= int(fold_text) <= FOLD_RANGE[1]:
+                fold = int(fold_text)
+            else:
+                errors.append(
+                    f"{where}: fold must be an integer in {FOLD_RANGE[0]}..{FOLD_RANGE[1]}, got {fold_text!r}."
+                )
+            if split == "test":
+                errors.append(f"{where}: fold must be empty on a split == test row.")
         if split is not None and split not in VALID_SPLITS:
             errors.append(f"{where}: split must be one of {VALID_SPLITS}, got {split!r}.")
 
@@ -218,15 +245,39 @@ def load_labeled_dataset(
                 )
             )
 
+    # One site and one fold per patient. Messages name patient keys, never raw ids.
+    sites_by_patient: dict[str, set[str]] = defaultdict(set)
+    folds_by_patient: dict[str, set[int]] = defaultdict(set)
+    for s in samples:
+        if s.patient_id:
+            if s.site_id is not None:
+                sites_by_patient[s.patient_id].add(s.site_id)
+            if s.fold is not None:
+                folds_by_patient[s.patient_id].add(s.fold)
+    for pid in sorted(sites_by_patient, key=lambda p: patient_key(task.task_id, p)):
+        if len(sites_by_patient[pid]) > 1:
+            errors.append(
+                f"patient {patient_key(task.task_id, pid)} has more than one site_id "
+                "(one site per patient)."
+            )
+    for pid in sorted(folds_by_patient, key=lambda p: patient_key(task.task_id, p)):
+        if len(folds_by_patient[pid]) > 1:
+            errors.append(f"patient {patient_key(task.task_id, pid)} has more than one fold value.")
+
     # Patient-level label consistency.
     if task.grouping == GroupingStrategy.PATIENT:
         labels_by_patient: dict[str, set[str]] = defaultdict(set)
         for s in samples:
             if s.patient_id:
                 labels_by_patient[s.patient_id].add(s.class_label)
-        conflicting = sorted(p for p, labels in labels_by_patient.items() if len(labels) > 1)
-        if conflicting:
-            msg = f"{len(conflicting)} patient(s) have slides with different labels: {conflicting[:5]}"
+        conflicting_keys = sorted(
+            patient_key(task.task_id, p) for p, labels in labels_by_patient.items() if len(labels) > 1
+        )
+        if conflicting_keys:
+            msg = (
+                f"{len(conflicting_keys)} patient(s) have slides with different labels: "
+                f"{conflicting_keys[:5]}"
+            )
             if task.prediction_unit == PredictionUnit.PATIENT:
                 errors.append(msg + " (not allowed for patient-level prediction).")
             else:
