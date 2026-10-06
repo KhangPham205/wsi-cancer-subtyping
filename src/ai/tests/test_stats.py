@@ -204,3 +204,128 @@ def test_paper_style_label():
     assert out["welch"]["statistic"] == pytest.approx(-1.897367, abs=1e-6)
     assert out["cohens_d"]["value"] == pytest.approx(-1.2, abs=1e-9)
     assert set(out) == {"label", "welch", "cohens_d"}
+
+
+# --------------------------------------------------------------------------------------
+# Paired permutation, Monte-Carlo p-value, exact McNemar, input guards
+# --------------------------------------------------------------------------------------
+
+
+def _bruteforce_two_sided_p(d: np.ndarray, chunk_bits: int = 16) -> float:
+    """All 2^n sign vectors, enumerated in chunks (reference for the Monte-Carlo branch)."""
+    n = len(d)
+    obs = abs(float(d.mean()))
+    count = 0
+    total = 1 << n
+    step = 1 << chunk_bits
+    shifts = np.arange(n)
+    for start in range(0, total, step):
+        codes = np.arange(start, min(start + step, total))
+        signs = ((codes[:, None] >> shifts) & 1) * 2.0 - 1.0
+        count += int((np.abs(signs @ d / n) >= obs - 1e-12).sum())
+    return count / total
+
+
+def test_permutation_exact_n3():
+    r = stats.paired_permutation_test([1.0, 2.0, 3.0])
+    assert r.p_value == pytest.approx(0.25, abs=1e-12)
+    assert r.method == "exact" and r.n_permutations == 8 and r.n == 3
+    assert r.statistic == pytest.approx(2.0)
+    assert r.reason is None and r.alternative == "two-sided"
+    greater = stats.paired_permutation_test([1.0, 2.0, 3.0], alternative="greater")
+    assert greater.p_value == pytest.approx(1 / 8)
+    less = stats.paired_permutation_test([1.0, 2.0, 3.0], alternative="less")
+    assert less.p_value == pytest.approx(1.0)
+
+
+def test_permutation_paired_a_minus_b():
+    r = stats.paired_permutation_test([2.0, 4.0, 6.0], [1.0, 2.0, 3.0])
+    assert r.p_value == pytest.approx(0.25) and r.statistic == pytest.approx(2.0)
+    with pytest.raises(ValueError):
+        stats.paired_permutation_test([1.0, 2.0], [1.0])
+
+
+def test_permutation_switches_to_mc_above_16():
+    rng = np.random.default_rng(0)
+    exact = stats.paired_permutation_test(rng.normal(0.3, 1.0, 16))
+    assert exact.method == "exact" and exact.n_permutations == 65536
+    mc = stats.paired_permutation_test(rng.normal(0.3, 1.0, 17), n_permutations=1234, seed=3)
+    assert mc.method == "monte_carlo" and mc.n_permutations == 1234
+    again = stats.paired_permutation_test(rng.normal(0.3, 1.0, 17), n_permutations=1234, seed=3)
+    assert again.method == "monte_carlo"
+    same_a = stats.paired_permutation_test(np.arange(17.0) - 4.0, n_permutations=500, seed=8)
+    same_b = stats.paired_permutation_test(np.arange(17.0) - 4.0, n_permutations=500, seed=8)
+    assert same_a == same_b
+    forced_mc = stats.paired_permutation_test([1.0, 2.0, 3.0], exact_max_n=2, n_permutations=100, seed=1)
+    assert forced_mc.method == "monte_carlo"
+
+
+def test_permutation_mc_matches_bruteforce_n20():
+    d = np.random.default_rng(21).normal(0.35, 1.0, 20)
+    reference = _bruteforce_two_sided_p(d)
+    mc = stats.paired_permutation_test(d, n_permutations=20000, seed=1337)
+    assert mc.method == "monte_carlo" and mc.n_permutations == 20000
+    assert abs(mc.p_value - reference) < 0.01
+
+
+def test_permutation_mc_p_never_zero():
+    r = stats.paired_permutation_test(np.ones(17), n_permutations=999, seed=2)
+    assert r.method == "monte_carlo"
+    assert r.p_value >= 1 / 1000
+
+
+def test_monte_carlo_p_value_plus_one_and_alternatives():
+    assert stats.monte_carlo_p_value(3.0, [1, 2, 3, 4], alternative="greater") == (0.6, None)
+    assert stats.monte_carlo_p_value(3.0, [1, 2, 3, 4], alternative="less") == (0.8, None)
+    assert stats.monte_carlo_p_value(-3.0, [1, 2, -3, 4], alternative="two-sided") == (0.6, None)
+    assert stats.monte_carlo_p_value(3.0, [], alternative="greater") == (None, "no null samples")
+    p, _ = stats.monte_carlo_p_value(100.0, [1, 2, 3], alternative="greater")
+    assert p == pytest.approx(1 / 4)  # never 0
+    with pytest.raises(ValueError):
+        stats.monte_carlo_p_value(1.0, [1.0], alternative="bigger")
+
+
+def test_mcnemar_exact_values():
+    assert stats.mcnemar_exact(6, 0).p_value == pytest.approx(0.03125, abs=1e-12)
+    assert stats.mcnemar_exact(5, 0).p_value == pytest.approx(0.0625, abs=1e-12)
+    assert stats.mcnemar_exact(3, 2).p_value == pytest.approx(1.0, abs=1e-12)
+    assert stats.mcnemar_exact(10, 2).p_value == pytest.approx(0.038574, abs=1e-6)
+    assert stats.mcnemar_exact(0, 6).p_value == pytest.approx(0.03125, abs=1e-12)
+
+    y = np.array([0, 0, 1, 1, 1, 0, 1, 0])
+    pa = np.array([0, 0, 1, 1, 0, 1, 1, 1])  # wrong on rows 4, 5, 7
+    pb = np.array([0, 1, 1, 0, 1, 1, 1, 0])  # wrong on rows 1, 3, 5
+    r = stats.mcnemar_from_predictions(y, pa, pb)
+    assert (r.b, r.c) == (2, 2)  # b: a right / b wrong (rows 1, 3); c: a wrong / b right (rows 4, 7)
+    assert r.p_value == pytest.approx(1.0)
+
+
+def test_mcnemar_no_discordant_undefined():
+    r = stats.mcnemar_exact(0, 0)
+    assert r.p_value is None and r.reason
+    same = stats.mcnemar_from_predictions([0, 1, 1], [0, 1, 0], [0, 1, 0])
+    assert same.p_value is None and (same.b, same.c) == (0, 0)
+    with pytest.raises(ValueError):
+        stats.mcnemar_exact(-1, 2)
+    with pytest.raises(ValueError):
+        stats.mcnemar_from_predictions([0, 1], [0], [0, 1])
+
+
+def test_permutation_exact_max_n_capped():
+    d = [1.0, 2.0, 3.0]
+    with pytest.raises(ValueError):
+        stats.paired_permutation_test(d, exact_max_n=21)
+    for bad in (0, 100001):
+        with pytest.raises(ValueError):
+            stats.paired_permutation_test(d, n_permutations=bad)
+    ok = stats.paired_permutation_test(d, exact_max_n=20)
+    assert ok.method == "exact"
+
+
+def test_permutation_zero_differences_kept():
+    r = stats.paired_permutation_test([1.0, 2.0, 3.0, 4.0], [1.0, 1.0, 3.0, 3.0])
+    assert r.n == 4  # the two equal pairs stay in the statistic
+    assert r.statistic == pytest.approx(0.5)
+    assert r.p_value == pytest.approx(0.5) and r.n_permutations == 16
+    empty = stats.paired_permutation_test([])
+    assert empty.p_value is None and empty.reason and empty.n == 0
