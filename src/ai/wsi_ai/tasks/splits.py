@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 
 from wsi_ai.tasks.labels import LabeledDataset, patient_key
+from wsi_ai.tasks.task_config import GroupingStrategy
 
 
 class SplitError(ValueError):
@@ -124,22 +125,15 @@ def make_split(dataset: LabeledDataset, config: SplitConfig) -> DatasetSplit:
 
 
 def assert_no_group_leakage(split: DatasetSplit, dataset: LabeledDataset) -> None:
-    by_id = dataset.by_slide_id()
-    group_partitions: dict[str, set[str]] = defaultdict(set)
-    seen: set[str] = set()
-    for name in ("train", "val", "test"):
-        for sid in getattr(split, name):
-            if sid in seen:
-                raise PatientLeakageError(f"Slide {sid} is assigned to more than one partition.")
-            seen.add(sid)
-            if sid not in by_id:
-                raise SplitError(f"Slide {sid} is not in the labeled dataset.")
-            group_partitions[dataset.group_id(by_id[sid])].add(name)
-    leaking = sorted(g for g, parts in group_partitions.items() if len(parts) > 1)
-    if leaking:
-        raise PatientLeakageError(
-            f"{len(leaking)} group(s) span multiple partitions, e.g. {leaking[:5]}."
-        )
+    """Slides and patients (and sites, for a site-grouped task) must stay in one partition.
+
+    The patient-level check always runs, so a task that groups by site or slide cannot split a
+    patient either. Messages list patient keys, never raw patient ids.
+    """
+    partitions = {name: getattr(split, name) for name in ("train", "val", "test")}
+    assert_partitions_disjoint(
+        partitions, dataset, check_sites=dataset.task.grouping == GroupingStrategy.SITE
+    )
 
 
 def _predefined_split(dataset: LabeledDataset) -> DatasetSplit:
@@ -651,7 +645,172 @@ def _select_test(
     if config.test_strategy == "none":
         warnings.append("test_strategy='none': the held-out test set is empty.")
         return []
-    raise CVSplitError("test_strategy='stratified_group' is not available yet.")
+    return _carve_out_test(dataset, config, warnings)
+
+
+def _group_of(dataset: LabeledDataset, sample: Any, grouping: str) -> str:
+    """The CV grouping unit of a sample: its site, or its patient."""
+    if grouping == "site":
+        return sample.site_id
+    return dataset.patient_group_id(sample)
+
+
+def _carve_out_test(dataset: LabeledDataset, config: CVConfig, warnings: list[str]) -> list[str]:
+    """Seeded carve-out of whole groups per class, with ``_stratified_group_split`` semantics."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    labels: dict[str, Counter] = defaultdict(Counter)
+    for s in dataset.samples:
+        g = _group_of(dataset, s, config.grouping)
+        groups[g].append(s.slide_id)
+        labels[g][s.label_index] += 1
+    by_class: dict[int, list[str]] = defaultdict(list)
+    for g in sorted(groups):
+        by_class[_majority_label(labels[g])].append(g)
+    rng = np.random.default_rng(config.seed)
+    names = dataset.task.class_names
+    chosen: list[str] = []
+    for label in sorted(by_class):
+        members = by_class[label]
+        n = len(members)
+        order = [members[i] for i in rng.permutation(n)]
+        if n >= 3:
+            n_test = min(max(1, round(n * config.test_fraction)), n - 1)
+        else:
+            n_test = 0
+            warnings.append(
+                f"class '{names[label]}' has only {n} group(s); no test group is carved out for it."
+            )
+        chosen.extend(order[:n_test])
+    ids = sorted(sid for g in chosen for sid in groups[g])
+    if not ids:
+        warnings.append("test_strategy='stratified_group' selected no test slide.")
+    return ids
+
+
+def _assign_site_folds(
+    dataset: LabeledDataset,
+    by_id: Mapping[str, Any],
+    dev_ids: Sequence[str],
+    n_folds: int,
+    seed: int,
+) -> dict[str, int]:
+    """Slide -> fold for whole sites (SF-1: total-squared-deviation greedy).
+
+    Sites are placed in order of (-size, seeded rank); each goes to the fold that minimises the
+    squared deviation of every fold's class counts from N_c / K after the tentative placement
+    (compared as ``round(total, 9)``). Ties go to the smaller fold, then the lower index, so a fold
+    is never left empty while another is overfilled.
+    """
+    n_classes = len(dataset.task.class_names)
+    site_slides: dict[str, list[str]] = defaultdict(list)
+    site_counts: dict[str, np.ndarray] = {}
+    for sid in dev_ids:
+        sample = by_id[sid]
+        site_slides[sample.site_id].append(sid)
+        site_counts.setdefault(sample.site_id, np.zeros(n_classes))[sample.label_index] += 1
+    sites = sorted(site_slides)
+    perm = np.random.default_rng(seed).permutation(len(sites))
+    rank = {site: int(perm[i]) for i, site in enumerate(sites)}
+    order = sorted(sites, key=lambda site: (-int(site_counts[site].sum()), rank[site]))
+    target = sum(site_counts.values()) / n_folds
+    loads = [np.zeros(n_classes) for _ in range(n_folds)]
+    sizes = [0] * n_folds
+    slide_fold: dict[str, int] = {}
+    for site in order:
+        counts = site_counts[site]
+        base = [float(np.sum((load - target) ** 2)) for load in loads]
+        scores = []
+        for f in range(n_folds):
+            placed = float(np.sum((loads[f] + counts - target) ** 2))
+            scores.append((round(sum(base) - base[f] + placed, 9), sizes[f], f))
+        chosen = min(scores)[2]
+        loads[chosen] += counts
+        sizes[chosen] += int(counts.sum())
+        for sid in site_slides[site]:
+            slide_fold[sid] = chosen
+    return slide_fold
+
+
+_FOLD_TEXT = re.compile(r"-?[0-9]+")
+
+
+def _read_fold_column(
+    dataset: LabeledDataset,
+    by_id: Mapping[str, Any],
+    dev_ids: Sequence[str],
+    fold_column: str,
+    n_folds: int | None,
+    *,
+    require_site: bool,
+) -> list[OuterFold]:
+    """Folds read from the first-class ``fold`` column or from ``extra[fold_column]`` (D-13)."""
+    samples = [by_id[sid] for sid in dev_ids]
+    if fold_column != "fold" and not any(fold_column in s.extra for s in samples):
+        raise CVSplitError(f"Fold column '{fold_column}' is not present in the labeled dataset.")
+    values: dict[str, int] = {}
+    for s in samples:
+        if require_site and s.site_id is None:
+            raise CVSplitError(f"Slide {s.slide_id} has no site_id; site-preserved folds need one per row.")
+        if fold_column == "fold":
+            raw = s.fold
+        else:
+            text = (s.extra.get(fold_column) or "").strip()
+            if text and not _FOLD_TEXT.fullmatch(text):
+                raise CVSplitError(f"Slide {s.slide_id}: fold column '{fold_column}' must hold integers.")
+            raw = int(text) if text else None
+        if raw is None:
+            raise CVSplitError(f"Slide {s.slide_id} has no value in fold column '{fold_column}'.")
+        values[s.slide_id] = raw
+    k_total = n_folds if n_folds is not None else max(values.values()) + 1
+    if k_total < 2:
+        raise CVSplitError(f"Fold column '{fold_column}' defines {k_total} fold(s); at least 2 are needed.")
+    out_of_range = sorted(sid for sid, v in values.items() if not 0 <= v < k_total)
+    if out_of_range:
+        raise CVSplitError(
+            f"Fold column '{fold_column}' must hold integers in 0..{k_total - 1}; "
+            f"{len(out_of_range)} slide(s) are outside it, e.g. {out_of_range[:3]}."
+        )
+    present = set(values.values())
+    empty = [k for k in range(k_total) if k not in present]
+    if empty:
+        raise CVSplitError(f"Fold(s) {empty} of column '{fold_column}' are empty.")
+
+    task_id = dataset.task.task_id
+    patient_folds: dict[str, set[int]] = defaultdict(set)
+    site_folds: dict[str, set[int]] = defaultdict(set)
+    for s in samples:
+        if s.patient_id:
+            patient_folds[s.patient_id].add(values[s.slide_id])
+        if s.site_id is not None:
+            site_folds[s.site_id].add(values[s.slide_id])
+    split_patients = sorted(patient_key(task_id, p) for p, ks in patient_folds.items() if len(ks) > 1)
+    if split_patients:
+        raise CVSplitError(
+            f"{len(split_patients)} patient(s) span more than one fold in column '{fold_column}', "
+            f"e.g. {split_patients[:5]}."
+        )
+    split_sites = sorted(site for site, ks in site_folds.items() if len(ks) > 1)
+    if split_sites:
+        raise CVSplitError(
+            f"{len(split_sites)} site(s) span more than one fold in column '{fold_column}', "
+            f"e.g. {split_sites[:5]}."
+        )
+    return _outer_folds_from_assignment(dev_ids, values, k_total, f"column '{fold_column}'")
+
+
+def site_preserved_kfold(
+    dataset: LabeledDataset, *, fold_column: str = "fold", n_folds: int | None = None
+) -> list[OuterFold]:
+    """Outer folds read from the label table, with whole sites (and patients) per fold (CV-03, D-13).
+
+    Every non-test row needs a ``site_id`` and an integer fold in ``0..K-1`` (K = ``n_folds`` or
+    max + 1); no fold may be empty, and no site or patient may span two folds.
+    """
+    by_id = dataset.by_slide_id()
+    dev_ids = sorted(s.slide_id for s in dataset.samples if s.split != "test")
+    if not dev_ids:
+        raise CVSplitError("The development set is empty.")
+    return _read_fold_column(dataset, by_id, dev_ids, fold_column, n_folds, require_site=True)
 
 
 def _repeat_outer_folds(
@@ -661,13 +820,81 @@ def _repeat_outer_folds(
     r: int,
     dev_ids: Sequence[str],
 ) -> tuple[list[OuterFold], str]:
+    column = config.fold_columns[r] if config.fold_columns is not None else None
+    if column is not None:
+        folds = _read_fold_column(
+            dataset, by_id, dev_ids, column, config.n_folds, require_site=config.grouping == "site"
+        )
+        return folds, f"column:{column}"
     if config.grouping == "site":
-        raise CVSplitError("grouping='site' is not available yet.")
-    if config.fold_columns is not None and config.fold_columns[r] is not None:
-        raise CVSplitError("fold_columns are not available yet.")
-    slide_fold = _assign_patient_folds(dataset, by_id, dev_ids, config.n_folds, config.seed + r)
-    folds = _outer_folds_from_assignment(dev_ids, slide_fold, config.n_folds, "the development patients")
-    return folds, "assigned"
+        slide_fold = _assign_site_folds(dataset, by_id, dev_ids, config.n_folds, config.seed + r)
+        what = "the development sites"
+    else:
+        slide_fold = _assign_patient_folds(dataset, by_id, dev_ids, config.n_folds, config.seed + r)
+        what = "the development patients"
+    return _outer_folds_from_assignment(dev_ids, slide_fold, config.n_folds, what), "assigned"
+
+
+def _check_quality(
+    dataset: LabeledDataset,
+    config: CVConfig,
+    folds: Sequence[CVFold],
+    dev_ids: Sequence[str],
+    warnings: list[str],
+) -> None:
+    """D-15: class coverage of every val fold and train set, then the SF-2 tolerances."""
+    stats = _SplitStats(dataset)
+    dev_counts = stats.class_counts(dev_ids)
+    dev_classes = [c for c in stats.class_names if dev_counts[c] > 0]
+    problems: list[str] = []
+    val_counts: dict[tuple[int, int], dict[str, int]] = {}
+    for f in folds:
+        val_c = stats.class_counts(f.val)
+        train_c = stats.class_counts((*f.train, *f.inner_val))
+        val_counts[(f.repeat, f.fold)] = val_c
+        parts = []
+        missing_val = [c for c in dev_classes if val_c[c] == 0]
+        missing_train = [c for c in dev_classes if train_c[c] == 0]
+        if missing_val:
+            parts.append(f"val is missing {missing_val}")
+        if missing_train:
+            parts.append(f"train is missing {missing_train}")
+        if parts:
+            problems.append(
+                f"repeat {f.repeat} fold {f.fold}: {', '.join(parts)} "
+                f"(val class counts {val_c}; train class counts {train_c})"
+            )
+    if problems:
+        if config.on_missing_class == "fail":
+            raise CVSplitError(
+                "A development class is missing from a val fold or train set "
+                f"(on_missing_class='fail'): {'; '.join(problems)}"
+            )
+        warnings.extend(f"class coverage: {p}" for p in problems)
+
+    violations: list[str] = []
+    balance_tol = config.fold_class_balance_tolerance
+    if balance_tol is not None:
+        for (r, k), val_c in sorted(val_counts.items()):
+            spread = max(val_c[c] for c in dev_classes) - min(val_c[c] for c in dev_classes)
+            if spread > balance_tol + 1e-12:
+                violations.append(
+                    f"repeat {r} fold {k}: val class spread {spread} exceeds "
+                    f"fold_class_balance_tolerance {balance_tol} (val class counts {val_c})"
+                )
+    size_tol = config.fold_size_tolerance
+    if size_tol is not None:
+        for r in range(config.n_repeats):
+            sizes = [len(f.val) for f in folds if f.repeat == r]
+            mean = sum(sizes) / len(sizes)
+            deviation = max(abs(n - mean) for n in sizes) / mean
+            if deviation > size_tol + 1e-12:
+                violations.append(
+                    f"repeat {r}: val fold sizes {sizes} deviate from their mean by {deviation:.4f}, "
+                    f"above fold_size_tolerance {size_tol}"
+                )
+    if violations:
+        raise CVSplitError(f"Fold tolerance violated: {'; '.join(violations)}")
 
 
 def make_cv_split(dataset: LabeledDataset, config: CVConfig) -> CrossValidationSplit:
@@ -676,6 +903,12 @@ def make_cv_split(dataset: LabeledDataset, config: CVConfig) -> CrossValidationS
         raise CVSplitError("make_cv_split expects a CVConfig.")
     by_id = dataset.by_slide_id()
     warnings: list[str] = []
+    if config.grouping == "site":
+        no_site = sum(1 for s in dataset.samples if s.site_id is None)
+        if no_site:
+            raise CVSplitError(
+                f"grouping='site' needs a site_id on every sample; {no_site} slide(s) have none."
+            )
     test_ids = _select_test(dataset, by_id, config, warnings)
     test_set = set(test_ids)
     dev_ids = sorted(s.slide_id for s in dataset.samples if s.slide_id not in test_set)
@@ -716,6 +949,7 @@ def make_cv_split(dataset: LabeledDataset, config: CVConfig) -> CrossValidationS
         warnings=warnings,
     )
     assert_cv_leakage_free(split, dataset)
+    _check_quality(dataset, config, split.folds, dev_ids, split.warnings)
     return split
 
 

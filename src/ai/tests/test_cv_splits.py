@@ -500,7 +500,7 @@ def test_manual_patient_leak_detected_under_site_grouping(tmp_path):
     split = make_cv_split(ds, CVConfig(grouping="site"))
     victim = rows[0]["patient_id"]
     by_id = ds.by_slide_id()
-    first_slide = sorted(s.slide_id for s in ds.samples if s.patient_id == victim)[0]
+    first_slide = min(s.slide_id for s in ds.samples if s.patient_id == victim)
     fold = next(f for f in split.repeat(0) if first_slide in f.val)
     leaked = dataclasses.replace(
         fold,
