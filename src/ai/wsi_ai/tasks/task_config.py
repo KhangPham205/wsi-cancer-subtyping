@@ -44,6 +44,9 @@ class GroupingStrategy(str, Enum):
     SLIDE = "slide"
     """Each slide is its own group. Only valid when the dataset guarantees one
     slide per patient; ``grouping_justification`` must document why."""
+    SITE = "site"
+    """Group by the explicit ``site_id`` column (required); ``patient_id`` is also required
+    so patient-level consistency can still be checked."""
 
 
 @dataclass(frozen=True)

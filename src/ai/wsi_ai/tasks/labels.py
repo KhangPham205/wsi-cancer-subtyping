@@ -16,23 +16,43 @@ patient_id    Required when the task groups by patient (the default).
 Optional columns
 ----------------
 split         ``train`` / ``val`` / ``test`` for a predefined (e.g. official)
-              split. Any other column is preserved as metadata.
+              split.
+site_id       Acquisition site (ASCII, see ``SITE_ID_PATTERN``); required when the
+              task groups by site.
+fold          Integer 0..99 cross-validation fold of a development row; not allowed
+              on ``split == test`` rows. Any other column is preserved as metadata.
 """
 
 from __future__ import annotations
 
 import csv
 import hashlib
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from wsi_ai.slide_identity import compute_slide_id, is_valid_slide_id
-from wsi_ai.tasks.task_config import GroupingStrategy, PredictionUnit, TaskConfig
+from wsi_ai.tasks.task_config import TASK_ID_PATTERN, GroupingStrategy, PredictionUnit, TaskConfig
 
 REQUIRED_COLUMNS = ("slide_id", "slide_ref", "class_label")
 VALID_SPLITS = ("train", "val", "test")
+SITE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+PATIENT_KEY_PATTERN = re.compile(r"^pat_[0-9a-f]{16}$")
+
+
+def patient_key(task_id: str, patient_id: str) -> str:
+    """Pseudonymous patient key: the only patient identifier allowed in outputs.
+
+    Hashes the exact UTF-8 bytes of ``f"{task_id}|{patient_id}"`` (no Unicode normalisation).
+    """
+    if not TASK_ID_PATTERN.match(task_id or ""):
+        raise ValueError(f"task_id {task_id!r} must match {TASK_ID_PATTERN.pattern}.")
+    if not (patient_id or "").strip():
+        raise ValueError("patient_id must be a non-empty string.")
+    digest = hashlib.sha256(f"{task_id}|{patient_id}".encode("utf-8")).hexdigest()
+    return "pat_" + digest[:16]
 
 
 class LabelValidationError(ValueError):
@@ -54,6 +74,8 @@ class LabeledSample:
     patient_id: str | None = None
     split: str | None = None
     extra: dict[str, str] = field(default_factory=dict)
+    site_id: str | None = None
+    fold: int | None = None
 
 
 @dataclass
@@ -65,11 +87,18 @@ class LabeledDataset:
     warnings: list[str] = field(default_factory=list)
 
     def group_id(self, sample: LabeledSample) -> str:
-        """Leakage-prevention group: the patient, or the slide when documented."""
+        """Leakage-prevention group: the patient, the site, or the slide when documented."""
         if self.task.grouping == GroupingStrategy.PATIENT:
             assert sample.patient_id is not None
             return sample.patient_id
+        if self.task.grouping == GroupingStrategy.SITE:
+            assert sample.site_id is not None
+            return sample.site_id
         return sample.slide_id
+
+    def patient_key(self, sample: LabeledSample) -> str:
+        """Pseudonymous key of the sample's patient (``pat_`` + 16 hex)."""
+        return patient_key(self.task.task_id, sample.patient_id or "")
 
     def by_slide_id(self) -> dict[str, LabeledSample]:
         return {s.slide_id: s for s in self.samples}
@@ -125,7 +154,7 @@ def load_labeled_dataset(
     samples: list[LabeledSample] = []
     seen_ids: dict[str, int] = {}
     seen_refs: dict[str, int] = {}
-    known_cols = set(REQUIRED_COLUMNS) | {"patient_id", "split"}
+    known_cols = set(REQUIRED_COLUMNS) | {"patient_id", "split", "site_id", "fold"}
 
     for line_no, row in enumerate(rows, start=2):  # header is line 1
         where = f"line {line_no}"
@@ -134,6 +163,9 @@ def load_labeled_dataset(
         label = (row.get("class_label") or "").strip()
         patient = (row.get("patient_id") or "").strip() or None
         split = (row.get("split") or "").strip().lower() or None
+        site_id = (row.get("site_id") or "").strip() or None
+        fold_text = (row.get("fold") or "").strip()
+        fold = int(fold_text) if fold_text.lstrip("-").isdigit() else None
 
         if not is_valid_slide_id(slide_id):
             errors.append(f"{where}: invalid slide_id {slide_id!r}.")
@@ -181,6 +213,8 @@ def load_labeled_dataset(
                     patient_id=patient,
                     split=split,
                     extra={k: v for k, v in row.items() if k not in known_cols and k is not None},
+                    site_id=site_id,
+                    fold=fold,
                 )
             )
 
