@@ -9,6 +9,9 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -532,3 +535,215 @@ def test_fewer_groups_than_folds_and_missing_site_id_raise(tmp_path):
     no_sites = _load(tmp_path, _patient_rows(), name="nosites.csv")
     with pytest.raises(CVSplitError, match="site_id"):
         make_cv_split(no_sites, CVConfig(grouping="site"))
+
+
+# ---------------------------------------------------------------------------
+# Task 3: R-41 consumer contract (XR-02)
+# ---------------------------------------------------------------------------
+
+R41_LITERAL = CVConfig(
+    grouping="site",
+    n_folds=5,
+    n_repeats=3,
+    fold_columns=("fold", None, None),
+    inner_val_fraction=0.15,
+    seed=1337,
+    fold_class_balance_tolerance=2,
+    fold_size_tolerance=0.25,
+)
+
+D37_CV_BLOCK = {
+    "grouping": "site",
+    "n_folds": 5,
+    "n_repeats": 3,
+    "test_strategy": "predefined",
+    "fold_columns": ["fold", None, None],
+    "seed": 1337,
+    "fold_class_balance_tolerance": 2,
+    "fold_size_tolerance": 0.25,
+    "inner_split": {"grouping": "patient", "stratified": True, "fraction": 0.15, "seed_rule": "seed+100*r+k"},
+    "unit_seed_rule": "seed+100*r+k",
+    "refit": {"inner_val_fraction": 0.15, "seed": 1337},
+    "sensitivity": {
+        "grouping": "patient",
+        "test_strategy": "predefined",
+        "fold_columns": None,
+        "variants": ["V0", "V4"],
+    },
+}
+
+
+def _phase6_dataset(tmp_path, name="phase6.csv"):
+    """12 dev sites + 2 whole test sites, 5 patients per class per site, `fold` for repeat 0 only."""
+    return _load(tmp_path, _site_rows(n_dev=12, n_test=2, with_fold=True), name=name)
+
+
+def test_r41_call_shape_15_outer_folds_one_refit_one_test_hash(tmp_path):
+    ds = _phase6_dataset(tmp_path)
+    assert cv_splits.SITE_CV_5X3 == R41_LITERAL
+    split = make_cv_split(ds, R41_LITERAL)
+    assert len(split.folds) == 15
+    assert split.refit.seed == 1337
+    doc = split.to_dict(ds)
+    assert [rep["seed"] for rep in doc["repeats"]] == [1337, 1338, 1339]
+    assert [f.unit_seed for f in split.folds] == [1337 + 100 * r + k for r in range(3) for k in range(5)]
+    assert {f.fold_source for f in split.repeat(0)} == {"column:fold"}
+    assert {f.fold_source for f in split.repeat(1)} | {f.fold_source for f in split.repeat(2)} == {"assigned"}
+    test_ids = [s.slide_id for s in ds.samples if s.split == "test"]
+    assert len(test_ids) == 20
+    assert split.test_set_sha256 == set_sha256(test_ids)
+    again = make_cv_split(ds, cv_splits.SITE_CV_5X3)
+    assert again.folds == split.folds and again.refit == split.refit and again.test == split.test
+
+
+def test_patient_sensitivity_config_explicit_same_test_ids(tmp_path):
+    ds = _phase6_dataset(tmp_path)
+    site_cfg, patient_cfg = cv_splits.SITE_CV_5X3, cv_splits.PATIENT_SENSITIVITY_CV_5X3
+    differing = {f.name for f in dataclasses.fields(CVConfig) if getattr(site_cfg, f.name) != getattr(patient_cfg, f.name)}
+    assert differing == {"grouping", "fold_columns"}
+    assert patient_cfg.grouping == "patient" and patient_cfg.test_strategy == "predefined"
+    assert patient_cfg.fold_columns is None
+
+    site_split = make_cv_split(ds, site_cfg)
+    patient_split = make_cv_split(ds, patient_cfg)
+    assert len(patient_split.folds) == 15
+    assert patient_split.test_set_sha256 == site_split.test_set_sha256
+    assert {f.fold_source for f in patient_split.folds} == {"assigned"}
+    for f in patient_split.folds:
+        train_side = set(f.train) | set(f.inner_val)
+        assert _patients_of(ds, train_side).isdisjoint(_patients_of(ds, f.val))
+    assert any(
+        set(p.val) != set(s.val) for p, s in zip(patient_split.repeat(0), site_split.repeat(0), strict=True)
+    )
+
+
+_FREEZE_SCRIPT = """
+import sys
+from wsi_ai.tasks.labels import load_labeled_dataset
+from wsi_ai.tasks.task_config import TaskConfig
+from wsi_ai.tasks.splits import SITE_CV_5X3, make_cv_split, write_cv_split
+
+task = TaskConfig(task_id="synthetic_task", task_name="Synthetic", label_mapping={"LUAD": 0, "LUSC": 1})
+ds = load_labeled_dataset(sys.argv[1], task)
+split = make_cv_split(ds, SITE_CV_5X3)
+print(write_cv_split(sys.argv[2], split, ds, extra={"cohort_id": "synthetic", "repeat_index_base": 0}))
+"""
+
+
+def test_freeze_verify_byte_identical(tmp_path):
+    csv_path = _write_dataset(tmp_path, _site_rows(n_dev=12, n_test=2, with_fold=True), name="freeze.csv")
+    outputs = []
+    for hash_seed in ("0", "12345"):
+        out = tmp_path / f"cv_split_{hash_seed}.json"
+        env = {**os.environ, "PYTHONHASHSEED": hash_seed}
+        run = subprocess.run(
+            [sys.executable, "-c", _FREEZE_SCRIPT, str(csv_path), str(out)],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=tmp_path,
+            check=False,
+        )
+        assert run.returncode == 0, run.stderr
+        outputs.append((out, run.stdout.strip()))
+    (first, sha_first), (second, sha_second) = outputs
+    assert first.read_bytes() == second.read_bytes()
+    assert sha_first == sha_second == hashlib.sha256(first.read_bytes()).hexdigest()
+    sidecars = [p.with_name(p.name + ".sha256").read_bytes() for p in (first, second)]
+    assert sidecars[0].split()[0] == sidecars[1].split()[0] == sha_first.encode()
+
+    ds = load_labeled_dataset(csv_path, _task())
+    extra = {"cohort_id": "synthetic", "repeat_index_base": 0}
+    in_process = make_cv_split(ds, cv_splits.SITE_CV_5X3)
+    assert cv_split_canonical_bytes(in_process, ds, extra=extra) == first.read_bytes()
+    loaded = load_cv_split(first, ds)
+    assert cv_split_canonical_bytes(loaded, ds, extra=loaded.extra) == first.read_bytes()
+
+
+def test_extra_roundtrip_through_owner_schema(tmp_path):
+    ds = _phase6_dataset(tmp_path)
+    split = make_cv_split(ds, R41_LITERAL)
+    ids = sorted(s.slide_id for s in ds.samples)[:3]
+    extra = {
+        "cohort_id": "synthetic_cohort",
+        "label_csv_sha256": "a" * 64,
+        "eval_protocol_sha256": "b" * 64,
+        "cohort_extractions_sha256": "c" * 64,
+        "repeat_index_base": 0,
+        "extraction_ids": {sid: "ext_" + f"{i:016x}" for i, sid in enumerate(ids)},
+    }
+    plain, with_extra = tmp_path / "plain.json", tmp_path / "with_extra.json"
+    write_cv_split(plain, split, ds)
+    write_cv_split(with_extra, split, ds, extra=extra)
+    plain_doc = json.loads(plain.read_text(encoding="ascii"))
+    doc = json.loads(with_extra.read_text(encoding="ascii"))
+    assert set(doc) == set(plain_doc)
+    assert plain_doc["extra"] == {}
+    assert doc["extra"] == extra
+    loaded = load_cv_split(with_extra, ds)
+    assert dict(loaded.extra) == extra
+    with pytest.raises(TypeError):
+        loaded.extra["new_key"] = 1  # read-only mapping
+
+
+def test_legacy_cvconfig_field_names_rejected():
+    for kwargs in ({"strategy": "patient"}, {"fold_column": "fold"}, {"inner_fraction": 0.2}):
+        with pytest.raises(TypeError):
+            CVConfig(**kwargs)
+    with pytest.raises(CVSplitError, match="fold_columns"):
+        CVConfig.from_dict({"fold_column": "fold"})
+    with pytest.raises(CVSplitError, match="inner_val_fraction"):
+        CVConfig.from_dict({"inner_fraction": 0.2})
+    with pytest.raises(CVSplitError, match="strategy"):
+        CVConfig.from_dict({"strategy": "patient"})
+    with pytest.raises(CVSplitError, match="Unknown"):
+        CVConfig.from_dict({"nonsense": 1})
+
+
+def test_cvconfig_validation_and_dict_roundtrip():
+    cfg = CVConfig.from_dict(R41_LITERAL.to_dict())
+    assert cfg == R41_LITERAL and isinstance(cfg.fold_columns, tuple)
+    assert R41_LITERAL.to_dict()["fold_columns"] == ["fold", None, None]
+    bad = [
+        {"n_folds": 1},
+        {"n_repeats": 0},
+        {"grouping": "slide"},
+        {"test_strategy": "random"},
+        {"on_missing_class": "ignore"},
+        {"inner_val_fraction": 0.6},
+        {"inner_val_fraction": 0.0},
+        {"test_fraction": 0.5},
+        {"fold_columns": ("fold",)},
+        {"fold_size_tolerance": -0.1},
+        {"fold_class_balance_tolerance": -1},
+    ]
+    for kwargs in bad:
+        with pytest.raises(CVSplitError):
+            CVConfig(**kwargs)
+
+
+def test_from_protocol_cv_maps_template_keys():
+    cv = D37_CV_BLOCK
+    assert CVConfig.from_protocol_cv(cv) == cv_splits.SITE_CV_5X3
+    assert CVConfig.from_protocol_cv(cv, sensitivity=True) == cv_splits.PATIENT_SENSITIVITY_CV_5X3
+
+    changed = {
+        **cv,
+        "inner_split": {**cv["inner_split"], "fraction": 0.2},
+        "refit": {"inner_val_fraction": 0.2, "seed": 1337},
+    }
+    assert CVConfig.from_protocol_cv(changed).inner_val_fraction == 0.2
+
+    broken_cases = [
+        {**cv, "inner_split": {**cv["inner_split"], "grouping": "site"}},
+        {**cv, "inner_split": {**cv["inner_split"], "stratified": False}},
+        {**cv, "inner_split": {**cv["inner_split"], "seed_rule": "seed"}},
+        {**cv, "unit_seed_rule": "seed+k"},
+        {**cv, "refit": {"inner_val_fraction": 0.15, "seed": 7}},
+        {**cv, "refit": {"inner_val_fraction": 0.3, "seed": 1337}},
+        {**cv, "surprise": 1},
+        {**cv, "sensitivity": {"grouping": "patient", "bogus": 1}},
+    ]
+    for block in broken_cases:
+        with pytest.raises(CVSplitError):
+            CVConfig.from_protocol_cv(block)
