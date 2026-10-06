@@ -52,6 +52,8 @@ ENCODER_ENTRY_KEYS = ("role", *ENCODER_IDENTITY_KEYS, "embedding_dim", "license"
 ENCODER_ROLE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 DEFAULT_ENCODER_ROLE = "primary"
 CALIBRATION_METHODS = ("temperature",)
+MAX_CALIBRATION_TEMPERATURE = 1000.0
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Keys that exist only in format 1.1 and are never written to (or accepted in) a 1.0 file.
 _V11_ONLY_KEYS = ("encoders", "feature_composition", "calibration")
 
@@ -181,6 +183,63 @@ class CheckpointContract:
         for key in PATCH_SIGNATURE_FIELDS:
             if key not in self.patch_extraction:
                 errors.append(f"patch_extraction.{key} is missing.")
+        if self.format_version == "1.1":
+            errors.extend(self._validate_v11())
+        return errors
+
+    def _validate_v11(self) -> list[str]:
+        """Rules that only exist in format 1.1 (D-18). Never raises on malformed input."""
+        errors: list[str] = []
+        encoders = self.encoders
+        if not isinstance(encoders, list) or not encoders:
+            errors.append("encoders must be a non-empty list.")
+        else:
+            roles: set[str] = set()
+            dims: list[int] = []
+            for i, entry in enumerate(encoders):
+                where = f"encoders[{i}]"
+                if not isinstance(entry, dict):
+                    errors.append(f"{where} must be a mapping.")
+                    continue
+                missing = [k for k in ENCODER_ENTRY_KEYS if k not in entry]
+                if missing:
+                    errors.append(f"{where} is missing keys: {missing}.")
+                for key in ENCODER_IDENTITY_KEYS:
+                    if key in entry and not (isinstance(entry[key], str) and entry[key]):
+                        errors.append(f"{where}.{key} must be a non-empty string.")
+                role = entry.get("role")
+                if not isinstance(role, str) or not ENCODER_ROLE_PATTERN.fullmatch(role):
+                    errors.append(f"{where}.role must match {ENCODER_ROLE_PATTERN.pattern}.")
+                elif role in roles:
+                    errors.append(f"{where}.role '{role}' is repeated.")
+                else:
+                    roles.add(role)
+                dim = entry.get("embedding_dim")
+                if isinstance(dim, int) and not isinstance(dim, bool) and dim >= 1:
+                    dims.append(dim)
+                else:
+                    errors.append(f"{where}.embedding_dim must be an integer >= 1.")
+                if entry.get("license") is not None and not isinstance(entry["license"], str):
+                    errors.append(f"{where}.license must be a string or null.")
+            if len(dims) == len(encoders) and sum(dims) != self.embedding_dim:
+                errors.append(
+                    f"The encoders' embedding_dim values sum to {sum(dims)}, not embedding_dim {self.embedding_dim}."
+                )
+            first = encoders[0]
+            if isinstance(first, dict) and isinstance(self.encoder, dict):
+                for key in ENCODER_IDENTITY_KEYS:
+                    if self.encoder.get(key) != first.get(key):
+                        errors.append(f"encoder.{key} does not match encoders[0].{key}.")
+        if self.feature_composition != FEATURE_COMPOSITION:
+            errors.append(f"feature_composition must be '{FEATURE_COMPOSITION}'.")
+        if self.calibration is not None:
+            errors.extend(_validate_calibration(self.calibration))
+        cv = self.training.get("cv") if isinstance(self.training, dict) else None
+        if cv is not None:
+            if not isinstance(cv, dict):
+                errors.append("training.cv must be a mapping.")
+            elif not (isinstance(cv.get("cv_split_sha256"), str) and _SHA256_HEX.fullmatch(cv["cv_split_sha256"])):
+                errors.append("training.cv.cv_split_sha256 must be a 64-character lower-case hex digest.")
         return errors
 
     def summary(self) -> dict[str, Any]:
@@ -349,6 +408,34 @@ def software_versions() -> dict[str, str | None]:
         "numpy": np.__version__,
         "wsi_ai": wsi_ai.__version__,
     }
+
+
+def _is_valid_temperature(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and 0 < value <= MAX_CALIBRATION_TEMPERATURE
+    except OverflowError:  # an int too large for a float
+        return False
+
+
+def _validate_calibration(calibration: Any) -> list[str]:
+    if not isinstance(calibration, dict):
+        return ["calibration must be a mapping or null."]
+    errors: list[str] = []
+    method = calibration.get("method")
+    if method not in CALIBRATION_METHODS:
+        errors.append(f"calibration.method must be one of {list(CALIBRATION_METHODS)}.")
+    elif method == "temperature":
+        temperature = calibration.get("temperature")
+        if not _is_valid_temperature(temperature):
+            errors.append(
+                f"calibration.temperature must be a finite number with 0 < T <= {MAX_CALIBRATION_TEMPERATURE:g}."
+            )
+    fitted_on = calibration.get("fitted_on")
+    if not (isinstance(fitted_on, str) and fitted_on):
+        errors.append("calibration.fitted_on must be a non-empty string.")
+    return errors
 
 
 def _encoder_license(encoder_id: Any) -> str | None:

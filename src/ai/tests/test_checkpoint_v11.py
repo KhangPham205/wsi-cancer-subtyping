@@ -10,7 +10,6 @@ import json
 
 import pytest
 import torch
-
 from wsi_ai.models import factory
 from wsi_ai.models.abmil import ABMIL, ABMILConfig
 from wsi_ai.models.checkpoint import (
@@ -342,6 +341,7 @@ def test_calibration_block_accepts_valid_temperatures(temperature):
         {"method": "temperature", "temperature": float("nan"), "fitted_on": "val"},
         {"method": "temperature", "temperature": float("inf"), "fitted_on": "val"},
         {"method": "temperature", "temperature": True, "fitted_on": "val"},
+        {"method": "temperature", "temperature": 10**400, "fitted_on": "val"},
         {"method": "temperature", "temperature": "1.0", "fitted_on": "val"},
         {"method": "temperature", "fitted_on": "val"},
         {"method": "platt", "temperature": 1.0, "fitted_on": "val"},
