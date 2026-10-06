@@ -52,6 +52,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     WSI_MODELS_DIR: join(dataDir, "models"),
     WSI_ENCODER_WEIGHTS_DIR: join(dataDir, "encoders"),
     WSI_MAX_OPEN_SLIDES: "4",
+    WSI_OLLAMA_HOST: "http://127.0.0.1:9",
   };
   const uv = spawn(
     VENV_PY,
