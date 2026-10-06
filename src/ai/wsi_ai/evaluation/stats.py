@@ -460,3 +460,190 @@ def paper_style_comparison(a: Sequence[float] | np.ndarray, b: Sequence[float] |
         "welch": welch_ttest(a, b).to_dict(),
         "cohens_d": {"value": d, "reason": reason},
     }
+
+
+# --------------------------------------------------------------------------------------
+# Monte-Carlo p-value and paired sign-flip permutation test
+# --------------------------------------------------------------------------------------
+
+MAX_EXACT_N = 20
+_EXACT_CHUNK = 1 << 16
+_MC_CHUNK_CELLS = 2_000_000
+_EXACT_TOLERANCE = 1e-12
+
+
+def monte_carlo_p_value(
+    observed: float,
+    null_values: Sequence[float] | np.ndarray,
+    *,
+    alternative: str = "greater",
+) -> tuple[float | None, str | None]:
+    """Simulation p-value ``(1 + #{null >= observed}) / (1 + B)`` (never 0).
+
+    ``"less"`` counts ``null <= observed``; ``"two-sided"`` compares absolute values. ``B = 0`` gives
+    ``(None, reason)``. This is the single place the +1 correction is applied.
+    """
+    alternative = _check_alternative(alternative)
+    null = np.asarray(null_values, dtype=np.float64)
+    if null.ndim != 1:
+        raise ValueError(f"null_values must be one-dimensional, got shape {null.shape}.")
+    obs = float(observed)
+    if not np.isfinite(obs) or not np.isfinite(null).all():
+        raise ValueError("observed and null_values must be finite.")
+    b = int(null.shape[0])
+    if b == 0:
+        return None, "no null samples"
+    if alternative == "greater":
+        extreme = int((null >= obs).sum())
+    elif alternative == "less":
+        extreme = int((null <= obs).sum())
+    else:
+        extreme = int((np.abs(null) >= abs(obs)).sum())
+    return (1 + extreme) / (1 + b), None
+
+
+@dataclass(frozen=True)
+class PermutationResult:
+    """Paired sign-flip permutation test on the mean difference."""
+
+    statistic: float | None
+    p_value: float | None
+    method: str | None
+    n_permutations: int
+    n: int
+    alternative: str
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "statistic": self.statistic,
+            "p_value": self.p_value,
+            "method": self.method,
+            "n_permutations": self.n_permutations,
+            "n": self.n,
+            "alternative": self.alternative,
+            "reason": self.reason,
+        }
+
+
+def _tail_mask(stat: np.ndarray, observed: float, alternative: str) -> np.ndarray:
+    if alternative == "greater":
+        return stat >= observed - _EXACT_TOLERANCE
+    if alternative == "less":
+        return stat <= observed + _EXACT_TOLERANCE
+    return np.abs(stat) >= abs(observed) - _EXACT_TOLERANCE
+
+
+def _exact_sign_flip_p(d: np.ndarray, observed: float, alternative: str) -> float:
+    n = int(d.shape[0])
+    total = 1 << n
+    shifts = np.arange(n, dtype=np.int64)
+    extreme = 0
+    for start in range(0, total, _EXACT_CHUNK):
+        codes = np.arange(start, min(start + _EXACT_CHUNK, total), dtype=np.int64)
+        signs = ((codes[:, None] >> shifts) & 1) * 2.0 - 1.0
+        extreme += int(_tail_mask(signs @ d / n, observed, alternative).sum())
+    return extreme / total
+
+
+def _sign_flip_null(d: np.ndarray, n_permutations: int, seed: int) -> np.ndarray:
+    n = int(d.shape[0])
+    rng = np.random.default_rng(seed)
+    rows_per_chunk = max(1, _MC_CHUNK_CELLS // n)
+    parts: list[np.ndarray] = []
+    remaining = n_permutations
+    while remaining > 0:
+        rows = min(rows_per_chunk, remaining)
+        signs = rng.integers(0, 2, size=(rows, n)) * 2.0 - 1.0
+        parts.append(signs @ d / n)
+        remaining -= rows
+    return np.concatenate(parts)
+
+
+def paired_permutation_test(
+    a: Sequence[float] | np.ndarray,
+    b: Sequence[float] | np.ndarray | None = None,
+    *,
+    alternative: str = "two-sided",
+    exact_max_n: int = 16,
+    n_permutations: int = 10000,
+    seed: int = 1337,
+) -> PermutationResult:
+    """Sign-flip permutation test on ``d = a - b`` (or ``a`` when ``b`` is ``None``); statistic is ``mean(d)``.
+
+    Zero differences are kept. For ``n <= exact_max_n`` all ``2**n`` sign vectors are enumerated
+    (vectorised) and counted with a ``1e-12`` tolerance; above that, ``n_permutations`` random sign flips are
+    drawn and the p-value comes from :func:`monte_carlo_p_value`. ``exact_max_n`` above 20 and
+    ``n_permutations`` outside ``1..100000`` raise ``ValueError``; ``n = 0`` gives ``None`` plus a reason.
+    """
+    alternative = _check_alternative(alternative)
+    n_permutations = _check_resample_count(n_permutations, "n_permutations")
+    if isinstance(exact_max_n, bool) or not isinstance(exact_max_n, (int, np.integer)):
+        raise TypeError(f"exact_max_n must be an integer in 0..{MAX_EXACT_N}, got {exact_max_n!r}.")
+    if not 0 <= int(exact_max_n) <= MAX_EXACT_N:
+        raise ValueError(f"exact_max_n must be in 0..{MAX_EXACT_N}, got {exact_max_n}.")
+
+    x = _as_finite_vector(a, "a")
+    if b is None:
+        d = x
+    else:
+        y = _as_finite_vector(b, "b")
+        if x.shape != y.shape:
+            raise ValueError(f"a and b must have the same length, got {x.shape[0]} and {y.shape[0]}.")
+        d = x - y
+    n = int(d.shape[0])
+    if n == 0:
+        return PermutationResult(None, None, None, 0, 0, alternative, "no differences (n = 0)")
+    observed = float(d.mean())
+    if n <= int(exact_max_n):
+        p = _exact_sign_flip_p(d, observed, alternative)
+        return PermutationResult(observed, p, "exact", 1 << n, n, alternative)
+    null = _sign_flip_null(d, n_permutations, seed)
+    p, reason = monte_carlo_p_value(observed, null, alternative=alternative)
+    return PermutationResult(observed, p, "monte_carlo", n_permutations, n, alternative, reason)
+
+
+# --------------------------------------------------------------------------------------
+# Exact McNemar
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class McNemarResult:
+    """Exact (binomial) McNemar test on the discordant counts ``b`` and ``c``."""
+
+    b: int
+    c: int
+    p_value: float | None
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"b": self.b, "c": self.c, "p_value": self.p_value, "reason": self.reason}
+
+
+def mcnemar_exact(b: int, c: int) -> McNemarResult:
+    """Two-sided exact McNemar p-value ``min(1, 2 * binom.cdf(min(b, c), b + c, 0.5))``."""
+    from scipy.stats import binom
+
+    if b < 0 or c < 0 or int(b) != b or int(c) != c:
+        raise ValueError(f"b and c must be non-negative integers, got b={b}, c={c}.")
+    b, c = int(b), int(c)
+    if b + c == 0:
+        return McNemarResult(b, c, None, "no discordant pairs (b + c = 0)")
+    return McNemarResult(b, c, min(1.0, 2.0 * float(binom.cdf(min(b, c), b + c, 0.5))))
+
+
+def mcnemar_from_predictions(
+    y_true: Sequence[int] | np.ndarray,
+    pred_a: Sequence[int] | np.ndarray,
+    pred_b: Sequence[int] | np.ndarray,
+) -> McNemarResult:
+    """McNemar from paired predictions: ``b`` = a right and b wrong, ``c`` = a wrong and b right."""
+    y = np.asarray(y_true)
+    pa = np.asarray(pred_a)
+    pb = np.asarray(pred_b)
+    if not (y.shape == pa.shape == pb.shape) or y.ndim != 1:
+        raise ValueError(f"y_true, pred_a and pred_b must be 1-D with equal length, got {y.shape}, {pa.shape}, {pb.shape}.")
+    correct_a = pa == y
+    correct_b = pb == y
+    return mcnemar_exact(int((correct_a & ~correct_b).sum()), int((~correct_a & correct_b).sum()))
