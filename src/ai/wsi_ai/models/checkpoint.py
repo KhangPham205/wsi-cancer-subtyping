@@ -36,11 +36,24 @@ from typing import Any
 
 from wsi_ai.tasks.task_config import validate_label_mapping
 
-CHECKPOINT_FORMAT_VERSION = "1.0"
+CHECKPOINT_FORMAT_VERSION = "1.1"
+SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")
 CHECKPOINT_JSON = "checkpoint.json"
 WEIGHTS_FILE = "model_weights.pt"
 MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 SUPPORTED_ARCHITECTURES = ("abmil",)
+
+# Contract 1.1 (D-17, D-18): an ordered ``encoders`` list replaces the single ``encoder``
+# (which stays as a mirror of ``encoders[0]`` for the Phase 3 readers), plus an optional
+# ``calibration`` block.
+FEATURE_COMPOSITION = "concat_in_encoder_order"
+ENCODER_IDENTITY_KEYS = ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")
+ENCODER_ENTRY_KEYS = ("role", *ENCODER_IDENTITY_KEYS, "embedding_dim", "license")
+ENCODER_ROLE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+DEFAULT_ENCODER_ROLE = "primary"
+CALIBRATION_METHODS = ("temperature",)
+# Keys that exist only in format 1.1 and are never written to (or accepted in) a 1.0 file.
+_V11_ONLY_KEYS = ("encoders", "feature_composition", "calibration")
 
 PROVENANCE_TRAINED = "trained_on_labeled_data"
 PROVENANCE_SYNTHETIC = "synthetic_test_fixture"
@@ -81,6 +94,22 @@ class CheckpointContract:
     format_version: str = CHECKPOINT_FORMAT_VERSION
     notes: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # -- format 1.1 --------------------------------------------------------------
+    encoders: list[dict[str, Any]] | None = None
+    feature_composition: str | None = None
+    calibration: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        """Normalise the 1.1 fields. Tolerant by design: malformed input is reported by validate()."""
+        if self.encoders is None and isinstance(self.encoder, dict):
+            self.encoders = [{
+                "role": DEFAULT_ENCODER_ROLE,
+                **{key: self.encoder.get(key) for key in ENCODER_IDENTITY_KEYS},
+                "embedding_dim": self.embedding_dim,
+                "license": _encoder_license(self.encoder.get("encoder_id")),
+            }]
+        if self.format_version == "1.1" and self.feature_composition is None:
+            self.feature_composition = FEATURE_COMPOSITION
 
     # -- convenience -----------------------------------------------------------
     @property
@@ -100,7 +129,11 @@ class CheckpointContract:
         return self.provenance == PROVENANCE_SYNTHETIC
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.format_version == "1.0":
+            for key in _V11_ONLY_KEYS:
+                data.pop(key, None)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CheckpointContract:
@@ -113,11 +146,15 @@ class CheckpointContract:
         ]
         if missing:
             raise CheckpointError(f"checkpoint.json is missing keys: {missing}.")
+        if data.get("format_version") == "1.0":
+            extra_keys = [k for k in ("encoders", "calibration") if k in data]
+            if extra_keys:
+                raise CheckpointError(f"A format 1.0 checkpoint.json must not contain {extra_keys}.")
         return cls(**{k: v for k, v in data.items() if k in known})
 
     def validate(self) -> list[str]:
         errors: list[str] = []
-        if self.format_version != CHECKPOINT_FORMAT_VERSION:
+        if self.format_version not in SUPPORTED_FORMAT_VERSIONS:
             errors.append(f"Unsupported checkpoint format_version '{self.format_version}'.")
         if not MODEL_ID_PATTERN.match(self.model_id or ""):
             errors.append(f"Invalid model_id '{self.model_id}'.")
@@ -150,6 +187,7 @@ class CheckpointContract:
         return {
             "model_id": self.model_id,
             "model_version": self.model_version,
+            "format_version": self.format_version,
             "architecture": self.architecture,
             "task_id": self.task.get("task_id"),
             "task_name": self.task.get("task_name"),
@@ -158,6 +196,8 @@ class CheckpointContract:
             "embedding_dim": self.embedding_dim,
             "encoder_id": self.encoder.get("encoder_id"),
             "encoder_version": self.encoder.get("encoder_version"),
+            "encoder_ids": [e.get("encoder_id") for e in self.encoders or []],
+            "calibrated": self.calibration is not None,
             "patch_extraction": {k: self.patch_extraction.get(k) for k in PATCH_SIGNATURE_FIELDS},
             "provenance": self.provenance,
             "selection_metric": self.training.get("selection_metric"),
@@ -309,6 +349,14 @@ def software_versions() -> dict[str, str | None]:
         "numpy": np.__version__,
         "wsi_ai": wsi_ai.__version__,
     }
+
+
+def _encoder_license(encoder_id: Any) -> str | None:
+    """Licence of a registered encoder, or None for unknown ids (the registry is torch-free)."""
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+
+    spec = ENCODER_SPECS.get(encoder_id) if isinstance(encoder_id, str) else None
+    return spec.license if spec is not None else None
 
 
 def _sha256(path: Path) -> str:
