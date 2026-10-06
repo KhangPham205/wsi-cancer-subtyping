@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
 status: executing
-stopped_at: Completed 05-12-PLAN.md
-last_updated: "2026-10-06T17:52:46.750Z"
+stopped_at: Completed 05-13-PLAN.md
+last_updated: "2026-10-06T18:01:24.436Z"
 last_activity: 2026-10-07
 last_activity_desc: Phase 05 execution started
-state_head: c0231455412f42637a7625209bdd2c1ef13ce000
+state_head: 7edd98190d818b183337ba4d9296f7f0350bedf8
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 21
-  completed_plans: 4
+  completed_plans: 5
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 5 of 17
+Plan: 6 of 17
 Status: Ready to execute
 Last activity: 2026-10-07 — Phase 05 execution started
 
@@ -63,6 +63,7 @@ Progress: [█░░░░░░░░░] 13%
 | Phase 05 P05 | 25 min | 3 tasks | 4 files |
 | Phase 05 P06 | 17 min | 3 tasks | 5 files |
 | Phase 05 P12 | 22 min | 3 tasks | 6 files |
+| Phase 05 P13 | 6 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -84,6 +85,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 05]: 05-06: legacy checkpoint encoder is kept as a mirror of encoders[0] (validate() enforces equality); new consumers read contract.encoders
 - [Phase 05]: 05-06: contract 1.0 files must not contain encoders/calibration; to_dict drops the 1.1-only keys for 1.0; build_model is a lazy module:Class allow-list
 - [Phase 05]: 05-12: calibration_summary adds n/reason keys; apply_temperature returns an empty array on n=0; classification_metrics reports brier/nll as None with reason on non-finite probs
+- [Phase 05]: 05-13: cluster resampling is replicate-major on one default_rng(seed) stream (strata sorted by str(key)); malformed input raises ValueError, only statistically undefined cases return None + reason
+- [Phase 05]: 05-13: corrected_cv_mean_ci reports mean with ci None + reason for J < 2 or zero variance instead of a zero-width interval; wilson_interval snaps exact boundaries 0.0 / 1.0
 
 ### Pending Todos
 
@@ -111,9 +114,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 05-12-PLAN.md
+**Stopped at:** Completed 05-13-PLAN.md
 
-Last session: 2026-10-06T17:52:46.696Z
+Last session: 2026-10-06T18:01:24.374Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
