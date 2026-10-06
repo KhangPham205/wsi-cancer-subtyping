@@ -165,7 +165,7 @@ EVL-03, RUN-01
   4. A second test-set access with a new checkpoint is refused without `--new-test-access
      --reason`. A GPU worker job started while an Ollama model is loaded unloads it, or fails with
      `gpu_busy`, and never falls back to CPU silently.
-**Plans**: 3/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
+**Plans**: 4/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
 keep their CONTEXT identity, 05-04 alone creates `runtime/paths.py`)
 
 Plans (wave in brackets):
@@ -178,7 +178,7 @@ Plans (wave in brackets):
   `bag_feature_key`, multi-encoder inference guard (CTR-02..04)
 - [x] 05-04-PLAN.md [1] — `wsi_ai/runtime/paths.py` (sole creator), test isolation, backend × CLI × worker
   parity matrix, `runtime/filelock.py` (RUN-01; XR-08)
-- [ ] 05-12-PLAN.md [1] — metric additions + calibration / temperature scaling (EVL-01)
+- [x] 05-12-PLAN.md [1] — metric additions + calibration / temperature scaling (EVL-01)
 - [ ] 05-13-PLAN.md [1] — statistics (corrected t, Holm, permutation, McNemar, cluster bootstrap) + Wilson (EVL-01)
 - [ ] 05-07-PLAN.md [2] — trainer: ReduceLROnPlateau, val-loss selection, grad accumulation, logits (TRN-01)
 - [ ] 05-09-PLAN.md [2] — `GpuLease`, Ollama unload, nvidia-smi headroom, `FakeOllama` (RUN-01)
@@ -558,7 +558,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 0/4 | Not started | - |
-| 5. Training & evaluation contracts | v1.0 | 3/17 | In Progress|  |
+| 5. Training & evaluation contracts | v1.0 | 4/17 | In Progress|  |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |

@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
 status: executing
-stopped_at: Completed 05-06-PLAN.md
-last_updated: "2026-10-06T17:45:33.694Z"
+stopped_at: Completed 05-12-PLAN.md
+last_updated: "2026-10-06T17:52:46.750Z"
 last_activity: 2026-10-07
 last_activity_desc: Phase 05 execution started
-state_head: 3b1a36bc1a33dee8e85a4cd2b960f6fbc25d2c2a
+state_head: c0231455412f42637a7625209bdd2c1ef13ce000
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 21
-  completed_plans: 3
+  completed_plans: 4
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 4 of 17
+Plan: 5 of 17
 Status: Ready to execute
 Last activity: 2026-10-07 — Phase 05 execution started
 
@@ -62,6 +62,7 @@ Progress: [█░░░░░░░░░] 13%
 | Phase 05 P04 | 25min | 3 tasks | 13 files |
 | Phase 05 P05 | 25 min | 3 tasks | 4 files |
 | Phase 05 P06 | 17 min | 3 tasks | 5 files |
+| Phase 05 P12 | 22 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 05]: 05-05: public_task_dict strips path-like values (dataset_manifest and *_manifest/_path/_dir/_file/_csv in extra) to basenames — D-09; checkpoints and reports must not carry filesystem paths
 - [Phase 05]: 05-06: legacy checkpoint encoder is kept as a mirror of encoders[0] (validate() enforces equality); new consumers read contract.encoders
 - [Phase 05]: 05-06: contract 1.0 files must not contain encoders/calibration; to_dict drops the 1.1-only keys for 1.0; build_model is a lazy module:Class allow-list
+- [Phase 05]: 05-12: calibration_summary adds n/reason keys; apply_temperature returns an empty array on n=0; classification_metrics reports brier/nll as None with reason on non-finite probs
 
 ### Pending Todos
 
@@ -109,9 +111,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 05-06-PLAN.md
+**Stopped at:** Completed 05-12-PLAN.md
 
-Last session: 2026-10-06T17:45:33.639Z
+Last session: 2026-10-06T17:52:46.696Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
