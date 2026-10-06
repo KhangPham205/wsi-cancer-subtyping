@@ -163,18 +163,35 @@ EVL-03, RUN-01
   4. A second test-set access with a new checkpoint is refused without `--new-test-access
      --reason`. A GPU worker job started while an Ollama model is loaded unloads it, or fails with
      `gpu_busy`, and never falls back to CPU silently.
-**Plans**: 4 plans
+**Plans**: 17 plans (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
+keep their CONTEXT identity, 05-04 alone creates `runtime/paths.py`)
 
-Plans:
-- [ ] 05-01: CV splits — `CVConfig` / `make_cv_split`, `site_id` / `fold` columns, `GroupingStrategy.SITE`,
-  `site_preserved_kfold`, `TaskConfig.extra` emission, leakage assertions
-- [ ] 05-02: Contracts — checkpoint 1.1 + `build_model` factory, multi-part `BagRecord` /
-  `resolve_bags` grouped by extraction, `check_features_compatibility`, `bag_feature_key`,
-  regression pins
-- [ ] 05-03: Trainer (scheduler, val_loss selection, grad accumulation, paper-defaults YAML) +
-  `run_training()` refactor seam
-- [ ] 05-04: Evaluation library (metrics, calibration, uncertainty, stats), run manifest, test lock,
-  `eval_protocol.yaml`, GpuLease + Ollama unload helper
+Plans (wave in brackets):
+- [ ] 05-05-PLAN.md [1] — labels: first-class `site_id`/`fold`, `GroupingStrategy.SITE`, `patient_key`,
+  `TaskConfig.to_dict()` extra, `public_task_dict`; the make_split pin (CV-02)
+- [ ] 05-01-PLAN.md [2] — `CVConfig` / `SITE_CV_5X3` / `make_cv_split`, `site_preserved_kfold`, leakage and
+  coverage asserts, canonical `cv_split.json` (CV-01, CV-03; XR-02)
+- [ ] 05-06-PLAN.md [1] — regression pins, `build_model` factory, checkpoint contract 1.1 (CTR-01, CTR-03)
+- [ ] 05-02-PLAN.md [2] — multi-part bags grouped by extraction, `check_features_compatibility`,
+  `bag_feature_key`, multi-encoder inference guard (CTR-02..04)
+- [ ] 05-04-PLAN.md [1] — `wsi_ai/runtime/paths.py` (sole creator), test isolation, backend × CLI × worker
+  parity matrix, `runtime/filelock.py` (RUN-01; XR-08)
+- [ ] 05-12-PLAN.md [1] — metric additions + calibration / temperature scaling (EVL-01)
+- [ ] 05-13-PLAN.md [1] — statistics (corrected t, Holm, permutation, McNemar, cluster bootstrap) + Wilson (EVL-01)
+- [ ] 05-07-PLAN.md [2] — trainer: ReduceLROnPlateau, val-loss selection, grad accumulation, logits (TRN-01)
+- [ ] 05-09-PLAN.md [2] — `GpuLease`, Ollama unload, nvidia-smi headroom, `FakeOllama` (RUN-01)
+- [ ] 05-14-PLAN.md [2] — `eval_protocol.yaml` template + validator, `run_manifest.json` writer (EVL-02, EVL-03)
+- [ ] 05-08-PLAN.md [3] — `run_training` seam, `TrainingContext` base, paper-defaults YAML (TRN-01; XR-03)
+- [ ] 05-10-PLAN.md [3] — post-init headroom, `gpu_session`, worker lease wiring + jobs-dir guard (RUN-01)
+- [ ] 05-15-PLAN.md [3] — content-keyed held-out `TestLock` + status CLI (EVL-02; XR-01)
+- [ ] 05-03-PLAN.md [4] — `train_mil.py` on the contracts: lease, test gate, run manifest, exit codes (TRN-01; XR-12)
+- [ ] 05-11-PLAN.md [4] — lease wiring for `prepare_features` / benchmark + `gpu_lease_live_check.py` (RUN-01; R-43)
+- [ ] 05-16-PLAN.md [5] — user-approved RUN-01 live check → `gpu_lease_live.json` (RUN-01 R)
+- [ ] 05-17-PLAN.md [6] — docs, three ADRs, measured test counts, traceability at achieved levels
+
+Consumer plan-ID map: "05-04" in later contexts means paths/filelock/isolation only; GpuLease/unload → 05-09,
+gpu_session/worker wiring → 05-10, stats/Wilson → 05-13, calibration → 05-12, run manifest/protocol → 05-14,
+test lock → 05-15. Track B's early start for Phase 11 needs 05-04, 05-09 and 05-10.
 
 ### Phase 6: TCGA-NSCLC cohort acquisition & QC
 **Goal**: A reproducible, documented, site-balanced TCGA-NSCLC LUAD-vs-LUSC cohort (default 150 patients) is on local disk, MD5-verified and quality-checked. It has a label CSV and a task config derived **only** from frozen GDC DR46 metadata, a site-disjoint test set and site-preserved folds.
@@ -525,7 +542,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 0/4 | Not started | - |
-| 5. Training & evaluation contracts | v1.0 | 0/4 | Not started | - |
+| 5. Training & evaluation contracts | v1.0 | 0/17 | Not started | - |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |

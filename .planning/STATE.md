@@ -1,18 +1,18 @@
 ---
-gsd_state_version: 1.0
+gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 4
-current_phase_name: Feasibility spikes & repo hygiene
+current_phase: 05
+current_phase_name: Training & evaluation contracts
 status: ready_to_execute
-last_updated: "2026-09-29T15:58:25.335Z"
+last_updated: "2026-10-06T05:36:44.887Z"
 last_activity: 2026-09-29
 last_activity_desc: "Phase 4 planned: 4 plans in 4 waves (research + pattern map + plans); plan-checker VERIFICATION PASSED (0 blockers, 2 advisory warnings)."
-state_head: da124559e00af0a267438c14337b88d4b01b7fad
+state_head: d6508dc529837282474ae71ec0e24bf6f189a96f
 progress:
   total_phases: 15
   completed_phases: 0
-  total_plans: 4
+  total_plans: 21
   completed_plans: 0
   percent: 0
 ---
@@ -29,7 +29,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 4 (Feasibility spikes & repo hygiene) — READY TO EXECUTE
+Phase: 05 (Training & evaluation contracts) — READY TO EXECUTE
 Plan: 0 of 4 in current phase
 Status: Ready to execute (Phase 4 plans verified; phases 5–18 not yet planned)
 Last activity: 2026-09-29 — Phase 4 planned with `/gsd-plan-phase 4 --reviews`: 04-RESEARCH.md, 04-VALIDATION.md, 04-PATTERNS.md, COVERAGE.md and 04-01..04-04-PLAN.md (waves 1–4, strictly serial). Plan-checker VERIFICATION PASSED (0 blockers; 2 advisory warnings: research open-questions marker, fixed; 04-03/04-04 task counts above guideline, segmented by user checkpoints).
