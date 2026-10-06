@@ -12,16 +12,19 @@ import json
 
 import numpy as np
 import pytest
+import wsi_ai.tasks.splits as cv_splits
 from wsi_ai.slide_identity import compute_slide_id
-from wsi_ai.tasks.labels import load_labeled_dataset
+from wsi_ai.tasks.labels import load_labeled_dataset, patient_key
 from wsi_ai.tasks.splits import (
     CrossValidationSplit,
     CVConfig,
     CVFold,
     CVSplitError,
     OuterFold,
+    PatientLeakageError,
     RefitSplit,
     SplitConfig,
+    assert_cv_leakage_free,
     cv_split_canonical_bytes,
     load_cv_split,
     make_cv_split,
@@ -276,3 +279,256 @@ def test_no_mappingproxy_class_level_defaults():
                 assert f.default is dataclasses.MISSING, f"{cls.__name__}.{f.name} has a class-level default"
                 assert f.default_factory is not dataclasses.MISSING
     assert checked >= 1
+
+
+# ---------------------------------------------------------------------------
+# Task 2: site grouping, fold columns, stratified test carve-out, coverage, tolerances
+# ---------------------------------------------------------------------------
+
+
+def _site_rows(n_dev=12, n_test=1, per_class=5, with_fold=False, fold_r1=False):
+    """Phase 6-shaped cohort: n_dev dev sites + n_test whole test sites, per_class patients per class per site."""
+    rows = []
+    for i in range(n_dev):
+        site = f"S{i:02d}"
+        for cls in CLASSES:
+            for p in range(per_class):
+                row = {
+                    "patient_id": f"SYNPAT-{site}-{cls}{p}",
+                    "class_label": cls,
+                    "site_id": site,
+                    "split": "train",
+                }
+                if with_fold:
+                    row["fold"] = i % 5
+                if fold_r1:
+                    row["fold_r1"] = (i * 2 + 1) % 5
+                rows.append(row)
+    for j in range(n_test):
+        site = f"T{j:02d}"
+        for cls in CLASSES:
+            for p in range(per_class):
+                rows.append(
+                    {
+                        "patient_id": f"SYNPAT-{site}-{cls}{p}",
+                        "class_label": cls,
+                        "site_id": site,
+                        "split": "test",
+                    }
+                )
+    return rows
+
+
+def _sites_of(ds, ids):
+    by_id = ds.by_slide_id()
+    return {by_id[s].site_id for s in ids}
+
+
+def _patients_of(ds, ids):
+    by_id = ds.by_slide_id()
+    return {by_id[s].patient_id for s in ids}
+
+
+def test_site_grouped_no_site_or_patient_leakage(tmp_path):
+    ds = _load(tmp_path, _site_rows())
+    split = make_cv_split(ds, CVConfig(grouping="site"))
+    assert len(split.folds) == 15
+    assert _sites_of(ds, split.test) == {"T00"}
+    for f in split.folds:
+        train_side = set(f.train) | set(f.inner_val)
+        assert _sites_of(ds, train_side).isdisjoint(_sites_of(ds, f.val))
+        assert _sites_of(ds, train_side).isdisjoint(_sites_of(ds, split.test))
+        assert _sites_of(ds, f.val).isdisjoint(_sites_of(ds, split.test))
+        assert _patients_of(ds, train_side).isdisjoint(_patients_of(ds, f.val))
+        assert _patients_of(ds, train_side).isdisjoint(_patients_of(ds, split.test))
+        assert _patients_of(ds, f.inner_val).isdisjoint(_patients_of(ds, f.train))
+
+
+def test_site_assignment_never_empty_and_balanced(tmp_path):
+    expected = {12: [20, 20, 20, 30, 30], 15: [30] * 5, 23: [40, 40, 50, 50, 50]}
+    for n_sites, want in expected.items():
+        ds = _load(tmp_path, _site_rows(n_dev=n_sites), name=f"sites{n_sites}.csv")
+        split = make_cv_split(ds, CVConfig(grouping="site", n_repeats=1))
+        folds = split.repeat(0)
+        assert sorted(len(f.val) for f in folds) == want
+        assert all(len(f.val) > 0 for f in folds)
+        for f in folds:
+            counts = ds.class_counts(list(f.val))
+            assert counts["LUAD"] == counts["LUSC"]
+
+
+def test_size_tolerance_boundary_inclusive(tmp_path):
+    ds = _load(tmp_path, _site_rows(n_dev=12))
+    ok = make_cv_split(ds, CVConfig(grouping="site", n_repeats=1, fold_size_tolerance=0.25))
+    assert sorted(len(f.val) for f in ok.repeat(0)) == [20, 20, 20, 30, 30]
+    with pytest.raises(CVSplitError, match="size"):
+        make_cv_split(ds, CVConfig(grouping="site", n_repeats=1, fold_size_tolerance=0.24))
+
+
+def _missing_class_rows():
+    rows = []
+    for i in range(5):
+        for p in range(4):
+            rows.append(
+                {"patient_id": f"SYNPAT-A{i}-{p}", "class_label": "LUAD", "site_id": f"S0{i}", "split": "train"}
+            )
+    for p in range(4):
+        rows.append({"patient_id": f"SYNPAT-B-{p}", "class_label": "LUSC", "site_id": "S05", "split": "train"})
+    for cls in CLASSES:
+        for p in range(2):
+            rows.append(
+                {"patient_id": f"SYNPAT-T-{cls}{p}", "class_label": cls, "site_id": "T00", "split": "test"}
+            )
+    return rows
+
+
+def test_missing_class_fails_by_default_and_warns_when_configured(tmp_path):
+    ds = _load(tmp_path, _missing_class_rows())
+    with pytest.raises(CVSplitError, match=r"repeat 0 fold \d.*LUSC") as err:
+        make_cv_split(ds, CVConfig(grouping="site", n_repeats=1))
+    assert "val" in str(err.value) and "LUAD" in str(err.value)
+
+    split = make_cv_split(ds, CVConfig(grouping="site", n_repeats=1, on_missing_class="warn"))
+    assert len(split.folds) == 5
+    assert any("fold" in w and "LUSC" in w for w in split.warnings)
+
+
+def test_balance_tolerances_raise(tmp_path):
+    rows = [r for r in _site_rows(n_dev=15, n_test=1) if not (r["site_id"] in ("S00", "S01", "S02") and r["class_label"] == "LUSC")]
+    skewed = _load(tmp_path, rows, name="skewed.csv")
+    with pytest.raises(CVSplitError, match="balance"):
+        make_cv_split(skewed, CVConfig(grouping="site", n_repeats=1, fold_class_balance_tolerance=0))
+
+    balanced = _load(tmp_path, _site_rows(n_dev=15), name="balanced.csv")
+    split = make_cv_split(
+        balanced,
+        CVConfig(grouping="site", n_repeats=1, fold_class_balance_tolerance=0, fold_size_tolerance=0.0),
+    )
+    assert [len(f.val) for f in split.repeat(0)] == [30] * 5
+
+
+def test_stratified_group_test_carveout_disjoint(tmp_path):
+    rows = _patient_rows(n_dev=40, n_test=0)
+    ds = _load(tmp_path, rows)
+    split = make_cv_split(ds, CVConfig(grouping="patient", test_strategy="stratified_group", test_fraction=0.2))
+    test_patients = _patients_of(ds, split.test)
+    dev_patients = _patients_of(ds, {s.slide_id for s in ds.samples} - set(split.test))
+    assert test_patients and test_patients.isdisjoint(dev_patients)
+    assert len(test_patients) == 16
+    assert all(ds.class_counts(list(split.test))[c] > 0 for c in CLASSES)
+    path = tmp_path / "cv.json"
+    write_cv_split(path, split, ds)
+    assert load_cv_split(path, ds).test == split.test
+
+    sites = _load(tmp_path, _site_rows(n_dev=12, n_test=0), name="sites.csv")
+    by_site = make_cv_split(
+        sites, CVConfig(grouping="site", test_strategy="stratified_group", test_fraction=0.2, n_repeats=1)
+    )
+    test_sites = _sites_of(sites, by_site.test)
+    dev_sites = _sites_of(sites, {s.slide_id for s in sites.samples} - set(by_site.test))
+    assert len(test_sites) == 2 and test_sites.isdisjoint(dev_sites)
+    assert sorted(len(f.val) for f in by_site.repeat(0)) == [20] * 5
+
+
+def test_site_preserved_kfold_reads_fold_and_rejects_split_site(tmp_path):
+    ds = _load(tmp_path, _site_rows(with_fold=True))
+    folds = cv_splits.site_preserved_kfold(ds)
+    assert [f.fold for f in folds] == [0, 1, 2, 3, 4]
+    assert sorted(len(f.val) for f in folds) == [20, 20, 20, 30, 30]
+    dev = {s.slide_id for s in ds.samples if s.split != "test"}
+    for f in folds:
+        assert set(f.train) | set(f.val) == dev and set(f.train).isdisjoint(f.val)
+        assert f.val == tuple(sorted(f.val)) and f.train == tuple(sorted(f.train))
+
+    rows = _site_rows(with_fold=True)
+    rows[0]["fold"] = 1  # one patient of site S00 moves to fold 1: the site now spans two folds
+    broken = _load(tmp_path, rows, name="broken_site.csv")
+    with pytest.raises(CVSplitError, match="S00"):
+        cv_splits.site_preserved_kfold(broken)
+
+    rows = _site_rows(with_fold=True, fold_r1=True)
+    rows[0]["slides"] = 2
+    two_slides = _load(tmp_path, rows, name="two_slides.csv")
+    victim = rows[0]["patient_id"]
+    slide = [s for s in two_slides.samples if s.patient_id == victim][1]
+    slide.extra["fold_r1"] = "4"  # the same patient now carries two fold_r1 values
+    with pytest.raises(CVSplitError, match=patient_key("synthetic_task", victim)) as err:
+        cv_splits.site_preserved_kfold(two_slides, fold_column="fold_r1")
+    assert victim not in str(err.value)
+
+
+def test_site_preserved_kfold_extra_column_fold_r1(tmp_path):
+    ds = _load(tmp_path, _site_rows(with_fold=True, fold_r1=True))
+    base = cv_splits.site_preserved_kfold(ds)
+    folds = cv_splits.site_preserved_kfold(ds, fold_column="fold_r1")
+    assert [f.fold for f in folds] == [0, 1, 2, 3, 4]
+    assert [f.val for f in folds] != [f.val for f in base]
+    by_id = ds.by_slide_id()
+    for f in folds:
+        assert {int(by_id[s].extra["fold_r1"]) for s in f.val} == {f.fold}
+        assert not any(by_id[s].split == "test" for s in f.val + f.train)
+
+
+def test_site_preserved_kfold_rejects_empty_and_out_of_range(tmp_path):
+    ds = _load(tmp_path, _site_rows(with_fold=True))
+    with pytest.raises(CVSplitError, match="empty"):
+        cv_splits.site_preserved_kfold(ds, n_folds=6)
+    with pytest.raises(CVSplitError, match="0..3"):
+        cv_splits.site_preserved_kfold(ds, n_folds=4)
+    with pytest.raises(CVSplitError, match="fold_missing"):
+        cv_splits.site_preserved_kfold(ds, fold_column="fold_missing")
+    no_fold = _load(tmp_path, _site_rows(), name="nofold.csv")
+    with pytest.raises(CVSplitError, match="fold"):
+        cv_splits.site_preserved_kfold(no_fold)
+
+
+def test_mixed_fold_columns_and_assigned_repeats(tmp_path):
+    ds = _load(tmp_path, _site_rows(with_fold=True))
+    split = make_cv_split(ds, CVConfig(grouping="site", fold_columns=("fold", None, None)))
+    base = cv_splits.site_preserved_kfold(ds)
+    assert [f.val for f in split.repeat(0)] == [f.val for f in base]
+    assert {f.fold_source for f in split.repeat(0)} == {"column:fold"}
+    assert {f.fold_source for f in split.repeat(1)} == {"assigned"}
+    assert {f.fold_source for f in split.repeat(2)} == {"assigned"}
+    assert [f.val for f in split.repeat(1)] != [f.val for f in split.repeat(2)]
+
+
+def test_manual_patient_leak_detected_under_site_grouping(tmp_path):
+    rows = _site_rows()
+    rows[0]["slides"] = 2
+    ds = _load(tmp_path, rows)
+    split = make_cv_split(ds, CVConfig(grouping="site"))
+    victim = rows[0]["patient_id"]
+    by_id = ds.by_slide_id()
+    first_slide = sorted(s.slide_id for s in ds.samples if s.patient_id == victim)[0]
+    fold = next(f for f in split.repeat(0) if first_slide in f.val)
+    leaked = dataclasses.replace(
+        fold,
+        val=tuple(s for s in fold.val if s != first_slide),
+        train=tuple(sorted((*fold.train, first_slide))),
+    )
+    folds = tuple(leaked if f is fold else f for f in split.folds)
+    tampered = dataclasses.replace(split, folds=folds)
+    with pytest.raises(PatientLeakageError, match=patient_key("synthetic_task", victim)) as err:
+        assert_cv_leakage_free(tampered, ds)
+    assert victim not in str(err.value)
+    assert by_id[first_slide].patient_id == victim
+
+
+def test_test_strategy_none_empty_test_and_warning(tmp_path):
+    ds = _load(tmp_path, _patient_rows(n_test=0))
+    split = make_cv_split(ds, CVConfig(grouping="patient", test_strategy="none"))
+    assert split.test == () and len(split.folds) == 15
+    assert any("test set is empty" in w for w in split.warnings)
+    path = tmp_path / "cv.json"
+    write_cv_split(path, split, ds)
+    assert load_cv_split(path, ds).test == ()
+
+
+def test_fewer_groups_than_folds_and_missing_site_id_raise(tmp_path):
+    tiny = _load(tmp_path, _patient_rows(n_dev=2, n_test=2), name="tiny.csv")
+    with pytest.raises(CVSplitError, match="empty"):
+        make_cv_split(tiny, CVConfig(grouping="patient"))
+    no_sites = _load(tmp_path, _patient_rows(), name="nosites.csv")
+    with pytest.raises(CVSplitError, match="site_id"):
+        make_cv_split(no_sites, CVConfig(grouping="site"))
