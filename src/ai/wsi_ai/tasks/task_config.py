@@ -19,14 +19,17 @@ Example (YAML)::
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 TASK_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_\-]{1,63}$")
+PATH_SUFFIXES = ("_manifest", "_path", "_dir", "_file", "_csv")
 
 
 class TaskConfigError(ValueError):
@@ -92,6 +95,7 @@ class TaskConfig:
             "label_source": self.label_source,
             "description": self.description,
             "model_id": self.model_id,
+            "extra": _json_safe(self.extra, "extra"),
         }
 
     @classmethod
@@ -123,8 +127,15 @@ class TaskConfig:
         known = {
             "task_id", "task_name", "label_mapping", "num_classes", "prediction_unit",
             "grouping", "grouping_justification", "dataset_manifest", "label_source",
-            "description", "model_id",
+            "description", "model_id", "extra",
         }
+        nested = data.get("extra")
+        if nested is not None and not isinstance(nested, dict):
+            raise TaskConfigError("extra must be a mapping.")
+        top_level = {k: v for k, v in data.items() if k not in known}
+        duplicated = sorted(str(k) for k in set(top_level) & set(nested or {}))
+        if duplicated:
+            raise TaskConfigError(f"extra keys given both at top level and under extra: {duplicated}.")
         return cls(
             task_id=str(data["task_id"]),
             task_name=str(data["task_name"]),
@@ -136,8 +147,64 @@ class TaskConfig:
             label_source=data.get("label_source"),
             description=data.get("description"),
             model_id=data.get("model_id"),
-            extra={k: v for k, v in data.items() if k not in known},
+            extra=copy.deepcopy({**top_level, **(nested or {})}),
         )
+
+
+def _json_safe(value: Any, where: str) -> Any:
+    """Deep, JSON-safe copy: dates -> ISO strings, tuples -> lists; anything else is an error."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, date):  # datetime is a date subclass
+        return value.isoformat()
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TaskConfigError(f"extra value at {where} has a non-string key {key!r}.")
+            out[key] = _json_safe(item, f"{where}.{key}")
+        return out
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item, f"{where}[{i}]") for i, item in enumerate(value)]
+    raise TaskConfigError(f"extra value at {where} is not JSON-serialisable.")
+
+
+def _basename(value: str) -> str:
+    """Final path component, accepting both forward and back slash separators."""
+    return PurePosixPath(value.replace("\\", "/")).name
+
+
+def _strip_paths(value: Any) -> Any:
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if isinstance(key, str) and key.endswith(PATH_SUFFIXES):
+                if isinstance(item, str):
+                    item = _basename(item)
+                elif isinstance(item, list):
+                    item = [_basename(v) if isinstance(v, str) else _strip_paths(v) for v in item]
+                else:
+                    item = _strip_paths(item)
+            else:
+                item = _strip_paths(item)
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_strip_paths(v) for v in value]
+    return value
+
+
+def public_task_dict(task: TaskConfig) -> dict[str, Any]:
+    """``task.to_dict()`` with no filesystem paths: safe for checkpoints and reports.
+
+    ``dataset_manifest`` and every ``*_manifest`` / ``*_path`` / ``*_dir`` / ``*_file`` /
+    ``*_csv`` string (or list of strings) inside ``extra`` is reduced to its basename.
+    """
+    out = task.to_dict()
+    manifest = out.get("dataset_manifest")
+    out["dataset_manifest"] = _basename(manifest) if manifest else None
+    out["extra"] = _strip_paths(out["extra"])
+    return out
 
 
 def validate_task_fields(
