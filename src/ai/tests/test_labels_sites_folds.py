@@ -6,9 +6,11 @@ cohort.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import unicodedata
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,12 @@ from wsi_ai.tasks.labels import (
     load_labeled_dataset,
     patient_key,
 )
-from wsi_ai.tasks.task_config import GroupingStrategy, TaskConfig
+from wsi_ai.tasks.task_config import (
+    GroupingStrategy,
+    TaskConfig,
+    TaskConfigError,
+    public_task_dict,
+)
 
 MAPPING = {"class_a": 0, "class_b": 1}
 
@@ -224,3 +231,55 @@ def test_patient_group_id_and_summary_counts(tmp_path):
     slide_ds = load_labeled_dataset(write_label_csv(tmp_path / "slides.csv", rows), slide_task)
     assert [slide_ds.patient_group_id(s) for s in slide_ds.samples] == [s.slide_id for s in slide_ds.samples]
     assert slide_ds.summary()["num_patients"] == 2 and slide_ds.summary()["num_sites"] == 0
+
+
+def test_task_to_dict_emits_extra_json_safe():
+    extra = {"frozen_on": date(2026, 9, 29), "dr": ("46", "0"), "nested": {"k": [1, 2]}}
+    task = make_task(extra=extra)
+    out = task.to_dict()
+    assert out["extra"] == {"frozen_on": "2026-09-29", "dr": ["46", "0"], "nested": {"k": [1, 2]}}
+    json.dumps(out)
+    out["extra"]["nested"]["k"].append(3)
+    assert task.extra["nested"]["k"] == [1, 2]
+    with pytest.raises(TaskConfigError):
+        make_task(extra={"bad": {1, 2}}).to_dict()
+    with pytest.raises(TaskConfigError):
+        make_task(extra={"nested": {"deeper": object()}}).to_dict()
+
+
+def test_task_from_dict_roundtrip_and_duplicate_key_rejected():
+    task = make_task(extra={"cohort_id": "synthetic_cohort", "nested": {"k": [1, 2]}, "n": 3})
+    assert TaskConfig.from_dict(task.to_dict()) == task
+
+    data = make_task().to_dict()
+    data["extra"] = {"alpha": 1}
+    data["beta"] = 2
+    merged = TaskConfig.from_dict(data)
+    assert merged.extra == {"alpha": 1, "beta": 2}
+
+    clash = make_task().to_dict()
+    clash["cohort_id"] = "top"
+    clash["extra"] = {"cohort_id": "nested"}
+    with pytest.raises(TaskConfigError, match="cohort_id"):
+        TaskConfig.from_dict(clash)
+
+
+def test_public_task_dict_strips_nested_paths():
+    extra = {
+        "label_source_manifest": "/abs/x/manifest.json",
+        "qc": {"slides_csv": "/abs/y/slides_qc.csv", "exclusions_path": ["/a/b.csv", "C:\c\d.csv"]},
+        "notes": "/not/a/path/key",
+        "n": 3,
+    }
+    task = make_task(dataset_manifest=Path("/abs/data/labels.csv"), extra=extra)
+    snapshot = copy.deepcopy(task.extra)
+    full = task.to_dict()
+    public = public_task_dict(task)
+    assert public["dataset_manifest"] == "labels.csv"
+    assert public["extra"]["label_source_manifest"] == "manifest.json"
+    assert public["extra"]["qc"] == {"slides_csv": "slides_qc.csv", "exclusions_path": ["b.csv", "d.csv"]}
+    assert public["extra"]["notes"] == "/not/a/path/key" and public["extra"]["n"] == 3
+    rest = {k: v for k, v in public.items() if k not in ("dataset_manifest", "extra")}
+    assert rest == {k: v for k, v in full.items() if k not in ("dataset_manifest", "extra")}
+    assert task.extra == snapshot
+    assert public_task_dict(make_task())["dataset_manifest"] is None
