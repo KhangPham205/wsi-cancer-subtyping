@@ -4,17 +4,18 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
-status: ready_to_execute
-last_updated: "2026-10-06T05:36:44.887Z"
-last_activity: 2026-09-29
-last_activity_desc: "Phase 4 planned: 4 plans in 4 waves (research + pattern map + plans); plan-checker VERIFICATION PASSED (0 blockers, 2 advisory warnings)."
-state_head: d6508dc529837282474ae71ec0e24bf6f189a96f
+status: executing
+stopped_at: Completed 05-04-PLAN.md
+last_updated: "2026-10-06T17:25:42.094Z"
+last_activity: 2026-10-07
+last_activity_desc: Phase 05 execution started
+state_head: 6161c19c4880ce0900a54661d3c116441af9cd18
 progress:
   total_phases: 15
-  completed_phases: 0
+  completed_phases: 2
   total_plans: 21
-  completed_plans: 0
-  percent: 0
+  completed_plans: 1
+  percent: 5
 ---
 
 # Project State
@@ -25,19 +26,19 @@ See: .planning/PROJECT.md (updated 2026-09-28)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 4 — Feasibility spikes & repo hygiene
+**Current focus:** Phase 05 — Training & evaluation contracts
 
 ## Current Position
 
-Phase: 05 (Training & evaluation contracts) — READY TO EXECUTE
-Plan: 0 of 4 in current phase
-Status: Ready to execute (Phase 4 plans verified; phases 5–18 not yet planned)
-Last activity: 2026-09-29 — Phase 4 planned with `/gsd-plan-phase 4 --reviews`: 04-RESEARCH.md, 04-VALIDATION.md, 04-PATTERNS.md, COVERAGE.md and 04-01..04-04-PLAN.md (waves 1–4, strictly serial). Plan-checker VERIFICATION PASSED (0 blockers; 2 advisory warnings: research open-questions marker, fixed; 04-03/04-04 task counts above guideline, segmented by user checkpoints).
+Phase: 05 (Training & evaluation contracts) — EXECUTING
+Plan: 2 of 17
+Status: Ready to execute
+Last activity: 2026-10-07 — Phase 05 execution started
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 5%
 
 ## Performance Metrics
 
@@ -54,6 +55,11 @@ Progress: [░░░░░░░░░░] 0%
 | - | - | - | - |
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 05 P04 | 25min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -66,6 +72,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Planning]: D2 Qwen2.5-7B-Instruct via local Ollama; D3 TCGA-NSCLC LUAD vs LUSC; D4 EN/VI output
 - [Planning]: R-01 all RAG/LLM/PDF work in worker jobs; R-02 flock GPU lease + Ollama unload
 - [Planning]: R-10 site-preserved 5×3 CV + site-disjoint test unlocked once
+- [Phase 05]: 05-04: experiments suite isolation lives in Phase-5-owned experiments/conftest.py + experiments/pytest.ini; Phase 4's experiments/tests/conftest.py is never touched
+- [Phase 05]: 05-04: runtime-state hygiene cases in test_repo_hygiene_runtime_state.py plus a top-of-file .gitignore /data/eval_locks/ block (Phase 4 files untouched)
+- [Phase 05]: 05-04: feature_store._FileLock subclasses runtime.filelock.FileLock and keeps both legacy FeatureCacheBusyError messages via FileLock.uses_flock()
 
 ### Pending Todos
 
@@ -93,7 +102,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-Last session: 2026-09-29 — cross-phase review round
+**Stopped at:** Completed 05-04-PLAN.md
+
+Last session: 2026-10-06T17:25:42.041Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
@@ -119,4 +130,4 @@ Update 2026-09-29 (Phase 4 planning): research → validation strategy → patte
 
 Next: `/gsd-execute-phase 4` (plans 04-01 → 04-04, one per wave), or plan the next phase with
 `/gsd-plan-phase 5 --reviews`.
-Resume file: `.planning/phases/04-feasibility-spikes-repo-hygiene/04-01-PLAN.md`
+Resume file: None
