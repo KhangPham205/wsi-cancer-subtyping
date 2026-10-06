@@ -24,7 +24,10 @@ def classification_metrics(
     y_prob: np.ndarray | list[list[float]],
     class_names: list[str],
 ) -> dict[str, Any]:
-    """Compute accuracy, macro-F1, confusion matrix, per-class P/R/F1/AUROC."""
+    """Compute accuracy, macro-F1, confusion matrix, per-class P/R/F1/AUROC/AP.
+
+    Also reports balanced accuracy, Brier score and NLL (all additive keys).
+    """
     y_true = np.asarray(y_true, dtype=np.int64)
     y_prob = np.asarray(y_prob, dtype=np.float64)
     num_classes = len(class_names)
@@ -59,6 +62,7 @@ def classification_metrics(
             f1_values.append(f1)
             f1_classes.append(name)
         auroc, reason = binary_auroc((y_true == c).astype(np.int64), y_prob[:, c])
+        ap, ap_reason = average_precision((y_true == c).astype(np.int64), y_prob[:, c])
         if auroc is not None:
             auroc_values.append(auroc)
             auroc_classes.append(name)
@@ -72,7 +76,18 @@ def classification_metrics(
             "f1": f1,
             "auroc": auroc,
             "auroc_undefined_reason": reason,
+            "average_precision": ap,
+            "average_precision_undefined_reason": ap_reason,
+            "prevalence": support / n,
         })
+
+    balanced, balanced_reason = balanced_accuracy(y_true, y_pred, num_classes)
+    if np.isfinite(y_prob).all():
+        brier, _ = brier_score(y_true, y_prob)
+        nll, _ = negative_log_likelihood(y_true, y_prob)
+        prob_reason = None
+    else:
+        brier, nll, prob_reason = None, None, "non-finite probabilities"
 
     return {
         "n_samples": n,
@@ -85,6 +100,11 @@ def classification_metrics(
         "confusion_matrix_axes": "rows=true class, columns=predicted class",
         "class_names": list(class_names),
         "per_class": per_class,
+        "balanced_accuracy": balanced,
+        "balanced_accuracy_undefined_reason": balanced_reason,
+        "brier": brier,
+        "nll": nll,
+        "brier_nll_undefined_reason": prob_reason,
     }
 
 
@@ -108,6 +128,63 @@ def binary_auroc(y_binary: np.ndarray, scores: np.ndarray) -> tuple[float | None
     rank_sum_pos = float(ranks[y_binary == 1].sum())
     u = rank_sum_pos - n_pos * (n_pos + 1) / 2.0
     return u / (n_pos * n_neg), None
+
+
+def balanced_accuracy(
+    y_true: np.ndarray | list[int],
+    y_pred: np.ndarray | list[int],
+    num_classes: int,
+) -> tuple[float | None, str | None]:
+    """Mean per-class recall over classes ``0..num_classes-1``.
+
+    Undefined (``None`` plus a reason) for an empty set or when any class has
+    no true sample: a missing class is never counted as recall 0 or 1.
+    """
+    y_true = np.asarray(y_true, dtype=np.int64)
+    y_pred = np.asarray(y_pred, dtype=np.int64)
+    if y_true.shape[0] == 0:
+        return None, "no samples"
+    if y_true.shape != y_pred.shape:
+        raise ValueError(f"y_pred must have shape {y_true.shape}, got {y_pred.shape}.")
+    recalls: list[float] = []
+    for c in range(num_classes):
+        mask = y_true == c
+        support = int(mask.sum())
+        if support == 0:
+            return None, f"class {c} absent from y_true"
+        recalls.append(float((y_pred[mask] == c).sum() / support))
+    return float(np.mean(recalls)), None
+
+
+def average_precision(
+    y_binary: np.ndarray | list[int],
+    scores: np.ndarray | list[float],
+) -> tuple[float | None, str | None]:
+    """Step-wise average precision ``sum_t (R_t - R_{t-1}) * P_t`` (no interpolation).
+
+    Tied scores form a single threshold. Undefined (``None`` plus a reason)
+    for an empty set or when there is no positive sample.
+    """
+    y_binary = np.asarray(y_binary, dtype=np.int64)
+    scores = np.asarray(scores, dtype=np.float64)
+    n = int(y_binary.shape[0])
+    if n == 0:
+        return None, "no samples"
+    if scores.shape != y_binary.shape:
+        raise ValueError(f"scores must have shape {y_binary.shape}, got {scores.shape}.")
+    n_pos = int(y_binary.sum())
+    if n_pos == 0:
+        return None, "no positive samples"
+    order = np.argsort(-scores, kind="mergesort")
+    sorted_scores = scores[order]
+    tp_cum = np.cumsum(y_binary[order])
+    # last index of every group of tied scores = one threshold each
+    ends = np.r_[np.flatnonzero(np.diff(sorted_scores) != 0), n - 1]
+    tp = tp_cum[ends].astype(np.float64)
+    precision = tp / (ends + 1)
+    recall = tp / n_pos
+    delta_recall = np.diff(np.r_[0.0, recall])
+    return float((delta_recall * precision).sum()), None
 
 
 def _average_ranks(values: np.ndarray) -> np.ndarray:
