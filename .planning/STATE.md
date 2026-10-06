@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
 status: executing
-stopped_at: Completed 05-13-PLAN.md
-last_updated: "2026-10-06T18:01:24.436Z"
+stopped_at: Completed 05-01-PLAN.md
+last_updated: "2026-10-06T18:24:39.885Z"
 last_activity: 2026-10-07
 last_activity_desc: Phase 05 execution started
-state_head: 7edd98190d818b183337ba4d9296f7f0350bedf8
+state_head: c6e22838da9ef45bb0d8075b10a77f19dba57300
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 21
-  completed_plans: 5
+  completed_plans: 6
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 6 of 17
+Plan: 7 of 17
 Status: Ready to execute
 Last activity: 2026-10-07 — Phase 05 execution started
 
@@ -64,6 +64,7 @@ Progress: [█░░░░░░░░░] 13%
 | Phase 05 P06 | 17 min | 3 tasks | 5 files |
 | Phase 05 P12 | 22 min | 3 tasks | 6 files |
 | Phase 05 P13 | 6 min | 3 tasks | 4 files |
+| Phase 05 P01 | 12 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -87,6 +88,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 05]: 05-12: calibration_summary adds n/reason keys; apply_temperature returns an empty array on n=0; classification_metrics reports brier/nll as None with reason on non-finite probs
 - [Phase 05]: 05-13: cluster resampling is replicate-major on one default_rng(seed) stream (strata sorted by str(key)); malformed input raises ValueError, only statistically undefined cases return None + reason
 - [Phase 05]: 05-13: corrected_cv_mean_ci reports mean with ci None + reason for J < 2 or zero variance instead of a zero-width interval; wilson_interval snaps exact boundaries 0.0 / 1.0
+- [Phase 05]: 05-01: SF-1 site greedy scores total squared deviation over all folds; tolerances inclusive (violation only when > tol + 1e-12); CVFold.train is disjoint from inner_val
+- [Phase 05]: 05-01: raw-patient-id scan sits in cv_split_canonical_bytes (covers write and consumer freeze/verify); fold-column reader checks patient-spans-folds before site-spans-folds
 
 ### Pending Todos
 
@@ -114,9 +117,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 05-13-PLAN.md
+**Stopped at:** Completed 05-01-PLAN.md
 
-Last session: 2026-10-06T18:01:24.374Z
+Last session: 2026-10-06T18:24:39.824Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

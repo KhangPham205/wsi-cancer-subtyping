@@ -238,7 +238,7 @@ See `key-decisions`. In short: SF-1 total-deviation greedy, inclusive SF-2 toler
 
 None - plan executed exactly as written.
 
-Execution notes, not deviations: (1) the `test_freeze_verify_byte_identical` subprocess builds its `TaskConfig` in code rather than from a task YAML (same object, one fewer file); (2) five extra tests beyond the plan list (`test_site_preserved_kfold_rejects_empty_and_out_of_range`, `test_test_strategy_none_empty_test_and_warning`, `test_fewer_groups_than_folds_and_missing_site_id_raise`, `test_cvconfig_validation_and_dict_roundtrip`, plus the pin) cover the plan's "[edge CV-01 empty]" truths; (3) Task 1 deliberately raised `CVSplitError` for site grouping, fold columns and `stratified_group` until Task 2 (the plan's task split), so Task 2's RED was real.
+Execution notes, not deviations: (1) the `test_freeze_verify_byte_identical` subprocess builds its `TaskConfig` in code rather than from a task YAML (same object, one fewer file); (2) four extra tests beyond the plan list (`test_site_preserved_kfold_rejects_empty_and_out_of_range`, `test_test_strategy_none_empty_test_and_warning`, `test_fewer_groups_than_folds_and_missing_site_id_raise`, `test_cvconfig_validation_and_dict_roundtrip`; 30 = pin + 25 plan tests + 4) cover the plan's "[edge CV-01 empty]" truths; (3) Task 1 deliberately raised `CVSplitError` for site grouping, fold columns and `stratified_group` until Task 2 (the plan's task split), so Task 2's RED was real.
 
 ## Issues Encountered
 
