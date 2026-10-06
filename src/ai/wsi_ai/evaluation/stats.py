@@ -13,7 +13,7 @@ which variant is preferred; wording for small-sample reporting belongs to the re
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -184,3 +184,279 @@ def _finite_or_none(x: Any) -> float | None:
         return None
     x = float(x)
     return x if np.isfinite(x) else None
+
+
+# --------------------------------------------------------------------------------------
+# Input helpers
+# --------------------------------------------------------------------------------------
+
+
+def _as_finite_vector(values: Any, name: str) -> np.ndarray:
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.ndim != 1:
+        raise ValueError(f"{name} must be one-dimensional, got shape {arr.shape}.")
+    if not np.isfinite(arr).all():
+        raise ValueError(f"{name} contains non-finite values.")
+    return arr
+
+
+def _check_ratio(test_train_ratio: float) -> float:
+    ratio = float(test_train_ratio)
+    if not np.isfinite(ratio) or ratio < 0.0:
+        raise ValueError(f"test_train_ratio must be a finite number >= 0, got {test_train_ratio}.")
+    return ratio
+
+
+_ALTERNATIVES = ("two-sided", "greater", "less")
+
+
+def _check_alternative(alternative: str) -> str:
+    if alternative not in _ALTERNATIVES:
+        raise ValueError(f"alternative must be one of {_ALTERNATIVES}, got {alternative!r}.")
+    return alternative
+
+
+# --------------------------------------------------------------------------------------
+# Nadeau-Bengio corrected repeated-CV t-test and mean CI
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TTestResult:
+    """Corrected resampled t-test: ``t = mean / sqrt((1/J + ratio) * s^2)``, ``df = J - 1``."""
+
+    statistic: float | None
+    df: int | None
+    p_value: float | None
+    mean: float | None
+    variance: float | None
+    correction_factor: float | None
+    n: int
+    alternative: str
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "statistic": self.statistic,
+            "df": self.df,
+            "p_value": self.p_value,
+            "mean": self.mean,
+            "variance": self.variance,
+            "correction_factor": self.correction_factor,
+            "n": self.n,
+            "alternative": self.alternative,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class MeanCI:
+    """Mean and corrected confidence interval over repeated-CV fold values."""
+
+    mean: float | None
+    ci_low: float | None
+    ci_high: float | None
+    confidence: float
+    correction_factor: float | None
+    n: int
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        has_ci = self.ci_low is not None and self.ci_high is not None
+        return {
+            "mean": self.mean,
+            "ci": [self.ci_low, self.ci_high] if has_ci else None,
+            "confidence": self.confidence,
+            "correction_factor": self.correction_factor,
+            "n": self.n,
+            "reason": self.reason,
+        }
+
+
+def _corrected_moments(
+    values: np.ndarray, ratio: float
+) -> tuple[float | None, float | None, float | None, str | None]:
+    """Return ``(mean, s2, factor, reason)``; ``reason`` is set when the spread is undefined."""
+    j = int(values.shape[0])
+    if j == 0:
+        return None, None, None, "no values (J = 0)"
+    mean = float(values.mean())
+    factor = 1.0 / j + ratio
+    if j < 2:
+        return mean, None, factor, f"fewer than 2 values (J = {j})"
+    if float(np.ptp(values)) == 0.0:
+        return mean, 0.0, factor, "zero variance across the values"
+    return mean, float(values.var(ddof=1)), factor, None
+
+
+def corrected_repeated_cv_ttest(
+    differences: Sequence[float] | np.ndarray,
+    test_train_ratio: float,
+    *,
+    confidence: float = 0.95,
+    alternative: str = "two-sided",
+) -> TTestResult:
+    """Nadeau-Bengio corrected resampled t-test on per-fold differences (``ddof=1`` variance).
+
+    ``J < 2`` or zero variance gives ``None`` statistic/p-value plus a reason. ``confidence`` is validated for
+    signature symmetry with :func:`corrected_cv_mean_ci` and does not affect the test.
+    """
+    from scipy.stats import t as t_dist
+
+    _check_confidence(confidence)
+    alternative = _check_alternative(alternative)
+    ratio = _check_ratio(test_train_ratio)
+    d = _as_finite_vector(differences, "differences")
+    n = int(d.shape[0])
+    mean, s2, factor, reason = _corrected_moments(d, ratio)
+    if reason is not None:
+        return TTestResult(None, None, None, mean, s2, factor, n, alternative, reason)
+    t_stat = mean / float(np.sqrt(factor * s2))
+    df = n - 1
+    if alternative == "two-sided":
+        p = 2.0 * float(t_dist.sf(abs(t_stat), df))
+    elif alternative == "greater":
+        p = float(t_dist.sf(t_stat, df))
+    else:
+        p = float(t_dist.cdf(t_stat, df))
+    return TTestResult(t_stat, df, min(1.0, p), mean, s2, factor, n, alternative)
+
+
+def corrected_cv_mean_ci(
+    values: Sequence[float] | np.ndarray,
+    test_train_ratio: float,
+    *,
+    confidence: float = 0.95,
+) -> MeanCI:
+    """Mean of fold values with the Nadeau-Bengio corrected t interval (``t.ppf`` with ``J - 1`` df)."""
+    from scipy.stats import t as t_dist
+
+    confidence = _check_confidence(confidence)
+    ratio = _check_ratio(test_train_ratio)
+    v = _as_finite_vector(values, "values")
+    n = int(v.shape[0])
+    mean, s2, factor, reason = _corrected_moments(v, ratio)
+    if reason is not None:
+        return MeanCI(mean, None, None, confidence, factor, n, reason)
+    half = float(t_dist.ppf(1.0 - (1.0 - confidence) / 2.0, n - 1)) * float(np.sqrt(factor * s2))
+    return MeanCI(mean, mean - half, mean + half, confidence, factor, n)
+
+
+# --------------------------------------------------------------------------------------
+# Holm step-down
+# --------------------------------------------------------------------------------------
+
+
+def holm_adjust(p_values: Mapping[str, float | None] | Sequence[float | None]) -> Any:
+    """Holm step-down adjusted p-values, returned in the same shape and order as the input.
+
+    ``None`` entries pass through unchanged and are excluded from the family size ``m``. Adjusted values are
+    capped at 1 and are monotone in the sorted raw order.
+    """
+    keys = list(p_values.keys()) if isinstance(p_values, Mapping) else None
+    raw: list[float | None] = list(p_values.values()) if isinstance(p_values, Mapping) else list(p_values)
+    defined = [i for i, p in enumerate(raw) if p is not None]
+    for i in defined:
+        if not 0.0 <= float(raw[i]) <= 1.0:
+            raise ValueError(f"p-values must lie in [0, 1], got {raw[i]!r}.")
+    m = len(defined)
+    adjusted: list[float | None] = [None] * len(raw)
+    running = 0.0
+    for rank, i in enumerate(sorted(defined, key=lambda k: (float(raw[k]), k))):
+        running = max(running, min(1.0, (m - rank) * float(raw[i])))
+        adjusted[i] = running
+    if keys is not None:
+        return dict(zip(keys, adjusted, strict=True))
+    return adjusted
+
+
+# --------------------------------------------------------------------------------------
+# Effect sizes, win/tie/loss, Welch, paper-style column
+# --------------------------------------------------------------------------------------
+
+
+def dz_effect_size(differences: Sequence[float] | np.ndarray) -> tuple[float | None, str | None]:
+    """Paired effect size ``d_z = mean(d) / sd(d, ddof=1)``."""
+    d = _as_finite_vector(differences, "differences")
+    if d.shape[0] < 2:
+        return None, f"fewer than 2 differences (n = {d.shape[0]})"
+    if float(np.ptp(d)) == 0.0:
+        return None, "zero standard deviation of the differences"
+    return float(d.mean() / d.std(ddof=1)), None
+
+
+def win_tie_loss(
+    differences: Sequence[float] | np.ndarray,
+    *,
+    tie_tolerance: float = 0.0,
+) -> dict[str, int]:
+    """Count differences above, within and below ``+-tie_tolerance`` (``d = a - b``; positive favours ``a``)."""
+    tol = float(tie_tolerance)
+    if not np.isfinite(tol) or tol < 0.0:
+        raise ValueError(f"tie_tolerance must be a finite number >= 0, got {tie_tolerance}.")
+    d = _as_finite_vector(differences, "differences")
+    win = int((d > tol).sum())
+    loss = int((d < -tol).sum())
+    return {"win": win, "tie": int(d.shape[0]) - win - loss, "loss": loss}
+
+
+@dataclass(frozen=True)
+class WelchResult:
+    """Welch-Satterthwaite unequal-variance t-test (two-sided)."""
+
+    statistic: float | None
+    df: float | None
+    p_value: float | None
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"statistic": self.statistic, "df": self.df, "p_value": self.p_value, "reason": self.reason}
+
+
+def welch_ttest(a: Sequence[float] | np.ndarray, b: Sequence[float] | np.ndarray) -> WelchResult:
+    """Welch's t-test with Welch-Satterthwaite degrees of freedom and a two-sided p-value."""
+    from scipy.stats import t as t_dist
+
+    x = _as_finite_vector(a, "a")
+    y = _as_finite_vector(b, "b")
+    na, nb = int(x.shape[0]), int(y.shape[0])
+    if na < 2 or nb < 2:
+        return WelchResult(None, None, None, f"each group needs at least 2 values (n_a = {na}, n_b = {nb})")
+    va, vb = float(x.var(ddof=1)) / na, float(y.var(ddof=1)) / nb
+    se2 = va + vb
+    if se2 == 0.0:
+        return WelchResult(None, None, None, "zero variance in both groups")
+    t_stat = (float(x.mean()) - float(y.mean())) / float(np.sqrt(se2))
+    df = se2**2 / (va**2 / (na - 1) + vb**2 / (nb - 1))
+    return WelchResult(t_stat, float(df), min(1.0, 2.0 * float(t_dist.sf(abs(t_stat), df))))
+
+
+def cohens_d_pooled(
+    a: Sequence[float] | np.ndarray,
+    b: Sequence[float] | np.ndarray,
+) -> tuple[float | None, str | None]:
+    """Cohen's d with the pooled standard deviation (``ddof=1``): ``(mean(a) - mean(b)) / s_pooled``."""
+    x = _as_finite_vector(a, "a")
+    y = _as_finite_vector(b, "b")
+    na, nb = int(x.shape[0]), int(y.shape[0])
+    if na < 2 or nb < 2:
+        return None, f"each group needs at least 2 values (n_a = {na}, n_b = {nb})"
+    pooled = float(np.sqrt(((na - 1) * x.var(ddof=1) + (nb - 1) * y.var(ddof=1)) / (na + nb - 2)))
+    if pooled == 0.0:
+        return None, "zero pooled standard deviation"
+    return (float(x.mean()) - float(y.mean())) / pooled, None
+
+
+PAPER_STYLE_LABEL = (
+    "paper-style (Welch + pooled-SD Cohen's d; anti-conservative, assumptions violated; comparability only)"
+)
+
+
+def paper_style_comparison(a: Sequence[float] | np.ndarray, b: Sequence[float] | np.ndarray) -> dict[str, Any]:
+    """The labelled paper-style column: Welch t-test plus pooled-SD Cohen's d, for comparability only."""
+    d, reason = cohens_d_pooled(a, b)
+    return {
+        "label": PAPER_STYLE_LABEL,
+        "welch": welch_ttest(a, b).to_dict(),
+        "cohens_d": {"value": d, "reason": reason},
+    }
