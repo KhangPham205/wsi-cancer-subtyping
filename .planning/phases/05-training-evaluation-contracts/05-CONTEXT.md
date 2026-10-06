@@ -57,7 +57,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
 ## Implementation Decisions
 
 ### A. Path resolution and test isolation (R-25)
-- **D-01 `src/ai/wsi_ai/runtime/paths.py`** (stdlib only; importable by the API):
+- **D-01:** `src/ai/wsi_ai/runtime/paths.py` (stdlib only; importable by the API):
   ```python
   class PathConfigError(ValueError); class RunDirError(PathConfigError); class PathLeakError(ValueError)
   def repo_root() -> Path            # $WSI_REPO_ROOT, else Path(__file__).resolve().parents[4]; must contain src/ai/wsi_ai and experiments/
@@ -103,7 +103,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - `python -m wsi_ai.runtime.paths --json` prints `resolved_paths_summary(...)` for every helper plus
     `gpu_lock`, or exits 2 with the `PathConfigError` message (no traceback); D-03 uses it as the CLI
     probe.
-- **D-02 Uses in this phase.**
+- **D-02:** Uses in this phase.
   - `GpuLease` default path.
   - Worker lock `gpu_lock_path(Path(args.db).resolve().parent)`. The backend passes an absolute DB
     path (`app/main.py:63-66`, `job_service.py:168`), so production resolves to `<repo>/data/jobs/gpu.lock`.
@@ -113,7 +113,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     `repo_root()/perf_results/phase3_feature_extraction.json` (today CWD-relative, `:99`).
   - CLIs print `resolved_paths_summary(...)` in their stdout summary JSON. No absolute path is written
     to `run_manifest.json`, `report.json`, `cv_split.json`, checkpoints, lock files or benchmark JSON.
-- **D-03 Parity test (R-25, R-42)** `src/backend/tests/test_paths_parity.py`, a table-driven matrix
+- **D-03:** Parity test (R-25, R-42) `src/backend/tests/test_paths_parity.py`, a table-driven matrix
   `PATH_CONSUMERS × VALUE_KINDS × CWDS` (≥ 18 parametrised cases):
   - **Consumers.** Backend `Settings(_env_file=None)` (existing fields); the CLI probe
     `python -m wsi_ai.runtime.paths --json` (subprocess); the worker lock rule
@@ -135,7 +135,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - **Final assertion:** for each value kind, the set of `gpu.lock` paths that any *accepted* cell can
     acquire has exactly one element. The processed, models and encoders dirs are compared the same way
     for the backend-vs-helper pairs.
-- **D-04 Test isolation.**
+- **D-04:** Test isolation.
   - An autouse fixture `_isolate_wsi_env` goes into `src/ai/tests/conftest.py`,
     `src/backend/tests/conftest.py` and a new `experiments/tests/conftest.py` (modified if Phase 4 created
     one). Per test it sets:
@@ -154,7 +154,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     - a stdlib `ThreadingHTTPServer` on 127.0.0.1:0 serving `GET /api/version|tags|ps`;
     - `POST /api/generate`, where `keep_alive: 0` removes the model after `unload_delay_s`;
     - request recording and an `ignore_unload` mode.
-- **D-49 Worker jobs-dir guard (R-42 parity; added 2026-09-29).** In `analysis_worker.main()`, inside
+- **D-49:** Worker jobs-dir guard (R-42 parity; added 2026-09-29). In `analysis_worker.main()`, inside
   the existing `try` (`:193-206`) and before `gpu_session` (D-45), so the refusal is recorded like any
   other failure:
   - `jobs_dir()` is called first, so a relative `WSI_JOBS_DIR` in the worker's environment raises
@@ -172,7 +172,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - Backend `Settings` are not modified (R-42).
 
 ### B. Labels, sites, patient key, task extra (CV-02, R-27)
-- **D-05 `LabeledSample`** gains `site_id: str | None = None` and `fold: int | None = None`, after `extra`.
+- **D-05:** `LabeledSample` gains `site_id: str | None = None` and `fold: int | None = None`, after `extra`.
   - The known columns (`labels.py:128`) become `slide_id, slide_ref, class_label, patient_id, split,
     site_id, fold`. So `site_id` and `fold` leave `extra`, as `split` does. Other fold columns
     (`fold_r1`, …) stay in `extra` as strings.
@@ -183,12 +183,12 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     - a non-integer or out-of-range `fold`, or a fold on a test row;
     - a patient with more than one `site_id` ("one site per patient") or more than one `fold`;
     - `grouping: site` without a `site_id` column, with an empty value, or without `patient_id`.
-- **D-06 `GroupingStrategy.SITE = "site"`** (`task_config.py:41-46`).
+- **D-06:** `GroupingStrategy.SITE = "site"` (`task_config.py:41-46`).
   - `LabeledDataset.group_id()` (`labels.py:67-72`) returns `site_id` for SITE.
   - A new `patient_group_id(sample)` returns `patient_id`, or `slide_id` under documented
     `grouping: slide`. Every leakage check uses it, so the patient-level assertion always runs.
   - `summary()` adds `num_patients` and `num_sites`.
-- **D-07 `patient_key(task_id: str, patient_id: str) -> str`** (torch-free, `wsi_ai/tasks/labels.py`).
+- **D-07:** `patient_key(task_id: str, patient_id: str) -> str` (torch-free, `wsi_ai/tasks/labels.py`).
   - Formula: `"pat_" + sha256(f"{task_id}|{patient_id}".encode("utf-8")).hexdigest()[:16]`, with
     `PATIENT_KEY_PATTERN = ^pat_[0-9a-f]{16}$`.
   - `task_id` must match `TASK_ID_PATTERN` (`task_config.py:29`) and `patient_id` must be non-empty,
@@ -199,12 +199,12 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       `report.json` and `checkpoint.json` through `dataset.summary()`;
     - every `PatientLeakageError` message lists patient keys;
     - `cv_split.json` holds counts only.
-- **D-08 `TaskConfig.to_dict()`** (`task_config.py:79-92`) adds `"extra": <deep copy>`.
+- **D-08:** `TaskConfig.to_dict()` (`task_config.py:79-92`) adds `"extra": <deep copy>`.
   - The copy is JSON-safe: `date`/`datetime` → ISO string, tuple → list, any other non-JSON value →
     `TaskConfigError`.
   - `from_dict` accepts a nested `extra` mapping, merges it with unknown top-level keys, and rejects a key
     that appears in both. `from_dict(to_dict(t)) == t`.
-- **D-09 `public_task_dict(task) -> dict`** (torch-free, `task_config.py`).
+- **D-09:** `public_task_dict(task) -> dict` (torch-free, `task_config.py`).
   - It is `to_dict()` with `dataset_manifest` reduced to its basename. Inside `extra`, recursively, every
     string (or list of strings) under a key ending `_manifest`, `_path`, `_dir`, `_file` or `_csv` is
     reduced to its basename too.
@@ -213,7 +213,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     `report.json`, and extends `:190`.
 
 ### C. Cross-validation (CV-01, CV-03)
-- **D-10 `CVConfig`** in `wsi_ai/tasks/splits.py` (torch-free; NumPy RNG only; no scikit-learn):
+- **D-10:** `CVConfig` in `wsi_ai/tasks/splits.py` (torch-free; NumPy RNG only; no scikit-learn):
   ```python
   @dataclass(frozen=True)
   class CVConfig:
@@ -256,7 +256,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       tolerances. `fold_columns=None` is deliberate: Phase 6's `fold` column is site-preserved by
       construction, so reading it would make sensitivity repeat 0 site-grouped. Every sensitivity repeat is
       therefore a seeded patient assignment (seeds 1337/1338/1339).
-- **D-11 `make_cv_split(dataset, config) -> CrossValidationSplit`:**
+- **D-11:** `make_cv_split(dataset, config) -> CrossValidationSplit`:
   1. **Test set.**
      - `predefined` = the rows with `split == "test"`; none → `CVSplitError`.
      - `stratified_group` = a seeded carve-out of whole groups at the CV grouping level, per class,
@@ -279,7 +279,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
        otherwise a warning is recorded.
   5. **Refit split:** the same holdout over all dev slides, with seed `seed`.
   6. **Checks:** D-14 leakage, D-15 class coverage and tolerances.
-- **D-12 Types:**
+- **D-12:** Types:
   ```python
   @dataclass(frozen=True) class OuterFold: fold: int; train: tuple[str, ...]; val: tuple[str, ...]
   @dataclass(frozen=True) class CVFold: repeat: int; fold: int; unit_seed: int; fold_source: str   # "column:<name>" | "assigned"
@@ -308,13 +308,13 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     `cv_split_canonical_bytes` and never call `json.dumps` on a split themselves.
   - `test_set_sha256.__test__ = False`. Without it, pytest would collect the function as a test whenever
     it is imported into a test module (it matches `test_*`). The same guard applies to the D-39 classes.
-- **D-13 `site_preserved_kfold` (CV-03).**
+- **D-13:** `site_preserved_kfold` (CV-03).
   - It reads the first-class `fold`, or `extra[fold_column]`, for every non-test row.
   - Every dev row needs an int in `0..K-1`, where K = `n_folds` or max+1, and no fold may be empty.
   - Every row needs a `site_id`. A site in two folds, or a patient in two folds, raises `CVSplitError`
     naming the site or patient key.
   - It returns K `OuterFold`s (DATASET §3.4).
-- **D-14 Leakage assertions (always run).**
+- **D-14:** Leakage assertions (always run).
   - For every (r, k): slide- and patient-level disjointness of {train, inner_val, val, test}.
   - Under `grouping=site`, also site-level disjointness of {train ∪ inner_val, val, test}. The inner
     split is patient-grouped, so one site may appear in both train and inner_val.
@@ -323,13 +323,13 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - `assert_no_group_leakage` (`splits.py:104-120`) keeps its signature, delegates to
     `assert_partitions_disjoint`, and adds the patient-level check for non-patient grouping.
   - The single-split `make_split` assignments are unchanged; a pinned test is written before any refactor.
-- **D-15 Class coverage and tolerances.**
+- **D-15:** Class coverage and tolerances.
   - Every val fold and every train set must hold every class present in the dev set.
   - With `on_missing_class="fail"` a violation raises `CVSplitError` listing per-fold class counts. With
     `"warn"` it adds a warning to `split.warnings` (success criterion 1).
   - A class missing only from an inner split is always just a warning.
   - A tolerance violation raises `CVSplitError`. Phase 7 sets the tolerances to 2 and 0.25.
-- **D-16 `cv_split.json` (`cv-split/1.0`).**
+- **D-16:** `cv_split.json` (`cv-split/1.0`).
   - Canonical bytes: `json.dumps(d, indent=2, sort_keys=True, ensure_ascii=True) + "\n"`.
   - It holds **no timestamps**, so `--verify` can byte-compare (07-REVIEW), and **no raw patient ids**:
     only `patient_keys` (R-27).
@@ -364,7 +364,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     `slide_ids_sha256`, then re-runs D-14.
 
 ### D. Checkpoint contract 1.1 and factory (CTR-01, R-07)
-- **D-17 Constants** (`models/checkpoint.py`, torch-free).
+- **D-17:** Constants (`models/checkpoint.py`, torch-free).
   - `CHECKPOINT_FORMAT_VERSION = "1.1"` (the writer's version); `SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")`.
   - `FEATURE_COMPOSITION = "concat_in_encoder_order"`.
   - `ENCODER_IDENTITY_KEYS = ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")`
@@ -372,7 +372,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - `ENCODER_ROLE_PATTERN = ^[a-z][a-z0-9_]{0,31}$`, `DEFAULT_ENCODER_ROLE = "primary"`,
     `CALIBRATION_METHODS = ("temperature",)`.
   - `SUPPORTED_ARCHITECTURES` stays `("abmil",)`; Phase 9 appends `dual_path_abmil`.
-- **D-18 `CheckpointContract`** (`checkpoint.py:64-83`) gains, after `extra`:
+- **D-18:** `CheckpointContract` (`checkpoint.py:64-83`) gains, after `extra`:
   `encoders: list[dict] | None = None`, `feature_composition: str | None = None` and
   `calibration: dict | None = None`.
   - **Normalisation.** `__post_init__` turns `encoders=None` into
@@ -399,7 +399,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - Old code reads a 1.1 file as `invalid` ("Unsupported checkpoint format_version '1.1'", `:120-121`),
     the safe failure CTR-01 accepts. Every new checkpoint, including the output of an unmodified
     `train_mil.py`, is 1.1.
-- **D-19 Factory `src/ai/wsi_ai/models/factory.py`.** Torch is imported only inside `build_model`.
+- **D-19:** Factory `src/ai/wsi_ai/models/factory.py`. Torch is imported only inside `build_model`.
   ```python
   ARCHITECTURES: dict[str, tuple[str, str]] = {"abmil": ("wsi_ai.models.abmil:ABMIL", "wsi_ai.models.abmil:ABMILConfig")}
   def register_architecture(name: str, model_target: str, config_target: str) -> None   # idempotent; conflicting → ValueError
@@ -415,7 +415,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - `experiments/register_model.py` needs no change; a 1.1 registration is tested in 05-03.
 
 ### E. Multi-part bags, compatibility, bag key, pins (CTR-02..04, R-06, R-08)
-- **D-20 Bag types** (`training/bag_dataset.py:70-78`):
+- **D-20:** Bag types (`training/bag_dataset.py:70-78`):
   ```python
   @dataclass(frozen=True)
   class BagPart: feature_id: str; feature_dir: Path; encoder_id: str; embedding_dim: int; feature_manifest: dict[str, Any]
@@ -429,7 +429,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       parts: tuple[BagPart, ...] = ()      # () = a legacy single-part record
       extraction_id: str | None = None
   ```
-- **D-21 `resolve_bags`:**
+- **D-21:** `resolve_bags`:
   `resolve_bags(processed_dir, dataset, slide_ids, selectors: FeatureSelector | Sequence[FeatureSelector], *, extraction_ids: Mapping[str, str] | None = None) -> (bags, missing, notes)`.
   - **One selector:** exactly today's behaviour (the newest match plus a note, `:98-104`), with the
     optional extraction pin; `parts` has one entry.
@@ -444,12 +444,12 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - The mixed-dimension check (`:122-124`) applies to the total dimension.
   - The extraction pin (Phase 7 D-15) keeps only candidates whose `extraction_id` equals
     `extraction_ids[slide_id]`.
-- **D-22 `FeatureBagDataset.__getitem__`** (`:156-165`).
+- **D-22:** `FeatureBagDataset.__getitem__` (`:156-165`).
   - It loads every part and asserts each has `patch_count` rows, else `FeatureCacheError`.
   - It concatenates along axis 1 only when there are ≥ 2 parts.
   - It then draws **one** `keep` set with the unchanged `default_rng([seed, epoch, i])` (`:162-164`).
   - A single-part bag is byte-identical to Phase 3 (tested).
-- **D-23 `check_features_compatibility(contract, manifests: Sequence[Mapping]) -> list[str]`** (torch-free,
+- **D-23:** `check_features_compatibility(contract, manifests: Sequence[Mapping]) -> list[str]` (torch-free,
   `checkpoint.py`).
   - The part count must equal `len(contract.encoders)`.
   - Each part gets the `:198-213` checks against its own entry: identity keys, feature algorithm, part
@@ -459,17 +459,17 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - The prefix `part k (<role>): ` is added only when there are ≥ 2 parts. So the kept one-part wrapper
     `check_feature_compatibility(contract, m)` returns today's strings, and
     `MILPredictor.validate_features` (`predictor.py:64-69`) keeps using it.
-- **D-24 `bag_feature_key(feature_ids: Sequence[str]) -> str`** (`inference/results.py`, torch-free).
+- **D-24:** `bag_feature_key(feature_ids: Sequence[str]) -> str` (`inference/results.py`, torch-free).
   - Each id must match `^feat_[0-9a-f]{16}$`; no duplicates; non-empty input.
   - One id returns itself. More ids return `"+".join(ids)` in **contract order**, never sorted (the
     sorted-set job dedup key is Phase 8's `feature_job_key`).
   - `compute_inference_id(feature_key, model_id, model_weights_sha256)` keeps its formula
     (`results.py:28-31`), and `INFERENCE_PIPELINE_VERSION` stays "1.0.0" (Phase 9 bumps it once, R-08).
-- **D-25 Pipeline guard.** Right after `load_contract` (`pipeline.py:87`) and before any extraction,
+- **D-25:** Pipeline guard. Right after `load_contract` (`pipeline.py:87`) and before any extraction,
   `run_slide_inference` refuses a contract with ≥ 2 encoders:
   `IncompatibleCheckpointError("Multi-encoder inference is not available in this version.")` →
   `incompatible_model`. Phase 8 D-33 then adds only the API-side 422, and Phase 9 removes both.
-- **D-26 Regression pins** (`src/ai/tests/test_contract_regression_pins.py`):
+- **D-26:** Regression pins (`src/ai/tests/test_contract_regression_pins.py`):
   - `ENCODER_SPECS["resnet50_trunc_imagenet"].preprocessing.fingerprint() == "527fffca099d25b1"`.
   - `FeatureCacheIdentity(**CMU1_IDENTITY).feature_id() == "feat_4f087f39734f8c14"`, with this literal
     identity: `{slide_id: slide_f1b85e66658ec8c9, slide_version: "177552579:1758733540000000000:748773",
@@ -487,7 +487,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     tuples of `PreprocessingConfig` and `FeatureCacheIdentity` are pinned, so no field can be added.
 
 ### F. Trainer and the run_training seam (TRN-01, R-11)
-- **D-27 `TrainingConfig`** (`trainer.py:36-58`). Existing fields and defaults are unchanged, so a Phase 3
+- **D-27:** `TrainingConfig` (`trainer.py:36-58`). Existing fields and defaults are unchanged, so a Phase 3
   config trains exactly as before (pinned). New:
   ```python
   @dataclass(frozen=True)
@@ -507,7 +507,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - `to_dict()` gives the nested mapping.
   - `selection_metric: val_loss` already exists (`trainer.py:29-33`); it is now tested together with
     restore-best.
-- **D-28 `train_mil(model_config, train_ds, val_ds, config, class_names, log=print, *, architecture="abmil") -> TrainingResult`.**
+- **D-28:** `train_mil(model_config, train_ds, val_ds, config, class_names, log=print, *, architecture="abmil") -> TrainingResult`.
   - The model comes from `build_model(architecture, model_config.to_dict())` (replaces `:111`).
     `TrainingResult.model` is an `nn.Module`.
   - **Scheduler.** `ReduceLROnPlateau(optimizer, mode="min", factor, patience, threshold, cooldown, min_lr)`
@@ -523,7 +523,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
   - The `compute_class_weights` docstring (`:87`) is corrected to "w_c = N/(K·n_c) over the K present
     classes (paper formula; the sample-weighted mean is 1)". Reports add
     `class_weights_note: "val loss uses the training-fold class weights"`.
-- **D-29 `experiments/configs/train_paper_defaults.yaml`** (R-11, VISION §8):
+- **D-29:** `experiments/configs/train_paper_defaults.yaml` (R-11, VISION §8):
   ```yaml
   schema: train-defaults/1.0
   source: "AGDPF-Net Table 2 mapped to MIL (R-11, VISION §8); deviations P2, P5, R-24"
@@ -548,7 +548,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
     `merge_training_config(defaults, overrides) -> (training: dict, model: dict)`.
   - A key under `training:` that is not a `TrainingConfig` field, or a missing `required_overrides`
     key, raises `TrainingConfigError`, so the dataclass default lr 2e-4 can never apply silently.
-- **D-30 Seam `src/ai/wsi_ai/training/runner.py`** (torch; the location Phase 7 D-15 asks for):
+- **D-30:** Seam `src/ai/wsi_ai/training/runner.py` (torch; the location Phase 7 D-15 asks for):
   ```python
   @dataclass(frozen=True)
   class TrainingContext:
@@ -595,7 +595,7 @@ synthetic fixtures (ROADMAP §Phase 5; R-02, R-06..R-08, R-10, R-11, R-25..R-27,
       Consumers call `run_training` and never re-implement or re-schedule them.
     - The effective model config is always `{in_dim: Σ part dims, num_classes, **ctx.model_overrides}`,
       recorded unchanged in `contract.model_config`.
-- **D-31 `experiments/train_mil.py`** becomes a thin CLI over the seam. The behaviour and strings asserted
+- **D-31:** `experiments/train_mil.py` becomes a thin CLI over the seam. The behaviour and strings asserted
   in `test_experiment_scripts.py:88-136` are kept.
   - **New optional config keys:**
     - `training_defaults: <path>` (D-29) and `architecture: abmil`;
@@ -641,7 +641,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
 - structured results are frozen dataclasses with `reason: str | None` and `to_dict()`;
 - NumPy + SciPy only, with scipy imported inside functions and never torch.
 
-- **D-32 `evaluation/metrics.py` additions.**
+- **D-32:** `evaluation/metrics.py` additions.
   - `balanced_accuracy(y_true, y_pred, num_classes)`: the mean recall over the task's classes; `None` if
     a class is absent.
   - `average_precision(y_binary, scores)`: step-wise over distinct thresholds, ties grouped, never
@@ -652,7 +652,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     `nll_from_logits(y_true, logits, temperature=1.0)` (stable log-softmax).
   - `classification_metrics` (`:22-88`) adds `balanced_accuracy`, `brier`, `nll`, and per-class
     `average_precision` + `prevalence`; the existing keys are unchanged.
-- **D-33 `evaluation/calibration.py`.**
+- **D-33:** `evaluation/calibration.py`.
   - `expected_calibration_error(y_true, y_prob, *, n_bins, strategy: "equal_width"|"equal_mass") -> CalibrationResult(value, bins, reason)`:
     - uses the top-label confidence (argmax; ties → the lower index);
     - equal-width bins are `[0, 1/n]` and then `(lo, hi]`;
@@ -663,7 +663,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   - `fit_temperature(logits, y_true, *, log_t_bounds=(-3.0, 3.0), xatol=1e-6) -> TemperatureFit(temperature, log_t, nll_before, nll_after, n, converged, at_bound, method="minimize_scalar_bounded(log T)")`.
   - `apply_temperature(logits, temperature) -> probs`: requires a finite T > 0; the argmax is unchanged.
   - n = 0 → `None` + reason. T is never fitted on the test set (documented; Phase 16 asserts it).
-- **D-34 `evaluation/stats.py` — the single implementation (R-36):**
+- **D-34:** `evaluation/stats.py` — the single implementation (R-36):
   ```python
   def cluster_bootstrap_indices(clusters: Sequence[Hashable], *, strata: Sequence[Hashable] | None = None,
                                 n_boot: int = 10000, seed: int = 1337) -> list[np.ndarray]
@@ -706,7 +706,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     It returns `p = (1 + #{null ≥ observed}) / (1 + B)`, using `|·|` for `"two-sided"` and `≤` for
     `"less"`. B = 0 gives `None` + reason. `paired_permutation_test`'s Monte-Carlo branch calls it, so the
     +1 correction exists once.
-- **D-35 `evaluation/uncertainty.py`.**
+- **D-35:** `evaluation/uncertainty.py`.
   - `wilson_interval(successes, n, *, confidence=0.95) -> ((low, high) | None, reason)`, closed form.
   - `patient_cluster_bootstrap(metric_fn, y_true, y_score, patient_keys, *, n_boot=10000, seed=1337, confidence=0.95, stratify_by_label=True) -> BootstrapResult`.
     - `metric_fn(y_true[idx], y_score[idx]) -> float | None`; `None` is counted as an undefined resample.
@@ -714,7 +714,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
       stratified bootstrap", EVALUATION §3.5).
 
 ### H. Pre-registration, run manifest, test lock (EVL-02, EVL-03)
-- **D-36 `evaluation/protocol.py`** (torch-free).
+- **D-36:** `evaluation/protocol.py` (torch-free).
   - API: `load_protocol(path=None, *, require_frozen=True) -> dict` (default path
     `eval_protocol_path()`), `validate_protocol(data, *, require_frozen) -> list[str]`,
     `protocol_file_sha256(path=None) -> str` (sha256 of the file bytes), `PROTOCOL_SCHEMA = "eval-protocol/1.0"`
@@ -736,7 +736,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     `test_template_cv_block_equals_r41_configs` asserts that the committed template maps onto
     `SITE_CV_5X3` / `PATIENT_SENSITIVITY_CV_5X3` (D-10, R-41). Phase 7's freeze asserts the same for the
     frozen protocol and exits 3 on drift, so nobody builds a `CVConfig` from YAML by hand.
-- **D-37 `experiments/configs/eval_protocol.yaml`** (a committed template). The key names follow 07 D-11,
+- **D-37:** `experiments/configs/eval_protocol.yaml` (a committed template). The key names follow 07 D-11,
   so Phase 7 only fills in values and freezes it:
   ```yaml
   schema: eval-protocol/1.0
@@ -783,7 +783,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   wording: {no_difference: "no detectable difference at this sample size", better_requires: holm_adjusted_corrected_test}
   amendments: []
   ```
-- **D-38 `evaluation/run_manifest.py`** (torch-free). Constants: `RUN_MANIFEST_SCHEMA = "run-manifest/1.0"`
+- **D-38:** `evaluation/run_manifest.py` (torch-free). Constants: `RUN_MANIFEST_SCHEMA = "run-manifest/1.0"`
   and `HONESTY_LEVELS = ("IMPLEMENTED", "SYNTHETIC-TESTED", "REAL-VERIFIED", "TRAINED-ON-REAL", "BLOCKED")`.
   ```python
   def make_run_id(kind: str, config_sha256: str, *, now=None) -> str      # "YYYYMMDD-HHMM_<kind>_<sha8>" (EVALUATION §7)
@@ -815,7 +815,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     `assert_no_absolute_paths`, and `honesty_level` must be in `HONESTY_LEVELS`.
   - Non-training artifact kinds pass their level explicitly; prepare and freeze-split runs are
     REAL-VERIFIED (07-REVIEW).
-- **D-39 `evaluation/test_lock.py`** (torch-free; EVALUATION §3.3):
+- **D-39:** `evaluation/test_lock.py` (torch-free; EVALUATION §3.3):
   ```python
   class TestAccessRefused(RuntimeError): error_code = "test_access_refused"   # attrs: reason_code, access_count
   @dataclass(frozen=True)
@@ -874,7 +874,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     preflights read the count this way or through `TestLock.from_cv_split_dict(...).access_count()`.
 
 ### I. GPU arbitration (RUN-01, R-02, R-26)
-- **D-40 `src/ai/wsi_ai/runtime/filelock.py`** (stdlib).
+- **D-40:** `src/ai/wsi_ai/runtime/filelock.py` (stdlib).
   - `FileLock(path)` provides `try_acquire() -> bool`, `acquire(timeout_s=0.0, poll_s=0.1)` (raises
     `LockBusyError`), `release()` and `held`.
   - The fcntl `flock(LOCK_EX|LOCK_NB)` code and its O_EXCL fallback move verbatim from
@@ -886,7 +886,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     uses `os.kill(pid, 0)` and, on Linux, compares the `/proc/<pid>/stat` start ticks. `read_holder`
     (D-41) uses it. It is the shared home Phase 14 asked for (14 D-02 moves the `job_service.py:35-44`
     copy onto it), so there is one liveness rule.
-- **D-41 `src/ai/wsi_ai/runtime/gpu_lease.py`** (stdlib only; importable by the API, Phase 14 D-03):
+- **D-41:** `src/ai/wsi_ai/runtime/gpu_lease.py` (stdlib only; importable by the API, Phase 14 D-03):
   ```python
   GPU_LOCK_FILENAME = "gpu.lock"; HOLDER_SCHEMA = "gpu-lease-holder/1"; HOLDER_KINDS = ("job", "cli")
   DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"; DEFAULT_LEASE_WAIT_S = 1800.0
@@ -964,7 +964,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     - Only the device string and `torch.cuda.is_available()` (no context) are used (R-26).
   - **CLI:** `python -m wsi_ai.runtime.gpu_lease status` prints the holder JSON or `{"held": false}`;
     `unload [--host URL]` unloads.
-- **D-42 Post-init check** (`runtime/device.py`; torch imported inside functions only).
+- **D-42:** Post-init check (`runtime/device.py`; torch imported inside functions only).
   - `verify_cuda_headroom(device: ResolvedDevice, required_bytes: int) -> int` uses
     `torch.cuda.mem_get_info(index)`; too little free memory raises
     `GpuBusyError(reason="insufficient_vram_post_init")`.
@@ -976,7 +976,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     - Later resolutions in the same process never fail because of the process's own allocations.
   - There is never a CPU fallback on `gpu_busy`. `auto` without CUDA keeps today's recorded
     `fallback_reason` (`:79-89`).
-- **D-43 Test gate in `train_mil.py`** (D-31), using D-39.
+- **D-43:** Test gate in `train_mil.py` (D-31), using D-39.
   - After training, it calls
     `TestLock(task_id, test_set_sha256(split.test)).acquire(subject={"checkpoint_sha256s": [weights_sha256]}, subject_kind="checkpoint_set", run_id, honesty_level, protocol_sha256=protocol_file_sha256(), new_access, reason, confirm_first_access)`.
   - A refusal → no test metrics or predictions, `report.test_access.status: "refused"`, exit 4.
@@ -986,7 +986,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
     with `split == test` rows or a declared cohort). Both guards are compatible.
   - Synthetic provenance → access 1 is granted, which keeps `test_experiment_scripts.py:97` green.
   - Every report prints `access_count_line`.
-- **D-44 `src/ai/wsi_ai/runtime/gpu_session.py`** (torch only inside `_torch_cuda_available`):
+- **D-44:** `src/ai/wsi_ai/runtime/gpu_session.py` (torch only inside `_torch_cuda_available`):
   ```python
   GPU_BUSY_EXIT_CODE = 5    # the shared exit-code table (07 D-05), used by every GPU CLI (Phases 5, 7, 8, 9, 16, 17)
   def add_gpu_lease_arguments(parser, *, default_min_free_gib: float = 2.0) -> None
@@ -1012,7 +1012,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   - A process keeps the lease for as long as it holds a CUDA context. Releasing mid-run (Phase 14's yield)
     first calls `torch.cuda.empty_cache()` and accepts the ~0.3–0.4 GiB resident context, which
     `CUDA_CONTEXT_RESERVE_BYTES` covers.
-- **D-45 Worker wiring** (`workers/analysis_worker.py:179-209`).
+- **D-45:** Worker wiring (`workers/analysis_worker.py:179-209`).
   - The imports sit inside `main()`, so the module's top level still imports only `job_store`
     (invariant 2).
   - For `feature_extraction` and `inference` jobs, `run_job` runs inside
@@ -1021,7 +1021,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   - `classify_error` (`:136-176`) maps `GpuBusyError` → `gpu_busy`, as its first row.
   - The stage names `waiting_gpu` and `unloading_llm` are Phase 14's (D-12). Phase 14 later moves this
     into its `JobKind`-driven `main()` without changing behaviour.
-- **D-46 CLI wiring.** All three CLIs share the same flags, holder ids and exit codes.
+- **D-46:** CLI wiring. All three CLIs share the same flags, holder ids and exit codes.
   - **`experiments/prepare_features.py`** (`:86-104`, `:127-130`):
     - `add_gpu_lease_arguments(default_min_free_gib=2.0)`;
     - a session with `holder_id=f"prepare_features:{pid}"` and `purpose="batch_features"` (07 D-06),
@@ -1034,7 +1034,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
   - **`experiments/benchmarks/benchmark_feature_extraction.py`** (`:91-189`): the same, with
     `purpose="benchmark"` and mode default `on`; the `--output` default is built from `repo_root()`.
   - **`experiments/train_mil.py`:** as D-31, with `purpose="training"` and `min_free_vram_gib` default 1.0.
-- **D-47 Live verification (RUN-01 R)**:
+- **D-47:** Live verification (RUN-01 R):
   `experiments/benchmarks/gpu_lease_live_check.py --model TAG [--ollama-host URL] [--out experiments/benchmarks/gpu_lease_live.json]`.
   - **Preconditions** (else exit 2 with the reason): CUDA available, resnet weights verified, Ollama
     reachable, `TAG` present in `/api/tags`.
@@ -1072,7 +1072,7 @@ The existing convention (`metrics.py:1-13`) holds throughout:
       reverse. Phase 6's committed-artifact scan covers the file thereafter.
 
 ### J. Documentation
-- **D-48 ADRs** use the next free numbers after Phase 4's ADR-26..30, never ADR-25:
+- **D-48:** ADRs use the next free numbers after Phase 4's ADR-26..30, never ADR-25:
   - (a) checkpoint 1.1, the factory, extraction-grouped multi-part bags and the contract-order bag key;
   - (b) `cv-split/1.0` repeated site/patient CV, the content-keyed test lock, the run manifest and the
     pre-registration template;
