@@ -264,7 +264,7 @@ def load_checkpoint(directory: Path, *, device: str = "cpu", allow_synthetic: bo
     """Validate and load a checkpoint. Returns ``(contract, model)`` in eval mode."""
     import torch
 
-    from wsi_ai.models.abmil import ABMIL, ABMILConfig
+    from wsi_ai.models.factory import build_model
 
     directory = Path(directory)
     contract = read_contract(directory)
@@ -282,7 +282,7 @@ def load_checkpoint(directory: Path, *, device: str = "cpu", allow_synthetic: bo
     state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
     if not isinstance(state, dict) or not all(isinstance(v, torch.Tensor) for v in state.values()):
         raise CheckpointError("Checkpoint weights are not a plain tensor state_dict.")
-    model = ABMIL(ABMILConfig.from_dict(contract.model_config))
+    model = build_model(contract.architecture, contract.model_config)
     try:
         model.load_state_dict(state, strict=True)
     except RuntimeError as exc:
