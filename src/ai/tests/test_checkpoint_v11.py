@@ -237,3 +237,156 @@ def test_writer_default_is_valid_11_primary_role():
     assert contract.format_version == "1.1"
     assert contract.validate() == []
     assert contract.to_dict()["encoders"][0]["role"] == "primary"
+
+
+# --------------------------------------------------------------------------- contract 1.1 validation
+CFG24 = ABMILConfig(in_dim=24, num_classes=3, hidden_dim=16, attention_dim=8, dropout=0.25)
+
+
+def part(role: str, dim: int, suffix: str, license_: str | None = None) -> dict:
+    return {
+        "role": role,
+        "encoder_id": f"test_tiny_cnn_{suffix}",
+        "encoder_version": "0.0.1",
+        "encoder_weights_sha256": f"synthetic-weights-{suffix}",
+        "preprocessing_fingerprint": f"fp-{suffix}",
+        "embedding_dim": dim,
+        "license": license_,
+    }
+
+
+def identity_of(entry: dict) -> dict:
+    return {k: entry[k] for k in IDENTITY_KEYS}
+
+
+def two_part_contract(parts=None, embedding_dim=24, in_dim=24, **kw) -> CheckpointContract:
+    parts = parts if parts is not None else [part("part0", 16, "a"), part("part1", 8, "b", "MIT")]
+    cfg = ABMILConfig(in_dim=in_dim, num_classes=3, hidden_dim=16, attention_dim=8, dropout=0.25)
+    base = {
+        "encoders": parts,
+        "encoder": identity_of(parts[0]) if parts else {**ENCODER},
+        "embedding_dim": embedding_dim,
+        "model_config": cfg.to_dict(),
+    }
+    base.update(kw)
+    return make_contract(**base)
+
+
+def test_v11_two_part_abmil_loads_through_factory(tmp_path):
+    torch.manual_seed(0)
+    contract = two_part_contract()
+    assert contract.validate() == []
+    save_checkpoint(tmp_path / "m", contract, ABMIL(CFG24))
+    on_disk = json.loads((tmp_path / "m" / CHECKPOINT_JSON).read_text())
+    assert [e["role"] for e in on_disk["encoders"]] == ["part0", "part1"]  # contract order, never sorted
+    loaded_contract, model = load_checkpoint(tmp_path / "m", allow_synthetic=True)
+    assert [e["role"] for e in loaded_contract.encoders] == ["part0", "part1"]
+    assert model.config.in_dim == 24
+    assert model(torch.randn(5, 24)).logits.shape == (3,)
+    assert loaded_contract.to_dict() == contract.to_dict()
+
+
+def test_v11_encoder_must_equal_encoders0():
+    a, b = part("part0", 16, "a"), part("part1", 8, "b")
+    assert two_part_contract([a, b]).validate() == []
+    for key in IDENTITY_KEYS:
+        contract = two_part_contract([a, b])
+        contract.encoder = {**identity_of(a), key: "something-else"}
+        assert any("encoders[0]" in p for p in contract.validate()), key
+    swapped = two_part_contract([b, a])
+    swapped.encoder = identity_of(a)  # the legacy mirror still names the old first part
+    assert any("encoders[0]" in p for p in swapped.validate())
+
+
+@pytest.mark.parametrize(
+    ("embedding_dim", "in_dim", "valid"),
+    [(24, 24, True), (23, 23, False), (25, 25, False), (24, 32, False), (32, 24, False)],
+)
+def test_v11_dims_must_sum_to_embedding_dim(embedding_dim, in_dim, valid):
+    contract = two_part_contract(embedding_dim=embedding_dim, in_dim=in_dim)
+    assert (contract.validate() == []) is valid
+
+
+def test_v11_roles_unique_and_patterned():
+    a, b = part("part0", 16, "a"), part("part1", 8, "b")
+    assert two_part_contract([a, b]).validate() == []
+    assert two_part_contract([a, {**b, "role": "part0"}]).validate()  # duplicate role
+    assert two_part_contract([{**a, "role": "Primary"}, b]).validate()  # upper case
+    assert two_part_contract([{**a, "role": ""}, b]).validate()  # empty
+    assert two_part_contract([{**a, "role": "x" * 33}, b]).validate()  # too long
+    assert two_part_contract([{**a, "role": "1part"}, b]).validate()  # must start with a letter
+    assert two_part_contract([{**a, "license": 7}, b]).validate()  # str or None only
+    assert two_part_contract([{**a, "encoder_version": ""}, b]).validate()  # empty identity string
+    assert two_part_contract([{**a, "embedding_dim": 0}, {**b, "embedding_dim": 24}]).validate()
+    assert two_part_contract([{k: v for k, v in a.items() if k != "license"}, b]).validate()  # missing key
+    with_encoders_empty = make_contract(encoders=[])
+    assert with_encoders_empty.validate()  # explicit empty list is invalid, never re-normalised
+    assert with_encoders_empty.encoders == []
+    assert make_contract(encoders="primary").validate()  # not a list
+    assert make_contract(encoders=["primary"]).validate()  # entry not a mapping
+
+
+@pytest.mark.parametrize("temperature", [0.5, 1, 1000, 1000.0])
+def test_calibration_block_accepts_valid_temperatures(temperature):
+    calibration = {"method": "temperature", "temperature": temperature, "fitted_on": "val", "notes": "free key"}
+    assert make_contract(calibration=calibration).validate() == []
+    assert make_contract(calibration=None).validate() == []
+
+
+@pytest.mark.parametrize(
+    "calibration",
+    [
+        {"method": "temperature", "temperature": 0, "fitted_on": "val"},
+        {"method": "temperature", "temperature": -1, "fitted_on": "val"},
+        {"method": "temperature", "temperature": 1000.0001, "fitted_on": "val"},
+        {"method": "temperature", "temperature": float("nan"), "fitted_on": "val"},
+        {"method": "temperature", "temperature": float("inf"), "fitted_on": "val"},
+        {"method": "temperature", "temperature": True, "fitted_on": "val"},
+        {"method": "temperature", "temperature": "1.0", "fitted_on": "val"},
+        {"method": "temperature", "fitted_on": "val"},
+        {"method": "platt", "temperature": 1.0, "fitted_on": "val"},
+        {"method": "temperature", "temperature": 1.0},
+        {"method": "temperature", "temperature": 1.0, "fitted_on": ""},
+        {"method": "temperature", "temperature": 1.0, "fitted_on": 3},
+        "temperature",
+    ],
+)
+def test_calibration_block_validated(calibration):
+    assert make_contract(calibration=calibration).validate()
+
+
+def test_training_cv_requires_split_sha():
+    def with_cv(cv):
+        return make_contract(training={"note": "x", "cv": cv})
+
+    assert with_cv({"cv_split_sha256": "ab"}).validate()
+    assert with_cv({"cv_split_sha256": "A" * 64}).validate()  # lower-case hex only
+    assert with_cv({"cv_split_sha256": "g" * 64}).validate()
+    assert with_cv({"folds": 5}).validate()  # present but without the sha
+    assert with_cv("not a mapping").validate()
+    assert with_cv({"cv_split_sha256": "ab" * 32, "folds": 5}).validate() == []
+    assert make_contract().validate() == []  # an absent training.cv is valid
+
+
+def test_unknown_format_version_rejected():
+    problems = make_contract(format_version="1.2").validate()
+    assert "Unsupported checkpoint format_version '1.2'." in problems
+
+
+def test_v10_validation_does_not_apply_11_rules():
+    # A 1.0 contract has no encoders to check; the Phase 3 rules alone apply.
+    contract = CheckpointContract.from_dict(phase3_checkpoint_json())
+    contract.embedding_dim = 32
+    assert contract.validate() == []
+
+
+def test_contract_and_factory_import_without_torch():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, wsi_ai.models, wsi_ai.models.checkpoint, wsi_ai.models.factory;"
+        "sys.exit(1 if 'torch' in sys.modules else 0)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
