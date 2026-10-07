@@ -30,6 +30,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -310,6 +311,29 @@ def check_feature_compatibility(contract: CheckpointContract, feature_manifest: 
         )
     source = feature_manifest.get("source_patch_manifest", {})
     problems.extend(check_patch_compatibility(contract, source.get("extraction_config", {})))
+    return problems
+
+
+# Keys that must be identical across the parts of one bag: the parts are the SAME slide, the SAME
+# slide file version and the SAME patch extraction (so row i of every part is the same patch).
+CROSS_PART_IDENTITY_KEYS = ("slide_id", "slide_version", "extraction_id", "manifest_fingerprint")
+
+
+def cross_part_problems(manifests: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Conditions under which feature caches may NOT be concatenated into one bag (R-07).
+
+    One message per differing key, naming it. Fewer than two parts have nothing to disagree about.
+    """
+    problems: list[str] = []
+    if len(manifests) < 2:
+        return problems
+    for key in CROSS_PART_IDENTITY_KEYS:
+        values = [(m.get("identity") or {}).get(key) for m in manifests]
+        if any(v != values[0] for v in values[1:]):
+            problems.append(f"{key}: parts disagree {values!r}")
+    counts = [m.get("patch_count") for m in manifests]
+    if any(c != counts[0] for c in counts[1:]):
+        problems.append(f"patch_count: parts disagree {counts!r}")
     return problems
 
 
