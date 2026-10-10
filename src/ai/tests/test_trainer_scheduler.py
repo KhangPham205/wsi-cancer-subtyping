@@ -44,3 +44,39 @@ def test_default_config_history_unchanged(synthetic_setup):
         assert row["val_macro_auroc"] == pytest.approx(vauc, rel=1e-5)
     assert {"epoch", "train_loss", "train_accuracy", "val_loss", "val_accuracy",
             "val_macro_f1", "val_macro_auroc"} <= set(h[0])
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _mc():
+    return ABMILConfig(in_dim=DIM, num_classes=2, hidden_dim=8, attention_dim=4)
+
+
+def _scripted(monkeypatch, losses):
+    """Replace evaluate_bags with a scripted per-epoch validation loss."""
+    import wsi_ai.training.trainer as trainer
+
+    it = iter(losses)
+
+    def fake(model, ds, device, class_names, criterion=None):
+        return {"accuracy": 0.5, "macro_f1": 0.5, "macro_auroc": 0.5}, [], next(it)
+
+    monkeypatch.setattr(trainer, "evaluate_bags", fake)
+
+
+def _run(synthetic_setup, cfg, log=lambda s: None):
+    task, tr, va = _bags(synthetic_setup)
+    return train_mil(_mc(), FeatureBagDataset(tr, training=True), FeatureBagDataset(va), cfg, task.class_names, log=log)
+
+
+def test_reduce_on_plateau_halves_lr_after_patience(synthetic_setup, monkeypatch):
+    _scripted(monkeypatch, [1.0, 0.9, 0.95, 0.96, 0.97, 0.98])
+    cfg = TrainingConfig(
+        seed=1, epochs=6, learning_rate=1e-3, early_stopping_patience=5, selection_metric="val_loss",
+        device="cpu", lr_scheduler={"type": "reduce_on_plateau", "factor": 0.5, "patience": 2},
+    )
+    logs: list[str] = []
+    res = _run(synthetic_setup, cfg, log=logs.append)
+    assert [r["lr"] for r in res.history] == pytest.approx([1e-3] * 5 + [5e-4])
+    assert any(m.startswith("lr ") and "->" in m for m in logs)
