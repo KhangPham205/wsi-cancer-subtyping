@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -352,6 +353,138 @@ def unload_ollama_models(
         time.monotonic() - start,
         tuple(errors),
     )
+
+
+# ------------------------------------------------------------ VRAM headroom
+def _nvidia_smi_id(device_index: int) -> str:
+    """Map a CUDA ordinal through ``CUDA_VISIBLE_DEVICES`` (index or UUID entries)."""
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visible is None or not visible.strip():
+        return str(device_index)
+    entries = [entry.strip() for entry in visible.split(",") if entry.strip()]
+    if 0 <= device_index < len(entries):
+        return entries[device_index]
+    return str(device_index)
+
+
+def query_gpu_memory(
+    device_index: int = 0, *, timeout_s: float = 5.0
+) -> tuple[int, int] | None:
+    """``(free_bytes, total_bytes)`` from nvidia-smi, or None when it cannot be measured.
+
+    Never creates a CUDA context (a context would itself take ~300 MB of VRAM).
+    """
+    command = [
+        "nvidia-smi",
+        "--query-gpu=memory.free,memory.total",
+        "--format=csv,noheader,nounits",
+        "-i",
+        _nvidia_smi_id(device_index),
+    ]
+    try:
+        completed = subprocess.run(
+            command, capture_output=True, text=True, timeout=timeout_s, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    try:
+        line = completed.stdout.strip().splitlines()[0]
+        free_mib, total_mib = (int(part.strip()) for part in line.split(","))
+    except (IndexError, ValueError):
+        return None
+    return free_mib * 1024**2, total_mib * 1024**2
+
+
+@dataclasses.dataclass(frozen=True)
+class HeadroomReport:
+    measured: bool
+    method: str
+    device_index: int
+    free_bytes: int | None
+    total_bytes: int | None
+    required_bytes: int
+    waited_s: float
+
+
+def check_cuda_headroom(
+    required_bytes: int = DEFAULT_MIN_FREE_BYTES,
+    *,
+    device_index: int = 0,
+    retry_s: float = 30.0,
+    poll_s: float = 1.0,
+    context_reserve_bytes: int = CUDA_CONTEXT_RESERVE_BYTES,
+    query: Callable[[int], tuple[int, int] | None] = query_gpu_memory,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> HeadroomReport:
+    """Require ``free >= required + context_reserve``; poll up to ``retry_s`` seconds.
+
+    Returns ``measured=False`` (no error) when nvidia-smi is unavailable.
+    """
+    need = required_bytes + context_reserve_bytes
+    start = clock()
+    deadline = start + max(0.0, retry_s)
+    while True:
+        memory = query(device_index)
+        if memory is None:
+            return HeadroomReport(
+                False,
+                "nvidia-smi",
+                device_index,
+                None,
+                None,
+                required_bytes,
+                clock() - start,
+            )
+        free, total = memory
+        if free >= need:
+            return HeadroomReport(
+                True,
+                "nvidia-smi",
+                device_index,
+                free,
+                total,
+                required_bytes,
+                clock() - start,
+            )
+        if clock() >= deadline:
+            gib = 1024**3
+            raise GpuBusyError(
+                f"GPU busy: {free / gib:.1f} GiB free after unloading Ollama models; "
+                f"{required_bytes / gib:.1f} GiB required.",
+                reason="insufficient_vram",
+                free_bytes=free,
+                required_bytes=required_bytes,
+            )
+        sleep(max(poll_s, 0.0))
+
+
+def lease_required(
+    device: str, mode: str = "auto", *, cuda_available: bool | Callable[[], bool]
+) -> bool:
+    """Whether a run on ``device`` must hold the GPU lease (D-41 matrix, R-26).
+
+    Only the device string and the (lazily evaluated) ``cuda_available`` are used; no CUDA call.
+    """
+    is_cpu = device == "cpu"
+    is_cuda = device == "cuda" or (device.startswith("cuda:") and device[5:].isdigit())
+    if mode == "on":
+        return True
+    if mode == "off":
+        if is_cpu:
+            return False
+        raise GpuLeaseConfigError("GPU lease 'off' is only allowed with device 'cpu'.")
+    if mode != "auto":
+        raise GpuLeaseConfigError(f"Unknown lease mode: {mode!r}.")
+    if is_cpu:
+        return False
+    if is_cuda:
+        return True
+    if device == "auto":
+        return bool(cuda_available() if callable(cuda_available) else cuda_available)
+    raise GpuLeaseConfigError(f"Unsupported device for the GPU lease: {device!r}.")
 
 
 # ------------------------------------------------------------------------ CLI

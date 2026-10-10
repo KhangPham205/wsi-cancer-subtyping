@@ -10,6 +10,7 @@ import dataclasses
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import textwrap
@@ -26,6 +27,9 @@ from wsi_ai.runtime.gpu_lease import (
     GpuLease,
     GpuLeaseConfigError,
     LeaseHolder,
+    check_cuda_headroom,
+    lease_required,
+    query_gpu_memory,
     read_holder,
     resolve_ollama_host,
     unload_ollama_models,
@@ -294,3 +298,196 @@ def test_unload_ignores_proxy_env(monkeypatch):
     with FakeOllama(["a:1b"]) as fake:
         report = unload_ollama_models(fake.url, timeout_s=2.0, poll_s=0.05)
         assert report.reachable is True and report.unloaded == ("a:1b",)
+
+
+# ------------------------------------------------------------------ Task 3
+RESERVE = gpu_lease.CUDA_CONTEXT_RESERVE_BYTES
+GIB = 1024**3
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_headroom_ok_retry_and_fail():
+    required = 2 * GIB
+    clock = _Clock()
+    report = check_cuda_headroom(
+        required,
+        query=lambda _i: (required + RESERVE, 4 * GIB),
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    assert report.measured is True and report.free_bytes == required + RESERVE
+
+    with pytest.raises(GpuBusyError) as err:
+        check_cuda_headroom(
+            required,
+            retry_s=0.0,
+            query=lambda _i: (required + RESERVE - 1, 4 * GIB),
+            clock=clock,
+            sleep=clock.sleep,
+        )
+    assert err.value.reason == "insufficient_vram"
+    assert err.value.free_bytes == required + RESERVE - 1
+    assert err.value.required_bytes == required
+    assert "GiB free after unloading Ollama models" in str(err.value)
+    assert "2.0 GiB required." in str(err.value)
+
+    calls = []
+
+    def flaky(_i):
+        calls.append(1)
+        free = required + RESERVE if len(calls) >= 3 else RESERVE
+        return free, 4 * GIB
+
+    clock = _Clock()
+    report = check_cuda_headroom(
+        required, retry_s=30.0, poll_s=1.0, query=flaky, clock=clock, sleep=clock.sleep
+    )
+    assert len(calls) == 3 and report.waited_s > 0
+
+
+def test_headroom_unmeasured_no_error(monkeypatch):
+    report = check_cuda_headroom(query=lambda _i: None)
+    assert report.measured is False
+    monkeypatch.setenv("PATH", "")
+    assert query_gpu_memory(0) is None
+
+
+def test_cuda_visible_devices_mapping(monkeypatch):
+    seen = []
+
+    class Done:
+        returncode = 0
+        stdout = "1024, 4096\n"
+
+    def fake_run(command, **_kw):
+        seen.append(command)
+        return Done()
+
+    monkeypatch.setattr(gpu_lease.subprocess, "run", fake_run)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,0")
+    assert query_gpu_memory(1) == (1024 * 1024**2, 4096 * 1024**2)
+    assert seen[-1][-2:] == ["-i", "0"]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-abc-123")
+    query_gpu_memory(0)
+    assert seen[-1][-2:] == ["-i", "GPU-abc-123"]
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    query_gpu_memory(0)
+    assert seen[-1][-2:] == ["-i", "0"]
+
+
+def test_lease_required_matrix():
+    for device in ("cpu", "cuda", "cuda:1"):
+        assert lease_required(device, "on", cuda_available=False) is True
+    assert lease_required("cpu", "off", cuda_available=True) is False
+    with pytest.raises(GpuLeaseConfigError):
+        lease_required("cuda", "off", cuda_available=True)
+    assert lease_required("cpu", "auto", cuda_available=True) is False
+    assert lease_required("cuda", "auto", cuda_available=False) is True
+    assert lease_required("cuda:1", "auto", cuda_available=False) is True
+    calls = []
+
+    def probe() -> bool:
+        calls.append(1)
+        return True
+
+    assert lease_required("cpu", "auto", cuda_available=probe) is False
+    assert lease_required("cuda", "auto", cuda_available=probe) is True
+    assert calls == []
+    assert lease_required("auto", "auto", cuda_available=probe) is True
+    assert calls == [1]
+    assert lease_required("auto", "auto", cuda_available=False) is False
+    with pytest.raises(GpuLeaseConfigError):
+        lease_required("mps", "auto", cuda_available=True)
+
+
+@POSIX_ONLY
+def test_lock_released_on_process_kill(tmp_path):
+    lock = tmp_path / "gpu.lock"
+    code = textwrap.dedent(
+        """
+        import sys, time
+        from pathlib import Path
+        from wsi_ai.runtime.gpu_lease import GpuLease
+        GpuLease(Path(sys.argv[1]), holder_kind="job", holder_id="k", purpose="doomed").acquire()
+        print("ready", flush=True)
+        time.sleep(60)
+        """
+    )
+    env = _child_env(tmp_path)
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(lock)],
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=AI_ROOT,
+    )
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        assert read_holder(lock) is not None
+        child.send_signal(signal.SIGKILL)
+        child.wait()
+        lease = _lease(lock, purpose="after").acquire(timeout_s=2.0, poll_s=0.05)
+        assert lease.held
+        lease.release()
+        assert read_holder(lock) is None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+def test_on_wait_called_while_waiting(tmp_path):
+    lock = tmp_path / "gpu.lock"
+    first = _lease(lock, purpose="busy").acquire()
+    calls = []
+    try:
+        with pytest.raises(GpuBusyError):
+            _lease(lock, hid="w").acquire(
+                timeout_s=2.5, poll_s=0.1, on_wait=calls.append
+            )
+    finally:
+        first.release()
+    assert 1 <= len(calls) <= 3  # ceil(2.5 / 2) + 1
+    assert calls[0] is not None and calls[0].purpose == "busy"
+
+
+def test_update_holder_progress(tmp_path):
+    lock = tmp_path / "gpu.lock"
+    lease = _lease(lock).acquire()
+    try:
+        before = read_holder(lock)
+        time.sleep(0.01)
+        lease.update_holder(progress={"done": 3, "total": 10})
+        after = read_holder(lock)
+        assert after.progress == {"done": 3, "total": 10}
+        assert after.updated_at > before.updated_at
+        assert after.acquired_at == before.acquired_at
+    finally:
+        lease.release()
+
+
+def test_gpu_lease_module_stdlib_only():
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, wsi_ai.runtime.gpu_lease; "
+            + "print('numpy' in sys.modules, 'torch' in sys.modules)",
+        ],
+        env=_child_env(Path(os.environ["WSI_JOBS_DIR"])),
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=AI_ROOT,
+    )
+    assert out.stdout.strip() == "False False"
