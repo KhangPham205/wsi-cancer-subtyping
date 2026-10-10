@@ -10,10 +10,15 @@
 
 A GPU that cannot be used raises :class:`GpuBusyError`; nothing here ever falls back
 to the CPU. Torch is imported only inside :func:`_torch_cuda_available`.
+
+CLI contract: a CLI maps :class:`GpuBusyError` to stderr JSON
+``{"error": "gpu_busy", "reason", "message"}`` and exit ``GPU_BUSY_EXIT_CODE`` (5);
+``off`` with a non-cpu device (GpuLeaseConfigError) is exit 2 (shared 07 D-05 table).
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -35,7 +40,23 @@ from wsi_ai.runtime.gpu_lease import (
     unload_ollama_models,
 )
 
+from wsi_ai.runtime.device import (
+    get_cuda_headroom_policy,
+    release_cuda_memory,
+    set_cuda_headroom_policy,
+)
+
 GPU_BUSY_EXIT_CODE = 5
+
+
+def _targets_cuda(device: str) -> bool:
+    if device == "cuda" or (device.startswith("cuda:") and device[5:].isdigit()):
+        return True
+    return device == "auto" and _torch_cuda_available()
+
+
+def _device_index(device: str) -> int:
+    return int(device[5:]) if device.startswith("cuda:") else 0
 
 
 def _torch_cuda_available() -> bool:
@@ -107,19 +128,53 @@ def gpu_session(
     )
     lease.acquire(wait_s, on_wait=on_wait)
     session.lease = lease
+    policy_set = False
+    previous: int | None = None
     try:
         if on_stage is not None:
             on_stage("unloading_llm")
         session.unload = unload_ollama_models(ollama_host)
+        if _targets_cuda(device):
+            session.headroom = check_cuda_headroom(
+                min_free_bytes, device_index=_device_index(device)
+            )
+            previous = get_cuda_headroom_policy()
+            set_cuda_headroom_policy(min_free_bytes)
+            policy_set = True
         yield session
     finally:
         try:
-            if "torch" in sys.modules:
-                from wsi_ai.runtime.device import release_cuda_memory
-
-                release_cuda_memory()
+            if policy_set:
+                set_cuda_headroom_policy(previous)
         finally:
-            lease.release()
+            try:
+                if "torch" in sys.modules:
+                    release_cuda_memory()
+            finally:
+                lease.release()
 
 
-__all__ = ["GPU_BUSY_EXIT_CODE", "GpuBusyError", "GpuLeaseConfigError", "GpuSession", "gpu_session"]
+def validate_lease_mode(mode: str, device: str) -> None:
+    """Raise GpuLeaseConfigError for an invalid mode/device pair, before any CUDA call (R-26)."""
+    lease_required(device, mode, cuda_available=False)
+
+
+def add_gpu_lease_arguments(
+    parser: argparse.ArgumentParser, *, default_min_free_gib: float = 2.0
+) -> None:
+    """Register the shared CLI flags (D-46)."""
+    parser.add_argument("--gpu-lease", choices=("auto", "on", "off"), default="auto")
+    parser.add_argument("--lease-wait-s", type=float, default=1800.0)
+    parser.add_argument("--ollama-host", default=None)
+    parser.add_argument("--min-free-vram-gib", type=float, default=default_min_free_gib)
+
+
+__all__ = [
+    "GPU_BUSY_EXIT_CODE",
+    "GpuBusyError",
+    "GpuLeaseConfigError",
+    "GpuSession",
+    "add_gpu_lease_arguments",
+    "gpu_session",
+    "validate_lease_mode",
+]

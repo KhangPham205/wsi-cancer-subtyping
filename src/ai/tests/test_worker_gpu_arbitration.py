@@ -91,6 +91,36 @@ def test_worker_jobs_dir_guard(store, monkeypatch, tmp_path):
     assert store3.get(job3.job_id).status == "completed" and called
 
 
+def test_worker_gpu_busy_when_lease_held(store, monkeypatch):
+    job = _claim(store, gpu_lease_wait_s=0.2)
+    called = []
+    monkeypatch.setattr(analysis_worker, "run_job", lambda j, p: called.append(1) or {})
+    holder = GpuLease(
+        store.db_path.parent / "gpu.lock", holder_kind="cli", holder_id="other", purpose="other"
+    ).acquire(0)
+    try:
+        assert _run(store, job) == 1
+    finally:
+        holder.release()
+    rec = store.get(job.job_id)
+    assert rec.status == "failed" and rec.error_code == "gpu_busy" and not called
+
+
+def test_worker_headroom_failure_never_runs_on_cpu(store, monkeypatch):
+    job = _claim(store, device="cuda")
+    called = []
+    monkeypatch.setattr(analysis_worker, "run_job", lambda j, p: called.append(j) or {})
+
+    def busy(required, device_index=0):
+        raise GpuBusyError("GPU busy: low", reason="insufficient_vram")
+
+    monkeypatch.setattr(gpu_session, "check_cuda_headroom", busy)
+    assert _run(store, job) == 1
+    rec = store.get(job.job_id)
+    assert rec.error_code == "gpu_busy" and not called
+    assert read_holder(store.db_path.parent / "gpu.lock") is None
+
+
 def test_classify_error_gpu_busy():
     code, msg = classify_error(GpuBusyError("GPU busy: held", reason="lease_timeout"))
     assert (code, msg) == ("gpu_busy", "GPU busy: held")
