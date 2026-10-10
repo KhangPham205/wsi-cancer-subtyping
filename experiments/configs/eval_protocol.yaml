@@ -1,0 +1,44 @@
+# Pre-registration template (status: template). Phase 7 fills task_id, cohort_id, label_csv_sha256 and shared_hparams and sets status: frozen before pilot G; never edit a frozen protocol except through an amendment.
+schema: eval-protocol/1.0
+protocol_version: 1
+status: template                     # Phase 7 sets frozen (+ task_id, cohort_id, label_csv_sha256) before pilot G
+task_id: null
+cohort_id: null
+label_csv_sha256: null
+primary_metric: cv_roc_auc
+co_reported: [balanced_accuracy, accuracy, macro_f1, brier]
+cv:
+  grouping: site
+  n_folds: 5
+  n_repeats: 3
+  test_strategy: predefined
+  fold_columns: [fold, null, null]   # null = make_cv_split seeded assignment (seed + r); Phase 6 writes only `fold` (06 D-25, 07 D-13)
+  seed: 1337
+  fold_class_balance_tolerance: 2
+  fold_size_tolerance: 0.25
+  inner_split: {grouping: patient, stratified: true, fraction: 0.15, seed_rule: "seed+100*r+k"}
+  unit_seed_rule: "seed+100*r+k"
+  refit: {inner_val_fraction: 0.15, seed: 1337}
+  sensitivity: {grouping: patient, test_strategy: predefined, fold_columns: null, variants: [V0, V4]}   # = PATIENT_SENSITIVITY_CV_5X3 (D-10)
+training_defaults: train_paper_defaults.yaml
+lr_selection: {grid: [1.0e-4, 5.0e-4], variant: V0, repeat: 0, metric: mean_fold_roc_auc, tie_tolerance_auc: 0.005, tie_break: lower_lr}
+shared_hparams: {learning_rate: null, selected_by: pilot_g, pilot_run_id: null, pilot_summary_sha256: null}
+hypotheses:
+  H1: {a: V4, b: V3, claim: "channel attention helps"}
+  H2: {a: V3, b: best_single_branch, comparator_rule: "V1 or V2 with higher CV mean ROC-AUC", claim: "fusion helps"}
+  H3: {a: V4, b: V0, claim: "new encoders beat the baseline"}
+  descriptive: [[V1, V2], [V5, V4]]
+alpha: 0.05
+multiplicity: {method: holm, family: [H1, H2, H3]}
+tests: {primary: corrected_repeated_cv_t, paper_style: welch_holm_cohen_d_comparability_only}
+stats: {tie_tolerance: 0.0, permutation: {exact_max_n: 16, mc_permutations: 10000, seed: 1337}}
+ci: {fold_level: corrected_repeated_cv_t, pooled_oof: patient_cluster_stratified_bootstrap, test: [patient_cluster_stratified_bootstrap, wilson]}
+bootstrap: {B: 10000, seed: 1337, method: percentile}
+ece_bins: {equal_mass: 5, equal_width: 10}
+calibration: {method: temperature, fitted_on: pooled_oof_logits, repeats: 3, log_t_bounds: [-3.0, 3.0], apply_to: refit, never_fit_on_test: true, headline_metric: brier}
+deployed_variant: V4
+baseline_variant: V0
+test: {policy: locked_until_phase16, unlock_phase: 16, lock_key: test_set_sha256}
+shortcut_review_trigger: {cv_roc_auc_mean_gt: 0.95}
+wording: {no_difference: "no detectable difference at this sample size", better_requires: holm_adjusted_corrected_test}
+amendments: []
