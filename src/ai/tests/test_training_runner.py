@@ -393,3 +393,45 @@ def test_training_context_defaults_use_factory():
     ]
     assert required == ["task", "dataset", "processed_dir", "selectors", "training_config"]
     assert TrainingContext.__dataclass_params__.frozen
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: paper-default recipe (D-29, R-11) and the committed CV template (XR-02)
+# --------------------------------------------------------------------------- #
+def test_paper_defaults_yaml_encodes_R11_and_requires_lr():
+    from wsi_ai.runtime.paths import eval_protocol_path
+    from wsi_ai.training.runner import load_training_defaults, merge_training_config
+    from wsi_ai.training.trainer import TrainingConfigError
+
+    path = eval_protocol_path().parent / "train_paper_defaults.yaml"
+    d = load_training_defaults(path)
+    assert d["schema"] == "train-defaults/1.0"
+    assert d["required_overrides"] == ["learning_rate"]
+    assert d["training"] == {
+        "seed": 1337, "epochs": 100, "weight_decay": 5e-4,
+        "lr_scheduler": {"type": "reduce_on_plateau", "factor": 0.5, "patience": 2, "min_lr": 1e-6},
+        "selection_metric": "val_loss", "early_stopping_patience": 5,
+        "class_weighting": "inverse_frequency", "max_instances_train": 8192,
+        "grad_accum_bags": 1, "deterministic": True,
+    }
+    assert d["model"] == {"hidden_dim": 256, "attention_dim": 128, "dropout": 0.35, "gated": True}
+    assert "device" not in d["training"] and "learning_rate" not in d["training"]
+
+    with pytest.raises(TrainingConfigError, match="learning_rate"):
+        merge_training_config(d, {"training": {}})
+    training, model = merge_training_config(d, {"training": {"learning_rate": 1e-4, "device": "cpu"}})
+    cfg = TrainingConfig(**training)
+    assert cfg.learning_rate == 1e-4 and cfg.lr_scheduler.type == "reduce_on_plateau" and cfg.epochs == 100
+    assert model == d["model"]
+    with pytest.raises(TrainingConfigError, match="lr"):
+        merge_training_config(d, {"training": {"learning_rate": 1e-4, "lr": 1e-3}})
+
+
+def test_template_cv_block_equals_r41_configs():
+    import yaml
+    from wsi_ai.runtime.paths import eval_protocol_path
+    from wsi_ai.tasks.splits import PATIENT_SENSITIVITY_CV_5X3, SITE_CV_5X3, CVConfig
+
+    cv = yaml.safe_load(eval_protocol_path().read_text())["cv"]
+    assert CVConfig.from_protocol_cv(cv) == SITE_CV_5X3
+    assert CVConfig.from_protocol_cv(cv, sensitivity=True) == PATIENT_SENSITIVITY_CV_5X3
