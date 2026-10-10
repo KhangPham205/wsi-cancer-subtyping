@@ -165,7 +165,7 @@ EVL-03, RUN-01
   4. A second test-set access with a new checkpoint is refused without `--new-test-access
      --reason`. A GPU worker job started while an Ollama model is loaded unloads it, or fails with
      `gpu_busy`, and never falls back to CPU silently.
-**Plans**: 6/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
+**Plans**: 10/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
 keep their CONTEXT identity, 05-04 alone creates `runtime/paths.py`)
 
 Plans (wave in brackets):
@@ -174,15 +174,15 @@ Plans (wave in brackets):
 - [x] 05-01-PLAN.md [2] — `CVConfig` / `SITE_CV_5X3` / `make_cv_split`, `site_preserved_kfold`, leakage and
   coverage asserts, canonical `cv_split.json` (CV-01, CV-03; XR-02)
 - [x] 05-06-PLAN.md [1] — regression pins, `build_model` factory, checkpoint contract 1.1 (CTR-01, CTR-03)
-- [ ] 05-02-PLAN.md [2] — multi-part bags grouped by extraction, `check_features_compatibility`,
+- [x] 05-02-PLAN.md [2] — multi-part bags grouped by extraction, `check_features_compatibility`,
   `bag_feature_key`, multi-encoder inference guard (CTR-02..04)
 - [x] 05-04-PLAN.md [1] — `wsi_ai/runtime/paths.py` (sole creator), test isolation, backend × CLI × worker
   parity matrix, `runtime/filelock.py` (RUN-01; XR-08)
 - [x] 05-12-PLAN.md [1] — metric additions + calibration / temperature scaling (EVL-01)
 - [x] 05-13-PLAN.md [1] — statistics (corrected t, Holm, permutation, McNemar, cluster bootstrap) + Wilson (EVL-01)
-- [ ] 05-07-PLAN.md [2] — trainer: ReduceLROnPlateau, val-loss selection, grad accumulation, logits (TRN-01)
-- [ ] 05-09-PLAN.md [2] — `GpuLease`, Ollama unload, nvidia-smi headroom, `FakeOllama` (RUN-01)
-- [ ] 05-14-PLAN.md [2] — `eval_protocol.yaml` template + validator, `run_manifest.json` writer (EVL-02, EVL-03)
+- [x] 05-07-PLAN.md [2] — trainer: ReduceLROnPlateau, val-loss selection, grad accumulation, logits (TRN-01)
+- [x] 05-09-PLAN.md [2] — `GpuLease`, Ollama unload, nvidia-smi headroom, `FakeOllama` (RUN-01)
+- [x] 05-14-PLAN.md [2] — `eval_protocol.yaml` template + validator, `run_manifest.json` writer (EVL-02, EVL-03)
 - [ ] 05-08-PLAN.md [3] — `run_training` seam, `TrainingContext` base, paper-defaults YAML (TRN-01; XR-03)
 - [ ] 05-10-PLAN.md [3] — post-init headroom, `gpu_session`, worker lease wiring + jobs-dir guard (RUN-01)
 - [ ] 05-15-PLAN.md [3] — content-keyed held-out `TestLock` + status CLI (EVL-02; XR-01)
@@ -558,7 +558,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 0/4 | Not started | - |
-| 5. Training & evaluation contracts | v1.0 | 6/17 | In Progress|  |
+| 5. Training & evaluation contracts | v1.0 | 10/17 | In Progress|  |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
