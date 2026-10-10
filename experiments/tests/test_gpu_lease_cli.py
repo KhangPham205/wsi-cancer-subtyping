@@ -1,0 +1,105 @@
+"""GPU lease wiring of the batch CLIs and the RUN-01 live-check script (plan 05-11, D-46/D-47).
+
+Everything here is offline: no CUDA, no Ollama, no weights are required.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+import wsi_ai
+from wsi_ai.runtime.gpu_lease import GpuLease
+from wsi_ai.runtime.paths import gpu_lock_path, repo_root
+from wsi_ai.slide_identity import compute_slide_id
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
+REPO = EXPERIMENTS.parent
+WSI_AI_SRC = Path(wsi_ai.__file__).resolve().parents[1]
+WEIGHTS = REPO / "data" / "models" / "encoders"
+
+
+def _env() -> dict[str, str]:
+    """Subprocess env that resolves wsi_ai to the same tree as this process."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(WSI_AI_SRC), env.get("PYTHONPATH", "")]))
+    return env
+
+
+def run_script(script: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(EXPERIMENTS / script), *args], capture_output=True,
+                          text=True, timeout=300, env=_env())
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _prepare_args(tmp_path: Path, *extra: str) -> list[str]:
+    import tifffile
+
+    data = tmp_path / "raw"
+    data.mkdir()
+    rng = np.random.default_rng(0)
+    rows = ["slide_id,slide_ref,patient_id,class_label"]
+    for i in range(2):
+        img = np.full((512, 512, 3), 245, np.uint8)
+        img[128:384, 128:384] = rng.integers(60, 200, size=(256, 256, 3), dtype=np.uint8)
+        with tifffile.TiffWriter(str(data / f"s{i}.tif")) as t:
+            t.write(img, photometric="rgb", tile=(256, 256))
+        rows.append(f"{compute_slide_id(f's{i}.tif')},s{i}.tif,P{i},{['neg', 'pos'][i]}")
+    (tmp_path / "labels.csv").write_text("\n".join(rows) + "\n")
+    (tmp_path / "task.yaml").write_text(yaml.safe_dump({
+        "task_id": "synthetic_task", "task_name": "Synthetic", "label_mapping": {"neg": 0, "pos": 1},
+        "dataset_manifest": "labels.csv",
+    }))
+    return ["--task-config", str(tmp_path / "task.yaml"), "--data-dir", str(data),
+            "--processed-dir", str(tmp_path / "processed"), "--weights-dir", str(tmp_path / "weights"),
+            "--native-level", "0", "--num-workers", "0", *extra]
+
+
+# ------------------------------------------------------------------ prepare_features
+def test_prepare_features_gpu_busy_exit_5(tmp_path):
+    args = _prepare_args(tmp_path, "--device", "cpu", "--gpu-lease", "on", "--lease-wait-s", "0.3")
+    lease = GpuLease(gpu_lock_path(), holder_kind="cli", holder_id="test_holder", purpose="test")
+    lease.acquire(0.0)
+    try:
+        proc = run_script("prepare_features.py", *args)
+    finally:
+        lease.release()
+    assert proc.returncode == 5, proc.stderr[-2000:]
+    payload = json.loads(proc.stderr.strip().splitlines()[-1])
+    assert payload["error"] == "gpu_busy" and payload["reason"] == "lease_timeout"
+    assert "message" in payload
+    assert not (tmp_path / "processed").exists()
+
+
+def test_prepare_features_lease_off_with_cuda_exit_2(tmp_path):
+    args = _prepare_args(tmp_path, "--device", "cuda", "--gpu-lease", "off")
+    proc = run_script("prepare_features.py", *args)
+    assert proc.returncode == 2
+    assert "Traceback" not in proc.stderr
+    assert len(proc.stderr.strip().splitlines()) == 1
+    assert not (tmp_path / "processed").exists()
+
+
+@pytest.mark.skipif(not (WEIGHTS / "resnet50_trunc_imagenet").is_dir(), reason="encoder weights not installed")
+def test_prepare_features_summary_has_gpu_session_and_paths(tmp_path):
+    args = _prepare_args(tmp_path, "--device", "cpu", "--batch-size", "8", "--report", str(tmp_path / "prep.json"))
+    args[args.index("--weights-dir") + 1] = str(WEIGHTS)
+    proc = run_script("prepare_features.py", *args)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    report = json.loads((tmp_path / "prep.json").read_text())
+    assert report["gpu_session"]["required"] is False
+    assert "gpu_lock" in report["resolved_paths"]
