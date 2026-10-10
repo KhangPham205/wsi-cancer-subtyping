@@ -85,6 +85,9 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
 
     registry = ModelRegistry(request.models_dir, allow_synthetic=request.allow_synthetic_models)
     contract = registry.load_contract(request.model_id)
+    if len(contract.encoders or []) >= 2:
+        # D-25: multi-encoder (multi-part) inference arrives with the dual-path model (Phase 9).
+        raise IncompatibleCheckpointError("Multi-encoder inference is not available in this version.")
     problems = check_patch_compatibility(contract, manifest.extraction_config)
     if problems:
         raise IncompatibleCheckpointError(

@@ -116,6 +116,39 @@ class TestPredictor:
             pred.predict(np.zeros((5, 16), np.float32))
 
 
+def test_multi_encoder_contract_refused_before_extraction(manifest, slide_path, processed_dir, tmp_path, monkeypatch):
+    """D-25: a two-encoder checkpoint is refused right after load_contract, before any GPU/extraction work."""
+    from wsi_ai.inference import pipeline
+    from wsi_ai.workers.analysis_worker import classify_error
+
+    base = synthetic_contract(manifest)
+    second = {
+        "role": "part1", "encoder_id": "test_tiny_cnn", "encoder_version": "0.0.1",
+        "encoder_weights_sha256": "synthetic-test-weights", "preprocessing_fingerprint": "fp",
+        "embedding_dim": 8, "license": None,
+    }
+    first = {"role": "part0", **{k: base.encoder[k] for k in (
+        "encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
+        "embedding_dim": 1024, "license": None}
+    save_synthetic(
+        tmp_path / "models", manifest, format_version="1.1", encoders=[first, second],
+        embedding_dim=1032, model_config=ABMILConfig(in_dim=1032, num_classes=2).to_dict(),
+    )
+
+    def _fail(*_a, **_k):
+        raise AssertionError("feature extraction / encoder loading must not be reached")
+
+    monkeypatch.setattr(pipeline, "load_encoder", _fail)
+    monkeypatch.setattr(pipeline, "extract_features", _fail)
+    monkeypatch.setattr(pipeline, "resolve_device", _fail)
+    with pytest.raises(IncompatibleCheckpointError) as exc_info:
+        run_slide_inference(request_for(manifest, slide_path, processed_dir, tmp_path / "models"))
+    assert str(exc_info.value) == "Multi-encoder inference is not available in this version."
+    assert classify_error(exc_info.value)[0] == "incompatible_model"
+    assert not features_root(processed_dir, manifest.slide_id).exists()
+    assert not inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent.exists()
+
+
 @requires_real_encoder
 class TestPipeline:
     def test_end_to_end_mechanics(self, manifest, slide_path, processed_dir, tmp_path):

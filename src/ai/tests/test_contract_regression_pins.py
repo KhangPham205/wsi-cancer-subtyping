@@ -26,7 +26,7 @@ from wsi_ai.features.feature_store import (
     FEATURE_ALGORITHM_VERSION,
     FeatureCacheIdentity,
 )
-from wsi_ai.inference.results import INFERENCE_PIPELINE_VERSION, compute_inference_id
+from wsi_ai.inference.results import INFERENCE_PIPELINE_VERSION, bag_feature_key, compute_inference_id
 
 RESNET_ID = "resnet50_trunc_imagenet"
 RESNET_FINGERPRINT = "527fffca099d25b1"
@@ -126,6 +126,20 @@ def test_cmu1_feature_id_real_cache():
 def test_single_encoder_inference_id_unchanged():
     # 05-02 adds the bag_feature_key form of this pin.
     assert compute_inference_id(CMU1_FEATURE_ID, "pin_abmil_v1", "0" * 64) == CMU1_INFERENCE_ID
+
+
+def test_bag_feature_key_contract_order_and_validation():
+    a, b = "feat_" + "a" * 16, "feat_" + "b" * 16
+    assert bag_feature_key([CMU1_FEATURE_ID]) == CMU1_FEATURE_ID
+    assert compute_inference_id(bag_feature_key([CMU1_FEATURE_ID]), "pin_abmil_v1", "0" * 64) == CMU1_INFERENCE_ID
+    assert bag_feature_key([a, b]) == f"{a}+{b}"
+    assert bag_feature_key([b, a]) == f"{b}+{a}"  # contract order, never sorted
+    assert compute_inference_id(bag_feature_key([a, b]), "m", "0" * 64) != compute_inference_id(
+        bag_feature_key([b, a]), "m", "0" * 64
+    )
+    for bad in ([], [a, a], ["feat_XYZ"], [a, "feat_" + "A" * 16]):
+        with pytest.raises(ValueError):
+            bag_feature_key(bad)
 
 
 def test_versions_not_bumped():
