@@ -80,3 +80,86 @@ def test_reduce_on_plateau_halves_lr_after_patience(synthetic_setup, monkeypatch
     res = _run(synthetic_setup, cfg, log=logs.append)
     assert [r["lr"] for r in res.history] == pytest.approx([1e-3] * 5 + [5e-4])
     assert any(m.startswith("lr ") and "->" in m for m in logs)
+
+
+# --------------------------------------------------------------------------- Task 2
+
+
+def _count_steps(monkeypatch):
+    import torch
+
+    calls = {"n": 0}
+    orig = torch.optim.AdamW.step
+
+    def spy(self, *a, **k):
+        calls["n"] += 1
+        return orig(self, *a, **k)
+
+    monkeypatch.setattr(torch.optim.AdamW, "step", spy)
+    return calls
+
+
+@pytest.mark.parametrize(("k", "expected"), [(1, 10), (4, 3)])
+def test_grad_accum_step_count(synthetic_setup, monkeypatch, k, expected):
+    task, tr, va = _bags(synthetic_setup)
+    calls = _count_steps(monkeypatch)
+    cfg = TrainingConfig(seed=1, epochs=1, device="cpu", grad_accum_bags=k)
+    train_mil(_mc(), FeatureBagDataset(tr[:10], training=True), FeatureBagDataset(va), cfg, task.class_names, log=lambda s: None)
+    assert calls["n"] == expected
+
+
+def test_val_loss_selection_restores_best_state(synthetic_setup, monkeypatch):
+    import torch
+
+    _scripted(monkeypatch, [0.8, 0.5, 0.7, 0.9])
+    cfg = TrainingConfig(seed=1, epochs=4, early_stopping_patience=5, selection_metric="val_loss", device="cpu")
+    captured: dict[int, dict] = {}
+    orig_eval = None
+
+    import wsi_ai.training.trainer as trainer
+
+    orig_eval = trainer.evaluate_bags
+    epoch_counter = {"n": 0}
+
+    def capturing(model, ds, device, class_names, criterion=None):
+        epoch_counter["n"] += 1
+        captured[epoch_counter["n"]] = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        return orig_eval(model, ds, device, class_names, criterion)
+
+    monkeypatch.setattr(trainer, "evaluate_bags", capturing)
+    res = _run(synthetic_setup, cfg)
+    assert res.best_epoch == 2
+    assert res.best_value == pytest.approx(0.5)
+    for k, v in res.model.state_dict().items():
+        assert torch.equal(v.cpu(), captured[2][k])
+
+
+def test_early_stopping_patience_on_val_loss(synthetic_setup, monkeypatch):
+    _scripted(monkeypatch, [0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+    cfg = TrainingConfig(seed=1, epochs=6, early_stopping_patience=3, selection_metric="val_loss", device="cpu")
+    res = _run(synthetic_setup, cfg)
+    assert len(res.history) == 4
+    assert res.stopped_early is True
+
+
+def test_evaluate_bags_returns_logits_consistent_with_probabilities(synthetic_setup):
+    import numpy as np
+    import torch
+    from wsi_ai.training.trainer import evaluate_bags
+
+    task, tr, va = _bags(synthetic_setup)
+    res = _run(synthetic_setup, TrainingConfig(seed=1, epochs=1, device="cpu"))
+    _, preds, _ = evaluate_bags(res.model, FeatureBagDataset(va), "cpu", task.class_names)
+    assert preds
+    for row in preds:
+        assert len(row["logits"]) == 2
+        soft = torch.softmax(torch.tensor(row["logits"], dtype=torch.float64), dim=0).numpy()
+        assert np.allclose(soft, [row["probabilities"][n] for n in task.class_names], atol=1e-6)
+
+
+def test_history_has_lr_epoch_and_load_seconds(synthetic_setup):
+    res = _run(synthetic_setup, TrainingConfig(seed=1, epochs=2, device="cpu"))
+    for row in res.history:
+        assert row["lr"] == pytest.approx(2e-4)
+        assert row["epoch_seconds"] > 0
+        assert row["load_seconds"] >= 0
