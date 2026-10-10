@@ -144,6 +144,16 @@ def classify_error(exc: BaseException) -> tuple[str, str]:
     from wsi_ai.models.checkpoint import CheckpointError, IncompatibleCheckpointError
     from wsi_ai.models.model_registry import ModelNotFoundError
     from wsi_ai.runtime.device import DeviceUnavailableError, PrecisionError
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+    from wsi_ai.runtime.paths import PathConfigError
+
+    if isinstance(exc, GpuBusyError):
+        return "gpu_busy", str(exc)
+    if isinstance(exc, PathConfigError):
+        return "path_config", (
+            "The jobs directory differs from the repository default; "
+            "start the backend from src/backend or export an absolute WSI_JOBS_DIR."
+        )
 
     table: list[tuple[type[BaseException], str]] = [
         (EncoderUnavailableError, "encoder_unavailable"),
@@ -191,7 +201,31 @@ def main(argv: list[str] | None = None) -> int:
     store.set_worker_pid(job.job_id, os.getpid())
     logger.info("Worker %d running %s job %s for %s", os.getpid(), job.job_type, job.job_id, job.slide_id)
     try:
-        result = run_job(job, ThrottledProgress(store, job.job_id))
+        from wsi_ai.runtime.gpu_lease import DEFAULT_MIN_FREE_BYTES
+        from wsi_ai.runtime.gpu_session import gpu_session
+        from wsi_ai.runtime.paths import worker_gpu_lock_path
+
+        lock_path = worker_gpu_lock_path(args.db)  # D-49 guard, before any GPU work
+        progress = ThrottledProgress(store, job.job_id)
+        if job.job_type in JOB_TYPES:
+            spec = job.spec
+            with gpu_session(
+                device=spec["extraction"]["device"],
+                mode="on",
+                holder_kind="job",
+                holder_id=job.job_id,
+                purpose=job.job_type,
+                job_type=job.job_type,
+                wait_s=spec.get("gpu_lease_wait_s", 1800),
+                ollama_host=spec.get("ollama_host"),
+                min_free_bytes=spec.get("min_free_vram_bytes", DEFAULT_MIN_FREE_BYTES),
+                lock_path=lock_path,
+                on_wait=lambda _holder: progress("waiting_gpu", 0, 1),
+                on_stage=lambda stage: progress(stage, 0, 1),
+            ):
+                result = run_job(job, progress)
+        else:
+            result = run_job(job, progress)
     except BaseException as exc:  # noqa: BLE001 - every failure must be recorded
         code, message = classify_error(exc)
         logger.error("Job %s failed [%s]: %s\n%s", job.job_id, code, message, traceback.format_exc())
