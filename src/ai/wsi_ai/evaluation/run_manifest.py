@@ -30,6 +30,34 @@ class RunManifestError(ValueError):
     """The run manifest cannot be written or read."""
 
 
+def make_run_id(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
+def honesty_level_for(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
+def git_state(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
+def hardware_snapshot(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
+def software_snapshot(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
+def update_run_manifest(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
+def load_run_manifest(*args, **kwargs):  # RED stub
+    raise NotImplementedError
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
