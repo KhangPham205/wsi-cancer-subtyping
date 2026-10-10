@@ -160,3 +160,48 @@ def test_single_part_bag_byte_identical_to_phase3_subsample(tmp_path):
     evaluation = FeatureBagDataset(bags, training=False, max_instances=12)
     assert tensor_digest(evaluation[0][0]) == PHASE3_FULL_DIGEST
 
+
+# --------------------------------------------------------------------------- #
+# Two-part bag (tracer): resolve -> parts -> shared-keep concat -> bag key
+# --------------------------------------------------------------------------- #
+def _index_emb(n: int, dim: int) -> np.ndarray:
+    """Column 0 encodes the row index, so a shared keep set is visible across parts."""
+    emb = np.random.default_rng(dim).normal(size=(n, dim)).astype(np.float32)
+    emb[:, 0] = np.arange(n, dtype=np.float32)
+    return emb
+
+
+def test_two_part_bag_concat_order_and_shared_keep(tmp_path):
+    from wsi_ai.inference.results import bag_feature_key
+
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    n = 40
+    emb_a, emb_b = _index_emb(n, 16), _index_emb(n, 8)
+    fid_a = write_cache(processed, sid, encoder_id="enc_a", dim=16, n=n, emb=emb_a)
+    fid_b = write_cache(processed, sid, encoder_id="enc_b", dim=8, n=n, emb=emb_b)
+
+    bags, missing, notes = resolve_bags(processed, ds, [sid], [selector("enc_a"), selector("enc_b")])
+    assert missing == [] and notes == []
+    (bag,) = bags
+    assert [p.feature_id for p in bag.parts] == [fid_a, fid_b]
+    assert [p.embedding_dim for p in bag.parts] == [16, 8] and bag.embedding_dim == 24
+    assert bag.feature_id == bag_feature_key([fid_a, fid_b]) and bag.extraction_id == EXT_A
+
+    # reversed selector order reverses the parts
+    rbags, _, _ = resolve_bags(processed, ds, [sid], [selector("enc_b"), selector("enc_a")])
+    assert [p.feature_id for p in rbags[0].parts] == [fid_b, fid_a]
+
+    full = FeatureBagDataset(bags, training=True, max_instances=n)  # max == patch_count keeps all rows
+    tensor = full[0][0]
+    assert tuple(tensor.shape) == (n, 24) and str(tensor.dtype) == "torch.float32"
+    assert np.array_equal(tensor.numpy()[:, :16], emb_a) and np.array_equal(tensor.numpy()[:, 16:], emb_b)
+
+    sub = FeatureBagDataset(bags, training=True, max_instances=n - 1, seed=3)
+    sub.set_epoch(2)
+    t = sub[0][0].numpy()
+    assert t.shape == (n - 1, 24)
+    assert np.array_equal(t[:, 0], t[:, 16])  # one shared keep set
+    kept = t[:, 0].astype(int)
+    assert np.array_equal(t[:, :16], emb_a[kept]) and np.array_equal(t[:, 16:], emb_b[kept])
+
