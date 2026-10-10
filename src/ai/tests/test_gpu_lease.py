@@ -17,14 +17,18 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_ollama import FakeOllama
 
-from wsi_ai.runtime import filelock
+from wsi_ai.runtime import filelock, gpu_lease
 from wsi_ai.runtime.gpu_lease import (
     HOLDER_SCHEMA,
     GpuBusyError,
     GpuLease,
+    GpuLeaseConfigError,
     LeaseHolder,
     read_holder,
+    resolve_ollama_host,
+    unload_ollama_models,
 )
 
 AI_ROOT = Path(__file__).resolve().parents[1]
@@ -206,3 +210,87 @@ def test_gpu_lease_status_cli(tmp_path):
     finally:
         child.kill()
         child.wait()
+
+
+# ------------------------------------------------------------------ Task 2
+def _paths(fake: FakeOllama) -> list[tuple[str, str]]:
+    return [(m, p) for m, p, _ in fake.requests]
+
+
+def test_unload_unloads_all_and_polls(caplog):
+    own = "qwen2.5:7b-instruct-q4_K_M"
+    with FakeOllama([own, "other:1b"], unload_delay_s=0.3) as fake:
+        with caplog.at_level("WARNING", logger="wsi_ai.runtime.gpu_lease"):
+            report = unload_ollama_models(
+                fake.url, timeout_s=5.0, poll_s=0.05, known_models=(own,)
+            )
+        assert report.reachable is True
+        assert set(report.loaded_before) == {own, "other:1b"}
+        assert set(report.unloaded) == {own, "other:1b"}
+        assert report.still_loaded == ()
+        assert report.foreign == ("other:1b",)
+        assert any("other:1b" in r.getMessage() for r in caplog.records)
+        sequence = _paths(fake)
+        assert sequence[0] == ("GET", "/api/ps")
+        posts = [r for r in fake.requests if r[0] == "POST"]
+        assert len(posts) == 2
+        assert all(p == "/api/generate" and b["keep_alive"] == 0 for _, p, b in posts)
+        assert sequence[3:] and all(s == ("GET", "/api/ps") for s in sequence[3:])
+        assert not fake.loaded
+        assert all(path != "/api/pull" for _, path in sequence)
+
+
+def test_unload_unreachable_no_error():
+    start = time.monotonic()
+    report = unload_ollama_models("http://127.0.0.1:9", timeout_s=1.0)
+    assert report.reachable is False
+    assert report.loaded_before == ()
+    assert time.monotonic() - start < 5.0
+
+
+def test_unload_timeout_raises_gpu_busy():
+    with (
+        FakeOllama(["m:1b"], ignore_unload=True) as fake,
+        pytest.raises(GpuBusyError) as err,
+    ):
+        unload_ollama_models(fake.url, timeout_s=0.5, poll_s=0.05)
+    assert err.value.reason == "ollama_unload_timeout"
+
+
+def test_unload_nothing_loaded_no_requests():
+    with FakeOllama([]) as fake:
+        report = unload_ollama_models(fake.url, timeout_s=1.0)
+        assert report.reachable is True and report.loaded_before == ()
+        assert [r for r in fake.requests if r[0] == "POST"] == []
+
+
+def test_unload_never_calls_pull():
+    for kwargs in ({}, {"ignore_unload": True}):
+        with FakeOllama(["a:1b"], **kwargs) as fake:
+            try:
+                unload_ollama_models(fake.url, timeout_s=0.3, poll_s=0.05)
+            except GpuBusyError:
+                pass
+            assert all(path != "/api/pull" for _, path in _paths(fake))
+    assert "api/pull" not in Path(gpu_lease.__file__).read_text()
+
+
+def test_resolve_ollama_host_loopback_only(monkeypatch):
+    for ok in ("http://localhost:11434", "http://127.0.0.1:1", "http://[::1]:11434"):
+        assert resolve_ollama_host(ok) == ok
+    for bad in ("http://10.0.0.5:11434", "http://example.com", "ftp://127.0.0.1"):
+        with pytest.raises(GpuLeaseConfigError):
+            resolve_ollama_host(bad)
+    monkeypatch.setenv("WSI_OLLAMA_HOST", "http://localhost:5")
+    assert resolve_ollama_host() == "http://localhost:5"
+    assert resolve_ollama_host("http://127.0.0.1:6") == "http://127.0.0.1:6"
+    monkeypatch.delenv("WSI_OLLAMA_HOST")
+    assert resolve_ollama_host() == gpu_lease.DEFAULT_OLLAMA_HOST
+
+
+def test_unload_ignores_proxy_env(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    with FakeOllama(["a:1b"]) as fake:
+        report = unload_ollama_models(fake.url, timeout_s=2.0, poll_s=0.05)
+        assert report.reachable is True and report.unloaded == ("a:1b",)

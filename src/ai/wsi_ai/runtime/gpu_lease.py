@@ -18,6 +18,9 @@ import os
 import socket
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -240,6 +243,117 @@ class GpuLease:
         self.release()
 
 
+# ------------------------------------------------------------- Ollama unload
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# An empty proxy map: HTTP_PROXY can never redirect loopback traffic (P14).
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def resolve_ollama_host(host: str | None = None) -> str:
+    """Argument, then ``$WSI_OLLAMA_HOST``, then the default; http(s) loopback only."""
+    chosen = host or os.environ.get("WSI_OLLAMA_HOST") or DEFAULT_OLLAMA_HOST
+    parsed = urllib.parse.urlparse(chosen)
+    if parsed.scheme not in ("http", "https") or parsed.hostname not in _LOOPBACK_HOSTS:
+        raise GpuLeaseConfigError(
+            "Ollama host must be an http(s) loopback URL (127.0.0.1, localhost or ::1)."
+        )
+    return chosen.rstrip("/")
+
+
+@dataclasses.dataclass(frozen=True)
+class UnloadReport:
+    host: str
+    reachable: bool
+    loaded_before: tuple[str, ...]
+    unloaded: tuple[str, ...]
+    foreign: tuple[str, ...]
+    still_loaded: tuple[str, ...]
+    elapsed_s: float
+    unload_errors: tuple[tuple[str, int], ...] = ()
+
+
+def _get_ps(host: str, timeout_s: float) -> tuple[str, ...]:
+    with _OPENER.open(f"{host}/api/ps", timeout=timeout_s) as response:
+        body = json.loads(response.read().decode("utf-8"))
+    names = []
+    for entry in body.get("models") or []:
+        name = entry.get("name") or entry.get("model")
+        if name:
+            names.append(str(name))
+    return tuple(names)
+
+
+def _post_unload(host: str, name: str, timeout_s: float) -> None:
+    request = urllib.request.Request(
+        f"{host}/api/generate",
+        data=json.dumps({"model": name, "keep_alive": 0}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with _OPENER.open(request, timeout=timeout_s) as response:
+        response.read()
+
+
+def unload_ollama_models(
+    host: str | None = None,
+    *,
+    timeout_s: float = 10.0,
+    poll_s: float = 0.5,
+    request_timeout_s: float = 2.0,
+    known_models: tuple[str, ...] = (),
+) -> UnloadReport:
+    """Unload every loaded Ollama model (``keep_alive: 0``) and wait until none remain.
+
+    Never pulls, creates or deletes a model. Other applications' models are unloaded too
+    (the GPU is shared) but named in ``foreign`` and in a logged warning.
+    """
+    resolved = resolve_ollama_host(host)
+    start = time.monotonic()
+    try:
+        loaded = _get_ps(resolved, request_timeout_s)
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        return UnloadReport(resolved, False, (), (), (), (), time.monotonic() - start)
+    foreign = tuple(name for name in loaded if name not in known_models)
+    if foreign:
+        logger.warning(
+            "Unloading Ollama models not owned by this app: %s", ", ".join(foreign)
+        )
+    errors: list[tuple[str, int]] = []
+    for name in loaded:
+        try:
+            _post_unload(resolved, name, request_timeout_s)
+        except urllib.error.HTTPError as exc:
+            errors.append((name, exc.code))
+        except (urllib.error.URLError, OSError, TimeoutError):
+            errors.append((name, 0))
+    still: tuple[str, ...] = loaded
+    deadline = start + max(0.0, timeout_s)
+    while loaded:
+        try:
+            current = _get_ps(resolved, request_timeout_s)
+        except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+            current = still
+        still = tuple(name for name in loaded if name in current)
+        if not still:
+            break
+        if time.monotonic() >= deadline:
+            raise GpuBusyError(
+                f"GPU busy: Ollama models are still loaded after {timeout_s:.0f} s.",
+                reason="ollama_unload_timeout",
+            )
+        time.sleep(max(poll_s, 0.001))
+    return UnloadReport(
+        resolved,
+        True,
+        loaded,
+        tuple(name for name in loaded if name not in still),
+        foreign,
+        still,
+        time.monotonic() - start,
+        tuple(errors),
+    )
+
+
 # ------------------------------------------------------------------------ CLI
 def _cmd_status() -> int:
     holder = read_holder()
@@ -250,14 +364,34 @@ def _cmd_status() -> int:
     return 0
 
 
+def _cmd_unload(host: str | None) -> int:
+    try:
+        report = unload_ollama_models(host)
+    except GpuBusyError as exc:
+        print(
+            json.dumps(
+                {"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}
+            ),
+            file=sys.stderr,
+        )
+        return 5
+    except GpuLeaseConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(json.dumps(dataclasses.asdict(report)))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m wsi_ai.runtime.gpu_lease")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help='print the lease holder JSON or {"held": false}')
+    unload = sub.add_parser("unload", help="unload all loaded Ollama models")
+    unload.add_argument("--host", default=None, help="loopback Ollama URL")
     args = parser.parse_args(argv)
     if args.command == "status":
         return _cmd_status()
-    return 2  # pragma: no cover
+    return _cmd_unload(args.host)
 
 
 if __name__ == "__main__":
