@@ -81,3 +81,89 @@ def test_second_test_access_refused_exit_4(synthetic_experiment):
     assert report["test_access"]["status"] == "refused"
     assert report["metrics"]["test"] is None
     assert report["predictions"]["test"] == []
+
+
+# ------------------------------------------------------- exit-code table (Task 2)
+def last_json_line(text: str) -> dict:
+    return json.loads(text.strip().splitlines()[-1])
+
+
+def test_gpu_busy_exit_5(synthetic_experiment):
+    from wsi_ai.runtime.gpu_lease import GpuLease
+    from wsi_ai.runtime.paths import gpu_lock_path
+
+    lease = GpuLease(gpu_lock_path(), holder_kind="cli", holder_id="test_holder", purpose="test")
+    lease.acquire(0.0)
+    try:
+        proc = run_cli("--config", str(synthetic_experiment / "train.yaml"),
+                       "--gpu-lease", "on", "--lease-wait-s", "0.3")
+    finally:
+        lease.release()
+    assert proc.returncode == 5, proc.stderr[-3000:] + proc.stdout[-2000:]
+    err = last_json_line(proc.stderr)
+    assert err["error"] == "gpu_busy" and err["reason"] == "lease_timeout" and err["message"]
+    run_dir = only_run_dir(synthetic_experiment, "synthetic_run")
+    assert not (run_dir / "report.json").exists()  # never trained, not even on the CPU
+    assert not (run_dir / "checkpoint").exists()
+    assert "Training abmil" not in proc.stdout
+
+
+def missing_features_cfg(exp: Path) -> Path:
+    cfg = read_cfg(exp)
+    cfg["features"]["patch_extraction"] = {**cfg["features"]["patch_extraction"], "native_level": 1}
+    return write_cfg(exp, cfg)
+
+
+def test_missing_features_exit_6(synthetic_experiment):
+    proc = run_cli("--config", str(missing_features_cfg(synthetic_experiment)))
+    assert proc.returncode == 6, proc.stderr[-3000:] + proc.stdout[-2000:]
+    err = last_json_line(proc.stderr)
+    assert err["error"] == "missing_features" and err["n_missing"] > 0
+    assert "no compatible feature cache" in err["message"]
+    assert not (only_run_dir(synthetic_experiment, "synthetic_run") / "report.json").exists()
+
+
+def test_missing_features_stderr_has_no_slide_ids(synthetic_experiment):
+    proc = run_cli("--config", str(missing_features_cfg(synthetic_experiment)))
+    assert proc.returncode == 6
+    slide_ids = [line.split(",")[0] for line in (synthetic_experiment / "labels.csv").read_text().splitlines()[1:]]
+    assert slide_ids and not any(sid in proc.stderr for sid in slide_ids)
+    assert str(synthetic_experiment) not in proc.stderr
+
+
+def test_lease_off_with_cuda_exit_2(synthetic_experiment):
+    cfg = read_cfg(synthetic_experiment)
+    cfg["training"]["device"] = "cuda"
+    proc = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)), "--gpu-lease", "off")
+    assert proc.returncode == 2, proc.stderr[-3000:] + proc.stdout[-2000:]
+    assert "lease" in proc.stderr.lower()
+    runs = synthetic_experiment / "runs"
+    assert not runs.exists() or not any(runs.iterdir())  # rejected before anything was created
+
+
+def test_run_dir_outside_runs_exit_2(synthetic_experiment, tmp_path):
+    outside = tmp_path.parent / f"outside_runs_{tmp_path.name}"
+    cfg = read_cfg(synthetic_experiment)
+    cfg["output_dir"] = str(outside)
+    proc = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)))
+    assert proc.returncode == 2, proc.stderr[-3000:] + proc.stdout[-2000:]
+    assert not outside.exists()
+
+
+def test_run_dir_exists_exit_3(synthetic_experiment, monkeypatch, capsys):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("train_mil_under_test", EXPERIMENTS / "train_mil.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("WSI_REPO_ROOT", str(REPO))
+    monkeypatch.setattr(module.time, "strftime", lambda fmt: "20000101-000000")
+    (synthetic_experiment / "runs" / "synthetic_run-20000101-000000").mkdir(parents=True)
+    assert module.main(["--config", str(synthetic_experiment / "train.yaml")]) == 3
+    assert "exists" in capsys.readouterr().err
+
+
+def test_new_test_access_without_reason_exit_2(synthetic_experiment):
+    proc = run_cli("--config", str(synthetic_experiment / "train.yaml"), "--new-test-access")
+    assert proc.returncode == 2, proc.stderr[-3000:] + proc.stdout[-2000:]
+    assert "--reason" in proc.stderr
