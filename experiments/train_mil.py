@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -49,18 +50,44 @@ from wsi_ai.features.encoder_specs import (
     get_encoder_spec,
 )
 from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC, PROVENANCE_TRAINED, software_versions
-from wsi_ai.runtime.paths import assert_run_dir_allowed, gpu_lock_path, resolved_paths_summary
+from wsi_ai.runtime.gpu_session import (
+    GPU_BUSY_EXIT_CODE,
+    GpuBusyError,
+    GpuLeaseConfigError,
+    add_gpu_lease_arguments,
+    gpu_session,
+    validate_lease_mode,
+)
+from wsi_ai.runtime.paths import (
+    PathConfigError,
+    assert_run_dir_allowed,
+    gpu_lock_path,
+    resolved_paths_summary,
+)
 from wsi_ai.tasks.labels import load_labeled_dataset
 from wsi_ai.tasks.splits import SplitConfig, make_split, test_set_sha256
 from wsi_ai.tasks.task_config import PredictionUnit, load_task_config, public_task_dict
-from wsi_ai.training.bag_dataset import FeatureSelector
-from wsi_ai.training.runner import TrainingContext, evaluate_ids, run_training
+from wsi_ai.training.bag_dataset import FeatureSelector, resolve_bags
+from wsi_ai.training.runner import (
+    FeatureIdentityError,
+    MissingFeaturesError,
+    TrainingContext,
+    evaluate_ids,
+    run_training,
+)
 from wsi_ai.training.trainer import TrainingConfig
 
 REPORT_SCHEMA = "train-report/1.1"
+# Shared exit-code table (07 D-05): 0 ok, 2 config, 3 integrity, 4 test access refused,
+# 5 gpu_busy, 6 missing features. Neither 5 nor 6 ever falls back to training on the CPU.
 EXIT_OK = 0
 EXIT_CONFIG = 2
+EXIT_INTEGRITY = 3
 EXIT_TEST_REFUSED = 4
+EXIT_MISSING_FEATURES = 6
+DEFAULT_LEASE_WAIT_S = 1800.0
+DEFAULT_MIN_FREE_VRAM_GIB = 1.0
+_LEASE_MODES = {"auto": "auto", "true": "on", "on": "on", "false": "off", "off": "off"}
 
 
 class CliError(Exception):
@@ -95,6 +122,48 @@ def _headline(m: dict[str, Any] | None) -> dict[str, Any] | None:
     return {k: m.get(k) for k in ("n_samples", "accuracy", "macro_f1", "macro_auroc")}
 
 
+def _lease_settings(args: argparse.Namespace, cfg: dict[str, Any]) -> tuple[str, float, str | None, float]:
+    """Effective ``(mode, wait_s, ollama_host, min_free_vram_gib)``: explicit flag, else ``lease:`` block, else default."""
+    block = cfg.get("lease") or {}
+    if not isinstance(block, dict):
+        raise CliError(EXIT_CONFIG, "The 'lease' config block must be a mapping.")
+    unknown = sorted(set(block) - {"enabled", "wait_s", "ollama_host", "min_free_vram_gib"})
+    if unknown:
+        raise CliError(EXIT_CONFIG, f"Unknown lease keys {unknown}.")
+    if args.gpu_lease is not None:
+        mode = args.gpu_lease
+    else:
+        raw = block.get("enabled", "auto")
+        mode = _LEASE_MODES.get(str(raw).lower())
+        if mode is None:
+            raise CliError(EXIT_CONFIG, "lease.enabled must be auto, true or false.")
+    try:
+        wait_s = float(args.lease_wait_s if args.lease_wait_s is not None else block.get("wait_s", DEFAULT_LEASE_WAIT_S))
+        min_free = float(
+            args.min_free_vram_gib if args.min_free_vram_gib is not None
+            else block.get("min_free_vram_gib", DEFAULT_MIN_FREE_VRAM_GIB)
+        )
+    except (TypeError, ValueError):
+        raise CliError(EXIT_CONFIG, "lease.wait_s and lease.min_free_vram_gib must be numbers.") from None
+    host = args.ollama_host if args.ollama_host is not None else block.get("ollama_host")
+    return mode, wait_s, host, min_free
+
+
+def _preflight_features(
+    ctx: TrainingContext, id_sets: dict[str, list[str]]
+) -> None:
+    """Fail on missing caches BEFORE taking the GPU lease or training (exit 6, counts only)."""
+    if ctx.missing_features != "error":
+        return
+    missing: dict[str, list[str]] = {}
+    for name, ids in id_sets.items():
+        _, gone, _ = resolve_bags(ctx.processed_dir, ctx.dataset, list(ids), list(ctx.selectors))
+        missing[name] = gone
+    n_missing = sum(len(v) for v in missing.values())
+    if n_missing:
+        raise MissingFeaturesError(n_missing, missing)
+
+
 def _build_selector(feat_cfg: dict[str, Any], base: Path, provenance: str) -> FeatureSelector:
     weights_sha = preprocessing_fp = None
     try:
@@ -118,7 +187,15 @@ def _build_selector(feat_cfg: dict[str, Any], base: Path, provenance: str) -> Fe
 
 
 def _test_gate(
-    task_id: str, test_ids: list[str], *, weights_sha256: str, run_id: str, provenance: str
+    task_id: str,
+    test_ids: list[str],
+    *,
+    weights_sha256: str,
+    run_id: str,
+    provenance: str,
+    new_access: bool = False,
+    reason: str | None = None,
+    confirm_first_access: bool = False,
 ) -> tuple[str, dict[str, Any], TestAccessGrant | None, TestAccessRefused | None]:
     """D-43: ``(status, access dict, grant, refusal)``; status is granted | refused | locked_not_evaluated."""
     lock = TestLock(task_id, test_set_sha256(test_ids))
@@ -129,6 +206,9 @@ def _test_gate(
             run_id=run_id,
             honesty_level=honesty_level_for(provenance),
             protocol_sha256=protocol_file_sha256(),
+            new_access=new_access,
+            reason=reason,
+            confirm_first_access=confirm_first_access,
         )
     except TestAccessRefused as exc:
         status = "locked_not_evaluated" if exc.reason_code == "first_access_requires_confirmation" else "refused"
@@ -163,6 +243,19 @@ def _run(args: argparse.Namespace) -> int:
     provenance = cfg.get("provenance", PROVENANCE_TRAINED)
     if provenance not in (PROVENANCE_TRAINED, PROVENANCE_SYNTHETIC):
         raise CliError(EXIT_CONFIG, f"provenance must be '{PROVENANCE_TRAINED}' or '{PROVENANCE_SYNTHETIC}'.")
+    if args.new_test_access and not (args.reason or "").strip():
+        raise CliError(EXIT_CONFIG, "--new-test-access requires --reason TEXT.")
+
+    # ---- validate training + lease settings before any CUDA call (R-26) -----------
+    try:
+        training_config = TrainingConfig(**cfg.get("training", {}))
+    except (TypeError, ValueError) as exc:
+        raise CliError(EXIT_CONFIG, f"Invalid training config: {exc}") from None
+    lease_mode, lease_wait_s, ollama_host, min_free_gib = _lease_settings(args, cfg)
+    try:
+        validate_lease_mode(lease_mode, training_config.device)
+    except GpuLeaseConfigError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
 
     # ---- task + labels ---------------------------------------------------------
     task = load_task_config(_resolve(base, cfg["task_config"]))
@@ -179,8 +272,14 @@ def _run(args: argparse.Namespace) -> int:
 
     # ---- run directory ---------------------------------------------------------
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    run_dir = assert_run_dir_allowed(_resolve(base, cfg["output_dir"]) / f"{cfg['run_name']}-{stamp}")
-    run_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        run_dir = assert_run_dir_allowed(_resolve(base, cfg["output_dir"]) / f"{cfg['run_name']}-{stamp}")
+    except PathConfigError as exc:  # RunDirError is a subclass
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    try:
+        run_dir.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        raise CliError(EXIT_INTEGRITY, "The run directory already exists; refusing to overwrite it.") from None
     (run_dir / "config.yaml").write_bytes(cfg_bytes)
 
     # ---- split -------------------------------------------------------------------
@@ -193,7 +292,6 @@ def _run(args: argparse.Namespace) -> int:
 
     # ---- selectors + context -----------------------------------------------------
     selector = _build_selector(cfg["features"], base, provenance)
-    training_config = TrainingConfig(**cfg.get("training", {}))
     ctx = TrainingContext(
         task=task,
         dataset=dataset,
@@ -213,35 +311,68 @@ def _run(args: argparse.Namespace) -> int:
         p: {kk: vv for kk, vv in d.items() if kk != "slide_ids"} for p, d in split_info["partitions"].items()
     }
 
-    output = run_training(
-        ctx,
-        train_ids=split.train,
-        val_ids=split.val,
-        eval_sets={"train": split.train, "val": split.val},
-        out_dir=run_dir,
-        model_id=cfg["model_id"],
-        training_meta={"run_dir": run_dir.name, "split": split_meta},
-    )
-    contract = output.contract
-    device = output.report["device"]["device"]
-
-    # ---- held-out test gate (D-43) -----------------------------------------------
     test_metrics: dict[str, Any] | None = None
     test_preds: list[dict[str, Any]] = []
     refusal: TestAccessRefused | None = None
-    if split.test:
-        status, access, grant, refusal = _test_gate(
-            task.task_id, list(split.test), weights_sha256=contract.weights_sha256, run_id=run_id,
-            provenance=provenance,
-        )
-        if grant is not None:
-            test_metrics, test_preds = evaluate_ids(ctx, output.model, split.test, device=device)
-            write_test_access_record(run_dir, grant)
-    else:
-        status, access = "no_test_set", {
-            "status": "no_test_set", "count": 0, "access_index": None, "is_new": False,
-            "test_set_sha256": None, "lock_file_rel": None, "reason_code": None,
-        }
+    try:
+        _preflight_features(ctx, {"train": split.train, "val": split.val, "test": split.test})
+        with gpu_session(
+            device=training_config.device,
+            mode=lease_mode,
+            holder_kind="cli",
+            holder_id=f"train_mil:{os.getpid()}",
+            purpose="training",
+            wait_s=lease_wait_s,
+            ollama_host=ollama_host,
+            min_free_bytes=int(min_free_gib * 1024**3),
+        ) as session:
+            output = run_training(
+                ctx,
+                train_ids=split.train,
+                val_ids=split.val,
+                eval_sets={"train": split.train, "val": split.val},
+                out_dir=run_dir,
+                model_id=cfg["model_id"],
+                training_meta={"run_dir": run_dir.name, "split": split_meta},
+            )
+            contract = output.contract
+            device = output.report["device"]["device"]
+
+            # ---- held-out test gate (D-43) -----------------------------------------
+            if split.test:
+                status, access, grant, refusal = _test_gate(
+                    task.task_id, list(split.test), weights_sha256=contract.weights_sha256, run_id=run_id,
+                    provenance=provenance, new_access=args.new_test_access, reason=args.reason,
+                    confirm_first_access=args.confirm_test_access,
+                )
+                if grant is not None:
+                    test_metrics, test_preds = evaluate_ids(ctx, output.model, split.test, device=device)
+                    write_test_access_record(run_dir, grant)
+            else:
+                status, access = "no_test_set", {
+                    "status": "no_test_set", "count": 0, "access_index": None, "is_new": False,
+                    "test_set_sha256": None, "lock_file_rel": None, "reason_code": None,
+                }
+            lease_summary = session.summary()
+    except GpuBusyError as exc:
+        raise CliError(
+            GPU_BUSY_EXIT_CODE, str(exc),
+            {"error": "gpu_busy", "reason": exc.reason, "message": str(exc)},
+        ) from None
+    except MissingFeaturesError as exc:
+        raise CliError(
+            EXIT_MISSING_FEATURES, str(exc),
+            {"error": "missing_features", "n_missing": exc.n_missing, "message": str(exc)},
+        ) from None
+    except FeatureIdentityError:
+        raise CliError(
+            EXIT_INTEGRITY,
+            "Selected feature caches mix encoders or patch definitions; tighten 'features' in the config.",
+        ) from None
+    except GpuLeaseConfigError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    except ValueError as exc:  # e.g. empty train/val partitions after feature selection
+        raise CliError(EXIT_CONFIG, str(exc)) from None
     if status == "locked_not_evaluated":
         print("NOTE: the held-out test set was not evaluated (real data, first access needs --confirm-test-access).")
     print(access_count_line(access["count"]))
@@ -298,7 +429,7 @@ def _run(args: argparse.Namespace) -> int:
         models=[{"model_id": contract.model_id, "role": "trained", "weights_sha256": contract.weights_sha256}],
         encoders=output.report["encoders"],
         seeds={"split": split.seed, "training": training_config.seed},
-        gpu_lease=None,
+        gpu_lease=lease_summary,
         test_access={"status": status, "test_access_count": access["count"],
                      "test_set_sha256": access["test_set_sha256"]},
     )
@@ -321,6 +452,14 @@ def _run(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True, type=Path)
+    add_gpu_lease_arguments(ap, default_min_free_gib=DEFAULT_MIN_FREE_VRAM_GIB)
+    # None = "not given on the command line", so the config's ``lease:`` block can apply.
+    ap.set_defaults(gpu_lease=None, lease_wait_s=None, ollama_host=None, min_free_vram_gib=None)
+    ap.add_argument("--new-test-access", action="store_true",
+                    help="allow a NEW held-out test access for a new checkpoint (needs --reason)")
+    ap.add_argument("--reason", default=None, help="why a new held-out test access is justified")
+    ap.add_argument("--confirm-test-access", action="store_true",
+                    help="confirm the FIRST held-out test access on real (labelled) data")
     args = ap.parse_args(argv)
     try:
         return _run(args)
