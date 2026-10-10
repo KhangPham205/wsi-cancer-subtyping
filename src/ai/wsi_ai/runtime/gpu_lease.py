@@ -1,0 +1,264 @@
+"""Torch-free GPU arbitration for the single 4 GB GPU (D-41, RUN-01).
+
+``GpuLease`` is a ``flock`` on ``gpu.lock`` (via :class:`wsi_ai.runtime.filelock.FileLock`)
+plus an atomically written ``gpu.lock.json`` holder sidecar. Standard library plus
+``wsi_ai.runtime.paths`` / ``wsi_ai.runtime.filelock`` only: importing this module never
+pulls in numpy or torch, so the API process can import it.
+
+CLI: ``python -m wsi_ai.runtime.gpu_lease {status,unload}``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import logging
+import os
+import socket
+import sys
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+
+from wsi_ai.runtime.filelock import FileLock, pid_alive, proc_start_ticks
+from wsi_ai.runtime.paths import gpu_lock_path
+
+GPU_LOCK_FILENAME = "gpu.lock"
+HOLDER_SCHEMA = "gpu-lease-holder/1"
+HOLDER_KINDS = ("job", "cli")
+DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
+DEFAULT_LEASE_WAIT_S = 1800.0
+DEFAULT_MIN_FREE_BYTES = 2 * 1024**3
+TRAINING_MIN_FREE_BYTES = 1 * 1024**3
+CUDA_CONTEXT_RESERVE_BYTES = 512 * 1024**2
+
+_ON_WAIT_INTERVAL_S = 2.0
+
+logger = logging.getLogger(__name__)
+
+
+class GpuBusyError(RuntimeError):
+    """The GPU cannot be used right now (lease held, Ollama busy, or too little VRAM)."""
+
+    error_code = "gpu_busy"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str,
+        holder: LeaseHolder | None = None,
+        free_bytes: int | None = None,
+        required_bytes: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.holder = holder
+        self.free_bytes = free_bytes
+        self.required_bytes = required_bytes
+
+
+class GpuLeaseConfigError(ValueError):
+    """Invalid lease configuration (device/mode combination or non-loopback Ollama host)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class LeaseHolder:
+    holder_kind: str
+    holder_id: str
+    pid: int
+    purpose: str
+    job_type: str | None
+    acquired_at: str
+    updated_at: str
+    progress: dict | None
+    hostname: str
+    proc_start_ticks: int | None
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _sidecar_path(lock_path: Path) -> Path:
+    return lock_path.with_name(lock_path.name + ".json")
+
+
+def read_holder(lock_path: Path | None = None) -> LeaseHolder | None:
+    """The live holder named by the sidecar, or None. Never probes the flock."""
+    path = _sidecar_path(Path(lock_path) if lock_path is not None else gpu_lock_path())
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("schema") != HOLDER_SCHEMA:
+        return None
+    try:
+        holder = LeaseHolder(
+            holder_kind=str(raw["holder_kind"]),
+            holder_id=str(raw["holder_id"]),
+            pid=int(raw["pid"]),
+            purpose=str(raw["purpose"]),
+            job_type=raw.get("job_type"),
+            acquired_at=str(raw["acquired_at"]),
+            updated_at=str(raw["updated_at"]),
+            progress=raw.get("progress"),
+            hostname=str(raw.get("hostname", "")),
+            proc_start_ticks=raw.get("proc_start_ticks"),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not pid_alive(holder.pid, holder.proc_start_ticks):
+        return None
+    return holder
+
+
+def _busy_message(holder: LeaseHolder | None, waited_s: float) -> str:
+    if holder is None:
+        return f"GPU busy: held by an unknown process; waited {waited_s:.0f} s."
+    return (
+        f"GPU busy: held by {holder.holder_kind} '{holder.purpose}' (pid {holder.pid}) "
+        f"since {holder.acquired_at}; waited {waited_s:.0f} s."
+    )
+
+
+class GpuLease:
+    """Exclusive GPU lease: flock on ``gpu.lock`` + ``gpu.lock.json`` holder sidecar."""
+
+    def __init__(
+        self,
+        lock_path: Path | None = None,
+        *,
+        holder_kind: str,
+        holder_id: str,
+        purpose: str,
+        job_type: str | None = None,
+    ) -> None:
+        if lock_path is None:
+            lock_path = gpu_lock_path()
+        lock_path = Path(lock_path)
+        if not lock_path.is_absolute():
+            raise ValueError("GpuLease: lock_path must be absolute.")
+        if holder_kind not in HOLDER_KINDS:
+            raise ValueError(f"GpuLease: holder_kind must be one of {HOLDER_KINDS}.")
+        self.lock_path = lock_path
+        self.holder_kind = holder_kind
+        self.holder_id = holder_id
+        self.purpose = purpose
+        self.job_type = job_type
+        self.waited_s = 0.0
+        self._lock = FileLock(lock_path)
+        self._acquired_at: str | None = None
+        self._pid = os.getpid()
+
+    read_holder = staticmethod(read_holder)
+
+    @property
+    def held(self) -> bool:
+        return self._lock.held
+
+    def acquire(
+        self,
+        timeout_s: float = 0.0,
+        *,
+        poll_s: float = 0.5,
+        on_wait: Callable[[LeaseHolder | None], None] | None = None,
+    ) -> Self:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        start = time.monotonic()
+        deadline = start + max(0.0, timeout_s)
+        last_wait_call: float | None = None
+        while not self._lock.try_acquire():
+            now = time.monotonic()
+            holder = read_holder(self.lock_path)
+            if on_wait is not None and (
+                last_wait_call is None or now - last_wait_call >= _ON_WAIT_INTERVAL_S
+            ):
+                last_wait_call = now
+                on_wait(holder)
+            remaining = deadline - now
+            if remaining <= 0:
+                waited = now - start
+                raise GpuBusyError(
+                    _busy_message(holder, waited), reason="lease_timeout", holder=holder
+                )
+            time.sleep(min(max(poll_s, 0.001), remaining))
+        self.waited_s = time.monotonic() - start
+        self._acquired_at = _utc_now()
+        self._write_sidecar(progress=None)
+        return self
+
+    def _write_sidecar(self, *, progress: dict | None) -> None:
+        payload = {
+            "schema": HOLDER_SCHEMA,
+            "holder_kind": self.holder_kind,
+            "holder_id": self.holder_id,
+            "pid": self._pid,
+            "purpose": self.purpose,
+            "job_type": self.job_type,
+            "acquired_at": self._acquired_at,
+            "updated_at": _utc_now(),
+            "progress": progress,
+            "hostname": socket.gethostname(),
+            "proc_start_ticks": proc_start_ticks(self._pid),
+        }
+        sidecar = _sidecar_path(self.lock_path)
+        tmp = sidecar.with_name(f"{sidecar.name}.{self._pid}.tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, sidecar)
+
+    def update_holder(self, *, progress: dict | None = None) -> None:
+        if not self.held:
+            return
+        self._write_sidecar(progress=progress)
+
+    def release(self) -> None:
+        if not self.held:
+            return
+        sidecar = _sidecar_path(self.lock_path)
+        try:
+            raw = json.loads(sidecar.read_text(encoding="utf-8"))
+            if raw.get("pid") == self._pid and raw.get("holder_id") == self.holder_id:
+                sidecar.unlink(missing_ok=True)
+        except (OSError, ValueError, AttributeError):
+            pass
+        self._lock.release()
+
+    def __enter__(self) -> Self:
+        return self.acquire()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.release()
+
+
+# ------------------------------------------------------------------------ CLI
+def _cmd_status() -> int:
+    holder = read_holder()
+    if holder is None:
+        print(json.dumps({"held": False}))
+    else:
+        print(json.dumps(dataclasses.asdict(holder)))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m wsi_ai.runtime.gpu_lease")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("status", help='print the lease holder JSON or {"held": false}')
+    args = parser.parse_args(argv)
+    if args.command == "status":
+        return _cmd_status()
+    return 2  # pragma: no cover
+
+
+if __name__ == "__main__":
+    sys.exit(main())
