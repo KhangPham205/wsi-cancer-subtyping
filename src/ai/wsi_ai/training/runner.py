@@ -31,6 +31,7 @@ from types import MappingProxyType
 from typing import Any
 
 import torch
+import yaml
 
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
@@ -46,8 +47,9 @@ from wsi_ai.models.checkpoint import (
 from wsi_ai.tasks.labels import LabeledDataset
 from wsi_ai.tasks.task_config import TaskConfig, public_task_dict
 from wsi_ai.training.bag_dataset import BagRecord, FeatureBagDataset, FeatureSelector, resolve_bags
-from wsi_ai.training.trainer import TrainingConfig, evaluate_bags, train_mil
+from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError, evaluate_bags, train_mil
 
+DEFAULTS_SCHEMA = "train-defaults/1.0"
 MISSING_FEATURES_MODES = ("error", "skip")
 CLASS_WEIGHTS_NOTE = "val loss uses the training-fold class weights"
 
@@ -321,3 +323,45 @@ def run_training(
         stopped_early=result.stopped_early,
         epoch_seconds=float(statistics.median(epoch_times)) if epoch_times else None,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Paper-default recipe (D-29, R-11)
+# --------------------------------------------------------------------------- #
+def load_training_defaults(path: Path) -> dict[str, Any]:
+    """Load ``train-defaults/1.0``; refuse unknown ``training`` keys."""
+    data = yaml.safe_load(Path(path).read_text())
+    if not isinstance(data, dict):
+        raise TrainingConfigError("The training defaults file must be a mapping.")
+    if data.get("schema") != DEFAULTS_SCHEMA:
+        raise TrainingConfigError(f"Training defaults schema must be '{DEFAULTS_SCHEMA}', got {data.get('schema')!r}.")
+    if not isinstance(data.get("required_overrides", []), list):
+        raise TrainingConfigError("required_overrides must be a list.")
+    _check_training_keys(data.get("training") or {})
+    return data
+
+
+def _check_training_keys(training: Mapping[str, Any]) -> None:
+    known = {f.name for f in dataclasses.fields(TrainingConfig)}
+    unknown = sorted(set(training) - known)
+    if unknown:
+        raise TrainingConfigError(f"Unknown training keys {unknown}; allowed: {sorted(known)}.")
+
+
+def merge_training_config(
+    defaults: Mapping[str, Any], overrides: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return ``(training, model)``: the defaults updated by ``overrides``.
+
+    Every ``required_overrides`` key must be present in ``overrides["training"]`` (so the dataclass
+    default learning rate can never apply silently); unknown training keys are refused.
+    """
+    over_training = dict(overrides.get("training") or {})
+    _check_training_keys(over_training)
+    missing = [k for k in defaults.get("required_overrides", []) if k not in over_training]
+    if missing:
+        raise TrainingConfigError(f"The run config must set {missing} under training: (no default is applied).")
+    training = {**dict(defaults.get("training") or {}), **over_training}
+    _check_training_keys(training)
+    model = {**dict(defaults.get("model") or {}), **dict(overrides.get("model") or {})}
+    return training, model
