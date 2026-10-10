@@ -103,3 +103,29 @@ def test_prepare_features_summary_has_gpu_session_and_paths(tmp_path):
     report = json.loads((tmp_path / "prep.json").read_text())
     assert report["gpu_session"]["required"] is False
     assert "gpu_lock" in report["resolved_paths"]
+
+
+# ------------------------------------------------------------------ benchmark CLI
+BENCHMARK = EXPERIMENTS / "benchmarks" / "benchmark_feature_extraction.py"
+BENCH_REQUIRED = ["--slide", "s.tif", "--manifest", "m", "--weights-dir", "w"]
+
+
+def test_benchmark_defaults_repo_rooted_and_lease_on(tmp_path, monkeypatch):
+    bench = _load_module("benchmark_feature_extraction_under_test", BENCHMARK)
+    monkeypatch.chdir(tmp_path)
+    args = bench.build_parser().parse_args(BENCH_REQUIRED)
+    assert args.output == repo_root() / "perf_results" / "phase3_feature_extraction.json"
+    assert args.gpu_lease == "on"
+
+
+def test_benchmark_lease_off_with_cuda_exit_2(monkeypatch, capsys):
+    import torch
+
+    def boom(*_a, **_k):
+        raise AssertionError("CUDA must not be touched before the lease mode is validated")
+
+    for name in ("is_available", "get_device_name", "mem_get_info", "reset_peak_memory_stats"):
+        monkeypatch.setattr(torch.cuda, name, boom)
+    bench = _load_module("benchmark_feature_extraction_under_test", BENCHMARK)
+    assert bench.main([*BENCH_REQUIRED, "--device", "cuda", "--gpu-lease", "off"]) == 2
+    assert "Traceback" not in capsys.readouterr().err
