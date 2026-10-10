@@ -165,7 +165,7 @@ EVL-03, RUN-01
   4. A second test-set access with a new checkpoint is refused without `--new-test-access
      --reason`. A GPU worker job started while an Ollama model is loaded unloads it, or fails with
      `gpu_busy`, and never falls back to CPU silently.
-**Plans**: 10/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
+**Plans**: 13/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
 keep their CONTEXT identity, 05-04 alone creates `runtime/paths.py`)
 
 Plans (wave in brackets):
@@ -183,9 +183,9 @@ Plans (wave in brackets):
 - [x] 05-07-PLAN.md [2] — trainer: ReduceLROnPlateau, val-loss selection, grad accumulation, logits (TRN-01)
 - [x] 05-09-PLAN.md [2] — `GpuLease`, Ollama unload, nvidia-smi headroom, `FakeOllama` (RUN-01)
 - [x] 05-14-PLAN.md [2] — `eval_protocol.yaml` template + validator, `run_manifest.json` writer (EVL-02, EVL-03)
-- [ ] 05-08-PLAN.md [3] — `run_training` seam, `TrainingContext` base, paper-defaults YAML (TRN-01; XR-03)
-- [ ] 05-10-PLAN.md [3] — post-init headroom, `gpu_session`, worker lease wiring + jobs-dir guard (RUN-01)
-- [ ] 05-15-PLAN.md [3] — content-keyed held-out `TestLock` + status CLI (EVL-02; XR-01)
+- [x] 05-08-PLAN.md [3] — `run_training` seam, `TrainingContext` base, paper-defaults YAML (TRN-01; XR-03)
+- [x] 05-10-PLAN.md [3] — post-init headroom, `gpu_session`, worker lease wiring + jobs-dir guard (RUN-01)
+- [x] 05-15-PLAN.md [3] — content-keyed held-out `TestLock` + status CLI (EVL-02; XR-01)
 - [ ] 05-03-PLAN.md [4] — `train_mil.py` on the contracts: lease, test gate, run manifest, exit codes (TRN-01; XR-12)
 - [ ] 05-11-PLAN.md [4] — lease wiring for `prepare_features` / benchmark + `gpu_lease_live_check.py` (RUN-01; R-43)
 - [ ] 05-16-PLAN.md [5] — user-approved RUN-01 live check → `gpu_lease_live.json` (RUN-01 R)
@@ -558,7 +558,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 0/4 | Not started | - |
-| 5. Training & evaluation contracts | v1.0 | 10/17 | In Progress|  |
+| 5. Training & evaluation contracts | v1.0 | 13/17 | In Progress|  |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
