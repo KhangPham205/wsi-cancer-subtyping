@@ -157,6 +157,80 @@ def test_evaluate_bags_returns_logits_consistent_with_probabilities(synthetic_se
         assert np.allclose(soft, [row["probabilities"][n] for n in task.class_names], atol=1e-6)
 
 
+def test_min_lr_floor(synthetic_setup, monkeypatch):
+    _scripted(monkeypatch, [1.0, 1.1, 1.2, 1.3, 1.4, 1.5])
+    cfg = TrainingConfig(
+        seed=1, epochs=6, learning_rate=1e-3, early_stopping_patience=10, selection_metric="val_loss",
+        device="cpu", lr_scheduler={"type": "reduce_on_plateau", "factor": 0.5, "patience": 0, "min_lr": 2.5e-4},
+    )
+    lrs = [r["lr"] for r in _run(synthetic_setup, cfg).history]
+    assert min(lrs) >= 2.5e-4 - 1e-12
+    assert lrs[-1] == pytest.approx(2.5e-4)
+
+
+def test_scheduler_config_coercion_mapping_string_none():
+    from wsi_ai.training.trainer import LRSchedulerConfig
+
+    assert LRSchedulerConfig.coerce(None).type == "none"
+    d = LRSchedulerConfig.coerce("reduce_on_plateau")
+    assert (d.type, d.factor, d.patience, d.min_lr) == ("reduce_on_plateau", 0.5, 2, 1e-6)
+    assert LRSchedulerConfig.coerce(d) is d
+    cfg = TrainingConfig(lr_scheduler={"type": "reduce_on_plateau", "factor": 0.25, "patience": 3})
+    out = cfg.to_dict()["lr_scheduler"]
+    assert out["factor"] == 0.25 and out["patience"] == 3 and out["type"] == "reduce_on_plateau"
+    assert TrainingConfig(lr_scheduler=out).lr_scheduler == cfg.lr_scheduler
+    default = TrainingConfig().to_dict()
+    assert default["lr_scheduler"]["type"] == "none"
+    assert default["grad_accum_bags"] == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"lr_scheduler": {"type": "cosine"}},
+        {"lr_scheduler": {"type": "reduce_on_plateau", "factor": 1.0}},
+        {"lr_scheduler": {"type": "reduce_on_plateau", "factor": 0}},
+        {"lr_scheduler": {"type": "reduce_on_plateau", "patience": -1}},
+        {"lr_scheduler": {"type": "reduce_on_plateau", "bogus": 1}},
+        {"grad_accum_bags": 0},
+    ],
+)
+def test_invalid_scheduler_rejected(kwargs):
+    from wsi_ai.training.trainer import TrainingConfigError
+
+    with pytest.raises(TrainingConfigError):
+        TrainingConfig(**kwargs)
+    assert issubclass(TrainingConfigError, ValueError)
+
+
+def test_scheduler_skips_nonfinite_val_loss(synthetic_setup, monkeypatch):
+    _scripted(monkeypatch, [1.0, float("nan"), float("inf"), float("nan"), 0.5])
+    cfg = TrainingConfig(
+        seed=1, epochs=5, learning_rate=1e-3, early_stopping_patience=10, selection_metric="val_loss",
+        device="cpu", lr_scheduler={"type": "reduce_on_plateau", "factor": 0.5, "patience": 2},
+    )
+    lrs = [r["lr"] for r in _run(synthetic_setup, cfg).history]
+    assert lrs == pytest.approx([1e-3] * 5)
+
+
+def test_scheduler_no_verbose_kwarg(synthetic_setup, monkeypatch):
+    import torch
+
+    seen: dict = {}
+    orig = torch.optim.lr_scheduler.ReduceLROnPlateau
+
+    def spy(*a, **k):
+        seen.update(k)
+        return orig(*a, **k)
+
+    monkeypatch.setattr(torch.optim.lr_scheduler, "ReduceLROnPlateau", spy)
+    _scripted(monkeypatch, [1.0, 0.9])
+    cfg = TrainingConfig(seed=1, epochs=2, device="cpu", lr_scheduler="reduce_on_plateau")
+    _run(synthetic_setup, cfg)
+    assert seen and "verbose" not in seen
+    assert seen["mode"] == "min" and seen["threshold_mode"] == "rel"
+
+
 def test_history_has_lr_epoch_and_load_seconds(synthetic_setup):
     res = _run(synthetic_setup, TrainingConfig(seed=1, epochs=2, device="cpu"))
     for row in res.history:
