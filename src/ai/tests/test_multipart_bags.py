@@ -10,20 +10,33 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 from wsi_ai.features.feature_store import (
     FEATURE_MANIFEST,
+    FeatureCacheError,
     FeatureCacheIdentity,
     FeatureCacheWriter,
+    list_feature_caches,
 )
 from wsi_ai.imaging.patch_manifest import PatchManifest
+from wsi_ai.models.abmil import ABMILConfig
+from wsi_ai.models.checkpoint import (
+    CROSS_PART_IDENTITY_KEYS,
+    ENCODER_IDENTITY_KEYS,
+    PROVENANCE_SYNTHETIC,
+    CheckpointContract,
+    check_feature_compatibility,
+    check_features_compatibility,
+    software_versions,
+)
 from wsi_ai.slide_identity import compute_slide_id
 from wsi_ai.tasks.labels import load_labeled_dataset
 from wsi_ai.tasks.task_config import TaskConfig
-from wsi_ai.training.bag_dataset import FeatureBagDataset, FeatureSelector, resolve_bags
+from wsi_ai.training.bag_dataset import BagPart, FeatureBagDataset, FeatureSelector, resolve_bags
 
 PATCH_CFG = {
     "output_width": 256, "output_height": 256, "resolution_mode": "native_level",
@@ -204,4 +217,173 @@ def test_two_part_bag_concat_order_and_shared_keep(tmp_path):
     assert np.array_equal(t[:, 0], t[:, 16])  # one shared keep set
     kept = t[:, 0].astype(int)
     assert np.array_equal(t[:, :16], emb_a[kept]) and np.array_equal(t[:, 16:], emb_b[kept])
+
+
+# --------------------------------------------------------------------------- #
+# Extraction grouping edge cases (D-21)
+# --------------------------------------------------------------------------- #
+def test_incomplete_newer_extraction_skipped_for_complete_older(tmp_path):
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    a1 = write_cache(processed, sid, encoder_id="enc_a", dim=8, n=20, extraction_id=EXT_A, created_at=T_OLD)
+    a2 = write_cache(processed, sid, encoder_id="enc_b", dim=8, n=20, extraction_id=EXT_A, created_at=T_OLD)
+    write_cache(
+        processed, sid, encoder_id="enc_a", dim=8, n=20, extraction_id=EXT_B, fingerprint=FP_B, created_at=T_NEW,
+    )
+    bags, missing, _ = resolve_bags(processed, ds, [sid], [selector("enc_a"), selector("enc_b")])
+    assert missing == []
+    assert [p.feature_id for p in bags[0].parts] == [a1, a2]
+    assert bags[0].extraction_id == EXT_A
+
+
+def test_parts_from_different_extractions_never_combined(tmp_path):
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    write_cache(processed, sid, encoder_id="enc_a", dim=8, n=20, extraction_id=EXT_A, created_at=T_OLD)
+    write_cache(
+        processed, sid, encoder_id="enc_b", dim=8, n=20, extraction_id=EXT_B, fingerprint=FP_B, created_at=T_NEW,
+    )
+    bags, missing, notes = resolve_bags(processed, ds, [sid], [selector("enc_a"), selector("enc_b")])
+    assert bags == [] and missing == [sid]
+    assert len(notes) == 1 and "different extractions are never combined" in notes[0]
+
+
+def test_extraction_pin_filters_candidates(tmp_path):
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    sels = [selector("enc_a"), selector("enc_b")]
+    for enc in ("enc_a", "enc_b"):
+        write_cache(processed, sid, encoder_id=enc, dim=8, n=20, extraction_id=EXT_A, created_at=T_OLD)
+        write_cache(
+            processed, sid, encoder_id=enc, dim=8, n=20, extraction_id=EXT_B, fingerprint=FP_B, created_at=T_NEW,
+        )
+    bags, _, _ = resolve_bags(processed, ds, [sid], sels)
+    assert bags[0].extraction_id == EXT_B  # unpinned: newest complete group
+    bags, missing, _ = resolve_bags(processed, ds, [sid], sels, extraction_ids={sid: EXT_A})
+    assert missing == [] and bags[0].extraction_id == EXT_A
+    bags, missing, _ = resolve_bags(processed, ds, [sid], sels, extraction_ids={sid: "ext_" + "c" * 16})
+    assert bags == [] and missing == [sid]
+    bags, missing, _ = resolve_bags(processed, ds, [sid], selector("enc_a"), extraction_ids={sid: EXT_A})
+    assert bags[0].extraction_id == EXT_A and len(bags[0].parts) == 1
+
+
+def test_part_row_count_mismatch_raises(tmp_path):
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    write_cache(processed, sid, encoder_id="enc_a", dim=16, n=20)
+    write_cache(processed, sid, encoder_id="enc_b", dim=8, n=20)
+    short = write_cache(processed, sid, encoder_id="enc_c", dim=8, n=19)
+    (bag,) = resolve_bags(processed, ds, [sid], [selector("enc_a"), selector("enc_b")])[0]
+    short_dir = bag.parts[1].feature_dir.parent / short
+    bad_part = BagPart(short, short_dir, "enc_c", 8, json.loads((short_dir / FEATURE_MANIFEST).read_text()))
+    bad = replace(bag, parts=(bag.parts[0], bad_part))  # patch_count stays 20, the part has 19 rows
+    with pytest.raises(FeatureCacheError, match="has 19 rows, expected 20"):
+        FeatureBagDataset([bad], training=False)[0]
+
+
+# --------------------------------------------------------------------------- #
+# Per-part and cross-part compatibility (D-23)
+# --------------------------------------------------------------------------- #
+def _encoder_entry(role: str, enc: str, dim: int) -> dict:
+    return {
+        "role": role, "encoder_id": enc, "encoder_version": "0.0.1",
+        "encoder_weights_sha256": f"weights-{enc}", "preprocessing_fingerprint": f"fp-{enc}",
+        "embedding_dim": dim, "license": None,
+    }
+
+
+def _contract(encoders: list[dict]) -> CheckpointContract:
+    total = sum(e["embedding_dim"] for e in encoders)
+    first = {k: encoders[0][k] for k in ENCODER_IDENTITY_KEYS}
+    return CheckpointContract(
+        model_id="synthetic_model", model_version="0.0.1", architecture="abmil",
+        model_config=ABMILConfig(in_dim=total, num_classes=2).to_dict(),
+        task={"task_id": "t", "task_name": "T", "label_mapping": {"a": 0, "b": 1}, "num_classes": 2,
+              "prediction_unit": "slide"},
+        embedding_dim=total, encoder=first, patch_extraction=dict(PATCH_CFG),
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"note": "synthetic"}, software=software_versions(), provenance=PROVENANCE_SYNTHETIC,
+        format_version="1.1", encoders=encoders,
+    )
+
+
+def _manifests(tmp_path, **second):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    write_cache(processed, sid, encoder_id="enc_a", dim=16, n=20)
+    write_cache(processed, sid, encoder_id="enc_b", dim=8, n=20, **second)
+    sel = [selector("enc_a"), selector("enc_b")]
+    return [next(m for m in list_feature_caches(processed, sid) if s.matches(m)) for s in sel]
+
+
+TWO_PARTS = [_encoder_entry("part0", "enc_a", 16), _encoder_entry("part1", "enc_b", 8)]
+
+
+def test_check_features_compatibility_multi_part_and_cross_part_errors(tmp_path):
+    contract = _contract(TWO_PARTS)
+    ma, mb = _manifests(tmp_path)
+    assert check_features_compatibility(contract, [ma, mb]) == []
+
+    bad = json.loads(json.dumps(mb))
+    bad["identity"]["encoder_weights_sha256"] = "other"
+    problems = check_features_compatibility(contract, [ma, bad])
+    assert len(problems) == 1 and problems[0].startswith("part 1 (part1): encoder_weights_sha256")
+
+    swapped = check_features_compatibility(contract, [mb, ma])
+    assert any(p.startswith("part 0 (part0): ") for p in swapped)
+    assert any(p.startswith("part 1 (part1): ") for p in swapped)
+
+    # exactly one cross-part key differs -> exactly one cross-part problem naming it
+    for key in CROSS_PART_IDENTITY_KEYS:
+        changed = json.loads(json.dumps(mb))
+        changed["identity"][key] = "different"
+        problems = check_features_compatibility(contract, [ma, changed])
+        assert [p for p in problems if p.startswith(f"{key}: ")] and len(problems) == 1, (key, problems)
+    changed = json.loads(json.dumps(mb))
+    changed["patch_count"] = 21
+    problems = check_features_compatibility(contract, [ma, changed])
+    assert len(problems) == 1 and problems[0].startswith("patch_count: ")
+
+    other_ext = _manifests(tmp_path / "x", extraction_id=EXT_B, fingerprint=FP_B)
+    problems = check_features_compatibility(contract, other_ext)
+    assert any(p.startswith("extraction_id: ") for p in problems)
+
+
+def test_single_part_wrapper_messages_unchanged():
+    # Captured from the Phase 3 check_feature_compatibility before it became a wrapper.
+    expected = [
+        "encoder_id: model expects 'enc_a', features have 'other_enc'",
+        "encoder_version: model expects '0.0.1', features have '9'",
+        "encoder_weights_sha256: model expects 'weights-enc_a', features have 'other'",
+        "preprocessing_fingerprint: model expects 'fp-enc_a', features have 'zzz'",
+        "feature_algorithm: model expects 'frozen_encoder_patch_features', features have 'x'",
+        "feature_algorithm_version: model expects '1.0.0', features have '2.0.0'",
+        "embedding_dim: model expects 16, features have 1024",
+        "patch output_width: model expects 256, patches have 224",
+        "patch native_level: model expects 0, patches have 2",
+    ]
+    contract = _contract([_encoder_entry("primary", "enc_a", 16)])
+    manifest = {
+        "identity": {
+            "encoder_id": "other_enc", "encoder_version": "9", "encoder_weights_sha256": "other",
+            "preprocessing_fingerprint": "zzz", "feature_algorithm": "x", "feature_algorithm_version": "2.0.0",
+        },
+        "embedding_dim": 1024,
+        "source_patch_manifest": {"extraction_config": {**PATCH_CFG, "output_width": 224, "native_level": 2}},
+    }
+    assert check_feature_compatibility(contract, manifest) == expected
+    assert check_features_compatibility(contract, [manifest]) == expected
+
+
+def test_check_features_compatibility_empty_and_single(tmp_path):
+    ma, _ = _manifests(tmp_path)
+    one = _contract([TWO_PARTS[0]])
+    assert check_features_compatibility(one, []) == ["feature parts: model expects 1 part(s), got 0"]
+    assert check_features_compatibility(_contract(TWO_PARTS), []) == [
+        "feature parts: model expects 2 part(s), got 0"
+    ]
+    assert check_features_compatibility(one, [ma]) == []
+    assert check_feature_compatibility(one, ma) == []
+    assert len(check_features_compatibility(one, [ma, ma])) == 1
 

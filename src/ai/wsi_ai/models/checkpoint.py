@@ -291,27 +291,47 @@ def check_patch_compatibility(contract: CheckpointContract, extraction_config: d
     return problems
 
 
-def check_feature_compatibility(contract: CheckpointContract, feature_manifest: dict[str, Any]) -> list[str]:
-    """All conditions under which the model may consume a feature cache."""
+def check_features_compatibility(contract: CheckpointContract, manifests: Sequence[Mapping[str, Any]]) -> list[str]:
+    """All conditions under which the model may consume these feature caches (one per contract encoder).
+
+    Manifests are matched to ``contract.encoders`` by position. Problems carry a ``part k (<role>): `` prefix
+    only when there are two or more parts, so the one-part strings equal the Phase 3 ones. A part-count
+    mismatch is returned alone (never raised). Cross-part rules (same slide, slide version, extraction,
+    manifest and patch count) are checked last.
+    """
+    encoders = list(contract.encoders or [])
+    if len(manifests) != len(encoders):
+        return [f"feature parts: model expects {len(encoders)} part(s), got {len(manifests)}"]
+    multi = len(manifests) >= 2
     problems: list[str] = []
-    identity = feature_manifest.get("identity", {})
-    for key in ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint"):
-        if identity.get(key) != contract.encoder.get(key):
+    for k, (manifest, encoder) in enumerate(zip(manifests, encoders)):
+        prefix = f"part {k} ({encoder.get('role')}): " if multi else ""
+        identity = manifest.get("identity", {})
+        for key in ENCODER_IDENTITY_KEYS:
+            if identity.get(key) != encoder.get(key):
+                problems.append(
+                    f"{prefix}{key}: model expects {encoder.get(key)!r}, features have {identity.get(key)!r}"
+                )
+        for key in ("feature_algorithm", "feature_algorithm_version"):
+            want = contract.feature_algorithm.get("name" if key == "feature_algorithm" else "version")
+            if identity.get(key) != want:
+                problems.append(f"{prefix}{key}: model expects {want!r}, features have {identity.get(key)!r}")
+        if int(manifest.get("embedding_dim", -1)) != int(encoder.get("embedding_dim", -1)):
             problems.append(
-                f"{key}: model expects {contract.encoder.get(key)!r}, features have {identity.get(key)!r}"
+                f"{prefix}embedding_dim: model expects {encoder.get('embedding_dim')}, features have "
+                f"{manifest.get('embedding_dim')}"
             )
-    for key in ("feature_algorithm", "feature_algorithm_version"):
-        want = contract.feature_algorithm.get("name" if key == "feature_algorithm" else "version")
-        if identity.get(key) != want:
-            problems.append(f"{key}: model expects {want!r}, features have {identity.get(key)!r}")
-    if int(feature_manifest.get("embedding_dim", -1)) != int(contract.embedding_dim):
-        problems.append(
-            f"embedding_dim: model expects {contract.embedding_dim}, features have "
-            f"{feature_manifest.get('embedding_dim')}"
+        source = manifest.get("source_patch_manifest", {})
+        problems.extend(
+            f"{prefix}{p}" for p in check_patch_compatibility(contract, source.get("extraction_config", {}))
         )
-    source = feature_manifest.get("source_patch_manifest", {})
-    problems.extend(check_patch_compatibility(contract, source.get("extraction_config", {})))
+    problems.extend(cross_part_problems(manifests))
     return problems
+
+
+def check_feature_compatibility(contract: CheckpointContract, feature_manifest: dict[str, Any]) -> list[str]:
+    """One-part wrapper of :func:`check_features_compatibility` (strings unchanged since Phase 3)."""
+    return check_features_compatibility(contract, [feature_manifest])
 
 
 # Keys that must be identical across the parts of one bag: the parts are the SAME slide, the SAME
