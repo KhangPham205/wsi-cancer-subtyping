@@ -1,0 +1,46 @@
+"""TRN-01 trainer tests: default-history pin, plateau scheduler, accumulation, logits.
+
+Synthetic data only; software-behaviour checks, not performance evidence.
+"""
+
+from __future__ import annotations
+
+import pytest
+from test_training import DIM, synthetic_setup  # noqa: F401  (fixture re-export)
+from wsi_ai.models.abmil import ABMILConfig
+from wsi_ai.training.bag_dataset import FeatureBagDataset, FeatureSelector, resolve_bags
+from wsi_ai.training.trainer import TrainingConfig, train_mil
+
+
+# Recorded on the UNMODIFIED Phase 3 trainer (test_training.py:143-152 setup).
+# (train_loss, train_accuracy, val_loss, val_accuracy, val_macro_f1, val_macro_auroc)
+PINNED_HISTORY = [
+    (0.8161277734872067, 0.48484848484848486, 0.7548186381657919, 0.5555555555555556, 0.35714285714285715, 0.2),
+    (0.8052759585958539, 0.48484848484848486, 0.749581926398807, 0.5555555555555556, 0.35714285714285715, 0.2),
+    (0.7976621904156425, 0.48484848484848486, 0.7429613934622871, 0.5555555555555556, 0.35714285714285715, 0.2),
+]
+
+
+def _bags(synthetic_setup):
+    task, ds, split, processed = synthetic_setup
+    sel = FeatureSelector(encoder_id="test_tiny_cnn")
+    tr, _, _ = resolve_bags(processed, ds, split.train, sel)
+    va, _, _ = resolve_bags(processed, ds, split.val, sel)
+    return task, tr, va
+
+
+def test_default_config_history_unchanged(synthetic_setup):
+    task, tr, va = _bags(synthetic_setup)
+    cfg = TrainingConfig(seed=4, epochs=3, device="cpu")
+    mc = ABMILConfig(in_dim=DIM, num_classes=2, hidden_dim=8, attention_dim=4)
+    h = train_mil(mc, FeatureBagDataset(tr, training=True), FeatureBagDataset(va), cfg, task.class_names, log=lambda s: None).history
+    assert len(h) == 3
+    for row, (tl, ta, vl, va_, vf, vauc) in zip(h, PINNED_HISTORY, strict=True):
+        assert row["train_loss"] == pytest.approx(tl, rel=1e-5)
+        assert row["train_accuracy"] == pytest.approx(ta, rel=1e-5)
+        assert row["val_loss"] == pytest.approx(vl, rel=1e-5)
+        assert row["val_accuracy"] == pytest.approx(va_, rel=1e-5)
+        assert row["val_macro_f1"] == pytest.approx(vf, rel=1e-5)
+        assert row["val_macro_auroc"] == pytest.approx(vauc, rel=1e-5)
+    assert {"epoch", "train_loss", "train_accuracy", "val_loss", "val_accuracy",
+            "val_macro_f1", "val_macro_auroc"} <= set(h[0])
