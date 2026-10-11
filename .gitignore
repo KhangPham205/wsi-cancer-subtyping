@@ -1,5 +1,6 @@
-# Claude Code / GSD executor worktrees (never commit as gitlinks)
+# Claude Code: executor worktrees (never commit as gitlinks) and per-user local settings
 /.claude/worktrees/
+/.claude/settings.local.json
 
 # Phase 5 runtime state (05-04); redundant once Phase 4's /data/* rule lands
 /data/eval_locks/
