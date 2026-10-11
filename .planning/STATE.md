@@ -2,49 +2,49 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 04
-current_phase_name: Feasibility spikes & repo hygiene
-status: executing
-stopped_at: "Phase 04 executed (4/4 plans); code review 0 critical / 8 warnings; verification human_needed (1 item: Ollama RSS plausibility) — run /gsd-verify-work 04"
-last_updated: "2026-10-11T16:22:22.432Z"
-last_activity: 2026-10-11
-last_activity_desc: 04-04 complete (SPK-03 go, SPK-04 direct_api, SPK-05 go; ADR-28..31 decided); Phase 04 awaiting verification
-state_head: ae6d628cf6f6a6e71854f11c9d7cd68fd8065eee
+current_phase: 05
+current_phase_name: Training & evaluation contracts
+status: planning
+stopped_at: Phase 04 complete, ready to plan Phase 05
+last_updated: "2026-10-11T18:57:19.062Z"
+last_activity: 2026-10-12
+last_activity_desc: Phase 04 complete, transitioned to Phase 05
+state_head: 6b2a41911b10fbb3f0f58fce5d7ce3b008a2d39d
 progress:
   total_phases: 15
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 4
   completed_plans: 4
-  percent: 0
+  percent: 7
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-28)
+See: .planning/PROJECT.md (updated 2026-10-12)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 04 — Feasibility spikes & repo hygiene
+**Current focus:** Phase 05 — Training & evaluation contracts
 
 ## Current Position
 
-Phase: 04 (Feasibility spikes & repo hygiene) — EXECUTING
-Plan: 4 of 4
-Status: All 4 plans complete — phase verification next (code review, verifier, phase completion by the orchestrator)
-Last activity: 2026-10-11 — 04-04 complete: SPK-03 go (fp16), SPK-04 direct_api (0.512 / 1.402 MB/s), SPK-05 go, estimates ledger, Vietnamese phase report; user accepted ADR-28/30/31 and ADR-29 amended (D2 kept)
+Phase: 05 — Training & evaluation contracts
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-10-12 — Phase 04 complete, transitioned to Phase 05
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 7% — 1/15 phases complete (Phase 04 verified 2026-10-12; 4/4 executable plans on disk done)
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 0
+- Total plans completed: 4
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -52,7 +52,7 @@ Progress: [░░░░░░░░░░] 0%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 04 | 4 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -95,9 +95,11 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 ### Blockers/Concerns
 
 - [Review] The 19 cross-phase findings are reconciled at the planning level (R-41..R-52). Each acceptance check is a named test in a phase exit checklist and is proven only at execution. This is not execution approval.
-- [Phase 4] Qwen2.5-7B feasibility (measured 2026-10-11): R-15 verdict FALLBACK on the swap criterion only (decode 10.515 tok/s warm passed); the user accepted ADR-29 amended and KEPT D2 (q4_K_M); the swap risk is OPEN and must be re-measured in a quieter window before Phase 13 sets its LLMSpec pins; q4_K_S is unmeasured.
+- [Phase 13] Qwen2.5-7B swap risk OPEN (ADR-29 accepted-amended, D2 kept as q4_K_M): re-measure SPK-01 in a quieter window before Phase 13 sets its LLMSpec pins; fold in an Ollama RSS instrument check (the recorded 241 MB peak was accepted as recorded in UAT, 2026-10-12); q4_K_S is unmeasured.
 - [Phase 6] Open user decisions Q-A (cohort size), Q-B (magnification policy), Q-G (commit manifest).
-- [Phase 8/11] Q-C non-commercial confirmation (CC-BY-NC ConvNeXtV2 weights, CC BY-NC sources).
+- [Phase 11] Q-C non-commercial confirmation for CC BY-NC knowledge sources (the CC-BY-NC ConvNeXtV2 weights were accepted for strictly non-commercial course use; ratified by the user 2026-10-12, 04-SECURITY.md).
+- [Phase 4 follow-up] 04-REVIEW.md warnings open: WR-01 nested `*/data/` not git-ignored, WR-02/03 spike sanitizer gaps (mid-string paths, NaN), WR-04 WeasyPrint https-probe evidence + phase4-report §7 claim, WR-05 GDC stream byte caps — `/gsd-code-review 04 --fix`.
+- [Phase 6] TCGA spike slides (roles A/B) are in data/raw/tcga_nsclc/slides — do not run the backend/UI manually against data/raw until the Phase 6 D-49 redaction lands.
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
 - [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
@@ -112,9 +114,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 04 executed (4/4 plans); code review 0 critical / 8 warnings; verification human_needed (1 item: Ollama RSS plausibility) — run /gsd-verify-work 04
+**Stopped at:** Phase 04 complete, ready to plan Phase 05
 
-Last session: 2026-10-11T16:22:22.418Z
+Last session: 2026-10-11T18:58:37Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

@@ -37,12 +37,23 @@ The tool supports screening and education; it does not diagnose.
   Phase 3
 - ✓ AI Analysis panel with honest unavailable states — Phase 3
 
+<!-- Milestone v1.0 "ClinicGraphRAG-WSI" — verified per phase. -->
+
+- ✓ Repo hygiene: root `data/` git boundary, path-free API JSON, MPP tolerance for 20× slides with
+  unchanged CMU-1 extraction ID, `PatchCountLimitError` → 422 (HYG-01..03) — Phase 4 (I+S; HYG-02 also R
+  on CMU-1)
+- ✓ Feasibility spikes measured on this machine (SPK-01..05): Qwen2.5-7B runtime, bge-m3 + qdrant
+  `:memory:`, timm encoders (fp16), GDC direct download + J2K decode, WeasyPrint-VI; estimates ledger;
+  ADR-26..31 accepted — Phase 4 (REAL-VERIFIED measurements, no product claims)
+
 ### Active
 
 <!-- Milestone v1.0 "ClinicGraphRAG-WSI" — see REQUIREMENTS.md for IDs and ROADMAP.md for phases. -->
 
-- [ ] Feasibility spikes and repo hygiene: LLM, embedder, encoder and data spikes; `.gitignore`;
-  MPP-tolerance fix (HYG, SPK)
+- [ ] Re-measure SPK-01 (swap criterion, Ollama RSS instrument) in a quiet window before Phase 13 sets
+  its LLMSpec pins — ADR-29 open risk (emerged in Phase 4)
+- [ ] Close the Phase 4 review warnings: nested `*/data/` ignore rules, spike sanitizer gaps (mid-string
+  paths, NaN), WeasyPrint https-probe evidence, GDC stream byte caps (04-REVIEW.md WR-01..05)
 - [ ] Leakage-safe CV protocol, checkpoint contract 1.1, multi-encoder bags, evaluation statistics,
   test lock, GPU lease (CV, CTR, TRN, EVL, RUN)
 - [ ] TCGA-NSCLC LUAD/LUSC cohort: site-balanced, downloaded, QC'd, labelled from GDC metadata
@@ -145,8 +156,10 @@ The tool supports screening and education; it does not diagnose.
 | R-01: All retrieval, generation and PDF work runs in worker jobs; Q&A = job + polling; no raw token streaming | No-torch API rule; post-generation governance | — Pending |
 | R-02: Kernel-flock GPU lease, Ollama unload before CUDA, gpu/cpu job lanes, priorities | 4 GB VRAM + 4.5 GB RAM cannot host both workloads | — Pending |
 | R-10: Site-preserved 5-fold × 3 CV + site-disjoint test unlocked once, corrected paired t-test | TCGA site effects; small n; honest statistics | — Pending |
-| R-13/R-14: Qdrant `:memory:` from our immutable index files; bge-m3 via Ollama; curated evidence-quoted KG | Keeps the paper's Qdrant with no service, no pickle and full provenance | — Pending |
+| R-13/R-14: Qdrant `:memory:` from our immutable index files; bge-m3 via Ollama; curated evidence-quoted KG | Keeps the paper's Qdrant with no service, no pickle and full provenance | — Pending (KG part); runtime ✓ ADR-30 accepted (user, 2026-10-11): bge-m3 on CPU + qdrant `:memory:` measured go |
 | R-15: Code-owned fixed safety blocks, deterministic router, EN+VI rule engine, dynamic cite enum | Makes the paper's governance concrete and testable | — Pending |
+| ADR-28: Ollama is an external, digest-pinned runtime; app and spikes never pull | User-controlled model store; reproducible pins | ✓ Accepted (user, 2026-10-11) — Phase 4 |
+| ADR-31: timm 1.0.30 encoders in fp16 (bf16 fails the 0.999 cosine rule → fp32 fallback), direct GDC API download with Range resume, WeasyPrint with a data:-only fetcher in a torch-free child | Measured in SPK-03..05; GDC throughput 0.5–1.4 MB/s is far below plan and shapes Phase 6 | ✓ Accepted (user, 2026-10-11) — Phase 4 |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -164,4 +177,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-09-28 after milestone v1.0 planning (paper re-implementation roadmap)*
+*Last updated: 2026-10-12 after Phase 4 (feasibility spikes & repo hygiene)*

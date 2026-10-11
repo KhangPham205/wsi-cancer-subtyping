@@ -79,7 +79,7 @@ parallel:
 
 The cohort download in Phase 6 takes hours, which makes it a natural time to work on Phase 11.
 
-- [ ] **Phase 4: Feasibility spikes & repo hygiene** — measure LLM, embedder, encoder, GDC and PDF
+- [x] **Phase 4: Feasibility spikes & repo hygiene** — measure LLM, embedder, encoder, GDC and PDF (completed 2026-10-12)
   feasibility on this machine; fix `.gitignore` and the MPP tolerance
 - [ ] **Phase 5: Training & evaluation contracts** — site/patient k-fold CV, checkpoint 1.1,
   multi-part bags, trainer scheduler, statistics library, test lock, GPU lease
@@ -524,7 +524,7 @@ Plans:
 | 1. WSI Viewer | v0.3 | — | Complete | 2026-09-20 |
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
-| 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | In Progress | - |
+| 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 0/4 | Not started | - |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |

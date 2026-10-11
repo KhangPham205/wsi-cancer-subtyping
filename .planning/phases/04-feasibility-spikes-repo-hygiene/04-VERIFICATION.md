@@ -1,12 +1,13 @@
 ---
 phase: 04-feasibility-spikes-repo-hygiene
 verified: 2026-10-11T00:00:00Z
-status: human_needed
+status: passed
 score: 9/10 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
 re_verification: false
 human_verification:
+
   - test: "Judge whether the recorded Ollama RSS in llm_runtime.json is a valid measurement, or schedule a re-measure"
     expected: "Peak Ollama RSS during the Qwen run should be on the order of the CPU-resident share of the model (about 3 GB: size 5378513303 minus size_vram 2242012773). The JSON instead records VmRSS peak 241 MB (ctx8192 stage 66.9 MB; anon 144 MB, file 97 MB)."
     why_human: "Verifying needs a model load, and this verification forbade loading models. spikelib.ollama_process_rss() sums /proc/*/comm entries that start with 'ollama'. The runner child may not match, or the weights may be mapped in a way the three fields miss. The SPK-01 requirement and ROADMAP SC2 name RSS explicitly. The number is labelled REAL-VERIFIED, and no ADR or report text relies on it. Options for the user: accept it as recorded, or fold an RSS-instrument check into the open-risk re-measure that ADR-29 already schedules before Phase 13 sets its LLMSpec pins."

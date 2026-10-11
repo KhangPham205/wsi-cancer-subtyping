@@ -536,8 +536,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| HYG-01, HYG-02, HYG-03 | Phase 4 | Pending |
-| SPK-01, SPK-02, SPK-03, SPK-04, SPK-05 | Phase 4 | Pending |
+| HYG-01, HYG-02, HYG-03 | Phase 4 | Complete |
+| SPK-01, SPK-02, SPK-03, SPK-04, SPK-05 | Phase 4 | Complete |
 | CV-01, CV-02, CV-03 | Phase 5 | Pending |
 | CTR-01, CTR-02, CTR-03, CTR-04 | Phase 5 | Pending |
 | TRN-01 | Phase 5 | Pending |
