@@ -519,6 +519,53 @@ def test_full_matrix_offline_layout(tmp_path):
     spikelib.sanitize(env, forbid_internal_ids=True)
 
 
+def _sequenced_probes(first, later):
+    """Probes whose first reading is ``first`` and every later one ``later`` (gpu_mib, mem, swap_used)."""
+    import dataclasses
+
+    counts = {"gpu": 0, "mem": 0}
+
+    def gpu():
+        counts["gpu"] += 1
+        return (first if counts["gpu"] == 1 else later)[0]
+
+    def mem():
+        counts["mem"] += 1
+        g, available, swap_used = first if counts["mem"] == 1 else later
+        return {"MemAvailable": available, "SwapTotal": 8 * GIB, "SwapFree": 8 * GIB - swap_used}
+
+    return dataclasses.replace(_probes(), gpu_used_mib=gpu, meminfo=mem)
+
+
+def test_conditions_before_come_from_the_start_snapshot_not_write_time(tmp_path):
+    """Regression (04-03 Rule 1): conditions.*_before must be the pre-run values."""
+    fake = FakeOllama()
+    out = tmp_path / "llm_runtime.json"
+    probes = _sequenced_probes(first=(111, 7 * GIB, 0), later=(999, 5 * GIB, 6 * GIB))
+    s.run(ollamalib.OllamaClient(transport=fake.transport()), _matrix_args(out), allowed_root=tmp_path, probes=probes)
+    env = json.loads(out.read_text(encoding="utf-8"))
+    cond = env["conditions"]
+    assert cond["gpu_used_mib_before"] == 111
+    assert cond["mem_available_bytes_before"] == 7 * GIB
+    assert cond["swap_used_bytes_before"] == 0
+    # later readings differ, so a write-time sample could not have produced the values above
+    assert env["results"]["preflight"]["baseline"]["gpu_used_mib"] == 999
+
+
+def test_blocked_envelope_also_carries_the_start_snapshot(tmp_path):
+    def refuse(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    out = tmp_path / "llm_runtime.json"
+    probes = _sequenced_probes(first=(111, 7 * GIB, 0), later=(999, 5 * GIB, 6 * GIB))
+    client = ollamalib.OllamaClient(transport=httpx.MockTransport(refuse))
+    s.run(client, _matrix_args(out), allowed_root=tmp_path, probes=probes)
+    env = json.loads(out.read_text(encoding="utf-8"))
+    assert env["blocked_reason"] == "ollama_unreachable"
+    assert env["conditions"]["gpu_used_mib_before"] == 111
+    assert env["conditions"]["mem_available_bytes_before"] == 7 * GIB
+
+
 def test_matrix_verdict_fallback_on_swap_names_q4_k_s(tmp_path):
     fake = FakeOllama()
     out = tmp_path / "llm_runtime.json"

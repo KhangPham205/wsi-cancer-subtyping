@@ -47,6 +47,43 @@ def test_envelope_required_keys():
     }
 
 
+def test_conditions_snapshot_samples_the_given_probes():
+    snap = spikelib.conditions_snapshot(
+        gpu_probe=lambda: 123,
+        mem_probe=lambda: {"MemAvailable": 5000, "SwapTotal": 10_000, "SwapFree": 4000},
+    )
+    assert snap == {
+        "gpu_used_mib_before": 123,
+        "mem_available_bytes_before": 5000,
+        "swap_used_bytes_before": 6000,
+    }
+
+
+def test_envelope_before_values_come_from_the_start_snapshot_not_write_time(monkeypatch):
+    """Regression (04-03 Rule 1): ``*_before`` was sampled when the envelope was built, i.e. after the run."""
+    monkeypatch.setattr(spikelib, "gpu_used_mib", lambda: 100)
+    monkeypatch.setattr(spikelib, "meminfo", lambda: {"MemAvailable": 9000, "SwapTotal": 50, "SwapFree": 40})
+    start = spikelib.conditions_snapshot()
+    # the measurement ran: by the time the envelope is written the machine looks different
+    monkeypatch.setattr(spikelib, "gpu_used_mib", lambda: 900)
+    monkeypatch.setattr(spikelib, "meminfo", lambda: {"MemAvailable": 1000, "SwapTotal": 50, "SwapFree": 5})
+    env = _envelope(start_snapshot=start)
+    cond = env["conditions"]
+    assert cond["gpu_used_mib_before"] == 100
+    assert cond["mem_available_bytes_before"] == 9000
+    assert cond["swap_used_bytes_before"] == 10
+
+
+def test_envelope_without_snapshot_never_reports_write_time_values_as_before(monkeypatch):
+    monkeypatch.setattr(spikelib, "gpu_used_mib", lambda: 900)
+    monkeypatch.setattr(spikelib, "meminfo", lambda: {"MemAvailable": 1000, "SwapTotal": 50, "SwapFree": 5})
+    cond = _envelope()["conditions"]
+    assert cond["gpu_used_mib_before"] is None
+    assert cond["mem_available_bytes_before"] is None
+    assert cond["swap_used_bytes_before"] is None
+    assert 900 not in cond.values() and 1000 not in cond.values()
+
+
 def test_envelope_blocked_requires_reason():
     with pytest.raises(ValueError):
         _envelope(honesty_level="BLOCKED")

@@ -256,6 +256,31 @@ def test_embedder_offline_pipeline_layout(tmp_path):
     spikelib.sanitize(env, forbid_internal_ids=True)
 
 
+def test_embedder_conditions_before_come_from_the_start_snapshot(tmp_path):
+    """Regression (04-03 Rule 1): conditions.*_before must be the pre-run values."""
+    import dataclasses
+
+    calls = {"gpu": 0, "mem": 0}
+
+    def gpu():
+        calls["gpu"] += 1
+        return 111 if calls["gpu"] == 1 else 999
+
+    def mem():
+        calls["mem"] += 1
+        available = 7 * GIB if calls["mem"] == 1 else 5 * GIB
+        swap_free = 8 * GIB if calls["mem"] == 1 else 2 * GIB
+        return {"MemAvailable": available, "SwapTotal": 8 * GIB, "SwapFree": swap_free}
+
+    probes = dataclasses.replace(_probes(), gpu_used_mib=gpu, meminfo=mem)
+    out = tmp_path / "embedder_runtime.json"
+    e.run(ollamalib.OllamaClient(transport=EmbedFake().transport()), _args(out), allowed_root=tmp_path, probes=probes)
+    cond = json.loads(out.read_text(encoding="utf-8"))["conditions"]
+    assert cond["gpu_used_mib_before"] == 111
+    assert cond["mem_available_bytes_before"] == 7 * GIB
+    assert cond["swap_used_bytes_before"] == 0
+
+
 def test_embedder_records_num_gpu_ignored_without_failing(tmp_path):
     fake = EmbedFake(gpu_ignored=True)
     out = tmp_path / "embedder_runtime.json"
@@ -359,6 +384,37 @@ def test_qdrant_blocked_when_client_is_not_installed(tmp_path, monkeypatch):
     env = json.loads(out.read_text(encoding="utf-8"))
     assert env["honesty_level"] == "BLOCKED" and env["blocked_reason"] == "qdrant_client_not_installed"
     assert env["decision"]["verdict"] == "blocked" and env["decision"]["adr"] == "ADR-30"
+
+
+def test_qdrant_conditions_before_come_from_the_start_snapshot(tmp_path, monkeypatch):
+    """Regression (04-03 Rule 1): the qdrant spike snapshots before measuring, not at write time."""
+    state = {"measuring_started": False}
+
+    def gpu():
+        return 999 if state["measuring_started"] else 111
+
+    def mem():
+        after = state["measuring_started"]
+        return {
+            "MemAvailable": (5 if after else 7) * GIB,
+            "SwapTotal": 8 * GIB,
+            "SwapFree": (2 if after else 8) * GIB,
+        }
+
+    def missing():
+        state["measuring_started"] = True  # everything the spike reads from here on is a "later" value
+        raise ModuleNotFoundError("No module named 'qdrant_client'")
+
+    monkeypatch.setattr(q, "_import_qdrant", missing)
+    monkeypatch.setattr(spikelib, "gpu_used_mib", gpu)
+    monkeypatch.setattr(spikelib, "meminfo", mem)
+    out = tmp_path / "qdrant_memory.json"
+    args = argparse.Namespace(points=100, points_extra=None, dim=16, queries=5, seed=0, out=out)
+    q.run(args, allowed_root=tmp_path, workdir=tmp_path)
+    cond = json.loads(out.read_text(encoding="utf-8"))["conditions"]
+    assert cond["gpu_used_mib_before"] == 111
+    assert cond["mem_available_bytes_before"] == 7 * GIB
+    assert cond["swap_used_bytes_before"] == 0
 
 
 def test_qdrant_memory_small_roundtrip(tmp_path):
