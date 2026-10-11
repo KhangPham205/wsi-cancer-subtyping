@@ -36,7 +36,11 @@ from typing import Any
 
 import yaml
 from wsi_ai.evaluation.protocol import protocol_file_sha256
-from wsi_ai.evaluation.run_manifest import honesty_level_for, make_run_id, write_run_manifest
+from wsi_ai.evaluation.run_manifest import (
+    honesty_level_for,
+    make_run_id,
+    write_run_manifest,
+)
 from wsi_ai.evaluation.test_lock import (
     TestAccessGrant,
     TestAccessRefused,
@@ -49,7 +53,12 @@ from wsi_ai.features.encoder_specs import (
     encoder_availability,
     get_encoder_spec,
 )
-from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC, PROVENANCE_TRAINED, software_versions
+from wsi_ai.models.checkpoint import (
+    PROVENANCE_SYNTHETIC,
+    PROVENANCE_TRAINED,
+    software_versions,
+)
+from wsi_ai.models.factory import supported_architectures
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
     GpuBusyError,
@@ -73,9 +82,11 @@ from wsi_ai.training.runner import (
     MissingFeaturesError,
     TrainingContext,
     evaluate_ids,
+    load_training_defaults,
+    merge_training_config,
     run_training,
 )
-from wsi_ai.training.trainer import TrainingConfig
+from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError
 
 REPORT_SCHEMA = "train-report/1.1"
 # Shared exit-code table (07 D-05): 0 ok, 2 config, 3 integrity, 4 test access refused,
@@ -164,6 +175,56 @@ def _preflight_features(
         raise MissingFeaturesError(n_missing, missing)
 
 
+def _encoder_entries(feat_cfg: Any) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+    """``features.encoders`` (D-31) or the legacy single ``encoder_id`` -> ``(entries, roles)``; both styles -> exit 2."""
+    if not isinstance(feat_cfg, dict):
+        raise CliError(EXIT_CONFIG, "The 'features' config block must be a mapping.")
+    has_list = "encoders" in feat_cfg
+    has_legacy = "encoder_id" in feat_cfg or "encoder_weights_dir" in feat_cfg
+    if has_list and has_legacy:
+        raise CliError(
+            EXIT_CONFIG,
+            "Use either features.encoders or features.encoder_id/encoder_weights_dir, not both.",
+        )
+    if not has_list:
+        if "encoder_id" not in feat_cfg:
+            raise CliError(EXIT_CONFIG, "features must set encoder_id or encoders.")
+        entry = {"role": "primary", "encoder_id": feat_cfg["encoder_id"],
+                 "encoder_weights_dir": feat_cfg.get("encoder_weights_dir")}
+        return [entry], ("primary",)
+    raw = feat_cfg["encoders"]
+    if not isinstance(raw, list) or not raw:
+        raise CliError(EXIT_CONFIG, "features.encoders must be a non-empty list.")
+    entries: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("role") or not item.get("encoder_id"):
+            raise CliError(EXIT_CONFIG, "Every features.encoders entry needs 'role' and 'encoder_id'.")
+        unknown = sorted(set(item) - {"role", "encoder_id", "encoder_weights_dir"})
+        if unknown:
+            raise CliError(EXIT_CONFIG, f"Unknown features.encoders keys {unknown}.")
+        entries.append({"role": str(item["role"]), "encoder_id": str(item["encoder_id"]),
+                        "encoder_weights_dir": item.get("encoder_weights_dir")})
+    roles = tuple(e["role"] for e in entries)
+    if len(set(roles)) != len(roles):
+        raise CliError(EXIT_CONFIG, "features.encoders roles must be unique.")
+    return entries, roles
+
+
+def _training_settings(cfg: dict[str, Any], base: Path) -> tuple[TrainingConfig, dict[str, Any]]:
+    """``(TrainingConfig, model overrides)``; ``training_defaults`` is merged first when set (D-31)."""
+    training = cfg.get("training", {}) or {}
+    model = cfg.get("model", {}) or {}
+    try:
+        if cfg.get("training_defaults"):
+            defaults = load_training_defaults(_resolve(base, str(cfg["training_defaults"])))
+            training, model = merge_training_config(defaults, {"training": training, "model": model})
+        return TrainingConfig(**training), dict(model)
+    except OSError as exc:
+        raise CliError(EXIT_CONFIG, f"Cannot read training_defaults: {exc.strerror}") from None
+    except (TrainingConfigError, TypeError, ValueError) as exc:
+        raise CliError(EXIT_CONFIG, f"Invalid training config: {exc}") from None
+
+
 def _build_selector(feat_cfg: dict[str, Any], base: Path, provenance: str) -> FeatureSelector:
     weights_sha = preprocessing_fp = None
     try:
@@ -246,11 +307,15 @@ def _run(args: argparse.Namespace) -> int:
     if args.new_test_access and not (args.reason or "").strip():
         raise CliError(EXIT_CONFIG, "--new-test-access requires --reason TEXT.")
 
-    # ---- validate training + lease settings before any CUDA call (R-26) -----------
-    try:
-        training_config = TrainingConfig(**cfg.get("training", {}))
-    except (TypeError, ValueError) as exc:
-        raise CliError(EXIT_CONFIG, f"Invalid training config: {exc}") from None
+    # ---- validate training, architecture, features + lease before any CUDA call (R-26) ---
+    training_config, model_overrides = _training_settings(cfg, base)
+    architecture = str(cfg.get("architecture", "abmil"))
+    if architecture not in supported_architectures():
+        raise CliError(
+            EXIT_CONFIG,
+            f"Unknown architecture '{architecture}'; supported: {list(supported_architectures())}.",
+        )
+    encoder_entries, encoder_roles = _encoder_entries(cfg["features"])
     lease_mode, lease_wait_s, ollama_host, min_free_gib = _lease_settings(args, cfg)
     try:
         validate_lease_mode(lease_mode, training_config.device)
@@ -291,18 +356,23 @@ def _run(args: argparse.Namespace) -> int:
         print(f"WARNING: {w}")
 
     # ---- selectors + context -----------------------------------------------------
-    selector = _build_selector(cfg["features"], base, provenance)
+    patch_signature = cfg["features"].get("patch_extraction")
+    selectors = tuple(
+        _build_selector({**entry, "patch_extraction": patch_signature}, base, provenance)
+        for entry in encoder_entries
+    )
     ctx = TrainingContext(
         task=task,
         dataset=dataset,
         processed_dir=_resolve(base, cfg["processed_dir"]),
-        selectors=(selector,),
+        selectors=selectors,
         training_config=training_config,
-        architecture="abmil",
-        model_overrides=cfg.get("model", {}),
+        architecture=architecture,
+        model_overrides=model_overrides,
         provenance=provenance,
         model_version=str(cfg.get("model_version", "1.0.0")),
         missing_features=cfg.get("missing_features", "error"),
+        encoder_roles=encoder_roles,
     )
 
     config_sha = hashlib.sha256(cfg_bytes).hexdigest()
