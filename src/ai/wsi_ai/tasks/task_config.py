@@ -214,7 +214,7 @@ def validate_task_fields(
     grouping_justification: str | None,
 ) -> list[str]:
     errors: list[str] = []
-    if not TASK_ID_PATTERN.match(task_id or ""):
+    if not TASK_ID_PATTERN.fullmatch(task_id or ""):
         errors.append(f"task_id '{task_id}' must match {TASK_ID_PATTERN.pattern}.")
     errors.extend(validate_label_mapping(label_mapping))
     if grouping == GroupingStrategy.SLIDE and not (grouping_justification or "").strip():

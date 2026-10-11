@@ -747,3 +747,13 @@ def test_from_protocol_cv_maps_template_keys():
     for block in broken_cases:
         with pytest.raises(CVSplitError):
             CVConfig.from_protocol_cv(block)
+
+
+def test_wr03_ids_with_trailing_newline_rejected() -> None:
+    from wsi_ai.features.feature_store import FEATURE_ID_PATTERN
+    from wsi_ai.models.checkpoint import MODEL_ID_PATTERN
+    from wsi_ai.tasks.task_config import TASK_ID_PATTERN
+
+    assert TASK_ID_PATTERN.fullmatch("abc_task") and not TASK_ID_PATTERN.fullmatch("abc_task\n")
+    assert not MODEL_ID_PATTERN.fullmatch("model-1\n")
+    assert not FEATURE_ID_PATTERN.fullmatch("feat_0123456789abcdef\n")

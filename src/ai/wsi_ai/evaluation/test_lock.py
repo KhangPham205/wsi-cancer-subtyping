@@ -100,9 +100,9 @@ class TestLock:
     __test__ = False
 
     def __init__(self, task_id: str, test_set_sha256: str, *, root: Path | None = None) -> None:
-        if not isinstance(task_id, str) or not TASK_ID_PATTERN.match(task_id):
+        if not isinstance(task_id, str) or not TASK_ID_PATTERN.fullmatch(task_id):
             raise ValueError("task_id does not match the task id pattern.")
-        if not isinstance(test_set_sha256, str) or not _SHA_PATTERN.match(test_set_sha256):
+        if not isinstance(test_set_sha256, str) or not _SHA_PATTERN.fullmatch(test_set_sha256):
             raise ValueError("test_set_sha256 must be 64 lowercase hex characters.")
         self.task_id = task_id
         self.test_set_sha256 = test_set_sha256

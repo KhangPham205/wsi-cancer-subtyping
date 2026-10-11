@@ -56,7 +56,7 @@ def inference_dir(processed_dir: Path, slide_id: str, inference_id: str) -> Path
 
 
 def load_inference_result(processed_dir: Path, slide_id: str, inference_id: str) -> dict[str, Any] | None:
-    if not INFERENCE_ID_PATTERN.match(inference_id):
+    if not INFERENCE_ID_PATTERN.fullmatch(inference_id):
         return None
     path = inference_dir(processed_dir, slide_id, inference_id) / INFERENCE_RESULT
     if not path.is_file():
@@ -75,7 +75,7 @@ def list_inference_results(processed_dir: Path, slide_id: str) -> list[dict[str,
         return []
     results = []
     for child in root.iterdir():
-        if child.is_dir() and INFERENCE_ID_PATTERN.match(child.name):
+        if child.is_dir() and INFERENCE_ID_PATTERN.fullmatch(child.name):
             result = load_inference_result(processed_dir, slide_id, child.name)
             if result is not None:
                 results.append(result)

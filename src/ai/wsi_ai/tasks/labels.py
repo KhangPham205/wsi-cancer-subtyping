@@ -49,7 +49,7 @@ def patient_key(task_id: str, patient_id: str) -> str:
 
     Hashes the exact UTF-8 bytes of ``f"{task_id}|{patient_id}"`` (no Unicode normalisation).
     """
-    if not TASK_ID_PATTERN.match(task_id or ""):
+    if not TASK_ID_PATTERN.fullmatch(task_id or ""):
         raise ValueError(f"task_id {task_id!r} must match {TASK_ID_PATTERN.pattern}.")
     if not (patient_id or "").strip():
         raise ValueError("patient_id must be a non-empty string.")
@@ -197,7 +197,7 @@ def load_labeled_dataset(
             )
         if task.grouping in (GroupingStrategy.PATIENT, GroupingStrategy.SITE) and not patient:
             errors.append(f"{where}: missing patient_id (task groups by {task.grouping.value}).")
-        if site_id is not None and not SITE_ID_PATTERN.match(site_id):
+        if site_id is not None and not SITE_ID_PATTERN.fullmatch(site_id):
             errors.append(f"{where}: invalid site_id {site_id!r} (must match {SITE_ID_PATTERN.pattern}).")
         if task.grouping == GroupingStrategy.SITE and site_id is None:
             errors.append(f"{where}: missing site_id (task groups by site).")

@@ -177,7 +177,7 @@ def open_feature_cache(
     import h5py
 
     directory = Path(directory)
-    if not FEATURE_ID_PATTERN.match(directory.name):
+    if not FEATURE_ID_PATTERN.fullmatch(directory.name):
         raise FeatureCacheError(f"'{directory.name}' is not a published feature cache.")
     manifest_path = directory / FEATURE_MANIFEST
     h5_path = directory / FEATURES_H5
@@ -241,7 +241,7 @@ def list_feature_caches(processed_dir: Path, slide_id: str) -> list[dict[str, An
         return []
     found = []
     for child in root.iterdir():
-        if not child.is_dir() or not FEATURE_ID_PATTERN.match(child.name):
+        if not child.is_dir() or not FEATURE_ID_PATTERN.fullmatch(child.name):
             continue
         try:
             manifest = json.loads((child / FEATURE_MANIFEST).read_text())

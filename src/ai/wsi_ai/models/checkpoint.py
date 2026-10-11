@@ -159,7 +159,7 @@ class CheckpointContract:
         errors: list[str] = []
         if self.format_version not in SUPPORTED_FORMAT_VERSIONS:
             errors.append(f"Unsupported checkpoint format_version '{self.format_version}'.")
-        if not MODEL_ID_PATTERN.match(self.model_id or ""):
+        if not MODEL_ID_PATTERN.fullmatch(self.model_id or ""):
             errors.append(f"Invalid model_id '{self.model_id}'.")
         if self.architecture not in SUPPORTED_ARCHITECTURES:
             errors.append(f"Unsupported architecture '{self.architecture}'.")
