@@ -390,3 +390,21 @@ def test_contract_and_factory_import_without_torch():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def test_validate_returns_errors_for_malformed_json_values(tmp_path):
+    literal = phase3_checkpoint_json()
+    literal["task"]["num_classes"] = "not-a-number"
+    errors = CheckpointContract.from_dict(json.loads(json.dumps(literal))).validate()
+    assert errors
+
+    literal = phase3_checkpoint_json()
+    literal["encoder"] = ["not", "a", "dict"]
+    errors = CheckpointContract.from_dict(json.loads(json.dumps(literal))).validate()
+    assert any("encoder must be a mapping" in e for e in errors)
+
+    from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, read_contract
+
+    (tmp_path / CHECKPOINT_JSON).write_text(json.dumps(literal))
+    with pytest.raises(CheckpointError):
+        read_contract(tmp_path)

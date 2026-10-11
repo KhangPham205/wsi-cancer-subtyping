@@ -156,6 +156,20 @@ class CheckpointContract:
         return cls(**{k: v for k, v in data.items() if k in known})
 
     def validate(self) -> list[str]:
+        """Return every contract problem; malformed JSON shapes become errors, never exceptions."""
+        shape_errors = [
+            f"{name} must be a mapping."
+            for name in ("task", "model_config", "encoder", "patch_extraction", "training")
+            if not isinstance(getattr(self, name), dict)
+        ]
+        if shape_errors:
+            return shape_errors
+        try:
+            return self._validate_core()
+        except (TypeError, ValueError, AttributeError) as exc:
+            return [f"checkpoint contract has malformed values ({type(exc).__name__}: {exc})."]
+
+    def _validate_core(self) -> list[str]:
         errors: list[str] = []
         if self.format_version not in SUPPORTED_FORMAT_VERSIONS:
             errors.append(f"Unsupported checkpoint format_version '{self.format_version}'.")
@@ -368,8 +382,11 @@ def read_contract(directory: Path) -> CheckpointContract:
         data = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise CheckpointError(f"{CHECKPOINT_JSON} is unreadable.") from exc
-    contract = CheckpointContract.from_dict(data)
-    errors = contract.validate()
+    try:
+        contract = CheckpointContract.from_dict(data)
+        errors = contract.validate()
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise CheckpointError(f"{CHECKPOINT_JSON} has malformed values ({type(exc).__name__}).") from exc
     if errors:
         raise CheckpointError("Invalid checkpoint contract: " + "; ".join(errors))
     return contract
