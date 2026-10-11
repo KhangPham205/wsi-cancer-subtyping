@@ -130,6 +130,63 @@ src/backend/.venv/bin/python experiments/spikes/<script>.py --out experiments/be
 - Outputs: committed JSON only inside `experiments/benchmarks/`; local artifacts
   (selections, downloads, PDFs) only under `data/spikes/` or a `WSI_*` directory.
 
+## Local LLM runtime (Ollama)
+
+The local LLM and the query embedder run in Ollama, an external system service
+(ADR-28). Tested server version: **0.32.4** (`curl -s http://127.0.0.1:11434/api/version`).
+The model store stays at Ollama's default location, outside `data/`;
+`OLLAMA_MODELS` is not touched.
+
+**The app and the spikes never pull.** `experiments/spikes/ollamalib.py` has no
+pull method and refuses `/api/pull`; downloading a model is always a user
+action:
+
+```bash
+ollama pull qwen2.5:7b-instruct-q4_K_M   # about 4.68 GB, digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e
+ollama pull bge-m3:567m                  # about 1.2 GB,  digest 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab
+curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'   # compare with the digests above
+```
+
+A missing model or a digest that differs from the pin is reported as BLOCKED by
+the spikes, never measured silently. Unload a model (frees its RAM and VRAM):
+
+```bash
+curl -s http://127.0.0.1:11434/api/generate -d '{"model": "<tag>", "keep_alive": 0}'
+curl -s http://127.0.0.1:11434/api/ps   # {"models":[]} once nothing is loaded
+```
+
+Spike commands (from the repository root, always the shared venv; the measured
+results and the ADR-29/ADR-30 drafts are in `experiments/benchmarks/` and
+`docs/DECISIONS.md`):
+
+```bash
+src/backend/.venv/bin/python experiments/spikes/spike_llm_runtime.py \
+  --model qwen2.5:7b-instruct-q4_K_M \
+  --expect-digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e \
+  --overflow-test --out experiments/benchmarks/llm_runtime.json
+src/backend/.venv/bin/python experiments/spikes/spike_embedder_runtime.py \
+  --model bge-m3:567m --expect-digest-prefix 790764642607 \
+  --llm-model qwen2.5:7b-instruct-q4_K_M --out experiments/benchmarks/embedder_runtime.json
+src/backend/.venv/bin/python experiments/spikes/spike_qdrant_memory.py \
+  --points 2000 --dim 1024 --queries 200 --seed 0 --out experiments/benchmarks/qdrant_memory.json
+```
+
+Measurement window rules (D-20):
+
+- Run the three scripts one after another, never concurrently, and run no test
+  suite, build, `pip` command or download while the LLM or embedder script
+  measures (the qdrant script is CPU-only; run it with nothing else executing).
+- Close GPU- and RAM-heavy applications first. The GPU scripts refuse to run
+  (exit 3, nothing written) when non-Ollama GPU use exceeds 1024 MiB or
+  MemAvailable is below 3.5 GiB, and warn below 4.5 GiB; free resources and
+  re-run, never lower the thresholds. The LLM script unloads models that are
+  already loaded and names them in the JSON notes.
+- After the window, unload everything and confirm `/api/ps` is empty, then run
+  the offline suite and `test_benchmark_json_hygiene.py`.
+- Re-run SPK-01 and SPK-02 when the server version, a tag or a digest changes.
+  Spike numbers are runtime measurements on synthetic fixtures, not product or
+  evaluation claims.
+
 ## Benchmarks
 
 ```bash

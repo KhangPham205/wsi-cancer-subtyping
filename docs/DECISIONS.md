@@ -460,6 +460,204 @@ a later phase needs a runtime that the app starts and owns itself.
 
 ---
 
+## ADR-29: LLM runtime go/fallback (SPK-01)
+
+**Status:** Proposed (draft) — evidence: experiments/benchmarks/llm_runtime.json#/decision
+
+**Decision (proposed):** SPK-01 measured `qwen2.5:7b-instruct-q4_K_M` (digest
+`845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e`, equal to
+the pin; Ollama server 0.32.4) on the RTX 3050 4 GB laptop, and the R-15 rule
+returned **verdict `fallback`**. The only reason is
+`swap_out_pages_above_limit`; the decode criterion passed. The proposed
+fallback tag is `qwen2.5:7b-instruct-q4_K_S`. That tag is an **unmeasured
+proposal**: no fallback model was pulled and no fallback run exists (the user
+chose "continue" at Task 6 of plan 04-03, with no fallback pull and no
+`OLLAMA_KV_CACHE_TYPE` change). If the user keeps the measured model, the
+runtime settings recorded by the spike are `num_ctx` 8192, `num_thread` 12
+(the sweep winner, see below), KV cache type `default` and `keep_alive` 10m
+after a job.
+
+A FALLBACK verdict changes locked decision D2 and takes effect only after the user accepts this ADR at phase verification; Phase 13 LLMSpec pins follow the accepted ADR.
+
+**Measured facts** (all copied from the JSON; synthetic EN fixture of about
+1840 prompt tokens, `num_predict` 450, seed 42, temperature 0; runtime
+measurements only, not product or evaluation claims):
+
+- R-15 inputs: warm `num_ctx` 8192 decode median 10.515 tok/s against
+  `DECODE_MIN_TOK_S` 2.0 (passed with a wide margin); swap-out delta over the
+  ctx 8192 stage 513995 pages against `SWAP_MAX_PAGES` 2560 (failed). Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/memory/by_stage/ctx8192`.
+- `num_ctx` 8192, warm (median of 3 runs): decode 10.515 tok/s, prefill
+  691.087 tok/s, TTFT 2.865 s. Cold (first load): load 24.303 s, TTFT
+  41.559 s, prefill 107.365 tok/s, decode 8.110 tok/s. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/runs/ctx8192/summary`.
+- `num_ctx` 4096, warm (median of 2 runs): decode 10.758 tok/s, prefill
+  705.321 tok/s, TTFT 2.807 s. Cold: load 4.458 s, TTFT 7.200 s, prefill
+  678.186 tok/s, decode 10.735 tok/s. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/runs/ctx4096/summary`.
+- Placement at `num_ctx` 8192: `size` 5378513303 bytes, `size_vram` 2242012773
+  bytes, gpu_fraction 0.41685, 11 of 29 layers offloaded (at 4096: `size_vram`
+  2142534368, gpu_fraction 0.41815, 11 of 29). Peak GPU use in the ctx 8192
+  stage 2759 MiB. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/placement/ctx8192`.
+- `num_thread` sweep (warm decode median, `num_ctx` 8192): auto 10.596, 4
+  10.707, 8 12.284, 12 12.962 tok/s; prefill is about 705-710 tok/s in every
+  setting. The sweep recommends 12 (it beats auto by more than the 5 % rule).
+- Structured output with `format` and streaming: `json_valid_rate` 1.0 and
+  `enum_valid_rate` 1.0 over cite-enum runs for k = 3, 5 and 8 (3 runs each),
+  streaming with `format` works, so `structured_output_ok` is true.
+- Unload: `/api/ps` empty 0.177 s after `keep_alive` 0, VRAM recovered after
+  0.195 s.
+- CPU-only run (`num_gpu` 0, `size_vram` 0, `num_ctx` 8192): prefill 24.302
+  tok/s, decode 7.114 tok/s, TTFT 79.470 s, load 3.923 s (one run).
+- Derived (formulas in the JSON, `derived: true`): report 46.557 s warm and
+  70.860 s including a cold load; follow-up 31.424 s.
+- Vietnamese fixture (2 warm runs, about 2012 prompt tokens): decode 10.455
+  tok/s, prefill 729.367 tok/s.
+
+**Swap caveat.** The swap-out counter is the system-wide kernel `pswpout`
+counter; it cannot be attributed to Ollama alone. In the ctx 8192 stage
+`mem_available_min_bytes` was 8905289728 (above the preflight refuse threshold
+3758096384 and the warn threshold 4831838208), and the preflight baseline
+before the run was MemAvailable 9213415424 bytes, swap used 2235707392 bytes,
+GPU 516 MiB (`experiments/benchmarks/llm_runtime.json#/results/preflight/baseline`).
+Over the whole run the delta was 630389 pages. UNVERIFIED interpretation: the
+kernel may have swapped out idle processes' cold pages while the model loaded;
+nothing in the spike separates that from swapping caused by the model itself.
+So the verdict rests on a criterion that this single measurement cannot
+attribute.
+
+**Data caveat.** In `llm_runtime.json` the `conditions.*_before` fields hold
+post-run values (written by code fixed afterwards in commit 6120104); the
+user chose to annotate and keep the JSON. The real pre-run window values are in
+`experiments/benchmarks/llm_runtime.json#/results/preflight/baseline`; do not
+read the `conditions.*_before` fields as window conditions.
+
+**Findings handed to Phase 13** (facts, not decisions):
+
+- Overflow: with an estimated 9556 input tokens at `num_ctx` 8192 the server
+  returned no error and reported `prompt_eval_count` 4098
+  (`truncation_behaviour` `truncated_silently`). The client must count and trim
+  tokens itself; it cannot rely on an error. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/optional/overflow`.
+- Determinism: at seed 42 and temperature 0 the three identical runs gave
+  `eval_count` 112, 100 and 100, and run 1 differed from runs 2 and 3
+  (`deterministic` false). Do not rely on byte-identical outputs. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/determinism`.
+- Structured output held on all runs measured here; a repair loop remains a
+  Phase 13 design choice, not a measured need.
+
+**Rationale:** R-15 makes decode speed and swap pressure the two feasibility
+criteria for the locked 7B model on this machine. Decode is far above the
+threshold; the swap criterion is the only failure, and the candidate list for
+a swap or RAM failure is `q4_K_S` (never Qwen2.5-3B, which is under the
+Qwen Research licence). The fallback is recorded as a proposal because the
+user did not authorise a pull.
+
+**Trade-off:** Accepting the fallback changes D2 for an unmeasured quantisation.
+Keeping the measured `q4_K_M` ignores the swap criterion on the strength of a
+counter that is system-wide. Either choice rests on one 2026-10-11 window
+with one set of background processes on a laptop with 16365973504 bytes of
+RAM.
+
+**Revisit if** (options for the user, none of them decided here):
+
+- SPK-01 is re-measured in a window with fewer background processes;
+- the swap criterion is reviewed (for example a per-process measure instead of
+  the system-wide counter);
+- the user pulls `qwen2.5:7b-instruct-q4_K_S` and the spike is re-run for it
+  (`--fallback-for`), or `OLLAMA_KV_CACHE_TYPE` is changed and the primary is
+  re-run;
+- the Ollama server version, the tag or the digest changes.
+
+---
+
+## ADR-30: Retrieval runtime (SPK-02)
+
+**Status:** Proposed (draft) — evidence: experiments/benchmarks/embedder_runtime.json#/decision and experiments/benchmarks/qdrant_memory.json#/decision
+
+**Decision (proposed):** Both SPK-02 measurements returned verdict `go`.
+Phase 12 uses `bge-m3:567m` through Ollama `/api/embed` with `truncate: false`,
+`options.num_gpu` 0 and `keep_alive` 5m, pinned by the full digest
+`7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab` (the
+`/api/tags` digest; it matches the expected prefix 790764642607), and
+`qdrant-client` 1.19.1 in `:memory:` mode with cosine distance and
+`upload_points` batches of 256. Like ADR-29 this takes effect only after the
+user accepts it at phase verification.
+
+**Embedder facts** (synthetic fixture, Ollama 0.32.4; runtime measurements
+only):
+
+- `num_gpu: 0` was honoured: bge-m3 showed `size_vram` 0 in `/api/ps`
+  (`num_gpu0_honoured` true).
+- Co-residency with the warm LLM: Qwen was **not** evicted
+  (`qwen_evicted` false; `size_vram` 2242012773 before and after); MemAvailable
+  minimum 9097125888 bytes; system-wide swap-out delta 52229 pages (same
+  attribution limit as in ADR-29). Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/co_residency`.
+- `truncate: false` with an over-length input (44704 characters): HTTP 400,
+  `{"error":"the input length exceeds the context length"}`, no embeddings
+  returned (outcome `error`, not silent truncation). Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/overflow`.
+- CPU latency: cold (unload, then one embed; 3 runs) median 1783.904 ms, of
+  which model load is about 1671-1697 ms; warm single query (n 20) p50
+  205.649 ms, p95 221.855 ms (linear-interpolation percentiles). Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/warm_cpu`.
+- CPU batch of 16 passages of about 320 tokens: `batch_ms` 14782.528 (3 runs:
+  14772.932, 14782.528, 14828.744), `per_item_ms` 923.908. This is the input
+  for Phase 12 indexing time; no total is computed here because the chunk
+  count is not known. Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/batch`.
+- Output: dim 1024; L2 norm min 0.99999935, max 1.00000027.
+- Cosine over 16 texts (float64, row-wise): batched vs single min
+  0.9999999999999989 (meets the inclusive 0.999 target); CPU vs default
+  placement min 0.9999874, mean 0.9999946, p01 0.9999880 (meets the target).
+  The default-placement batch took 15497.187 ms (`size_vram` 664000265 while
+  it ran), i.e. no faster than the CPU batch in this measurement; the spike did
+  not investigate why. Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/cosine`.
+
+**Qdrant facts** (`qdrant-client` 1.19.1, `:memory:`, 1024-dimensional random
+unit vectors, so timings say nothing about retrieval quality; 200 queries per
+series, limit 20, payload returned; CPU only):
+
+| Points | hydrate total (s) | of which upload_points (s) | unfiltered p50 / p95 (ms) | MatchAny-filtered p50 / p95 (ms) | RSS delta (MB) | exact top-1 agreement |
+|--------|-------------------|----------------------------|----------------------------|-----------------------------------|----------------|------------------------|
+| 2000   | 0.2636            | 0.1967                     | 4.905 / 7.553              | 26.751-27.148 / 27.221-27.729     | 126.45         | 1.0                    |
+| 5000   | 0.5904            | 0.3913                     | 14.827 / 15.072            | 70.979-73.220 / 71.383-73.958     | 295.64         | 1.0                    |
+
+- The filtered ranges span three filters (source_id, applicable_labels,
+  topic); per-filter values are in
+  `experiments/benchmarks/qdrant_memory.json#/results/filtered` (2000 points)
+  and `experiments/benchmarks/qdrant_memory.json#/results/extra/filtered`
+  (5000 points). Filtered queries were slower than unfiltered ones in this
+  measurement; the spike did not investigate why.
+- Hydration parts at 2000 points: load 0.00495 s, client 0.00276 s,
+  `create_collection` 0.0000395 s, PointStruct construction 0.0591 s,
+  `upload_points` 0.1967 s. Importing `qdrant_client` took 0.432 s;
+  `torch_in_sys_modules_after_import` is false. Evidence:
+  `experiments/benchmarks/qdrant_memory.json#/results/hydrate_from_files_s`.
+
+**Rationale:** Phase 12 needs a query embedder that does not compete for the
+4 GB GPU with the generator and an in-process vector store that does not pull
+torch into the API process. Both were measured on this machine and met their
+criteria: the CPU embedder coexists with the loaded LLM, and `:memory:` search
+agrees exactly with a numpy brute-force top-1.
+
+**Trade-off:** CPU embedding is slow for bulk work (about 0.92 s per
+320-token passage in the batch run), so indexing is an offline step, not a
+request-time one. Local `:memory:` queries grow with the number of points (4.9
+to 14.8 ms unfiltered, 27 to 73 ms filtered between 2000 and 5000 points) and
+the corpus size of Phase 12 is not yet known. `truncate: false` turns an
+over-length input into an HTTP 400 that the caller must handle.
+
+**Revisit if:** the Phase 12 corpus is far larger than 5000 points, the Ollama
+server version or the bge-m3 digest changes, the co-residency eviction fact
+changes (a server upgrade, a different LLM tag), or the user's decision on
+ADR-29 changes which LLM is resident.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
