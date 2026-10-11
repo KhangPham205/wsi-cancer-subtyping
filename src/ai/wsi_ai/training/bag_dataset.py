@@ -168,6 +168,8 @@ def resolve_bags(
     missing: list[str] = []
     notes: list[str] = []
     for sid in slide_ids:
+        if sid not in by_id:
+            raise ValueError(f"resolve_bags: slide id {sid!r} is not in the dataset.")
         listed = list_feature_caches(processed_dir, sid)
         if extraction_ids is not None and sid in extraction_ids:
             pin = extraction_ids[sid]
@@ -208,7 +210,7 @@ def resolve_bags(
                 continue
         try:
             entries = [open_feature_cache(features_root(processed_dir, sid) / m["feature_id"]) for m in chosen]
-        except FeatureCacheError as exc:
+        except (FeatureCacheError, OSError, KeyError, TypeError, ValueError) as exc:
             notes.append(f"{sid}: feature cache failed validation ({exc}).")
             missing.append(sid)
             continue
