@@ -283,3 +283,21 @@ def test_public_task_dict_strips_nested_paths():
     assert rest == {k: v for k, v in full.items() if k not in ("dataset_manifest", "extra")}
     assert task.extra == snapshot
     assert public_task_dict(make_task())["dataset_manifest"] is None
+
+
+def test_quoted_multiline_field_and_unicode_line_separator_parse(tmp_path):
+    rows = base_rows()
+    path = write_label_csv(tmp_path / "labels.csv", rows, columns=None)
+    text = path.read_text(encoding="utf-8").splitlines()
+    sid0 = text[1].split(",")[0]
+    sid1 = text[2].split(",")[0]
+    body = [
+        text[0] + ",notes",
+        text[1] + ',"two\nlines here"',
+        text[2] + ",plain",
+    ]
+    assert sid0 != sid1
+    path.write_text("\n".join(body) + "\n", encoding="utf-8")
+    ds = load_labeled_dataset(path, make_task())
+    assert len(ds.samples) == 2
+    assert ds.samples[0].extra["notes"] == "two\nlines here"

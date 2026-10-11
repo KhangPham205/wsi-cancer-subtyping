@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -148,7 +149,7 @@ def load_labeled_dataset(
     csv_path = Path(csv_path)
     raw = csv_path.read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
-    rows = list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
+    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline="")))
     columns = set(rows[0].keys()) if rows else set()
 
     errors: list[str] = []
