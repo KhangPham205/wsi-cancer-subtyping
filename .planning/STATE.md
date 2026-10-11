@@ -1,21 +1,21 @@
 ---
-gsd_state_version: "1.0"
+gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
 status: executing
-stopped_at: Phase 04 complete (merged); Phase 05 at 15/17 plans — remaining 05-16 live RUN-01 check, 05-17 docs closure
-last_updated: "2026-10-12T00:00:00.000Z"
+stopped_at: Completed 05-16-PLAN.md
+last_updated: "2026-10-11T19:21:12.924Z"
 last_activity: 2026-10-12
-last_activity_desc: Merged origin/phase05 (Phase 05, 15/17 plans) into the branch with the completed Phase 04
-state_head: c0a75b8
+last_activity_desc: Phase 05 execution started
+state_head: 56c2160b8fcb0b3cab175258fb509b173c99636d
 progress:
   total_phases: 15
   completed_phases: 1
   total_plans: 21
-  completed_plans: 19
-  percent: 90
+  completed_plans: 20
+  percent: 7
 ---
 
 # Project State
@@ -31,14 +31,14 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 15 of 17 complete (remaining: 05-16 live RUN-01 check, 05-17 docs closure)
-Status: Phase 04 complete and merged with Phase 05 (`origin/phase05`); Phase 05 resumes at 05-16
-Last activity: 2026-10-12 — merged `origin/phase05` (124 commits) into `planning/v1-clinicgraphrag` (Phase 04 executed and verified 2026-10-12)
+Plan: 16 of 17 complete (remaining: 05-16 live RUN-01 check, 05-17 docs closure)
+Status: Ready to execute
+Last activity: 2026-10-12 — Phase 05 execution started
 
 Planning inventory: 21 executable PLAN.md files on disk (Phase 4: 4, not executed; Phase 5: 17, 15 executed).
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [█████████░] 90% of executable plans (19 of 21: Phase 04 4/4, Phase 05 15/17); 1/15 v1.0 phases complete (Phase 04)
+Progress: [█░░░░░░░░░] 7% of executable plans (19 of 21: Phase 04 4/4, Phase 05 15/17); 1/15 v1.0 phases complete (Phase 04)
 
 ## Performance Metrics
 
@@ -73,6 +73,7 @@ Progress: [█████████░] 90% of executable plans (19 of 21: Ph
 | Phase 05 P08, P10, P15 (wave 3) | see SUMMARYs | | |
 | Phase 05 P11 | see SUMMARY | 3 tasks | 5 files |
 | Phase 05 P03 | see SUMMARY | 3 tasks | 3 files |
+| Phase 05 P16 | 3 min | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -111,6 +112,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 - [Phase 05]: 2026-10-11 CR-01 fix: class weights are applied per bag (`trainer.bag_loss`, w_y·CE); val loss is the weighted mean. The Phase 3 pinned history equalled class_weighting=none, i.e. Phase 3 never applied weights; it now pins "none" and a second pin covers the weighted default
 - [Phase 05]: 2026-10-11 CR-02/WR-02 fix: `run_training` refuses eval_sets["train"|"val"] that differ from train_ids/val_ids, train∩val, and eval sets that partially overlap train/val (exact copies such as Phase 7 inner_val allowed)
+- [Phase 05]: 05-16: RUN-01 reached I+S+R (REAL-VERIFIED) with qwen2.5:7b-instruct-q4_K_M; both scenarios completed_cuda on cuda:0 and the model was unloaded — Live check passed; evidence committed at experiments/benchmarks/gpu_lease_live.json
 
 ### Pending Todos
 
@@ -145,9 +147,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 04 complete; Phase 05 at 15/17 plans (merged 2026-10-12)
+**Stopped at:** Completed 05-16-PLAN.md
 
-Last session: 2026-10-12
+Last session: 2026-10-11T19:21:12.891Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
