@@ -14,11 +14,13 @@ encoder, or model code here.
 | Path | Purpose |
 |------|---------|
 | `configs/task_template.yaml` | Template task contract (placeholders only) |
-| `configs/train_abmil.yaml` | ABMIL training configuration |
+| `configs/train_abmil.yaml` | ABMIL training configuration (documents every optional key) |
+| `configs/train_paper_defaults.yaml` | Paper-default training recipe merged by `training_defaults` |
+| `configs/eval_protocol.yaml` | Pre-registration template (`status: template`; frozen in Phase 7), hashed into every run manifest |
 | `prepare_features.py` | Phase 2 manifests + Phase 3 feature caches for every labeled slide |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
 | `register_model.py` | Validate and promote a checkpoint into the trusted registry |
-| `benchmarks/` | Feature-extraction and viewer-responsiveness measurements |
+| `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, and the RUN-01 live check (`gpu_lease_live_check.py`) |
 | `benchmarks/*.json` | Spike results (`spike-result/1.0`), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
 | `spikes/` | Phase 4 feasibility spikes and the torch-free `spikelib.py` (see `spikes/README.md`) |
 | `runs/` | Run outputs (git-ignored) |
@@ -65,6 +67,69 @@ encoder, or model code here.
      --checkpoint experiments/runs/<run>/checkpoint/<model_id> --models-dir data/models/checkpoints
    ```
    It then appears in `GET /api/models` and the AI Analysis panel.
+
+## `train_mil.py` configuration keys and flags (Phase 5)
+
+All new keys are optional; a Phase 3 config runs unchanged (its checkpoint is now
+format 1.1, ADR-32).
+
+| Key | Meaning |
+|-----|---------|
+| `training_defaults: <path>` | Merge the paper recipe (`configs/train_paper_defaults.yaml`) first. `training.learning_rate` is then required in your config (else exit 2) |
+| `architecture: abmil` | A registered architecture; an unknown name exits 2 |
+| `features.encoders: [{role, encoder_id, encoder_weights_dir}]` | One entry per feature part, all from one patch extraction. Replaces `features.encoder_id` / `encoder_weights_dir`; giving both styles exits 2 |
+| `lease: {enabled, wait_s, ollama_host, min_free_vram_gib}` | GPU lease settings: `enabled: auto\|true\|false`, defaults `auto`, 1800, `null`, 1.0 |
+
+| Flag | Meaning |
+|------|---------|
+| `--config PATH` | The training config (required) |
+| `--gpu-lease auto\|on\|off` | Overrides `lease.enabled`; `off` with a non-CPU device exits 2 |
+| `--lease-wait-s SECONDS` | Overrides `lease.wait_s`; a busy GPU after the wait exits 5 |
+| `--ollama-host URL` | Overrides `lease.ollama_host` (loopback only) |
+| `--min-free-vram-gib GIB` | Overrides `lease.min_free_vram_gib` (default 1.0) |
+| `--new-test-access` | Allow a new checkpoint to use an already-accessed held-out test set; requires `--reason` |
+| `--reason TEXT` | Why the new access is justified (at least 10 non-space characters) |
+| `--confirm-test-access` | Confirm the first held-out access on real-trained data |
+
+Exit codes (the one table shared by every CLI, `docs/DEV_GUIDE.md`):
+
+| Code | Meaning |
+|------|---------|
+| 0 | ok, including "real test set locked, not evaluated" |
+| 2 | usage or config (undocumented `label_source`, run dir outside the runs directory, `--new-test-access` without `--reason`, ...) |
+| 3 | integrity (the run directory already exists, mixed encoder identities) |
+| 4 | held-out test access refused |
+| 5 | `gpu_busy` (stderr JSON with a reason) |
+| 6 | missing features (stderr JSON with a count only) |
+
+**Same-seed re-runs.** Training again, even with the same seed and config, writes
+a new checkpoint with a new weights sha256. The test lock is keyed by the
+held-out set but accepts subjects, and a new checkpoint is a new subject: once
+the test set has been accessed, evaluating it again exits 4 unless you pass
+`--new-test-access --reason "<why>"`. A re-evaluation of an already accepted
+checkpoint is idempotent. Check the count first:
+
+```bash
+src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --task-id <task_id> --test-set-sha256 <64-hex>
+```
+
+Every report prints `Held-out test accessed N time(s)`, and
+`experiments/runs/<run>/run_manifest.json` records the access.
+
+**Live GPU check (RUN-01).** With an Ollama model already installed (the script
+never pulls) and the GPU otherwise idle:
+
+```bash
+src/backend/.venv/bin/python experiments/benchmarks/gpu_lease_live_check.py --model <ollama-tag> --check-preconditions
+src/backend/.venv/bin/python experiments/benchmarks/gpu_lease_live_check.py --model <ollama-tag> \
+  --out experiments/benchmarks/gpu_lease_live.json
+```
+
+It loads the model, then runs a worker feature-extraction job and a
+`train_mil.py` run on synthetic data; each must finish on `cuda:*` with the model
+gone from Ollama, or stop with `gpu_busy`. The committed result
+(`gpu_lease_live.json`, role labels and aggregates only) is the evidence for
+RUN-01 at level R. Run nothing else on the GPU during the check.
 
 ## Protocol guarantees
 

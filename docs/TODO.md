@@ -1,7 +1,7 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
-> Last updated: 2026-09-23.
+> Last updated: 2026-10-12.
 > Mark `[x]` only when verified. See `docs/PLAN.md` for roadmap.
 
 ## Phase 1 — Completed (verified 2026-09-20)
@@ -132,6 +132,35 @@ Plan: `.planning/phases/04-feasibility-spikes-repo-hygiene/`. Legend as in Phase
 - [x] ADR-28..31 spike go/fallback decisions — accepted by the user 2026-10-11 (ADR-29 amended: D2 kept, swap risk open)
 - [x] Estimates ledger `experiments/benchmarks/estimates_ledger.json` and `docs/phase4-report.md` (04-04)
 - [ ] Before Phase 13 sets its LLMSpec pins: re-measure SPK-01 in a quieter window (ADR-29 open risk)
+
+## Phase 5 — Training & evaluation contracts (milestone v1.0)
+
+Plan: `.planning/phases/05-training-evaluation-contracts/`. Legend as in Phase 3
+(**I** implemented · **S** synthetic tests · **R** real-hardware verification).
+No requirement below was trained or evaluated on real labelled data; the levels
+are the ones reached, nothing is rounded up.
+
+- [x] CV-01 Repeated site/patient CV: `make_cv_split`, `SITE_CV_5X3`, `cv-split/1.0` — I, S
+- [x] CV-02 `site_id` / `fold` columns, `patient_key`, `TaskConfig.extra` in outputs — I, S
+- [x] CV-03 `site_preserved_kfold` with site-disjointness checks — I, S
+- [x] CTR-01 Checkpoint contract 1.1 (`encoders[]`, `calibration`) and the model factory — I, S
+- [x] CTR-02 Extraction-grouped multi-part bags — I, S
+- [x] CTR-03 Contract-order bag key feeding `inference_id`; single-encoder ids unchanged — I, S
+- [x] CTR-04 `check_features_compatibility` across parts, regression pins — I, S
+- [x] TRN-01 `TrainingConfig` additions, paper-defaults recipe, `run_training` seam — I, S
+- [x] EVL-01 Evaluation library (metrics, calibration, uncertainty, tests) — I, S
+- [x] EVL-02 Run manifest writer and held-out test lock — I, S
+- [x] EVL-03 Pre-registration template `experiments/configs/eval_protocol.yaml` — I (a template; frozen by Phase 7)
+- [x] RUN-01 GPU lease, Ollama unload, two-stage headroom — I, S, R (REAL-VERIFIED:
+      `experiments/benchmarks/gpu_lease_live.json`, `passed: true`; the worker job and the
+      `train_mil.py` run both completed on `cuda:0` after the lease unloaded a loaded
+      `qwen2.5:7b-instruct-q4_K_M`; that 4.68 GB model was only partly GPU-resident on the
+      4 GB card, about 2.0 GiB in VRAM, and the pass rule does not require full residency)
+- [x] ADR-32..34 recorded in `docs/DECISIONS.md` (ADR-25 stays reserved for Phase 14)
+- [x] Suites green: wsi_ai 577 passed, 1 skipped · backend 153 passed · experiments 237 passed,
+      1 skipped · vitest 16 · Playwright 1 (see `AGENTS.md`)
+- [ ] Real labelled training and evaluation (L) remain BLOCKED until the cohort exists (Phases 6-7)
+- [ ] The privacy scan of `gpu_lease_live.json` is skipped until `wsi_ai.privacy` lands (06-01)
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 

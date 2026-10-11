@@ -538,11 +538,12 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 |-------------|-------|--------|
 | HYG-01, HYG-02, HYG-03 | Phase 4 | Complete |
 | SPK-01, SPK-02, SPK-03, SPK-04, SPK-05 | Phase 4 | Complete |
-| CV-01, CV-02, CV-03 | Phase 5 | Pending |
-| CTR-01, CTR-02, CTR-03, CTR-04 | Phase 5 | Pending |
-| TRN-01 | Phase 5 | Pending |
-| EVL-01, EVL-02, EVL-03 | Phase 5 | Pending |
-| RUN-01 | Phase 5 | Pending |
+| CV-01, CV-02, CV-03 | Phase 5 | Complete (I,S) |
+| CTR-01, CTR-02, CTR-03, CTR-04 | Phase 5 | Complete (I,S) |
+| TRN-01 | Phase 5 | Complete (I,S) |
+| EVL-01, EVL-02 | Phase 5 | Complete (I,S) |
+| EVL-03 | Phase 5 | Complete (I) |
+| RUN-01 | Phase 5 | Complete (I,S,R; REAL-VERIFIED in `experiments/benchmarks/gpu_lease_live.json`) |
 | DATA-01, DATA-02, DATA-03, DATA-04, DATA-05, DATA-06 | Phase 6 | Pending |
 | BAS-01, BAS-02, BAS-03, BAS-04 | Phase 7 | Pending |
 | ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 | Phase 8 | Pending |

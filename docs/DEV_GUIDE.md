@@ -1,6 +1,6 @@
 # Developer Guide
 
-> Verified commands as of 2026-09-23. Run from the repository root unless noted.
+> Verified commands as of 2026-09-23 (Phase 5 sections added 2026-10-12). Run from the repository root unless noted.
 
 ## Prerequisites
 
@@ -79,6 +79,88 @@ training/checkpoint required."
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
+
+### Paths and environment
+
+`wsi_ai` (workers, experiments, CLIs) resolves every directory through
+`wsi_ai.runtime.paths`. Each variable below is optional; when it is unset the
+default is rooted at the repository, never at the current working directory.
+
+| Variable | Default (repository-rooted) | Meaning |
+|----------|-----------------------------|---------|
+| `WSI_REPO_ROOT` | the checkout containing `src/ai/wsi_ai` and `experiments/` | Repository root override (rarely needed) |
+| `WSI_DATA_DIR` | `<repo>/data/raw` | Raw slide directory (the backend's name for it) |
+| `WSI_PROCESSED_DIR` | `<repo>/data/processed` | Manifests, feature caches, inference results |
+| `WSI_MODELS_DIR` | `<repo>/data/models/checkpoints` | Trusted checkpoint registry |
+| `WSI_ENCODER_WEIGHTS_DIR` | `<repo>/data/models/encoders` | Installed encoder weights |
+| `WSI_JOBS_DIR` | `<repo>/data/jobs` | Job store, worker logs and `gpu.lock` |
+| `WSI_EVAL_LOCKS_DIR` | `<repo>/data/eval_locks` | Held-out test locks |
+| `WSI_SPLITS_DIR` | `<repo>/data/splits` | `cv_split.json` files and cohort registries |
+| `WSI_EXPERIMENTS_RUNS_DIR` | `<repo>/experiments/runs` | Run directories (every run dir must sit directly inside it) |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server the GPU lease unloads models from (loopback only) |
+
+- **Absolute only.** After `~` expansion every `WSI_*` directory value read by
+  `wsi_ai` must be absolute. A relative value raises `PathConfigError`; a CLI
+  prints the message and exits 2. Nothing is ever resolved against the working
+  directory. CLI arguments (not environment values) may be relative and resolve
+  against the repository root.
+- **Backend launch directory.** The backend keeps its working-directory-relative
+  defaults, so start it from `src/backend` or export an absolute `WSI_JOBS_DIR`.
+  Otherwise the worker refuses the job with the error code `path_config`
+  (it would create a second `gpu.lock`).
+- **Probe.** `python -m wsi_ai.runtime.paths --json` prints every resolved path
+  (and the lock path), or exits 2 with the configuration error.
+
+```bash
+src/backend/.venv/bin/python -m wsi_ai.runtime.paths --json
+```
+
+### GPU arbitration
+
+Every GPU consumer (the analysis worker, `prepare_features.py`, `train_mil.py`
+and the feature benchmark) holds one machine-wide lease at `data/jobs/gpu.lock`
+(ADR-34). The order is: lease, unload Ollama models, check free VRAM before CUDA
+initialisation, check again after it. A busy or too-small GPU stops the run with
+`gpu_busy`; it never falls back to the CPU silently.
+
+```bash
+src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease status     # holder JSON, or {"held": false}
+src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease unload     # unload every loaded Ollama model
+src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease unload --host http://127.0.0.1:11434
+```
+
+The three GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
+`auto`; `off` with a non-CPU device is a configuration error),
+`--lease-wait-s SECONDS` (default 1800), `--ollama-host URL` (loopback only) and
+`--min-free-vram-gib GIB` (default 2.0, and 1.0 for `train_mil.py`).
+
+Exit codes shared by every CLI in the project:
+
+| Code | Meaning |
+|------|---------|
+| 0 | ok |
+| 2 | usage or configuration error |
+| 3 | integrity problem (for example the run directory already exists) |
+| 4 | held-out test access refused |
+| 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`) |
+| 6 | missing or misaligned features (stderr JSON with a count, never ids or paths) |
+
+The live check that verified this against a real Ollama model (RUN-01) is
+`experiments/benchmarks/gpu_lease_live_check.py`; see `experiments/README.md`.
+
+### Held-out test lock
+
+The held-out test set of a task is guarded by a lock keyed by the content hash of
+the test slide ids (`test_set_sha256`), stored at
+`data/eval_locks/<task_id>/<test_set_sha256>.json` (ADR-33). The read-only status
+command prints the access count:
+
+```bash
+src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --task-id <task_id> --test-set-sha256 <64-hex>
+src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split data/splits/<task_id>/cv_split.json
+```
+
+Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 
 ## Testing
 
@@ -211,6 +293,9 @@ cd src/backend
 | Job `failed` / `cuda_out_of_memory` | Batch too large for VRAM (after split retries) | Lower `WSI_AI_BATCH_SIZE`, use fp16, or `WSI_AI_DEVICE=cpu` |
 | Job `failed` / `device_unavailable` | `cuda` requested without a usable GPU | Use `auto` or `cpu` |
 | Job `failed` / `interrupted` | Backend restarted while the job ran | Submit again (cache/result reuse is automatic) |
+| Job `failed` / `gpu_busy`, CLI exit 5 | Another GPU consumer holds the lease, or too little VRAM is free | `gpu_lease status`; wait, or free the GPU and re-run |
+| Job `failed` / `path_config` | Relative `WSI_JOBS_DIR`, or the backend was started outside `src/backend` | Start from `src/backend` or export an absolute `WSI_JOBS_DIR` |
+| `train_mil.py` exit 4 | Held-out test access refused | See `experiments/README.md` (`--new-test-access --reason`) |
 | Worker details | — | `data/jobs/logs/<job_id>.log` |
 | `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package |
 | Playwright: no tiles | OSD renders to canvas | Test asserts network requests (see `global.css` notes) |
