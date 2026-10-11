@@ -21,6 +21,7 @@ from importlib import metadata
 from pathlib import Path
 
 from wsi_ai.evaluation.protocol import load_protocol, protocol_file_sha256
+from wsi_ai.runtime.filelock import FileLock, LockBusyError
 from wsi_ai.runtime.paths import (
     assert_no_absolute_paths,
     assert_run_dir_allowed,
@@ -302,9 +303,27 @@ def load_run_manifest(run_dir: Path) -> dict:
         raise RunManifestError("run_manifest.json is missing or not valid JSON") from exc
 
 
+_UPDATABLE_CORE_KEYS = frozenset({"status", "finished_at"})
+
+
 def update_run_manifest(run_dir: Path, **changes: object) -> Path:
-    """Merge *changes* into an existing manifest (same guards, atomic write)."""
-    payload = load_run_manifest(run_dir)
-    payload.update(changes)
-    assert_no_absolute_paths(payload, where="run_manifest")
-    return _atomic_write(assert_run_dir_allowed(Path(run_dir)), payload)
+    """Merge *changes* into an existing manifest (same guards, atomic, serialised write).
+
+    Only ``status`` and ``finished_at`` among the core keys may change; provenance fields
+    (``honesty_level``, ``test_access``, ``eval_protocol`` ...) are immutable after writing.
+    """
+    forbidden = sorted((set(changes) & _CORE_KEYS) - _UPDATABLE_CORE_KEYS)
+    if forbidden:
+        raise RunManifestError("cannot update core provenance keys: " + ", ".join(forbidden))
+    run_path = assert_run_dir_allowed(Path(run_dir))
+    try:
+        lock = FileLock(run_path / (MANIFEST_FILENAME + ".lock")).acquire(timeout_s=30)
+    except (OSError, LockBusyError) as exc:
+        raise RunManifestError("could not lock run_manifest.json for update") from exc
+    try:
+        payload = load_run_manifest(run_path)
+        payload.update(changes)
+        assert_no_absolute_paths(payload, where="run_manifest")
+        return _atomic_write(run_path, payload)
+    finally:
+        lock.release()

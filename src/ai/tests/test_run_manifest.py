@@ -152,3 +152,15 @@ def test_argv_flag_equals_absolute_path_reduced(monkeypatch: pytest.MonkeyPatch)
     payload = json.loads(_write("r_argv_eq").read_text())
     assert payload["command"]["argv"] == ["--config=experiments/configs/train_abmil.yaml", "--out=x"]
     assert "alice" not in json.dumps(payload)
+
+
+def test_update_refuses_core_provenance_keys() -> None:
+    path = _write("r_up_guard")
+    run_dir = path.parent
+    with pytest.raises(RunManifestError):
+        update_run_manifest(run_dir, honesty_level="REAL-VERIFIED")
+    with pytest.raises(RunManifestError):
+        update_run_manifest(run_dir, test_access_count=0)
+    update_run_manifest(run_dir, status="failed", note_extra="ok")
+    loaded = load_run_manifest(run_dir)
+    assert loaded["status"] == "failed" and loaded["note_extra"] == "ok"
