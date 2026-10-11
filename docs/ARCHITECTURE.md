@@ -1,6 +1,7 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis)
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts
 
-> Verified against source as of 2026-09-23. Rationale: `docs/DECISIONS.md`.
+> Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
+> state were added on 2026-10-12. Rationale: `docs/DECISIONS.md`.
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -71,12 +72,25 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `models/abmil.py` | yes | Gated-attention ABMIL, exact chunked pooling |
 | `models/checkpoint.py` | lazy | Checkpoint contract, compatibility checks, safe save/load |
 | `models/model_registry.py` | lazy | Trusted registry listing/loading by `model_id` |
+| `models/factory.py` | lazy | Architecture registry, `build_model` (ADR-32) |
 | `tasks/*` | no | `TaskConfig`, labeled CSV validation, leakage-free splits |
-| `training/*` | yes | Bag datasets from caches, training with validation selection |
-| `evaluation/metrics.py` | no | Accuracy, macro-F1, confusion matrix, per-class P/R/F1/AUROC |
+| `tasks/splits.py` | no | Single splits plus repeated site/patient CV: `CVConfig`, `make_cv_split`, `SITE_CV_5X3`, `cv-split/1.0` reader/writer (ADR-33) |
+| `training/*` | yes | Bag datasets from caches (multi-part bags), training with validation selection |
+| `training/runner.py` | yes | `run_training` seam under `experiments/train_mil.py` (ADR-32, ADR-34) |
+| `evaluation/metrics.py` | no | Accuracy, macro-F1, balanced accuracy, confusion matrix, per-class P/R/F1/AUROC |
+| `evaluation/calibration.py` | no | ECE, reliability bins and temperature scaling |
+| `evaluation/uncertainty.py` | no | Wilson interval and the patient-cluster stratified bootstrap |
+| `evaluation/stats.py` | no | The single implementation of intervals and paired tests (R-36) |
+| `evaluation/protocol.py` | no | `eval-protocol/1.0` loader and validator, fails closed on a template |
+| `evaluation/run_manifest.py` | no | `run-manifest/1.0` writer and snapshots, five honesty levels |
+| `evaluation/test_lock.py` | no | Content-keyed held-out test lock and `status` CLI (ADR-33) |
 | `inference/results.py` | no | `inference_id`, result storage/lookup |
 | `inference/predictor.py`, `pipeline.py` | yes | Full-bag prediction; end-to-end slide inference |
-| `runtime/device.py` | yes | auto/cpu/cuda policy, precision, OOM detection |
+| `runtime/device.py` | yes | auto/cpu/cuda policy, precision, OOM detection, post-init VRAM headroom check |
+| `runtime/paths.py` | no | Repo-rooted paths and the absolute-only `WSI_*` policy; `--json` probe (ADR-34) |
+| `runtime/filelock.py` | no | `FileLock` (flock with O_EXCL fallback) and `pid_alive` |
+| `runtime/gpu_lease.py` | no | `GpuLease`, Ollama unload, pre-init headroom, `status`/`unload` CLI (ADR-34) |
+| `runtime/gpu_session.py` | CLI | `gpu_session` order (lease, unload, headroom), shared lease flags, exit code 5 |
 | `workers/job_store.py` | no | SQLite job state machine |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
 
@@ -150,8 +164,25 @@ data/processed/<slide_id>/
 data/models/encoders/<encoder_id>/<weights file>          installed encoder weights
 data/models/checkpoints/<model_id>/checkpoint.json, model_weights.pt   trusted registry
 data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker logs
+data/jobs/gpu.lock, gpu.lock.json                         GPU lease (flock) and holder sidecar
+data/eval_locks/<task_id>/<test_set_sha256>.json          held-out test lock (+ .lock while written)
+data/splits/                                              cv_split.json files and cohort registries (git-ignored)
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
+experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo-relative paths only)
+experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access
 ```
+
+Phase 5 state notes:
+
+- `gpu.lock` is the one machine-wide GPU lease. The worker, `prepare_features.py`,
+  `train_mil.py` and the feature benchmark all take it through `gpu_session`
+  (ADR-34). `python -m wsi_ai.runtime.gpu_lease status` reads the sidecar.
+- The test-lock file is keyed by the content of the test set
+  (`test_set_sha256`), never by a split file hash (ADR-33). `python -m
+  wsi_ai.evaluation.test_lock status` reads the access count.
+- Locations of `data/jobs`, `data/eval_locks`, `data/splits` and
+  `experiments/runs` are resolved by `wsi_ai.runtime.paths`; the `WSI_*`
+  overrides must be absolute (see `docs/DEV_GUIDE.md`, "Paths and environment").
 
 - Only `data/raw/README.txt` is tracked under `data/`; everything else is
   local-only (ADR-26). Feasibility-spike artifacts live under `data/spikes/`
@@ -177,7 +208,9 @@ experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
   the dispatcher stops, running workers are terminated (jobs → failed), handles close.
 - Worker process: lazily opens OpenSlide per process (DataLoader workers too),
   loads the encoder once per job, releases CUDA memory, exits.
-- One GPU job at a time by default (`WSI_AI_MAX_CONCURRENT_JOBS=1`).
+- One GPU job at a time by default (`WSI_AI_MAX_CONCURRENT_JOBS=1`), and a
+  machine-wide GPU lease (`data/jobs/gpu.lock`) so the worker and the CLIs never
+  share the card with each other or with a loaded Ollama model (ADR-34).
 
 ## Cache strategy
 

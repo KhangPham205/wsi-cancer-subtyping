@@ -847,6 +847,175 @@ more pages than the fixture.
 
 ---
 
+## Decisions for milestone v1.0 (Phase 5)
+
+Phase 5 turns research decisions R-41 (the training and evaluation contracts),
+R-42 (one path module and one environment policy) and R-43 (no internal IDs in
+committed artifacts) into code. ADR-25 stays reserved for Phase 14, so these
+three take the next free numbers after Phase 4's ADR-31.
+
+## ADR-32: Checkpoint contract 1.1, model factory and extraction-grouped multi-part bags
+
+**Status:** Accepted (Phase 5)
+
+**Decision:** The checkpoint writer's `format_version` is now `1.1`
+(`SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")`). A 1.1 contract promotes
+`encoders[]` (one entry per feature part: `role`, the four identity keys,
+`embedding_dim`, `license`), adds `feature_composition =
+"concat_in_encoder_order"` and an optional `calibration` block (temperature
+only; `fitted_on` must name a validation-side source, never the test set). The
+legacy `encoder` field stays and must equal `encoders[0]` on the four identity
+keys, so every Phase 3 reader keeps working; a 1.0 file is serialised with
+exactly the Phase 3 key set and rejects `encoders` or `calibration`. Old code
+reads a 1.1 file as `invalid` ("Unsupported checkpoint format_version"), which
+is the accepted safe failure. `models/factory.py` holds an `ARCHITECTURES`
+registry (`register_architecture`, `supported_architectures`, `build_model`);
+`load_checkpoint` builds through it and torch is imported only inside
+`build_model`. Bags are grouped by extraction: `BagRecord.parts` holds one
+`BagPart` per selector, all taken from the same `(extraction_id,
+manifest_fingerprint)` group, and `check_features_compatibility` /
+`cross_part_problems` require identical slide, slide version, extraction,
+manifest fingerprint and patch count across parts. The bag key is
+`bag_feature_key(ids)`: one id returns itself, several are joined with `+` in
+contract order and never sorted. `compute_inference_id` keeps its formula and
+`INFERENCE_PIPELINE_VERSION` stays `1.0.0`. `run_slide_inference` refuses a
+contract with two or more encoders (`incompatible_model`) until Phase 9.
+Regression pins guard the identities that must not move: preprocessing
+fingerprint `527fffca099d25b1`, feature id `feat_4f087f39734f8c14` for the
+CMU-1 identity, and inference id `inf_ec4db68eb1718257` for the pinned
+contract. A single-part bag is byte-identical to Phase 3.
+
+**Rationale:** Phases 8 and 9 need several encoders per model, and a promoted
+list in the contract is the one place every consumer can read it from. Grouping
+parts by extraction stops a model from silently mixing patches of different
+extractions of one slide; the contract-order key keeps the identity of a bag
+stable and honest about order, since concatenation order is part of what the
+model learned. Keeping the legacy `encoder` mirror and the 1.0 serialisation
+means no existing cache id, inference id or reader changes.
+
+**Trade-off:** A 1.1 checkpoint is unreadable by pre-Phase 5 code. Multi-encoder
+inference is deliberately refused in the pipeline until Phase 9, so a
+multi-encoder model can be trained and checked but not served. `abmil` accepts
+any N >= 1 parts by plain concatenation; architecture-specific rules belong to
+the architecture that needs them.
+
+**Revisit if:** Phase 9 adds `dual_path_abmil` or lifts the multi-encoder
+refusal (it bumps `INFERENCE_PIPELINE_VERSION` once and updates the inference
+pin in the same commit), or a second calibration method is needed.
+
+---
+
+## ADR-33: Repeated site/patient CV, content-keyed test lock, run manifest and pre-registration
+
+**Status:** Accepted (Phase 5)
+
+**Decision:** One call, `make_cv_split(full_dataset, SITE_CV_5X3)`, derives
+everything a protocol needs: the 15 outer folds (5 folds x 3 repeats), their
+inner patient-grouped early-stopping splits, the refit split and the test set.
+Folds come either from a first-class `fold` column through
+`site_preserved_kfold` or from a seeded assignment (repeat seed `seed + r`, unit
+seed `seed + 100*r + k`); every split passes always-on leakage checks and class
+coverage rules. The patient-grouped sensitivity configuration
+(`PATIENT_SENSITIVITY_CV_5X3`) is a second explicit constant that reuses the
+same test ids. `cv-split/1.0` is serialised only by `cv_split_canonical_bytes`
+(sorted keys, no timestamps, no raw patient ids), written atomically by
+`write_cv_split` with a `.sha256` sidecar, and read only by `load_cv_split`.
+The held-out set is identified by `test_set_sha256` (the hash of the sorted
+test slide ids), and that content hash is the only key of the test lock at
+`<eval_locks_dir>/<task_id>/<test_set_sha256>.json`; the file hash of a split
+is provenance only, so regenerating a split can never reset the counter. The
+lock follows test-once rules: an already accepted subject is an idempotent
+grant, the first access of a real-trained subject needs explicit confirmation,
+and any further new subject is refused unless the caller passes
+`--new-test-access` with a reason of at least ten non-space characters
+(exit 4). Every read-modify-write holds a file lock and replaces the file
+atomically. Every run writes `run-manifest/1.0` (git state, command with paths
+reduced to repo-relative form, config and protocol hashes, data and split
+identity, models, encoders, seeds, hardware and software snapshots, GPU lease
+summary, test access, honesty level from the fixed five-level vocabulary), and
+the manifest refuses any absolute path. `experiments/configs/eval_protocol.yaml`
+is committed as a template (`status: template`); `load_protocol` fails closed on
+a template unless `require_frozen=False`, and Phase 7 fills the values and
+freezes it before the pilot.
+
+**Rationale:** Keying the lock by test-set content, not by a file, makes the
+count a property of the data a reader can reproduce. One constructor and one
+serialiser remove the chance that Phases 7, 9 and 16 each build a slightly
+different split or hash. Hashing the protocol into every run manifest makes a
+post-hoc change of the pre-registered analysis visible.
+
+**Trade-off:** Re-training, even with the same seed, produces a new checkpoint
+sha and therefore a new lock subject; a second evaluation of the held-out set
+then needs the explicit new-access flag and a reason. The test set is part of
+the split file (Phase 16 reads it), so the file is never copied into a run
+directory. The protocol template carries `null` values until Phase 7, so nothing
+can run a frozen protocol before then.
+
+**Revisit if:** a protocol needs another grouping or fold geometry (add a new
+named constant, never an in-place edit), the lock needs to span more than one
+host, or the cv-split schema needs a field that changes the canonical bytes
+(bump `cv-split/2.0`).
+
+---
+
+## ADR-34: GPU arbitration and repo-rooted paths
+
+**Status:** Accepted (Phase 5; implements R-42 and RUN-01)
+
+**Decision:** Every GPU consumer holds one machine-wide lease. `GpuLease` is an
+exclusive `flock` on `data/jobs/gpu.lock` plus an atomically written sidecar
+`gpu.lock.json` naming the holder (`gpu-lease-holder/1`: kind, id, pid,
+purpose, times, progress). The kernel releases the lock when the process dies;
+a stale sidecar is ignored because the holder must be a live pid with matching
+start ticks, and `read_holder` never probes the lock. `gpu_session` fixes the
+order for the worker and the three GPU CLIs: acquire the lease, unload Ollama
+models (`GET /api/ps`, then `POST /api/generate` with `keep_alive: 0`, then poll;
+never a pull, ADR-28), check VRAM headroom before CUDA initialisation through
+`nvidia-smi` (needs free >= required + a 512 MiB context reserve), set a
+headroom policy, and after CUDA initialisation check again with
+`torch.cuda.mem_get_info`. A shortage is `GpuBusyError` with one of four
+reasons (`lease_timeout`, `ollama_unload_timeout`, `insufficient_vram`,
+`insufficient_vram_post_init`); there is never a silent CPU fallback. Paths come
+from `wsi_ai.runtime.paths`: every `WSI_*` directory value must be absolute
+after `expanduser()` (a relative value raises `PathConfigError`, CLI exit 2) and
+an unset value falls back to the repo-root default, never the working
+directory. The worker adds a jobs-directory guard (D-49): if `WSI_JOBS_DIR` is
+unset, the job database's directory must equal the repo default, otherwise the
+job fails with `path_config`, so a backend started from another directory can
+never create a second lock. The CLIs share one exit-code table: 0 ok, 2
+usage or config, 3 integrity, 4 test access refused, 5 `gpu_busy`, 6 missing or
+misaligned features. Code 5 always comes with stderr JSON `{"error":
+"gpu_busy", "reason", "message"}`; Phase 16's earlier 75 is retired. RUN-01 was
+verified live on 2026-10-11 (`experiments/benchmarks/gpu_lease_live.json`,
+`gpu-lease-live/1.0`, `passed: true`, REAL-VERIFIED): with
+`qwen2.5:7b-instruct-q4_K_M` resident in Ollama, both the worker
+feature-extraction job and the CLI training run completed on `cuda:0` after the
+lease unloaded the model.
+
+**Rationale:** A 4 GB laptop GPU cannot hold an LLM and an encoder at once, and
+two GPU processes that start together would otherwise fail or fall back to the
+CPU without anyone noticing. A pre-init query creates no CUDA context, so it
+can refuse early; the post-init check closes the case where `nvidia-smi` is
+missing. One path module and one environment policy mean the backend, the
+worker and the CLIs agree on where `gpu.lock` lives. One exit-code table lets a
+script tell a busy GPU from a bad config from missing features.
+
+**Trade-off:** `flock` semantics depend on the lock volume; the live check
+verified two-process exclusion on the repository's volume, but a network
+filesystem would need a re-check. Ollama models of other applications are
+unloaded too and named in a warning. The live check used the Phase 4 default
+model, which is only partly GPU-resident on this card (about 2.0 GiB of its
+4.68 GB in VRAM, measured), and its pass rule does not require full residency.
+The backend `Settings` keep their working-directory-relative defaults for
+compatibility, so a mis-launched backend is stopped at the worker, not at
+startup.
+
+**Revisit if:** the project moves to multi-GPU or multi-user operation, the lock
+directory moves to a filesystem without `flock`, Phase 14 changes how the API
+yields the lease, or a larger GPU makes the unload step unnecessary.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
