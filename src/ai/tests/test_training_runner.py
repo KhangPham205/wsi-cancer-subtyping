@@ -245,6 +245,39 @@ def test_training_meta_cv_merged_and_validated(tmp_path):
     assert not (bad / "checkpoint").exists()
 
 
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "val_name_with_other_ids",    # CR-02: eval_sets["val"] replaced the selection set
+        "train_name_with_other_ids",  # CR-02: eval_sets["train"] replaced the training set
+        "train_val_overlap",
+        "eval_overlaps_train",
+    ],
+)
+def test_run_training_refuses_leaky_set_layouts(tmp_path, layout):
+    task, ds, processed, ids = build_world(tmp_path)
+    ctx = make_ctx(task, ds, processed, [selector("enc_a")])
+    train, val, test = list(ids[TRAIN]), list(ids[VAL]), list(ids[TEST])
+    kwargs = {
+        "val_name_with_other_ids": {"train_ids": train, "val_ids": val, "eval_sets": {"val": test}},
+        "train_name_with_other_ids": {"train_ids": train, "val_ids": val, "eval_sets": {"train": val}},
+        "train_val_overlap": {"train_ids": train, "val_ids": val + train[:1], "eval_sets": {}},
+        "eval_overlaps_train": {"train_ids": train, "val_ids": val, "eval_sets": {"outer": test + train[:2]}},
+    }[layout]
+    with pytest.raises(ValueError) as ei:
+        run_training(ctx, out_dir=tmp_path / "run", model_id="seam_model", log=lambda s: None, **kwargs)
+    assert not any(sid in str(ei.value) for sid in ids)
+    assert not (tmp_path / "run").exists()
+
+
+def test_run_training_accepts_named_copies_and_disjoint_eval_sets(tmp_path):
+    # Phase 7 shape: inner_val is a copy of val_ids, outer_val is disjoint from both.
+    task, ds, processed, ids = build_world(tmp_path)
+    ctx = make_ctx(task, ds, processed, [selector("enc_a")])
+    out = _run(ctx, ids, tmp_path, eval_sets={"train": ids[TRAIN], "inner_val": ids[VAL], "outer_val": ids[TEST]})
+    assert set(out.report["metrics"]) >= {"train", "inner_val", "outer_val"}
+
+
 def test_missing_features_message_kept(tmp_path):
     from wsi_ai.training.runner import MissingFeaturesError
 

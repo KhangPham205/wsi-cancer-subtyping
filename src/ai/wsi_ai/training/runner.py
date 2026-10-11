@@ -165,6 +165,27 @@ def _roles(ctx: TrainingContext, n_parts: int) -> list[str]:
     return ["primary"] if n_parts == 1 else [f"part{k}" for k in range(n_parts)]
 
 
+def _check_sets(train_ids: Sequence[str], val_ids: Sequence[str], eval_sets: Mapping[str, Sequence[str]]) -> None:
+    """Refuse set layouts that would train or select on evaluation data (05-REVIEW CR-02, WR-02).
+
+    ``eval_sets["train"]`` / ``eval_sets["val"]`` must be the training / selection ids; train and
+    val must be disjoint; any other eval set is either an exact copy of train or val (e.g. Phase 7's
+    ``inner_val``) or disjoint from both. Messages carry counts and set names, never slide ids.
+    """
+    train, val = set(train_ids), set(val_ids)
+    for name, ref in (("train", train), ("val", val)):
+        if name in eval_sets and set(eval_sets[name]) != ref:
+            raise ValueError(f"eval_sets['{name}'] must equal {name}_ids; pass other ids under another name.")
+    if overlap := len(train & val):
+        raise ValueError(f"train_ids and val_ids share {overlap} slide(s).")
+    for name, ids in eval_sets.items():
+        ids_set = set(ids)
+        if ids_set in (train, val):
+            continue
+        if overlap := len(ids_set & (train | val)):
+            raise ValueError(f"eval_sets['{name}'] shares {overlap} slide(s) with train_ids/val_ids.")
+
+
 # --------------------------------------------------------------------------- #
 # run_training
 # --------------------------------------------------------------------------- #
@@ -185,6 +206,7 @@ def run_training(
     if ctx.missing_features not in MISSING_FEATURES_MODES:
         raise ValueError(f"missing_features must be one of {list(MISSING_FEATURES_MODES)}.")
     task = ctx.task
+    _check_sets(train_ids, val_ids, eval_sets)
 
     # ---- resolve bags for every set --------------------------------------------------
     sets: dict[str, Sequence[str]] = {"train": train_ids, "val": val_ids, **dict(eval_sets)}
