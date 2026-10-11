@@ -40,9 +40,9 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      119 passed (incl. 13 real-SVS: Phase 1/2/3; 29 repo-hygiene)
+src/backend/tests/      127 passed (incl. real-SVS tests and 29 repo-hygiene)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
-src/ai/tests/           207 passed
+src/ai/tests/           234 passed
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
@@ -74,9 +74,9 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 119 passed
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 207 passed
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 60 passed
+cd src/backend && .venv/bin/python -m pytest              # 127 passed
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 234 passed
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 212 passed
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 16 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend

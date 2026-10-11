@@ -119,17 +119,19 @@ Plan: `.planning/phases/04-feasibility-spikes-repo-hygiene/`. Legend as in Phase
 (**I** implemented · **S** synthetic tests · **R** real-hardware measurement).
 
 - [x] HYG-01 `data/` git boundary (`/data/*` block, anchored `/lib/`) + `test_repo_hygiene.py` — I, S (04-01)
-- [ ] HYG-02 MPP tolerance and explicit patch-count limits — I, S, R (04-02)
+- [x] HYG-02 MPP tolerance and explicit patch-count limits — I, S, R (04-02; R = real CMU-1 identity gate; the tolerance path itself was not run on a real 20x slide, no role C)
 - [x] HYG-03 No filesystem path in Phase 2 JSON responses (extract, health) — I, S (04-01)
 - [x] Spike framework `experiments/spikes/spikelib.py` + benchmark JSON guard — I, S (04-01)
-- [ ] SPK-01 Qwen2.5-7B runtime — R (04-03)
-- [ ] SPK-02 bge-m3 embedder + qdrant `:memory:` — R (04-03)
-- [ ] SPK-03 timm encoders on torch 2.14 — R (04-03)
-- [ ] SPK-04 GDC download and J2K decode — R (04-04)
-- [ ] SPK-05 WeasyPrint 70 Vietnamese PDF — R (04-04)
+- [x] SPK-01 Qwen2.5-7B runtime — R (04-03; verdict fallback on the swap criterion only, D2 kept by the user, swap risk open)
+- [x] SPK-02 bge-m3 embedder + qdrant `:memory:` — R (04-03; go)
+- [x] SPK-03 timm encoders on torch 2.14 — R (04-04; go, fp16 for both)
+- [x] SPK-04 GDC download and J2K decode — R (04-04; direct API, low throughput, J2K usable)
+- [x] SPK-05 WeasyPrint 70 Vietnamese PDF — R (04-04; go)
 - [x] ADR-26 Repository data boundary and benchmark JSON policy — Accepted (04-01)
-- [ ] ADR-27 MPP tolerance and patch-count limits (04-02)
-- [ ] ADR-28..31 spike go/fallback decisions — drafts until the user accepts them
+- [x] ADR-27 MPP tolerance and patch-count limits — Accepted (04-02)
+- [x] ADR-28..31 spike go/fallback decisions — accepted by the user 2026-10-11 (ADR-29 amended: D2 kept, swap risk open)
+- [x] Estimates ledger `experiments/benchmarks/estimates_ledger.json` and `docs/phase4-report.md` (04-04)
+- [ ] Before Phase 13 sets its LLMSpec pins: re-measure SPK-01 in a quieter window (ADR-29 open risk)
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 
