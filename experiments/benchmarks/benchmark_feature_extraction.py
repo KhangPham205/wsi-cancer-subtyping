@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -38,6 +40,14 @@ from wsi_ai.features.patch_dataset import ManifestPatchDataset
 from wsi_ai.imaging.patch_manifest import load_patch_manifest
 from wsi_ai.models.abmil import ABMIL, ABMILConfig
 from wsi_ai.runtime.device import release_cuda_memory, resolve_device, resolve_precision
+from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError
+from wsi_ai.runtime.gpu_session import (
+    GPU_BUSY_EXIT_CODE,
+    add_gpu_lease_arguments,
+    gpu_session,
+    validate_lease_mode,
+)
+from wsi_ai.runtime.paths import gpu_lock_path, repo_root, resolved_paths_summary
 from wsi_ai.slide_identity import slide_file_version
 
 
@@ -88,7 +98,7 @@ def encode_throughput(slide, manifest, weights_dir, device, precision, batch_siz
     return out
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--slide", required=True, type=Path)
     ap.add_argument("--manifest", required=True, type=Path, help="Phase 2 extraction directory")
@@ -96,10 +106,43 @@ def main() -> int:
     ap.add_argument("--processed-dir", type=Path, default=None)
     ap.add_argument("--subset", type=int, default=768, help="patches per throughput configuration")
     ap.add_argument("--cpu-subset", type=int, default=128)
-    ap.add_argument("--output", type=Path, default=Path("perf_results/phase3_feature_extraction.json"))
+    ap.add_argument("--output", type=Path,
+                    default=repo_root() / "perf_results" / "phase3_feature_extraction.json")
     ap.add_argument("--skip-full", action="store_true", help="skip the full cold extraction")
-    args = ap.parse_args()
+    ap.add_argument("--device", default="auto",
+                    help="device class used for the GPU lease decision only (the benchmark measures "
+                         "cuda and cpu configurations itself)")
+    add_gpu_lease_arguments(ap, default_min_free_gib=2.0)
+    ap.set_defaults(gpu_lease="on")
+    return ap
 
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        validate_lease_mode(args.gpu_lease, args.device)  # before any CUDA call (R-26)
+    except GpuLeaseConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        with gpu_session(
+            device=args.device, mode=args.gpu_lease, holder_kind="cli",
+            holder_id=f"benchmark:{os.getpid()}", purpose="benchmark", wait_s=args.lease_wait_s,
+            ollama_host=args.ollama_host, min_free_bytes=int(args.min_free_vram_gib * 1024**3),
+        ) as session:
+            code = _run(args)
+    except GpuBusyError as exc:  # never fall back to CPU (D-46, XR-12)
+        print(json.dumps({"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}), file=sys.stderr)
+        return GPU_BUSY_EXIT_CODE
+    print(json.dumps({
+        "gpu_session": session.summary(),
+        "resolved_paths": resolved_paths_summary(output=args.output, weights_dir=args.weights_dir,
+                                                 gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    return code
+
+
+def _run(args: argparse.Namespace) -> int:
     manifest = load_patch_manifest(args.manifest)
     from wsi_ai.features.encoder_specs import get_encoder_spec
 
@@ -190,4 +233,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
