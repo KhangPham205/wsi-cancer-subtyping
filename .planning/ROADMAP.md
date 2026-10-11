@@ -135,14 +135,14 @@ claims)
      SUMMARY.md either has a measurement or is explicitly left for a later pilot.
   4. All existing suites stay green (wsi_ai 207, backend 88, experiments 4, vitest 16,
      Playwright 1), with new tests added.
-**Plans**: 1/4 plans executed
+**Plans**: 3/4 plans executed
 
 Plans:
 - [x] 04-01: Repo hygiene — `.gitignore` (`data/*`), the `lib/` rule scope, the `output_dir` leak,
   a data-listing test
 - [x] 04-02: MPP tolerance and candidate-cap error in patch extraction, with regression tests
   pinning the existing IDs
-- [ ] 04-03: LLM + embedder + qdrant spikes (SPK-01, SPK-02) → benchmark JSON + ADR draft
+- [x] 04-03: LLM + embedder + qdrant spikes (SPK-01, SPK-02) → benchmark JSON + ADR draft
 - [ ] 04-04: Encoder, GDC and PDF spikes (SPK-03, SPK-04, SPK-05) → benchmark JSON
 
 ### Phase 5: Training & evaluation contracts
@@ -524,7 +524,7 @@ Plans:
 | 1. WSI Viewer | v0.3 | — | Complete | 2026-09-20 |
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
-| 4. Feasibility spikes & repo hygiene | v1.0 | 2/4 | In Progress | - |
+| 4. Feasibility spikes & repo hygiene | v1.0 | 3/4 | In Progress | - |
 | 5. Training & evaluation contracts | v1.0 | 0/4 | Not started | - |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |

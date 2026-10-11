@@ -28,7 +28,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Feasibility spikes (SPK) — Phase 4
 
-- [ ] **SPK-01** (R): The Qwen2.5-7B-Instruct Q4_K_M runtime is measured on this machine. The
+- [x] **SPK-01** (R): The Qwen2.5-7B-Instruct Q4_K_M runtime is measured on this machine. The
   measurements cover:
   - digest pin, TTFT, prefill and decode tok/s, `size_vram` / layer split, and RSS at `num_ctx`
     4096 and 8192;
@@ -38,7 +38,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
   Results are written to `experiments/benchmarks/llm_runtime.json`, and a go/fallback decision
   (R-15) is recorded as an ADR.
-- [ ] **SPK-02** (R): bge-m3 served through Ollama `/api/embed` is measured: cold and warm CPU
+- [x] **SPK-02** (R): bge-m3 served through Ollama `/api/embed` is measured: cold and warm CPU
   latency, whether `num_gpu:0` is honoured, and co-residency with Qwen (`/api/ps`). The cosine
   between batched and single embeddings is also measured. qdrant-client `:memory:` hydration and
   `query_points` latency are measured for 2k × 1024 points.
