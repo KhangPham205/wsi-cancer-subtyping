@@ -203,7 +203,7 @@ EVL-03, RUN-01
   4. A second test-set access with a new checkpoint is refused without `--new-test-access
      --reason`. A GPU worker job started while an Ollama model is loaded unloads it, or fails with
      `gpu_busy`, and never falls back to CPU silently.
-**Plans**: 16/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
+**Plans**: 17/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
 keep their CONTEXT identity, 05-04 alone creates `runtime/paths.py`)
 
 Plans (wave in brackets):
@@ -232,7 +232,7 @@ Plans (wave in brackets):
 - [x] 05-03-PLAN.md [4] — `train_mil.py` on the contracts: lease, test gate, run manifest, exit codes (TRN-01; XR-12)
 - [x] 05-11-PLAN.md [4] — lease wiring for `prepare_features` / benchmark + `gpu_lease_live_check.py` (RUN-01; R-43)
 - [x] 05-16-PLAN.md [5] — user-approved RUN-01 live check → `gpu_lease_live.json` (RUN-01 R)
-- [ ] 05-17-PLAN.md [6] — docs, three ADRs, measured test counts, traceability at achieved levels
+- [x] 05-17-PLAN.md [6] — docs, three ADRs, measured test counts, traceability at achieved levels
 
 Consumer plan-ID map: "05-04" in later contexts means paths/filelock/isolation only; GpuLease/unload → 05-09,
 gpu_session/worker wiring → 05-10, stats/Wilson → 05-13, calibration → 05-12, run manifest/protocol → 05-14,
@@ -681,7 +681,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
-| 5. Training & evaluation contracts | v1.0 | 16/17 | In Progress|  |
+| 5. Training & evaluation contracts | v1.0 | 17/17 | In Progress|  |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |

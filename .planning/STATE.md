@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
 status: executing
-stopped_at: Completed 05-16-PLAN.md
-last_updated: "2026-10-11T19:21:12.924Z"
+stopped_at: Completed 05-17-PLAN.md
+last_updated: "2026-10-11T19:47:22.543Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 05 execution started
-state_head: 56c2160b8fcb0b3cab175258fb509b173c99636d
+state_head: ce1e4d2175acd6627ed3c8ae67158c54fec4be6e
 progress:
   total_phases: 15
   completed_phases: 1
   total_plans: 21
-  completed_plans: 20
+  completed_plans: 21
   percent: 7
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 16 of 17 complete (remaining: 05-16 live RUN-01 check, 05-17 docs closure)
+Plan: 17 of 17 complete (remaining: 05-16 live RUN-01 check, 05-17 docs closure)
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 05 execution started
 
@@ -74,6 +74,7 @@ Progress: [█░░░░░░░░░] 7% of executable plans (19 of 21: Pha
 | Phase 05 P11 | see SUMMARY | 3 tasks | 5 files |
 | Phase 05 P03 | see SUMMARY | 3 tasks | 3 files |
 | Phase 05 P16 | 3 min | 3 tasks | 1 files |
+| Phase 05 P17 | 25 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -113,6 +114,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 05]: 2026-10-11 CR-01 fix: class weights are applied per bag (`trainer.bag_loss`, w_y·CE); val loss is the weighted mean. The Phase 3 pinned history equalled class_weighting=none, i.e. Phase 3 never applied weights; it now pins "none" and a second pin covers the weighted default
 - [Phase 05]: 2026-10-11 CR-02/WR-02 fix: `run_training` refuses eval_sets["train"|"val"] that differ from train_ids/val_ids, train∩val, and eval sets that partially overlap train/val (exact copies such as Phase 7 inner_val allowed)
 - [Phase 05]: 05-16: RUN-01 reached I+S+R (REAL-VERIFIED) with qwen2.5:7b-instruct-q4_K_M; both scenarios completed_cuda on cuda:0 and the model was unloaded — Live check passed; evidence committed at experiments/benchmarks/gpu_lease_live.json
+- [Phase 05]: 05-17: Phase 5 ADRs take numbers ADR-32..34 (highest existing was ADR-31; ADR-25 stays reserved for Phase 14) — SF-8: numbers are taken at landing
+- [Phase 05]: 05-17: RUN-01 recorded at I,S,R (REAL-VERIFIED) from the committed gpu_lease_live.json; all other Phase 5 requirements at I,S (EVL-03 at I), nothing rounded up — Honesty prohibition; level derived from committed evidence
 
 ### Pending Todos
 
@@ -147,9 +150,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 05-16-PLAN.md
+**Stopped at:** Completed 05-17-PLAN.md
 
-Last session: 2026-10-11T19:21:12.891Z
+Last session: 2026-10-11T19:47:22.494Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
