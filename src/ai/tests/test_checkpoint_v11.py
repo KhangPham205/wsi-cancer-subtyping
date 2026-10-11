@@ -408,3 +408,12 @@ def test_validate_returns_errors_for_malformed_json_values(tmp_path):
     (tmp_path / CHECKPOINT_JSON).write_text(json.dumps(literal))
     with pytest.raises(CheckpointError):
         read_contract(tmp_path)
+
+
+@pytest.mark.parametrize("fitted_on", ["test", "Test_Set", "heldout_test"])
+def test_calibration_fitted_on_test_rejected(fitted_on):
+    contract = make_contract()
+    contract.calibration = {"method": "temperature", "temperature": 1.0, "fitted_on": fitted_on}
+    assert any("fitted_on" in e for e in contract.validate())
+    contract.calibration = {"method": "temperature", "temperature": 1.0, "fitted_on": "pooled_oof_logits"}
+    assert contract.validate() == []

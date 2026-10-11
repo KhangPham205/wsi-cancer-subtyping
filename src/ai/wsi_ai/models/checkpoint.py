@@ -496,6 +496,8 @@ def _validate_calibration(calibration: Any) -> list[str]:
     fitted_on = calibration.get("fitted_on")
     if not (isinstance(fitted_on, str) and fitted_on):
         errors.append("calibration.fitted_on must be a non-empty string.")
+    elif "test" in fitted_on.lower():
+        errors.append("calibration.fitted_on must not name a test set (T is never fitted on test data).")
     return errors
 
 
