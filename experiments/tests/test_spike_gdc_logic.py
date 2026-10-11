@@ -42,12 +42,23 @@ JPEG_DESC = (
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    """Any real network entry point fails the test; MockTransport needs none."""
+    """Any real internet socket or name lookup fails the test; MockTransport needs none.
+
+    AF_UNIX sockets stay allowed: torch DataLoader workers pass tensors over them
+    (a blanket ``socket.socket`` patch would hang the report read-rate test).
+    """
+    real_socket = socket.socket
+
+    class _NoInet(real_socket):  # type: ignore[misc,valid-type]
+        def __init__(self, family=-1, *args, **kwargs):
+            if family in (-1, socket.AF_INET, socket.AF_INET6):
+                raise AssertionError("a real network socket was opened from a pytest test")
+            super().__init__(family, *args, **kwargs)
 
     def boom(*args, **kwargs):
         raise AssertionError("a real network call was attempted from a pytest test")
 
-    monkeypatch.setattr(socket, "socket", boom)
+    monkeypatch.setattr(socket, "socket", _NoInet)
     monkeypatch.setattr(socket, "create_connection", boom)
     monkeypatch.setattr(socket, "getaddrinfo", boom)
 
@@ -313,7 +324,11 @@ def test_slide_paths_reject_traversal_and_odd_names(tmp_path):
 
 # --------------------------------------------------------------------------- download against a fake GDC endpoint
 class FakeGdc:
-    """In-process fake of GET /data/<id>: 200 without Range, 206 with it (GDC omits ``bytes``)."""
+    """In-process fake of GET /data/<id>: 200 without Range, 206 with it (GDC omits ``bytes``).
+
+    Bodies are given as ``stream=`` so ``client.send(stream=True)`` sees an unread stream,
+    like a real network response (``content=`` would be read eagerly).
+    """
 
     def __init__(self, body: bytes, *, resume: str = "ok", md5_header: str | None = None) -> None:
         self.body = body
@@ -322,6 +337,10 @@ class FakeGdc:
         self.resume = resume
         self.requests: list[tuple[str, str | None]] = []
 
+    @staticmethod
+    def _body(data: bytes) -> httpx.ByteStream:
+        return httpx.ByteStream(data)
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         rng = request.headers.get("range")
         self.requests.append((request.method, rng))
@@ -329,19 +348,21 @@ class FakeGdc:
             return httpx.Response(400)
         headers = {"Content-MD5": self.md5_header, "Accept-Ranges": "bytes"}
         if rng is None:
-            return httpx.Response(200, content=self.body, headers=headers)
+            return httpx.Response(200, stream=self._body(self.body), headers=headers)
         start = int(re.match(r"bytes=(\d+)-$", rng).group(1))
         if self.resume == "ignore_range":
-            return httpx.Response(200, content=self.body, headers=headers)
+            return httpx.Response(200, stream=self._body(self.body), headers=headers)
         if self.resume == "server_error":
-            return httpx.Response(503, content=b"unavailable")
+            return httpx.Response(503, stream=self._body(b"unavailable"))
         if self.resume == "wrong_offset":
             return httpx.Response(
-                206, content=self.body, headers={**headers, "Content-Range": f"0-{len(self.body) - 1}/{len(self.body)}"}
+                206,
+                stream=self._body(self.body),
+                headers={**headers, "Content-Range": f"0-{len(self.body) - 1}/{len(self.body)}"},
             )
         return httpx.Response(
             206,
-            content=self.body[start:],
+            stream=self._body(self.body[start:]),
             headers={**headers, "Content-Range": f"{start}-{len(self.body) - 1}/{len(self.body)}"},
         )
 
@@ -598,3 +619,55 @@ def test_role_labels_and_constants():
     assert g.ROLE_LABELS == ("A_j2k", "B_jpeg40x", "C_20x")
     assert g.SPIKE_ID == "SPK-04" and g.ADR == "ADR-31"
     assert g.CHUNK == 8 * MIB
+
+
+# --------------------------------------------------------------------------- report measurements on the local CMU-1 (no network)
+def test_report_measurements_run_end_to_end_on_the_local_cmu1(tmp_path, monkeypatch):
+    """The OpenSlide / manifest / read-rate / raw-decode steps of ``report`` on a real local slide.
+
+    CMU-1 stands in for a downloaded TCGA slide; the network part of ``report`` is just a read of
+    the local results file. Skipped (visibly, with ``-rs``) when CMU-1 or the AI stack is absent.
+    """
+    pytest.importorskip("torch")
+    pytest.importorskip("openslide")
+    slide = spikelib.raw_dir() / "CMU-1.svs"
+    if not slide.is_file():
+        pytest.skip("CMU-1.svs is not present under the raw data directory")
+    monkeypatch.setattr(g, "slide_paths", lambda root, fid, name: (slide, slide.with_name(slide.name + ".part")))
+    entry = {"gdc_file_id": FAKE_UUID_A, "file_name": "slide.svs"}
+    net = {
+        "published": True, "ttfb_s": 1.0, "mb_s_overall": 10.0, "mb_s_p50_10s": 10.0, "resume_http_status": 206,
+        "content_range_raw": "1-2/3", "resume_offset_ok": True, "md5_ok": True, "content_md5_matches": True,
+    }
+    monkeypatch.setattr(g, "READ_RATE_PATCHES", 64)
+    monkeypatch.setattr(g, "READ_RATE_WORKERS", (0, 2))
+    monkeypatch.setattr(g, "RAW_REGION_COUNT", 8)
+    role = g.measure_role("A_j2k", entry, net, tmp_path, tmp_path / "processed")
+    assert role["openslide"]["open_ok"] is True and role["openslide"]["level_count"] >= 1
+    assert isinstance(role["openslide"]["thumbnail_s"], float)
+    manifest = role["manifest"]
+    assert manifest["tissue_patches"] > 0 and manifest["grid_candidates"] >= manifest["tissue_patches"]
+    assert manifest["mpp_tolerance_applied"] is False  # CMU-1 (MPP 0.499) is finer than the 0.5 target: no clamp needed
+    assert isinstance(manifest["effective_mpp_x"], float)
+    assert role["read_rate"]["num_workers_0"]["patches_per_second"] > 0
+    assert role["read_rate"]["num_workers_2"]["patches"] == 64
+    assert role["raw_read_region_512"]["patches_per_second"] > 0
+    assert role["honesty_level"] == "REAL-VERIFIED"
+    env = g.build_report_envelope(
+        selection={"data_release": "r", "roles": {"A_j2k": {}, "B_jpeg40x": {}}, "blocked_reason": None},
+        role_results={"A_j2k": role, "B_jpeg40x": role},
+        head_status=400,
+    )
+    spikelib.sanitize(env, forbid_internal_ids=True)
+    assert env["decision"]["recommended"]["j2k_usable"] is True
+    # nothing was written into the real processed directory
+    assert (tmp_path / "processed").is_dir()
+
+
+def test_measure_role_without_a_verified_download_is_blocked(tmp_path):
+    entry = {"gdc_file_id": FAKE_UUID_A, "file_name": "slide.svs"}
+    role = g.measure_role("A_j2k", entry, None, tmp_path, tmp_path / "processed")
+    assert role["honesty_level"] == "BLOCKED"
+    assert role["network"]["blocked_reason"] == "download_not_verified"
+    failed = g.measure_role("B_jpeg40x", entry, {"published": False, "error_code": "ReadTimeout"}, tmp_path, tmp_path / "processed")
+    assert failed["honesty_level"] == "BLOCKED"
