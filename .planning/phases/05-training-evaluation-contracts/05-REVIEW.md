@@ -98,6 +98,8 @@ No structural (fallow) findings were provided.
 
 ### CR-01: `class_weighting: inverse_frequency` has no effect (batch size 1 cancels the weights)
 
+**Status:** fixed 2026-10-11 in `7532e61`.
+
 **File:** `src/ai/wsi_ai/training/trainer.py:176,221-229` (also `experiments/configs/train_paper_defaults.yaml`, `runner.py:264`)
 **Issue:** Each optimisation step feeds exactly one bag: `criterion(out.logits.unsqueeze(0), target)`. `nn.CrossEntropyLoss(weight=w)` with the default `reduction="mean"` divides by the sum of the target weights in the batch. For a batch of one this is `w_y * nll / w_y = nll`, so the class weights cancel. The same holds for the grad-accum path, where each loss is a single sample before `/ group_size`, and for the validation loss in `evaluate_bags`. Verified: with `weight=[0.5, 3.0]`, the weighted and unweighted losses are identical (1.24115 vs 1.24115 for class 0; 0.34115 vs 0.34115 for class 1).
 
@@ -112,6 +114,8 @@ loss = criterion(out.logits.unsqueeze(0), target).squeeze(0)   # = w_y * nll
 For grad-accum, normalise by the accumulated weights (or just `/ group_size`) rather than relying on `mean`. Keep an unweighted CE for `val_loss` if that is the intended selection metric. Add a regression test asserting that the gradient scale differs across classes when weights differ.
 
 ### CR-02: `run_training` lets an `eval_sets` key silently replace the train or val set
+
+**Status:** fixed 2026-10-11 in `3e01979`.
 
 **File:** `src/ai/wsi_ai/training/runner.py:190`
 **Issue:** `sets = {"train": train_ids, "val": val_ids, **dict(eval_sets)}`. An `eval_sets` entry named `"train"` or `"val"` overwrites the real training or validation ids. If a caller passes `eval_sets={"val": heldout_ids}` or `{"train": ...}`, model selection and early stopping then run on the held-out ids, and `metrics["val"]` is reported on them. There is no error, no log, and no test-set isolation, which violates the stated invariant that the runner "evaluates exactly the sets it was given" and that selection never sees held-out data. A related gap is covered in WR-02.
@@ -147,6 +151,8 @@ def _scrub(arg: str) -> str:
 **Fix:** Key the gate on the lock content, not the caller's label. Require confirmation for any new subject on a real `test_set_sha256`, or refuse non-real honesty levels against a real set without a `--dry-run` flag that does not record an access.
 
 ### WR-02: `run_training` does not check train, val and eval id disjointness
+
+**Status:** fixed 2026-10-11 in `3e01979`.
 
 **File:** `src/ai/wsi_ai/training/runner.py:190-204`
 **Issue:** There is no check that `train_ids`, `val_ids` and the `eval_sets` are pairwise disjoint (slide or patient level). The splits module has `assert_partitions_disjoint`, but the runner, the "single path every consumer uses", does not call it. A caller bug leaks test slides into training silently.
