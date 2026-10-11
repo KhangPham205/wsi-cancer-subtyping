@@ -32,7 +32,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 import numpy as np
 
@@ -541,6 +541,30 @@ def validate_envelope(env: dict[str, Any]) -> None:
         raise ValueError("decision.adr must look like ADR-<n>")
 
 
+def conditions_snapshot(
+    *,
+    gpu_probe: Callable[[], int | None] | None = None,
+    mem_probe: Callable[[], dict[str, int]] | None = None,
+) -> dict[str, int | None]:
+    """Machine state right now, for ``conditions.*_before`` (D-18).
+
+    A spike calls this at the START of its run, before it unloads, loads or
+    measures anything, and passes the result to :func:`make_envelope` as
+    ``start_snapshot``. ``make_envelope`` itself runs after the measurement, so
+    it must never sample these values. The probes default to :func:`gpu_used_mib`
+    and :func:`meminfo` and exist so that tests can substitute fixed readings.
+    """
+    info = (mem_probe or meminfo)()
+    swap_used = None
+    if "SwapTotal" in info and "SwapFree" in info:
+        swap_used = info["SwapTotal"] - info["SwapFree"]
+    return {
+        "gpu_used_mib_before": (gpu_probe or gpu_used_mib)(),
+        "mem_available_bytes_before": info.get("MemAvailable"),
+        "swap_used_bytes_before": swap_used,
+    }
+
+
 def make_envelope(
     *,
     spike_id: str,
@@ -550,23 +574,27 @@ def make_envelope(
     honesty_level: str | None = None,
     blocked_reason: str | None = None,
     conditions: dict[str, Any] | None = None,
+    start_snapshot: dict[str, Any] | None = None,
     packages: Iterable[str] = (),
     ollama_version: str | None = None,
     unverified: Iterable[str] = (),
     notes: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Build the D-18 ``spike-result/1.0`` envelope (validated)."""
+    """Build the D-18 ``spike-result/1.0`` envelope (validated).
+
+    ``start_snapshot`` is the :func:`conditions_snapshot` taken before the
+    measurement. Nothing is sampled here: this runs after the measurement, so a
+    ``*_before`` value read now would be a post-run value. Without a snapshot
+    the three ``*_before`` fields are null (unknown).
+    """
     level = honesty_level or weakest_honesty(_find_honesty(results))
-    meminfo_now = meminfo()
-    swap_used = None
-    if "SwapTotal" in meminfo_now and "SwapFree" in meminfo_now:
-        swap_used = meminfo_now["SwapTotal"] - meminfo_now["SwapFree"]
     default_conditions: dict[str, Any] = {
-        "gpu_used_mib_before": gpu_used_mib(),
-        "mem_available_bytes_before": meminfo_now.get("MemAvailable"),
-        "swap_used_bytes_before": swap_used,
+        "gpu_used_mib_before": None,
+        "mem_available_bytes_before": None,
+        "swap_used_bytes_before": None,
         "notes": [],
     }
+    default_conditions.update(start_snapshot or {})
     software: dict[str, Any] = {
         "python": platform.python_version(),
         "packages": package_versions(packages),

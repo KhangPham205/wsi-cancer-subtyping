@@ -320,6 +320,7 @@ def _blocked(
     *,
     version: str | None,
     allowed_root: Path | None,
+    start_snapshot: dict[str, Any] | None = None,
 ) -> Path:
     env = spikelib.make_envelope(
         spike_id=SPIKE_ID,
@@ -329,6 +330,7 @@ def _blocked(
         honesty_level="BLOCKED",
         blocked_reason=reason,
         conditions={"notes": [llm.CONTENT_NOTE, *notes]},
+        start_snapshot=start_snapshot,
         packages=("httpx", "numpy"),
         ollama_version=version,
         notes=notes,
@@ -345,6 +347,8 @@ def run(
 ) -> Path:
     """Preflight -> window check -> bge-m3 measurements -> ADR-30 verdict -> envelope."""
     probes = probes or llm.Probes()
+    # taken before anything is unloaded or measured: make_envelope runs after the measurement
+    start = spikelib.conditions_snapshot(gpu_probe=probes.gpu_used_mib, mem_probe=probes.meminfo)
     notes: list[str] = []
     prefix = (args.expect_digest_prefix or "").lower()
     preflight: dict[str, Any] = {"model_present": False, "digest_prefix_expected": prefix, "digest_prefix_match": False}
@@ -354,19 +358,43 @@ def run(
         tags = client.tags()
     except ollamalib.OllamaUnavailable:
         preflight["reachable"] = False
-        return _blocked(args, "ollama_unreachable", results, notes, version=None, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "ollama_unreachable",
+            results,
+            notes,
+            version=None,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
     preflight["reachable"] = True
     preflight["ollama_version"] = version
 
     entry = llm._find_model_entry(tags, args.model)
     if entry is None:
-        return _blocked(args, "model_missing", results, notes, version=version, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "model_missing",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
     preflight["model_present"] = True
     digest = ollamalib.normalise_digest(entry.get("digest")) or ""
     preflight["digest_tags"] = digest
     preflight["digest_prefix_match"] = bool(prefix) and digest.startswith(prefix)
     if not preflight["digest_prefix_match"]:
-        return _blocked(args, "digest_prefix_mismatch", results, notes, version=version, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "digest_prefix_mismatch",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
     llm_present = llm._find_model_entry(tags, args.llm_model) is not None
     if not llm_present:
         notes.append("the co-residency LLM is not pulled: that item is recorded as BLOCKED")
@@ -374,7 +402,15 @@ def run(
     try:
         llm._preflight_window(client, probes, notes, preflight)
     except ollamalib.OllamaUnavailable:
-        return _blocked(args, "unload_timeout", results, notes, version=version, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "unload_timeout",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
 
     fixture = load_fixture()
     results["fixture"] = {
@@ -394,7 +430,13 @@ def run(
         except ollamalib.OllamaUnavailable:
             notes.append("the models could not be unloaded after the failure")
         return _blocked(
-            args, f"measurement_failed: {type(exc).__name__}", results, notes, version=version, allowed_root=allowed_root
+            args,
+            f"measurement_failed: {type(exc).__name__}",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
         )
     results["digest"] = digest
     try:  # leave Ollama empty (D-20 step 3); a failure here is only a note
@@ -418,6 +460,7 @@ def run(
         name=RESULT_NAME,
         results=results,
         decision=decision,
+        start_snapshot=start,
         honesty_level="BLOCKED" if blocked else "REAL-VERIFIED",
         blocked_reason=decision["reasons"][0] if blocked else None,
         conditions={

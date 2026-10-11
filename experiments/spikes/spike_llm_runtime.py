@@ -580,6 +580,7 @@ def _blocked(
     *,
     version: str | None,
     allowed_root: Path | None,
+    start_snapshot: dict[str, Any] | None = None,
 ) -> Path:
     verdict = {
         "verdict": "blocked",
@@ -596,6 +597,7 @@ def _blocked(
         honesty_level="BLOCKED",
         blocked_reason=reason,
         conditions={"notes": [CONTENT_NOTE, *notes]},
+        start_snapshot=start_snapshot,
         packages=("httpx", "numpy", "pydantic"),
         ollama_version=version,
         notes=notes,
@@ -908,6 +910,8 @@ def run(
     """
     probes = probes or Probes()
     primary_path = _check_fallback_target(args)
+    # taken before anything is unloaded or measured: make_envelope runs after the measurement
+    start = spikelib.conditions_snapshot(gpu_probe=probes.gpu_used_mib, mem_probe=probes.meminfo)
     notes: list[str] = []
     model = args.model
     digest_expected = ollamalib.normalise_digest(args.expect_digest)
@@ -925,20 +929,44 @@ def run(
         tags = client.tags()
     except ollamalib.OllamaUnavailable:
         preflight["reachable"] = False
-        return _blocked(args, "ollama_unreachable", results, notes, version=None, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "ollama_unreachable",
+            results,
+            notes,
+            version=None,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
     preflight["reachable"] = True
     preflight["ollama_version"] = version
 
     entry = _find_model_entry(tags, model)
     if entry is None:
-        return _blocked(args, "model_missing", results, notes, version=version, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "model_missing",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
     preflight["model_present"] = True
     digest_tags = ollamalib.normalise_digest(entry.get("digest"))
     preflight["digest_tags"] = digest_tags
     preflight["digest_match"] = digest_tags is not None and digest_tags == digest_expected
     if not preflight["digest_match"]:
         if not args.allow_digest_mismatch:
-            return _blocked(args, "digest_mismatch", results, notes, version=version, allowed_root=allowed_root)
+            return _blocked(
+                args,
+                "digest_mismatch",
+                results,
+                notes,
+                version=version,
+                allowed_root=allowed_root,
+                start_snapshot=start,
+            )
         notes.append("digest mismatch accepted by --allow-digest-mismatch")
 
     env_text = probes.systemctl_environment()
@@ -949,7 +977,15 @@ def run(
     try:
         baseline_gpu = _preflight_window(client, probes, notes, preflight)
     except ollamalib.OllamaUnavailable:
-        return _blocked(args, "unload_timeout", results, notes, version=version, allowed_root=allowed_root)
+        return _blocked(
+            args,
+            "unload_timeout",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
+        )
     gpu_free = baseline_gpu is not None and baseline_gpu <= GPU_FREE_MAX_MIB
 
     en = load_fixture(EN_FIXTURE)
@@ -971,7 +1007,13 @@ def run(
         except ollamalib.OllamaUnavailable:
             notes.append("the model could not be unloaded after the failure")
         return _blocked(
-            args, f"measurement_failed: {type(exc).__name__}", results, notes, version=version, allowed_root=allowed_root
+            args,
+            f"measurement_failed: {type(exc).__name__}",
+            results,
+            notes,
+            version=version,
+            allowed_root=allowed_root,
+            start_snapshot=start,
         )
     try:  # leave Ollama empty (D-20 step 3); a failure here is only a note
         client.unload_all()
@@ -1012,6 +1054,7 @@ def run(
         name=RESULT_NAME,
         results=results,
         decision=decision,
+        start_snapshot=start,
         honesty_level="BLOCKED" if blocked else "REAL-VERIFIED",
         blocked_reason=verdict["reasons"][0] if blocked else None,
         conditions={

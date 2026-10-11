@@ -258,7 +258,13 @@ def decide_qdrant(*, agreement: float | None, torch_imported: bool | None) -> di
     }
 
 
-def _blocked(args: argparse.Namespace, reason: str, notes: list[str], allowed_root: Path | None) -> Path:
+def _blocked(
+    args: argparse.Namespace,
+    reason: str,
+    notes: list[str],
+    allowed_root: Path | None,
+    start_snapshot: dict[str, Any] | None = None,
+) -> Path:
     env = spikelib.make_envelope(
         spike_id=SPIKE_ID,
         name=RESULT_NAME,
@@ -267,6 +273,7 @@ def _blocked(args: argparse.Namespace, reason: str, notes: list[str], allowed_ro
         honesty_level="BLOCKED",
         blocked_reason=reason,
         conditions={"notes": [CONTENT_NOTE, *notes]},
+        start_snapshot=start_snapshot,
         packages=("qdrant-client", "numpy"),
         notes=notes,
     )
@@ -275,6 +282,7 @@ def _blocked(args: argparse.Namespace, reason: str, notes: list[str], allowed_ro
 
 def run(args: argparse.Namespace, *, allowed_root: Path | None = None, workdir: Path | None = None) -> Path:
     """Measure the store; ``workdir`` (a directory) replaces ``data/spikes/qdrant`` in tests."""
+    start = spikelib.conditions_snapshot()  # before the import and the measurement, not at write time
     notes = ["upload_points time excludes PointStruct construction, which is reported as point_structs"]
     torch_before = "torch" in sys.modules
     started = time.perf_counter()
@@ -282,7 +290,7 @@ def run(args: argparse.Namespace, *, allowed_root: Path | None = None, workdir: 
     try:
         client_module, models = _import_qdrant()
     except ModuleNotFoundError:
-        return _blocked(args, "qdrant_client_not_installed", notes, allowed_root)
+        return _blocked(args, "qdrant_client_not_installed", notes, allowed_root, start)
     import_s = time.perf_counter() - started
     torch_after = "torch" in sys.modules
     rss_after_import = _vm_rss_mb()
@@ -331,6 +339,7 @@ def run(args: argparse.Namespace, *, allowed_root: Path | None = None, workdir: 
         name=RESULT_NAME,
         results=results,
         decision=decision,
+        start_snapshot=start,
         honesty_level="BLOCKED" if blocked else "REAL-VERIFIED",
         blocked_reason=decision["reasons"][0] if blocked else None,
         conditions={
