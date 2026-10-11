@@ -1,0 +1,451 @@
+{
+  "conditions": {
+    "gpu_used_mib_before": 403,
+    "mem_available_bytes_before": 11119415296,
+    "notes": [],
+    "swap_used_bytes_before": 4129890304
+  },
+  "decision": {
+    "adr": "ADR-31",
+    "reasons": [
+      "both encoders load offline with 768-d outputs and throughput was measured"
+    ],
+    "recommended": {
+      "download_method": "torch_hub",
+      "precision": {
+        "convnextv2_tiny_in22k_imagenet": "fp16",
+        "swin_tiny_in22k_imagenet": "fp16"
+      }
+    },
+    "verdict": "go"
+  },
+  "git": {
+    "commit": "27580764151b2d587a0734556df76d917fd3fc1c",
+    "dirty": true
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_total_mib": 4096,
+    "logical_cpus": 16,
+    "nvidia_driver": "595.91.07",
+    "platform": "Linux-7.0.0-34-generic-x86_64-with-glibc2.39",
+    "ram_total_bytes": 16365973504
+  },
+  "measured_at": "2026-10-11T15:09:21Z",
+  "name": "timm_encoders",
+  "notes": [
+    "page cache warmed by one untimed read pass before the real-path runs; cold-start reads are slower"
+  ],
+  "results": {
+    "baseline_resnet": {
+      "encoder_id": "resnet50_trunc_imagenet",
+      "honesty_level": "REAL-VERIFIED",
+      "microbench": {
+        "bs32": {
+          "batch_size": 32,
+          "iterations": 40,
+          "patches_per_second": 553.3,
+          "peak_allocated_mib": 295.5,
+          "ratio_to_reference": {
+            "derived": true,
+            "formula": "measured / vision_reference",
+            "value": 1.046
+          },
+          "vision_reference_patches_per_second": 529
+        },
+        "bs64": {
+          "batch_size": 64,
+          "iterations": 40,
+          "patches_per_second": 558.4,
+          "peak_allocated_mib": 549.5,
+          "ratio_to_reference": {
+            "derived": true,
+            "formula": "measured / vision_reference",
+            "value": 1.012
+          },
+          "vision_reference_patches_per_second": 552
+        }
+      },
+      "real_path": {
+        "workers_2": {
+          "batch_size": 32,
+          "encode_seconds": 8.398,
+          "main_process_wait_for_data_seconds": 0.176,
+          "mem_available_min_bytes": 8365879296,
+          "num_workers": 2,
+          "patch_count": 4524,
+          "patches_per_second": 519.94,
+          "peak_gpu_memory_allocated_bytes": 303547392,
+          "precision": "fp16-autocast",
+          "process_peak_rss_bytes": 2916638720,
+          "read_wait_share": 0.0202,
+          "runtime_seconds": 8.701,
+          "swap_pswpout_delta_pages": 0,
+          "swap_used_delta_bytes": -139264
+        },
+        "workers_4": {
+          "batch_size": 32,
+          "encode_seconds": 8.394,
+          "main_process_wait_for_data_seconds": 0.22,
+          "mem_available_min_bytes": 7977410560,
+          "num_workers": 4,
+          "patch_count": 4524,
+          "patches_per_second": 518.38,
+          "peak_gpu_memory_allocated_bytes": 303547392,
+          "precision": "fp16-autocast",
+          "process_peak_rss_bytes": 2932613120,
+          "read_wait_share": 0.0252,
+          "runtime_seconds": 8.727,
+          "swap_pswpout_delta_pages": 0,
+          "swap_used_delta_bytes": 0
+        }
+      }
+    },
+    "dual": {
+      "bs32": {
+        "batch_size": 32,
+        "iterations": 40,
+        "patches_per_second": 163.7,
+        "peak_allocated_mib": 726.7
+      },
+      "bs64": {
+        "batch_size": 64,
+        "iterations": 40,
+        "patches_per_second": 168.0,
+        "peak_allocated_mib": 1229.4
+      },
+      "honesty_level": "REAL-VERIFIED",
+      "random_init": false,
+      "reference": {
+        "bs32": [
+          140,
+          151
+        ],
+        "bs64": [
+          149,
+          154
+        ]
+      }
+    },
+    "encoders": {
+      "convnextv2_tiny_in22k_imagenet": {
+        "golden_like": {
+          "label": "spike-local cross-check; Phase 8 writes the committed golden",
+          "recipe": "uint8 [2,3,256,256] -> torch bicubic antialias 224 -> ImageNet normalisation (no clamp), CPU fp32",
+          "row0_first8": [
+            0.271208256483078,
+            -0.36059656739234924,
+            0.6891342401504517,
+            -0.3497982919216156,
+            -0.3008424639701843,
+            -0.19069893658161163,
+            -0.46943825483322144,
+            -1.1154450178146362
+          ],
+          "row_l2": [
+            16.598899841308594,
+            16.931354522705078
+          ],
+          "row_sum": [
+            -19.804594039916992,
+            -19.54715347290039
+          ],
+          "seed": 1234
+        },
+        "head_equivalence_max_abs_diff": 0.0,
+        "honesty_level": "REAL-VERIFIED",
+        "license": "CC-BY-NC-4.0",
+        "microbench": {
+          "bs32": {
+            "batch_size": 32,
+            "iterations": 40,
+            "patches_per_second": 290.0,
+            "peak_allocated_mib": 619.5,
+            "ratio_to_reference": {
+              "derived": true,
+              "formula": "measured / vision_reference",
+              "value": 1.133
+            },
+            "vision_reference_patches_per_second": 256
+          },
+          "bs64": {
+            "batch_size": 64,
+            "iterations": 40,
+            "patches_per_second": 296.1,
+            "peak_allocated_mib": 1120.7,
+            "ratio_to_reference": {
+              "derived": true,
+              "formula": "measured / vision_reference",
+              "value": 1.184
+            },
+            "vision_reference_patches_per_second": 250
+          }
+        },
+        "network_attempts_during_load": 0,
+        "offline_load_ok": true,
+        "output_shape": [
+          2,
+          768
+        ],
+        "precision": {
+          "bf16_vs_fp32": {
+            "mean": 0.9997723651360418,
+            "meets_min_0999": false,
+            "min": 0.9952968654476637,
+            "n": 256,
+            "p01": 0.9987037141291104
+          },
+          "fp16_vs_fp32": {
+            "mean": 0.9999971493083626,
+            "meets_min_0999": true,
+            "min": 0.9999803309149529,
+            "n": 256,
+            "p01": 0.99998670748363
+          },
+          "reference": "fp32 on the GPU with TF32 disabled",
+          "rows": 256
+        },
+        "random_init": false,
+        "real_path": {
+          "workers_2": {
+            "batch_size": 32,
+            "encode_seconds": 15.651,
+            "main_process_wait_for_data_seconds": 0.189,
+            "mem_available_min_bytes": 9282052096,
+            "num_workers": 2,
+            "patch_count": 4524,
+            "patches_per_second": 283.25,
+            "peak_gpu_memory_allocated_bytes": 642413056,
+            "precision": "fp16-autocast",
+            "process_peak_rss_bytes": 1935114240,
+            "read_wait_share": 0.0118,
+            "runtime_seconds": 15.972,
+            "swap_pswpout_delta_pages": 0,
+            "swap_used_delta_bytes": -131072
+          },
+          "workers_4": {
+            "batch_size": 32,
+            "encode_seconds": 15.654,
+            "main_process_wait_for_data_seconds": 0.213,
+            "mem_available_min_bytes": 8988794880,
+            "num_workers": 4,
+            "patch_count": 4524,
+            "patches_per_second": 283.0,
+            "peak_gpu_memory_allocated_bytes": 642413056,
+            "precision": "fp16-autocast",
+            "process_peak_rss_bytes": 2084184064,
+            "read_wait_share": 0.0133,
+            "runtime_seconds": 15.986,
+            "swap_pswpout_delta_pages": 0,
+            "swap_used_delta_bytes": -118784
+          }
+        },
+        "recommended_precision": "fp16",
+        "revision": "b1dd46230e80bf4cc3fa0c3c905db2c3ec53a817",
+        "timm_name": "convnextv2_tiny.fcmae_ft_in22k_in1k",
+        "weights": {
+          "present": true,
+          "sha256_ok": true,
+          "size_bytes": 114561694,
+          "size_ok": true
+        }
+      },
+      "swin_tiny_in22k_imagenet": {
+        "golden_like": {
+          "label": "spike-local cross-check; Phase 8 writes the committed golden",
+          "recipe": "uint8 [2,3,256,256] -> torch bicubic antialias 224 -> ImageNet normalisation (no clamp), CPU fp32",
+          "row0_first8": [
+            -0.05934533476829529,
+            -0.3927367329597473,
+            0.1321338415145874,
+            0.12987373769283295,
+            0.30278483033180237,
+            -0.08395659923553467,
+            1.2273435592651367,
+            -0.014767411164939404
+          ],
+          "row_l2": [
+            7.252232551574707,
+            7.147548675537109
+          ],
+          "row_sum": [
+            -11.9566650390625,
+            -11.650199890136719
+          ],
+          "seed": 1234
+        },
+        "head_equivalence_max_abs_diff": 0.0,
+        "honesty_level": "REAL-VERIFIED",
+        "license": "MIT",
+        "microbench": {
+          "bs32": {
+            "batch_size": 32,
+            "iterations": 40,
+            "patches_per_second": 370.2,
+            "peak_allocated_mib": 518.5,
+            "ratio_to_reference": {
+              "derived": true,
+              "formula": "measured / vision_reference",
+              "value": 1.009
+            },
+            "vision_reference_patches_per_second": 367
+          },
+          "bs64": {
+            "batch_size": 64,
+            "iterations": 40,
+            "patches_per_second": 375.1,
+            "peak_allocated_mib": 922.4,
+            "ratio_to_reference": {
+              "derived": true,
+              "formula": "measured / vision_reference",
+              "value": 1.0
+            },
+            "vision_reference_patches_per_second": 375
+          }
+        },
+        "network_attempts_during_load": 0,
+        "offline_load_ok": true,
+        "output_shape": [
+          2,
+          768
+        ],
+        "precision": {
+          "bf16_vs_fp32": {
+            "mean": 0.9998600098573281,
+            "meets_min_0999": false,
+            "min": 0.9982715534729831,
+            "n": 256,
+            "p01": 0.999264414449106
+          },
+          "fp16_vs_fp32": {
+            "mean": 0.9999978006447989,
+            "meets_min_0999": true,
+            "min": 0.9999228810948199,
+            "n": 256,
+            "p01": 0.9999891990646721
+          },
+          "reference": "fp32 on the GPU with TF32 disabled",
+          "rows": 256
+        },
+        "random_init": false,
+        "real_path": {
+          "workers_2": {
+            "batch_size": 32,
+            "encode_seconds": 12.337,
+            "main_process_wait_for_data_seconds": 0.188,
+            "mem_available_min_bytes": 8643731456,
+            "num_workers": 2,
+            "patch_count": 4524,
+            "patches_per_second": 357.75,
+            "peak_gpu_memory_allocated_bytes": 537421312,
+            "precision": "fp16-autocast",
+            "process_peak_rss_bytes": 2707693568,
+            "read_wait_share": 0.0149,
+            "runtime_seconds": 12.646,
+            "swap_pswpout_delta_pages": 0,
+            "swap_used_delta_bytes": -28672
+          },
+          "workers_4": {
+            "batch_size": 32,
+            "encode_seconds": 12.2,
+            "main_process_wait_for_data_seconds": 0.25,
+            "mem_available_min_bytes": 8486019072,
+            "num_workers": 4,
+            "patch_count": 4524,
+            "patches_per_second": 360.39,
+            "peak_gpu_memory_allocated_bytes": 537421312,
+            "precision": "fp16-autocast",
+            "process_peak_rss_bytes": 2707693568,
+            "read_wait_share": 0.0199,
+            "runtime_seconds": 12.553,
+            "swap_pswpout_delta_pages": 0,
+            "swap_used_delta_bytes": -217088
+          }
+        },
+        "recommended_precision": "fp16",
+        "revision": "d80a6aa3419a7f825d780d7dfe7fbf78f4a65039",
+        "timm_name": "swin_tiny_patch4_window7_224.ms_in22k_ft_in1k",
+        "weights": {
+          "present": true,
+          "sha256_ok": true,
+          "size_bytes": 114286722,
+          "size_ok": true
+        }
+      }
+    },
+    "notes_on_method": [
+      "real-path peak RSS is the process-lifetime maximum, not per run",
+      "fp32 reference for parity runs on the GPU with TF32 disabled",
+      "microbench: cudnn.benchmark on, uint8 batch resident on the GPU; real path: production defaults"
+    ],
+    "preflight": {
+      "cuda_free_bytes": 3442212864,
+      "cuda_total_bytes": 3944480768,
+      "gpu_used_mib": 403,
+      "limits": {
+        "gpu_used_mib_max": 1024,
+        "mem_available_bytes_min": 3758096384,
+        "mem_available_bytes_warn_below": 4831838208
+      },
+      "mem_available_bytes": 11096416256,
+      "ollama_models_unloaded_count": 0,
+      "swap_free_bytes": 165081088
+    },
+    "reference_vision_7_1": {
+      "convnextv2_tiny_in22k_imagenet": {
+        "bs32": 256,
+        "bs64": 250
+      },
+      "dual": {
+        "bs32": [
+          140,
+          151
+        ],
+        "bs64": [
+          149,
+          154
+        ]
+      },
+      "resnet50_trunc_256": {
+        "bs32": 529,
+        "bs64": 552
+      },
+      "source": "VISION 7.1 reference re-implementation (random init, GPU-only, fp16 autocast, cudnn.benchmark)",
+      "swin_tiny_in22k_imagenet": {
+        "bs32": 367,
+        "bs64": 375
+      }
+    },
+    "slide": {
+      "patch_count": 4524,
+      "slide_role": "cmu1"
+    },
+    "versions": {
+      "cuda_runtime": "13.0",
+      "huggingface_hub": "2.2.0",
+      "safetensors": "0.8.0",
+      "timm": "1.0.30",
+      "torch": "2.14.0",
+      "torch_runtime": "2.14.0+cu130"
+    }
+  },
+  "schema": "spike-result/1.0",
+  "software": {
+    "packages": {
+      "huggingface_hub": "2.2.0",
+      "numpy": "2.5.3",
+      "safetensors": "0.8.0",
+      "timm": "1.0.30",
+      "torch": "2.14.0"
+    },
+    "python": "3.12.3"
+  },
+  "spike_id": "SPK-03",
+  "unverified": [
+    "spike-local cross-check; Phase 8 writes the committed golden",
+    "no thermal soak was measured: rates are for a cool GPU at the logged start conditions",
+    "reference numbers from VISION 7.1 are a re-implementation, not timm itself"
+  ]
+}
