@@ -94,7 +94,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 4: Feasibility spikes & repo hygiene** — measure LLM, embedder, encoder, GDC and PDF (completed 2026-10-12)
   feasibility on this machine; fix `.gitignore` and the MPP tolerance
 
-- [ ] **Phase 5: Training & evaluation contracts** — site/patient k-fold CV, checkpoint 1.1,
+- [x] **Phase 5: Training & evaluation contracts** — site/patient k-fold CV, checkpoint 1.1, (completed 2026-10-12)
   multi-part bags, trainer scheduler, statistics library, test lock, GPU lease
 
 - [ ] **Phase 6: TCGA-NSCLC cohort acquisition & QC** — GDC metadata builder, site-balanced
@@ -681,7 +681,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
-| 5. Training & evaluation contracts | v1.0 | 17/17 | In Progress|  |
+| 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |

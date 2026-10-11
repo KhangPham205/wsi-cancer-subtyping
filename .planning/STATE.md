@@ -2,20 +2,20 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 05
-current_phase_name: Training & evaluation contracts
-status: executing
-stopped_at: Completed 05-17-PLAN.md
-last_updated: "2026-10-11T19:47:22.543Z"
+current_phase: 06
+current_phase_name: TCGA-NSCLC cohort acquisition & QC
+status: planning
+stopped_at: Phase 05 complete, ready to plan Phase 06
+last_updated: "2026-10-11T20:11:41.204Z"
 last_activity: 2026-10-12
-last_activity_desc: Phase 05 execution started
-state_head: ce1e4d2175acd6627ed3c8ae67158c54fec4be6e
+last_activity_desc: Phase 05 complete, transitioned to Phase 06
+state_head: bec5ff19aa3ef483c95b4ec9140db9b2c1e540c4
 progress:
   total_phases: 15
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 21
   completed_plans: 21
-  percent: 7
+  percent: 13
 ---
 
 # Project State
@@ -30,21 +30,21 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 05 (Training & evaluation contracts) — EXECUTING
-Plan: 17 of 17 complete (remaining: 05-16 live RUN-01 check, 05-17 docs closure)
-Status: Ready to execute
-Last activity: 2026-10-12 — Phase 05 execution started
+Phase: 06 — TCGA-NSCLC cohort acquisition & QC
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-10-12 — Phase 05 complete, transitioned to Phase 06
 
-Planning inventory: 21 executable PLAN.md files on disk (Phase 4: 4, not executed; Phase 5: 17, 15 executed).
+Planning inventory: 21 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17), all executed. Phase 06 has no executable plans yet.
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [█░░░░░░░░░] 7% of executable plans (19 of 21: Phase 04 4/4, Phase 05 15/17); 1/15 v1.0 phases complete (Phase 04)
+Progress: [█░░░░░░░░░] 13% of v1.0 phases (2/15 complete: Phase 04, Phase 05); all 21 executable plans done (Phase 04 4/4, Phase 05 17/17)
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 19 (Phase 04: 4, Phase 05: 15)
+- Total plans completed: 21 (Phase 04: 4, Phase 05: 17)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -53,6 +53,7 @@ Progress: [█░░░░░░░░░] 7% of executable plans (19 of 21: Pha
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 04 | 4 | - | - |
+| 05 | 17 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -119,10 +120,11 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ### Pending Todos
 
-- 05-REVIEW findings after `--fix` (2026-10-11, see 05-REVIEW-FIX.md / 05-REVIEW-DISPOSITION.md): 15 fixed; open for a design decision: WR-01 (test-lock honesty level is self-declared), WR-07 (same-process lease re-entry; current test pins lease_timeout), WR-09 second half (require a frozen protocol for TRAINED-ON-REAL — would break train_mil until Phase 7 freezes it), WR-11 policy (denylist on "test" vs strict fitted_on allowlist); IN-01..IN-04 not in scope. Behaviour change: classification_metrics now raises ValueError on non-finite probabilities (was brier/nll None).
+- 05-REVIEW.md re-review 2026-10-12 (commit bec5ff1, supersedes 3217c32): 0 critical / 10 warning / 6 info open — notably WR-01 argv path scrub incomplete (run_manifest), WR-03 test-lock access recorded before evaluation, WR-05 run_training overlap check slide-only, WR-06 live-check `lease_waited_s` always null, WR-09 AGENTS.md still says v1.0 "not started"; none defeats a Phase 5 success criterion (05-VERIFICATION.md). Fix with `/gsd-code-review 05 --fix` before Phase 7 real-data runs.
+- Previous 05-REVIEW findings after `--fix` (2026-10-11, see 05-REVIEW-FIX.md / 05-REVIEW-DISPOSITION.md): 15 fixed; open for a design decision: WR-01 (test-lock honesty level is self-declared), WR-07 (same-process lease re-entry; current test pins lease_timeout), WR-09 second half (require a frozen protocol for TRAINED-ON-REAL — would break train_mil until Phase 7 freezes it), WR-11 policy (denylist on "test" vs strict fitted_on allowlist); IN-01..IN-04 not in scope. Behaviour change: classification_metrics now raises ValueError on non-finite probabilities (was brier/nll None).
 - 05-REVIEWS.md (pre-planning cross-AI review) still says "re-review pending"; re-review against the executed plans or close it.
-- 05-16 deferred (user decision 2026-10-11): run later on a host with Ollama; the no-run branch is not taken. Ollama is absent here (no binary, 127.0.0.1:11434 refused).
-- 05-17 waits for Phase 4 (user decision 2026-10-11): the `04-04-SUMMARY.md` precondition stays; Phase 4 has not been executed on any branch.
+- 05-UAT.md is still `status: partial` (tests 13 CMU-1 real-cache pin and 14 live RUN-01 recorded as blocked); both are now covered (pin PASSED on this host, gpu_lease_live.json committed in 56c2160) — refresh it via `/gsd-verify-work 5`.
+- Phase 05 security gate: no 05-SECURITY.md yet (secure-phase hook active) — run `/gsd-secure-phase 05`.
 
 - Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
 - Generate executable plans for phases 5–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
@@ -150,7 +152,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 05-17-PLAN.md
+**Stopped at:** Phase 05 complete, ready to plan Phase 06
 
 Last session: 2026-10-11T19:47:22.494Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
@@ -188,4 +190,6 @@ Merge 2026-10-12: `origin/phase05` merged into `planning/v1-clinicgraphrag`; onl
 Post-merge steps per 05-DECOUPLING.md: run all suites on this reference host (the CMU-1 pins in
 `test_contract_regression_pins.py` must PASS, not skip); then 05-16 (live RUN-01 check, Ollama present here) and 05-17 (docs closure, its
 `04-04-SUMMARY.md` precondition now holds); then `/gsd-verify-work 5`.
+Phase 05 completed 2026-10-12: post-merge suites on this host src/ai 577/1 skipped (CMU-1 real-cache pin PASSED), src/backend 153, experiments 237/1 skipped;
+05-16 RUN-01 live check passed with qwen2.5:7b-instruct-q4_K_M (REAL-VERIFIED, user-approved); 05-17 docs closure (ADR-32..34); code re-review 0/10/6; 05-VERIFICATION.md passed 4/4, 12/12.
 Resume file: None

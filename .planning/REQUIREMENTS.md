@@ -53,23 +53,23 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Cross-validation protocol (CV) — Phase 5
 
-- [ ] **CV-01** (I,S): `make_cv_split` produces a held-out test set (predefined, or stratified
+- [x] **CV-01** (I,S): `make_cv_split` produces a held-out test set (predefined, or stratified
   group) plus K stratified folds × R repeats. Folds can be grouped by patient or by site, and each
   training fold has an inner patient-grouped early-stopping split. Leakage assertions always run at
   the patient level, and at the site level when folds are site-grouped. `cv_split.json` is
   persisted with the dataset sha256. The splitter warns or fails instead of producing a fold that
   is missing a class.
-- [ ] **CV-02** (I,S): The label CSV supports first-class `site_id` and `fold` columns, validated
+- [x] **CV-02** (I,S): The label CSV supports first-class `site_id` and `fold` columns, validated
   as "one site per patient" and "site present when grouping=site". `TaskConfig.to_dict()` emits
   `extra`, so label provenance reaches `checkpoint.json` and `report.json`. A torch-free
   `patient_key(task_id, patient_id)` helper is the only patient identifier written to experiment
   outputs, model cards, reports and APIs (R-27).
-- [ ] **CV-03** (I,S): A `site_preserved_kfold` strategy reads predefined folds from the CSV and
+- [x] **CV-03** (I,S): A `site_preserved_kfold` strategy reads predefined folds from the CSV and
   asserts that folds are site-disjoint (DATASET §3.4).
 
 ### Model and checkpoint contracts (CTR) — Phase 5
 
-- [ ] **CTR-01** (I,S): Checkpoint format 1.1 adds:
+- [x] **CTR-01** (I,S): Checkpoint format 1.1 adds:
   - an ordered `encoders[]` list (role, id, version, weights sha256, preprocessing fingerprint,
     dim, licence);
   - an architecture factory (`build_model`);
@@ -78,18 +78,18 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
   1.0 checkpoints still load and validate. Old code rejects 1.1 as `invalid`, which is safe
   (R-07).
-- [ ] **CTR-02** (I,S): Multi-part bags combine several encoder caches of the **same** extraction:
+- [x] **CTR-02** (I,S): Multi-part bags combine several encoder caches of the **same** extraction:
   identical `extraction_id`, manifest fingerprint and patch count, concatenated in contract order,
   with one shared subsample index. Single-encoder bags are byte-identical to Phase 3.
-- [ ] **CTR-03** (I,S): A composite bag feature key feeds `inference_id`, and single-encoder IDs are
+- [x] **CTR-03** (I,S): A composite bag feature key feeds `inference_id`, and single-encoder IDs are
   unchanged. Regression tests pin the resnet preprocessing fingerprint `527fffca099d25b1` and the
   CMU-1 feature id `feat_4f087f39734f8c14` (R-06, R-08).
-- [ ] **CTR-04** (I,S): `check_features_compatibility(contract, manifests[])` validates every part
+- [x] **CTR-04** (I,S): `check_features_compatibility(contract, manifests[])` validates every part
   and the cross-branch rules. The old single-part function is kept as a wrapper.
 
 ### Training (TRN) — Phase 5
 
-- [ ] **TRN-01** (I,S): `TrainingConfig` adds:
+- [x] **TRN-01** (I,S): `TrainingConfig` adds:
   - `lr_scheduler` (reduce_on_plateau: factor, patience, min_lr; stepped on val loss and logged);
   - `selection_metric: val_loss`;
   - optional `grad_accum_bags`.
@@ -99,7 +99,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Evaluation library (EVL) — Phase 5
 
-- [ ] **EVL-01** (I,S): `wsi_ai.evaluation` adds, each unit-tested against hand-computed or
+- [x] **EVL-01** (I,S): `wsi_ai.evaluation` adds, each unit-tested against hand-computed or
   published values:
   - metrics: balanced accuracy, average precision (step-wise), Brier, NLL;
   - calibration: ECE (equal-mass and equal-width), reliability data, temperature scaling
@@ -111,17 +111,17 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
     functions (R-36).
 
   Undefined values return `None` with a reason.
-- [ ] **EVL-02** (I,S): A `run_manifest.json` writer records the commit and dirty flag, the config,
+- [x] **EVL-02** (I,S): A `run_manifest.json` writer records the commit and dirty flag, the config,
   data, split and model digests, a hardware snapshot, software versions, the honesty level and the
   test-access count. A held-out **test lock** refuses to evaluate new checkpoints on a locked split
   without `--new-test-access --reason`, and every report prints the access count.
-- [ ] **EVL-03** (I): A pre-registration template `experiments/configs/eval_protocol.yaml`
+- [x] **EVL-03** (I): A pre-registration template `experiments/configs/eval_protocol.yaml`
   (primary metric, H1–H3, α, Holm family, CI method, bootstrap B, ECE bins, temperature rule,
   deployed variant) is hashed into every run manifest.
 
 ### Runtime arbitration (RUN) — Phase 5
 
-- [ ] **RUN-01** (I,S,R): A torch-free `GpuLease` (flock on `gpu_lock_path()`, i.e.
+- [x] **RUN-01** (I,S,R): A torch-free `GpuLease` (flock on `gpu_lock_path()`, i.e.
   `$WSI_JOBS_DIR/gpu.lock` or `<repo>/data/jobs/gpu.lock`, **never CWD-relative**) and an Ollama
   unload helper (`/api/ps` → `keep_alive:0` → poll) are used by GPU worker jobs and by experiments
   CLIs. Every GPU consumer follows the order lease → unload → headroom check → CUDA init. A
