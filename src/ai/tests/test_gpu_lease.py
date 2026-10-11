@@ -491,3 +491,19 @@ def test_gpu_lease_module_stdlib_only():
         cwd=AI_ROOT,
     )
     assert out.stdout.strip() == "False False"
+
+
+def test_acquire_releases_lock_when_sidecar_write_fails(tmp_path, monkeypatch):
+    lock = tmp_path / "gpu.lock"
+    failing = _lease(lock)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(failing, "_write_sidecar", boom)
+    with pytest.raises(OSError):
+        failing.acquire()
+    assert not failing.held
+    monkeypatch.undo()
+    other = _lease(lock, hid="h2").acquire()
+    other.release()

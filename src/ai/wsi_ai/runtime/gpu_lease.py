@@ -193,7 +193,12 @@ class GpuLease:
             time.sleep(min(max(poll_s, 0.001), remaining))
         self.waited_s = time.monotonic() - start
         self._acquired_at = _utc_now()
-        self._write_sidecar(progress=None)
+        try:
+            self._write_sidecar(progress=None)
+        except BaseException:
+            # Never leave the flock held by an owner whose acquire() failed.
+            self._lock.release()
+            raise
         return self
 
     def _write_sidecar(self, *, progress: dict | None) -> None:
