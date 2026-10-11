@@ -139,7 +139,7 @@ The tool supports screening and education; it does not diagnose.
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
 | D1: Adapt AGDPF-Net to WSI (frozen ConvNeXtV2 + Swin → per-patch channel-attention fusion → ABMIL; Table-5 ablation; attention heatmap replaces Grad-CAM) | Faithful to the paper's vision contribution while fitting gigapixel MIL | — Pending (user, 2026-09-28) |
-| D2: Qwen2.5-7B-Instruct via local Ollama, behind a provider interface | Matches the paper; local, no cost, private | — Pending (user, 2026-09-28) |
+| D2: Qwen2.5-7B-Instruct via local Ollama, behind a provider interface | Matches the paper; local, no cost, private | — Pending (user, 2026-09-28); ADR-29 accepted-amended (user, 2026-10-11): D2 kept (q4_K_M), swap risk open until re-measured before Phase 13 |
 | D3: TCGA-NSCLC LUAD vs LUSC, open-access DX slides, subset of about 150 patients | Documented labels; domain matches the paper (adenocarcinoma / squamous) | — Pending (user, 2026-09-28) |
 | D4: Bilingual EN/VI output, selectable in the UI; evidence stays in its source language | Vietnamese users; evidence integrity | — Pending (user, 2026-09-28) |
 | R-01: All retrieval, generation and PDF work runs in worker jobs; Q&A = job + polling; no raw token streaming | No-torch API rule; post-generation governance | — Pending |

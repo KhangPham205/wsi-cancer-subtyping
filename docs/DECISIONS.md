@@ -342,7 +342,9 @@ the UI shows that state — never an example distribution.
 
 ADR-25 is reserved for Phase 14; ADR-26 and ADR-27 are implementation decisions
 accepted when their plans merge. ADR-28..ADR-31 (the spike go/fallback
-decisions) are drafts until the user accepts them at phase verification.
+decisions) were drafts until the user decided on them on 2026-10-11: ADR-28, 30
+and 31 were accepted as written and ADR-29 was accepted with an amendment that
+keeps D2.
 
 ## ADR-26: Repository data boundary and benchmark JSON policy
 
@@ -429,7 +431,7 @@ two errors mapped to its reasons (`MppOutOfToleranceError` to `X_QC_MPP_RANGE`,
 
 ## ADR-28: Ollama as an external, digest-pinned runtime
 
-**Status:** Proposed (draft) — evidence: experiments/benchmarks/llm_runtime.json#/results/preflight
+**Status:** Accepted (user, 2026-10-11) — evidence: experiments/benchmarks/llm_runtime.json#/results/preflight
 
 **Decision:** The local LLM and the query embedder run in Ollama, an external
 system service outside the FastAPI and worker process trees. The model store
@@ -462,22 +464,30 @@ a later phase needs a runtime that the app starts and owns itself.
 
 ## ADR-29: LLM runtime go/fallback (SPK-01)
 
-**Status:** Proposed (draft) — evidence: experiments/benchmarks/llm_runtime.json#/decision
+**Status:** Accepted (user, 2026-10-11) — amended — evidence: experiments/benchmarks/llm_runtime.json#/decision
 
-**Decision (proposed):** SPK-01 measured `qwen2.5:7b-instruct-q4_K_M` (digest
+**Decision (accepted with amendment, user, 2026-10-11):** SPK-01 measured
+`qwen2.5:7b-instruct-q4_K_M` (digest
 `845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e`, equal to
 the pin; Ollama server 0.32.4) on the RTX 3050 4 GB laptop, and the R-15 rule
-returned **verdict `fallback`**. The only reason is
-`swap_out_pages_above_limit`; the decode criterion passed. The proposed
-fallback tag is `qwen2.5:7b-instruct-q4_K_S`. That tag is an **unmeasured
-proposal**: no fallback model was pulled and no fallback run exists (the user
+returned **verdict `fallback`**; the verdict recorded in the JSON stays
+`fallback` and is never edited. The only reason is
+`swap_out_pages_above_limit`; the decode criterion passed. The spike proposed
+`qwen2.5:7b-instruct-q4_K_S` as the fallback tag; that tag is an **unmeasured
+alternative**: no fallback model was pulled and no fallback run exists (the user
 chose "continue" at Task 6 of plan 04-03, with no fallback pull and no
-`OLLAMA_KV_CACHE_TYPE` change). If the user keeps the measured model, the
-runtime settings recorded by the spike are `num_ctx` 8192, `num_thread` 12
-(the sweep winner, see below), KV cache type `default` and `keep_alive` 10m
-after a job.
+`OLLAMA_KV_CACHE_TYPE` change).
 
-A FALLBACK verdict changes locked decision D2 and takes effect only after the user accepts this ADR at phase verification; Phase 13 LLMSpec pins follow the accepted ADR.
+By the user's decision on 2026-10-11, **D2 is kept**. Phase 13 LLMSpec pins
+`qwen2.5:7b-instruct-q4_K_M` at the measured digest above, with `num_ctx` 8192,
+`num_thread` 12 (the sweep winner, see below), KV cache type `default` and
+`keep_alive` 10m after a job. The swap failure is an **open risk**: it is to be
+re-measured in a quieter window before Phase 13 sets its LLMSpec pins.
+`qwen2.5:7b-instruct-q4_K_S` stays an unmeasured alternative until then.
+
+The rule that a FALLBACK verdict changes locked decision D2 still stands as the
+rule; the user's accepted amendment is that this particular verdict does not
+change D2, on the basis of the caveats recorded below.
 
 **Measured facts** (all copied from the JSON; synthetic EN fixture of about
 1840 prompt tokens, `num_predict` 450, seed 42, temperature 0; runtime
@@ -549,20 +559,29 @@ read the `conditions.*_before` fields as window conditions.
 
 **Rationale:** R-15 makes decode speed and swap pressure the two feasibility
 criteria for the locked 7B model on this machine. Decode is far above the
-threshold; the swap criterion is the only failure, and the candidate list for
-a swap or RAM failure is `q4_K_S` (never Qwen2.5-3B, which is under the
-Qwen Research licence). The fallback is recorded as a proposal because the
-user did not authorise a pull.
+threshold (10.515 tok/s against the 2.0 tok/s minimum); the swap criterion is
+the only failure, and the candidate list for a swap or RAM failure is `q4_K_S`
+(never Qwen2.5-3B, which is under the Qwen Research licence). The user's
+decision overrides the R-15 verdict on the basis of the recorded caveats:
+decode 10.515 tok/s against the 2.0 minimum, `MemAvailable` minimum
+8905289728 bytes during the stage (above both preflight thresholds), and a
+swap counter that is system-wide and cannot be attributed to Ollama. The
+fallback tag stays unmeasured because the user did not authorise a pull.
 
-**Trade-off:** Accepting the fallback changes D2 for an unmeasured quantisation.
-Keeping the measured `q4_K_M` ignores the swap criterion on the strength of a
-counter that is system-wide. Either choice rests on one 2026-10-11 window
-with one set of background processes on a laptop with 16365973504 bytes of
-RAM.
+**Trade-off:** Keeping the measured `q4_K_M` (the accepted choice) overrides the
+swap criterion on the strength of a counter that is system-wide, so Phase 13
+may meet memory pressure that this window did not attribute. Switching to the
+unmeasured `q4_K_S` would have changed D2 for a quantisation with no run behind
+it. Either choice rests on one 2026-10-11 window with one set of background
+processes on a laptop with 16365973504 bytes of RAM.
 
-**Revisit if** (options for the user, none of them decided here):
+**Open risk:** the swap failure is re-measured in a quieter window before
+Phase 13 sets its LLMSpec pins.
 
-- SPK-01 is re-measured in a window with fewer background processes;
+**Revisit if:**
+
+- the pre-Phase-13 re-measurement still fails the swap criterion in a quiet
+  window, or Phase 13 sees memory pressure;
 - the swap criterion is reviewed (for example a per-process measure instead of
   the system-wide counter);
 - the user pulls `qwen2.5:7b-instruct-q4_K_S` and the spike is re-run for it
@@ -574,16 +593,16 @@ RAM.
 
 ## ADR-30: Retrieval runtime (SPK-02)
 
-**Status:** Proposed (draft) — evidence: experiments/benchmarks/embedder_runtime.json#/decision and experiments/benchmarks/qdrant_memory.json#/decision
+**Status:** Accepted (user, 2026-10-11) — evidence: experiments/benchmarks/embedder_runtime.json#/decision and experiments/benchmarks/qdrant_memory.json#/decision
 
-**Decision (proposed):** Both SPK-02 measurements returned verdict `go`.
+**Decision:** Both SPK-02 measurements returned verdict `go`.
 Phase 12 uses `bge-m3:567m` through Ollama `/api/embed` with `truncate: false`,
 `options.num_gpu` 0 and `keep_alive` 5m, pinned by the full digest
 `7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab` (the
 `/api/tags` digest; it matches the expected prefix 790764642607), and
 `qdrant-client` 1.19.1 in `:memory:` mode with cosine distance and
-`upload_points` batches of 256. Like ADR-29 this takes effect only after the
-user accepts it at phase verification.
+`upload_points` batches of 256. The user accepted this ADR as written on
+2026-10-11.
 
 **Embedder facts** (synthetic fixture, Ollama 0.32.4; runtime measurements
 only):
@@ -653,16 +672,16 @@ over-length input into an HTTP 400 that the caller must handle.
 
 **Revisit if:** the Phase 12 corpus is far larger than 5000 points, the Ollama
 server version or the bge-m3 digest changes, the co-residency eviction fact
-changes (a server upgrade, a different LLM tag), or the user's decision on
-ADR-29 changes which LLM is resident.
+changes (a server upgrade, a different LLM tag), or the pre-Phase-13 re-measurement
+of ADR-29 (accepted with D2 kept) leads to a different resident LLM.
 
 ---
 
 ## ADR-31: Vision, data and report toolchain go/fallback (SPK-03..05)
 
-**Status:** Proposed (draft) — evidence: experiments/benchmarks/timm_encoders.json#/decision, experiments/benchmarks/gdc_download.json#/decision, experiments/benchmarks/weasyprint_vi.json#/decision
+**Status:** Accepted (user, 2026-10-11) — evidence: experiments/benchmarks/timm_encoders.json#/decision, experiments/benchmarks/gdc_download.json#/decision, experiments/benchmarks/weasyprint_vi.json#/decision
 
-**Decision (proposed):** The three measurements returned `go` (timm), `direct_api`
+**Decision:** The three measurements returned `go` (timm), `direct_api`
 (GDC) and `go` (WeasyPrint); none of them is BLOCKED and none of them changes
 a locked decision.
 
@@ -685,8 +704,7 @@ a locked decision.
    embedded Noto subsets only and `URLFetcher(allowed_protocols=['data'])`,
    rendered in a torch-free child process.
 
-Like ADR-29 and ADR-30 this takes effect only after the user accepts it at
-phase verification.
+The user accepted this ADR as written on 2026-10-11.
 
 **SPK-03 facts** (timm 1.0.30, torch 2.14.0+cu130, safetensors 0.8.0,
 huggingface_hub 2.2.0; RTX 3050 4 GB laptop GPU; one slide, 4524 patches;
