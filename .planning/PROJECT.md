@@ -45,6 +45,13 @@ The tool supports screening and education; it does not diagnose.
 - ✓ Feasibility spikes measured on this machine (SPK-01..05): Qwen2.5-7B runtime, bge-m3 + qdrant
   `:memory:`, timm encoders (fp16), GDC direct download + J2K decode, WeasyPrint-VI; estimates ledger;
   ADR-26..31 accepted — Phase 4 (REAL-VERIFIED measurements, no product claims)
+- ✓ Training & evaluation contracts: site/patient-grouped 5×3 CV with `cv-split/1.0` and leakage
+  asserts, checkpoint contract 1.1 + `build_model` factory, extraction-grouped multi-part bags (old
+  IDs pinned), the paper's plateau scheduler / val-loss early stopping + `training.runner`, the
+  evaluation statistics library, run manifest, content-keyed test lock, pre-registration template,
+  GPU lease + Ollama unload + repo-rooted `WSI_*` paths; ADR-32..34 (CV-01..03, CTR-01..04, TRN-01,
+  EVL-01..03, RUN-01) — Phase 5 (I+S; EVL-03 I; RUN-01 also R — live check with a loaded
+  qwen2.5:7b-instruct-q4_K_M passed, `experiments/benchmarks/gpu_lease_live.json`)
 
 ### Active
 
@@ -54,8 +61,10 @@ The tool supports screening and education; it does not diagnose.
   its LLMSpec pins — ADR-29 open risk (emerged in Phase 4)
 - [ ] Close the Phase 4 review warnings: nested `*/data/` ignore rules, spike sanitizer gaps (mid-string
   paths, NaN), WeasyPrint https-probe evidence, GDC stream byte caps (04-REVIEW.md WR-01..05)
-- [ ] Leakage-safe CV protocol, checkpoint contract 1.1, multi-encoder bags, evaluation statistics,
-  test lock, GPU lease (CV, CTR, TRN, EVL, RUN)
+- [ ] Close the Phase 5 re-review warnings before Phase 7's first real-data run: argv path scrub in
+  the run manifest, test-lock access recorded before evaluation, `train_mil.py` exit codes and
+  orphan run dirs, patient-level overlap check in `run_training`, live-check `lease_waited_s`,
+  `fitted_on` rule, browser-setup cleanup, docs accuracy (05-REVIEW.md WR-01..10; emerged in Phase 5)
 - [ ] TCGA-NSCLC LUAD/LUSC cohort: site-balanced, downloaded, QC'd, labelled from GDC metadata
   only (DATA)
 - [ ] First real trained checkpoint (resnet baseline) registered with a model card (BAS)
@@ -154,12 +163,15 @@ The tool supports screening and education; it does not diagnose.
 | D3: TCGA-NSCLC LUAD vs LUSC, open-access DX slides, subset of about 150 patients | Documented labels; domain matches the paper (adenocarcinoma / squamous) | — Pending (user, 2026-09-28) |
 | D4: Bilingual EN/VI output, selectable in the UI; evidence stays in its source language | Vietnamese users; evidence integrity | — Pending (user, 2026-09-28) |
 | R-01: All retrieval, generation and PDF work runs in worker jobs; Q&A = job + polling; no raw token streaming | No-torch API rule; post-generation governance | — Pending |
-| R-02: Kernel-flock GPU lease, Ollama unload before CUDA, gpu/cpu job lanes, priorities | 4 GB VRAM + 4.5 GB RAM cannot host both workloads | — Pending |
-| R-10: Site-preserved 5-fold × 3 CV + site-disjoint test unlocked once, corrected paired t-test | TCGA site effects; small n; honest statistics | — Pending |
+| R-02: Kernel-flock GPU lease, Ollama unload before CUDA, gpu/cpu job lanes, priorities | 4 GB VRAM + 4.5 GB RAM cannot host both workloads | ✓ Lease + Ollama unload implemented (ADR-34, Phase 5) and verified live (RUN-01 R); job lanes/priorities pending (Phase 14) |
+| R-10: Site-preserved 5-fold × 3 CV + site-disjoint test unlocked once, corrected paired t-test | TCGA site effects; small n; honest statistics | ✓ Protocol, test lock and corrected t-test implemented on synthetic data (ADR-33, Phase 5); real cohort and the single unlock pending (Phases 6, 15) |
 | R-13/R-14: Qdrant `:memory:` from our immutable index files; bge-m3 via Ollama; curated evidence-quoted KG | Keeps the paper's Qdrant with no service, no pickle and full provenance | — Pending (KG part); runtime ✓ ADR-30 accepted (user, 2026-10-11): bge-m3 on CPU + qdrant `:memory:` measured go |
 | R-15: Code-owned fixed safety blocks, deterministic router, EN+VI rule engine, dynamic cite enum | Makes the paper's governance concrete and testable | — Pending |
 | ADR-28: Ollama is an external, digest-pinned runtime; app and spikes never pull | User-controlled model store; reproducible pins | ✓ Accepted (user, 2026-10-11) — Phase 4 |
 | ADR-31: timm 1.0.30 encoders in fp16 (bf16 fails the 0.999 cosine rule → fp32 fallback), direct GDC API download with Range resume, WeasyPrint with a data:-only fetcher in a torch-free child | Measured in SPK-03..05; GDC throughput 0.5–1.4 MB/s is far below plan and shapes Phase 6 | ✓ Accepted (user, 2026-10-11) — Phase 4 |
+| ADR-32: Checkpoint contract 1.1, `build_model` factory, extraction-grouped multi-part bags with a contract-order bag key; multi-encoder inference refused until Phase 9 | Multi-encoder fusion without re-keying Phase 3 IDs (pins 527fffca099d25b1 / feat_4f087f39734f8c14 / inf_ec4db68eb1718257) | ✓ Accepted — Phase 5 |
+| ADR-33: One `make_cv_split` (SITE_CV_5X3), `cv-split/1.0` canonical bytes, `test_set_sha256`-keyed test lock, `run-manifest/1.0`, pre-registration template frozen in Phase 7 | Leakage-safe, test-once evaluation that later phases cannot bypass | ✓ Accepted — Phase 5 |
+| ADR-34: GPU lease (flock + sidecar), Ollama unload without pulls, two-stage VRAM headroom, absolute-only `WSI_*` paths, shared exit codes (5 = gpu_busy) | One arbitration path for every GPU consumer; never a silent CPU fallback | ✓ Accepted — Phase 5; RUN-01 REAL-VERIFIED 2026-10-12 |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -177,4 +189,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-12 after Phase 4 (feasibility spikes & repo hygiene)*
+*Last updated: 2026-10-12 after Phase 5 (training & evaluation contracts)*

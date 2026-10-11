@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-10-12)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 05 — Training & evaluation contracts
+**Current focus:** Phase 06 — TCGA-NSCLC cohort acquisition & QC
 
 ## Current Position
 
@@ -38,7 +38,7 @@ Last activity: 2026-10-12 — Phase 05 complete, transitioned to Phase 06
 Planning inventory: 21 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17), all executed. Phase 06 has no executable plans yet.
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [█░░░░░░░░░] 13% of v1.0 phases (2/15 complete: Phase 04, Phase 05); all 21 executable plans done (Phase 04 4/4, Phase 05 17/17)
+Progress: [████████████████████] 21/21 executable plans (100%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
 
 ## Performance Metrics
 
@@ -127,7 +127,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - Phase 05 security gate: no 05-SECURITY.md yet (secure-phase hook active) — run `/gsd-secure-phase 05`.
 
 - Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
-- Generate executable plans for phases 5–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
+- Generate executable plans for phases 6–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
 - Phase 4 user actions are all done (Ollama pulls, constrained install, licence fetch, TCGA download approval, ADR-28..31 decisions on 2026-10-11).
 
 ### Blockers/Concerns
@@ -140,6 +140,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 6] TCGA spike slides (roles A/B) are in data/raw/tcga_nsclc/slides — do not run the backend/UI manually against data/raw until the Phase 6 D-49 redaction lands.
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
 - [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
+- [Phase 7] Close 05-REVIEW.md WR-01 (manifest path scrub), WR-03 (test-lock access before evaluation) and WR-05 (patient-level overlap in `run_training`) before the first real-data training run or held-out access.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
 
 ## Deferred Items
@@ -154,7 +155,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 **Stopped at:** Phase 05 complete, ready to plan Phase 06
 
-Last session: 2026-10-11T19:47:22.494Z
+Last session: 2026-10-12
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
