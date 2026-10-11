@@ -144,3 +144,11 @@ def test_argv_absolute_paths_reduced(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = json.loads(_write("r_argv").read_text())
     assert payload["command"]["cli"] == "train_abmil"
     assert payload["command"]["argv"] == ["--config", "experiments/configs/train_abmil.yaml"]
+
+
+def test_argv_flag_equals_absolute_path_reduced(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = repo_root() / "experiments" / "configs" / "train_abmil.yaml"
+    monkeypatch.setattr(sys, "argv", ["train", f"--config={cfg}", "--out=/home/alice/x"])
+    payload = json.loads(_write("r_argv_eq").read_text())
+    assert payload["command"]["argv"] == ["--config=experiments/configs/train_abmil.yaml", "--out=x"]
+    assert "alice" not in json.dumps(payload)

@@ -188,11 +188,19 @@ def software_snapshot() -> dict:
 
 
 # ------------------------------------------------------------------- write
+def _scrub_arg(arg: str) -> str:
+    """Reduce an absolute path in *arg*, including the ``--flag=/abs/path`` form."""
+    if is_absolute_path_string(arg):
+        return relative_to_repo(Path(arg))
+    head, sep, tail = arg.partition("=")
+    if sep and is_absolute_path_string(tail):
+        return f"{head}={relative_to_repo(Path(tail))}"
+    return arg
+
+
 def _command_block() -> dict:
     argv0 = sys.argv[0] if sys.argv else ""
-    args = [
-        relative_to_repo(Path(a)) if is_absolute_path_string(a) else a for a in sys.argv[1:]
-    ]
+    args = [_scrub_arg(a) for a in sys.argv[1:]]
     return {"cli": Path(argv0).name if argv0 else None, "argv": args}
 
 
