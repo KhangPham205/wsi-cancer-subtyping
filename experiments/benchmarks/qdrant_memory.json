@@ -1,0 +1,140 @@
+{
+  "conditions": {
+    "gpu_used_mib_before": 411,
+    "mem_available_bytes_before": 11152531456,
+    "notes": [
+      "synthetic fixture; runtime measurement only",
+      "CPU only; random unit vectors, so timings say nothing about retrieval quality"
+    ],
+    "percentile_method": "spikelib.percentiles: linear interpolation (numpy percentile)",
+    "swap_used_bytes_before": 4109590528
+  },
+  "decision": {
+    "adr": "ADR-30",
+    "reasons": [
+      "hydration_and_query_measured"
+    ],
+    "recommended": {
+      "distance": "cosine",
+      "location": ":memory:",
+      "upload_batch_size": 256
+    },
+    "verdict": "go"
+  },
+  "git": {
+    "commit": "96021d1b9cee78a738dd4874ea930715cd6d74ca",
+    "dirty": true
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_total_mib": 4096,
+    "logical_cpus": 16,
+    "nvidia_driver": "595.91.07",
+    "platform": "Linux-7.0.0-34-generic-x86_64-with-glibc2.39",
+    "ram_total_bytes": 16365973504
+  },
+  "measured_at": "2026-10-11T14:36:44Z",
+  "name": "qdrant_memory",
+  "notes": [
+    "upload_points time excludes PointStruct construction, which is reported as point_structs"
+  ],
+  "results": {
+    "dim": 1024,
+    "exact_top1_agreement": 1.0,
+    "extra": {
+      "dim": 1024,
+      "exact_top1_agreement": 1.0,
+      "filtered": {
+        "applicable_labels": {
+          "n": 200,
+          "p50_ms": 72.30319999507628,
+          "p95_ms": 72.81260762247257
+        },
+        "source_id": {
+          "n": 200,
+          "p50_ms": 73.22023398592137,
+          "p95_ms": 73.95778337086085
+        },
+        "topic": {
+          "n": 200,
+          "p50_ms": 70.9789854590781,
+          "p95_ms": 71.38310400478076
+        }
+      },
+      "hydrate_from_files_s": {
+        "client": 0.0026896369527094066,
+        "create_collection": 4.940101644024253e-05,
+        "load": 0.011897612945176661,
+        "point_structs": 0.18444799701683223,
+        "total": 0.5904300319962204,
+        "upload_points": 0.3913411539979279
+      },
+      "n_points": 5000,
+      "rss_after_mb": 440.8671875,
+      "rss_before_mb": 145.2265625,
+      "rss_delta_mb": 295.640625,
+      "unfiltered": {
+        "n": 200,
+        "p50_ms": 14.827153994701803,
+        "p95_ms": 15.072120778495446
+      }
+    },
+    "filtered": {
+      "applicable_labels": {
+        "n": 200,
+        "p50_ms": 26.972919469699264,
+        "p95_ms": 27.435288042761385
+      },
+      "source_id": {
+        "n": 200,
+        "p50_ms": 27.148469031089917,
+        "p95_ms": 27.72892967914231
+      },
+      "topic": {
+        "n": 200,
+        "p50_ms": 26.75053648999892,
+        "p95_ms": 27.22051698656287
+      }
+    },
+    "fixture": {
+      "content": "synthetic fixture; runtime measurement only",
+      "n_sources": 20,
+      "n_topics": 8,
+      "synthetic": true
+    },
+    "hydrate_from_files_s": {
+      "client": 0.002756935020443052,
+      "create_collection": 3.947498043999076e-05,
+      "load": 0.0049459419678896666,
+      "point_structs": 0.05914325302001089,
+      "total": 0.2636173840146512,
+      "upload_points": 0.19672831002390012
+    },
+    "import_rss_delta_mb": 54.76171875,
+    "import_s": 0.4321277670096606,
+    "library_version": "1.19.1",
+    "n_points": 2000,
+    "rss_after_mb": 223.3515625,
+    "rss_before_mb": 96.90625,
+    "rss_delta_mb": 126.4453125,
+    "torch_in_sys_modules_after_import": false,
+    "torch_in_sys_modules_before_import": false,
+    "unfiltered": {
+      "n": 200,
+      "p50_ms": 4.9046489875763655,
+      "p95_ms": 7.5533668365096585
+    }
+  },
+  "schema": "spike-result/1.0",
+  "software": {
+    "packages": {
+      "numpy": "2.5.3",
+      "qdrant-client": "1.19.1"
+    },
+    "python": "3.12.3"
+  },
+  "spike_id": "SPK-02",
+  "unverified": []
+}
