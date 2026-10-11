@@ -658,6 +658,177 @@ ADR-29 changes which LLM is resident.
 
 ---
 
+## ADR-31: Vision, data and report toolchain go/fallback (SPK-03..05)
+
+**Status:** Proposed (draft) — evidence: experiments/benchmarks/timm_encoders.json#/decision, experiments/benchmarks/gdc_download.json#/decision, experiments/benchmarks/weasyprint_vi.json#/decision
+
+**Decision (proposed):** The three measurements returned `go` (timm), `direct_api`
+(GDC) and `go` (WeasyPrint); none of them is BLOCKED and none of them changes
+a locked decision.
+
+1. **timm 1.0.30 on torch 2.14.0: GO.** Phase 8 is not blocked. Both encoders
+   load offline from the pinned weight files (`HF_HUB_OFFLINE` set, sockets
+   patched, `network_attempts_during_load` 0) and give 768-d features.
+2. **Precision: fp16 for both encoders.** The fp16 cosine rule (minimum over
+   patches at least 0.999) is met by both; **the bf16 fallback of Phase 8
+   D-18 does not meet the rule on this card**, so if fp16 were ever rejected
+   the next fallback is fp32 (its speed was not measured here).
+3. **Weights download method: `torch_hub`**
+   (`torch.hub.download_url_to_file` with the full sha256 as `hash_prefix`)
+   fetched both pinned files with matching size and sha256; the streamed
+   `urllib` fallback was not exercised.
+4. **Slide download: the direct GDC API, not the `gdc-client` fallback.**
+   Both downloaded roles resumed with HTTP 206 at the exact local offset and
+   matched the metadata MD5 and the `Content-MD5` header. **J2K is usable**:
+   the MIRAX-converted J2K slide opens in OpenSlide and decodes.
+5. **PDF renderer: WeasyPrint 70.0 (not the ReportLab fallback of R-20)** with
+   embedded Noto subsets only and `URLFetcher(allowed_protocols=['data'])`,
+   rendered in a torch-free child process.
+
+Like ADR-29 and ADR-30 this takes effect only after the user accepts it at
+phase verification.
+
+**SPK-03 facts** (timm 1.0.30, torch 2.14.0+cu130, safetensors 0.8.0,
+huggingface_hub 2.2.0; RTX 3050 4 GB laptop GPU; one slide, 4524 patches;
+runtime measurements only, not product or evaluation claims). Evidence:
+`experiments/benchmarks/timm_encoders.json#/results/versions`.
+
+- Offline load, shape and head: both encoders `offline_load_ok` true, output
+  shape [2, 768], `head_equivalence_max_abs_diff` 0.0 against the manual
+  pre-logits path. Weights present with `sha256_ok` and `size_ok` true
+  (114561694 and 114286722 bytes). Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet`
+  and
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet`.
+- Licences: ConvNeXtV2-T weights CC-BY-NC-4.0, Swin-T weights MIT. The
+  non-commercial confirmation for the ConvNeXtV2 weights was given for strictly
+  non-commercial course use (recorded in the 04-04 SUMMARY).
+- GPU-only microbenchmark, uint8 batch resident on the GPU, patches per second
+  (peak allocated MiB): batch 32 ResNet-50 baseline 553.3 (295.5), ConvNeXtV2-T
+  290.0 (619.5), Swin-T 370.2 (518.5), dual ConvNeXtV2 + Swin 163.7 (726.7);
+  batch 64 baseline 558.4 (549.5), ConvNeXtV2-T 296.1 (1120.7), Swin-T 375.1
+  (922.4), dual 168.0 (1229.4). The VISION 7.1 reference values were 256 and
+  367 at batch 32 (a re-implementation, not timm itself), i.e. the measured
+  ConvNeXtV2-T ratio is 1.133 and Swin-T 1.009. Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/dual` and
+  `experiments/benchmarks/timm_encoders.json#/results/baseline_resnet`.
+- Real extractor path (production defaults, fp16 autocast, batch 32, 2
+  workers, page cache warmed by one untimed pass): baseline 519.94 patches/s
+  (read-wait share 0.0202), ConvNeXtV2-T 283.25 (0.0118, peak GPU allocation
+  642413056 bytes), Swin-T 357.75 (0.0149, 537421312 bytes). With 4 workers
+  the rates are 518.38, 283.0 and 360.39, so more workers did not help.
+  Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/baseline_resnet/real_path`
+  and
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet/real_path`.
+- Precision over the first 256 patches, against fp32 on the GPU with TF32
+  disabled: fp16 cosine minimum 0.99998033 (ConvNeXtV2-T) and 0.99992288
+  (Swin-T), both meeting 0.999; bf16 cosine minimum 0.99529687 and 0.99827155,
+  **both below 0.999** (bf16 means 0.99977 and 0.99986). Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet/precision`
+  and
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet/precision`.
+- Spike-local cross-check values (seed 1234) are recorded under `golden_like`
+  in each encoder item; Phase 8 writes the committed golden.
+
+**SPK-04 facts** (GDC data release 46.0; two slides, roles `A_j2k` and
+`B_jpeg40x`; one network path at one time of day; 64 MiB deliberate
+interruption, then `Range` resume). Evidence:
+`experiments/benchmarks/gdc_download.json#/results/roles`.
+
+| Role | Size (bytes) | MB/s overall (p50 over 10 s windows) | TTFB / resume TTFB (s) | Resume | MD5 and Content-MD5 |
+|------|--------------|--------------------------------------|------------------------|--------|---------------------|
+| `A_j2k` | 375480752 | 0.512 (0.839) | 1.638 / 31.673 | 206, offset ok | both match |
+| `B_jpeg40x` | 167494880 | 1.402 (1.678) | 1.761 / 1.804 | 206, offset ok | both match |
+
+- `Content-Range` came back without a `bytes ` prefix and started at 67108864
+  (the interruption point) for both roles; `HEAD` returned 400
+  (`head_status`), as in DATASET 5.1. Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/head_status` and
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/network`.
+- The measured 0.512 and 1.402 MB/s are far below the 5-20 MB/s planning
+  figure. Arithmetic on the SUMMARY figure of about 127 GB for the v1 subset
+  (not a measurement): about 25 h at 1.402 MB/s and about 69 h at 0.512 MB/s.
+  Phase 6 should plan the download as a long, resumable, background job.
+- OpenSlide: `A_j2k` opens (vendor aperio, 4 levels, downsamples 1/4/16/32,
+  MPP 0.2325, objective power 20, compression J2K); `B_jpeg40x` opens (3
+  levels, MPP 0.2527, objective power 40, JPEG). Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/openslide`.
+- Decode rates (page cache warmed): raw 512x512 `read_region` 38.7 regions/s
+  (25.82 ms each) for `A_j2k` against 165.4 (6.04 ms) for `B_jpeg40x`, about
+  4.3 times slower for J2K. The Phase 3 loader path (`ManifestPatchDataset`,
+  512 -> 256 LANCZOS, 512 patches): `A_j2k` 37.5 / 68.2 / 120.2 patches/s at 0
+  / 2 / 4 workers, `B_jpeg40x` 107.3 / 199.2 / 341.7. Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/read_rate`
+  and
+  `experiments/benchmarks/gdc_download.json#/results/roles/B_jpeg40x/read_rate`.
+  UNVERIFIED inference: the 4-worker J2K rate (120.2) is below every encoder's
+  real-path rate on the CMU-1 slide (283.25-519.94 patches/s), so extraction
+  of a J2K slide would be read-bound; a different slide and disk state may
+  differ.
+- Manifest (`prepare_manifest`, target 0.5 mpp, 256 px, tissue fraction 0.1):
+  `A_j2k` 7812 grid candidates, 2966 tissue patches, effective MPP 0.500420
+  (relative error 0.00084); `B_jpeg40x` 4510 candidates, 1691 tissue patches,
+  effective MPP 0.500464 (relative error 0.000929); `mpp_tolerance_applied`
+  false for both. No 20x slide (role `C_20x`) was downloaded, so the HYG-02
+  tolerance path was not exercised on a real 20x slide. Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/manifest`.
+- Not in the committed JSON (observations from the local run): the first
+  attempt to download `B_jpeg40x` ended with a server-side
+  `RemoteProtocolError` and one rerun of the same command succeeded; the
+  header probes ran with `--min-slide-mib 100` over the 80 smallest such
+  files and found 65 J2K and 16 JPEG among 81 probed headers, so J2K is not
+  rare among small slides (a biased, smallest-first sample).
+
+**SPK-05 facts** (WeasyPrint 70.0, Pango 1.52.1, CPU only; fixture text
+only). Evidence: `experiments/benchmarks/weasyprint_vi.json#/results`.
+
+- Fonts: `only_embedded_noto_subsets` true (6 font rows, families Noto Sans,
+  Noto Sans Bold, Noto Sans Mono); `vi_roundtrip_ok` true after NFC
+  normalisation on both sides; the title round trip is also true. Evidence:
+  `experiments/benchmarks/weasyprint_vi.json#/results/checks`.
+- Fetcher: `weasyprint.urls.URLFetcher(allowed_protocols=['data'])` exists
+  with the `allowed_protocols` parameter; both probes (a remote image and a
+  local-file image) were refused (`refused_count` 2) while the render still
+  succeeded, and a control render with the default fetcher did load the
+  local-file probe, so the lock is what blocks it. Evidence:
+  `experiments/benchmarks/weasyprint_vi.json#/results/fetcher`.
+- Cost: render 265.2 ms for 1 page (cold start included) and 238.5 ms for 5
+  pages (one cold run each), child peak RSS 112.3 MB, `torch_imported_in_child`
+  false. Evidence:
+  `experiments/benchmarks/weasyprint_vi.json#/results/render` and
+  `experiments/benchmarks/weasyprint_vi.json#/results/child`.
+
+**Rationale:** Phase 8 needs encoders that load offline with deterministic
+files and an honest precision rule; both loaded, matched their pins and met
+the fp16 rule, and the weights download works with the standard torch
+mechanism. Phase 6 needs a download path with resume and integrity checks
+without an extra binary; the direct API gave 206 with exact offsets and two
+independent MD5 matches. Phase 15 needs a renderer that cannot read local
+files or the network and that embeds the fonts; the data-only fetcher did that
+in a process without torch.
+
+**Trade-off:** The ConvNeXtV2 weights are CC-BY-NC-4.0, which limits the
+project to non-commercial use. The bf16 fallback of Phase 8 D-18 is not
+available on this card under the 0.999 rule (fp32 is the next step and was not
+timed). GDC throughput is 0.5-1.4 MB/s on this network path, so the cohort
+download is a multi-day background job, not an interactive step; J2K slides
+decode about 4 times slower than JPEG ones. The measurements use one slide for
+the encoders (CMU-1), two slides for GDC, synthetic text for the PDF, and no
+thermal soak; conditions at the start of the encoder run were MemAvailable
+11119415296 bytes with swap used 4129890304 bytes
+(`experiments/benchmarks/timm_encoders.json#/conditions`).
+
+**Revisit if:** timm, torch or the weights revisions change; Phase 8 finds a
+patch population where fp16 misses the 0.999 rule; the user declines the
+non-commercial licence (then Swin-T alone, or another encoder, and ConvNeXtV2
+stays BLOCKED); GDC throughput changes materially or `gdc-client` becomes
+necessary (for example persistent `RemoteProtocolError`s); a 20x slide is
+downloaded and the tolerance path is measured; the report gains images or
+more pages than the fixture.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

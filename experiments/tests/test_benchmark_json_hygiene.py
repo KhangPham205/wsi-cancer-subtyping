@@ -47,6 +47,10 @@ def test_spike_results_have_valid_envelope():
         data = _load(path)
         if not isinstance(data, dict) or "schema" not in data:
             continue  # measurement files of other phases carry their own format
+        if data["schema"] == "estimates-ledger/1.0":
+            continue  # the estimates ledger (D-38) is a document, not a spike envelope
+        if data["schema"] != spikelib.SPIKE_RESULT_SCHEMA:
+            raise AssertionError(f"{path.name}: unknown schema")
         try:
             spikelib.validate_envelope(data)
         except ValueError as err:
