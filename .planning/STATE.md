@@ -1,21 +1,21 @@
 ---
-gsd_state_version: 1.0
+gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 05
 current_phase_name: Training & evaluation contracts
-status: planning
-stopped_at: Phase 04 complete, ready to plan Phase 05
-last_updated: "2026-10-11T18:57:19.062Z"
+status: executing
+stopped_at: Phase 04 complete (merged); Phase 05 at 15/17 plans — remaining 05-16 live RUN-01 check, 05-17 docs closure
+last_updated: "2026-10-12T00:00:00.000Z"
 last_activity: 2026-10-12
-last_activity_desc: Phase 04 complete, transitioned to Phase 05
-state_head: 6b2a41911b10fbb3f0f58fce5d7ce3b008a2d39d
+last_activity_desc: Merged origin/phase05 (Phase 05, 15/17 plans) into the branch with the completed Phase 04
+state_head: c0a75b8
 progress:
   total_phases: 15
   completed_phases: 1
-  total_plans: 4
-  completed_plans: 4
-  percent: 7
+  total_plans: 21
+  completed_plans: 19
+  percent: 90
 ---
 
 # Project State
@@ -30,21 +30,21 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 05 — Training & evaluation contracts
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-10-12 — Phase 04 complete, transitioned to Phase 05
+Phase: 05 (Training & evaluation contracts) — EXECUTING
+Plan: 15 of 17 complete (remaining: 05-16 live RUN-01 check, 05-17 docs closure)
+Status: Phase 04 complete and merged with Phase 05 (`origin/phase05`); Phase 05 resumes at 05-16
+Last activity: 2026-10-12 — merged `origin/phase05` (124 commits) into `planning/v1-clinicgraphrag` (Phase 04 executed and verified 2026-10-12)
 
-Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
+Planning inventory: 21 executable PLAN.md files on disk (Phase 4: 4, not executed; Phase 5: 17, 15 executed).
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [█░░░░░░░░░] 7% — 1/15 phases complete (Phase 04 verified 2026-10-12; 4/4 executable plans on disk done)
+Progress: [█████████░] 90% of executable plans (19 of 21: Phase 04 4/4, Phase 05 15/17); 1/15 v1.0 phases complete (Phase 04)
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 4
+- Total plans completed: 19 (Phase 04: 4, Phase 05: 15)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -63,13 +63,23 @@ Progress: [█░░░░░░░░░] 7% — 1/15 phases complete (Phase 04
 | Phase 04 P02 | 17 min | 5 tasks | 18 files |
 | Phase 04 P03 | 1h 46m active (6d 9h wall-clock incl. pause) | 11 tasks | 18 files |
 | Phase 04 P04 | 1h 29m | 10 tasks | 20 files |
+| Phase 05 P04 | 25min | 3 tasks | 13 files |
+| Phase 05 P05 | 25 min | 3 tasks | 4 files |
+| Phase 05 P06 | 17 min | 3 tasks | 5 files |
+| Phase 05 P12 | 22 min | 3 tasks | 6 files |
+| Phase 05 P13 | 6 min | 3 tasks | 4 files |
+| Phase 05 P01 | 12 min | 3 tasks | 3 files |
+| Phase 05 P02, P07, P09, P14 (wave 2) | see SUMMARYs | | |
+| Phase 05 P08, P10, P15 (wave 3) | see SUMMARYs | | |
+| Phase 05 P11 | see SUMMARY | 3 tasks | 5 files |
+| Phase 05 P03 | see SUMMARY | 3 tasks | 3 files |
 
 ## Accumulated Context
 
 ### Decisions
 
 Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area register is
-`.planning/research/SUMMARY.md` (R-01..R-24).
+`.planning/research/SUMMARY.md` (R-01..R-52).
 
 - [Planning]: D1 AGDPF adapted to WSI (ConvNeXtV2 + Swin → channel-attention fusion → ABMIL)
 - [Planning]: D2 Qwen2.5-7B-Instruct via local Ollama; D3 TCGA-NSCLC LUAD vs LUSC; D4 EN/VI output
@@ -85,8 +95,29 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 04]: ADR-29 accepted amended (user, 2026-10-11): D2 kept (qwen2.5:7b-instruct-q4_K_M, num_ctx 8192, num_thread 12, keep_alive 10m); the measured R-15 verdict stays fallback in the JSON; swap failure is an OPEN RISK to re-measure in a quieter window before Phase 13 sets LLMSpec pins; q4_K_S stays an unmeasured alternative — user decision overrides the verdict on the recorded caveats (decode 10.515 vs 2.0 tok/s, MemAvailable min 8905289728 B, system-wide unattributable swap counter)
 - [Phase 04]: SPK-03 go with fp16 for both encoders (cosine min 0.99998033 / 0.99992288); bf16 fails the 0.999 rule so Phase 8's fallback is fp32 — measured offline on RTX 3050; CC-BY-NC-4.0 weights accepted for strictly non-commercial course use (fetch run by the orchestrator at the user's request)
 - [Phase 04]: SPK-04 direct GDC API (not gdc-client): 206 resume, MD5 and Content-MD5 match, J2K usable, but only 0.512 / 1.402 MB/s measured, so Phase 6 plans the cohort download as a multi-day resumable background job
+- [Phase 05]: 05-04: experiments suite isolation lives in Phase-5-owned experiments/conftest.py + experiments/pytest.ini; Phase 4's experiments/tests/conftest.py is never touched
+- [Phase 05]: 05-04: runtime-state hygiene cases in test_repo_hygiene_runtime_state.py plus a top-of-file .gitignore /data/eval_locks/ block (Phase 4 files untouched)
+- [Phase 05]: 05-04: feature_store._FileLock subclasses runtime.filelock.FileLock and keeps both legacy FeatureCacheBusyError messages via FileLock.uses_flock()
+- [Phase 05]: 05-05: make_split pin sha256 7642a149...0534 recorded under numpy 2.5.2 before any tasks edit — Pin-first rule D-14; guards Generator-stream drift across the CV refactor
+- [Phase 05]: 05-05: patient_key is the only patient identifier emitted by wsi_ai.tasks (pat_ + 16 hex of sha256 task_id|patient_id, UTF-8, no normalisation) — D-07 / R-27 privacy; raw ids removed from warnings and errors
+- [Phase 05]: 05-05: public_task_dict strips path-like values (dataset_manifest and *_manifest/_path/_dir/_file/_csv in extra) to basenames — D-09; checkpoints and reports must not carry filesystem paths
+- [Phase 05]: 05-06: legacy checkpoint encoder is kept as a mirror of encoders[0] (validate() enforces equality); new consumers read contract.encoders
+- [Phase 05]: 05-06: contract 1.0 files must not contain encoders/calibration; to_dict drops the 1.1-only keys for 1.0; build_model is a lazy module:Class allow-list
+- [Phase 05]: 05-12: calibration_summary adds n/reason keys; apply_temperature returns an empty array on n=0; classification_metrics reports brier/nll as None with reason on non-finite probs (superseded 2026-10-11 by WR-04 fix: non-finite probabilities now raise ValueError)
+- [Phase 05]: 05-13: cluster resampling is replicate-major on one default_rng(seed) stream (strata sorted by str(key)); malformed input raises ValueError, only statistically undefined cases return None + reason
+- [Phase 05]: 05-13: corrected_cv_mean_ci reports mean with ci None + reason for J < 2 or zero variance instead of a zero-width interval; wilson_interval snaps exact boundaries 0.0 / 1.0
+- [Phase 05]: 05-01: SF-1 site greedy scores total squared deviation over all folds; tolerances inclusive (violation only when > tol + 1e-12); CVFold.train is disjoint from inner_val
+- [Phase 05]: 05-01: raw-patient-id scan sits in cv_split_canonical_bytes (covers write and consumer freeze/verify); fold-column reader checks patient-spans-folds before site-spans-folds
+
+- [Phase 05]: 2026-10-11 CR-01 fix: class weights are applied per bag (`trainer.bag_loss`, w_y·CE); val loss is the weighted mean. The Phase 3 pinned history equalled class_weighting=none, i.e. Phase 3 never applied weights; it now pins "none" and a second pin covers the weighted default
+- [Phase 05]: 2026-10-11 CR-02/WR-02 fix: `run_training` refuses eval_sets["train"|"val"] that differ from train_ids/val_ids, train∩val, and eval sets that partially overlap train/val (exact copies such as Phase 7 inner_val allowed)
 
 ### Pending Todos
+
+- 05-REVIEW findings after `--fix` (2026-10-11, see 05-REVIEW-FIX.md / 05-REVIEW-DISPOSITION.md): 15 fixed; open for a design decision: WR-01 (test-lock honesty level is self-declared), WR-07 (same-process lease re-entry; current test pins lease_timeout), WR-09 second half (require a frozen protocol for TRAINED-ON-REAL — would break train_mil until Phase 7 freezes it), WR-11 policy (denylist on "test" vs strict fitted_on allowlist); IN-01..IN-04 not in scope. Behaviour change: classification_metrics now raises ValueError on non-finite probabilities (was brier/nll None).
+- 05-REVIEWS.md (pre-planning cross-AI review) still says "re-review pending"; re-review against the executed plans or close it.
+- 05-16 deferred (user decision 2026-10-11): run later on a host with Ollama; the no-run branch is not taken. Ollama is absent here (no binary, 127.0.0.1:11434 refused).
+- 05-17 waits for Phase 4 (user decision 2026-10-11): the `04-04-SUMMARY.md` precondition stays; Phase 4 has not been executed on any branch.
 
 - Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
 - Generate executable plans for phases 5–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
@@ -114,9 +145,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 04 complete, ready to plan Phase 05
+**Stopped at:** Phase 04 complete; Phase 05 at 15/17 plans (merged 2026-10-12)
 
-Last session: 2026-10-11T18:58:37Z
+Last session: 2026-10-12
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
@@ -140,6 +171,16 @@ Update 2026-09-29 (reconciliation): six per-file-group agents plus orchestrator 
 
 Update 2026-09-29 (Phase 4 planning): research → validation strategy → pattern map → planner → plan-checker (passed first iteration). The decision-coverage gate could not parse 04-CONTEXT `- **D-NN** …` bullets; they were normalized to the colon form (`- **D-NN:** …`, content unchanged) and the gate then passed 41/41. Post-planning gap analysis: 49/49 covered.
 
-Next: Phase 04 verification (code review, verifier, phase completion by the orchestrator); then plan the next phase with
-`/gsd-plan-phase 5 --reviews`. Operator rule until Phase 6 D-49: do not run the backend or UI manually against `data/raw` while the TCGA spike slides exist.
+Phase 04 (2026-10-12): executed, code-reviewed, security-verified and UAT-passed; ADR-26..31 recorded.
+Operator rule until Phase 6 D-49: do not run the backend or UI manually against `data/raw` while the TCGA spike slides exist.
+
+Phase 05 (`origin/phase05`, 2026-10-11): merged 05-11 and 05-03 (executor worktrees removed; `/.claude/worktrees/` ignored),
+05-REVIEW.md code review (3 critical / 14 warning / 4 info), CR-01..03 and WR-03..14 fixed with tests (05-REVIEW-FIX.md,
+05-REVIEW-DISPOSITION.md); UAT 41 passed, 2 blocked (CMU-1 real-cache pin needs this host's data/processed; 05-16 live RUN-01).
+Suites on `phase05` (Windows host): src/ai 523 passed / 14 skipped; experiments 27 / 3; src/backend 97 / 17.
+
+Merge 2026-10-12: `origin/phase05` merged into `planning/v1-clinicgraphrag`; only STATE/ROADMAP conflicted (progress lines kept from both).
+Post-merge steps per 05-DECOUPLING.md: run all suites on this reference host (the CMU-1 pins in
+`test_contract_regression_pins.py` must PASS, not skip); then 05-16 (live RUN-01 check, Ollama present here) and 05-17 (docs closure, its
+`04-04-SUMMARY.md` precondition now holds); then `/gsd-verify-work 5`.
 Resume file: None

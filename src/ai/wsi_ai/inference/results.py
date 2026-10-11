@@ -15,14 +15,34 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+FEATURE_ID_PATTERN = re.compile(r"^feat_[0-9a-f]{16}$")
 INFERENCE_DIRNAME = "inference"
 INFERENCE_RESULT = "result.json"
 INFERENCE_ATTENTION = "attention.h5"
 INFERENCE_ID_PATTERN = re.compile(r"^inf_[0-9a-f]{16}$")
 INFERENCE_PIPELINE_VERSION = "1.0.0"
+
+
+def bag_feature_key(feature_ids: Sequence[str]) -> str:
+    """The feature key of one inference/bag: the id itself, or the ids joined by ``+`` in contract order.
+
+    One id returns itself, so single-encoder inference ids never change. Several ids are joined in the
+    order given (the checkpoint contract's encoder order) and never sorted: part order is part of the
+    meaning of a concatenated bag. Empty input, duplicates or a malformed id raise ``ValueError``.
+    """
+    ids = list(feature_ids)
+    if not ids:
+        raise ValueError("bag_feature_key needs at least one feature id.")
+    for fid in ids:
+        if not isinstance(fid, str) or not FEATURE_ID_PATTERN.fullmatch(fid):
+            raise ValueError(f"Invalid feature id {fid!r}; expected {FEATURE_ID_PATTERN.pattern}.")
+    if len(set(ids)) != len(ids):
+        raise ValueError("bag_feature_key does not accept duplicate feature ids.")
+    return "+".join(ids)
 
 
 def compute_inference_id(feature_id: str, model_id: str, model_weights_sha256: str) -> str:
@@ -36,7 +56,7 @@ def inference_dir(processed_dir: Path, slide_id: str, inference_id: str) -> Path
 
 
 def load_inference_result(processed_dir: Path, slide_id: str, inference_id: str) -> dict[str, Any] | None:
-    if not INFERENCE_ID_PATTERN.match(inference_id):
+    if not INFERENCE_ID_PATTERN.fullmatch(inference_id):
         return None
     path = inference_dir(processed_dir, slide_id, inference_id) / INFERENCE_RESULT
     if not path.is_file():
@@ -55,7 +75,7 @@ def list_inference_results(processed_dir: Path, slide_id: str) -> list[dict[str,
         return []
     results = []
     for child in root.iterdir():
-        if child.is_dir() and INFERENCE_ID_PATTERN.match(child.name):
+        if child.is_dir() and INFERENCE_ID_PATTERN.fullmatch(child.name):
             result = load_inference_result(processed_dir, slide_id, child.name)
             if result is not None:
                 results.append(result)

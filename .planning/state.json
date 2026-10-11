@@ -1,0 +1,103 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v1.0 — ClinicGraphRAG-WSI",
+  "phases": [
+    {
+      "number": "1",
+      "name": "WSI Viewer",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "WSI Image Processing",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Feature Extraction, MIL & Inference",
+      "status": "complete"
+    },
+    {
+      "number": "4",
+      "name": "Feasibility spikes & repo hygiene",
+      "status": "pending"
+    },
+    {
+      "number": "5",
+      "name": "Training & evaluation contracts",
+      "status": "in_progress"
+    },
+    {
+      "number": "6",
+      "name": "TCGA-NSCLC cohort acquisition & QC",
+      "status": "pending"
+    },
+    {
+      "number": "7",
+      "name": "Baseline MIL on real data",
+      "status": "pending"
+    },
+    {
+      "number": "8",
+      "name": "Dual-path encoders & cohort features",
+      "status": "pending"
+    },
+    {
+      "number": "9",
+      "name": "AGDPF-WSI fusion & Table-5 ablation",
+      "status": "pending"
+    },
+    {
+      "number": "10",
+      "name": "Explainability & screening output UI",
+      "status": "pending"
+    },
+    {
+      "number": "11",
+      "name": "Knowledge base, corpus & KG",
+      "status": "pending"
+    },
+    {
+      "number": "12",
+      "name": "GraphRAG retrieval",
+      "status": "pending"
+    },
+    {
+      "number": "13",
+      "name": "Grounded generation & safety engine",
+      "status": "pending"
+    },
+    {
+      "number": "14",
+      "name": "Assistant service integration",
+      "status": "pending"
+    },
+    {
+      "number": "15",
+      "name": "AI Insight, Q&A & PDF report UI",
+      "status": "pending"
+    },
+    {
+      "number": "16",
+      "name": "Vision held-out evaluation",
+      "status": "pending"
+    },
+    {
+      "number": "17",
+      "name": "RAG, safety & systems evaluation",
+      "status": "pending"
+    },
+    {
+      "number": "18",
+      "name": "Hardening, packaging & final docs",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd:progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 05 of 15 · 20% · executing"
+  },
+  "updated_at": "2026-10-10T08:39:46.469Z"
+}

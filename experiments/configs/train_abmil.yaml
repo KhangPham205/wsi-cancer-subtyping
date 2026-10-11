@@ -1,4 +1,20 @@
 # ABMIL baseline training configuration. Paths are relative to this file.
+#
+# Optional keys (D-31; all commented out here, so the values below apply as written):
+#   training_defaults: train_paper_defaults.yaml   # merge the paper recipe first; training.learning_rate
+#                                                  # is then REQUIRED in this file (else exit 2)
+#   architecture: abmil                            # any registered architecture (unknown -> exit 2)
+#   lease:                                         # shared GPU lease (D-46); CLI flags override it
+#     enabled: auto                                # auto | true | false
+#     wait_s: 1800                                 # seconds to wait for the lease (busy -> exit 5)
+#     ollama_host: null                            # unload Ollama models on this host before training
+#     min_free_vram_gib: 1.0                       # required free VRAM headroom
+#
+# CLI flags: --gpu-lease auto|on|off, --lease-wait-s S, --ollama-host URL, --min-free-vram-gib G,
+#   --new-test-access --reason TEXT (a new checkpoint on an already-accessed test set; else exit 4),
+#   --confirm-test-access (the FIRST held-out access on real data; without it the run ends
+#   'locked_not_evaluated' and exits 0).
+# Exit codes: 0 ok, 2 config, 3 integrity, 4 test access refused, 5 gpu_busy, 6 missing features.
 run_name: abmil_baseline
 task_config: task_template.yaml        # replace with your real task config
 data_dir: ../../data/raw               # verifies slide_id <-> slide_ref
@@ -10,6 +26,11 @@ model_version: 1.0.0
 
 # Which feature caches to use. All slides must share the same encoder,
 # preprocessing, and physical patch definition.
+# Multi-encoder alternative (replaces encoder_id/encoder_weights_dir; using both styles -> exit 2):
+#   encoders:
+#     - {role: a, encoder_id: resnet50_trunc_imagenet, encoder_weights_dir: ../../data/models/encoders}
+#     - {role: b, encoder_id: <second encoder>, encoder_weights_dir: ../../data/models/encoders}
+#   All parts must come from ONE patch extraction; the contract records one encoder per role.
 features:
   encoder_id: resnet50_trunc_imagenet
   encoder_weights_dir: ../../data/models/encoders   # pins the exact weights (SHA-256)

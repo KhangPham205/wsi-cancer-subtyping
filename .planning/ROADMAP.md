@@ -113,6 +113,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 ## Phase Details
 
 ### Phase 4: Feasibility spikes & repo hygiene
+
 **Goal**: Turn every hardware and toolchain unknown that could change the design into measured facts on this machine, and fix the two pre-existing defects that would corrupt later phases (git leakage of `data/`, and 20× slides being rejected by `target_mpp`).
 **Depends on**: Nothing (first phase of v1.0)
 **Requirements**: HYG-01, HYG-02, HYG-03, SPK-01, SPK-02, SPK-03, SPK-04, SPK-05
@@ -146,6 +147,7 @@ Plans:
 - [x] 04-04: Encoder, GDC and PDF spikes (SPK-03, SPK-04, SPK-05) → benchmark JSON
 
 ### Phase 5: Training & evaluation contracts
+
 **Goal**: Build every data-independent contract that real training and evaluation need, and prove each one on synthetic fixtures: leakage-safe site/patient-grouped CV with repeats and a test lock; a multi-encoder checkpoint contract (1.1) with an architecture factory; aligned multi-part bags; the paper's scheduler/early-stopping configuration; the full statistics library; the GPU lease.
 **Depends on**: Phase 4
 **Requirements**: CV-01, CV-02, CV-03, CTR-01, CTR-02, CTR-03, CTR-04, TRN-01, EVL-01, EVL-02,
@@ -163,20 +165,38 @@ EVL-03, RUN-01
   4. A second test-set access with a new checkpoint is refused without `--new-test-access
      --reason`. A GPU worker job started while an Ollama model is loaded unloads it, or fails with
      `gpu_busy`, and never falls back to CPU silently.
-**Plans**: 4 plans
+**Plans**: 15/17 plans executed (fine granularity; the four CONTEXT plans split by context budget — IDs 05-01..05-04
+keep their CONTEXT identity, 05-04 alone creates `runtime/paths.py`)
 
-Plans:
-- [ ] 05-01: CV splits — `CVConfig` / `make_cv_split`, `site_id` / `fold` columns, `GroupingStrategy.SITE`,
-  `site_preserved_kfold`, `TaskConfig.extra` emission, leakage assertions
-- [ ] 05-02: Contracts — checkpoint 1.1 + `build_model` factory, multi-part `BagRecord` /
-  `resolve_bags` grouped by extraction, `check_features_compatibility`, `bag_feature_key`,
-  regression pins
-- [ ] 05-03: Trainer (scheduler, val_loss selection, grad accumulation, paper-defaults YAML) +
-  `run_training()` refactor seam
-- [ ] 05-04: Evaluation library (metrics, calibration, uncertainty, stats), run manifest, test lock,
-  `eval_protocol.yaml`, GpuLease + Ollama unload helper
+Plans (wave in brackets):
+- [x] 05-05-PLAN.md [1] — labels: first-class `site_id`/`fold`, `GroupingStrategy.SITE`, `patient_key`,
+  `TaskConfig.to_dict()` extra, `public_task_dict`; the make_split pin (CV-02)
+- [x] 05-01-PLAN.md [2] — `CVConfig` / `SITE_CV_5X3` / `make_cv_split`, `site_preserved_kfold`, leakage and
+  coverage asserts, canonical `cv_split.json` (CV-01, CV-03; XR-02)
+- [x] 05-06-PLAN.md [1] — regression pins, `build_model` factory, checkpoint contract 1.1 (CTR-01, CTR-03)
+- [x] 05-02-PLAN.md [2] — multi-part bags grouped by extraction, `check_features_compatibility`,
+  `bag_feature_key`, multi-encoder inference guard (CTR-02..04)
+- [x] 05-04-PLAN.md [1] — `wsi_ai/runtime/paths.py` (sole creator), test isolation, backend × CLI × worker
+  parity matrix, `runtime/filelock.py` (RUN-01; XR-08)
+- [x] 05-12-PLAN.md [1] — metric additions + calibration / temperature scaling (EVL-01)
+- [x] 05-13-PLAN.md [1] — statistics (corrected t, Holm, permutation, McNemar, cluster bootstrap) + Wilson (EVL-01)
+- [x] 05-07-PLAN.md [2] — trainer: ReduceLROnPlateau, val-loss selection, grad accumulation, logits (TRN-01)
+- [x] 05-09-PLAN.md [2] — `GpuLease`, Ollama unload, nvidia-smi headroom, `FakeOllama` (RUN-01)
+- [x] 05-14-PLAN.md [2] — `eval_protocol.yaml` template + validator, `run_manifest.json` writer (EVL-02, EVL-03)
+- [x] 05-08-PLAN.md [3] — `run_training` seam, `TrainingContext` base, paper-defaults YAML (TRN-01; XR-03)
+- [x] 05-10-PLAN.md [3] — post-init headroom, `gpu_session`, worker lease wiring + jobs-dir guard (RUN-01)
+- [x] 05-15-PLAN.md [3] — content-keyed held-out `TestLock` + status CLI (EVL-02; XR-01)
+- [x] 05-03-PLAN.md [4] — `train_mil.py` on the contracts: lease, test gate, run manifest, exit codes (TRN-01; XR-12)
+- [x] 05-11-PLAN.md [4] — lease wiring for `prepare_features` / benchmark + `gpu_lease_live_check.py` (RUN-01; R-43)
+- [ ] 05-16-PLAN.md [5] — user-approved RUN-01 live check → `gpu_lease_live.json` (RUN-01 R)
+- [ ] 05-17-PLAN.md [6] — docs, three ADRs, measured test counts, traceability at achieved levels
+
+Consumer plan-ID map: "05-04" in later contexts means paths/filelock/isolation only; GpuLease/unload → 05-09,
+gpu_session/worker wiring → 05-10, stats/Wilson → 05-13, calibration → 05-12, run manifest/protocol → 05-14,
+test lock → 05-15. Track B's early start for Phase 11 needs 05-04, 05-09 and 05-10.
 
 ### Phase 6: TCGA-NSCLC cohort acquisition & QC
+
 **Goal**: A reproducible, documented, site-balanced TCGA-NSCLC LUAD-vs-LUSC cohort (default 150 patients) is on local disk, MD5-verified and quality-checked. It has a label CSV and a task config derived **only** from frozen GDC DR46 metadata, a site-disjoint test set and site-preserved folds.
 **Depends on**: Phase 4 (MPP tolerance, GDC spike), Phase 5 (site/fold CSV columns)
 **Requirements**: DATA-01, DATA-02, DATA-03, DATA-04, DATA-05, DATA-06
@@ -209,6 +229,7 @@ Plans:
   acknowledgement docs; full download run by the user
 
 ### Phase 7: Baseline MIL on real data (first real checkpoint)
+
 **Goal**: The existing resnet50_trunc + gated ABMIL pipeline is trained and evaluated on the real cohort under the pre-registered site-preserved CV protocol. The model is calibrated, bias-checked, refit and registered, so the app shows a genuine prediction for a TCGA slide. This clears the v0.3 blocker.
 **Depends on**: Phase 5, Phase 6
 **Requirements**: BAS-01, BAS-02, BAS-03, BAS-04
@@ -232,6 +253,7 @@ Plans:
 - [ ] 07-03: V0 refit + `register_model.py` model card + app verification on real slides
 
 ### Phase 8: Dual-path encoders & cohort features
+
 **Goal**: The paper's two frozen branches, ConvNeXtV2-T (IN-22k) and Swin-T (IN-22k→1k), are first-class encoders. They are installed explicitly with licence acceptance and loaded offline. Their cached 768-d features exist for every cohort slide, produced by read-once multi-encoder extraction whose throughput and VRAM are measured.
 **Depends on**: Phase 4 (timm spike), Phase 5 (contracts), Phase 6 (cohort); Phase 7 07-01 registry + 07-02 split freeze for the real-data run in 08-03 only (CMU-1/synthetic work in 08-01/08-02 can start earlier)
 **Requirements**: ENC-01, ENC-02, ENC-03, ENC-04, ENC-05
@@ -261,6 +283,7 @@ Plans:
 - [ ] 08-03: Benchmarks (CMU-1, TCGA 40×) + cohort multi-encoder extraction run + failure report
 
 ### Phase 9: AGDPF-WSI fusion model & Table-5 ablation
+
 **Goal**: The paper's contribution is reproduced on WSIs: a dual-path channel-attention fusion MIL model (`dual_path_abmil`). It is compared in a Table-5-style ablation (V0–V5) on identical frozen folds, with statistics that respect pairing and fold dependence. The pre-registered V4 is deployed calibrated and served end to end, with per-class attention contributions.
 **Depends on**: Phase 7, Phase 8
 **Requirements**: FUS-01, FUS-02, FUS-03, FUS-04, FUS-05
@@ -288,6 +311,7 @@ Plans:
   sensitivity analysis
 
 ### Phase 10: Explainability & screening output UI
+
 **Goal**: The user sees what the paper's Fig. 8 shows, adapted honestly to WSI: a model-predicted subtype with a fixed class list and scope statement; model confidence explicitly labelled "not severity"; a model card; an attention heatmap overlay with a legend and concentration statistic; a top-k patch gallery. Every unavailable state is honest. i18n scaffolding is in place for EN/VI.
 **Depends on**: Phase 5 (contracts), Phase 6 06-01 (`wsi_ai.privacy` + acknowledgement constants — hard), Phase 7 07-03 **code tasks** (model card, `model_confidence`, `format_confidence_percent` + fixture — hard for 10-01; partial-plan gate that opens before 07-03's real refit) and all of 07-03 for the real verification (D-55)
 **Requirements**: XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06
@@ -312,6 +336,7 @@ Plans:
 - [ ] 10-03: i18n migration of existing chrome + attention sanity-check library/CLI (no held-out access, R-49) + perf/E2E tests + real verification
 
 ### Phase 11: Knowledge base, corpus & KG
+
 **Goal**: A licence-audited, allowlisted clinical corpus (20 v1 documents) is fetched or pinned reproducibly. It is normalised with curator section rules and zero dosage content, then chunked with the paper's metadata schema plus our provenance fields. It is linked to a hand-curated knowledge graph whose every edge is backed by a verbatim quote. The result is compiled into an immutable, verified, activatable RAG index.
 **Depends on**: Phase 4 (`.gitignore`, embedder spike), Phase 5 05-04 (`wsi_ai/runtime/paths.py`, which 11-01 extends — R-42)
 **Requirements**: KB-01, KB-02, KB-03, KB-04, KB-05, KB-06, KG-01, KG-02
@@ -330,6 +355,7 @@ Plans:
   3. Killing a build midway leaves only `.tmp-*`. Rebuilding with unchanged inputs gives the same
      `idx_…`, and a KG-only change reuses the vectors.
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
+
 **Plans**: 4 plans
 
 Plans:
@@ -342,6 +368,7 @@ Plans:
   activate, prune) + audits + real build
 
 ### Phase 12: GraphRAG retrieval
+
 **Goal**: Given a predicted label, an intent and an optional EN/VI question, a deterministic, auditable retriever returns an `EvidencePack`. It uses template facets expanded through the KG, multilingual dense search in Qdrant `:memory:`, KG evidence, weighted RRF, ten provenance checks, facet-first budgeting and backed KG facts. A student-authored gold set exists before any tuning.
 **Depends on**: Phase 11, Phase 5 05-04 (paths, stats)
 **Requirements**: RET-01, RET-02, RET-03, RET-04, RET-05
@@ -368,6 +395,7 @@ Plans:
 - [ ] 12-03: Gold set v1 authoring + protocol + qrels schema + synthetic suite completion
 
 ### Phase 13: Grounded generation & safety engine
+
 **Goal**: The paper's domain-constrained LLM stage becomes a testable, torch-free library: Qwen2.5-7B via a digest-pinned Ollama provider, fed only a forbid-extra grounded input; versioned prompts with decoding-enforced citation IDs; a deterministic EN/VI router that answers the riskiest questions without the LLM; a post-generation EN+VI rule engine with a repair loop and a safe fallback; code-owned fixed safety blocks, a structured answer contract, and an append-only audit log.
 **Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack + `evidence_io`; a fixture retriever allows starting in parallel), Phase 7 07-03 (`model_confidence`, `format_confidence_percent`), Phase 10 10-01 (safety texts v0); the optional trained-model live smoke (13-04 task 8) is gated on Phase 9 09-02 (R-47)
 **Requirements**: GEN-01, GEN-02, GEN-03, GEN-04, SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05,
@@ -395,6 +423,7 @@ Plans:
   T-INJ suite + live smoke
 
 ### Phase 14: Assistant service integration
+
 **Goal**: Retrieval and generation become first-class app workloads: new job kinds on separate GPU and CPU lanes, with priorities; LLM and CUDA arbitration through the GPU lease and Ollama unload, with cooperative yielding by batch CLIs; an honest assistant status endpoint; insight, follow-up, conversation, evidence and safety-text APIs backed by a migrated assistant store. The FastAPI process stays free of heavy imports throughout.
 **Depends on**: Phase 13 (13-01 for 14-01; 13-04 for 14-02), Phase 10 (10-01 safety texts/screening endpoints for 14-02; 10-02 for 14-03), Phase 11 11-04 + Phase 12 12-02 (index opener, `evidence_io`), Phase 6 06-01 (privacy); **real persistence of trained-model insights/answers/reports is gated on Phase 9 09-02** (14-02 task 7; `MIN_PERSISTABLE_PIPELINE_VERSION` enforces it in code, R-47) — synthetic development may start earlier
 **Requirements**: SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06
@@ -420,6 +449,7 @@ Plans:
 - [ ] 14-03: `LLMStatusService` + `/api/assistant/status` + extended import guard + live E2E + ADR-25
 
 ### Phase 15: AI Insight, follow-up Q&A & PDF report UI
+
 **Goal**: The paper's user-facing output (Figs. 8–9) is delivered honestly: a user-initiated "AI Insight — what typically happens next", with citation chips that open an evidence drawer showing provenance and licence attribution; a follow-up Q&A chat with safety badges and stateless answers; a downloadable, font-embedded, bilingual "AI Screening Support Report" PDF. All of it is tested end to end and accessible, and the Vietnamese wording is reviewed.
 **Depends on**: Phase 14 (and transitively 10, 13); real-data verification of reports gated on Phase 9 09-02 (R-47)
 **Requirements**: UI-01, UI-02, UI-03, UI-04, UI-05, RPT-01, RPT-02, RPT-03
@@ -448,6 +478,7 @@ Plans:
   endpoints/history + PDF tests + E2E/a11y + VI review
 
 ### Phase 16: Vision held-out evaluation
+
 **Goal**: The site-disjoint held-out test is unlocked **once**, after every variant is frozen. It yields the only unbiased performance estimate for V0–V5 and the deployed model: CIs, calibration, strata, attention checks and an honest comparison with the paper's Tables 3–5. The deployed model card is updated with it.
 **Depends on**: Phase 9 (frozen set), Phase 10 10-03 (attention library — hard; R-49)
 **Requirements**: EVV-01, EVV-02, EVV-03
@@ -467,6 +498,7 @@ Plans:
 - [ ] 16-02: Attention checks on test + model REPORT.md vs paper + model-card/UI update
 
 ### Phase 17: RAG, safety & systems evaluation
+
 **Goal**: The system is quantitatively evaluated where the paper admits it was not: retrieval quality; grounding fidelity and citation precision/recall; safety before and after filters, including injection and false positives; provenance correctness and KG validity; latency, throughput and GPU arbitration. The evaluators are themselves validated against human labels. Results are reported per language with honesty levels.
 **Depends on**: Phase 15 (shipped configuration), Phase 12 (gold set); generation-quality metrics need the TRAINED-ON-REAL model of Phase 9 (otherwise BLOCKED per 17 D-50)
 **Requirements**: EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06
@@ -497,6 +529,7 @@ Plans:
 - [ ] 17-04: Joint freeze + one-time held-out campaigns (retrieval, generation, safety) + systems benchmarks P1–P9 + generated REPORT.md
 
 ### Phase 18: Hardening, packaging & final documentation
+
 **Goal**: The application can be reproduced from a clean checkout on this class of machine. Its measured bottlenecks are addressed, its documentation matches the code, and a Vietnamese final report presents what was achieved against the paper with honest levels and limitations.
 **Depends on**: Phase 16, Phase 17
 **Requirements**: DOC-01, DOC-02, DOC-03, DOC-04
@@ -525,7 +558,7 @@ Plans:
 | 2. WSI Image Processing | v0.3 | — | Complete | 2026-09-20 |
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
-| 5. Training & evaluation contracts | v1.0 | 0/4 | Not started | - |
+| 5. Training & evaluation contracts | v1.0 | 15/17 | In Progress|  |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |

@@ -94,6 +94,27 @@ def test_resolve_bags_uses_selector(synthetic_setup):
     assert not resolve_bags(processed, ds, split.train, wrong_patch)[0]
 
 
+def test_resolve_bags_unknown_slide_id_is_clear_error(synthetic_setup):
+    _, ds, split, processed = synthetic_setup
+    sel = FeatureSelector(encoder_id="test_tiny_cnn", patch_signature=PATCH_CFG)
+    with pytest.raises(ValueError, match="not in the dataset"):
+        resolve_bags(processed, ds, [*split.train, "slide_unknown"], sel)
+
+
+def test_resolve_bags_tolerates_corrupt_manifest_listing_entry(synthetic_setup, monkeypatch):
+    import wsi_ai.training.bag_dataset as bd
+
+    _, ds, split, processed = synthetic_setup
+    sel = FeatureSelector(encoder_id="test_tiny_cnn", patch_signature=PATCH_CFG)
+
+    def boom(_directory):
+        raise KeyError("identity")
+
+    monkeypatch.setattr(bd, "open_feature_cache", boom)
+    bags, missing, notes = resolve_bags(processed, ds, split.train, sel)
+    assert not bags and len(missing) == len(split.train) and notes
+
+
 def test_bag_sampling_is_deterministic_and_bounded(synthetic_setup):
     task, ds, split, processed = synthetic_setup
     bags, _, _ = resolve_bags(processed, ds, split.train, FeatureSelector(encoder_id="test_tiny_cnn"))

@@ -13,7 +13,8 @@ from __future__ import annotations
 import copy
 import math
 import random
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -22,7 +23,8 @@ import torch
 from torch import nn
 
 from wsi_ai.evaluation.metrics import classification_metrics
-from wsi_ai.models.abmil import ABMIL, ABMILConfig
+from wsi_ai.models.abmil import ABMILConfig
+from wsi_ai.models.factory import build_model
 from wsi_ai.runtime.device import resolve_device
 from wsi_ai.training.bag_dataset import FeatureBagDataset
 
@@ -31,6 +33,55 @@ SELECTION_METRICS = {
     "val_accuracy": "max",
     "val_loss": "min",
 }
+
+
+class TrainingConfigError(ValueError):
+    """Invalid training / scheduler configuration."""
+
+
+LR_SCHEDULER_TYPES = ("none", "reduce_on_plateau")
+
+
+@dataclass(frozen=True)
+class LRSchedulerConfig:
+    """Learning-rate schedule. ``reduce_on_plateau`` steps on the validation loss."""
+
+    type: str = "none"
+    factor: float = 0.5
+    patience: int = 2
+    min_lr: float = 1e-6
+    threshold: float = 1e-4
+    cooldown: int = 0
+
+    def __post_init__(self) -> None:
+        if self.type not in LR_SCHEDULER_TYPES:
+            raise TrainingConfigError(f"lr_scheduler.type must be one of {list(LR_SCHEDULER_TYPES)}, got {self.type!r}.")
+        if not (isinstance(self.factor, (int, float)) and 0 < self.factor < 1):
+            raise TrainingConfigError(f"lr_scheduler.factor must satisfy 0 < factor < 1, got {self.factor!r}.")
+        for name in ("patience", "cooldown"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise TrainingConfigError(f"lr_scheduler.{name} must be an integer >= 0, got {v!r}.")
+        if not (isinstance(self.min_lr, (int, float)) and self.min_lr >= 0):
+            raise TrainingConfigError(f"lr_scheduler.min_lr must be >= 0, got {self.min_lr!r}.")
+        if not (isinstance(self.threshold, (int, float)) and self.threshold >= 0):
+            raise TrainingConfigError(f"lr_scheduler.threshold must be >= 0, got {self.threshold!r}.")
+
+    @classmethod
+    def coerce(cls, value: LRSchedulerConfig | Mapping[str, Any] | str | None) -> LRSchedulerConfig:
+        if value is None:
+            return cls()
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, str):
+            return cls(type=value)
+        if isinstance(value, Mapping):
+            known = {f for f in cls.__dataclass_fields__}
+            unknown = sorted(set(value) - known)
+            if unknown:
+                raise TrainingConfigError(f"Unknown lr_scheduler keys: {unknown}.")
+            return cls(**value)
+        raise TrainingConfigError(f"Cannot interpret lr_scheduler value {value!r}.")
 
 
 @dataclass(frozen=True)
@@ -45,6 +96,8 @@ class TrainingConfig:
     max_instances_train: int | None = None
     device: str = "auto"
     deterministic: bool = True
+    lr_scheduler: LRSchedulerConfig | Mapping[str, Any] | str | None = None
+    grad_accum_bags: int = 1
 
     def __post_init__(self) -> None:
         if self.selection_metric not in SELECTION_METRICS:
@@ -53,6 +106,9 @@ class TrainingConfig:
             raise ValueError("class_weighting must be 'inverse_frequency' or 'none'.")
         if self.epochs < 1 or self.early_stopping_patience < 1:
             raise ValueError("epochs and early_stopping_patience must be >= 1.")
+        if isinstance(self.grad_accum_bags, bool) or not isinstance(self.grad_accum_bags, int) or self.grad_accum_bags < 1:
+            raise TrainingConfigError(f"grad_accum_bags must be an integer >= 1, got {self.grad_accum_bags!r}.")
+        object.__setattr__(self, "lr_scheduler", LRSchedulerConfig.coerce(self.lr_scheduler))
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -60,7 +116,7 @@ class TrainingConfig:
 
 @dataclass
 class TrainingResult:
-    model: ABMIL
+    model: nn.Module
     best_epoch: int
     best_value: float
     selection_metric: str
@@ -84,7 +140,12 @@ def set_seed(seed: int, deterministic: bool = True) -> None:
 
 
 def compute_class_weights(labels: list[int], num_classes: int, strategy: str) -> torch.Tensor | None:
-    """Inverse-frequency weights normalized to mean 1 over present classes."""
+    """Inverse-frequency class weights, w_c = N/(K·n_c) over the K present classes.
+
+    This is the paper formula; the sample-weighted mean is 1 (sum_c n_c·w_c = N), so the
+    per-bag mean of :func:`bag_loss` over the training fold equals the full-batch weighted
+    cross-entropy. Absent classes get weight 0.
+    """
     if strategy == "none":
         return None
     counts = np.bincount(np.asarray(labels, dtype=np.int64), minlength=num_classes).astype(np.float64)
@@ -94,13 +155,26 @@ def compute_class_weights(labels: list[int], num_classes: int, strategy: str) ->
     return torch.tensor(weights, dtype=torch.float32)
 
 
+def bag_loss(logits: torch.Tensor, label: int, weights: torch.Tensor | None) -> torch.Tensor:
+    """Cross-entropy of one bag scaled by its class weight, ``w_y · CE``.
+
+    ``nn.CrossEntropyLoss(weight=...)`` with mean reduction divides by the target weight, so at
+    one bag per step the weight cancels; this applies it explicitly.
+    """
+    target = torch.tensor([label], device=logits.device)
+    loss = nn.functional.cross_entropy(logits.unsqueeze(0), target)
+    return loss if weights is None else loss * weights[label]
+
+
 def train_mil(
-    model_config: ABMILConfig,
+    model_config: ABMILConfig | Mapping[str, Any],
     train_ds: FeatureBagDataset,
     val_ds: FeatureBagDataset,
     config: TrainingConfig,
     class_names: list[str],
     log: Callable[[str], None] = print,
+    *,
+    architecture: str = "abmil",
 ) -> TrainingResult:
     if len(train_ds) == 0 or len(val_ds) == 0:
         raise ValueError("Training and validation sets must both be non-empty.")
@@ -108,10 +182,25 @@ def train_mil(
     device = resolve_device(config.device)
     dev = torch.device(device.device)
 
-    model = ABMIL(model_config).to(dev)
-    weights = compute_class_weights(train_ds.labels(), model_config.num_classes, config.class_weighting)
+    cfg_dict = model_config.to_dict() if hasattr(model_config, "to_dict") else dict(model_config)
+    model = build_model(architecture, cfg_dict).to(dev)
+    weights = compute_class_weights(train_ds.labels(), int(cfg_dict["num_classes"]), config.class_weighting)
     criterion = nn.CrossEntropyLoss(weight=weights.to(dev) if weights is not None else None)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
+    sched_cfg = config.lr_scheduler
+    scheduler = None
+    if sched_cfg.type == "reduce_on_plateau":
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer,
+            mode="min",
+            factor=sched_cfg.factor,
+            patience=sched_cfg.patience,
+            threshold=sched_cfg.threshold,
+            threshold_mode="rel",
+            cooldown=sched_cfg.cooldown,
+            min_lr=sched_cfg.min_lr,
+        )
+    accum = config.grad_accum_bags
     order_rng = np.random.default_rng(config.seed)
 
     mode = SELECTION_METRICS[config.selection_metric]
@@ -124,18 +213,34 @@ def train_mil(
     stopped_early = False
 
     for epoch in range(1, config.epochs + 1):
+        epoch_start = time.perf_counter()
+        epoch_lr = float(optimizer.param_groups[0]["lr"])
+        load_seconds = 0.0
         model.train()
         train_ds.set_epoch(epoch)
         losses = []
         correct = 0
-        for i in order_rng.permutation(len(train_ds)):
-            bag, label, _ = train_ds[int(i)]
-            out = model(bag.to(dev))
-            target = torch.tensor([label], device=dev)
-            loss = criterion(out.logits.unsqueeze(0), target)
+        order = order_rng.permutation(len(train_ds))
+        n_bags = len(order)
+        if accum > 1:
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
-            optimizer.step()
+        for pos, i in enumerate(order):
+            t0 = time.perf_counter()
+            bag, label, _ = train_ds[int(i)]
+            load_seconds += time.perf_counter() - t0
+            out = model(bag.to(dev))
+            loss = bag_loss(out.logits, label, criterion.weight)
+            if accum == 1:
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                optimizer.step()
+            else:
+                group_start = (pos // accum) * accum
+                group_size = min(accum, n_bags - group_start)
+                (loss / group_size).backward()
+                if (pos + 1) % accum == 0 or pos + 1 == n_bags:
+                    optimizer.step()
+                    optimizer.zero_grad(set_to_none=True)
             losses.append(float(loss.detach()))
             correct += int(out.logits.argmax().item() == label)
 
@@ -148,7 +253,15 @@ def train_mil(
             "val_accuracy": val_metrics.get("accuracy"),
             "val_macro_f1": val_metrics.get("macro_f1"),
             "val_macro_auroc": val_metrics.get("macro_auroc"),
+            "lr": epoch_lr,
         }
+        if scheduler is not None and math.isfinite(val_loss):
+            scheduler.step(val_loss)
+            new_lr = float(optimizer.param_groups[0]["lr"])
+            if new_lr != epoch_lr:
+                log(f"lr {epoch_lr:.2e} -> {new_lr:.2e}")
+        record["load_seconds"] = load_seconds
+        record["epoch_seconds"] = time.perf_counter() - epoch_start
         history.append(record)
         value = record[config.selection_metric]
         value = (-math.inf if mode == "max" else math.inf) if value is None else float(value)
@@ -189,25 +302,31 @@ def train_mil(
 
 @torch.inference_mode()
 def evaluate_bags(
-    model: ABMIL,
+    model: nn.Module,
     dataset: FeatureBagDataset,
     device: torch.device,
     class_names: list[str],
     criterion: nn.Module | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], float]:
-    """Full-bag evaluation. Returns ``(metrics, per_slide_predictions, mean_loss)``."""
+    """Full-bag evaluation. Returns ``(metrics, per_slide_predictions, mean_loss)``.
+
+    ``mean_loss`` uses ``criterion.weight`` (the training-fold class weights) as a weighted mean.
+    """
     was_training = model.training
     model.eval()
     y_true: list[int] = []
     probs: list[list[float]] = []
     preds: list[dict[str, Any]] = []
     losses: list[float] = []
+    loss_weights: list[float] = []
+    weights = getattr(criterion, "weight", None)
     for i in range(len(dataset)):
         bag, label, slide_id = dataset[i]
         out = model(bag.to(device))
         p = torch.softmax(out.logits.float(), dim=0).cpu().numpy()
         if criterion is not None:
-            losses.append(float(criterion(out.logits.unsqueeze(0), torch.tensor([label], device=device))))
+            losses.append(float(bag_loss(out.logits, int(label), weights)))
+            loss_weights.append(1.0 if weights is None else float(weights[int(label)]))
         y_true.append(int(label))
         probs.append(p.tolist())
         pred = int(p.argmax())
@@ -217,13 +336,17 @@ def evaluate_bags(
             "true_label": class_names[int(label)],
             "predicted_index": pred,
             "predicted_label": class_names[pred],
+            "logits": [float(v) for v in out.logits.float().cpu().tolist()],
             "probabilities": {name: float(p[j]) for j, name in enumerate(class_names)},
             "patch_count": int(bag.shape[0]),
         })
     if was_training:
         model.train()
     metrics = classification_metrics(np.array(y_true), np.array(probs), class_names)
-    return metrics, preds, float(np.mean(losses)) if losses else float("nan")
+    # Weighted mean sum(w_i·l_i)/sum(w_i), i.e. full-batch nn.CrossEntropyLoss(weight=...).
+    total_weight = float(np.sum(loss_weights)) if loss_weights else 0.0
+    mean_loss = float(np.sum(losses)) / total_weight if total_weight > 0 else float("nan")
+    return metrics, preds, mean_loss
 
 
 def _fmt(v) -> str:

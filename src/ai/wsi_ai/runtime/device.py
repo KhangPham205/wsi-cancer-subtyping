@@ -51,6 +51,39 @@ class ResolvedDevice:
         }
 
 
+_HEADROOM_POLICY: int | None = None
+
+
+def set_cuda_headroom_policy(min_free_bytes: int | None) -> None:
+    """Set (or clear with None) the post-init free-VRAM requirement (D-42, set by gpu_session)."""
+    global _HEADROOM_POLICY
+    _HEADROOM_POLICY = min_free_bytes
+
+
+def get_cuda_headroom_policy() -> int | None:
+    return _HEADROOM_POLICY
+
+
+def verify_cuda_headroom(device: ResolvedDevice, required_bytes: int) -> int:
+    """Require ``required_bytes`` free right after CUDA init; return the free bytes."""
+    import torch
+
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+
+    index = int(device.device.split(":", 1)[1]) if ":" in device.device else 0
+    free, _total = torch.cuda.mem_get_info(index)
+    if free < required_bytes:
+        gib = 1024**3
+        raise GpuBusyError(
+            f"GPU busy: {free / gib:.1f} GiB free after CUDA init; "
+            f"{required_bytes / gib:.1f} GiB required.",
+            reason="insufficient_vram_post_init",
+            free_bytes=int(free),
+            required_bytes=int(required_bytes),
+        )
+    return int(free)
+
+
 def resolve_device(preference: str = "auto") -> ResolvedDevice:
     import torch
 
@@ -68,13 +101,17 @@ def resolve_device(preference: str = "auto") -> ResolvedDevice:
         return ResolvedDevice(requested=preference, device="cpu", name="cpu", total_memory_bytes=None)
 
     if torch.cuda.is_available() and index < torch.cuda.device_count():
+        first_touch = _HEADROOM_POLICY is not None and torch.cuda.memory_reserved(index) == 0
         props = torch.cuda.get_device_properties(index)
-        return ResolvedDevice(
+        resolved = ResolvedDevice(
             requested=preference,
             device=f"cuda:{index}",
             name=props.name,
             total_memory_bytes=int(props.total_memory),
         )
+        if first_touch:
+            verify_cuda_headroom(resolved, _HEADROOM_POLICY)
+        return resolved
 
     reason = (
         "CUDA is not available in this PyTorch build/driver"

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path, PurePosixPath
@@ -49,6 +50,14 @@ from wsi_ai.imaging.tissue_detection import (
     read_thumbnail,
 )
 from wsi_ai.runtime.device import resolve_device
+from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError
+from wsi_ai.runtime.gpu_session import (
+    GPU_BUSY_EXIT_CODE,
+    add_gpu_lease_arguments,
+    gpu_session,
+    validate_lease_mode,
+)
+from wsi_ai.runtime.paths import gpu_lock_path, resolved_paths_summary
 from wsi_ai.slide_identity import compute_slide_id, slide_file_version
 from wsi_ai.tasks.labels import load_labeled_dataset
 from wsi_ai.tasks.task_config import load_task_config
@@ -111,7 +120,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--num-workers", type=int, default=2)
     ap.add_argument("--report", type=Path, default=None, help="write a JSON summary here")
+    add_gpu_lease_arguments(ap, default_min_free_gib=2.0)
     args = ap.parse_args(argv)
+    try:
+        validate_lease_mode(args.gpu_lease, args.device)  # before any CUDA call (R-26)
+    except GpuLeaseConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     task = load_task_config(args.task_config)
     if task.dataset_manifest is None:
@@ -134,34 +149,47 @@ def main(argv: list[str] | None = None) -> int:
     tissue_cfg = TissueDetectionConfig()
     extract_cfg = FeatureExtractionConfig(batch_size=args.batch_size, num_workers=args.num_workers,
                                           device=args.device, precision=args.precision)
-    device = resolve_device(args.device)
-    if device.fallback_reason:
-        print(f"NOTE: device=auto fell back to CPU ({device.fallback_reason}); extraction will be slow.")
-    encoder = load_encoder(EncoderConfig(args.encoder_id, args.weights_dir), device)
+    try:
+        with gpu_session(
+            device=args.device, mode=args.gpu_lease, holder_kind="cli",
+            holder_id=f"prepare_features:{os.getpid()}", purpose="batch_features",
+            wait_s=args.lease_wait_s, ollama_host=args.ollama_host,
+            min_free_bytes=int(args.min_free_vram_gib * 1024**3),
+        ) as session:
+            device = resolve_device(args.device)
+            if device.fallback_reason:
+                print(f"NOTE: device=auto fell back to CPU ({device.fallback_reason}); extraction will be slow.")
+            encoder = load_encoder(EncoderConfig(args.encoder_id, args.weights_dir), device)
 
-    rows = []
-    started = time.perf_counter()
-    for i, sample in enumerate(dataset.samples, start=1):
-        slide_path = args.data_dir / sample.slide_ref
-        row = {"slide_id": sample.slide_id, "slide_ref": sample.slide_ref}
-        try:
-            if compute_slide_id(PurePosixPath(sample.slide_ref)) != sample.slide_id:
-                raise ValueError("slide_id does not match slide_ref")
-            manifest, reused_manifest = prepare_manifest(slide_path, sample.slide_id, args.processed_dir,
-                                                         patch_cfg, tissue_cfg)
-            if manifest.patch_count == 0:
-                raise ValueError("no patches passed the tissue filter")
-            outcome = extract_features(slide_path=slide_path, current_slide_version=slide_file_version(slide_path),
-                                       manifest=manifest, encoder=encoder, processed_dir=args.processed_dir,
-                                       config=extract_cfg)
-            row |= {"status": "ok", "extraction_id": manifest.extraction_id, "manifest_reused": reused_manifest,
-                    "patch_count": manifest.patch_count, "feature_id": outcome.entry.feature_id,
-                    "feature_cache_hit": outcome.cache_hit}
-        except Exception as exc:  # report per slide, continue with the rest
-            row |= {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
-        rows.append(row)
-        print(f"[{i}/{len(dataset.samples)}] {sample.slide_ref}: {row['status']}"
-              + (f" ({row.get('patch_count')} patches, {row.get('feature_id')})" if row["status"] == "ok" else f" - {row['error']}"))
+            rows = []
+            started = time.perf_counter()
+            for i, sample in enumerate(dataset.samples, start=1):
+                slide_path = args.data_dir / sample.slide_ref
+                row = {"slide_id": sample.slide_id, "slide_ref": sample.slide_ref}
+                try:
+                    if compute_slide_id(PurePosixPath(sample.slide_ref)) != sample.slide_id:
+                        raise ValueError("slide_id does not match slide_ref")
+                    manifest, reused_manifest = prepare_manifest(slide_path, sample.slide_id, args.processed_dir,
+                                                                 patch_cfg, tissue_cfg)
+                    if manifest.patch_count == 0:
+                        raise ValueError("no patches passed the tissue filter")
+                    outcome = extract_features(slide_path=slide_path, current_slide_version=slide_file_version(slide_path),
+                                               manifest=manifest, encoder=encoder, processed_dir=args.processed_dir,
+                                               config=extract_cfg)
+                    row |= {"status": "ok", "extraction_id": manifest.extraction_id, "manifest_reused": reused_manifest,
+                            "patch_count": manifest.patch_count, "feature_id": outcome.entry.feature_id,
+                            "feature_cache_hit": outcome.cache_hit}
+                except Exception as exc:  # report per slide, continue with the rest
+                    row |= {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+                rows.append(row)
+                print(f"[{i}/{len(dataset.samples)}] {sample.slide_ref}: {row['status']}"
+                      + (f" ({row.get('patch_count')} patches, {row.get('feature_id')})" if row["status"] == "ok" else f" - {row['error']}"))
+                if session.lease is not None:
+                    session.lease.update_holder(progress={"done": i, "total": len(dataset.samples)})
+
+    except GpuBusyError as exc:  # never fall back to CPU (D-46, XR-12)
+        print(json.dumps({"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}), file=sys.stderr)
+        return GPU_BUSY_EXIT_CODE
 
     summary = {
         "task_id": task.task_id,
@@ -171,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
                          for k in ("output_width", "output_height", "resolution_mode", "target_mpp_x", "target_mpp_y",
                                    "native_level", "min_tissue_fraction")},
         "device": device.to_dict(),
+        "gpu_session": session.summary(),
+        "resolved_paths": resolved_paths_summary(processed_dir=args.processed_dir, weights_dir=args.weights_dir,
+                                                 gpu_lock=gpu_lock_path()),
         "seconds": round(time.perf_counter() - started, 1),
         "ok": sum(r["status"] == "ok" for r in rows),
         "failed": sum(r["status"] == "failed" for r in rows),

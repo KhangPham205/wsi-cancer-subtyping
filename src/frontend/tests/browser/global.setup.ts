@@ -3,7 +3,7 @@
  * the Vite preview server, waits for both to become reachable, and returns a
  * teardown function that kills them. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -52,16 +52,19 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     WSI_MODELS_DIR: join(dataDir, "models"),
     WSI_ENCODER_WEIGHTS_DIR: join(dataDir, "encoders"),
     WSI_MAX_OPEN_SLIDES: "4",
+    WSI_OLLAMA_HOST: "http://127.0.0.1:9",
   };
   const uv = spawn(
     VENV_PY,
     ["-m", "uvicorn", "app.main:app", "--port", "8000", "--no-access-log"],
     { cwd: BACKEND, env, stdio: "ignore" },
   );
+  // Run the local vite binary directly (no shell) so kill() signals vite itself,
+  // not an intermediate shell that would leave vite holding port 4173.
   const vite = spawn(
-    "npx",
-    ["vite", "preview", "--port", "4173", "--strictPort"],
-    { cwd: FRONTEND, stdio: "ignore", shell: true },
+    join(FRONTEND, "node_modules/.bin/vite"),
+    ["preview", "--port", "4173", "--strictPort"],
+    { cwd: FRONTEND, stdio: "ignore" },
   );
 
   const procs: ChildProcess[] = [uv, vite];
@@ -70,6 +73,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await waitFor("http://localhost:4173/");
   } catch (e) {
     for (const p of procs) p.kill("SIGKILL");
+    rmSync(dataDir, { recursive: true, force: true });
     throw e;
   }
 
@@ -82,5 +86,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       }
     }
     await sleep(500);
+    rmSync(dataDir, { recursive: true, force: true });
   };
 };
