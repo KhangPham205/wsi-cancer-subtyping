@@ -2,6 +2,9 @@
 /.claude/worktrees/
 /.claude/settings.local.json
 
+# GSD per-machine runtime state (dispatch sentinel); never commit
+/.gsd/
+
 # Phase 5 runtime state (05-04); redundant once Phase 4's /data/* rule lands
 /data/eval_locks/
 
