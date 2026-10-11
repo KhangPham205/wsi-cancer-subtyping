@@ -280,3 +280,12 @@ def test_test_lock_module_import_is_numpy_free():
     code = "import sys, wsi_ai.evaluation.test_lock; assert 'numpy' not in sys.modules and 'torch' not in sys.modules"
     cwd = Path(tl.__file__).resolve().parents[2]
     subprocess.run([sys.executable, "-c", code], cwd=cwd, check=True)
+
+
+def test_write_test_access_record_refuses_disallowed_run_dir():
+    from wsi_ai.runtime.paths import RunDirError
+
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    with pytest.raises(RunDirError):
+        write_test_access_record(Path("/usr/lib/not-allowed-run-dir"), grant)

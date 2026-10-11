@@ -28,6 +28,7 @@ from wsi_ai.evaluation.run_manifest import HONESTY_LEVELS, git_state
 from wsi_ai.runtime.filelock import FileLock
 from wsi_ai.runtime.paths import (
     assert_no_absolute_paths,
+    assert_run_dir_allowed,
     eval_locks_dir,
     relative_to_repo,
 )
@@ -244,7 +245,7 @@ def write_test_access_record(run_dir: Path, grant: TestAccessGrant) -> Path:
     """Write ``<run_dir>/test/test_access.json`` (``test-access/1.0``)."""
     record = {"schema": TEST_ACCESS_SCHEMA, **asdict(grant)}
     assert_no_absolute_paths(record, where="test_access.json")
-    out = Path(run_dir) / "test" / "test_access.json"
+    out = assert_run_dir_allowed(Path(run_dir)) / "test" / "test_access.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return out
