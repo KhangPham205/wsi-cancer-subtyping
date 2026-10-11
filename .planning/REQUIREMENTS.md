@@ -42,13 +42,13 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   latency, whether `num_gpu:0` is honoured, and co-residency with Qwen (`/api/ps`). The cosine
   between batched and single embeddings is also measured. qdrant-client `:memory:` hydration and
   `query_points` latency are measured for 2k × 1024 points.
-- [ ] **SPK-03** (R): timm ConvNeXtV2-T and Swin-T load offline from pinned safetensors with the
+- [x] **SPK-03** (R): timm ConvNeXtV2-T and Swin-T load offline from pinned safetensors with the
   expected 768-d outputs on torch 2.14. Throughput and peak VRAM are measured through the real
   extractor path. The fp16-vs-fp32 cosine is measured on CMU-1 patches.
-- [ ] **SPK-04** (R): GDC download throughput and Range-resume behaviour are measured on at least
+- [x] **SPK-04** (R): GDC download throughput and Range-resume behaviour are measured on at least
   2 real DX slides, one of which is a JPEG 2000 (MIRAX-converted) slide. OpenSlide opens both, and
   the patch decode rate is measured at 40×.
-- [ ] **SPK-05** (R): A WeasyPrint 70 test page renders Vietnamese text with only embedded Noto Sans
+- [x] **SPK-05** (R): A WeasyPrint 70 test page renders Vietnamese text with only embedded Noto Sans
   subsets, verified with `pdffonts` and `pdftotext`, in a torch-free subprocess.
 
 ### Cross-validation protocol (CV) — Phase 5

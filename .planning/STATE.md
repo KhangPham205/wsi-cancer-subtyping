@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 04
 current_phase_name: Feasibility spikes & repo hygiene
 status: executing
-stopped_at: Completed 04-03-PLAN.md (SPK-01 fallback draft ADR-29, SPK-02 go ADR-30); next 04-04
-last_updated: "2026-10-11T14:44:08.948Z"
+stopped_at: Completed 04-04-PLAN.md (all 4 plans of Phase 04 complete; phase verification next)
+last_updated: "2026-10-11T16:22:22.432Z"
 last_activity: 2026-10-11
-last_activity_desc: 04-03 complete (SPK-01 fallback draft, SPK-02 go); 04-04 next
-state_head: 689696e7e9653a48fab2d5959f9e952bd2d1013a
+last_activity_desc: 04-04 complete (SPK-03 go, SPK-04 direct_api, SPK-05 go; ADR-28..31 decided); Phase 04 awaiting verification
+state_head: ae6d628cf6f6a6e71854f11c9d7cd68fd8065eee
 progress:
   total_phases: 15
   completed_phases: 0
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -32,8 +32,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 04 (Feasibility spikes & repo hygiene) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute 04-04 (04-01, 04-02, 04-03 complete)
-Last activity: 2026-10-11 — 04-03 complete: SPK-01 verdict fallback (ADR-29 draft), SPK-02 embedder and qdrant go (ADR-30 draft), spike packages installed with the pinned stack unchanged
+Status: All 4 plans complete — phase verification next (code review, verifier, phase completion by the orchestrator)
+Last activity: 2026-10-11 — 04-04 complete: SPK-03 go (fp16), SPK-04 direct_api (0.512 / 1.402 MB/s), SPK-05 go, estimates ledger, Vietnamese phase report; user accepted ADR-28/30/31 and ADR-29 amended (D2 kept)
 
 Planning inventory: 48 prospective plan entries in ROADMAP.md; **4 executable PLAN.md files** on disk (Phase 4 only).
 All 15 CONTEXT.md files exist and have completion markers.
@@ -62,6 +62,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 04 P01 | 15 min | 4 tasks | 22 files |
 | Phase 04 P02 | 17 min | 5 tasks | 18 files |
 | Phase 04 P03 | 1h 46m active (6d 9h wall-clock incl. pause) | 11 tasks | 18 files |
+| Phase 04 P04 | 1h 29m | 10 tasks | 20 files |
 
 ## Accumulated Context
 
@@ -80,17 +81,21 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 04]: ADR-29 draft: SPK-01 verdict fallback on the swap criterion only (513995 swap-out pages vs 2560; warm ctx8192 decode 10.515 tok/s vs 2.0 passed); proposed q4_K_S is unmeasured; D2 changes only if the user accepts ADR-29 at phase verification — R-15 rule applied to measured numbers; pswpout is system-wide so the cause is not attributed (interpretation UNVERIFIED); user chose continue at Task 6 (no fallback pull)
 - [Phase 04]: ADR-30 draft: bge-m3:567m on CPU (num_gpu 0 honoured, Qwen not evicted, truncate false errors with HTTP 400) and qdrant-client 1.19.1 :memory: (exact top-1 1.0, no torch import) both verdict go — Measured in SPK-02 embedder and qdrant windows 2026-10-11; synthetic fixtures, runtime numbers only
 - [Phase 04]: constraints-spikes.txt pins torch/torchvision to distribution-metadata versions (2.14.0/0.29.0); the +cu130 spelling is only the runtime __version__ — pip matches constraints against metadata; the post-install check still asserts torch.__version__ 2.14.0+cu130
+- [Phase 04]: ADR-28, ADR-30 and ADR-31 accepted as written (user, 2026-10-11) — Ollama external digest-pinned runtime; bge-m3 CPU + qdrant :memory:; timm/GDC/WeasyPrint toolchain
+- [Phase 04]: ADR-29 accepted amended (user, 2026-10-11): D2 kept (qwen2.5:7b-instruct-q4_K_M, num_ctx 8192, num_thread 12, keep_alive 10m); the measured R-15 verdict stays fallback in the JSON; swap failure is an OPEN RISK to re-measure in a quieter window before Phase 13 sets LLMSpec pins; q4_K_S stays an unmeasured alternative — user decision overrides the verdict on the recorded caveats (decode 10.515 vs 2.0 tok/s, MemAvailable min 8905289728 B, system-wide unattributable swap counter)
+- [Phase 04]: SPK-03 go with fp16 for both encoders (cosine min 0.99998033 / 0.99992288); bf16 fails the 0.999 rule so Phase 8's fallback is fp32 — measured offline on RTX 3050; CC-BY-NC-4.0 weights accepted for strictly non-commercial course use (fetch run by the orchestrator at the user's request)
+- [Phase 04]: SPK-04 direct GDC API (not gdc-client): 206 resume, MD5 and Content-MD5 match, J2K usable, but only 0.512 / 1.402 MB/s measured, so Phase 6 plans the cohort download as a multi-day resumable background job
 
 ### Pending Todos
 
 - Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
 - Generate executable plans for phases 5–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
-- Phase 4 execution needs user actions: Ollama pulls, the constrained spike install approval, the `--accept-license cc-by-nc-4.0` fetch, the TCGA download approval and ADR-28..31 draft acceptance (04-CONTEXT <user_actions>).
+- Phase 4 user actions are all done (Ollama pulls, constrained install, licence fetch, TCGA download approval, ADR-28..31 decisions on 2026-10-11).
 
 ### Blockers/Concerns
 
 - [Review] The 19 cross-phase findings are reconciled at the planning level (R-41..R-52). Each acceptance check is a named test in a phase exit checklist and is proven only at execution. This is not execution approval.
-- [Phase 4] SPK-01 measured (2026-10-11): verdict FALLBACK on the swap criterion only (decode 10.515 tok/s warm passed); ADR-29 is a draft and D2 changes only if the user accepts it at phase verification; the q4_K_S proposal is unmeasured.
+- [Phase 4] Qwen2.5-7B feasibility (measured 2026-10-11): R-15 verdict FALLBACK on the swap criterion only (decode 10.515 tok/s warm passed); the user accepted ADR-29 amended and KEPT D2 (q4_K_M); the swap risk is OPEN and must be re-measured in a quieter window before Phase 13 sets its LLMSpec pins; q4_K_S is unmeasured.
 - [Phase 6] Open user decisions Q-A (cohort size), Q-B (magnification policy), Q-G (commit manifest).
 - [Phase 8/11] Q-C non-commercial confirmation (CC-BY-NC ConvNeXtV2 weights, CC BY-NC sources).
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
@@ -107,9 +112,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 04-03-PLAN.md (SPK-01 fallback draft ADR-29, SPK-02 go ADR-30); next 04-04
+**Stopped at:** Completed 04-04-PLAN.md (all 4 plans of Phase 04 complete; phase verification next)
 
-Last session: 2026-10-11T14:44:08.934Z
+Last session: 2026-10-11T16:22:22.418Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
@@ -133,6 +138,6 @@ Update 2026-09-29 (reconciliation): six per-file-group agents plus orchestrator 
 
 Update 2026-09-29 (Phase 4 planning): research → validation strategy → pattern map → planner → plan-checker (passed first iteration). The decision-coverage gate could not parse 04-CONTEXT `- **D-NN** …` bullets; they were normalized to the colon form (`- **D-NN:** …`, content unchanged) and the gate then passed 41/41. Post-planning gap analysis: 49/49 covered.
 
-Next: `/gsd-execute-phase 4` (04-04: encoder, GDC and PDF spikes), then accept or reject the ADR-28..30 drafts at phase verification; or plan the next phase with
-`/gsd-plan-phase 5 --reviews`.
+Next: Phase 04 verification (code review, verifier, phase completion by the orchestrator); then plan the next phase with
+`/gsd-plan-phase 5 --reviews`. Operator rule until Phase 6 D-49: do not run the backend or UI manually against `data/raw` while the TCGA spike slides exist.
 Resume file: None
