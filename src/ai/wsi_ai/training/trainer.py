@@ -142,8 +142,9 @@ def set_seed(seed: int, deterministic: bool = True) -> None:
 def compute_class_weights(labels: list[int], num_classes: int, strategy: str) -> torch.Tensor | None:
     """Inverse-frequency class weights, w_c = N/(K·n_c) over the K present classes.
 
-    This is the paper formula; the sample-weighted mean is 1 (sum_c n_c·w_c = N).
-    Absent classes get weight 0.
+    This is the paper formula; the sample-weighted mean is 1 (sum_c n_c·w_c = N), so the
+    per-bag mean of :func:`bag_loss` over the training fold equals the full-batch weighted
+    cross-entropy. Absent classes get weight 0.
     """
     if strategy == "none":
         return None
@@ -152,6 +153,17 @@ def compute_class_weights(labels: list[int], num_classes: int, strategy: str) ->
     present = counts > 0
     weights[present] = counts[present].sum() / (present.sum() * counts[present])
     return torch.tensor(weights, dtype=torch.float32)
+
+
+def bag_loss(logits: torch.Tensor, label: int, weights: torch.Tensor | None) -> torch.Tensor:
+    """Cross-entropy of one bag scaled by its class weight, ``w_y · CE``.
+
+    ``nn.CrossEntropyLoss(weight=...)`` with mean reduction divides by the target weight, so at
+    one bag per step the weight cancels; this applies it explicitly.
+    """
+    target = torch.tensor([label], device=logits.device)
+    loss = nn.functional.cross_entropy(logits.unsqueeze(0), target)
+    return loss if weights is None else loss * weights[label]
 
 
 def train_mil(
@@ -217,8 +229,7 @@ def train_mil(
             bag, label, _ = train_ds[int(i)]
             load_seconds += time.perf_counter() - t0
             out = model(bag.to(dev))
-            target = torch.tensor([label], device=dev)
-            loss = criterion(out.logits.unsqueeze(0), target)
+            loss = bag_loss(out.logits, label, criterion.weight)
             if accum == 1:
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -297,19 +308,25 @@ def evaluate_bags(
     class_names: list[str],
     criterion: nn.Module | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], float]:
-    """Full-bag evaluation. Returns ``(metrics, per_slide_predictions, mean_loss)``."""
+    """Full-bag evaluation. Returns ``(metrics, per_slide_predictions, mean_loss)``.
+
+    ``mean_loss`` uses ``criterion.weight`` (the training-fold class weights) as a weighted mean.
+    """
     was_training = model.training
     model.eval()
     y_true: list[int] = []
     probs: list[list[float]] = []
     preds: list[dict[str, Any]] = []
     losses: list[float] = []
+    loss_weights: list[float] = []
+    weights = getattr(criterion, "weight", None)
     for i in range(len(dataset)):
         bag, label, slide_id = dataset[i]
         out = model(bag.to(device))
         p = torch.softmax(out.logits.float(), dim=0).cpu().numpy()
         if criterion is not None:
-            losses.append(float(criterion(out.logits.unsqueeze(0), torch.tensor([label], device=device))))
+            losses.append(float(bag_loss(out.logits, int(label), weights)))
+            loss_weights.append(1.0 if weights is None else float(weights[int(label)]))
         y_true.append(int(label))
         probs.append(p.tolist())
         pred = int(p.argmax())
@@ -326,7 +343,10 @@ def evaluate_bags(
     if was_training:
         model.train()
     metrics = classification_metrics(np.array(y_true), np.array(probs), class_names)
-    return metrics, preds, float(np.mean(losses)) if losses else float("nan")
+    # Weighted mean sum(w_i·l_i)/sum(w_i), i.e. full-batch nn.CrossEntropyLoss(weight=...).
+    total_weight = float(np.sum(loss_weights)) if loss_weights else 0.0
+    mean_loss = float(np.sum(losses)) / total_weight if total_weight > 0 else float("nan")
+    return metrics, preds, mean_loss
 
 
 def _fmt(v) -> str:

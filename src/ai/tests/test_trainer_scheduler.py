@@ -12,12 +12,21 @@ from wsi_ai.training.bag_dataset import FeatureBagDataset, FeatureSelector, reso
 from wsi_ai.training.trainer import TrainingConfig, train_mil
 
 
-# Recorded on the UNMODIFIED Phase 3 trainer (test_training.py:143-152 setup).
+# Recorded on the UNMODIFIED Phase 3 trainer (test_training.py:143-152 setup). That trainer's
+# weighted CrossEntropyLoss cancelled the class weight at one bag per step (05-REVIEW CR-01), so
+# these numbers are unweighted training; they now pin class_weighting="none".
 # (train_loss, train_accuracy, val_loss, val_accuracy, val_macro_f1, val_macro_auroc)
 PINNED_HISTORY = [
     (0.8161277734872067, 0.48484848484848486, 0.7548186381657919, 0.5555555555555556, 0.35714285714285715, 0.2),
     (0.8052759585958539, 0.48484848484848486, 0.749581926398807, 0.5555555555555556, 0.35714285714285715, 0.2),
     (0.7976621904156425, 0.48484848484848486, 0.7429613934622871, 0.5555555555555556, 0.35714285714285715, 0.2),
+]
+
+# Same setup with the default inverse_frequency weights actually applied (CR-01 fix).
+PINNED_WEIGHTED_HISTORY = [
+    (0.8023882562463934, 0.48484848484848486, 0.7418954201204896, 0.5555555555555556, 0.35714285714285715, 0.2),
+    (0.7924972438451016, 0.48484848484848486, 0.7372107402384681, 0.5555555555555556, 0.35714285714285715, 0.2),
+    (0.7856074111028151, 0.48484848484848486, 0.7312198771965069, 0.5555555555555556, 0.35714285714285715, 0.2),
 ]
 
 
@@ -29,13 +38,17 @@ def _bags(synthetic_setup):
     return task, tr, va
 
 
-def test_default_config_history_unchanged(synthetic_setup):
+@pytest.mark.parametrize(
+    ("class_weighting", "pinned"),
+    [("none", PINNED_HISTORY), ("inverse_frequency", PINNED_WEIGHTED_HISTORY)],
+)
+def test_default_config_history_unchanged(synthetic_setup, class_weighting, pinned):
     task, tr, va = _bags(synthetic_setup)
-    cfg = TrainingConfig(seed=4, epochs=3, device="cpu")
+    cfg = TrainingConfig(seed=4, epochs=3, device="cpu", class_weighting=class_weighting)
     mc = ABMILConfig(in_dim=DIM, num_classes=2, hidden_dim=8, attention_dim=4)
     h = train_mil(mc, FeatureBagDataset(tr, training=True), FeatureBagDataset(va), cfg, task.class_names, log=lambda s: None).history
     assert len(h) == 3
-    for row, (tl, ta, vl, va_, vf, vauc) in zip(h, PINNED_HISTORY, strict=True):
+    for row, (tl, ta, vl, va_, vf, vauc) in zip(h, pinned, strict=True):
         assert row["train_loss"] == pytest.approx(tl, rel=1e-5)
         assert row["train_accuracy"] == pytest.approx(ta, rel=1e-5)
         assert row["val_loss"] == pytest.approx(vl, rel=1e-5)
