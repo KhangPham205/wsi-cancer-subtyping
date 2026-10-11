@@ -40,9 +40,9 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      127 passed (incl. real-SVS tests and 29 repo-hygiene)
+src/backend/tests/      153 passed (incl. real-SVS tests and repo-hygiene)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
-src/ai/tests/           234 passed
+src/ai/tests/           577 passed, 1 skipped
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
@@ -68,15 +68,19 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
   test set evaluated once. Synthetic fixtures must never be reported as performance.
+- **Paths come from `WSI_*` (absolute only) or the repo root (`wsi_ai.runtime.paths`);
+  never CWD-relative.** Probe: `python -m wsi_ai.runtime.paths --json`.
+- **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
+  CUDA init); `gpu_busy` (exit 5), never a silent CPU fallback.
 
 ## Development commands (verified)
 
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 127 passed
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 234 passed
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 212 passed
+cd src/backend && .venv/bin/python -m pytest              # 153 passed
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 577 passed, 1 skipped
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 237 passed, 1 skipped
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 16 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend

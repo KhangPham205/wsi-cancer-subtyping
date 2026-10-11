@@ -83,10 +83,10 @@ Relative paths resolve against the backend working directory (`src/backend`).
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 234 passed
-cd src/backend && .venv/bin/python -m pytest                  # 127 passed (incl. real-SVS tests, 29 repo-hygiene)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 577 passed, 1 skipped (a non-Linux-only /proc test skips on Linux)
+cd src/backend && .venv/bin/python -m pytest                  # 153 passed (incl. real-SVS tests and repo-hygiene)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # 8 passed, 0 skipped
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 212 passed
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 237 passed, 1 skipped (the gpu_lease_live.json privacy check waits for wsi_ai.privacy, 06-01)
 cd src/frontend && npx vitest run                             # 16 passed
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
 cd src/frontend && npx playwright test                        # 1 passed (uses dist/: build first)
