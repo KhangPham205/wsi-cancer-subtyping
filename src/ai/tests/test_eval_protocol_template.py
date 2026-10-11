@@ -107,3 +107,10 @@ def test_frozen_protocol_accepted(tmp_path) -> None:
     bad = _frozen()
     bad["label_csv_sha256"] = "xyz"
     assert any("label_csv_sha256" in p for p in validate_protocol(bad, require_frozen=True))
+
+
+def test_unhashable_family_entry_reported_not_raised() -> None:
+    data = _template()
+    data["multiplicity"]["family"] = [["H1"], "H2"]
+    problems = validate_protocol(data, require_frozen=False)
+    assert any("multiplicity.family" in p for p in problems)

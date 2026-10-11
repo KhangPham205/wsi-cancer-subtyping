@@ -118,7 +118,9 @@ def validate_protocol(data: object, *, require_frozen: bool) -> list[str]:
                 problems.append("multiplicity.family: must be a non-empty list")
             else:
                 known = set(hypotheses) if hypotheses is not None else set()
-                unknown = sorted(str(f) for f in family if f not in known)
+                unknown = sorted(
+                    str(f) for f in family if not (isinstance(f, str) and f in known)
+                )
                 if unknown:
                     problems.append(
                         "multiplicity.family: not a subset of hypotheses: " + ", ".join(unknown)

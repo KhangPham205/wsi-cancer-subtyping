@@ -251,7 +251,7 @@ def write_run_manifest(
     try:
         proto = load_protocol(proto_path, require_frozen=False)
         proto_sha = protocol_file_sha256(proto_path)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         raise RunManifestError("the evaluation protocol file is missing or invalid") from exc
     access = dict(test_access) if test_access is not None else None
     now = _now_iso()
