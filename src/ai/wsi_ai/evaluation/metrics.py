@@ -39,6 +39,9 @@ def classification_metrics(
     if n == 0:
         return {"n_samples": 0, "accuracy": None, "macro_f1": None, "note": "empty evaluation set"}
 
+    if not np.isfinite(y_prob).all():
+        raise ValueError("y_prob contains non-finite values (NaN/inf); refusing to compute metrics.")
+
     y_pred = y_prob.argmax(axis=1)
     cm = confusion_matrix(y_true, y_pred, num_classes)
 

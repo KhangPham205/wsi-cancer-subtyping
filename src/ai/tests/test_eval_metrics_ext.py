@@ -125,3 +125,10 @@ def test_undefined_returns_none_with_reason():
     for value, reason in results:
         assert value is None
         assert isinstance(reason, str) and reason
+
+
+def test_classification_metrics_rejects_non_finite_probs():
+    y_true = np.array([0, 1])
+    y_prob = np.array([[0.5, 0.5], [np.nan, 0.5]])
+    with pytest.raises(ValueError, match="non-finite"):
+        M.classification_metrics(y_true, y_prob, ["a", "b"])
