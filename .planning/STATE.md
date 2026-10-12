@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-06-PLAN.md
-last_updated: "2026-10-12T14:24:23.548Z"
+stopped_at: Completed 06-07-PLAN.md
+last_updated: "2026-10-12T14:37:28.101Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 3b91c0961518226ba825a8993463cea8fbfe9a8e
+state_head: 702481c82b517464c549b8454a974e9685ea14d6
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 25
+  completed_plans: 26
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 5 of 22
+Plan: 6 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -80,6 +80,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P04 | 16 min | 3 tasks | 5 files |
 | Phase 06 P05 | 14 min | 3 tasks | 5 files |
 | Phase 06 P06 | 11 min | 3 tasks | 5 files |
+| Phase 06 P07 | 9 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -129,6 +130,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-05: committed JSON cites git-ignored artifacts only via artifact_ref {artifact, sha256}; registry shapes follow their documented schemas (pat_ registry-legality tested by injection); scanner gap spikelib vs wsi_ai.privacy recorded as a tested table for the 06-20 ADR — R-43 / XR-09: one module, two named profiles; a writer never weakens its check
 - [Phase 06]: 06-06: GdcClient accepts only https base URLs (http on loopback only), never HEAD, follow_redirects=False; stream_range returns the raw response and leaves 416/resume handling to the downloader — T-06-09/T-06-11 mitigations; downloader (06-02) owns resume semantics
 - [Phase 06]: 06-06: institution representative = exact alias-target string if present else smallest raw name; OICR/Ottawa campus not merged by the acronym rule (39/28 counts preserved); merge decision deferred to the user at 06-16 — RESEARCH C9 and Verified DR46 expectations
+- [Phase 06]: 06-07: FILE_NAME_PATTERN kept exactly as locked in D-13a; '201-character name' read as a 201-character stem (rejected), 200-character stem accepted — Orchestrator ruling; pattern is locked in 06-CONTEXT D-13a
+- [Phase 06]: 06-07: annotation rule strings use the longest matching set name so exclusions_v1 detail is PYTHONHASHSEED-independent; annotation table pre-seeded for 06-16 sign-off — Byte-identical outputs (D-33); eligibility sign-off remains with the user (D-11)
 
 ### Pending Todos
 
@@ -164,9 +167,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-06-PLAN.md
+**Stopped at:** Completed 06-07-PLAN.md
 
-Last session: 2026-10-12T14:24:23.493Z
+Last session: 2026-10-12T14:37:28.049Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
