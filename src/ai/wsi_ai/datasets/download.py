@@ -23,20 +23,29 @@ from __future__ import annotations
 
 import errno
 import json
+import math
 import os
 import re
+import shutil
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from wsi_ai import privacy
-from wsi_ai.datasets.cohort_io import atomic_write_bytes, canonical_json_bytes, ensure_within
+from wsi_ai.datasets.cohort_io import (
+    atomic_write_bytes,
+    canonical_json_bytes,
+    csv_bytes,
+    ensure_within,
+)
 from wsi_ai.datasets.errors import DownloadError, UnsafePathError
 from wsi_ai.datasets.gdc import GdcClient, md5_file, parse_content_range
 from wsi_ai.datasets.tcga_nsclc import slide_ref_for
@@ -175,6 +184,23 @@ def _sidecar_payload(task: DownloadTask, release: str, verified_at: str) -> dict
         "verified_at": verified_at,
         "downloader": DOWNLOADER,
     }
+
+
+def _sidecar_matches(sidecar: dict[str, Any] | None, task: DownloadTask) -> bool:
+    """True when *sidecar* vouches for *task*: same identity, md5 and size, written by an accepted downloader."""
+    if sidecar is None:
+        return False
+    size = sidecar.get("size")
+    return (
+        sidecar.get("gdc_file_id") == task.gdc_file_id
+        and sidecar.get("file_name") == task.file_name
+        and isinstance(sidecar.get("md5"), str)
+        and sidecar["md5"].lower() == task.md5.lower()
+        and isinstance(size, int)
+        and not isinstance(size, bool)
+        and size == task.size
+        and sidecar.get("downloader") in ACCEPTED_SIDECAR_DOWNLOADERS
+    )
 
 
 # ----------------------------------------------------------------------------- event log
@@ -392,6 +418,26 @@ def download_one(
         )
         return DownloadOutcome(file_id, "failed", reason, error, net_bytes, elapsed, requests, detail)
 
+    # Steps 1-2: skip a verified file, adopt a right-size file that has no sidecar, discard anything else.
+    existing = _regular_size(final)
+    if existing is not None:
+        sidecar_ok = existing == task.size and _sidecar_matches(read_sidecar(sidecar), task)
+        if sidecar_ok and not reverify:
+            emit("verified_skip", attempt=0, elapsed_s=clock() - started)
+            return DownloadOutcome(file_id, "verified_skip", None, None, 0, clock() - started, 0)
+        if existing == task.size:
+            if md5_file(final, chunk_bytes).lower() == task.md5.lower():
+                if sidecar_ok:  # --reverify: the bytes are intact
+                    emit("verified_skip", attempt=0, elapsed_s=clock() - started)
+                    return DownloadOutcome(file_id, "verified_skip", None, None, 0, clock() - started, 0)
+                atomic_write_bytes(sidecar, canonical_json_bytes(_sidecar_payload(task, release, now())))
+                emit("adopted", attempt=0, bytes=existing, elapsed_s=clock() - started)
+                return DownloadOutcome(file_id, "adopted", None, None, 0, clock() - started, 0)
+            emit("md5_mismatch", attempt=0, bytes=existing, detail="existing file")
+        _unlink(sidecar)  # unusable: back to the part, truncated, and download again
+        os.replace(final, part)
+        _truncate(part)
+
     final.parent.mkdir(parents=True, exist_ok=True)
     emit("start", attempt=0, offset=_regular_size(part) or 0)
     delays = tuple(backoff_s) or (0.0,)
@@ -456,3 +502,182 @@ def download_one(
     elapsed = clock() - started
     emit("verified", attempt=requests, bytes=net_bytes, elapsed_s=elapsed)
     return DownloadOutcome(file_id, "verified", None, None, net_bytes, elapsed, requests)
+
+
+# ----------------------------------------------------------------------------- disk guard (D-38)
+def _bytes_needed(task: DownloadTask, final: Path, part: Path) -> int:
+    """Bytes still to fetch for *task*: nothing for a right-size final, the rest of a usable part, else all."""
+    if _regular_size(final) == task.size:
+        return 0
+    held = _regular_size(part) or 0
+    return task.size - held if 0 <= held <= task.size else task.size
+
+
+def _nearest_existing(path: Path) -> Path:
+    candidate = Path(os.path.abspath(path))
+    while not candidate.exists():
+        candidate = candidate.parent
+    return candidate
+
+
+def check_free_space(
+    slides_root: Path,
+    tasks: Iterable[DownloadTask],
+    margin: float = 0.10,
+    *,
+    disk_usage: Callable[[Path], Any] = shutil.disk_usage,
+) -> DiskCheck:
+    """``required = ceil(sum(size - len(part)) * (1 + margin))`` over the tasks that still need bytes.
+
+    A task whose final file has the manifest size needs nothing (it is verified or adoptable); a part longer
+    than the size counts in full because it restarts.  The margin is applied in exact arithmetic, so
+    ``required`` never rounds up through float error.  ``free`` is measured on the nearest existing ancestor of
+    *slides_root* (nothing is created).  ``ok`` iff ``free >= required``.
+    """
+    factor = 1 + Fraction(str(margin))
+    if factor < 1:
+        raise ValueError("margin must not be negative")
+    remaining = 0
+    for task in tasks:
+        final, part, _sidecar = target_paths(slides_root, task)
+        remaining += _bytes_needed(task, final, part)
+    required = math.ceil(remaining * factor)
+    free = int(disk_usage(_nearest_existing(Path(slides_root))).free)
+    return DiskCheck(required, free, free >= required)
+
+
+# ----------------------------------------------------------------------------- the runner (D-39)
+class _RunAborted(Exception):
+    """Raised inside workers that start after the run was aborted; never surfaces to the caller."""
+
+
+def _append_failure(path: Path, task: DownloadTask, outcome: DownloadOutcome) -> None:
+    """Append one row to the failures CSV (header only when the file is new or empty); caller holds a lock."""
+    data = csv_bytes(
+        FAILURES_COLUMNS,
+        [(task.gdc_file_id, task.patient_id, outcome.reason_code, outcome.error_code, outcome.detail)],
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > 0:
+        data = data.split(b"\n", 1)[1]
+    with open(path, "ab") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def run_downloads(
+    client: GdcClient,
+    tasks: Iterable[DownloadTask],
+    slides_root: Path,
+    *,
+    log: DownloadLog,
+    release: str,
+    failures_csv: Path,
+    concurrency: int = 2,
+    limit: int | None = None,
+    dry_run: bool = False,
+    reverify: bool = False,
+    free_margin: float = 0.10,
+    disk_usage: Callable[[Path], Any] = shutil.disk_usage,
+    **download_kw: Any,
+) -> list[DownloadOutcome]:
+    """Download *tasks* with 1-4 concurrent streams and return one outcome per processed task, in task order.
+
+    ``ValueError`` unless ``1 <= concurrency <= 4``.  Every identity and target path is guarded before any
+    work starts (an unsafe task raises ``SelectionError`` / ``UnsafePathError`` and nothing is fetched).
+    *limit* caps the **unverified** tasks taken, in input order; already verified tasks are still passed
+    through (a cheap ``verified_skip``, no network) unless *reverify* is set.  *dry_run* logs one ``dry_run``
+    event per task and touches nothing under *slides_root*.  The disk is checked before the run and before
+    each file (``DownloadError`` ``E_DISK_SPACE`` after a ``disk_guard`` event).  Terminal failures are
+    appended to *failures_csv* as they happen.  ``**download_kw`` goes to :func:`download_one`.
+    """
+    if isinstance(concurrency, bool) or not isinstance(concurrency, int) or not 1 <= concurrency <= MAX_CONCURRENCY:
+        raise ValueError(f"concurrency must be an integer from 1 to {MAX_CONCURRENCY}")
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+        raise ValueError("limit must be a non-negative integer")
+    task_list = list(tasks)
+    if not task_list:
+        return []
+    slides_root = Path(slides_root)
+    ids = [task.gdc_file_id for task in task_list]
+    if len(set(ids)) != len(ids):
+        raise ValueError("duplicate gdc_file_id in the task list")
+    paths = {task.gdc_file_id: target_paths(slides_root, task) for task in task_list}  # guards, nothing touched
+
+    selected: list[DownloadTask] = []
+    unverified: list[DownloadTask] = []
+    for task in task_list:
+        final, _part, sidecar = paths[task.gdc_file_id]
+        verified = (
+            not reverify
+            and _regular_size(final) == task.size
+            and _sidecar_matches(read_sidecar(sidecar), task)
+        )
+        if verified:
+            selected.append(task)
+        elif limit is None or len(unverified) < limit:
+            selected.append(task)
+            unverified.append(task)
+
+    def refuse(file_id: str | None, check: DiskCheck) -> DownloadError:
+        detail = f"required={check.required} free={check.free}"
+        log.write("disk_guard", file_id, error_code="E_DISK_SPACE", detail=detail)
+        return DownloadError("E_DISK_SPACE", f"{check.free} bytes free, {check.required} bytes required")
+
+    check = check_free_space(slides_root, unverified, free_margin, disk_usage=disk_usage)
+    if not check.ok:
+        raise refuse(None, check)
+
+    if dry_run:
+        outcomes = []
+        for task in selected:
+            final, part, _sidecar = paths[task.gdc_file_id]
+            need = _bytes_needed(task, final, part)
+            log.write("dry_run", task.gdc_file_id, offset=_regular_size(part) or 0, bytes=need)
+            outcomes.append(DownloadOutcome(task.gdc_file_id, "dry_run", None, None, need, 0.0, 0))
+        return outcomes
+
+    state_lock = threading.Lock()
+    csv_lock = threading.Lock()
+    pending = {task.gdc_file_id for task in unverified}
+    abort = threading.Event()
+
+    def work(task: DownloadTask) -> DownloadOutcome:
+        if abort.is_set():
+            raise _RunAborted
+        try:
+            if task.gdc_file_id in pending:
+                with state_lock:
+                    remaining = [t for t in unverified if t.gdc_file_id in pending]
+                check = check_free_space(slides_root, remaining, free_margin, disk_usage=disk_usage)
+                if not check.ok:
+                    raise refuse(task.gdc_file_id, check)
+            outcome = download_one(
+                client, task, slides_root, log=log, release=release, reverify=reverify, **download_kw
+            )
+            with state_lock:
+                pending.discard(task.gdc_file_id)
+            if outcome.status == "failed":
+                with csv_lock:
+                    _append_failure(Path(failures_csv), task, outcome)
+            return outcome
+        except BaseException:
+            abort.set()
+            raise
+
+    outcomes = []
+    with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="gdc-download") as pool:
+        futures = [pool.submit(work, task) for task in selected]
+        try:
+            for future in futures:
+                try:
+                    outcomes.append(future.result())
+                except _RunAborted:
+                    continue
+        except BaseException:
+            abort.set()
+            for future in futures:
+                future.cancel()
+            raise
+    return outcomes
