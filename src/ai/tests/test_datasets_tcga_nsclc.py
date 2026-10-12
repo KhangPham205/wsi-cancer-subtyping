@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -619,3 +621,26 @@ def test_sha256_hex_and_file(tmp_path) -> None:
     assert cohort_io.sha256_file(path, chunk_bytes=7) == hashlib.sha256(data).hexdigest()
     with pytest.raises(ValueError):
         cohort_io.sha256_file(path, chunk_bytes=0)
+
+
+def test_annotation_rule_is_the_most_specific_name_and_hash_seed_free() -> None:
+    long_bad = "History of unacceptable prior treatment related to a prior/other malignancy"
+    got = tcga_nsclc.classify_annotation(long_bad, None)
+    assert got.rule == "exclude:history_of_unacceptable_prior_treatment_related_to_a_prior_other_malignancy"
+    assert tcga_nsclc.classify_annotation("History of unacceptable prior treatment", None).rule == (
+        "exclude:history_of_unacceptable_prior_treatment"
+    )
+    long_ok = "History of acceptable prior treatment related to a prior/other malignancy"
+    assert tcga_nsclc.classify_annotation(long_ok, None).rule == (
+        "keep:history_of_acceptable_prior_treatment_related_to_a_prior_other_malignancy"
+    )
+    code = (
+        "from wsi_ai.datasets.tcga_nsclc import classify_annotation as c;"
+        f"print(c({long_bad!r}, None).rule, c({long_ok!r}, None).rule)"
+    )
+    outputs = set()
+    for seed in ("0", "1", "2", "random"):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
+        outputs.add(subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout)
+    assert len(outputs) == 1

@@ -393,8 +393,13 @@ ANNOTATION_EXCLUDE_TERMS = (
     "qc failed",
 )
 
-_EXCLUDE_BY_NAME = {normalize_category(name): name for name in ANNOTATION_EXCLUDE}
-_KEEP_BY_NAME = {normalize_category(name): name for name in ANNOTATION_KEEP}
+def _by_normalised_name(names: frozenset[str]) -> dict[str, str]:
+    """Normalised name -> name, longest first so the most specific name wins and the order is hash-seed free."""
+    return {normalize_category(n): n for n in sorted(names, key=lambda n: (-len(normalize_category(n)), n))}
+
+
+_EXCLUDE_BY_NAME = _by_normalised_name(ANNOTATION_EXCLUDE)
+_KEEP_BY_NAME = _by_normalised_name(ANNOTATION_KEEP)
 
 
 @dataclass(frozen=True)
