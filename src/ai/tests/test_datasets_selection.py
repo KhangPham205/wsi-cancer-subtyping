@@ -10,7 +10,7 @@ import copy
 from typing import Any
 
 import pytest
-from gdc_fixtures import PRESET_SMALL, SyntheticGdc, make_cohort
+from gdc_fixtures import PRESET_SMALL, CohortSpec, SyntheticGdc, make_cohort
 from wsi_ai.datasets import selection
 from wsi_ai.datasets.errors import SelectionError
 from wsi_ai.datasets.selection import Frame, FrozenMetadata, build_frame
@@ -133,11 +133,13 @@ def test_frame_rows_sorted_by_patient_id(small_frame: Frame) -> None:
 
 
 # ------------------------------------------------------------------ helpers for the exclusion tests
-def _with(meta: FrozenMetadata, *, files: Any = None, cases: Any = None) -> FrozenMetadata:
+def _with(
+    meta: FrozenMetadata, *, files: Any = None, cases: Any = None, annotations: Any = None
+) -> FrozenMetadata:
     return FrozenMetadata(
         tuple(meta.files if files is None else files),
         tuple(meta.cases if cases is None else cases),
-        meta.annotations,
+        tuple(meta.annotations if annotations is None else annotations),
         meta.projects,
         meta.status,
         meta.freeze,
@@ -358,3 +360,216 @@ def test_duplicate_file_ids_are_refused(small: SyntheticGdc) -> None:
     with pytest.raises(SelectionError) as info:
         build_frame(_with(meta, files=files), CFG)
     assert info.value.code == "E_METADATA_INCONSISTENT"
+
+
+# ------------------------------------------------------------------ annotations (patient level, fail closed)
+def _annotation(patient: str, category: str, classification: str = "Notification") -> dict[str, Any]:
+    return {
+        "case_submitter_id": patient,
+        "entity_submitter_id": patient,
+        "entity_type": "Case",
+        "category": category,
+        "classification": classification,
+        "status": "Approved",
+        "state": "released",
+    }
+
+
+def test_annotation_exclude_keep_and_redaction(small: SyntheticGdc, small_frame: Frame) -> None:
+    """Every verified DR46 spelling, the Redaction classification and a mixed patient land as the fixture says."""
+    traps = [t for t in small.traps if t.startswith("annot_") and t != "annot_unknown"]
+    assert len(traps) >= 20
+    for trap in traps:
+        outcome = small.expected["by_trap"][trap]
+        if outcome == "eligible":
+            assert _row_of(small_frame, small, trap) is not None, trap
+        else:
+            exclusion = _exclusion_of(small_frame, small, trap)
+            assert exclusion is not None and exclusion.reason_code == outcome == "X_ANNOT", trap
+            assert exclusion.stage == "metadata"
+    redaction = _exclusion_of(small_frame, small, "annot_redaction_keep_category")
+    assert redaction.detail == "X_ANNOT;classification:redaction"
+    named = _exclusion_of(small_frame, small, "annot_unacceptable")
+    assert named.detail == "X_ANNOT;exclude:history_of_unacceptable_prior_treatment_related_to_a_prior_other_malignancy"
+    assert _row_of(small_frame, small, "annot_acceptable") is not None  # "un" is not a substring match
+
+
+def test_annotation_applies_to_every_file_of_the_patient(small: SyntheticGdc) -> None:
+    meta = _meta(small)
+    patient = small.expected["trap_patient"]["two_dx_files"]
+    annotations = [*meta.annotations, _annotation(patient, "Neoadjuvant therapy")]
+    frame = build_frame(_with(meta, annotations=annotations), CFG)
+    for trap in ("two_dx_files", "two_dx_files_extra"):
+        exclusion = _exclusion_of(frame, small, trap)
+        assert exclusion.reason_code == "X_ANNOT"
+        assert exclusion.detail == "X_ANNOT;exclude:neoadjuvant_therapy"  # patient level, before X_EXTRA_SLIDE
+    assert not any(r.patient_id == patient for r in frame.rows)
+
+
+@pytest.mark.parametrize(
+    ("category", "term"),
+    [
+        ("Subject withdrew consent", "consent"),
+        ("Specimen identity discrepancy", "identity"),
+        ("Pathology outside specification", "pathology outside specification"),
+        ("Center QC failed", "qc failed"),
+        ("Tumor type incorrect", "tumor type"),
+    ],
+)
+def test_annotation_rule_excludes_consent_identity_pathology_qc(
+    small: SyntheticGdc, small_frame: Frame, category: str, term: str
+) -> None:
+    meta = _meta(small)
+    row = small_frame.rows[0]
+    frame = build_frame(_with(meta, annotations=[*meta.annotations, _annotation(row.patient_id, category)]), CFG)
+    exclusion = next(e for e in frame.exclusions if e.gdc_file_id == row.gdc_file_id)
+    assert exclusion.reason_code == "X_ANNOT" and exclusion.detail == f"X_ANNOT;annotation_rule:{term}"
+    assert not any(r.patient_id == row.patient_id for r in frame.rows)
+    consent = _exclusion_of(small_frame, small, "annot_consent")
+    assert consent.detail == "X_ANNOT;annotation_rule:consent"
+
+
+def test_unknown_annotation_category_fails_closed() -> None:
+    gdc = make_cohort(CohortSpec(PRESET_SMALL.sites, include_traps=True, include_unknown_annotation=True))
+    assert gdc.expected["unknown_categories"] == ["Synthetic novel category"]
+    with pytest.raises(SelectionError) as info:
+        build_frame(_meta(gdc), CFG)
+    assert info.value.code == "E_UNKNOWN_ANNOTATION_CATEGORY"
+    assert "Synthetic novel category" in info.value.message
+    assert "TCGA-" not in info.value.message  # no barcode in a library message (D-57)
+
+
+def test_annotation_without_a_case_fails_closed(small: SyntheticGdc) -> None:
+    meta = _meta(small)
+    orphan = {"category": "Neoadjuvant therapy", "classification": "Notification"}
+    with pytest.raises(SelectionError) as info:
+        build_frame(_with(meta, annotations=[*meta.annotations, orphan]), CFG)
+    assert info.value.code == "E_METADATA_INCONSISTENT"
+
+
+def test_annotation_flags_sorted_slugs(small: SyntheticGdc, small_frame: Frame) -> None:
+    assert _row_of(small_frame, small, "annot_keep").annotation_flags == "prior_malignancy"
+    acceptable = _row_of(small_frame, small, "annot_acceptable")
+    assert acceptable.annotation_flags == "history_of_acceptable_prior_treatment_related_to_a_prior_other_malignancy"
+    assert _row_of(small_frame, small, "annot_bcr_notification").annotation_flags == "bcr_notification"
+    assert _row_of(small_frame, small, "swapped_tss").annotation_flags == ""
+    meta = _meta(small)
+    row = small_frame.rows[0]
+    extra = [
+        _annotation(row.patient_id, "Qualification metrics changed"),
+        _annotation(row.patient_id, "General", "Observation"),
+        _annotation(row.patient_id, "General", "Observation"),
+        _annotation(row.patient_id, "Prior malignancy"),
+    ]
+    frame = build_frame(_with(meta, annotations=[*meta.annotations, *extra]), CFG)
+    flagged = next(r for r in frame.rows if r.patient_id == row.patient_id)
+    assert flagged.annotation_flags == "general;prior_malignancy;qualification_metrics_changed"
+
+
+# ------------------------------------------------------------------ institutions
+def test_single_class_site_X_SITE_SINGLE_CLASS(small: SyntheticGdc, small_frame: Frame) -> None:
+    exclusion = _exclusion_of(small_frame, small, "single_class_site")
+    assert exclusion is not None and exclusion.reason_code == "X_SITE_SINGLE_CLASS"
+    assert exclusion.stage == "frame" and exclusion.detail == "X_SITE_SINGLE_CLASS"
+    assert exclusion.site_id == "synthetic_single_class_site"
+    eta = [e for e in small_frame.exclusions if e.site_id == "synthetic_eta_cancer_center"]
+    assert len(eta) == 2 and {e.reason_code for e in eta} == {"X_SITE_SINGLE_CLASS"}
+    assert not any(r.site_id in {"synthetic_single_class_site", "synthetic_eta_cancer_center"} for r in small_frame.rows)
+
+
+def test_alias_makes_fox_chase_dual_class(small: SyntheticGdc, small_frame: Frame) -> None:
+    """'Fox Chase' (LUAD) and 'Fox Chase Cancer Center' (LUSC) are one institution with both classes."""
+    luad = _row_of(small_frame, small, "alias_fox_chase")
+    lusc = _row_of(small_frame, small, "alias_fox_chase_partner")
+    assert luad is not None and lusc is not None
+    assert luad.site_id == lusc.site_id == "fox_chase_cancer_center"
+    assert luad.institution_name == lusc.institution_name == "Fox Chase Cancer Center"
+    entry = next(i for i in small_frame.institutions if i["site_id"] == "fox_chase_cancer_center")
+    assert set(entry["raw_names"]) == {"Fox Chase", "Fox Chase Cancer Center"}
+    assert entry["dual_class"] is True and entry["luad_eligible"] == 1 and entry["lusc_eligible"] == 1
+
+
+def test_mayo_pair_stays_distinct_and_long_name_is_truncated(small: SyntheticGdc, small_frame: Frame) -> None:
+    mayo = _row_of(small_frame, small, "mayo_rochester")
+    washu = _row_of(small_frame, small, "mayo_washington")
+    assert mayo.site_id != washu.site_id
+    long_row = _row_of(small_frame, small, "long_institution")
+    assert len(long_row.site_id) <= 48
+
+
+# ------------------------------------------------------------------ the whole frame
+def test_frame_matches_fixture_expected(small: SyntheticGdc, small_frame: Frame) -> None:
+    by_file = small.expected["by_file"]
+    outcome = {row.gdc_file_id: "eligible" for row in small_frame.rows}
+    outcome.update({e.gdc_file_id: e.reason_code for e in small_frame.exclusions})
+    assert outcome == by_file
+    for row in small_frame.rows:
+        assert row.class_label == small.expected["class_of_file"][row.gdc_file_id]
+        assert row.patient_id == small.expected["patient_of_file"][row.gdc_file_id]
+    # eligible patients per site (after the metadata stage), keyed through the merged institution
+    site_ids: dict[str, set[str]] = {}
+    for raw, group in small.expected["canonical_institution"].items():
+        entry = next(i for i in small_frame.institutions if raw in i["raw_names"])
+        site_ids.setdefault(group, set()).add(entry["site_id"])
+    assert all(len(ids) == 1 for ids in site_ids.values())  # equal group = one site_id
+    assert len({next(iter(ids)) for ids in site_ids.values()}) == len(site_ids)  # different groups differ
+    table = {i["site_id"]: (i["luad_eligible"], i["lusc_eligible"]) for i in small_frame.institutions}
+    for group, expected in small.expected["eligible_by_site"].items():
+        assert table[next(iter(site_ids[group]))] == (expected["LUAD"], expected["LUSC"]), group
+
+
+def test_frame_tables_and_counts(small: SyntheticGdc, small_frame: Frame) -> None:
+    assert small_frame.institutions
+    for entry in small_frame.institutions:
+        assert set(entry) == {"raw_names", "representative", "site_id", "luad_eligible", "lusc_eligible", "dual_class"}
+        assert entry["dual_class"] == (entry["luad_eligible"] > 0 and entry["lusc_eligible"] > 0)
+    assert [i["site_id"] for i in small_frame.institutions] == sorted(i["site_id"] for i in small_frame.institutions)
+    categories = {(c["category"], c["classification"]): c for c in small_frame.annotation_categories}
+    assert set(next(iter(categories.values()))) == {"category", "classification", "action", "rule", "n_patients"}
+    assert categories[("Neoadjuvant therapy", "Notification")]["action"] == "exclude"
+    assert categories[("Prior malignancy", "Notification")]["action"] == "keep"
+    assert categories[("Subject withdrew consent", "Notification")]["rule"] == "annotation_rule:consent"
+    assert categories[("Genotype mismatch", "Redaction")]["n_patients"] == 1
+
+    counts = small_frame.counts
+    assert counts["pool"] == {
+        "files": len(small.files),
+        "patients": len(set(small.expected["patient_of_file"].values())),
+    }
+    excluded = sum(n for codes in counts["by_stage_code"].values() for n in codes.values())
+    assert excluded == len(small_frame.exclusions) == len(small.files) - len(small_frame.rows)
+    assert counts["by_stage_code"]["frame"] == {"X_SITE_SINGLE_CLASS": 4}
+    assert counts["by_stage_code"]["metadata"]["X_UNSAFE_NAME"] == 6
+    assert counts["frame_rows"] == {
+        "LUAD": sum(r.class_label == "LUAD" for r in small_frame.rows),
+        "LUSC": sum(r.class_label == "LUSC" for r in small_frame.rows),
+    }
+    assert counts["eligible_patients"]["LUAD"] >= counts["frame_rows"]["LUAD"]
+    assert counts["institutions"] == {
+        "total": len(small_frame.institutions),
+        "dual_class": sum(i["dual_class"] for i in small_frame.institutions),
+    }
+    stages = [e.stage for e in small_frame.exclusions]
+    assert stages == sorted(stages, key=lambda stage: ("metadata", "header", "frame").index(stage))
+
+
+def test_exclusions_are_sorted_by_stage_code_patient_file(small_frame: Frame) -> None:
+    order = ("metadata", "header", "frame", "qc", "balance")
+    keys = [(order.index(e.stage), e.reason_code, e.patient_id, e.gdc_file_id) for e in small_frame.exclusions]
+    assert keys == sorted(keys)
+
+
+def test_build_frame_is_deterministic(small: SyntheticGdc, small_frame: Frame) -> None:
+    assert build_frame(_meta(small), CFG) == small_frame
+
+
+def test_build_frame_empty_metadata() -> None:
+    """No files: no rows, no exclusions, zero counts (edge DATA-01)."""
+    frame = build_frame(_meta(make_cohort(CohortSpec(sites=()))), CFG)
+    assert frame.rows == () and frame.exclusions == ()
+    assert frame.institutions == ()
+    assert frame.counts["pool"] == {"files": 0, "patients": 0}
+    assert frame.counts["by_stage_code"] == {}
+    assert frame.counts["eligible_patients"] == {"LUAD": 0, "LUSC": 0}
+    assert frame.counts["frame_rows"] == {"LUAD": 0, "LUSC": 0}
+    assert frame.counts["institutions"] == {"total": 0, "dual_class": 0}
