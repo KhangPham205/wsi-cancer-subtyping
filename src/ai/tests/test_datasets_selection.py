@@ -7,6 +7,7 @@ is read from the real cohort and nothing here says anything about it.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import os
 import subprocess
@@ -20,17 +21,21 @@ from gdc_fixtures import (
     PRESET_DR46_LIKE,
     PRESET_SMALL,
     CohortSpec,
+    SiteSpec,
     SyntheticGdc,
+    header_record,
     make_cohort,
 )
 
 from wsi_ai.datasets import selection
-from wsi_ai.datasets.errors import SelectionError
+from wsi_ai.datasets.errors import SelectionError, SelectionInvariantError
 from wsi_ai.datasets.selection import (
     SELECTION_COLUMNS,
     Frame,
     FrozenMetadata,
     SelectionResult,
+    apply_header_stage,
+    assert_selection_invariants,
     build_frame,
     draw_selection,
     hash_rank,
@@ -720,3 +725,329 @@ print(",".join(row.patient_id + ":" + str(row.fold) for row in result.selected))
 def test_selection_module_never_imports_random() -> None:
     source = (AI_ROOT / "wsi_ai" / "datasets" / "selection.py").read_text()
     assert not [line for line in source.splitlines() if line.startswith(("import random", "from random"))]
+
+
+# =================================================================== allocation, test, folds, reserve, invariants
+_TSS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _spec(*sites: int | tuple[int, ...]) -> CohortSpec:
+    """Hand-checkable cohort: each entry is ``pairs`` or ``(luad, lusc[, luad_20x, lusc_20x])`` of one site."""
+    out = []
+    for number, site in enumerate(sites, start=1):
+        luad, lusc, *extra = site if isinstance(site, tuple) else (site, site)
+        luad20, lusc20 = extra if extra else (0, 0)
+        code = "Z" + _TSS[number - 1]
+        out.append(SiteSpec(f"Synthetic Site {number:02d}", code, code, luad, lusc, luad20, lusc20))
+    return CohortSpec(tuple(out), include_traps=False)
+
+
+def _site(number: int) -> str:
+    return f"synthetic_site_{number:02d}"
+
+
+def _run(spec: CohortSpec, **cfg_kwargs: Any) -> SelectionResult:
+    gdc = make_cohort(spec)
+    frame = build_frame(_meta(gdc), CFG)
+    return draw_selection(frame, gdc.headers, SelectionConfig(**cfg_kwargs))
+
+
+def _pairs(result: SelectionResult) -> dict[str, int]:
+    return {site: info["pairs"] for site, info in result.per_site.items()}
+
+
+def _error_code(spec: CohortSpec, **cfg_kwargs: Any) -> str:
+    with pytest.raises(SelectionError) as info:
+        _run(spec, **cfg_kwargs)
+    return info.value.code
+
+
+def test_draw_balanced_per_site_exact_target() -> None:
+    result = _run(_spec(3, 3, 3, 3, 3), target_per_class=10, per_site_cap=2, mag_policy="40x_only")
+    assert _counts_by_class(result.selected) == {"LUAD": 10, "LUSC": 10}
+    assert _pairs(result) == dict.fromkeys((_site(n) for n in range(1, 6)), 2)
+    for site in result.per_site:
+        rows = [row for row in result.selected if row.site_id == site]
+        assert _counts_by_class(rows) == {"LUAD": 2, "LUSC": 2}
+
+
+def test_top_up_largest_sites_first() -> None:
+    result = _run(_spec(5, 4, 2, 1), target_per_class=8, per_site_cap=2, n_folds=3, mag_policy="40x_only")
+    # initial min(cap, M_s) = 2, 2, 2, 1 (sum 7); the single top-up goes to the site with the largest M_s
+    assert _pairs(result) == {_site(1): 3, _site(2): 2, _site(3): 2, _site(4): 1}
+
+
+def test_trim_when_over_target() -> None:
+    result = _run(_spec(5, 4, 3, 3, 2, 2), target_per_class=10, per_site_cap=2, mag_policy="40x_only")
+    # initial 2 per site (sum 12): trim -1 over sites ordered by (-a_s, site_id): sites 01 then 02
+    assert _pairs(result) == {_site(1): 1, _site(2): 1, _site(3): 2, _site(4): 2, _site(5): 2, _site(6): 2}
+
+
+def test_reserve_disjoint_two_per_unit() -> None:
+    result = _run(_spec(5, 4, 3, 3, 2, 2), target_per_class=10, per_site_cap=2, mag_policy="40x_only")
+    chosen = {row.patient_id for row in result.selected}
+    assert chosen.isdisjoint(row.patient_id for row in result.reserve)
+    assert {row.gdc_file_id for row in result.selected}.isdisjoint(row.gdc_file_id for row in result.reserve)
+    per_unit: Counter[tuple[str, str]] = Counter((row.site_id, row.class_label) for row in result.reserve)
+    # pairs per class beyond the draw: 4 and 3 spare (capped at 2), then 1, 1, 0, 0
+    assert [per_unit[(_site(n), "LUAD")] for n in range(1, 7)] == [2, 2, 1, 1, 0, 0]
+    assert per_unit == Counter({(_site(n), c): k for n, k in zip(range(1, 5), (2, 2, 1, 1), strict=True) for c in ("LUAD", "LUSC")})
+    for row in result.reserve:
+        assert (row.status, row.used_for_patient_id, row.origin, row.replaces_patient_id) == ("unused", "", "draw", "")
+        drawn = result.per_site[row.site_id]["pairs"]
+        assert row.draw_rank == drawn + row.reserve_rank
+        mates = [r for r in result.selected if r.site_id == row.site_id]
+        assert row.split == mates[0].split and row.fold == mates[0].fold
+    assert any("reserve" in warning for warning in result.warnings)
+    assert [row.patient_id for row in result.reserve] == sorted(row.patient_id for row in result.reserve)
+
+
+def test_test_split_whole_sites_exact_per_class(dr46_result: SelectionResult) -> None:
+    result = dr46_result
+    capped = [site for site, info in result.per_site.items() if info["pairs"] == CFG.per_site_cap]
+    expected = sorted(capped, key=lambda site: (hash_rank(CFG.seed, "test", key=site), site))[:5]
+    test_sites = sorted(site for site, info in result.per_site.items() if info["partition"] == "test")
+    assert test_sites == sorted(expected)
+    for site in test_sites:
+        rows = [row for row in (*result.selected, *result.reserve) if row.site_id == site]
+        assert {row.split for row in rows} == {"test"}
+        assert _counts_by_class([r for r in rows if r in result.selected]) == {"LUAD": 3, "LUSC": 3}
+    assert result.counts["test_per_class"] == 15 == CFG.target_per_class // 5
+    assert result.per_partition["test"] == {"LUAD": 15, "LUSC": 15}
+
+
+def test_test_split_fills_with_the_site_that_equals_the_remainder() -> None:
+    result = _run(_spec(5, 4, 2, 1), target_per_class=8, per_site_cap=2, n_folds=3, mag_policy="40x_only")
+    assert [s for s, info in result.per_site.items() if info["partition"] == "test"] == [_site(4)]
+    assert result.per_partition["test"] == {"LUAD": 1, "LUSC": 1}
+
+
+def test_fold_column_site_disjoint_balanced_no_repeat_columns(dr46_result: SelectionResult) -> None:
+    dev = [row for row in dr46_result.selected if row.split != "test"]
+    assert {row.fold for row in dev} == {0, 1, 2, 3, 4}
+    site_fold: dict[str, set[int | None]] = {}
+    for row in dev:
+        site_fold.setdefault(row.site_id, set()).add(row.fold)
+    assert all(len(folds) == 1 for folds in site_fold.values())
+    for fold in range(5):
+        members = [row for row in dev if row.fold == fold]
+        assert _counts_by_class(members)["LUAD"] == _counts_by_class(members)["LUSC"]
+    assert not [name for name in vars(dev[0]) if name.startswith("fold_")]
+    assert not hasattr(dev[0], "fold_r1") and not hasattr(dev[0], "fold_r2")
+
+
+def test_fold_sizes_sum_to_dev_within_greedy_bound(dr46_result: SelectionResult) -> None:
+    sizes = [info["patients"] for _, info in sorted(dr46_result.per_fold.items())]
+    assert sum(sizes) == 120 == dr46_result.per_partition["dev"]["LUAD"] * 2
+    dev_pairs = [info["pairs"] for info in dr46_result.per_site.values() if info["partition"] == "dev"]
+    assert max(sizes) - min(sizes) <= 2 * max(dev_pairs)
+    uneven = _run(_spec(5, 4, 3, 3, 2, 2, 1), target_per_class=14, per_site_cap=3, mag_policy="40x_only")
+    uneven_sizes = [info["patients"] for info in uneven.per_fold.values()]
+    uneven_dev = [info["pairs"] for info in uneven.per_site.values() if info["partition"] == "dev"]
+    assert sum(uneven_sizes) == sum(uneven_dev) * 2
+    assert max(uneven_sizes) - min(uneven_sizes) <= 2 * max(uneven_dev)
+
+
+def test_split_val_is_fold0_test_fold_empty(dr46_result: SelectionResult) -> None:
+    for row in (*dr46_result.selected, *dr46_result.reserve):
+        if row.fold is None:
+            assert row.split == "test"
+        else:
+            assert row.split == ("val" if row.fold == 0 else "train")
+
+
+def test_frame_too_small_raises() -> None:
+    assert _error_code(_spec(2, 2), target_per_class=10, per_site_cap=2, mag_policy="40x_only") == "E_FRAME_TOO_SMALL"
+    with pytest.raises(SelectionError, match="below one pair per dual-class site") as info:
+        _run(_spec(3, 3, 3), target_per_class=2, per_site_cap=2, mag_policy="40x_only")
+    assert info.value.code == "E_FRAME_TOO_SMALL"
+
+
+def test_seed_changes_selection() -> None:
+    spec = _spec(5, 5, 5, 5, 5, 5)
+    first = _run(spec, target_per_class=10, per_site_cap=2, seed=1, mag_policy="40x_only")
+    again = _run(spec, target_per_class=10, per_site_cap=2, seed=1, mag_policy="40x_only")
+    other = _run(spec, target_per_class=10, per_site_cap=2, seed=2, mag_policy="40x_only")
+    assert [r.patient_id for r in first.selected] == [r.patient_id for r in again.selected]
+    assert {r.patient_id for r in first.selected} != {r.patient_id for r in other.selected}
+
+
+def test_test_unreachable_raises() -> None:
+    # 8 sites x 2 pairs trimmed to 15: no site holds a_s == cap (3) or == the remaining 3
+    assert _error_code(_spec(*([2] * 8)), target_per_class=15, per_site_cap=3, mag_policy="40x_only") == "E_TEST_UNREACHABLE"
+
+
+@pytest.fixture(scope="module")
+def rich_result(small: SyntheticGdc, small_frame: Frame) -> SelectionResult:
+    """A draw on the trap-laden synthetic cohort: exclusions of the metadata, header and frame stages."""
+    cfg = SelectionConfig(target_per_class=16, per_site_cap=2, n_folds=3, mag_policy="40x_only")
+    return draw_selection(small_frame, small.headers, cfg)
+
+
+def test_header_stage_codes(small: SyntheticGdc, small_frame: Frame) -> None:
+    kept, excluded = apply_header_stage(small_frame, small.headers, CFG, policy="balance")
+    header_rows = {e.gdc_file_id: e for e in excluded if e.stage == "header"}
+    expected = {f: code for f, code in small.expected["header_outcome"].items() if code != "ok"}
+    assert {f: e.reason_code for f, e in header_rows.items()} == expected
+    assert set(expected.values()) == {"X_QC_HEADER", "X_QC_NO_MPP", "X_QC_MPP_RANGE"}
+    assert len(excluded) == len({e.gdc_file_id for e in excluded})
+    assert {h.row.gdc_file_id for h in kept}.isdisjoint(header_rows)
+    kinds = {"error": "X_QC_HEADER", "no_mpp": "X_QC_NO_MPP", "mpp_range": "X_QC_MPP_RANGE"}
+    for kind, code in kinds.items():
+        file_id = next(iter(f for f, c in expected.items() if c == code))
+        assert header_record(file_id, kind)["gdc_file_id"] == file_id
+        assert header_rows[file_id].stage == "header" and header_rows[file_id].detail == code
+
+
+def test_header_stage_classifies_with_the_config_ranges(small: SyntheticGdc, small_frame: Frame) -> None:
+    wide = SelectionConfig(mpp_40x=(0.20, 0.40))  # 0.35 now counts as 40x
+    _, excluded = apply_header_stage(small_frame, small.headers, wide, policy="balance")
+    assert "X_QC_MPP_RANGE" not in {e.reason_code for e in excluded}
+
+
+def test_invariants_detect_injected_leak(dr46_result: SelectionResult) -> None:
+    result = dr46_result
+    assert_selection_invariants(result)
+    selected = list(result.selected)
+
+    dev_index = next(i for i, row in enumerate(selected) if row.split != "test")
+    leaked = selected.copy()
+    leaked[dev_index] = dataclasses.replace(leaked[dev_index], split="test", fold=None)
+    with pytest.raises(SelectionInvariantError) as site_leak:
+        assert_selection_invariants(dataclasses.replace(result, selected=tuple(leaked)))
+    assert site_leak.value.code == "E_INVARIANT" and "test and the dev" in str(site_leak.value)
+
+    with pytest.raises(SelectionInvariantError, match="repeated patient"):
+        assert_selection_invariants(dataclasses.replace(result, selected=(*selected, selected[0])))
+
+    clash = dataclasses.replace(result.reserve[0], patient_id=selected[0].patient_id)
+    with pytest.raises(SelectionInvariantError, match="overlap") as overlap:
+        assert_selection_invariants(dataclasses.replace(result, reserve=(clash, *result.reserve[1:])))
+    for error in (site_leak.value, overlap.value):
+        assert selected[0].patient_id not in str(error) and selected[0].gdc_file_id not in str(error)
+
+
+def test_invariants_detect_class_imbalance_and_total_drift(dr46_result: SelectionResult) -> None:
+    result = dr46_result
+    flipped = list(result.selected)
+    index = next(i for i, row in enumerate(flipped) if row.class_label == "LUAD")
+    flipped[index] = dataclasses.replace(flipped[index], class_label="LUSC")
+    with pytest.raises(SelectionInvariantError, match="LUAD != LUSC"):
+        assert_selection_invariants(dataclasses.replace(result, selected=tuple(flipped)))
+    with pytest.raises(SelectionInvariantError, match="differ from the target"):
+        assert_selection_invariants(dataclasses.replace(result, config=SelectionConfig(target_per_class=74)))
+    dropped = dataclasses.replace(
+        result.exclusions[0] if result.exclusions else _balance_drop(result), reason_code="X_BALANCE_DROP", stage="balance"
+    )
+    assert_selection_invariants(
+        dataclasses.replace(result, config=SelectionConfig(target_per_class=74), exclusions=(dropped,))
+    )
+
+
+def _balance_drop(result: SelectionResult) -> Any:
+    row = result.selected[0]
+    return selection.Exclusion(
+        gdc_file_id="x", patient_id=row.patient_id, project_id=row.project_id, site_id=row.site_id,
+        stage="balance", reason_code="X_BALANCE_DROP", detail="X_BALANCE_DROP",
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"md5sum": "XYZ"}, "md5"),
+        ({"file_size": 0}, "file size"),
+        ({"file_name": "../escape.svs"}, "file identity"),
+        ({"gdc_file_id": "not-a-uuid"}, "file identity"),
+    ],
+)
+def test_invariants_detect_bad_file_fields(rich_result: SelectionResult, change: dict[str, Any], message: str) -> None:
+    rows = list(rich_result.selected)
+    rows[0] = dataclasses.replace(rows[0], **change)
+    with pytest.raises(SelectionInvariantError, match=message):
+        assert_selection_invariants(dataclasses.replace(rich_result, selected=tuple(rows)))
+
+
+def test_invariants_detect_exclusion_row_problems(rich_result: SelectionResult) -> None:
+    assert_selection_invariants(rich_result)
+    excl = rich_result.exclusions
+    assert len(excl) > 10
+    with pytest.raises(SelectionInvariantError, match="more than one exclusion row"):
+        assert_selection_invariants(dataclasses.replace(rich_result, exclusions=(*excl, excl[0])))
+    with pytest.raises(SelectionInvariantError, match="neither eligible nor excluded"):
+        header_row = next(e for e in excl if e.stage == "header")
+        assert_selection_invariants(
+            dataclasses.replace(rich_result, exclusions=tuple(e for e in excl if e is not header_row))
+        )
+    chosen = rich_result.selected[0]
+    with pytest.raises(SelectionInvariantError, match="excluded"):
+        assert_selection_invariants(
+            dataclasses.replace(
+                rich_result,
+                exclusions=(*excl, dataclasses.replace(excl[0], gdc_file_id=chosen.gdc_file_id)),
+            )
+        )
+
+
+def test_invariants_detect_split_fold_mismatch(dr46_result: SelectionResult) -> None:
+    rows = list(dr46_result.selected)
+    index = next(i for i, row in enumerate(rows) if row.split == "train")
+    rows[index] = dataclasses.replace(rows[index], split="val")
+    with pytest.raises(SelectionInvariantError, match="split"):
+        assert_selection_invariants(dataclasses.replace(dr46_result, selected=tuple(rows)))
+
+
+def test_invariants_detect_slide_id_collision(dr46_result: SelectionResult) -> None:
+    rows = list(dr46_result.selected)
+    rows[1] = dataclasses.replace(rows[1], gdc_file_id=rows[0].gdc_file_id, file_name=rows[0].file_name)
+    with pytest.raises(SelectionInvariantError):
+        assert_selection_invariants(dataclasses.replace(dr46_result, selected=tuple(rows)))
+    assert dr46_result.selected[0].slide_id == compute_slide_id(dr46_result.selected[0].slide_ref)
+
+
+def test_ties_break_by_site_id_and_lowest_fold_index() -> None:
+    # equal M_s: the single top-up goes to the lowest site_id
+    topped = _run(_spec(3, 3, 3), target_per_class=4, per_site_cap=1, n_folds=3, mag_policy="40x_only")
+    assert _pairs(topped) == {_site(1): 2, _site(2): 1, _site(3): 1}
+    order = sorted(topped.per_site, key=lambda s: (-topped.per_site[s]["pairs"], hash_rank(CFG.seed, "folds", key=s), s))
+    assert [topped.per_site[s]["fold"] for s in order] == [0, 1, 2]  # equal (zero) loads: lowest index first
+    # four equal sites over two folds: 0, 1, then the tie at load 1/1 goes to fold 0, then fold 1
+    even = _run(_spec(3, 3, 3, 3), target_per_class=4, per_site_cap=1, n_folds=2, mag_policy="40x_only")
+    order = sorted(even.per_site, key=lambda s: (hash_rank(CFG.seed, "folds", key=s), s))
+    assert [even.per_site[s]["fold"] for s in order] == [0, 1, 0, 1]
+
+
+def test_empty_frame_and_no_spare_reserve() -> None:
+    with pytest.raises(SelectionError) as info:
+        draw_selection(Frame(), {}, SelectionConfig(target_per_class=10, per_site_cap=2))
+    assert info.value.code == "E_FRAME_TOO_SMALL"
+    # every patient of every unit is drawn: no spare patient, hence no reserve row
+    result = _run(_spec(2, 2, 2, 2, 1, 1), target_per_class=10, per_site_cap=2, mag_policy="40x_only")
+    assert result.reserve == ()
+    singles = [info for site, info in result.per_site.items() if info["pairs"] == 1]
+    assert len(singles) == 2 and all(info["partition"] == "dev" and info["fold"] is not None for info in singles)
+
+
+def test_seeded_order_is_rank_then_key(dr46_result: SelectionResult) -> None:
+    groups: dict[tuple[str, str, str], list[Any]] = {}
+    for h in dr46_result.eligible:
+        groups.setdefault((h.row.site_id, h.mag_class, h.row.class_label), []).append(h.row.patient_id)
+    drawn: dict[tuple[str, str, str], list[Any]] = {}
+    for row in (*dr46_result.selected, *dr46_result.reserve):
+        drawn.setdefault((row.site_id, row.unit_mag, row.class_label), []).append(row)
+    assert drawn
+    for (site, mag, cls), rows in drawn.items():
+        rows.sort(key=lambda r: r.draw_rank)
+        order = sorted(groups[(site, mag, cls)], key=lambda pid: (hash_rank(CFG.seed, site, mag, cls, key=pid), pid))
+        assert [r.patient_id for r in rows] == order[: len(rows)]
+        assert [r.draw_rank for r in rows] == list(range(1, len(rows) + 1))
+    assert [r.patient_id for r in dr46_result.selected] == sorted(r.patient_id for r in dr46_result.selected)
+
+
+def test_equal_ranks_cannot_reorder_the_key_breaks_ties(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(selection, "hash_rank", lambda seed, *salt, key: "0")
+    result = _run(_spec(4, 4, 4, 4, 4), target_per_class=10, per_site_cap=2, mag_policy="40x_only")
+    assert _pairs(result) == dict.fromkeys((_site(n) for n in range(1, 6)), 2)
+    by_class = {c: sorted(r.patient_id for r in result.selected if r.class_label == c and r.site_id == _site(1)) for c in ("LUAD", "LUSC")}
+    pool = sorted(h.row.patient_id for h in result.eligible if h.row.site_id == _site(1) and h.row.class_label == "LUAD")
+    assert by_class["LUAD"] == pool[:2]
