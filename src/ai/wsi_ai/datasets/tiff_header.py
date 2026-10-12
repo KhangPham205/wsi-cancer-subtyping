@@ -22,6 +22,7 @@ import re
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from wsi_ai.datasets.tcga_nsclc import MPP_20X, MPP_40X
@@ -247,8 +248,12 @@ class AperioHeader:
 
 _DIMS_RE = re.compile(r"(\d+)x(\d+)")
 _TILE_RE = re.compile(r"\((\d+)x(\d+)\)")
-_COMPRESSION_RE = re.compile(r"\b(JPEG|J2K)/")
+_COMPRESSION_RE = re.compile(r"\b([A-Za-z0-9]+)/[A-Za-z0-9]+")
 _QUALITY_RE = re.compile(r"\bQ=(\d+)")
+_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})$")
+#: Scanner ids look like ``SS1764CNTLR``; anything else is free text and is not kept.
+_SCANSCOPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+_COMPRESSION_NAMES = {"JPEG": "JPEG", "J2K": "J2K"}
 
 
 def _number(text: str) -> float | None:
@@ -259,18 +264,41 @@ def _number(text: str) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _scan_date(text: str) -> str | None:
+    """``mm/dd/yy`` (US order, ``20yy``) or ``mm/dd/yyyy`` to ISO ``yyyy-mm-dd``; None if invalid."""
+    match = _DATE_RE.match(text.strip())
+    if match is None:
+        return None
+    month, day, year = int(match.group(1)), int(match.group(2)), match.group(3)
+    try:
+        return date(int(year) if len(year) == 4 else 2000 + int(year), month, day).isoformat()
+    except ValueError:
+        return None
+
+
 def parse_aperio_description(text: str | None) -> AperioHeader:
-    """Parse an Aperio ``ImageDescription`` (minimal path: dimensions, compression, AppMag, MPP)."""
-    if not text:
+    """Parse an Aperio ``ImageDescription`` into scanner facts (allowlisted keys only).
+
+    The first ``|`` segment carries the library line, the description ``WxH`` and ``(TWxTH)`` tile
+    size, the ``JPEG/..`` / ``J2K/..`` compression token, ``Q=`` and, after ``;``, ``Mirax``.  The
+    remaining segments are ``key = value`` pairs of which only AppMag, MPP, ScanScope ID and Date are
+    read; every other key (Filename, Title, User, ImageID, Parmset, ...) is dropped without being
+    stored (RESEARCH C6).  Malformed values parse to None, never raise.
+    """
+    if not text or not text.strip():
         return AperioHeader()
     segments = text.split("|")
     first = segments[0]
     dims = _DIMS_RE.search(first)
     tile = _TILE_RE.search(first)
-    found = _COMPRESSION_RE.search(first)
+    token = _COMPRESSION_RE.search(first)
     quality = _QUALITY_RE.search(first)
+    compression = "unknown" if token is None else _COMPRESSION_NAMES.get(token.group(1).upper(), "other")
+    mirax = ";" in first and "mirax" in first.partition(";")[2].casefold()
     app_mag: int | float | None = None
     mpp: float | None = None
+    scanscope_id: str | None = None
+    scan_date: str | None = None
     for segment in segments[1:]:
         key, sep, value = segment.partition("=")
         if not sep:
@@ -282,15 +310,24 @@ def parse_aperio_description(text: str | None) -> AperioHeader:
                 app_mag = int(number) if number == int(number) else number
         elif key == "mpp":
             mpp = _number(value)
+        elif key == "scanscope id":
+            candidate = value.strip()
+            scanscope_id = candidate if _SCANSCOPE_RE.match(candidate) else None
+        elif key == "date":
+            scan_date = _scan_date(value)
     return AperioHeader(
         desc_width=int(dims.group(1)) if dims else None,
         desc_height=int(dims.group(2)) if dims else None,
         desc_tile_width=int(tile.group(1)) if tile else None,
         desc_tile_height=int(tile.group(2)) if tile else None,
-        compression=found.group(1) if found else "unknown",
+        compression=compression,
         quality=int(quality.group(1)) if quality else None,
         app_mag=app_mag,
         mpp=mpp,
+        scanscope_id=scanscope_id,
+        scan_date=scan_date,
+        scan_year=int(scan_date[:4]) if scan_date else None,
+        mirax_converted=mirax,
     )
 
 
