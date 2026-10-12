@@ -19,8 +19,8 @@ from wsi_ai.datasets.errors import SelectionError, UnsafePathError
 from wsi_ai.imaging.patch_extraction import DEFAULT_MPP_TOLERANCE
 from wsi_ai.imaging.tissue_detection import TissueDetectionConfig
 from wsi_ai.privacy import PrivacyLeakError, scan_public_payload
-from wsi_ai.tasks.task_config import TaskConfig
 from wsi_ai.slide_identity import compute_slide_id, is_valid_slide_id
+from wsi_ai.tasks.task_config import TaskConfig
 
 GOOD_ID = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
 GOOD_NAME = "TCGA-Z9-A001-01Z-00-DX1.0F1E2D3C-4B5A-4968-8778-695A4B3C2D1E.svs"
@@ -543,7 +543,7 @@ def test_public_dataset_summary_raises_on_leak() -> None:
     with pytest.raises(PrivacyLeakError):
         tcga_nsclc.public_dataset_summary(_task({"name": "TCGA-Z9-A001-leak"}))
     with pytest.raises(PrivacyLeakError):
-        tcga_nsclc.public_dataset_summary(_task({"cohort_id": "../../data/raw/x"}))
+        tcga_nsclc.public_dataset_summary(_task({"cohort_id": "data/raw/x.csv"}))
     leaky_counts = {"counts": {"by_site": {"/home/user/data/raw/x.svs": 1}}}
     with pytest.raises(PrivacyLeakError):
         tcga_nsclc.public_dataset_summary(_task(leaky_counts))
