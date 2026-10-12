@@ -29,6 +29,7 @@ STDLIB_ONLY = {
     "datasets.errors",
     "datasets.tcga_nsclc",
     "datasets.institutions",
+    "datasets.cohort_io",
     "datasets.tiff_header",
     "datasets.selection",
     "datasets.replacement",
