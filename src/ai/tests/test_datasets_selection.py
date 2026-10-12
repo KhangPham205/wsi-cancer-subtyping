@@ -1728,3 +1728,154 @@ def test_qc_failures_bytes_are_hashed_into_summary_yaml_and_sums(tmp_path: Path,
     assert _summary_of(build)["parameters"]["input_sha256"]["qc/qc_failures.csv"] == digest
     assert _yaml_of(build)["label_provenance"]["qc_failures_sha256"] == digest
     assert f"{digest}  ../qc/qc_failures.csv" in build.outputs[_named(build, "manifest/selection_v1.sha256")].decode("utf-8")
+
+
+# =================================================================== guards: synthetic and canonical layout, verify naming (06-11)
+def _canonical(repo: Path) -> tuple[Path, Path, Path]:
+    """The three canonical logical targets below a repository root: data dir, task config, checksum file."""
+    return repo / "data" / "raw", repo / cohort_io.CANONICAL_CONFIG_REL, repo / cohort_io.CANONICAL_SUMS_REL
+
+
+def _rerendered(build: SyntheticBuild, **changes: Any) -> cohort_io.RenderedOutputs:
+    """The build's result rendered under a changed context (other data dir, config or sums location)."""
+    return cohort_io.render_outputs(build.result, dataclasses.replace(build.ctx, **changes))
+
+
+def _tree(path: Path) -> list[str]:
+    return sorted(str(p) for p in path.rglob("*")) if path.exists() else []
+
+
+def test_synthetic_metadata_cannot_write_canonical_task_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, write=False)
+    _, config, sums = _canonical(build.repo)
+    for changes in ({"config_out": config}, {"sums_out": sums}, {"config_out": config, "sums_out": sums}):
+        outputs = _rerendered(build, **changes)
+        with pytest.raises(SelectionError) as info:
+            cohort_io.write_outputs(outputs)
+        assert info.value.code == "E_SYNTHETIC_GUARD"
+    assert not config.exists() and not sums.exists() and not (build.repo / "experiments" / "configs").exists()
+    assert not build.root.exists()  # nothing at all was written before the guard fired
+
+
+def test_synthetic_metadata_refuses_canonical_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, write=False)
+    canonical_data, _, _ = _canonical(build.repo)
+    for data_dir in (canonical_data, canonical_data / "tcga_nsclc", canonical_data / "elsewhere" / "deeper"):
+        outputs = _rerendered(build, data_dir=data_dir)
+        with pytest.raises(SelectionError) as info:
+            cohort_io.write_outputs(outputs)
+        assert info.value.code == "E_SYNTHETIC_GUARD"
+    assert not canonical_data.exists()
+    # a sibling of data/raw is not the canonical data dir
+    sibling = build.repo / "data" / "raw_synthetic_scratch"
+    cohort_io.write_outputs(_rerendered(build, data_dir=sibling))
+    assert (sibling / "tcga_nsclc" / "manifest" / "summary_v1.json").is_file()
+    # every synthetic summary says so
+    summary = json.loads((sibling / "tcga_nsclc" / "manifest" / "summary_v1.json").read_text())
+    assert summary["synthetic"] is True
+    assert yaml.safe_load(build.outputs[build.config_out].decode("ascii"))["dataset"]["synthetic"] is True
+
+
+def test_canonical_outputs_require_canonical_layout_E_NONCANONICAL_LAYOUT(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, write=False, status=R46_STATUS)  # real-looking metadata
+    assert build.meta.synthetic is False
+    canonical_data, config, sums = _canonical(build.repo)
+    for changes in ({"config_out": config}, {"sums_out": sums}):
+        with pytest.raises(SelectionError) as info:
+            cohort_io.write_outputs(_rerendered(build, **changes))  # data dir is the tmp dir, not <repo>/data/raw
+        assert info.value.code == "E_NONCANONICAL_LAYOUT"
+    assert not config.exists() and not sums.exists()
+    # the guard is a pure check: the canonical layout with real metadata passes (nothing is written here)
+    assert cohort_io.check_write_targets(data_dir=canonical_data, config_out=config, sums_out=sums, synthetic=False) is None
+    # non-canonical targets with real metadata are fine, so are commands that write only below the data dir
+    cohort_io.write_outputs(build.outputs)
+    assert cohort_io.verify_outputs(build.outputs) == []
+    assert cohort_io.check_write_targets(data_dir=tmp_path / "raw", config_out=None, sums_out=None, synthetic=False) is None
+
+
+def test_check_write_targets_without_config_or_sums_applies_only_the_data_dir_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = build_synthetic_cohort(tmp_path, monkeypatch, write=False).repo
+    canonical_data, config, _ = _canonical(repo)
+    assert cohort_io.check_write_targets(data_dir=tmp_path / "x", config_out=None, sums_out=None, synthetic=True) is None
+    for synthetic_dir in (canonical_data, canonical_data / "tcga_nsclc"):
+        with pytest.raises(SelectionError) as info:
+            cohort_io.check_write_targets(data_dir=synthetic_dir, config_out=None, sums_out=None, synthetic=True)
+        assert info.value.code == "E_SYNTHETIC_GUARD"
+    # a real-metadata command that writes only under the data dir may use any data dir
+    assert cohort_io.check_write_targets(data_dir=tmp_path / "x", config_out=None, sums_out=None, synthetic=False) is None
+    # symlinks do not smuggle a synthetic write into the canonical tree
+    canonical_data.mkdir(parents=True)
+    link = tmp_path / "link_to_canonical"
+    link.symlink_to(canonical_data, target_is_directory=True)
+    with pytest.raises(SelectionError) as info:
+        cohort_io.check_write_targets(data_dir=link, config_out=None, sums_out=None, synthetic=True)
+    assert info.value.code == "E_SYNTHETIC_GUARD"
+    with pytest.raises(SelectionError) as info:
+        cohort_io.check_write_targets(data_dir=tmp_path / "x", config_out=config, sums_out=None, synthetic=True)
+    assert info.value.code == "E_SYNTHETIC_GUARD"
+
+
+def test_guard_honours_wsi_repo_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, write=False)
+    other = tmp_path / "other_repo"
+    (other / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+    (other / "experiments").mkdir()
+    # <build.repo> is no longer the repository, so its canonical paths are ordinary paths ...
+    monkeypatch.setenv("WSI_REPO_ROOT", str(other))
+    _, old_config, _ = _canonical(build.repo)
+    assert cohort_io.check_write_targets(data_dir=tmp_path / "x", config_out=old_config, sums_out=None, synthetic=True) is None
+    # ... and the new root's are guarded
+    with pytest.raises(SelectionError) as info:
+        cohort_io.check_write_targets(data_dir=tmp_path / "x", config_out=other / cohort_io.CANONICAL_CONFIG_REL, sums_out=None, synthetic=True)
+    assert info.value.code == "E_SYNTHETIC_GUARD"
+
+
+def test_verify_reports_root_relative_names_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, write=False)
+    config = build.repo / "experiments" / "configs" / "task_under_test.yaml"
+    sums = build.repo / "experiments" / "datasets" / "tcga_nsclc" / "SHA256SUMS.test"
+    outputs = _rerendered(build, config_out=config, sums_out=sums)
+    cohort_io.write_outputs(outputs)
+    assert cohort_io.verify_outputs(outputs) == []
+
+    selection_csv = build.root / "manifest" / "selection_v1.csv"
+    selection_csv.write_bytes(selection_csv.read_bytes().replace(b"LUAD", b"LUSC", 1))
+    lines = sums.read_text().splitlines()
+    index = next(i for i, line in enumerate(lines) if line.endswith("/exclusions_v1.csv"))
+    lines[index] = "0" * 64 + lines[index][64:]
+    sums.write_text("\n".join(lines) + "\n")
+    names = cohort_io.verify_outputs(outputs)
+    assert names == sorted(names) and len(names) == len(set(names))
+    assert "manifest/selection_v1.csv" in names  # root-relative
+    assert "experiments/datasets/tcga_nsclc/SHA256SUMS.test" in names  # repo-relative for the sums
+    assert "manifest/exclusions_v1.csv" in names  # the file the doctored line points at: the line's digest is wrong
+    assert "experiments/configs/task_under_test.yaml" not in names
+    joined = "\n".join(names)
+    assert privacy.TCGA_BARCODE.search(joined) is None and privacy.GDC_UUID.search(joined) is None
+    assert str(tmp_path) not in joined
+
+    # outside the repository the file name is all that is reported
+    outside = _rerendered(build, config_out=tmp_path / "cfg" / "task.yaml", sums_out=tmp_path / "sums" / "SHA256SUMS.v1")
+    cohort_io.write_outputs(outside)
+    (tmp_path / "cfg" / "task.yaml").write_bytes(b"edited\n")
+    assert "task.yaml" in cohort_io.verify_outputs(outside)
+
+
+def test_verify_never_reads_outside_the_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch)
+    secret = tmp_path.parent / "outside_secret.txt"
+    secret.write_text("not part of the cohort")
+    lines = build.sums_out.read_text().splitlines()
+    lines.append(hashlib.sha256(secret.read_bytes()).hexdigest() + "  ../../outside_secret.txt")
+    lines.append("not a checksum line")
+    build.sums_out.write_text("\n".join(lines) + "\n")
+    names = cohort_io.verify_outputs(build.outputs)
+    assert "SHA256SUMS.v1" in names
+    assert any("outside the cohort layout" in name for name in names) and any("malformed line" in name for name in names)
+    assert not any("outside_secret" in name for name in names)
