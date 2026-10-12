@@ -33,6 +33,8 @@ from typing import Any
 from wsi_ai.datasets import selection, tcga_nsclc
 from wsi_ai.datasets.errors import SelectionError, UnsafePathError
 from wsi_ai.datasets.selection import FrozenMetadata, SelectionResult
+from wsi_ai.runtime import paths as runtime_paths
+from wsi_ai.runtime.paths import PathConfigError
 
 
 def _prefix_parts(root: Path, candidate: Path) -> tuple[str, ...] | None:
@@ -909,6 +911,51 @@ def render_outputs(result: SelectionResult, ctx: RenderContext) -> RenderedOutpu
     return RenderedOutputs(outputs, ctx)
 
 
+def _resolved_within(path: Path, base: Path) -> bool:
+    """True when *path* is *base* or lies below it, after resolving symlinks (so a link cannot smuggle a write)."""
+    resolved, root = Path(path).resolve(), Path(base).resolve()
+    return resolved == root or root in resolved.parents
+
+
+def check_write_targets(
+    *,
+    data_dir: Path,
+    config_out: Path | None,
+    sums_out: Path | None,
+    synthetic: bool,
+) -> None:
+    """Refuse writes that would put synthetic data beside the real cohort or real data into a non-canonical layout (D-02, D-08).
+
+    The canonical targets are ``<repo>/data/raw`` (the real cohort), :data:`CANONICAL_CONFIG_REL` and
+    :data:`CANONICAL_SUMS_REL`, with ``<repo>`` from :func:`wsi_ai.runtime.paths.repo_root` (which honours
+    ``$WSI_REPO_ROOT``, so tests use a tmp skeleton).  *synthetic* metadata may not target the canonical config or
+    sums file, nor the canonical data directory or anything below it: ``SelectionError("E_SYNTHETIC_GUARD")``.
+    Real metadata may target the canonical config or sums file only when *data_dir* is exactly ``<repo>/data/raw``:
+    ``SelectionError("E_NONCANONICAL_LAYOUT")``.  *config_out* and *sums_out* are ``None`` for commands that write
+    only below the data directory (probe, download, QC); then only the data-directory rule applies.  Messages carry
+    no paths (D-57); a missing repository root raises :class:`wsi_ai.runtime.paths.PathConfigError`.
+    """
+    repo = runtime_paths.repo_root()
+    canonical_data = repo / "data" / "raw"
+
+    def is_canonical(target: Path | None, relative: str) -> bool:
+        return target is not None and Path(target).resolve() == (repo / relative).resolve()
+
+    wants_canonical = is_canonical(config_out, CANONICAL_CONFIG_REL) or is_canonical(sums_out, CANONICAL_SUMS_REL)
+    if synthetic:
+        if _resolved_within(data_dir, canonical_data):
+            raise SelectionError("E_SYNTHETIC_GUARD", "synthetic data may not be written into the canonical data directory")
+        if wants_canonical:
+            raise SelectionError(
+                "E_SYNTHETIC_GUARD", "synthetic data may not be written to the canonical task config or checksum file"
+            )
+    elif wants_canonical and Path(data_dir).resolve() != canonical_data.resolve():
+        raise SelectionError(
+            "E_NONCANONICAL_LAYOUT",
+            "the canonical task config and checksum file are written only for the canonical data directory",
+        )
+
+
 def _ctx_of(outputs: Mapping[Path, bytes], ctx: RenderContext | None) -> RenderContext:
     resolved = ctx if ctx is not None else getattr(outputs, "ctx", None)
     if resolved is None:
@@ -919,10 +966,13 @@ def _ctx_of(outputs: Mapping[Path, bytes], ctx: RenderContext | None) -> RenderC
 def write_outputs(outputs: Mapping[Path, bytes], ctx: RenderContext | None = None) -> list[Path]:
     """Write every rendered output through ``atomic_write_bytes``; the two checksum files go last.
 
-    Cohort files are confined to the cohort root with :func:`ensure_within` (no symlinked component).  Returns the
-    written paths, sorted.
+    :func:`check_write_targets` runs first, so a refused layout writes nothing.  Cohort files are confined to the
+    cohort root with :func:`ensure_within` (no symlinked component).  Returns the written paths, sorted.
     """
     ctx = _ctx_of(outputs, ctx)
+    check_write_targets(
+        data_dir=ctx.data_dir, config_out=ctx.config_out, sums_out=ctx.sums_out, synthetic=ctx.freeze.synthetic
+    )
     root = _cohort_root(ctx)
     last = [root / MANIFEST_DIR / SELECTION_SHA_NAME, _logical(ctx.sums_out)]
     order = [p for p in sorted(outputs) if p not in last] + [p for p in last if p in outputs]
@@ -938,12 +988,26 @@ def write_outputs(outputs: Mapping[Path, bytes], ctx: RenderContext | None = Non
     return sorted(Path(p) for p in outputs)
 
 
-def _display_name(path: Path, root: Path) -> str:
-    """The name a mismatch is reported under: root-relative for cohort files, else the file name (never a barcode)."""
+def _repo_or_none() -> Path | None:
     try:
-        return path.relative_to(root).as_posix()
-    except ValueError:
-        return path.name
+        return _logical(runtime_paths.repo_root())
+    except PathConfigError:
+        return None
+
+
+def _display_name(path: Path, root: Path, repo: Path | None) -> str:
+    """The name a mismatch is reported under: root-relative for cohort files, repo-relative for the YAML and the sums.
+
+    Anything else (a layout outside the repository) is reported by its file name; never a barcode or a record.
+    """
+    for base in (root, repo):
+        if base is None:
+            continue
+        try:
+            return path.relative_to(base).as_posix()
+        except ValueError:
+            continue
+    return path.name
 
 
 _SUMS_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
@@ -953,38 +1017,61 @@ def verify_outputs(outputs: Mapping[Path, bytes], ctx: RenderContext | None = No
     """Names of the files that differ from their re-rendered bytes or from the sha256 a checksum file records (D-33).
 
     Every rendered output is byte-compared with the file on disk (a missing file is a mismatch); every file listed
-    in the on-disk ``selection_v1.sha256`` and ``SHA256SUMS.v1`` is re-hashed against the recorded digest.  The
-    result is a sorted list of unique names (root-relative for cohort files), empty when everything matches; it never
-    contains a barcode or a record.
+    in the on-disk ``selection_v1.sha256`` and ``SHA256SUMS.v1`` is re-hashed against the recorded digest.  A listed
+    path outside the cohort root, the repository and the YAML / sums directories is never opened
+    (``"<checksum file>: entry outside the cohort layout"``), and a line that is not ``sha256sum`` format is reported
+    as malformed.  The result is a sorted list of unique names (see :func:`_display_name`), empty when everything
+    matches; it never contains a barcode or a record.
     """
     ctx = _ctx_of(outputs, ctx)
     root = _cohort_root(ctx)
+    repo = _repo_or_none()
+    allowed = [root, _logical(ctx.config_out).parent, _logical(ctx.sums_out).parent]
+    if repo is not None:
+        allowed.append(repo)
+
+    def name_of(path: Path) -> str:
+        return _display_name(path, root, repo)
+
     bad: set[str] = set()
     for path, expected in outputs.items():
         try:
             on_disk = Path(path).read_bytes()
         except OSError:
-            bad.add(_display_name(Path(path), root))
+            bad.add(name_of(Path(path)))
             continue
         if on_disk != expected:
-            bad.add(_display_name(Path(path), root))
+            bad.add(name_of(Path(path)))
     for sums_path in (root / MANIFEST_DIR / SELECTION_SHA_NAME, _logical(ctx.sums_out)):
         try:
             text = sums_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
-            bad.add(_display_name(sums_path, root))
+            bad.add(name_of(sums_path))
             continue
         for number, line in enumerate(text.splitlines(), start=1):
             match = _SUMS_LINE.match(line)
             if match is None:
-                bad.add(f"{_display_name(sums_path, root)}: malformed line {number}")
+                bad.add(f"{name_of(sums_path)}: malformed line {number}")
                 continue
             target = Path(os.path.normpath(sums_path.parent / match.group(2)))
+            if not any(_lexically_within(target, base) for base in allowed):
+                bad.add(f"{name_of(sums_path)}: entry outside the cohort layout")
+                continue
             try:
+                if _lexically_within(target, root):
+                    ensure_within(root, target)  # no symlinked component below the cohort root
                 digest = sha256_file(target)
-            except OSError:
-                bad.add(_display_name(target, root))
+            except (OSError, UnsafePathError):
+                bad.add(name_of(target))
                 continue
             if digest != match.group(1):
-                bad.add(_display_name(target, root))
+                bad.add(name_of(target))
     return sorted(bad)
+
+
+def _lexically_within(path: Path, base: Path) -> bool:
+    try:
+        path.relative_to(base)
+    except ValueError:
+        return False
+    return True

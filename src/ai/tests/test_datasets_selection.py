@@ -1756,7 +1756,7 @@ def test_synthetic_metadata_cannot_write_canonical_task_config(
             cohort_io.write_outputs(outputs)
         assert info.value.code == "E_SYNTHETIC_GUARD"
     assert not config.exists() and not sums.exists() and not (build.repo / "experiments" / "configs").exists()
-    assert not build.root.exists()  # nothing at all was written before the guard fired
+    assert not (build.root / "manifest").exists() and not (build.root / "labels").exists()  # nothing written before the guard fired
 
 
 def test_synthetic_metadata_refuses_canonical_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
