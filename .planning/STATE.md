@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 06
+current_phase: 6
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
-status: planning
-stopped_at: Phase 05 complete, ready to plan Phase 06
-last_updated: "2026-10-11T20:11:41.204Z"
+status: executing
+stopped_at: Phase 06 planned (22 plans, 11 waves), ready to execute
+last_updated: "2026-10-12T09:05:43.187Z"
 last_activity: 2026-10-12
-last_activity_desc: Phase 05 complete, transitioned to Phase 06
-state_head: bec5ff19aa3ef483c95b4ec9140db9b2c1e540c4
+last_activity_desc: Phase 06 planned — 22 plans in 11 waves, plan check passed
+state_head: d92cfdbb5f7946a666e9252f2121b713f4682f2b
 progress:
   total_phases: 15
   completed_phases: 2
-  total_plans: 21
+  total_plans: 43
   completed_plans: 21
   percent: 13
 ---
@@ -30,12 +30,12 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 06 — TCGA-NSCLC cohort acquisition & QC
+Phase: 6 (TCGA-NSCLC cohort acquisition & QC) — READY TO EXECUTE
 Plan: Not started
-Status: Ready to plan
-Last activity: 2026-10-12 — Phase 05 complete, transitioned to Phase 06
+Status: Ready to execute
+Last activity: 2026-10-12 — Phase 06 planned (22 plans in 11 waves; plan check passed after 2 revisions)
 
-Planning inventory: 21 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17), all executed. Phase 06 has no executable plans yet.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 not started. Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [████████████████████] 21/21 executable plans (100%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
