@@ -19,12 +19,25 @@ Design notes
   (RESEARCH C4).
 * The scan keeps no state beyond the compiled module-level patterns, so it is
   safe to call from several threads.
+
+Artifact policy (R-43, XR-09, D-56)
+-----------------------------------
+One module, two profiles; every writer of a JSON artifact uses exactly one and checks
+**before** writing.
+
+* *Committed JSON* (tracked in git: benchmarks, pilot summaries, spike results) uses
+  :func:`assert_committed_json_clean`: role labels, aggregates, sha256 digests and
+  :func:`artifact_ref` citations only.
+* *Git-ignored registries* (``data/splits/**``, ``experiments/runs/**``) use
+  :func:`assert_public_payload_clean` with the default ``forbid_internal_ids=False``.
+
+Committed JSON cites a git-ignored artifact only through :func:`artifact_ref`, never by path.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 # --------------------------------------------------------------------------- patterns
@@ -74,6 +87,22 @@ FINDING_KINDS = (
 )
 
 
+#: R-27 patient pseudonym ``pat_<16 hex>``.  Belongs in registries; committed JSON refuses it.
+PATIENT_KEY = re.compile(r"(?<![A-Za-z0-9])pat_[0-9a-f]{16}(?![A-Za-z0-9])")
+
+#: The git-ignored run root, written as a path at a token boundary (committed profile only).
+#: ``data/`` is already a :data:`PATH_LIKE` anchor, so both registry roots are caught.
+_RUNS_PATH = re.compile(r"(?:^|(?<=[\s\"'(=,;]))experiments/runs/", re.IGNORECASE)
+
+#: Logical name of a git-ignored artifact: the file stem, no directory, ``.`` or extension.
+#: Use ``fullmatch`` and the :data:`ARTIFACT_NAME_MAX` length bound.
+ARTIFACT_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
+ARTIFACT_NAME_MAX = 64
+
+#: A sha256 hex digest (``fullmatch``).
+ARTIFACT_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
 # --------------------------------------------------------------------------- results
 @dataclass(frozen=True)
 class PrivacyFinding:
@@ -116,6 +145,44 @@ def _scan_string(text: str, field: str | None, url_fields: frozenset[str], forbi
     return kinds
 
 
+def _walk_payload(
+    obj: object,
+    kinds_of: Callable[[str, str | None], list[str]],
+    mapping_kinds: Callable[[dict], list[str]] | None = None,
+) -> list[PrivacyFinding]:
+    """Shared walker: strings go through ``kinds_of(text, field)``, mappings through ``mapping_kinds``.
+
+    Both profiles use it, so a pointer means the same thing in either (a key that itself
+    leaks is rendered as ``*key<n>``, its 0-based position).  The result is de-duplicated
+    and sorted.
+    """
+    found: set[tuple[str, str]] = set()
+
+    def walk(node: object, pointer: str, field: str | None) -> None:
+        if isinstance(node, str):
+            for kind in kinds_of(node, field):
+                found.add((pointer, kind))
+        elif isinstance(node, dict):
+            if mapping_kinds is not None:
+                for kind in mapping_kinds(node):
+                    found.add((pointer, kind))
+            for position, (key, value) in enumerate(node.items()):
+                token = _pointer_token(key)
+                if isinstance(key, str):
+                    key_kinds = kinds_of(key, None)
+                    if key_kinds:
+                        token = f"*key{position}"
+                        for kind in key_kinds:
+                            found.add((f"{pointer}/{token}", kind))
+                walk(value, f"{pointer}/{token}", key if isinstance(key, str) else None)
+        elif isinstance(node, (list, tuple)):
+            for index, value in enumerate(node):
+                walk(value, f"{pointer}/{index}", field)
+
+    walk(obj, "", None)
+    return [PrivacyFinding(pointer, kind) for pointer, kind in sorted(found)]
+
+
 def scan_public_payload(
     obj: object,
     *,
@@ -132,30 +199,17 @@ def scan_public_payload(
     Findings carry a JSON pointer and a kind only.  A dict key that itself leaks is
     rendered as ``*key<n>`` (its 0-based position) in every pointer under it, so no
     pointer contains leaked text.  The result is de-duplicated and sorted.
+
+    This is the *git-ignored registry* profile with the defaults, and the check for model
+    cards, PDFs and LLM prompts with ``forbid_internal_ids=True``.  It never emits
+    ``PATIENT_KEY`` or ``ARTIFACT_REF`` (see :func:`scan_committed_json`).
     """
     allowed = frozenset(url_fields)
-    found: set[tuple[str, str]] = set()
 
-    def walk(node: object, pointer: str, field: str | None) -> None:
-        if isinstance(node, str):
-            for kind in _scan_string(node, field, allowed, forbid_internal_ids):
-                found.add((pointer, kind))
-        elif isinstance(node, dict):
-            for position, (key, value) in enumerate(node.items()):
-                token = _pointer_token(key)
-                if isinstance(key, str):
-                    key_kinds = _scan_string(key, None, allowed, forbid_internal_ids)
-                    if key_kinds:
-                        token = f"*key{position}"
-                        for kind in key_kinds:
-                            found.add((f"{pointer}/{token}", kind))
-                walk(value, f"{pointer}/{token}", key if isinstance(key, str) else None)
-        elif isinstance(node, (list, tuple)):
-            for index, value in enumerate(node):
-                walk(value, f"{pointer}/{index}", field)
+    def kinds_of(text: str, field: str | None) -> list[str]:
+        return _scan_string(text, field, allowed, forbid_internal_ids)
 
-    walk(obj, "", None)
-    return [PrivacyFinding(pointer, kind) for pointer, kind in sorted(found)]
+    return _walk_payload(obj, kinds_of)
 
 
 def assert_public_payload_clean(
@@ -166,5 +220,69 @@ def assert_public_payload_clean(
 ) -> None:
     """Raise :class:`PrivacyLeakError` if :func:`scan_public_payload` finds anything."""
     findings = scan_public_payload(obj, url_fields=url_fields, forbid_internal_ids=forbid_internal_ids)
+    if findings:
+        raise PrivacyLeakError(findings)
+
+
+# --------------------------------------------------------------------------- committed-JSON profile (R-43)
+def _valid_artifact_name(name: object) -> bool:
+    return isinstance(name, str) and len(name) <= ARTIFACT_NAME_MAX and ARTIFACT_NAME.fullmatch(name) is not None
+
+
+def _valid_artifact_sha256(sha256: object) -> bool:
+    return isinstance(sha256, str) and ARTIFACT_SHA256.fullmatch(sha256) is not None
+
+
+def artifact_ref(name: str, sha256: str) -> dict[str, str]:
+    """Return ``{"artifact": name, "sha256": sha256}`` after validating both (D-56).
+
+    Committed JSON refers to a git-ignored artifact only this way, never by path.  Mapping a
+    name back to a file is the reading code's job (through ``wsi_ai.runtime.paths``), never
+    the JSON's.  Raises :class:`ValueError`; the message never echoes the offending value.
+    """
+    if not _valid_artifact_name(name):
+        raise ValueError(
+            f"artifact name must match {ARTIFACT_NAME.pattern} and be at most {ARTIFACT_NAME_MAX} characters"
+        )
+    if not _valid_artifact_sha256(sha256):
+        raise ValueError("artifact sha256 must be 64 lowercase hex characters")
+    return {"artifact": name, "sha256": sha256}
+
+
+def _committed_string_kinds(text: str, field: str | None) -> list[str]:
+    kinds = _scan_string(text, field, frozenset(), True)
+    if PATIENT_KEY.search(text):
+        kinds.append("PATIENT_KEY")
+    if _RUNS_PATH.search(text):
+        kinds.append("PATH_LIKE")
+    return kinds
+
+
+def _committed_mapping_kinds(mapping: dict) -> list[str]:
+    if "artifact" not in mapping:
+        return []
+    well_formed = (
+        set(mapping) == {"artifact", "sha256"}
+        and _valid_artifact_name(mapping["artifact"])
+        and _valid_artifact_sha256(mapping["sha256"])
+    )
+    return [] if well_formed else ["ARTIFACT_REF"]
+
+
+def scan_committed_json(obj: object) -> list[PrivacyFinding]:
+    """The *committed JSON* profile (R-43): what may be tracked in git.
+
+    Equal to ``scan_public_payload(obj, forbid_internal_ids=True)`` plus three committed-only
+    checks: a ``PATIENT_KEY``, ``experiments/runs/`` written as a path (kind ``PATH_LIKE``), and
+    every mapping holding an ``artifact`` key being exactly ``{artifact, sha256}`` with a valid
+    name and digest (kind ``ARTIFACT_REF``, pointed at the mapping).  Findings carry a pointer and
+    a kind only, are sorted and de-duplicated.
+    """
+    return _walk_payload(obj, _committed_string_kinds, _committed_mapping_kinds)
+
+
+def assert_committed_json_clean(obj: object) -> None:
+    """Raise :class:`PrivacyLeakError` if :func:`scan_committed_json` finds anything."""
+    findings = scan_committed_json(obj)
     if findings:
         raise PrivacyLeakError(findings)

@@ -7,9 +7,11 @@ nothing a finding or error prints contains the leaked value.
 
 from __future__ import annotations
 
+import copy
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fixtures.committed_artifact_shapes import PHASE7_PILOT
 
 from wsi_ai import privacy
 from wsi_ai.datasets import tcga_nsclc
@@ -19,12 +21,17 @@ from wsi_ai.privacy import (
     TCGA_BARCODE,
     PrivacyFinding,
     PrivacyLeakError,
+    artifact_ref,
+    assert_committed_json_clean,
     assert_public_payload_clean,
+    scan_committed_json,
     scan_public_payload,
 )
 from wsi_ai.runtime.paths import is_absolute_path_string
 from wsi_ai.slide_identity import compute_slide_id, public_display_name
 
+SHA = "0123456789abcdef" * 4
+SLIDE_ID = "slide_0123456789abcdef"
 BARCODE = "TCGA-Z9-A001"
 UUID = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
 
@@ -233,3 +240,64 @@ def test_scan_is_pure_and_thread_safe() -> None:
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(run, range(64)))
     assert all(result == expected for result in results)
+
+
+# --------------------------------------------------------------------------- R-43 committed-JSON profile
+def inject(shape: dict, pointer: str, value: object) -> dict:
+    """Deep copy of ``shape`` with ``value`` set at the JSON ``pointer`` (the last token may be new)."""
+    out = copy.deepcopy(shape)
+    tokens = [t.replace("~1", "/").replace("~0", "~") for t in pointer.split("/")[1:]]
+    node = out
+    for token in tokens[:-1]:
+        node = node[int(token)] if isinstance(node, list) else node[token]
+    if isinstance(node, list):
+        node[int(tokens[-1])] = value
+    else:
+        node[tokens[-1]] = value
+    return out
+
+
+def test_artifact_ref_validates_name_and_sha() -> None:
+    assert artifact_ref("cv_split_v1", SHA) == {"artifact": "cv_split_v1", "sha256": SHA}
+    assert artifact_ref("a" * 64, SHA)["artifact"] == "a" * 64
+    for bad_name in ("data/splits/x.json", "cv_split_v1.json", "../x", "CV_Split", "a" * 65, "", "_x", "x__y"):
+        with pytest.raises(ValueError):
+            artifact_ref(bad_name, SHA)
+    for bad_sha in ("0" * 63, "0" * 65, "G" * 64, SHA.upper(), ""):
+        with pytest.raises(ValueError):
+            artifact_ref("cv_split_v1", bad_sha)
+    with pytest.raises(ValueError) as exc_info:
+        artifact_ref("/home/u/secret", SHA)
+    assert "secret" not in str(exc_info.value)
+
+
+COMMITTED_SHAPES = {"PHASE7_PILOT": PHASE7_PILOT}
+
+#: (id, pointer suffix under the shape's injection root, value, expected kind)
+INJECTIONS = {
+    "slide_id": ("slide_id", SLIDE_ID, "INTERNAL_ID"),
+}
+
+
+@pytest.mark.parametrize("shape_name", sorted(COMMITTED_SHAPES))
+def test_committed_json_allowed_shapes_pass(shape_name: str) -> None:
+    shape = COMMITTED_SHAPES[shape_name]
+    assert scan_committed_json(shape) == []
+    assert scan_public_payload(shape, forbid_internal_ids=True) == []
+    assert_committed_json_clean(shape)
+
+
+@pytest.mark.parametrize("injection", sorted(INJECTIONS))
+@pytest.mark.parametrize("shape_name", sorted(COMMITTED_SHAPES))
+def test_committed_json_rejects_ids_and_identifiers(shape_name: str, injection: str) -> None:
+    field, value, expected = INJECTIONS[injection]
+    root = "/rows/pilot_01" if shape_name == "PHASE7_PILOT" else ""
+    leaky = inject(COMMITTED_SHAPES[shape_name], f"{root}/{field}", value)
+    findings = scan_committed_json(leaky)
+    assert expected in {f.kind for f in findings}
+    assert any(f.pointer.startswith(f"{root}/{field}") for f in findings)
+    assert all(f.pointer.startswith(f"{root}/{field}") for f in findings)
+    with pytest.raises(PrivacyLeakError) as exc_info:
+        assert_committed_json_clean(leaky)
+    assert exc_info.value.findings == findings
+    assert SLIDE_ID not in str(exc_info.value)
