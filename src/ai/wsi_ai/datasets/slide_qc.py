@@ -39,7 +39,12 @@ from wsi_ai.datasets.tiff_header import (
     classify_magnification,
     parse_aperio_description,
 )
-from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode, PatchExtractionConfig
+from wsi_ai.imaging.patch_extraction import (
+    ExtractionResolutionMode,
+    MppOutOfToleranceError,
+    PatchCountLimitError,
+    PatchExtractionConfig,
+)
 from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
 from wsi_ai.imaging.tissue_detection import TissueDetectionConfig, detect_tissue, read_thumbnail
 
@@ -81,6 +86,11 @@ SLIDES_QC_COLUMNS = (
 DETAIL_SIDECAR_MISSING = "sidecar_missing"
 DETAIL_SIDECAR_MD5 = "sidecar_md5"
 DETAIL_REHASH_MD5 = "rehash_md5"
+DETAIL_NO_MPP = "no_mpp"
+DETAIL_MPP_RANGE = "mpp_range"
+DETAIL_MAG_MISMATCH = "mag_mismatch"
+DETAIL_MPP_TOLERANCE = "mpp_tolerance"
+DETAIL_TISSUE = "below_min_tissue_patches"
 
 
 @dataclass(frozen=True)
@@ -309,6 +319,14 @@ def qc_slide(
     fresh ``md5_file`` with ``rehash=True``); OpenSlide supplies the properties, the Aperio
     description is parsed with ``tiff_header.parse_aperio_description`` and the magnification class
     comes from ``tiff_header.classify_magnification`` with the *cfg* ranges.
+
+    The checks run in a fixed order and the first failure sets ``qc_status="fail"`` with its D-10
+    code: sidecar / rehash MD5 (``X_QC_MD5``), open error (``X_QC_OPEN``), no MPP (``X_QC_NO_MPP``),
+    class other/unknown (``X_QC_MPP_RANGE``), class differing from ``row.header_mag_class``
+    (``X_QC_MAG_MISMATCH``), ``MppOutOfToleranceError`` (``X_QC_MPP_RANGE``, detail ``mpp_tolerance``),
+    ``PatchCountLimitError`` (``X_QC_GRID_CAP``, detail its ``limit_name``) and fewer than
+    ``cfg.min_tissue_patches`` estimated tissue patches (``X_QC_TISSUE``).  Fields gathered before
+    the failure stay filled; later ones are None.
     """
     path = Path(path)
     fields: dict[str, Any] = {"md5_verified": False}
@@ -317,6 +335,7 @@ def qc_slide(
         osr = _open(open_slide, path, fields)
         try:
             _read_properties(osr, row, cfg, fields)
+            _check_properties(row, fields)
             _estimate(osr, cfg, fields, estimate)
         except (openslide.OpenSlideError, OSError) as exc:
             fields["open_ok"] = False
@@ -380,17 +399,35 @@ def _read_properties(osr: Any, row: QcRow, cfg: QcConfig, fields: dict[str, Any]
     )
 
 
+def _check_properties(row: QcRow, fields: dict[str, Any]) -> None:
+    """Checks 3-5 (no MPP, MPP range, magnification mismatch) on the gathered OpenSlide facts."""
+    if fields["mpp_x"] is None or fields["mpp_y"] is None:
+        raise _Failure(Reason.X_QC_NO_MPP, DETAIL_NO_MPP)
+    if fields["mag_class"] not in ("40x", "20x"):
+        raise _Failure(Reason.X_QC_MPP_RANGE, DETAIL_MPP_RANGE)
+    if row.header_mag_class is not None and row.header_mag_class != fields["mag_class"]:
+        raise _Failure(Reason.X_QC_MAG_MISMATCH, DETAIL_MAG_MISMATCH)
+
+
 def _estimate(osr: Any, cfg: QcConfig, fields: dict[str, Any], estimate: Callable[..., TissueEstimate]) -> None:
-    tissue_fraction, est_patches, candidates = estimate(
-        osr,
-        fields["level0_width"],
-        fields["level0_height"],
-        [float(d) for d in osr.level_downsamples],
-        fields["mpp_x"],
-        fields["mpp_y"],
-        cfg,
-    )
+    """Checks 6-8: the Phase 4 tolerance, the Phase 4 caps and the tissue minimum (RESEARCH C7)."""
+    try:
+        tissue_fraction, est_patches, candidates = estimate(
+            osr,
+            fields["level0_width"],
+            fields["level0_height"],
+            [float(d) for d in osr.level_downsamples],
+            fields["mpp_x"],
+            fields["mpp_y"],
+            cfg,
+        )
+    except MppOutOfToleranceError as exc:
+        raise _Failure(Reason.X_QC_MPP_RANGE, DETAIL_MPP_TOLERANCE) from exc
+    except PatchCountLimitError as exc:
+        raise _Failure(Reason.X_QC_GRID_CAP, exc.limit_name) from exc
     fields.update(tissue_fraction=tissue_fraction, est_tissue_patches=est_patches, grid_candidates=candidates)
+    if est_patches < cfg.min_tissue_patches:
+        raise _Failure(Reason.X_QC_TISSUE, DETAIL_TISSUE)
 
 
 # --------------------------------------------------------------------------- slides_qc.csv
