@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-02-PLAN.md
-last_updated: "2026-10-12T14:58:59.124Z"
+stopped_at: Completed 06-08-PLAN.md
+last_updated: "2026-10-12T15:18:54.536Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 5515ff2828f4ecb5104d70b59a70af3b23eabf2a
+state_head: 32df8e69c5a5ac58ca43bccadfb60d1bd88efaab
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 27
+  completed_plans: 28
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 7 of 22
+Plan: 8 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -82,6 +82,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P06 | 11 min | 3 tasks | 5 files |
 | Phase 06 P07 | 9 min | 3 tasks | 4 files |
 | Phase 06 P02 | 14 min | 3 tasks | 2 files |
+| Phase 06 P08 | 19 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -136,6 +137,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-02: download_one retry budget is per call (max_retries transient failures, then E_NETWORK), not reset by progress; a rerun resumes from the part — Bounded in-call loop; large slides on a flaky link finish across runs
 - [Phase 06]: 06-02: drift (Content-Range total or Content-MD5 differs) fails E_METADATA_DRIFT with no X_QC reason code and deletes the stale part; only 404/410 and md5 failure carry X_QC_UNAVAILABLE / X_QC_MD5 — Drift is an integrity error, not a per-file QC reason; 06-17/06-18 decide how it is surfaced
 - [Phase 06]: 06-02: run_downloads limit counts only unverified tasks; verified tasks pass through as cheap verified_skip outcomes; every identity and path is guarded up front — CLI sees verified files; one unsafe task aborts before any fetch
+- [Phase 06]: 06-08: mimic morphologies (8490/3, 8310/3) are X_METASTASIS_MIMIC only for LUAD, X_MORPH in a LUSC case; exclusions detail is ';'-joined failing codes with X_ANNOT followed by the annotation rules that fired — Mimic is a LUAD pattern per D-09; the detail format is the contract 06-09/06-10 serialise; X_EXTRA_SLIDE only applies to files with no other failing rule (06-04 fixture semantics)
+- [Phase 06]: 06-08: build_frame raises E_METADATA_INCONSISTENT on repeated file/case ids or a case-less annotation and E_UNKNOWN_ANNOTATION_CATEGORY before any row; md5 (32 hex) and integer size are required, else X_META_INCOMPLETE — One exclusion row per file needs unique ids; unknown annotation categories are never decided silently (D-11); the downloader needs md5 and size
 
 ### Pending Todos
 
@@ -171,9 +174,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-02-PLAN.md
+**Stopped at:** Completed 06-08-PLAN.md
 
-Last session: 2026-10-12T14:58:59.075Z
+Last session: 2026-10-12T15:18:47.974Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
