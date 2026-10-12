@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-07-PLAN.md
-last_updated: "2026-10-12T14:37:28.101Z"
+stopped_at: Completed 06-02-PLAN.md
+last_updated: "2026-10-12T14:58:59.124Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 702481c82b517464c549b8454a974e9685ea14d6
+state_head: 5515ff2828f4ecb5104d70b59a70af3b23eabf2a
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 26
+  completed_plans: 27
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 6 of 22
+Plan: 7 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -81,6 +81,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P05 | 14 min | 3 tasks | 5 files |
 | Phase 06 P06 | 11 min | 3 tasks | 5 files |
 | Phase 06 P07 | 9 min | 3 tasks | 4 files |
+| Phase 06 P02 | 14 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -132,6 +133,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-06: institution representative = exact alias-target string if present else smallest raw name; OICR/Ottawa campus not merged by the acronym rule (39/28 counts preserved); merge decision deferred to the user at 06-16 — RESEARCH C9 and Verified DR46 expectations
 - [Phase 06]: 06-07: FILE_NAME_PATTERN kept exactly as locked in D-13a; '201-character name' read as a 201-character stem (rejected), 200-character stem accepted — Orchestrator ruling; pattern is locked in 06-CONTEXT D-13a
 - [Phase 06]: 06-07: annotation rule strings use the longest matching set name so exclusions_v1 detail is PYTHONHASHSEED-independent; annotation table pre-seeded for 06-16 sign-off — Byte-identical outputs (D-33); eligibility sign-off remains with the user (D-11)
+- [Phase 06]: 06-02: download_one retry budget is per call (max_retries transient failures, then E_NETWORK), not reset by progress; a rerun resumes from the part — Bounded in-call loop; large slides on a flaky link finish across runs
+- [Phase 06]: 06-02: drift (Content-Range total or Content-MD5 differs) fails E_METADATA_DRIFT with no X_QC reason code and deletes the stale part; only 404/410 and md5 failure carry X_QC_UNAVAILABLE / X_QC_MD5 — Drift is an integrity error, not a per-file QC reason; 06-17/06-18 decide how it is surfaced
+- [Phase 06]: 06-02: run_downloads limit counts only unverified tasks; verified tasks pass through as cheap verified_skip outcomes; every identity and path is guarded up front — CLI sees verified files; one unsafe task aborts before any fetch
 
 ### Pending Todos
 
@@ -167,9 +171,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-07-PLAN.md
+**Stopped at:** Completed 06-02-PLAN.md
 
-Last session: 2026-10-12T14:37:28.049Z
+Last session: 2026-10-12T14:58:59.075Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

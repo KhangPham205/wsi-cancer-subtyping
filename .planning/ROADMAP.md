@@ -265,7 +265,7 @@ test lock → 05-15. Track B's early start for Phase 11 needs 05-04, 05-09 and 0
 
   4. The scanner × class and magnification × class tables exist, and the magnification policy is
      recorded. The TCGA acknowledgement is present in the docs.
-**Plans**: 5/22 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
+**Plans**: 6/22 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
 keep their most-cited identity; 06-16, 06-18, 06-21 and 06-22 are the real-data plans with user checkpoints)
 
 Plans (wave in brackets):
@@ -281,7 +281,7 @@ Plans (wave in brackets):
 
 - [ ] 06-08-PLAN.md [3] — `build_frame`: label rule, exclusions, annotations (fail-closed), one slide per patient, frame (DATA-01)
 - [ ] 06-09-PLAN.md [3] — `tiff_header` bounded IFD walk, Aperio parser, the one magnification classifier, synthetic Aperio TIFFs (DATA-03)
-- [ ] 06-02-PLAN.md [3] — downloader engine: Range resume, MD5, atomic publish, sidecars, disk guard, JSONL, concurrency (DATA-04)
+- [x] 06-02-PLAN.md [3] — downloader engine: Range resume, MD5, atomic publish, sidecars, disk guard, JSONL, concurrency (DATA-04)
 - [ ] 06-10-PLAN.md [4] — draw: header stage, hash-rank allocation, reserve, site-disjoint test, fold column, invariants, mag policy (DATA-02, DATA-03)
 - [ ] 06-03-PLAN.md [4] — slide QC core: OpenSlide properties, tissue estimate, failure codes, `slides_qc.csv` (DATA-05)
 - [ ] 06-11-PLAN.md [5] — `cohort_io` freeze writer/loader, rendering, task YAML, checksums, guards, verify, loader acceptance (DATA-01, DATA-02)
@@ -708,7 +708,7 @@ Plans:
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
-| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 5/22 | In Progress|  |
+| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 6/22 | In Progress|  |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
