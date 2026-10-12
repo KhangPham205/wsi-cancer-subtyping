@@ -157,36 +157,73 @@ def _scalar(entries: dict[int, IfdEntry], tag: int) -> int | None:
     return entry.value
 
 
+class _BudgetedReader:
+    """Wraps a range reader and refuses, before issuing it, any read over the request or byte budget."""
+
+    def __init__(self, read: Reader, max_requests: int, max_total_bytes: int) -> None:
+        self._read = read
+        self._max_requests = max_requests
+        self._max_total_bytes = max_total_bytes
+        self._requests = 0
+        self._bytes = 0
+
+    def __call__(self, offset: int, length: int) -> bytes:
+        if offset < 0 or length <= 0:
+            raise TiffParseError("ifd")
+        if self._requests + 1 > self._max_requests or self._bytes + length > self._max_total_bytes:
+            raise TiffParseError("budget")
+        self._requests += 1
+        self._bytes += length
+        data = bytes(self._read(offset, length))
+        return data[:length]  # a reader that over-delivers cannot exceed the budget we charged
+
+
 def read_tiff_header(read: Reader, *, max_requests: int = 4, max_total_bytes: int = 65536) -> TiffHeader:
-    """Walk prefix -> IFD count -> IFD entries -> ImageDescription with ``read(offset, length)``."""
-    prefix = parse_tiff_prefix(read(0, 16))
+    """Walk prefix -> IFD count -> IFD entries -> ImageDescription with ``read(offset, length)``.
+
+    At most ``max_requests`` reads and ``max_total_bytes`` bytes are ever requested; a read that
+    would exceed either raises ``TiffParseError("budget")`` instead of being issued (T-06-18).
+    Four reads cover the usual SVS layout (description stored out of line); a description that
+    fits inline in its IFD entry needs three.
+    """
+    budgeted = _BudgetedReader(read, max_requests, max_total_bytes)
+    prefix = parse_tiff_prefix(budgeted(0, 16))
     count_size, entry_size = _count_size(prefix), _entry_size(prefix)
-    count_block = read(prefix.first_ifd_offset, count_size)
+    if prefix.first_ifd_offset < 8:
+        raise TiffParseError("ifd")
+    count_block = budgeted(prefix.first_ifd_offset, count_size)
     if len(count_block) != count_size:
         raise TiffParseError("truncated")
     n_entries = struct.unpack(prefix.byte_order + ("Q" if prefix.bigtiff else "H"), count_block)[0]
     if not 0 < n_entries <= MAX_IFD_ENTRIES:
         raise TiffParseError("ifd")
-    body = read(prefix.first_ifd_offset + count_size, n_entries * entry_size)
-    entries = {e.tag: e for e in parse_ifd(count_block + body, prefix)}
-    description: str | None = None
-    entry = entries.get(TAG_IMAGE_DESCRIPTION)
-    if entry is not None and entry.type == TYPE_ASCII and 0 < entry.count <= MAX_DESCRIPTION_BYTES:
-        if entry.offset is None:
-            raw = bytes(entry.value) if isinstance(entry.value, bytes) else b""
-        else:
-            raw = read(entry.offset, entry.count)
-            if len(raw) != entry.count:
-                raise TiffParseError("truncated")
-        description = raw.rstrip(b"\x00").decode("utf-8", errors="replace")
+    body = budgeted(prefix.first_ifd_offset + count_size, n_entries * entry_size)
+    entries = {entry.tag: entry for entry in parse_ifd(count_block + body, prefix)}
     return TiffHeader(
         width=_scalar(entries, TAG_IMAGE_WIDTH),
         height=_scalar(entries, TAG_IMAGE_LENGTH),
         tile_width=_scalar(entries, TAG_TILE_WIDTH),
         tile_height=_scalar(entries, TAG_TILE_LENGTH),
         tiff_compression_tag=_scalar(entries, TAG_COMPRESSION),
-        description=description,
+        description=_read_description(entries.get(TAG_IMAGE_DESCRIPTION), budgeted),
     )
+
+
+def _read_description(entry: IfdEntry | None, read: Reader) -> str | None:
+    """The ASCII value of tag 270, or None when the tag is absent or not ASCII."""
+    if entry is None or entry.type != TYPE_ASCII:
+        return None
+    if entry.count == 0:
+        return None
+    if entry.count > MAX_DESCRIPTION_BYTES:
+        raise TiffParseError("ifd")
+    if entry.offset is None:
+        raw = entry.value if isinstance(entry.value, bytes) else b""
+    else:
+        raw = read(entry.offset, entry.count)
+        if len(raw) != entry.count:
+            raise TiffParseError("truncated")
+    return raw.rstrip(b"\x00").decode("utf-8", errors="replace")
 
 
 # --------------------------------------------------------------------------- Aperio description
