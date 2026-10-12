@@ -205,6 +205,7 @@ class _Evaluated:
     file_id: str
     file_name: str
     codes: list[Reason] = field(default_factory=list)
+    annot_rules: tuple[str, ...] = ()
     patient_id: str = ""
     project_id: str = ""
     class_label: str = ""
@@ -220,20 +221,53 @@ class _Evaluated:
     morphology: str = ""
 
 
-def _evaluate_file(hit: Mapping[str, Any], case_index: Mapping[str, dict[str, Any]]) -> _Evaluated:
-    """Parse one files hit and record every rule it fails (the rules of later tasks extend this)."""
+def _read_case(ev: _Evaluated, case: Mapping[str, Any]) -> bool:
+    """Copy project, patient id and institution of *case* into *ev*; False when any of them is unusable."""
+    complete = True
+    project_id = _dict(case.get("project")).get("project_id")
+    if project_id in tcga_nsclc.PROJECT_TO_CLASS:
+        ev.project_id = project_id
+        ev.class_label = tcga_nsclc.PROJECT_TO_CLASS[project_id]
+    else:
+        complete = False
+    patient_id = case.get("submitter_id")
+    if isinstance(patient_id, str) and _PATIENT_ID.fullmatch(patient_id) is not None:
+        ev.patient_id = patient_id
+    else:
+        complete = False
+    tss = _dict(case.get("tissue_source_site"))
+    if _institution_name_usable(tss.get("name")):
+        ev.tss_name = tss["name"]
+    else:
+        complete = False
+    ev.tss_code = _text(tss.get("code"))
+    return complete
+
+
+def _evaluate_file(
+    hit: Mapping[str, Any],
+    case_index: Mapping[str, dict[str, Any]],
+    cfg: SelectionConfig,
+    annot_exclude: Mapping[str, tuple[str, ...]],
+) -> _Evaluated:
+    """Parse one files hit and record every metadata rule it fails (D-09, D-10), in table order."""
     raw_id, raw_name = hit.get("file_id"), hit.get("file_name")
     ev = _Evaluated(file_id=_text(raw_id), file_name=_text(raw_name))
     file_cases = _items(hit.get("cases"))
     file_case = file_cases[0] if len(file_cases) == 1 and isinstance(file_cases[0], dict) else {}
     case_id = file_case.get("case_id")
     case = case_index.get(case_id) if isinstance(case_id, str) else None
+    ev.case_id = _text(case_id)
 
     if not tcga_nsclc.is_safe_file_identity(raw_id, raw_name):
-        # The strings are untrusted: nothing else is read from this row (D-13a).
+        # The strings are untrusted: no other rule is evaluated for this row (D-13a); the case-level
+        # identity is read only so the audit row can name the patient and site when they are sound.
         ev.codes.append(Reason.X_UNSAFE_NAME)
+        if case is not None:
+            _read_case(ev, case)
         return ev
 
+    failing: set[Reason] = set()
     incomplete = len(file_cases) != 1 or not file_case or case is None
     samples = _items(file_case.get("samples"))
     sample = samples[0] if len(samples) == 1 and isinstance(samples[0], dict) else {}
@@ -248,31 +282,16 @@ def _evaluate_file(hit: Mapping[str, Any], case_index: Mapping[str, dict[str, An
         ev.dx_index = int(match.group(1)) if match else 0
 
     case = case or {}
-    ev.case_id = _text(case_id)
-    project_id = _dict(case.get("project")).get("project_id")
-    if project_id in tcga_nsclc.PROJECT_TO_CLASS:
-        ev.project_id = project_id
-        ev.class_label = tcga_nsclc.PROJECT_TO_CLASS[project_id]
-    else:
+    if not _read_case(ev, case):
         incomplete = True
-    patient_id = case.get("submitter_id")
-    if not isinstance(patient_id, str) or _PATIENT_ID.fullmatch(patient_id) is None:
+    if ev.patient_id and slide is not None and slide[:12] != ev.patient_id:
         incomplete = True
-    else:
-        ev.patient_id = patient_id
-        if slide is not None and slide[:12] != patient_id:
-            incomplete = True
     if file_case.get("submitter_id") not in (None, case.get("submitter_id")):
         incomplete = True
 
-    tss = _dict(case.get("tissue_source_site"))
-    if _institution_name_usable(tss.get("name")):
-        ev.tss_name = tss["name"]
-    else:
-        incomplete = True
-    ev.tss_code = _text(tss.get("code"))
-
-    primary = [d for d in _items(case.get("diagnoses")) if isinstance(d, dict) and d.get("diagnosis_is_primary_disease") is True]
+    primary = [
+        d for d in _items(case.get("diagnoses")) if isinstance(d, dict) and d.get("diagnosis_is_primary_disease") is True
+    ]
     if len(primary) == 1:
         ev.primary_diagnosis = _text(primary[0].get("primary_diagnosis"))
         ev.morphology = _text(primary[0].get("morphology"))
@@ -280,8 +299,10 @@ def _evaluate_file(hit: Mapping[str, Any], case_index: Mapping[str, dict[str, An
         incomplete = True
 
     sample_submitter = sample.get("submitter_id")
+    sample_code: str | None = None
     if isinstance(sample_submitter, str) and ev.patient_id and sample_submitter.startswith(ev.patient_id + "-"):
         ev.sample_submitter_id = sample_submitter
+        sample_code = sample_submitter[13:15]  # TCGA-XX-XXXX-01Z: characters 13:15
     else:
         incomplete = True
 
@@ -290,29 +311,78 @@ def _evaluate_file(hit: Mapping[str, Any], case_index: Mapping[str, dict[str, An
         ev.md5sum, ev.file_size = md5, size
     else:
         incomplete = True
-
     if incomplete:
-        ev.codes.append(Reason.X_META_INCOMPLETE)
+        failing.add(Reason.X_META_INCOMPLETE)
+
+    # A rule is judged only on data that exists; a missing piece is already X_META_INCOMPLETE.
+    if sample and (sample.get("sample_type") != "Primary Tumor" or (sample_code is not None and sample_code != "01")):
+        failing.add(Reason.X_SAMPLE_TYPE)
+    if (slide is not None and _DX_SUFFIX.search(slide) is None) or (sample and sample.get("preservation_method") != "FFPE"):
+        failing.add(Reason.X_NOT_DX)
+    if len(primary) == 1 and ev.class_label:
+        morphology = ev.morphology  # "" when absent or not a string, which is not allowlisted
+        mimic = ev.class_label == "LUAD" and morphology in tcga_nsclc.METASTASIS_MIMIC_MORPHOLOGIES
+        if mimic:
+            if cfg.exclude_metastasis_mimic:
+                failing.add(Reason.X_METASTASIS_MIMIC)
+        elif morphology not in tcga_nsclc.MORPHOLOGY_ALLOWLIST[ev.class_label]:
+            failing.add(Reason.X_MORPH)  # not allowlisted, mixed, non-NSCLC or "Not Reported"
+    if ev.patient_id in annot_exclude:
+        failing.add(Reason.X_ANNOT)
+        ev.annot_rules = annot_exclude[ev.patient_id]
+
+    ev.codes.extend(code for code in tcga_nsclc.METADATA_RULE_ORDER if code in failing)
     return ev
+
+
+def _detail(ev: _Evaluated) -> str:
+    """The failing codes in rule order, ``X_ANNOT`` followed by the annotation rules that fired."""
+    parts: list[str] = []
+    for code in ev.codes:
+        parts.append(code.value)
+        if code is Reason.X_ANNOT:
+            parts.extend(ev.annot_rules)
+    return ";".join(parts)
 
 
 # --------------------------------------------------------------------------- the frame
 def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
-    """Apply the D-09..D-15 rules to *meta* and return the frame (rows sorted by ``patient_id``).
+    """Apply the D-09..D-12 rules to *meta* and return the frame (rows sorted by ``patient_id``).
 
-    Tracer scope: files that fail nothing become rows; later tasks add the remaining exclusion rules,
-    the annotation policy, the one-slide rule and the institution filter.
+    Every file ends as exactly one row or one exclusion: ``reason_code`` is the first failing rule of
+    :data:`wsi_ai.datasets.tcga_nsclc.METADATA_RULE_ORDER`, ``detail`` lists every failing code.  Among a
+    patient's surviving DX files the lowest DX index wins (ties: the smallest ``file_name``); the others are
+    ``X_EXTRA_SLIDE`` (D-12).
     """
     case_index = _index_cases(meta.cases)
-    evaluated = [_evaluate_file(hit, case_index) for hit in meta.files]
+    seen_ids: set[str] = set()
+    for hit in meta.files:
+        file_id = hit.get("file_id")
+        if isinstance(file_id, str):
+            if file_id in seen_ids:
+                raise SelectionError("E_METADATA_INCONSISTENT", "the frozen files list repeats a file id")
+            seen_ids.add(file_id)
+
+    annot_exclude: dict[str, tuple[str, ...]] = {}
+    evaluated = [_evaluate_file(hit, case_index, cfg, annot_exclude) for hit in meta.files]
+
+    # one slide per patient among the survivors (D-12)
+    survivors: dict[str, list[_Evaluated]] = {}
+    for ev in evaluated:
+        if not ev.codes:
+            survivors.setdefault(ev.patient_id, []).append(ev)
+    chosen: list[_Evaluated] = []
+    for group in survivors.values():
+        group.sort(key=lambda e: (e.dx_index, e.file_name))
+        chosen.append(group[0])
+        for extra in group[1:]:
+            extra.codes.append(Reason.X_EXTRA_SLIDE)
 
     names = sorted({ev.tss_name for ev in evaluated if ev.tss_name})
     institutions = resolve_institutions(names)
 
     rows = []
-    for ev in evaluated:
-        if ev.codes:
-            continue
+    for ev in chosen:
         institution = institutions[ev.tss_name]
         rows.append(
             FrameRow(
@@ -335,7 +405,24 @@ def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
             )
         )
     rows.sort(key=lambda r: (r.patient_id, r.dx_index, r.file_name))
-    return Frame(rows=tuple(rows))
+
+    exclusions = [
+        Exclusion(
+            gdc_file_id=ev.file_id,
+            patient_id=ev.patient_id,
+            project_id=ev.project_id,
+            site_id=institutions[ev.tss_name].site_id if ev.tss_name else "",
+            stage="metadata",
+            reason_code=ev.codes[0].value,
+            detail=_detail(ev),
+        )
+        for ev in evaluated
+        if ev.codes
+    ]
+    exclusions.sort(
+        key=lambda e: (tcga_nsclc.STAGE_ORDER.index(e.stage), e.reason_code, e.patient_id, e.gdc_file_id)
+    )
+    return Frame(rows=tuple(rows), exclusions=tuple(exclusions))
 
 
 __all__ = [
