@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -317,6 +318,28 @@ def header_outcome(record: dict[str, Any]) -> str:
 
 
 # ----------------------------------------------------------------------------- builder
+@dataclass(frozen=True)
+class _FileSpec:
+    """One DX file of a patient. ``outcome`` is the file's own outcome if the patient is clean.
+
+    ``listed`` is the ``(portion, dx)`` slides the sample lists (GDC lists every DX slide of the
+    sample on each file); ``None`` lists only the file's own slide. ``file_name`` may contain
+    ``{id}`` (the upper-case file id) and ``{slide}`` (the file's slide submitter id), and is
+    otherwise used verbatim.
+    """
+
+    dx: str = "DX1"
+    portion: str = "00"
+    listed: tuple[tuple[str, str], ...] | None = None
+    file_id: str | None = None
+    file_name: str | None = None
+    outcome: str = "eligible"
+    trap: str | None = None
+
+
+_DEFAULT_FILES = (_FileSpec(),)
+
+
 @dataclass
 class _Builder:
     files: list[dict[str, Any]] = field(default_factory=list)
@@ -329,8 +352,9 @@ class _Builder:
     site_of_file: dict[str, str] = field(default_factory=dict)
     class_of_file: dict[str, str] = field(default_factory=dict)
     traps: dict[str, str] = field(default_factory=dict)
-    by_trap: dict[str, str] = field(default_factory=dict)
     trap_patient: dict[str, str] = field(default_factory=dict)
+    trap_institution: dict[str, list[str]] = field(default_factory=dict)
+    annotation_categories: dict[str, str] = field(default_factory=dict)
     canonical_institution: dict[str, str] = field(default_factory=dict)
     unknown_categories: list[str] = field(default_factory=list)
     _patients: int = 0
@@ -344,62 +368,74 @@ class _Builder:
         cls: str,
         institution: str | None = None,
         header_kind: str = "40x",
+        missing_tss_name: bool = False,
+        sample_type: str = "Primary Tumor",
+        sample_code: str = "01",
+        preservation: str = "FFPE",
+        morphology: tuple[str, str] | None = None,
+        extra_diagnoses: tuple[tuple[str, str], ...] = (),
+        primary_rows: int = 1,
+        files: tuple[_FileSpec, ...] = _DEFAULT_FILES,
+        annotations: tuple[tuple[str, str], ...] = (),
+        outcome: str = "eligible",
+        trap: str | None = None,
     ) -> tuple[str, list[str]]:
-        """Add one clean patient with one DX1 file; returns (case submitter id, [file ids])."""
+        """Add one patient (a case and its DX files); returns (case submitter id, [file ids]).
+
+        ``outcome`` is the patient-level outcome: when it is not ``eligible`` it is the outcome of
+        every file of the patient (patient-level rules come before ``X_EXTRA_SLIDE`` in D-10).
+        ``trap`` registers the first file under that trap name.
+        """
         institution = site if institution is None else institution
-        self.canonical_institution.setdefault(institution, site)
+        if not missing_tss_name:
+            self.canonical_institution.setdefault(institution, site)
         self._patients += 1
         n = self._patients
         barcode = f"TCGA-{tss}-{n:04d}"
         case_id = _uuid("case", site, str(n))
-        sample = f"{barcode}-01Z"
-        portion = f"{sample}-00"
-        slide = f"{portion}-DX1"
-        slide_uuid = _uuid("slide", site, str(n), "1")
-
-        count = self._files_by_site.get(site, 0)
-        self._files_by_site[site] = count + 1
-        file_id = _uuid("file", site, str(count))
-        file_name = f"{slide}.{file_id.upper()}.svs"
-        payload = _file_payload(file_id)
-
-        morph_name, morphology = _CLEAN_DIAGNOSES[cls][n % len(_CLEAN_DIAGNOSES[cls])]
+        sample = f"{barcode}-{sample_code}Z"
         project = {"project_id": PROJECT_OF_CLASS[cls]}
-        sample_record = {
-            "sample_type": "Primary Tumor",
-            "submitter_id": sample,
-            "tissue_type": "Tumor",
-            "preservation_method": "FFPE",
-            "portions": [{"slides": [{"submitter_id": slide, "slide_id": slide_uuid}]}],
-        }
-        self.files.append(
+
+        choices = _CLEAN_DIAGNOSES[cls]
+        morph_name, morph_code = morphology or choices[n % len(choices)]
+        primary = [(morph_name, morph_code)]
+        primary += [choices[(n + k) % len(choices)] for k in range(1, primary_rows)]
+        diagnoses = [
             {
-                "file_id": file_id,
-                "file_name": file_name,
-                "md5sum": _md5(payload),
-                "file_size": len(payload),
-                "state": "released",
-                "access": "open",
-                "data_format": "SVS",
-                "experimental_strategy": "Diagnostic Slide",
-                "data_type": "Slide Image",
-                "cases": [
-                    {
-                        "case_id": case_id,
-                        "submitter_id": barcode,
-                        "project": project,
-                        "samples": [sample_record],
-                        "diagnoses": [
-                            {
-                                "primary_diagnosis": morph_name,
-                                "morphology": morphology,
-                                "tissue_or_organ_of_origin": "Upper lobe, lung",
-                            }
-                        ],
-                    }
-                ],
+                "primary_diagnosis": name,
+                "morphology": code,
+                "diagnosis_is_primary_disease": True,
+                "classification_of_tumor": "primary",
+                "tissue_or_organ_of_origin": "Upper lobe, lung",
+                "prior_malignancy": "no",
+                "synchronous_malignancy": "No",
             }
-        )
+            for name, code in primary
+        ]
+        diagnoses += [
+            {
+                "primary_diagnosis": name,
+                "morphology": code,
+                "diagnosis_is_primary_disease": False,
+                "classification_of_tumor": "recurrence",
+                "tissue_or_organ_of_origin": "Upper lobe, lung",
+                "prior_malignancy": "no",
+                "synchronous_malignancy": "No",
+            }
+            for name, code in extra_diagnoses
+        ]
+        file_diagnoses = [
+            {
+                "primary_diagnosis": row["primary_diagnosis"],
+                "morphology": row["morphology"],
+                "tissue_or_organ_of_origin": row["tissue_or_organ_of_origin"],
+            }
+            for row in diagnoses
+        ]
+        tss_record: dict[str, Any] = {
+            "code": tss,
+            "name": None if missing_tss_name else institution,
+        }
         self.cases.append(
             {
                 "case_id": case_id,
@@ -407,27 +443,85 @@ class _Builder:
                 "project": project,
                 "primary_site": "Bronchus and lung",
                 "disease_type": _DISEASE_TYPE[cls],
-                "tissue_source_site": {"code": tss, "name": institution},
-                "diagnoses": [
-                    {
-                        "primary_diagnosis": morph_name,
-                        "morphology": morphology,
-                        "diagnosis_is_primary_disease": True,
-                        "classification_of_tumor": "primary",
-                        "tissue_or_organ_of_origin": "Upper lobe, lung",
-                        "prior_malignancy": "no",
-                        "synchronous_malignancy": "No",
-                    }
-                ],
+                "tissue_source_site": tss_record,
+                "diagnoses": diagnoses,
             }
         )
-        self.file_bytes[file_id] = payload
-        self.headers[file_id] = header_record(file_id, header_kind)
-        self.by_file[file_id] = "eligible"
-        self.patient_of_file[file_id] = barcode
-        self.site_of_file[file_id] = site
-        self.class_of_file[file_id] = cls
-        return barcode, [file_id]
+        for category, classification in annotations:
+            self.annotations.append(
+                {
+                    "case_submitter_id": barcode,
+                    "entity_submitter_id": barcode,
+                    "entity_type": "Case",
+                    "category": category,
+                    "classification": classification,
+                    "status": "Approved",
+                    "state": "released",
+                }
+            )
+
+        file_ids: list[str] = []
+        for spec_index, spec in enumerate(files):
+            listed = spec.listed or ((spec.portion, spec.dx),)
+            portions: dict[str, list[dict[str, str]]] = {}
+            for portion, dx in listed:
+                portions.setdefault(portion, []).append(
+                    {
+                        "submitter_id": f"{sample}-{portion}-{dx}",
+                        "slide_id": _uuid("slide", site, str(n), portion, dx),
+                    }
+                )
+            own_slide = f"{sample}-{spec.portion}-{spec.dx}"
+            count = self._files_by_site.get(site, 0)
+            self._files_by_site[site] = count + 1
+            file_id = spec.file_id or _uuid("file", site, str(count))
+            template = spec.file_name or "{slide}.{id}.svs"
+            file_name = template.replace("{slide}", own_slide).replace("{id}", file_id.upper())
+            payload = _file_payload(file_id)
+            self.files.append(
+                {
+                    "file_id": file_id,
+                    "file_name": file_name,
+                    "md5sum": _md5(payload),
+                    "file_size": len(payload),
+                    "state": "released",
+                    "access": "open",
+                    "data_format": "SVS",
+                    "experimental_strategy": "Diagnostic Slide",
+                    "data_type": "Slide Image",
+                    "cases": [
+                        {
+                            "case_id": case_id,
+                            "submitter_id": barcode,
+                            "project": project,
+                            "samples": [
+                                {
+                                    "sample_type": sample_type,
+                                    "submitter_id": sample,
+                                    "tissue_type": "Tumor",
+                                    "preservation_method": preservation,
+                                    "portions": [
+                                        {"slides": slides} for slides in portions.values()
+                                    ],
+                                }
+                            ],
+                            "diagnoses": file_diagnoses,
+                        }
+                    ],
+                }
+            )
+            self.file_bytes[file_id] = payload
+            self.headers[file_id] = header_record(file_id, header_kind)
+            self.by_file[file_id] = outcome if outcome != "eligible" else spec.outcome
+            self.patient_of_file[file_id] = barcode
+            self.site_of_file[file_id] = site
+            self.class_of_file[file_id] = cls
+            name = (trap or spec.trap) if spec_index == 0 else spec.trap
+            if name is not None:
+                self.traps[name] = file_id
+                self.trap_patient[name] = barcode
+            file_ids.append(file_id)
+        return barcode, file_ids
 
 
 def _project_records() -> list[dict[str, Any]]:
@@ -441,7 +535,12 @@ def _project_records() -> list[dict[str, Any]]:
 
 
 def make_cohort(spec: CohortSpec = PRESET_SMALL) -> SyntheticGdc:
-    """Build the synthetic GDC for ``spec`` (deterministic: equal specs give equal payloads)."""
+    """Build the synthetic GDC for ``spec`` (deterministic: equal specs give equal payloads).
+
+    With ``include_traps`` (and at least one site) every real-data trap is added next to the spec's
+    sites; ``SyntheticGdc.traps`` names the file of each trap and ``expected["by_trap"]`` its
+    outcome. ``CohortSpec(sites=())`` is always an empty cohort.
+    """
     builder = _Builder()
     for site in spec.sites:
         for cls, n_40x, n_20x, tss in (
@@ -452,7 +551,268 @@ def make_cohort(spec: CohortSpec = PRESET_SMALL) -> SyntheticGdc:
                 builder.add_patient(site=site.name, tss=tss, cls=cls)
             for _ in range(n_20x):
                 builder.add_patient(site=site.name, tss=tss, cls=cls, header_kind="20x")
+    if spec.include_traps and spec.sites:
+        _add_traps(builder, spec)
     return _finalize(builder)
+
+
+# ----------------------------------------------------------------------------- traps
+_TRAP_SITE = "Synthetic Trap Site"
+_SINGLE_CLASS_SITE = "Synthetic Single Class Site"
+# More than 48 characters: the D-15 site slug is truncated.
+_LONG_INSTITUTION = (
+    "Synthetic Institute of Extraordinarily Long Institutional Names for Slug Truncation"
+)
+_UNKNOWN_CATEGORY = "Synthetic novel category"
+_CONSENT_CATEGORY = "Subject withdrew consent"
+_HISTORY_UNACCEPTABLE = (
+    "History of unacceptable prior treatment related to a prior/other malignancy"
+)
+_HISTORY_ACCEPTABLE = "History of acceptable prior treatment related to a prior/other malignancy"
+
+# The annotation categories verified on the live DR46 metadata (RESEARCH "Verified real
+# annotation categories"): (category, classification, D-11 verdict). The two long "History of
+# ... prior treatment" strings differ only by "un": a substring match would turn an exclusion
+# into a keep.
+_VERIFIED_ANNOTATIONS = (
+    ("Item is noncanonical", "Notification", "keep"),
+    ("Prior malignancy", "Notification", "keep"),
+    ("Synchronous malignancy", "Notification", "exclude"),
+    (_HISTORY_UNACCEPTABLE, "Notification", "exclude"),
+    (_HISTORY_ACCEPTABLE, "Notification", "keep"),
+    ("Neoadjuvant therapy", "Notification", "exclude"),
+    ("Genotype mismatch", "Redaction", "exclude"),
+    ("BCR Notification", "Notification", "keep"),
+    ("Qualification metrics changed", "Notification", "keep"),
+    ("Sample compromised", "Notification", "exclude"),
+    ("General", "Observation", "keep"),
+    ("Item may not meet study protocol", "Observation", "exclude"),
+    ("Case submitted is found to be a recurrence after submission", "Notification", "exclude"),
+    ("Molecular analysis outside specification", "Notification", "keep"),
+    ("Tumor tissue origin incorrect", "Redaction", "exclude"),
+    ("Item does not meet study protocol", "Notification", "exclude"),
+    ("Duplicate case", "Redaction", "exclude"),
+)
+_NAMED_ANNOTATION_TRAPS = {
+    "Neoadjuvant therapy": "annot_neoadjuvant",
+    _HISTORY_UNACCEPTABLE: "annot_unacceptable",
+    _HISTORY_ACCEPTABLE: "annot_acceptable",
+    "Prior malignancy": "annot_keep",
+    "Genotype mismatch": "annot_redaction",
+}
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def _add_traps(builder: _Builder, spec: CohortSpec) -> None:
+    """Add one patient (or file) per trap, in dedicated trap sites (TSS codes from the back)."""
+    used = {code for site in spec.sites for code in (site.tss_luad, site.tss_lusc)}
+    free = [code for code in reversed(_TSS_POOL) if code not in used]
+
+    def codes() -> tuple[str, str]:
+        if len(free) < 2:
+            raise ValueError("the spec's sites leave no synthetic TSS codes for the trap sites")
+        return free.pop(0), free.pop(0)
+
+    # ---- the main trap site: dual-class through clean patients, so every trap below is judged
+    # on its own rule and not on the site filter.
+    luad_tss, lusc_tss = codes()
+    tss_of = {"LUAD": luad_tss, "LUSC": lusc_tss}
+
+    def patient(cls: str, **kwargs: Any) -> tuple[str, list[str]]:
+        return builder.add_patient(site=_TRAP_SITE, tss=tss_of[cls], cls=cls, **kwargs)
+
+    for cls in CLASSES:
+        for _ in range(2):
+            patient(cls)
+
+    # label and TSS: a LUAD case whose barcode TSS code is a LUSC site's code stays LUAD (D-09)
+    builder.add_patient(site=_TRAP_SITE, tss=lusc_tss, cls="LUAD", trap="swapped_tss")
+
+    # one sample lists three DX slides (DX1, DX2, DX10); each file is its own record (C1)
+    three = (("00", "DX1"), ("00", "DX2"), ("00", "DX10"))
+    patient(
+        "LUAD",
+        files=(
+            _FileSpec(dx="DX1", listed=three),
+            _FileSpec(dx="DX10", listed=three, outcome="X_EXTRA_SLIDE", trap="dx10_file"),
+        ),
+        trap="multi_slide_sample",
+    )
+    # DX1 is kept, DX2 is extra
+    two = (("00", "DX1"), ("00", "DX2"))
+    patient(
+        "LUSC",
+        files=(
+            _FileSpec(dx="DX1", listed=two),
+            _FileSpec(dx="DX2", listed=two, outcome="X_EXTRA_SLIDE", trap="two_dx_files_extra"),
+        ),
+        trap="two_dx_files",
+    )
+    # A DX-index tie across two portions: the lexicographically smaller file_name wins, and its
+    # file id is deliberately the LARGER one so that "smallest id" cannot pass by accident.
+    low, high = sorted(_uuid("file", _TRAP_SITE, f"tie-{k}") for k in "ab")
+    tie = (("00", "DX1"), ("01", "DX1"))
+    patient(
+        "LUAD",
+        files=(
+            _FileSpec(dx="DX1", portion="00", listed=tie, file_id=high),
+            _FileSpec(
+                dx="DX1",
+                portion="01",
+                listed=tie,
+                file_id=low,
+                outcome="X_EXTRA_SLIDE",
+                trap="dx_tie_extra",
+            ),
+        ),
+        trap="dx_tie",
+    )
+
+    # diagnoses: non-primary rows are ignored; the primary morphology decides
+    patient(
+        "LUAD",
+        extra_diagnoses=(("Squamous cell carcinoma, NOS", "8070/3"),),
+        trap="non_primary_diagnosis",
+    )
+    for name, cls, morphology, outcome in (
+        ("morph_outside", "LUAD", ("Squamous cell carcinoma, NOS", "8070/3"), "X_MORPH"),
+        ("mixed_morph", "LUAD", ("Adenosquamous carcinoma", "8560/3"), "X_MORPH"),
+        ("mixed_8045", "LUSC", ("Combined small cell carcinoma", "8045/3"), "X_MORPH"),
+        ("not_reported", "LUAD", ("Not Reported", "Not Reported"), "X_MORPH"),
+        ("mimic", "LUAD", ("Signet ring cell carcinoma", "8490/3"), "X_METASTASIS_MIMIC"),
+        ("mimic_8310", "LUAD", ("Clear cell adenocarcinoma, NOS", "8310/3"), "X_METASTASIS_MIMIC"),
+    ):
+        patient(cls, morphology=morphology, outcome=outcome, trap=name)
+
+    # sample, preservation and slide type
+    patient(
+        "LUAD",
+        sample_type="Recurrent Tumor",
+        sample_code="02",
+        outcome="X_SAMPLE_TYPE",
+        trap="recurrent",
+    )
+    patient("LUSC", preservation="OCT", outcome="X_NOT_DX", trap="not_dx")
+    patient("LUSC", files=(_FileSpec(dx="TS1"),), outcome="X_NOT_DX", trap="not_dx_slide_name")
+
+    # incomplete metadata
+    patient(
+        "LUAD",
+        files=(_FileSpec(file_name="WRONG-PREFIX.{id}.svs"),),
+        outcome="X_META_INCOMPLETE",
+        trap="filename_inconsistent",
+    )
+    patient("LUSC", primary_rows=2, outcome="X_META_INCOMPLETE", trap="two_primary")
+    patient("LUAD", missing_tss_name=True, outcome="X_META_INCOMPLETE", trap="missing_tss_name")
+
+    # the six unsafe identities of D-13a: remote identifiers that must never become a path
+    for index, (name, file_name) in enumerate(
+        (
+            ("unsafe_dotdot_name", "../x.svs"),
+            ("unsafe_slash_name", "a/b.svs"),
+            ("unsafe_backslash_name", "a\\b.svs"),
+            ("unsafe_double_dot_name", "x..svs"),
+            ("unsafe_leading_dot_name", ".x.svs"),
+        )
+    ):
+        patient(
+            CLASSES[index % 2],
+            files=(_FileSpec(file_name=file_name),),
+            outcome="X_UNSAFE_NAME",
+            trap=name,
+        )
+    patient(
+        "LUAD",
+        files=(_FileSpec(file_id="../../etc", file_name="{slide}.UNSAFE-ID.svs"),),
+        outcome="X_UNSAFE_NAME",
+        trap="unsafe_file_id",
+    )
+
+    # annotations: the verified DR46 spellings, one patient per category
+    for index, (category, classification, verdict) in enumerate(_VERIFIED_ANNOTATIONS):
+        patient(
+            CLASSES[index % 2],
+            annotations=((category, classification),),
+            outcome="X_ANNOT" if verdict == "exclude" else "eligible",
+            trap=_NAMED_ANNOTATION_TRAPS.get(category) or f"annot_{_slug(category)}",
+        )
+        builder.annotation_categories[category] = verdict
+    # a Redaction classification excludes whatever the category says (D-11)
+    patient(
+        "LUSC",
+        annotations=(("Qualification metrics changed", "Redaction"),),
+        outcome="X_ANNOT",
+        trap="annot_redaction_keep_category",
+    )
+    # one excluding annotation among keeping ones excludes the patient
+    patient(
+        "LUAD",
+        annotations=(("Prior malignancy", "Notification"), ("Neoadjuvant therapy", "Notification")),
+        outcome="X_ANNOT",
+        trap="annot_mixed",
+    )
+    # consent withdrawal is excluded by rule, never by a spelling reconciliation (D-11)
+    patient(
+        "LUSC",
+        annotations=((_CONSENT_CATEGORY, "Notification"),),
+        outcome="X_ANNOT",
+        trap="annot_consent",
+    )
+    builder.annotation_categories[_CONSENT_CATEGORY] = "exclude_by_rule"
+    if spec.include_unknown_annotation:
+        # fail closed: the whole build raises E_UNKNOWN_ANNOTATION_CATEGORY listing the string
+        patient(
+            "LUAD",
+            annotations=((_UNKNOWN_CATEGORY, "Notification"),),
+            outcome="E_UNKNOWN_ANNOTATION_CATEGORY",
+            trap="annot_unknown",
+        )
+        builder.unknown_categories.append(_UNKNOWN_CATEGORY)
+
+    # header-stage outcomes (D-17): all are eligible at the metadata stage
+    patient("LUAD", header_kind="mirax", trap="mirax")  # J2K, AppMag 20 at mpp 0.2325: ok, mismatch
+    patient("LUSC", header_kind="no_mpp", trap="no_mpp")
+    patient("LUAD", header_kind="mpp_range", trap="mpp_range")
+    patient("LUSC", header_kind="error", trap="header_error")
+    patient("LUAD", header_kind="20x", trap="header_20x")
+
+    # ---- a single-class institution: its patients end at X_SITE_SINGLE_CLASS
+    a, b = codes()
+    builder.add_patient(site=_SINGLE_CLASS_SITE, tss=a, cls="LUSC", trap="single_class_site")
+    builder.add_patient(site=_SINGLE_CLASS_SITE, tss=b, cls="LUSC")
+
+    # ---- institution spellings (D-14): alias pairs merge, the Mayo pair stays distinct
+    def institution_pair(group: str, luad_name: str, lusc_name: str, trap: str) -> None:
+        luad_code, lusc_code = codes()
+        builder.add_patient(site=group, tss=luad_code, cls="LUAD", institution=luad_name, trap=trap)
+        builder.add_patient(
+            site=group,
+            tss=lusc_code,
+            cls="LUSC",
+            institution=lusc_name,
+            trap=f"{trap}_partner",
+        )
+        builder.trap_institution[trap] = [luad_name, lusc_name]
+
+    institution_pair(
+        "Fox Chase Cancer Center", "Fox Chase", "Fox Chase Cancer Center", "alias_fox_chase"
+    )
+    institution_pair(
+        "Ontario Institute for Cancer Research",
+        "Ontario Institute for Cancer Research (OICR)",
+        "OICR",
+        "alias_oicr",
+    )
+    institution_pair("St. Joseph's", "St Joseph's", "St. Joseph's", "alias_st_josephs")
+    for trap, name in (
+        ("mayo_rochester", "Mayo Clinic - Rochester"),
+        ("mayo_washington", "Washington University - Mayo Clinic"),
+        ("long_institution", _LONG_INSTITUTION),
+    ):
+        institution_pair(name, name, name, trap)
 
 
 def _finalize(builder: _Builder) -> SyntheticGdc:
@@ -497,13 +857,26 @@ def _finalize(builder: _Builder) -> SyntheticGdc:
     manifest_rows.sort(key=lambda row: order[row["id"]])
 
     expected = {
+        # file id -> D-10 reason code after the metadata stage, "eligible" if it survives; a file
+        # of an unknown annotation category maps to E_UNKNOWN_ANNOTATION_CATEGORY (a run error)
         "by_file": by_file,
-        "by_trap": dict(builder.by_trap),
+        # trap name -> the outcome of its file (the same codes)
+        "by_trap": {name: by_file[file_id] for name, file_id in builder.traps.items()},
         "eligible_by_site": eligible_by_site,
+        # eligible file id -> "ok" or the header-stage code (X_QC_HEADER / X_QC_NO_MPP / X_QC_MPP_RANGE)
         "header_outcome": header_outcomes,
         "unknown_categories": list(builder.unknown_categories),
+        # trap name -> case submitter id (the patient the trap belongs to)
         "trap_patient": dict(builder.trap_patient),
+        # trap name -> the raw institution spellings of an institution trap
+        "trap_institution": {k: list(v) for k, v in builder.trap_institution.items()},
+        # raw institution name -> the group that must merge into one site (equal group = one site)
         "canonical_institution": dict(builder.canonical_institution),
+        # verified annotation category -> "keep" | "exclude" | "exclude_by_rule"
+        "annotation_categories": dict(builder.annotation_categories),
+        "class_of_file": dict(builder.class_of_file),
+        "patient_of_file": dict(builder.patient_of_file),
+        "site_of_file": dict(builder.site_of_file),
     }
     return SyntheticGdc(
         status=synthetic_status(),
