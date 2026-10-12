@@ -137,7 +137,7 @@
   - `parse_aperio_description(text) -> AperioHeader(width, height, tile_w, tile_h, compression ∈ {JPEG, J2K, other, unknown}, quality, app_mag, mpp, scanscope_id, scan_date (ISO; mm/dd/yy → 20yy), scan_year, mirax_converted)`: splits on `|`, parses `key = value`, and reads compression from the `JPEG/…` / `J2K/…` token. It must parse the DATASET §4.1 example string.
   - `classify_magnification(mpp, *, mpp_40x=tcga_nsclc.MPP_40X, mpp_20x=tcga_nsclc.MPP_20X) -> "40x" | "20x" | "other" | "unknown"` for [0.20, 0.30] / [0.45, 0.55] / else / None. It is the **only** classifier: the header stage and slide QC (D-41) both call it with the ranges of the same `SelectionConfig`.
   - `appmag_mpp_mismatch = (app_mag == 40) != (mag_class == "40x")` is a flag, never an exclusion (MIRAX slides report AppMag 20 at MPP ≈ 0.23).
-- **D-17 (`header_probe.probe_remote_header(client, file_id, *, max_requests=4, max_total_bytes=65536, retries=3, backoff_s=(5,10,20), sleep=time.sleep) -> HeaderRecord`):**
+- **D-17:** (`header_probe.probe_remote_header(client, file_id, *, max_requests=4, max_total_bytes=65536, retries=3, backoff_s=(5,10,20), sleep=time.sleep) -> HeaderRecord`)
   - Range GETs only: prefix, IFD block, ImageDescription (tag 270); tag 259 is read for a compression cross-check.
   - A 200 answer (full body) closes the stream after ≤ 64 KiB and records `E_RANGE_UNSUPPORTED`.
   - Canonical record keys: `gdc_file_id, status (ok|error), error_code, width, height, tile_width, tile_height, tiff_compression_tag, compression, quality, app_mag, mpp, mag_class, appmag_mpp_mismatch, mirax_converted, scanscope_id, scan_date, scan_year`.
@@ -176,7 +176,7 @@
   - **No `fold_r1`/`fold_r2` columns.** Phase 7 D-13 (frozen split) takes repeat 0 from this column via `site_preserved_kfold` and generates repeats 1–2 with `make_cv_split(grouping="site", seed=1338|1339)`.
   - `split`: `test` for test sites, `val` where `fold == 0`, `train` otherwise (the single-split baseline for the existing `predefined` strategy).
   - Fold sizes: expected ≈ 24 patients (12 pairs) per fold at 120 dev patients (E). DATASET §7.1's simulated "24/24/24/24/22" adds up to 118, not 120, so it is not used anywhere. Whole-site granularity decides the real sizes. The asserted constraints are: Σ fold sizes = dev size; each fold is class-balanced; max − min ≤ 2 × (pairs of the largest dev site) patients (the greedy least-loaded bound). The actual sizes go to `summary_v1.json.counts.per_fold`.
-- **D-26 (`assert_selection_invariants(result)` → `SelectionInvariantError("E_INVARIANT: …")`):**
+- **D-26:** (`assert_selection_invariants(result)` → `SelectionInvariantError("E_INVARIANT: …")`)
   - one row and one slide per patient;
   - no site in both test and dev; every dev site in exactly one fold;
   - LUAD == LUSC per partition, per fold, per site, and per (site, mag) under `balance`;
@@ -212,7 +212,7 @@
   - Texts: `acknowledgement`, `attribution`, `gdc_citation` (D-51).
   - `class_display_names: {LUAD: {en: "Lung adenocarcinoma (LUAD)", vi: "Ung thư biểu mô tuyến phổi (LUAD)"}, LUSC: {en: "Lung squamous cell carcinoma (LUSC)", vi: "Ung thư biểu mô tế bào vảy phổi (LUSC)"}, vi_review: UNVERIFIED}` (REPORT-UI §3.2).
   - Non-core keys flow through `TaskConfig.extra` (`task_config.py:120-136`), and after CV-02 into checkpoint.json and report.json.
-- **D-32 (`tcga_nsclc.public_dataset_summary(task: TaskConfig) -> dict`):** an allowlist projection for anything that reaches an API, model card, UI or PDF (Phases 7, 10, 15). The keys are `name, source, gdc_data_release, dbgap_accession, counts, cohort_id, label_source, label_csv_sha256, selection_manifest_sha256, selection_config_fingerprint, synthetic, acknowledgement, attribution, gdc_citation, class_display_names`. The sha256 fields are not identifying; they are there so the Phase 7 model card (`training_data.label_csv_sha256`, `selection_manifest_sha256`) reads one channel.
+- **D-32:** (`tcga_nsclc.public_dataset_summary(task: TaskConfig) -> dict`) an allowlist projection for anything that reaches an API, model card, UI or PDF (Phases 7, 10, 15). The keys are `name, source, gdc_data_release, dbgap_accession, counts, cohort_id, label_source, label_csv_sha256, selection_manifest_sha256, selection_config_fingerprint, synthetic, acknowledgement, attribution, gdc_citation, class_display_names`. The sha256 fields are not identifying; they are there so the Phase 7 model card (`training_data.label_csv_sha256`, `selection_manifest_sha256`) reads one channel.
   - `acknowledgement` and `gdc_citation` are always the constants `TCGA_ACKNOWLEDGEMENT` / `GDC_CITATION` (never read back from the YAML); `attribution` is `ATTRIBUTION_TEMPLATE` filled with the frozen release and dbGaP id.
   - The function ends with `privacy.assert_public_payload_clean(out, url_fields=PUBLIC_TEXT_FIELDS)`, where `PUBLIC_TEXT_FIELDS = {"acknowledgement", "attribution", "gdc_citation"}`.
   - **Test (replaces the old "contains no `/`" rule, which could never pass because the acknowledgement URL and the DOI contain `/`):** `privacy.scan_public_payload(summary, url_fields=PUBLIC_TEXT_FIELDS) == []`. This means no `PATH_LIKE`, `TCGA_BARCODE` or `GDC_UUID` match anywhere, and URLs/DOIs only inside the three text fields (D-56, R-28).
@@ -236,7 +236,7 @@
   - `final = ensure_within(slides_root, <data-dir> / slide_ref_for(gdc_file_id, file_name))`, i.e. `<data-dir>/tcga_nsclc/slides/<gdc_file_id>/<file_name>`. It is re-validated here (D-13a) even though `frame` already excluded unsafe rows.
   - `part = final + ".part"` (never discovered: `SUPPORTED_EXTENSIONS`, `slide_registry.py:32`).
   - Sidecar `slides/<gdc_file_id>/.verified.json` = `{gdc_file_id, file_name, md5, size, gdc_data_release, verified_at, downloader: "download/1"}`.
-- **D-35 (`download_one(client, task: DownloadTask, slides_root, *, log, release, reverify=False, max_retries=5, max_md5_restarts=3, backoff_s=(5,10,20,40,80), chunk_bytes=8*2**20, sleep=time.sleep) -> DownloadOutcome`):**
+- **D-35:** (`download_one(client, task: DownloadTask, slides_root, *, log, release, reverify=False, max_retries=5, max_md5_restarts=3, backoff_s=(5,10,20,40,80), chunk_bytes=8*2**20, sleep=time.sleep) -> DownloadOutcome`)
   0. **Guard:** validate the identity (D-13a) and `ensure_within` for `final`, `part` and the sidecar before any open, write or `os.replace`; a failure is `E_UNSAFE_PATH` and nothing is touched.
   1. **Skip** (`verified_skip`): final exists, size matches and the sidecar md5 equals the manifest md5; `--reverify` re-hashes first. A Phase 4 spike sidecar (`downloader: "spike/1"`, same schema, 04-CONTEXT D-35) is accepted.
   2. **Adopt** (`adopted`): final exists with the right size but no sidecar → hash it; if it matches, write the sidecar. This covers Phase 4 spike slides placed in this layout.
@@ -268,12 +268,12 @@
   - Exit codes (D-54): 0 all verified; 1 some failed; 2 usage or the disk guard; 3 integrity (`E_METADATA_DRIFT`, `E_UNSAFE_PATH`).
 
 ### I. QC, contact sheet, confounders, replacement (DATA-05)
-- **D-41 (`slide_qc.qc_slide(path, row, cfg: QcConfig, *, open_slide=openslide.OpenSlide) -> QcRecord`):**
+- **D-41:** (`slide_qc.qc_slide(path, row, cfg: QcConfig, *, open_slide=openslide.OpenSlide) -> QcRecord`)
   - `QcConfig` has no defaults of its own. `QcConfig.from_selection(sel: SelectionConfig)` takes `mpp_40x`, `mpp_20x` and `min_tissue_patches` from `sel`, and `target_mpp=0.5`, `patch_size=256`, `min_tissue_fraction=0.1`, `mpp_tolerance=0.05`, `max_patch_count=100_000` and `thumbnail_max_dimension=1024` from `tcga_nsclc.PATCH_DEFINITION` (D-30). `qc_slides.py` builds it from the `summary_v1.json.parameters` of the current draw, so the header stage and QC cannot disagree. mag_class comes from `tiff_header.classify_magnification` (D-16) with those ranges.
   - `path` is `ensure_within(slides_root, data_dir / row.slide_ref)` (D-13a).
   - Reads vendor, level count, level-0 dims and downsamples, `openslide.mpp-x/y`, `openslide.objective-power`, `aperio.AppMag`, and `tiff.ImageDescription` via `parse_aperio_description` (one parser).
   - `md5_verified` comes from the sidecar; re-hash only with `--rehash`. The first failing check sets `qc_status=fail` and its `X_QC_*` code.
-- **D-42 (tissue estimate, same defaults as `prepare_features.py:96-98,124`):**
+- **D-42:** (tissue estimate, same defaults as `prepare_features.py:96-98,124`)
   - `read_thumbnail(osr, 1024)` → `detect_tissue(thumb, w, h, TissueDetectionConfig())` → `generate_patch_grid(PatchGridConfig(PatchExtractionConfig(256, 256, TARGET_MPP, 0.5, 0.5, min_tissue_fraction=0.1, max_patch_count=100_000, mpp_tolerance=0.05)), …)`. Every number comes from `QcConfig` / `PATCH_DEFINITION`, never from literals.
   - Records `est_tissue_patches = accepted_count` and `grid_candidates = total_candidates`. The Phase 4 cap error → `X_QC_GRID_CAP`.
   - This is an estimate only; Phase 7 builds the real manifests.

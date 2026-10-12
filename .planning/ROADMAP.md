@@ -265,19 +265,43 @@ test lock → 05-15. Track B's early start for Phase 11 needs 05-04, 05-09 and 0
 
   4. The scanner × class and magnification × class tables exist, and the magnification policy is
      recorded. The TCGA acknowledgement is present in the docs.
-**Plans**: 3 plans
+**Plans**: 22 plans (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
+keep their most-cited identity; 06-16, 06-18, 06-21 and 06-22 are the real-data plans with user checkpoints)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 06-01: `wsi_ai.datasets.gdc` + `build_selection.py`: freeze metadata, label rule, exclusions,
-  institution normalisation, balanced draw + reserve, test/fold assignment, CSV + task YAML,
-  synthetic-fixture tests
+- [ ] 06-01-PLAN.md [1] — `wsi_ai.privacy` core patterns + scanner, `tcga_nsclc` acknowledgement texts, datasets skeleton +
+  shared exit-code table, D-49 display-name redaction, all-GET-routes privacy scan (DATA-06)
+- [ ] 06-04-PLAN.md [1] — synthetic GDC fixture generator + stdlib fake GDC server (Range/416/faults), experiments sys.path (DATA-01/03/04 test doubles)
+- [ ] 06-05-PLAN.md [2] — R-43 committed-JSON profile, `artifact_ref`, shape fixture, XR-09 acceptance tests, spikelib parity (DATA-06)
+- [ ] 06-06-PLAN.md [2] — `GdcClient` + metadata snapshot + httpx dependency, institution normalisation / `site_id` (DATA-01)
+- [ ] 06-07-PLAN.md [2] — `tcga_nsclc` constants, Reason, SelectionConfig, PATCH_DEFINITION, annotation classifier, safe identities +
+  `ensure_within`, canonical writers, `public_dataset_summary` (DATA-01, DATA-06)
+- [ ] 06-08-PLAN.md [3] — `build_frame`: label rule, exclusions, annotations (fail-closed), one slide per patient, frame (DATA-01)
+- [ ] 06-09-PLAN.md [3] — `tiff_header` bounded IFD walk, Aperio parser, the one magnification classifier, synthetic Aperio TIFFs (DATA-03)
+- [ ] 06-02-PLAN.md [3] — downloader engine: Range resume, MD5, atomic publish, sidecars, disk guard, JSONL, concurrency (DATA-04)
+- [ ] 06-10-PLAN.md [4] — draw: header stage, hash-rank allocation, reserve, site-disjoint test, fold column, invariants, mag policy (DATA-02, DATA-03)
+- [ ] 06-03-PLAN.md [4] — slide QC core: OpenSlide properties, tissue estimate, failure codes, `slides_qc.csv` (DATA-05)
+- [ ] 06-11-PLAN.md [5] — `cohort_io` freeze writer/loader, rendering, task YAML, checksums, guards, verify, loader acceptance (DATA-01, DATA-02)
+- [ ] 06-12-PLAN.md [5] — blinded contact sheet, manual-review template, confounder tables (DATA-05)
+- [ ] 06-13-PLAN.md [6] — `build_selection.py freeze|frame|draw|verify` + exit codes, paths, ignore rules (DATA-01, DATA-02)
+- [ ] 06-14-PLAN.md [7] — remote header probe + `probe_headers.py run|finalize` (DATA-03)
+- [ ] 06-15-PLAN.md [7] — reserve replacement, failure intake, `draw --qc-failures` (DATA-05, DATA-02)
+- [ ] 06-16-PLAN.md [7] — REAL: GDC freeze + frame, annotation/alias reconciliation, user sign-off (DATA-01)
+- [ ] 06-17-PLAN.md [7] — `download.py fetch|status|prune`, quarantine, registry discovery tests (DATA-04)
+- [ ] 06-18-PLAN.md [8] — REAL: header probe, Q-A/Q-B/Q-G decision, real draw + verify, commit YAML + SHA256SUMS.v1 (DATA-02, DATA-03)
+- [ ] 06-19-PLAN.md [8] — `qc_slides.py run|add-failure|finalize` + end-to-end replacement loop (DATA-05)
+- [ ] 06-20-PLAN.md [9] — README acknowledgement, runbook, ADR, architecture/TODO/AGENTS, docs tests (DATA-06)
+- [ ] 06-21-PLAN.md [10] — REAL: 2-slide pilot (measured MB/s), user's full download, prune, automatic QC loop (DATA-04, DATA-05)
+- [ ] 06-22-PLAN.md [11] — REAL: manual review, finalize complete, final verify + loader acceptance, honest traceability (DATA-01..06)
 
-- [ ] 06-02: Header probe + downloader (Range resume, MD5, atomic publish, sidecars, disk guard,
-  JSONL log), with a `--limit 2` pilot
-
-- [ ] 06-03: Post-download QC, contact sheet, confounder tables, reserve replacement,
-  acknowledgement docs; full download run by the user
+Consumer plan-ID map (later contexts cite the three CONTEXT plans): "06-01" = `wsi_ai.privacy` core (`scan_public_payload`, patterns),
+the `tcga_nsclc.TCGA_ACKNOWLEDGEMENT` / `GDC_CITATION` / attribution texts and the D-49/D-50 redaction — all in 06-01 (Phase 10's
+hard dependency); the R-43 committed profile (`scan_committed_json`, `assert_committed_json_clean`, `artifact_ref`, shape fixture) → 06-05;
+`public_dataset_summary`, `PATCH_DEFINITION`, `PREPARE_FAILURE_REASONS` → 06-07; label CSV / task YAML tooling → 06-11/06-13 (real files
+06-18, final 06-22). "06-02" (`download.py`) = engine 06-02, CLI 06-17, real downloads 06-21. "06-03" (QC, `qc_slides.py add-failure`,
+`qc_final_v1.json`) = QC core 06-03, contact sheet/confounders 06-12, replacement 06-15, `qc_slides.py` incl. `add-failure` 06-19;
+"real QC complete" (`qc_final_v1.json` complete) = 06-22.
 
 ### Phase 7: Baseline MIL on real data (first real checkpoint)
 
@@ -682,7 +706,7 @@ Plans:
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
-| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/3 | Not started | - |
+| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/22 | Not started | - |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
