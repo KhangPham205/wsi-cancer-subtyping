@@ -7,14 +7,48 @@ is read from the real cohort and nothing here says anything about it.
 from __future__ import annotations
 
 import copy
+import hashlib
+import os
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import pytest
-from gdc_fixtures import PRESET_SMALL, CohortSpec, SyntheticGdc, make_cohort
+from gdc_fixtures import (
+    PRESET_DR46_LIKE,
+    PRESET_SMALL,
+    CohortSpec,
+    SyntheticGdc,
+    make_cohort,
+)
+
 from wsi_ai.datasets import selection
 from wsi_ai.datasets.errors import SelectionError
-from wsi_ai.datasets.selection import Frame, FrozenMetadata, build_frame
-from wsi_ai.datasets.tcga_nsclc import SelectionConfig
+from wsi_ai.datasets.selection import (
+    SELECTION_COLUMNS,
+    Frame,
+    FrozenMetadata,
+    SelectionResult,
+    build_frame,
+    draw_selection,
+    hash_rank,
+)
+from wsi_ai.datasets.tcga_nsclc import SelectionConfig, slide_ref_for
+from wsi_ai.slide_identity import compute_slide_id
+from wsi_ai.tasks.labels import load_labeled_dataset
+from wsi_ai.tasks.splits import (
+    SITE_CV_5X3,
+    SplitConfig,
+    make_cv_split,
+    make_split,
+    site_preserved_kfold,
+)
+from wsi_ai.tasks.task_config import TaskConfig
+
+AI_ROOT = Path(__file__).resolve().parents[1]
+TESTS_DIR = Path(__file__).resolve().parent
 
 CFG = SelectionConfig()
 
@@ -573,3 +607,116 @@ def test_build_frame_empty_metadata() -> None:
     assert frame.counts["eligible_patients"] == {"LUAD": 0, "LUSC": 0}
     assert frame.counts["frame_rows"] == {"LUAD": 0, "LUSC": 0}
     assert frame.counts["institutions"] == {"total": 0, "dual_class": 0}
+
+
+# =================================================================== the draw (06-10)
+@pytest.fixture(scope="module")
+def dr46() -> SyntheticGdc:
+    return make_cohort(PRESET_DR46_LIKE)
+
+
+@pytest.fixture(scope="module")
+def dr46_frame(dr46: SyntheticGdc) -> Frame:
+    return build_frame(_meta(dr46), CFG)
+
+
+@pytest.fixture(scope="module")
+def dr46_result(dr46: SyntheticGdc, dr46_frame: Frame) -> SelectionResult:
+    return draw_selection(dr46_frame, dr46.headers, CFG)
+
+
+def _label_csv(tmp_path: Path, result: SelectionResult) -> Path:
+    """The selected rows as a label CSV the Phase 5 loaders read (slide_id derived from slide_ref)."""
+    lines = ["slide_id,slide_ref,patient_id,class_label,split,fold,site_id"]
+    for row in result.selected:
+        ref = slide_ref_for(row.gdc_file_id, row.file_name)
+        fold = "" if row.fold is None else str(row.fold)
+        lines.append(
+            ",".join([compute_slide_id(ref), ref, row.patient_id, row.class_label, row.split, fold, row.site_id])
+        )
+    path = tmp_path / "labels.csv"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _patient_task() -> TaskConfig:
+    return TaskConfig(
+        task_id="tcga_nsclc_luad_lusc",
+        task_name="TCGA-NSCLC LUAD vs LUSC (synthetic)",
+        label_mapping={"LUAD": 0, "LUSC": 1},
+    )
+
+
+def test_hash_rank_is_the_documented_sha256() -> None:
+    expected = hashlib.sha256(b"1337|site_a|40x|LUAD|P1").hexdigest()
+    assert hash_rank(1337, "site_a", "40x", "LUAD", key="P1") == expected
+    assert hash_rank(1337, key="k") == hashlib.sha256(b"1337|k").hexdigest()
+    assert hash_rank(1338, key="k") != hash_rank(1337, key="k")
+
+
+def test_selection_columns_are_d27_and_have_no_repeat_fold_columns() -> None:
+    assert SELECTION_COLUMNS[:5] == ("patient_id", "class_label", "site_id", "split", "fold")
+    assert SELECTION_COLUMNS[-3:] == ("draw_rank", "origin", "replaces_patient_id")
+    assert len(SELECTION_COLUMNS) == 29
+    assert not [c for c in SELECTION_COLUMNS if c.startswith("fold_")]
+    assert selection.RESERVE_COLUMNS == (*SELECTION_COLUMNS, "reserve_rank", "status", "used_for_patient_id")
+
+
+def test_dr46_like_default_draw_shape(dr46_result: SelectionResult) -> None:
+    result = dr46_result
+    assert _counts_by_class(result.selected) == {"LUAD": 75, "LUSC": 75}
+    assert Counter(info["pairs"] for info in result.per_site.values()) == {4: 1, 3: 20, 2: 4, 1: 3}
+    assert len(result.per_site) == 28
+    test_sites = [site for site, info in result.per_site.items() if info["partition"] == "test"]
+    assert len(test_sites) == 5
+    test_rows = [row for row in result.selected if row.split == "test"]
+    assert _counts_by_class(test_rows) == {"LUAD": 15, "LUSC": 15}
+    assert {row.site_id for row in test_rows} == set(test_sites)
+    assert len([row for row in result.selected if row.split != "test"]) == 120
+    assert [row.patient_id for row in result.selected] == sorted(row.patient_id for row in result.selected)
+
+
+def _counts_by_class(rows: Any) -> dict[str, int]:
+    counter = Counter(row.class_label for row in rows)
+    return {"LUAD": counter["LUAD"], "LUSC": counter["LUSC"]}
+
+
+def test_draw_satisfies_phase5_cv_oracle(tmp_path: Path, dr46_result: SelectionResult) -> None:
+    ds = load_labeled_dataset(_label_csv(tmp_path, dr46_result), _patient_task())
+    folds = site_preserved_kfold(ds)
+    assert [len(f.val) for f in folds] == [24, 24, 24, 24, 24]
+    cv = make_cv_split(ds, SITE_CV_5X3)  # raises CVSplitError on any tolerance violation, all 3 repeats
+    assert len(cv.folds) == 15
+    split = make_split(ds, SplitConfig(strategy="predefined"))
+    assert (len(split.train), len(split.val), len(split.test)) == (96, 24, 30)
+
+
+def test_hash_rank_independent_of_pythonhashseed() -> None:
+    code = f"""
+import sys
+sys.path[:0] = [{str(TESTS_DIR)!r}, {str(AI_ROOT)!r}]
+from gdc_fixtures import PRESET_DR46_LIKE, make_cohort
+from wsi_ai.datasets.selection import FrozenMetadata, build_frame, draw_selection
+from wsi_ai.datasets.tcga_nsclc import SelectionConfig
+g = make_cohort(PRESET_DR46_LIKE)
+meta = FrozenMetadata(files=tuple(g.files), cases=tuple(g.cases), annotations=tuple(g.annotations),
+                      projects=tuple(g.projects), status=g.status, freeze={{"data_release": g.status["data_release"]}})
+cfg = SelectionConfig()
+result = draw_selection(build_frame(meta, cfg), g.headers, cfg)
+print(",".join(row.patient_id + ":" + str(row.fold) for row in result.selected))
+"""
+    outputs = []
+    for hash_seed in ("1", "2"):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+        env["PYTHONHASHSEED"] = hash_seed
+        proc = subprocess.run(
+            [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=300, check=False
+        )
+        assert proc.returncode == 0, proc.stderr
+        outputs.append(proc.stdout.strip())
+    assert outputs[0] == outputs[1] and outputs[0].count(",") == 149
+
+
+def test_selection_module_never_imports_random() -> None:
+    source = (AI_ROOT / "wsi_ai" / "datasets" / "selection.py").read_text()
+    assert not [line for line in source.splitlines() if line.startswith(("import random", "from random"))]
