@@ -1227,7 +1227,7 @@ def test_simulate_policies_reports_both_outcomes(dr46: SyntheticGdc, dr46_frame:
 
 
 # =================================================================== artifacts: frozen metadata, rendering, checksums (06-11)
-_ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+_ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 D31_TOP_KEYS = [
     "task_id",

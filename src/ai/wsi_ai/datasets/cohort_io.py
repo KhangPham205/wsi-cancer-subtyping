@@ -16,6 +16,7 @@ carry counts and role names, never barcodes, GDC ids or slide file names (D-57).
 
 from __future__ import annotations
 
+import copy
 import csv
 import hashlib
 import io
@@ -653,9 +654,68 @@ def task_yaml_bytes(doc: Mapping[str, Any]) -> bytes:
     return (YAML_HEADER + text).encode("ascii")
 
 
+def _policy_record(result: SelectionResult, headers_sha: str) -> dict[str, Any]:
+    """The draw's ``magnification_policy`` plus the sha256 of the headers it was drawn from (D-19)."""
+    return {**result.magnification_policy, "headers_sha256": headers_sha}
+
+
 def _per_fold_text(per_fold: Mapping[int, Any]) -> dict[str, Any]:
     """JSON / YAML need string keys: ``{0: ...}`` becomes ``{"0": ...}``."""
     return {str(fold): dict(info) for fold, info in sorted(per_fold.items())}
+
+
+#: DR46 expectations a summary pairs with the actual counts (D-29, RESEARCH "Verified DR46 expectations").  A synthetic
+#: or another-release freeze is not expected to match; the pairs are recorded, never enforced.
+_DR46_NOTE = (
+    "expected: DATASET / CONTEXT figures (pre-mimic) and RESEARCH figures simulated on live Data Release 46.0 "
+    "(post-mimic); recorded for review only, a different release or a synthetic cohort need not match"
+)
+
+
+def _annotation_patients(exclusions: Iterable[selection.Exclusion]) -> int:
+    """Distinct patients with a file excluded by ``X_ANNOT`` (the code may follow other failing codes in ``detail``)."""
+    return len(
+        {
+            e.patient_id
+            for e in exclusions
+            if e.patient_id and tcga_nsclc.Reason.X_ANNOT.value in e.detail.split(";")
+        }
+    )
+
+
+def _expected_vs_actual(result: SelectionResult) -> dict[str, Any]:
+    counts = result.frame.counts
+    eligible = counts["eligible_patients"]
+    frame_rows = counts["frame_rows"]
+    institutions = counts["institutions"]
+    return {
+        "note": _DR46_NOTE,
+        "pool_files": {"expected": 1053, "actual": counts["pool"]["files"]},
+        "pool_patients": {"expected": 956, "actual": counts["pool"]["patients"]},
+        "annotation_excluded_patients": {
+            "expected": 47,
+            "actual": _annotation_patients(result.frame.exclusions),
+        },
+        "eligible_patients": {
+            "expected": {"context": 909, "research_post_mimic": 906},
+            "actual": sum(eligible.values()),
+        },
+        "frame_rows": {
+            "expected": {
+                "context": {"total": 794, "LUAD": 427, "LUSC": 367},
+                "research_post_mimic": {"total": 792, "LUAD": 425, "LUSC": 367},
+            },
+            "actual": {"total": sum(frame_rows.values()), **frame_rows},
+        },
+        "institutions": {
+            "expected": {"total": 39, "dual_class_before_exclusions": 29, "dual_class_after_exclusions": 28},
+            "actual": {
+                "total": institutions["total"],
+                "dual_class_before_exclusions": None,  # the frame does not recount sites before its exclusions
+                "dual_class_after_exclusions": institutions["dual_class"],
+            },
+        },
+    }
 
 
 def _summary_doc(result: SelectionResult, ctx: RenderContext, headers_sha: str, qc_sha: str | None) -> dict[str, Any]:
@@ -675,9 +735,14 @@ def _summary_doc(result: SelectionResult, ctx: RenderContext, headers_sha: str, 
             "input_sha256": input_sha256,
         },
         "counts": {**result.counts, "per_fold": per_fold},
+        "institutions": [dict(row) for row in result.frame.institutions],
         "per_site": result.per_site,
         "per_partition": result.per_partition,
         "per_fold": per_fold,
+        "bytes_selected": sum(row.file_size for row in result.selected),
+        "magnification_policy": _policy_record(result, headers_sha),
+        "expected_vs_actual": _expected_vs_actual(result),
+        "warnings": list(result.warnings),
     }
 
 
@@ -689,8 +754,11 @@ def _yaml_doc(
     label_sha: str,
     selection_sha: str,
     dataset_manifest: str,
+    headers_sha: str,
+    qc_sha: str | None,
 ) -> dict[str, Any]:
     freeze = ctx.freeze.freeze
+    sha256 = freeze["sha256"]
     cfg = result.config
     release = freeze["data_release"]
     release_date = freeze.get("release_date")
@@ -726,7 +794,7 @@ def _yaml_doc(
             "per_site_per_class_cap": cfg.per_site_cap,
             "target_per_class": cfg.target_per_class,
             "reserve_per_stratum": cfg.reserve_per_stratum,
-            "magnification_policy": dict(result.magnification_policy),
+            "magnification_policy": _policy_record(result, headers_sha),
             "site_column": "site_id",
             "fold_column": "fold",
             "test_split": "site_disjoint",
@@ -742,8 +810,29 @@ def _yaml_doc(
             "selection_manifest_sha256": selection_sha,
             "label_csv_sha256": label_sha,
             "selection_config_fingerprint": cfg.fingerprint(),
+            "exclusions": [reason.value for reason in tcga_nsclc.Reason],
+            "excluded_classes_note": (
+                "Solid Tissue Normal excluded: all TCGA lung normal slides are frozen sections "
+                "(see DATASET section 9)."
+            ),
             "synthetic": ctx.freeze.synthetic,
         },
+        "label_provenance": {
+            "gdc_api": freeze["gdc_api_url"],
+            "retrieved_at": freeze["retrieved_at"],
+            "files_sha256": sha256[_frozen_name(sha256, "files")],
+            "cases_sha256": sha256[_frozen_name(sha256, "cases")],
+            "annotations_sha256": sha256[_frozen_name(sha256, "annotations")],
+            "projects_sha256": sha256[_frozen_name(sha256, "projects")],
+            "status_sha256": sha256[_frozen_name(sha256, "status")],
+            "manifest_sha256": sha256[_frozen_name(sha256, "manifest")],
+            "headers_sha256": headers_sha,
+            "qc_failures_sha256": qc_sha,
+        },
+        "acknowledgement": tcga_nsclc.TCGA_ACKNOWLEDGEMENT,
+        "attribution": tcga_nsclc.attribution_text(release, freeze["dbgap_accession"]),
+        "gdc_citation": tcga_nsclc.GDC_CITATION,
+        "class_display_names": copy.deepcopy(tcga_nsclc.CLASS_DISPLAY_NAMES),
     }
 
 
@@ -791,6 +880,8 @@ def render_outputs(result: SelectionResult, ctx: RenderContext) -> RenderedOutpu
         label_sha=sha256_hex(label_bytes),
         selection_sha=sha256_hex(csvs[manifest_dir / SELECTION_NAME]),
         dataset_manifest=_relpath(label_path, config_out.parent),
+        headers_sha=headers_sha,
+        qc_sha=qc_sha,
     )
     yaml_bytes = task_yaml_bytes(yaml_doc)
 
