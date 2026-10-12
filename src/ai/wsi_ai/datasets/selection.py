@@ -345,14 +345,84 @@ def _detail(ev: _Evaluated) -> str:
     return ";".join(parts)
 
 
+# --------------------------------------------------------------------------- annotations (D-11)
+def _annotation_patient(record: Mapping[str, Any]) -> str:
+    """The patient (``case_submitter_id``) an annotation belongs to; an annotation naming none fails closed."""
+    patient = record.get("case_submitter_id")
+    if isinstance(patient, str) and patient:
+        return patient
+    entity = record.get("entity_submitter_id")
+    if isinstance(entity, str) and _PATIENT_ID.fullmatch(entity[:12]) is not None:
+        return entity[:12]
+    raise SelectionError("E_METADATA_INCONSISTENT", "an annotation names no case, so its eligibility is undecidable")
+
+
+def _classify_annotations(
+    annotations: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], tuple[dict[str, Any], ...]]:
+    """Patient-level decisions: (excluding rules by patient, keep slugs by patient, category table).
+
+    Every category is classified by :func:`wsi_ai.datasets.tcga_nsclc.classify_annotation`.  A category that
+    is neither excluded, kept nor matched by a rule raises ``E_UNKNOWN_ANNOTATION_CATEGORY`` listing the
+    strings, before any row is produced: eligibility is never decided silently (D-11).
+    """
+    exclude: dict[str, set[str]] = {}
+    keep: dict[str, set[str]] = {}
+    table: dict[tuple[str, str], dict[str, Any]] = {}
+    unknown: set[str] = set()
+    for record in annotations:
+        patient = _annotation_patient(record)
+        category = _text(record.get("category"))
+        classification = record.get("classification")
+        classification = classification if isinstance(classification, str) else None
+        decision = tcga_nsclc.classify_annotation(category, classification)
+        if decision.action == "unknown":
+            unknown.add(category or "(missing category)")
+            continue
+        if decision.action == "exclude":
+            exclude.setdefault(patient, set()).add(decision.rule)
+        else:
+            keep.setdefault(patient, set()).add(decision.rule.removeprefix("keep:"))
+        entry = table.setdefault(
+            (category, classification or ""),
+            {"category": category, "classification": classification or "", "action": decision.action,
+             "rule": decision.rule, "patients": set()},
+        )
+        entry["patients"].add(patient)
+    if unknown:
+        listed = ", ".join(repr(name) for name in sorted(unknown))
+        raise SelectionError(
+            "E_UNKNOWN_ANNOTATION_CATEGORY",
+            f"{len(unknown)} annotation categor{'y is' if len(unknown) == 1 else 'ies are'} neither excluded, "
+            f"kept nor matched by a rule (add each to ANNOTATION_EXCLUDE or ANNOTATION_KEEP after sign-off): {listed}",
+        )
+    categories = tuple(
+        {
+            "category": entry["category"],
+            "classification": entry["classification"],
+            "action": entry["action"],
+            "rule": entry["rule"],
+            "n_patients": len(entry["patients"]),
+        }
+        for _, entry in sorted(table.items())
+    )
+    return (
+        {patient: tuple(sorted(rules)) for patient, rules in exclude.items()},
+        {patient: tuple(sorted(slugs)) for patient, slugs in keep.items()},
+        categories,
+    )
+
+
 # --------------------------------------------------------------------------- the frame
 def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
-    """Apply the D-09..D-12 rules to *meta* and return the frame (rows sorted by ``patient_id``).
+    """Apply the D-09..D-15 rules to *meta* and return the frame (rows sorted by ``patient_id``).
 
     Every file ends as exactly one row or one exclusion: ``reason_code`` is the first failing rule of
-    :data:`wsi_ai.datasets.tcga_nsclc.METADATA_RULE_ORDER`, ``detail`` lists every failing code.  Among a
-    patient's surviving DX files the lowest DX index wins (ties: the smallest ``file_name``); the others are
-    ``X_EXTRA_SLIDE`` (D-12).
+    :data:`wsi_ai.datasets.tcga_nsclc.METADATA_RULE_ORDER`, ``detail`` lists every failing code (``X_ANNOT``
+    is followed by the annotation rules that fired).  Annotations act per patient and are fail-closed (D-11);
+    among a patient's surviving DX files the lowest DX index wins, ties the smallest ``file_name``, the others
+    are ``X_EXTRA_SLIDE`` (D-12); patients at institutions without an eligible patient of each class end at
+    ``X_SITE_SINGLE_CLASS`` in the ``frame`` stage (D-13).
     """
     case_index = _index_cases(meta.cases)
     seen_ids: set[str] = set()
@@ -363,7 +433,7 @@ def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
                 raise SelectionError("E_METADATA_INCONSISTENT", "the frozen files list repeats a file id")
             seen_ids.add(file_id)
 
-    annot_exclude: dict[str, tuple[str, ...]] = {}
+    annot_exclude, annot_keep, annotation_categories = _classify_annotations(meta.annotations)
     evaluated = [_evaluate_file(hit, case_index, cfg, annot_exclude) for hit in meta.files]
 
     # one slide per patient among the survivors (D-12)
@@ -381,9 +451,30 @@ def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
     names = sorted({ev.tss_name for ev in evaluated if ev.tss_name})
     institutions = resolve_institutions(names)
 
-    rows = []
+    # the institution filter: a site needs an eligible patient of each class (D-13)
+    eligible: dict[str, dict[str, int]] = {}
+    for ev in chosen:
+        site = institutions[ev.tss_name].site_id
+        eligible.setdefault(site, dict.fromkeys(tcga_nsclc.CLASSES, 0))[ev.class_label] += 1
+    dual_class = {site for site, n in eligible.items() if all(n[c] > 0 for c in tcga_nsclc.CLASSES)}
+
+    rows: list[FrameRow] = []
+    exclusions: list[Exclusion] = []
     for ev in chosen:
         institution = institutions[ev.tss_name]
+        if institution.site_id not in dual_class:
+            exclusions.append(
+                Exclusion(
+                    gdc_file_id=ev.file_id,
+                    patient_id=ev.patient_id,
+                    project_id=ev.project_id,
+                    site_id=institution.site_id,
+                    stage="frame",
+                    reason_code=Reason.X_SITE_SINGLE_CLASS.value,
+                    detail=Reason.X_SITE_SINGLE_CLASS.value,
+                )
+            )
+            continue
         rows.append(
             FrameRow(
                 patient_id=ev.patient_id,
@@ -402,11 +493,11 @@ def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
                 sample_submitter_id=ev.sample_submitter_id,
                 primary_diagnosis=ev.primary_diagnosis,
                 morphology_icdo3=ev.morphology,
+                annotation_flags=";".join(annot_keep.get(ev.patient_id, ())),
             )
         )
     rows.sort(key=lambda r: (r.patient_id, r.dx_index, r.file_name))
-
-    exclusions = [
+    exclusions.extend(
         Exclusion(
             gdc_file_id=ev.file_id,
             patient_id=ev.patient_id,
@@ -418,11 +509,47 @@ def build_frame(meta: FrozenMetadata, cfg: SelectionConfig) -> Frame:
         )
         for ev in evaluated
         if ev.codes
-    ]
+    )
     exclusions.sort(
         key=lambda e: (tcga_nsclc.STAGE_ORDER.index(e.stage), e.reason_code, e.patient_id, e.gdc_file_id)
     )
-    return Frame(rows=tuple(rows), exclusions=tuple(exclusions))
+
+    # institution table: one entry per merged institution, ordered by site_id
+    merged = {inst.site_id: inst for inst in institutions.values()}
+    institution_table = tuple(
+        {
+            "raw_names": list(inst.raw_names),
+            "representative": inst.representative,
+            "site_id": site,
+            "luad_eligible": eligible.get(site, {}).get("LUAD", 0),
+            "lusc_eligible": eligible.get(site, {}).get("LUSC", 0),
+            "dual_class": site in dual_class,
+        }
+        for site, inst in sorted(merged.items())
+    )
+
+    by_stage_code: dict[str, dict[str, int]] = {}
+    for exclusion in exclusions:
+        codes = by_stage_code.setdefault(exclusion.stage, {})
+        codes[exclusion.reason_code] = codes.get(exclusion.reason_code, 0) + 1
+    counts: dict[str, Any] = {
+        "pool": {"files": len(meta.files), "patients": len({ev.patient_id for ev in evaluated if ev.patient_id})},
+        "by_stage_code": {
+            stage: dict(sorted(by_stage_code[stage].items()))
+            for stage in tcga_nsclc.STAGE_ORDER
+            if stage in by_stage_code
+        },
+        "eligible_patients": {c: sum(ev.class_label == c for ev in chosen) for c in tcga_nsclc.CLASSES},
+        "frame_rows": {c: sum(row.class_label == c for row in rows) for c in tcga_nsclc.CLASSES},
+        "institutions": {"total": len(institution_table), "dual_class": len(dual_class)},
+    }
+    return Frame(
+        rows=tuple(rows),
+        exclusions=tuple(exclusions),
+        institutions=institution_table,
+        annotation_categories=annotation_categories,
+        counts=counts,
+    )
 
 
 __all__ = [
