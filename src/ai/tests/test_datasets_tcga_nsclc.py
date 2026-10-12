@@ -18,6 +18,8 @@ from wsi_ai.datasets import cohort_io, tcga_nsclc
 from wsi_ai.datasets.errors import SelectionError, UnsafePathError
 from wsi_ai.imaging.patch_extraction import DEFAULT_MPP_TOLERANCE
 from wsi_ai.imaging.tissue_detection import TissueDetectionConfig
+from wsi_ai.privacy import PrivacyLeakError, scan_public_payload
+from wsi_ai.tasks.task_config import TaskConfig
 from wsi_ai.slide_identity import compute_slide_id, is_valid_slide_id
 
 GOOD_ID = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
@@ -469,3 +471,151 @@ def test_annotation_decision_is_frozen() -> None:
     assert isinstance(decision, tcga_nsclc.AnnotationDecision)
     with pytest.raises(dataclasses.FrozenInstanceError):
         decision.action = "exclude"  # type: ignore[misc]
+
+
+# ------------------------------------------------------------------ Task 3: public_dataset_summary
+D32_KEYS = [
+    "name", "source", "gdc_data_release", "dbgap_accession", "counts", "cohort_id", "label_source",
+    "label_csv_sha256", "selection_manifest_sha256", "selection_config_fingerprint", "synthetic",
+    "acknowledgement", "attribution", "gdc_citation", "class_display_names",
+]
+LABEL_SOURCE = "GDC cases metadata, allowlist wsi_ai.datasets.tcga_nsclc.MORPHOLOGY_ALLOWLIST (Data Release 0.0)"
+
+
+def _task(dataset_overrides: dict | None = None, **extra) -> TaskConfig:
+    dataset = {
+        "name": "tcga_nsclc_luad_lusc_v1",
+        "source": "NCI Genomic Data Commons",
+        "gdc_data_release": "0.0",
+        "dbgap_accession": "phs000000",
+        "counts": {"patients": 150, "per_class": {"LUAD": 75, "LUSC": 75}, "institutions": 20},
+        "cohort_id": "cohort_" + "0" * 16,
+        "label_csv_sha256": "a" * 64,
+        "selection_manifest_sha256": "b" * 64,
+        "selection_config_fingerprint": "c" * 16,
+        "synthetic": True,
+        "selection_manifest": "../../data/raw/x.csv",
+        "gdc_filters": {"project": "x"},
+        **(dataset_overrides or {}),
+    }
+    data = {
+        "task_id": tcga_nsclc.TASK_ID,
+        "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+        "label_mapping": {"LUAD": 0, "LUSC": 1},
+        "label_source": LABEL_SOURCE,
+        "dataset": dataset,
+        "acknowledgement": "tampered text",
+        "gdc_citation": "tampered citation",
+        "class_display_names": tcga_nsclc.CLASS_DISPLAY_NAMES,
+        "label_provenance": {"files_sha256": "d" * 64},
+        "stray": "TCGA-Z9-A001",
+        **extra,
+    }
+    return TaskConfig.from_dict(data)
+
+
+def test_public_dataset_summary_allowlist_constants_and_scan() -> None:
+    out = tcga_nsclc.public_dataset_summary(_task())
+    assert list(out) == D32_KEYS == list(tcga_nsclc.PUBLIC_SUMMARY_KEYS)
+    assert out["acknowledgement"] == tcga_nsclc.TCGA_ACKNOWLEDGEMENT
+    assert out["gdc_citation"] == tcga_nsclc.GDC_CITATION
+    assert out["attribution"] == tcga_nsclc.attribution_text("0.0", "phs000000")
+    assert out["label_source"] == LABEL_SOURCE
+    assert out["name"] == "tcga_nsclc_luad_lusc_v1" and out["synthetic"] is True
+    assert out["counts"]["per_class"] == {"LUAD": 75, "LUSC": 75}
+    assert out["class_display_names"] == tcga_nsclc.CLASS_DISPLAY_NAMES
+    for dropped in ("selection_manifest", "stray", "label_provenance", "gdc_filters", "dataset", "task_id"):
+        assert dropped not in out
+    assert scan_public_payload(out, url_fields=tcga_nsclc.PUBLIC_TEXT_FIELDS) == []
+    json.dumps(out)  # JSON-ready
+
+
+def test_public_dataset_summary_returns_copies() -> None:
+    task = _task()
+    out = tcga_nsclc.public_dataset_summary(task)
+    out["counts"]["patients"] = -1
+    out["class_display_names"]["LUAD"]["en"] = "changed"
+    assert task.extra["dataset"]["counts"]["patients"] == 150
+    assert tcga_nsclc.CLASS_DISPLAY_NAMES["LUAD"]["en"] == "Lung adenocarcinoma (LUAD)"
+
+
+def test_public_dataset_summary_raises_on_leak() -> None:
+    with pytest.raises(PrivacyLeakError):
+        tcga_nsclc.public_dataset_summary(_task({"name": "TCGA-Z9-A001-leak"}))
+    with pytest.raises(PrivacyLeakError):
+        tcga_nsclc.public_dataset_summary(_task({"cohort_id": "../../data/raw/x"}))
+    leaky_counts = {"counts": {"by_site": {"/home/user/data/raw/x.svs": 1}}}
+    with pytest.raises(PrivacyLeakError):
+        tcga_nsclc.public_dataset_summary(_task(leaky_counts))
+
+
+def test_public_dataset_summary_requires_release_and_dbgap() -> None:
+    for key in ("gdc_data_release", "dbgap_accession"):
+        task = _task()
+        del task.extra["dataset"][key]
+        with pytest.raises(ValueError, match=key):
+            tcga_nsclc.public_dataset_summary(task)
+    bare = TaskConfig.from_dict({"task_id": "x_task", "task_name": "x", "label_mapping": {"A": 0, "B": 1}})
+    with pytest.raises(ValueError):
+        tcga_nsclc.public_dataset_summary(bare)
+
+
+# ------------------------------------------------------------------ Task 3: canonical writers
+def test_canonical_json_bytes_sorted_compact_newline() -> None:
+    out = cohort_io.canonical_json_bytes({"b": [1, 2], "a": {"z": 1, "y": None}, "é": "ü"})
+    assert out == '{"a":{"y":null,"z":1},"b":[1,2],"é":"ü"}\n'.encode()
+    assert out.endswith(b"\n") and not out.endswith(b"\n\n")
+    assert cohort_io.canonical_json_bytes({"x": 1, "y": 2}) == cohort_io.canonical_json_bytes({"y": 2, "x": 1})
+    with pytest.raises(ValueError):
+        cohort_io.canonical_json_bytes({"x": float("nan")})
+
+
+def test_fmt_float_round6_and_negative_zero() -> None:
+    assert cohort_io.fmt_float(-1e-17) == "0.0"
+    assert cohort_io.fmt_float(-0.0) == "0.0"
+    assert cohort_io.fmt_float(0.1234567) == "0.123457"
+    assert cohort_io.fmt_float(1.0) == "1.0"
+    assert cohort_io.fmt_float(0.25) == "0.25"
+    assert cohort_io.fmt_float(1234567.0000004) == "1234567.0"
+    assert "-0.0" not in cohort_io.fmt_float(-4e-7)
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            cohort_io.fmt_float(bad)
+
+
+def test_csv_bytes_lf_no_bom_minimal_quoting() -> None:
+    out = cohort_io.csv_bytes(
+        ["id", "name", "ratio", "ok", "n", "note"],
+        [["a", "plain", 0.5, True, 3, None], ["b", 'has,comma "q"', -1e-17, False, 0, "line\nbreak"]],
+    )
+    assert not out.startswith(b"\xef\xbb\xbf") and b"\r" not in out
+    assert out == (
+        b'id,name,ratio,ok,n,note\n'
+        b'a,plain,0.5,true,3,\n'
+        b'b,"has,comma ""q""",0.0,false,0,"line\nbreak"\n'
+    )
+    assert cohort_io.csv_bytes(["h"], []) == b"h\n"
+    assert cohort_io.csv_bytes(["name"], [["Ung thư"]]) == "name\nUng thư\n".encode()
+    with pytest.raises(ValueError):
+        cohort_io.csv_bytes(["a", "b"], [["only-one"]])
+    with pytest.raises(TypeError):
+        cohort_io.csv_bytes(["a"], [[object()]])
+
+
+def test_jsonl_bytes_one_object_per_line() -> None:
+    out = cohort_io.jsonl_bytes([{"b": 1, "a": 2}, {"c": [1]}])
+    assert out == b'{"a":2,"b":1}\n{"c":[1]}\n'
+    assert cohort_io.jsonl_bytes([]) == b""
+    assert all(json.loads(line) for line in out.splitlines())
+
+
+def test_sha256_hex_and_file(tmp_path) -> None:
+    assert cohort_io.sha256_hex(b"abc") == hashlib.sha256(b"abc").hexdigest()
+    assert cohort_io.sha256_hex(b"") == hashlib.sha256(b"").hexdigest()
+    data = os.urandom(10_000)
+    path = tmp_path / "blob.bin"
+    path.write_bytes(data)
+    assert cohort_io.sha256_file(path) == hashlib.sha256(data).hexdigest()
+    assert cohort_io.sha256_file(path, chunk_bytes=7) == hashlib.sha256(data).hexdigest()
+    with pytest.raises(ValueError):
+        cohort_io.sha256_file(path, chunk_bytes=0)
