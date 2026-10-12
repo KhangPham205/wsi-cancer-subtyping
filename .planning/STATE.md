@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-05-PLAN.md
-last_updated: "2026-10-12T14:11:54.152Z"
+stopped_at: Completed 06-06-PLAN.md
+last_updated: "2026-10-12T14:24:23.548Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 36b374f5ba45459b82a381d2c2e18bcddaee46c3
+state_head: 3b91c0961518226ba825a8993463cea8fbfe9a8e
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 24
+  completed_plans: 25
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 4 of 22
+Plan: 5 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -79,6 +79,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P01 | 29 min | 3 tasks | 12 files |
 | Phase 06 P04 | 16 min | 3 tasks | 5 files |
 | Phase 06 P05 | 14 min | 3 tasks | 5 files |
+| Phase 06 P06 | 11 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -126,6 +127,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-04: synthetic GDC traps keyed by gdc_file_id with expected['by_trap'] outcomes; unknown annotation category is a run-level E_UNKNOWN_ANNOTATION_CATEGORY, not a D-10 file code — later plans cite trap names instead of recomputing outcomes; a stable single source of truth in the generator
 - [Phase 06]: 06-04: fake GDC /data answers non-bytes=N-/a-b Range headers as a plain 200; dx_tie keeps the smaller file_name with the larger file id — mirrors GDC ignoring unsupported ranges; prevents a smallest-id implementation passing by accident
 - [Phase 06]: 06-05: committed JSON cites git-ignored artifacts only via artifact_ref {artifact, sha256}; registry shapes follow their documented schemas (pat_ registry-legality tested by injection); scanner gap spikelib vs wsi_ai.privacy recorded as a tested table for the 06-20 ADR — R-43 / XR-09: one module, two named profiles; a writer never weakens its check
+- [Phase 06]: 06-06: GdcClient accepts only https base URLs (http on loopback only), never HEAD, follow_redirects=False; stream_range returns the raw response and leaves 416/resume handling to the downloader — T-06-09/T-06-11 mitigations; downloader (06-02) owns resume semantics
+- [Phase 06]: 06-06: institution representative = exact alias-target string if present else smallest raw name; OICR/Ottawa campus not merged by the acronym rule (39/28 counts preserved); merge decision deferred to the user at 06-16 — RESEARCH C9 and Verified DR46 expectations
 
 ### Pending Todos
 
@@ -161,9 +164,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-05-PLAN.md
+**Stopped at:** Completed 06-06-PLAN.md
 
-Last session: 2026-10-12T14:11:54.102Z
+Last session: 2026-10-12T14:24:23.493Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
