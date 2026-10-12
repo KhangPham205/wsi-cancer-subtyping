@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-03-PLAN.md
-last_updated: "2026-10-12T15:50:58.941Z"
+stopped_at: Completed 06-10-PLAN.md
+last_updated: "2026-10-12T16:11:48.388Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 1ccd9e2284f1a8bf39eae074b0b2ea90d5690516
+state_head: 92527b0ced75e84c5ad9474224e9e38197cd69cc
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 30
+  completed_plans: 31
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 10 of 22
+Plan: 11 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -85,6 +85,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P08 | 19 min | 3 tasks | 2 files |
 | Phase 06 P09 | 14 min | 3 tasks | 3 files |
 | Phase 06 P03 | 9 min | 3 tasks | 2 files |
+| Phase 06 P10 | 20 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -145,6 +146,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-09: header_record takes mpp_40x/mpp_20x as required keyword arguments; ScanScope ID kept only if it matches a scanner-id pattern — Callers cannot classify with ranges other than their SelectionConfig; free-text description fields must not leak into committed records (C6)
 - [Phase 06]: 06-03: QC sidecar vouches for a row only when gdc_file_id, md5 and integer size all match; rehash=True replaces the sidecar check; tissue_fraction/est_tissue_patches/grid_candidates stay None when the Phase 4 tolerance or cap error aborts the estimate — Sidecar is the md5_verified source (D-41); the estimate is atomic so no partial numbers exist to record
 - [Phase 06]: 06-03: QC tests build their own textured/white Aperio TIFF (write_aperio_tiff); aperio_fixtures.make_aperio_tiff noise reads as background (tissue_fraction 0.066, 0 patches) — Synthetic noise averages to gray in the thumbnail; 06-09's fixture file is outside this plan so it was not edited
+- [Phase 06]: 06-10: SelectionResult carries an extra trailing field eligible so D-26 can prove every frame file is eligible xor excluded with exactly one exclusion row — The plan's field list cannot distinguish a silently dropped file from an eligible one
+- [Phase 06]: 06-10: D-22 initial spread greedy-fills 20x units first; reserve rows inherit the site's split/fold with origin draw; explicit 40x_only records balance_feasible null — Keeps 20x representation, lets D-47 replacements stay in the same partition, and does not evaluate balance when it was not requested
 
 ### Pending Todos
 
@@ -180,9 +183,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-03-PLAN.md
+**Stopped at:** Completed 06-10-PLAN.md
 
-Last session: 2026-10-12T15:50:58.887Z
+Last session: 2026-10-12T16:11:48.319Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
