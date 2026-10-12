@@ -1051,3 +1051,155 @@ def test_equal_ranks_cannot_reorder_the_key_breaks_ties(monkeypatch: pytest.Monk
     by_class = {c: sorted(r.patient_id for r in result.selected if r.class_label == c and r.site_id == _site(1)) for c in ("LUAD", "LUSC")}
     pool = sorted(h.row.patient_id for h in result.eligible if h.row.site_id == _site(1) and h.row.class_label == "LUAD")
     assert by_class["LUAD"] == pool[:2]
+
+
+# =================================================================== magnification policies (D-19)
+POLICY_KEYS = {"requested", "applied", "balance_feasible", "fallback_reason", "pairs_20x", "frame_mag_by_class", "rule"}
+
+
+def _balance_infeasible_spec() -> CohortSpec:
+    """Balance trims every site below the cap (test unreachable); 40x_only keeps five cap-sized sites.
+
+    Sites 01-05 hold 3 + 3 patients at 40x; sites 06-08 hold 1 + 1 at 40x and 3 + 3 at 20x (M_s = 4 under balance,
+    1 under 40x_only).
+    """
+    return _spec(3, 3, 3, 3, 3, (1, 1, 3, 3), (1, 1, 3, 3), (1, 1, 3, 3))
+
+
+def _run_policy(spec: CohortSpec, policy: str, **cfg_kwargs: Any) -> SelectionResult:
+    return _run(spec, mag_policy=policy, **cfg_kwargs)
+
+
+def test_balance_policy_balances_mag_within_site(dr46: SyntheticGdc, dr46_frame: Frame) -> None:
+    result = draw_selection(dr46_frame, dr46.headers, SelectionConfig(mag_policy="balance"))
+    groups: dict[tuple[str, str], Counter[str]] = {}
+    for row in result.selected:
+        groups.setdefault((row.site_id, row.unit_mag), Counter())[row.class_label] += 1
+    assert groups and all(n["LUAD"] == n["LUSC"] for n in groups.values())
+    assert {mag for _, mag in groups} == {"40x", "20x"}
+    twenty = [row for row in result.selected if row.mag_class == "20x"]
+    assert _counts_by_class(twenty) == {"LUAD": 1, "LUSC": 1}  # the one balanced 20x pair of site 18
+    assert all(row.unit_mag == row.mag_class for row in result.selected)
+    policy = result.magnification_policy
+    assert (policy["requested"], policy["applied"], policy["balance_feasible"], policy["fallback_reason"]) == (
+        "balance",
+        "balance",
+        True,
+        None,
+    )
+    assert policy["pairs_20x"] == 1
+
+
+def test_40x_only_X_MAG20(dr46: SyntheticGdc, dr46_frame: Frame) -> None:
+    result = draw_selection(dr46_frame, dr46.headers, SelectionConfig(mag_policy="40x_only"))
+    twenty = {r.gdc_file_id for r in dr46_frame.rows if dr46.headers[r.gdc_file_id]["mag_class"] == "20x"}
+    mag20 = [e for e in result.exclusions if e.reason_code == "X_MAG20"]
+    assert len(twenty) == 5 and {e.gdc_file_id for e in mag20} == twenty
+    assert {e.stage for e in mag20} == {"header"}
+    assert not [row for row in (*result.selected, *result.reserve) if row.mag_class == "20x"]
+    assert all(row.unit_mag == "all" for row in result.selected)
+    policy = result.magnification_policy
+    assert (policy["applied"], policy["balance_feasible"], policy["pairs_20x"]) == ("40x_only", None, 0)
+
+    # the 20x patient is excluded BEFORE pairing, so its site loses its pair (stage frame)
+    result = _run(_spec((1, 0, 0, 1), 3, 3, 3, 3, 3), target_per_class=10, per_site_cap=2, mag_policy="40x_only")
+    by_site = {(e.stage, e.reason_code) for e in result.exclusions if e.site_id == _site(1)}
+    assert by_site == {("header", "X_MAG20"), ("frame", "X_SITE_SINGLE_CLASS")}
+    balanced = _run(_spec((1, 0, 0, 1), 3, 3, 3, 3, 3), target_per_class=10, per_site_cap=2, mag_policy="balance")
+    assert {(e.stage, e.reason_code) for e in balanced.exclusions if e.site_id == _site(1)} == {
+        ("frame", "X_SITE_SINGLE_CLASS")
+    }
+
+
+def test_auto_policy_balance_if_feasible_else_40x_only(dr46: SyntheticGdc, dr46_frame: Frame) -> None:
+    feasible = draw_selection(dr46_frame, dr46.headers, SelectionConfig())  # default mag_policy is auto
+    policy = feasible.magnification_policy
+    assert (policy["requested"], policy["applied"], policy["balance_feasible"], policy["fallback_reason"]) == (
+        "auto",
+        "balance",
+        True,
+        None,
+    )
+    assert feasible.config.mag_policy == "auto"
+
+    spec = _balance_infeasible_spec()
+    kwargs = {"target_per_class": 15, "per_site_cap": 3}
+    fallback = _run_policy(spec, "auto", **kwargs)
+    policy = fallback.magnification_policy
+    assert (policy["requested"], policy["applied"], policy["balance_feasible"]) == ("auto", "40x_only", False)
+    assert policy["fallback_reason"] == "E_TEST_UNREACHABLE" and policy["pairs_20x"] == 0
+    assert _counts_by_class(fallback.selected) == {"LUAD": 15, "LUSC": 15}
+    # an explicit policy never falls back
+    assert _error_code(spec, mag_policy="balance", **kwargs) == "E_TEST_UNREACHABLE"
+    explicit = _run_policy(spec, "40x_only", **kwargs)
+    assert explicit.magnification_policy["fallback_reason"] is None
+    assert [r.patient_id for r in explicit.selected] == [r.patient_id for r in fallback.selected]
+
+
+def test_auto_policy_falls_back_on_an_invariant_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = selection.assert_selection_invariants
+    calls: list[str] = []
+
+    def failing_for_balance(result: SelectionResult) -> None:
+        calls.append(result.magnification_policy["applied"])
+        if result.magnification_policy["applied"] == "balance":
+            raise SelectionInvariantError(message="injected")
+        real(result)
+
+    monkeypatch.setattr(selection, "assert_selection_invariants", failing_for_balance)
+    result = _run(_spec(*([3] * 6)), target_per_class=10, per_site_cap=2)
+    assert calls == ["balance", "40x_only"]
+    assert result.magnification_policy["fallback_reason"] == "E_INVARIANT"
+    assert result.magnification_policy["balance_feasible"] is False
+
+
+def test_auto_policy_does_not_swallow_other_errors() -> None:
+    gdc = make_cohort(_spec(*([3] * 6)))
+    frame = build_frame(_meta(gdc), CFG)
+    with pytest.raises(SelectionError) as info:
+        draw_selection(frame, {}, SelectionConfig(target_per_class=10, per_site_cap=2))
+    assert info.value.code == "E_HEADERS_MISSING"
+
+
+@pytest.mark.parametrize("policy", ["auto", "balance", "40x_only"])
+def test_headers_required_E_HEADERS_MISSING(policy: str) -> None:
+    gdc = make_cohort(_spec(*([3] * 6)))
+    frame = build_frame(_meta(gdc), CFG)
+    headers = dict(gdc.headers)
+    del headers[frame.rows[0].gdc_file_id]
+    with pytest.raises(SelectionError, match="1 of 36 frame rows") as info:
+        draw_selection(frame, headers, SelectionConfig(target_per_class=10, per_site_cap=2, mag_policy=policy))
+    assert info.value.code == "E_HEADERS_MISSING"
+    assert frame.rows[0].gdc_file_id not in str(info.value) and frame.rows[0].patient_id not in str(info.value)
+
+
+def test_magnification_policy_record_keys(dr46: SyntheticGdc, dr46_frame: Frame) -> None:
+    for policy in ("auto", "balance", "40x_only"):
+        record = draw_selection(dr46_frame, dr46.headers, SelectionConfig(mag_policy=policy)).magnification_policy
+        assert set(record) == POLICY_KEYS and record["requested"] == policy
+        assert record["frame_mag_by_class"] == {
+            "40x": {"LUAD": 96, "LUSC": 93},
+            "20x": {"LUAD": 1, "LUSC": 4},
+        }
+        assert isinstance(record["rule"], str) and record["rule"]
+    auto = draw_selection(dr46_frame, dr46.headers, SelectionConfig()).magnification_policy
+    assert "E_FRAME_TOO_SMALL" in auto["rule"] and "E_TEST_UNREACHABLE" in auto["rule"] and "invariant" in auto["rule"]
+    assert "threshold" in auto["rule"] or "no pair-count" in auto["rule"]
+
+
+def test_simulate_policies_reports_both_outcomes(dr46: SyntheticGdc, dr46_frame: Frame) -> None:
+    both = selection.simulate_policies(dr46_frame, dr46.headers, SelectionConfig())
+    assert set(both) == {"balance", "40x_only"}
+    assert both["balance"]["pairs"] == both["40x_only"]["pairs"] == 75
+    assert (both["balance"]["pairs_20x"], both["40x_only"]["pairs_20x"]) == (1, 0)
+    assert len(both["balance"]["per_site_pairs"]) == 28 and both["balance"]["test_reachable"] is True
+    assert selection.simulate_policies(dr46_frame, dr46.headers, SelectionConfig()) == both  # read-only
+
+    gdc = make_cohort(_balance_infeasible_spec())
+    frame = build_frame(_meta(gdc), CFG)
+    outcome = selection.simulate_policies(frame, gdc.headers, SelectionConfig(target_per_class=15, per_site_cap=3))
+    assert outcome["balance"] == {"error": "E_TEST_UNREACHABLE"}
+    assert outcome["40x_only"]["pairs"] == 15 and outcome["40x_only"]["pairs_20x"] == 0
+    with pytest.raises(SelectionError) as info:
+        selection.simulate_policies(frame, {}, SelectionConfig())
+    assert info.value.code == "E_HEADERS_MISSING"
