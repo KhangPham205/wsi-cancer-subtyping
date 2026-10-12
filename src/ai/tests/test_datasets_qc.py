@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, make_generic_tiff
+from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, file_reader, make_generic_tiff
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.datasets.download import SIDECAR_NAME
 from wsi_ai.datasets.slide_qc import (
@@ -29,6 +29,7 @@ from wsi_ai.datasets.slide_qc import (
     slides_qc_csv_bytes,
 )
 from wsi_ai.datasets.tcga_nsclc import Reason, SelectionConfig
+from wsi_ai.datasets.tiff_header import header_record, parse_aperio_description, read_tiff_header
 from wsi_ai.imaging.patch_extraction import MppOutOfToleranceError, PatchCountLimitError
 
 GDC_FILE_ID = "11111111-2222-4333-8444-555555555555"
@@ -376,3 +377,77 @@ def test_tissue_threshold_boundary(slide_dir: Path) -> None:
     below = qc_slide(path, row, cfg, estimate=estimate_returning(4))
     assert below.qc_status == "fail" and below.qc_reason == Reason.X_QC_TISSUE.value
     assert below.est_tissue_patches == 4 and below.grid_candidates == 12
+
+
+# --------------------------------------------------------------------------- one classifier, generic TIFF, no identifiers (Task 3)
+def test_header_and_qc_share_mag_ranges(slide_dir: Path) -> None:
+    path, row = _place_slide(slide_dir, description=APERIO_DESC_JPEG_40X)
+    narrow = SelectionConfig(mpp_40x=(0.20, 0.24), min_tissue_patches=1)
+
+    def header_class(sel: SelectionConfig) -> str:
+        tiff = read_tiff_header(file_reader(path))
+        record = header_record(
+            GDC_FILE_ID,
+            tiff,
+            parse_aperio_description(tiff.description),
+            mpp_40x=sel.mpp_40x,
+            mpp_20x=sel.mpp_20x,
+        )
+        return str(record["mag_class"])
+
+    assert header_class(narrow) == "other"
+    qc = qc_slide(path, row, QcConfig.from_selection(narrow))
+    assert qc.mag_class == "other"
+    assert qc.qc_status == "fail" and qc.qc_reason == Reason.X_QC_MPP_RANGE.value
+
+    default = SelectionConfig(min_tissue_patches=1)
+    assert header_class(default) == "40x"
+    assert qc_slide(path, row, QcConfig.from_selection(default)).mag_class == "40x"
+
+
+def test_qc_real_tiff_open_path(slide_dir: Path) -> None:
+    from conftest import make_textured_tiff
+
+    path, row = _place_file(slide_dir, make_textured_tiff, header_mpp=None, header_mag_class=None)
+
+    record = _qc(slide_dir, row)
+
+    assert record.open_ok is True and record.md5_verified is True
+    assert record.vendor == "generic-tiff"
+    assert record.level_count == 2
+    assert (record.level0_width, record.level0_height) == (1024, 1024)
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_NO_MPP.value
+    assert record.mpp_x is None and record.objective_power is None
+    assert record.compression == "unknown" and record.scanner_id is None
+
+
+def test_no_raw_description_fields_in_slides_qc(slide_dir: Path) -> None:
+    _, row = _place_slide(slide_dir, description=APERIO_DESC_JPEG_40X)
+    record = _qc(slide_dir, row)
+    assert record.qc_status == "pass"
+
+    text = slides_qc_csv_bytes([record]).decode("utf-8")
+    for forbidden in ("SYNTH-0001", "00000000-0000-4000-8000-000000000000", "Filename", "Title", "User", "Aperio Image Library"):
+        assert forbidden not in text, forbidden
+    str_values = [v for v in dataclasses.astuple(record) if isinstance(v, str)]
+    assert all("SYNTH" not in v and "|" not in v for v in str_values)
+
+    corrupt_dir = slide_dir / "tcga_nsclc" / "slides" / GDC_FILE_ID
+    corrupt, corrupt_row = _place_file(slide_dir, lambda p: p.write_bytes(b"NOT A VALID SVS"))
+    failed = _qc(slide_dir, corrupt_row)
+    assert failed.qc_reason == Reason.X_QC_OPEN.value
+    failed_text = slides_qc_csv_bytes([failed]).decode("utf-8")
+    assert FILE_NAME not in failed_text and str(corrupt) not in failed_text and str(corrupt_dir) not in failed_text
+
+
+@pytest.mark.parametrize("white", [False, True])
+def test_qc_does_not_read_label_or_site(slide_dir: Path, white: bool) -> None:
+    path, row = _place_slide(slide_dir, white=white)
+    cfg = _cfg()
+    other = dataclasses.replace(row, class_label="LUSC", site_id="another_site", split="test", fold=None)
+
+    first = qc_slide(path, row, cfg)
+    second = qc_slide(path, other, cfg)
+
+    assert first.qc_status == ("fail" if white else "pass")
+    assert dataclasses.replace(first, class_label="LUSC", site_id="another_site", split="test", fold=None) == second
