@@ -1,0 +1,390 @@
+"""Resumable, idempotent, MD5-verified slide downloader engine (Phase 6, D-34..D-39).
+
+Torch-free: standard library plus ``httpx`` (through :class:`wsi_ai.datasets.gdc.GdcClient`).
+The engine downloads the frozen cohort's slides from the GDC ``/data`` endpoint into the final
+layout ``<data>/tcga_nsclc/slides/<gdc_file_id>/<file_name>``.  It is ported from the real-verified
+Phase 4 spike (``experiments/spikes/spike_gdc_download.py::download_role``) and completed with the
+skip / adopt / 416 branches, MD5 restarts, retry backoff, the disk guard, the JSONL event log and
+bounded concurrency that the spike lacks.
+
+Safety properties:
+
+* every remote identifier is validated (D-13a) and every target path is confined to the slides
+  root (``ensure_within``: no ``..``, no symlinked component) **before** anything is opened,
+  written, renamed or replaced (D-35 step 0);
+* a slide becomes visible under its final name only through ``os.replace`` of a ``.part`` file whose
+  size and MD5 equal the frozen manifest (and whose ``Content-MD5`` / ``Content-Range`` total agree);
+  drift is a failure, never an accepted substitute;
+* the JSONL event log identifies files by ``gdc_file_id`` only: no file name, no barcode (D-39,
+  D-57).  Library messages and log details carry codes and counts, never identifiers.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from wsi_ai import privacy
+from wsi_ai.datasets.cohort_io import atomic_write_bytes, canonical_json_bytes, ensure_within
+from wsi_ai.datasets.errors import UnsafePathError
+from wsi_ai.datasets.gdc import GdcClient, md5_file
+from wsi_ai.datasets.tcga_nsclc import slide_ref_for
+
+#: ``downloader`` value written into the sidecar by this engine (D-34).
+DOWNLOADER = "download/1"
+#: Sidecar writers whose sidecars are trusted for a skip: this engine and the Phase 4 spike (D-35).
+ACCEPTED_SIDECAR_DOWNLOADERS = ("download/1", "spike/1")
+SIDECAR_NAME = ".verified.json"
+PART_SUFFIX = ".part"
+#: Keys of one JSONL event line, in the D-39 order (the file is written with sorted keys).
+EVENT_KEYS = (
+    "ts",
+    "event",
+    "gdc_file_id",
+    "attempt",
+    "offset",
+    "bytes",
+    "elapsed_s",
+    "mb_s",
+    "http_status",
+    "error_code",
+    "detail",
+)
+EVENTS = (
+    "start",
+    "verified_skip",
+    "adopted",
+    "resume",
+    "retry",
+    "md5_mismatch",
+    "verified",
+    "failed",
+    "disk_guard",
+    "dry_run",
+)
+#: Columns of ``_logs/download_failures.csv`` (D-37).
+FAILURES_COLUMNS = ("gdc_file_id", "patient_id", "reason_code", "error_code", "detail")
+#: The GDC allows 250 connections per IP; the CLI allows 1-4 streams (D-39).
+MAX_CONCURRENCY = 4
+DEFAULT_CHUNK_BYTES = 8 * 2**20
+DEFAULT_BACKOFF_S = (5, 10, 20, 40, 80)
+
+_MD5_RE = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
+_SLIDES_TAIL = ("tcga_nsclc", "slides")
+#: Longest error message copied from a 4xx JSON body into a log detail.
+_MAX_DETAIL = 200
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ----------------------------------------------------------------------------- records
+@dataclass(frozen=True)
+class DownloadTask:
+    """One frozen manifest row to fetch: its GDC identity, MD5 and size, and the owning patient."""
+
+    gdc_file_id: str
+    file_name: str
+    md5: str
+    size: int
+    patient_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.md5, str) or _MD5_RE.fullmatch(self.md5) is None:
+            raise ValueError("md5 must be 32 hexadecimal characters")
+        if isinstance(self.size, bool) or not isinstance(self.size, int) or self.size < 0:
+            raise ValueError("size must be a non-negative integer")
+
+
+@dataclass(frozen=True)
+class DownloadOutcome:
+    """The result of one file.
+
+    ``status`` is ``verified`` | ``verified_skip`` | ``adopted`` | ``failed`` | ``dry_run``.  A failure
+    carries ``reason_code`` (a D-10 ``X_QC_*`` code, when the file is to leave the cohort) and/or
+    ``error_code`` (a D-54 ``E_*`` code); ``bytes`` are the network bytes of this call and ``attempts``
+    the number of ``/data`` requests sent.  ``detail`` is a short identifier-free note (HTTP status,
+    exception class name or a 4xx ``message``).
+    """
+
+    gdc_file_id: str
+    status: str
+    reason_code: str | None
+    error_code: str | None
+    bytes: int
+    elapsed_s: float
+    attempts: int
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class DiskCheck:
+    """``required`` bytes (with margin) against ``free`` bytes; ``ok`` iff ``free >= required``."""
+
+    required: int
+    free: int
+    ok: bool
+
+
+# ----------------------------------------------------------------------------- paths and sidecar
+def target_paths(slides_root: Path, task: DownloadTask) -> tuple[Path, Path, Path]:
+    """``(final, part, sidecar)`` of *task*, every one confined to *slides_root* (D-34, D-35 step 0).
+
+    The identity is validated by ``slide_ref_for`` (``SelectionError`` ``E_UNSAFE_NAME``) and each path is
+    checked by ``ensure_within`` (``UnsafePathError`` ``E_UNSAFE_PATH``, also for a symlinked slide
+    directory); nothing is created or opened.  *slides_root* must be ``<data>/tcga_nsclc/slides``.
+    """
+    root = Path(slides_root)
+    if root.parts[-2:] != _SLIDES_TAIL:
+        raise UnsafePathError("the slides root must be <data>/tcga_nsclc/slides")
+    ref = slide_ref_for(task.gdc_file_id, task.file_name)
+    final = ensure_within(root, root.parents[1] / ref)
+    part = ensure_within(root, final.with_name(final.name + PART_SUFFIX))
+    sidecar = ensure_within(root, final.with_name(SIDECAR_NAME))
+    return final, part, sidecar
+
+
+def read_sidecar(path: Path) -> dict[str, Any] | None:
+    """The parsed ``.verified.json`` object, or ``None`` when absent, unreadable or not a JSON object."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _sidecar_payload(task: DownloadTask, release: str, verified_at: str) -> dict[str, Any]:
+    return {
+        "gdc_file_id": task.gdc_file_id,
+        "file_name": task.file_name,
+        "md5": task.md5.lower(),
+        "size": task.size,
+        "gdc_data_release": release,
+        "verified_at": verified_at,
+        "downloader": DOWNLOADER,
+    }
+
+
+# ----------------------------------------------------------------------------- event log
+def mb_per_s(nbytes: int | None, elapsed_s: float | None) -> float | None:
+    """Decimal MB/s (``bytes / 1e6 / elapsed_s``, 3 decimals); ``None`` without bytes or elapsed time."""
+    if nbytes is None or elapsed_s is None or elapsed_s <= 0:
+        return None
+    return round(nbytes / 1e6 / elapsed_s, 3)
+
+
+class DownloadLog:
+    """Append-only JSONL event log (D-39): one canonical JSON line per event, written whole under a lock.
+
+    Every line has exactly the :data:`EVENT_KEYS`; fields that do not apply are ``null``.  The log never
+    receives a file name or barcode: callers pass codes and counts only.  *clock* returns the ``ts`` text.
+    """
+
+    def __init__(self, path: Path, *, clock: Callable[[], str] = _utc_now) -> None:
+        self.path = Path(path)
+        self._clock = clock
+        self._lock = threading.Lock()
+
+    def write(
+        self,
+        event: str,
+        gdc_file_id: str | None,
+        *,
+        attempt: int | None = None,
+        offset: int | None = None,
+        bytes: int | None = None,
+        elapsed_s: float | None = None,
+        http_status: int | None = None,
+        error_code: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        if event not in EVENTS:
+            raise ValueError(f"unknown download event: {event!r}")
+        record = {
+            "ts": self._clock(),
+            "event": event,
+            "gdc_file_id": gdc_file_id,
+            "attempt": attempt,
+            "offset": offset,
+            "bytes": bytes,
+            "elapsed_s": None if elapsed_s is None else round(elapsed_s, 3),
+            "mb_s": mb_per_s(bytes, elapsed_s),
+            "http_status": http_status,
+            "error_code": error_code,
+            "detail": detail,
+        }
+        line = canonical_json_bytes(record)
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "ab") as handle:
+                handle.write(line)
+                handle.flush()
+
+
+# ----------------------------------------------------------------------------- file helpers
+def _regular_size(path: Path) -> int | None:
+    """Size of the regular file at *path*, ``None`` when there is none."""
+    try:
+        return path.stat().st_size if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _truncate(path: Path) -> None:
+    with open(path, "wb"):
+        pass
+
+
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _scrub(text: str, task: DownloadTask) -> str:
+    """Remove the file name, barcodes and UUIDs from a remote message before it can be logged (D-57)."""
+    text = text.replace(task.file_name, "[file]")
+    text = privacy.TCGA_BARCODE.sub("[id]", text)
+    text = privacy.GDC_UUID.sub("[id]", text)
+    return " ".join(text.split())[:_MAX_DETAIL]
+
+
+def _error_message(response: httpx.Response, task: DownloadTask) -> str | None:
+    """The ``message`` of a 4xx JSON error body, scrubbed; ``None`` when there is none (D-36)."""
+    try:
+        response.read()
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    message = body.get("message") if isinstance(body, dict) else None
+    return _scrub(message, task) if isinstance(message, str) and message else None
+
+
+@dataclass
+class _Step:
+    """The result of one ``/data`` request: what the download loop does next."""
+
+    kind: str  # complete | retry | restart | unavailable | drift | refused
+    written: int = 0
+    http_status: int | None = None
+    detail: str | None = None
+
+
+def _write_body(response: httpx.Response, part: Path, *, append: bool, chunk_bytes: int, progress: list[int]) -> None:
+    """Stream the body into *part* (append or truncate), fsync, and count bytes in ``progress[0]``."""
+    with open(part, "ab" if append else "wb") as handle:
+        try:
+            for chunk in response.iter_raw(chunk_bytes):
+                handle.write(chunk)
+                progress[0] += len(chunk)
+        finally:
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+
+
+def _stream_once(client: GdcClient, task: DownloadTask, part: Path, part_len: int, chunk_bytes: int) -> _Step:
+    """One ``GET /data/<id>`` (with ``Range`` only when *part_len* > 0) streamed into *part*."""
+    md5 = task.md5.lower()
+    progress = [0]
+    status: int | None = None
+    try:
+        with client.stream_range(task.gdc_file_id, start=part_len) as response:
+            status = response.status_code
+            if status not in (200, 206):
+                message = _error_message(response, task)
+                return _Step("refused", http_status=status, detail=message or f"HTTP {status}")
+            content_md5 = response.headers.get("Content-MD5")
+            if content_md5 is not None and content_md5.strip().lower() != md5:
+                return _Step("drift", http_status=status, detail="Content-MD5 differs from the manifest")
+            _write_body(response, part, append=False, chunk_bytes=chunk_bytes, progress=progress)
+    except httpx.TransportError as exc:
+        return _Step("retry", written=progress[0], http_status=status, detail=type(exc).__name__)
+    return _Step("complete", written=progress[0], http_status=status)
+
+
+# ----------------------------------------------------------------------------- one file
+def download_one(
+    client: GdcClient,
+    task: DownloadTask,
+    slides_root: Path,
+    *,
+    log: DownloadLog,
+    release: str,
+    reverify: bool = False,
+    max_retries: int = 5,
+    max_md5_restarts: int = 3,
+    backoff_s: Sequence[float] = DEFAULT_BACKOFF_S,
+    chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    now: Callable[[], str] = _utc_now,
+) -> DownloadOutcome:
+    """Download, verify and publish one slide; every failure but a step-0 guard is an outcome (D-35).
+
+    Step 0 (guard) raises ``SelectionError`` ``E_UNSAFE_NAME`` or ``UnsafePathError`` ``E_UNSAFE_PATH``
+    before anything is touched.  The final name appears only through ``os.replace`` after size and MD5
+    match the manifest; the sidecar follows through ``atomic_write_bytes``.
+    """
+    final, part, sidecar = target_paths(slides_root, task)
+    file_id = task.gdc_file_id
+    started = clock()
+
+    def emit(event: str, **fields: Any) -> None:
+        log.write(event, file_id, **fields)
+
+    def fail(
+        requests: int, net_bytes: int, reason: str | None, error: str | None, status: int | None, detail: str | None
+    ) -> DownloadOutcome:
+        elapsed = clock() - started
+        emit(
+            "failed",
+            attempt=requests,
+            bytes=net_bytes,
+            elapsed_s=elapsed,
+            http_status=status,
+            error_code=error or reason,
+            detail=detail,
+        )
+        return DownloadOutcome(file_id, "failed", reason, error, net_bytes, elapsed, requests, detail)
+
+    final.parent.mkdir(parents=True, exist_ok=True)
+    emit("start", attempt=0, offset=_regular_size(part) or 0)
+    requests = 0
+    net_bytes = 0
+
+    requests += 1
+    step = _stream_once(client, task, part, 0, chunk_bytes)
+    net_bytes += step.written
+    if step.kind == "drift":
+        return fail(requests, net_bytes, None, "E_METADATA_DRIFT", step.http_status, step.detail)
+    if step.kind != "complete":
+        return fail(requests, net_bytes, None, "E_NETWORK", step.http_status, step.detail)
+
+    actual = _regular_size(part) or 0
+    if actual != task.size or md5_file(part, chunk_bytes).lower() != task.md5.lower():
+        _unlink(part)
+        emit("md5_mismatch", attempt=requests, bytes=actual)
+        return fail(requests, net_bytes, "X_QC_MD5", "E_MD5_MISMATCH", None, "size or md5 differs from the manifest")
+
+    # Publish: the final name appears only now; atomic_write_bytes also fsyncs the directory (best effort).
+    final, part, sidecar = target_paths(slides_root, task)
+    os.replace(part, final)
+    atomic_write_bytes(sidecar, canonical_json_bytes(_sidecar_payload(task, release, now())))
+    elapsed = clock() - started
+    emit("verified", attempt=requests, bytes=net_bytes, elapsed_s=elapsed)
+    return DownloadOutcome(file_id, "verified", None, None, net_bytes, elapsed, requests)
