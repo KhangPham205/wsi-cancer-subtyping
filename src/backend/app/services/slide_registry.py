@@ -22,7 +22,7 @@ from pathlib import Path
 
 from app.errors import SlideNotFoundError
 from app.schemas.slides import SlideStatus, SlideSummary
-from wsi_ai.slide_identity import compute_slide_id
+from wsi_ai.slide_identity import compute_slide_id, public_display_name
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ class SlideRegistry:
         slide_id = self._compute_slide_id(rel)
         return SlideRecord(
             slide_id=slide_id,
-            display_name=path.stem,
+            display_name=public_display_name(rel, slide_id),
             abs_path=path.resolve(),
             file_size_bytes=st.st_size,
         )
