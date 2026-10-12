@@ -10,6 +10,8 @@ Independent of FastAPI, React, or any HTTP layer. Subpackages:
 * ``evaluation`` classification metrics
 * ``inference``  WSI-level inference pipeline
 * ``workers``    background job store + worker process
+* ``datasets``   Phase 6 TCGA-NSCLC cohort tooling, torch-free
+* ``privacy``    public-payload leak scanner, stdlib only
 
 Imported by ``src/backend/`` (API/orchestration) and ``experiments/``
 (training/evaluation) so both use one implementation. Importing this package
