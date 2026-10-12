@@ -1,0 +1,400 @@
+"""Per-slide post-download QC and the canonical ``slides_qc.csv`` writer (Phase 6, D-41..D-43).
+
+One slide in, one :class:`QcRecord` out: the MD5 check against the download sidecar, the OpenSlide
+open and property reads, the Aperio description through the one parser and the one magnification
+classifier of :mod:`wsi_ai.datasets.tiff_header` (D-16), and a tissue estimate with exactly the
+Phase 4 patch definition (D-42).  :func:`slides_qc_csv_bytes` writes the locked D-43 contract that
+Phases 7 and 8 join on ``slide_id``.
+
+Every threshold lives in :class:`QcConfig`, which has no defaults of its own: it is built from the
+same :class:`~wsi_ai.datasets.tcga_nsclc.SelectionConfig` and ``PATCH_DEFINITION`` the header stage
+reads, so the header stage and QC cannot disagree (D-30, D-41).  All thresholds are label-blind and
+identical for both classes: ``class_label``, ``site_id``, ``split`` and ``fold`` are copied from the
+input row into the record for the CSV and are never read by a decision (exclusion-bias guard).
+
+Out of scope here: pen-ink and marker filtering (CONTEXT backlog) and the manual contact-sheet
+review, whose ``X_QC_MANUAL`` code is applied by the QC CLI, not by this library.
+
+Privacy (D-57, RESEARCH C6): the record carries parsed scanner facts only.  ``qc_detail`` and the
+error fields hold short codes or exception *class names* -- never a path, a file name, an exception
+message or any text of the Aperio description (``Filename``, ``Title``, ``User``...).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import openslide
+
+from wsi_ai.datasets.cohort_io import csv_bytes, ensure_within
+from wsi_ai.datasets.download import SIDECAR_NAME, read_sidecar
+from wsi_ai.datasets.gdc import md5_file
+from wsi_ai.datasets.tcga_nsclc import PATCH_DEFINITION, Reason, SelectionConfig
+from wsi_ai.datasets.tiff_header import (
+    appmag_mpp_mismatch,
+    classify_magnification,
+    parse_aperio_description,
+)
+from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode, PatchExtractionConfig
+from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
+from wsi_ai.imaging.tissue_detection import TissueDetectionConfig, detect_tissue, read_thumbnail
+
+#: D-43 column order of ``qc/slides_qc.csv`` (also the field order of :class:`QcRecord`).
+SLIDES_QC_COLUMNS = (
+    "patient_id",
+    "slide_id",
+    "gdc_file_id",
+    "class_label",
+    "site_id",
+    "split",
+    "fold",
+    "md5_verified",
+    "open_ok",
+    "vendor",
+    "level_count",
+    "level0_width",
+    "level0_height",
+    "mpp_x",
+    "mpp_y",
+    "objective_power",
+    "app_mag",
+    "mag_class",
+    "appmag_mpp_mismatch",
+    "header_mpp_delta",
+    "scanner_id",
+    "scan_year",
+    "compression",
+    "mirax_converted",
+    "tissue_fraction",
+    "est_tissue_patches",
+    "grid_candidates",
+    "qc_status",
+    "qc_reason",
+    "qc_detail",
+)
+
+#: Short ``qc_detail`` codes of the checks that have no exception to name.
+DETAIL_SIDECAR_MISSING = "sidecar_missing"
+DETAIL_SIDECAR_MD5 = "sidecar_md5"
+DETAIL_REHASH_MD5 = "rehash_md5"
+
+
+@dataclass(frozen=True)
+class QcConfig:
+    """Every QC threshold; deliberately without defaults (D-41).  Build it with :meth:`from_selection`."""
+
+    mpp_40x: tuple[float, float]
+    mpp_20x: tuple[float, float]
+    min_tissue_patches: int
+    target_mpp: float
+    patch_size: int
+    min_tissue_fraction: float
+    mpp_tolerance: float
+    max_patch_count: int
+    thumbnail_max_dimension: int
+
+    @classmethod
+    def from_selection(cls, sel: SelectionConfig) -> QcConfig:
+        """Ranges and the tissue minimum from *sel*, the patch definition from ``PATCH_DEFINITION`` (D-30)."""
+        patch = PATCH_DEFINITION
+        return cls(
+            mpp_40x=sel.mpp_40x,
+            mpp_20x=sel.mpp_20x,
+            min_tissue_patches=sel.min_tissue_patches,
+            target_mpp=patch.target_mpp,
+            patch_size=patch.patch_px,
+            min_tissue_fraction=patch.min_tissue_fraction,
+            mpp_tolerance=patch.mpp_tolerance,
+            max_patch_count=patch.max_patch_count,
+            thumbnail_max_dimension=patch.thumbnail_max_dimension,
+        )
+
+
+@dataclass(frozen=True)
+class QcRow:
+    """What QC needs to know about one frozen-cohort slide (a row of the frame / ``selected_v1``)."""
+
+    patient_id: str
+    slide_id: str
+    slide_ref: str
+    gdc_file_id: str
+    class_label: str
+    site_id: str
+    split: str
+    fold: int | None
+    md5sum: str
+    file_size: int
+    header_mpp: float | None
+    header_mag_class: str | None
+
+
+@dataclass(frozen=True)
+class QcRecord:
+    """One ``slides_qc.csv`` row; the fields are exactly the D-43 columns in D-43 order."""
+
+    patient_id: str
+    slide_id: str
+    gdc_file_id: str
+    class_label: str
+    site_id: str
+    split: str
+    fold: int | None
+    md5_verified: bool
+    open_ok: bool | None
+    vendor: str | None
+    level_count: int | None
+    level0_width: int | None
+    level0_height: int | None
+    mpp_x: float | None
+    mpp_y: float | None
+    objective_power: int | float | None
+    app_mag: int | float | None
+    mag_class: str | None
+    appmag_mpp_mismatch: bool | None
+    header_mpp_delta: float | None
+    scanner_id: str | None
+    scan_year: int | None
+    compression: str | None
+    mirax_converted: bool | None
+    tissue_fraction: float | None
+    est_tissue_patches: int | None
+    grid_candidates: int | None
+    qc_status: str
+    qc_reason: str | None
+    qc_detail: str | None
+
+
+#: ``(tissue_fraction, est_tissue_patches, grid_candidates)``.
+TissueEstimate = tuple[float, int, int]
+
+
+def qc_path_for(data_dir: Path, row: QcRow) -> Path:
+    """The slide path of *row*: ``ensure_within(<data>/tcga_nsclc/slides, <data>/<slide_ref>)`` (D-13a, D-41).
+
+    The only way QC builds a slide path; a ``..`` or symlinked component raises ``UnsafePathError``.
+    """
+    data_dir = Path(data_dir)
+    return ensure_within(data_dir / "tcga_nsclc" / "slides", data_dir / row.slide_ref)
+
+
+def estimate_tissue(
+    osr: Any,
+    width: int,
+    height: int,
+    downsamples: list[float],
+    mpp_x: float,
+    mpp_y: float,
+    cfg: QcConfig,
+) -> TissueEstimate:
+    """Thumbnail -> tissue mask -> patch grid with the Phase 4 definition (D-42); every number is from *cfg*.
+
+    May raise ``MppOutOfToleranceError`` or ``PatchCountLimitError`` (Phase 4); :func:`qc_slide` maps them.
+    """
+    thumb = read_thumbnail(osr, cfg.thumbnail_max_dimension)
+    mask = detect_tissue(
+        thumb, width, height, TissueDetectionConfig(thumbnail_max_dimension=cfg.thumbnail_max_dimension)
+    )
+    extraction = PatchExtractionConfig(
+        output_width=cfg.patch_size,
+        output_height=cfg.patch_size,
+        resolution_mode=ExtractionResolutionMode.TARGET_MPP,
+        target_mpp_x=cfg.target_mpp,
+        target_mpp_y=cfg.target_mpp,
+        min_tissue_fraction=cfg.min_tissue_fraction,
+        max_patch_count=cfg.max_patch_count,
+        mpp_tolerance=cfg.mpp_tolerance,
+    )
+    grid = generate_patch_grid(
+        PatchGridConfig(extraction=extraction),
+        width,
+        height,
+        downsamples,
+        slide_mpp_x=mpp_x,
+        slide_mpp_y=mpp_y,
+        tissue_mask=mask,
+    )
+    return float(mask.tissue_fraction), int(grid.accepted_count), int(grid.total_candidates)
+
+
+# --------------------------------------------------------------------------- helpers
+def _number(text: object) -> int | float | None:
+    """A finite number from an OpenSlide property string (``int`` when integral), else None."""
+    if not isinstance(text, str):
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    return int(value) if value == int(value) else value
+
+
+def _mpp(text: object) -> float | None:
+    """A finite, positive microns-per-pixel value from a property string, else None."""
+    value = _number(text)
+    if value is None or value <= 0:
+        return None
+    return float(value)
+
+
+def _sidecar_vouches(sidecar: dict[str, Any] | None, row: QcRow) -> str | None:
+    """None when the sidecar vouches for *row*, else the ``qc_detail`` code of the first problem."""
+    if sidecar is None:
+        return DETAIL_SIDECAR_MISSING
+    md5 = sidecar.get("md5")
+    size = sidecar.get("size")
+    if (
+        sidecar.get("gdc_file_id") == row.gdc_file_id
+        and isinstance(md5, str)
+        and md5.lower() == row.md5sum.lower()
+        and isinstance(size, int)
+        and not isinstance(size, bool)
+        and size == row.file_size
+    ):
+        return None
+    return DETAIL_SIDECAR_MD5
+
+
+def _read_vouching_sidecar(path: Path) -> dict[str, Any] | None:
+    sidecar_path = path.with_name(SIDECAR_NAME)
+    if sidecar_path.is_symlink():
+        return None
+    return read_sidecar(sidecar_path)
+
+
+class _Failure(Exception):
+    """Internal control flow: the first failing check (never leaves :func:`qc_slide`)."""
+
+    def __init__(self, reason: Reason, detail: str | None) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+        self.detail = detail
+
+
+def _record(row: QcRow, fields: dict[str, Any], failure: _Failure | None) -> QcRecord:
+    values: dict[str, Any] = {
+        "patient_id": row.patient_id,
+        "slide_id": row.slide_id,
+        "gdc_file_id": row.gdc_file_id,
+        "class_label": row.class_label,
+        "site_id": row.site_id,
+        "split": row.split,
+        "fold": row.fold,
+        **fields,
+        "qc_status": "pass" if failure is None else "fail",
+        "qc_reason": None if failure is None else failure.reason.value,
+        "qc_detail": None if failure is None else failure.detail,
+    }
+    return QcRecord(**{column: values.get(column) for column in SLIDES_QC_COLUMNS})
+
+
+# --------------------------------------------------------------------------- the QC of one slide
+def qc_slide(
+    path: Path,
+    row: QcRow,
+    cfg: QcConfig,
+    *,
+    open_slide: Callable[[str], Any] = openslide.OpenSlide,
+    rehash: bool = False,
+    estimate: Callable[..., TissueEstimate] = estimate_tissue,
+) -> QcRecord:
+    """QC one downloaded slide into one :class:`QcRecord` (D-41).
+
+    *path* must come from :func:`qc_path_for`.  The MD5 comes from the download sidecar (or from a
+    fresh ``md5_file`` with ``rehash=True``); OpenSlide supplies the properties, the Aperio
+    description is parsed with ``tiff_header.parse_aperio_description`` and the magnification class
+    comes from ``tiff_header.classify_magnification`` with the *cfg* ranges.
+    """
+    path = Path(path)
+    fields: dict[str, Any] = {"md5_verified": False}
+    try:
+        _check_md5(path, row, rehash, fields)
+        osr = _open(open_slide, path, fields)
+        try:
+            _read_properties(osr, row, cfg, fields)
+            _estimate(osr, cfg, fields, estimate)
+        except (openslide.OpenSlideError, OSError) as exc:
+            fields["open_ok"] = False
+            raise _Failure(Reason.X_QC_OPEN, type(exc).__name__) from exc
+        finally:
+            osr.close()
+    except _Failure as failure:
+        return _record(row, fields, failure)
+    return _record(row, fields, None)
+
+
+def _check_md5(path: Path, row: QcRow, rehash: bool, fields: dict[str, Any]) -> None:
+    if rehash:
+        try:
+            actual = md5_file(path)
+        except OSError as exc:
+            raise _Failure(Reason.X_QC_OPEN, type(exc).__name__) from exc
+        if actual.lower() != row.md5sum.lower():
+            raise _Failure(Reason.X_QC_MD5, DETAIL_REHASH_MD5)
+    else:
+        problem = _sidecar_vouches(_read_vouching_sidecar(path), row)
+        if problem is not None:
+            raise _Failure(Reason.X_QC_MD5, problem)
+    fields["md5_verified"] = True
+
+
+def _open(open_slide: Callable[[str], Any], path: Path, fields: dict[str, Any]) -> Any:
+    try:
+        osr = open_slide(str(path))
+    except (openslide.OpenSlideError, OSError) as exc:
+        fields["open_ok"] = False
+        raise _Failure(Reason.X_QC_OPEN, type(exc).__name__) from exc
+    fields["open_ok"] = True
+    return osr
+
+
+def _read_properties(osr: Any, row: QcRow, cfg: QcConfig, fields: dict[str, Any]) -> None:
+    props = osr.properties
+    width, height = osr.dimensions
+    mpp_x = _mpp(props.get(openslide.PROPERTY_NAME_MPP_X))
+    mpp_y = _mpp(props.get(openslide.PROPERTY_NAME_MPP_Y))
+    aperio = parse_aperio_description(props.get("tiff.ImageDescription"))
+    app_mag = aperio.app_mag if aperio.app_mag is not None else _number(props.get("aperio.AppMag"))
+    mag_class = classify_magnification(mpp_x, mpp_40x=cfg.mpp_40x, mpp_20x=cfg.mpp_20x)
+    fields.update(
+        vendor=props.get("openslide.vendor"),
+        level_count=int(osr.level_count),
+        level0_width=int(width),
+        level0_height=int(height),
+        mpp_x=mpp_x,
+        mpp_y=mpp_y,
+        objective_power=_number(props.get("openslide.objective-power")),
+        app_mag=app_mag,
+        mag_class=mag_class,
+        appmag_mpp_mismatch=appmag_mpp_mismatch(app_mag, mag_class),
+        header_mpp_delta=None if mpp_x is None or row.header_mpp is None else mpp_x - row.header_mpp,
+        scanner_id=aperio.scanscope_id,
+        scan_year=aperio.scan_year,
+        compression=aperio.compression,
+        mirax_converted=aperio.mirax_converted,
+    )
+
+
+def _estimate(osr: Any, cfg: QcConfig, fields: dict[str, Any], estimate: Callable[..., TissueEstimate]) -> None:
+    tissue_fraction, est_patches, candidates = estimate(
+        osr,
+        fields["level0_width"],
+        fields["level0_height"],
+        [float(d) for d in osr.level_downsamples],
+        fields["mpp_x"],
+        fields["mpp_y"],
+        cfg,
+    )
+    fields.update(tissue_fraction=tissue_fraction, est_tissue_patches=est_patches, grid_candidates=candidates)
+
+
+# --------------------------------------------------------------------------- slides_qc.csv
+def slides_qc_csv_bytes(records: Iterable[QcRecord]) -> bytes:
+    """The canonical D-43 CSV: D-43 columns, rows sorted by ``patient_id`` (then ``slide_id``), no timestamps."""
+    ordered = sorted(records, key=lambda r: (r.patient_id, r.slide_id))
+    return csv_bytes(SLIDES_QC_COLUMNS, [[getattr(r, column) for column in SLIDES_QC_COLUMNS] for r in ordered])
