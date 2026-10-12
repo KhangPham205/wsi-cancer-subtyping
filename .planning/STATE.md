@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-09-PLAN.md
-last_updated: "2026-10-12T15:34:15.387Z"
+stopped_at: Completed 06-03-PLAN.md
+last_updated: "2026-10-12T15:50:58.941Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 080f5b504909127225e7be3bf3fcd84a37794942
+state_head: 1ccd9e2284f1a8bf39eae074b0b2ea90d5690516
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 29
+  completed_plans: 30
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 9 of 22
+Plan: 10 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -84,6 +84,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P02 | 14 min | 3 tasks | 2 files |
 | Phase 06 P08 | 19 min | 3 tasks | 2 files |
 | Phase 06 P09 | 14 min | 3 tasks | 3 files |
+| Phase 06 P03 | 9 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -142,6 +143,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-08: build_frame raises E_METADATA_INCONSISTENT on repeated file/case ids or a case-less annotation and E_UNKNOWN_ANNOTATION_CATEGORY before any row; md5 (32 hex) and integer size are required, else X_META_INCOMPLETE — One exclusion row per file needs unique ids; unknown annotation categories are never decided silently (D-11); the downloader needs md5 and size
 - [Phase 06]: 06-09: tiff_header walk uses four budgeted reads (prefix, IFD count, entries, description); budget is checked before each read is issued — Caps of 4 reads / 64 KiB hold with room to spare; merging count and entries was not needed
 - [Phase 06]: 06-09: header_record takes mpp_40x/mpp_20x as required keyword arguments; ScanScope ID kept only if it matches a scanner-id pattern — Callers cannot classify with ranges other than their SelectionConfig; free-text description fields must not leak into committed records (C6)
+- [Phase 06]: 06-03: QC sidecar vouches for a row only when gdc_file_id, md5 and integer size all match; rehash=True replaces the sidecar check; tissue_fraction/est_tissue_patches/grid_candidates stay None when the Phase 4 tolerance or cap error aborts the estimate — Sidecar is the md5_verified source (D-41); the estimate is atomic so no partial numbers exist to record
+- [Phase 06]: 06-03: QC tests build their own textured/white Aperio TIFF (write_aperio_tiff); aperio_fixtures.make_aperio_tiff noise reads as background (tissue_fraction 0.066, 0 patches) — Synthetic noise averages to gray in the thumbnail; 06-09's fixture file is outside this plan so it was not edited
 
 ### Pending Todos
 
@@ -177,9 +180,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-09-PLAN.md
+**Stopped at:** Completed 06-03-PLAN.md
 
-Last session: 2026-10-12T15:34:15.333Z
+Last session: 2026-10-12T15:50:58.887Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
