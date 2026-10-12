@@ -23,6 +23,7 @@ Library messages carry counts and category strings, never barcodes, GDC ids or f
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import re
 from collections import Counter
@@ -1185,8 +1186,56 @@ def draw_selection(
     selected and reserve rows, the exclusions of every stage, the per-site / partition / fold counts and the
     recorded ``magnification_policy``; :func:`assert_selection_invariants` has already passed.
     """
-    applied = "40x_only" if cfg.mag_policy == "40x_only" else "balance"
-    return _draw(frame, headers, cfg, applied, balance_feasible=None, fallback_reason=None)
+    if cfg.mag_policy in ("balance", "40x_only"):
+        return _draw(
+            frame,
+            headers,
+            cfg,
+            cfg.mag_policy,
+            balance_feasible=True if cfg.mag_policy == "balance" else None,
+            fallback_reason=None,
+        )
+    try:  # auto: balance if feasible, else 40x_only (D-19)
+        return _draw(frame, headers, cfg, "balance", balance_feasible=True, fallback_reason=None)
+    except SelectionError as exc:
+        if exc.code not in _BALANCE_FALLBACK_CODES:
+            raise
+        return _draw(frame, headers, cfg, "40x_only", balance_feasible=False, fallback_reason=exc.code)
+
+
+def simulate_policies(
+    frame: Frame,
+    headers: Mapping[str, Mapping[str, Any]] | Iterable[Mapping[str, Any]],
+    cfg: SelectionConfig,
+) -> dict[str, dict[str, Any]]:
+    """Read-only input for the Q-B checkpoint: the outcome of ``balance`` and of ``40x_only`` on *headers*.
+
+    Each entry is ``{pairs, pairs_20x, per_site_pairs, test_reachable: True}`` or ``{error: code}`` when that
+    draw raises a selection error.  ``E_HEADERS_MISSING`` is a precondition and propagates.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for policy in ("balance", "40x_only"):
+        try:
+            result = _draw(
+                frame,
+                headers,
+                dataclasses.replace(cfg, mag_policy=policy),
+                policy,
+                balance_feasible=None,
+                fallback_reason=None,
+            )
+        except SelectionError as exc:
+            if exc.code == "E_HEADERS_MISSING":
+                raise
+            out[policy] = {"error": exc.code}
+            continue
+        out[policy] = {
+            "pairs": result.counts["pairs"],
+            "pairs_20x": result.magnification_policy["pairs_20x"],
+            "per_site_pairs": {site: info["pairs"] for site, info in result.per_site.items()},
+            "test_reachable": True,
+        }
+    return out
 
 
 # --------------------------------------------------------------------------- invariants (D-26)
@@ -1352,4 +1401,5 @@ __all__ = [
     "draw_selection",
     "hash_rank",
     "resolve_slide_submitter",
+    "simulate_policies",
 ]
