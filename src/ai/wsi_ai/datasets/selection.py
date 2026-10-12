@@ -35,7 +35,7 @@ from wsi_ai.datasets.errors import SelectionError, SelectionInvariantError
 from wsi_ai.datasets.institutions import canonical_key, resolve_institutions, site_slug
 from wsi_ai.datasets.tcga_nsclc import Reason, SelectionConfig
 from wsi_ai.datasets.tiff_header import classify_magnification
-from wsi_ai.slide_identity import compute_slide_id
+from wsi_ai.slide_identity import SLIDE_ID_PATTERN, compute_slide_id
 
 #: ``manifest/frame_v1.csv`` columns (D-13 order first, then the columns the selection manifest copies).
 FRAME_COLUMNS = (
@@ -902,7 +902,7 @@ def _allocate(site_units: Mapping[str, Mapping[str, int]], cap: int, target: int
         order = sorted(alloc, key=lambda site: (-_site_pairs(alloc, site), site))
         trimmable = next((site for site in order if _site_pairs(alloc, site) > 1), None)
         if trimmable is None:
-            raise SelectionError("E_FRAME_TOO_SMALL", "the pool cannot be trimmed to the target")
+            raise SelectionError("E_FRAME_TOO_SMALL", "target below one pair per dual-class site")
         mag = min((m for m, n in alloc[trimmable].items() if n > 0), key=lambda m: (-alloc[trimmable][m], _TRIM_ORDER[m]))
         alloc[trimmable][mag] -= 1
         total -= 1
@@ -1202,9 +1202,92 @@ def _unbalanced(rows: Iterable[SelectionRow], key: Any) -> tuple[int, int]:
     return sum(1 for n in groups.values() if n["LUAD"] != n["LUSC"]), len(groups)
 
 
+def _check_identity_and_fields(rows: tuple[SelectionRow, ...]) -> None:
+    """md5, file size, safe file identity and the ``slide_id`` derivation of every selected / reserve row."""
+    bad_md5 = sum(1 for row in rows if not (isinstance(row.md5sum, str) and _MD5_HEX.fullmatch(row.md5sum)))
+    if bad_md5:
+        _fail(f"{bad_md5} rows have a malformed md5sum (32 lowercase hex characters required)")
+    bad_size = sum(
+        1 for row in rows if not (isinstance(row.file_size, int) and not isinstance(row.file_size, bool) and row.file_size > 0)
+    )
+    if bad_size:
+        _fail(f"{bad_size} rows have a file size that is not a positive integer")
+    unsafe = 0
+    slide_ids: Counter[str] = Counter()
+    for row in rows:
+        try:
+            tcga_nsclc.validate_file_identity(row.gdc_file_id, row.file_name)
+        except SelectionError:
+            unsafe += 1
+            continue
+        slide_id = compute_slide_id(tcga_nsclc.slide_ref_for(row.gdc_file_id, row.file_name))
+        if SLIDE_ID_PATTERN.fullmatch(slide_id) is None:
+            _fail("a slide_id does not match the registry pattern")
+        slide_ids[slide_id] += 1
+    if unsafe:
+        _fail(f"{unsafe} rows fail the file identity check (D-13a)")
+    if any(n > 1 for n in slide_ids.values()):
+        _fail(f"{sum(n - 1 for n in slide_ids.values() if n > 1)} slide_id values are shared by several rows")
+
+
+def _check_exclusion_rows(result: SelectionResult) -> None:
+    """Every excluded file has exactly one exclusion row and is not drawn; every frame file is eligible xor excluded."""
+    ids = [e.gdc_file_id for e in result.exclusions]
+    repeated = len(ids) - len(set(ids))
+    if repeated:
+        _fail(f"{repeated} excluded files have more than one exclusion row")
+    excluded = set(ids)
+    drawn = {row.gdc_file_id for row in (*result.selected, *result.reserve)}
+    if drawn & excluded:
+        _fail(f"{len(drawn & excluded)} selected or reserve rows are files that were excluded")
+    eligible = {h.row.gdc_file_id for h in result.eligible}
+    if eligible & excluded:
+        _fail(f"{len(eligible & excluded)} files are both eligible and excluded")
+    frame_files = {row.gdc_file_id for row in result.frame.rows}
+    lost = frame_files - eligible - excluded
+    if lost:
+        _fail(f"{len(lost)} frame files are neither eligible nor excluded (no exclusion row)")
+    if drawn - eligible:
+        _fail(f"{len(drawn - eligible)} selected or reserve rows are outside the eligible pool")
+    missing = {e.gdc_file_id for e in result.frame.exclusions} - excluded
+    if missing:
+        _fail(f"{len(missing)} frame exclusion rows are missing from the result")
+
+
+def _check_partitions(result: SelectionResult) -> None:
+    """The split / fold columns agree, and no site is in the test and the dev partition or in two folds."""
+    n_folds = result.config.n_folds
+    rows = (*result.selected, *result.reserve)
+    inconsistent = 0
+    for row in rows:
+        if row.split == "test":
+            inconsistent += row.fold is not None
+        elif isinstance(row.fold, int) and not isinstance(row.fold, bool) and 0 <= row.fold < n_folds:
+            inconsistent += row.split != ("val" if row.fold == 0 else "train")
+        else:
+            inconsistent += 1
+    if inconsistent:
+        _fail(f"{inconsistent} rows have a split that does not match their fold (test: no fold; val = fold 0)")
+    in_test = {row.site_id for row in rows if row.split == "test"}
+    in_dev = {row.site_id for row in rows if row.split != "test"}
+    if in_test & in_dev:
+        _fail(f"{len(in_test & in_dev)} sites appear in both the test and the dev partition")
+    folds_of: dict[str, set[Any]] = {}
+    for row in rows:
+        if row.split != "test":
+            folds_of.setdefault(row.site_id, set()).add(row.fold)
+    spanning = [site for site, folds in folds_of.items() if len(folds) > 1]
+    if spanning:
+        _fail(f"{len(spanning)} sites span more than one fold")
+
+
 def assert_selection_invariants(result: SelectionResult) -> None:
     """Raise :class:`SelectionInvariantError` (``E_INVARIANT``) when *result* breaks a D-26 rule.
 
+    Checked: one row and one slide per patient; selection and reserve disjoint; md5, file size, safe file
+    identity and ``slide_id`` derivation of every row; one exclusion row per excluded file; split/fold columns;
+    no site in test and dev or in two folds; LUAD == LUSC per partition, fold and site (and per (site,
+    magnification) unit under ``balance``); totals equal to the target unless ``X_BALANCE_DROP`` rows exist.
     Messages name the violated rule and counts only, never patient or file identifiers.
     """
     cfg = result.config
@@ -1218,22 +1301,14 @@ def assert_selection_invariants(result: SelectionResult) -> None:
         files = [row.gdc_file_id for row in rows]
         if len(set(files)) != len(files):
             _fail(f"{name} has {len(files) - len(set(files))} repeated slides (one slide per patient)")
+    overlap = {row.patient_id for row in selected} & {row.patient_id for row in result.reserve}
+    overlap_files = {row.gdc_file_id for row in selected} & {row.gdc_file_id for row in result.reserve}
+    if overlap or overlap_files:
+        _fail(f"selection and reserve overlap in {max(len(overlap), len(overlap_files))} patients")
 
-    in_test: set[str] = set()
-    in_dev: set[str] = set()
-    folds_of: dict[str, set[Any]] = {}
-    for row in (*selected, *result.reserve):
-        if row.split == "test":
-            in_test.add(row.site_id)
-        else:
-            in_dev.add(row.site_id)
-            folds_of.setdefault(row.site_id, set()).add(row.fold)
-    shared = in_test & in_dev
-    if shared:
-        _fail(f"{len(shared)} sites appear in both the test and the dev partition")
-    spanning = [site for site, folds in folds_of.items() if len(folds) > 1]
-    if spanning:
-        _fail(f"{len(spanning)} sites span more than one fold")
+    _check_identity_and_fields((*selected, *result.reserve))
+    _check_exclusion_rows(result)
+    _check_partitions(result)
 
     checks = (
         ("partitions", lambda row: row.split),
