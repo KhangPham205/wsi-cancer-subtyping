@@ -69,14 +69,17 @@ Requirement-level map. Plan and wave columns are bound to the 22 PLAN.md files (
 
 ## Wave 0 Requirements
 
-- [ ] `src/ai/tests/gdc_fixtures.py` — synthetic metadata: multi-slide samples (incl. DX1 + DX10), swapped TSS codes, real-shaped annotation categories, a `Redaction` annotation, unsafe `file_name` / `file_id` rows, an OICR-style alias pair, a > 48-char institution name, a 20x and a MIRAX / J2K header record, and a deliberately unsorted manifest TSV
-- [ ] `src/ai/tests/fake_gdc_server.py` (recommended location; `experiments/tests/` is the alternative, Open Question 2) — Range / 416 / 200 / 429 / 5xx / reset / HEAD-400 behaviours
-- [ ] `src/ai/tests/fixtures/committed_artifact_shapes.py` (no `fixtures` module clash today: `importlib.util.find_spec("fixtures")` is `None`)
-- [ ] `experiments/tests/conftest.py` (exists) — modified to add `src/ai/tests` to `sys.path`
-- [ ] shared helper building synthetic Aperio TIFFs (Pattern 7) for the header and QC tests
-- [ ] 06-01 test files: `src/ai/tests/{test_datasets_gdc,test_datasets_selection,test_datasets_institutions,test_datasets_label_csv_loaders,test_privacy,test_slide_display_name,test_datasets_torch_free}.py`; `src/backend/tests/test_tcga_redaction.py`; `experiments/tests/test_tcga_nsclc_selection_cli.py`
-- [ ] 06-02 test files: `src/ai/tests/{test_datasets_tiff_header,test_datasets_download}.py`; `src/backend/tests/test_cohort_file_discovery.py`; `experiments/tests/test_tcga_nsclc_download_cli.py`
-- [ ] 06-03 test files: `src/ai/tests/{test_datasets_qc,test_datasets_replacement,test_datasets_docs}.py`; `experiments/tests/test_tcga_nsclc_qc_cli.py`
+- [ ] `src/ai/tests/gdc_fixtures.py` (06-04; extended by 06-08, 06-10) — synthetic metadata: multi-slide samples (incl. DX1 + DX10), swapped TSS codes, real-shaped annotation categories, a `Redaction` annotation, unsafe `file_name` / `file_id` rows, an OICR-style alias pair, a > 48-char institution name, a 20x and a MIRAX / J2K header record, and a deliberately unsorted manifest TSV
+- [ ] `src/ai/tests/fake_gdc_server.py` (06-04; recommended location, `experiments/tests/` is the alternative, Open Question 2) — Range / 416 / 200 / 429 / 5xx / reset / HEAD-400 behaviours
+- [ ] `src/ai/tests/fixtures/committed_artifact_shapes.py` (06-05; no `fixtures` module clash today: `importlib.util.find_spec("fixtures")` is `None`)
+- [ ] `experiments/tests/conftest.py` (exists; 06-04) — modified to add `src/ai/tests` to `sys.path`
+- [ ] `src/ai/tests/aperio_fixtures.py` (06-09) — shared helper building synthetic Aperio TIFFs (Pattern 7) for the header and QC tests
+- [ ] wave 1 (06-01): `src/ai/tests/{test_privacy,test_slide_display_name,test_datasets_errors,test_datasets_torch_free}.py`, `src/backend/tests/test_tcga_redaction.py` (06-05 extends `test_privacy.py`)
+- [ ] wave 2 (06-06): `src/ai/tests/{test_datasets_gdc,test_datasets_institutions}.py` (06-16 extends `test_datasets_institutions.py`)
+- [ ] wave 3: `src/ai/tests/test_datasets_selection.py` (06-08; extended by 06-10, 06-11, 06-16), `src/ai/tests/test_datasets_tiff_header.py` (06-09; extended by 06-14), `src/ai/tests/test_datasets_download.py` (06-02; extended by 06-17)
+- [ ] wave 4–5: `src/ai/tests/test_datasets_qc.py` (06-03; extended by 06-12, 06-19), `src/ai/tests/test_datasets_label_csv_loaders.py` (06-11)
+- [ ] wave 6–7: `experiments/tests/test_tcga_nsclc_selection_cli.py` (06-13; extended by 06-15), `src/ai/tests/test_datasets_replacement.py` (06-15), `experiments/tests/test_tcga_nsclc_download_cli.py` and `src/backend/tests/test_cohort_file_discovery.py` (06-17)
+- [ ] wave 8–9: `experiments/tests/test_tcga_nsclc_qc_cli.py` (06-19), `src/ai/tests/test_datasets_docs.py` (06-20)
 - [x] No framework install needed — pytest 9.1.1 and all phase packages are already installed
 
 ---
