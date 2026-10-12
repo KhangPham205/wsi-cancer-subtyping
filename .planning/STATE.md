@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-04-PLAN.md
-last_updated: "2026-10-12T13:53:10.770Z"
+stopped_at: Completed 06-05-PLAN.md
+last_updated: "2026-10-12T14:11:54.152Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 0c0a8e852ed16c9d35baf1f150ba2f4a6c0642b5
+state_head: 36b374f5ba45459b82a381d2c2e18bcddaee46c3
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 23
+  completed_plans: 24
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 3 of 22
+Plan: 4 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -78,6 +78,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 05 P17 | 25 min | 3 tasks | 7 files |
 | Phase 06 P01 | 29 min | 3 tasks | 12 files |
 | Phase 06 P04 | 16 min | 3 tasks | 5 files |
+| Phase 06 P05 | 14 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -124,6 +125,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-01: DATA-06 stays Partial at Phase 6 exit; Phase 10 About-data and Phase 15 PDF complete it — Amended DATA-06 wording (R-28/R-39)
 - [Phase 06]: 06-04: synthetic GDC traps keyed by gdc_file_id with expected['by_trap'] outcomes; unknown annotation category is a run-level E_UNKNOWN_ANNOTATION_CATEGORY, not a D-10 file code — later plans cite trap names instead of recomputing outcomes; a stable single source of truth in the generator
 - [Phase 06]: 06-04: fake GDC /data answers non-bytes=N-/a-b Range headers as a plain 200; dx_tie keeps the smaller file_name with the larger file id — mirrors GDC ignoring unsupported ranges; prevents a smallest-id implementation passing by accident
+- [Phase 06]: 06-05: committed JSON cites git-ignored artifacts only via artifact_ref {artifact, sha256}; registry shapes follow their documented schemas (pat_ registry-legality tested by injection); scanner gap spikelib vs wsi_ai.privacy recorded as a tested table for the 06-20 ADR — R-43 / XR-09: one module, two named profiles; a writer never weakens its check
 
 ### Pending Todos
 
@@ -159,9 +161,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-04-PLAN.md
+**Stopped at:** Completed 06-05-PLAN.md
 
-Last session: 2026-10-12T13:53:10.721Z
+Last session: 2026-10-12T14:11:54.102Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
