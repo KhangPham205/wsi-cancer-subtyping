@@ -55,7 +55,7 @@ PATH_LIKE = re.compile(
     rf"""
     (?:^|(?<=[\s"'(=,;]))/(?!api/){_SEG}(?:/{_SEG})+           # absolute POSIX root, >= 2 segments
   | (?<![A-Za-z0-9])[A-Za-z]:[\\/]                               # Windows drive root (not the s:/ of https://)
-  | (?:^|(?<=[\s"'(=,;]))\\\\[^\s\\/]+\\                         # UNC share \\host\
+  | (?:^|(?<=[\s"'(=,;]))\\\\[^\s\\/]+\\                         # UNC share (a comment must not end in a backslash)
   | (?:^|(?<=[\s"'(=,;]))~/                                      # home
   | (?:^|(?<=[\s"'(=,;]))(?:data|tcga_nsclc)/                    # repo data roots
   | [A-Za-z0-9._~@%+-]\.(?:svs|csv|h5|pt|safetensors)(?![A-Za-z0-9])  # slide / table / tensor file names
