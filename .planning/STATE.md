@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-01-PLAN.md
-last_updated: "2026-10-12T13:29:55.996Z"
+stopped_at: Completed 06-04-PLAN.md
+last_updated: "2026-10-12T13:53:10.770Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: d29d953f5b03c8847a35c3b7e2f3e3e06d72bcc7
+state_head: 0c0a8e852ed16c9d35baf1f150ba2f4a6c0642b5
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 22
+  completed_plans: 23
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 2 of 22
+Plan: 3 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -77,6 +77,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 05 P16 | 3 min | 3 tasks | 1 files |
 | Phase 05 P17 | 25 min | 3 tasks | 7 files |
 | Phase 06 P01 | 29 min | 3 tasks | 12 files |
+| Phase 06 P04 | 16 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -121,6 +122,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-01: privacy.py pattern names are a stability contract (Phase 13 hashes it); changes must be additive — Consumed by Phases 7, 10, 13, 14, 15, 16
 - [Phase 06]: 06-01: barcode beats UUID in public_display_name; GET routes are enumerated from app.openapi() (16 paths), never app.routes — RESEARCH C3: routers under /api are not flattened in app.routes
 - [Phase 06]: 06-01: DATA-06 stays Partial at Phase 6 exit; Phase 10 About-data and Phase 15 PDF complete it — Amended DATA-06 wording (R-28/R-39)
+- [Phase 06]: 06-04: synthetic GDC traps keyed by gdc_file_id with expected['by_trap'] outcomes; unknown annotation category is a run-level E_UNKNOWN_ANNOTATION_CATEGORY, not a D-10 file code — later plans cite trap names instead of recomputing outcomes; a stable single source of truth in the generator
+- [Phase 06]: 06-04: fake GDC /data answers non-bytes=N-/a-b Range headers as a plain 200; dx_tie keeps the smaller file_name with the larger file id — mirrors GDC ignoring unsupported ranges; prevents a smallest-id implementation passing by accident
 
 ### Pending Todos
 
@@ -156,9 +159,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-01-PLAN.md
+**Stopped at:** Completed 06-04-PLAN.md
 
-Last session: 2026-10-12T13:29:55.938Z
+Last session: 2026-10-12T13:53:10.721Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
