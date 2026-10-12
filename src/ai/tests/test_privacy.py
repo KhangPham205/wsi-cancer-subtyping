@@ -11,8 +11,15 @@ import copy
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from fixtures.committed_artifact_shapes import PHASE7_PILOT
-
+from fixtures.committed_artifact_shapes import (
+    PHASE4_SPIKE,
+    PHASE7_COHORT_EXTRACTIONS,
+    PHASE7_PILOT,
+    PHASE8_BENCH_CMU1,
+    PHASE8_BENCH_IDS_SIDECAR,
+    PHASE8_BENCH_TCGA40X,
+    PHASE8_COHORT_FEATURES,
+)
 from wsi_ai import privacy
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.privacy import (
@@ -271,11 +278,50 @@ def test_artifact_ref_validates_name_and_sha() -> None:
     assert "secret" not in str(exc_info.value)
 
 
-COMMITTED_SHAPES = {"PHASE7_PILOT": PHASE7_PILOT}
+COMMITTED_SHAPES = {
+    "PHASE7_PILOT": PHASE7_PILOT,
+    "PHASE8_BENCH_CMU1": PHASE8_BENCH_CMU1,
+    "PHASE8_BENCH_TCGA40X": PHASE8_BENCH_TCGA40X,
+    "PHASE4_SPIKE": PHASE4_SPIKE,
+}
+REGISTRY_SHAPES = {
+    "PHASE7_COHORT_EXTRACTIONS": PHASE7_COHORT_EXTRACTIONS,
+    "PHASE8_COHORT_FEATURES": PHASE8_COHORT_FEATURES,
+    "PHASE8_BENCH_IDS_SIDECAR": PHASE8_BENCH_IDS_SIDECAR,
+}
 
-#: (id, pointer suffix under the shape's injection root, value, expected kind)
+#: Where each shape's injected field lands ("" = top level of the document).
+INJECTION_ROOT = {
+    "PHASE7_PILOT": "/rows/pilot_01",
+    "PHASE8_BENCH_CMU1": "",
+    "PHASE8_BENCH_TCGA40X": "",
+    "PHASE4_SPIKE": "/results/roles/A_j2k",
+    "PHASE7_COHORT_EXTRACTIONS": "",
+    "PHASE8_COHORT_FEATURES": "",
+    "PHASE8_BENCH_IDS_SIDECAR": "",
+}
+
+HEX16 = "0123456789abcdef"
+SVS_NAME = f"{BARCODE}-01Z-00-DX1.{UUID}.svs"
+SPLIT_PATH = "data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json"
+RUNS_PATH = "experiments/runs/tcga_nsclc_prepare_resnet_v1/prepare_report.json"
+
+#: id -> (field, value, expected set of kinds).  Every pointer must start with the field.
 INJECTIONS = {
-    "slide_id": ("slide_id", SLIDE_ID, "INTERNAL_ID"),
+    "slide_id": ("slide_id", f"slide_{HEX16}", {"INTERNAL_ID"}),
+    "extraction_id": ("extraction_id", f"ext_{HEX16}", {"INTERNAL_ID"}),
+    "feature_ids": ("feature_ids", {"resnet50_trunc_imagenet": f"feat_{HEX16}"}, {"INTERNAL_ID"}),
+    "inference_id": ("inference_id", f"inf_{HEX16}", {"INTERNAL_ID"}),
+    "job_id": ("job_id", f"job_{HEX16}", {"INTERNAL_ID"}),
+    "patient_key": ("patient_key", f"pat_{HEX16}", {"PATIENT_KEY"}),
+    "barcode": ("participant", BARCODE, {"TCGA_BARCODE"}),
+    "uuid": ("file_uuid", UUID, {"GDC_UUID"}),
+    "svs_name": ("file_name", SVS_NAME, {"TCGA_BARCODE", "GDC_UUID", "PATH_LIKE"}),
+    "split_path": ("split_path", SPLIT_PATH, {"PATH_LIKE"}),
+    "runs_path": ("report_path", RUNS_PATH, {"PATH_LIKE"}),
+    "ref_path_name": ("bad_ref", {"artifact": "data/splits/x.json", "sha256": SHA}, {"ARTIFACT_REF", "PATH_LIKE"}),
+    "ref_short_sha": ("bad_ref", {"artifact": "cv_split_v1", "sha256": "abc"}, {"ARTIFACT_REF"}),
+    "ref_extra_key": ("bad_ref", {"artifact": "cv_split_v1", "sha256": SHA, "path": "x"}, {"ARTIFACT_REF"}),
 }
 
 
@@ -291,13 +337,73 @@ def test_committed_json_allowed_shapes_pass(shape_name: str) -> None:
 @pytest.mark.parametrize("shape_name", sorted(COMMITTED_SHAPES))
 def test_committed_json_rejects_ids_and_identifiers(shape_name: str, injection: str) -> None:
     field, value, expected = INJECTIONS[injection]
-    root = "/rows/pilot_01" if shape_name == "PHASE7_PILOT" else ""
+    root = INJECTION_ROOT[shape_name]
     leaky = inject(COMMITTED_SHAPES[shape_name], f"{root}/{field}", value)
     findings = scan_committed_json(leaky)
-    assert expected in {f.kind for f in findings}
-    assert any(f.pointer.startswith(f"{root}/{field}") for f in findings)
-    assert all(f.pointer.startswith(f"{root}/{field}") for f in findings)
+    assert {f.kind for f in findings} == expected
+    assert all(f.pointer.startswith(f"{root}/{field}") for f in findings), findings
     with pytest.raises(PrivacyLeakError) as exc_info:
         assert_committed_json_clean(leaky)
     assert exc_info.value.findings == findings
-    assert SLIDE_ID not in str(exc_info.value)
+    rendered = str(exc_info.value) + repr(findings)
+    for secret in (f"slide_{HEX16}", f"ext_{HEX16}", f"pat_{HEX16}", BARCODE, UUID, "tcga_nsclc_luad_lusc"):
+        assert secret not in rendered
+
+
+def test_committed_rejection_matrix_is_large_enough() -> None:
+    assert len(COMMITTED_SHAPES) * len(INJECTIONS) >= 40
+
+
+def test_committed_json_leaky_key_is_reported_by_position() -> None:
+    leaky = inject(PHASE8_BENCH_CMU1, f"/{BARCODE}", 1)
+    findings = scan_committed_json(leaky)
+    assert [f.kind for f in findings] == ["TCGA_BARCODE"]
+    assert BARCODE not in findings[0].pointer
+
+
+@pytest.mark.parametrize("shape_name", sorted(REGISTRY_SHAPES))
+def test_registry_profile_allows_internal_ids_but_not_identifiers(shape_name: str) -> None:
+    shape = REGISTRY_SHAPES[shape_name]
+    assert scan_public_payload(shape) == []
+    assert_public_payload_clean(shape)
+    # The ids are what separates the two profiles: the committed profile refuses these very shapes.
+    assert {f.kind for f in scan_committed_json(shape)} == {"INTERNAL_ID"}
+    # A patient pseudonym is registry-legal (R-27) and committed-illegal.
+    with_key = inject(shape, "/patient_key", f"pat_{HEX16}")
+    assert scan_public_payload(with_key) == []
+    assert "PATIENT_KEY" in {f.kind for f in scan_committed_json(with_key)}
+    for value, kind in (
+        (BARCODE, "TCGA_BARCODE"),
+        (UUID, "GDC_UUID"),
+        (SVS_NAME, "PATH_LIKE"),
+        (SPLIT_PATH, "PATH_LIKE"),
+        ("/home/u/x/y", "PATH_LIKE"),
+    ):
+        leaky = inject(shape, "/leak", value)
+        findings = scan_public_payload(leaky)
+        assert kind in {f.kind for f in findings}, (value, findings)
+        assert all(f.pointer == "/leak" for f in findings)
+
+
+def test_plain_forbid_scan_unchanged_for_model_cards() -> None:
+    card = {
+        "model_id": "model_0123456789abcdef",
+        "cohort_id": "cohort_0123456789abcdef",
+        "run_id": "run_0123456789abcdef",
+        "dataset": "TCGA-LUAD/TCGA-LUSC",
+        "metrics": {"auc": 0.91, "n": 100},
+    }
+    assert scan_public_payload(card, forbid_internal_ids=True) == []
+    assert scan_public_payload(card) == []
+    # The two committed-only kinds are never emitted by the plain scan, in either mode.
+    both = {
+        "a": f"pat_{HEX16}",
+        "b": {"artifact": "data/x", "sha256": "0"},
+        "c": RUNS_PATH,
+    }
+    for forbid in (False, True):
+        emitted = {f.kind for f in scan_public_payload(both, forbid_internal_ids=forbid)}
+        assert emitted.isdisjoint({"PATIENT_KEY", "ARTIFACT_REF"})
+    # ...while the same payload is flagged by the committed profile.
+    assert {"PATIENT_KEY", "ARTIFACT_REF"} <= {f.kind for f in scan_committed_json(both)}
+
