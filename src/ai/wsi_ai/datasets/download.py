@@ -21,6 +21,7 @@ Safety properties:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -36,8 +37,8 @@ import httpx
 
 from wsi_ai import privacy
 from wsi_ai.datasets.cohort_io import atomic_write_bytes, canonical_json_bytes, ensure_within
-from wsi_ai.datasets.errors import UnsafePathError
-from wsi_ai.datasets.gdc import GdcClient, md5_file
+from wsi_ai.datasets.errors import DownloadError, UnsafePathError
+from wsi_ai.datasets.gdc import GdcClient, md5_file, parse_content_range
 from wsi_ai.datasets.tcga_nsclc import slide_ref_for
 
 #: ``downloader`` value written into the sidecar by this engine (D-34).
@@ -298,20 +299,49 @@ def _write_body(response: httpx.Response, part: Path, *, append: bool, chunk_byt
 
 
 def _stream_once(client: GdcClient, task: DownloadTask, part: Path, part_len: int, chunk_bytes: int) -> _Step:
-    """One ``GET /data/<id>`` (with ``Range`` only when *part_len* > 0) streamed into *part*."""
+    """One ``GET /data/<id>`` (``Range: bytes=<part_len>-`` only when *part_len* > 0) streamed into *part*.
+
+    Decides what the download loop does next (D-35 step 3, D-36): a 206 must carry a Content-Range
+    whose start equals *part_len* and whose total equals the manifest size; a 200 truncates and takes the
+    whole body; a 416 with a full-size part goes to verification; an offset mismatch truncates and
+    restarts.  Nothing in a returned detail is an identifier.
+    """
     md5 = task.md5.lower()
     progress = [0]
     status: int | None = None
     try:
         with client.stream_range(task.gdc_file_id, start=part_len) as response:
             status = response.status_code
+            if status == 416:
+                if part_len == task.size:
+                    return _Step("complete", http_status=status)
+                _truncate(part)
+                return _Step("restart", http_status=status, detail="HTTP 416 for a partial file")
+            if status in (404, 410):
+                message = _error_message(response, task)
+                return _Step("unavailable", http_status=status, detail=message or f"HTTP {status}")
+            if status == 429 or status >= 500:
+                return _Step("retry", http_status=status, detail=f"HTTP {status}")
             if status not in (200, 206):
                 message = _error_message(response, task)
                 return _Step("refused", http_status=status, detail=message or f"HTTP {status}")
             content_md5 = response.headers.get("Content-MD5")
             if content_md5 is not None and content_md5.strip().lower() != md5:
                 return _Step("drift", http_status=status, detail="Content-MD5 differs from the manifest")
-            _write_body(response, part, append=False, chunk_bytes=chunk_bytes, progress=progress)
+            append = False
+            if status == 206:
+                try:
+                    crange = parse_content_range(response.headers.get("Content-Range"))
+                except ValueError:
+                    _truncate(part)
+                    return _Step("restart", http_status=status, detail="Content-Range unusable")
+                if crange.total is not None and crange.total != task.size:
+                    return _Step("drift", http_status=status, detail="Content-Range total differs from the manifest")
+                if crange.start != part_len:
+                    _truncate(part)
+                    return _Step("restart", http_status=status, detail="Content-Range start differs from the part")
+                append = part_len > 0
+            _write_body(response, part, append=append, chunk_bytes=chunk_bytes, progress=progress)
     except httpx.TransportError as exc:
         return _Step("retry", written=progress[0], http_status=status, detail=type(exc).__name__)
     return _Step("complete", written=progress[0], http_status=status)
@@ -364,22 +394,60 @@ def download_one(
 
     final.parent.mkdir(parents=True, exist_ok=True)
     emit("start", attempt=0, offset=_regular_size(part) or 0)
-    requests = 0
-    net_bytes = 0
+    delays = tuple(backoff_s) or (0.0,)
+    requests = net_bytes = retries = restarts = md5_restarts = 0
 
-    requests += 1
-    step = _stream_once(client, task, part, 0, chunk_bytes)
-    net_bytes += step.written
-    if step.kind == "drift":
-        return fail(requests, net_bytes, None, "E_METADATA_DRIFT", step.http_status, step.detail)
-    if step.kind != "complete":
-        return fail(requests, net_bytes, None, "E_NETWORK", step.http_status, step.detail)
+    while True:
+        part_len = _regular_size(part) or 0
+        if part_len > task.size:  # longer than the manifest size cannot be a prefix of the file
+            _truncate(part)
+            part_len = 0
+        requests += 1
+        if part_len:
+            emit("resume", attempt=requests, offset=part_len)
+        try:
+            step = _stream_once(client, task, part, part_len, chunk_bytes)
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise DownloadError("E_DISK_SPACE", "the disk is full") from None
+            raise
+        net_bytes += step.written
+        kind, detail = step.kind, step.detail
 
-    actual = _regular_size(part) or 0
-    if actual != task.size or md5_file(part, chunk_bytes).lower() != task.md5.lower():
-        _unlink(part)
-        emit("md5_mismatch", attempt=requests, bytes=actual)
-        return fail(requests, net_bytes, "X_QC_MD5", "E_MD5_MISMATCH", None, "size or md5 differs from the manifest")
+        if kind == "complete":
+            actual = _regular_size(part) or 0
+            if actual < task.size:  # the body ended early without a transport error
+                kind, detail = "retry", "body ended before the manifest size"
+            elif actual == task.size and md5_file(part, chunk_bytes).lower() == task.md5.lower():
+                break
+            else:
+                md5_restarts += 1
+                _unlink(part)
+                emit("md5_mismatch", attempt=requests, bytes=actual, detail=f"mismatch {md5_restarts}")
+                if md5_restarts > max_md5_restarts:
+                    return fail(
+                        requests, net_bytes, "X_QC_MD5", "E_MD5_MISMATCH", None, "size or md5 differs from the manifest"
+                    )
+                continue
+
+        if kind == "retry":
+            if retries >= max_retries:
+                return fail(requests, net_bytes, None, "E_NETWORK", step.http_status, detail)
+            emit("retry", attempt=requests, offset=_regular_size(part) or 0, http_status=step.http_status, detail=detail)
+            sleep(delays[min(retries, len(delays) - 1)])
+            retries += 1
+        elif kind == "restart":  # the part was truncated: start again from byte 0, without backoff
+            restarts += 1
+            if restarts > max_retries:
+                return fail(requests, net_bytes, None, "E_NETWORK", step.http_status, detail)
+            emit("retry", attempt=requests, offset=0, http_status=step.http_status, detail=detail)
+        elif kind == "unavailable":
+            return fail(requests, net_bytes, "X_QC_UNAVAILABLE", None, step.http_status, detail)
+        elif kind == "drift":  # never accepted, never retried; the stale bytes go too
+            _unlink(part)
+            return fail(requests, net_bytes, None, "E_METADATA_DRIFT", step.http_status, detail)
+        else:  # refused: a status that retrying cannot change
+            return fail(requests, net_bytes, None, "E_NETWORK", step.http_status, detail)
 
     # Publish: the final name appears only now; atomic_write_bytes also fsyncs the directory (best effort).
     final, part, sidecar = target_paths(slides_root, task)

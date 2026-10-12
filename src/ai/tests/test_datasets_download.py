@@ -534,3 +534,23 @@ def test_short_body_is_retried_from_part_length(tmp_path: Path) -> None:
     assert outcome.status == "verified"
     assert seen == [None, "bytes=90-"]
     assert env.sleeps == [5]
+
+
+def test_disk_full_while_writing_raises_E_DISK_SPACE(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+
+    from wsi_ai.datasets.errors import DownloadError
+
+    cohort = _cohort()
+    task = _only_file(cohort)
+    env = _Env(tmp_path)
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(download, "_write_body", full)
+    with FakeGdc(cohort) as server, _client(server) as client:
+        with pytest.raises(DownloadError) as raised:
+            download.download_one(client, task, env.slides_root, **env.kwargs())
+    assert raised.value.code == "E_DISK_SPACE"
+    assert not _final(env, task).exists()
