@@ -2,19 +2,19 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 6
+current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Phase 06 planned (22 plans, 11 waves), ready to execute
-last_updated: "2026-10-12T09:05:43.187Z"
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-10-12T13:29:55.996Z"
 last_activity: 2026-10-12
-last_activity_desc: Phase 06 planned — 22 plans in 11 waves, plan check passed
-state_head: d92cfdbb5f7946a666e9252f2121b713f4682f2b
+last_activity_desc: Phase 06 execution started
+state_head: d29d953f5b03c8847a35c3b7e2f3e3e06d72bcc7
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 21
+  completed_plans: 22
   percent: 13
 ---
 
@@ -30,15 +30,15 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 6 (TCGA-NSCLC cohort acquisition & QC) — READY TO EXECUTE
-Plan: Not started
+Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
+Plan: 2 of 22
 Status: Ready to execute
-Last activity: 2026-10-12 — Phase 06 planned (22 plans in 11 waves; plan check passed after 2 revisions)
+Last activity: 2026-10-12 — Phase 06 execution started
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 not started. Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [████████████████████] 21/21 executable plans (100%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
+Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
 
 ## Performance Metrics
 
@@ -76,6 +76,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 05 P03 | see SUMMARY | 3 tasks | 3 files |
 | Phase 05 P16 | 3 min | 3 tasks | 1 files |
 | Phase 05 P17 | 25 min | 3 tasks | 7 files |
+| Phase 06 P01 | 29 min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -117,6 +118,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 05]: 05-16: RUN-01 reached I+S+R (REAL-VERIFIED) with qwen2.5:7b-instruct-q4_K_M; both scenarios completed_cuda on cuda:0 and the model was unloaded — Live check passed; evidence committed at experiments/benchmarks/gpu_lease_live.json
 - [Phase 05]: 05-17: Phase 5 ADRs take numbers ADR-32..34 (highest existing was ADR-31; ADR-25 stays reserved for Phase 14) — SF-8: numbers are taken at landing
 - [Phase 05]: 05-17: RUN-01 recorded at I,S,R (REAL-VERIFIED) from the committed gpu_lease_live.json; all other Phase 5 requirements at I,S (EVL-03 at I), nothing rounded up — Honesty prohibition; level derived from committed evidence
+- [Phase 06]: 06-01: privacy.py pattern names are a stability contract (Phase 13 hashes it); changes must be additive — Consumed by Phases 7, 10, 13, 14, 15, 16
+- [Phase 06]: 06-01: barcode beats UUID in public_display_name; GET routes are enumerated from app.openapi() (16 paths), never app.routes — RESEARCH C3: routers under /api are not flattened in app.routes
+- [Phase 06]: 06-01: DATA-06 stays Partial at Phase 6 exit; Phase 10 About-data and Phase 15 PDF complete it — Amended DATA-06 wording (R-28/R-39)
 
 ### Pending Todos
 
@@ -137,7 +141,6 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 6] Open user decisions Q-A (cohort size), Q-B (magnification policy), Q-G (commit manifest).
 - [Phase 11] Q-C non-commercial confirmation for CC BY-NC knowledge sources (the CC-BY-NC ConvNeXtV2 weights were accepted for strictly non-commercial course use; ratified by the user 2026-10-12, 04-SECURITY.md).
 - [Phase 4 follow-up] 04-REVIEW.md warnings open: WR-01 nested `*/data/` not git-ignored, WR-02/03 spike sanitizer gaps (mid-string paths, NaN), WR-04 WeasyPrint https-probe evidence + phase4-report §7 claim, WR-05 GDC stream byte caps — `/gsd-code-review 04 --fix`.
-- [Phase 6] TCGA spike slides (roles A/B) are in data/raw/tcga_nsclc/slides — do not run the backend/UI manually against data/raw until the Phase 6 D-49 redaction lands.
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
 - [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
 - [Phase 7] Close 05-REVIEW.md WR-01 (manifest path scrub), WR-03 (test-lock access before evaluation) and WR-05 (patient-level overlap in `run_training`) before the first real-data training run or held-out access.
@@ -153,9 +156,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 05 complete, ready to plan Phase 06
+**Stopped at:** Completed 06-01-PLAN.md
 
-Last session: 2026-10-12
+Last session: 2026-10-12T13:29:55.938Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
@@ -180,7 +183,7 @@ Update 2026-09-29 (reconciliation): six per-file-group agents plus orchestrator 
 Update 2026-09-29 (Phase 4 planning): research → validation strategy → pattern map → planner → plan-checker (passed first iteration). The decision-coverage gate could not parse 04-CONTEXT `- **D-NN** …` bullets; they were normalized to the colon form (`- **D-NN:** …`, content unchanged) and the gate then passed 41/41. Post-planning gap analysis: 49/49 covered.
 
 Phase 04 (2026-10-12): executed, code-reviewed, security-verified and UAT-passed; ADR-26..31 recorded.
-Operator rule until Phase 6 D-49: do not run the backend or UI manually against `data/raw` while the TCGA spike slides exist.
+Operator rule lifted by 06-01 (2026-10-12): D-49 display-name redaction is live and every GET route is privacy-scan-tested (D-50), so the backend/UI may run against `data/raw` with the TCGA spike slides present.
 
 Phase 05 (`origin/phase05`, 2026-10-11): merged 05-11 and 05-03 (executor worktrees removed; `/.claude/worktrees/` ignored),
 05-REVIEW.md code review (3 critical / 14 warning / 4 info), CR-01..03 and WR-03..14 fixed with tests (05-REVIEW-FIX.md,

@@ -265,18 +265,20 @@ test lock → 05-15. Track B's early start for Phase 11 needs 05-04, 05-09 and 0
 
   4. The scanner × class and magnification × class tables exist, and the magnification policy is
      recorded. The TCGA acknowledgement is present in the docs.
-**Plans**: 22 plans (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
+**Plans**: 1/22 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
 keep their most-cited identity; 06-16, 06-18, 06-21 and 06-22 are the real-data plans with user checkpoints)
 
 Plans (wave in brackets):
 
-- [ ] 06-01-PLAN.md [1] — `wsi_ai.privacy` core patterns + scanner, `tcga_nsclc` acknowledgement texts, datasets skeleton +
+- [x] 06-01-PLAN.md [1] — `wsi_ai.privacy` core patterns + scanner, `tcga_nsclc` acknowledgement texts, datasets skeleton +
   shared exit-code table, D-49 display-name redaction, all-GET-routes privacy scan (DATA-06)
+
 - [ ] 06-04-PLAN.md [1] — synthetic GDC fixture generator + stdlib fake GDC server (Range/416/faults), experiments sys.path (DATA-01/03/04 test doubles)
 - [ ] 06-05-PLAN.md [2] — R-43 committed-JSON profile, `artifact_ref`, shape fixture, XR-09 acceptance tests, spikelib parity (DATA-06)
 - [ ] 06-06-PLAN.md [2] — `GdcClient` + metadata snapshot + httpx dependency, institution normalisation / `site_id` (DATA-01)
 - [ ] 06-07-PLAN.md [2] — `tcga_nsclc` constants, Reason, SelectionConfig, PATCH_DEFINITION, annotation classifier, safe identities +
   `ensure_within`, canonical writers, `public_dataset_summary` (DATA-01, DATA-06)
+
 - [ ] 06-08-PLAN.md [3] — `build_frame`: label rule, exclusions, annotations (fail-closed), one slide per patient, frame (DATA-01)
 - [ ] 06-09-PLAN.md [3] — `tiff_header` bounded IFD walk, Aperio parser, the one magnification classifier, synthetic Aperio TIFFs (DATA-03)
 - [ ] 06-02-PLAN.md [3] — downloader engine: Range resume, MD5, atomic publish, sidecars, disk guard, JSONL, concurrency (DATA-04)
@@ -706,7 +708,7 @@ Plans:
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
-| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 0/22 | Not started | - |
+| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 1/22 | In Progress|  |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
