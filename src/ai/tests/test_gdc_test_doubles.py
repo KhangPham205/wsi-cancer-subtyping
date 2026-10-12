@@ -7,9 +7,11 @@ Phase 6 suites (selection, probe, downloader, QC, CLIs) rely on.
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 import httpx
+import pytest
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import (
     HEADER_KEYS,
@@ -401,3 +403,207 @@ def test_dr46_like_preset_shape() -> None:
     pairs = Counter(min(c["LUAD"], c["LUSC"]) for c in eligible.values())
     assert dict(pairs) == {6: 1, 4: 20, 2: 4, 1: 3}
     assert cohort.traps == {} and cohort.annotations == []
+
+
+# ------------------------------------------------------------------ /data, faults, helper (Task 3)
+def _md5_hex(data: bytes) -> str:
+    return hashlib.md5(data, usedforsecurity=False).hexdigest()
+
+
+def _first_file(cohort) -> tuple[str, bytes]:
+    file_id = cohort.files[0]["file_id"]
+    return file_id, cohort.file_bytes[file_id]
+
+
+def test_fake_server_range_206_without_bytes_prefix_and_content_md5() -> None:
+    cohort = make_cohort(PRESET_SMALL)
+    file_id, data = _first_file(cohort)
+    size = len(data)
+    manifest_md5 = next(r["md5"] for r in cohort.manifest_rows if r["id"] == file_id)
+    with FakeGdc(cohort) as server, httpx.Client(base_url=server.url) as client:
+        resumed = client.get(f"/data/{file_id}", headers={"Range": "bytes=5-"})
+        assert resumed.status_code == 206
+        assert resumed.headers["Content-Range"] == f"5-{size - 1}/{size}"
+        assert not resumed.headers["Content-Range"].startswith("bytes")
+        assert resumed.headers["Content-MD5"] == manifest_md5 == _md5_hex(data)
+        assert resumed.headers["Content-Length"] == str(size - 5)
+        assert resumed.content == data[5:]
+
+        head = client.get(f"/data/{file_id}", headers={"Range": "bytes=0-15"})
+        assert head.status_code == 206
+        assert head.headers["Content-Range"] == f"0-15/{size}"
+        assert head.content == data[:16]
+
+        last = client.get(f"/data/{file_id}", headers={"Range": f"bytes={size - 1}-"})
+        assert last.status_code == 206
+        assert last.headers["Content-Range"] == f"{size - 1}-{size - 1}/{size}"
+        assert last.content == data[-1:]
+
+        clamped = client.get(f"/data/{file_id}", headers={"Range": f"bytes=10-{size + 500}"})
+        assert clamped.headers["Content-Range"] == f"10-{size - 1}/{size}"
+
+        whole = client.get(f"/data/{file_id}")
+        assert whole.status_code == 200
+        assert whole.content == data
+        assert whole.headers["Content-MD5"] == manifest_md5
+        assert "Content-Range" not in whole.headers
+
+
+def test_fake_server_416_past_end_and_head_400() -> None:
+    cohort = make_cohort(PRESET_SMALL)
+    file_id, data = _first_file(cohort)
+    with FakeGdc(cohort) as server, httpx.Client(base_url=server.url) as client:
+        past = client.get(f"/data/{file_id}", headers={"Range": f"bytes={len(data)}-"})
+        assert past.status_code == 416
+        assert past.json() == {"message": "unsatisfiable range"}
+        assert "Content-Range" not in past.headers
+        assert client.head(f"/data/{file_id}").status_code == 400
+        missing = client.get("/data/00000000-0000-5000-8000-000000000000")
+        assert missing.status_code == 404
+        assert "message" in missing.json()
+
+
+def test_fake_server_faults() -> None:
+    cohort = make_cohort(PRESET_SMALL)
+    file_id, data = _first_file(cohort)
+    size = len(data)
+    faults = {file_id: ["429", "reset:100", "ignore_range"]}
+    with FakeGdc(cohort, faults=faults) as server, httpx.Client(base_url=server.url) as client:
+        url = f"/data/{file_id}"
+        range_headers = {"Range": "bytes=0-"}
+        assert client.get(url, headers=range_headers).status_code == 429
+
+        received = 0
+        with pytest.raises(httpx.TransportError):
+            with client.stream("GET", url, headers=range_headers) as response:
+                for piece in response.iter_raw(32):
+                    received += len(piece)
+        assert 0 < received <= 100
+
+        ignored = client.get(url, headers=range_headers | {"Range": "bytes=7-"})
+        assert ignored.status_code == 200
+        assert ignored.content == data
+        assert "Content-Range" not in ignored.headers
+
+        # the faults are used up: normal behaviour resumes
+        normal = client.get(url, headers={"Range": "bytes=7-"})
+        assert normal.status_code == 206 and normal.content == data[7:]
+
+    single = {
+        "404": (404, None),
+        "410": (410, None),
+        "503": (503, None),
+        "wrong_offset": (206, None),
+        "drift_total": (206, None),
+        "drift_md5": (206, None),
+        "corrupt:3": (200, None),
+    }
+    with FakeGdc(cohort, faults={file_id: list(single)}) as server:
+        with httpx.Client(base_url=server.url) as client:
+            url = f"/data/{file_id}"
+            for fault, (status, _) in single.items():
+                if fault == "corrupt:3":
+                    response = client.get(url)
+                else:
+                    response = client.get(url, headers={"Range": "bytes=5-"})
+                assert response.status_code == status, fault
+                if fault in ("404", "410", "503"):
+                    assert "message" in response.json(), fault
+                elif fault == "wrong_offset":
+                    assert response.headers["Content-Range"] == f"6-{size - 1}/{size}"
+                    assert response.content == data[6:]
+                elif fault == "drift_total":
+                    assert response.headers["Content-Range"] == f"5-{size - 1}/{size + 1}"
+                    assert response.content == data[5:]
+                elif fault == "drift_md5":
+                    assert response.headers["Content-MD5"] != _md5_hex(data)
+                    assert len(response.headers["Content-MD5"]) == 32
+                    assert response.content == data[5:]
+                else:
+                    corrupted = bytearray(data)
+                    corrupted[3] ^= 0xFF
+                    assert response.content == bytes(corrupted)
+                    assert response.content != data
+                    # the advertised MD5 stays the whole-file MD5 of the clean bytes
+                    assert response.headers["Content-MD5"] == _md5_hex(data)
+            assert client.get(url).content == data
+
+
+def test_data_requests_are_recorded_with_range_and_accept_encoding() -> None:
+    cohort = make_cohort(PRESET_SMALL)
+    file_id, _ = _first_file(cohort)
+    with FakeGdc(cohort, faults={file_id: ["429"]}) as server:
+        with httpx.Client(base_url=server.url) as client:
+            client.get(
+                f"/data/{file_id}",
+                headers={"Range": "bytes=1-", "Accept-Encoding": "identity"},
+            )
+            client.get(f"/data/{file_id}", headers={"Range": "bytes=2-"})
+        data_requests = [r for r in server.requests if r.path == f"/data/{file_id}"]
+        assert [r.status for r in data_requests] == [429, 206]
+        assert data_requests[0].headers["range"] == "bytes=1-"
+        assert data_requests[0].headers["accept-encoding"] == "identity"
+        assert data_requests[1].headers["range"] == "bytes=2-"
+
+
+def test_unavailable_server_also_refuses_data_and_manifest() -> None:
+    cohort = make_cohort(PRESET_SMALL)
+    file_id, _ = _first_file(cohort)
+    with FakeGdc(cohort, unavailable=True) as server:
+        with httpx.Client(base_url=server.url) as client:
+            assert client.get(f"/data/{file_id}").status_code == 503
+            assert client.post("/manifest", json={"ids": [file_id]}).status_code == 503
+
+
+def test_manifest_endpoint_returns_requested_ids_unsorted() -> None:
+    cohort = make_cohort(PRESET_SMALL)
+    wanted = sorted(hit["file_id"] for hit in cohort.files)[:12]
+    with FakeGdc(cohort) as server, httpx.Client(base_url=server.url) as client:
+        response = client.post("/manifest", json={"ids": wanted})
+        assert response.status_code == 200
+        body = response.content
+        assert not body.endswith(b"\n")
+        lines = body.decode("utf-8").split("\n")
+        assert lines[0] == "id\tfilename\tmd5\tsize\tstate"
+        rows = [line.split("\t") for line in lines[1:]]
+        ids = [row[0] for row in rows]
+        assert sorted(ids) == wanted and len(ids) == len(wanted)
+        assert ids != sorted(ids)
+        by_id = {r["id"]: r for r in cohort.manifest_rows}
+        for file_id, filename, md5, size, state in rows:
+            assert (filename, md5, int(size)) == (
+                by_id[file_id]["filename"],
+                by_id[file_id]["md5"],
+                by_id[file_id]["size"],
+            )
+            assert state == "validated"
+        everything = client.post("/manifest", json={"ids": [h["file_id"] for h in cohort.files]})
+        assert everything.content == cohort.manifest_tsv
+
+
+def test_mock_transport_streaming_helper() -> None:
+    from fake_gdc_server import streaming_response
+
+    body = b"x" * 20000
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return streaming_response(206, body, headers={"Content-Range": "0-19999/20000"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with client.stream("GET", "http://gdc.test/data/x") as response:
+            assert response.status_code == 206
+            assert response.headers["Content-Range"] == "0-19999/20000"
+            pieces = list(response.iter_raw(4096))
+        assert b"".join(pieces) == body
+        assert len(pieces) >= 4 and max(map(len, pieces)) <= 4096
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        return streaming_response(200, body, fail_after=5000)
+
+    with httpx.Client(transport=httpx.MockTransport(failing)) as client:
+        received = 0
+        with pytest.raises(httpx.ReadError):
+            with client.stream("GET", "http://gdc.test/data/x") as response:
+                for piece in response.iter_raw(4096):
+                    received += len(piece)
+        assert received == 5000
