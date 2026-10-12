@@ -598,12 +598,20 @@ def test_mock_transport_streaming_helper() -> None:
         assert len(pieces) >= 4 and max(map(len, pieces)) <= 4096
 
     def failing(request: httpx.Request) -> httpx.Response:
-        return streaming_response(200, body, fail_after=5000)
+        return streaming_response(200, body, chunk=1000, fail_after=5000)
 
     with httpx.Client(transport=httpx.MockTransport(failing)) as client:
+        # un-rechunked: exactly the first 5000 bytes arrive, then the drop
         received = 0
         with pytest.raises(httpx.ReadError):
             with client.stream("GET", "http://gdc.test/data/x") as response:
-                for piece in response.iter_raw(4096):
+                for piece in response.iter_raw():
                     received += len(piece)
         assert received == 5000
+        # re-chunked to 4096: the partial last chunk is lost with the error, as on a real socket
+        received = 0
+        with pytest.raises(httpx.TransportError):
+            with client.stream("GET", "http://gdc.test/data/x") as response:
+                for piece in response.iter_raw(4096):
+                    received += len(piece)
+        assert 0 < received <= 5000
