@@ -7,9 +7,14 @@ is read from the real cohort and nothing here says anything about it.
 from __future__ import annotations
 
 import copy
+import csv
 import dataclasses
 import hashlib
+import io
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -17,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from gdc_fixtures import (
     PRESET_DR46_LIKE,
     PRESET_SMALL,
@@ -26,8 +32,14 @@ from gdc_fixtures import (
     header_record,
     make_cohort,
 )
-
-from wsi_ai.datasets import selection
+from test_datasets_label_csv_loaders import (
+    RETRIEVED_AT,
+    SyntheticBuild,
+    build_synthetic_cohort,
+    freeze_synthetic,
+)
+from wsi_ai import privacy
+from wsi_ai.datasets import cohort_io, selection
 from wsi_ai.datasets.errors import SelectionError, SelectionInvariantError
 from wsi_ai.datasets.selection import (
     SELECTION_COLUMNS,
@@ -40,7 +52,16 @@ from wsi_ai.datasets.selection import (
     draw_selection,
     hash_rank,
 )
-from wsi_ai.datasets.tcga_nsclc import SelectionConfig, slide_ref_for
+from wsi_ai.datasets.tcga_nsclc import (
+    CLASS_DISPLAY_NAMES,
+    GDC_CITATION,
+    PUBLIC_TEXT_FIELDS,
+    TCGA_ACKNOWLEDGEMENT,
+    Reason,
+    SelectionConfig,
+    attribution_text,
+    slide_ref_for,
+)
 from wsi_ai.slide_identity import compute_slide_id
 from wsi_ai.tasks.labels import load_labeled_dataset
 from wsi_ai.tasks.splits import (
@@ -50,7 +71,7 @@ from wsi_ai.tasks.splits import (
     make_split,
     site_preserved_kfold,
 )
-from wsi_ai.tasks.task_config import TaskConfig
+from wsi_ai.tasks.task_config import TaskConfig, load_task_config
 
 AI_ROOT = Path(__file__).resolve().parents[1]
 TESTS_DIR = Path(__file__).resolve().parent
@@ -1203,3 +1224,507 @@ def test_simulate_policies_reports_both_outcomes(dr46: SyntheticGdc, dr46_frame:
     with pytest.raises(SelectionError) as info:
         selection.simulate_policies(frame, {}, SelectionConfig())
     assert info.value.code == "E_HEADERS_MISSING"
+
+
+# =================================================================== artifacts: frozen metadata, rendering, checksums (06-11)
+_ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+D31_TOP_KEYS = [
+    "task_id",
+    "task_name",
+    "description",
+    "label_source",
+    "label_mapping",
+    "prediction_unit",
+    "grouping",
+    "dataset_manifest",
+    "dataset",
+    "label_provenance",
+    "acknowledgement",
+    "attribution",
+    "gdc_citation",
+    "class_display_names",
+]
+D31_DATASET_KEYS = [
+    "name",
+    "cohort_id",
+    "source",
+    "gdc_data_release",
+    "gdc_api_tag",
+    "dbgap_accession",
+    "gdc_filters",
+    "one_slide_per_patient",
+    "selection_seed",
+    "per_site_per_class_cap",
+    "target_per_class",
+    "reserve_per_stratum",
+    "magnification_policy",
+    "site_column",
+    "fold_column",
+    "test_split",
+    "n_folds",
+    "counts",
+    "selection_manifest_sha256",
+    "label_csv_sha256",
+    "selection_config_fingerprint",
+    "exclusions",
+    "excluded_classes_note",
+    "synthetic",
+]
+D31_PROVENANCE_KEYS = [
+    "gdc_api",
+    "retrieved_at",
+    "files_sha256",
+    "cases_sha256",
+    "annotations_sha256",
+    "projects_sha256",
+    "status_sha256",
+    "manifest_sha256",
+    "headers_sha256",
+    "qc_failures_sha256",
+]
+SMALL_CFG = SelectionConfig(target_per_class=15, per_site_cap=1)
+R46_STATUS = {
+    "data_release": "Data Release 46.0 - August 10, 2026",
+    "data_release_version": {"major": 46, "minor": 0, "release_date": "2026-08-10"},
+    "tag": "8.5.0",
+    "status": "OK",
+}
+
+
+@pytest.fixture
+def built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SyntheticBuild:
+    return build_synthetic_cohort(tmp_path, monkeypatch)
+
+
+def _named(build: SyntheticBuild, relative: str) -> Path:
+    return build.root / relative
+
+
+def _yaml_of(build: SyntheticBuild) -> dict[str, Any]:
+    return yaml.safe_load(build.outputs[build.config_out].decode("ascii"))
+
+
+def _summary_of(build: SyntheticBuild) -> dict[str, Any]:
+    return json.loads(build.outputs[_named(build, "manifest/summary_v1.json")].decode("utf-8"))
+
+
+def _keys_anywhere(value: Any) -> set[str]:
+    if isinstance(value, dict):
+        return {str(k) for k in value} | {k for item in value.values() for k in _keys_anywhere(item)}
+    if isinstance(value, list):
+        return {k for item in value for k in _keys_anywhere(item)}
+    return set()
+
+
+# ------------------------------------------------------------------ frozen metadata: tamper and interruption
+def test_frozen_write_then_load_round_trips(built: SyntheticBuild) -> None:
+    freeze = built.meta.freeze
+    assert set(freeze) == {
+        "gdc_api_url",
+        "data_release",
+        "api_tag",
+        "release_date",
+        "retrieved_at",
+        "dbgap_accession",
+        "filters",
+        "fields",
+        "counts",
+        "sha256",
+        "tool",
+    }
+    assert freeze["tool"] == "build_selection/1" and freeze["data_release"] == "0.0"
+    assert freeze["retrieved_at"] == RETRIEVED_AT and freeze["dbgap_accession"] == "phs000000"
+    assert sorted(freeze["sha256"]) == [
+        "gdc_annotations_dr0.json",
+        "gdc_cases_dr0.json",
+        "gdc_files_dr0.json",
+        "gdc_manifest_dr0.tsv",
+        "gdc_projects_dr0.json",
+        "gdc_status.json",
+    ]
+    assert built.meta.synthetic is True
+    assert {h["file_id"] for h in built.meta.files} == {h["file_id"] for h in built.gdc.files}
+    assert freeze["counts"]["files"] == len(built.gdc.files)
+    files_on_disk = sorted(p.name for p in (built.freeze_root / "metadata").iterdir())
+    assert files_on_disk == sorted([*freeze["sha256"], "freeze_v1.json"])
+
+
+def test_frozen_write_refuses_existing_metadata_without_force(tmp_path: Path) -> None:
+    gdc_cohort = make_cohort(PRESET_SMALL)
+    root = tmp_path / "raw" / "tcga_nsclc"
+    freeze_synthetic(root, gdc_cohort)
+    with pytest.raises(FileExistsError):
+        freeze_synthetic(root, gdc_cohort)
+    again = freeze_synthetic(root, gdc_cohort, force=True)
+    assert again == cohort_io.load_frozen_metadata(root).freeze
+
+
+@pytest.mark.parametrize("damage", ["edit_part", "delete_part", "edit_sha", "delete_freeze", "garbage_freeze", "noncanonical"])
+def test_frozen_metadata_tamper_detected(tmp_path: Path, damage: str) -> None:
+    root = tmp_path / "raw" / "tcga_nsclc"
+    freeze_synthetic(root, make_cohort(PRESET_SMALL))
+    assert cohort_io.load_frozen_metadata(root).freeze["sha256"]
+    meta = root / "metadata"
+    if damage == "edit_part":
+        part = meta / "gdc_files_dr0.json"
+        part.write_bytes(part.read_bytes() + b" ")
+    elif damage == "delete_part":
+        (meta / "gdc_cases_dr0.json").unlink()
+    elif damage == "edit_sha":
+        record = json.loads((meta / "freeze_v1.json").read_text())
+        record["sha256"]["gdc_status.json"] = "0" * 64
+        (meta / "freeze_v1.json").write_bytes(cohort_io.canonical_json_bytes(record))
+    elif damage == "delete_freeze":
+        (meta / "freeze_v1.json").unlink()
+    elif damage == "garbage_freeze":
+        (meta / "freeze_v1.json").write_text("not json")
+    else:  # a hand-edited record that still parses (pretty-printed)
+        record = json.loads((meta / "freeze_v1.json").read_text())
+        (meta / "freeze_v1.json").write_text(json.dumps(record, indent=2))
+    with pytest.raises(SelectionError) as info:
+        cohort_io.load_frozen_metadata(root)
+    assert info.value.code == "E_METADATA_TAMPERED"
+
+
+def test_interrupted_freeze_detected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Metadata files without ``freeze_v1.json`` (or changed after it) never load as a partial snapshot (edge: concurrency)."""
+    root = tmp_path / "raw" / "tcga_nsclc"
+    cohort = make_cohort(PRESET_SMALL)
+    real_write = cohort_io.atomic_write_bytes
+    written: list[str] = []
+
+    def crash_before_freeze(path: Path, data: bytes) -> None:
+        if Path(path).name == "freeze_v1.json":
+            raise OSError("simulated crash before the freeze record")
+        written.append(Path(path).name)
+        real_write(path, data)
+
+    monkeypatch.setattr(cohort_io, "atomic_write_bytes", crash_before_freeze)
+    with pytest.raises(OSError, match="simulated"):
+        freeze_synthetic(root, cohort)
+    monkeypatch.setattr(cohort_io, "atomic_write_bytes", real_write)
+    assert len(written) == 6 and not (root / "metadata" / "freeze_v1.json").exists()
+    with pytest.raises(SelectionError) as info:
+        cohort_io.load_frozen_metadata(root)
+    assert info.value.code == "E_METADATA_TAMPERED"
+
+    # finishing the freeze needs force (the directory is not empty), and then it loads
+    freeze_synthetic(root, cohort, force=True)
+    assert cohort_io.load_frozen_metadata(root).freeze["tool"] == "build_selection/1"
+    # a file changed after the freeze record is just as fatal
+    part = root / "metadata" / "gdc_annotations_dr0.json"
+    part.write_bytes(part.read_bytes() + b"\n")
+    with pytest.raises(SelectionError) as info:
+        cohort_io.load_frozen_metadata(root)
+    assert info.value.code == "E_METADATA_TAMPERED"
+
+
+def test_forced_rewrite_removes_the_old_record_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "raw" / "tcga_nsclc"
+    cohort = make_cohort(PRESET_SMALL)
+    freeze_synthetic(root, cohort)
+    real_write = cohort_io.atomic_write_bytes
+    calls = {"n": 0}
+
+    def crash_midway(path: Path, data: bytes) -> None:
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise OSError("simulated crash")
+        real_write(path, data)
+
+    monkeypatch.setattr(cohort_io, "atomic_write_bytes", crash_midway)
+    with pytest.raises(OSError, match="simulated"):
+        freeze_synthetic(root, cohort, force=True)
+    monkeypatch.setattr(cohort_io, "atomic_write_bytes", real_write)
+    with pytest.raises(SelectionError) as info:  # the stale record must not vouch for half-rewritten files
+        cohort_io.load_frozen_metadata(root)
+    assert info.value.code == "E_METADATA_TAMPERED"
+
+
+# ------------------------------------------------------------------ headers_v1.jsonl
+def test_headers_v1_bytes_last_record_wins_sorted_no_probed_at(tmp_path: Path) -> None:
+    older = {"gdc_file_id": "b-id", "status": "error", "probed_at": "2000-01-01T00:00:00Z"}
+    newer = {"status": "ok", "gdc_file_id": "b-id", "mpp": 0.252, "probed_at": "2000-01-02T00:00:00Z"}
+    other = {"gdc_file_id": "a-id", "status": "ok", "mpp": None}
+    data = cohort_io.headers_v1_bytes([older, other, newer])
+    lines = data.decode("utf-8").splitlines()
+    assert [json.loads(line)["gdc_file_id"] for line in lines] == ["a-id", "b-id"]
+    assert lines[1] == '{"gdc_file_id":"b-id","mpp":0.252,"status":"ok"}'
+    assert b"probed_at" not in data
+    assert cohort_io.headers_v1_bytes(reversed([older, other, newer])) != data  # last record wins, so order matters
+    path = tmp_path / "headers_v1.jsonl"
+    path.write_bytes(data)
+    assert cohort_io.read_headers_v1(path) == {"a-id": other, "b-id": {"gdc_file_id": "b-id", "mpp": 0.252, "status": "ok"}}
+    assert cohort_io.headers_v1_bytes([]) == b""
+    with pytest.raises(ValueError):
+        cohort_io.headers_v1_bytes([{"status": "ok"}])
+    with pytest.raises(SelectionError) as info:
+        cohort_io.read_headers_v1(tmp_path / "missing.jsonl")
+    assert info.value.code == "E_HEADERS_MISSING"
+
+
+# ------------------------------------------------------------------ rebuild from frozen inputs, byte identity
+def test_draw_rebuilds_frame_ignores_edited_frame_csv(built: SyntheticBuild) -> None:
+    from test_datasets_label_csv_loaders import rerender
+
+    frame_csv = built.root / "manifest" / "frame_v1.csv"
+    selection_csv = built.root / "manifest" / "selection_v1.csv"
+    original = frame_csv.read_bytes()
+    frame_csv.write_bytes(original + b"edited,row\n")
+    selection_csv.write_bytes(selection_csv.read_bytes().replace(b"LUAD", b"LUSC", 1))
+    again = rerender(built)
+    assert again == built.outputs  # inputs are rebuilt from the frozen metadata, never read back from the CSVs
+    assert cohort_io.verify_outputs(again) == ["manifest/frame_v1.csv", "manifest/selection_v1.csv"]
+    cohort_io.write_outputs(again)
+    assert frame_csv.read_bytes() == original and cohort_io.verify_outputs(again) == []
+
+
+def test_outputs_byte_identical_two_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_datasets_label_csv_loaders import rerender
+
+    first = build_synthetic_cohort(tmp_path / "run1", monkeypatch)
+    second = build_synthetic_cohort(tmp_path / "run2", monkeypatch)
+
+    def relative(build: SyntheticBuild) -> dict[str, bytes]:
+        base = build.repo.parent
+        return {str(path.relative_to(base)).replace("run1", "RUN").replace("run2", "RUN"): data for path, data in build.outputs.items()}
+
+    assert relative(first) == relative(second)
+    assert rerender(first) == first.outputs  # and a rerun in the same tree
+    for path, data in first.outputs.items():
+        assert path.read_bytes() == data
+
+
+def test_outputs_contain_no_timestamps_or_abs_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch)
+    import socket
+
+    forbidden = [str(tmp_path), str(build.repo), socket.gethostname(), str(Path.home())]
+    for path, data in build.outputs.items():
+        text = data.decode("utf-8")
+        for needle in forbidden:
+            assert needle not in text, f"{path.name} contains a machine-specific string"
+        assert set(_ISO_TIMESTAMP.findall(text)) <= {RETRIEVED_AT}, f"{path.name} contains a timestamp"
+    assert RETRIEVED_AT in build.outputs[build.config_out].decode("ascii")  # the frozen retrieved_at, once
+
+
+def test_dataset_manifest_and_sums_paths_follow_relative_path_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canonical = build_synthetic_cohort(tmp_path / "canon", monkeypatch, write=False, canonical_layout=True)
+    doc = _yaml_of(canonical)
+    assert doc["dataset_manifest"] == "../../data/raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv"
+    sums = canonical.outputs[canonical.sums_out].decode("utf-8").splitlines()
+    by_path = {line.split("  ", 1)[1]: line.split("  ", 1)[0] for line in sums}
+    label = canonical.outputs[canonical.root / "labels" / "tcga_nsclc_luad_lusc_v1.csv"]
+    assert by_path["../../../data/raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv"] == hashlib.sha256(label).hexdigest()
+    assert by_path["../../configs/tcga_nsclc_luad_lusc.yaml"] == hashlib.sha256(canonical.outputs[canonical.config_out]).hexdigest()
+    assert all(_HEX64.match(digest) for digest in by_path.values())
+    assert list(by_path) == sorted(by_path)
+    manifest_sha = canonical.outputs[canonical.root / "manifest" / "selection_v1.sha256"].decode("utf-8").splitlines()
+    manifest_paths = [line.split("  ", 1)[1] for line in manifest_sha]
+    assert "selection_v1.csv" in manifest_paths and "../labels/tcga_nsclc_luad_lusc_v1.csv" in manifest_paths
+    assert "../metadata/freeze_v1.json" in manifest_paths and "../qc/headers_v1.jsonl" in manifest_paths
+    assert "../../../../experiments/configs/tcga_nsclc_luad_lusc.yaml" in manifest_paths
+    assert "SHA256SUMS.v1" not in " ".join(manifest_paths) and "selection_v1.sha256" not in " ".join(manifest_paths)
+
+    # the same rule in a non-canonical layout, checked by sha256sum itself
+    built = build_synthetic_cohort(tmp_path / "other", monkeypatch)
+    assert _yaml_of(built)["dataset_manifest"] == "../raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv"
+    checker = shutil.which("sha256sum")
+    if checker is None:
+        pytest.skip("sha256sum is not installed")
+    for sums_file in (built.sums_out, built.root / "manifest" / "selection_v1.sha256"):
+        done = subprocess.run(
+            [checker, "-c", sums_file.name], cwd=sums_file.parent, capture_output=True, text=True, check=False
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_generated_yaml_and_sums_have_no_barcodes_uuids_filenames(built: SyntheticBuild) -> None:
+    for path in (built.config_out, built.sums_out):
+        text = built.outputs[path].decode("utf-8")
+        assert privacy.TCGA_BARCODE.search(text) is None, path.name
+        assert privacy.GDC_UUID.search(text) is None, path.name
+        assert ".svs" not in text.lower(), path.name
+    # the cohort's own identifiers are present in the CSVs that stay under data/raw, so the scan has teeth
+    selection_text = built.outputs[_named(built, "manifest/selection_v1.csv")].decode("utf-8")
+    assert privacy.TCGA_BARCODE.search(selection_text) is not None and ".svs" in selection_text
+
+
+# ------------------------------------------------------------------ the YAML
+def test_task_yaml_is_ascii_and_quotes_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, status=R46_STATUS)
+    raw = build.outputs[build.config_out]
+    text = raw.decode("ascii")  # pure ASCII: non-ASCII text is escaped, not written
+    assert text.startswith("# GENERATED by build_selection.py - do not edit\n")
+    assert "gdc_data_release: '46.0'" in text and "Data Release 46.0 (2026-08-10)" in text
+    assert "retrieved_at: '2000-01-02T03:04:05Z'" in text
+    loaded = yaml.safe_load(text)
+    assert loaded["dataset"]["gdc_data_release"] == "46.0" and isinstance(loaded["dataset"]["gdc_data_release"], str)
+    assert isinstance(loaded["label_provenance"]["retrieved_at"], str)
+    assert loaded["gdc_citation"] == GDC_CITATION and "–" in loaded["gdc_citation"]  # escaped on disk, exact once loaded
+    assert loaded["class_display_names"]["LUAD"]["vi"] == CLASS_DISPLAY_NAMES["LUAD"]["vi"]
+    assert "\\u" in text  # the escapes are what keeps the file ASCII
+    assert loaded["dataset"]["synthetic"] is False  # this status carries no synthetic marker
+
+
+def test_task_yaml_loads_under_c_locale(built: SyntheticBuild) -> None:
+    code = (
+        "import json, sys; from wsi_ai.tasks.task_config import load_task_config; "
+        "print(json.dumps(load_task_config(sys.argv[1]).to_dict(), sort_keys=True))"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+    env.update(PYTHONUTF8="0", LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0", PYTHONPATH=str(AI_ROOT))
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(built.config_out)], env=env, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    expected = json.dumps(load_task_config(built.config_out).to_dict(), sort_keys=True)
+    assert done.stdout.strip() == expected
+
+
+def test_yaml_keys_and_no_extra_paths(built: SyntheticBuild) -> None:
+    doc = _yaml_of(built)
+    assert list(doc) == D31_TOP_KEYS
+    dataset = doc["dataset"]
+    assert list(dataset) == D31_DATASET_KEYS
+    assert dataset["fold_column"] == "fold" and dataset["site_column"] == "site_id"
+    assert "cv_fold_columns" not in _keys_anywhere(doc) and not [k for k in _keys_anywhere(doc) if k.startswith("fold_r")]
+    path_suffixed = [k for k in _keys_anywhere(doc) if k.endswith(("_manifest", "_path", "_dir", "_file", "_csv"))]
+    assert path_suffixed == ["dataset_manifest"]
+    assert doc["acknowledgement"] == TCGA_ACKNOWLEDGEMENT and doc["gdc_citation"] == GDC_CITATION
+    assert doc["attribution"] == attribution_text("0.0", "phs000000")
+    assert doc["class_display_names"] == CLASS_DISPLAY_NAMES
+    assert doc["label_mapping"] == {"LUAD": 0, "LUSC": 1} and doc["prediction_unit"] == "slide" and doc["grouping"] == "patient"
+    assert dataset["synthetic"] is True and dataset["name"] == "tcga_nsclc_luad_lusc_v1"
+    assert dataset["exclusions"] == [reason.value for reason in Reason]
+    assert dataset["cohort_id"] == cohort_io.compute_cohort_id(built.outputs[built.root / "labels" / "tcga_nsclc_luad_lusc_v1.csv"])
+    assert dataset["selection_config_fingerprint"] == built.cfg.fingerprint()
+    provenance = doc["label_provenance"]
+    assert list(provenance) == D31_PROVENANCE_KEYS
+    sha = built.meta.freeze["sha256"]
+    assert provenance["files_sha256"] == sha["gdc_files_dr0.json"] and provenance["status_sha256"] == sha["gdc_status.json"]
+    assert provenance["manifest_sha256"] == sha["gdc_manifest_dr0.tsv"]
+    assert provenance["headers_sha256"] == hashlib.sha256(built.headers_bytes).hexdigest()
+    assert provenance["qc_failures_sha256"] is None and provenance["gdc_api"] == "https://gdc.invalid"
+    assert dataset["magnification_policy"]["headers_sha256"] == provenance["headers_sha256"]
+    # nothing but dataset_manifest may look like a path, and no identifier of the cohort is in the file
+    scan = {key: value for key, value in doc.items() if key != "dataset_manifest"}
+    assert privacy.scan_public_payload(scan, url_fields=PUBLIC_TEXT_FIELDS | {"gdc_api"}) == []
+
+
+def test_label_csv_columns_order_and_cohort_id(built: SyntheticBuild) -> None:
+    label = built.outputs[built.root / "labels" / "tcga_nsclc_luad_lusc_v1.csv"]
+    text = label.decode("utf-8")
+    assert not text.startswith("\ufeff") and "\r" not in text  # UTF-8 without BOM, "\n" endings (edge: encoding)
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    assert reader.fieldnames == [
+        "slide_id",
+        "slide_ref",
+        "patient_id",
+        "class_label",
+        "split",
+        "fold",
+        "site_id",
+        "tss_code",
+        "gdc_file_id",
+        "gdc_case_id",
+        "md5sum",
+        "file_size",
+        "sample_submitter_id",
+        "slide_submitter_id",
+        "project_id",
+        "primary_diagnosis",
+        "morphology_icdo3",
+        "gdc_data_release",
+        "selection_version",
+        "mag_class",
+        "compression",
+        "annotation_flags",
+    ]
+    rows = list(reader)
+    assert len(rows) == 150
+    patients = [row["patient_id"] for row in rows]
+    assert patients == sorted(patients)
+    selected = {row.patient_id: row for row in built.result.selected}
+    for row in rows:
+        chosen = selected[row["patient_id"]]
+        assert row["slide_ref"] == slide_ref_for(chosen.gdc_file_id, chosen.file_name)
+        assert row["slide_id"] == compute_slide_id(row["slide_ref"])
+        assert (row["gdc_data_release"], row["selection_version"], row["mag_class"]) == ("0.0", "v1", chosen.mag_class)
+        assert row["compression"] == chosen.compression and row["md5sum"] == chosen.md5sum
+    assert _yaml_of(built)["dataset"]["cohort_id"] == "coh_" + hashlib.sha256(label).hexdigest()[:16]
+    test_rows = [row for row in rows if row["split"] == "test"]
+    assert len(test_rows) == 30 and all(row["fold"] == "" for row in test_rows)  # fold is empty on test rows
+    assert all(row["fold"] != "" for row in rows if row["split"] != "test")
+
+
+# ------------------------------------------------------------------ the summary
+def test_summary_has_d29_sections(built: SyntheticBuild) -> None:
+    summary = _summary_of(built)
+    assert summary["synthetic"] is True
+    parameters = summary["parameters"]
+    assert set(parameters) == {"config", "requested_policy", "applied_policy", "input_sha256"}
+    assert SelectionConfig.from_dict(parameters["config"]) == built.cfg
+    assert parameters["config"]["target_per_class"] == 75 and parameters["config"]["per_site_cap"] == 3
+    assert parameters["requested_policy"] == "auto" and parameters["applied_policy"] == "balance"
+    hashes = parameters["input_sha256"]
+    assert hashes["qc/qc_failures.csv"] is None
+    assert set(hashes) == {
+        "metadata/freeze_v1.json",
+        *(f"metadata/{name}" for name in built.meta.freeze["sha256"]),
+        "qc/headers_v1.jsonl",
+        "qc/qc_failures.csv",
+    }
+    assert all(_HEX64.match(value) for key, value in hashes.items() if key != "qc/qc_failures.csv")
+    assert hashes["metadata/freeze_v1.json"] == hashlib.sha256((built.freeze_root / "metadata" / "freeze_v1.json").read_bytes()).hexdigest()
+
+    assert summary["counts"]["selected"] == {"LUAD": 75, "LUSC": 75} and summary["counts"]["target_per_class"] == 75
+    assert set(summary["counts"]["exclusions_by_stage_code"]) == set(built.result.counts["exclusions_by_stage_code"])
+    assert summary["counts"]["per_fold"] == summary["per_fold"] and sorted(summary["per_fold"]) == ["0", "1", "2", "3", "4"]
+    assert all(info["LUAD"] == info["LUSC"] for info in summary["per_fold"].values())
+    assert summary["per_partition"]["test"] == {"LUAD": 15, "LUSC": 15} and set(summary["per_partition"]) == {"train", "val", "test", "dev"}
+    assert len(summary["per_site"]) == 28 and len(summary["institutions"]) == built.result.frame.counts["institutions"]["total"]
+    assert summary["bytes_selected"] == sum(row.file_size for row in built.result.selected)
+    policy = summary["magnification_policy"]
+    assert policy["headers_sha256"] == hashlib.sha256(built.headers_bytes).hexdigest()
+    assert {"requested", "applied", "balance_feasible", "fallback_reason", "pairs_20x", "frame_mag_by_class", "rule"} <= set(policy)
+    assert summary["warnings"] == built.result.warnings
+
+    expected = summary["expected_vs_actual"]
+    assert expected["pool_files"] == {"expected": 1053, "actual": len(built.gdc.files)}
+    assert expected["pool_patients"]["expected"] == 956 and expected["annotation_excluded_patients"]["expected"] == 47
+    assert expected["eligible_patients"]["expected"] == {"context": 909, "research_post_mimic": 906}
+    assert expected["eligible_patients"]["actual"] == 194
+    assert expected["frame_rows"]["expected"] == {
+        "context": {"total": 794, "LUAD": 427, "LUSC": 367},
+        "research_post_mimic": {"total": 792, "LUAD": 425, "LUSC": 367},
+    }
+    assert expected["frame_rows"]["actual"] == {"total": 194, "LUAD": 97, "LUSC": 97}
+    assert expected["institutions"]["expected"] == {
+        "total": 39,
+        "dual_class_before_exclusions": 29,
+        "dual_class_after_exclusions": 28,
+    }
+    assert expected["institutions"]["actual"]["total"] == 28 and expected["institutions"]["actual"]["dual_class_after_exclusions"] == 28
+
+
+def test_summary_expected_vs_actual_counts_annotation_patients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, PRESET_SMALL, cfg=SMALL_CFG)
+    by_file = build.gdc.expected["by_file"]
+    patients = {build.gdc.expected["patient_of_file"][f] for f, code in by_file.items() if code == "X_ANNOT"}
+    actual = _summary_of(build)["expected_vs_actual"]["annotation_excluded_patients"]["actual"]
+    assert actual == len(patients) > 0
+    assert _summary_of(build)["parameters"]["config"]["target_per_class"] == 15
+    assert build.result.warnings and _summary_of(build)["warnings"] == build.result.warnings
+
+
+def test_qc_failures_bytes_are_hashed_into_summary_yaml_and_sums(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    failures = b"failed_patient_id,reason_code\n"
+    build = build_synthetic_cohort(tmp_path, monkeypatch, qc_failures_bytes=failures)
+    digest = hashlib.sha256(failures).hexdigest()
+    assert _summary_of(build)["parameters"]["input_sha256"]["qc/qc_failures.csv"] == digest
+    assert _yaml_of(build)["label_provenance"]["qc_failures_sha256"] == digest
+    assert f"{digest}  ../qc/qc_failures.csv" in build.outputs[_named(build, "manifest/selection_v1.sha256")].decode("utf-8")
