@@ -8,7 +8,9 @@ nothing a finding or error prints contains the leaked value.
 from __future__ import annotations
 
 import copy
+import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from fixtures.committed_artifact_shapes import (
@@ -407,3 +409,15 @@ def test_plain_forbid_scan_unchanged_for_model_cards() -> None:
     # ...while the same payload is flagged by the committed profile.
     assert {"PATIENT_KEY", "ARTIFACT_REF"} <= {f.kind for f in scan_committed_json(both)}
 
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def test_existing_committed_benchmarks_pass_committed_scan() -> None:
+    paths = sorted((REPO / "experiments" / "benchmarks").glob("*.json"))
+    assert paths, "no committed benchmark JSON found: the glob is empty"
+    for path in paths:
+        findings = scan_committed_json(json.loads(path.read_text(encoding="utf-8")))
+        assert findings == [], f"{path.name}: {findings}"
+    # The count is part of the evidence (RESEARCH XR-09 item 1); a lower number means a path moved.
+    assert len(paths) >= 8, f"scanned {len(paths)} committed benchmark files: {[p.name for p in paths]}"
