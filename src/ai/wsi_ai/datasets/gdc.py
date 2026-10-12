@@ -21,15 +21,21 @@ Library messages carry counts and codes only: never barcodes, GDC UUIDs or file 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import os
+import re
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Self
+from urllib.parse import urlsplit
 
 import httpx
 
+from wsi_ai import privacy
 from wsi_ai.datasets.errors import GdcError
 
 DEFAULT_GDC_API_URL = "https://api.gdc.cancer.gov"
@@ -99,6 +105,12 @@ Endpoint = Literal["files", "cases", "annotations", "projects"]
 #: Keys that identify a hit, in preference order (duplicate detection in :meth:`GdcClient.query`).
 _HIT_ID_KEYS = ("id", "file_id", "case_id", "annotation_id", "project_id")
 _MANIFEST_COLUMNS = ("id", "filename", "md5", "size", "state")
+#: Hosts for which a plain-``http`` base URL is accepted (the synthetic server of the tests).
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+#: ``Content-Range`` as the GDC sends it: the ``bytes `` unit is optional (RESEARCH Pitfall 5, D-36).
+_CONTENT_RANGE_RE = re.compile(r"^(?:bytes\s+)?(\d+)-(\d+)/(\d+|\*)$")
+_RELEASE_RE = re.compile(r"Data Release (\d+(?:\.\d+)?)")
+MD5_CHUNK_BYTES = 8 * 2**20
 
 
 # ----------------------------------------------------------------------------- filters
@@ -198,6 +210,94 @@ def parse_manifest_tsv(body: bytes | str) -> list[ManifestRow]:
     return sorted(rows, key=lambda row: row.id)
 
 
+def manifest_tsv_bytes(rows: Iterable[ManifestRow]) -> bytes:
+    """The normal form of a manifest: header, rows sorted by id, ``\\n`` endings, one trailing newline.
+
+    The GDC body is unsorted and has no trailing newline (RESEARCH Pitfall 4); this is what the
+    freeze writes and hashes, so equal rows always give equal bytes.
+    """
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, delimiter="\t", lineterminator="\n")
+    writer.writerow(_MANIFEST_COLUMNS)
+    for row in sorted(rows, key=lambda item: item.id):
+        writer.writerow((row.id, row.filename, row.md5, row.size, row.state))
+    return buffer.getvalue().encode("utf-8")
+
+
+# ----------------------------------------------------------------------------- pure helpers
+def parse_release(status: dict[str, Any]) -> str:
+    """The data release of a ``/status`` payload as ``"M.m"``.
+
+    Prefers the structured ``data_release_version {major, minor}``; falls back to the
+    ``Data Release N[.m]`` text of ``data_release`` (a bare major gets ``.0``).
+    """
+    version = status.get("data_release_version")
+    if isinstance(version, dict):
+        major, minor = version.get("major"), version.get("minor")
+        if all(isinstance(part, int) and not isinstance(part, bool) for part in (major, minor)):
+            return f"{major}.{minor}"
+    text = status.get("data_release")
+    match = _RELEASE_RE.search(text) if isinstance(text, str) else None
+    if match is None:
+        raise GdcError("E_RELEASE_MISMATCH", "the GDC status does not report a data release")
+    release = match.group(1)
+    return release if "." in release else f"{release}.0"
+
+
+def check_release(status: dict[str, Any], *, expect: str = "46.0", accept: str | None = None) -> str:
+    """The release of *status*, or ``E_RELEASE_MISMATCH`` unless it equals *expect* or *accept*."""
+    release = parse_release(status)
+    if release == expect or (accept is not None and release == accept):
+        return release
+    raise GdcError(
+        "E_RELEASE_MISMATCH",
+        f"the GDC reports data release {release} but {expect} is expected; "
+        f"review the changes and pass --accept-release {release}",
+    )
+
+
+@dataclass(frozen=True)
+class ContentRange:
+    """A parsed ``Content-Range``; ``total`` is ``None`` for ``*``."""
+
+    start: int
+    end: int
+    total: int | None
+
+
+def parse_content_range(value: str | None) -> ContentRange:
+    """Parse ``[bytes ]start-end/total`` (the GDC omits the unit); ``ValueError`` on anything else."""
+    if not isinstance(value, str):
+        raise ValueError("Content-Range is missing")
+    match = _CONTENT_RANGE_RE.match(value.strip())
+    if match is None:
+        raise ValueError("Content-Range is malformed")
+    start, end = int(match.group(1)), int(match.group(2))
+    if end < start:
+        raise ValueError("Content-Range end precedes start")
+    return ContentRange(start, end, None if match.group(3) == "*" else int(match.group(3)))
+
+
+def md5_file(path: str | os.PathLike[str], chunk_bytes: int = MD5_CHUNK_BYTES) -> str:
+    """Hex MD5 of a file, read in *chunk_bytes* pieces (GDC publishes MD5 only)."""
+    digest = hashlib.md5(usedforsecurity=False)
+    with Path(path).open("rb") as handle:
+        while chunk := handle.read(chunk_bytes):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _checked_base_url(url: str) -> str:
+    """https, or http on a loopback host only (T-06-09); ``ValueError`` otherwise (URL never echoed)."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in {"http", "https"} or not host:
+        raise ValueError("the GDC API URL must be an http(s) URL with a host")
+    if parts.scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise ValueError("the GDC API URL must use https (plain http is accepted for loopback only)")
+    return url.rstrip("/")
+
+
 # ----------------------------------------------------------------------------- client
 class GdcClient:
     """Minimal, polite client for the GDC API (D-05).
@@ -219,7 +319,7 @@ class GdcClient:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         resolved = base_url or os.environ.get(GDC_URL_ENV) or DEFAULT_GDC_API_URL
-        self.base_url = resolved.rstrip("/")
+        self.base_url = _checked_base_url(resolved)
         self._retries = max(int(retries), 0)
         self._backoff_s = tuple(backoff_s) or (0.0,)
         self._sleep = sleep
@@ -337,6 +437,29 @@ class GdcClient:
             return []
         response = self._request("POST", "/manifest", json={"ids": unique})
         return parse_manifest_tsv(response.content)
+
+    @contextmanager
+    def stream_range(self, file_id: str, start: int = 0, end: int | None = None) -> Iterator[httpx.Response]:
+        """Stream ``GET /data/<file_id>``, with ``Range: bytes=<start>-[<end>]`` when asked for a part.
+
+        The id must be a lowercase GDC UUID; anything else raises ``E_UNSAFE_NAME`` before a request
+        is built (T-06-11).  No ``Range`` header is sent when ``start == 0`` and *end* is ``None``.
+        The response is yielded as is, whatever its status: resume, 416 and adopt decisions belong to
+        the downloader, which also owns per-request retries of a body that drops mid-stream.
+        """
+        if (
+            not isinstance(file_id, str)
+            or file_id != file_id.lower()
+            or privacy.GDC_UUID.fullmatch(file_id) is None
+        ):
+            raise GdcError("E_UNSAFE_NAME", "the GDC file id is not a lowercase UUID")
+        if start < 0 or (end is not None and end < start):
+            raise ValueError("invalid byte range")
+        headers: dict[str, str] = {}
+        if start > 0 or end is not None:
+            headers["Range"] = f"bytes={start}-" if end is None else f"bytes={start}-{end}"
+        with self._client.stream("GET", f"/data/{file_id}", headers=headers) as response:
+            yield response
 
 
 # ----------------------------------------------------------------------------- snapshot
