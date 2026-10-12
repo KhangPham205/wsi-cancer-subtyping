@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-10-PLAN.md
-last_updated: "2026-10-12T16:11:48.388Z"
+stopped_at: Completed 06-11-PLAN.md
+last_updated: "2026-10-12T16:40:05.447Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 06 execution started
-state_head: 92527b0ced75e84c5ad9474224e9e38197cd69cc
+state_head: fa5e79b4358a267e4ef199270afcd59ed6c5eddd
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 31
+  completed_plans: 32
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 11 of 22
+Plan: 12 of 22
 Status: Ready to execute
 Last activity: 2026-10-12 — Phase 06 execution started
 
@@ -86,6 +86,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P09 | 14 min | 3 tasks | 3 files |
 | Phase 06 P03 | 9 min | 3 tasks | 2 files |
 | Phase 06 P10 | 20 min | 3 tasks | 2 files |
+| Phase 06 P11 | 26 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -148,6 +149,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-03: QC tests build their own textured/white Aperio TIFF (write_aperio_tiff); aperio_fixtures.make_aperio_tiff noise reads as background (tissue_fraction 0.066, 0 patches) — Synthetic noise averages to gray in the thumbnail; 06-09's fixture file is outside this plan so it was not edited
 - [Phase 06]: 06-10: SelectionResult carries an extra trailing field eligible so D-26 can prove every frame file is eligible xor excluded with exactly one exclusion row — The plan's field list cannot distinguish a silently dropped file from an eligible one
 - [Phase 06]: 06-10: D-22 initial spread greedy-fills 20x units first; reserve rows inherit the site's split/fold with origin draw; explicit 40x_only records balance_feasible null — Keeps 20x representation, lets D-47 replacements stay in the same partition, and does not evaluate balance when it was not requested
+- [Phase 06]: 06-11: render_outputs returns RenderedOutputs (dict subclass remembering its RenderContext); write_outputs/verify_outputs take optional ctx= so the synthetic/canonical-layout guard cannot be skipped; RenderContext.freeze is FrozenMetadata — The synthetic marker lives in gdc_status.json, not in freeze_v1.json; the guard must run inside write_outputs for every CLI (06-13, 06-14, 06-17, 06-19)
+- [Phase 06]: 06-11: summary_v1.json parameters has exactly config/requested_policy/applied_policy/input_sha256; freeze_v1.json must be byte-canonical (input_sha256 uses its canonical sha); read_headers_v1 returns {gdc_file_id: record} and raises E_HEADERS_MISSING; headers_v1_bytes drops probed_at; PyYAML imported lazily so cohort_io stays in the stdlib-only import test — Contract read by 06-13 verify, 06-15 qc failures, 06-18 checkpoint and 06-19 QcConfig; D-31 dataset key set kept exact (release date only in label_source and freeze_v1.json)
+- [Phase 06]: 06-11: verify_outputs never opens a checksum entry outside the cohort root, repo or YAML/sums directories (reports 'entry outside the cohort layout'); forced re-freeze deletes the old freeze_v1.json first — T-06-30 hardening: a doctored SHA256SUMS.v1 cannot make verify hash arbitrary files and a half-rewritten snapshot never loads
 
 ### Pending Todos
 
@@ -183,9 +187,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-10-PLAN.md
+**Stopped at:** Completed 06-11-PLAN.md
 
-Last session: 2026-10-12T16:11:48.319Z
+Last session: 2026-10-12T16:40:05.380Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
