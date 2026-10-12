@@ -11,11 +11,12 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import pytest
-from aperio_fixtures import APERIO_DESC_JPEG_40X
+from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, make_generic_tiff
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.datasets.download import SIDECAR_NAME
 from wsi_ai.datasets.slide_qc import (
@@ -27,7 +28,8 @@ from wsi_ai.datasets.slide_qc import (
     qc_slide,
     slides_qc_csv_bytes,
 )
-from wsi_ai.datasets.tcga_nsclc import SelectionConfig
+from wsi_ai.datasets.tcga_nsclc import Reason, SelectionConfig
+from wsi_ai.imaging.patch_extraction import MppOutOfToleranceError, PatchCountLimitError
 
 GDC_FILE_ID = "11111111-2222-4333-8444-555555555555"
 FILE_NAME = "SYNTH-QC-0001.svs"
@@ -112,13 +114,18 @@ def write_aperio_tiff(
     return path
 
 
-def _place_slide(data_dir: Path, **tiff_kwargs: object) -> tuple[Path, QcRow]:
-    """A synthetic Aperio slide at its final path with a matching sidecar; returns (path, row)."""
+def _place_file(data_dir: Path, make: Callable[[Path], object], **row_overrides: object) -> tuple[Path, QcRow]:
+    """``make(path)`` writes the file at its final path; a matching sidecar is written; returns (path, row)."""
     path = data_dir / SLIDE_REF
-    write_aperio_tiff(path, **tiff_kwargs)  # type: ignore[arg-type]
-    row = _row(path)
+    make(path)
+    row = _row(path, **row_overrides)
     _write_sidecar(path, row)
     return path, row
+
+
+def _place_slide(data_dir: Path, **tiff_kwargs: object) -> tuple[Path, QcRow]:
+    """A synthetic Aperio slide at its final path with a matching sidecar; returns (path, row)."""
+    return _place_file(data_dir, lambda path: write_aperio_tiff(path, **tiff_kwargs))  # type: ignore[arg-type]
 
 
 def _cfg(**selection: object) -> QcConfig:
@@ -216,3 +223,156 @@ def test_slides_qc_csv_columns_canonical_no_timestamps(slide_dir: Path) -> None:
     assert lines[0].split(",") == list(SLIDES_QC_COLUMNS)
     assert [line.split(",")[0] for line in lines[1:]] == ["TCGA-AA-0002", "TCGA-XX-0001", "TCGA-ZZ-0003"]
     assert "verified_at" not in text and "T00:00" not in text
+
+
+# --------------------------------------------------------------------------- failure checks (Task 2)
+def _qc(slide_dir: Path, row: QcRow, cfg: QcConfig | None = None, **kwargs: object) -> QcRecord:
+    return qc_slide(qc_path_for(slide_dir, row), row, cfg or _cfg(), **kwargs)  # type: ignore[arg-type]
+
+
+def test_qc_no_mpp(slide_dir: Path) -> None:
+    path, row = _place_file(slide_dir, make_generic_tiff, header_mpp=None, header_mag_class=None)
+
+    record = _qc(slide_dir, row)
+
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_NO_MPP.value
+    assert record.open_ok is True and record.mpp_x is None
+    assert record.mag_class == "unknown"
+    assert record.est_tissue_patches is None and record.tissue_fraction is None and record.grid_candidates is None
+
+
+def test_qc_mpp_out_of_range(slide_dir: Path) -> None:
+    description = APERIO_DESC_JPEG_40X.replace("MPP = 0.2520", "MPP = 0.3500")
+    path, row = _place_slide(slide_dir, description=description)
+
+    record = _qc(slide_dir, row)
+
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_MPP_RANGE.value
+    assert record.mpp_x == pytest.approx(0.35)
+    assert record.mag_class == "other"
+    assert record.est_tissue_patches is None
+
+
+def test_qc_mag_mismatch(slide_dir: Path) -> None:
+    path, row = _place_file(
+        slide_dir, lambda p: write_aperio_tiff(p, description=APERIO_DESC_JPEG_40X), header_mag_class="20x"
+    )
+
+    record = _qc(slide_dir, row)
+
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_MAG_MISMATCH.value
+    assert record.mag_class == "40x"
+    assert record.est_tissue_patches is None
+
+
+def test_qc_unopenable_corrupt_file(slide_dir: Path) -> None:
+    path, row = _place_file(slide_dir, lambda p: p.write_bytes(b"NOT A VALID SVS FILE - CORRUPT CONTENT FOR TESTING"))
+
+    record = _qc(slide_dir, row)
+
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_OPEN.value
+    assert record.open_ok is False and record.md5_verified is True
+    assert record.qc_detail is not None and record.qc_detail.isidentifier()
+    assert record.qc_detail.startswith("OpenSlide")
+    assert record.vendor is None and record.mpp_x is None
+
+
+def test_qc_low_tissue(slide_dir: Path) -> None:
+    path, row = _place_slide(slide_dir, white=True)
+
+    record = qc_slide(path, row, QcConfig.from_selection(SelectionConfig()))  # default min_tissue_patches == 50
+
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_TISSUE.value
+    assert record.est_tissue_patches == 0
+    assert record.grid_candidates is not None and record.grid_candidates >= 1
+    assert record.tissue_fraction == pytest.approx(0.0)
+
+
+def test_qc_grid_cap_flag(slide_dir: Path) -> None:
+    path, row = _place_slide(slide_dir)
+    cfg = dataclasses.replace(_cfg(), max_patch_count=1)
+
+    record = qc_slide(path, row, cfg)
+
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_GRID_CAP.value
+    assert record.qc_detail == "max_patch_count"
+
+
+def test_qc_maps_mpp_tolerance_and_patch_count_errors(slide_dir: Path) -> None:
+    path, row = _place_slide(slide_dir)
+
+    def mpp_error(*_args: object) -> tuple[float, int, int]:
+        raise MppOutOfToleranceError(
+            "SECRET-TEXT-FROM-EXCEPTION",
+            slide_mpp_x=0.54,
+            slide_mpp_y=0.54,
+            target_mpp_x=0.5,
+            target_mpp_y=0.5,
+            mpp_tolerance=0.05,
+        )
+
+    def cap_error(*_args: object) -> tuple[float, int, int]:
+        raise PatchCountLimitError("max_grid_patches", 200000)
+
+    tolerance = qc_slide(path, row, _cfg(), estimate=mpp_error)
+    assert tolerance.qc_status == "fail" and tolerance.qc_reason == Reason.X_QC_MPP_RANGE.value
+    assert tolerance.qc_detail == "mpp_tolerance"
+
+    cap = qc_slide(path, row, _cfg(), estimate=cap_error)
+    assert cap.qc_status == "fail" and cap.qc_reason == Reason.X_QC_GRID_CAP.value
+    assert cap.qc_detail == "max_grid_patches"
+    assert "SECRET" not in repr(tolerance)
+
+
+def test_qc_mpp_gap_slide_fails_with_the_tolerance_detail(slide_dir: Path) -> None:
+    """RESEARCH MPP note: 0.54 passes the 20x range and then exceeds the Phase 4 tolerance."""
+    description = APERIO_DESC_20X.replace("MPP = 0.5005", "MPP = 0.5400")
+    path, row = _place_slide(slide_dir, description=description)
+    row = dataclasses.replace(row, header_mag_class="20x")
+
+    record = qc_slide(path, row, _cfg())
+
+    assert record.mag_class == "20x"
+    assert record.qc_status == "fail" and record.qc_reason == Reason.X_QC_MPP_RANGE.value
+    assert record.qc_detail == "mpp_tolerance"
+
+
+def test_qc_md5_from_sidecar_and_rehash(slide_dir: Path) -> None:
+    path, row = _place_slide(slide_dir)
+    sidecar = path.with_name(SIDECAR_NAME)
+
+    sidecar.unlink()
+    missing = qc_slide(path, row, _cfg())
+    assert (missing.qc_status, missing.qc_reason, missing.qc_detail) == ("fail", "X_QC_MD5", "sidecar_missing")
+    assert missing.md5_verified is False and missing.open_ok is None
+
+    _write_sidecar(path, row, md5="f" * 32)
+    wrong_md5 = qc_slide(path, row, _cfg())
+    assert (wrong_md5.qc_reason, wrong_md5.qc_detail) == ("X_QC_MD5", "sidecar_md5")
+
+    _write_sidecar(path, row, size=row.file_size + 1)
+    wrong_size = qc_slide(path, row, _cfg())
+    assert (wrong_size.qc_reason, wrong_size.qc_detail) == ("X_QC_MD5", "sidecar_md5")
+
+    sidecar.unlink()  # rehash needs no sidecar: the file is hashed again
+    rehashed = qc_slide(path, row, _cfg(), rehash=True)
+    assert rehashed.qc_status == "pass" and rehashed.md5_verified is True
+
+    bad_row = dataclasses.replace(row, md5sum="0" * 32)
+    mismatch = qc_slide(path, bad_row, _cfg(), rehash=True)
+    assert (mismatch.qc_reason, mismatch.qc_detail) == ("X_QC_MD5", "rehash_md5")
+
+
+def test_tissue_threshold_boundary(slide_dir: Path) -> None:
+    path, row = _place_slide(slide_dir)
+    cfg = dataclasses.replace(_cfg(), min_tissue_patches=5)
+
+    def estimate_returning(count: int) -> Callable[..., tuple[float, int, int]]:
+        return lambda *_args: (0.5, count, 12)
+
+    at_minimum = qc_slide(path, row, cfg, estimate=estimate_returning(5))
+    assert at_minimum.qc_status == "pass" and at_minimum.est_tissue_patches == 5
+
+    below = qc_slide(path, row, cfg, estimate=estimate_returning(4))
+    assert below.qc_status == "fail" and below.qc_reason == Reason.X_QC_TISSUE.value
+    assert below.est_tissue_patches == 4 and below.grid_candidates == 12
