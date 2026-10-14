@@ -31,15 +31,20 @@ from wsi_ai.datasets.slide_qc import (
     QcConfig,
     QcRecord,
     QcRow,
+    apply_manual_review,
     caption_for,
     contact_sheet_index_bytes,
     contact_sheet_order,
     ensure_manual_review_template,
+    manual_review_missing_bytes,
     qc_path_for,
     qc_slide,
+    read_contact_sheet_index,
+    read_manual_review,
     render_contact_sheets,
     sheet_thumbnail,
     slides_qc_csv_bytes,
+    unreviewed,
 )
 from wsi_ai.datasets.tcga_nsclc import Reason, SelectionConfig
 from wsi_ai.datasets.tiff_header import header_record, parse_aperio_description, read_tiff_header
@@ -583,3 +588,77 @@ def test_sheet_thumbnail_real_tiff_and_pixel_budget(slide_dir: Path) -> None:
 
     with pytest.raises(ValueError, match="pixel budget"):
         sheet_thumbnail(_Huge())
+
+
+# --------------------------------------------------------------------------- manual review (06-12 Task 2)
+_A, _B, _C, _D = _sid(0xA), _sid(0xB), _sid(0xC), _sid(0xD)
+
+
+def _review_file(tmp_path: Path, *rows: str, header: str = "slide_id,page,tile,decision,detail") -> Path:
+    path = tmp_path / "manual_review.csv"
+    path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    return path
+
+
+def test_read_manual_review_validates_decisions(tmp_path: Path) -> None:
+    path = _review_file(tmp_path, f" {_A} ,1,1, pass ,  ok ", f"{_B},1,2,fail,blurry", f"{_C},1,3,,")
+    assert read_manual_review(path) == {_A: ("pass", "ok"), _B: ("fail", "blurry"), _C: ("", "")}
+    # a spreadsheet may add a UTF-8 BOM
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    assert read_manual_review(path)[_B] == ("fail", "blurry")
+    with pytest.raises(ValueError, match="line 3"):
+        read_manual_review(_review_file(tmp_path, f"{_A},1,1,pass,", f"{_B},1,2,maybe,"))
+    with pytest.raises(ValueError, match="line 2"):
+        read_manual_review(_review_file(tmp_path, "slide_not_valid,1,1,pass,"))
+    with pytest.raises(ValueError, match="line 3"):  # a slide decided twice is ambiguous
+        read_manual_review(_review_file(tmp_path, f"{_A},1,1,pass,", f"{_A},1,2,fail,"))
+
+
+def test_apply_manual_review_fail_sets_X_QC_MANUAL() -> None:
+    passing = _synthetic_record("TCGA-XX-0001", _A)
+    failed_auto = _synthetic_record(
+        "TCGA-XX-0002", _B, qc_status="fail", qc_reason=Reason.X_QC_TISSUE.value, qc_detail="below_min_tissue_patches"
+    )
+    kept = _synthetic_record("TCGA-XX-0003", _C)
+    review = {_A: ("fail", "pen ink"), _B: ("fail", "x"), _C: ("pass", "")}
+    out = apply_manual_review([passing, failed_auto, kept], review)
+    assert (out[0].qc_status, out[0].qc_reason, out[0].qc_detail) == ("fail", "X_QC_MANUAL", "manual_review")
+    assert (out[1].qc_reason, out[1].qc_detail) == ("X_QC_TISSUE", "below_min_tissue_patches")
+    assert out[2] == kept
+    assert passing.qc_status == "pass"  # the input records are not mutated
+    assert "pen ink" not in repr(out)  # reviewer free text never enters the QC record
+
+
+def test_manual_review_missing_rows_for_new_slides(tmp_path: Path) -> None:
+    review_path = _review_file(tmp_path, f"{_A},1,1,pass,", f"{_B},1,2,fail,")
+    before = review_path.read_bytes()
+    review = read_manual_review(review_path)
+    index = {_A: (1, 1), _B: (1, 2), _C: (1, 3)}
+    data = manual_review_missing_bytes({_D, _C, _B, _A}, review, index)
+    assert data.decode("utf-8").splitlines() == ["slide_id,page,tile,decision,detail", f"{_C},1,3,,", f"{_D},,,,"]
+    assert review_path.read_bytes() == before
+
+
+def test_unreviewed_counts_all_selected_slides() -> None:
+    selected = [_A, _B, _C, _D]
+    index = {s: (1, i + 1) for i, s in enumerate(selected)}
+    review = {_A: ("pass", ""), _B: ("fail", ""), _C: ("", ""), _sid(0xE): ("pass", "")}
+    assert unreviewed(review, selected, index) == 2  # C undecided, D without a row; E is not selected
+
+
+def test_unreviewed_missing_or_stale_index(tmp_path: Path) -> None:
+    """edge DATA-05 missing/stale index: it can never lower the unreviewed count."""
+    assert read_contact_sheet_index(tmp_path / "qc" / "contact_sheet_index.csv") == {}
+    selected = [_A, _B, _C]
+    review = {s: ("pass", "") for s in selected}
+    assert unreviewed(review, selected, {}) == len(selected)
+    stale = {_A: (1, 1), _B: (1, 2)}  # replacement C is not shown yet
+    assert unreviewed(review, selected, stale) == 1
+    assert unreviewed(review, selected, {s: (1, i + 1) for i, s in enumerate(selected)}) == 0
+    assert unreviewed({}, selected, {s: (1, i + 1) for i, s in enumerate(selected)}) == 3
+    assert unreviewed(review, [], {}) == 0
+    # the reader of an existing index
+    pages = render_contact_sheets(_thumbs(3))
+    path = tmp_path / "contact_sheet_index.csv"
+    path.write_bytes(contact_sheet_index_bytes(pages))
+    assert read_contact_sheet_index(path) == {sid: (1, tile) for tile, sid in pages[0].entries}
