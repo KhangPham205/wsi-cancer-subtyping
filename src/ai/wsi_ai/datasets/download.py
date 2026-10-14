@@ -21,6 +21,7 @@ Safety properties:
 
 from __future__ import annotations
 
+import csv
 import errno
 import json
 import math
@@ -29,7 +30,7 @@ import re
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -46,9 +47,9 @@ from wsi_ai.datasets.cohort_io import (
     csv_bytes,
     ensure_within,
 )
-from wsi_ai.datasets.errors import DownloadError, UnsafePathError
+from wsi_ai.datasets.errors import DownloadError, SelectionError, UnsafePathError
 from wsi_ai.datasets.gdc import GdcClient, md5_file, parse_content_range
-from wsi_ai.datasets.tcga_nsclc import slide_ref_for
+from wsi_ai.datasets.tcga_nsclc import slide_ref_for, validate_file_identity
 
 #: ``downloader`` value written into the sidecar by this engine (D-34).
 DOWNLOADER = "download/1"
@@ -70,6 +71,8 @@ EVENT_KEYS = (
     "error_code",
     "detail",
 )
+#: ``run_start`` is written by the CLI (not by the engine) once per ``fetch`` run, with no file id: it is the
+#: boundary :func:`download_status` uses to find the latest run (06-17).
 EVENTS = (
     "start",
     "verified_skip",
@@ -81,6 +84,7 @@ EVENTS = (
     "failed",
     "disk_guard",
     "dry_run",
+    "run_start",
 )
 #: Columns of ``_logs/download_failures.csv`` (D-37).
 FAILURES_COLUMNS = ("gdc_file_id", "patient_id", "reason_code", "error_code", "detail")
@@ -681,3 +685,143 @@ def run_downloads(
                 future.cancel()
             raise
     return outcomes
+
+
+# ----------------------------------------------------------------------------- selection -> tasks (06-17)
+def tasks_from_selection(rows: Iterable[Mapping[str, Any]]) -> list[DownloadTask]:
+    """One :class:`DownloadTask` per ``selection_v1.csv`` row, in row order (D-27, D-40).
+
+    Every ``(gdc_file_id, file_name)`` pair goes through ``validate_file_identity`` first
+    (``SelectionError`` ``E_UNSAFE_NAME``); a row without a usable ``md5sum``, ``file_size`` or ``patient_id``,
+    or a repeated ``gdc_file_id``, is ``SelectionError`` ``E_METADATA_INCONSISTENT``.  Messages carry no values.
+    """
+    tasks: list[DownloadTask] = []
+    seen: set[str] = set()
+    for row in rows:
+        file_id, file_name = row.get("gdc_file_id"), row.get("file_name")
+        validate_file_identity(file_id, file_name)  # type: ignore[arg-type]
+        try:
+            patient = row["patient_id"]
+            if not isinstance(patient, str) or not patient:
+                raise ValueError("patient_id")
+            task = DownloadTask(file_id, file_name, row["md5sum"], int(row["file_size"]), patient)  # type: ignore[arg-type]
+        except (KeyError, TypeError, ValueError):
+            raise SelectionError(
+                "E_METADATA_INCONSISTENT", "a selection row has no valid md5sum, file_size or patient_id"
+            ) from None
+        if file_id in seen:
+            raise SelectionError("E_METADATA_INCONSISTENT", "a gdc_file_id is repeated in the selection")
+        seen.add(file_id)  # type: ignore[arg-type]
+        tasks.append(task)
+    return tasks
+
+
+# ----------------------------------------------------------------------------- status (06-17, D-40)
+_TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _read_events(log_path: Path) -> list[dict[str, Any]]:
+    """The JSON objects of the event log; a missing file is empty and a damaged line is skipped."""
+    try:
+        text = Path(log_path).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    events: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def _event_time(event: Mapping[str, Any]) -> float | None:
+    try:
+        return datetime.strptime(str(event["ts"]), _TS_FORMAT).replace(tzinfo=UTC).timestamp()
+    except (KeyError, ValueError):
+        return None
+
+
+def _failed_ids(failures_csv: Path) -> set[str]:
+    try:
+        with open(failures_csv, newline="", encoding="utf-8") as handle:
+            return {row["gdc_file_id"] for row in csv.DictReader(handle) if row.get("gdc_file_id")}
+    except OSError:
+        return set()
+
+
+def download_status(
+    slides_root: Path, tasks: Iterable[DownloadTask], *, log_path: Path, failures_csv: Path
+) -> dict[str, Any]:
+    """Counts, bytes, rates and ETA of the download of *tasks* (D-40); identifier-free by construction.
+
+    * ``verified``: the final file has the manifest size and its sidecar vouches for it (no re-hash);
+      ``partial``: not verified and a ``.part`` exists; ``missing``: neither (``verified + partial + missing ==
+      selected``).  ``failed`` counts the tasks with a row in *failures_csv* that are not verified now (a task can
+      be both ``partial`` and ``failed``).
+    * ``bytes_remaining`` is what ``run_downloads`` would still fetch (the rest of a usable part, else the whole
+      file; nothing for a right-size final file waiting for adoption).
+    * ``mean_mb_s`` is the mean ``mb_s`` of every ``verified`` event of the log (per-stream rate);
+      ``aggregate_mb_s`` is the network bytes of the ``verified`` events of the latest run divided by the wall time
+      from its first ``start`` to its last ``verified`` event (per-stream means mislead under concurrency, RESEARCH
+      Pitfall 6).  A run begins at a ``run_start`` event (written by the CLI) and the latest run is the last one that
+      verified something; a log without ``run_start`` is one run.  MB are decimal (10^6 bytes).
+    * ``eta_h = bytes_remaining / (rate * 1e6) / 3600`` to 2 decimals with ``rate`` = ``aggregate_mb_s`` when it is
+      positive, else ``mean_mb_s``; ``None`` when neither is positive.
+    """
+    task_list = list(tasks)
+    verified = partial = missing = bytes_verified = bytes_remaining = 0
+    unverified: set[str] = set()
+    for task in task_list:
+        final, part, sidecar = target_paths(slides_root, task)
+        if _regular_size(final) == task.size and _sidecar_matches(read_sidecar(sidecar), task):
+            verified += 1
+            bytes_verified += task.size
+            continue
+        unverified.add(task.gdc_file_id)
+        bytes_remaining += _bytes_needed(task, final, part)
+        if _regular_size(part) is not None:
+            partial += 1
+        else:
+            missing += 1
+    failed = len(_failed_ids(failures_csv) & unverified)
+
+    events = _read_events(log_path)
+    rates = [
+        float(e["mb_s"])
+        for e in events
+        if e.get("event") == "verified" and isinstance(e.get("mb_s"), (int, float)) and not isinstance(e["mb_s"], bool)
+    ]
+    mean_mb_s = round(sum(rates) / len(rates), 3) if rates else None
+
+    # The latest run that verified something: a run refused by the disk guard or one that only failed has no rate.
+    boundaries = [i for i, e in enumerate(events) if e.get("event") == "run_start"] or [0]
+    window = events[boundaries[-1] :]
+    for begin in reversed(boundaries):
+        if any(e.get("event") == "verified" for e in events[begin:]):
+            window = events[begin:]
+            break
+    starts = [t for e in window if e.get("event") == "start" and (t := _event_time(e)) is not None]
+    done = [(t, e) for e in window if e.get("event") == "verified" and (t := _event_time(e)) is not None]
+    aggregate_mb_s = None
+    if starts and done:
+        wall = max(t for t, _e in done) - min(starts)
+        net = sum(e["bytes"] for _t, e in done if isinstance(e.get("bytes"), int) and not isinstance(e["bytes"], bool))
+        aggregate_mb_s = round(net / 1e6 / wall, 3) if wall > 0 and net > 0 else None
+
+    rate = next((r for r in (aggregate_mb_s, mean_mb_s) if r is not None and r > 0), None)
+    eta_h = round(bytes_remaining / (rate * 1e6) / 3600, 2) if rate is not None else None
+    return {
+        "selected": len(task_list),
+        "verified": verified,
+        "partial": partial,
+        "missing": missing,
+        "failed": failed,
+        "bytes_verified": bytes_verified,
+        "bytes_remaining": bytes_remaining,
+        "mean_mb_s": mean_mb_s,
+        "aggregate_mb_s": aggregate_mb_s,
+        "eta_h": eta_h,
+    }
