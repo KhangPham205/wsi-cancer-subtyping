@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-12-PLAN.md
-last_updated: "2026-10-14T10:16:31.117Z"
+stopped_at: Completed 06-13-PLAN.md
+last_updated: "2026-10-14T10:33:19.601Z"
 last_activity: 2026-10-14
 last_activity_desc: Phase 06 execution resumed at 06-12
-state_head: 450d26f3e9f7f0c4a5c8073fa761d2e66aec0908
+state_head: c9b2b7edb05e159c9dc4ed8b2fe344cce715a33c
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 33
+  completed_plans: 34
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 13 of 22
+Plan: 14 of 22
 Status: Ready to execute
 Last activity: 2026-10-14 — Phase 06 execution resumed at 06-12 (11/22 plans done)
 
@@ -88,6 +88,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P10 | 20 min | 3 tasks | 2 files |
 | Phase 06 P11 | 26 min | 3 tasks | 3 files |
 | Phase 06 P12 | 12 min | 3 tasks | 2 files |
+| Phase 06 P13 | 14 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -154,6 +155,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-11: summary_v1.json parameters has exactly config/requested_policy/applied_policy/input_sha256; freeze_v1.json must be byte-canonical (input_sha256 uses its canonical sha); read_headers_v1 returns {gdc_file_id: record} and raises E_HEADERS_MISSING; headers_v1_bytes drops probed_at; PyYAML imported lazily so cohort_io stays in the stdlib-only import test — Contract read by 06-13 verify, 06-15 qc failures, 06-18 checkpoint and 06-19 QcConfig; D-31 dataset key set kept exact (release date only in label_source and freeze_v1.json)
 - [Phase 06]: 06-11: verify_outputs never opens a checksum entry outside the cohort root, repo or YAML/sums directories (reports 'entry outside the cohort layout'); forced re-freeze deletes the old freeze_v1.json first — T-06-30 hardening: a doctored SHA256SUMS.v1 cannot make verify hash arbitrary files and a half-rewritten snapshot never loads
 - [Phase 06]: 06-12: contact-sheet pages/tiles are 1-based; manual_review.csv is created with an exclusive open and never written by tools; unreviewed() iterates selected slides so a missing or stale index never lowers the count; dev partition = split != test; class-exclusive warnings from the all partition — Blinded review (D-44), human-owned file (D-46), honest finalize count (D-48), consistent with selection.py partitions (D-45)
+- [Phase 06]: 06-13: build_selection freeze runs the synthetic/canonical-layout guard before the release check; relative path flags are rejected after parsing (PathConfigError, JSON on stderr) rather than by an argparse type; draw --dry-run prints balance, 40x_only and auto as top-level keys — A synthetic payload aimed at the canonical data dir reports E_SYNTHETIC_GUARD even without --accept-release; keeps the one-JSON-object stderr contract for every non-zero exit; dry-run is the read-only input of the D-19 Q-B checkpoint
+- [Phase 06]: 06-13: verify reads only parameters.config of summary_v1.json and maps an unreadable summary to E_NOT_REPRODUCIBLE (exit 3); qc_failures_bytes stays None until 06-15 adds --qc-failures; cohort_io needed no change (frame_csv_bytes existed from 06-11) — Contract of 06-11 parameters schema; 06-15 owns the qc-failures intake
 
 ### Pending Todos
 
@@ -189,9 +192,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-12-PLAN.md
+**Stopped at:** Completed 06-13-PLAN.md
 
-Last session: 2026-10-14T10:16:31.055Z
+Last session: 2026-10-14T10:33:19.541Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
