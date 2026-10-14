@@ -31,11 +31,11 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 7-18 next (06-16, 06-17 and 06-19 complete; 18 of 22 Phase 6 plans done; 06-18, 06-21, 06-22 remain real-data checkpoint plans, 06-20 docs/ADR)
+Plan: 06-20 next (19 of 22 Phase 6 plans done; 06-21 and 06-22 remain real-data checkpoint plans)
 Status: Ready to execute
-Last activity: 2026-10-14 — 06-19 complete (qc_slides run/add-failure/finalize CLI, synthetic replacement loop proven)
+Last activity: 2026-10-14 — 06-18 complete (real header probe 792/792 ok; Q-A/Q-B/Q-G "default"; real v1 cohort 75+75 drawn, verified, YAML + SHA256SUMS.v1 committed)
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (18/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (19/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
