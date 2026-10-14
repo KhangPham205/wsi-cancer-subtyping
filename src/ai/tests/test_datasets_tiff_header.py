@@ -26,7 +26,6 @@ from aperio_fixtures import (
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import PRESET_SMALL, SyntheticGdc, make_cohort
 from gdc_fixtures import header_record as fixture_header_record
-
 from wsi_ai import privacy
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.datasets.errors import QcError
