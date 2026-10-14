@@ -24,13 +24,13 @@ the real data):
 | Eligible-patient frame | `build_selection.py frame` | done, 792 rows (R) |
 | Remote header probe | `probe_headers.py run` / `finalize` | done, 792 of 792 slides probed ok (R) |
 | Draw the cohort | `build_selection.py draw` | done, 75 LUAD + 75 LUSC, verified byte for byte (R) |
-| Pilot download (2 slides) | `download.py fetch --limit 2` | **pending** (plan 06-21) |
+| Pilot download (2 slides) | `download.py fetch --limit 2` | done, 2 of 2 verified, throughput measured (R, plan 06-21) |
 | Full download | `download.py fetch` | **pending** (plan 06-21) |
 | Slide QC, blinded manual review, replacements | `qc_slides.py` | **pending** (plan 06-22) |
 | Final verification | `qc_slides.py finalize`, `build_selection.py verify` | **pending** (plan 06-22) |
 
-Measured counts of the download and the QC result are written into this runbook by plan 06-22; until then nothing
-below states a downloaded or QC-passed slide count.
+Measured counts of the full download and the QC result are written into this runbook by plan 06-22; until then the
+only downloaded-slide count below is the 2-slide pilot, and nothing states a QC-passed slide count.
 
 ## Cohort definition and label rule
 
@@ -264,11 +264,34 @@ Exit codes follow the one table shared by every CLI (`docs/DEV_GUIDE.md`); the P
 - **ETA that implies.** The selected bytes are 122,241,299,697 (about 122.24 GB). Single stream: about 24 h at 1.402 MB/s
   and about 66 h at 0.512 MB/s, i.e. roughly 24 to 66 hours (1 to 3 days); the planning estimate of 127 GB gave 25 to
   69 h. Run it in `tmux` or `nohup`; it is resumable.
-- **Honesty level of the assumption.** How throughput scales with 2 to 4 parallel streams (assumption A1) is **not yet
-  measured**: the Phase 4 numbers are two single-stream runs and the downloader has only been exercised against the
-  synthetic server. The pilot in plan 06-21 measures it, and `download.py status` reports the real aggregate rate and
-  `eta_h`. Update this section with that number and its honesty level when it exists; until then the ETA above is an
-  extrapolation, not a measurement. The GDC allows 250 connections per IP; the tool caps itself at 4 streams.
+- **Honesty level of the assumption.** How throughput scales with 2 to 4 parallel streams (assumption A1) was measured
+  at 2 streams only, by the pilot below (REAL-VERIFIED for 2 streams on one host in one session). The rate at 3 or 4
+  streams is still an extrapolation. `download.py status` keeps reporting the real aggregate rate and `eta_h` during
+  the full run. The GDC allows 250 connections per IP; the tool caps itself at 4 streams.
+
+### Pilot measurement (REAL-VERIFIED, 2026-10-15)
+
+`download.py fetch --limit 2 --concurrency 2` fetched the first two selected slides from the GDC (release 46.0) and exited
+0 on the first run with 2 verified and 0 failed. Both sidecars (`.verified.json`) carry an md5 and a size equal to the
+frozen manifest. Decimal MB per second, one host, one session:
+
+| Quantity | Pilot slide 1 | Pilot slide 2 | Pair |
+|---|---|---|---|
+| Size | 313,852,628 B | 492,001,142 B | 805,853,770 B (about 0.81 GB) |
+| Elapsed | 188.5 s | 284.9 s | about 285 s wall clock (both streams overlapped) |
+| Per-file rate (`mb_s` in the `verified` events) | 1.665 MB/s | 1.727 MB/s | mean 1.696 MB/s |
+| Aggregate rate (`aggregate_mb_s`) | | | 2.828 MB/s |
+
+- **Remaining.** `download.py status` after the pilot: 2 of 150 verified, 148 missing, 0 partial, 0 failed;
+  `bytes_remaining` 121,435,445,927 B (about 121.44 GB) and `eta_h` 11.93 at the pilot's aggregate rate. The pilot
+  therefore ran well below the 24 to 66 h single-stream estimate above.
+- **Comparison with Phase 4.** The per-file rates of 1.665 and 1.727 MB/s are above Phase 4's 0.512 MB/s (role A, J2K)
+  and 1.402 MB/s (role B, JPEG, 40x). Two streams delivered 2.828 MB/s, about 1.7 times one stream, so the scaling at 2
+  streams was close to linear. This is two slides on one afternoon; rates vary with GDC load and with the time of day,
+  so treat `eta_h` as an estimate and expect `--concurrency 3` to be faster but not exactly 1.5 times faster.
+- **Slides already on disk.** The two Phase 4 spike slides that were in `slides/` are in no selection, so the downloader
+  neither adopted nor re-fetched them; an already-verified slide that is selected is adopted or skipped rather than
+  downloaded again. They stay in place until `prune --apply` quarantines them after the full download.
 - **Disk.** The disk guard requires the missing bytes plus a 10 percent margin before the run and before each file:
   about 134.5 GB free for the full set (122.24 GB x 1.10), more for replacements and for quarantined slides, and it
   exits 2 `E_DISK_SPACE` otherwise. The guard counts only this cohort; check the volume yourself.
