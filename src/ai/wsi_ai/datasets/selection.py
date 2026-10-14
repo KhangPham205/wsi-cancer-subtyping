@@ -706,7 +706,8 @@ class SelectionResult:
 
     ``exclusions`` holds every exclusion row of the pool (metadata, header, frame stage); ``eligible`` is the
     pool the draw ran on, and ``config`` is the configuration as requested (``magnification_policy.applied``
-    names the policy actually used).
+    names the policy actually used).  ``replacements`` is empty for a plain draw and holds the
+    :class:`wsi_ai.datasets.replacement.ReplacementRow` log once QC failures are applied (D-47).
     """
 
     config: SelectionConfig
@@ -721,6 +722,7 @@ class SelectionResult:
     magnification_policy: dict[str, Any]
     frame: Frame
     eligible: tuple[HeaderedRow, ...] = ()
+    replacements: tuple[Any, ...] = ()
 
 
 # --------------------------------------------------------------------------- header stage (D-20)
@@ -1330,13 +1332,31 @@ def _check_partitions(result: SelectionResult) -> None:
         _fail(f"{len(spanning)} sites span more than one fold")
 
 
+def _check_replacement_bookkeeping(result: SelectionResult) -> None:
+    """Used reserve rows and ``reserve_replacement`` selection rows describe each other one to one (D-47)."""
+    used = {row.patient_id: row for row in result.reserve if getattr(row, "status", "unused") == "used"}
+    replaced = {row.patient_id: row for row in result.selected if row.origin != "draw"}
+    bad_origin = sum(1 for row in replaced.values() if row.origin != "reserve_replacement" or not row.replaces_patient_id)
+    if bad_origin:
+        _fail(f"{bad_origin} selected rows have an origin other than draw or reserve_replacement")
+    if set(used) != set(replaced):
+        _fail(f"{len(set(used) ^ set(replaced))} replacement rows lack their used reserve row or selected row")
+    mismatched = sum(1 for key, row in used.items() if row.used_for_patient_id != replaced[key].replaces_patient_id)
+    if mismatched:
+        _fail(f"{mismatched} used reserve rows name another failed patient than their selected row")
+    stray = sum(1 for row in result.reserve if getattr(row, "status", "unused") not in ("unused", "used", "failed"))
+    if stray:
+        _fail(f"{stray} reserve rows have a status other than unused, used or failed")
+
+
 def assert_selection_invariants(result: SelectionResult) -> None:
     """Raise :class:`SelectionInvariantError` (``E_INVARIANT``) when *result* breaks a D-26 rule.
 
     Checked: one row and one slide per patient; selection and reserve disjoint; md5, file size, safe file
     identity and ``slide_id`` derivation of every row; one exclusion row per excluded file; split/fold columns;
     no site in test and dev or in two folds; LUAD == LUSC per partition, fold and site (and per (site,
-    magnification) unit under ``balance``); totals equal to the target unless ``X_BALANCE_DROP`` rows exist.
+    magnification) unit under ``balance``); totals equal to the target unless ``X_BALANCE_DROP`` rows exist or a failed
+    patient could not be replaced (D-47); used reserve rows mirror the ``reserve_replacement`` selection rows.
     Messages name the violated rule and counts only, never patient or file identifiers.
     """
     cfg = result.config
@@ -1350,12 +1370,16 @@ def assert_selection_invariants(result: SelectionResult) -> None:
         files = [row.gdc_file_id for row in rows]
         if len(set(files)) != len(files):
             _fail(f"{name} has {len(files) - len(set(files))} repeated slides (one slide per patient)")
-    overlap = {row.patient_id for row in selected} & {row.patient_id for row in result.reserve}
-    overlap_files = {row.gdc_file_id for row in selected} & {row.gdc_file_id for row in result.reserve}
+    # A reserve row with status "used" is the bookkeeping of a replacement and is also a selected row (D-47);
+    # every other reserve row must be disjoint from the selection.
+    open_reserve = tuple(row for row in result.reserve if getattr(row, "status", "unused") != "used")
+    overlap = {row.patient_id for row in selected} & {row.patient_id for row in open_reserve}
+    overlap_files = {row.gdc_file_id for row in selected} & {row.gdc_file_id for row in open_reserve}
     if overlap or overlap_files:
         _fail(f"selection and reserve overlap in {max(len(overlap), len(overlap_files))} patients")
+    _check_replacement_bookkeeping(result)
 
-    _check_identity_and_fields((*selected, *result.reserve))
+    _check_identity_and_fields((*selected, *open_reserve))
     _check_exclusion_rows(result)
     _check_partitions(result)
 
@@ -1373,7 +1397,8 @@ def assert_selection_invariants(result: SelectionResult) -> None:
         if bad:
             _fail(f"LUAD != LUSC in {bad} of {total} (site, magnification) units under balance")
 
-    if not any(e.reason_code == Reason.X_BALANCE_DROP.value for e in result.exclusions):
+    unreplaced = any(not getattr(r, "replacement_patient_id", "x") for r in result.replacements)
+    if not unreplaced and not any(e.reason_code == Reason.X_BALANCE_DROP.value for e in result.exclusions):
         totals = _class_counts(selected)
         if any(n != cfg.target_per_class for n in totals.values()):
             _fail(

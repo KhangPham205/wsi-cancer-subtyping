@@ -12,11 +12,14 @@ Four subcommands, each a thin call into ``wsi_ai.datasets`` (no algorithm code l
 ``draw``
     Draw the cohort from the frame and ``qc/headers_v1.jsonl`` and write every output (manifest CSVs, summary,
     label CSV, task YAML and the checksum files) in one pass; ``--dry-run`` prints the outcome of both
-    magnification policies and of ``auto`` and writes nothing (D-19, D-30).
+    magnification policies and of ``auto`` and writes nothing (D-19, D-30).  ``--qc-failures [qc/qc_failures.csv]``
+    applies the reported QC failures to the fresh draw (reserve replacements, D-47) before rendering; the value
+    must be the canonical ``<root>/qc/qc_failures.csv``.
 ``verify``
-    Re-render everything in memory from the frozen metadata, the headers and the configuration recorded in
-    ``summary_v1.json`` and byte-compare it with the files on disk and with the checksum files; exit 3 with
-    ``E_NOT_REPRODUCIBLE`` when anything differs (D-33).
+    Re-render everything in memory from the frozen metadata, the headers, the configuration recorded in
+    ``summary_v1.json`` and, when the summary records a ``qc/qc_failures.csv`` digest, that file (its sha256 must
+    match), and byte-compare it with the files on disk and with the checksum files; exit 3 with
+    ``E_NOT_REPRODUCIBLE`` when anything differs (D-33, D-47).
 
 Paths never come from the working directory (R-25, R-42): the data directory is ``--data-dir``, else
 ``$WSI_DATA_DIR``, else ``<repo>/data/raw``; the cohort root is always ``<data_dir>/tcga_nsclc`` (there is no
@@ -41,7 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from wsi_ai.datasets import cohort_io, errors, gdc, selection, tcga_nsclc
+from wsi_ai.datasets import cohort_io, errors, gdc, replacement, selection, tcga_nsclc
 from wsi_ai.datasets.errors import SelectionError
 from wsi_ai.datasets.tcga_nsclc import SelectionConfig
 from wsi_ai.runtime import paths as runtime_paths
@@ -49,6 +52,7 @@ from wsi_ai.runtime.paths import PathConfigError
 
 _EXPECTED_RELEASE = "46.0"
 _METADATA_EXISTS = "metadata/ already holds files; pass --force to overwrite the frozen snapshot"
+_QC_FAILURES_REL = f"{cohort_io.QC_DIR}/{cohort_io.QC_FAILURES_NAME}"
 
 
 # --------------------------------------------------------------------------- locations (R-25, R-42)
@@ -189,7 +193,10 @@ def _draw_config(args: argparse.Namespace) -> SelectionConfig:
 
 
 def _render_context(
-    loc: Locations, meta: selection.FrozenMetadata, headers: dict[str, dict[str, Any]]
+    loc: Locations,
+    meta: selection.FrozenMetadata,
+    headers: dict[str, dict[str, Any]],
+    qc_failures_bytes: bytes | None = None,
 ) -> cohort_io.RenderContext:
     return cohort_io.RenderContext(
         data_dir=loc.data_dir,
@@ -197,7 +204,34 @@ def _render_context(
         sums_out=loc.sums_out,
         freeze=meta,
         headers_bytes=cohort_io.headers_v1_bytes(headers.values()),
+        qc_failures_bytes=qc_failures_bytes,
     )
+
+
+def _qc_failures_target(loc: Locations, value: str) -> Path:
+    """The one file ``--qc-failures`` may name: ``<root>/qc/qc_failures.csv`` (verify must always find it again).
+
+    The value is ``qc/qc_failures.csv`` (relative to the cohort root, never to the working directory) or that
+    file's absolute path; anything else is a usage error (exit 2).
+    """
+    canonical = loc.root / cohort_io.QC_DIR / cohort_io.QC_FAILURES_NAME
+    if value == _QC_FAILURES_REL:
+        return canonical
+    if Path(value).is_absolute() and Path(os.path.normpath(value)) == canonical:
+        return canonical
+    raise PathConfigError(f"--qc-failures must be {_QC_FAILURES_REL} below the cohort root (or its absolute path)")
+
+
+def _read_qc_failures(loc: Locations, value: str) -> tuple[bytes, list[replacement.FailureRow]]:
+    """The bytes and rows of the canonical ``qc/qc_failures.csv``; a missing or malformed file is a usage error."""
+    path = cohort_io.ensure_within(loc.root, _qc_failures_target(loc, value))
+    if not path.is_file():
+        raise PathConfigError(f"{_QC_FAILURES_REL} does not exist below the cohort root; merge the QC failures first")
+    data = path.read_bytes()
+    try:
+        return data, replacement.parse_failures_csv(data)
+    except ValueError as exc:
+        raise SelectionError("E_NOT_REPLACEABLE", f"{_QC_FAILURES_REL} is malformed ({exc})") from None
 
 
 def _auto_outcome(
@@ -239,7 +273,11 @@ def _cmd_draw(args: argparse.Namespace, loc: Locations) -> int:
         )
         return 0
     result = selection.draw_selection(frame, headers, cfg)
-    ctx = _render_context(loc, meta, headers)
+    qc_bytes: bytes | None = None
+    if args.qc_failures is not None:
+        qc_bytes, failures = _read_qc_failures(loc, args.qc_failures)
+        result = replacement.apply_qc_replacements(result, failures)
+    ctx = _render_context(loc, meta, headers, qc_bytes)
     outputs = cohort_io.render_outputs(result, ctx)
     written = cohort_io.write_outputs(outputs)
     label_path = loc.root / cohort_io.LABELS_DIR / cohort_io.LABEL_NAME
@@ -258,6 +296,7 @@ def _cmd_draw(args: argparse.Namespace, loc: Locations) -> int:
                 "fallback_reason": policy["fallback_reason"],
                 "pairs_20x": policy["pairs_20x"],
             },
+            "qc_failures": args.qc_failures is not None,
             "warnings": list(result.warnings),
             "files_written": len(written),
             "paths": loc.summary(),
@@ -267,26 +306,58 @@ def _cmd_draw(args: argparse.Namespace, loc: Locations) -> int:
 
 
 # --------------------------------------------------------------------------- verify
-def _recorded_config(root: Path) -> SelectionConfig:
-    """The SelectionConfig recorded in ``summary_v1.json`` ``parameters.config`` (the only thing verify reads from it)."""
+def _recorded_summary(root: Path) -> dict[str, Any]:
+    """The parsed ``summary_v1.json``; the only thing verify reads back from the outputs."""
     path = root / cohort_io.MANIFEST_DIR / cohort_io.SUMMARY_NAME
     try:
         summary = json.loads(path.read_text(encoding="utf-8"))
-        return SelectionConfig.from_dict(summary["parameters"]["config"])
+        SelectionConfig.from_dict(summary["parameters"]["config"])
+        summary["parameters"]["input_sha256"]
     except (OSError, ValueError, KeyError, TypeError):
         raise SelectionError(
             "E_NOT_REPRODUCIBLE",
-            f"{cohort_io.MANIFEST_DIR}/{cohort_io.SUMMARY_NAME} is missing or has no readable parameters.config",
+            f"{cohort_io.MANIFEST_DIR}/{cohort_io.SUMMARY_NAME} is missing or has no readable parameters",
         ) from None
+    return summary
+
+
+def _recorded_qc_failures(
+    loc: Locations, summary: dict[str, Any]
+) -> tuple[bytes, list[replacement.FailureRow]] | None:
+    """``qc/qc_failures.csv`` as the draw consumed it, or None when the summary records no failures input.
+
+    A recorded digest makes the file part of the inputs: it must exist, hash to that digest and parse, else the
+    cohort is not reproducible (exit 3, D-47).
+    """
+    recorded = summary["parameters"]["input_sha256"].get(_QC_FAILURES_REL)
+    if recorded is None:
+        return None
+    path = loc.root / cohort_io.QC_DIR / cohort_io.QC_FAILURES_NAME
+    try:
+        data = cohort_io.ensure_within(loc.root, path).read_bytes()
+    except (OSError, errors.UnsafePathError):
+        raise SelectionError("E_NOT_REPRODUCIBLE", f"{_QC_FAILURES_REL} is missing") from None
+    if cohort_io.sha256_hex(data) != recorded:
+        raise SelectionError("E_NOT_REPRODUCIBLE", f"{_QC_FAILURES_REL} differs from the digest the draw recorded")
+    try:
+        return data, replacement.parse_failures_csv(data)
+    except ValueError:
+        raise SelectionError("E_NOT_REPRODUCIBLE", f"{_QC_FAILURES_REL} is malformed") from None
 
 
 def _cmd_verify(_args: argparse.Namespace, loc: Locations) -> int:
-    cfg = _recorded_config(loc.root)
+    summary = _recorded_summary(loc.root)
+    cfg = SelectionConfig.from_dict(summary["parameters"]["config"])
     meta = cohort_io.load_frozen_metadata(loc.root)
     frame = selection.build_frame(meta, cfg)
     headers = cohort_io.read_headers_v1(loc.root / cohort_io.QC_DIR / cohort_io.HEADERS_NAME)
     result = selection.draw_selection(frame, headers, cfg)
-    outputs = cohort_io.render_outputs(result, _render_context(loc, meta, headers))
+    recorded = _recorded_qc_failures(loc, summary)
+    qc_bytes: bytes | None = None
+    if recorded is not None:
+        qc_bytes, failures = recorded
+        result = replacement.apply_qc_replacements(result, failures)
+    outputs = cohort_io.render_outputs(result, _render_context(loc, meta, headers, qc_bytes))
     differing = cohort_io.verify_outputs(outputs)
     if differing:
         raise SelectionError("E_NOT_REPRODUCIBLE", "; ".join(differing))
@@ -296,6 +367,7 @@ def _cmd_verify(_args: argparse.Namespace, loc: Locations) -> int:
             "command": "verify",
             "reproducible": True,
             "cohort_id": cohort_io.compute_cohort_id(outputs[label_path]),
+            "qc_failures": recorded is not None,
             "files_checked": len(outputs),
             "paths": loc.summary(),
         }
@@ -329,6 +401,14 @@ def build_parser() -> argparse.ArgumentParser:
     draw.add_argument("--mag-policy", choices=("auto", "balance", "40x_only"), default="auto")
     draw.add_argument("--keep-metastasis-mimic", action="store_true")
     draw.add_argument("--dry-run", action="store_true", help="print the outcome of both policies and of auto; write nothing")
+    draw.add_argument(
+        "--qc-failures",
+        nargs="?",
+        const=_QC_FAILURES_REL,
+        default=None,
+        metavar="PATH",
+        help=f"apply the QC failures of {_QC_FAILURES_REL} (the only accepted value) to the draw (reserve replacement)",
+    )
 
     sub.add_parser("verify", parents=[common], help="re-render in memory and byte-compare every output")
     return parser

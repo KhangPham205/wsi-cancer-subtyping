@@ -1,4 +1,4 @@
-"""``experiments/datasets/tcga_nsclc/build_selection.py`` end to end against the fake GDC server (plan 06-13).
+"""``experiments/datasets/tcga_nsclc/build_selection.py`` end to end against the fake GDC server (plans 06-13, 06-15).
 
 Every test runs the script as a subprocess from a foreign working directory with explicit absolute tmp paths
 (``conftest._isolate_wsi_env`` does not set ``WSI_DATA_DIR``).  The cohort is synthetic; nothing touches the real
@@ -21,7 +21,7 @@ import wsi_ai
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import PRESET_DR46_LIKE, PRESET_SMALL, SyntheticGdc, make_cohort
 from wsi_ai import privacy
-from wsi_ai.datasets import cohort_io, selection
+from wsi_ai.datasets import cohort_io, replacement, selection
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 REPO = EXPERIMENTS.parent
@@ -379,3 +379,90 @@ def test_cohort_paths_gitignore_rules() -> None:
 
     assert {path: check_ignore(path) for path in ignored} == dict.fromkeys(ignored, 0)
     assert {path: check_ignore(path) for path in tracked} == dict.fromkeys(tracked, 1)
+
+
+# --------------------------------------------------------------------------- 06-15: draw --qc-failures and verify
+def _selection_rows(ws: Workspace) -> list[dict[str, str]]:
+    with (ws.manifest_dir / cohort_io.SELECTION_NAME).open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _csv_table(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _write_failures(ws: Workspace, rows: list[replacement.FailureRow]) -> Path:
+    path = ws.root / cohort_io.QC_DIR / cohort_io.QC_FAILURES_NAME
+    cohort_io.atomic_write_bytes(path, replacement.qc_failures_csv_bytes(rows))
+    return path
+
+
+def _replaceable_row(rows: list[dict[str, str]]) -> dict[str, str]:
+    """A development row of the site with the most selected patients (so its reserve is certainly non-empty)."""
+    per_site = {site: sum(1 for r in rows if r["site_id"] == site) for site in {r["site_id"] for r in rows}}
+    candidates = [r for r in rows if r["split"] != "test" and r["class_label"] == "LUSC"]
+    return max(candidates, key=lambda r: (per_site[r["site_id"]], r["patient_id"]))
+
+
+def test_draw_with_qc_failures_then_verify_exit0(ws: Workspace, cohort: SyntheticGdc) -> None:
+    with FakeGdc(cohort) as server:
+        _chain(ws, cohort, server.url)
+    plain_label = (ws.root / cohort_io.LABELS_DIR / cohort_io.LABEL_NAME).read_bytes()
+    failed = _replaceable_row(_selection_rows(ws))
+    failures_path = _write_failures(
+        ws,
+        [replacement.FailureRow(failed["gdc_file_id"], failed["patient_id"], "X_QC_OPEN", "auto", "slide_unreadable")],
+    )
+
+    drawn = _ok(ws.run("draw", "--qc-failures"))
+    verified = _ok(ws.run("verify"))
+
+    assert drawn["qc_failures"] is True and verified["qc_failures"] is True
+    assert drawn["cohort_id"] == verified["cohort_id"]
+    assert drawn["counts"]["replacements"]["replaced"] == 1
+    (logged,) = _csv_table(ws.manifest_dir / cohort_io.REPLACEMENTS_NAME)
+    assert logged["failed_patient_id"] == failed["patient_id"] and logged["replacement_patient_id"]
+    selected = {r["patient_id"]: r for r in _selection_rows(ws)}
+    assert failed["patient_id"] not in selected
+    assert selected[logged["replacement_patient_id"]]["origin"] == "reserve_replacement"
+    label_bytes = (ws.root / cohort_io.LABELS_DIR / cohort_io.LABEL_NAME).read_bytes()
+    assert label_bytes != plain_label and logged["replacement_patient_id"].encode() in label_bytes
+    sums = ws.sums_out.read_text(encoding="utf-8")
+    assert any(line.endswith("qc/qc_failures.csv") for line in sums.splitlines())
+    summary = json.loads((ws.manifest_dir / cohort_io.SUMMARY_NAME).read_text(encoding="utf-8"))
+    assert summary["parameters"]["input_sha256"]["qc/qc_failures.csv"] == cohort_io.sha256_file(failures_path)
+
+    original = failures_path.read_bytes()
+    failures_path.write_bytes(original + b"\n")  # any edit changes the recorded digest
+    proc = ws.run("verify")
+    assert proc.returncode == 3, proc.stderr
+    payload = _error(proc)
+    assert payload["error"] == "E_NOT_REPRODUCIBLE" and "qc_failures.csv" in payload["message"]
+    failures_path.write_bytes(original)
+    assert _ok(ws.run("verify"))["reproducible"] is True
+    failures_path.unlink()
+    assert _error(ws.run("verify"))["error"] == "E_NOT_REPRODUCIBLE"
+
+
+def test_draw_qc_failures_accepts_only_the_canonical_file(ws: Workspace, cohort: SyntheticGdc, tmp_path: Path) -> None:
+    with FakeGdc(cohort) as server:
+        _chain(ws, cohort, server.url)
+    for value in ("other.csv", "../qc/qc_failures.csv", str(tmp_path / "qc_failures.csv"), "elsewhere/qc/qc_failures.csv"):
+        proc = ws.run("draw", f"--qc-failures={value}")
+        assert proc.returncode == 2, value
+        assert _error(proc)["error"] == "PathConfigError"
+    missing = ws.run("draw", "--qc-failures")  # canonical value, but no file yet
+    assert missing.returncode == 2
+    assert _error(missing)["error"] == "PathConfigError"
+    assert _ok(ws.run("verify"))["qc_failures"] is False  # nothing was rewritten by the refused draws
+
+    failed = _replaceable_row(_selection_rows(ws))
+    row = replacement.FailureRow(failed["gdc_file_id"], failed["patient_id"], "X_QC_MD5", "download")
+    _write_failures(ws, [row])
+    absolute = _ok(ws.run("draw", f"--qc-failures={ws.root / cohort_io.QC_DIR / cohort_io.QC_FAILURES_NAME}"))
+    assert absolute["qc_failures"] is True
+
+    cohort_io.atomic_write_bytes(ws.root / cohort_io.QC_DIR / cohort_io.QC_FAILURES_NAME, b"not,a,failures,file\n")
+    malformed = ws.run("draw", "--qc-failures")
+    assert malformed.returncode == 2 and _error(malformed)["error"] == "E_NOT_REPLACEABLE"

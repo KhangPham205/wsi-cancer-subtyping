@@ -497,7 +497,7 @@ LABEL_COLUMNS = (
     "compression",
     "annotation_flags",
 )
-#: ``manifest/replacements_v1.csv`` columns (D-29); header only until QC failures are applied (06-15).
+#: ``manifest/replacements_v1.csv`` columns (D-29); header only until QC failures are applied (``replacement.py``, D-47).
 REPLACEMENT_COLUMNS = (
     "failed_patient_id",
     "failed_gdc_file_id",
@@ -603,6 +603,15 @@ def selection_csv_bytes(rows: Iterable[selection.SelectionRow]) -> bytes:
 def reserve_csv_bytes(rows: Iterable[selection.ReserveRow]) -> bytes:
     """``manifest/reserve_v1.csv`` (D-29), sorted by patient id."""
     return _rows_csv(sorted(rows, key=lambda row: row.patient_id), selection.RESERVE_COLUMNS)
+
+
+def replacements_csv_bytes(rows: Iterable[Any]) -> bytes:
+    """``manifest/replacements_v1.csv`` (D-29): the replacement log in the order given; header only without failures.
+
+    *rows* are :class:`wsi_ai.datasets.replacement.ReplacementRow` objects (anything with ``to_dict()``); the draw
+    result carries them sorted by failed patient.
+    """
+    return _rows_csv(rows, REPLACEMENT_COLUMNS)
 
 
 def label_csv_bytes(rows: Iterable[selection.SelectionRow], *, data_release: str, selection_version: str) -> bytes:
@@ -866,7 +875,7 @@ def render_outputs(result: SelectionResult, ctx: RenderContext) -> RenderedOutpu
         manifest_dir / EXCLUSIONS_NAME: exclusions_csv_bytes(result.exclusions),
         manifest_dir / SELECTION_NAME: selection_csv_bytes(result.selected),
         manifest_dir / RESERVE_NAME: reserve_csv_bytes(result.reserve),
-        manifest_dir / REPLACEMENTS_NAME: csv_bytes(REPLACEMENT_COLUMNS, []),
+        manifest_dir / REPLACEMENTS_NAME: replacements_csv_bytes(result.replacements),
     }
     label_path = root / LABELS_DIR / LABEL_NAME
     label_bytes = label_csv_bytes(
