@@ -357,9 +357,17 @@ def finalize_headers(log_path: Path, frame_rows: Sequence[Mapping[str, Any]]) ->
 
     Only frame rows are written: the last log record of each ``gdc_file_id``, projected onto the D-17 keys
     (so nothing but allowlisted facts and no ``probed_at`` can reach the canonical file), sorted by id.
+    A frame row without any record is ``QcError("E_HEADERS_MISSING")`` (with the count, never an id): the
+    canonical file is complete or it is not written, so no consumer reads a partial one (T-06-40).
     """
     frame_ids = {row["gdc_file_id"] for row in frame_rows}
     log = [record for record in read_log_records(log_path) if record["gdc_file_id"] in frame_ids]
+    missing = len(frame_ids - {record["gdc_file_id"] for record in log})
+    if missing:
+        raise QcError(
+            "E_HEADERS_MISSING",
+            f"{missing} of {len(frame_ids)} frame rows have no header record; run probe_headers run first",
+        )
     projected = [{key: record.get(key) for key in HEADER_RECORD_KEYS} for record in log]
     data = cohort_io.headers_v1_bytes(projected)
     return data, header_summary(_last_by_id(projected), frame_rows)
