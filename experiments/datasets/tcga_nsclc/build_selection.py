@@ -12,7 +12,8 @@ Four subcommands, each a thin call into ``wsi_ai.datasets`` (no algorithm code l
 ``draw``
     Draw the cohort from the frame and ``qc/headers_v1.jsonl`` and write every output (manifest CSVs, summary,
     label CSV, task YAML and the checksum files) in one pass; ``--dry-run`` prints the outcome of both
-    magnification policies and of ``auto`` and writes nothing (D-19, D-30).  ``--qc-failures [qc/qc_failures.csv]``
+    magnification policies and of ``auto`` and writes nothing (D-19, D-30).  ``--min-tissue-patches N`` sets the QC
+    tissue minimum recorded in the configuration (default 50; real runs keep it).  ``--qc-failures [qc/qc_failures.csv]``
     applies the reported QC failures to the fresh draw (reserve replacements, D-47) before rendering; the value
     must be the canonical ``<root>/qc/qc_failures.csv``.
 ``verify``
@@ -189,6 +190,7 @@ def _draw_config(args: argparse.Namespace) -> SelectionConfig:
         args.cohort_size,
         mag_policy=args.mag_policy,
         exclude_metastasis_mimic=not args.keep_metastasis_mimic,
+        min_tissue_patches=args.min_tissue_patches,
     )
 
 
@@ -376,6 +378,16 @@ def _cmd_verify(_args: argparse.Namespace, loc: Locations) -> int:
 
 
 # --------------------------------------------------------------------------- parser and entry point
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer of at least 1") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be an integer of at least 1")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--data-dir", help="raw data directory (absolute); default $WSI_DATA_DIR or <repo>/data/raw")
@@ -400,6 +412,16 @@ def build_parser() -> argparse.ArgumentParser:
     draw.add_argument("--cohort-size", type=int, choices=(150, 100), default=150)
     draw.add_argument("--mag-policy", choices=("auto", "balance", "40x_only"), default="auto")
     draw.add_argument("--keep-metastasis-mimic", action="store_true")
+    draw.add_argument(
+        "--min-tissue-patches",
+        type=_positive_int,
+        default=tcga_nsclc.MIN_TISSUE_PATCHES,
+        metavar="N",
+        help=(
+            "QC minimum of estimated tissue patches per slide (default "
+            f"{tcga_nsclc.MIN_TISSUE_PATCHES}); recorded in the summary configuration and its fingerprint (D-30)"
+        ),
+    )
     draw.add_argument("--dry-run", action="store_true", help="print the outcome of both policies and of auto; write nothing")
     draw.add_argument(
         "--qc-failures",

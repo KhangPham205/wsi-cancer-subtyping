@@ -1,0 +1,320 @@
+"""``experiments/datasets/tcga_nsclc/qc_slides.py`` end to end against the fake GDC server (plan 06-19).
+
+Every test builds a SYNTHETIC cohort with the 06-13 ``build_selection.py`` chain (freeze -> headers -> frame -> draw
+``--cohort-size 150 --min-tissue-patches 1``) from ``make_cohort(PRESET_DR46_LIKE)`` -- the smallest 06-04 preset that
+the 150|100 draw accepts (``PRESET_SMALL`` raises ``E_FRAME_TOO_SMALL``) -- whose served bytes were swapped *before the
+freeze* for two small textured Aperio slides (512 px per side, so each is about 1 MB), chosen by each file's header
+``mag_class``.  The real 06-17 ``download.py fetch`` then downloads all 150 selected slides, so every selected slide
+is verified on disk and passes QC with ``--min-tissue-patches 1``; no test-only target override exists.  The scripts
+run as subprocesses from a foreign working directory with explicit absolute tmp paths (``conftest._isolate_wsi_env``
+does not set ``WSI_DATA_DIR``); nothing touches the real GDC or the real ``data/raw`` tree.
+"""
+
+from __future__ import annotations
+
+import csv
+import functools
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pytest
+import wsi_ai
+from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, make_generic_tiff
+from fake_gdc_server import FakeGdc
+from gdc_fixtures import PRESET_DR46_LIKE, SyntheticGdc, make_cohort
+from wsi_ai.datasets import cohort_io
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
+BUILD_SCRIPT = EXPERIMENTS / "datasets" / "tcga_nsclc" / "build_selection.py"
+DOWNLOAD_SCRIPT = EXPERIMENTS / "datasets" / "tcga_nsclc" / "download.py"
+QC_SCRIPT = EXPERIMENTS / "datasets" / "tcga_nsclc" / "qc_slides.py"
+WSI_AI_SRC = Path(wsi_ai.__file__).resolve().parents[1]
+ROOT_NAME = cohort_io.COHORT_DIR
+MIN_TISSUE = "1"
+
+
+# --------------------------------------------------------------------------- synthetic slides and cohort
+def _textured_tiff(path: Path, description: str, base: int = 512, seed: int = 0) -> None:
+    """A two-level textured RGB TIFF with an Aperio first-IFD description (saturated blocks read as tissue)."""
+    import tifffile
+
+    rng = np.random.default_rng(seed)
+    blocks = rng.integers(0, 256, size=(base // 32, base // 32, 3), dtype=np.uint8)
+    arr = np.kron(blocks, np.ones((32, 32, 1), dtype=np.uint8))
+    noise = rng.integers(0, 24, size=arr.shape, dtype=np.uint8)
+    arr = np.clip(arr.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+    with tifffile.TiffWriter(str(path)) as tif:
+        tif.write(arr, photometric="rgb", tile=(256, 256), description=description, metadata=None)
+        tif.write(
+            arr[::2, ::2, :],
+            photometric="rgb",
+            tile=(256, 256),
+            subfiletype=1,
+            description="Aperio Image Library v12.0.11 \r\nSYNTHETIC level",
+            metadata=None,
+        )
+
+
+@functools.cache
+def _slide_bytes() -> dict[str, bytes]:
+    """The three served payloads, rendered once per module: 40x and 20x textured slides and a description-less TIFF."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        _textured_tiff(folder / "40x.tif", APERIO_DESC_JPEG_40X)
+        _textured_tiff(folder / "20x.tif", APERIO_DESC_20X)
+        make_generic_tiff(folder / "generic.tif", base=512)
+        return {name: (folder / f"{name}.tif").read_bytes() for name in ("40x", "20x", "generic")}
+
+
+@functools.cache
+def _base_cohort() -> SyntheticGdc:
+    return make_cohort(PRESET_DR46_LIKE)
+
+
+@functools.cache
+def served_cohort(generic_ids: tuple[str, ...] = ()) -> SyntheticGdc:
+    """``make_cohort(PRESET_DR46_LIKE)`` with every file's served bytes swapped, before any freeze.
+
+    A file whose header ``mag_class`` is ``20x`` serves the 20x slide, every other file the 40x slide, and the files in
+    *generic_ids* serve a TIFF without an MPP (QC gives them ``X_QC_NO_MPP``).  ``with_file_bytes`` keeps the md5 and
+    size of the frozen metadata in step with the served bytes.
+    """
+    base = _base_cohort()
+    payloads = _slide_bytes()
+    mapping = {
+        file_id: payloads["20x"] if base.headers[file_id].get("mag_class") == "20x" else payloads["40x"]
+        for file_id in base.file_bytes
+    }
+    for file_id in generic_ids:
+        mapping[file_id] = payloads["generic"]
+    return base.with_file_bytes(mapping)
+
+
+def _env(**extra: str) -> dict[str, str]:
+    """Subprocess env that resolves wsi_ai to the same tree as this process; no inherited repo or data overrides."""
+    env = {k: v for k, v in os.environ.items() if k not in ("WSI_DATA_DIR", "WSI_REPO_ROOT", "WSI_GDC_API_URL")}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(WSI_AI_SRC), env.get("PYTHONPATH", "")]))
+    env.update(extra)
+    return env
+
+
+def _run(script: Path, *argv: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(script), *argv],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        cwd=cwd,
+        env=env or _env(),
+    )
+
+
+def read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+@dataclass
+class Cohort:
+    """A synthetic cohort drawn and downloaded into ``<base>/raw/tcga_nsclc`` and the commands that act on it."""
+
+    base: Path
+    cohort: SyntheticGdc
+    generic_ids: tuple[str, ...] = ()
+
+    @property
+    def data_dir(self) -> Path:
+        return self.base / "raw"
+
+    @property
+    def root(self) -> Path:
+        return self.data_dir / ROOT_NAME
+
+    @property
+    def qc_dir(self) -> Path:
+        return self.root / cohort_io.QC_DIR
+
+    @property
+    def cwd(self) -> Path:
+        path = self.base / "elsewhere"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def selection_rows(self) -> list[dict[str, str]]:
+        return read_csv(self.root / cohort_io.MANIFEST_DIR / cohort_io.SELECTION_NAME)
+
+    def label_rows(self) -> list[dict[str, str]]:
+        return read_csv(self.root / cohort_io.LABELS_DIR / cohort_io.LABEL_NAME)
+
+    def build(self, command: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return _run(
+            BUILD_SCRIPT,
+            command,
+            "--data-dir",
+            str(self.data_dir),
+            "--config-out",
+            str(self.base / "cfg" / "task.yaml"),
+            "--sums-out",
+            str(self.base / "sums" / "SHA256SUMS.v1"),
+            *args,
+            cwd=self.cwd,
+        )
+
+    def draw(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.build("draw", "--cohort-size", "150", "--min-tissue-patches", MIN_TISSUE, *args)
+
+    def fetch(self, *args: str) -> subprocess.CompletedProcess[str]:
+        with FakeGdc(self.cohort) as server:
+            return _run(
+                DOWNLOAD_SCRIPT,
+                "fetch",
+                "--data-dir",
+                str(self.data_dir),
+                "--gdc-url",
+                server.url,
+                *args,
+                cwd=self.cwd,
+            )
+
+    def qc(self, command: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return _run(QC_SCRIPT, command, "--data-dir", str(self.data_dir), *args, cwd=self.cwd)
+
+
+def downloaded_cohort(tmp_path: Path, *, generic_ids: tuple[str, ...] = ()) -> Cohort:
+    """The only fixture route: the 06-13 chain with ``--cohort-size 150`` and the 06-17 fetch of all 150 slides.
+
+    Every file in *generic_ids* is served as a description-less TIFF.  Returns the cohort handle; nothing has been QC'd.
+    """
+    cohort = Cohort(Path(tmp_path), served_cohort(tuple(generic_ids)), tuple(generic_ids))
+    cwd = cohort.cwd
+    with FakeGdc(cohort.cohort) as server:
+        proc = cohort.build("freeze", "--gdc-url", server.url, "--accept-release", "0.0")
+    assert proc.returncode == 0, proc.stderr
+    cohort_io.atomic_write_bytes(
+        cohort.qc_dir / cohort_io.HEADERS_NAME, cohort_io.headers_v1_bytes(cohort.cohort.headers.values())
+    )
+    for step in (cohort.build("frame"), cohort.draw()):
+        assert step.returncode == 0, step.stderr
+    assert len(cohort.selection_rows()) == 150
+    fetched = cohort.fetch()
+    assert fetched.returncode == 0, fetched.stderr
+    assert cwd.is_dir()
+    return cohort
+
+
+def _link_slides_copy(source: str, destination: str) -> None:
+    """``copytree`` copy function: slides are immutable in every test, so they are hard-linked; everything else is copied."""
+    if f"{os.sep}slides{os.sep}" in source:
+        try:
+            os.link(source, destination)
+            return
+        except OSError:
+            pass
+    shutil.copy2(source, destination)
+
+
+def clone(template: Cohort, tmp_path: Path) -> Cohort:
+    """A private copy of a downloaded cohort for one test (hard-linked slides, copied manifests and logs)."""
+    base = Path(tmp_path) / "cohort"
+    shutil.copytree(template.base, base, copy_function=_link_slides_copy)
+    return Cohort(base, template.cohort, template.generic_ids)
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Cohort:
+    """The all-pass downloaded cohort, built once per module."""
+    return downloaded_cohort(tmp_path_factory.mktemp("template"))
+
+
+@pytest.fixture
+def cohort(template: Cohort, tmp_path: Path) -> Cohort:
+    return clone(template, tmp_path)
+
+
+def _ok(proc: subprocess.CompletedProcess[str]) -> dict:
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def _out(proc: subprocess.CompletedProcess[str]) -> dict:
+    """The stdout JSON of a command whatever its exit code."""
+    return json.loads(proc.stdout)
+
+
+def fill_decisions(path: Path, decision: str = "pass") -> None:
+    """Act as the human reviewer: set every empty decision of ``manual_review.csv``."""
+    rows = read_csv(path)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["slide_id", "page", "tile", "decision", "detail"], lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            row["decision"] = row["decision"] or decision
+            writer.writerow(row)
+
+
+# --------------------------------------------------------------------------- Task 1: the tracer
+def test_qc_cli_all_pass_finalize_complete(cohort: Cohort) -> None:
+    qc = cohort.qc_dir
+    run = _ok(cohort.qc("run", "--contact-sheet"))
+    assert run["command"] == "run"
+    assert (run["selected"], run["pending"], run["qc_new"]) == (150, 0, 150)
+    assert run["qc_status"] == {"pass": 150}
+
+    rows = read_csv(qc / "slides_qc.csv")
+    assert len(rows) == 150 and {row["qc_status"] for row in rows} == {"pass"}
+    assert sorted(row["slide_id"] for row in rows) == sorted(row["slide_id"] for row in cohort.label_rows())
+    assert [row["patient_id"] for row in rows] == sorted(row["patient_id"] for row in rows)
+    for page in range(1, 6):
+        assert (qc / f"contact_sheet_p{page:02d}.png").is_file()
+    assert not (qc / "contact_sheet_p06.png").exists()
+    index = read_csv(qc / "contact_sheet_index.csv")
+    assert len(index) == 150
+    assert (qc / "manual_review.csv").is_file()
+    for name in ("qc_records.jsonl", "qc_run_v1.json", "confounders_v1.json", "confounders_v1.md"):
+        assert (qc / name).is_file(), name
+    assert len((qc / "qc_records.jsonl").read_text("utf-8").splitlines()) == 150
+
+    # decisions still empty: nothing is reviewed
+    blank = cohort.qc("finalize")
+    assert blank.returncode == 1, blank.stderr
+    final = _out(blank)
+    assert (final["status"], final["unreviewed"], final["qc_pass"], final["selected"]) == ("incomplete", 150, 150, 150)
+
+    fill_decisions(qc / "manual_review.csv")
+    done = _ok(cohort.qc("finalize"))
+    assert done["status"] == "complete" and done["unreviewed"] == 0 and done["pending_replacements"] == 0
+    written = json.loads((qc / "qc_final_v1.json").read_text("utf-8"))
+    assert written["status"] == "complete" and written["selected"] == 150 and written["qc_pass"] == 150
+
+    # a missing index makes every selected slide unreviewed; the count never comes from the index alone
+    moved = qc / "contact_sheet_index.csv.aside"
+    (qc / "contact_sheet_index.csv").rename(moved)
+    no_index = cohort.qc("finalize")
+    assert no_index.returncode == 1, no_index.stderr
+    assert _out(no_index)["unreviewed"] == 150 and _out(no_index)["status"] == "incomplete"
+    moved.rename(qc / "contact_sheet_index.csv")
+    assert _ok(cohort.qc("finalize"))["status"] == "complete"
+
+
+def test_draw_min_tissue_patches_enters_the_recorded_configuration(cohort: Cohort) -> None:
+    summary_path = cohort.root / cohort_io.MANIFEST_DIR / cohort_io.SUMMARY_NAME
+    recorded = json.loads(summary_path.read_text("utf-8"))["parameters"]["config"]
+    assert recorded["min_tissue_patches"] == 1
+
+    refused = cohort.build("draw", "--cohort-size", "150", "--min-tissue-patches", "0")
+    assert refused.returncode == 2
+    assert json.loads(summary_path.read_text("utf-8"))["parameters"]["config"]["min_tissue_patches"] == 1
+
+    # real runs keep the default; the value is part of the configuration (and so of its fingerprint)
+    default = cohort.build("draw", "--cohort-size", "150")
+    assert default.returncode == 0, default.stderr
+    config = json.loads(summary_path.read_text("utf-8"))["parameters"]["config"]
+    assert config["min_tissue_patches"] == 50
+    assert _ok(cohort.build("verify"))["reproducible"] is True

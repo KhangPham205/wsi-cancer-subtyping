@@ -27,6 +27,14 @@ scan year, vendor, flags} over every QC record (failing slides included, so QC l
 visible) for all, dev and test.  The counts are descriptive only and a ``class_exclusive_level``
 warning flags a level with n >= 5 that occurs in one class only.
 
+The QC run (D-48).  :func:`run_qc` QCs every selected slide that is on disk and appends each
+:class:`QcRecord` to the append-only working log ``qc/qc_records.jsonl`` the moment the slide finishes
+(opened in append mode only, never truncated or rewritten), so an interrupted run loses at most the
+in-flight slide and ``only_new`` resumes without re-opening finished slides.  :func:`read_records_log`
+returns the whole history in log order -- the failure history ``replacement.merge_failures`` reads.
+:func:`finalize_qc` is the honest completion check: ``complete`` needs every selected slide verified on
+disk and QC-passed, nothing reported as failed, no unreviewed slide and no undownloaded replacement.
+
 Out of scope here: pen-ink and marker filtering (CONTEXT backlog).
 
 Privacy (D-57, RESEARCH C6): the record carries parsed scanner facts only.  ``qc_detail`` and the
@@ -37,10 +45,15 @@ message or any text of the Aperio description (``Filename``, ``Title``, ``User``
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
+import json
 import math
 import os
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -52,6 +65,7 @@ from PIL import Image, ImageDraw, ImageFont
 from wsi_ai.datasets.cohort_io import canonical_json_bytes, csv_bytes, ensure_within
 from wsi_ai.datasets.download import SIDECAR_NAME, read_sidecar
 from wsi_ai.datasets.gdc import md5_file
+from wsi_ai.datasets.replacement import ORIGIN_REPLACEMENT
 from wsi_ai.datasets.tcga_nsclc import PATCH_DEFINITION, Reason, SelectionConfig
 from wsi_ai.datasets.tiff_header import (
     appmag_mpp_mismatch,
@@ -160,6 +174,8 @@ class QcRow:
     file_size: int
     header_mpp: float | None
     header_mag_class: str | None
+    #: ``origin`` of the selection row (``draw`` or ``reserve_replacement``); never read by a QC decision.
+    origin: str = "draw"
 
 
 @dataclass(frozen=True)
@@ -885,3 +901,310 @@ def confounders_markdown(tables: Mapping[str, Any], header_summary: Mapping[str,
     if header_summary:
         lines += _md_header_summary(header_summary)
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+# --------------------------------------------------------------------------- the QC run (D-48)
+#: File names below ``<root>/qc/`` of the QC tool (``qc_slides.py``); every one is git-ignored output.
+SLIDES_QC_NAME = "slides_qc.csv"
+RECORDS_LOG_NAME = "qc_records.jsonl"
+RUN_NAME = "qc_run_v1.json"
+FINAL_NAME = "qc_final_v1.json"
+MANUAL_REVIEW_NAME = "manual_review.csv"
+MANUAL_REVIEW_MISSING_NAME = "manual_review_missing.csv"
+CONTACT_SHEET_INDEX_NAME = "contact_sheet_index.csv"
+EXTERNAL_FAILURES_NAME = "external_failures.csv"
+CONFOUNDERS_JSON_NAME = "confounders_v1.json"
+CONFOUNDERS_MD_NAME = "confounders_v1.md"
+
+
+def contact_sheet_page_name(page: int) -> str:
+    """``contact_sheet_p{NN}.png`` of the 1-based *page*."""
+    return f"contact_sheet_p{page:02d}.png"
+
+
+def _optional(text: object, cast: Callable[[str], Any]) -> Any:
+    value = str(text if text is not None else "").strip()
+    return cast(value) if value else None
+
+
+def qc_rows_from_selection(
+    label_rows: Iterable[Mapping[str, str]], selection_rows: Iterable[Mapping[str, str]]
+) -> list[QcRow]:
+    """The QC input rows of the selected cohort: label CSV rows joined to ``selection_v1.csv`` on ``gdc_file_id``.
+
+    The label CSV (D-28) supplies ``slide_id``, ``slide_ref``, the class, site, split, fold, md5 and size; the
+    selection CSV (D-27) supplies ``header_mpp``, ``mag_class`` (the header-stage class) and ``origin``.  Rows keep
+    the label order.  A label row without a selection row, a repeated file id or a patient that differs between the
+    two files is a ``ValueError`` (the manifests of one draw always agree); messages carry counts only.
+    """
+    by_file: dict[str, Mapping[str, str]] = {}
+    for row in selection_rows:
+        file_id = row["gdc_file_id"]
+        if file_id in by_file:
+            raise ValueError("selection_v1.csv repeats a gdc_file_id")
+        by_file[file_id] = row
+    rows: list[QcRow] = []
+    seen: set[str] = set()
+    for label in label_rows:
+        file_id = label["gdc_file_id"]
+        chosen = by_file.get(file_id)
+        if chosen is None or file_id in seen:
+            raise ValueError("the label CSV and selection_v1.csv do not describe the same files")
+        if chosen["patient_id"] != label["patient_id"]:
+            raise ValueError("the label CSV and selection_v1.csv disagree about a patient")
+        seen.add(file_id)
+        rows.append(
+            QcRow(
+                patient_id=label["patient_id"],
+                slide_id=label["slide_id"],
+                slide_ref=label["slide_ref"],
+                gdc_file_id=file_id,
+                class_label=label["class_label"],
+                site_id=label["site_id"],
+                split=label["split"],
+                fold=_optional(label.get("fold"), int),
+                md5sum=label["md5sum"],
+                file_size=int(label["file_size"]),
+                header_mpp=_optional(chosen.get("header_mpp"), float),
+                header_mag_class=_optional(chosen.get("mag_class"), str),
+                origin=(chosen.get("origin") or "draw").strip() or "draw",
+            )
+        )
+    if len(seen) != len(by_file):
+        raise ValueError("the label CSV and selection_v1.csv do not describe the same files")
+    return rows
+
+
+# --- the append-only working log ------------------------------------------------------------------
+def _record_line(record: QcRecord) -> bytes:
+    """One JSON line (sorted keys, ASCII, no NaN) ending with a newline; written with a single ``write``."""
+    text = json.dumps(dataclasses.asdict(record), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return (text + "\n").encode("utf-8")
+
+
+def _record_from_object(obj: object, line: int) -> QcRecord:
+    if not isinstance(obj, dict) or set(obj) != set(SLIDES_QC_COLUMNS):
+        raise ValueError(f"line {line}: not a QC record")
+    record = QcRecord(**obj)
+    if record.qc_status not in ("pass", "fail") or not is_valid_slide_id(record.slide_id):
+        raise ValueError(f"line {line}: not a QC record")
+    return record
+
+
+def read_records_log(path: Path) -> list[QcRecord]:
+    """Every record of ``qc/qc_records.jsonl`` in log order, including slides that are no longer selected.
+
+    A missing file gives ``[]``.  A line that is not valid JSON is the torn tail of an interrupted write and is
+    skipped; a valid JSON line that is not a QC record raises ``ValueError`` naming the line number only.  The file
+    is only read here.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return []
+    records: list[QcRecord] = []
+    for number, raw in enumerate(path.read_bytes().split(b"\n"), start=1):
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        records.append(_record_from_object(obj, number))
+    return records
+
+
+def _terminate_torn_tail(path: Path) -> None:
+    """Start a fresh line when an interrupted run left a final line without its newline (append mode only)."""
+    if not path.is_file() or path.stat().st_size == 0:
+        return
+    with open(path, "rb") as handle:
+        handle.seek(-1, os.SEEK_END)
+        torn = handle.read(1) != b"\n"
+    if torn:
+        with open(path, "ab") as handle:
+            handle.write(b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def _append_record(path: Path, record: QcRecord) -> None:
+    """Append one record durably; the log is opened in append mode only and is never truncated or rewritten."""
+    with open(path, "ab") as handle:
+        handle.write(_record_line(record))
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+# --- what is on disk ------------------------------------------------------------------------------
+def slide_present(data_dir: Path, row: QcRow) -> bool:
+    """True when the slide file and its download sidecar exist: the slide is ready for QC (not pending)."""
+    path = qc_path_for(data_dir, row)
+    return path.is_file() and not path.is_symlink() and _read_vouching_sidecar(path) is not None
+
+
+def slide_verified(data_dir: Path, row: QcRow) -> bool:
+    """True when the slide is on disk and its sidecar vouches for exactly this row's id, md5 and size (D-41)."""
+    path = qc_path_for(data_dir, row)
+    if not path.is_file() or path.is_symlink():
+        return False
+    return _sidecar_vouches(_read_vouching_sidecar(path), row) is None
+
+
+def pending_rows(data_dir: Path, rows: Iterable[QcRow]) -> list[QcRow]:
+    """The rows whose slide is not on disk with a sidecar yet; :func:`run_qc` skips them."""
+    return [row for row in rows if not slide_present(data_dir, row)]
+
+
+def _refreshed(record: QcRecord, row: QcRow) -> QcRecord:
+    """A logged record with the *current* identity columns of *row* (the QC facts are never recomputed)."""
+    return replace(
+        record,
+        patient_id=row.patient_id,
+        slide_id=row.slide_id,
+        class_label=row.class_label,
+        site_id=row.site_id,
+        split=row.split,
+        fold=row.fold,
+    )
+
+
+def run_qc(
+    data_dir: Path,
+    rows: Iterable[QcRow],
+    cfg: QcConfig,
+    *,
+    records_log: Path,
+    only_new: bool = False,
+    rehash: bool = False,
+    workers: int = 1,
+    open_slide: Callable[[str], Any] = openslide.OpenSlide,
+    timings: dict[str, float] | None = None,
+) -> list[QcRecord]:
+    """QC every row whose slide is on disk; each record is appended to *records_log* as the slide finishes (D-48).
+
+    Rows whose slide is not on disk with its sidecar are skipped and reported by :func:`pending_rows`.  With
+    ``only_new`` a row that already has a logged record keeps its latest one (identity columns refreshed from the
+    row) and its slide is not opened again; otherwise every present slide is QC'd again and a further record is
+    appended -- earlier lines are never changed, so the log stays the failure history.  Returns one record per
+    present row in row order.  An interruption (``KeyboardInterrupt``) leaves every finished slide in the log.
+    *workers* > 1 QCs slides on a thread pool (the log order is then completion order); *timings*, when given,
+    receives ``gdc_file_id -> seconds`` for each slide QC'd by this call.
+    """
+    if workers < 1:
+        raise ValueError("workers must be at least 1")
+    data_dir, records_log = Path(data_dir), Path(records_log)
+    rows = list(rows)
+    logged: dict[str, QcRecord] = {}
+    for record in read_records_log(records_log):
+        logged[record.gdc_file_id] = record
+    records_log.parent.mkdir(parents=True, exist_ok=True)
+    _terminate_torn_tail(records_log)
+
+    done: dict[str, QcRecord] = {}
+    todo: list[tuple[QcRow, Path]] = []
+    for row in rows:
+        if not slide_present(data_dir, row):
+            continue
+        if only_new and row.gdc_file_id in logged:
+            done[row.gdc_file_id] = _refreshed(logged[row.gdc_file_id], row)
+        else:
+            todo.append((row, qc_path_for(data_dir, row)))
+
+    lock = threading.Lock()
+
+    def work(item: tuple[QcRow, Path]) -> None:
+        row, path = item
+        started = time.monotonic()
+        record = qc_slide(path, row, cfg, open_slide=open_slide, rehash=rehash)
+        elapsed = time.monotonic() - started
+        with lock:
+            _append_record(records_log, record)
+            done[row.gdc_file_id] = record
+            if timings is not None:
+                timings[row.gdc_file_id] = elapsed
+
+    if workers == 1:
+        for item in todo:
+            work(item)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for future in [pool.submit(work, item) for item in todo]:
+                future.result()
+    return [done[row.gdc_file_id] for row in rows if row.gdc_file_id in done]
+
+
+def collect_thumbnails(
+    data_dir: Path, rows: Iterable[QcRow], *, open_slide: Callable[[str], Any] = openslide.OpenSlide
+) -> dict[str, np.ndarray]:
+    """``slide_id -> thumbnail`` of every row whose slide can be opened; others are left off the contact sheet.
+
+    A slide that is missing, unreadable or over the :data:`SHEET_PIXEL_BUDGET` simply does not appear (and so counts
+    as unreviewed in :func:`finalize_qc`); nothing about the failure is recorded here.
+    """
+    thumbnails: dict[str, np.ndarray] = {}
+    for row in rows:
+        if not slide_present(data_dir, row):
+            continue
+        try:
+            osr = open_slide(str(qc_path_for(data_dir, row)))
+        except (openslide.OpenSlideError, OSError):
+            continue
+        try:
+            thumbnails[row.slide_id] = sheet_thumbnail(osr)
+        except (openslide.OpenSlideError, OSError, ValueError):
+            continue
+        finally:
+            osr.close()
+    return thumbnails
+
+
+def latest_records(records: Iterable[QcRecord]) -> dict[str, QcRecord]:
+    """``gdc_file_id -> its last record in log order``."""
+    latest: dict[str, QcRecord] = {}
+    for record in records:
+        latest[record.gdc_file_id] = record
+    return latest
+
+
+def finalize_qc(
+    *,
+    selected: Sequence[QcRow],
+    records: Iterable[QcRecord],
+    review: ManualReview,
+    index: ContactSheetIndex,
+    data_dir: Path,
+    reported_failures: Collection[str] = (),
+) -> dict[str, Any]:
+    """The D-48 completion check of the selected cohort: ``{status, selected, verified, qc_pass, pending_replacements, unreviewed}``.
+
+    ``status`` is ``complete`` only when the selection is not empty, every selected slide is verified on disk
+    (:func:`slide_verified`), every selected slide's latest record -- with the manual ``fail`` decisions applied --
+    is a pass and the file is not in *reported_failures* (the ``gdc_file_id`` set of ``qc/qc_failures.csv``: a
+    reported failure that ``draw --qc-failures`` has not yet replaced is never "QC-passed"), ``unreviewed == 0`` and
+    no replacement is left undownloaded; otherwise ``incomplete``.  ``unreviewed`` is :func:`unreviewed` over every
+    selected slide and the on-disk contact-sheet *index* (a missing index or review file counts them all, a
+    replacement absent from a stale index counts, and the count never comes from the index alone).
+    ``pending_replacements`` counts selected rows with origin ``reserve_replacement`` that are not verified on disk.
+    """
+    rows = list(selected)
+    latest = latest_records(records)
+    current = apply_manual_review([latest[row.gdc_file_id] for row in rows if row.gdc_file_id in latest], review)
+    status_of = {record.gdc_file_id: record.qc_status for record in current}
+    verified = {row.gdc_file_id for row in rows if slide_verified(data_dir, row)}
+    reported = set(reported_failures)
+    qc_pass = sum(
+        1
+        for row in rows
+        if row.gdc_file_id in verified and status_of.get(row.gdc_file_id) == "pass" and row.gdc_file_id not in reported
+    )
+    pending = sum(1 for row in rows if row.origin == ORIGIN_REPLACEMENT and row.gdc_file_id not in verified)
+    missing_review = unreviewed(review, [row.slide_id for row in rows], index)
+    complete = bool(rows) and len(verified) == len(rows) and qc_pass == len(rows) and missing_review == 0 and pending == 0
+    return {
+        "status": "complete" if complete else "incomplete",
+        "selected": len(rows),
+        "verified": len(verified),
+        "qc_pass": qc_pass,
+        "pending_replacements": pending,
+        "unreviewed": missing_review,
+    }
