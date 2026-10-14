@@ -15,6 +15,11 @@ Subcommands, each a thin call into ``wsi_ai.datasets.slide_qc`` (no algorithm co
     ``qc/contact_sheet_index.csv``, creates the human-owned ``qc/manual_review.csv`` template when it is missing
     (never overwritten) and lists every selected slide without a review row in ``qc/manual_review_missing.csv``
     (D-44).  Exit 0 when every selected slide has a QC record, 1 when some are not on disk yet.
+``add-failure``
+    ``(--slide-id ID | --gdc-file-id ID | --patient-key KEY) (--reason X_QC_* | --prepare-code CODE) --source
+    {manual,prepare} [--detail TEXT]``: validate every identifier, resolve exactly one selected row, map the prepare
+    code (engineering failures and ``slide_missing`` are refused) and append one row to ``qc/external_failures.csv``
+    -- the Phase 7 feedback path (D-46, D-58).  Zero or several matches and every refusal exit 2 and write nothing.
 ``finalize``
     Write ``qc/qc_final_v1.json`` (``status``, ``selected``, ``qc_pass``, ``pending_replacements``,
     ``unreviewed``).  ``complete`` needs every selected slide verified on disk and QC-passed (and not reported as
@@ -52,13 +57,18 @@ import openslide
 import PIL
 from wsi_ai.datasets import cohort_io, errors, replacement, slide_qc
 from wsi_ai.datasets.errors import SelectionError
-from wsi_ai.datasets.tcga_nsclc import SelectionConfig
+from wsi_ai.datasets.tcga_nsclc import TASK_ID, SelectionConfig
 from wsi_ai.runtime import paths as runtime_paths
 from wsi_ai.runtime.paths import PathConfigError
+from wsi_ai.tasks.labels import patient_key
 
 TOOL = "qc_slides/1"
 _DOWNLOAD_FAILURES_REL = Path("_logs") / "download_failures.csv"
 _STALE_PAGE = re.compile(r"^contact_sheet_p\d{2,}\.png$")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
+#: ``--detail`` is free text from a person or from Phase 7: control characters (newlines included) become spaces
+#: and it is capped, so one report is always one short CSV line.
+MAX_DETAIL = 500
 
 
 # --------------------------------------------------------------------------- locations (R-25, R-42)
@@ -322,6 +332,53 @@ def _cmd_run(args: argparse.Namespace, loc: Locations) -> int:
     return 0 if not pending else 1
 
 
+# --------------------------------------------------------------------------- add-failure
+def _clean_detail(text: str) -> str:
+    return _CONTROL_CHARS.sub(" ", text).strip()[:MAX_DETAIL].strip()
+
+
+def _cmd_add_failure(args: argparse.Namespace, loc: Locations) -> int:
+    """Append one reported failure to ``qc/external_failures.csv`` (the Phase 7 feedback path, D-46, D-58).
+
+    Everything is validated before the one append: the reason (``--reason`` must be an ``X_QC_*`` code, a
+    ``--prepare-code`` is mapped and engineering failures are refused), the identifier (well-formed, then exactly one
+    selected row) and the file's header.  Nothing else is written; ``manual_review.csv`` is never opened.  The report
+    takes effect with ``run`` (merges it into ``qc_failures.csv``) and ``draw --qc-failures`` (replaces the patient).
+    """
+    if args.prepare_code is not None:
+        reason = replacement.map_prepare_code(args.prepare_code)
+    else:
+        reason = replacement.validate_reason(args.reason)
+    state = _load_state(loc)
+    target = replacement.resolve_failure_target(
+        state.rows,  # type: ignore[arg-type]  # only slide_id, gdc_file_id and patient_id are read
+        slide_id=args.slide_id,
+        gdc_file_id=args.gdc_file_id,
+        patient_key=args.patient_key,
+    )
+    row = replacement.FailureRow(
+        target.gdc_file_id, target.patient_id, reason.value, args.source, _clean_detail(args.detail)
+    )
+    try:
+        replacement.append_external_failure(loc.qc_file(slide_qc.EXTERNAL_FAILURES_NAME), row)
+    except ValueError as exc:
+        raise PathConfigError(f"qc/{slide_qc.EXTERNAL_FAILURES_NAME} is unusable ({exc})") from None
+    _emit(
+        {
+            "command": "add-failure",
+            "synthetic": state.synthetic,
+            "patient_key": patient_key(TASK_ID, target.patient_id),
+            "slide_id": target.slide_id,
+            "reason_code": reason.value,
+            "source": args.source,
+            "appended": True,
+            "note": "run qc_slides.py run --only-new to merge it into qc_failures.csv, then build_selection.py draw --qc-failures",
+            "paths": loc.summary(),
+        }
+    )
+    return 0
+
+
 # --------------------------------------------------------------------------- finalize
 def _cmd_finalize(_args: argparse.Namespace, loc: Locations) -> int:
     state = _load_state(loc)
@@ -371,11 +428,24 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--contact-sheet", action="store_true", help="render the blinded contact sheet and review template")
     run.add_argument("--rehash", action="store_true", help="re-hash each slide instead of trusting the download sidecar")
 
+    add = sub.add_parser(
+        "add-failure", parents=[common], help="report a slide failure (Phase 7 feedback path); appends to external_failures.csv"
+    )
+    who = add.add_mutually_exclusive_group(required=True)
+    who.add_argument("--slide-id", help="slide_id of a selected slide")
+    who.add_argument("--gdc-file-id", help="GDC file UUID of a selected slide")
+    who.add_argument("--patient-key", help="the pat_ key (R-27) that Phase 7 outputs carry")
+    why = add.add_mutually_exclusive_group(required=True)
+    why.add_argument("--reason", help="an X_QC_* reason code")
+    why.add_argument("--prepare-code", help="a prepare_features failure code (engineering failures are refused)")
+    add.add_argument("--source", choices=replacement.EXTERNAL_SOURCES, required=True, help="who reports the failure")
+    add.add_argument("--detail", default="", help=f"short free text (control characters become spaces, {MAX_DETAIL} characters at most)")
+
     sub.add_parser("finalize", parents=[common], help="write qc/qc_final_v1.json; exit 1 unless complete")
     return parser
 
 
-_COMMANDS = {"run": _cmd_run, "finalize": _cmd_finalize}
+_COMMANDS = {"run": _cmd_run, "add-failure": _cmd_add_failure, "finalize": _cmd_finalize}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
