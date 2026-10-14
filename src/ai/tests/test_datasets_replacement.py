@@ -10,6 +10,7 @@ import csv
 import dataclasses
 import io
 import json
+import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,8 @@ import pytest
 from gdc_fixtures import CohortSpec, SiteSpec, make_cohort
 from test_datasets_label_csv_loaders import SyntheticBuild, build_synthetic_cohort
 from wsi_ai.datasets import cohort_io, replacement
-from wsi_ai.datasets.errors import SelectionInvariantError
+from wsi_ai.datasets import slide_qc, tcga_nsclc
+from wsi_ai.datasets.errors import SelectionError, SelectionInvariantError
 from wsi_ai.datasets.replacement import FailureRow, apply_qc_replacements
 from wsi_ai.datasets.selection import (
     FrozenMetadata,
@@ -29,6 +31,7 @@ from wsi_ai.datasets.selection import (
     draw_selection,
 )
 from wsi_ai.datasets.tcga_nsclc import SelectionConfig
+from wsi_ai.tasks.labels import patient_key
 
 _TSS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -340,3 +343,221 @@ def test_invariants_check_replacement_bookkeeping(drawn: SelectionResult) -> Non
     mixed = tuple(stale if r.patient_id == taker.patient_id else r for r in result.selected)
     with pytest.raises(SelectionInvariantError, match="lack their used reserve row"):
         assert_selection_invariants(dataclasses.replace(result, selected=mixed))
+
+
+# --------------------------------------------------------------------------- Task 3: failure intake
+def _file_id(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"06-15/{name}"))
+
+
+def _slide_id(name: str) -> str:
+    return "slide_" + uuid.uuid5(uuid.NAMESPACE_URL, f"06-15/slide/{name}").hex[:16]
+
+
+def _qc_record(name: str, patient: str, status: str = "pass", reason: str | None = None, detail: str | None = None) -> Any:
+    values: dict[str, object] = {column: None for column in slide_qc.SLIDES_QC_COLUMNS}
+    values.update(
+        patient_id=patient,
+        slide_id=_slide_id(name),
+        gdc_file_id=_file_id(name),
+        class_label="LUSC",
+        site_id="synthetic_site_01",
+        split="train",
+        fold=1,
+        md5_verified=True,
+        qc_status=status,
+        qc_reason=reason,
+        qc_detail=detail,
+    )
+    return slide_qc.QcRecord(**values)  # type: ignore[arg-type]
+
+
+def _download_row(name: str, patient: str, reason: str, error: str = "", detail: str = "") -> dict[str, str]:
+    return {"gdc_file_id": _file_id(name), "patient_id": patient, "reason_code": reason, "error_code": error, "detail": detail}
+
+
+def _merge(**sources: Any) -> list[FailureRow]:
+    base: dict[str, Any] = {"qc_history": [], "manual_review": {}, "download_failures": [], "external": []}
+    return replacement.merge_failures(**{**base, **sources})
+
+
+def test_download_and_external_failures_merged() -> None:
+    history = [_qc_record("a", "TCGA-Z1-A001", "fail", "X_QC_OPEN", "slide_unreadable"), _qc_record("b", "TCGA-Z1-A002")]
+    downloads = [
+        _download_row("c", "TCGA-Z1-A003", "X_QC_UNAVAILABLE", "E_NETWORK", "file gone"),
+        _download_row("d", "TCGA-Z1-A004", "X_QC_MD5", "E_MD5_MISMATCH"),
+    ]
+    external = [
+        FailureRow(_file_id("e"), "TCGA-Z1-A005", "X_QC_TISSUE", "prepare", "too_few_patches"),
+        FailureRow(_file_id("f"), "TCGA-Z1-A006", "X_QC_MANUAL", "manual", "blurred"),
+    ]
+
+    rows = _merge(qc_history=history, download_failures=downloads, external=external)
+
+    assert [(r.patient_id, r.reason_code, r.source) for r in rows] == [
+        ("TCGA-Z1-A001", "X_QC_OPEN", "auto"),
+        ("TCGA-Z1-A003", "X_QC_UNAVAILABLE", "download"),
+        ("TCGA-Z1-A004", "X_QC_MD5", "download"),
+        ("TCGA-Z1-A005", "X_QC_TISSUE", "prepare"),
+        ("TCGA-Z1-A006", "X_QC_MANUAL", "manual"),
+    ]
+    assert rows == sorted(rows, key=FailureRow.sort_key)
+    assert rows[0].detail == "slide_unreadable" and rows[1].detail == "file gone"
+    # the canonical bytes round-trip through the reader
+    assert replacement.parse_failures_csv(replacement.qc_failures_csv_bytes(rows)) == rows
+    assert replacement.qc_failures_csv_bytes(reversed(rows)) == replacement.qc_failures_csv_bytes(rows)
+
+
+def test_transient_download_failures_not_replacement_triggers() -> None:
+    downloads = [
+        _download_row("a", "TCGA-Z1-A001", "E_NETWORK", "E_NETWORK", "timeout"),
+        _download_row("b", "TCGA-Z1-A002", "", "E_RANGE_UNSUPPORTED"),
+        _download_row("c", "TCGA-Z1-A003", "X_QC_MD5", "E_MD5_MISMATCH"),
+    ]
+    rows = _merge(download_failures=downloads)
+    assert [r.patient_id for r in rows] == ["TCGA-Z1-A003"]  # only the X_ reason is a replacement trigger
+    assert _merge(download_failures=downloads[:2]) == []
+
+
+def test_merge_failures_auto_rows_monotonic_from_history() -> None:
+    p, q, s = ("TCGA-Z1-A001", "name-p"), ("TCGA-Z1-A002", "name-q"), ("TCGA-Z1-A003", "name-s")
+    history = [
+        _qc_record(p[1], p[0], "fail", "X_QC_NO_MPP", "no_mpp"),
+        _qc_record(q[1], q[0]),
+        _qc_record(s[1], s[0]),
+        _qc_record(p[1], p[0]),  # a later rerun passed: the failure still stands
+    ]
+    review = {_slide_id(s[1]): ("fail", "tissue is folded")}
+
+    rows = _merge(qc_history=history, manual_review=review)  # no selection is passed, P is long gone from it
+
+    assert [(r.patient_id, r.reason_code, r.source, r.detail) for r in rows] == [
+        (p[0], "X_QC_NO_MPP", "auto", "no_mpp"),
+        (s[0], "X_QC_MANUAL", "manual", "tissue is folded"),
+    ]
+    assert rows[0].gdc_file_id == _file_id(p[1]) and rows[1].gdc_file_id == _file_id(s[1])
+
+    later = [
+        *history,
+        _qc_record(p[1], p[0], "fail", "X_QC_TISSUE", "below_min_tissue_patches"),  # a second failing record: earliest wins
+        _qc_record(q[1], q[0], "fail", "X_QC_OPEN", "slide_unreadable"),
+    ]
+    extended = _merge(qc_history=later, manual_review=review)
+    assert set(rows) <= set(extended)
+    assert FailureRow(_file_id(q[1]), q[0], "X_QC_OPEN", "auto", "slide_unreadable") in extended
+    assert len(extended) == 3
+    assert replacement.qc_failures_csv_bytes(_merge(qc_history=history, manual_review=review)) == replacement.qc_failures_csv_bytes(rows)
+
+    # a manual decision for a slide the history has never seen is skipped, never guessed; pass and empty are no failures
+    ghost = {_slide_id("never-seen"): ("fail", "x"), _slide_id(q[1]): ("pass", ""), _slide_id(p[1]): ("", "")}
+    assert _merge(qc_history=history, manual_review=ghost) == rows[:1]
+
+
+def test_prepare_code_mapping_and_not_replaceable_refused() -> None:
+    for code, reason in tcga_nsclc.PREPARE_FAILURE_REASONS.items():
+        assert replacement.map_prepare_code(code) is reason
+    refused = (*sorted(tcga_nsclc.NOT_REPLACEABLE_PREPARE_CODES), "something_new", "")
+    assert {"slide_missing", "manifest_error", "cuda_out_of_memory"} <= set(refused)
+    for code in refused:
+        with pytest.raises(SelectionError) as info:
+            replacement.map_prepare_code(code)
+        assert info.value.code == "E_NOT_REPLACEABLE"
+
+
+def test_reason_flag_accepts_only_qc_codes() -> None:
+    assert replacement.validate_reason("X_QC_TISSUE") is tcga_nsclc.Reason.X_QC_TISSUE
+    for code in ("X_MORPH", "X_BALANCE_DROP", "X_ANNOT", "x_qc_tissue", "foo", ""):
+        with pytest.raises(SelectionError) as info:
+            replacement.validate_reason(code)
+        assert info.value.code == "E_NOT_REPLACEABLE"
+
+
+def test_add_failure_by_patient_key_resolves_unique_row(drawn: SelectionResult) -> None:
+    row = _dev_row(drawn)
+    key = patient_key(tcga_nsclc.TASK_ID, row.patient_id)
+
+    assert replacement.resolve_failure_target(drawn.selected, patient_key=key) == row
+    assert replacement.resolve_failure_target(drawn.selected, slide_id=row.slide_id) == row
+    assert replacement.resolve_failure_target(drawn.selected, gdc_file_id=row.gdc_file_id) == row
+
+    unknown = patient_key(tcga_nsclc.TASK_ID, "TCGA-Z9-Z999")
+    with pytest.raises(SelectionError) as info:
+        replacement.resolve_failure_target(drawn.selected, patient_key=unknown)
+    assert info.value.code == "E_NOT_REPLACEABLE"
+    for bad in ({"patient_key": "pat_xyz"}, {"slide_id": "slide_xyz"}, {"gdc_file_id": "../escape"}):
+        with pytest.raises(SelectionError) as info:
+            replacement.resolve_failure_target(drawn.selected, **bad)
+        assert info.value.code == "E_UNSAFE_NAME"
+    with pytest.raises(SelectionError) as info:  # a file that is only in the reserve is not a selected row
+        replacement.resolve_failure_target(drawn.selected, gdc_file_id=_reserve_of(drawn, row)[0].gdc_file_id)
+    assert info.value.code == "E_NOT_REPLACEABLE"
+    for none_or_many in ({}, {"patient_key": key, "slide_id": row.slide_id}):
+        with pytest.raises(ValueError, match="exactly one"):
+            replacement.resolve_failure_target(drawn.selected, **none_or_many)
+
+
+def test_add_failure_several_matches_is_not_replaceable(drawn: SelectionResult) -> None:
+    row = _dev_row(drawn)
+    twin = dataclasses.replace(drawn.selected[0], patient_id=row.patient_id, gdc_file_id=_file_id("twin"))
+    with pytest.raises(SelectionError) as info:
+        replacement.resolve_failure_target((*drawn.selected, twin), patient_key=patient_key(tcga_nsclc.TASK_ID, row.patient_id))
+    assert info.value.code == "E_NOT_REPLACEABLE" and "2" in info.value.message
+
+
+def test_messages_carry_no_identifiers(drawn: SelectionResult) -> None:
+    row = _dev_row(drawn)
+    failures: list[str] = []
+    for call in (
+        lambda: replacement.resolve_failure_target(drawn.selected, patient_key=patient_key(tcga_nsclc.TASK_ID, "TCGA-Z9-Z999")),
+        lambda: replacement.resolve_failure_target(drawn.selected, gdc_file_id=_file_id("nobody")),
+        lambda: replacement.map_prepare_code("cuda_out_of_memory"),
+        lambda: replacement.parse_failures_csv(b"gdc_file_id,patient_id,reason_code,source,detail\nnot-a-uuid,TCGA-Z1-A001,X_QC_OPEN,auto,\n"),
+    ):
+        with pytest.raises((SelectionError, ValueError)) as info:
+            call()
+        failures.append(str(info.value))
+    text = " ".join(failures)
+    assert row.patient_id not in text and "TCGA-" not in text and _file_id("nobody") not in text and "not-a-uuid" not in text
+
+
+def test_append_external_failure_is_append_only(tmp_path: Path) -> None:
+    external = tmp_path / "qc" / "external_failures.csv"
+    manual = tmp_path / "qc" / "manual_review.csv"
+    manual.parent.mkdir(parents=True)
+    manual.write_bytes(b"slide_id,page,tile,decision,detail\n")
+    first = FailureRow(_file_id("a"), "TCGA-Z1-A001", "X_QC_TISSUE", "prepare", "too_few_patches")
+    second = FailureRow(_file_id("b"), "TCGA-Z1-A002", "X_QC_MANUAL", "manual", "pen marks, again")
+
+    replacement.append_external_failure(external, first)
+    after_first = external.read_bytes()
+    replacement.append_external_failure(external, second)
+
+    text = external.read_text(encoding="utf-8")
+    lines = list(csv.reader(io.StringIO(text)))
+    assert lines[0] == list(replacement.QC_FAILURES_COLUMNS) and len(lines) == 3  # header once, two rows
+    assert text.startswith(after_first.decode())  # earlier bytes are never rewritten
+    assert replacement.read_failures_csv(external) == [first, second]
+    assert manual.read_bytes() == b"slide_id,page,tile,decision,detail\n"  # human-owned file untouched
+    for line in lines[1:]:
+        assert not any(cell[:4].isdigit() and "T" in cell and cell.endswith("Z") for cell in line)  # no timestamps
+
+    with pytest.raises(ValueError, match="source"):  # only manual and prepare may be external
+        replacement.append_external_failure(external, FailureRow(_file_id("c"), "TCGA-Z1-A003", "X_QC_OPEN", "auto"))
+    assert external.read_text(encoding="utf-8") == text
+
+
+def test_failure_rows_validate_their_fields() -> None:
+    good = {"gdc_file_id": _file_id("a"), "patient_id": "TCGA-Z1-A001", "reason_code": "X_QC_OPEN", "source": "auto"}
+    FailureRow(**good)
+    for field, bad in (
+        ("gdc_file_id", "../../etc/passwd"),
+        ("patient_id", "pat_0123456789abcdef"),
+        ("reason_code", "foo"),
+        ("reason_code", "E_NETWORK"),
+        ("source", "robot"),
+    ):
+        with pytest.raises(ValueError):
+            FailureRow(**{**good, field: bad})
+    assert replacement.read_failures_csv(Path("/nonexistent/qc_failures.csv")) == []
+    with pytest.raises(ValueError, match="line 1"):
+        replacement.parse_failures_csv(b"a,b\n")
