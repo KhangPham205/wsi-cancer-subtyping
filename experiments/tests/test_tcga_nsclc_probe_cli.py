@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -174,3 +175,128 @@ def test_probe_headers_resume_and_finalize_canonical(ws: Workspace, cohort: Synt
     assert summary["frame_rows"] == len(ids)
     assert sum(sum(row.values()) for row in summary["mag_class_by_class"].values()) == len(ids)
     assert privacy.GDC_UUID.search(ws.summary.read_text(encoding="utf-8")) is None
+
+
+# --------------------------------------------------------------------------- Task 3: exit codes, stdout, edges
+def test_probe_cli_exit_codes(ws: Workspace, cohort: SyntheticGdc, tmp_path: Path) -> None:
+    observed: list[subprocess.CompletedProcess[str]] = []
+
+    def expect(proc: subprocess.CompletedProcess[str], code: int, error: str) -> None:
+        assert proc.returncode == code, proc.stderr
+        assert _error(proc)["error"] == error
+        assert proc.stdout == ""  # a failed command prints nothing on stdout
+        assert len(proc.stderr.strip().splitlines()) == 1  # exactly one JSON object
+        observed.append(proc)
+
+    with FakeGdc(cohort) as server:
+        ws.prepare(server.url)
+        ids = ws.frame_ids()
+        expect(ws.probe("finalize"), 2, "E_HEADERS_MISSING")  # nothing probed yet
+        _ok(ws.probe("run", "--gdc-url", server.url, "--limit", "2"))
+        expect(ws.probe("finalize"), 2, "E_HEADERS_MISSING")  # some rows still unprobed
+        assert not ws.headers.exists()  # a refused finalize writes nothing
+
+        for flag in ("5", "0"):
+            expect(ws.probe("run", "--gdc-url", server.url, "--concurrency", flag), 2, "UsageError")
+        expect(ws.probe("run", "--gdc-url", server.url, "--limit", "-1"), 2, "UsageError")
+        expect(ws.probe("run", "--gdc-url", server.url, "--retries", "-1"), 2, "UsageError")
+
+        relative = subprocess.run(
+            [sys.executable, str(PROBE), "run", "--data-dir", "raw"], capture_output=True, text=True, cwd=ws.cwd, env=_env()
+        )
+        expect(relative, 2, "PathConfigError")
+
+    # some slides answer 404: the run completes but leaves error records -> exit 1; --retry-errors heals them
+    victim = ids[3]
+    with FakeGdc(cohort, faults={victim: ["404"]}) as server:
+        partial = ws.probe("run", "--gdc-url", server.url, "--retries", "0")
+        assert partial.returncode == 1, partial.stderr
+        summary = json.loads(partial.stdout)
+        assert (summary["error"], summary["errors_remaining"]) == (1, 1)
+        assert ws.probe("finalize").returncode == 0  # a complete log finalizes even with error records
+        canonical = cohort_io.read_headers_v1(ws.headers)
+        assert (canonical[victim]["status"], canonical[victim]["error_code"]) == ("error", "E_HTTP_404")
+        still = ws.probe("run", "--gdc-url", server.url, "--retries", "0")
+        assert still.returncode == 1  # error records are not re-probed without --retry-errors
+        assert json.loads(still.stdout)["probed"] == 0
+        healed = _ok(ws.probe("run", "--gdc-url", server.url, "--retries", "0", "--retry-errors"))
+        assert (healed["probed"], healed["ok"], healed["errors_remaining"]) == (1, 1, 0)
+        _ok(ws.probe("finalize"))
+        assert cohort_io.read_headers_v1(ws.headers)[victim]["status"] == "ok"
+
+    # an unavailable GDC leaves every record an error: exit 1, never 4-8
+    other = Workspace(tmp_path / "down")
+    with FakeGdc(cohort) as server:
+        other.prepare(server.url)
+    with FakeGdc(cohort, unavailable=True) as server:
+        down = other.probe("run", "--gdc-url", server.url, "--retries", "0", "--limit", "3")
+    assert down.returncode == 1
+    assert json.loads(down.stdout)["error"] == 3
+    observed.append(down)
+
+    for proc in observed:
+        assert proc.returncode not in (4, 5, 6, 7, 8)
+
+
+def test_probe_cli_refuses_missing_frame_and_synthetic_canonical_dir(ws: Workspace, cohort: SyntheticGdc, tmp_path: Path) -> None:
+    with FakeGdc(cohort) as server:
+        ws.prepare(server.url)
+        frame = ws.root / cohort_io.MANIFEST_DIR / cohort_io.FRAME_NAME
+        elsewhere = tmp_path / "no_such_frame.csv"
+        missing = ws.probe("run", "--gdc-url", server.url, "--frame", str(elsewhere))
+        assert missing.returncode == 2 and _error(missing)["error"] == "PathConfigError"
+
+        # a repository skeleton whose data/raw is the canonical data directory, holding synthetic metadata
+        skeleton = tmp_path / "skeleton"
+        (skeleton / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+        (skeleton / "experiments").mkdir()
+        canonical = skeleton / "data" / "raw" / ROOT_NAME
+        canonical.parent.mkdir(parents=True)
+        shutil.copytree(ws.root, canonical)
+        assert frame.is_file() and (canonical / cohort_io.MANIFEST_DIR / cohort_io.FRAME_NAME).is_file()
+        env = _env(WSI_REPO_ROOT=str(skeleton))
+        for command in ("run", "finalize"):
+            args = ["--gdc-url", server.url] if command == "run" else []
+            guarded = ws._run(PROBE, [command, "--data-dir", str(skeleton / "data" / "raw"), *args], env)
+            assert guarded.returncode == 2, guarded.stderr
+            assert _error(guarded)["error"] == "E_SYNTHETIC_GUARD"
+            assert not (canonical / cohort_io.QC_DIR).exists()  # nothing was written there
+        assert not [r for r in server.requests if r.path.startswith("/data/")]  # and nothing was requested
+
+
+def test_probe_cli_stdout_no_identifiers(ws: Workspace, cohort: SyntheticGdc) -> None:
+    def clean(text: str) -> None:
+        assert privacy.TCGA_BARCODE.search(text) is None
+        assert privacy.GDC_UUID.search(text) is None
+        assert ".svs" not in text.lower()
+
+    with FakeGdc(cohort, faults={sorted(cohort.file_bytes)[0]: ["404"]}) as server:
+        ws.prepare(server.url)
+        for proc in (
+            ws.probe("run", "--gdc-url", server.url, "--retries", "0"),
+            ws.probe("finalize"),
+            ws.probe("run", "--gdc-url", server.url, "--retries", "0"),
+        ):
+            assert proc.returncode in (0, 1), proc.stderr
+            clean(proc.stdout)
+            clean(proc.stderr)
+        for proc in (ws.probe("run", "--gdc-url", server.url, "--concurrency", "9"), ws.probe("finalize", "--frame", "x")):
+            clean(proc.stdout)
+            clean(proc.stderr)
+    assert privacy.GDC_UUID.search(ws.summary.read_text(encoding="utf-8")) is None
+
+
+def test_probe_cli_empty_frame(ws: Workspace, cohort: SyntheticGdc, tmp_path: Path) -> None:
+    with FakeGdc(cohort) as server:
+        ws.prepare(server.url)
+        frame = tmp_path / "empty_frame.csv"
+        header = (ws.root / cohort_io.MANIFEST_DIR / cohort_io.FRAME_NAME).read_text(encoding="utf-8").splitlines()[0]
+        frame.write_text(header + "\n", encoding="utf-8")
+        ran = _ok(ws.probe("run", "--gdc-url", server.url, "--frame", str(frame)))
+        assert (ran["frame_rows"], ran["probed"], ran["errors_remaining"]) == (0, 0, 0)
+        assert not [r for r in server.requests if r.path.startswith("/data/")]
+        done = _ok(ws.probe("finalize", "--frame", str(frame)))
+    assert done["frame_rows"] == 0
+    assert ws.headers.read_bytes() == b""
+    summary = json.loads(ws.summary.read_text(encoding="utf-8"))
+    assert summary["frame_rows"] == 0 and summary["mag_class_by_class"] == {} and summary["error_counts"] == {}

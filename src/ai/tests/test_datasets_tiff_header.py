@@ -26,10 +26,18 @@ from aperio_fixtures import (
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import PRESET_SMALL, SyntheticGdc, make_cohort
 from gdc_fixtures import header_record as fixture_header_record
+
 from wsi_ai import privacy
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.datasets.errors import QcError
 from wsi_ai.datasets.gdc import GdcClient
-from wsi_ai.datasets.header_probe import probe_remote_header
+from wsi_ai.datasets.header_probe import (
+    finalize_headers,
+    header_summary,
+    probe_remote_header,
+    read_log_records,
+    run_probe,
+)
 from wsi_ai.datasets.tiff_header import (
     HEADER_RECORD_KEYS,
     MAX_DESCRIPTION_BYTES,
@@ -548,3 +556,170 @@ def test_probe_rejects_a_range_answer_for_another_offset(tmp_path: Path) -> None
     with FakeGdc(cohort, faults={file_id: ["wrong_offset"]}) as server:
         record = _probe(server, file_id)
     assert (record["status"], record["error_code"]) == ("error", "E_RANGE_UNSUPPORTED")
+
+
+# ------------------------------------------------------------------ run / finalize semantics (06-14, Task 3)
+def _write_log(path: Path, records: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+
+def _ok_record(file_id: str, **fields) -> dict:
+    record = fixture_header_record(file_id, "40x")
+    record.update(fields)
+    return record
+
+
+def _frame(*pairs: tuple[str, str]) -> list[dict[str, str]]:
+    return [{"gdc_file_id": file_id, "class_label": class_label} for file_id, class_label in pairs]
+
+
+def _ids(n: int) -> list[str]:
+    return [f"00000000-0000-4000-8000-{i:012x}" for i in range(1, n + 1)]
+
+
+def _run(server: FakeGdc, ids: list[str], log: Path, **kwargs) -> dict:
+    with GdcClient(server.url) as client:
+        return run_probe(client, ids, log, backoff_s=BACKOFF, sleep=lambda _s: None, **kwargs)
+
+
+def test_run_probe_skips_ok_and_retries_errors_only_when_asked(tmp_path: Path) -> None:
+    cohort, ids = _served(tmp_path, count=4)
+    log = tmp_path / "qc" / "headers.jsonl"
+    stamps = iter(f"2026-10-14T00:00:{i:02d}Z" for i in range(60))
+    with FakeGdc(cohort, faults={ids[1]: ["404"]}) as server:
+        first = _run(server, ids, log, concurrency=1, now=lambda: next(stamps))
+        assert first == {"probed": 4, "ok": 3, "error": 1, "skipped": 0, "pending": 0, "errors_remaining": 1}
+        records = read_log_records(log)
+        assert [r["gdc_file_id"] for r in records] == ids  # concurrency 1 keeps the order
+        assert all(r["probed_at"].startswith("2026-10-14T00:00:") for r in records)
+
+        again = _run(server, ids, log)  # nothing to do: ok ids and the error id are all skipped
+        assert again == {"probed": 0, "ok": 0, "error": 0, "skipped": 4, "pending": 0, "errors_remaining": 1}
+        assert len(read_log_records(log)) == 4
+
+        retried = _run(server, ids, log, retry_errors=True)  # the 404 fault was consumed: the file now answers
+        assert retried == {"probed": 1, "ok": 1, "error": 0, "skipped": 3, "pending": 0, "errors_remaining": 0}
+    records = read_log_records(log)
+    assert len(records) == 5 and records[-1]["gdc_file_id"] == ids[1] and records[-1]["status"] == "ok"
+
+
+def test_run_probe_limit_counts_probes_not_skips(tmp_path: Path) -> None:
+    cohort, ids = _served(tmp_path, count=5)
+    log = tmp_path / "headers.jsonl"
+    _write_log(log, [_ok_record(ids[0]), _ok_record(ids[1])])
+    with FakeGdc(cohort) as server:
+        first = _run(server, ids, log, limit=2)
+        assert (first["probed"], first["skipped"], first["pending"]) == (2, 2, 1)
+        none = _run(server, ids, log, limit=0)
+        assert (none["probed"], none["pending"]) == (0, 1)
+        rest = _run(server, ids, log)
+    assert (rest["probed"], rest["skipped"], rest["pending"]) == (1, 4, 0)
+    assert {r["gdc_file_id"] for r in read_log_records(log)} == set(ids)
+
+
+def test_run_probe_concurrent_workers_write_whole_lines(tmp_path: Path) -> None:
+    cohort, ids = _served(tmp_path, count=12)
+    log = tmp_path / "headers.jsonl"
+    with FakeGdc(cohort) as server:
+        counts = _run(server, ids, log, concurrency=4)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert counts["probed"] == 12 and len(lines) == 12
+    assert sorted(json.loads(line)["gdc_file_id"] for line in lines) == sorted(ids)  # every line parses whole
+    for bad in (0, 5):
+        with pytest.raises(ValueError, match="concurrency"):
+            run_probe(None, ids, log, concurrency=bad)  # type: ignore[arg-type]
+
+
+def test_run_probe_closes_off_a_torn_last_line(tmp_path: Path) -> None:
+    cohort, ids = _served(tmp_path, count=2)
+    log = tmp_path / "headers.jsonl"
+    log.write_text(json.dumps(_ok_record(ids[0])) + "\n" + '{"gdc_file_id": "' + ids[1][:8], encoding="utf-8")
+    with FakeGdc(cohort) as server:
+        counts = _run(server, ids, log)
+    assert (counts["skipped"], counts["probed"]) == (1, 1)  # the torn line is not a record: ids[1] is probed again
+    assert [r["gdc_file_id"] for r in read_log_records(log)] == ids
+
+
+def test_finalize_last_record_wins_sorted_no_timestamps(tmp_path: Path) -> None:
+    a, b, c, stray = _ids(4)
+    log = tmp_path / "headers.jsonl"
+    _write_log(
+        log,
+        [
+            {**fixture_header_record(c, "40x"), "probed_at": "2026-10-14T00:00:01Z"},
+            {**fixture_header_record(b, "error"), "probed_at": "2026-10-14T00:00:02Z"},
+            {**fixture_header_record(a, "20x"), "probed_at": "2026-10-14T00:00:03Z", "description": "Filename = SYNTH-0001"},
+            {**fixture_header_record(b, "40x"), "probed_at": "2026-10-14T00:00:04Z"},  # b: error, then ok
+            {**fixture_header_record(stray, "40x"), "probed_at": "2026-10-14T00:00:05Z"},  # not a frame row
+        ],
+    )
+    frame = _frame((c, "LUSC"), (a, "LUAD"), (b, "LUAD"))
+    data, summary = finalize_headers(log, frame)
+    assert data == finalize_headers(log, frame)[0]  # deterministic
+    lines = data.decode("utf-8").splitlines()
+    parsed = [json.loads(line) for line in lines]
+    assert [r["gdc_file_id"] for r in parsed] == [a, b, c]  # sorted by id, stray id dropped
+    assert parsed[1]["status"] == "ok"  # last record wins
+    assert all(list(r) == sorted(r) for r in parsed)  # keys sorted
+    assert all(set(r) == set(HEADER_RECORD_KEYS) for r in parsed)  # no probed_at, nothing outside the D-17 keys
+    assert b"probed_at" not in data and b"SYNTH-0001" not in data
+    assert summary["status_counts"] == {"ok": 3, "error": 0, "unprobed": 0}
+
+
+def test_finalize_empty_frame(tmp_path: Path) -> None:
+    log = tmp_path / "headers.jsonl"  # no log at all
+    data, summary = finalize_headers(log, [])
+    assert data == b""
+    assert summary == {
+        "frame_rows": 0,
+        "status_counts": {"ok": 0, "error": 0, "unprobed": 0},
+        "error_counts": {},
+        "mag_class_by_class": {},
+        "scanner_by_class": {},
+        "compression_by_class": {},
+    }
+
+
+def test_finalize_refuses_missing_rows_E_HEADERS_MISSING(tmp_path: Path) -> None:
+    a, b, c = _ids(3)
+    log = tmp_path / "headers.jsonl"
+    _write_log(log, [_ok_record(a)])
+    with pytest.raises(QcError) as caught:
+        finalize_headers(log, _frame((a, "LUAD"), (b, "LUSC"), (c, "LUSC")))
+    assert caught.value.code == "E_HEADERS_MISSING"
+    assert "2" in caught.value.message and b not in caught.value.message and c not in caught.value.message
+    with pytest.raises(QcError):
+        finalize_headers(tmp_path / "absent.jsonl", _frame((a, "LUAD")))  # no log at all: every row is missing
+
+
+def test_header_summary_tables() -> None:
+    ids = _ids(6)
+    records = {
+        ids[0]: _ok_record(ids[0], mag_class="40x", scanscope_id="SS1", compression="JPEG"),
+        ids[1]: _ok_record(ids[1], mag_class="40x", scanscope_id="SS1", compression="JPEG"),
+        ids[2]: _ok_record(ids[2], mag_class="20x", scanscope_id="SS2", compression="J2K"),
+        ids[3]: _ok_record(ids[3], mag_class="unknown", scanscope_id=None, compression="unknown"),
+        ids[4]: fixture_header_record(ids[4], "error"),
+    }
+    records[ids[4]]["error_code"] = "E_HTTP_404"
+    frame = _frame(
+        (ids[0], "LUAD"), (ids[1], "LUSC"), (ids[2], "LUAD"), (ids[3], "LUSC"), (ids[4], "LUAD"), (ids[5], "LUSC")
+    )
+    summary = header_summary(records, frame)
+    assert summary["frame_rows"] == 6
+    assert summary["status_counts"] == {"ok": 4, "error": 1, "unprobed": 1}
+    assert summary["error_counts"] == {"E_HTTP_404": 1}
+    assert summary["mag_class_by_class"] == {
+        "(error)": {"LUAD": 1, "LUSC": 0},
+        "(unprobed)": {"LUAD": 0, "LUSC": 1},
+        "20x": {"LUAD": 1, "LUSC": 0},
+        "40x": {"LUAD": 1, "LUSC": 1},
+        "unknown": {"LUAD": 0, "LUSC": 1},
+    }
+    assert summary["scanner_by_class"]["SS1"] == {"LUAD": 1, "LUSC": 1}
+    assert summary["scanner_by_class"]["(none)"] == {"LUAD": 0, "LUSC": 1}
+    assert summary["compression_by_class"]["J2K"] == {"LUAD": 1, "LUSC": 0}
+    for table in ("mag_class_by_class", "scanner_by_class", "compression_by_class"):
+        assert sum(sum(row.values()) for row in summary[table].values()) == 6  # every frame row lands in one cell
+    assert privacy.scan_public_payload(summary) == []
