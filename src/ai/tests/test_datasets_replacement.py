@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 from gdc_fixtures import CohortSpec, SiteSpec, make_cohort
-from test_datasets_label_csv_loaders import build_synthetic_cohort
+from test_datasets_label_csv_loaders import SyntheticBuild, build_synthetic_cohort
 from wsi_ai.datasets import cohort_io, replacement
+from wsi_ai.datasets.errors import SelectionInvariantError
 from wsi_ai.datasets.replacement import FailureRow, apply_qc_replacements
 from wsi_ai.datasets.selection import (
     FrozenMetadata,
@@ -156,3 +157,186 @@ def test_replacement_renders_rows_reserve_status_and_label_csv(tmp_path: Path, m
     for sums in (manifest / cohort_io.SELECTION_SHA_NAME, build.sums_out):
         lines = [line for line in outputs[sums].decode("utf-8").splitlines() if line.startswith(qc_sha)]
         assert len(lines) == 1 and lines[0].endswith("qc/qc_failures.csv")
+
+
+# --------------------------------------------------------------------------- Task 2: replacement rules
+def _balanced(result: SelectionResult) -> None:
+    """LUAD == LUSC in every partition, fold, site and (site, magnification) unit."""
+    for key in (
+        lambda r: r.split,
+        lambda r: r.fold,
+        lambda r: r.site_id,
+        lambda r: (r.site_id, r.unit_mag),
+    ):
+        groups: dict[Any, Counter[str]] = {}
+        for row in result.selected:
+            groups.setdefault(key(row), Counter())[row.class_label] += 1
+        assert all(n["LUAD"] == n["LUSC"] for n in groups.values())
+
+
+def test_replacement_inherits_split_and_fold(drawn: SelectionResult) -> None:
+    for fold in range(1, 4):  # val is fold 0; train folds 1..: check a row of every dev fold present
+        candidates = [r for r in drawn.selected if r.fold == fold and r.class_label == "LUAD"]
+        if not candidates:
+            continue
+        failed = candidates[0]
+        result = apply_qc_replacements(drawn, [_failure(failed)])
+        taker = next(r for r in result.selected if r.replaces_patient_id == failed.patient_id)
+        assert (taker.split, taker.fold) == (failed.split, failed.fold)
+        assert taker.unit_mag == failed.unit_mag and taker.site_id == failed.site_id
+        (logged,) = result.replacements
+        assert (logged.split, logged.fold) == (failed.split, failed.fold)
+        _balanced(result)
+    val_row = next(r for r in drawn.selected if r.split == "val")
+    result = apply_qc_replacements(drawn, [_failure(val_row)])
+    taker = next(r for r in result.selected if r.replaces_patient_id == val_row.patient_id)
+    assert (taker.split, taker.fold) == ("val", 0)
+
+
+def test_failed_reserve_skips_to_next(drawn: SelectionResult) -> None:
+    failed = _dev_row(drawn, "LUAD")
+    first, second = _reserve_of(drawn, failed)[:2]
+
+    result = apply_qc_replacements(drawn, [_failure(failed), _failure(first, "X_QC_MD5", "download")])
+
+    taker = next(r for r in result.selected if r.replaces_patient_id == failed.patient_id)
+    assert taker.patient_id == second.patient_id
+    status = {r.patient_id: r.status for r in result.reserve}
+    assert status[first.patient_id] == "failed" and status[second.patient_id] == "used"
+    assert first.patient_id not in {r.patient_id for r in result.selected}
+    assert [e.stage for e in result.exclusions if e.gdc_file_id == first.gdc_file_id] == []  # a reserve is not excluded
+    assert result.counts["replacements"]["reserve_failed"] == 1
+    assert_selection_invariants(result)
+
+
+def test_reserve_exhausted_X_BALANCE_DROP_keeps_balance(drawn: SelectionResult) -> None:
+    failed = _dev_row(drawn, "LUSC")
+    selected = _group(drawn, failed)
+    spare = _reserve_of(drawn, failed)
+    assert len(selected) == 2 and len(spare) == 2
+    other = [r for r in _group(drawn, dataclasses.replace(failed, class_label="LUAD"))]
+    assert len(other) == 2
+
+    # two selected and the first reserve fail: one reserve is left for two slots
+    result = apply_qc_replacements(drawn, [_failure(selected[0]), _failure(selected[1]), _failure(spare[0])])
+
+    unit = [r for r in result.selected if (r.site_id, r.unit_mag) == (failed.site_id, failed.unit_mag)]
+    assert Counter(r.class_label for r in unit) == {"LUSC": 1, "LUAD": 1}
+    (drop,) = [e for e in result.exclusions if e.stage == "balance"]
+    assert drop.reason_code == "X_BALANCE_DROP" and drop.gdc_file_id == other[1].gdc_file_id  # the lowest-ranked LUAD
+    assert "short_class=LUSC" in drop.detail
+    assert [r.replacement_patient_id for r in result.replacements] == [spare[1].patient_id, ""]
+    assert any("X_BALANCE_DROP" in warning for warning in result.warnings)
+    assert result.counts["selected"] == {"LUAD": 9, "LUSC": 9}
+    assert result.counts["exclusions_by_stage_code"]["balance"] == {"X_BALANCE_DROP": 1}
+    _balanced(result)
+    assert_selection_invariants(result)
+
+
+def test_both_classes_short_needs_no_balance_drop(drawn: SelectionResult) -> None:
+    luad = _dev_row(drawn, "LUAD")
+    lusc = next(r for r in drawn.selected if (r.site_id, r.unit_mag) == (luad.site_id, luad.unit_mag) and r.class_label == "LUSC")
+    failures = []
+    for row in (luad, lusc):
+        failures += [_failure(r) for r in (*_group(drawn, row), _reserve_of(drawn, row)[0])]
+
+    result = apply_qc_replacements(drawn, failures)
+
+    unit = [r for r in result.selected if (r.site_id, r.unit_mag) == (luad.site_id, luad.unit_mag)]
+    assert Counter(r.class_label for r in unit) == {"LUAD": 1, "LUSC": 1}
+    assert not [e for e in result.exclusions if e.stage == "balance"]
+    assert result.counts["selected"] == {"LUAD": 9, "LUSC": 9}
+    assert_selection_invariants(result)  # totals below the target are explained by the unreplaced failures
+
+
+def test_all_candidates_failed_leaves_unit_empty_but_valid(drawn: SelectionResult) -> None:
+    luad = _dev_row(drawn, "LUAD")
+    luad_pool = [*_group(drawn, luad), *_reserve_of(drawn, luad)]
+    result = apply_qc_replacements(drawn, [_failure(r) for r in luad_pool])
+
+    assert not [r for r in result.selected if (r.site_id, r.unit_mag) == (luad.site_id, luad.unit_mag)]
+    assert len([e for e in result.exclusions if e.stage == "balance"]) == 2  # both LUSC selected patients dropped
+    assert all(e.detail.endswith("short_class=LUAD") for e in result.exclusions if e.stage == "balance")
+    assert luad.site_id not in result.per_site
+    assert result.counts["sites"]["selected"] == len({r.site_id for r in result.selected})
+    _balanced(result)
+    assert_selection_invariants(result)
+
+
+def _render(result: SelectionResult, build: SyntheticBuild, failures: list[FailureRow]) -> dict[Path, bytes]:
+    ctx = dataclasses.replace(build.ctx, qc_failures_bytes=replacement.qc_failures_csv_bytes(failures))
+    return dict(cohort_io.render_outputs(result, ctx))
+
+
+def test_replacements_deterministic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, _spec(4, 4, 4, 4, 4), cfg=SelectionConfig(**_SMALL), write=False)
+    dev = [r for r in build.result.selected if r.split != "test"]
+    failures = [_failure(dev[0]), _failure(dev[7], "X_QC_TISSUE", "prepare"), _failure(dev[3], "X_QC_MANUAL", "manual")]
+
+    forward = apply_qc_replacements(build.result, failures)
+    backward = apply_qc_replacements(build.result, list(reversed(failures)) + failures[:1])  # order and duplicates
+    again = apply_qc_replacements(build.result, failures)
+
+    first = _render(forward, build, failures)
+    assert first == _render(backward, build, list(reversed(failures)))
+    assert first == _render(again, build, failures)
+    assert forward.selected == backward.selected and forward.replacements == backward.replacements
+
+
+def test_no_failures_is_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build = build_synthetic_cohort(tmp_path, monkeypatch, _spec(4, 4, 4, 4, 4), cfg=SelectionConfig(**_SMALL), write=False)
+    assert apply_qc_replacements(build.result, []) is build.result
+
+    plain = dict(build.outputs)
+    with_empty = _render(apply_qc_replacements(build.result, []), build, [])
+    replacements_path = build.root / cohort_io.MANIFEST_DIR / cohort_io.REPLACEMENTS_NAME
+    assert with_empty[replacements_path] == plain[replacements_path]
+    assert plain[replacements_path].decode().splitlines() == [",".join(cohort_io.REPLACEMENT_COLUMNS)]  # header only
+    for path in plain:  # an empty failure list differs from the plain draw only by the (hashed) qc input digest
+        if path.name not in {cohort_io.SUMMARY_NAME, cohort_io.SELECTION_SHA_NAME, build.config_out.name, build.sums_out.name}:
+            assert with_empty[path] == plain[path]
+
+
+def test_test_site_failure_stays_in_test(drawn: SelectionResult) -> None:
+    failed = next(r for r in drawn.selected if r.split == "test" and r.class_label == "LUAD")
+    spare = _reserve_of(drawn, failed)
+
+    result = apply_qc_replacements(drawn, [_failure(failed)])
+
+    taker = next(r for r in result.selected if r.replaces_patient_id == failed.patient_id)
+    assert taker.patient_id == spare[0].patient_id
+    assert (taker.split, taker.fold) == ("test", None)
+    assert taker.site_id == failed.site_id
+    assert {r.site_id for r in result.selected if r.split == "test"} == {r.site_id for r in drawn.selected if r.split == "test"}
+    (logged,) = result.replacements
+    assert (logged.split, logged.fold) == ("test", None)
+    _balanced(result)
+
+
+def test_unknown_failure_files_are_ignored_with_a_warning(drawn: SelectionResult) -> None:
+    unused = _reserve_of(drawn, _dev_row(drawn))[1]  # an unused reserve is "in play" but not selected
+    stranger = FailureRow("00000000-0000-4000-8000-000000000001", "TCGA-Z9-A001", "X_QC_OPEN", "auto")
+
+    result = apply_qc_replacements(drawn, [stranger])
+
+    assert result.selected == drawn.selected and result.replacements == ()
+    assert result.counts["replacements"]["failures_ignored"] == 1
+    assert any("1 qc failures name no selected or reserve file" in w for w in result.warnings)
+    assert unused.status == "unused"
+
+
+def test_invariants_check_replacement_bookkeeping(drawn: SelectionResult) -> None:
+    failed = _dev_row(drawn, "LUSC")
+    result = apply_qc_replacements(drawn, [_failure(failed)])
+    taker = next(r for r in result.selected if r.replaces_patient_id == failed.patient_id)
+
+    forged = [dataclasses.replace(r, used_for_patient_id="TCGA-Z9-A002") if r.status == "used" else r for r in result.reserve]
+    with pytest.raises(SelectionInvariantError, match="another failed patient"):
+        assert_selection_invariants(dataclasses.replace(result, reserve=tuple(forged)))
+    unused = [dataclasses.replace(r, status="unused", used_for_patient_id="") if r.status == "used" else r for r in result.reserve]
+    with pytest.raises(SelectionInvariantError, match="overlap"):  # a taken reserve must say so
+        assert_selection_invariants(dataclasses.replace(result, reserve=tuple(unused)))
+    stale = dataclasses.replace(taker, origin="draw", replaces_patient_id="")
+    mixed = tuple(stale if r.patient_id == taker.patient_id else r for r in result.selected)
+    with pytest.raises(SelectionInvariantError, match="lack their used reserve row"):
+        assert_selection_invariants(dataclasses.replace(result, selected=mixed))
