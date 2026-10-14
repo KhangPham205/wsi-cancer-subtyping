@@ -1,7 +1,7 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
-> Last updated: 2026-10-12.
+> Last updated: 2026-10-14.
 > Mark `[x]` only when verified. See `docs/PLAN.md` for roadmap.
 
 ## Phase 1 — Completed (verified 2026-09-20)
@@ -161,6 +161,39 @@ are the ones reached, nothing is rounded up.
       1 skipped · vitest 16 · Playwright 1 (see `AGENTS.md`)
 - [ ] Real labelled training and evaluation (L) remain BLOCKED until the cohort exists (Phases 6-7)
 - [ ] The privacy scan of `gpu_lease_live.json` is skipped until `wsi_ai.privacy` lands (06-01)
+
+## Phase 6 — TCGA-NSCLC cohort (milestone v1.0)
+
+Plan: `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/`. Legend as in Phase 3
+(**I** implemented · **S** synthetic tests · **R** verified on the real data). Runbook:
+`docs/dataset-tcga-nsclc.md`; decision: ADR-35. The cohort is data only: no classification
+performance exists yet. Levels below are what has been reached so far; plan 06-22 records the
+final ones after the download, QC and manual review, and nothing is rounded up.
+
+- [x] DATA-01 GDC metadata freeze, label rule, `X_*` exclusions, institution sites — I, S, R so far
+      (real freeze of Data Release 46.0 with no drift, 792-row frame, annotation and alias sign-off by the user)
+- [x] DATA-02 Within-site balanced hash-rank draw, site-disjoint test, `fold` column — I, S, R so far
+      (real v1 draw: 75 LUAD + 75 LUSC, 28 sites, test 15 + 15 on 5 institutions, `verify` exit 0);
+      [ ] R after the post-replacement `verify` (plan 06-22)
+- [x] DATA-03 Header probe and magnification policy — I, S, R (792 of 792 slides probed ok; `auto` resolved to `balance`)
+- [x] DATA-04 Resumable MD5-verified downloader (`download.py fetch|status|prune`) — I, S
+      · [ ] pilot throughput and full download: R pending (plans 06-21, 06-22)
+- [x] DATA-05 Slide QC, blinded contact sheet, failure intake, reserve replacement — I, S
+      · [ ] real QC, manual review and `qc_final_v1.json` complete: R pending (plan 06-22)
+- [ ] DATA-06 stays **Partial** at Phase 6 exit: constants, README and runbook texts, redaction and the `wsi_ai.privacy`
+      API scan are I, S; the About-data render is Phase 10 and the PDF render with the RPT-03 `pdftotext` check is Phase 15
+- [x] ADR-35 recorded in `docs/DECISIONS.md` (ADR-25 stays reserved for Phase 14)
+- [ ] Measure the throughput of 2 to 4 parallel download streams in the 06-21 pilot (assumption A1) and write the number and its honesty level into the runbook
+- [ ] Before a real `download.py prune --apply`: dry-run it first; the two Phase 4 spike slides are in no selection and would be quarantined
+- [ ] **Registry live refresh.** `slide_registry.py` caches its listing keyed on the top-level data directory's modification
+      time, so the backend lists new or pruned cohort slides only after a restart. Make the cache see changes in
+      `data/raw/tcga_nsclc/slides/` (or add an explicit refresh) so the restart rule can go away
+- [ ] **`file_size_bytes` quasi-identifier.** `GET /api/slides` returns each slide's byte size, which can be matched against
+      the public GDC metadata to identify a TCGA file. Accepted and documented for the course use; decide whether to
+      remove or coarsen the field before any public deployment
+- [ ] Optional (Phase 18): point `spikelib.sanitize` at `wsi_ai.privacy` so one scanner remains; the tested difference is in ADR-35
+- [x] Suites green at plan 06-20: wsi_ai 1180 passed, 1 skipped · backend 160 passed · experiments 308 passed (see `AGENTS.md`)
+- [ ] Real labelled training and evaluation (L) stays BLOCKED until the download and QC are complete and Phase 7 runs
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 

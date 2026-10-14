@@ -12,7 +12,8 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 1. WSI Viewer ✅
 2. WSI Image Processing ✅ (tissue detection, ROI, patches)
 3. Feature Extraction, MIL & Inference ✅ engineering · ⛔ real-data training BLOCKED (no labeled dataset)
-4–18. **Milestone v1.0 "ClinicGraphRAG-WSI"** (planned 2026-09-28, not started) — re-implements
+4–18. **Milestone v1.0 "ClinicGraphRAG-WSI"** (planned 2026-09-28; Phases 4–5 done, Phase 6
+   TCGA-NSCLC cohort tooling implemented, download and QC pending) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -40,11 +41,13 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      153 passed (incl. real-SVS tests and repo-hygiene)
+src/backend/tests/      160 passed (incl. real-SVS tests and repo-hygiene)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
-src/ai/tests/           577 passed, 1 skipped
+                        datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
+src/ai/tests/           1180 passed, 1 skipped
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
-experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/
+experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
+                        datasets/tcga_nsclc/ (cohort CLIs)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
 data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py)
 ```
@@ -68,6 +71,11 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
   test set evaluated once. Synthetic fixtures must never be reported as performance.
+- **TCGA names/paths never exposed; outputs use `patient_key`; public payloads go through
+  `wsi_ai.privacy`.** Barcodes, GDC UUIDs and slide file names exist only under
+  `data/raw/tcga_nsclc/**` and in memory; docs, committed files, CLI output and API bodies carry
+  counts, `slide_id` and `patient_key` (`wsi_ai.tasks.labels.patient_key`). The acknowledgement
+  and citation texts come from `wsi_ai.datasets.tcga_nsclc` constants, never retyped.
 - **Paths come from `WSI_*` (absolute only) or the repo root (`wsi_ai.runtime.paths`);
   never CWD-relative.** Probe: `python -m wsi_ai.runtime.paths --json`.
 - **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
@@ -78,12 +86,21 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 153 passed
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 577 passed, 1 skipped
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 237 passed, 1 skipped
+cd src/backend && .venv/bin/python -m pytest              # 160 passed
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 1180 passed, 1 skipped
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 308 passed
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 16 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
+```
+
+TCGA-NSCLC cohort CLIs (Phase 6; flags, order and operating rules in `docs/dataset-tcga-nsclc.md`, decision ADR-35):
+
+```bash
+experiments/datasets/tcga_nsclc/build_selection.py {freeze,frame,draw,verify}   # metadata freeze, frame, draw [--dry-run], byte-verify
+experiments/datasets/tcga_nsclc/probe_headers.py   {run,finalize}               # remote header probe (Range reads)
+experiments/datasets/tcga_nsclc/download.py        {fetch,status,prune}         # resumable MD5-verified download; prune never deletes
+experiments/datasets/tcga_nsclc/qc_slides.py       {run,add-failure,finalize}   # QC, Phase 7 failure intake, honest finalize
 ```
 
 Details: `docs/DEV_GUIDE.md`, `experiments/README.md`.

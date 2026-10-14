@@ -170,6 +170,13 @@ data/splits/                                              cv_split.json files an
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
 experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo-relative paths only)
 experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access
+data/raw/tcga_nsclc/metadata/                             Phase 6 frozen GDC snapshot + freeze_v1.json (git-ignored)
+data/raw/tcga_nsclc/manifest/                             frame, selection, reserve, exclusions, replacements, summary_v1.json
+data/raw/tcga_nsclc/labels/                               label CSV (holds barcodes and file names; never committed)
+data/raw/tcga_nsclc/qc/                                   header records, slides_qc.csv, qc_failures.csv, qc_final_v1.json, manual review
+data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json sidecar (+ .part while downloading)
+data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
+data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
 ```
 
 Phase 5 state notes:
@@ -184,6 +191,14 @@ Phase 5 state notes:
   `experiments/runs` are resolved by `wsi_ai.runtime.paths`; the `WSI_*`
   overrides must be absolute (see `docs/DEV_GUIDE.md`, "Paths and environment").
 
+- Phase 6 writes the whole TCGA-NSCLC cohort below `data/raw/tcga_nsclc/` and nothing
+  to `data/staging/`. The slide registry discovers only `.svs`, `.tif` and `.tiff`, so a
+  `.part` file and a quarantined slide (`.quarantined` suffix) are invisible to the app;
+  its listing is cached against the top-level data directory's modification time, so the
+  backend must be restarted after downloads and after `prune`. Only two generated files
+  of the cohort are committed: `experiments/configs/tcga_nsclc_luad_lusc.yaml` and
+  `experiments/datasets/tcga_nsclc/SHA256SUMS.v1`. Commands and rules:
+  `docs/dataset-tcga-nsclc.md`; decision: ADR-35.
 - Only `data/raw/README.txt` is tracked under `data/`; everything else is
   local-only (ADR-26). Feasibility-spike artifacts live under `data/spikes/`
   (`data/spikes/backup/` holds local safety copies of real artifacts).

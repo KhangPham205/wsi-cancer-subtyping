@@ -134,8 +134,8 @@ def _scanned_docs() -> dict[str, str]:
         "data/raw/README.txt": RAW_README.read_text(encoding="utf-8"),
     }
     adr = _adr_section(DECISIONS.read_text(encoding="utf-8"))
-    if adr is not None:  # until the ADR lands (06-20 task 3) only the other four files exist to scan
-        docs["docs/DECISIONS.md (Phase 6 ADR)"] = adr
+    assert adr is not None, "docs/DECISIONS.md has no Phase 6 ADR section to scan (D-57)"
+    docs["docs/DECISIONS.md (Phase 6 ADR)"] = adr
     return docs
 
 
@@ -153,3 +153,37 @@ def test_docs_scan_is_not_blind() -> None:
     assert _identifier_findings("file slide-42.svs in a sentence") == ["SVS_FILE_NAME"]
     assert _identifier_findings("`CMU-1.svs`, `case1.svs`, the bare `.svs` extension, `<file_name>.svs`") == []
     assert _identifier_findings("project ids TCGA-LUAD and TCGA-LUSC are not barcodes") == []
+
+
+# ------------------------------------------------------------------ the Phase 6 ADR
+def test_phase6_adr_is_numbered_one_above_the_previous_and_never_adr_25() -> None:
+    text = DECISIONS.read_text(encoding="utf-8")
+    numbers = [int(n) for n in re.findall(r"^## ADR-(\d+):", text, re.MULTILINE)]
+    match = ADR_HEADING.search(text)
+    assert match is not None, "the Phase 6 ADR heading is missing"
+    adr_number = int(match.group(1))
+    assert adr_number != 25, "ADR-25 is reserved for Phase 14"
+    assert adr_number == max(numbers), "the Phase 6 ADR must be the highest-numbered ADR at landing"
+    assert adr_number - 1 in numbers, "the Phase 6 ADR number must be one above the previous highest"
+    assert numbers.count(adr_number) == 1
+
+
+def test_phase6_adr_records_the_required_decisions() -> None:
+    adr_section = _adr_section(DECISIONS.read_text(encoding="utf-8"))
+    assert adr_section is not None
+    adr = " ".join(adr_section.split())  # the ADR is hard-wrapped; compare on normalised whitespace
+    for needle in (
+        "**Status:** Accepted",
+        "Release drift",
+        "none",
+        "D-11 reconciliation",
+        "D-13a path safety",
+        "C1 to C9",
+        "0.53 to 0.55",
+        "pilot_01",
+        "`balance`",
+        "--min-tissue-patches",
+        "aggregate_mb_s",
+        "no classification performance exists yet",
+    ):
+        assert needle in adr, f"the Phase 6 ADR lacks {needle!r}"

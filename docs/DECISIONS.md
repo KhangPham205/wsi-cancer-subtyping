@@ -1016,6 +1016,209 @@ yields the lease, or a larger GPU makes the unload step unnecessary.
 
 ---
 
+## ADR-35: TCGA-NSCLC cohort: GDC-metadata labels, institution sites, within-site balanced hash-rank draw, site-disjoint test + site-preserved fold column, magnification policy, own resumable downloader
+
+**Status:** Accepted (Phase 6; implements DATA-01 to DATA-05 and the Phase 6 part of DATA-06; ADR-25 stays reserved for Phase 14)
+
+**Context:** Milestone v1.0 needs a real, labeled, leakage-safe dataset: TCGA-LUAD
+vs TCGA-LUSC diagnostic slides from the NCI GDC. Nothing about this cohort
+says how well any model classifies it: no classification performance exists
+yet, the cohort is data only. The real metadata freeze, header probe and draw
+are done (plans 06-16 and 06-18); the download, the QC and the manual review
+are pending (06-21, 06-22), so this ADR records decisions, not results. The
+runbook with every command and count is `docs/dataset-tcga-nsclc.md`.
+
+**Decision:**
+
+- **Labels from GDC metadata only.** `class = cases.project.project_id`
+  (TCGA-LUAD to LUAD, TCGA-LUSC to LUSC), cross-checked against the ICD-O-3
+  morphology of the one primary diagnosis. Never derived from file names,
+  folder names or image content. One diagnostic FFPE slide per patient (lowest
+  DX index); exclusions carry one coded reason each (`Reason`, 21 `X_*`
+  codes, first failing rule wins, all failing codes in `detail`).
+- **Institution = site.** `site_id` is the slug of the normalised tissue source
+  site name (NFKC, casefold, `&` to `and`, "saint" to "st", trailing acronym
+  stripped, punctuation dropped, then an alias table and a keep-distinct set).
+  A site enters the frame only if it holds an eligible patient of each class.
+- **Within-site balanced hash-rank draw.** Every seeded order is a SHA-256 hash
+  rank (seed 1337, no `random`), so the draw is identical across Python
+  versions and `PYTHONHASHSEED`. Under the `balance` policy the draw unit is a
+  (site, magnification) pair, so LUAD equals LUSC in every site and unit; the
+  per-site per-class cap is 3, a top-up pass fills to the target, and two
+  reserve patients per stratum are set aside.
+- **Site-disjoint test + site-preserved fold column.** The test set is whole
+  institutions (15 + 15 at 150 patients, 5 institutions). The `fold` column is
+  CV repeat 0 only (5 folds, whole sites per fold); Phase 7 derives repeats 1
+  and 2 with `make_cv_split` (ADR-33). `split` is `test`, `val` (fold 0) or
+  `train`, the single-split baseline.
+- **Magnification policy.** `--mag-policy auto` (default) runs the draw under
+  `balance` and applies it unless it raises `E_FRAME_TOO_SMALL`,
+  `E_TEST_UNREACHABLE` or an invariant error; only then `40x_only`. The rule has
+  no pair-count threshold (an earlier "at least 5 balanced 20x pairs" draft was
+  never ratified). **Applied:** the user chose `auto` at the 06-18 decision
+  point and it resolved to `balance` (`balance_feasible` true,
+  `fallback_reason` null, 4 pairs at 20x, 28 sites; `40x_only` would have
+  reached the same test size but lost both OICR sites). Magnification is
+  classified from the header MPP, 0.20 to 0.30 as 40x and 0.45 to 0.55 as 20x;
+  a JP2K compression token classifies as `other`, not J2K (06-09: the plan names
+  only the JPEG/ and J2K/ tokens, and that contract won over the Phase 4
+  spike's looser mapping).
+- **Own resumable downloader, not `gdc-client`.** `wsi_ai.datasets.download`
+  drives the direct GDC API, which the Phase 4 SPK-04 spike verified (HTTP 206
+  resume, MD5 and Content-MD5 equal, J2K decodable). It resumes `.part` files
+  with strict Content-Range checks, fails closed on metadata drift
+  (`E_METADATA_DRIFT`, the stale part is deleted), verifies MD5 and publishes
+  atomically with a sidecar, guards disk space, logs identifier-free JSONL and
+  runs 1 to 4 streams. `gdc-client` 2.3 stays a documented fallback only.
+  Retries are bounded per call, so a flaky link finishes across runs.
+
+**Release drift:** none. The metadata was frozen from GDC Data Release 46.0
+(API tag 8.5.0, released 2026-08-10, dbGaP phs000178), the release the plan
+expected; `--accept-release` was not needed. The freeze holds 1,053 files, 956
+cases, 626 annotations and 2 projects, each metadata file with a sha256 in
+`freeze_v1.json`, and every later step except the header probe and the
+download is offline and re-verifies it.
+
+**D-11 reconciliation (annotations and institutions):** the user signed off
+("approve", 2026-10-14) the real classification of the 17 DR46 annotation
+categories (10 exclude, 7 keep; 47 patients and 59 files excluded by
+annotations, the rest recorded as flags), the mandatory Fox Chase alias, and
+the OICR/Ottawa choice (kept as a separate site, giving 39 institutions of
+which 28 are dual-class; merging would give 38 and 27 with the same 792 frame
+rows). All 17 categories were already covered by the pre-seeded sets, so no
+code changed. Every actual count equals the RESEARCH expectation: the pool,
+the 906 eligible patients and the 792-row frame (425 LUAD / 367 LUSC). The
+full category table and the institution merge table are in the runbook, not
+repeated here.
+
+**D-13a path safety:** remote GDC metadata never becomes a path component
+unchecked. A GDC file id must fully match the lowercase UUID pattern and a file
+name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.svs$` without `..` (so no
+separator, NUL, leading dot or traversal exists); a failing row is
+`X_UNSAFE_NAME`, the first metadata rule. The pattern is exactly as locked: a
+201-character stem is rejected and a 200-character stem accepted (06-07). A
+slide reference is only ever built by `slide_ref_for`, and download, prune
+(slides and quarantine roots), QC and `add-failure` call `ensure_within`, which
+resolves both paths, requires containment and refuses a symlinked component,
+whatever the frame said earlier. Command-line ids (`--only`, `--gdc-file-id`)
+are validated the same way.
+
+**RESEARCH corrections C1 to C9, as implemented:** (C1) a GDC file hit lists
+every DX slide of its sample, so the slide is resolved by file-name token (DX1
+does not match DX10) and never by cardinality, which would have dropped 126 of
+1,053 files; (C2) the three DR46 annotation spellings that differ from the
+planning list are pre-seeded, and a category matches by its whole normalised
+string, never by substring ("unacceptable" is not "acceptable"); (C3) the API
+privacy test enumerates GET routes from `app.openapi()` (16 paths), because
+routers under `/api` are not flattened in `app.routes`; (C4) the identifier
+patterns use alphanumeric look-arounds instead of `\b` (so an underscore before
+a barcode cannot hide it) and the path pattern uses path-name characters only
+(so the DZI XML does not false-positive); (C5) width, height and tile size come
+from the IFD tags, never the description's original scan size; (C6) no raw
+`ImageDescription` text is persisted (it carries a local file name, a title
+and a user UUID); only parsed fields and codes are written; (C7) the Phase 4
+`MppOutOfToleranceError` maps to `X_QC_MPP_RANGE` and `PatchCountLimitError` to
+`X_QC_GRID_CAP` with the limit name as detail; (C8) the existing experiments
+`conftest.py` was extended, not replaced; (C9) a merged site's display name is
+the alias target, else the smallest raw string, and the slug is truncated to
+48 characters before trailing underscores are stripped.
+
+**MPP gap 0.53 to 0.55:** the header rule accepts a 20x MPP up to 0.55 but the
+Phase 4 tolerance accepts a slide only up to 0.5263 (0.5 / (1 - 0.05)). A slide
+in the gap passes the header stage and fails QC as `X_QC_MPP_RANGE` with detail
+`mpp_tolerance`; this is pinned by a synthetic test (MPP 0.54). No DR46 slide
+is known there (observed 20x values sit near 0.50), so the locked ranges stay
+and the gap is recorded, not widened.
+
+**Two scanners, one gap (06-05):** `spikelib.sanitize` (Phase 4 spikes) and
+`wsi_ai.privacy.scan_committed_json` (the R-43 committed-JSON profile) are
+different checks. The difference is a tested table
+(`experiments/tests/test_privacy_spikelib_parity.py`, 36 sample rows):
+
+| Sample | `spikelib.sanitize` | `scan_committed_json` |
+|--------|:---:|:---:|
+| TCGA barcode, GDC UUID, `slide_` / `ext_` / `feat_` / `inf_` / `job_` ids | flag | flag |
+| Absolute paths (`/home`, `/mnt`, drive letters, UNC, `~/`) and `data/`, `tcga_nsclc/` roots | flag | flag |
+| `.svs` `.csv` `.h5` `.pt` `.safetensors` tokens, bare `https://` URL | flag | flag |
+| `file:///` URL | flag | clean |
+| `.part` `.tif` `.tiff` tokens | flag | clean |
+| host name, user name (whole token, 4 characters or more) | flag | clean |
+| `pat_<16 hex>` patient key | clean | flag |
+| `experiments/runs/` path | clean | flag |
+| malformed `{artifact, sha256}` reference | clean | flag |
+| `LUAD`/`LUSC`, `TCGA-LUAD`, role labels, `/api/slides` | clean | clean |
+
+Phase 18 may point `spikelib` at `wsi_ai.privacy` (optional, tracked in
+`docs/TODO.md`); until then neither scanner may be weakened.
+
+**CLI additions and the YAML:** `--retries` (freeze and header probe, per
+request), `draw --dry-run` (prints `balance`, `40x_only` and `auto` outcomes,
+writes nothing; it is the read-only input of the policy decision),
+`draw --min-tissue-patches N` (recorded in the configuration and its
+fingerprint), `draw --qc-failures` (reserve replacement, accepts only
+`qc/qc_failures.csv`), `download.py status` with `aggregate_mb_s` and `eta_h`,
+`qc_slides.py add-failure`. The generated task YAML is ASCII-only, starts with
+the comment "GENERATED by build_selection.py - do not edit" and is byte-verified
+by `build_selection.py verify`; the acknowledgement, citation and attribution
+in it are the constants of `wsi_ai.datasets.tcga_nsclc` (single source, R-39).
+
+**Rationale:** GDC metadata is the only label source that is documented and
+auditable; the institution is the only grouping that makes a site-disjoint test
+meaningful, because TCGA tissue source sites differ in class mix and in
+acquisition practice. A hash-rank draw makes the cohort a pure function of the frozen metadata
+and the recorded configuration, so `verify` can re-render it byte for byte.
+Balancing inside each (site, magnification) unit keeps the class label from
+being a proxy for site or scan scale, which the confounder tables then show
+descriptively. The Phase 4 throughput of 0.5 to 1.4 MB/s per stream turns the
+download into a multi-day job, which needs resume, MD5 and drift handling; the
+direct-API downloader keeps those, the path-safety rule and the identifier
+confinement under the project's own tests, with no extra binary to install.
+
+**Trade-off:** 150 patients with a 30-patient test set give wide intervals
+(accuracy half-width about 11 to 14 percentage points, AUC about 0.08 to 0.14,
+DATASET section 7.2): the held-out test is a sanity check, not a ranking tool,
+and small ablation gaps are not detectable. The draw warned that 25 (site,
+magnification, class) reserve slots are empty, so some QC failures cannot be
+replaced inside their own unit and will cost a balanced partner
+(`X_BALANCE_DROP`). The throughput assumption for 2 to 4 parallel streams (A1)
+is not measured yet: the roughly 24 to 66 hour single-stream estimate for the
+122.24 GB selection is an extrapolation until the 06-21 pilot. A real
+`download.py prune --apply` would quarantine the two Phase 4 spike slides
+(moved, never deleted), so the runbook says to dry-run first.
+`file_size_bytes` in `/api/slides` stays a documented quasi-identifier.
+
+**Consequences and handoffs (D-58):**
+
+- **Phase 7:** reads the `fold` column (repeat 0) and joins `qc/slides_qc.csv` on
+  `slide_id`; the model card's training data comes from
+  `public_dataset_summary(task)`; its patch definition must equal
+  `tcga_nsclc.PATCH_DEFINITION` (target MPP 0.5, 256 px, MPP tolerance 0.05,
+  minimum tissue fraction 0.1, the definition the cohort was QC'd with).
+  Slide-property failures go to the cohort through
+  `qc_slides.py add-failure ... --source prepare`, and `manual_review.csv` is
+  never edited. **The committed pilot JSON keys its rows by role label
+  `pilot_01` to `pilot_10`** (not `patient_key` or `slide_id`, which the
+  committed-JSON scan rejects); the role to id map stays in the git-ignored
+  prepare report, cited as an `artifact_ref`.
+- **Phases 7, 9, 16:** outputs outside `data/raw/tcga_nsclc/` use `patient_key`
+  and are scanned with `wsi_ai.privacy` (registry profile for git-ignored
+  files, committed profile for measurement JSON).
+- **Phases 10 and 15:** the About-data screen and the PDF footer and
+  provenance appendix render `TCGA_ACKNOWLEDGEMENT`, `GDC_CITATION` and the
+  attribution by import, never by copy; Phase 15's `pdftotext` check asserts
+  the exact strings. DATA-06 is therefore **Partial** at the end of Phase 6.
+- **Exit codes and paths:** the four cohort CLIs follow the shared table (0, 1,
+  2, 3; never 4 to 8) and take paths only from flags, an absolute
+  `WSI_DATA_DIR` or the repo root.
+
+**Revisit if:** a later GDC release changes the metadata (a new freeze and a new
+ADR, never an in-place edit), the cohort grows toward the 300-patient v2 target,
+a pathology foundation encoder changes the magnification needs, the pilot shows
+that parallel streams scale differently from the assumption, or the registry
+gains a live refresh.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
