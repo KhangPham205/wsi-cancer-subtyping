@@ -18,8 +18,7 @@ from typing import Any
 import pytest
 from gdc_fixtures import CohortSpec, SiteSpec, make_cohort
 from test_datasets_label_csv_loaders import SyntheticBuild, build_synthetic_cohort
-from wsi_ai.datasets import cohort_io, replacement
-from wsi_ai.datasets import slide_qc, tcga_nsclc
+from wsi_ai.datasets import cohort_io, replacement, slide_qc, tcga_nsclc
 from wsi_ai.datasets.errors import SelectionError, SelectionInvariantError
 from wsi_ai.datasets.replacement import FailureRow, apply_qc_replacements
 from wsi_ai.datasets.selection import (

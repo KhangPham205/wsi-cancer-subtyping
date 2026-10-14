@@ -26,9 +26,10 @@ from __future__ import annotations
 import csv
 import dataclasses
 import io
+import os
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,8 +37,12 @@ from typing import Any
 from wsi_ai import privacy
 from wsi_ai.datasets import cohort_io, selection, tcga_nsclc
 from wsi_ai.datasets.cohort_io import REPLACEMENT_COLUMNS
+from wsi_ai.datasets.errors import SelectionError
 from wsi_ai.datasets.selection import Exclusion, ReserveRow, SelectionResult, SelectionRow
 from wsi_ai.datasets.tcga_nsclc import Reason
+from wsi_ai.slide_identity import is_valid_slide_id
+from wsi_ai.tasks.labels import PATIENT_KEY_PATTERN
+from wsi_ai.tasks.labels import patient_key as _patient_key
 
 #: ``qc/qc_failures.csv`` columns (D-46).
 QC_FAILURES_COLUMNS = ("gdc_file_id", "patient_id", "reason_code", "source", "detail")
@@ -151,6 +156,156 @@ def read_failures_csv(path: Path) -> list[FailureRow]:
     if not path.is_file():
         return []
     return parse_failures_csv(path.read_bytes())
+
+
+# --------------------------------------------------------------------------- intake (D-46)
+def merge_failures(
+    *,
+    qc_history: Iterable[Any],
+    manual_review: Mapping[str, tuple[str, str]],
+    download_failures: Iterable[Mapping[str, Any]],
+    external: Iterable[FailureRow],
+) -> list[FailureRow]:
+    """Every failure source merged into the sorted rows of ``qc/qc_failures.csv`` (D-46).
+
+    Built only from append-only histories and never from the current selection, so a replaced patient's failure
+    survives its leaving the selection and ``draw --qc-failures`` cannot reinstate it:
+
+    * ``auto``: one row per ``gdc_file_id`` with any ``qc_status == "fail"`` record in *qc_history* (every raw automatic
+      :class:`wsi_ai.datasets.slide_qc.QcRecord` of ``qc/qc_records.jsonl`` in log order, before the manual review is
+      applied); ``reason_code`` and ``detail`` come from its earliest failing record and a later passing record never
+      removes the row;
+    * ``manual``: the ``fail`` decisions of *manual_review* (``slide_id -> (decision, detail)``), resolved to
+      ``(gdc_file_id, patient_id)`` through the same history (a slide the history never saw is skipped, never guessed),
+      reason ``X_QC_MANUAL`` with the reviewer's text as detail;
+    * ``download``: rows of ``_logs/download_failures.csv`` whose ``reason_code`` starts with ``X_`` (``X_QC_UNAVAILABLE``,
+      ``X_QC_MD5``); transient failures without an ``X_`` reason are not replacement triggers (rerun ``fetch``);
+    * the rows of ``qc/external_failures.csv`` (*external*, sources ``manual`` / ``prepare``) as they are.
+
+    Rows are de-duplicated and sorted by (patient, file, reason, source, detail).  There is no selection argument.
+    """
+    rows: set[FailureRow] = set()
+    seen: dict[str, tuple[str, str]] = {}  # slide_id -> (gdc_file_id, patient_id), first record wins
+    failed: set[str] = set()
+    for record in qc_history:
+        seen.setdefault(record.slide_id, (record.gdc_file_id, record.patient_id))
+        if record.qc_status != "fail" or record.gdc_file_id in failed:
+            continue
+        if not record.qc_reason:
+            raise ValueError("a failing QC record carries no reason code")
+        failed.add(record.gdc_file_id)  # the earliest failing record decides reason and detail
+        rows.add(FailureRow(record.gdc_file_id, record.patient_id, record.qc_reason, "auto", record.qc_detail or ""))
+    for slide_id, (decision, detail) in manual_review.items():
+        if decision == "fail" and slide_id in seen:
+            file_id, patient = seen[slide_id]
+            rows.add(FailureRow(file_id, patient, Reason.X_QC_MANUAL.value, "manual", detail))
+    for entry in download_failures:
+        reason = str(entry.get("reason_code") or "")
+        if reason.startswith("X_"):
+            rows.add(
+                FailureRow(
+                    str(entry.get("gdc_file_id") or ""),
+                    str(entry.get("patient_id") or ""),
+                    reason,
+                    "download",
+                    str(entry.get("detail") or ""),
+                )
+            )
+    rows.update(external)
+    return sorted(rows, key=FailureRow.sort_key)
+
+
+def resolve_failure_target(
+    selected_rows: Iterable[SelectionRow],
+    *,
+    slide_id: str | None = None,
+    gdc_file_id: str | None = None,
+    patient_key: str | None = None,
+    task_id: str = tcga_nsclc.TASK_ID,
+) -> SelectionRow:
+    """The one selected row an ``add-failure`` identifier names (D-46).
+
+    Exactly one of *slide_id*, *gdc_file_id* and *patient_key* (the R-27 key ``pat_`` + 16 hex that Phase 7 outputs
+    carry, computed by :func:`wsi_ai.tasks.labels.patient_key` over the selected rows) is accepted; passing none or
+    several is a ``ValueError``.  A malformed identifier raises ``E_UNSAFE_NAME`` before any lookup, and zero or several
+    matching rows raise ``E_NOT_REPLACEABLE`` (exit 2).  Messages carry counts, never the identifier.
+    """
+    given = {kind: value for kind, value in (("slide_id", slide_id), ("gdc_file_id", gdc_file_id), ("patient_key", patient_key)) if value is not None}
+    if len(given) != 1:
+        raise ValueError("pass exactly one of slide_id, gdc_file_id and patient_key")
+    ((kind, value),) = given.items()
+    if kind == "slide_id":
+        valid = is_valid_slide_id(value)
+    elif kind == "gdc_file_id":
+        valid = privacy.GDC_UUID.fullmatch(value) is not None
+    else:
+        valid = PATIENT_KEY_PATTERN.fullmatch(value) is not None
+    if not valid:
+        raise SelectionError("E_UNSAFE_NAME", f"the {kind} is not a well-formed identifier")
+    wanted = value.lower() if kind == "gdc_file_id" else value
+    matches = [
+        row
+        for row in selected_rows
+        if (row.slide_id if kind == "slide_id" else row.gdc_file_id if kind == "gdc_file_id" else _patient_key(task_id, row.patient_id))
+        == wanted
+    ]
+    if len(matches) != 1:
+        raise SelectionError("E_NOT_REPLACEABLE", f"the {kind} matches {len(matches)} selected rows, exactly one is required")
+    return matches[0]
+
+
+def map_prepare_code(code: str) -> Reason:
+    """The QC reason of a ``prepare_features`` failure code (D-46); engineering failures are never replaced.
+
+    ``slide_unreadable``, ``no_mpp``, ``mpp_out_of_tolerance``, ``candidate_cap_reached`` and ``too_few_patches`` map to
+    their ``X_QC_*`` reason (:data:`wsi_ai.datasets.tcga_nsclc.PREPARE_FAILURE_REASONS`).  ``slide_id_mismatch``,
+    ``cuda_out_of_memory``, ``feature_cache_error``, ``internal_error``, ``manifest_error``, ``slide_missing`` and any unknown
+    code raise ``E_NOT_REPLACEABLE``: fix the cause and rerun (``slide_missing`` means run ``download.py fetch``), so bugs
+    cannot reshape the cohort.
+    """
+    reason = tcga_nsclc.PREPARE_FAILURE_REASONS.get(code) if isinstance(code, str) else None
+    if reason is None:
+        known = code in tcga_nsclc.NOT_REPLACEABLE_PREPARE_CODES if isinstance(code, str) else False
+        raise SelectionError(
+            "E_NOT_REPLACEABLE",
+            (f"prepare code {code!r} is an engineering or availability failure" if known else "unknown prepare code")
+            + ": fix the cause and rerun instead of replacing the slide",
+        )
+    return reason
+
+
+def validate_reason(code: str) -> Reason:
+    """``add-failure --reason``: only the ``X_QC_*`` members of :class:`Reason` are accepted, else ``E_NOT_REPLACEABLE``."""
+    if isinstance(code, str) and code.startswith("X_QC_") and code in _REASON_VALUES:
+        return Reason(code)
+    raise SelectionError("E_NOT_REPLACEABLE", "the reason must be one of the X_QC_* codes")
+
+
+def append_external_failure(path: Path, row: FailureRow) -> None:
+    """Append *row* to ``qc/external_failures.csv`` (header only when the file is new or empty); nothing else is touched.
+
+    The one writer of that file (``add-failure``, the Phase 7 feedback path, D-46, D-58): it never opens
+    ``manual_review.csv``, never rewrites earlier rows and records no timestamps.  Only the sources ``manual`` and
+    ``prepare`` are external; an existing file must carry the :data:`QC_FAILURES_COLUMNS` header.  The caller confines
+    *path* to the cohort root (``cohort_io.ensure_within``).
+    """
+    if row.source not in EXTERNAL_SOURCES:
+        raise ValueError("the source of an external failure must be manual or prepare")
+    path = Path(path)
+    data = cohort_io.csv_bytes(QC_FAILURES_COLUMNS, [row.cells()])
+    prefix = b""
+    if path.exists() and path.stat().st_size > 0:
+        with open(path, "rb") as handle:
+            existing = handle.read()
+        if existing.split(b"\n", 1)[0].decode("utf-8-sig").strip() != ",".join(QC_FAILURES_COLUMNS):
+            raise ValueError("external_failures.csv has an unexpected header")
+        data = data.split(b"\n", 1)[1]
+        prefix = b"" if existing.endswith(b"\n") else b"\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "ab") as handle:
+        handle.write(prefix + data)
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 # --------------------------------------------------------------------------- replacement (D-47)
@@ -417,8 +572,13 @@ __all__ = [
     "REPLACEMENT_COLUMNS",
     "FailureRow",
     "ReplacementRow",
+    "append_external_failure",
     "apply_qc_replacements",
+    "map_prepare_code",
+    "merge_failures",
     "parse_failures_csv",
     "qc_failures_csv_bytes",
     "read_failures_csv",
+    "resolve_failure_target",
+    "validate_reason",
 ]
