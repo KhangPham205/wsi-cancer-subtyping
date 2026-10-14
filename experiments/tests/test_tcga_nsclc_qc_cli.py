@@ -30,6 +30,8 @@ from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, make_generic_
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import PRESET_DR46_LIKE, SyntheticGdc, make_cohort
 from wsi_ai.datasets import cohort_io
+from wsi_ai.datasets.selection import FrozenMetadata, build_frame, draw_selection
+from wsi_ai.datasets.tcga_nsclc import SelectionConfig
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = EXPERIMENTS / "datasets" / "tcga_nsclc" / "build_selection.py"
@@ -318,3 +320,162 @@ def test_draw_min_tissue_patches_enters_the_recorded_configuration(cohort: Cohor
     config = json.loads(summary_path.read_text("utf-8"))["parameters"]["config"]
     assert config["min_tissue_patches"] == 50
     assert _ok(cohort.build("verify"))["reproducible"] is True
+
+
+# --------------------------------------------------------------------------- Task 2: the D-48 loop
+def failure_rows(cohort: Cohort) -> list[dict[str, str]]:
+    path = cohort.qc_dir / "qc_failures.csv"
+    return read_csv(path) if path.exists() else []
+
+
+def row_set(rows: list[dict[str, str]]) -> set[tuple[str, ...]]:
+    return {tuple(sorted(row.items())) for row in rows}
+
+
+def recorded_failures_digest(cohort: Cohort) -> str | None:
+    summary = json.loads((cohort.root / cohort_io.MANIFEST_DIR / cohort_io.SUMMARY_NAME).read_text("utf-8"))
+    return summary["parameters"]["input_sha256"].get("qc/qc_failures.csv")
+
+
+def first_selected_file_id() -> str:
+    """The first selected patient's file of an in-process draw over the same cohort and configuration, before any freeze."""
+    base = _base_cohort()
+    meta = FrozenMetadata(
+        files=tuple(base.files),
+        cases=tuple(base.cases),
+        annotations=tuple(base.annotations),
+        projects=tuple(base.projects),
+        status=base.status,
+        freeze={"data_release": base.status["data_release"]},
+    )
+    cfg = SelectionConfig.for_cohort_size(
+        150, mag_policy="auto", exclude_metastasis_mimic=True, min_tissue_patches=int(MIN_TISSUE)
+    )
+    result = draw_selection(build_frame(meta, cfg), base.headers, cfg)
+    return min(result.selected, key=lambda row: row.patient_id).gdc_file_id
+
+
+def test_qc_replacement_loop_end_to_end(tmp_path: Path) -> None:
+    victim_file = first_selected_file_id()
+    cohort = downloaded_cohort(tmp_path, generic_ids=(victim_file,))
+    selected = cohort.selection_rows()
+    assert selected[0]["gdc_file_id"] == victim_file  # the CLI draw selected the same first patient P
+    victim = selected[0]["patient_id"]
+    qc = cohort.qc_dir
+    log = qc / "qc_records.jsonl"
+
+    # P has no MPP: one automatic failure, and the 149 other slides pass
+    first = _ok(cohort.qc("run", "--contact-sheet"))
+    assert first["qc_status"] == {"fail": 1, "pass": 149}
+    assert first["failures_by_reason"] == {"X_QC_NO_MPP": 1}
+    failures = failure_rows(cohort)
+    assert [(r["gdc_file_id"], r["patient_id"], r["reason_code"], r["source"]) for r in failures] == [
+        (victim_file, victim, "X_QC_NO_MPP", "auto")
+    ]
+    fill_decisions(qc / "manual_review.csv")
+    blocked = cohort.qc("finalize")
+    assert blocked.returncode == 1, blocked.stderr
+    assert _out(blocked)["status"] == "incomplete" and _out(blocked)["qc_pass"] == 149
+
+    # draw --qc-failures replaces P from the reserve
+    consumed = (qc / "qc_failures.csv").read_bytes()
+    redraw = cohort.draw("--qc-failures")
+    assert redraw.returncode == 0, redraw.stderr
+    replacements = read_csv(cohort.root / cohort_io.MANIFEST_DIR / cohort_io.REPLACEMENTS_NAME)
+    assert len(replacements) == 1 and replacements[0]["failed_patient_id"] == victim
+    replacement_file = replacements[0]["replacement_gdc_file_id"]
+    assert replacement_file and replacement_file != victim_file
+    after_draw = cohort.selection_rows()
+    assert victim not in {row["patient_id"] for row in after_draw}
+    assert {row["gdc_file_id"] for row in after_draw} - set(selected_ids := {r["gdc_file_id"] for r in selected}) == {
+        replacement_file
+    }
+    assert len(after_draw) == 150 and len(selected_ids) == 150
+    assert recorded_failures_digest(cohort) == cohort_io.sha256_hex(consumed)
+
+    # fetch downloads only the replacement
+    fetched = _ok(cohort.fetch())
+    assert fetched["counts"].get("verified") == 1 and sum(fetched["counts"].values()) == 150
+    assert fetched["bytes_downloaded"] > 0
+
+    # run --only-new QCs only the replacement; the failures file keeps P's row and its bytes
+    before_rows = row_set(failure_rows(cohort))
+    log_lines = len(log.read_text("utf-8").splitlines())
+    second = _ok(cohort.qc("run", "--only-new"))
+    assert (second["qc_new"], second["qc_reused"], second["pending"]) == (1, 149, 0)
+    assert len(log.read_text("utf-8").splitlines()) == log_lines + 1
+    assert before_rows <= row_set(failure_rows(cohort))
+    assert (qc / "qc_failures.csv").read_bytes() == consumed
+    assert cohort_io.sha256_hex((qc / "qc_failures.csv").read_bytes()) == recorded_failures_digest(cohort)
+    stale = cohort.qc("finalize")
+    assert stale.returncode == 1, stale.stderr
+    assert _out(stale)["unreviewed"] == 1 and _out(stale)["status"] == "incomplete"  # R is not on the stale sheets
+
+    # run --only-new --contact-sheet adds no QC record, shows R and lists it as missing from the review file
+    third = _ok(cohort.qc("run", "--only-new", "--contact-sheet"))
+    assert third["qc_new"] == 0 and len(log.read_text("utf-8").splitlines()) == log_lines + 1
+    new_slide = next(row["slide_id"] for row in cohort.label_rows() if row["gdc_file_id"] == replacement_file)
+    missing = read_csv(qc / "manual_review_missing.csv")
+    assert [row["slide_id"] for row in missing] == [new_slide]
+    assert missing[0]["decision"] == ""
+    assert {row["slide_id"] for row in read_csv(qc / "contact_sheet_index.csv")} == {
+        row["slide_id"] for row in cohort.label_rows()
+    }
+    with (qc / "manual_review.csv").open("a", newline="", encoding="utf-8") as handle:
+        csv.writer(handle, lineterminator="\n").writerow([new_slide, missing[0]["page"], missing[0]["tile"], "pass", ""])
+    assert before_rows <= row_set(failure_rows(cohort))
+    done = _ok(cohort.qc("finalize"))
+    assert done["status"] == "complete" and done["unreviewed"] == 0 and done["pending_replacements"] == 0
+    assert done["qc_pass"] == 150
+
+    # the cohort verifies, and a second draw --qc-failures does not reinstate P
+    assert _ok(cohort.build("verify"))["reproducible"] is True
+    selection_path = cohort.root / cohort_io.MANIFEST_DIR / cohort_io.SELECTION_NAME
+    label_path = cohort.root / cohort_io.LABELS_DIR / cohort_io.LABEL_NAME
+    frozen = (selection_path.read_bytes(), label_path.read_bytes())
+    again = cohort.draw("--qc-failures")
+    assert again.returncode == 0, again.stderr
+    assert (selection_path.read_bytes(), label_path.read_bytes()) == frozen
+    assert victim not in {row["patient_id"] for row in cohort.selection_rows()}
+    assert _ok(cohort.build("verify"))["reproducible"] is True
+
+
+def test_manual_fail_flows_into_qc_failures(cohort: Cohort) -> None:
+    qc = cohort.qc_dir
+    _ok(cohort.qc("run", "--contact-sheet"))
+    review = read_csv(qc / "manual_review.csv")
+    flagged = review[0]["slide_id"]
+    fill_decisions(qc / "manual_review.csv")
+    rows = read_csv(qc / "manual_review.csv")
+    with (qc / "manual_review.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["slide_id", "page", "tile", "decision", "detail"], lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            if row["slide_id"] == flagged:
+                row["decision"], row["detail"] = "fail", "out of focus"
+            writer.writerow(row)
+    label = next(row for row in cohort.label_rows() if row["slide_id"] == flagged)
+
+    run = _ok(cohort.qc("run", "--only-new"))
+    assert run["qc_status"] == {"fail": 1, "pass": 149} and run["failures_by_reason"] == {"X_QC_MANUAL": 1}
+    qc_rows = {row["slide_id"]: row for row in read_csv(qc / "slides_qc.csv")}
+    assert qc_rows[flagged]["qc_status"] == "fail" and qc_rows[flagged]["qc_reason"] == "X_QC_MANUAL"
+    failures = failure_rows(cohort)
+    assert [(r["gdc_file_id"], r["patient_id"], r["reason_code"], r["source"], r["detail"]) for r in failures] == [
+        (label["gdc_file_id"], label["patient_id"], "X_QC_MANUAL", "manual", "out of focus")
+    ]
+    assert _out(cohort.qc("finalize"))["status"] == "incomplete"
+
+    consumed = (qc / "qc_failures.csv").read_bytes()
+    assert cohort.draw("--qc-failures").returncode == 0
+    replaced = read_csv(cohort.root / cohort_io.MANIFEST_DIR / cohort_io.REPLACEMENTS_NAME)
+    assert [(r["failed_patient_id"], r["reason_code"], r["source"]) for r in replaced] == [
+        (label["patient_id"], "X_QC_MANUAL", "manual")
+    ]
+    assert label["patient_id"] not in {row["patient_id"] for row in cohort.selection_rows()}
+    _ok(cohort.fetch())
+
+    again = _ok(cohort.qc("run", "--only-new"))
+    assert again["qc_new"] == 1
+    assert (qc / "qc_failures.csv").read_bytes() == consumed  # the manual row survives its patient leaving the selection
+    assert [r["source"] for r in failure_rows(cohort)] == ["manual"]
