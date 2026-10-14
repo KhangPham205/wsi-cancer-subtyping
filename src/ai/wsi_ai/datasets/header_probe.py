@@ -40,7 +40,7 @@ import httpx
 
 from wsi_ai.datasets import cohort_io
 from wsi_ai.datasets.errors import QcError
-from wsi_ai.datasets.gdc import GdcClient
+from wsi_ai.datasets.gdc import GdcClient, parse_content_range
 from wsi_ai.datasets.tcga_nsclc import MPP_20X, MPP_40X
 from wsi_ai.datasets.tiff_header import (
     HEADER_RECORD_KEYS,
@@ -79,21 +79,66 @@ class _ProbeFailure(Exception):
 
 
 # --------------------------------------------------------------------------- one file (D-17)
-def _range_reader(client: GdcClient, file_id: str) -> Callable[[int, int], bytes]:
-    """``read(offset, length)`` over ``client.stream_range``: Range GET, 206 only, at most ``length`` bytes."""
+class _Transient(Exception):
+    """A 429 or 5xx answer: worth another attempt of the same read."""
+
+
+def _read_once(client: GdcClient, file_id: str, offset: int, length: int) -> bytes:
+    """One Range GET of ``length`` bytes at ``offset``: 206 only, never more than ``length`` bytes pulled.
+
+    A 200 means the server ignored ``Range`` and would send the whole slide: the stream is closed without
+    reading any of the body (well under the 64 KiB cap) and ``E_RANGE_UNSUPPORTED`` is raised.
+    """
+    with client.stream_range(file_id, start=offset, end=offset + length - 1) as response:
+        status = response.status_code
+        if status == 200:
+            raise _ProbeFailure("E_RANGE_UNSUPPORTED")
+        if status == 429 or status >= 500:
+            raise _Transient
+        if status != 206:
+            raise _ProbeFailure(f"E_HTTP_{status}")
+        try:
+            served_from = parse_content_range(response.headers.get("Content-Range")).start
+        except ValueError:
+            served_from = offset  # the header is optional for us; the TIFF walk validates the bytes
+        if served_from != offset:
+            raise _ProbeFailure("E_RANGE_UNSUPPORTED")  # a Range answer for some other part of the file
+        chunks: list[bytes] = []
+        received = 0
+        for block in response.iter_raw(_READ_BLOCK):
+            chunks.append(block)
+            received += len(block)
+            if received >= length:
+                break
+        return b"".join(chunks)[:length]
+
+
+def _range_reader(
+    client: GdcClient,
+    file_id: str,
+    *,
+    retries: int,
+    backoff_s: Sequence[float],
+    sleep: Callable[[float], None],
+) -> Callable[[int, int], bytes]:
+    """``read(offset, length)`` with per-request retries (RESEARCH Pitfall 7).
+
+    The attempt counter belongs to one read, not to the file: a transport error, 429 or 5xx sleeps the
+    injected backoff and repeats that same read, up to ``retries`` times, and these repeats do not count
+    against the TIFF walk's request budget.  Exhausted retries raise ``E_NETWORK``.
+    """
+    backoff = tuple(backoff_s) or (0.0,)
+    attempts = max(int(retries), 0) + 1
 
     def read(offset: int, length: int) -> bytes:
-        with client.stream_range(file_id, start=offset, end=offset + length - 1) as response:
-            if response.status_code != 206:
-                raise _ProbeFailure(f"E_HTTP_{response.status_code}")
-            chunks: list[bytes] = []
-            received = 0
-            for block in response.iter_raw(_READ_BLOCK):
-                chunks.append(block)
-                received += len(block)
-                if received >= length:
-                    break
-            return b"".join(chunks)[:length]
+        for attempt in range(attempts):
+            try:
+                return _read_once(client, file_id, offset, length)
+            except (httpx.TransportError, _Transient):
+                if attempt == attempts - 1:
+                    raise _ProbeFailure("E_NETWORK") from None
+                sleep(backoff[min(attempt, len(backoff) - 1)])
+        raise AssertionError("unreachable")  # pragma: no cover
 
     return read
 
@@ -112,19 +157,20 @@ def probe_remote_header(
 ) -> dict[str, Any]:
     """The D-17 record of one remote slide, read with Range requests only.
 
-    Returns a ``status == "ok"`` record, or a ``status == "error"`` record whose ``error_code`` names
-    what went wrong.  A malformed file id is a caller bug and raises ``GdcError("E_UNSAFE_NAME")`` before
-    any request is made; nothing else raises.
+    Returns a ``status == "ok"`` record, or a ``status == "error"`` record whose ``error_code`` is one of
+    ``E_RANGE_UNSUPPORTED`` (200 answer, or a Range answer for another offset), ``E_HTTP_<status>`` (any other
+    non-206 answer), ``E_TIFF_PARSE``, ``E_TIFF_BUDGET`` (the walk needs more than ``max_requests`` reads or
+    ``max_total_bytes`` bytes) and ``E_NETWORK`` (retries exhausted).  Error records carry codes only: no URL,
+    file name or exception text.  A malformed file id is a caller bug and raises ``GdcError("E_UNSAFE_NAME")``
+    before any request is made; nothing else raises.
     """
-    read = _range_reader(client, file_id)
+    read = _range_reader(client, file_id, retries=retries, backoff_s=backoff_s, sleep=sleep)
     try:
         tiff = read_tiff_header(read, max_requests=max_requests, max_total_bytes=max_total_bytes)
     except _ProbeFailure as failure:
         return error_record(file_id, failure.code)
     except TiffParseError as exc:
         return error_record(file_id, "E_TIFF_BUDGET" if exc.reason == "budget" else "E_TIFF_PARSE")
-    except httpx.TransportError:
-        return error_record(file_id, "E_NETWORK")
     aperio = parse_aperio_description(tiff.description)
     return header_record(file_id, tiff, aperio, mpp_40x=mpp_40x, mpp_20x=mpp_20x)
 
