@@ -8,9 +8,11 @@ the real cohort.
 from __future__ import annotations
 
 import dataclasses
+import json
 import struct
 from pathlib import Path
 
+import httpx
 import pytest
 from aperio_fixtures import (
     APERIO_DESC_20X,
@@ -21,9 +23,13 @@ from aperio_fixtures import (
     make_aperio_tiff,
     make_generic_tiff,
 )
+from fake_gdc_server import FakeGdc
+from gdc_fixtures import PRESET_SMALL, SyntheticGdc, make_cohort
 from gdc_fixtures import header_record as fixture_header_record
-from gdc_fixtures import make_cohort
+from wsi_ai import privacy
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.datasets.gdc import GdcClient
+from wsi_ai.datasets.header_probe import probe_remote_header
 from wsi_ai.datasets.tiff_header import (
     HEADER_RECORD_KEYS,
     MAX_DESCRIPTION_BYTES,
@@ -365,3 +371,180 @@ def test_error_record_has_only_codes() -> None:
     assert record["status"] == "error" and record["error_code"] == "E_RANGE_UNSUPPORTED"
     assert all(v is None for k, v in record.items() if k not in {"gdc_file_id", "status", "error_code"})
     assert record == fixture_header_record(FILE_ID, "error")
+
+
+# ------------------------------------------------------------------ remote probe (06-14, Task 2)
+BACKOFF = (5, 10, 20)
+USER_UUID = "00000000-0000-4000-8000-000000000000"  # the User value of APERIO_DESC_JPEG_40X
+
+
+def _safe_ids(cohort: SyntheticGdc) -> list[str]:
+    """Served file ids that are lowercase GDC UUIDs (the cohort also serves unsafe-name trap ids)."""
+    return [i for i in sorted(cohort.file_bytes) if privacy.GDC_UUID.fullmatch(i) and i == i.lower()]
+
+
+def _served(tmp_path: Path, *, description: str = APERIO_DESC_JPEG_40X, base: int = 256, count: int = 1) -> tuple[SyntheticGdc, list[str]]:
+    """A synthetic cohort whose first ``count`` files serve a synthetic Aperio TIFF; returns it and those ids."""
+    cohort = make_cohort(PRESET_SMALL)
+    tiff = make_aperio_tiff(tmp_path / "served.tif", description=description, base=base, tile=256).read_bytes()
+    ids = _safe_ids(cohort)[:count]
+    return cohort.with_file_bytes({file_id: tiff for file_id in ids}), ids
+
+
+def _probe(server: FakeGdc, file_id: str, sleeps: list[float] | None = None, **kwargs):
+    """Probe one file through a real ``GdcClient`` against the fake server, with sleeping replaced by a recorder."""
+    sleeps = [] if sleeps is None else sleeps
+    with GdcClient(server.url) as client:
+        return probe_remote_header(client, file_id, backoff_s=BACKOFF, sleep=sleeps.append, **kwargs)
+
+
+def _data_requests(server: FakeGdc, file_id: str):
+    return [r for r in server.requests if r.path == f"/data/{file_id}"]
+
+
+def test_probe_uses_range_and_bounded_bytes(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path)
+    with FakeGdc(cohort) as server:
+        record = _probe(server, file_id)
+        requests = _data_requests(server, file_id)
+    assert record["status"] == "ok" and record["error_code"] is None
+    assert (record["mag_class"], record["mpp"], record["app_mag"]) == ("40x", 0.252, 40)
+    assert 1 <= len(requests) <= 4
+    assert all(r.method == "GET" and r.headers["range"].startswith("bytes=") for r in requests)
+    assert sum(r.bytes_sent for r in requests) <= 65536
+    assert not [r for r in server.requests if r.method == "HEAD"]
+
+
+def test_probe_aborts_on_200_full_body(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path, base=1024)  # a served file of several MiB
+    with FakeGdc(cohort, faults={file_id: ["ignore_range"]}) as server:
+        record = _probe(server, file_id)
+        requests = _data_requests(server, file_id)
+    assert record["status"] == "error" and record["error_code"] == "E_RANGE_UNSUPPORTED"
+    assert len(requests) == 1  # a 200 is not transient: no retry, no second request
+
+
+class _CountingStream(httpx.SyncByteStream):
+    """A response body that counts the bytes the client actually pulled from it."""
+
+    def __init__(self, body: bytes, counter: list[int], chunk: int = 8192) -> None:
+        self._body, self._counter, self._chunk = body, counter, chunk
+
+    def __iter__(self):
+        for offset in range(0, len(self._body), self._chunk):
+            block = self._body[offset : offset + self._chunk]
+            self._counter[0] += len(block)
+            yield block
+
+    def close(self) -> None:
+        return None
+
+
+def _mock_client(handler) -> GdcClient:
+    return GdcClient("http://127.0.0.1:1", transport=httpx.MockTransport(handler))
+
+
+def test_probe_pulls_under_64kib_from_a_200_answer() -> None:
+    consumed = [0]
+    full = bytes(range(256)) * 4096  # 1 MiB answer to a Range request
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_CountingStream(full, consumed))
+
+    with _mock_client(handler) as client:
+        record = probe_remote_header(client, FILE_ID, sleep=lambda _s: None)
+    assert (record["status"], record["error_code"]) == ("error", "E_RANGE_UNSUPPORTED")
+    assert consumed[0] < 65536
+
+
+def test_probe_clamps_an_over_delivering_206() -> None:
+    consumed: list[list[int]] = []
+    data = bytes(200_000)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        start = int(request.headers["range"].removeprefix("bytes=").split("-")[0])
+        counter = [0]
+        consumed.append(counter)
+        # a server that ignores the end of the range and keeps sending
+        return httpx.Response(
+            206, headers={"Content-Range": f"{start}-{len(data) - 1}/{len(data)}"}, stream=_CountingStream(data[start:], counter)
+        )
+
+    with _mock_client(handler) as client:
+        record = probe_remote_header(client, FILE_ID, sleep=lambda _s: None)
+    assert record["status"] == "error"  # zero bytes are not a TIFF; the point is the bound below
+    assert sum(c[0] for c in consumed) <= 65536
+    assert max(c[0] for c in consumed) <= 8192
+
+
+def test_probe_retries_then_error_record(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path)
+    sleeps: list[float] = []
+    with FakeGdc(cohort, faults={file_id: ["503"] * 10}) as server:
+        record = _probe(server, file_id, sleeps)
+        requests = _data_requests(server, file_id)
+    assert record["status"] == "error" and record["error_code"] == "E_NETWORK"
+    assert len(requests) == 4  # the first attempt and retries=3
+    assert sleeps == [5, 10, 20]
+    assert set(record) == set(HEADER_RECORD_KEYS)
+
+
+def test_probe_retries_each_request_on_transport_error(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path)
+    sleeps: list[float] = []
+    # one connection reset before each of the four reads: retries are per request, not per file
+    with FakeGdc(cohort, faults={file_id: ["reset:0", "ok"] * 4}) as server:
+        record = _probe(server, file_id, sleeps)
+        requests = _data_requests(server, file_id)
+    assert record["status"] == "ok", record
+    assert len(requests) == 8  # 4 successful reads + 4 retries
+    assert sleeps == [5, 5, 5, 5]
+
+
+def test_probe_429_is_transient_and_other_statuses_are_not(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path)
+    with FakeGdc(cohort, faults={file_id: ["429", "ok"]}) as server:
+        sleeps: list[float] = []
+        assert _probe(server, file_id, sleeps)["status"] == "ok"
+        assert sleeps == [5]
+    with FakeGdc(cohort, faults={file_id: ["410"]}) as server:
+        sleeps = []
+        record = _probe(server, file_id, sleeps)
+        assert (record["status"], record["error_code"]) == ("error", "E_HTTP_410")
+        assert sleeps == [] and len(_data_requests(server, file_id)) == 1
+
+
+def test_no_raw_description_fields_in_outputs(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path, description=APERIO_DESC_JPEG_40X)
+    with FakeGdc(cohort) as server:
+        record = _probe(server, file_id)
+    assert record["status"] == "ok"
+    text = json.dumps(record)
+    for leaked in ("SYNTH-0001", USER_UUID, "Filename", "Title", "Aperio Image Library"):
+        assert leaked not in text
+    assert not {"description", "filename", "title", "user"} & {key.lower() for key in record}
+    # the record legitimately carries the GDC file id (a git-ignored working file); nothing else may match
+    findings = privacy.scan_public_payload(record)
+    assert [(f.pointer, f.kind) for f in findings] == [("/gdc_file_id", "GDC_UUID")]
+    assert privacy.scan_public_payload({k: v for k, v in record.items() if k != "gdc_file_id"}) == []
+
+
+def test_probe_404_and_parse_errors(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path)
+    unknown = "00000000-0000-4000-8000-0000000000bb"
+    junk_id = _safe_ids(cohort)[1]
+    cohort = cohort.with_file_bytes({junk_id: b"this is not a tiff file at all " * 40})
+    with FakeGdc(cohort) as server:
+        missing = _probe(server, unknown)
+        junk = _probe(server, junk_id)
+        too_small = _probe(server, file_id, max_requests=2)
+    assert (missing["status"], missing["error_code"]) == ("error", "E_HTTP_404")
+    assert (junk["status"], junk["error_code"]) == ("error", "E_TIFF_PARSE")
+    assert (too_small["status"], too_small["error_code"]) == ("error", "E_TIFF_BUDGET")
+
+
+def test_probe_rejects_a_range_answer_for_another_offset(tmp_path: Path) -> None:
+    cohort, (file_id,) = _served(tmp_path)
+    with FakeGdc(cohort, faults={file_id: ["wrong_offset"]}) as server:
+        record = _probe(server, file_id)
+    assert (record["status"], record["error_code"]) == ("error", "E_RANGE_UNSUPPORTED")
