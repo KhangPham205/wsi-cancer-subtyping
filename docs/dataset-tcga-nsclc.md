@@ -125,8 +125,11 @@ Eligible patients per site (before the site filter; D = dual-class):
 Totals: 39 sites, 28 dual-class, 11 single-class (114 patients dropped by `X_SITE_SINGLE_CLASS`).
 The Fox Chase and OICR rows show the merged counts of their raw spellings.
 
-### Sign-off status
+### Sign-off
 
-Sign-off pending: the classification table, the Fox Chase alias and the OICR/Ottawa choice await the user's decision
-before any draw (D-11). Options: `approve` (as written, OICR/Ottawa separate), `approve-merge-ottawa`, or
-`revise` with the named categories or merges.
+The classification table, the Fox Chase alias and the OICR/Ottawa choice above were presented to the user before any
+draw (D-11) with the options `approve` (as written, OICR/Ottawa separate), `approve-merge-ottawa` and `revise`.
+The user approved them as written: the categories and merges stand, OICR/Ottawa stays a separate site, and the
+counts stay at 39 institutions, 28 dual-class and 792 frame rows. No alias or classification changed.
+
+User sign-off: approve, 2026-10-14
