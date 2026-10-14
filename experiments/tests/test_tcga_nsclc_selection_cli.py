@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -76,6 +77,19 @@ class Workspace:
     def run(self, command: str, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), command, *self.paths(), *args],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            cwd=self.cwd,
+            env=env or _env(),
+        )
+
+    def run_unpathed(
+        self, command: str, *args: str, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run without the shared path flags (they come from the arguments, the environment or the repo defaults)."""
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), command, *args],
             capture_output=True,
             text=True,
             timeout=300,
@@ -266,3 +280,102 @@ def test_frame_prints_tables_and_writes_frame_csv(ws: Workspace) -> None:
         rows = list(csv.reader(handle))
     assert tuple(rows[0]) == selection.FRAME_COLUMNS
     assert len(rows) - 1 == out["rows"]
+
+
+# --------------------------------------------------------------------------- Task 3: paths, synthetic guard, ignore rules
+def _skeleton(base: Path) -> Path:
+    """A tmp repository skeleton that satisfies ``repo_root()``: ``src/ai/wsi_ai`` and ``experiments``."""
+    (base / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+    (base / "experiments").mkdir()
+    return base
+
+
+def test_cli_paths_from_env_or_flag_never_cwd(ws: Workspace, cohort: SyntheticGdc) -> None:
+    env = _env(WSI_DATA_DIR=str(ws.data_dir))
+    out_flags = ["--config-out", str(ws.config_out), "--sums-out", str(ws.sums_out)]
+    with FakeGdc(cohort) as server:
+        frozen = _ok(
+            ws.run_unpathed("freeze", "--gdc-url", server.url, "--accept-release", "0.0", *out_flags, env=env)
+        )
+    # no --data-dir: the absolute WSI_DATA_DIR decides, and the cohort root is always <data_dir>/tcga_nsclc
+    assert (ws.root / cohort_io.METADATA_DIR / cohort_io.FREEZE_NAME).is_file()
+    assert frozen["paths"]["data_dir"] == str(ws.data_dir.resolve())
+    assert frozen["paths"]["cohort_root"] == str(ws.root.resolve())
+    assert all(Path(p).is_absolute() for p in frozen["paths"].values())
+    ws.write_headers(cohort)
+    _ok(ws.run_unpathed("frame", *out_flags, env=env))
+    _ok(ws.run_unpathed("draw", *out_flags, env=env))
+    assert _ok(ws.run_unpathed("verify", *out_flags, env=env))["reproducible"] is True
+    assert not list(ws.cwd.iterdir())
+
+    relative_env = ws.run_unpathed("verify", *out_flags, env=_env(WSI_DATA_DIR="raw"))
+    assert relative_env.returncode == 2
+    payload = _error(relative_env)
+    assert payload["error"] == "PathConfigError" and "WSI_DATA_DIR" in payload["message"]
+
+    for flag in ("--data-dir", "--config-out", "--sums-out"):
+        args = {"--data-dir": str(ws.data_dir), "--config-out": str(ws.config_out), "--sums-out": str(ws.sums_out)}
+        args[flag] = "relative/path"
+        proc = ws.run_unpathed("verify", *(item for pair in args.items() for item in pair), env=env)
+        assert proc.returncode == 2, flag
+        assert _error(proc)["error"] == "PathConfigError"
+    assert not list(ws.cwd.iterdir())  # a relative value never creates anything below the CWD
+
+
+def test_synthetic_freeze_refuses_canonical_data_dir_exit2(ws: Workspace, cohort: SyntheticGdc, tmp_path: Path) -> None:
+    repo = _skeleton(tmp_path / "repo")
+    env = _env(WSI_REPO_ROOT=str(repo))
+    canonical_data = repo / "data" / "raw"
+    with FakeGdc(cohort) as server:
+        refused = ws.run_unpathed(
+            "freeze",
+            "--gdc-url",
+            server.url,
+            "--accept-release",
+            "0.0",
+            "--data-dir",
+            str(canonical_data),
+            env=env,
+        )
+        assert refused.returncode == 2
+        assert _error(refused)["error"] == "E_SYNTHETIC_GUARD"
+        assert not (repo / "data").exists()  # nothing written
+
+        # synthetic metadata in a scratch data directory is fine; the default (canonical) config target is not
+        assert ws.run_unpathed(
+            "freeze", "--gdc-url", server.url, "--accept-release", "0.0", "--data-dir", str(ws.data_dir), env=env
+        ).returncode == 0
+    ws.write_headers(cohort)
+    refused_draw = ws.run_unpathed("draw", "--data-dir", str(ws.data_dir), env=env)
+    assert refused_draw.returncode == 2
+    assert _error(refused_draw)["error"] == "E_SYNTHETIC_GUARD"
+    assert not ws.manifest_dir.exists()
+    assert not (repo / "experiments" / "configs").exists()
+    assert not (repo / "experiments" / "datasets").exists()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_cohort_paths_gitignore_rules() -> None:
+    uuid = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
+    ignored = [
+        "data/raw/tcga_nsclc/metadata/freeze_v1.json",
+        f"data/raw/tcga_nsclc/quarantine/{uuid}/x.svs.quarantined",
+        f"data/raw/tcga_nsclc/slides/{uuid}/x.svs.part",
+        "data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json",
+        "experiments/runs/phase8_benchmarks/phase8_bench_ids_cmu1.json",
+    ]
+    tracked = [
+        "experiments/configs/tcga_nsclc_luad_lusc.yaml",
+        "experiments/datasets/tcga_nsclc/SHA256SUMS.v1",
+        "experiments/datasets/tcga_nsclc/build_selection.py",
+        "experiments/benchmarks/phase8_multi_encoder_cmu1.json",
+        "data/raw/README.txt",
+    ]
+
+    def check_ignore(path: str) -> int:
+        return subprocess.run(
+            ["git", "-C", str(REPO), "check-ignore", "-q", "--no-index", path], capture_output=True, timeout=60
+        ).returncode
+
+    assert {path: check_ignore(path) for path in ignored} == dict.fromkeys(ignored, 0)
+    assert {path: check_ignore(path) for path in tracked} == dict.fromkeys(tracked, 1)
