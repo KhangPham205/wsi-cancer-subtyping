@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-14-PLAN.md
-last_updated: "2026-10-14T10:57:14.968Z"
+stopped_at: Completed 06-15-PLAN.md
+last_updated: "2026-10-14T11:17:11.447Z"
 last_activity: 2026-10-14
 last_activity_desc: Phase 06 execution resumed at 06-12
-state_head: 89bae55247981d159db70825b72ab11d64ea5dae
+state_head: 76d1c82d6b76b02986c55b09c0f781f6bdd5f920
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 35
+  completed_plans: 36
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 15 of 22
+Plan: 16 of 22
 Status: Ready to execute
 Last activity: 2026-10-14 — Phase 06 execution resumed at 06-12 (11/22 plans done)
 
@@ -90,6 +90,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P12 | 12 min | 3 tasks | 2 files |
 | Phase 06 P13 | 14 min | 3 tasks | 2 files |
 | Phase 06 P14 | 22 min | 3 tasks | 4 files |
+| Phase 06 P15 | 17 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -160,6 +161,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-13: verify reads only parameters.config of summary_v1.json and maps an unreadable summary to E_NOT_REPRODUCIBLE (exit 3); qc_failures_bytes stays None until 06-15 adds --qc-failures; cohort_io needed no change (frame_csv_bytes existed from 06-11) — Contract of 06-11 parameters schema; 06-15 owns the qc-failures intake
 - [Phase 06]: 06-14: finalize exits 0 with error records in a complete log; run exits 1 while error records remain; only missing rows refuse (exit 2 E_HEADERS_MISSING) — X_QC_HEADER rows are a legitimate canonical outcome; a nonzero finalize would break finalize-then-draw pipelines
 - [Phase 06]: 06-14: header probe closes a 200 answer unread and rejects a 206 for another offset, both E_RANGE_UNSUPPORTED; retries are per Range read, separate from the 4-request budget — bounded load on the public GDC and RESEARCH Pitfall 7 (about 30% resets on tiny Range requests)
+- [Phase 06]: 06-15: SelectionResult.replacements + invariants pair used reserve rows with reserve_replacement selection rows; totals waived for unreplaced failures — A used reserve patient is also selected, so overlap checks needed the pairing rule; two classes can run out of candidates together without any X_BALANCE_DROP row
+- [Phase 06]: 06-15: qc_failures.csv is built only from append-only histories (merge_failures has no selection argument); draw --qc-failures accepts only qc/qc_failures.csv; verify treats it as an input iff the summary records its digest — Failure rows must be monotonic so a replaced patient is never reinstated and verify stays reproducible
 
 ### Pending Todos
 
@@ -195,9 +198,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-14-PLAN.md
+**Stopped at:** Completed 06-15-PLAN.md
 
-Last session: 2026-10-14T10:57:14.913Z
+Last session: 2026-10-14T11:17:11.389Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
