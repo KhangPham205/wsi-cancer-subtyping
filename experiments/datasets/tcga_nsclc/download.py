@@ -261,6 +261,33 @@ def _cmd_status(_args: argparse.Namespace, loc: Locations) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- prune
+def _cmd_prune(args: argparse.Namespace, loc: Locations) -> int:
+    state = _load_state(loc)
+    plan = download.plan_prune(
+        loc.slides_root, loc.quarantine_root, {task.gdc_file_id for task in state.tasks}
+    )
+    planned = [move.gdc_file_id for move in plan.moves]
+    summary: dict[str, Any] = {
+        "command": "prune",
+        "dry_run": not args.apply,
+        "planned": planned,
+        "moved": [],
+        "skipped": dict(sorted(Counter(skip.reason for skip in plan.skipped).items())),
+        "paths": {**loc.summary(), "quarantine_root": str(loc.quarantine_root.resolve())},
+    }
+    if not args.apply:
+        summary["note"] = f"dry run: nothing was moved; pass --apply to quarantine {len(planned)} slide directories"
+    elif not planned:
+        summary["note"] = "nothing to prune"
+    else:
+        sha256 = cohort_io.sha256_file(loc.selection_path)
+        summary["moved"] = download.apply_prune(plan, source_selection_sha256=sha256)
+        summary["note"] = _RESTART_NOTE
+    _emit(summary)
+    return 0
+
+
 # --------------------------------------------------------------------------- parser and entry point
 class _Parser(argparse.ArgumentParser):
     """An argparse parser whose usage errors are one JSON object on stderr and exit 2 (the shared table)."""
@@ -321,10 +348,15 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--gdc-url", default=None, help="GDC API base URL (default $WSI_GDC_API_URL, else the public GDC)")
 
     sub.add_parser("status", parents=[common], help="write and print _logs/download_status.json")
+
+    prune = sub.add_parser(
+        "prune", parents=[common], help="quarantine slide directories outside the selection (never deletes)"
+    )
+    prune.add_argument("--apply", action="store_true", help="really move them (default: a dry run)")
     return parser
 
 
-_COMMANDS = {"fetch": _cmd_fetch, "status": _cmd_status}
+_COMMANDS = {"fetch": _cmd_fetch, "status": _cmd_status, "prune": _cmd_prune}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

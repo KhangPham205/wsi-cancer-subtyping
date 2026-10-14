@@ -825,3 +825,118 @@ def download_status(
         "aggregate_mb_s": aggregate_mb_s,
         "eta_h": eta_h,
     }
+
+
+# ----------------------------------------------------------------------------- prune: move, never delete (06-17, D-40)
+#: Suffix that takes a quarantined slide out of every slide registry (they list only ``.svs``/``.tif``/``.tiff``).
+QUARANTINE_SUFFIX = ".quarantined"
+QUARANTINE_RECORD = "quarantine.json"
+PRUNE_REASON = "not_in_selection"
+_SLIDE_SUFFIXES = (".svs", ".tif", ".tiff")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class PruneMove:
+    """One slide directory to quarantine: its GDC file id and the two absolute paths."""
+
+    gdc_file_id: str
+    source: Path
+    destination: Path
+
+
+@dataclass(frozen=True)
+class PruneSkip:
+    """A ``slides/`` entry prune leaves alone: ``reason`` is ``not_a_uuid`` | ``symlink`` | ``not_a_directory``."""
+
+    name: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class PrunePlan:
+    """What a prune would do: the ordered *moves*, the *skipped* entries and the two roots they live below."""
+
+    moves: tuple[PruneMove, ...]
+    skipped: tuple[PruneSkip, ...]
+    slides_root: Path
+    quarantine_root: Path
+
+
+def _is_gdc_uuid_name(name: str) -> bool:
+    return name.isascii() and name == name.lower() and privacy.GDC_UUID.fullmatch(name) is not None
+
+
+def plan_prune(slides_root: Path, quarantine_root: Path, selected_ids: Iterable[str]) -> PrunePlan:
+    """The moves that quarantine every slide directory outside the current selection; nothing is touched.
+
+    A ``slides/`` entry is moved only when its name fully matches a lowercase GDC UUID, it is a real directory (not a
+    symlink) and its id is not in *selected_ids*.  Anything else is reported in ``skipped`` (a selected slide is simply
+    kept).  Source and destination are checked with ``ensure_within`` (``UnsafePathError``); a quarantine root inside
+    the slides root is refused.  Entries are visited in name order, so the plan is deterministic.
+    """
+    slides_root, quarantine_root = Path(slides_root), Path(quarantine_root)
+    resolved_slides = slides_root.resolve()
+    resolved_quarantine = quarantine_root.resolve()
+    if resolved_quarantine == resolved_slides or resolved_slides in resolved_quarantine.parents:
+        raise UnsafePathError("the quarantine root must not lie inside the slides root")
+    selected = set(selected_ids)
+    moves: list[PruneMove] = []
+    skipped: list[PruneSkip] = []
+    try:
+        entries = sorted(slides_root.iterdir(), key=lambda entry: entry.name)
+    except FileNotFoundError:
+        entries = []
+    for entry in entries:
+        name = entry.name
+        if not _is_gdc_uuid_name(name):
+            skipped.append(PruneSkip(name, "not_a_uuid"))
+        elif entry.is_symlink():
+            skipped.append(PruneSkip(name, "symlink"))
+        elif not entry.is_dir():
+            skipped.append(PruneSkip(name, "not_a_directory"))
+        elif name not in selected:
+            moves.append(
+                PruneMove(
+                    name,
+                    ensure_within(slides_root, entry),
+                    ensure_within(quarantine_root, quarantine_root / name),
+                )
+            )
+    return PrunePlan(tuple(moves), tuple(skipped), slides_root, quarantine_root)
+
+
+def apply_prune(plan: PrunePlan, *, source_selection_sha256: str) -> list[str]:
+    """Quarantine every move of *plan*; returns the moved GDC file ids.  Nothing is ever deleted.
+
+    Every move is checked first (source and destination through ``ensure_within``, the source a real directory, the
+    destination absent, so an existing quarantine is never overwritten) and only then performed, so a refusal moves
+    nothing.  A move is an ``os.replace`` of the whole directory into ``<quarantine_root>/<gdc_file_id>/``; each slide
+    file in it (``.svs``/``.tif``/``.tiff``) is renamed ``<file_name>.quarantined``; the ``.verified.json`` sidecar and
+    any ``.part`` travel along unchanged; ``quarantine.json`` (``gdc_file_id``, ``reason``, ``source_selection_sha256``,
+    no timestamp) is written through ``atomic_write_bytes``.  Restoring is a manual rename.
+    """
+    if _SHA256_RE.fullmatch(source_selection_sha256) is None:
+        raise ValueError("source_selection_sha256 must be 64 lowercase hexadecimal characters")
+    checked: list[tuple[str, Path, Path]] = []
+    for move in plan.moves:
+        source = ensure_within(plan.slides_root, move.source)
+        if source.is_symlink() or not source.is_dir():
+            raise UnsafePathError("a slide directory to quarantine is not a plain directory")
+        destination = ensure_within(plan.quarantine_root, move.destination)
+        if os.path.lexists(destination):
+            raise UnsafePathError("a quarantine directory for this slide already exists")
+        checked.append((move.gdc_file_id, source, destination))
+
+    moved: list[str] = []
+    for file_id, source, destination in checked:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, destination)
+        for directory, _subdirs, names in os.walk(destination, followlinks=False):
+            for name in sorted(names):
+                if name.lower().endswith(_SLIDE_SUFFIXES):
+                    os.replace(Path(directory) / name, Path(directory) / (name + QUARANTINE_SUFFIX))
+        record = {"gdc_file_id": file_id, "reason": PRUNE_REASON, "source_selection_sha256": source_selection_sha256}
+        atomic_write_bytes(destination / QUARANTINE_RECORD, canonical_json_bytes(record))
+        moved.append(file_id)
+    return moved
