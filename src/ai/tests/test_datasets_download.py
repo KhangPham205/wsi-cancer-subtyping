@@ -1231,7 +1231,7 @@ def test_prune_skips_non_uuid_dirs_and_symlinks(tmp_path: Path) -> None:
     slides_root.mkdir(parents=True)
     (slides_root / "notes").mkdir()
     (slides_root / "notes" / "todo.txt").write_text("keep me")
-    upper = _uuid(7).upper()
+    upper = _uuid(0xA1B2C3).upper()  # hex letters, so the upper-case form differs from the lower-case one
     _stray_slide(slides_root, upper)
     outside = _stray_slide(tmp_path / "elsewhere", _uuid(8))
     (slides_root / _uuid(8)).symlink_to(outside, target_is_directory=True)

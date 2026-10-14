@@ -225,3 +225,252 @@ def test_fetch_interrupt_resume_idempotent(sel: Selection) -> None:
             row["gdc_file_id"]
         ]
     assert privacy.TCGA_BARCODE.search(first.stdout + second.stdout + third.stdout) is None
+
+
+# --------------------------------------------------------------------------- Task 3: flags and the shared exit codes
+def _tree(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _dirs(root: Path) -> set[str]:
+    return {str(p.relative_to(root)) for p in root.rglob("*") if p.is_dir()}
+
+
+def _assert_clean(text: str) -> None:
+    """No TCGA barcode and no slide file name (``.svs``) anywhere in *text* (D-39, D-57)."""
+    assert privacy.TCGA_BARCODE.search(text) is None
+    assert ".svs" not in text.lower()
+
+
+def test_fetch_dry_run_and_limit(sel: Selection) -> None:
+    sel.cwd.mkdir(exist_ok=True)
+    before_files, before_dirs = _tree(sel.base), _dirs(sel.base)
+    with FakeGdc(sel.cohort) as server:
+        dry = _ok(sel.fetch(server, "--dry-run", "--concurrency", "3"))
+        assert server.requests == []  # a dry run sends nothing
+    assert dry["dry_run"] is True and dry["selected"] == 150
+    assert dry["planned"] == 150 and sorted(dry["planned_ids"]) == sorted(sel.ids)
+    assert dry["planned_bytes"] == sum(int(row["file_size"]) for row in sel.selected)
+    assert dry["counts"] == {"dry_run": 150} and dry["bytes_downloaded"] == 0
+    assert not (sel.root / "slides").exists() and not (sel.root / "_logs").exists()  # nothing was created
+    assert _tree(sel.base) == before_files and _dirs(sel.base) == before_dirs
+
+    with FakeGdc(sel.cohort) as server:
+        limited = _ok(sel.fetch(server, "--limit", "2", "--concurrency", "1"))
+        requested = {r.extra["file_id"] for r in _data_requests(server)}
+    assert limited["counts"] == {"verified": 2}
+    assert requested == set(sel.ids[:2])  # the first two unverified slides, in selection order
+    assert sorted(p.name for p in (sel.root / "slides").iterdir()) == sorted(sel.ids[:2])
+    assert all(sel.final_of(i).is_file() for i in (0, 1))
+
+    # a dry run now plans only what is still missing; --only narrows the run to the named ids
+    with FakeGdc(sel.cohort) as server:
+        again = _ok(sel.fetch(server, "--dry-run", "--only", sel.ids[1], sel.ids[5]))
+        assert server.requests == []
+    assert again["selected"] == 2 and again["planned_ids"] == [sel.ids[5]]
+
+
+def test_status_and_prune_dry_run(sel: Selection) -> None:
+    with FakeGdc(sel.cohort) as server:
+        _ok(sel.fetch(server, "--limit", "3"))
+    stray = "00000099-0000-4000-8000-000000000000"
+    stray_dir = sel.slide_dir(stray)
+    stray_dir.mkdir(parents=True)
+    (stray_dir / "SYNTH-stray.svs").write_bytes(b"not selected")
+    (stray_dir / ".verified.json").write_text("{}", encoding="utf-8")
+    (sel.root / "slides" / "notes").mkdir()
+
+    status = _ok(sel.run("status"))
+    assert status["selected"] == 150 and status["verified"] == 3 and status["missing"] == 147
+    assert status["partial"] == 0 and status["failed"] == 0
+    assert status["bytes_verified"] == sum(int(sel.row(i)["file_size"]) for i in range(3))
+    assert status["bytes_remaining"] == sum(int(row["file_size"]) for row in sel.selected[3:])
+    assert set(status) == {
+        "selected",
+        "verified",
+        "partial",
+        "missing",
+        "failed",
+        "bytes_verified",
+        "bytes_remaining",
+        "mean_mb_s",
+        "aggregate_mb_s",
+        "eta_h",
+    }
+    assert json.loads((sel.root / STATUS_NAME).read_text("utf-8")) == status
+
+    before = _tree(sel.base)
+    dry = _ok(sel.run("prune"))
+    assert dry["dry_run"] is True and dry["planned"] == [stray] and dry["moved"] == []
+    assert dry["skipped"] == {"not_a_uuid": 1}
+    assert _tree(sel.base) == before and not (sel.root / "quarantine").exists()  # a dry run moves nothing
+
+    applied = _ok(sel.run("prune", "--apply"))
+    assert applied["dry_run"] is False and applied["moved"] == [stray]
+    assert "restart the backend" in applied["note"]
+    assert not stray_dir.exists()
+    quarantined = sel.root / "quarantine" / stray
+    assert (quarantined / "SYNTH-stray.svs.quarantined").read_bytes() == b"not selected"
+    assert (quarantined / ".verified.json").is_file()
+    record = json.loads((quarantined / "quarantine.json").read_text("utf-8"))
+    assert record == {
+        "gdc_file_id": stray,
+        "reason": "not_in_selection",
+        "source_selection_sha256": cohort_io.sha256_file(sel.root / "manifest" / "selection_v1.csv"),
+    }
+    assert all(sel.final_of(i).is_file() for i in range(3))  # the selected slides stay
+    assert (sel.root / "slides" / "notes").is_dir()
+    _assert_clean(applied["note"])
+    assert _ok(sel.run("prune", "--apply"))["moved"] == []  # nothing left to prune
+
+
+def _seed_part(sel: Selection, index: int, size: int) -> Path:
+    part = sel.part_of(index)
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_bytes(sel.cohort.file_bytes[sel.row(index)["gdc_file_id"]][:size])
+    return part
+
+
+def test_download_exit_codes_follow_shared_table(sel: Selection, template: Selection, tmp_path: Path) -> None:
+    observed: list[subprocess.CompletedProcess[str]] = []
+
+    def expect(proc: subprocess.CompletedProcess[str], code: int, error: str) -> None:
+        assert proc.returncode == code, (proc.stdout, proc.stderr)
+        assert _error(proc)["error"] == error
+        observed.append(proc)
+
+    with FakeGdc(sel.cohort) as server:
+        expect(sel.fetch(server, "--free-margin", "1000000000000"), 2, "E_DISK_SPACE")  # nothing fits
+        expect(sel.fetch(server, "--concurrency", "5"), 2, "UsageError")
+        expect(sel.fetch(server, "--concurrency", "0"), 2, "UsageError")
+        expect(sel.fetch(server, "--only", "../../etc"), 2, "E_UNSAFE_NAME")
+        expect(sel.fetch(server, "--only", sel.ids[0].upper()), 2, "E_UNSAFE_NAME")
+        expect(sel.fetch(server, "--only", "00000099-0000-4000-8000-000000000000"), 2, "PathConfigError")
+        assert server.requests == [] and not (sel.root / "slides").exists()  # refused before any request or write
+
+    # metadata drift (a Range answer whose Content-Range total differs) is an integrity failure: exit 3
+    _seed_part(sel, 0, 5)
+    with FakeGdc(sel.cohort, faults={sel.ids[0]: ["drift_total"]}) as server:
+        drift = sel.fetch(server, "--only", sel.ids[0])
+    expect(drift, 3, "E_METADATA_DRIFT")
+    assert json.loads(drift.stdout)["failed"] == {"E_METADATA_DRIFT": 1}
+    assert {row["error_code"] for row in sel.failure_rows()} == {"E_METADATA_DRIFT"}
+
+    # a 404 takes the slide out of the cohort (X_QC_UNAVAILABLE in download_failures.csv): exit 1
+    with FakeGdc(sel.cohort, faults={sel.ids[1]: ["404"]}) as server:
+        missing = sel.fetch(server, "--only", sel.ids[1], sel.ids[2])
+    expect(missing, 1, "X_QC_UNAVAILABLE")
+    rows = [row for row in sel.failure_rows() if row["reason_code"] == "X_QC_UNAVAILABLE"]
+    assert [row["gdc_file_id"] for row in rows] == [sel.ids[1]]
+    assert json.loads(missing.stdout)["counts"] == {"failed": 1, "verified": 1}
+
+    # a canonical data directory refuses synthetic metadata (E_SYNTHETIC_GUARD), for every subcommand
+    repo = tmp_path / "repo"
+    (repo / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+    (repo / "experiments").mkdir()
+    canonical = repo / "data" / "raw"
+    shutil.copytree(template.data_dir, canonical)
+    env = _env(WSI_REPO_ROOT=str(repo))
+    with FakeGdc(sel.cohort) as server:
+        for argv in (("fetch", "--gdc-url", server.url), ("status",), ("prune", "--apply")):
+            guarded = _run(SCRIPT, argv[0], "--data-dir", str(canonical), *argv[1:], cwd=sel.cwd, env=env)
+            expect(guarded, 2, "E_SYNTHETIC_GUARD")
+        assert server.requests == []
+    assert not (canonical / ROOT_NAME / "slides").exists() and not (canonical / ROOT_NAME / "_logs").exists()
+
+    for proc in observed:
+        assert proc.returncode not in (4, 5, 6, 7, 8)
+        assert len(proc.stderr.strip().splitlines()) == 1  # exactly one JSON object on stderr
+        _assert_clean(proc.stdout + proc.stderr)
+
+
+def test_cli_relative_paths_are_refused_and_nothing_is_written(sel: Selection) -> None:
+    for argv in (
+        ("status", "--data-dir", "raw"),
+        ("fetch", "--data-dir", "raw"),
+        ("prune", "--data-dir", str(sel.data_dir), "--selection", "manifest/selection_v1.csv"),
+    ):
+        proc = _run(SCRIPT, *argv, cwd=sel.cwd)
+        assert proc.returncode == 2
+        assert _error(proc)["error"] == "PathConfigError"
+    assert not list(sel.cwd.iterdir())  # a relative value never creates anything below the working directory
+    missing = _run(SCRIPT, "status", "--data-dir", str(sel.base / "nowhere"), cwd=sel.cwd)
+    assert missing.returncode == 2 and _error(missing)["error"] == "PathConfigError"
+
+
+def test_download_cli_stdout_and_log_have_no_filenames(sel: Selection) -> None:
+    outputs: list[str] = []
+    with FakeGdc(sel.cohort, faults={sel.ids[2]: ["404"]}) as server:
+        for argv in (("--dry-run",), ("--limit", "5")):
+            proc = sel.fetch(server, *argv)
+            outputs += [proc.stdout, proc.stderr]
+    (sel.slide_dir("00000099-0000-4000-8000-000000000000")).mkdir(parents=True)
+    for argv in (("status",), ("prune",), ("prune", "--apply")):
+        proc = sel.run(*argv)
+        assert proc.returncode == 0, proc.stderr
+        outputs += [proc.stdout, proc.stderr]
+    for text in outputs:
+        _assert_clean(text)
+    log = (sel.root / LOG_NAME).read_text("utf-8")
+    assert log and json.loads(log.splitlines()[0])["event"] == "run_start"
+    _assert_clean(log)
+    _assert_clean((sel.root / STATUS_NAME).read_text("utf-8"))
+    # download_failures.csv deliberately carries patient_id (06-15 reads it); it is a git-ignored data-directory file
+    assert "TCGA-" in (sel.root / FAILURES_NAME).read_text("utf-8")
+    assert not any(name in (sel.root / FAILURES_NAME).read_text("utf-8") for name in [r["file_name"] for r in sel.selected])
+    names = [row["file_name"] for row in sel.selected]
+    assert not any(name in log for name in names)
+    assert not any(name in "".join(outputs) for name in names)
+
+
+def test_reverify_flag_rehashes_verified_slides(sel: Selection) -> None:
+    target = sel.ids[0]
+    with FakeGdc(sel.cohort) as server:
+        _ok(sel.fetch(server, "--only", target))
+    original = sel.final_of(0).read_bytes()
+    tampered = bytes([original[0] ^ 0xFF]) + original[1:]  # same size, so the sidecar still vouches for it
+    sel.final_of(0).write_bytes(tampered)
+
+    with FakeGdc(sel.cohort) as server:
+        trusted = _ok(sel.fetch(server, "--only", target))
+        assert _data_requests(server) == []
+    assert trusted["counts"] == {"verified_skip": 1}
+    assert sel.final_of(0).read_bytes() == tampered  # a sidecar match is trusted without --reverify
+
+    with FakeGdc(sel.cohort) as server:
+        checked = _ok(sel.fetch(server, "--only", target, "--reverify"))
+        requests = _data_requests(server)
+    assert checked["counts"] == {"verified": 1}
+    assert len(requests) == 1 and requests[0].extra["file_id"] == target
+    assert sel.final_of(0).read_bytes() == original
+    assert any(e["event"] == "md5_mismatch" and e["gdc_file_id"] == target for e in sel.events())
+
+    with FakeGdc(sel.cohort) as server:
+        clean = _ok(sel.fetch(server, "--only", target, "--reverify"))
+        assert _data_requests(server) == []  # intact bytes are hashed, not downloaded again
+    assert clean["counts"] == {"verified_skip": 1}
+
+
+def test_status_empty_selection(sel: Selection) -> None:
+    """DATA-04 empty edge at the CLI: an empty selection reports zeros and fetch has nothing to do."""
+    empty = sel.base / "empty_selection.csv"
+    header = next(iter(csv.reader((sel.root / "manifest" / "selection_v1.csv").open(newline="", encoding="utf-8"))))
+    empty.write_text(",".join(header) + "\n", encoding="utf-8")
+
+    status = _ok(sel.run("status", "--selection", str(empty)))
+    assert status == {
+        "selected": 0,
+        "verified": 0,
+        "partial": 0,
+        "missing": 0,
+        "failed": 0,
+        "bytes_verified": 0,
+        "bytes_remaining": 0,
+        "mean_mb_s": None,
+        "aggregate_mb_s": None,
+        "eta_h": None,
+    }
+    with FakeGdc(sel.cohort) as server:
+        nothing = _ok(sel.fetch(server, "--selection", str(empty)))
+        assert server.requests == []
+    assert nothing["selected"] == 0 and nothing["counts"] == {} and nothing["failed"] == {}
