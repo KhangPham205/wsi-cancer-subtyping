@@ -265,7 +265,7 @@ test lock → 05-15. Track B's early start for Phase 11 needs 05-04, 05-09 and 0
 
   4. The scanner × class and magnification × class tables exist, and the magnification policy is
      recorded. The TCGA acknowledgement is present in the docs.
-**Plans**: 19/22 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
+**Plans**: 20/22 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint — 06-01..06-03
 keep their most-cited identity; 06-16, 06-18, 06-21 and 06-22 are the real-data plans with user checkpoints)
 
 Plans (wave in brackets):
@@ -293,7 +293,7 @@ Plans (wave in brackets):
 - [x] 06-17-PLAN.md [7] — `download.py fetch|status|prune`, quarantine, registry discovery tests (DATA-04)
 - [x] 06-18-PLAN.md [8] — REAL: header probe, Q-A/Q-B/Q-G decision, real draw + verify, commit YAML + SHA256SUMS.v1 (DATA-02, DATA-03)
 - [x] 06-19-PLAN.md [8] — `qc_slides.py run|add-failure|finalize` + end-to-end replacement loop (DATA-05)
-- [ ] 06-20-PLAN.md [9] — README acknowledgement, runbook, ADR, architecture/TODO/AGENTS, docs tests (DATA-06)
+- [x] 06-20-PLAN.md [9] — README acknowledgement, runbook, ADR, architecture/TODO/AGENTS, docs tests (DATA-06)
 - [ ] 06-21-PLAN.md [10] — REAL: 2-slide pilot (measured MB/s), user's full download, prune, automatic QC loop (DATA-04, DATA-05)
 - [ ] 06-22-PLAN.md [11] — REAL: manual review, finalize complete, final verify + loader acceptance, honest traceability (DATA-01..06)
 
@@ -708,7 +708,7 @@ Plans:
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
-| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 19/22 | In Progress|  |
+| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 20/22 | In Progress|  |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |

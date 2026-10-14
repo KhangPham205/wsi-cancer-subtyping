@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-18-PLAN.md
-last_updated: "2026-10-14T18:27:38.542Z"
+stopped_at: Completed 06-20-PLAN.md
+last_updated: "2026-10-14T18:50:43.349Z"
 last_activity: 2026-10-14
-last_activity_desc: 06-19 complete (qc_slides CLI, synthetic QC replacement loop proven)
-state_head: dd3c4b9d2b16c5c3180970b449cc106be5790a4c
+last_activity_desc: 06-20 complete (acknowledgement tests, complete runbook, ADR-35)
+state_head: faa37237512d5632ad1bf6ac421f23531ae57196
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 40
+  completed_plans: 41
   percent: 13
 ---
 
@@ -31,11 +31,11 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 06-20 next (19 of 22 Phase 6 plans done; 06-21 and 06-22 remain real-data checkpoint plans)
+Plan: 06-21 next (20 of 22 Phase 6 plans done; 06-21 and 06-22 remain real-data checkpoint plans)
 Status: Ready to execute
-Last activity: 2026-10-14 — 06-18 complete (real header probe 792/792 ok; Q-A/Q-B/Q-G "default"; real v1 cohort 75+75 drawn, verified, YAML + SHA256SUMS.v1 committed)
+Last activity: 2026-10-14 — 06-20 complete (README/runbook acknowledgement pinned to the constants by test_datasets_docs.py, complete runbook, ADR-35, TODO/AGENTS/ARCHITECTURE updated; DATA-06 stays Partial)
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (19/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (20/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
@@ -95,6 +95,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P16 | 5h 22m wall (~35 min work) | 3 tasks | 1 files |
 | Phase 06 P19 | 30 min | 3 tasks | 5 files |
 | Phase 06 P18 | 44 min | 3 tasks | 2 files |
+| Phase 06 P20 | 14 min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -172,6 +173,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-19: qc_failures.csv is rewritten on every qc_slides run from merge_failures over the whole qc_records.jsonl history; finalize treats a reported failure as not QC-passed and counts unreviewed over every selected slide against the on-disk index — A replaced patient's failure must survive its leaving the selection (T-06-62) and complete must never be rounded up (T-06-53); slides not on disk are pending, never X_QC_MD5 replacement triggers
 - [Phase 06]: 06-19: slides_qc.csv applies the manual review (manual fail shows as X_QC_MANUAL) while qc_records.jsonl stays raw and append-only; run/finalize exit 1 print status on stdout only — merge_failures reads the raw automatic history before apply_manual_review; stderr JSON is reserved for refused input and integrity errors
 - [Phase 06]: 06-18: user chose Q-A 150 patients (75+75, cap 3, test 15+15), Q-B --mag-policy auto (resolved to balance), Q-G no, pilot download approved; real v1 cohort coh_992be6e06681e0e7 drawn and verified — User reply 'default' at the blocking-human checkpoint (D-19, D-30); only YAML and SHA256SUMS.v1 committed (D-57)
+- [Phase 06]: 06-20: ADR-35 records the Phase 6 decisions (ADR-25 stays reserved for Phase 14); the acknowledgement is pinned to the tcga_nsclc constants by test_datasets_docs.py and every Phase 6 doc is scanned identifier-free — DATA-06 docs part at I,S; the requirement stays Partial until Phase 10 About-data and Phase 15 PDF; runbook ETA 24-66 h single-stream for 122.24 GB with the 2-4 stream scaling (A1) still unmeasured until the 06-21 pilot
 
 ### Pending Todos
 
@@ -207,9 +209,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-18-PLAN.md
+**Stopped at:** Completed 06-20-PLAN.md
 
-Last session: 2026-10-14T18:27:38.483Z
+Last session: 2026-10-14T18:50:43.291Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
