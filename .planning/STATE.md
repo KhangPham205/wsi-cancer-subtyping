@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-19-PLAN.md
-last_updated: "2026-10-14T17:39:06.516Z"
+stopped_at: Completed 06-18-PLAN.md
+last_updated: "2026-10-14T18:27:38.542Z"
 last_activity: 2026-10-14
 last_activity_desc: 06-19 complete (qc_slides CLI, synthetic QC replacement loop proven)
-state_head: 2449bd979353f0af81b0bf570dcb05bc9ac8a8b7
+state_head: dd3c4b9d2b16c5c3180970b449cc106be5790a4c
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 39
+  completed_plans: 40
   percent: 13
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 06-18 next (06-16, 06-17 and 06-19 complete; 18 of 22 Phase 6 plans done; 06-18, 06-21, 06-22 remain real-data checkpoint plans, 06-20 docs/ADR)
+Plan: 7-18 next (06-16, 06-17 and 06-19 complete; 18 of 22 Phase 6 plans done; 06-18, 06-21, 06-22 remain real-data checkpoint plans, 06-20 docs/ADR)
 Status: Ready to execute
 Last activity: 2026-10-14 — 06-19 complete (qc_slides run/add-failure/finalize CLI, synthetic replacement loop proven)
 
@@ -94,6 +94,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P17 | 25 min | 3 tasks | 5 files |
 | Phase 06 P16 | 5h 22m wall (~35 min work) | 3 tasks | 1 files |
 | Phase 06 P19 | 30 min | 3 tasks | 5 files |
+| Phase 06 P18 | 44 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -170,6 +171,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-16: GDC DR46 (tag 8.5.0) frozen with no drift; 792-row frame (425 LUAD / 367 LUSC), 39 institutions / 28 dual-class; user signed off 10-exclude/7-keep annotation rules and merges with OICR/Ottawa kept separate — User replied 'Approve, accept current (Recommended)' then 'approve'; counts equal RESEARCH expectations; no code change
 - [Phase 06]: 06-19: qc_failures.csv is rewritten on every qc_slides run from merge_failures over the whole qc_records.jsonl history; finalize treats a reported failure as not QC-passed and counts unreviewed over every selected slide against the on-disk index — A replaced patient's failure must survive its leaving the selection (T-06-62) and complete must never be rounded up (T-06-53); slides not on disk are pending, never X_QC_MD5 replacement triggers
 - [Phase 06]: 06-19: slides_qc.csv applies the manual review (manual fail shows as X_QC_MANUAL) while qc_records.jsonl stays raw and append-only; run/finalize exit 1 print status on stdout only — merge_failures reads the raw automatic history before apply_manual_review; stderr JSON is reserved for refused input and integrity errors
+- [Phase 06]: 06-18: user chose Q-A 150 patients (75+75, cap 3, test 15+15), Q-B --mag-policy auto (resolved to balance), Q-G no, pilot download approved; real v1 cohort coh_992be6e06681e0e7 drawn and verified — User reply 'default' at the blocking-human checkpoint (D-19, D-30); only YAML and SHA256SUMS.v1 committed (D-57)
 
 ### Pending Todos
 
@@ -205,9 +207,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-19-PLAN.md
+**Stopped at:** Completed 06-18-PLAN.md
 
-Last session: 2026-10-14T17:39:06.452Z
+Last session: 2026-10-14T18:27:38.483Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
