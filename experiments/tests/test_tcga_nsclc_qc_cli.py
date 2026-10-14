@@ -414,6 +414,7 @@ def test_qc_replacement_loop_end_to_end(tmp_path: Path) -> None:
     # run --only-new --contact-sheet adds no QC record, shows R and lists it as missing from the review file
     third = _ok(cohort.qc("run", "--only-new", "--contact-sheet"))
     assert third["qc_new"] == 0 and len(log.read_text("utf-8").splitlines()) == log_lines + 1
+    assert third["contact_sheet"]["review_missing"] == 1
     new_slide = next(row["slide_id"] for row in cohort.label_rows() if row["gdc_file_id"] == replacement_file)
     missing = read_csv(qc / "manual_review_missing.csv")
     assert [row["slide_id"] for row in missing] == [new_slide]

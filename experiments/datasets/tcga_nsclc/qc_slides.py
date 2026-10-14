@@ -6,16 +6,20 @@ Subcommands, each a thin call into ``wsi_ai.datasets.slide_qc`` (no algorithm co
     QC every selected slide that is verified on disk (``--only-new`` keeps the latest logged record of slides that
     already have one, ``--rehash`` re-hashes the file instead of trusting the download sidecar, ``--workers N`` QCs
     on N threads) and write ``qc/slides_qc.csv`` (the latest record of every selected slide, D-43) and the
-    non-hashed ``qc/qc_run_v1.json`` (timings and library versions) plus the descriptive ``qc/confounders_v1.json``
-    and ``.md`` (D-45).  Each record is appended to the append-only working log ``qc/qc_records.jsonl`` as its slide
+    non-hashed ``qc/qc_run_v1.json`` (timings and library versions), the descriptive ``qc/confounders_v1.json`` and
+    ``.md`` (D-45) and ``qc/qc_failures.csv``: automatic, manual, download and external failures merged over the
+    *whole* record history, never only the current selection (D-46), so a replaced patient's failure stays and the
+    file keeps matching the digest ``draw --qc-failures`` recorded.  Each record is appended to the append-only working log ``qc/qc_records.jsonl`` as its slide
     finishes, so an interrupted run loses at most the slide in flight and ``--only-new`` resumes (RESEARCH Pitfall
     12).  ``--contact-sheet`` also renders the blinded pages ``qc/contact_sheet_pNN.png`` and
-    ``qc/contact_sheet_index.csv`` and creates the human-owned ``qc/manual_review.csv`` template when it is missing
+    ``qc/contact_sheet_index.csv``, creates the human-owned ``qc/manual_review.csv`` template when it is missing
+    (never overwritten) and lists every selected slide without a review row in ``qc/manual_review_missing.csv``
     (D-44).  Exit 0 when every selected slide has a QC record, 1 when some are not on disk yet.
 ``finalize``
     Write ``qc/qc_final_v1.json`` (``status``, ``selected``, ``qc_pass``, ``pending_replacements``,
-    ``unreviewed``).  ``complete`` needs every selected slide verified on disk and QC-passed, no unreviewed slide
-    and no replacement left undownloaded; it exits 0 only then and 1 otherwise (D-48).
+    ``unreviewed``).  ``complete`` needs every selected slide verified on disk and QC-passed (and not reported as
+    failed), no unreviewed slide (counted over every selected slide against the on-disk contact-sheet index) and no
+    replacement left undownloaded; it exits 0 only then and 1 otherwise (D-48).
 
 Paths never come from the working directory (R-25, R-42): the data directory is ``--data-dir``, else
 ``$WSI_DATA_DIR``, else ``<repo>/data/raw``; the cohort root is always ``<data_dir>/tcga_nsclc``.  Every path flag
@@ -46,13 +50,14 @@ from typing import Any
 import numpy
 import openslide
 import PIL
-from wsi_ai.datasets import cohort_io, errors, slide_qc
+from wsi_ai.datasets import cohort_io, errors, replacement, slide_qc
 from wsi_ai.datasets.errors import SelectionError
 from wsi_ai.datasets.tcga_nsclc import SelectionConfig
 from wsi_ai.runtime import paths as runtime_paths
 from wsi_ai.runtime.paths import PathConfigError
 
 TOOL = "qc_slides/1"
+_DOWNLOAD_FAILURES_REL = Path("_logs") / "download_failures.csv"
 _STALE_PAGE = re.compile(r"^contact_sheet_p\d{2,}\.png$")
 
 
@@ -175,6 +180,28 @@ def _read_records(loc: Locations) -> list[slide_qc.QcRecord]:
         ) from None
 
 
+def _merged_failures(
+    loc: Locations, records: Sequence[slide_qc.QcRecord], review: dict[str, tuple[str, str]]
+) -> list[replacement.FailureRow]:
+    """Every failure source merged into the rows of ``qc/qc_failures.csv`` (D-46).
+
+    Built from the whole append-only record history (never the current selection), the manual decisions,
+    ``_logs/download_failures.csv`` and ``qc/external_failures.csv``, so a replaced patient's failure survives its
+    leaving the selection and the next ``draw --qc-failures`` cannot reinstate it.
+    """
+    download_rows: list[dict[str, str]] = []
+    download_path = cohort_io.ensure_within(loc.root, loc.root / _DOWNLOAD_FAILURES_REL)
+    if download_path.is_file():
+        download_rows = _read_csv_rows(download_path, "_logs/download_failures.csv")
+    try:
+        external = replacement.read_failures_csv(loc.qc_file(slide_qc.EXTERNAL_FAILURES_NAME))
+        return replacement.merge_failures(
+            qc_history=records, manual_review=review, download_failures=download_rows, external=external
+        )
+    except ValueError as exc:
+        raise PathConfigError(f"a failure source is malformed ({exc})") from None
+
+
 def _write(loc: Locations, name: str, data: bytes) -> Path:
     target = loc.qc_file(name)
     cohort_io.atomic_write_bytes(target, data)
@@ -194,7 +221,18 @@ def _write_contact_sheets(loc: Locations, state: State) -> dict[str, Any]:
             cohort_io.ensure_within(loc.root, stale).unlink()  # tool-owned page of an earlier, larger selection
     _write(loc, slide_qc.CONTACT_SHEET_INDEX_NAME, slide_qc.contact_sheet_index_bytes(pages))
     created = slide_qc.ensure_manual_review_template(loc.qc_file(slide_qc.MANUAL_REVIEW_NAME), pages)
-    return {"pages": len(pages), "tiles": len(thumbnails), "review_template_created": created}
+    # every selected slide without a manual_review.csv row (a reserve replacement shown later); the reviewer copies
+    # the rows over by hand, this tool never edits manual_review.csv (D-44, D-46)
+    missing = slide_qc.manual_review_missing_bytes(
+        [row.slide_id for row in state.rows], _read_review(loc), _read_index(loc)
+    )
+    _write(loc, slide_qc.MANUAL_REVIEW_MISSING_NAME, missing)
+    return {
+        "pages": len(pages),
+        "tiles": len(thumbnails),
+        "review_template_created": created,
+        "review_missing": max(0, len(missing.splitlines()) - 1),
+    }
 
 
 def _confounders(loc: Locations, records: Sequence[slide_qc.QcRecord]) -> None:
@@ -222,8 +260,11 @@ def _cmd_run(args: argparse.Namespace, loc: Locations) -> int:
         timings=timings,
     )
     pending = slide_qc.pending_rows(loc.data_dir, state.rows)
-    current = slide_qc.apply_manual_review(records, _read_review(loc))
+    review = _read_review(loc)
+    current = slide_qc.apply_manual_review(records, review)
     _write(loc, slide_qc.SLIDES_QC_NAME, slide_qc.slides_qc_csv_bytes(current))
+    failures = _merged_failures(loc, _read_records(loc), review)
+    _write(loc, cohort_io.QC_FAILURES_NAME, replacement.qc_failures_csv_bytes(failures))
     sheet = _write_contact_sheets(loc, state) if args.contact_sheet else None
     _confounders(loc, current)
 
@@ -266,6 +307,11 @@ def _cmd_run(args: argparse.Namespace, loc: Locations) -> int:
         "pending": len(pending),
         "qc_status": dict(sorted(Counter(record.qc_status for record in current).items())),
         "failures_by_reason": dict(sorted(Counter(r.qc_reason for r in current if r.qc_status == "fail").items())),
+        "failures_reported": {
+            "total": len(failures),
+            "by_source": dict(sorted(Counter(row.source for row in failures).items())),
+            "by_reason": dict(sorted(Counter(row.reason_code for row in failures).items())),
+        },
         "paths": loc.summary(),
     }
     if sheet is not None:
@@ -279,12 +325,14 @@ def _cmd_run(args: argparse.Namespace, loc: Locations) -> int:
 # --------------------------------------------------------------------------- finalize
 def _cmd_finalize(_args: argparse.Namespace, loc: Locations) -> int:
     state = _load_state(loc)
+    records, review = _read_records(loc), _read_review(loc)
     result = slide_qc.finalize_qc(
         selected=state.rows,
-        records=_read_records(loc),
-        review=_read_review(loc),
+        records=records,
+        review=review,
         index=_read_index(loc),
         data_dir=loc.data_dir,
+        reported_failures={row.gdc_file_id for row in _merged_failures(loc, records, review)},
     )
     _write(loc, slide_qc.FINAL_NAME, cohort_io.canonical_json_bytes(result))
     _emit({"command": "finalize", "synthetic": state.synthetic, **result, "paths": loc.summary()})
