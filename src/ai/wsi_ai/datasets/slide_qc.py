@@ -22,13 +22,17 @@ message or any text of the Aperio description (``Filename``, ``Title``, ``User``
 
 from __future__ import annotations
 
+import io
 import math
-from collections.abc import Callable, Iterable
+import os
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import openslide
+from PIL import Image, ImageDraw, ImageFont
 
 from wsi_ai.datasets.cohort_io import csv_bytes, ensure_within
 from wsi_ai.datasets.download import SIDECAR_NAME, read_sidecar
@@ -435,3 +439,157 @@ def slides_qc_csv_bytes(records: Iterable[QcRecord]) -> bytes:
     """The canonical D-43 CSV: D-43 columns, rows sorted by ``patient_id`` (then ``slide_id``), no timestamps."""
     ordered = sorted(records, key=lambda r: (r.patient_id, r.slide_id))
     return csv_bytes(SLIDES_QC_COLUMNS, [[getattr(r, column) for column in SLIDES_QC_COLUMNS] for r in ordered])
+
+
+# --------------------------------------------------------------------------- contact sheet (D-44)
+#: Grid of one contact-sheet page (``qc/contact_sheet_p{NN}.png``): 6 columns x 5 rows = 30 tiles.
+CONTACT_SHEET_COLS = 6
+CONTACT_SHEET_ROWS = 5
+TILES_PER_PAGE = CONTACT_SHEET_COLS * CONTACT_SHEET_ROWS
+#: Longest side of one tile in pixels (tiles are letter-boxed, never upscaled).
+TILE_PX = 256
+#: ``sheet_thumbnail`` refuses a pyramid level with more pixels than this (memory guard, CONTEXT discretion).
+SHEET_PIXEL_BUDGET = 64_000_000
+
+_SHEET_PAD = 8
+_CAPTION_PX = 18
+_SHEET_BACKGROUND = (210, 210, 210)
+_CAPTION_COLOR = (0, 0, 0)
+_CONTACT_SHEET_INDEX_COLUMNS = ("page", "tile", "slide_id")
+
+#: ``qc/manual_review.csv`` columns (D-44); the file is human-owned (D-46).
+MANUAL_REVIEW_COLUMNS = ("slide_id", "page", "tile", "decision", "detail")
+
+
+def contact_sheet_order(slide_ids: Iterable[str]) -> list[str]:
+    """Tile order of the blinded review: ``slide_id`` ascending, de-duplicated (D-44).
+
+    ``slide_id`` is a sha256 prefix of the slide path, so the order does not follow class, site or
+    patient; it must never be replaced by ``patient_id`` order (TSS code = class proxy, DATASET 3.2).
+    """
+    return sorted(set(slide_ids))
+
+
+def caption_for(page: int, tile: int, slide_id: str) -> str:
+    """The blinded caption ``p{NN}-{tile:02d} · {slide_id[6:14]}``: no class, barcode or site (D-44)."""
+    return f"p{page:02d}-{tile:02d} \u00b7 {slide_id[6:14]}"
+
+
+def _sheet_level(osr: Any, tile_px: int) -> int:
+    """The level :func:`~wsi_ai.imaging.tissue_detection.read_thumbnail` reads for ``tile_px``: the smallest one >= tile_px."""
+    width, height = osr.dimensions
+    target = max(width, height) / tile_px
+    best = 0
+    for index, downsample in enumerate(osr.level_downsamples):
+        if float(downsample) <= target:
+            best = index
+    return best
+
+
+def sheet_thumbnail(osr: Any, tile_px: int = TILE_PX) -> np.ndarray:
+    """An RGB thumbnail of at most ``tile_px`` pixels for the contact sheet, via ``read_thumbnail``.
+
+    Memory guard: the pyramid level that would be decoded (the smallest one whose longest side is at
+    least ``tile_px``, or the coarsest) must stay within :data:`SHEET_PIXEL_BUDGET` pixels, otherwise
+    ``ValueError`` is raised before any pixel is read.  The message holds no path.
+    """
+    level = _sheet_level(osr, tile_px)
+    level_w, level_h = osr.level_dimensions[level]
+    if int(level_w) * int(level_h) > SHEET_PIXEL_BUDGET:
+        raise ValueError("thumbnail level exceeds the contact-sheet pixel budget")
+    return read_thumbnail(osr, tile_px)
+
+
+@dataclass(frozen=True)
+class ContactSheetPage:
+    """One rendered page: its 1-based number, the PNG bytes and the ``(tile, slide_id)`` entries (1-based tiles)."""
+
+    page: int
+    png_bytes: bytes
+    entries: tuple[tuple[int, str], ...]
+
+
+def _tile_image(thumbnail: np.ndarray) -> Image.Image:
+    array = np.asarray(thumbnail)
+    if array.dtype != np.uint8 or array.ndim not in (2, 3) or array.size == 0:
+        raise ValueError("a thumbnail must be a non-empty uint8 image array")
+    image = Image.fromarray(array).convert("RGB")
+    longest = max(image.size)
+    if longest > TILE_PX:
+        scale = TILE_PX / longest
+        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    return image
+
+
+def _render_page(page: int, tiles: Sequence[tuple[str, np.ndarray]]) -> ContactSheetPage:
+    cell_w, cell_h = TILE_PX, TILE_PX + _CAPTION_PX
+    canvas = Image.new(
+        "RGB",
+        (
+            CONTACT_SHEET_COLS * (cell_w + _SHEET_PAD) + _SHEET_PAD,
+            CONTACT_SHEET_ROWS * (cell_h + _SHEET_PAD) + _SHEET_PAD,
+        ),
+        _SHEET_BACKGROUND,
+    )
+    draw = ImageDraw.Draw(canvas)
+    font = ImageFont.load_default()
+    entries: list[tuple[int, str]] = []
+    for index, (slide_id, thumbnail) in enumerate(tiles):
+        tile = index + 1
+        row, col = divmod(index, CONTACT_SHEET_COLS)
+        x0 = _SHEET_PAD + col * (cell_w + _SHEET_PAD)
+        y0 = _SHEET_PAD + row * (cell_h + _SHEET_PAD)
+        image = _tile_image(thumbnail)
+        canvas.paste(image, (x0 + (TILE_PX - image.width) // 2, y0 + (TILE_PX - image.height) // 2))
+        draw.text((x0, y0 + TILE_PX + 3), caption_for(page, tile, slide_id), fill=_CAPTION_COLOR, font=font)
+        entries.append((tile, slide_id))
+    buffer = io.BytesIO()
+    canvas.save(buffer, format="PNG", optimize=False, compress_level=6)
+    return ContactSheetPage(page=page, png_bytes=buffer.getvalue(), entries=tuple(entries))
+
+
+def render_contact_sheets(thumbnails: Mapping[str, np.ndarray]) -> list[ContactSheetPage]:
+    """Blinded contact-sheet pages (30 tiles each, 6x5) of ``slide_id -> RGB thumbnail`` (D-44).
+
+    The input holds nothing but the slide id and its pixels, so a caption or the order can never carry
+    class, barcode or site.  Tiles are in ``slide_id`` order, letter-boxed to at most
+    :data:`TILE_PX` pixels, the caption is under each tile and the PNG carries no metadata, so the
+    bytes are identical across runs.  No thumbnails give no pages.
+    """
+    ordered = contact_sheet_order(thumbnails)
+    return [
+        _render_page(number, [(slide_id, thumbnails[slide_id]) for slide_id in ordered[start : start + TILES_PER_PAGE]])
+        for number, start in enumerate(range(0, len(ordered), TILES_PER_PAGE), start=1)
+    ]
+
+
+def contact_sheet_index_bytes(pages: Iterable[ContactSheetPage]) -> bytes:
+    """``qc/contact_sheet_index.csv`` (``page,tile,slide_id``), rows in page then tile order; no pages give the header only."""
+    rows = [[page.page, tile, slide_id] for page in sorted(pages, key=lambda p: p.page) for tile, slide_id in page.entries]
+    return csv_bytes(_CONTACT_SHEET_INDEX_COLUMNS, rows)
+
+
+def ensure_manual_review_template(path: Path, pages: Iterable[ContactSheetPage]) -> bool:
+    """Create ``qc/manual_review.csv`` with one empty-decision row per indexed slide, only when it is missing.
+
+    Returns whether the file was created.  An existing file (or symlink) is never read, rewritten or
+    reordered (D-44, D-46): the creation is an exclusive open, so even two racing runs cannot overwrite it.
+    """
+    path = Path(path)
+    if path.exists() or path.is_symlink():
+        return False
+    rows = [
+        [slide_id, page.page, tile, "", ""] for page in sorted(pages, key=lambda p: p.page) for tile, slide_id in page.entries
+    ]
+    data = csv_bytes(MANUAL_REVIEW_COLUMNS, rows)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    return True

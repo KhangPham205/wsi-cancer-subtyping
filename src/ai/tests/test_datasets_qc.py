@@ -10,22 +10,35 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
+import openslide
 import pytest
 from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, file_reader, make_generic_tiff
+from PIL import Image
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.datasets.download import SIDECAR_NAME
 from wsi_ai.datasets.slide_qc import (
+    MANUAL_REVIEW_COLUMNS,
     SLIDES_QC_COLUMNS,
+    TILE_PX,
+    TILES_PER_PAGE,
     QcConfig,
     QcRecord,
     QcRow,
+    caption_for,
+    contact_sheet_index_bytes,
+    contact_sheet_order,
+    ensure_manual_review_template,
     qc_path_for,
     qc_slide,
+    render_contact_sheets,
+    sheet_thumbnail,
     slides_qc_csv_bytes,
 )
 from wsi_ai.datasets.tcga_nsclc import Reason, SelectionConfig
@@ -451,3 +464,122 @@ def test_qc_does_not_read_label_or_site(slide_dir: Path, white: bool) -> None:
 
     assert first.qc_status == ("fail" if white else "pass")
     assert dataclasses.replace(first, class_label="LUSC", site_id="another_site", split="test", fold=None) == second
+
+
+# --------------------------------------------------------------------------- contact sheet (06-12 Task 1)
+def _sid(n: int) -> str:
+    """A syntactically valid slide id (``slide_`` + 16 hex digits) for synthetic tile ``n``."""
+    return f"slide_{n:016x}"
+
+
+def _thumbs(count: int) -> dict[str, np.ndarray]:
+    """Seeded synthetic RGB thumbnails of varying size, keyed by slide id (insertion order scrambled)."""
+    rng = np.random.default_rng(7)
+    thumbs = {}
+    for n in range(count):
+        height, width = (int(v) for v in rng.integers(60, 400, size=2))
+        thumbs[_sid(n * 7919 % 100003)] = rng.integers(0, 256, size=(height, width, 3), dtype=np.uint8)
+    return thumbs
+
+
+def test_contact_sheet_pages_and_blinded_captions() -> None:
+    pages = render_contact_sheets(_thumbs(31))
+    assert [p.page for p in pages] == [1, 2]
+    assert [len(p.entries) for p in pages] == [TILES_PER_PAGE, 1]
+    for page in pages:
+        for tile, slide_id in page.entries:
+            caption = caption_for(page.page, tile, slide_id)
+            assert re.fullmatch(r"p\d{2}-\d{2} \u00b7 [0-9a-f]{8}", caption)
+            assert caption.endswith(slide_id[6:14])
+            for forbidden in ("LUAD", "LUSC", "TCGA-", "synth_site"):
+                assert forbidden not in caption
+    assert caption_for(2, 1, _sid(0xABCDEF0123456789)) == "p02-01 \u00b7 abcdef01"
+    index = contact_sheet_index_bytes(pages).decode("utf-8").splitlines()
+    assert index[0] == "page,tile,slide_id"
+    assert len(index) == 1 + 31
+    assert index[1].startswith("1,1,slide_") and index[-1].startswith("2,1,slide_")
+
+
+def test_contact_sheet_png_deterministic() -> None:
+    thumbs = _thumbs(31)
+    first, second = render_contact_sheets(thumbs), render_contact_sheets(dict(reversed(list(thumbs.items()))))
+    assert [p.png_bytes for p in first] == [p.png_bytes for p in second]
+    sizes = set()
+    for page in first:
+        assert page.png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        with Image.open(io.BytesIO(page.png_bytes)) as image:
+            image.load()
+            assert image.format == "PNG" and image.mode == "RGB"
+            sizes.add(image.size)
+    assert len(sizes) == 1  # every page has the full 6x5 canvas
+    width, height = sizes.pop()
+    assert width >= 6 * TILE_PX and height >= 5 * TILE_PX
+
+
+def test_contact_sheet_order_independent_of_patient_and_class() -> None:
+    """edge DATA-05 ordering: slide_id ascending and stable under any permutation of the input."""
+    thumbs = _thumbs(12)
+    records = [
+        _synthetic_record(f"TCGA-XX-{i:04d}", slide_id, class_label="LUAD" if i % 2 else "LUSC", site_id=f"site{i % 3}")
+        for i, slide_id in enumerate(thumbs)
+    ]
+    permuted = [
+        dataclasses.replace(
+            r,
+            patient_id=f"TCGA-ZZ-{len(records) - i:04d}",
+            class_label="LUSC" if r.class_label == "LUAD" else "LUAD",
+            site_id="other",
+        )
+        for i, r in enumerate(records)
+    ]
+    assert contact_sheet_order(r.slide_id for r in records) == sorted(thumbs)
+    assert contact_sheet_order(r.slide_id for r in reversed(permuted)) == sorted(thumbs)
+    base = render_contact_sheets({r.slide_id: thumbs[r.slide_id] for r in records})
+    other = render_contact_sheets({r.slide_id: thumbs[r.slide_id] for r in reversed(permuted)})
+    assert [p.png_bytes for p in base] == [p.png_bytes for p in other]
+    assert [p.entries for p in base] == [p.entries for p in other]
+    assert [slide_id for _, slide_id in base[0].entries] == sorted(thumbs)
+
+
+def test_manual_review_template_not_overwritten(tmp_path: Path) -> None:
+    pages = render_contact_sheets(_thumbs(5))
+    path = tmp_path / "qc" / "manual_review.csv"
+    assert ensure_manual_review_template(path, pages) is True
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == ",".join(MANUAL_REVIEW_COLUMNS)
+    assert len(lines) == 1 + 5
+    first_slide = pages[0].entries[0][1]
+    assert lines[1] == f"{first_slide},1,1,,"
+    edited = f"{first_slide},1,1,fail,blurred\n".encode()
+    path.write_bytes(edited)
+    assert ensure_manual_review_template(path, pages) is False
+    assert path.read_bytes() == edited
+
+
+def test_empty_inputs_produce_header_only_outputs(tmp_path: Path) -> None:
+    """edge DATA-05 empty: no thumbnail gives no page and a header-only index."""
+    assert render_contact_sheets({}) == []
+    assert contact_sheet_index_bytes([]) == b"page,tile,slide_id\n"
+    assert contact_sheet_order([]) == []
+    path = tmp_path / "manual_review.csv"
+    assert ensure_manual_review_template(path, []) is True
+    assert path.read_bytes() == (",".join(MANUAL_REVIEW_COLUMNS) + "\n").encode()
+
+
+def test_sheet_thumbnail_real_tiff_and_pixel_budget(slide_dir: Path) -> None:
+    path, _ = _place_slide(slide_dir, base=2048)
+    with openslide.OpenSlide(str(path)) as osr:
+        thumb = sheet_thumbnail(osr)
+    assert thumb.dtype == np.uint8 and thumb.ndim == 3 and thumb.shape[2] == 3
+    assert max(thumb.shape[:2]) <= 2 * TILE_PX
+
+    class _Huge:
+        dimensions = (200_000, 200_000)
+        level_downsamples = (1.0,)
+        level_dimensions = ((200_000, 200_000),)
+
+        def read_region(self, *args: object) -> object:  # pragma: no cover - must not be reached
+            raise AssertionError("the guard must refuse before reading pixels")
+
+    with pytest.raises(ValueError, match="pixel budget"):
+        sheet_thumbnail(_Huge())
