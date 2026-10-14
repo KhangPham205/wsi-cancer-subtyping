@@ -31,6 +31,7 @@ shared code of ``wsi_ai.datasets.errors`` (1 GDC unavailable, 2 usage / prefligh
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -199,11 +200,44 @@ def _render_context(
     )
 
 
+def _auto_outcome(
+    frame: selection.Frame, headers: dict[str, dict[str, Any]], cfg: SelectionConfig
+) -> dict[str, Any]:
+    """What ``--mag-policy auto`` would do: the applied policy and its pair counts, or the error that stops the draw."""
+    try:
+        result = selection.draw_selection(frame, headers, dataclasses.replace(cfg, mag_policy="auto"))
+    except SelectionError as exc:
+        if exc.code == "E_HEADERS_MISSING":
+            raise
+        return {"error": exc.code}
+    policy = result.magnification_policy
+    return {
+        "applied": policy["applied"],
+        "balance_feasible": policy["balance_feasible"],
+        "fallback_reason": policy["fallback_reason"],
+        "pairs": result.counts["pairs"],
+        "pairs_20x": policy["pairs_20x"],
+    }
+
+
 def _cmd_draw(args: argparse.Namespace, loc: Locations) -> int:
     cfg = _draw_config(args)
     meta = cohort_io.load_frozen_metadata(loc.root)
     frame = selection.build_frame(meta, cfg)
     headers = cohort_io.read_headers_v1(loc.root / cohort_io.QC_DIR / cohort_io.HEADERS_NAME)
+    if args.dry_run:  # the read-only input of the D-19 magnification-policy checkpoint: nothing is written
+        _emit(
+            {
+                "command": "draw",
+                "dry_run": True,
+                "data_release": meta.data_release,
+                "synthetic": meta.synthetic,
+                **selection.simulate_policies(frame, headers, cfg),
+                "auto": _auto_outcome(frame, headers, cfg),
+                "paths": loc.summary(),
+            }
+        )
+        return 0
     result = selection.draw_selection(frame, headers, cfg)
     ctx = _render_context(loc, meta, headers)
     outputs = cohort_io.render_outputs(result, ctx)
@@ -294,6 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
     draw.add_argument("--cohort-size", type=int, choices=(150, 100), default=150)
     draw.add_argument("--mag-policy", choices=("auto", "balance", "40x_only"), default="auto")
     draw.add_argument("--keep-metastasis-mimic", action="store_true")
+    draw.add_argument("--dry-run", action="store_true", help="print the outcome of both policies and of auto; write nothing")
 
     sub.add_parser("verify", parents=[common], help="re-render in memory and byte-compare every output")
     return parser
