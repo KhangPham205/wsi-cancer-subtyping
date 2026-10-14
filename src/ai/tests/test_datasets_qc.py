@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -40,12 +41,17 @@ from wsi_ai.datasets.slide_qc import (
     contact_sheet_index_bytes,
     contact_sheet_order,
     ensure_manual_review_template,
+    finalize_qc,
     manual_review_missing_bytes,
+    pending_rows,
     qc_path_for,
+    qc_rows_from_selection,
     qc_slide,
     read_contact_sheet_index,
     read_manual_review,
+    read_records_log,
     render_contact_sheets,
+    run_qc,
     sheet_thumbnail,
     slides_qc_csv_bytes,
     unreviewed,
@@ -53,6 +59,7 @@ from wsi_ai.datasets.slide_qc import (
 from wsi_ai.datasets.tcga_nsclc import Reason, SelectionConfig
 from wsi_ai.datasets.tiff_header import header_record, parse_aperio_description, read_tiff_header
 from wsi_ai.imaging.patch_extraction import MppOutOfToleranceError, PatchCountLimitError
+from wsi_ai.slide_identity import compute_slide_id
 
 GDC_FILE_ID = "11111111-2222-4333-8444-555555555555"
 FILE_NAME = "SYNTH-QC-0001.svs"
@@ -760,3 +767,175 @@ def test_confounders_are_empty_for_no_records() -> None:
         assert tables[partition] == {attribute: {} for attribute in CONFOUNDER_ATTRIBUTES}
     assert json.loads(confounders_json_bytes(tables))["warnings"] == []
     assert "class_exclusive_level" not in confounders_markdown(tables)
+
+
+# --------------------------------------------------------------------------- 06-19: the QC run, its log and finalize
+def _place_many(data_dir: Path, count: int) -> list[QcRow]:
+    """``count`` distinct synthetic slides (one rendered payload copied) with sidecars; returns their rows."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    master = write_aperio_tiff(data_dir / "master.tif", base=512)
+    rows = []
+    for number in range(count):
+        file_id = f"11111111-2222-4333-8444-{number:012d}"
+        ref = f"{tcga_nsclc.SLIDES_REF_PREFIX}/{file_id}/SYNTH-QC-{number:04d}.svs"
+        target = data_dir / ref
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(master, target)
+        row = _row(
+            target,
+            gdc_file_id=file_id,
+            slide_ref=ref,
+            slide_id=compute_slide_id(ref),
+            patient_id=f"TCGA-XX-{number:04d}",
+        )
+        _write_sidecar(target, row)
+        rows.append(row)
+    return rows
+
+
+def _records_log(data_dir: Path) -> Path:
+    return data_dir / "tcga_nsclc" / "qc" / "qc_records.jsonl"
+
+
+def test_qc_run_interrupt_resumes_only_new(tmp_path: Path) -> None:
+    """Edge DATA-05 concurrency: a crash on the third slide keeps two records; --only-new opens only the rest."""
+    data_dir = tmp_path / "raw"
+    rows = _place_many(data_dir, 5)
+    log = _records_log(data_dir)
+    opened: list[str] = []
+
+    def interrupting(path: str) -> openslide.OpenSlide:
+        if len(opened) == 2:
+            raise KeyboardInterrupt
+        opened.append(path)
+        return openslide.OpenSlide(path)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_qc(data_dir, rows, _cfg(), records_log=log, open_slide=interrupting)
+    assert [record.gdc_file_id for record in read_records_log(log)] == [rows[0].gdc_file_id, rows[1].gdc_file_id]
+    interrupted = log.read_bytes()
+    assert interrupted.count(b"\n") == 2
+
+    reopened: list[str] = []
+
+    def counting(path: str) -> openslide.OpenSlide:
+        reopened.append(path)
+        return openslide.OpenSlide(path)
+
+    records = run_qc(data_dir, rows, _cfg(), records_log=log, only_new=True, open_slide=counting)
+    assert reopened == [str(qc_path_for(data_dir, row)) for row in rows[2:]]
+    assert [record.gdc_file_id for record in records] == [row.gdc_file_id for row in rows]
+    assert {record.qc_status for record in records} == {"pass"}
+    assert log.read_bytes().startswith(interrupted) and len(read_records_log(log)) == 5  # earlier lines untouched
+
+
+def test_qc_run_appends_and_never_rewrites_the_log(tmp_path: Path) -> None:
+    data_dir = tmp_path / "raw"
+    rows = _place_many(data_dir, 2)
+    log = _records_log(data_dir)
+    run_qc(data_dir, rows, _cfg(), records_log=log)
+    first = log.read_bytes()
+    run_qc(data_dir, rows, _cfg(), records_log=log)  # a full rerun appends, it does not replace
+    assert log.read_bytes().startswith(first) and len(read_records_log(log)) == 4
+    run_qc(data_dir, rows, _cfg(), records_log=log, rehash=True)
+    assert len(read_records_log(log)) == 6
+
+
+def test_qc_run_skips_slides_that_are_not_on_disk(tmp_path: Path) -> None:
+    data_dir = tmp_path / "raw"
+    rows = _place_many(data_dir, 3)
+    qc_path_for(data_dir, rows[1]).unlink()
+    records = run_qc(data_dir, rows, _cfg(), records_log=_records_log(data_dir), workers=2)
+    assert [record.gdc_file_id for record in records] == [rows[0].gdc_file_id, rows[2].gdc_file_id]
+    assert pending_rows(data_dir, rows) == [rows[1]]
+    with pytest.raises(ValueError):
+        run_qc(data_dir, rows, _cfg(), records_log=_records_log(data_dir), workers=0)
+
+
+def test_read_records_log_skips_a_torn_tail_and_resumes_on_a_fresh_line(tmp_path: Path) -> None:
+    data_dir = tmp_path / "raw"
+    rows = _place_many(data_dir, 3)
+    log = _records_log(data_dir)
+    run_qc(data_dir, rows[:2], _cfg(), records_log=log)
+    with open(log, "ab") as handle:
+        handle.write(b'{"slide_id":"slide_')  # a crash in the middle of a write
+    assert len(read_records_log(log)) == 2
+    records = run_qc(data_dir, rows, _cfg(), records_log=log, only_new=True)
+    assert len(records) == 3 and len(read_records_log(log)) == 3
+    log.write_bytes(b'{"unexpected": 1}\n')
+    with pytest.raises(ValueError, match="line 1"):
+        read_records_log(log)
+    assert read_records_log(tmp_path / "missing.jsonl") == []
+
+
+def test_qc_rows_from_selection_joins_label_and_selection_rows() -> None:
+    label = [
+        {
+            "patient_id": "TCGA-XX-0001",
+            "slide_id": "slide_" + "a" * 16,
+            "slide_ref": SLIDE_REF,
+            "gdc_file_id": GDC_FILE_ID,
+            "class_label": "LUAD",
+            "site_id": "synth_site",
+            "split": "test",
+            "fold": "",
+            "md5sum": "0" * 32,
+            "file_size": "10",
+        }
+    ]
+    chosen = [{"patient_id": "TCGA-XX-0001", "gdc_file_id": GDC_FILE_ID, "header_mpp": "0.252", "mag_class": "40x", "origin": "reserve_replacement"}]
+    (row,) = qc_rows_from_selection(label, chosen)
+    assert (row.fold, row.file_size, row.header_mpp, row.header_mag_class, row.origin) == (
+        None,
+        10,
+        0.252,
+        "40x",
+        "reserve_replacement",
+    )
+    assert qc_rows_from_selection(label, [{**chosen[0], "header_mpp": "", "mag_class": "", "origin": ""}])[0].origin == "draw"
+    with pytest.raises(ValueError):
+        qc_rows_from_selection(label, [])
+    with pytest.raises(ValueError):
+        qc_rows_from_selection(label, [{**chosen[0], "patient_id": "TCGA-XX-0002"}])
+    with pytest.raises(ValueError):
+        qc_rows_from_selection([*label, *label], chosen)
+
+
+def test_finalize_qc_never_rounds_up(tmp_path: Path) -> None:
+    data_dir = tmp_path / "raw"
+    rows = _place_many(data_dir, 3)
+    records = run_qc(data_dir, rows, _cfg(), records_log=_records_log(data_dir))
+    index = {row.slide_id: (1, number) for number, row in enumerate(rows, start=1)}
+    review = {row.slide_id: ("pass", "") for row in rows}
+
+    def finalize(**overrides: object) -> dict:
+        arguments = {"selected": rows, "records": records, "review": review, "index": index, "data_dir": data_dir}
+        arguments.update(overrides)
+        return finalize_qc(**arguments)  # type: ignore[arg-type]
+
+    done = finalize()
+    assert done == {
+        "status": "complete",
+        "selected": 3,
+        "verified": 3,
+        "qc_pass": 3,
+        "pending_replacements": 0,
+        "unreviewed": 0,
+    }
+    assert finalize(selected=[])["status"] == "incomplete"
+    assert finalize(index={})["unreviewed"] == 3 and finalize(index={})["status"] == "incomplete"
+    assert finalize(review={})["unreviewed"] == 3
+    stale = {rows[0].slide_id: (1, 1), rows[1].slide_id: (1, 2)}
+    assert finalize(index=stale)["unreviewed"] == 1  # a slide that is not on the sheets counts
+    manual_fail = {**review, rows[0].slide_id: ("fail", "blurry")}
+    assert (finalize(review=manual_fail)["qc_pass"], finalize(review=manual_fail)["status"]) == (2, "incomplete")
+    assert finalize(reported_failures={rows[2].gdc_file_id})["qc_pass"] == 2
+    assert finalize(records=records[:2])["qc_pass"] == 2  # no record, no pass
+
+    replacement_row = dataclasses.replace(rows[2], origin="reserve_replacement")
+    swapped = [rows[0], rows[1], replacement_row]
+    assert finalize(selected=swapped)["pending_replacements"] == 0
+    qc_path_for(data_dir, rows[2]).unlink()
+    gone = finalize(selected=swapped)
+    assert (gone["pending_replacements"], gone["verified"], gone["status"]) == (1, 2, "incomplete")
+    assert finalize()["pending_replacements"] == 0 and finalize()["verified"] == 2  # an ordinary row is not a replacement

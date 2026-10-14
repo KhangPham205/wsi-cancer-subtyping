@@ -29,9 +29,11 @@ import wsi_ai
 from aperio_fixtures import APERIO_DESC_20X, APERIO_DESC_JPEG_40X, make_generic_tiff
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import PRESET_DR46_LIKE, SyntheticGdc, make_cohort
+from wsi_ai import privacy
 from wsi_ai.datasets import cohort_io
 from wsi_ai.datasets.selection import FrozenMetadata, build_frame, draw_selection
-from wsi_ai.datasets.tcga_nsclc import SelectionConfig
+from wsi_ai.datasets.tcga_nsclc import TASK_ID, SelectionConfig
+from wsi_ai.tasks.labels import patient_key
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = EXPERIMENTS / "datasets" / "tcga_nsclc" / "build_selection.py"
@@ -480,3 +482,123 @@ def test_manual_fail_flows_into_qc_failures(cohort: Cohort) -> None:
     assert again["qc_new"] == 1
     assert (qc / "qc_failures.csv").read_bytes() == consumed  # the manual row survives its patient leaving the selection
     assert [r["source"] for r in failure_rows(cohort)] == ["manual"]
+
+
+# --------------------------------------------------------------------------- Task 3: add-failure, resume, exit codes
+def _error(proc: subprocess.CompletedProcess[str]) -> dict:
+    """The one JSON object on stderr of a failed command."""
+    assert proc.returncode != 0
+    payload = json.loads(proc.stderr)
+    assert set(payload) == {"error", "message"}
+    return payload
+
+
+def external_rows(cohort: Cohort) -> list[dict[str, str]]:
+    path = cohort.qc_dir / "external_failures.csv"
+    return read_csv(path) if path.exists() else []
+
+
+def test_add_failure_cli_paths(cohort: Cohort) -> None:
+    qc = cohort.qc_dir
+    _ok(cohort.qc("run", "--contact-sheet"))
+    review_bytes = (qc / "manual_review.csv").read_bytes()
+    target = cohort.selection_rows()[3]
+    key = patient_key(TASK_ID, target["patient_id"])
+    slide_id = next(row["slide_id"] for row in cohort.label_rows() if row["gdc_file_id"] == target["gdc_file_id"])
+    unknown_slide = "slide_" + "0" * 16
+    assert unknown_slide not in {row["slide_id"] for row in cohort.label_rows()}
+
+    # a Phase 7 report by patient key: one X_QC_TISSUE row, nothing else touched
+    ok = cohort.qc(
+        "add-failure", "--patient-key", key, "--prepare-code", "too_few_patches", "--source", "prepare", "--detail", "0 patches"
+    )
+    summary = _ok(ok)
+    assert (summary["command"], summary["patient_key"], summary["slide_id"]) == ("add-failure", key, slide_id)
+    assert summary["reason_code"] == "X_QC_TISSUE" and summary["source"] == "prepare"
+    assert [(r["gdc_file_id"], r["patient_id"], r["reason_code"], r["source"], r["detail"]) for r in external_rows(cohort)] == [
+        (target["gdc_file_id"], target["patient_id"], "X_QC_TISSUE", "prepare", "0 patches")
+    ]
+
+    refusals = [
+        ("--slide-id", unknown_slide, "--reason", "X_QC_OPEN", "E_NOT_REPLACEABLE"),
+        ("--patient-key", "pat_" + "0" * 16, "--reason", "X_QC_OPEN", "E_NOT_REPLACEABLE"),
+        ("--gdc-file-id", "../../etc", "--reason", "X_QC_OPEN", "E_UNSAFE_NAME"),
+        ("--slide-id", "slide_xyz", "--reason", "X_QC_OPEN", "E_UNSAFE_NAME"),
+        ("--patient-key", "TCGA-AB-1234", "--reason", "X_QC_OPEN", "E_UNSAFE_NAME"),
+        ("--slide-id", slide_id, "--prepare-code", "cuda_out_of_memory", "E_NOT_REPLACEABLE"),
+        ("--slide-id", slide_id, "--prepare-code", "slide_missing", "E_NOT_REPLACEABLE"),
+        ("--slide-id", slide_id, "--prepare-code", "no_such_code", "E_NOT_REPLACEABLE"),
+        ("--slide-id", slide_id, "--reason", "X_ANNOT", "E_NOT_REPLACEABLE"),
+        ("--slide-id", slide_id, "--reason", "not_a_reason", "E_NOT_REPLACEABLE"),
+    ]
+    for flag, value, reason_flag, reason, code in refusals:
+        refused = cohort.qc("add-failure", flag, value, reason_flag, reason, "--source", "manual")
+        assert refused.returncode == 2, (value, reason, refused.stderr)
+        assert _error(refused)["error"] == code, (value, reason)
+        assert refused.stdout == ""
+    # one identifier and one reason only (argparse usage errors are exit 2 as well)
+    both = cohort.qc("add-failure", "--slide-id", slide_id, "--patient-key", key, "--reason", "X_QC_OPEN", "--source", "manual")
+    assert both.returncode == 2 and _error(both)["error"] == "UsageError"
+    neither = cohort.qc("add-failure", "--slide-id", slide_id, "--source", "manual")
+    assert neither.returncode == 2
+
+    assert len(external_rows(cohort)) == 1  # every refusal wrote nothing
+    assert (qc / "manual_review.csv").read_bytes() == review_bytes
+
+    # a manual report by slide id and by file id; the next run merges all of them into qc_failures.csv
+    by_slide = cohort.selection_rows()[4]
+    _ok(cohort.qc("add-failure", "--gdc-file-id", by_slide["gdc_file_id"], "--reason", "X_QC_OPEN", "--source", "manual"))
+    assert [r["source"] for r in external_rows(cohort)] == ["prepare", "manual"]
+    merged = _ok(cohort.qc("run", "--only-new"))
+    assert merged["failures_reported"]["by_source"] == {"manual": 1, "prepare": 1}
+    assert {(r["reason_code"], r["source"]) for r in failure_rows(cohort)} == {("X_QC_TISSUE", "prepare"), ("X_QC_OPEN", "manual")}
+    blocked = cohort.qc("finalize")
+    assert blocked.returncode == 1 and _out(blocked)["qc_pass"] == 148  # reported failures are not QC-passed
+    assert (qc / "manual_review.csv").read_bytes() == review_bytes
+
+
+def test_qc_cli_exit_codes_and_stdout(cohort: Cohort) -> None:
+    qc = cohort.qc_dir
+    victim = cohort.selection_rows()[0]
+    slide_file = cohort.root / "slides" / victim["gdc_file_id"] / victim["file_name"]
+    slide_file.unlink()  # one selected slide is not on disk
+
+    results = [
+        cohort.qc("run", "--contact-sheet"),
+        cohort.qc("finalize"),
+    ]
+    run, finalize = results
+    assert run.returncode == 1 and _out(run)["pending"] == 1 and _out(run)["qc_status"] == {"pass": 149}
+    assert finalize.returncode == 1 and _out(finalize)["verified"] == 149 and _out(finalize)["status"] == "incomplete"
+    assert len(read_csv(qc / "slides_qc.csv")) == 149
+
+    key = patient_key(TASK_ID, cohort.selection_rows()[1]["patient_id"])
+    noisy = "line one\nline two\r\nline three" + "x" * 700
+    added = cohort.qc("add-failure", "--patient-key", key, "--reason", "X_QC_OPEN", "--source", "manual", "--detail", noisy)
+    results.append(added)
+    _ok(added)
+    (row,) = external_rows(cohort)
+    assert "\n" not in row["detail"] and "\r" not in row["detail"] and len(row["detail"]) == 500
+    assert row["detail"].startswith("line one line two line three")
+
+    # the slide comes back and the missing one is downloaded again: the cohort QCs completely
+    refetch = cohort.fetch()
+    assert refetch.returncode == 0, refetch.stderr
+    results.append(cohort.qc("run", "--only-new"))
+    assert results[-1].returncode == 0 and _out(results[-1])["pending"] == 0
+
+    results += [
+        cohort.qc("add-failure", "--slide-id", "slide_" + "0" * 16, "--reason", "X_QC_OPEN", "--source", "manual"),
+        cohort.qc("run", "--workers", "0"),
+        cohort.qc("bogus"),
+        cohort.qc("run", "--data-dir", "relative/dir"),
+    ]
+    assert [proc.returncode for proc in results[-3:]] == [2, 2, 2]
+    for proc in results:
+        assert proc.returncode not in (4, 5, 6, 7, 8)
+        assert privacy.TCGA_BARCODE.search(proc.stdout) is None, proc.stdout
+        assert privacy.TCGA_BARCODE.search(proc.stderr) is None, proc.stderr
+        assert ".svs" not in proc.stdout and ".svs" not in proc.stderr
+        assert privacy.GDC_UUID.search(proc.stdout) is None
+    # slide ids and patient keys are the only per-slide identifiers a command may print
+    assert _out(added)["patient_key"] == key
