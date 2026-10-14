@@ -9,6 +9,12 @@ encoder, or model code here.
 > to end on clearly synthetic fixtures (`tests/`), which proves the software
 > works but says nothing about classification performance.
 
+> **TCGA-NSCLC cohort (Phase 6):** the v1.0 cohort (LUAD vs LUSC, 150 patients) is
+> defined and verified, but its slides are not downloaded or quality-checked yet, so
+> training on it is still blocked and no classification performance exists. The real-data
+> steps below are generated for this cohort; follow the runbook
+> [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md).
+
 ## Layout
 
 | Path | Purpose |
@@ -17,6 +23,7 @@ encoder, or model code here.
 | `configs/train_abmil.yaml` | ABMIL training configuration (documents every optional key) |
 | `configs/train_paper_defaults.yaml` | Paper-default training recipe merged by `training_defaults` |
 | `configs/eval_protocol.yaml` | Pre-registration template (`status: template`; frozen in Phase 7), hashed into every run manifest |
+| `datasets/tcga_nsclc/` | TCGA-NSCLC cohort CLIs: `build_selection.py` (freeze, frame, draw, verify), `probe_headers.py`, `download.py` (fetch, status, prune), `qc_slides.py` (run, add-failure, finalize); runbook: [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) |
 | `prepare_features.py` | Phase 2 manifests + Phase 3 feature caches for every labeled slide |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
 | `register_model.py` | Validate and promote a checkpoint into the trusted registry |
@@ -26,6 +33,14 @@ encoder, or model code here.
 | `runs/` | Run outputs (git-ignored) |
 
 ## Steps to complete real-data validation
+
+**For the TCGA-NSCLC cohort, steps 1 to 4 are generated, not written by hand.** Run the cohort steps of
+[`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) (freeze, probe, draw, download, QC, replacements,
+finalize). They produce the label CSV under `data/raw/tcga_nsclc/labels/` and the task config
+`configs/tcga_nsclc_luad_lusc.yaml` with the exact acknowledgement; then continue at step 5 with that task config.
+Slide-property failures found while preparing features go back to the cohort with
+`qc_slides.py add-failure` (see the runbook), never by editing the review file. The steps below stay valid for any
+other genuinely labeled dataset.
 
 1. **Choose a task and a genuinely labeled dataset.** Labels must come from a
    documented source (e.g. pathology reports, study metadata). Never infer

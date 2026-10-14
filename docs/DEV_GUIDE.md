@@ -193,6 +193,11 @@ IDs, never filesystem paths (ADR-26).
 
 See `experiments/README.md` (prepare features → train → register).
 
+Real data for milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw,
+resumable download, QC, replacements), its operating rules (restart the backend after downloads and after prune,
+`WSI_DATA_DIR` unset or absolute) and the acknowledgement text are in
+[`docs/dataset-tcga-nsclc.md`](dataset-tcga-nsclc.md).
+
 ## Feasibility spikes
 
 Phase 4 measurement scripts live in `experiments/spikes/` (see its `README.md`).
