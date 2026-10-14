@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-17-PLAN.md
-last_updated: "2026-10-14T11:38:49.294Z"
+stopped_at: Completed 06-16-PLAN.md
+last_updated: "2026-10-14T17:05:13.395Z"
 last_activity: 2026-10-14
-last_activity_desc: Phase 06 execution resumed at 06-12
-state_head: 8b15fc0ded8d057532c59ffe2c7691a0b2470325
+last_activity_desc: 06-16 complete (DR46 frozen, 792-row frame, user sign-off recorded)
+state_head: 86b860ea5996fe4367aa4596952dc4dfccb1a2cd
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 37
+  completed_plans: 38
   percent: 13
 ---
 
@@ -31,11 +31,11 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 16 of 22 next (06-17 complete; 06-16 is a pending real-data checkpoint plan)
+Plan: 06-18 next (06-16 and 06-17 complete; 17 of 22 Phase 6 plans done; 06-18, 06-21, 06-22 remain real-data checkpoint plans)
 Status: Ready to execute
-Last activity: 2026-10-14 — Phase 06 execution resumed at 06-12 (11/22 plans done)
+Last activity: 2026-10-14 — 06-16 complete (DR46 frozen, 792-row frame, user sign-off recorded)
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (11/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (17/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
@@ -92,6 +92,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P14 | 22 min | 3 tasks | 4 files |
 | Phase 06 P15 | 17 min | 3 tasks | 6 files |
 | Phase 06 P17 | 25 min | 3 tasks | 5 files |
+| Phase 06 P16 | 5h 22m wall (~35 min work) | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -165,6 +166,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-15: SelectionResult.replacements + invariants pair used reserve rows with reserve_replacement selection rows; totals waived for unreplaced failures — A used reserve patient is also selected, so overlap checks needed the pairing rule; two classes can run out of candidates together without any X_BALANCE_DROP row
 - [Phase 06]: 06-15: qc_failures.csv is built only from append-only histories (merge_failures has no selection argument); draw --qc-failures accepts only qc/qc_failures.csv; verify treats it as an input iff the summary records its digest — Failure rows must be monotonic so a replaced patient is never reinstated and verify stays reproducible
 - [Phase 06]: 06-17: download_status finds the latest run via a CLI-written run_start event (additive in EVENTS); fetch --dry-run uses a null log and writes nothing; prune is move-only with quarantine.json and validates all moves before performing any — The 06-02 log has no run marker; the must_haves require a dry run that writes nothing; a prune refusal must move nothing. Real data/raw holds two Phase 4 spike slides that a real prune --apply would quarantine; run the dry run first at 06-21
+- [Phase 06]: 06-16: GDC DR46 (tag 8.5.0) frozen with no drift; 792-row frame (425 LUAD / 367 LUSC), 39 institutions / 28 dual-class; user signed off 10-exclude/7-keep annotation rules and merges with OICR/Ottawa kept separate — User replied 'Approve, accept current (Recommended)' then 'approve'; counts equal RESEARCH expectations; no code change
 
 ### Pending Todos
 
@@ -200,9 +202,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-17-PLAN.md
+**Stopped at:** Completed 06-16-PLAN.md
 
-Last session: 2026-10-14T11:38:49.230Z
+Last session: 2026-10-14T17:05:13.328Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
