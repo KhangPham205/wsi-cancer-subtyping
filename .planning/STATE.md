@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-11-PLAN.md
-last_updated: "2026-10-12T16:40:05.447Z"
-last_activity: 2026-10-12
-last_activity_desc: Phase 06 execution started
-state_head: fa5e79b4358a267e4ef199270afcd59ed6c5eddd
+stopped_at: Completed 06-12-PLAN.md
+last_updated: "2026-10-14T10:16:31.117Z"
+last_activity: 2026-10-14
+last_activity_desc: Phase 06 execution resumed at 06-12
+state_head: 450d26f3e9f7f0c4a5c8073fa761d2e66aec0908
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 32
+  completed_plans: 33
   percent: 13
 ---
 
@@ -31,11 +31,11 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 12 of 22
+Plan: 13 of 22
 Status: Ready to execute
-Last activity: 2026-10-12 — Phase 06 execution started
+Last activity: 2026-10-14 — Phase 06 execution resumed at 06-12 (11/22 plans done)
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 not started. Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (11/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
@@ -87,6 +87,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P03 | 9 min | 3 tasks | 2 files |
 | Phase 06 P10 | 20 min | 3 tasks | 2 files |
 | Phase 06 P11 | 26 min | 3 tasks | 3 files |
+| Phase 06 P12 | 12 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -152,6 +153,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-11: render_outputs returns RenderedOutputs (dict subclass remembering its RenderContext); write_outputs/verify_outputs take optional ctx= so the synthetic/canonical-layout guard cannot be skipped; RenderContext.freeze is FrozenMetadata — The synthetic marker lives in gdc_status.json, not in freeze_v1.json; the guard must run inside write_outputs for every CLI (06-13, 06-14, 06-17, 06-19)
 - [Phase 06]: 06-11: summary_v1.json parameters has exactly config/requested_policy/applied_policy/input_sha256; freeze_v1.json must be byte-canonical (input_sha256 uses its canonical sha); read_headers_v1 returns {gdc_file_id: record} and raises E_HEADERS_MISSING; headers_v1_bytes drops probed_at; PyYAML imported lazily so cohort_io stays in the stdlib-only import test — Contract read by 06-13 verify, 06-15 qc failures, 06-18 checkpoint and 06-19 QcConfig; D-31 dataset key set kept exact (release date only in label_source and freeze_v1.json)
 - [Phase 06]: 06-11: verify_outputs never opens a checksum entry outside the cohort root, repo or YAML/sums directories (reports 'entry outside the cohort layout'); forced re-freeze deletes the old freeze_v1.json first — T-06-30 hardening: a doctored SHA256SUMS.v1 cannot make verify hash arbitrary files and a half-rewritten snapshot never loads
+- [Phase 06]: 06-12: contact-sheet pages/tiles are 1-based; manual_review.csv is created with an exclusive open and never written by tools; unreviewed() iterates selected slides so a missing or stale index never lowers the count; dev partition = split != test; class-exclusive warnings from the all partition — Blinded review (D-44), human-owned file (D-46), honest finalize count (D-48), consistent with selection.py partitions (D-45)
 
 ### Pending Todos
 
@@ -187,9 +189,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-11-PLAN.md
+**Stopped at:** Completed 06-12-PLAN.md
 
-Last session: 2026-10-12T16:40:05.380Z
+Last session: 2026-10-14T10:16:31.055Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
