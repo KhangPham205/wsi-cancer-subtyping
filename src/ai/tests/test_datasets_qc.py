@@ -24,6 +24,7 @@ from PIL import Image
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.datasets.download import SIDECAR_NAME
 from wsi_ai.datasets.slide_qc import (
+    CONFOUNDER_ATTRIBUTES,
     MANUAL_REVIEW_COLUMNS,
     SLIDES_QC_COLUMNS,
     TILE_PX,
@@ -33,6 +34,9 @@ from wsi_ai.datasets.slide_qc import (
     QcRow,
     apply_manual_review,
     caption_for,
+    confounder_tables,
+    confounders_json_bytes,
+    confounders_markdown,
     contact_sheet_index_bytes,
     contact_sheet_order,
     ensure_manual_review_template,
@@ -662,3 +666,97 @@ def test_unreviewed_missing_or_stale_index(tmp_path: Path) -> None:
     path = tmp_path / "contact_sheet_index.csv"
     path.write_bytes(contact_sheet_index_bytes(pages))
     assert read_contact_sheet_index(path) == {sid: (1, tile) for tile, sid in pages[0].entries}
+
+
+# --------------------------------------------------------------------------- confounders (06-12 Task 3)
+def _confounder_records(n_exclusive: int = 6) -> list[QcRecord]:
+    """``n_exclusive`` LUSC-only 20x records plus mixed 40x records over two scanners, dev and test."""
+    records: list[QcRecord] = []
+    counter = 0
+
+    def add(label: str, mag: str, split: str, scanner: str = "SS1", **extra: object) -> None:
+        nonlocal counter
+        counter += 1
+        records.append(
+            _synthetic_record(
+                f"TCGA-XX-{counter:04d}",
+                _sid(counter),
+                class_label=label,
+                mag_class=mag,
+                split=split,
+                scanner_id=scanner,
+                compression="JPEG",
+                scan_year=2012,
+                vendor="aperio",
+                appmag_mpp_mismatch=False,
+                mirax_converted=False,
+                **extra,
+            )
+        )
+
+    for _ in range(n_exclusive):
+        add("LUSC", "20x", "train")
+    for i in range(4):
+        add("LUAD", "40x", "train" if i < 3 else "test")
+        add("LUSC", "40x", "val" if i < 3 else "test", scanner="SS2")
+    add("LUAD", "40x", "test", qc_status="fail", qc_reason="X_QC_TISSUE", qc_detail="below_min_tissue_patches")
+    return records
+
+
+def test_confounder_tables_and_class_exclusive_warning() -> None:
+    tables = confounder_tables(_confounder_records())
+    assert set(tables) >= {"all", "dev", "test", "warnings"}
+    assert set(tables["all"]) == set(CONFOUNDER_ATTRIBUTES)
+    assert tables["all"]["mag_class"] == {"20x": {"LUAD": 0, "LUSC": 6}, "40x": {"LUAD": 5, "LUSC": 4}}
+    assert tables["dev"]["mag_class"] == {"20x": {"LUAD": 0, "LUSC": 6}, "40x": {"LUAD": 3, "LUSC": 3}}
+    assert tables["test"]["mag_class"] == {"40x": {"LUAD": 2, "LUSC": 1}}
+    assert tables["all"]["scanner_id"] == {"SS1": {"LUAD": 5, "LUSC": 6}, "SS2": {"LUAD": 0, "LUSC": 4}}
+    assert tables["all"]["appmag_mpp_mismatch"] == {"false": {"LUAD": 5, "LUSC": 10}}
+    assert {"kind": "class_exclusive_level", "attribute": "mag_class", "level": "20x", "class": "LUSC", "n": 6} in (
+        tables["warnings"]
+    )
+    # SS2 (n = 4, one class) is below the threshold; nothing else is class-exclusive here
+    assert [w for w in tables["warnings"] if w["attribute"] == "scanner_id"] == []
+    assert all(w["kind"] == "class_exclusive_level" for w in tables["warnings"])
+    # a 4-record exclusive level gives no warning
+    small = confounder_tables(_confounder_records(n_exclusive=4))
+    assert [w for w in small["warnings"] if w["attribute"] == "mag_class"] == []
+    # QC failures are counted too, flagged by their qc_status
+    assert tables["qc_outcome"]["all"]["LUAD"] == {"pass": 4, "fail": 1}
+
+
+def test_confounder_levels_sorted_and_unknown_rendered() -> None:
+    records = [
+        _synthetic_record(f"TCGA-XX-{i:04d}", _sid(i), class_label="LUAD", scan_year=year, scanner_id=None)
+        for i, year in enumerate((2014, None, 2009))
+    ]
+    tables = confounder_tables(records)
+    assert list(tables["all"]["scan_year"]) == ["2009", "2014", "unknown"]
+    assert tables["all"]["scanner_id"] == {"unknown": {"LUAD": 3, "LUSC": 0}}
+
+
+def test_confounders_markdown_and_json() -> None:
+    tables = confounder_tables(_confounder_records())
+    data = confounders_json_bytes(tables)
+    assert data.endswith(b"\n") and json.loads(data) == tables
+    assert data == confounders_json_bytes(json.loads(data))  # canonical: key order does not matter
+    summary = {"mag_class_by_class": {"20x": {"LUAD": 3, "LUSC": 9}, "40x": {"LUAD": 30, "LUSC": 20}}, "errors": {"timeout": 2}}
+    text = confounders_markdown(tables, header_summary=summary)
+    for partition in ("all", "dev", "test"):
+        for attribute in CONFOUNDER_ATTRIBUTES:
+            assert f"### {partition}: {attribute}" in text
+    assert "mag_class_by_class" in text and "timeout" in text
+    assert "class_exclusive_level" in text
+    assert "p-value" not in text.lower() and "p value" not in text.lower()
+    assert "TCGA-" not in text
+    assert "mag_class_by_class" not in confounders_markdown(tables)
+
+
+def test_confounders_are_empty_for_no_records() -> None:
+    """edge DATA-05 empty: zero records give zero-count tables and no warnings."""
+    tables = confounder_tables([])
+    assert tables["warnings"] == []
+    for partition in ("all", "dev", "test"):
+        assert tables[partition] == {attribute: {} for attribute in CONFOUNDER_ATTRIBUTES}
+    assert json.loads(confounders_json_bytes(tables))["warnings"] == []
+    assert "class_exclusive_level" not in confounders_markdown(tables)
