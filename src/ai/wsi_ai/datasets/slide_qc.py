@@ -12,8 +12,17 @@ reads, so the header stage and QC cannot disagree (D-30, D-41).  All thresholds 
 identical for both classes: ``class_label``, ``site_id``, ``split`` and ``fold`` are copied from the
 input row into the record for the CSV and are never read by a decision (exclusion-bias guard).
 
-Out of scope here: pen-ink and marker filtering (CONTEXT backlog) and the manual contact-sheet
-review, whose ``X_QC_MANUAL`` code is applied by the QC CLI, not by this library.
+Blinded manual review (D-44, D-46, D-48).  :func:`render_contact_sheets` shows 30 thumbnails per
+page in ``slide_id`` order with captions that carry no class, barcode or site.  ``qc/manual_review.csv``
+is **human-owned**: :func:`ensure_manual_review_template` creates it only when it is missing and no
+function here ever writes, reorders or edits it.  A selected slide that has no row yet (a reserve
+replacement shown later) is listed in the tool-owned ``qc/manual_review_missing.csv``
+(:func:`manual_review_missing_bytes`), and the reviewer copies rows over by hand.  A ``fail`` decision
+becomes ``X_QC_MANUAL`` (:func:`apply_manual_review`).  :func:`unreviewed` iterates the *selected*
+slides, never the contact-sheet index, so a missing or stale index (a run without ``--contact-sheet``,
+replacements not yet shown) can never lower the count below the number of undecided slides.
+
+Out of scope here: pen-ink and marker filtering (CONTEXT backlog).
 
 Privacy (D-57, RESEARCH C6): the record carries parsed scanner facts only.  ``qc_detail`` and the
 error fields hold short codes or exception *class names* -- never a path, a file name, an exception
@@ -22,11 +31,12 @@ message or any text of the Aperio description (``Filename``, ``Title``, ``User``
 
 from __future__ import annotations
 
+import csv
 import io
 import math
 import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +61,7 @@ from wsi_ai.imaging.patch_extraction import (
 )
 from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
 from wsi_ai.imaging.tissue_detection import TissueDetectionConfig, detect_tissue, read_thumbnail
+from wsi_ai.slide_identity import is_valid_slide_id
 
 #: D-43 column order of ``qc/slides_qc.csv`` (also the field order of :class:`QcRecord`).
 SLIDES_QC_COLUMNS = (
@@ -593,3 +604,135 @@ def ensure_manual_review_template(path: Path, pages: Iterable[ContactSheetPage])
         handle.flush()
         os.fsync(handle.fileno())
     return True
+
+
+# --------------------------------------------------------------------------- manual review (D-44, D-46, D-48)
+#: The decisions a reviewer may enter; an empty decision means "not decided yet".
+MANUAL_DECISIONS = ("pass", "fail", "")
+#: ``qc_detail`` of a manual failure: a short code, never the reviewer's text (D-57).
+DETAIL_MANUAL = "manual_review"
+
+#: ``slide_id -> (decision, detail)`` as read from ``qc/manual_review.csv``.
+ManualReview = Mapping[str, tuple[str, str]]
+#: ``slide_id -> (page, tile)`` as read from ``qc/contact_sheet_index.csv``.
+ContactSheetIndex = Mapping[str, tuple[int, int]]
+
+
+def _open_rows(path: Path) -> tuple[list[str], list[tuple[int, list[str]]]] | None:
+    """``(header, [(line_number, cells)])`` of a CSV, or None when the file is missing.
+
+    UTF-8 with an optional BOM (spreadsheets add one); blank lines are skipped; header names are
+    stripped and lower-cased.  Errors name no content.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("line 1: the file is not valid UTF-8") from exc
+    reader = csv.reader(io.StringIO(text, newline=""))
+    header = [cell.strip().lower() for cell in next(reader, [])]
+    rows = [(reader.line_num, row) for row in reader if any(cell.strip() for cell in row)]
+    return header, rows
+
+
+def read_manual_review(path: Path) -> dict[str, tuple[str, str]]:
+    """``slide_id -> (decision, detail)`` from ``qc/manual_review.csv``; a missing file gives ``{}``.
+
+    Decisions are ``pass``, ``fail`` or empty (case-insensitive, whitespace stripped); a slide id must
+    satisfy ``is_valid_slide_id`` and appear once.  Any bad row raises ``ValueError`` naming the line
+    number only.  The file is only read, never written (D-46).
+    """
+    opened = _open_rows(path)
+    if opened is None:
+        return {}
+    header, rows = opened
+    if "slide_id" not in header or "decision" not in header:
+        raise ValueError("line 1: the header needs slide_id and decision columns")
+    col = {name: header.index(name) for name in ("slide_id", "decision", "detail") if name in header}
+
+    def cell(row: list[str], name: str) -> str:
+        position = col.get(name)
+        return row[position].strip() if position is not None and position < len(row) else ""
+
+    review: dict[str, tuple[str, str]] = {}
+    for line, row in rows:
+        slide_id = cell(row, "slide_id")
+        decision = cell(row, "decision").lower()
+        if not is_valid_slide_id(slide_id):
+            raise ValueError(f"line {line}: not a valid slide_id")
+        if decision not in MANUAL_DECISIONS:
+            raise ValueError(f"line {line}: decision must be pass, fail or empty")
+        if slide_id in review:
+            raise ValueError(f"line {line}: slide_id appears more than once")
+        review[slide_id] = (decision, cell(row, "detail"))
+    return review
+
+
+def apply_manual_review(records: Iterable[QcRecord], review: ManualReview) -> list[QcRecord]:
+    """Records with every manual ``fail`` on a still-passing slide turned into ``X_QC_MANUAL`` (D-46).
+
+    An earlier automatic failure keeps its own code; ``qc_detail`` is the short code ``manual_review``
+    and the reviewer's free text stays in ``manual_review.csv`` (and later in ``qc_failures.csv``),
+    never in ``slides_qc.csv``.  Input records are not mutated and the order is kept.
+    """
+    out: list[QcRecord] = []
+    for record in records:
+        decision = review.get(record.slide_id, ("", ""))[0]
+        if decision == "fail" and record.qc_status == "pass":
+            record = replace(record, qc_status="fail", qc_reason=Reason.X_QC_MANUAL.value, qc_detail=DETAIL_MANUAL)
+        out.append(record)
+    return out
+
+
+def read_contact_sheet_index(path: Path) -> dict[str, tuple[int, int]]:
+    """``slide_id -> (page, tile)`` from ``qc/contact_sheet_index.csv``; a missing file gives ``{}`` (D-48)."""
+    opened = _open_rows(path)
+    if opened is None:
+        return {}
+    header, rows = opened
+    if not set(_CONTACT_SHEET_INDEX_COLUMNS) <= set(header):
+        raise ValueError("line 1: the header needs page, tile and slide_id columns")
+    position = {name: header.index(name) for name in _CONTACT_SHEET_INDEX_COLUMNS}
+    index: dict[str, tuple[int, int]] = {}
+    for line, row in rows:
+        try:
+            page, tile = (int(row[position[name]].strip()) for name in ("page", "tile"))
+            slide_id = row[position["slide_id"]].strip()
+        except (ValueError, IndexError) as exc:
+            raise ValueError(f"line {line}: page and tile must be integers") from exc
+        if not is_valid_slide_id(slide_id):
+            raise ValueError(f"line {line}: not a valid slide_id")
+        index[slide_id] = (page, tile)
+    return index
+
+
+def manual_review_missing_bytes(selected_slide_ids: Iterable[str], review: ManualReview, index: ContactSheetIndex) -> bytes:
+    """Tool-owned ``qc/manual_review_missing.csv``: one empty-decision row per selected slide without a review row.
+
+    Same columns as ``manual_review.csv``, sorted by ``slide_id``; ``page``/``tile`` come from the
+    current *index* and are blank when the slide is not indexed.  A row here is never a decision (the
+    reviewer copies it into ``manual_review.csv`` by hand), and ``manual_review.csv`` is not touched.
+    """
+    rows = []
+    for slide_id in sorted(set(selected_slide_ids)):
+        if slide_id in review:
+            continue
+        page, tile = index.get(slide_id, (None, None))
+        rows.append([slide_id, page, tile, "", ""])
+    return csv_bytes(MANUAL_REVIEW_COLUMNS, rows)
+
+
+def unreviewed(review: ManualReview, selected_slide_ids: Iterable[str], index: ContactSheetIndex) -> int:
+    """Selected slides not yet reviewed: absent from *index* or without a ``pass``/``fail`` decision (D-48).
+
+    Iterates *selected_slide_ids*, never *index*: a missing or stale index (no ``--contact-sheet`` run,
+    replacements not yet shown) therefore counts every unshown slide as unreviewed, and a decision for
+    a slide that is no longer selected is ignored.
+    """
+    return sum(
+        1
+        for slide_id in set(selected_slide_ids)
+        if slide_id not in index or review.get(slide_id, ("", ""))[0] not in ("pass", "fail")
+    )
