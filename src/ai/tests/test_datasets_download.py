@@ -1025,3 +1025,254 @@ def test_successful_run_writes_no_failures_csv(tmp_path: Path) -> None:
     with FakeGdc(cohort) as server, _client(server) as client:
         download.run_downloads(client, tasks, env.slides_root, **_run_kwargs(env))
     assert not env.log_path.with_name("download_failures.csv").exists()
+
+
+# ================================================================== 06-17: selection tasks, status, prune
+def _selection_row(index: int = 1, **overrides) -> dict[str, str]:
+    task = _manual_task(index, 1000 + index)
+    row = {
+        "patient_id": task.patient_id,
+        "gdc_file_id": task.gdc_file_id,
+        "file_name": task.file_name,
+        "md5sum": "a" * 32,
+        "file_size": str(task.size),
+    }
+    row.update(overrides)
+    return row
+
+
+def test_tasks_from_selection_validates_identity() -> None:
+    tasks = download.tasks_from_selection([_selection_row(1), _selection_row(2)])
+    assert [t.gdc_file_id for t in tasks] == [_manual_task(1, 0).gdc_file_id, _manual_task(2, 0).gdc_file_id]
+    assert tasks[0] == DownloadTask(_manual_task(1, 0).gdc_file_id, "SYNTH-1.svs", "a" * 32, 1001, "pat1")
+
+    for bad in ({"file_name": "../x.svs"}, {"gdc_file_id": "NOT-A-UUID"}):
+        with pytest.raises(SelectionError) as unsafe:
+            download.tasks_from_selection([_selection_row(1, **bad)])
+        assert unsafe.value.code == "E_UNSAFE_NAME"
+        assert "x.svs" not in str(unsafe.value)
+
+    for bad in ({"md5sum": "xyz"}, {"file_size": "-3"}, {"file_size": "many"}, {"patient_id": ""}):
+        with pytest.raises(SelectionError) as inconsistent:
+            download.tasks_from_selection([_selection_row(1, **bad)])
+        assert inconsistent.value.code == "E_METADATA_INCONSISTENT"
+    with pytest.raises(SelectionError) as repeated:
+        download.tasks_from_selection([_selection_row(1), _selection_row(1)])
+    assert repeated.value.code == "E_METADATA_INCONSISTENT"
+
+
+def _status_env(tmp_path: Path) -> tuple[_Env, list[DownloadTask]]:
+    env = _Env(tmp_path)
+    tasks = [
+        _manual_task(1, 3000),  # verified: right-size final + matching sidecar
+        _manual_task(2, 2_000_000_000),  # partial: a 500-byte .part
+        _manual_task(3, 1_000_000_000),  # missing
+        _manual_task(4, 4_000_000_000),  # missing and failed
+    ]
+    _place_final(env, tasks[0], b"x" * 3000)
+    _write_sidecar(env, tasks[0], md5="0" * 32)
+    part = _final(env, tasks[1]).with_name(tasks[1].file_name + ".part")
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"y" * 500)
+    return env, tasks
+
+
+def _write_failures(path: Path, *failed: DownloadTask) -> None:
+    lines = [",".join(download.FAILURES_COLUMNS)]
+    lines += [f"{t.gdc_file_id},{t.patient_id},X_QC_UNAVAILABLE,,not found" for t in failed]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_download_status_counts_and_eta(tmp_path: Path) -> None:
+    """DATA-04 precision edge: eta_h = bytes_remaining / (rate * 1e6) / 3600 to 2 decimals, decimal MB."""
+    env, tasks = _status_env(tmp_path)
+    failures = tmp_path / "logs" / "download_failures.csv"
+    _write_failures(failures, tasks[3], tasks[0])  # the verified task's old failure no longer counts
+    stamp = ["2000-01-01T00:00:00Z"]
+    log = DownloadLog(env.log_path, clock=lambda: stamp[0])
+    # an older run (verified 2 MB in 4 s: 0.5 MB/s) ...
+    log.write("run_start", None)
+    log.write("start", tasks[0].gdc_file_id, attempt=0)
+    log.write("verified", tasks[0].gdc_file_id, attempt=1, bytes=2_000_000, elapsed_s=4.0)
+    # ... and the latest run: two files verified in 20 s of wall time, per-stream 0.6 and 0.2 MB/s
+    stamp[0] = "2000-01-02T01:00:00Z"
+    log.write("run_start", None)
+    log.write("start", tasks[0].gdc_file_id, attempt=0)
+    log.write("start", tasks[2].gdc_file_id, attempt=0)
+    stamp[0] = "2000-01-02T01:00:10Z"
+    log.write("verified", tasks[0].gdc_file_id, attempt=1, bytes=3_000_000, elapsed_s=5.0)
+    stamp[0] = "2000-01-02T01:00:20Z"
+    log.write("verified", tasks[2].gdc_file_id, attempt=1, bytes=1_000_000, elapsed_s=5.0)
+
+    status = download.download_status(env.slides_root, tasks, log_path=env.log_path, failures_csv=failures)
+
+    assert status == {
+        "selected": 4,
+        "verified": 1,
+        "partial": 1,
+        "missing": 2,
+        "failed": 1,
+        "bytes_verified": 3000,
+        "bytes_remaining": 1_999_999_500 + 1_000_000_000 + 4_000_000_000,
+        "mean_mb_s": 0.433,  # (0.5 + 0.6 + 0.2) / 3
+        "aggregate_mb_s": 0.2,  # 4 MB over 20 s
+        "eta_h": 9.72,  # 6_999_999_500 / 0.2e6 / 3600
+    }
+    assert json.dumps(status).count(tasks[0].file_name) == 0
+
+
+def test_download_status_eta_falls_back_to_mean_then_none(tmp_path: Path) -> None:
+    env, tasks = _status_env(tmp_path)
+    failures = tmp_path / "logs" / "no_failures.csv"  # absent: no failures
+    # no log at all: nothing is measured
+    none = download.download_status(env.slides_root, tasks, log_path=env.log_path, failures_csv=failures)
+    assert none["mean_mb_s"] is None and none["aggregate_mb_s"] is None and none["eta_h"] is None
+    assert none["failed"] == 0
+
+    # one second-resolution timestamp for start and verified: no wall time, so the mean per-stream rate is used
+    log = DownloadLog(env.log_path, clock=lambda: FIXED_TS)
+    log.write("start", tasks[0].gdc_file_id, attempt=0)
+    log.write("verified", tasks[0].gdc_file_id, attempt=1, bytes=3_000_000, elapsed_s=5.0)
+    status = download.download_status(env.slides_root, tasks, log_path=env.log_path, failures_csv=failures)
+    assert status["aggregate_mb_s"] is None and status["mean_mb_s"] == 0.6
+    assert status["eta_h"] == round(status["bytes_remaining"] / 0.6e6 / 3600, 2)
+
+    # a damaged log line is skipped, not fatal
+    with open(env.log_path, "ab") as handle:
+        handle.write(b"{not json\n")
+    again = download.download_status(env.slides_root, tasks, log_path=env.log_path, failures_csv=failures)
+    assert again["mean_mb_s"] == 0.6
+
+
+def test_status_empty_selection(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    status = download.download_status(
+        env.slides_root, [], log_path=env.log_path, failures_csv=tmp_path / "download_failures.csv"
+    )
+    assert status == {
+        "selected": 0,
+        "verified": 0,
+        "partial": 0,
+        "missing": 0,
+        "failed": 0,
+        "bytes_verified": 0,
+        "bytes_remaining": 0,
+        "mean_mb_s": None,
+        "aggregate_mb_s": None,
+        "eta_h": None,
+    }
+    assert not env.slides_root.exists()  # status never creates anything
+
+
+def _uuid(index: int) -> str:
+    return f"{index:08x}-0000-4000-8000-000000000000"
+
+
+def _stray_slide(slides_root: Path, file_id: str, *, with_part: bool = False) -> Path:
+    directory = slides_root / file_id
+    directory.mkdir(parents=True)
+    (directory / "SYNTH-slide.svs").write_bytes(b"slide " + file_id.encode())
+    (directory / ".verified.json").write_text(json.dumps({"gdc_file_id": file_id}), encoding="utf-8")
+    if with_part:
+        (directory / "SYNTH-other.svs.part").write_bytes(b"partial")
+    return directory
+
+
+def _tree_files(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_prune_quarantines_with_suffix_and_never_deletes(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    slides_root = data / "tcga_nsclc" / "slides"
+    quarantine_root = data / "tcga_nsclc" / "quarantine"
+    keep, stray_a, stray_b = _uuid(1), _uuid(2), _uuid(3)
+    _stray_slide(slides_root, keep)
+    _stray_slide(slides_root, stray_a)
+    _stray_slide(slides_root, stray_b, with_part=True)
+    before = _tree_files(data)
+
+    plan = download.plan_prune(slides_root, quarantine_root, {keep})
+    assert [m.gdc_file_id for m in plan.moves] == [stray_a, stray_b]  # sorted, the selected slide stays
+    assert plan.skipped == ()
+    assert _tree_files(data) == before  # planning (the dry run) changes nothing
+
+    moved = download.apply_prune(plan, source_selection_sha256="ab" * 32)
+
+    assert moved == [stray_a, stray_b]
+    assert (slides_root / keep / "SYNTH-slide.svs").is_file()
+    for file_id in (stray_a, stray_b):
+        assert not (slides_root / file_id).exists()
+        target = quarantine_root / file_id
+        assert (target / "SYNTH-slide.svs.quarantined").read_bytes() == before[f"tcga_nsclc/slides/{file_id}/SYNTH-slide.svs"]
+        assert not (target / "SYNTH-slide.svs").exists()
+        assert (target / ".verified.json").read_bytes() == before[f"tcga_nsclc/slides/{file_id}/.verified.json"]
+        record = json.loads((target / "quarantine.json").read_text("utf-8"))
+        assert record == {
+            "gdc_file_id": file_id,
+            "reason": "not_in_selection",
+            "source_selection_sha256": "ab" * 32,
+        }  # no timestamp
+    assert (quarantine_root / stray_b / "SYNTH-other.svs.part").read_bytes() == b"partial"
+
+    # nothing was deleted: every earlier file's bytes still exist (the slide renamed) and the only new files are the
+    # two quarantine records (the file count rises by exactly the number of moves)
+    after = _tree_files(data)
+    records = [after[f"tcga_nsclc/quarantine/{i}/quarantine.json"] for i in moved]
+    assert len(after) == len(before) + len(moved)
+    assert sorted(after.values()) == sorted([*before.values(), *records])
+
+
+def test_prune_skips_non_uuid_dirs_and_symlinks(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    slides_root = data / "tcga_nsclc" / "slides"
+    quarantine_root = data / "tcga_nsclc" / "quarantine"
+    slides_root.mkdir(parents=True)
+    (slides_root / "notes").mkdir()
+    (slides_root / "notes" / "todo.txt").write_text("keep me")
+    upper = _uuid(7).upper()
+    _stray_slide(slides_root, upper)
+    outside = _stray_slide(tmp_path / "elsewhere", _uuid(8))
+    (slides_root / _uuid(8)).symlink_to(outside, target_is_directory=True)
+    (slides_root / "readme.txt").write_text("not a directory")
+    before = _tree_files(tmp_path)
+
+    plan = download.plan_prune(slides_root, quarantine_root, set())
+
+    assert plan.moves == ()
+    assert {(s.name, s.reason) for s in plan.skipped} == {
+        ("notes", "not_a_uuid"),
+        (upper, "not_a_uuid"),
+        (_uuid(8), "symlink"),
+        ("readme.txt", "not_a_uuid"),
+    }
+    assert download.apply_prune(plan, source_selection_sha256="0" * 64) == []
+    assert _tree_files(tmp_path) == before
+    assert (slides_root / _uuid(8)).is_symlink() and not quarantine_root.exists()
+
+
+def test_apply_prune_refuses_existing_destination_and_swapped_symlink(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    slides_root = data / "tcga_nsclc" / "slides"
+    quarantine_root = data / "tcga_nsclc" / "quarantine"
+    first, second = _uuid(1), _uuid(2)
+    _stray_slide(slides_root, first)
+    (quarantine_root / first).mkdir(parents=True)  # an earlier quarantine of the same id
+    plan = download.plan_prune(slides_root, quarantine_root, set())
+    with pytest.raises(UnsafePathError):
+        download.apply_prune(plan, source_selection_sha256="0" * 64)
+    assert (slides_root / first / "SYNTH-slide.svs").is_file()  # untouched
+
+    elsewhere = _stray_slide(tmp_path / "elsewhere", second)
+    real = _stray_slide(slides_root, second)
+    plan = download.plan_prune(slides_root, quarantine_root, {first})
+    assert [m.gdc_file_id for m in plan.moves] == [second]
+    # between planning and applying, the directory is swapped for a symlink: the move is refused
+    for child in list(real.iterdir()):
+        child.unlink()
+    real.rmdir()
+    real.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(UnsafePathError):
+        download.apply_prune(plan, source_selection_sha256="0" * 64)
+    assert (elsewhere / "SYNTH-slide.svs").is_file() and not (quarantine_root / second).exists()
