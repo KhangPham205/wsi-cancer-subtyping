@@ -22,6 +22,11 @@ becomes ``X_QC_MANUAL`` (:func:`apply_manual_review`).  :func:`unreviewed` itera
 slides, never the contact-sheet index, so a missing or stale index (a run without ``--contact-sheet``,
 replacements not yet shown) can never lower the count below the number of undecided slides.
 
+Confounders (D-45).  :func:`confounder_tables` counts class x {scanner, magnification, compression,
+scan year, vendor, flags} over every QC record (failing slides included, so QC losses by class stay
+visible) for all, dev and test.  The counts are descriptive only and a ``class_exclusive_level``
+warning flags a level with n >= 5 that occurs in one class only.
+
 Out of scope here: pen-ink and marker filtering (CONTEXT backlog).
 
 Privacy (D-57, RESEARCH C6): the record carries parsed scanner facts only.  ``qc_detail`` and the
@@ -44,7 +49,7 @@ import numpy as np
 import openslide
 from PIL import Image, ImageDraw, ImageFont
 
-from wsi_ai.datasets.cohort_io import csv_bytes, ensure_within
+from wsi_ai.datasets.cohort_io import canonical_json_bytes, csv_bytes, ensure_within
 from wsi_ai.datasets.download import SIDECAR_NAME, read_sidecar
 from wsi_ai.datasets.gdc import md5_file
 from wsi_ai.datasets.tcga_nsclc import PATCH_DEFINITION, Reason, SelectionConfig
@@ -736,3 +741,147 @@ def unreviewed(review: ManualReview, selected_slide_ids: Iterable[str], index: C
         for slide_id in set(selected_slide_ids)
         if slide_id not in index or review.get(slide_id, ("", ""))[0] not in ("pass", "fail")
     )
+
+
+# --------------------------------------------------------------------------- confounders (D-45)
+#: The batch attributes tabulated by class (D-45), in report order.
+CONFOUNDER_ATTRIBUTES = (
+    "scanner_id",
+    "mag_class",
+    "compression",
+    "scan_year",
+    "vendor",
+    "appmag_mpp_mismatch",
+    "mirax_converted",
+)
+#: A level at least this large that occurs in one class only raises ``class_exclusive_level``.
+CLASS_EXCLUSIVE_MIN_N = 5
+_PARTITIONS = ("all", "dev", "test")
+_BASE_CLASSES = ("LUAD", "LUSC")
+
+
+def _level(value: object) -> str:
+    """The table label of an attribute value: ``unknown`` for None, ``true``/``false`` for flags."""
+    if value is None:
+        return "unknown"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _in_partition(record: QcRecord, partition: str) -> bool:
+    if partition == "all":
+        return True
+    return (record.split == "test") == (partition == "test")
+
+
+def confounder_tables(records: Iterable[QcRecord]) -> dict[str, Any]:
+    """Descriptive class x attribute counts for ``all``, ``dev`` (split != test) and ``test`` (D-45).
+
+    ``{partition: {attribute: {level: {class: n}}}, "qc_outcome": {partition: {class: {"pass": n, "fail": n}}},
+    "warnings": [...]}``; levels are sorted text (``unknown`` for None) and every level lists every
+    class.  There are no p-values.  A warning ``{"kind": "class_exclusive_level", "attribute", "level",
+    "class", "n"}`` is raised on the ``all`` partition for each level with ``n >= 5`` occurring in one
+    class only.  QC failures are counted like passes; ``qc_outcome`` shows the pass/fail split.
+    """
+    items = list(records)
+    classes = sorted({r.class_label for r in items} | set(_BASE_CLASSES)) if items else []
+    tables: dict[str, Any] = {}
+    outcome: dict[str, Any] = {}
+    for partition in _PARTITIONS:
+        members = [r for r in items if _in_partition(r, partition)]
+        attributes: dict[str, dict[str, dict[str, int]]] = {}
+        for attribute in CONFOUNDER_ATTRIBUTES:
+            counts: dict[str, dict[str, int]] = {}
+            for record in members:
+                row = counts.setdefault(_level(getattr(record, attribute)), dict.fromkeys(classes, 0))
+                row[record.class_label] += 1
+            attributes[attribute] = {level: counts[level] for level in sorted(counts)}
+        tables[partition] = attributes
+        outcome[partition] = (
+            {
+                label: {
+                    status: sum(1 for r in members if r.class_label == label and r.qc_status == status)
+                    for status in ("pass", "fail")
+                }
+                for label in classes
+            }
+            if members
+            else {}
+        )
+    warnings = []
+    for attribute in CONFOUNDER_ATTRIBUTES:
+        for level, row in tables["all"][attribute].items():
+            present = [label for label in classes if row[label] > 0]
+            total = sum(row.values())
+            if len(present) == 1 and total >= CLASS_EXCLUSIVE_MIN_N:
+                warnings.append(
+                    {"kind": "class_exclusive_level", "attribute": attribute, "level": level, "class": present[0], "n": total}
+                )
+    tables["qc_outcome"] = outcome
+    tables["warnings"] = warnings
+    return tables
+
+
+def confounders_json_bytes(tables: Mapping[str, Any]) -> bytes:
+    """``qc/confounders_v1.json``: the tables as canonical JSON bytes (sorted keys, no timestamps)."""
+    return canonical_json_bytes(tables)
+
+
+def _md_cell(value: object) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def _md_table(first: str, columns: Sequence[str], rows: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    if not rows:
+        return ["_no records_", ""]
+    lines = [
+        "| " + " | ".join([first, *columns, "total"]) + " |",
+        "|" + "---|" * (len(columns) + 2),
+    ]
+    for level, row in rows.items():
+        counts = [row.get(column, 0) for column in columns]
+        total = sum(c for c in counts if isinstance(c, int))
+        lines.append("| " + " | ".join(_md_cell(v) for v in [level, *counts, total]) + " |")
+    return [*lines, ""]
+
+
+def _md_header_summary(summary: Mapping[str, Any]) -> list[str]:
+    lines = ["## Header summary (frame, D-18)", ""]
+    for name, table in summary.items():
+        lines += [f"### {name}", ""]
+        if isinstance(table, Mapping) and table and all(isinstance(v, Mapping) for v in table.values()):
+            columns = sorted({str(k) for row in table.values() for k in row})
+            lines += _md_table("level", columns, {str(k): v for k, v in table.items()})
+        elif isinstance(table, Mapping):
+            lines += ["| key | value |", "|---|---|", *(f"| {_md_cell(k)} | {_md_cell(v)} |" for k, v in table.items()), ""]
+        else:
+            lines += [_md_cell(table), ""]
+    return lines
+
+
+def confounders_markdown(tables: Mapping[str, Any], header_summary: Mapping[str, Any] | None = None) -> str:
+    """``qc/confounders_v1.md``: the same tables as readable markdown, plus the D-18 header-summary tables when given."""
+    lines = ["# QC confounders", "", "Descriptive counts of QC records by class; no inference is made from them.", ""]
+    warnings = tables.get("warnings", [])
+    lines += ["## Warnings", ""]
+    if warnings:
+        lines += [
+            f"- `{w['kind']}`: {w['attribute']} = {w['level']} occurs in {w['class']} only (n = {w['n']})" for w in warnings
+        ]
+    else:
+        lines += ["None."]
+    lines.append("")
+    for partition in _PARTITIONS:
+        lines += [f"## Partition: {partition}", ""]
+        for attribute in CONFOUNDER_ATTRIBUTES:
+            rows = tables.get(partition, {}).get(attribute, {})
+            columns = sorted({label for row in rows.values() for label in row})
+            lines += [f"### {partition}: {attribute}", "", *_md_table("level", columns, rows)]
+    lines += ["## QC outcome by class", ""]
+    for partition in _PARTITIONS:
+        rows = tables.get("qc_outcome", {}).get(partition, {})
+        lines += [f"### {partition}: qc_status", "", *_md_table("class", ["pass", "fail"], rows)]
+    if header_summary:
+        lines += _md_header_summary(header_summary)
+    return "\n".join(lines).rstrip("\n") + "\n"
