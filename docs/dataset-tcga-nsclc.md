@@ -9,7 +9,8 @@
 
 ## Overview and honesty level
 
-**Cohort tooling: IMPLEMENTED + SYNTHETIC-TESTED. No classification performance exists yet.** This cohort is data
+**Cohort tooling: IMPLEMENTED + SYNTHETIC-TESTED; cohort acquisition REAL-VERIFIED (150 of 150 slides downloaded,
+MD5-verified and QC-complete). No classification performance exists yet.** This cohort is data
 only: nothing in this document, in the committed task config or in any checksum says how well any model separates
 LUAD from LUSC. The requirement DATA-06 (acknowledgement, redaction, citation) is **Partial** at the end of Phase 6:
 the README, this runbook and the generated task config carry the exact texts, while the "About data" screen is owned
@@ -25,12 +26,16 @@ the real data):
 | Remote header probe | `probe_headers.py run` / `finalize` | done, 792 of 792 slides probed ok (R) |
 | Draw the cohort | `build_selection.py draw` | done, 75 LUAD + 75 LUSC, verified byte for byte (R) |
 | Pilot download (2 slides) | `download.py fetch --limit 2` | done, 2 of 2 verified, throughput measured (R, plan 06-21) |
-| Full download | `download.py fetch` | **pending** (plan 06-21) |
-| Slide QC, blinded manual review, replacements | `qc_slides.py` | **pending** (plan 06-22) |
-| Final verification | `qc_slides.py finalize`, `build_selection.py verify` | **pending** (plan 06-22) |
+| Full download | `download.py fetch` | done, 150 of 150 verified against the frozen MD5 (R, plan 06-21) |
+| Quarantine of unselected slides | `download.py prune --apply` | done, moves only; `slides/` holds exactly the 150 selected slides (R) |
+| Slide QC, blinded manual review, replacements | `qc_slides.py`, `build_selection.py draw --qc-failures` | done, 150 of 150 QC-passed after one manual-review failure was replaced from the reserve (R, plans 06-21, 06-22) |
+| Final verification | `qc_slides.py finalize`, `build_selection.py verify` | done, `qc_final_v1.json` status `complete` (unreviewed 0, pending replacements 0), `verify` exit 0 (R, plan 06-22) |
+| Phase 7 preparation of the final 150 slides | `experiments/prepare_features.py` | done, 150 ok, 0 failed, so no failure was reported back to the cohort (R, plan 07-01) |
 
-Measured counts of the full download and the QC result are written into this runbook by plan 06-22; until then the
-only downloaded-slide count below is the 2-slide pilot, and nothing states a QC-passed slide count.
+Final state (plan 06-22): 150 selected, 150 downloaded and verified, 150 QC-passed, `qc_final_v1.json` complete. The
+cohort id is `dataset.cohort_id` in the committed task YAML `experiments/configs/tcga_nsclc_luad_lusc.yaml` (read it
+from there; this document does not copy it, because a replacement changes it). The Phase 7 runbook that trains on this
+cohort is `experiments/README.md`, section "TCGA-NSCLC V0 runbook (Phase 7)".
 
 ## Cohort definition and label rule
 
@@ -56,15 +61,20 @@ only downloaded-slide count below is the 2-slide pilot, and nothing states a QC-
 - **Test and folds (D-24, D-25).** The test set is whole institutions (never a patient-level split): 15 LUAD + 15
   LUSC. The development part carries a `fold` column that is CV repeat 0 only (5 folds, whole sites per fold);
   Phase 7 generates repeats 1 and 2 itself.
-- **The real v1 draw (06-18).** Cohort id `coh_992be6e06681e0e7`: 150 patients (75 LUAD + 75 LUSC, 75 pairs) at 28
+- **The real v1 draw (06-18) and its one replacement (06-22).** 150 patients (75 LUAD + 75 LUSC, 75 pairs) at 28
   sites. Per-site pair counts run from 1 to 4 (International Genomics Consortium has 4 by design: the cap bounds the
   initial allocation and the top-up pass adds one pair). Partitions (LUAD / LUSC): train 48 / 48, val 12 / 12, test
   15 / 15 (development 60 / 60). Folds 0 to 4 each hold 12 / 12 (24 patients) on 4, 4, 5, 5 and 5 sites. The test set
   is 5 whole institutions: Asterand, Fox Chase Cancer Center, Johns Hopkins, Ontario Institute for Cancer Research and
-  Thoraxklinik at University Hospital Heidelberg. Reserve: 44 LUAD / 43 LUSC. LUAD equals LUSC at 28 of 28 sites.
-  Selected bytes: 122,241,299,697 (about 122.24 GB; the planning estimate was about 127 GB). The draw warned that 25
-  (unit, class) reserve slots are empty (fewer spare patients than requested), so some failed slides cannot be
+  Thoraxklinik at University Hospital Heidelberg. LUAD equals LUSC at 28 of 28 sites. The draw warned that 25
+  (unit, class) reserve slots are empty (fewer spare patients than requested), so some failed slides could not be
   replaced inside their own site and magnification unit; the replacement rule then drops a partner (`X_BALANCE_DROP`).
+  The blinded manual review failed one slide (heavy pen marks over the tissue); `draw --qc-failures` replaced it by the
+  next unused reserve patient of the same site, magnification and class (one reserve slot used, no partner dropped),
+  which changed the cohort id and the checksums, and the final cohort was re-verified. After the replacement the
+  reserve holds 43 LUAD / 43 LUSC and the selected bytes are 122,377,446,765 (about 122.38 GB; the first draw had
+  122,241,299,697, and the planning estimate was about 127 GB). The partitions, the folds and the five test
+  institutions did not change.
 
 ## Reason codes
 
@@ -130,7 +140,8 @@ one identifier-free JSON object on stdout (counts and absolute directories); a f
 `{"error": <code>, "message": ...}` on stderr. Everything after the freeze is offline except `probe_headers.py run`
 and `download.py fetch`.
 
-Steps 1 to 5 are done for the real cohort; steps 6 to 14 are the procedure for plans 06-21 and 06-22.
+Every step is done for the real cohort (steps 1 to 5 in plans 06-16 and 06-18, steps 6 to 14 in plans 06-21 and 06-22).
+The list stays as the procedure for a rerun and for another cohort; on the final cohort nothing needs to be run again.
 
 1. **Freeze the metadata** (network, about 3 MB; once). Refuses a data release other than the expected one unless you
    pass `--accept-release`; refuses to overwrite a snapshot without `--force`.
@@ -162,15 +173,18 @@ Steps 1 to 5 are done for the real cohort; steps 6 to 14 are the procedure for p
    ```
    Other flags: `--cohort-size {150,100}`, `--mag-policy {auto,balance,40x_only}`, `--keep-metastasis-mimic`,
    `--min-tissue-patches N` (QC tissue minimum recorded in the configuration, default 50, keep it),
-   `--qc-failures` (step 11). **Do not redraw once downloads start**: a redraw selects different slides and, after
-   Phase 7 pins the dataset hash, invalidates its split.
+   `--qc-failures` (step 11). **Do not redraw any more**: a redraw selects different slides, and Phase 7 has pinned this
+   cohort (the dataset and label shas in the extraction registry, the frozen protocol and the frozen CV split), so a
+   redraw invalidates all of them.
 6. **Verify** (offline). Re-renders everything in memory from the frozen metadata, the headers, the recorded
    configuration and, when the summary records one, `qc/qc_failures.csv`; byte-compares every output with the files on
    disk and the checksum files. Exit 3 `E_NOT_REPRODUCIBLE` on any difference.
    ```bash
    "$PY" "$REPO/experiments/datasets/tcga_nsclc/build_selection.py" verify
    ```
-7. **Pilot download** (network, about 1.5 GB, plan 06-21). `--dry-run` writes nothing and lists what would be fetched.
+7. **Pilot download** (network, about 1.5 GB, plan 06-21). `--dry-run` writes nothing and prints counts and `slide_id`
+   values only: `planned` (the number of slides to fetch), `planned_slide_ids` (their sorted `slide_id` list) and
+   `planned_bytes`; it never prints a GDC file id.
    ```bash
    "$PY" "$REPO/experiments/datasets/tcga_nsclc/download.py" fetch --dry-run
    "$PY" "$REPO/experiments/datasets/tcga_nsclc/download.py" fetch --limit 2
@@ -212,7 +226,8 @@ Steps 1 to 5 are done for the real cohort; steps 6 to 14 are the procedure for p
     `--qc-failures` accepts only `qc/qc_failures.csv` (relative to the cohort root, or its absolute path). The loop is:
     fetch, qc run, draw `--qc-failures`, fetch, qc run `--only-new`, and so on until nothing new fails.
 12. **Prune, dry run first.** Moves slide directories that are not in the current selection to `quarantine/`; a dry run
-    unless `--apply`. Nothing is ever deleted. After `--apply`, restart the backend so its registry drops the pruned
+    unless `--apply`. It prints `planned` and `moved` as integer counts, no GDC file ids; the per-directory record
+    (which directory moved where) stays only in the git-ignored `quarantine/quarantine.json`. Nothing is ever deleted. After `--apply`, restart the backend so its registry drops the pruned
     slides. See the warning below about the two Phase 4 spike slides.
     ```bash
     "$PY" "$REPO/experiments/datasets/tcga_nsclc/download.py" prune
@@ -292,6 +307,11 @@ frozen manifest. Decimal MB per second, one host, one session:
 - **Slides already on disk.** The two Phase 4 spike slides that were in `slides/` are in no selection, so the downloader
   neither adopted nor re-fetched them; an already-verified slide that is selected is adopted or skipped rather than
   downloaded again. They stay in place until `prune --apply` quarantines them after the full download.
+- **Full download (REAL-VERIFIED, plan 06-21).** The user-run `download.py fetch` at `--concurrency 3` ended with 150 of 150
+  slides verified (122,241,299,697 B for the first draw; the one replacement slide, 668,605,473 B, was fetched later by
+  the 06-22 loop), 0 missing, 0 partial, 0 failed. The measured aggregate rate was 4.185 MB/s and the mean per-file rate
+  1.552 MB/s (decimal MB per second, one host), above the pilot's 2.828 MB/s at 2 streams. Every `.verified.json` md5
+  equals the frozen selection md5 for 150 of 150 slides.
 - **Disk.** The disk guard requires the missing bytes plus a 10 percent margin before the run and before each file:
   about 134.5 GB free for the full set (122.24 GB x 1.10), more for replacements and for quarantined slides, and it
   exits 2 `E_DISK_SPACE` otherwise. The guard counts only this cohort; check the volume yourself.
@@ -314,9 +334,10 @@ pooled out-of-fold predictions (N = 120) with bootstrap intervals and say that i
 - **`WSI_DATA_DIR`.** Leave it unset (the default is `<repo>/data/raw`) or set it to that absolute path. A relative value
   is refused (exit 2). The canonical task YAML and checksum file are written only for the canonical layout; synthetic
   cohorts are refused there (`E_SYNTHETIC_GUARD`).
-- **Prune and the Phase 4 spike slides.** `data/raw/tcga_nsclc/slides/` currently holds two real slide directories from the
-  Phase 4 spike. They are in no selection, so `download.py prune --apply` would quarantine them (moved, never deleted).
-  Always run `prune` without `--apply` first, read the listed moves and decide.
+- **Prune and the Phase 4 spike slides.** The two real slide directories from the Phase 4 spike were in no selection, so
+  `download.py prune --apply` moved them to `quarantine/` (moved, never deleted) in plan 06-21, and the one slide replaced
+  in plan 06-22 followed. `slides/` now holds exactly the 150 selected slides and `quarantine/` three. For any later prune
+  run it without `--apply` first, read the planned count and decide.
 - **Restoring a quarantined slide** is manual: rename `<file_name>.quarantined` back to `<file_name>` and move the directory
   `quarantine/<gdc_file_id>/` back below `slides/`, then restart the backend. Prune only moves directories whose name is a
   GDC file id and that are not symlinks, and it validates every move before performing any.
@@ -327,7 +348,8 @@ pooled out-of-fold predictions (N = 120) with bootstrap intervals and say that i
   `mpp_out_of_tolerance` to `X_QC_MPP_RANGE`, `candidate_cap_reached` to `X_QC_GRID_CAP`, `too_few_patches` to
   `X_QC_TISSUE`. Engineering failures (`slide_id_mismatch`, `cuda_out_of_memory`, `feature_cache_error`,
   `internal_error`, `manifest_error`) and `slide_missing` are refused with `E_NOT_REPLACEABLE`: fix and rerun, or run
-  `download.py fetch`, never replace. `qc/manual_review.csv` is human-owned: no tool and no phase appends to it.
+  `download.py fetch`, never replace. `qc/manual_review.csv` is human-owned: no tool and no phase appends to it. The Phase 7 full preparation of the final
+  150 slides reported 150 ok and 0 failed, so no intake was needed.
 - **Privacy (D-57).** TCGA barcodes, GDC UUIDs and slide file names exist only under `data/raw/tcga_nsclc/` (the label CSV,
   the manifests, `qc/headers*.jsonl` whose records keep `gdc_file_id`, the QC and log files, the slide and quarantine
   directories) and in memory. CLI output, the committed YAML and checksums, docs and API bodies use counts, `slide_id`

@@ -4,16 +4,13 @@ All scripts import the shared `wsi_ai` package (installed in the backend venv
 with `pip install -e "src/ai[ml,dev]"`). There is no duplicated preprocessing,
 encoder, or model code here.
 
-> **Status (2026-09-23): real supervised training is BLOCKED** — the repository
-> has no genuinely labeled dataset. The pipeline is implemented and tested end
-> to end on clearly synthetic fixtures (`tests/`), which proves the software
-> works but says nothing about classification performance.
-
-> **TCGA-NSCLC cohort (Phase 6):** the v1.0 cohort (LUAD vs LUSC, 150 patients) is
-> defined and verified, but its slides are not downloaded or quality-checked yet, so
-> training on it is still blocked and no classification performance exists. The real-data
-> steps below are generated for this cohort; follow the runbook
-> [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md).
+> **Status.** The Phase 3 engineering pipeline and the Phase 7 baseline machinery (batch preparation, frozen
+> site-preserved 5x3 cross-validation, pilot G, refit, registration with a model card) are implemented and tested on
+> clearly synthetic fixtures (`tests/`), which proves the software works but says nothing about classification
+> performance. The real cohort is TCGA-NSCLC (LUAD vs LUSC, 150 patients, downloaded and QC-complete, see
+> [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md)). The real V0 cross-validation, the refit and the
+> registration are run by the "TCGA-NSCLC V0 runbook" below. A cross-validation figure is a model-selection estimate
+> on the development set, never a test result: the held-out test set stays locked until Phase 16.
 
 ## Layout
 
@@ -22,13 +19,19 @@ encoder, or model code here.
 | `configs/task_template.yaml` | Template task contract (placeholders only) |
 | `configs/train_abmil.yaml` | ABMIL training configuration (documents every optional key) |
 | `configs/train_paper_defaults.yaml` | Paper-default training recipe merged by `training_defaults` |
-| `configs/eval_protocol.yaml` | Pre-registration template (`status: template`; frozen in Phase 7), hashed into every run manifest |
+| `configs/eval_protocol.yaml` | Pre-registered evaluation protocol: frozen v1 in Phase 7 (`status: frozen`); the pilot-G amendment (v2) is the only permitted change; hashed into every run manifest |
+| `configs/tcga_nsclc_v0_cv.yaml` | V0 cross-validation config (the split file and its sha pin, the training recipe; no learning rate) |
+| `configs/tcga_nsclc_shared_hparams.yaml` | Written by `run_cv.py --record-pilot-g`: the shared learning rate derived from protocol v2 |
 | `datasets/tcga_nsclc/` | TCGA-NSCLC cohort CLIs: `build_selection.py` (freeze, frame, draw, verify), `probe_headers.py`, `download.py` (fetch, status, prune), `qc_slides.py` (run, add-failure, finalize); runbook: [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) |
-| `prepare_features.py` | Phase 2 manifests + Phase 3 feature caches for every labeled slide |
+| `prepare_features.py` | Batch preparation (Phase 7): Phase 2 manifests + Phase 3 feature caches for every labeled slide, a coded report row per slide, `--preflight`, `--pilot`, `--worker-trial-of`, `--extractions-out` |
+| `freeze_cv_split.py` | Freeze the site-preserved 5x3 CV split once (`cv_split_v1.json`), `--verify` byte comparison |
+| `run_cv.py` | V0 cross-validation, pilot G (`--pilot-g`, `--record-pilot-g`), `--preflight`, `--check-protocol`, `--resume` |
+| `analyze_cv.py` | Idempotent CPU-only analysis of a completed CV run (summary, calibration, bias files, `REPORT.md`) |
+| `refit_model.py` | Refit V0 on the whole development set and write the calibrated checkpoint |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
-| `register_model.py` | Validate and promote a checkpoint into the trusted registry |
+| `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card |
 | `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, and the RUN-01 live check (`gpu_lease_live_check.py`) |
-| `benchmarks/*.json` | Spike results (`spike-result/1.0`), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
+| `benchmarks/*.json` | Spike results (`spike-result/1.0`) and the real 10-slide preparation measurement (`tcga_resnet_pilot.json`, `bench-tcga-prepare/1.0`, role labels `pilot_01` to `pilot_10` only), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
 | `spikes/` | Phase 4 feasibility spikes and the torch-free `spikelib.py` (see `spikes/README.md`) |
 | `runs/` | Run outputs (git-ignored) |
 
@@ -37,7 +40,8 @@ encoder, or model code here.
 **For the TCGA-NSCLC cohort, steps 1 to 4 are generated, not written by hand.** Run the cohort steps of
 [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) (freeze, probe, draw, download, QC, replacements,
 finalize). They produce the label CSV under `data/raw/tcga_nsclc/labels/` and the task config
-`configs/tcga_nsclc_luad_lusc.yaml` with the exact acknowledgement; then continue at step 5 with that task config.
+`configs/tcga_nsclc_luad_lusc.yaml` with the exact acknowledgement; then follow the
+[TCGA-NSCLC V0 runbook](#tcga-nsclc-v0-runbook-phase-7) below instead of steps 5 to 8.
 Slide-property failures found while preparing features go back to the cohort with
 `qc_slides.py add-failure` (see the runbook), never by editing the review file. The steps below stay valid for any
 other genuinely labeled dataset.
@@ -83,6 +87,161 @@ other genuinely labeled dataset.
    ```
    It then appears in `GET /api/models` and the AI Analysis panel.
 
+## TCGA-NSCLC V0 runbook (Phase 7)
+
+The V0 baseline is ABMIL on `resnet50_trunc_imagenet` features (an ImageNet engineering encoder, not a pathology
+foundation model) for LUAD vs LUSC on the TCGA-NSCLC cohort. The steps below run in this order; each one
+needs the output of the one before it. Set the shell variables once and run every command **from the repository
+root**:
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"; cd "$REPO"
+```
+
+Ground rules:
+
+- **Main checkout only.** The real data under `data/` is git-ignored and therefore absent from a worktree.
+- **One GPU job at a time.** Every GPU step holds the machine-wide lease (`gpu_busy` is exit 5, never a CPU
+  fallback). Run no test suite, build or other GPU consumer while a GPU step is running.
+- **Paths.** Every CLI takes its directories from `WSI_*` (absolute only) or the repository root
+  (`python -m wsi_ai.runtime.paths --json` prints them); the working directory never matters, and a relative
+  command-line argument resolves against the repository root.
+- **Exit codes** are the one shared table in [`docs/DEV_GUIDE.md`](../docs/DEV_GUIDE.md) (0 to 8). Stdout carries
+  counts, `slide_id` and `patient_key` only, never a barcode, a GDC id or a slide file name.
+- **Held-out test set: locked.** No script in this runbook reads, trains on or evaluates the 30 test-institution
+  slides. **There are no predictions on test-institution slides until Phase 16 (D-04, D-36).** The app check at the
+  end uses the first development slide of the pinned registry.
+- **Honest labels.** A cross-validation number is a "model-selection estimate (site-preserved 5x3 CV on the
+  development set)". It is not a test result and not a statement about diagnosis.
+
+**A. Prepare the features** (`prepare_features.py`; flags shared by all three runs: `--target-mpp 0.5
+--mpp-tolerance 0.05 --output-size 256 --min-patches 50 --device cuda`; the report must stay inside
+`experiments/runs/`):
+
+```bash
+# 1. Read-only preflight: task config, label sha, QC status, slides present, weights, patch definition, GPU lock
+"$PY" experiments/prepare_features.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-patches 50 --partition all --device cuda --preflight
+
+# 2. Pilot: 5 + 5 development slides, class balanced and spread over magnifications, compressions and sites;
+#    writes the committed role-labelled measurement JSON (pilot_01 to pilot_10, no slide ids)
+"$PY" experiments/prepare_features.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-patches 50 --device cuda --pilot 10 \
+  --num-workers 2 --batch-size 32 --precision auto \
+  --report experiments/runs/tcga_nsclc_prepare_resnet_pilot_v1/prepare_report.json \
+  --benchmark-out experiments/benchmarks/tcga_resnet_pilot.json
+
+# 3. Worker trial, only when the pilot says worker_trial_recommended (median read-wait share above 0.10):
+#    the two slowest pilot slides again with 4 workers in an EMPTY processed dir. Do NOT pass --report, --pilot,
+#    --slide-ids or --limit (exit 2). It rewrites the pilot benchmark with the adopted worker count. Delete the
+#    trial directory afterwards.
+"$PY" experiments/prepare_features.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-patches 50 --device cuda \
+  --num-workers 4 --batch-size 32 --precision auto --processed-dir data/cache/pilot_workers_trial \
+  --worker-trial-of experiments/runs/tcga_nsclc_prepare_resnet_pilot_v1/prepare_report.json \
+  --benchmark-out experiments/benchmarks/tcga_resnet_pilot.json
+rm -r data/cache/pilot_workers_trial
+
+# 4. Full cohort (150 slides, one lease): --num-workers is the adopted value from step 3 (else 2)
+"$PY" experiments/prepare_features.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-patches 50 --partition all --device cuda \
+  --num-workers 4 --report experiments/runs/tcga_nsclc_prepare_resnet_v1/prepare_report.json \
+  --extractions-out data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json
+```
+
+The full run exits 0 only when every slide is ok; only then is `cohort_extractions_v1.json` (the per-slide
+extraction pins, git-ignored under the splits directory) written. Exit 1 means at least one slide failed: the
+report lists a failure code per slide (`slide_unreadable`, `no_mpp`, `mpp_out_of_tolerance`, `too_few_patches`,
+`candidate_cap_reached`, `slide_missing`, `slide_id_mismatch`, `cuda_out_of_memory`, `feature_cache_error`,
+`manifest_error`, `internal_error`). Slide-property failures go back to the cohort with `qc_slides.py add-failure`
+(runbook: `docs/dataset-tcga-nsclc.md`), engineering failures are fixed and rerun; never edit
+`manual_review.csv`. The output of an identical rerun is idempotent (existing caches are reused).
+
+**B. Pre-register the protocol (user commits, one-way).** Three commits are made by the user (or by the executor
+after an explicit approval); the CV run refuses a real cohort unless these files are tracked and git-clean:
+
+```bash
+# 5. Freeze the protocol in place (v1). Refuses anything that is not the shipped template. Review the diff, commit.
+"$PY" -c 'from wsi_ai.evaluation.protocol import write_frozen_v1; from wsi_ai.tasks.task_config import load_task_config; print(write_frozen_v1("experiments/configs/eval_protocol.yaml", task=load_task_config("experiments/configs/tcga_nsclc_luad_lusc.yaml"), training_defaults_path="experiments/configs/train_paper_defaults.yaml"))'
+git add experiments/configs/eval_protocol.yaml && git commit -m "pre-register(07): freeze eval_protocol v1"     # commit 1
+
+# 6. Freeze the split ONCE (refuses to overwrite: exit 3), then byte-verify it
+"$PY" experiments/freeze_cv_split.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --protocol experiments/configs/eval_protocol.yaml \
+  --extractions data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --out data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
+"$PY" experiments/freeze_cv_split.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --protocol experiments/configs/eval_protocol.yaml \
+  --extractions data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --out data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json --verify
+
+# 7. Pin the split file sha (first 64 hex of data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json.sha256) as
+#    cv.split_sha256 in experiments/configs/tcga_nsclc_v0_cv.yaml (only that value changes), then commit.
+git add experiments/configs/tcga_nsclc_v0_cv.yaml && git commit -m "pre-register(07): pin cv_split_v1 sha in the V0 config"   # commit 2
+
+# 8. Checks (read-only, no CUDA): every line must PASS; test_lock prints access_count=0
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --check-protocol
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --preflight --pilot-g
+```
+
+The split file is `cv-split/1.0`: the 120 development slides in 15 outer folds (5 folds x 3 repeats; repeat 0 from
+the CSV `fold` column, repeats 1 and 2 generated with seeds 1338 and 1339), inner early-stopping splits, one refit
+split, the 30 test-institution slides, and one pinned extraction per slide. The held-out lock is keyed by the
+content hash of the test slide ids, not by the split file.
+
+**C. Pilot G and amendment v2 (the learning rate).**
+
+```bash
+# 9. Pilot G: V0 x lr grid {1e-4, 5e-4} x repeat 0 x every fold, in one GPU session (10 fits). The CLI prints the
+#    run id (run_id) on stdout; the run kind is pilot_g_v0, never a performance estimate.
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --pilot-g
+
+# 10. Record the pre-registered choice as protocol v2 plus the derived shared-hparams file. It prints
+#     check_amendment == [] and both shas. Review, then commit BOTH files together.
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --record-pilot-g experiments/runs/<pilot run id>
+git add experiments/configs/eval_protocol.yaml experiments/configs/tcga_nsclc_shared_hparams.yaml \
+  && git commit -m "pre-register(07): amendment v2 - pilot-G learning rate + shared hparams"   # commit 3
+```
+
+The learning rate is chosen only by the pre-registered rule (`protocol.select_learning_rate`: highest mean fold
+ROC-AUC, a tie within 0.005 goes to the lower rate). The CV score of V0 is then slightly optimistic because the
+rate was chosen on repeat 0 of the same development folds; `REPORT.md` of a v2 run says so.
+
+**D. Cross-validation, analysis, refit, registration.**
+
+```bash
+# 11. CV mode preflight, then the run (15 units in one GPU session; a complete run calls analyze_cv in process).
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --preflight
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml
+#     An interrupted run continues with: ... --resume experiments/runs/<cv run id>
+
+# 12. Analysis (idempotent, CPU only; rerun after a failed analysis or to change nothing but the report)
+"$PY" experiments/analyze_cv.py --run experiments/runs/<cv run id> --qc-csv data/raw/tcga_nsclc/qc/slides_qc.csv
+
+# 13. Refit on the whole development set with the CV temperature (calibrated checkpoint contract 1.1)
+"$PY" experiments/refit_model.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --cv-run experiments/runs/<cv run id>
+
+# 14. Register with the model card bound to the weights sha. A CV mean ROC-AUC above 0.95 exits 8 until a written
+#     shortcut review is passed with --shortcut-review-note "<text>".
+"$PY" experiments/register_model.py \
+  --checkpoint experiments/runs/<refit run id>/checkpoint/tcga_nsclc_v0_abmil_resnet50trunc_v1 \
+  --cv-run experiments/runs/<cv run id> --refit-run experiments/runs/<refit run id>
+
+# 15. Real-data check of the app path: the first development slide, cached features, the registered model
+cd src/backend && "$PY" -m pytest tests/test_phase7_real_tcga.py -rs
+```
+
+What a completed CV run contains (all git-ignored under `experiments/runs/<cv run id>/`): per-unit reports,
+checkpoints and out-of-fold rows (`patient_key` only), `cv/summary.json` (mean, SD and the corrected repeated-CV 95 %
+interval per metric, pooled out-of-fold values with a patient-cluster bootstrap), `cv/reproducibility.json` (repeat 0
+against the pilot's chosen-rate arm), `calibration/` (the pooled temperature, cross-fitted reliability),
+`bias/` (site and scanner probes, confounder-only baselines, strata), `REPORT.md` and `run_manifest.json` (kind
+`cv_v0`). The run directory is scanned at the end: a test-slide id or a barcode anywhere in it is exit 4.
+Registration refuses fold checkpoints and a checkpoint that was not refitted from this CV run (exit 7).
+
+After registering, restart the backend so its registry lists the model; `GET /api/models` then shows the model card
+summary (honesty level, CV estimate, "Held-out test: not yet evaluated").
+
 ## `train_mil.py` configuration keys and flags (Phase 5)
 
 All new keys are optional; a Phase 3 config runs unchanged (its checkpoint is now
@@ -111,9 +270,10 @@ Exit codes (the one table shared by every CLI, `docs/DEV_GUIDE.md`):
 | Code | Meaning |
 |------|---------|
 | 0 | ok, including "real test set locked, not evaluated" |
+| 1 | training diverged (non-finite probabilities; stderr JSON `training_diverged` with the stage) |
 | 2 | usage or config (undocumented `label_source`, run dir outside the runs directory, `--new-test-access` without `--reason`, ...) |
 | 3 | integrity (the run directory already exists, mixed encoder identities) |
-| 4 | held-out test access refused |
+| 4 | held-out test access refused (a cohort dataset with a test split is refused by default; use `run_cv.py`, D-03(d)) |
 | 5 | `gpu_busy` (stderr JSON with a reason) |
 | 6 | missing features (stderr JSON with a count only) |
 

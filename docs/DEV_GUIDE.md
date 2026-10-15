@@ -117,8 +117,8 @@ src/backend/.venv/bin/python -m wsi_ai.runtime.paths --json
 
 ### GPU arbitration
 
-Every GPU consumer (the analysis worker, `prepare_features.py`, `train_mil.py`
-and the feature benchmark) holds one machine-wide lease at `data/jobs/gpu.lock`
+Every GPU consumer (the analysis worker, `prepare_features.py`, `train_mil.py`,
+`run_cv.py`, `refit_model.py` and the feature benchmark) holds one machine-wide lease at `data/jobs/gpu.lock`
 (ADR-34). The order is: lease, unload Ollama models, check free VRAM before CUDA
 initialisation, check again after it. A busy or too-small GPU stops the run with
 `gpu_busy`; it never falls back to the CPU silently.
@@ -129,21 +129,35 @@ src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease unload     # unload eve
 src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease unload --host http://127.0.0.1:11434
 ```
 
-The three GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
+The GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
 `auto`; `off` with a non-CPU device is a configuration error),
 `--lease-wait-s SECONDS` (default 1800), `--ollama-host URL` (loopback only) and
-`--min-free-vram-gib GIB` (default 2.0, and 1.0 for `train_mil.py`).
+`--min-free-vram-gib GIB` (default 2.0, and 1.0 for `train_mil.py`, `run_cv.py` and `refit_model.py`).
 
-Exit codes shared by every CLI in the project:
+Exit codes: **the one table shared by every CLI of Phases 5 to 9 and 16** (the Phase 5 and Phase 6 CLIs, the
+Phase 7 batch, cross-validation, refit and registration CLIs, and the later ablation and held-out CLIs; XR-12). No
+number is reused with another meaning. A CLI uses only the rows that apply to it (the cohort CLIs of Phase 6 never
+use 4 to 8; `register_model.py` is the only user of 7 and 8):
 
 | Code | Meaning |
 |------|---------|
 | 0 | ok |
-| 2 | usage or configuration error |
-| 3 | integrity problem (for example the run directory already exists) |
-| 4 | held-out test access refused |
-| 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`) |
-| 6 | missing or misaligned features (stderr JSON with a count, never ids or paths) |
+| 1 | at least one batch item failed: a `prepare_features.py` slide, or a diverged training unit (`run_cv.py`, `refit_model.py`, `train_mil.py`; stderr JSON `training_diverged`). Rerunning resumes or retries; nothing is silently skipped |
+| 2 | usage, configuration, protocol or preflight error (including a relative `WSI_*` value) |
+| 3 | integrity problem: split, protocol or registry sha mismatch, leakage, a failed amendment check, refusal to overwrite (for example the run directory already exists) |
+| 4 | held-out test access refused, or a test id or identifier leaked into a run directory |
+| 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`), in GPU-using CLIs only |
+| 6 | missing or misaligned features, including an extraction-pin mismatch (stderr JSON with a count, never ids or paths) |
+| 7 | model card invalid or registration inputs missing (`register_model.py` only) |
+| 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py` only) |
+
+Codes 5 and 6 never fall back to the CPU: a busy GPU is `gpu_busy`, and features that do not exist or do not match
+their pin are `missing_features`, never recomputed silently and never trained on a CPU instead. Code 5 is
+distinct from 6 in every CLI (XR-12). Phase 16's earlier 75 and its "5 = missing features" are retired.
+
+**Dev-slide rule (D-04).** Until Phase 16 no script and no app check makes a prediction on a test-institution slide of
+the TCGA-NSCLC cohort. A real-data check of the app path uses the first development slide of the pinned extraction
+registry; the held-out lock (`access_count` 0) is read, never incremented, before Phase 16.
 
 The live check that verified this against a real Ollama model (RUN-01) is
 `experiments/benchmarks/gpu_lease_live_check.py`; see `experiments/README.md`.
@@ -191,7 +205,9 @@ IDs, never filesystem paths (ADR-26).
 
 ## Experiments
 
-See `experiments/README.md` (prepare features → train → register).
+See `experiments/README.md` (prepare features → train → register) and, for the TCGA-NSCLC V0 baseline, its
+"TCGA-NSCLC V0 runbook (Phase 7)": prepare, freeze the protocol and the split, pilot G, cross-validation,
+analysis, refit and registration, every command run from the repository root.
 
 Real data for milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw,
 resumable download, QC, replacements), its operating rules (restart the backend after downloads and after prune,
