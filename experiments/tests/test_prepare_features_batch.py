@@ -429,7 +429,7 @@ def test_preflight_real_cohort_items(tmp_path, capsys, monkeypatch):
     for item in ("label sha", "qc_final_v1.json", "slides present 2/2", "encoder weights", "patch config", "processed dir"):
         assert any(line.startswith("PASS") and item in line for line in out.splitlines()), (item, out)
 
-    code, out, _ = run_main(capsys, [*real[:-4], "--min-patches", "1", "--device", "cuda", "--preflight"])
+    code, out, _ = run_main(capsys, [*real[:-5], "--min-patches", "1", "--device", "cuda", "--preflight"])
     assert code == 2 and any(line.startswith("FAIL") and "patch config" in line for line in out.splitlines())
 
     (qc / "qc_final_v1.json").write_text(json.dumps({"status": "incomplete"}))

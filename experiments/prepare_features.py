@@ -44,8 +44,14 @@ from typing import Any
 from wsi_ai.datasets import cohort_batch
 from wsi_ai.datasets.cohort_io import COHORT_DIR
 from wsi_ai.datasets.tcga_nsclc import PATCH_DEFINITION
+from wsi_ai.evaluation.cv_analysis import scan_run_dir
+from wsi_ai.evaluation.run_manifest import RunManifestError, write_run_manifest
 from wsi_ai.features.encoder import EncoderConfig, load_encoder
-from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID
+from wsi_ai.features.encoder_specs import (
+    DEFAULT_ENCODER_ID,
+    encoder_availability,
+    get_encoder_spec,
+)
 from wsi_ai.features.extractor import FeatureExtractionConfig, extract_features
 from wsi_ai.imaging.patch_extraction import (
     ExtractionResolutionMode,
@@ -68,7 +74,7 @@ from wsi_ai.imaging.tissue_detection import (
 from wsi_ai.privacy import PrivacyLeakError
 from wsi_ai.runtime import paths as runtime_paths
 from wsi_ai.runtime.device import resolve_device
-from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError
+from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError, read_holder
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
     add_gpu_lease_arguments,
@@ -76,9 +82,11 @@ from wsi_ai.runtime.gpu_session import (
     validate_lease_mode,
 )
 from wsi_ai.runtime.paths import (
+    RUN_ID_PATTERN,
     PathConfigError,
     PathLeakError,
     encoder_weights_dir,
+    experiments_runs_dir,
     gpu_lock_path,
     raw_data_dir,
     relative_to_repo,
@@ -193,6 +201,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--precision", default="auto")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--num-workers", type=int, default=2)
+    ap.add_argument("--allow-cpu", action="store_true",
+                    help="accept --device auto resolving to the CPU (otherwise exit 2); --device cpu is always allowed")
+    ap.add_argument("--preflight", action="store_true",
+                    help="print PASS/FAIL lines per item and exit 0 or 2; never initialises CUDA, never writes")
     ap.add_argument("--report", type=Path, default=None, help="write the prepare-report/1.0 JSON here")
     add_gpu_lease_arguments(ap, default_min_free_gib=2.0)
     return ap
@@ -411,7 +423,7 @@ def _report_patch_config(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _load_context(args: argparse.Namespace) -> SimpleNamespace:
+def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> SimpleNamespace:
     try:
         validate_lease_mode(args.gpu_lease, args.device)  # before any CUDA call (R-26)
     except GpuLeaseConfigError as exc:
@@ -438,26 +450,40 @@ def _load_context(args: argparse.Namespace) -> SimpleNamespace:
     except OSError:
         raise CliError(EXIT_CONFIG, "config", "the label table of the task config cannot be read") from None
     real = cohort_batch.is_real_cohort(task)
-    if real:
+    if real and not preflight:  # preflight reports the same mismatch as a FAIL line instead
         _assert_patch_definition(args)
+    run_dir = None if preflight or report_path is None else _run_dir_of(report_path)
     qc_rows: list[dict[str, str]] = []
     qc_path = _resolve(args.qc_csv) if args.qc_csv is not None else None
     if qc_path is None and real:
-        qc_path = raw_data_dir() / COHORT_DIR / "qc" / "slides_qc.csv"
+        qc_path = data_dir / COHORT_DIR / "qc" / "slides_qc.csv"
     if qc_path is not None and (args.qc_csv is not None or qc_path.is_file()):
         qc_rows = _read_qc_rows(qc_path)
     samples = _select_samples(args, dataset)
     return SimpleNamespace(
-        task=task, dataset=dataset, real=real, data_dir=data_dir, processed=processed, weights=weights,
-        report_path=report_path, qc_rows=qc_rows, qc_by_id={r.get("slide_id", ""): r for r in qc_rows},
+        task=task, task_path=task_path, dataset=dataset, real=real, data_dir=data_dir, processed=processed,
+        weights=weights, report_path=report_path, run_dir=run_dir, qc_rows=qc_rows, qc_by_id={r.get("slide_id", ""): r for r in qc_rows},
         samples=samples,
     )
 
 
-def _assert_patch_definition(args: argparse.Namespace) -> None:
-    """For a real cohort the patch definition is the fixed Phase 6/7 one (D-10)."""
+def _run_dir_of(report_path: Path) -> Path | None:
+    """The run directory of a report strictly inside ``experiments_runs_dir()`` (it gets a run manifest), else None."""
+    try:
+        runs = experiments_runs_dir().resolve()
+    except PathConfigError as exc:
+        raise CliError(EXIT_CONFIG, "config", str(exc)) from None
+    parent = report_path.resolve().parent
+    if parent == runs or not parent.is_relative_to(runs):
+        return None
+    if RUN_ID_PATTERN.fullmatch(parent.name) is None:
+        raise CliError(EXIT_CONFIG, "config", "the report directory name is not a valid run id")
+    return parent
+
+
+def _patch_definition_matches(args: argparse.Namespace) -> bool:
     d = PATCH_DEFINITION
-    same = (
+    return (
         args.target_mpp is not None
         and args.target_mpp == d.target_mpp
         and args.output_size == d.patch_px
@@ -465,14 +491,109 @@ def _assert_patch_definition(args: argparse.Namespace) -> None:
         and args.min_tissue_fraction == d.min_tissue_fraction
         and args.max_patches == d.max_patch_count
     )
-    if not same:
+
+
+def _assert_patch_definition(args: argparse.Namespace) -> None:
+    """For a real cohort the patch definition is the fixed Phase 6/7 one (D-10)."""
+    if not _patch_definition_matches(args):
         raise CliError(EXIT_CONFIG, "patch_definition",
                        "the patch configuration of a real cohort must equal tcga_nsclc.PATCH_DEFINITION "
                        "(--target-mpp 0.5 --output-size 256 --mpp-tolerance 0.05 --min-tissue-fraction 0.1 "
                        "--max-patches 100000)")
 
 
+def _writable(path: Path) -> bool:
+    """True iff ``path`` (or its nearest existing ancestor) is writable; nothing is created."""
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    return probe.is_dir() and os.access(probe, os.W_OK | os.X_OK)
+
+
+def _preflight(args: argparse.Namespace) -> int:
+    """One ``PASS|FAIL <item>`` line per check (D-02). Never initialises CUDA, never writes anything."""
+    lines: list[tuple[bool, str]] = []
+
+    def item(ok: bool, text: str) -> None:
+        lines.append((bool(ok), text))
+
+    try:
+        ctx = _load_context(args, preflight=True)
+    except CliError as exc:
+        item(False, f"task config and dataset: {exc}")
+        ctx = None
+    if ctx is not None:
+        task, dataset = ctx.task, ctx.dataset
+        item(True, f"task config: {task.task_id}")
+        item(True, f"dataset load: {len(dataset.samples)} slides")
+        if ctx.real:
+            declared = (task.extra.get("dataset") or {}).get("label_csv_sha256")
+            item(declared == dataset.sha256, "label sha matches task yaml")
+            qc_final = ctx.data_dir / COHORT_DIR / "qc" / "qc_final_v1.json"
+            try:
+                status = json.loads(qc_final.read_text(encoding="utf-8")).get("status")
+            except (OSError, ValueError, AttributeError):
+                status = None
+            item(status == "complete", "qc_final_v1.json status complete")
+        present = sum((ctx.data_dir / s.slide_ref).is_file() for s in ctx.samples)
+        item(present == len(ctx.samples), f"slides present {present}/{len(ctx.samples)} (partition {args.partition})")
+        try:
+            info = encoder_availability(get_encoder_spec(args.encoder_id), ctx.weights)
+            item(bool(info["available"]), f"encoder weights installed ({args.encoder_id})")
+        except (KeyError, ValueError):
+            item(False, f"encoder weights installed ({args.encoder_id}): unknown encoder id")
+        if ctx.real:
+            item(_patch_definition_matches(args) and args.min_patches == 50,
+                 "patch config equals PATCH_DEFINITION and --min-patches 50")
+        item(_writable(ctx.processed), "processed dir writable")
+    lock = gpu_lock_path()
+    default_lock = repo_root() / "data" / "jobs" / "gpu.lock"
+    jobs_env_set = bool(os.environ.get("WSI_JOBS_DIR"))
+    item(jobs_env_set or lock == default_lock, f"gpu_lock: {lock}")
+    holder = read_holder(lock)
+    if holder is None:
+        item(True, "holder: none")
+    else:
+        item(True, f"holder: {holder.holder_kind} {holder.holder_id} pid={holder.pid} purpose={holder.purpose}")
+    for ok, text in lines:
+        print(f"{'PASS' if ok else 'FAIL'} {text}")
+    return EXIT_OK if all(ok for ok, _ in lines) else EXIT_CONFIG
+
+
+def _write_prepare_manifest(ctx: SimpleNamespace, report: dict[str, Any], report_sha: str, session_summary: dict[str, Any]) -> None:
+    """``run_manifest.json`` (kind ``prepare``) beside the report, then the label-free run-dir scan (D-03(e), D-09)."""
+    try:
+        write_run_manifest(
+            ctx.run_dir,
+            run_id=ctx.run_dir.name,
+            kind="prepare",
+            honesty_level="REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED",
+            config_path=ctx.task_path,
+            config_sha256=hashlib.sha256(ctx.task_path.read_bytes()).hexdigest(),
+            data={
+                "task_id": report["task_id"],
+                "dataset_sha256": report["dataset_sha256"],
+                "label_csv_sha256": report["label_csv_sha256"],
+                "cohort_id": report["cohort_id"],
+                "source": "cohort",
+            },
+            gpu_lease=session_summary,
+            extra={"prepare": {
+                "report": relative_to_repo(ctx.report_path), "report_sha256": report_sha,
+                "partition": report["partition"], "ok": report["ok"], "failed": report["failed"],
+            }},
+        )
+    except (RunManifestError, PathLeakError) as exc:
+        raise CliError(EXIT_INTEGRITY, "run_manifest", f"the report was written but its run manifest failed: {exc}") from None
+    scan = scan_run_dir(ctx.run_dir, check_test_ids=False)  # label-free run: barcodes and UUIDs only
+    if not scan["clean"]:
+        raise CliError(EXIT_LEAK, "run_dir_scan",
+                       f"the prepare run directory holds {len(scan['identifier_hits'])} identifier finding(s)")
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.preflight:
+        return _preflight(args)
     ctx = _load_context(args)
     patch_cfg = _build_patch_config(args)
     tissue_cfg = TissueDetectionConfig()
@@ -491,7 +612,13 @@ def _run(args: argparse.Namespace) -> int:
         hold_start = time.perf_counter()
         device = resolve_device(args.device)
         if device.fallback_reason:
-            print(f"NOTE: device=auto fell back to CPU ({device.fallback_reason}); extraction will be slow.")
+            if not args.allow_cpu:  # never a silent CPU fallback (D-06, T-07-32)
+                raise CliError(
+                    EXIT_CONFIG, "cpu_fallback_refused",
+                    f"--device {args.device} resolved to the CPU ({device.fallback_reason}); "
+                    "pass --allow-cpu to accept a slow CPU run or choose --device cpu explicitly",
+                )
+            print(f"NOTE: device={args.device} fell back to CPU ({device.fallback_reason}); extraction will be slow.")
         encoder = load_encoder(EncoderConfig(args.encoder_id, ctx.weights), device)
         for i, sample in enumerate(ctx.samples, start=1):
             row = process_slide(
@@ -540,6 +667,8 @@ def _run(args: argparse.Namespace) -> int:
     report_sha = None
     if ctx.report_path is not None:
         report_sha = hashlib.sha256(_write_json_atomic(ctx.report_path, report)).hexdigest()
+    if ctx.run_dir is not None and report_sha is not None:
+        _write_prepare_manifest(ctx, report, report_sha, summary_session)
     print(f"Done: {report['ok']} ok, {report['failed']} failed in {seconds} s.")
     codes: dict[str, int] = {}
     for r in rows:
