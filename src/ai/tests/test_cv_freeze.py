@@ -6,20 +6,27 @@ refs); nothing here is a performance claim and nothing identifies a TCGA slide o
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from site_cohort_fixtures import build_freeze_inputs
+from site_cohort_fixtures import build_freeze_inputs, phase6_shaped_rows
 from wsi_ai.tasks import cv_freeze
 from wsi_ai.tasks.cv_freeze import (
     EXTRA_KEYS,
+    FrozenSplitConfigError,
+    FrozenSplitIntegrityError,
+    assert_frozen_split,
     build_frozen_split,
+    verify_frozen_split,
 )
 from wsi_ai.tasks.labels import patient_key
 from wsi_ai.tasks.splits import (
+    PATIENT_SENSITIVITY_CV_5X3,
     SITE_CV_5X3,
     RefitSplit,
     cv_split_canonical_bytes,
@@ -145,3 +152,161 @@ def test_split_file_has_patient_keys_not_patient_ids(world):
     expected = {patient_key(world.task_id, by_id[s].patient_id) for s in world.test_ids}
     assert set(keys) == expected
 
+
+
+# --------------------------------------------------------------------------- Task 2: re-assertions, drift, hook
+def _assert(world, split, *, registry=None, expected_folds=15):
+    assert_frozen_split(
+        split, world.dataset, registry if registry is not None else world.registry, expected_folds=expected_folds
+    )
+
+
+def _edit_fold(split, repeat, fold, **changes):
+    folds = tuple(
+        dataclasses.replace(f, **changes) if (f.repeat, f.fold) == (repeat, fold) else f for f in split.folds
+    )
+    return dataclasses.replace(split, folds=folds)
+
+
+def _val_train_swap(world, split, *, label_val, label_train, count):
+    """Swap ``count`` val slides of class ``label_val`` with ``count`` train slides of class ``label_train``
+    in repeat 0 fold 0, picking train slides from sites other than the moved val slides' sites."""
+    by_id = world.dataset.by_slide_id()
+    fold = split.fold(0, 0)
+    out = [s for s in fold.val if by_id[s].class_label == label_val][:count]
+    out_sites = {by_id[s].site_id for s in out}
+    into = [s for s in fold.train if by_id[s].class_label == label_train and by_id[s].site_id not in out_sites][:count]
+    assert len(out) == len(into) == count
+    val = tuple(sorted((set(fold.val) - set(out)) | set(into)))
+    train = tuple(sorted((set(fold.train) - set(into)) | set(out)))
+    return _edit_fold(split, 0, 0, val=val, train=train)
+
+
+def test_assertions_detect_site_leak_test_in_fold_and_imbalance(world):
+    split, _ = _build(world)
+    _assert(world, split)  # the untouched freeze passes every rule
+    by_id = world.dataset.by_slide_id()
+
+    # (1) a site on both sides: swap two same-class slides of different sites between train and val
+    leaked = _val_train_swap(world, split, label_val="LUAD", label_train="LUAD", count=1)
+    with pytest.raises(FrozenSplitIntegrityError, match="site-disjointness"):
+        _assert(world, leaked)
+
+    # (2) a held-out slide inside a fold
+    fold = split.fold(0, 1)
+    contaminated = _edit_fold(split, 0, 1, train=tuple(fold.train) + (world.test_ids[0],))
+    with pytest.raises(FrozenSplitIntegrityError, match="test slides inside a fold"):
+        _assert(world, contaminated)
+
+    # (3) |LUAD - LUSC| = 4 in one val fold (8 vs 4)
+    skewed = _val_train_swap(world, split, label_val="LUSC", label_train="LUAD", count=2)
+    counts = {c: sum(1 for s in skewed.fold(0, 0).val if by_id[s].class_label == c) for c in ("LUAD", "LUSC")}
+    assert abs(counts["LUAD"] - counts["LUSC"]) == 4
+    with pytest.raises(FrozenSplitIntegrityError, match="class balance"):
+        _assert(world, skewed)
+
+    # (4) one fold far above the mean: move a whole site from fold 1's val into fold 0's val (18 vs mean 12)
+    site = min({by_id[s].site_id for s in split.fold(0, 1).val})
+    moved = {s for s in split.fold(0, 1).val if by_id[s].site_id == site}
+    f0, f1 = split.fold(0, 0), split.fold(0, 1)
+    big = _edit_fold(
+        _edit_fold(
+            split, 0, 0,
+            val=tuple(sorted(set(f0.val) | moved)),
+            train=tuple(sorted(set(f0.train) - moved)),
+            inner_val=tuple(sorted(set(f0.inner_val) - moved)),
+        ),
+        0, 1,
+        val=tuple(sorted(set(f1.val) - moved)),
+        train=tuple(sorted(set(f1.train) | moved)),
+    )
+    with pytest.raises(FrozenSplitIntegrityError, match="fold sizes"):
+        _assert(world, big)
+
+    # (5) a slide without a pinned extraction_id
+    pruned = copy.deepcopy(world.registry)
+    pruned["slides"] = pruned["slides"][1:]
+    with pytest.raises(FrozenSplitIntegrityError, match="extraction pin"):
+        _assert(world, split, registry=pruned)
+
+    # the fold count is part of the contract (15 for the real cohort)
+    with pytest.raises(FrozenSplitIntegrityError, match="outer folds"):
+        _assert(world, split, expected_folds=6)
+    # messages carry rule names and counts, never ids
+    try:
+        _assert(world, leaked)
+    except FrozenSplitIntegrityError as exc:
+        assert "slide_" not in str(exc) and "SYNPAT" not in str(exc) and "pat_" not in str(exc)
+
+
+@pytest.mark.parametrize("what", ["seed", "reduced", "grouping"])
+def test_protocol_cv_drift_exit_2(tmp_path, spy, what):
+    """Library level (the CLI maps FrozenSplitConfigError to exit 2): a real cohort cannot drift from R-41."""
+
+    def tweak(data):
+        if what == "seed":  # the whole block is self-consistent, only the seed differs
+            data["cv"]["seed"] = 1338
+            data["cv"]["refit"]["seed"] = 1338
+        elif what == "grouping":
+            data["cv"]["grouping"] = "patient"
+
+    rows = phase6_shaped_rows(n_dev_sites=6, n_folds=3) if what == "reduced" else None
+    world = build_freeze_inputs(tmp_path, rows, synthetic=False, reduced=(what == "reduced"), tweak=tweak)
+    with pytest.raises(FrozenSplitConfigError, match=r"drifted from the frozen configuration"):
+        _build(world)
+    assert spy == []  # refused before any split is built
+    # the same block is allowed for a synthetic fixture (SYNTHETIC-TESTED may use the reduced shape)
+    if what == "reduced":
+        synthetic = build_freeze_inputs(tmp_path / "syn", rows, synthetic=True, reduced=True)
+        split, _ = _build(synthetic)
+        assert len(split.folds) == 6 and len(spy) == 1
+
+
+def test_sensitivity_hook_uses_patient_config_same_test_hash(tmp_path, spy):
+    world = build_freeze_inputs(tmp_path, synthetic=False)  # a real cohort: equality with R-41 is enforced
+    primary, _ = _build(world)
+    patient, extra = _build(world, sensitivity=True)
+    assert len(spy) == 2  # one call per freeze
+    assert spy[0].config == SITE_CV_5X3 and spy[1].config == PATIENT_SENSITIVITY_CV_5X3
+    assert patient.config.grouping == "patient" and patient.config.fold_columns is None
+    assert patient.test_set_sha256 == primary.test_set_sha256 == set_sha256(world.test_ids)
+    assert len(patient.folds) == 15 and set(extra) == set(EXTRA_KEYS)
+    _assert(world, patient)
+
+
+def test_build_refuses_inputs_of_another_cohort(world):
+    other = copy.deepcopy(world.registry)
+    other["dataset_sha256"] = "00" * 32
+    with pytest.raises(FrozenSplitIntegrityError, match="registry dataset_sha256"):
+        build_frozen_split(
+            world.dataset, world.protocol, other,
+            protocol_sha256=world.protocol_sha, extractions_sha256=world.registry_sha,
+        )
+    short = copy.deepcopy(world.registry)
+    short["slides"] = short["slides"][2:]
+    with pytest.raises(FrozenSplitIntegrityError, match="unpinned slide"):
+        build_frozen_split(
+            world.dataset, world.protocol, short,
+            protocol_sha256=world.protocol_sha, extractions_sha256=world.registry_sha,
+        )
+    protocol = {**world.protocol, "label_csv_sha256": "11" * 32}
+    with pytest.raises(FrozenSplitIntegrityError, match="protocol label_csv_sha256"):
+        build_frozen_split(
+            world.dataset, protocol, world.registry,
+            protocol_sha256=world.protocol_sha, extractions_sha256=world.registry_sha,
+        )
+
+
+def test_verify_frozen_split_is_a_byte_comparison(world):
+    split, extra = _build(world)
+    write_cv_split(world.out, split, world.dataset, extra=extra)
+    kwargs = {"protocol_sha256": world.protocol_sha, "extractions_sha256": world.registry_sha}
+    assert verify_frozen_split(world.out, world.dataset, world.protocol, world.registry, **kwargs) is True
+    # a changed provenance sha (another protocol file) rebuilds different bytes
+    other = {"protocol_sha256": "22" * 32, "extractions_sha256": world.registry_sha}
+    assert verify_frozen_split(world.out, world.dataset, world.protocol, world.registry, **other) is False
+    # a structurally valid file with one changed pin is a byte difference, not an exception
+    raw = world.out.read_bytes()
+    index = raw.index(b'"ext_') + 6
+    world.out.write_bytes(raw[:index] + (b"0" if raw[index:index + 1] != b"0" else b"1") + raw[index + 1:])
+    assert verify_frozen_split(world.out, world.dataset, world.protocol, world.registry, **kwargs) is False
