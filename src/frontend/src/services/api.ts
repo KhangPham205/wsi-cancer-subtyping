@@ -295,6 +295,13 @@ export interface ModelInfo {
   patch_extraction?: Record<string, unknown> | null;
   provenance?: string | null;
   created_at?: string | null;
+  // Model-card summary (Phase 7, D-33). Null/absent when the checkpoint has no valid current card.
+  variant?: string | null;
+  honesty_level?: string | null;
+  held_out_test_status?: "not_yet_evaluated" | "evaluated" | null;
+  cv_estimate?: { metric: string; mean: number; ci95: [number, number] | null; label: string } | null;
+  calibration_method?: string | null;
+  scope_statement?: string | null;
 }
 
 export interface JobInfo {
@@ -365,6 +372,22 @@ export interface InferenceResult {
   pipeline_version: string;
   disclaimer: string;
   created_at: string;
+  // Temperature-calibrated output (R-30). Calibrated-ness is decided only by modelConfidence().
+  calibration?: { method: string; temperature: number; source: string } | null;
+  calibrated_class_probabilities?: Record<string, number> | null;
+}
+
+/**
+ * Model confidence of the predicted class and whether it is temperature-calibrated (D-34, R-30).
+ * Mirrors `wsi_ai.inference.results.model_confidence`: calibrated iff `calibrated_class_probabilities`
+ * is present and non-null; otherwise the raw softmax is used (also covers legacy results).
+ * This is the only rule the UI uses to decide calibrated-ness.
+ */
+export function modelConfidence(result: InferenceResult) {
+  const probs = result.calibrated_class_probabilities;
+  const calibrated = probs != null;
+  const value = calibrated ? probs[result.predicted_class] : result.class_probabilities[result.predicted_class];
+  return { value, calibrated };
 }
 
 export interface InferenceStatusResponse {

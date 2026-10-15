@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   fetchAnalysisStatus,
+  modelConfidence,
   startFeatureExtraction,
   startPrediction,
 } from "../../services/api";
@@ -19,6 +20,17 @@ interface AnalysisPanelProps {
 }
 
 const POLL_MS = 1000;
+
+/**
+ * Strings Phase 7 adds to the panel (D-34). Exported so the wording test checks exactly what is rendered:
+ * none may claim severity, diagnosis or detection; "(not severity)" is the only allowed occurrence.
+ */
+export const PHASE7_UI_STRINGS = {
+  confidenceHeading: "Model confidence (not severity)",
+  calibratedTag: "temperature-calibrated",
+  uncalibratedTag: "uncalibrated softmax",
+  rawSoftmaxSummary: "Raw softmax",
+} as const;
 
 /**
  * Phase 3 AI Analysis workspace.
@@ -319,26 +331,56 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
   );
 }
 
+function ProbabilityList({ result, probabilities }: { result: InferenceResult; probabilities: Record<string, number> }) {
+  return (
+    <ul className="analysis-probs">
+      {result.class_names.map((name) => {
+        const p = probabilities[name] ?? 0;
+        return (
+          <li key={name} className={name === result.predicted_class ? "analysis-probs__top" : undefined}>
+            <span className="analysis-probs__name">{name}</span>
+            <span className="analysis-probs__bar">
+              <span style={{ width: `${(p * 100).toFixed(1)}%` }} />
+            </span>
+            <span className="analysis-probs__value">{(p * 100).toFixed(1)}%</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function PredictionView({ result }: { result: InferenceResult }) {
+  // Calibrated-ness is decided only by modelConfidence() (R-30), never by ad-hoc field checks here.
+  const { calibrated } = modelConfidence(result);
   return (
     <div className="analysis-result" data-testid="analysis-prediction">
       <p className="analysis-result__class">
         Predicted class: <strong data-testid="analysis-predicted-class">{result.predicted_class}</strong>
       </p>
-      <ul className="analysis-probs">
-        {result.class_names.map((name) => {
-          const p = result.class_probabilities[name] ?? 0;
-          return (
-            <li key={name} className={name === result.predicted_class ? "analysis-probs__top" : undefined}>
-              <span className="analysis-probs__name">{name}</span>
-              <span className="analysis-probs__bar">
-                <span style={{ width: `${(p * 100).toFixed(1)}%` }} />
-              </span>
-              <span className="analysis-probs__value">{(p * 100).toFixed(1)}%</span>
-            </li>
-          );
-        })}
-      </ul>
+      <p className="analysis-confidence" data-testid="analysis-confidence-heading">
+        {PHASE7_UI_STRINGS.confidenceHeading}{" "}
+        {calibrated ? (
+          <span className="analysis-badge" data-testid="analysis-confidence-calibrated">
+            {PHASE7_UI_STRINGS.calibratedTag}
+          </span>
+        ) : (
+          <span className="analysis-badge" data-testid="analysis-confidence-uncalibrated">
+            {PHASE7_UI_STRINGS.uncalibratedTag}
+          </span>
+        )}
+      </p>
+      {calibrated ? (
+        <>
+          <ProbabilityList result={result} probabilities={result.calibrated_class_probabilities ?? {}} />
+          <details className="analysis-details">
+            <summary>{PHASE7_UI_STRINGS.rawSoftmaxSummary}</summary>
+            <ProbabilityList result={result} probabilities={result.class_probabilities} />
+          </details>
+        </>
+      ) : (
+        <ProbabilityList result={result} probabilities={result.class_probabilities} />
+      )}
       <dl className="metadata-grid analysis-meta">
         <dt>Task</dt>
         <dd>{result.task_name ?? result.task_id}</dd>
