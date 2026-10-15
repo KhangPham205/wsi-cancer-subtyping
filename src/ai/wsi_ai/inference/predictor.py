@@ -8,6 +8,7 @@ and never depend on a random patch subset.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +35,21 @@ class Prediction:
 
     def class_probabilities(self, class_names: list[str]) -> dict[str, float]:
         return {name: float(self.probabilities[i]) for i, name in enumerate(class_names)}
+
+    def calibrated_probabilities(self, temperature: float) -> np.ndarray:
+        """Temperature-scaled softmax of the logits (D-32); ``class_probabilities`` stays the raw softmax.
+
+        Pure NumPy, float64, max-subtracted for stability. ``temperature`` must be a finite number > 0.
+        """
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            raise ValueError(f"temperature must be a finite number > 0, got {temperature!r}.")
+        t = float(temperature)
+        if not math.isfinite(t) or t <= 0.0:
+            raise ValueError(f"temperature must be a finite number > 0, got {temperature!r}.")
+        z = np.asarray(self.logits, dtype=np.float64) / t
+        z = z - z.max()
+        e = np.exp(z)
+        return e / e.sum()
 
 
 class MILPredictor:

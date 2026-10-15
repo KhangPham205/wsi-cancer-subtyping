@@ -156,6 +156,7 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
     del embeddings
     release_cuda_memory()
 
+    calibration_block, calibrated_probs = _calibrated_outputs(contract, prediction)
     result = {
         "inference_id": inference_id,
         "status": "completed",
@@ -177,6 +178,8 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
         "predicted_class": prediction.predicted_class,
         "predicted_index": prediction.predicted_index,
         "class_probabilities": prediction.class_probabilities(contract.class_names),
+        "calibration": calibration_block,
+        "calibrated_class_probabilities": calibrated_probs,
         "patch_count": entry.patch_count,
         "attention_available": True,
         "device": device.to_dict(),
@@ -193,6 +196,20 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
     if progress:
         progress("completed", entry.patch_count, entry.patch_count)
     return result
+
+
+def _calibrated_outputs(contract, prediction) -> tuple[dict[str, Any] | None, dict[str, float] | None]:
+    """D-32: temperature-calibrated probabilities from the checkpoint contract, or (None, None).
+
+    Never adds a ``calibrated`` flag; consumers decide calibrated-ness through ``results.model_confidence``.
+    """
+    calibration = contract.calibration
+    if not isinstance(calibration, dict) or calibration.get("method") != "temperature":
+        return None, None
+    temperature = float(calibration["temperature"])
+    cal = prediction.calibrated_probabilities(temperature)
+    block = {"method": "temperature", "temperature": temperature, "source": "checkpoint"}
+    return block, {name: float(cal[i]) for i, name in enumerate(contract.class_names)}
 
 
 def _write_result(processed_dir: Path, slide_id: str, inference_id: str, result: dict[str, Any], entry, attention: np.ndarray) -> None:

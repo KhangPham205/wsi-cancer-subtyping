@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,20 @@ INFERENCE_RESULT = "result.json"
 INFERENCE_ATTENTION = "attention.h5"
 INFERENCE_ID_PATTERN = re.compile(r"^inf_[0-9a-f]{16}$")
 INFERENCE_PIPELINE_VERSION = "1.0.0"
+
+
+def model_confidence(result: Mapping[str, Any]) -> tuple[float, bool]:
+    """Model confidence of the predicted class and whether it is temperature-calibrated (D-32, R-30).
+
+    Returns ``(calibrated_class_probabilities[predicted_class], True)`` when that map is present and non-null,
+    otherwise ``(class_probabilities[predicted_class], False)`` - which also covers legacy results without the
+    calibration keys. This is the only rule any consumer uses to decide calibrated-ness.
+    """
+    predicted = result["predicted_class"]
+    calibrated = result.get("calibrated_class_probabilities")
+    if calibrated is not None:
+        return float(calibrated[predicted]), True
+    return float(result["class_probabilities"][predicted]), False
 
 
 def bag_feature_key(feature_ids: Sequence[str]) -> str:

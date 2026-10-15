@@ -25,8 +25,15 @@ from wsi_ai.features.feature_store import (
     features_root,
 )
 from wsi_ai.inference.pipeline import SlideInferenceRequest, run_slide_inference
-from wsi_ai.inference.predictor import MILPredictor
-from wsi_ai.inference.results import INFERENCE_ATTENTION, inference_dir, load_inference_result
+from wsi_ai.inference.predictor import MILPredictor, Prediction
+from wsi_ai.inference.results import (
+    INFERENCE_ATTENTION,
+    INFERENCE_PIPELINE_VERSION,
+    compute_inference_id,
+    inference_dir,
+    load_inference_result,
+    model_confidence,
+)
 from wsi_ai.models.abmil import ABMIL, ABMILConfig, EmptyBagError
 from wsi_ai.models.checkpoint import (
     PROVENANCE_SYNTHETIC,
@@ -114,6 +121,112 @@ class TestPredictor:
             pred.predict(np.zeros((0, 32), np.float32))
         with pytest.raises(IncompatibleCheckpointError):
             pred.predict(np.zeros((5, 16), np.float32))
+
+
+def _softmax(z: np.ndarray) -> np.ndarray:
+    z = np.asarray(z, dtype=np.float64)
+    e = np.exp(z - z.max())
+    return e / e.sum()
+
+
+def _keys_at_any_depth(obj) -> set[str]:
+    keys: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            keys.add(k)
+            keys |= _keys_at_any_depth(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            keys |= _keys_at_any_depth(v)
+    return keys
+
+
+def _temperature_calibration(temperature: float) -> dict:
+    return {"method": "temperature", "temperature": temperature, "fitted_on": "pooled_oof_logits"}
+
+
+class TestCalibratedConfidence:
+    def test_prediction_calibrated_probabilities_is_temperature_softmax(self):
+        logits = np.array([2.0, -1.0, 0.5], dtype=np.float32)
+        pred = Prediction(probabilities=_softmax(logits), predicted_index=0, predicted_class="a",
+                          logits=logits, attention=np.ones(3))
+        for temperature in (0.5, 1.0, 2.0, 7.3):
+            cal = pred.calibrated_probabilities(temperature)
+            assert np.allclose(cal, _softmax(logits.astype(np.float64) / temperature), atol=1e-9)
+            assert cal.sum() == pytest.approx(1.0, abs=1e-6)
+            assert int(cal.argmax()) == int(logits.argmax())
+        for bad in (0.0, -1.0, float("nan"), float("inf"), True, "2"):
+            with pytest.raises(ValueError):
+                pred.calibrated_probabilities(bad)
+
+    def test_model_confidence_helper_calibrated_raw_and_legacy(self):
+        raw = {"LUAD": 0.9, "LUSC": 0.1}
+        cal = {"LUAD": 0.7, "LUSC": 0.3}
+        base = {"predicted_class": "LUAD", "class_probabilities": raw}
+        assert model_confidence({**base, "calibrated_class_probabilities": cal}) == (0.7, True)
+        assert model_confidence({**base, "calibrated_class_probabilities": None}) == (0.9, False)
+        assert model_confidence(dict(base)) == (0.9, False)  # legacy result without the keys
+
+    @requires_real_encoder
+    def test_calibrated_probabilities_when_contract_has_temperature(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        contract = save_synthetic(models, manifest, calibration=_temperature_calibration(2.0))
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        names = result["class_names"]
+        raw = np.array([result["class_probabilities"][n] for n in names])
+        cal = np.array([result["calibrated_class_probabilities"][n] for n in names])
+        assert result["calibration"] == {"method": "temperature", "temperature": 2.0, "source": "checkpoint"}
+        assert cal.sum() == pytest.approx(1.0, abs=1e-6)
+        assert int(cal.argmax()) == int(raw.argmax())
+        assert names[int(cal.argmax())] == result["predicted_class"]
+        # softmax(logits / T) recovered from the raw softmax: log p = logits - logsumexp
+        assert np.allclose(cal, _softmax(np.log(raw) / 2.0), atol=1e-5)
+        assert cal.tolist() != raw.tolist()
+        assert model_confidence(result) == (result["calibrated_class_probabilities"][result["predicted_class"]], True)
+
+        stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
+        assert "calibrated" not in _keys_at_any_depth(stored)
+        assert INFERENCE_PIPELINE_VERSION == "1.0.0" and stored["pipeline_version"] == "1.0.0"
+        assert result["inference_id"] == compute_inference_id(
+            result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
+        )
+
+    @requires_real_encoder
+    def test_no_calibration_keys_without_temperature(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        save_synthetic(models, manifest)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert "calibration" in result and result["calibration"] is None
+        assert "calibrated_class_probabilities" in result and result["calibrated_class_probabilities"] is None
+        stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
+        assert stored["calibration"] is None and stored["calibrated_class_probabilities"] is None
+        assert "calibrated" not in _keys_at_any_depth(stored)
+        assert model_confidence(result) == (result["class_probabilities"][result["predicted_class"]], False)
+
+    @requires_real_encoder
+    def test_calibrated_keys_follow_class_order_and_ties(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        torch.manual_seed(0)
+        label_mapping = {"zeta": 0, "alpha": 1}  # class index order differs from alphabetical order
+        contract = synthetic_contract(
+            manifest,
+            task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+                  "label_mapping": label_mapping, "num_classes": 2, "prediction_unit": "slide"},
+            calibration=_temperature_calibration(3.0),
+        )
+        model = ABMIL(ABMILConfig.from_dict(contract.model_config))
+        with torch.no_grad():  # zero head -> identical logits for every bag -> exact tie
+            model.classifier.weight.zero_()
+            model.classifier.bias.zero_()
+        save_checkpoint(models / contract.model_id, contract, model)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert list(result["class_probabilities"]) == ["zeta", "alpha"]
+        assert list(result["calibrated_class_probabilities"]) == ["zeta", "alpha"]
+        assert result["class_names"] == ["zeta", "alpha"]
+        for probs in (result["class_probabilities"], result["calibrated_class_probabilities"]):
+            assert probs["zeta"] == pytest.approx(0.5, abs=1e-9) and probs["alpha"] == pytest.approx(0.5, abs=1e-9)
+        assert result["predicted_class"] == "zeta" and result["predicted_index"] == 0  # tie -> lower index
+        assert model_confidence(result) == (result["calibrated_class_probabilities"]["zeta"], True)
 
 
 def test_multi_encoder_contract_refused_before_extraction(manifest, slide_path, processed_dir, tmp_path, monkeypatch):
