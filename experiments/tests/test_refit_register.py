@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import analyze_cv
 import refit_model
+import register_model
 import yaml
 from site_cohort_fixtures import (
     make_v2_protocol,
@@ -84,6 +86,39 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def as_trained(checkpoint_dir: Path, dest: Path) -> Path:
+    """A COPY of a synthetic-provenance checkpoint whose contract says trained provenance (weights untouched)."""
+    shutil.copytree(checkpoint_dir, dest)
+    path = dest / "checkpoint.json"
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    contract["provenance"] = TRAINED
+    path.write_text(json.dumps(contract, indent=2), encoding="utf-8")
+    return dest
+
+
+def run_register(capsys, *args):
+    code = register_model.main([str(a) for a in args])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def refitted_world(tmp_path, capsys):
+    """The completed CV chain plus one refit; returns ``(world, refit run dir, refit checkpoint dir)``."""
+    world = completed_cv_world(tmp_path, capsys)
+    code, _, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    (run_dir,) = refit_run_dirs(tmp_path)
+    return world, run_dir, run_dir / "checkpoint" / "synthetic_v0_abmil_v1"
+
+
+def set_cv_auc(world, mean: float) -> None:
+    """Doctor ``cv/summary.json`` so the CV ROC-AUC mean is exactly ``mean`` (shortcut-rule tests only)."""
+    path = world.cv_dir / "cv" / "summary.json"
+    summary = json.loads(path.read_text(encoding="utf-8"))
+    summary["metrics"]["roc_auc"]["mean"] = mean
+    path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 # --------------------------------------------------------------------------- refit (Task 1)
 def test_refit_register_synthetic_writes_card(tmp_path, capsys):
     """First half (07-18 Task 1): a completed CV run yields a calibrated contract 1.1 in a refit run dir."""
@@ -148,3 +183,113 @@ def test_refit_register_synthetic_writes_card(tmp_path, capsys):
     # nothing in the refit run dir names a held-out slide or patient
     text = "".join(p.read_text(errors="replace") for p in run_dir.rglob("*") if p.is_file() and p.suffix != ".pt")
     assert not any(sid in text for sid in world.test_ids)
+
+    # ---- second half (07-18 Task 2): registration binds a validated card to this checkpoint ------------------
+    from wsi_ai.models.checkpoint import read_contract
+    from wsi_ai.models.model_card import (
+        HELD_OUT_NOT_EVALUATED,
+        load_model_card,
+        validate_model_card,
+    )
+
+    registry = tmp_path / "registry"
+    code, out, err = run_register(
+        capsys, "--checkpoint", checkpoint_dir, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic",
+    )
+    assert code == 0, err
+    registered = registry / model_id
+    assert "Held-out test: not yet evaluated" in out
+    assert (registered / "checkpoint.json").read_bytes() == (checkpoint_dir / "checkpoint.json").read_bytes()
+    card = json.loads((registered / "model_card.json").read_text(encoding="utf-8"))
+    assert validate_model_card(card, contract=read_contract(registered)) == []
+    assert load_model_card(registered) == card
+    assert card["honesty_level"] == "SYNTHETIC-TESTED"  # a synthetic-provenance checkpoint gets the synthetic card
+    assert card["model"]["weights_sha256"] == contract["weights_sha256"]
+    assert card["held_out_test"]["status"] == "not_yet_evaluated"
+    assert card["held_out_test"]["text"] == HELD_OUT_NOT_EVALUATED == "Held-out test: not yet evaluated"
+
+    # the same refit as a trained-provenance copy gets the full model-card/1.0 of D-30
+    trained_dir = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    trained_registry = tmp_path / "trained_registry"
+    code, out, err = run_register(
+        capsys, "--checkpoint", trained_dir, "--models-dir", trained_registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic",
+    )
+    assert code == 0, err
+    registered = trained_registry / model_id
+    assert (registered / "checkpoint.json").read_bytes() == (trained_dir / "checkpoint.json").read_bytes()
+    card = json.loads((registered / "model_card.json").read_text(encoding="utf-8"))
+    contract = read_contract(registered)
+    assert validate_model_card(card, contract=contract) == [] and load_model_card(registered) == card
+    assert card["schema"] == "model-card/1.0"
+    assert card["model"]["weights_sha256"] == contract.weights_sha256 == sha256(registered / "model_weights.pt")
+    assert card["model"]["contract_sha256"] == sha256(registered / "checkpoint.json")
+    assert card["held_out_test"] == {
+        "status": "not_yet_evaluated", "text": HELD_OUT_NOT_EVALUATED, "test_access_count": 0,
+    }
+    assert card["calibration"]["temperature"] == temperature["temperature"]
+    assert card["calibration"]["before"] == temperature["before"]
+    assert card["cv_estimate"]["mean"] == json.loads((world.cv_dir / "cv" / "summary.json").read_text())[
+        "metrics"]["roc_auc"]["mean"]
+    assert card["protocol"]["refit"] == contract.training["refit"]
+    assert card["provenance"]["cv_run_id"] == world.cv_dir.name and card["provenance"]["refit_run_id"] == run_dir.name
+    assert set(card["bias_checks"]) == {"site_probe", "scanner_probe", "confounder_baselines", "flags"}
+    assert card["shortcut_review"] is None
+
+
+# --------------------------------------------------------------------------- registration (Task 2)
+def test_register_trained_requires_runs(tmp_path, capsys):
+    world, _, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    code, _, err = run_register(capsys, "--checkpoint", trained, "--models-dir", registry, "--allow-synthetic")
+    assert code == 7
+    assert "--cv-run" in err and "--refit-run" in err  # both missing runs are listed
+    assert not registry.exists() or not list(registry.iterdir())  # nothing was registered
+
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir, "--allow-synthetic"
+    )
+    assert code == 7 and "--refit-run" in err and "--cv-run" not in err  # only the missing run is listed
+    assert not registry.exists() or not list(registry.iterdir())
+
+
+def test_register_trained_run_needs_the_synthetic_flag(tmp_path, capsys):
+    """Runs that are SYNTHETIC-TESTED can only be registered under --allow-synthetic (exit 2)."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir, "--refit-run", run_dir
+    )
+    assert code == 2 and "synthetic" in err.lower()
+    assert not registry.exists() or not list(registry.iterdir())
+
+
+def test_register_shortcut_review_required(tmp_path, capsys):
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    runs = ("--cv-run", world.cv_dir, "--refit-run", run_dir, "--allow-synthetic")
+    registry = tmp_path / "registry"
+
+    set_cv_auc(world, 0.9501)  # strictly above 0.95
+    code, _, err = run_register(capsys, "--checkpoint", trained, "--models-dir", registry, *runs)
+    assert code == 8 and "shortcut" in err.lower()
+    assert not registry.exists() or not list(registry.iterdir())
+
+    note = "reviewed scanner/magnification tables"
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, *runs, "--shortcut-review-note", note
+    )
+    assert code == 0, err
+    card = json.loads((registry / "synthetic_v0_abmil_v1" / "model_card.json").read_text(encoding="utf-8"))
+    assert card["shortcut_review"] == {"triggered": True, "note": note}
+    assert card["cv_estimate"]["mean"] == 0.9501
+
+    set_cv_auc(world, 0.95)  # exactly 0.95 needs no note
+    other = tmp_path / "other_registry"
+    code, _, err = run_register(capsys, "--checkpoint", trained, "--models-dir", other, *runs)
+    assert code == 0, err
+    card = json.loads((other / "synthetic_v0_abmil_v1" / "model_card.json").read_text(encoding="utf-8"))
+    assert card["shortcut_review"] is None and card["cv_estimate"]["mean"] == 0.95
