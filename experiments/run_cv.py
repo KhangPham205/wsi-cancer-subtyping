@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import io
 import json
 import math
 import os
@@ -95,6 +96,7 @@ from wsi_ai.training.runner import (
     run_cv_unit,
 )
 
+import analyze_cv
 import cv_common
 from cv_common import (
     EXIT_CONFIG,
@@ -264,7 +266,7 @@ def _finite(value: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
-def _pilot_arm(lr: float, outcomes: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]:
+def _pilot_arm(lr: float, folds: Sequence[int], outcomes: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]:
     """The pilot-g/1.0 block of one learning rate from its fold outcomes (``None`` = the unit diverged).
 
     Each outcome carries ``fold_auc`` (``None`` when undefined), the unit ``history``, ``best_epoch`` and
@@ -277,6 +279,7 @@ def _pilot_arm(lr: float, outcomes: Sequence[Mapping[str, Any] | None]) -> dict[
     load_s = [float(h["load_seconds"]) for h in history if _finite(h.get("load_seconds")) is not None]
     return {
         "learning_rate": float(lr),
+        "folds": [int(k) for k in folds],
         "fold_auc": aucs,
         "mean": float(sum(defined) / len(defined)) if defined else None,
         "n_defined": len(defined),
@@ -464,7 +467,7 @@ def _pilot_g(
 
     if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
         raise CliError(EXIT_INTEGRITY, "The frozen split file changed during the run.")
-    per_lr = {str(lr): _pilot_arm(lr, outcomes[index]) for index, lr, *_ in arms}
+    per_lr = {str(lr): _pilot_arm(lr, [sp.fold for sp in specs], outcomes[index]) for index, lr, _ctx, specs in arms}
     pilot: dict[str, Any] = {
         "schema": PILOT_G_SCHEMA,
         "run_id": run_id,
@@ -604,6 +607,94 @@ def _record_pilot_g(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Pat
         "reminder": RECORD_REMINDER,
     }, indent=2))
     return EXIT_OK
+
+
+# --------------------------------------------------------------------------- reproducibility and analysis (D-17, D-18)
+REPRODUCIBILITY_THRESHOLD = 0.02
+_FLAG_EPS = 1e-12  # float guard: |delta| = 0.02 (0.82 - 0.80 is 0.020000000000000018) is not "> 0.02"
+
+
+def reproducibility_payload(
+    pilot_run_id: str, cv_aucs: Mapping[int, Any], pilot_aucs: Mapping[int, Any] | None
+) -> dict[str, Any]:
+    """``cv/reproducibility.json``: repeat 0 of this CV run against the pilot's chosen-lr arm (a flag, not a gate).
+
+    ``cv_aucs`` / ``pilot_aucs`` map a fold index to its outer-val ROC-AUC (``None`` = undefined); a fold with an
+    undefined AUC on either side is listed but not compared. ``pilot_aucs=None`` means the pilot summary carries
+    no usable fold AUCs (``comparable`` false, nothing flagged).
+    """
+    pilot = dict(pilot_aucs) if pilot_aucs is not None else {}
+    folds: list[dict[str, Any]] = []
+    for fold in sorted(set(cv_aucs) | set(pilot)):
+        cv_auc, pilot_auc = _finite(cv_aucs.get(fold)), _finite(pilot.get(fold))
+        delta = abs(cv_auc - pilot_auc) if cv_auc is not None and pilot_auc is not None else None
+        folds.append({"fold": int(fold), "cv_auc": cv_auc, "pilot_auc": pilot_auc, "abs_delta": delta})
+    deltas = [f["abs_delta"] for f in folds if f["abs_delta"] is not None]
+    max_delta = max(deltas) if deltas else None
+    return {
+        "pilot_run_id": pilot_run_id,
+        "comparable": max_delta is not None,
+        "folds": folds,
+        "max_abs_delta": max_delta,
+        "threshold": REPRODUCIBILITY_THRESHOLD,
+        "flagged": max_delta is not None and max_delta > REPRODUCIBILITY_THRESHOLD + _FLAG_EPS,
+        "note": "flag, not a gate (EVALUATION \u00a78 eng. 8)",
+    }
+
+
+def _pilot_fold_aucs(pilot_run_id: str, learning_rate: float) -> dict[int, Any] | None:
+    """The pilot's fold AUCs of the arm with ``learning_rate`` (``None`` when its summary has no such arm)."""
+    try:
+        summary = json.loads((resolve_run_dir(pilot_run_id) / PILOT_G_FILE).read_text(encoding="utf-8"))
+    except (PathConfigError, OSError, ValueError):
+        return None
+    per_lr = summary.get("per_lr") if isinstance(summary, dict) else None
+    if not isinstance(per_lr, dict):
+        return None
+    for key, arm in per_lr.items():
+        try:
+            same = float(key) == float(learning_rate)
+        except ValueError:
+            continue
+        if same and isinstance(arm, dict) and isinstance(arm.get("fold_auc"), list):
+            aucs = arm["fold_auc"]
+            folds = arm["folds"] if isinstance(arm.get("folds"), list) and len(arm["folds"]) == len(aucs) else range(len(aucs))
+            return dict(zip(folds, aucs, strict=True))
+    return None
+
+
+def _write_reproducibility(
+    run_dir: Path, inputs: CVInputs, specs: Sequence[Any], learning_rate: float
+) -> dict[str, Any]:
+    """Compare repeat 0 of this run with the pilot of the protocol's amendment and write ``cv/reproducibility.json``."""
+    protocol = cv_common.load_frozen_protocol(inputs.protocol_path)
+    pilot_run_id = str(protocol["amendments"][-1]["pilot_run_id"])
+    class_names = list(inputs.task.class_names)
+    cv_aucs: dict[int, Any] = {}
+    for spec in specs:
+        if spec.repeat == 0:  # the repeat the pilot ran (lr_selection.repeat, D-18)
+            cv_aucs[spec.fold] = unit_metrics(_read_jsonl(Path(spec.unit_dir) / "oof.jsonl"), class_names)["roc_auc"]
+    payload = reproducibility_payload(pilot_run_id, cv_aucs, _pilot_fold_aucs(pilot_run_id, learning_rate))
+    _write_json_atomic(run_dir / "cv" / "reproducibility.json", payload)
+    return payload
+
+
+def _run_analysis(run_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """``analyze_cv.main`` in process (its stdout / stderr captured); a non-zero code is propagated as a CliError."""
+    argv = ["--run", str(run_dir), "--n-boot", str(args.n_boot), "--probe-permutations", str(args.probe_permutations)]
+    if args.qc_csv is not None:
+        argv += ["--qc-csv", str(args.qc_csv)]
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = analyze_cv.main(argv)
+    if code != EXIT_OK:
+        lines = err.getvalue().strip().splitlines()
+        try:
+            payload = json.loads(lines[-1])
+        except (IndexError, ValueError):
+            payload = {"error": "analysis_failed", "message": "analyze_cv.py failed", "exit_code": code}
+        raise CliError(code, str(payload.get("message", "analyze_cv.py failed")), payload)
+    return json.loads(out.getvalue())
 
 
 def _preflight(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path) -> int:
@@ -786,6 +877,10 @@ def _run(args: argparse.Namespace) -> int:
         units_failed=failed, n_units_total=len(inputs.split.folds), units_resumed=resumed, reports=reports,
         learning_rate=lr, status="units_failed" if failed else "completed",
     )
+    reproducibility = analysis = None
+    if not failed and len(completed) == len(inputs.split.folds):  # a complete run finishes with its analysis (D-17)
+        reproducibility = _write_reproducibility(run_dir, inputs, specs, lr)
+        analysis = _run_analysis(run_dir, args)
     _final_scan(run_dir, inputs, lock_before, lock_after)
     print(json.dumps({
         "run_id": run_id,
@@ -796,6 +891,10 @@ def _run(args: argparse.Namespace) -> int:
         "n_resumed_skipped": len(resumed),
         "n_failed": len(failed),
         "test_ids_absent": True,
+        "reproducibility": None if reproducibility is None else {
+            "max_abs_delta": reproducibility["max_abs_delta"], "flagged": reproducibility["flagged"],
+        },
+        "analysis": None if analysis is None else {"files": analysis["files"]},
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
     if failed:
@@ -825,7 +924,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--record-pilot-g", default=None, metavar="RUN_DIR",
         help="record a pilot_g_v0 run as protocol v2 and the derived shared-hparams file (D-12)",
     )
-    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv for the preflight (real cohorts)")
+    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv for the preflight and the analysis (real cohorts)")
+    # speed-ups for synthetic tests; the defaults are the pre-registered values (D-20, D-24) of analyze_cv.py
+    ap.add_argument("--n-boot", default=analyze_cv.DEFAULT_N_BOOT, type=int, help=argparse.SUPPRESS)
+    ap.add_argument(
+        "--probe-permutations", default=analyze_cv.DEFAULT_PROBE_PERMUTATIONS, type=int, help=argparse.SUPPRESS
+    )
     add_gpu_lease_arguments(ap, default_min_free_gib=cv_common.DEFAULT_MIN_FREE_VRAM_GIB)
     # None = "not given on the command line", so the config's ``lease:`` block can apply.
     ap.set_defaults(gpu_lease=None, lease_wait_s=None, ollama_host=None, min_free_vram_gib=None)

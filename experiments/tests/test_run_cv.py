@@ -39,6 +39,10 @@ import cv_common
 import run_cv
 
 
+#: A reduced bootstrap / permutation count for the in-process analysis of a finished CV run (diagnostic only).
+SMALL = ["--n-boot", "100", "--probe-permutations", "10"]
+
+
 def frozen_world_v1(tmp_path):
     """The D-17 world with its split frozen under protocol v1 (no pilot-G amendment yet)."""
     world = run_cv_world(tmp_path)
@@ -128,10 +132,16 @@ def test_freeze_split_disjoint_pins_extractions_refuses_overwrite(tmp_path):
 
 def test_run_cv_cv_mode_writes_units_oof_manifest(tmp_path, capsys):
     world = frozen_cv_world(tmp_path)
-    code, out, err = run_main(["--config", world.cfg_path], capsys)
+    code, out, err = run_main(["--config", world.cfg_path, *SMALL], capsys)
     assert code == 0, err[-3000:]
-    summary = json.loads(out)
+    summary = json.loads(out)  # stdout stays ONE json object although the analysis ran in process
     assert summary["honesty_level"] == "SYNTHETIC-TESTED" and summary["n_units"] == 6
+    assert "REPORT.md" in summary["analysis"]["files"]
+    # the fixture's pilot summary carries no fold AUCs, so repeat 0 is listed but nothing is compared or flagged
+    (run_dir_repro,) = cv_run_dirs(tmp_path)
+    repro = json.loads((run_dir_repro / "cv" / "reproducibility.json").read_text())
+    assert repro["comparable"] is False and repro["flagged"] is False and repro["pilot_run_id"] == world.v2.pilot_dir.name
+    assert [f["cv_auc"] is not None and f["pilot_auc"] is None for f in repro["folds"]] == [True, True, True]
 
     (run_dir,) = cv_run_dirs(tmp_path)
     assert run_dir.name.endswith("_cv_v0_" + hashlib.sha256(world.cfg_path.read_bytes()).hexdigest()[:8])
@@ -538,9 +548,10 @@ def test_run_cv_diverged_unit_exit_1(tmp_path, capsys, monkeypatch):
     assert manifest["units"]["failed"] == payload["units"] and len(manifest["units"]["completed"]) == 5
 
     # --resume retries the failed unit (and only it) and clears its failure record
+    assert not (run_dir / "REPORT.md").exists() and not (run_dir / "cv" / "reproducibility.json").exists()  # incomplete
     monkeypatch.setattr(run_cv, "run_cv_unit", real_unit)
     before = {p: p.stat().st_mtime_ns for p in run_dir.glob("cv/fold_*_rep_*/report.json")}
-    code, out, err = run_main(["--config", world.cfg_path, "--resume", run_dir], capsys)
+    code, out, err = run_main(["--config", world.cfg_path, "--resume", run_dir, *SMALL], capsys)
     assert code == 0, err[-3000:]
     assert (run_dir / "cv" / "fold_1_rep_0" / "report.json").is_file()
     assert not (run_dir / "cv" / "fold_1_rep_0" / "failure.json").exists()
@@ -558,12 +569,14 @@ def test_resume_skips_completed_units(tmp_path, capsys):
     assert sorted(p.parent.name for p in run_dir.glob("cv/fold_*_rep_*/report.json")) == ["fold_0_rep_0", "fold_0_rep_1"]
     first = {p: p.stat().st_mtime_ns for p in run_dir.glob("cv/fold_0_rep_*/report.json")}
     assert len((run_dir / "cv" / "oof_predictions.jsonl").read_text().splitlines()) < 2 * len(world.dev_ids)
+    assert not (run_dir / "REPORT.md").exists() and not (run_dir / "cv" / "summary.json").exists()  # incomplete: no analysis
     manifest = json.loads((run_dir / "run_manifest.json").read_text())
     assert manifest["units"]["total"] == 6 and len(manifest["units"]["completed"]) == 2
 
-    code, out, err = run_main(["--config", world.cfg_path, "--resume", run_dir], capsys)
+    code, out, err = run_main(["--config", world.cfg_path, "--resume", run_dir, *SMALL], capsys)
     assert code == 0, err[-2000:]
     assert json.loads(out)["n_resumed_skipped"] == 2
+    assert (run_dir / "REPORT.md").is_file() and (run_dir / "cv" / "reproducibility.json").is_file()  # now complete
     assert all(p.stat().st_mtime_ns == t for p, t in first.items())  # fold 0 was not retrained
     assert len(list(run_dir.glob("cv/fold_*_rep_*/report.json"))) == 6
     oof = [json.loads(line) for line in (run_dir / "cv" / "oof_predictions.jsonl").read_text().splitlines()]
@@ -669,7 +682,7 @@ def test_pilot_g_rule_and_record_v2(tmp_path, capsys):
     assert data["label"] == "lr-selection pilot (repeat 0) — not a performance estimate"
     assert sorted(float(k) for k in data["per_lr"]) == sorted(lr_selection["grid"])
     for entry in data["per_lr"].values():
-        assert len(entry["fold_auc"]) == 3 and entry["n_undefined"] == 0
+        assert len(entry["fold_auc"]) == 3 and entry["n_undefined"] == 0 and entry["folds"] == [0, 1, 2]
         assert {"mean", "epoch_seconds", "load_share", "epochs_run", "best_epoch", "unit_seconds"} <= set(entry)
         assert set(entry["epoch_seconds"]) == {"median", "p90"} and len(entry["epochs_run"]) == 3
         assert len(entry["best_epoch"]) == 3 and len(entry["unit_seconds"]) == 3
@@ -858,3 +871,99 @@ def test_record_pilot_g_refuses_a_cv_run_a_foreign_split_and_a_changed_protocol(
         code, _, err = run_main(["--config", real_cfg, "--record-pilot-g", pilot], capsys)
     assert code == 2, err[-1000:]
     assert world.protocol_path.read_bytes() == v1_bytes
+
+
+# ---------------------------------------------------------------- 07-17 Task 3: reproducibility, analysis, the full chain
+def test_reproducibility_flag_threshold():
+    pilot = {0: 0.80, 1: 0.70, 2: 0.60}
+    exactly = run_cv.reproducibility_payload("20260101-0000_pilot_g_v0_aaaaaaaa", {0: 0.82, 1: 0.70, 2: 0.60}, pilot)
+    assert exactly["max_abs_delta"] == pytest.approx(0.02) and exactly["flagged"] is False  # 0.02 is not "> 0.02"
+    above = run_cv.reproducibility_payload("20260101-0000_pilot_g_v0_aaaaaaaa", {0: 0.8201, 1: 0.70, 2: 0.60}, pilot)
+    assert above["flagged"] is True and above["max_abs_delta"] == pytest.approx(0.0201)
+    assert [f["fold"] for f in above["folds"]] == [0, 1, 2] and above["folds"][1]["abs_delta"] == 0.0
+    assert above["pilot_run_id"] == "20260101-0000_pilot_g_v0_aaaaaaaa" and above["threshold"] == 0.02
+    assert "flag, not a gate" in above["note"] and above["comparable"] is True
+    # an undefined fold AUC on either side is not compared; with nothing comparable nothing is flagged
+    partial = run_cv.reproducibility_payload("p", {0: None, 1: 0.9, 2: 0.6}, {0: 0.8, 1: 0.9, 2: 0.6})
+    assert partial["folds"][0] == {"fold": 0, "cv_auc": None, "pilot_auc": 0.8, "abs_delta": None}
+    assert partial["max_abs_delta"] == 0.0 and partial["flagged"] is False
+    nothing = run_cv.reproducibility_payload("p", {0: 0.8}, None)
+    assert nothing["comparable"] is False and nothing["max_abs_delta"] is None and nothing["flagged"] is False
+
+
+def test_run_cv_end_to_end_synthetic(tmp_path, capsys):
+    """freeze -> v1 -> pilot G -> record v2 -> CV -> analysis on the synthetic world leaves every D-17 file."""
+    world = frozen_world_v1(tmp_path)
+    cfg = write_v0_config(world)
+    code, _, err = run_main(["--config", cfg, "--pilot-g"], capsys)
+    assert code == 0, err[-2000:]
+    (pilot,) = pilot_run_dirs(tmp_path)
+    pilot_summary = json.loads((pilot / "pilot_g.json").read_text())
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 0, err[-2000:]
+    code, out, err = run_main(["--config", cfg, *SMALL], capsys)
+    assert code == 0, err[-3000:]
+    stdout = json.loads(out)
+    assert stdout["honesty_level"] == "SYNTHETIC-TESTED" and stdout["n_units"] == 6 and stdout["test_ids_absent"] is True
+
+    (run_dir,) = cv_run_dirs(tmp_path)
+    expected = [
+        "run_manifest.json", "config.yaml", "eval_protocol.yaml", "REPORT.md",
+        "cv/oof_predictions.jsonl", "cv/summary.json", "cv/reproducibility.json",
+        "calibration/temperature.json", "calibration/oof_reliability.json",
+        "bias/site_probe.json", "bias/scanner_probe.json", "bias/confounder_baselines.json", "bias/strata.json",
+        *(f"cv/fold_{k}_rep_{r}/report.json" for r in range(2) for k in range(3)),
+    ]
+    assert [name for name in expected if not (run_dir / name).is_file()] == []
+    assert not list(run_dir.rglob("cv_split_v1.json*"))  # the split is verified by sha, never copied
+
+    split_sha = hashlib.sha256(world.out.read_bytes()).hexdigest()
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["kind"] == "cv_v0" and manifest["honesty_level"] == "SYNTHETIC-TESTED"
+    assert manifest["inputs"]["cv_split"]["sha256"] == split_sha and manifest["test_ids_absent"] is True
+    assert manifest["inputs"]["eval_protocol"]["protocol_version"] == 2
+    assert manifest["learning_rate"] == pilot_summary["chosen_lr"]  # the CV runs the lr the pilot chose
+
+    oof = [json.loads(line) for line in (run_dir / "cv" / "oof_predictions.jsonl").read_text().splitlines()]
+    assert len(oof) == len(world.dev_ids) * 2
+    assert all("patient_key" in row and "patient_id" not in row for row in oof)
+
+    temperature = json.loads((run_dir / "calibration" / "temperature.json").read_text())
+    assert temperature["temperature"] > 0
+
+    report = (run_dir / "REPORT.md").read_text()
+    assert report.splitlines()[0].startswith("SYNTHETIC")  # the synthetic banner
+    assert "lr chosen on V0 repeat 0; its CV score is slightly optimistic" in report
+    assert "model-selection estimate" not in report
+
+    # cv/reproducibility.json compares this run's repeat 0 with the pilot's chosen-lr arm (a flag, not a gate)
+    repro = json.loads((run_dir / "cv" / "reproducibility.json").read_text())
+    arm = next(v for k, v in pilot_summary["per_lr"].items() if float(k) == pilot_summary["chosen_lr"])
+    assert repro["pilot_run_id"] == pilot.name and repro["comparable"] is True
+    assert [f["fold"] for f in repro["folds"]] == [0, 1, 2]
+    assert [f["pilot_auc"] for f in repro["folds"]] == arm["fold_auc"]
+    assert repro["max_abs_delta"] == pytest.approx(max(f["abs_delta"] for f in repro["folds"]))
+    assert repro["flagged"] is (repro["max_abs_delta"] > 0.02)
+
+    # nothing in the run dir names a held-out slide or patient (D-03(e)); the pilot summary is untouched
+    text = "".join(p.read_text(errors="replace") for p in run_dir.rglob("*") if p.is_file() and p.suffix != ".pt")
+    assert not any(sid in text for sid in world.test_ids)
+    for sample in world.dataset.samples:
+        if sample.split == "test":
+            assert patient_key(world.task_id, sample.patient_id) not in text
+    assert json.loads((pilot / "pilot_g.json").read_text()) == pilot_summary
+
+
+def test_run_cv_propagates_an_analysis_failure(tmp_path, capsys, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+
+    def failing(argv):
+        print(json.dumps({"error": "integrity", "message": "analysis refused"}), file=run_cv.sys.stderr)
+        return 3
+
+    monkeypatch.setattr(run_cv.analyze_cv, "main", failing)
+    code, _, err = run_main(["--config", world.cfg_path, *SMALL], capsys)
+    assert code == 3, err[-1000:]
+    assert stderr_json(err) == {"error": "integrity", "message": "analysis refused"}
+    (run_dir,) = cv_run_dirs(tmp_path)
+    assert (run_dir / "cv" / "reproducibility.json").is_file() and not (run_dir / "REPORT.md").exists()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 from site_cohort_fixtures import (
@@ -57,7 +58,7 @@ def completed_run(tmp_path, capsys):
     assert done.returncode == 0, done.stderr
     world.v2 = make_v2_protocol(world)
     world.cfg_path = write_v0_config(world, world.v2)
-    assert run_cv.main(["--config", str(world.cfg_path)]) == 0
+    assert run_cv.main(["--config", str(world.cfg_path), *SMALL]) == 0  # finishes with its own (reduced) analysis
     capsys.readouterr()
     (run_dir,) = sorted(p for p in tmp_path.iterdir() if p.is_dir() and "_cv_v0_" in p.name)
     return world, run_dir
@@ -109,6 +110,8 @@ def test_analyze_cv_end_to_end_synthetic(tmp_path, capsys):
     report = (run_dir / "REPORT.md").read_text(encoding="utf-8")
     assert report.splitlines()[0] == SYNTHETIC_BANNER
     assert "model-selection estimate" not in report
+    # the run's protocol copy is v2, so the report carries the D-18 learning-rate sentence
+    assert "lr chosen on V0 repeat 0; its CV score is slightly optimistic" in report
 
     manifest = read_json(run_dir / "run_manifest.json")
     assert manifest["test_ids_absent"] is True
@@ -116,6 +119,11 @@ def test_analyze_cv_end_to_end_synthetic(tmp_path, capsys):
 
 def test_analyze_cv_refuses_incomplete_run(tmp_path, capsys):
     world, run_dir = completed_run(tmp_path, capsys)
+    # run_cv.py finished this run with its own analysis (07-17): clear those files to see what a refusal leaves
+    shutil.rmtree(run_dir / "calibration")
+    shutil.rmtree(run_dir / "bias")
+    (run_dir / "cv" / "summary.json").unlink()
+    (run_dir / "REPORT.md").unlink()
     unit = run_dir / "cv" / "fold_1_rep_0"
     (unit / "failure.json").write_text(json.dumps({"status": "diverged", "stage": "train"}), encoding="utf-8")
     code, _, err = analyze(["--run", run_dir.name, "--qc-csv", write_qc_csv(world), *SMALL], capsys)

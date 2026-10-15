@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import yaml
 from wsi_ai.evaluation.bias import (
     MISSING_LEVEL,
     confounder_baselines,
@@ -232,6 +233,25 @@ def _unit_reports(run_dir: Path, manifest: dict[str, Any]) -> list[dict[str, Any
     return reports
 
 
+def _lr_selection(run_dir: Path) -> dict[str, Any] | None:
+    """The learning-rate record of an amended protocol (v2 or later) from the run's byte copy of it, else ``None``.
+
+    ``REPORT.md`` of such a run states that the lr was chosen on V0 repeat 0 so its CV score is slightly
+    optimistic (D-18). A run without a readable copy, or under the unamended v1, has no such line.
+    """
+    try:
+        protocol = yaml.safe_load((run_dir / "eval_protocol.yaml").read_bytes())
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(protocol, dict) or not isinstance(protocol.get("protocol_version"), int) or protocol["protocol_version"] < 2:
+        return None
+    shared = protocol.get("shared_hparams")
+    lr = shared.get("learning_rate") if isinstance(shared, dict) else None
+    if isinstance(lr, bool) or not isinstance(lr, (int, float)):
+        return None
+    return {"learning_rate": float(lr), "chosen_lr": float(lr), "pilot_run_id": shared.get("pilot_run_id")}
+
+
 # --------------------------------------------------------------------------- bias checks (D-23..D-26)
 def _acquisition_metadata(args: argparse.Namespace, inputs: CVInputs) -> dict[str, dict[str, Any]]:
     """Acquisition metadata of the DEVELOPMENT slides from the label table and ``slides_qc.csv`` (D-23).
@@ -388,7 +408,10 @@ def _run(args: argparse.Namespace) -> int:
         "probe_permutations": int(args.probe_permutations),
     }
     report = _checked_report(
-        render_report_md(summary, temperature, bias, {**manifest, "analysis": analysis}, honesty_level=honesty)
+        render_report_md(
+            summary, temperature, bias, {**manifest, "analysis": analysis}, honesty_level=honesty,
+            lr_selection=_lr_selection(run_dir),
+        )
     )
     report_path = run_dir / "REPORT.md"
     _atomic_write_text(report_path, report)
