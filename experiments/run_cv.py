@@ -33,25 +33,17 @@ import contextlib
 import dataclasses
 import json
 import os
+import shutil
 import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import cv_common
-from cv_common import (
-    EXIT_CONFIG,
-    EXIT_INTEGRITY,
-    EXIT_MISSING_FEATURES,
-    EXIT_OK,
-    EXIT_TEST_REFUSED,
-    CliError,
-    CVInputs,
-)
 from wsi_ai.evaluation.cv_analysis import scan_run_dir
 from wsi_ai.evaluation.run_manifest import make_run_id, update_run_manifest
 from wsi_ai.evaluation.test_lock import TestAccessRefused
+from wsi_ai.models.checkpoint import CHECKPOINT_JSON
 from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError, read_holder
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
@@ -72,12 +64,24 @@ from wsi_ai.runtime.paths import (
 )
 from wsi_ai.training.bag_dataset import resolve_bags
 from wsi_ai.training.runner import (
+    CV_UNIT_REPORT_SCHEMA,
     FeatureIdentityError,
     MissingFeaturesError,
+    TrainingDivergedError,
     run_cv_unit,
 )
 
-REPO_EXPERIMENTS = Path(__file__).resolve().parent
+import cv_common
+from cv_common import (
+    EXIT_CONFIG,
+    EXIT_INTEGRITY,
+    EXIT_ITEMS_FAILED,
+    EXIT_MISSING_FEATURES,
+    EXIT_OK,
+    EXIT_TEST_REFUSED,
+    CliError,
+    CVInputs,
+)
 
 
 def _write_jsonl_atomic(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -123,6 +127,39 @@ def _runtime_errors() -> Iterator[None]:
         raise CliError(EXIT_CONFIG, str(exc)) from None
     except ValueError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
+
+
+def _unit_complete(spec: Any, config_sha256: str) -> bool:
+    """A unit is reusable on ``--resume`` when its report (same config sha), OOF rows and checkpoint exist."""
+    unit_dir = Path(spec.unit_dir)
+    try:
+        report = json.loads((unit_dir / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(report, dict)
+        and report.get("schema") == CV_UNIT_REPORT_SCHEMA
+        and report.get("config_sha256") == config_sha256
+        and (unit_dir / "oof.jsonl").is_file()
+        and (unit_dir / "checkpoint" / spec.model_id / CHECKPOINT_JSON).is_file()
+        and not (unit_dir / "failure.json").exists()
+    )
+
+
+def _reset_unit_dir(spec: Any, cv_dir: Path) -> None:
+    """Remove the leftovers of an unfinished or failed unit (inside ``<run dir>/cv`` only) before it is retrained."""
+    unit_dir = Path(spec.unit_dir).resolve()
+    if not unit_dir.is_relative_to(cv_dir.resolve()) or unit_dir == cv_dir.resolve():
+        raise CliError(EXIT_INTEGRITY, "A unit directory lies outside the run's cv directory.")
+    if unit_dir.exists():
+        shutil.rmtree(unit_dir)
+
+
+def _write_failure(spec: Any, exc: TrainingDivergedError) -> None:
+    unit_dir = Path(spec.unit_dir)
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    record = {"status": "diverged", "stage": exc.stage, "unit": {"repeat": spec.repeat, "fold": spec.fold}}
+    (unit_dir / "failure.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
 def _check_no_test_ids(specs: list[Any], inputs: CVInputs) -> None:
@@ -268,14 +305,19 @@ def _run(args: argparse.Namespace) -> int:
     except GpuLeaseConfigError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
     resume_dir = resolve_run_dir(args.resume) if args.resume else None  # direct child of the runs dir, else exit 2
+    if resume_dir is not None and not args.preflight:
+        try:
+            same_config = cv_common.sha256_file(resume_dir / "config.yaml") == cv_common.sha256_file(cfg_path)
+        except OSError:
+            same_config = False
+        if not same_config:
+            raise CliError(EXIT_INTEGRITY, "--resume: the run directory was created from another config (sha mismatch).")
 
     if args.preflight:
         return _preflight(args, cfg, cfg_path)
     inputs = cv_common.load_cv_inputs(cfg, cfg_path)
     if args.pilot_g:
         raise CliError(EXIT_CONFIG, "--pilot-g is a preflight / check mode in this CLI version; the pilot run comes in 07-17.")
-    if resume_dir is not None:
-        raise CliError(EXIT_CONFIG, "--resume is not available yet.")
     cv_common.check_preregistration("cv", inputs, cfg, cfg_path)  # D-12: v2, amendment, shas, git-clean (real)
     repeats = cv_common.parse_index_list(args.repeats, upper=inputs.split.config.n_repeats, name="repeats")
     folds = cv_common.parse_index_list(args.folds, upper=inputs.split.config.n_folds, name="folds")
@@ -283,8 +325,8 @@ def _run(args: argparse.Namespace) -> int:
     lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
     ctx = cv_common.build_cv_context(inputs, cfg, learning_rate=lr)
 
-    run_id = make_run_id(cv_common.CV_MANIFEST_KIND, inputs.config_sha256)
-    run_dir = resolve_run_dir(run_id, must_exist=False)
+    run_id = resume_dir.name if resume_dir is not None else make_run_id(cv_common.CV_MANIFEST_KIND, inputs.config_sha256)
+    run_dir = resume_dir if resume_dir is not None else resolve_run_dir(run_id, must_exist=False)
     specs = cv_common.unit_specs(
         inputs.split, repeats=repeats, folds=folds, lr=lr, prefix=cfg["model_id_prefix"],
         base_dir=run_dir / "cv", variant=cfg["variant"],
@@ -293,41 +335,63 @@ def _run(args: argparse.Namespace) -> int:
     with _runtime_errors():
         _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
 
-    if run_dir.exists():
-        raise CliError(EXIT_INTEGRITY, "The run directory already exists; refusing to overwrite it.")
-    experiments_runs_dir().mkdir(parents=True, exist_ok=True)
-    run_dir.mkdir(exist_ok=False)
-    (run_dir / "config.yaml").write_bytes(inputs.cfg_bytes)
-    (run_dir / "eval_protocol.yaml").write_bytes(inputs.protocol_bytes)
+    if resume_dir is None:
+        if run_dir.exists():
+            raise CliError(EXIT_INTEGRITY, "The run directory already exists; refusing to overwrite it.")
+        experiments_runs_dir().mkdir(parents=True, exist_ok=True)
+        run_dir.mkdir(exist_ok=False)
+        (run_dir / "config.yaml").write_bytes(inputs.cfg_bytes)
+        (run_dir / "eval_protocol.yaml").write_bytes(inputs.protocol_bytes)
+    else:
+        try:
+            same_protocol = (run_dir / "eval_protocol.yaml").read_bytes() == inputs.protocol_bytes
+        except OSError:
+            same_protocol = False
+        if not same_protocol:
+            raise CliError(EXIT_INTEGRITY, "--resume: the protocol changed since the run directory was created.")
 
     completed: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    resumed: list[dict[str, Any]] = []
     started = time.monotonic()
-    with _runtime_errors():
-        with gpu_session(
-            device=ctx.training_config.device,
-            mode=lease_mode,
-            holder_kind="cli",
-            holder_id=f"run_cv:{os.getpid()}",
-            purpose="cv_training",
-            wait_s=lease_wait_s,
-            ollama_host=ollama_host,
-            min_free_bytes=int(min_free_gib * 1024**3),
-        ) as session:
-            unit_ctx = dataclasses.replace(ctx, lease=session.lease)
-            for index, spec in enumerate(specs, 1):
-                result = run_cv_unit(spec, unit_ctx, log=_unit_log)
-                _write_jsonl_atomic(Path(spec.unit_dir) / "oof.jsonl", result.oof_rows)
-                completed.append({"repeat": spec.repeat, "fold": spec.fold})
-                if session.lease is not None:
-                    session.lease.update_holder(progress={"done": index, "total": len(specs)})
-            lease_summary = session.summary()
-            hold_s = time.monotonic() - started
+    with _runtime_errors(), gpu_session(  # ONE session per invocation: units never acquire (D-16)
+        device=ctx.training_config.device,
+        mode=lease_mode,
+        holder_kind="cli",
+        holder_id=f"run_cv:{os.getpid()}",
+        purpose="cv_training",
+        wait_s=lease_wait_s,
+        ollama_host=ollama_host,
+        min_free_bytes=int(min_free_gib * 1024**3),
+    ) as session:
+        unit_ctx = dataclasses.replace(ctx, lease=session.lease)
+        for index, spec in enumerate(specs, 1):
+            entry = {"repeat": spec.repeat, "fold": spec.fold}
+            if _unit_complete(spec, inputs.config_sha256):
+                resumed.append(entry)
+                completed.append(entry)
+            else:
+                _reset_unit_dir(spec, run_dir / "cv")
+                try:
+                    result = run_cv_unit(spec, unit_ctx, log=_unit_log)
+                except TrainingDivergedError as exc:  # record the unit and go on (07-16 WR-02 decision)
+                    _write_failure(spec, exc)
+                    failed.append({**entry, "status": "diverged", "stage": exc.stage})
+                else:
+                    _write_jsonl_atomic(Path(spec.unit_dir) / "oof.jsonl", result.oof_rows)
+                    completed.append(entry)
+            if session.lease is not None:
+                session.lease.update_holder(progress={"done": index, "total": len(specs)})
+        lease_summary = session.summary()
+        hold_s = time.monotonic() - started
 
     if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
         raise CliError(EXIT_INTEGRITY, "The frozen split file changed during the run.")
-    _aggregate_oof(run_dir, specs, inputs)
+    done = {(u["repeat"], u["fold"]) for u in completed}
+    done_specs = [sp for sp in specs if (sp.repeat, sp.fold) in done]
+    _aggregate_oof(run_dir, done_specs, inputs)
 
-    reports = [json.loads((Path(s.unit_dir) / "report.json").read_text(encoding="utf-8")) for s in specs]
+    reports = [json.loads((Path(sp.unit_dir) / "report.json").read_text(encoding="utf-8")) for sp in done_specs]
     lock_after = cv_common.read_lock(inputs)
     lock = {
         "task_id": lock_before["task_id"],
@@ -346,7 +410,8 @@ def _run(args: argparse.Namespace) -> int:
     }
     cv_common.write_cv_manifest(
         run_dir, run_id=run_id, inputs=inputs, lease=lease_block, lock=lock, units_completed=completed,
-        units_failed=[], n_units_total=len(inputs.split.folds), reports=reports, learning_rate=lr,
+        units_failed=failed, n_units_total=len(inputs.split.folds), units_resumed=resumed, reports=reports,
+        learning_rate=lr, status="units_failed" if failed else "completed",
     )
     scan = scan_run_dir(
         run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
@@ -369,10 +434,19 @@ def _run(args: argparse.Namespace) -> int:
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),
         "honesty_level": inputs.honesty_level,
-        "n_units": len(completed),
+        "n_units": len(specs),
+        "n_completed": len(completed),
+        "n_resumed_skipped": len(resumed),
+        "n_failed": len(failed),
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
+    if failed:
+        message = f"{len(failed)} CV unit(s) diverged; the run continued and recorded them."
+        raise CliError(
+            EXIT_ITEMS_FAILED, message,
+            {"error": "training_diverged", "n_failed": len(failed), "units": failed, "message": message},
+        )
     return EXIT_OK
 
 

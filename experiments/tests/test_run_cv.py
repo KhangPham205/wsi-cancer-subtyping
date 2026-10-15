@@ -13,10 +13,9 @@ import json
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
-import cv_common
 import pytest
-import run_cv
 import yaml
 from site_cohort_fixtures import (
     TRAIN_DEFAULTS,
@@ -28,9 +27,14 @@ from site_cohort_fixtures import (
 )
 from wsi_ai.evaluation.test_lock import TestLock
 from wsi_ai.features.feature_store import features_root
+from wsi_ai.runtime.device import ResolvedDevice
 from wsi_ai.runtime.paths import eval_locks_dir, gpu_lock_path
 from wsi_ai.tasks.labels import patient_key
 from wsi_ai.tasks.splits import assert_partitions_disjoint, load_cv_split
+from wsi_ai.training.runner import TrainingDivergedError
+
+import cv_common
+import run_cv
 
 
 def frozen_world_v1(tmp_path):
@@ -438,3 +442,190 @@ def test_git_tracked_and_clean_uses_fixed_argv(tmp_path):
     assert cv_common.git_tracked_and_clean(TRAIN_DEFAULTS) is True
     assert cv_common.git_tracked_and_clean(tmp_path / "outside.yaml") is False
     assert cv_common.git_tracked_and_clean(TRAIN_DEFAULTS.parent / "no_such_file.yaml") is False
+
+
+# ---------------------------------------------------------------- Task 3: lease, divergence, resume, recipe
+class SpyLease:
+    """A stand-in for the Phase 5 ``GpuLease`` that records the calls ``gpu_session`` and ``run_cv`` make."""
+
+    events: ClassVar[list] = []
+
+    def __init__(self, lock_path=None, *, holder_kind, holder_id, purpose, job_type=None):
+        self.purpose = purpose
+        self._held = False
+        self.waited_s = 0.0
+
+    @property
+    def held(self) -> bool:
+        return self._held
+
+    def acquire(self, timeout_s=0.0, *, poll_s=0.5, on_wait=None):
+        SpyLease.events.append(("acquire", self.purpose))
+        self._held = True
+        return self
+
+    def update_holder(self, *, progress=None):
+        SpyLease.events.append(("update_holder", progress))
+
+    def release(self):
+        SpyLease.events.append(("release",))
+        self._held = False
+
+
+def test_run_cv_holds_one_lease_per_invocation(tmp_path, capsys, monkeypatch):
+    from wsi_ai.runtime import gpu_session as gpu_session_module
+
+    SpyLease.events = []
+    monkeypatch.setattr(gpu_session_module, "GpuLease", SpyLease)
+    monkeypatch.setattr(
+        gpu_session_module, "unload_ollama_models",
+        lambda _host=None: SimpleNamespace(reachable=False, loaded_before=(), unloaded=(), foreign=()),
+    )
+    monkeypatch.setattr(
+        gpu_session_module, "check_cuda_headroom",
+        lambda min_free, device_index=0: SimpleNamespace(
+            measured=False, free_bytes=None, required_bytes=min_free
+        ),
+    )
+    monkeypatch.setattr(gpu_session_module, "release_cuda_memory", lambda: None)
+    # the training device is "cuda" (so the lease is required) but no GPU exists here: train on the CPU
+    monkeypatch.setattr(
+        "wsi_ai.training.trainer.resolve_device",
+        lambda preference="auto": ResolvedDevice(requested=preference, device="cpu", name="cpu", total_memory_bytes=None),
+    )
+    world = frozen_cv_world(tmp_path, device="cuda", lease="auto")
+    code, _, err = run_main(["--config", world.cfg_path, "--folds", "0"], capsys)  # 2 units: fold 0 of 2 repeats
+    assert code == 0, err[-3000:]
+    assert SpyLease.events == [
+        ("acquire", "cv_training"),
+        ("update_holder", {"done": 1, "total": 2}),
+        ("update_holder", {"done": 2, "total": 2}),
+        ("release",),
+    ]
+    (run_dir,) = cv_run_dirs(tmp_path)
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["gpu_lease"]["mode"] == "per_invocation" and manifest["gpu_lease"]["hold_s"] >= 0
+    assert manifest["units"]["total"] == 6 and len(manifest["units"]["completed"]) == 2
+
+
+def test_run_cv_diverged_unit_exit_1(tmp_path, capsys, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+    real_unit = run_cv.run_cv_unit
+
+    def diverging(spec, ctx, **kwargs):
+        if (spec.repeat, spec.fold) == (0, 1):
+            raise TrainingDivergedError("training")
+        return real_unit(spec, ctx, **kwargs)
+
+    monkeypatch.setattr(run_cv, "run_cv_unit", diverging)
+    code, out, err = run_main(["--config", world.cfg_path], capsys)
+    assert code == 1, err[-3000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "training_diverged" and payload["n_failed"] == 1
+    assert payload["units"] == [{"repeat": 0, "fold": 1, "status": "diverged", "stage": "training"}]
+    assert json.loads(out)["n_failed"] == 1  # the run summary is still printed
+
+    (run_dir,) = cv_run_dirs(tmp_path)
+    failure = json.loads((run_dir / "cv" / "fold_1_rep_0" / "failure.json").read_text())
+    assert failure == {"status": "diverged", "stage": "training", "unit": {"repeat": 0, "fold": 1}}
+    assert not (run_dir / "cv" / "fold_1_rep_0" / "report.json").exists()
+    finished = sorted(p.parent.name for p in run_dir.glob("cv/fold_*_rep_*/report.json"))
+    assert len(finished) == 5 and "fold_1_rep_0" not in finished  # the other units completed
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["status"] == "units_failed" and manifest["test_ids_absent"] is True
+    assert manifest["units"]["failed"] == payload["units"] and len(manifest["units"]["completed"]) == 5
+
+    # --resume retries the failed unit (and only it) and clears its failure record
+    monkeypatch.setattr(run_cv, "run_cv_unit", real_unit)
+    before = {p: p.stat().st_mtime_ns for p in run_dir.glob("cv/fold_*_rep_*/report.json")}
+    code, out, err = run_main(["--config", world.cfg_path, "--resume", run_dir], capsys)
+    assert code == 0, err[-3000:]
+    assert (run_dir / "cv" / "fold_1_rep_0" / "report.json").is_file()
+    assert not (run_dir / "cv" / "fold_1_rep_0" / "failure.json").exists()
+    assert all(p.stat().st_mtime_ns == t for p, t in before.items())
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["status"] == "completed" and manifest["units"]["failed"] == []
+    assert len(manifest["units"]["completed"]) == 6 and len(manifest["units"]["resumed"]) == 5
+
+
+def test_resume_skips_completed_units(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    code, _, err = run_main(["--config", world.cfg_path, "--folds", "0"], capsys)
+    assert code == 0, err[-2000:]
+    (run_dir,) = cv_run_dirs(tmp_path)
+    assert sorted(p.parent.name for p in run_dir.glob("cv/fold_*_rep_*/report.json")) == ["fold_0_rep_0", "fold_0_rep_1"]
+    first = {p: p.stat().st_mtime_ns for p in run_dir.glob("cv/fold_0_rep_*/report.json")}
+    assert len((run_dir / "cv" / "oof_predictions.jsonl").read_text().splitlines()) < 2 * len(world.dev_ids)
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["units"]["total"] == 6 and len(manifest["units"]["completed"]) == 2
+
+    code, out, err = run_main(["--config", world.cfg_path, "--resume", run_dir], capsys)
+    assert code == 0, err[-2000:]
+    assert json.loads(out)["n_resumed_skipped"] == 2
+    assert all(p.stat().st_mtime_ns == t for p, t in first.items())  # fold 0 was not retrained
+    assert len(list(run_dir.glob("cv/fold_*_rep_*/report.json"))) == 6
+    oof = [json.loads(line) for line in (run_dir / "cv" / "oof_predictions.jsonl").read_text().splitlines()]
+    for repeat in range(2):
+        assert sorted(r["slide_id"] for r in oof if r["repeat"] == repeat) == world.dev_ids
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert len(manifest["units"]["completed"]) == 6 and len(manifest["units"]["resumed"]) == 2
+    assert manifest["test_ids_absent"] is True
+    assert len(cv_run_dirs(tmp_path)) == 1  # resumed in place, no second run directory
+
+    # another config sha cannot continue this run directory
+    other = write_v0_config(world, world.v2, name="other_epochs.yaml", epochs=5)
+    code, _, err = run_main(["--config", other, "--resume", run_dir], capsys)
+    assert code == 3 and "sha" in err
+
+
+def test_v0_config_training_matches_paper_defaults():
+    configs = Path(__file__).resolve().parents[1] / "configs"
+    cfg = cv_common.load_cv_config(configs / "tcga_nsclc_v0_cv.yaml")
+    defaults = yaml.safe_load((configs / "train_paper_defaults.yaml").read_text())
+    training = dict(cfg["training"])
+    assert training.pop("device") == "cuda"
+    assert training == defaults["training"]
+    assert cfg["model"] == defaults["model"]
+    assert "learning_rate" not in cfg["training"] and "lr" not in cfg["training"]
+    assert cfg["lease"] == {"enabled": "auto", "wait_s": 1800}
+    assert cfg["cv"]["split_sha256"] is None and cfg["test_policy"] == "locked"
+    assert (cfg["run_kind"], cfg["variant"], cfg["provenance"]) == ("cv", "V0", "trained_on_labeled_data")
+    assert cfg["missing_features"] == "error"
+    assert cfg["features"]["encoder_id"] == "resnet50_trunc_imagenet"
+    # the protocol's training_defaults names the same file the config references
+    assert cfg["training_defaults"] == "train_paper_defaults.yaml"
+    assert yaml.safe_load((configs / "eval_protocol.yaml").read_text())["training_defaults"] == cfg["training_defaults"]
+
+
+def test_learning_rate_key_and_skip_refused_exit_2(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    for name, tweak, needle in (
+        ("lr.yaml", lambda c: c["training"].update(learning_rate=1e-4), "learning_rate"),
+        ("skip.yaml", lambda c: c.update(provenance="trained_on_labeled_data", missing_features="skip"), "skip"),
+        ("policy.yaml", lambda c: c.update(test_policy="evaluate"), "locked"),
+    ):
+        cfg = write_v0_config(world, world.v2, name=name, tweak=tweak)
+        code, _, err = run_main(["--config", cfg], capsys)
+        assert code == 2 and needle in err
+    code, _, err = run_main(["--config", world.cfg_path, "--folds", "7"], capsys)
+    assert code == 2 and "--folds" in err
+    code, _, err = run_main(["--config", world.cfg_path, "--repeats", "x"], capsys)
+    assert code == 2 and "--repeats" in err
+    assert not cv_run_dirs(tmp_path)
+
+
+def test_real_run_with_null_split_pin_exits_2(tmp_path, capsys, monkeypatch):
+    """A TRAINED-ON-REAL run needs the split sha pinned in the committed config (T-07-48)."""
+    world = frozen_cv_world(tmp_path)
+    monkeypatch.setattr(cv_common, "is_real_cohort", lambda _task: True)
+    cfg = write_v0_config(
+        world, world.v2, name="real.yaml", split_sha256=None, provenance="trained_on_labeled_data"
+    )
+    code, _, err = run_main(["--config", cfg], capsys)
+    assert code == 2 and "split_sha256" in err and not cv_run_dirs(tmp_path)
+    # a pin that does not match the file is an integrity failure
+    cfg = write_v0_config(
+        world, world.v2, name="wrongpin.yaml", split_sha256="0" * 64, provenance="trained_on_labeled_data"
+    )
+    code, _, err = run_main(["--config", cfg], capsys)
+    assert code == 3 and "pin" in err
