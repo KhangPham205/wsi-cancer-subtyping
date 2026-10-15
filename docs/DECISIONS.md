@@ -1219,6 +1219,170 @@ gains a live refresh.
 
 ---
 
+## ADR-36: Site-preserved 5×3 CV runner: frozen `cv_split_v1.json` (repeat 0 from the CSV fold column, repeats 1–2 generated), frozen inner splits, per-slide pinned extraction, locked test policy, V0 lr pilot recorded as protocol amendment v2
+
+**Status:** Accepted (Phase 7 planning; numbers and results recorded in 07-23; implements BAS-02 and BAS-03; ADR-25 stays reserved for Phase 14)
+
+**Context:** Phase 5 shipped the pieces of a leakage-safe evaluation (`make_cv_split`, the content-keyed test
+lock, the run manifest, the pre-registration template, ADR-33) but no runner. Phase 7 has to train the V0 baseline on
+the real TCGA-NSCLC cohort (150 slides: 120 development slides and 30 slides of five held-out institutions) and
+report an estimate that a reader can trust. Nothing in this ADR says how well V0 classifies: the cross-validation
+figure is a **model-selection estimate on the development set**, never a test result, and the model is an
+engineering baseline (ImageNet features), not a diagnostic tool.
+
+**Decision:**
+
+- **One frozen split.** `freeze_cv_split.py` makes exactly one `make_cv_split(full_dataset, SITE_CV_5X3)` call
+  (through `wsi_ai.tasks.cv_freeze`) and writes `data/splits/<task_id>/cv_split_v1.json` once with
+  `write_cv_split`: 15 outer folds (5 site-grouped folds × 3 repeats; repeat 0 comes from the CSV `fold` column of the
+  cohort, repeats 1 and 2 are generated with seeds 1338 and 1339), the inner patient-grouped early-stopping split of
+  every fold, one refit split, the held-out test set and one pinned extraction per slide. It refuses to overwrite
+  (exit 3), `--verify` rebuilds and compares the bytes, and every rule (site-disjoint folds, patient-disjointness,
+  no test slide in a fold, class balance, fold sizes) is re-asserted on the loaded file with counts only in the
+  messages. The split file's sha is pinned in the committed V0 config as provenance. No run directory holds a copy of
+  the split; `run_cv.py`, `refit_model.py` and Phase 9 only read it.
+- **Per-slide pinned extraction.** The batch `prepare_features.py` run writes `cohort_extractions_v1.json` (one
+  `extraction_id` and `feature_id` per slide, canonical bytes with a sha256 sidecar, written only when every slide is
+  ok). The split carries these pins, and every unit resolves its bags through them, so a newer or different cache of
+  the same slide is never used (tested with a decoy cache). A cache that is missing or does not match its pin is
+  exit 6, not a silent recomputation.
+- **Locked test policy.** `test_policy: locked` in the V0 config. `run_cv_unit` and `run_refit` refuse any test slide
+  id in the training, inner or outer sets before anything trains (exit 4, reason `test_id_in_training_sets`), the
+  held-out lock is only read (its count must be 0, R-41: keyed by `test_set_sha256`, the hash of the test slide ids,
+  never by the split file's sha), `train_mil.py` refuses cohort datasets with a test split unless the config says
+  `test_policy: evaluate` and the caller passes `--new-test-access` with a reason (D-03(d); every granted access is
+  recorded even when its evaluation then fails), and every run directory is scanned at the end for test ids, barcodes and GDC ids (exit 4).
+  **No predictions on test-institution slides happen before Phase 16**; a real-data check of the app uses the first
+  development slide.
+- **One unit is one `run_training` call.** `run_cv_unit` trains on the fold's training slides, early-stops on its inner
+  split and only predicts the outer validation slides (out-of-fold rows keyed by `patient_key`, never by patient id);
+  `run_refit` does the same once on the refit split. Units hold no lease: `run_cv.py` and `refit_model.py` take one
+  `gpu_session` per invocation (ADR-34), so a busy GPU is exit 5, never a CPU fallback.
+- **Pre-registration in place.** The protocol is frozen as v1 by `protocol.write_frozen_v1` in the committed file
+  `experiments/configs/eval_protocol.yaml` (task id, cohort id, label sha, training-defaults sha, `repeat_index_base: 0`;
+  the template's `cv` block is never touched), approved by the user and committed before the split is frozen. It
+  is frozen **in place** because `write_run_manifest` always hashes `eval_protocol_path()`; a second protocol file would
+  make every manifest record the wrong sha. The template survives as the byte-copy fixture
+  `src/ai/tests/fixtures/eval_protocol_template.yaml`, so the Phase 5 template tests no longer read the live file and
+  stay green after the freeze (C-02). The choice of location is reversible; the frozen content is not.
+- **The V0 learning rate is a pilot, recorded as amendment v2.** Pilot G trains V0 for every learning rate of the
+  pre-registered grid {1e-4, 5e-4} on every fold of repeat 0 in one GPU session (10 fits). The rate is chosen only by
+  `protocol.select_learning_rate`: the higher mean fold ROC-AUC wins, a difference of at most 0.005 goes to the lower
+  rate. `run_cv.py --record-pilot-g` writes it as the one permitted amendment: `protocol_version` 2 with
+  `shared_hparams.learning_rate` set and a single amendment record (pilot run id, the shas of the split, the held-out set
+  and the v1 bytes), plus a derived shared-hparams file that later phases (the Phase 9 ablation) read. `check_amendment(<v1 copy of the pilot
+  run>, v2)` must return no problem, the user commits both files together, and a real CV run refuses to start unless
+  they are tracked and git-clean. Any other change needs `protocol_version` 3 and a DECISIONS entry.
+- **Divergence is exit 1.** Non-finite probabilities raise `TrainingDivergedError` at the training seam. `run_cv.py`
+  records the failed unit (`failure.json`), runs the remaining units, writes the manifest and exits 1;
+  `--resume` skips finished units and retries failed ones. `refit_model.py` and `train_mil.py` exit 1 with a stderr JSON
+  `training_diverged` (and the stage); `run_cv.py` prints the failed units. Exit 1 is therefore "at least one batch item failed" for the prepare slide and the
+  training unit alike, inside the one exit-code table 0 to 8 shared by Phases 5 to 9 and 16 (`docs/DEV_GUIDE.md`, XR-12).
+
+**Consequences:**
+
+- The estimate carries the corrected repeated-CV t interval (Nadeau-Bengio, J = 15 with the test/train ratio of the
+  split) from the Phase 5 statistics, plus pooled out-of-fold values with a patient-cluster bootstrap, a pooled
+  temperature (ADR-37), site and scanner probes and confounder-only baselines. `REPORT.md` is rendered from JSON only and
+  labelled "model-selection estimate (site-preserved 5x3 CV on the development set)"; a synthetic run carries a
+  synthetic banner and never that phrase.
+- The learning rate was chosen on repeat 0 of the same development folds, so V0's CV score is slightly optimistic.
+  `REPORT.md` and the model card say so, and `cv/reproducibility.json` compares repeat 0 of the CV run with the pilot's
+  chosen-rate arm (flag at a difference above 0.02; a flag, not a gate).
+- Protocol, split and extraction pins are committed or git-ignored as listed in `docs/ARCHITECTURE.md`; a redraw of
+  the cohort invalidates all of them.
+- The registered refit of V0 is the V0 member of the Phase 16 frozen test set (R-29), so Phase 9 never refits V0 and
+  Phase 16 evaluates exactly the registered checkpoint.
+
+**Revisit if:** another fold geometry or grouping is needed (add a named constant, never an in-place edit), the
+protocol needs more than the one amendment (that is protocol v3), the cohort is redrawn or grows, a different encoder
+changes the feature definition (Phase 8 pins its own extractions), or the held-out evaluation of Phase 16 shows that the
+site-preserved folds were optimistic.
+
+---
+
+## ADR-37: Pooled-OOF temperature scaling in checkpoint 1.1; calibrated probabilities as optional `result.json` fields read through `model_confidence()`, without a pipeline-version bump; `model-card/1.0` at registration bound to the weights sha
+
+**Status:** Accepted (Phase 7 planning; numbers and results recorded in 07-23; implements BAS-04)
+
+**Context:** Raw softmax outputs of a small MIL model are over-confident, and the app, the report and the later
+assistant all show a "model confidence". Three things must hold at once: the number is calibrated on data the model did
+not train on, no consumer re-derives whether a result is calibrated, and a model shown to a user carries a card that
+cannot describe another checkpoint. The checkpoint contract 1.1 (ADR-32) already has an optional calibration block and
+the result file already has a stable identity, so the change has to fit inside both.
+
+**Decision:**
+
+- **Pooled-OOF temperature scaling.** One temperature T is fitted by the Phase 5 `fit_temperature` on the pooled
+  out-of-fold logits of all 15 units of the CV run (three repeats of the same 120 development slides, so the pool is a
+  single estimate and not a test set). `fit_and_crossfit_temperature` also reports the per-repeat T, cross-fitted
+  after-metrics (fold k of repeat r is scaled by a T fitted on the other folds of repeat r only) and in-sample after-metrics
+  labelled "in-sample for T", and flags a fit at the bound. The Brier convention (two-class score halved) is stated in
+  the note.
+- **One checkpoint, written once.** `run_training(..., calibration=<mapping>)` passes the block into the single
+  `CheckpointContract` that `save_checkpoint` writes, so `validate()` can refuse a `fitted_on` naming a test set before
+  any file exists and there is never an orphan uncalibrated checkpoint (C-04). `refit_model.py` supplies the CV
+  temperature with `fitted_on: pooled_oof_logits`, `n_predictions`, the CV run id and an `after_crossfit` block. The
+  temperature comes from fold models and is applied to the refit model: that approximation is stated in
+  `calibration.note` and in the card's limitations, not hidden.
+- **Optional result fields, no version bump.** For a checkpoint with a temperature, `run_slide_inference` adds
+  `calibration` (`{method, temperature, source}`) and `calibrated_class_probabilities` (`softmax(logits / T)`, keyed like
+  `class_probabilities`) to `result.json`; both are `null` otherwise. Raw probabilities, the argmax,
+  `compute_inference_id` and `INFERENCE_PIPELINE_VERSION` ("1.0.0") do not change, because the fields are optional,
+  every stored result stays valid and a legacy result reads as raw. No key, field or API JSON is named `calibrated`
+  (R-30): the flag would be a second source of truth.
+- **One rule decides calibrated-ness.** `wsi_ai.inference.results.model_confidence(result)` returns
+  `(value, is_calibrated)`: the calibrated value of the predicted class when `calibrated_class_probabilities` is
+  non-null, else the raw one. The frontend mirrors it in `modelConfidence`; no component inspects the calibration fields.
+- **One display rule.** `format_confidence_percent(value, lang)` (stdlib only, in the torch-free `results.py`) rounds
+  the exact binary value half up at one decimal (`Decimal(value) * 100`), always shows one decimal, uses a comma for
+  Vietnamese and renders negative zero as `0.0%`. Plain ICU or `Decimal(str(value))` rounding would show 67.9 % for
+  0.6785 and 87.6 % for 0.8755 where the exact value gives 67.8 % and 87.5 %. The test rows are the shared case file
+  `src/ai/tests/fixtures/confidence_format_cases.json`; Phases 10, 13, 15 and 17 consume the same file. Phase 7 adds no
+  TypeScript formatter.
+- **`model-card/1.0` at registration, bound to the weights sha.** `register_model.py --cv-run --refit-run` builds the
+  card from the CV summary, the temperature and bias files, both run manifests and `public_dataset_summary(task)` (so the
+  acknowledgement and citation are the constants, never retyped), validates it and writes `model_card.json` next to the
+  unchanged `checkpoint.json` before the registry rename. Validation: the privacy scan with internal ids forbidden
+  (URLs only in acknowledgement, attribution and citation), a trained card needs `cv_estimate`, `calibration` and
+  `training.refit` (so a fold checkpoint is refused), `model.weights_sha256` equals the checkpoint's, the held-out status
+  reads "Held-out test: not yet evaluated". `load_model_card` returns `None` for a missing, invalid, stale or foreign card
+  and ignores unknown keys, so `model-card/1.1` (Phase 9) and `1.2` (Phase 16) stay loadable. Exit 7 is an invalid card
+  or missing inputs (including a fold checkpoint), exit 8 is the shortcut review: a CV mean ROC-AUC strictly above 0.95
+  without `--shortcut-review-note`, stored in the card as `shortcut_review`. A run recorded as synthetic can only be
+  registered with `--allow-synthetic` and then carries the minimal SYNTHETIC-TESTED card.
+- **The API copies named fields only.** `GET /api/models` entries gain `variant`, `honesty_level`,
+  `held_out_test_status`, `cv_estimate`, `calibration_method` and `scope_statement` from a valid current card
+  (all `null` otherwise, behind an mtime-keyed cache so the one-second status poll does not re-read it); the raw card is
+  never served.
+- **D-34 wording reconciliation (planner finding P-2).** The AnalysisPanel heading is "Model confidence (not
+  severity)". The literal rule "the rendered panel text, minus '(not severity)', matches no `/severity|diagnos|detect/i`"
+  is unsatisfiable: the existing backend result disclaimer says "Not a clinical diagnosis", the scope statement says
+  "H&E diagnostic slides" and the real task name says "TCGA diagnostic FFPE". The frontend test therefore keeps the
+  regex and exempts exactly those limitation texts (the disclaimer, the scope statement and the "(not severity)"
+  heading), and adds a static check that every string Phase 7 itself puts into the panel (`PHASE7_UI_STRINGS`) is
+  free of those words except "(not severity)". The intent is preserved: no severity, diagnosis or detection claim in
+  anything this phase authors. The regex proves the absence of three words, not that the panel reads as a research
+  confidence display; that judgment stays with a human reviewer. Rated reversible.
+
+**Consequences:**
+
+- A result is calibrated iff its optional field is present; results made before the registered V0 stay valid and read
+  as "uncalibrated softmax". Phase 10 reuses `modelConfidence`, `PHASE7_UI_STRINGS` and the case file for the Screening
+  tab (its gate on the 07-03 code tasks is open).
+- The card says what the number is: a CV model-selection estimate, ImageNet features, a temperature carried over from
+  fold models, no external test, and that the model returns LUAD or LUSC for any slide.
+- The tested checkpoint is the registered checkpoint (R-29): a card names `(model_id, weights_sha256, contract_sha256)`,
+  and Phase 16 replaces `model_card.json` only when the weights sha equals the evaluated checkpoint's.
+- A pipeline-version bump is avoided now; it becomes necessary only if the raw probabilities, the argmax or the inference
+  identity ever change.
+
+**Revisit if:** the calibration method changes (isotonic or per-class), the transfer of T from fold models to the refit
+model proves materially off in the Phase 16 evaluation, a result field becomes required (that is a pipeline-version bump
+and a migration), or the display rule changes for a language other than English and Vietnamese.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

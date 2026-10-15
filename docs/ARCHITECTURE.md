@@ -1,7 +1,8 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts and the Phase 7 baseline
 
 > Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
-> state were added on 2026-10-12. Rationale: `docs/DECISIONS.md`.
+> state were added on 2026-10-12, the Phase 7 modules, CLIs and artifacts on 2026-10-16
+> (section "Phase 7: baseline MIL on real data"). Rationale: `docs/DECISIONS.md`.
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -47,7 +48,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | TileService | `services/tile_service.py` | Deep Zoom tiles, ICC→sRGB |
 | TissueService | `services/tissue_service.py` | Tissue detection via `wsi_ai`, mask cache, overlay PNG |
 | PatchService | `services/patch_service.py` | Grid preview, patch preview, manifest persistence via `wsi_ai` |
-| AnalysisService | `services/analysis_service.py` | Manifest readiness, encoder availability, feature/inference IDs, job submission, status aggregation |
+| AnalysisService | `services/analysis_service.py` | Manifest readiness, encoder availability, feature/inference IDs, job submission, status aggregation; model-card summary for `/models` behind an mtime-keyed cache (Phase 7) |
 | JobService | `services/job_service.py` | Worker process lifecycle, bounded concurrency, crash/restart recovery |
 | Routes | `api/routes/{slides,tiles,tissue,patches,analysis}.py` | HTTP endpoints |
 | Errors | `errors.py` | `WsiError` hierarchy → `{error: {code, detail}}` |
@@ -76,15 +77,20 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `tasks/*` | no | `TaskConfig`, labeled CSV validation, leakage-free splits |
 | `tasks/splits.py` | no | Single splits plus repeated site/patient CV: `CVConfig`, `make_cv_split`, `SITE_CV_5X3`, `cv-split/1.0` reader/writer (ADR-33) |
 | `training/*` | yes | Bag datasets from caches (multi-part bags), training with validation selection |
-| `training/runner.py` | yes | `run_training` seam under `experiments/train_mil.py` (ADR-32, ADR-34) |
+| `training/runner.py` | yes | `run_training` seam under `experiments/train_mil.py` (ADR-32, ADR-34); Phase 7: `CVContext`, `run_cv_unit`, `run_refit`, `TrainingDivergedError`, the `calibration` argument (ADR-36, ADR-37) |
+| `datasets/cohort_batch.py` | no | Batch-prepare decisions: pilot selection, the eleven failure codes and redaction, worker-trial rule, committed pilot benchmark, `check_prepare_report`, `write_cohort_extractions` (Phase 7) |
+| `tasks/cv_freeze.py` | no | Build, assert and verify the frozen `cv_split_v1.json` with per-slide extraction pins (Phase 7, ADR-36) |
+| `evaluation/cv_analysis.py` | no | Out-of-fold loading, corrected-CI summary, pooled bootstrap, pooled and cross-fitted temperature, `scan_run_dir`, `render_report_md` (Phase 7) |
+| `evaluation/bias.py` | no | Acquisition metadata, site and scanner probes, confounder-only baselines, strata (Phase 7) |
+| `models/model_card.py` | no | `model-card/1.0`: build, validate, load bound to the weights sha (Phase 7, ADR-37) |
 | `evaluation/metrics.py` | no | Accuracy, macro-F1, balanced accuracy, confusion matrix, per-class P/R/F1/AUROC |
 | `evaluation/calibration.py` | no | ECE, reliability bins and temperature scaling |
 | `evaluation/uncertainty.py` | no | Wilson interval and the patient-cluster stratified bootstrap |
 | `evaluation/stats.py` | no | The single implementation of intervals and paired tests (R-36) |
-| `evaluation/protocol.py` | no | `eval-protocol/1.0` loader and validator, fails closed on a template |
+| `evaluation/protocol.py` | no | `eval-protocol/1.0` loader and validator, fails closed on a template; Phase 7: `write_frozen_v1`, `check_training_defaults`, `check_amendment`, `select_learning_rate`, `record_pilot_g`, `check_shared_hparams` |
 | `evaluation/run_manifest.py` | no | `run-manifest/1.0` writer and snapshots, five honesty levels |
 | `evaluation/test_lock.py` | no | Content-keyed held-out test lock and `status` CLI (ADR-33) |
-| `inference/results.py` | no | `inference_id`, result storage/lookup |
+| `inference/results.py` | no | `inference_id`, result storage/lookup; Phase 7: `model_confidence`, `format_confidence_percent` |
 | `inference/predictor.py`, `pipeline.py` | yes | Full-bag prediction; end-to-end slide inference |
 | `runtime/device.py` | yes | auto/cpu/cuda policy, precision, OOM detection, post-init VRAM headroom check |
 | `runtime/paths.py` | no | Repo-rooted paths and the absolute-only `WSI_*` policy; `--json` probe (ADR-34) |
@@ -102,7 +108,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | API client | `services/api.ts` | Typed fetch wrappers for Phases 1–3 |
 | WSIViewer | `features/wsi-viewer/` | Single OSD viewer: tiles, tissue overlay, ROI, patch grid |
 | ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
-| AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states |
+| AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states; Phase 7: calibrated model confidence, scope line, model-card line |
 | SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide list, metadata, status |
 
 ## Data flows
@@ -133,6 +139,85 @@ Worker: run_slide_inference → cache hit or extract → MILPredictor (full bag,
  → data/processed/<slide_id>/inference/<inference_id>/{result.json, attention.h5}
 ```
 
+## Phase 7: baseline MIL on real data
+
+The V0 baseline (ABMIL on frozen `resnet50_trunc_imagenet` features) is trained and cross-validated on the
+TCGA-NSCLC cohort without ever touching its held-out test set. Decisions: ADR-36 (the CV runner and its
+pre-registration) and ADR-37 (calibration, the confidence contract and the model card). The commands in order are the
+runbook in `experiments/README.md`; the exit-code table every CLI shares is in `docs/DEV_GUIDE.md`.
+
+**Torch-free modules** (importable without PyTorch, each covered by a no-torch import test):
+`wsi_ai.datasets.cohort_batch`, `wsi_ai.tasks.cv_freeze`, `wsi_ai.evaluation.cv_analysis`,
+`wsi_ai.evaluation.bias`, the Phase 7 additions of `wsi_ai.evaluation.protocol`, `wsi_ai.models.model_card`, and
+`wsi_ai.inference.results` (`model_confidence`, `format_confidence_percent`). **Torch modules:**
+`wsi_ai.training.runner` (`CVContext`, `CVUnitSpec`, `run_cv_unit` for one cross-validation fold, `run_refit` for the
+final fit; both make exactly one `run_training` call and acquire no lease). Hardening that shipped with the phase:
+`run_training` refuses patient-level overlap between its sets, maps non-finite probabilities to
+`TrainingDivergedError`, and takes an optional `calibration` block; `wsi_ai.privacy` fails closed on a type it cannot
+scan; `run_manifest` scrubs absolute paths out of the recorded command.
+
+**CLIs** (all under `experiments/`, all taking their paths from `WSI_*` or the repository root):
+
+| CLI | Reads | Writes | Notes |
+|-----|-------|--------|-------|
+| `prepare_features.py` | task config, label CSV, `slides_qc.csv`, slides | `prepare-report/1.0`, feature caches, run manifest; with `--pilot` the committed `bench-tcga-prepare/1.0`; with `--extractions-out` `cohort_extractions_v1.json` | `--preflight`, `--worker-trial-of`; one `gpu_session`; a coded row per slide; exit 1 if a slide failed |
+| `freeze_cv_split.py` | protocol, extraction registry | `cv_split_v1.json` + `.sha256`, `freeze_split` run manifest | writes once (exit 3 on overwrite), `--verify` byte-compares |
+| `run_cv.py` | frozen split, pinned features, protocol, V0 config | `--pilot-g`: `pilot_g.json`; `--record-pilot-g`: protocol v2 + shared-hparams file; default: a `cv_v0` run | `--preflight`, `--check-protocol`, `--resume`; one lease per invocation; a complete run calls `analyze_cv` in process |
+| `analyze_cv.py` | a complete CV run, `slides_qc.csv` | `cv/summary.json`, `calibration/`, `bias/`, `REPORT.md` | idempotent, CPU only |
+| `refit_model.py` | a complete CV run | `refit_v0` run: `report.json`, `run_manifest.json`, calibrated checkpoint 1.1 | one `gpu_session(purpose="refit")` |
+| `register_model.py` | checkpoint, CV run, refit run | the registry entry with `model_card.json` | exit 7 invalid card or inputs, exit 8 shortcut review |
+
+**Data flow of the V0 chain:**
+
+```
+prepare_features.py (GPU)      → feature caches + prepare report + cohort_extractions_v1.json (one pin per slide)
+write_frozen_v1 (in place)     → eval_protocol.yaml v1 (frozen, committed)
+freeze_cv_split.py             → cv_split_v1.json (15 outer folds, inner splits, refit split, test set, pins)
+run_cv.py --pilot-g            → pilot_g.json (V0 × lr grid × repeat 0) → --record-pilot-g → protocol v2 + shared hparams
+run_cv.py                      → 15 units → out-of-fold rows (patient_key only) → analyze_cv (in process)
+                                 → cv/summary.json, calibration/temperature.json, bias/*.json, REPORT.md
+refit_model.py                 → one fit on the development set, early stop on the refit inner split,
+                                 pooled-OOF temperature T into checkpoint contract 1.1
+register_model.py              → models/<model_id>/{checkpoint.json, model_weights.pt, model_card.json}
+backend /api/models            → ModelInfo card summary;  worker → result.json (calibrated fields)
+```
+
+**Artifacts** (what is committed and what is not):
+
+| Artifact | Where | Git |
+|----------|-------|-----|
+| Frozen protocol v1, then v2 (`eval_protocol.yaml`), V0 config, `tcga_nsclc_shared_hparams.yaml` | `experiments/configs/` | committed by the user, in three commits (v1; the split pin; v2 with the shared hparams) |
+| Pilot measurement `tcga_resnet_pilot.json` (role labels `pilot_01` to `pilot_10`, no ids) | `experiments/benchmarks/` | committed, scanned by the hygiene test |
+| `prepare_report.json` (role to slide map for the pilot), `run_manifest.json` | `experiments/runs/<run>/` | git-ignored |
+| `cohort_extractions_v1.json`, `cv_split_v1.json` (+ `.sha256` sidecars) | `data/splits/<task_id>/` | git-ignored (they carry internal ids) |
+| Pilot-G run: `pilot_g.json`, `pilot_g/lr{i}/fold_{k}_rep_0/` | `experiments/runs/<run>/` | git-ignored; never a `REPORT.md` |
+| CV run: `cv/fold_{k}_rep_{r}/{report.json, oof.jsonl, checkpoint/}`, `cv/oof_predictions.jsonl`, `cv/summary.json`, `cv/reproducibility.json`, `calibration/{temperature,oof_reliability}.json`, `bias/{site_probe,scanner_probe,confounder_baselines,strata}.json`, `REPORT.md`, byte copies of the config and protocol (no copy of the split) | `experiments/runs/<run>/` | git-ignored |
+| Refit run: `report.json` (`metrics.test` is `{status: locked}`), `run_manifest.json`, `checkpoint/<model_id>/` | `experiments/runs/<run>/` | git-ignored |
+| Registered model and its `model_card.json` (`model-card/1.0`, bound to the weights sha; `checkpoint.json` stays unchanged) | `data/models/checkpoints/<model_id>/` | git-ignored |
+
+Every run directory is scanned at the end for test slide ids, barcodes and GDC ids (exit 4 on a finding), and every
+JSON written for a public surface goes through `wsi_ai.privacy` (registry profile for git-ignored files, committed
+profile for measurement JSON). The held-out lock stays keyed by `test_set_sha256` (the hash of the test slide ids,
+ADR-33); the split file's sha is provenance only.
+
+**The confidence contract (D-32, D-36).** A checkpoint whose contract carries a temperature makes
+`run_slide_inference` write two optional keys next to the raw probabilities of `result.json`: `calibration`
+(`{method, temperature, source}`) and `calibrated_class_probabilities` (`softmax(logits / T)`); both are `null`
+without calibration. Raw probabilities, the argmax, `inference_id` and `INFERENCE_PIPELINE_VERSION` are unchanged, and
+no key or field is named `calibrated`. `wsi_ai.inference.results.model_confidence(result)` returns
+`(value, is_calibrated)` and is the only place that decides whether a result is calibrated; the frontend mirrors it in
+`modelConfidence` (`services/api.ts`) and never inspects the calibration fields itself.
+`format_confidence_percent(value, lang)` is the one display rule for a confidence (exact-binary round half up at one
+decimal, a comma in Vietnamese, `0.0%` for negative zero); its test rows live in the shared case file
+`src/ai/tests/fixtures/confidence_format_cases.json` (`confidence-format-cases/1.0`), which the Python tests read now
+and the Phase 10, 13, 15 and 17 consumers read later. The Phase 7 AnalysisPanel adds no TypeScript formatter.
+
+**API fields** (no new route). `GET /api/models` entries gain, from a valid current `model_card.json` only (all `null`
+without one): `variant`, `honesty_level`, `held_out_test_status` (`not_yet_evaluated` or `evaluated`), `cv_estimate`
+(`{metric, mean, ci95, label}`, always a model-selection estimate), `calibration_method` and `scope_statement`. The raw
+card is never served. `InferenceResult` gains `calibration` and `calibrated_class_probabilities` and passes legacy
+results through as `null`. The API process still never imports PyTorch (tested).
+
 ## API contracts
 
 All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
@@ -145,7 +230,7 @@ All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
 | POST | `/slides/{id}/patches/preview`, `/slides/{id}/patches/extract` | Phase 2 |
 | GET | `/slides/{id}/patches/{extraction_id}/preview/{patch_id}` | Phase 2, JPEG |
 | GET | `/encoders` | Encoder specs + weight availability |
-| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden) |
+| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden); Phase 7 adds the model-card summary fields (below) |
 | GET | `/slides/{id}/analysis-status` | Aggregate for the AI panel |
 | GET | `/slides/{id}/patch-extractions` | Saved manifests (`ready`/`stale`/`empty`) |
 | GET | `/slides/{id}/features`, `/slides/{id}/features/{feature_id}` | Caches / status |
@@ -166,10 +251,12 @@ data/models/checkpoints/<model_id>/checkpoint.json, model_weights.pt   trusted r
 data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker logs
 data/jobs/gpu.lock, gpu.lock.json                         GPU lease (flock) and holder sidecar
 data/eval_locks/<task_id>/<test_set_sha256>.json          held-out test lock (+ .lock while written)
-data/splits/                                              cv_split.json files and cohort registries (git-ignored)
+data/splits/                                              cv_split.json files and cohort registries (git-ignored); Phase 7: <task_id>/cohort_extractions_v1.json, cv_split_v1.json
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
 experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo-relative paths only)
 experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access
+experiments/runs/<run>/{pilot_g.json, cv/, calibration/, bias/, REPORT.md}   Phase 7 pilot-G and CV runs (see "Phase 7: baseline MIL on real data")
+data/models/checkpoints/<model_id>/model_card.json        Phase 7 model card next to the unchanged checkpoint.json
 data/raw/tcga_nsclc/metadata/                             Phase 6 frozen GDC snapshot + freeze_v1.json (git-ignored)
 data/raw/tcga_nsclc/manifest/                             frame, selection, reserve, exclusions, replacements, summary_v1.json
 data/raw/tcga_nsclc/labels/                               label CSV (holds barcodes and file names; never committed)
