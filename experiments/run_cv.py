@@ -10,13 +10,24 @@ slide ids, test patient keys, TCGA barcodes and GDC UUIDs.
 
 Run::
 
+    python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --pilot-g
+    python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --record-pilot-g <pilot run dir>
     python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml
+
+``--pilot-g`` (protocol v1) trains V0 for every learning rate of the pre-registered grid on every fold of repeat 0
+in one GPU session, picks the learning rate with ``protocol.select_learning_rate`` (the only place the rule lives)
+and writes ``pilot_g.json``. ``--record-pilot-g`` turns that outcome into protocol v2 and the derived
+shared-hparams file (D-12). The CV run (protocol v2) trains every unit, writes ``cv/reproducibility.json`` (its
+repeat 0 against the pilot) and then runs ``analyze_cv.py`` in process, so a finished run holds every D-17 file.
 
 Run directory ``<experiments runs dir>/<YYYYMMDD-HHMM>_cv_v0_<config-sha8>/``::
 
     run_manifest.json  config.yaml  eval_protocol.yaml
     cv/fold_{k}_rep_{r}/{report.json, oof.jsonl, checkpoint/<prefix>__r{r}f{k}/}
-    cv/oof_predictions.jsonl
+    cv/oof_predictions.jsonl  cv/reproducibility.json  (+ the analyze_cv.py files)
+
+A pilot run directory ``<...>_pilot_g_v0_<config-sha8>/`` holds ``pilot_g.json`` and
+``pilot_g/lr{i}/fold_{k}_rep_0/`` (model ids ``<prefix>__pg{i}_r0f{k}``) and never a REPORT.md.
 
 The run directory never holds a copy of ``cv_split_v1.json`` or the extraction registry; their shas are
 verified at the start and again at the end.
@@ -32,18 +43,41 @@ import argparse
 import contextlib
 import dataclasses
 import json
+import math
 import os
 import shutil
+import statistics
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from wsi_ai.evaluation.cv_analysis import scan_run_dir
-from wsi_ai.evaluation.run_manifest import make_run_id, update_run_manifest
+import cv_common
+import numpy as np
+from cv_common import (
+    EXIT_CONFIG,
+    EXIT_INTEGRITY,
+    EXIT_ITEMS_FAILED,
+    EXIT_MISSING_FEATURES,
+    EXIT_OK,
+    EXIT_TEST_REFUSED,
+    CliError,
+    CVInputs,
+)
+from wsi_ai.evaluation.cv_analysis import scan_run_dir, unit_metrics
+from wsi_ai.evaluation.protocol import (
+    PILOT_G_SCHEMA,
+    ProtocolError,
+    select_learning_rate,
+)
+from wsi_ai.evaluation.run_manifest import (
+    make_run_id,
+    update_run_manifest,
+)
 from wsi_ai.evaluation.test_lock import TestAccessRefused
 from wsi_ai.models.checkpoint import CHECKPOINT_JSON
+from wsi_ai.privacy import PrivacyLeakError, assert_public_payload_clean
 from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError, read_holder
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
@@ -69,18 +103,6 @@ from wsi_ai.training.runner import (
     MissingFeaturesError,
     TrainingDivergedError,
     run_cv_unit,
-)
-
-import cv_common
-from cv_common import (
-    EXIT_CONFIG,
-    EXIT_INTEGRITY,
-    EXIT_ITEMS_FAILED,
-    EXIT_MISSING_FEATURES,
-    EXIT_OK,
-    EXIT_TEST_REFUSED,
-    CliError,
-    CVInputs,
 )
 
 
@@ -209,6 +231,311 @@ def _aggregate_oof(run_dir: Path, specs: list[Any], inputs: CVInputs) -> list[di
     return rows
 
 
+# --------------------------------------------------------------------------- pilot G (D-12, D-18)
+PILOT_MANIFEST_KIND = "pilot_g_v0"
+PILOT_G_FILE = "pilot_g.json"
+PILOT_G_LABEL = "lr-selection pilot (repeat 0) \u2014 not a performance estimate"
+PHASE9_UNITS = 126  # Phase 9 CV units (D-18)
+DUAL_CACHE_FACTOR = 1.5  # Phase 9 reads two feature caches per bag (E)
+
+
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    """Registry privacy profile first (no identifier, no path), then one atomic strict-JSON write."""
+    try:
+        assert_public_payload_clean(payload)
+    except PrivacyLeakError as exc:
+        message = f"{path.name} would carry an identifier or a path."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "identifier_in_output", "file": path.name, "n_findings": len(exc.findings), "message": message},
+        ) from None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _finite(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def _pilot_arm(lr: float, outcomes: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]:
+    """The pilot-g/1.0 block of one learning rate from its fold outcomes (``None`` = the unit diverged).
+
+    Each outcome carries ``fold_auc`` (``None`` when undefined), the unit ``history``, ``best_epoch`` and
+    ``unit_seconds``. The mean here is for display only; the choice comes from ``select_learning_rate``.
+    """
+    aucs = [None if o is None else _finite(o["fold_auc"]) for o in outcomes]
+    defined = [a for a in aucs if a is not None]
+    history = [h for o in outcomes if o is not None for h in o["history"]]
+    epoch_s = [float(h["epoch_seconds"]) for h in history if _finite(h.get("epoch_seconds")) is not None]
+    load_s = [float(h["load_seconds"]) for h in history if _finite(h.get("load_seconds")) is not None]
+    return {
+        "learning_rate": float(lr),
+        "fold_auc": aucs,
+        "mean": float(sum(defined) / len(defined)) if defined else None,
+        "n_defined": len(defined),
+        "n_undefined": len(aucs) - len(defined),
+        "epoch_seconds": (
+            {"median": float(np.median(epoch_s)), "p90": float(np.percentile(epoch_s, 90))} if epoch_s else None
+        ),
+        "load_share": float(sum(load_s) / sum(epoch_s)) if epoch_s and sum(epoch_s) > 0 else None,
+        "epochs_run": [None if o is None else len(o["history"]) for o in outcomes],
+        "best_epoch": [None if o is None else o["best_epoch"] for o in outcomes],
+        "unit_seconds": [None if o is None else float(o["unit_seconds"]) for o in outcomes],
+    }
+
+
+def _pilot_projection(
+    arm: Mapping[str, Any], *, n_cv_units: int, n_dev: int, mean_unit_slides: float
+) -> dict[str, Any] | None:
+    """Hours projected from the chosen arm's median unit time (D-18); ``None`` without a completed unit.
+
+    The refit trains on every development slide (outer-train + inner-val of the refit), so its cost is one
+    unit's median seconds scaled by ``n_dev / mean(|unit train| + |unit inner val|)``.
+    """
+    seconds = [u for u in arm["unit_seconds"] if u is not None]
+    if not seconds or mean_unit_slides <= 0:
+        return None
+    median = float(statistics.median(seconds))
+    return {
+        "median_unit_seconds": median,
+        "v0_cv_hours": n_cv_units * median / 3600.0,
+        "refit_hours": median * (n_dev / mean_unit_slides) / 3600.0,
+        "phase9_hours": PHASE9_UNITS * median * DUAL_CACHE_FACTOR / 3600.0,
+        "basis": f"{n_cv_units} V0 CV units; refit scaled by development slides over mean unit slides; "
+                 f"{PHASE9_UNITS} Phase 9 units x {DUAL_CACHE_FACTOR} dual-cache I/O factor",
+    }
+
+
+def _open_session(ctx: Any, lease_cfg: tuple[str, float, str | None, float]) -> Any:
+    """The ONE GPU session of an invocation (lease, Ollama unload, VRAM headroom); units never acquire (D-16)."""
+    mode, wait_s, ollama_host, min_free_gib = lease_cfg
+    return gpu_session(
+        device=ctx.training_config.device,
+        mode=mode,
+        holder_kind="cli",
+        holder_id=f"run_cv:{os.getpid()}",
+        purpose="cv_training",
+        wait_s=wait_s,
+        ollama_host=ollama_host,
+        min_free_bytes=int(min_free_gib * 1024**3),
+    )
+
+
+def _lease_block(lease_summary: Mapping[str, Any], hold_s: float) -> dict[str, Any]:
+    return {
+        "mode": "per_invocation" if lease_summary["required"] else "not_required",
+        "lease_mode": lease_summary["mode"],
+        "wait_s": lease_summary["waited_s"],
+        "hold_s": round(hold_s, 3),
+        "unload": lease_summary["unload"],
+        "headroom": lease_summary["headroom"],
+    }
+
+
+def _lock_block(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "task_id": before["task_id"],
+        "test_set_sha256": before["test_set_sha256"],
+        "lock_file_rel": before["lock_file_rel"],
+        "access_count_before": before["access_count"],
+        "access_count_after": after["access_count"],
+    }
+
+
+def _create_run_dir(run_id: str, inputs: CVInputs) -> Path:
+    """A fresh run directory under the runs dir holding the byte copies of the config and the protocol."""
+    run_dir = resolve_run_dir(run_id, must_exist=False)
+    if run_dir.exists():
+        raise CliError(EXIT_INTEGRITY, "The run directory already exists; refusing to overwrite it.")
+    experiments_runs_dir().mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(exist_ok=False)
+    (run_dir / "config.yaml").write_bytes(inputs.cfg_bytes)
+    (run_dir / "eval_protocol.yaml").write_bytes(inputs.protocol_bytes)
+    return run_dir
+
+
+def _final_scan(run_dir: Path, inputs: CVInputs, lock_before: Mapping[str, Any], lock_after: Mapping[str, Any]) -> None:
+    """Scan the finished run directory for test ids / TCGA identifiers and compare the test-lock count (exit 4)."""
+    scan = scan_run_dir(
+        run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
+    )
+    update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]))
+    if not scan["clean"]:
+        message = "The run directory holds test ids or TCGA identifiers."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
+             "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
+        )
+    if lock_after["access_count"] != lock_before["access_count"]:
+        message = "The held-out test lock count changed during the run."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
+        )
+
+
+def _pilot_g(
+    args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path, lease_cfg: tuple[str, float, str | None, float]
+) -> int:
+    """``--pilot-g``: V0 x the lr grid x repeat 0 x every fold in one GPU session; the lr comes from the rule only."""
+    if args.resume or args.repeats is not None or args.folds is not None:
+        raise CliError(
+            EXIT_CONFIG, "--pilot-g trains the whole pilot (every fold of repeat 0 for every grid lr); "
+            "it takes no --resume, --repeats or --folds."
+        )
+    inputs = cv_common.load_cv_inputs(cfg, cfg_path)
+    cv_common.check_preregistration("pilot_g", inputs, cfg, cfg_path)  # D-12: v1, null lr, shas, git-clean (real)
+    protocol = cv_common.load_frozen_protocol(inputs.protocol_path)
+    lr_selection = protocol["lr_selection"]
+    try:
+        grid = [float(g) for g in lr_selection["grid"]]
+        repeat = int(lr_selection["repeat"])
+        variant = str(lr_selection["variant"])
+        refit_fraction = float(protocol["cv"]["refit"]["inner_val_fraction"])
+    except (KeyError, TypeError, ValueError):
+        raise CliError(EXIT_CONFIG, "The protocol lr_selection or refit block is incomplete.") from None
+    if variant != cfg["variant"]:
+        raise CliError(EXIT_CONFIG, f"The pilot runs {variant} but the config variant is {cfg['variant']}.")
+    if repeat not in {f.repeat for f in inputs.split.folds}:
+        raise CliError(EXIT_CONFIG, "The pilot repeat is not a repeat of the frozen split.")
+
+    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
+    prefix = cfg["model_id_prefix"]
+    run_id = make_run_id(PILOT_MANIFEST_KIND, inputs.config_sha256)
+    run_dir = resolve_run_dir(run_id, must_exist=False)
+    arms: list[tuple[int, float, Any, list[Any]]] = []
+    for index, lr in enumerate(grid):
+        ctx = cv_common.build_cv_context(inputs, cfg, learning_rate=lr)
+        specs = [
+            dataclasses.replace(spec, model_id=f"{prefix}__pg{index}_r{spec.repeat}f{spec.fold}")
+            for spec in cv_common.unit_specs(
+                inputs.split, repeats=[repeat], folds=None, lr=lr, prefix=prefix,
+                base_dir=run_dir / "pilot_g" / f"lr{index}", variant=cfg["variant"],
+            )
+        ]
+        arms.append((index, lr, ctx, specs))
+    all_specs = [spec for *_, specs in arms for spec in specs]
+    _check_no_test_ids(all_specs, inputs)  # D-03(b)/(c): before any bag is resolved
+    with _runtime_errors():
+        _preflight_features(arms[0][2], inputs)  # exit 6 before the lease and before a run dir exists
+    _create_run_dir(run_id, inputs)
+
+    class_names = list(inputs.task.class_names)
+    outcomes: dict[int, list[dict[str, Any] | None]] = {index: [] for index, *_ in arms}
+    completed: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    reports: list[dict[str, Any]] = []
+    started = time.monotonic()
+    done = 0
+    with _runtime_errors(), _open_session(arms[0][2], lease_cfg) as session:
+        for index, lr, ctx, specs in arms:
+            unit_ctx = dataclasses.replace(ctx, lease=session.lease)
+            for spec in specs:
+                entry = {"lr": lr, "repeat": spec.repeat, "fold": spec.fold}
+                try:
+                    result = run_cv_unit(spec, unit_ctx, log=_unit_log)
+                except TrainingDivergedError as exc:  # an undefined fold AUC: excluded and counted (D-18)
+                    _write_failure(spec, exc)
+                    failed.append({**entry, "status": "diverged", "stage": exc.stage})
+                    outcomes[index].append(None)
+                else:
+                    _write_jsonl_atomic(Path(spec.unit_dir) / "oof.jsonl", result.oof_rows)
+                    completed.append(entry)
+                    reports.append(result.report)
+                    outcomes[index].append({
+                        "fold_auc": unit_metrics(result.oof_rows, class_names)["roc_auc"],
+                        "history": result.report["history"],
+                        "best_epoch": result.report["best_epoch"],
+                        "unit_seconds": result.unit_seconds,
+                    })
+                done += 1
+                if session.lease is not None:
+                    session.lease.update_holder(progress={"done": done, "total": len(all_specs)})
+        lease_summary = session.summary()
+        hold_s = time.monotonic() - started
+
+    if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
+        raise CliError(EXIT_INTEGRITY, "The frozen split file changed during the run.")
+    per_lr = {str(lr): _pilot_arm(lr, outcomes[index]) for index, lr, *_ in arms}
+    pilot: dict[str, Any] = {
+        "schema": PILOT_G_SCHEMA,
+        "run_id": run_id,
+        "label": PILOT_G_LABEL,
+        "variant": variant,
+        "repeat": repeat,
+        "grid": grid,
+        "per_lr": per_lr,
+        "n_units": len(all_specs),
+        "n_diverged": len(failed),
+        "cv_split_sha256": inputs.split_sha256,
+        "test_set_sha256": inputs.split.test_set_sha256,
+    }
+    undefined = [lr for lr in grid if per_lr[str(lr)]["n_defined"] == 0]
+    chosen: float | None = None
+    try:
+        selection = select_learning_rate(lr_selection, {lr: per_lr[str(lr)]["fold_auc"] for lr in grid})
+    except ProtocolError as exc:  # an lr without one defined fold AUC: the mean is undefined (exit 2 below)
+        if not undefined:
+            raise CliError(EXIT_CONFIG, "; ".join(exc.problems)) from None
+        pilot["status"] = "undefined_mean"
+        pilot["problems"] = [f"mean fold ROC-AUC is undefined for learning rate {lr:g}" for lr in undefined]
+    else:
+        chosen = float(selection["chosen_lr"])
+        for key, block in selection["per_lr"].items():
+            per_lr[key].update({k: block[k] for k in ("mean", "n_defined", "n_undefined")})
+        chosen_index = next(index for index, lr, *_ in arms if lr == chosen)
+        chosen_specs = arms[chosen_index][3]
+        pilot.update(
+            status="selected", chosen_lr=chosen, tie=selection["tie"], delta=selection["delta"],
+            rule=selection["rule"],
+        )
+        projection = _pilot_projection(
+            per_lr[str(chosen)], n_cv_units=len(inputs.split.folds), n_dev=len(inputs.dev_ids),
+            mean_unit_slides=float(np.mean([len(s.train_ids) + len(s.inner_val_ids) for s in chosen_specs])),
+        )
+        if projection is not None:
+            projection["refit_inner_val_fraction"] = refit_fraction
+            pilot["projection"] = projection
+    _write_json_atomic(run_dir / PILOT_G_FILE, pilot)
+
+    lock_after = cv_common.read_lock(inputs)
+    cv_common.write_cv_manifest(
+        run_dir, run_id=run_id, inputs=inputs, lease=_lease_block(lease_summary, hold_s),
+        lock=_lock_block(lock_before, lock_after), units_completed=completed, units_failed=failed,
+        n_units_total=len(all_specs), reports=reports, learning_rate=chosen,
+        status="completed" if chosen is not None and not failed else "units_failed",
+        kind=PILOT_MANIFEST_KIND,
+        extra={"pilot_g": {"grid": grid, "repeat": repeat, "chosen_lr": chosen, "status": pilot["status"]}},
+    )
+    _final_scan(run_dir, inputs, lock_before, lock_after)
+    print(json.dumps({
+        "run_id": run_id,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "label": PILOT_G_LABEL,
+        "n_units": len(all_specs),
+        "n_completed": len(completed),
+        "n_failed": len(failed),
+        "chosen_lr": chosen,
+        "tie": pilot.get("tie"),
+        "test_ids_absent": True,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    if chosen is None:
+        message = "The mean fold ROC-AUC is undefined for learning rate(s) " + ", ".join(f"{lr:g}" for lr in undefined)
+        raise CliError(
+            EXIT_CONFIG, message,
+            {"error": "lr_mean_undefined", "learning_rates": undefined, "message": message},
+        )
+    return EXIT_OK
+
+
 def _preflight(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path) -> int:
     """``--preflight``: one PASS/FAIL line per item, exit 0 / 2 (3 integrity, 4 locked count). Never touches CUDA."""
     mode = "pilot_g" if args.pilot_g else "cv"
@@ -315,9 +642,9 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.preflight:
         return _preflight(args, cfg, cfg_path)
-    inputs = cv_common.load_cv_inputs(cfg, cfg_path)
     if args.pilot_g:
-        raise CliError(EXIT_CONFIG, "--pilot-g is a preflight / check mode in this CLI version; the pilot run comes in 07-17.")
+        return _pilot_g(args, cfg, cfg_path, (lease_mode, lease_wait_s, ollama_host, min_free_gib))
+    inputs = cv_common.load_cv_inputs(cfg, cfg_path)
     cv_common.check_preregistration("cv", inputs, cfg, cfg_path)  # D-12: v2, amendment, shas, git-clean (real)
     repeats = cv_common.parse_index_list(args.repeats, upper=inputs.split.config.n_repeats, name="repeats")
     folds = cv_common.parse_index_list(args.folds, upper=inputs.split.config.n_folds, name="folds")
@@ -336,12 +663,7 @@ def _run(args: argparse.Namespace) -> int:
         _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
 
     if resume_dir is None:
-        if run_dir.exists():
-            raise CliError(EXIT_INTEGRITY, "The run directory already exists; refusing to overwrite it.")
-        experiments_runs_dir().mkdir(parents=True, exist_ok=True)
-        run_dir.mkdir(exist_ok=False)
-        (run_dir / "config.yaml").write_bytes(inputs.cfg_bytes)
-        (run_dir / "eval_protocol.yaml").write_bytes(inputs.protocol_bytes)
+        _create_run_dir(run_id, inputs)
     else:
         try:
             same_protocol = (run_dir / "eval_protocol.yaml").read_bytes() == inputs.protocol_bytes
@@ -354,15 +676,8 @@ def _run(args: argparse.Namespace) -> int:
     failed: list[dict[str, Any]] = []
     resumed: list[dict[str, Any]] = []
     started = time.monotonic()
-    with _runtime_errors(), gpu_session(  # ONE session per invocation: units never acquire (D-16)
-        device=ctx.training_config.device,
-        mode=lease_mode,
-        holder_kind="cli",
-        holder_id=f"run_cv:{os.getpid()}",
-        purpose="cv_training",
-        wait_s=lease_wait_s,
-        ollama_host=ollama_host,
-        min_free_bytes=int(min_free_gib * 1024**3),
+    with _runtime_errors(), _open_session(  # ONE session per invocation: units never acquire (D-16)
+        ctx, (lease_mode, lease_wait_s, ollama_host, min_free_gib)
     ) as session:
         unit_ctx = dataclasses.replace(ctx, lease=session.lease)
         for index, spec in enumerate(specs, 1):
@@ -393,43 +708,13 @@ def _run(args: argparse.Namespace) -> int:
 
     reports = [json.loads((Path(sp.unit_dir) / "report.json").read_text(encoding="utf-8")) for sp in done_specs]
     lock_after = cv_common.read_lock(inputs)
-    lock = {
-        "task_id": lock_before["task_id"],
-        "test_set_sha256": lock_before["test_set_sha256"],
-        "lock_file_rel": lock_before["lock_file_rel"],
-        "access_count_before": lock_before["access_count"],
-        "access_count_after": lock_after["access_count"],
-    }
-    lease_block = {
-        "mode": "per_invocation" if lease_summary["required"] else "not_required",
-        "lease_mode": lease_summary["mode"],
-        "wait_s": lease_summary["waited_s"],
-        "hold_s": round(hold_s, 3),
-        "unload": lease_summary["unload"],
-        "headroom": lease_summary["headroom"],
-    }
     cv_common.write_cv_manifest(
-        run_dir, run_id=run_id, inputs=inputs, lease=lease_block, lock=lock, units_completed=completed,
+        run_dir, run_id=run_id, inputs=inputs, lease=_lease_block(lease_summary, hold_s),
+        lock=_lock_block(lock_before, lock_after), units_completed=completed,
         units_failed=failed, n_units_total=len(inputs.split.folds), units_resumed=resumed, reports=reports,
         learning_rate=lr, status="units_failed" if failed else "completed",
     )
-    scan = scan_run_dir(
-        run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
-    )
-    update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]))
-    if not scan["clean"]:
-        message = "The run directory holds test ids or TCGA identifiers."
-        raise CliError(
-            EXIT_TEST_REFUSED, message,
-            {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
-             "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
-        )
-    if lock_after["access_count"] != lock_before["access_count"]:
-        message = "The held-out test lock count changed during the run."
-        raise CliError(
-            EXIT_TEST_REFUSED, message,
-            {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
-        )
+    _final_scan(run_dir, inputs, lock_before, lock_after)
     print(json.dumps({
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),

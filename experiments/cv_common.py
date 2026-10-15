@@ -920,14 +920,17 @@ def write_cv_manifest(
     n_units_total: int,
     units_resumed: Sequence[Mapping[str, Any]] = (),
     reports: Sequence[Mapping[str, Any]] = (),
-    learning_rate: float,
+    learning_rate: float | None,
     status: str = "completed",
     kind: str = CV_MANIFEST_KIND,
+    extra: Mapping[str, Any] | None = None,
 ) -> Path:
     """Write ``run_manifest.json`` once at the end of a CV run (Phase 5 core keys plus ``inputs``, ``test_lock``, ``units``).
 
     ``test_ids_absent`` is added afterwards by ``update_run_manifest`` once the run-dir scan has run. The core
     ``gpu_lease`` key cannot change after writing, which is why the manifest is not written earlier.
+    ``learning_rate`` is ``None`` for a pilot-G run whose rule found no learning rate (07-17); ``extra`` adds
+    kind-specific keys (it may not collide with the keys written here or with the Phase 5 core keys).
     """
     cfg = inputs.cfg
     models = [
@@ -983,7 +986,7 @@ def write_cv_manifest(
                 "shared_hparams": {"sha256": inputs.shared_sha256} if inputs.shared_sha256 else None,
             },
             "variant": cfg["variant"],
-            "learning_rate": float(learning_rate),
+            "learning_rate": None if learning_rate is None else float(learning_rate),
             "test_lock": dict(lock),
             "units": {
                 "total": int(n_units_total),
@@ -991,6 +994,7 @@ def write_cv_manifest(
                 "failed": [dict(u) for u in units_failed],
                 "resumed": [dict(u) for u in units_resumed],
             },
+            **dict(extra or {}),
         },
     )
 

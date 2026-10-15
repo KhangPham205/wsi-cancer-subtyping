@@ -632,3 +632,121 @@ def test_real_run_with_null_split_pin_exits_2(tmp_path, capsys, monkeypatch):
     )
     code, _, err = run_main(["--config", cfg], capsys)
     assert code == 3 and "pin" in err
+
+
+# ---------------------------------------------------------------- 07-17 Task 1: pilot G (D-12, D-18)
+def pilot_run_dirs(tmp_path) -> list[Path]:
+    return sorted(p for p in tmp_path.iterdir() if p.is_dir() and "_pilot_g_v0_" in p.name)
+
+
+def run_pilot(tmp_path, capsys):
+    """Freeze the synthetic world under protocol v1 and run pilot G on it; returns ``(world, cfg, code, out, err)``."""
+    world = frozen_world_v1(tmp_path)
+    cfg = write_v0_config(world)
+    code, out, err = run_main(["--config", cfg, "--pilot-g"], capsys)
+    return world, cfg, code, out, err
+
+
+def test_pilot_g_rule_and_record_v2(tmp_path, capsys):
+    from wsi_ai.evaluation.protocol import select_learning_rate
+
+    world, cfg, code, out, err = run_pilot(tmp_path, capsys)
+    assert code == 0, err[-3000:]
+    summary = json.loads(out)
+    assert summary["honesty_level"] == "SYNTHETIC-TESTED" and summary["n_units"] == 6 and summary["n_failed"] == 0
+    (pilot,) = pilot_run_dirs(tmp_path)
+    assert summary["run_id"] == pilot.name
+
+    # pilot-g/1.0: both grid lrs, 3 fold AUCs each, the pre-registered choice and the honest label
+    data = json.loads((pilot / "pilot_g.json").read_text())
+    protocol = yaml.safe_load(world.protocol_path.read_text())
+    lr_selection = protocol["lr_selection"]
+    assert data["schema"] == "pilot-g/1.0" and data["run_id"] == pilot.name
+    assert data["label"] == "lr-selection pilot (repeat 0) — not a performance estimate"
+    assert sorted(float(k) for k in data["per_lr"]) == sorted(lr_selection["grid"])
+    for entry in data["per_lr"].values():
+        assert len(entry["fold_auc"]) == 3 and entry["n_undefined"] == 0
+        assert {"mean", "epoch_seconds", "load_share", "epochs_run", "best_epoch", "unit_seconds"} <= set(entry)
+        assert set(entry["epoch_seconds"]) == {"median", "p90"} and len(entry["epochs_run"]) == 3
+        assert len(entry["best_epoch"]) == 3 and len(entry["unit_seconds"]) == 3
+        assert entry["load_share"] is not None and 0.0 <= entry["load_share"] <= 1.0
+    expected = select_learning_rate(lr_selection, {float(k): v["fold_auc"] for k, v in data["per_lr"].items()})
+    assert data["chosen_lr"] == expected["chosen_lr"] and data["tie"] == expected["tie"]
+    assert data["delta"] == pytest.approx(expected["delta"]) and data["rule"] == expected["rule"]
+    assert set(data["projection"]) >= {"v0_cv_hours", "refit_hours", "phase9_hours", "median_unit_seconds"}
+    median_unit = data["projection"]["median_unit_seconds"]
+    n_cv_units = 6  # the reduced synthetic split: 3 folds x 2 repeats (the real cohort: 15)
+    assert data["projection"]["v0_cv_hours"] == pytest.approx(n_cv_units * median_unit / 3600)
+    assert data["projection"]["phase9_hours"] == pytest.approx(126 * median_unit * 1.5 / 3600)
+    split_bytes = world.out.read_bytes()
+    assert data["cv_split_sha256"] == hashlib.sha256(split_bytes).hexdigest()
+    assert data["test_set_sha256"] == json.loads(split_bytes)["test"]["slide_ids_sha256"]
+
+    # the run: manifest kind pilot_g_v0, byte copies, 2 lrs x 3 folds of repeat 0 as units, no REPORT.md
+    manifest = json.loads((pilot / "run_manifest.json").read_text())
+    assert manifest["kind"] == "pilot_g_v0" and manifest["honesty_level"] == "SYNTHETIC-TESTED"
+    assert manifest["test_ids_absent"] is True and manifest["test_access_count"] == 0
+    assert manifest["units"]["total"] == 6 and len(manifest["units"]["completed"]) == 6
+    assert manifest["learning_rate"] == data["chosen_lr"]
+    assert (pilot / "config.yaml").read_bytes() == Path(cfg).read_bytes()
+    assert (pilot / "eval_protocol.yaml").read_bytes() == world.protocol_path.read_bytes()
+    assert not (pilot / "REPORT.md").exists() and not list(pilot.rglob("cv_split_v1.json*"))
+    for i in range(2):
+        for fold in range(3):
+            unit = pilot / "pilot_g" / f"lr{i}" / f"fold_{fold}_rep_0"
+            assert (unit / "report.json").is_file()
+            assert (unit / "checkpoint" / f"synthetic_v0_abmil__pg{i}_r0f{fold}" / "checkpoint.json").is_file()
+    assert not cv_run_dirs(tmp_path)  # a pilot is not a CV run
+
+    # nothing in the pilot run names a held-out slide or patient
+    text = "".join(p.read_text(errors="replace") for p in pilot.rglob("*") if p.is_file() and p.suffix != ".pt")
+    assert not any(sid in text for sid in world.test_ids)
+
+
+def test_pilot_g_requires_v1(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)  # protocol v2 (its fake pilot run dir is the only pilot dir)
+    before = pilot_run_dirs(tmp_path)
+    code, _, err = run_main(["--config", world.cfg_path, "--pilot-g"], capsys)
+    assert code == 2 and "v1" in err
+    assert pilot_run_dirs(tmp_path) == before and not cv_run_dirs(tmp_path)
+    assert not list(tmp_path.rglob("report.json"))
+
+
+def test_pilot_g_refuses_resume_and_unit_subsets(tmp_path, capsys):
+    world = frozen_world_v1(tmp_path)
+    cfg = write_v0_config(world)
+    for extra in (["--folds", "0"], ["--repeats", "0"], ["--resume", tmp_path / "20260101-0000_pilot_g_v0_aaaaaaaa"]):
+        code, _, err = run_main(["--config", cfg, "--pilot-g", *extra], capsys)
+        assert code == 2, err[-1000:]
+    assert not pilot_run_dirs(tmp_path) and not list(tmp_path.rglob("report.json"))
+
+
+def test_pilot_g_undefined_mean_exit_2(tmp_path, capsys, monkeypatch):
+    world = frozen_world_v1(tmp_path)
+    cfg = write_v0_config(world)
+    real_unit = run_cv.run_cv_unit
+    calls = {"n": 0}
+
+    def diverging(spec, ctx, **kwargs):
+        calls["n"] += 1
+        if spec.learning_rate == 5e-4:  # every unit of the second grid lr diverges: its mean AUC is undefined
+            raise TrainingDivergedError("training")
+        return real_unit(spec, ctx, **kwargs)
+
+    monkeypatch.setattr(run_cv, "run_cv_unit", diverging)
+    code, _, err = run_main(["--config", cfg, "--pilot-g"], capsys)
+    assert code == 2, err[-3000:]
+    assert calls["n"] == 6  # the pilot keeps going after a diverged unit
+    payload = stderr_json(err)
+    assert payload["error"] == "lr_mean_undefined" and payload["learning_rates"] == [5e-4]
+    (pilot,) = pilot_run_dirs(tmp_path)
+    data = json.loads((pilot / "pilot_g.json").read_text())
+    assert data["schema"] == "pilot-g/1.0" and "chosen_lr" not in data and data["status"] == "undefined_mean"
+    arm = data["per_lr"]["0.0005"]
+    assert arm["n_undefined"] == 3 and arm["fold_auc"] == [None, None, None] and arm["mean"] is None
+    assert data["per_lr"]["0.0001"]["n_undefined"] == 0 and len(data["per_lr"]["0.0001"]["fold_auc"]) == 3
+    assert "projection" not in data
+    manifest = json.loads((pilot / "run_manifest.json").read_text())
+    assert manifest["kind"] == "pilot_g_v0" and manifest["test_ids_absent"] is True
+    assert len(manifest["units"]["failed"]) == 3 and manifest["learning_rate"] is None
+    assert (pilot / "pilot_g" / "lr1" / "fold_0_rep_0" / "failure.json").is_file()
