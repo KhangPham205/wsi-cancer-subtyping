@@ -9,13 +9,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import wsi_ai
 import yaml
 from wsi_ai.datasets import cohort_batch
+from wsi_ai.evaluation.cv_analysis import scan_run_dir
+from wsi_ai.runtime.device import ResolvedDevice
+from wsi_ai.runtime.paths import assert_no_absolute_paths
 from wsi_ai.slide_identity import compute_slide_id
 from wsi_ai.tasks.labels import PATIENT_KEY_PATTERN
 
@@ -24,6 +31,7 @@ tifffile = pytest.importorskip("tifffile")
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 REPO = EXPERIMENTS.parent
+WSI_AI_SRC = Path(wsi_ai.__file__).resolve().parents[1]
 
 
 def _main_checkout() -> Path:
@@ -256,3 +264,207 @@ def test_too_few_patches_reported_with_code(tmp_path, capsys):
     code, _, _ = run_main(capsys, base_args(world, "--min-patches", str(count + 1)))  # one more: fails
     first = load_report(world)["slides"][0]
     assert code == 1 and first["status"] == "failed" and first["error_code"] == "too_few_patches"
+
+
+# --------------------------------------------------------------------------- task 2
+def _subprocess_env(world: dict, **over: str) -> dict[str, str]:
+    """Env of a CLI subprocess that resolves wsi_ai and the repo root to this checkout (never the CWD)."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(WSI_AI_SRC), env.get("PYTHONPATH", "")]))
+    env["WSI_REPO_ROOT"] = str(REPO)
+    env["WSI_DATA_DIR"] = str(world["raw"])
+    env["WSI_PROCESSED_DIR"] = str(world["processed"])
+    env["WSI_ENCODER_WEIGHTS_DIR"] = str(WEIGHTS)
+    env.update(over)
+    return env
+
+
+def run_cli(world: dict, args: list[str], *, cwd: Path, **env_over: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(EXPERIMENTS / "prepare_features.py"), *args], cwd=cwd, capture_output=True,
+        text=True, timeout=600, check=False, env=_subprocess_env(world, **env_over),
+    )
+
+
+def no_path_args(world: dict, *extra: str) -> list[str]:
+    """Arguments without any path flag except the task config and the report (defaults come from WSI_*)."""
+    return ["--task-config", str(world["task"]), "--native-level", "0", "--device", "cpu", "--gpu-lease", "off",
+            "--num-workers", "0", "--batch-size", "8", *extra]
+
+
+def test_refuses_silent_cpu_fallback(tmp_path):
+    world = make_world(tmp_path, two_slides())
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    args = no_path_args(world, "--report", str(world["report"]))
+    args[args.index("--device") + 1] = "auto"
+    args[args.index("--gpu-lease") + 1] = "auto"
+    refused = run_cli(world, args, cwd=cwd, CUDA_VISIBLE_DEVICES="")
+    assert refused.returncode == 2, refused.stderr[-2000:]
+    assert json.loads(refused.stderr.strip().splitlines()[-1])["error"] == "cpu_fallback_refused"
+    assert not world["report"].exists() and not world["processed"].exists()  # no row processed
+
+    allowed = run_cli(world, [*args, "--allow-cpu"], cwd=cwd, CUDA_VISIBLE_DEVICES="")
+    assert allowed.returncode == 0, allowed.stderr[-2000:]
+    assert load_report(world)["ok"] == 2
+
+
+def test_gpu_lease_off_requires_device_cpu(tmp_path, capsys):
+    world = make_world(tmp_path, two_slides())
+    code, out, err = run_main(capsys, base_args(world, "--device", "cuda", "--gpu-lease", "off"))
+    assert code == 2 and out == ""
+    assert len(err.strip().splitlines()) == 1 and "Traceback" not in err
+    assert not world["processed"].exists() and not world["report"].exists()
+
+
+def test_lease_and_unload_precede_device_resolution(tmp_path, monkeypatch, capsys):
+    import wsi_ai.runtime.gpu_session as gpu_session_module
+
+    calls: list[str] = []
+
+    class FakeLease:
+        waited_s = 0.0
+
+        def __init__(self, *_a, **_k) -> None:
+            pass
+
+        def acquire(self, _wait_s, on_wait=None) -> None:
+            calls.append("acquire")
+
+        def update_holder(self, **_k) -> None:
+            pass
+
+        def release(self) -> None:
+            calls.append("release")
+
+    class Stop(Exception):
+        pass
+
+    def fake_unload(_host=None):
+        calls.append("unload")
+        return SimpleNamespace(reachable=False, loaded_before=(), unloaded=(), foreign=())
+
+    def fake_headroom(min_free, device_index=0):
+        calls.append("headroom")
+        return SimpleNamespace(measured=False, free_bytes=None, required_bytes=min_free)
+
+    def fake_resolve(preference="auto"):
+        calls.append("resolve_device")
+        return ResolvedDevice(requested=preference, device="cuda:0", name="fake", total_memory_bytes=None)
+
+    def fake_load(_config, _device):
+        calls.append("load_encoder")
+        raise Stop
+
+    monkeypatch.setattr(gpu_session_module, "GpuLease", FakeLease)
+    monkeypatch.setattr(gpu_session_module, "unload_ollama_models", fake_unload)
+    monkeypatch.setattr(gpu_session_module, "check_cuda_headroom", fake_headroom)
+    monkeypatch.setattr(gpu_session_module, "release_cuda_memory", lambda: None)
+    monkeypatch.setattr(prepare_features, "resolve_device", fake_resolve)
+    monkeypatch.setattr(prepare_features, "load_encoder", fake_load)
+
+    world = make_world(tmp_path, two_slides())
+    with pytest.raises(Stop):
+        prepare_features.main(base_args(world, "--device", "cuda", "--gpu-lease", "on"))
+    assert calls == ["acquire", "unload", "headroom", "resolve_device", "load_encoder", "release"]
+    capsys.readouterr()
+
+
+def test_paths_independent_of_cwd_and_preflight_lock_path(tmp_path):
+    world = make_world(tmp_path, two_slides())
+    cwd = tmp_path / "elsewhere"
+    cwd.mkdir()
+    args = no_path_args(world, "--report", str(world["report"]))
+
+    done = run_cli(world, args, cwd=cwd)
+    assert done.returncode == 0, done.stderr[-2000:] + done.stdout[-2000:]
+    assert list(cwd.iterdir()) == []  # nothing is created in the CWD
+    summary = json.loads(done.stdout.strip().splitlines()[-1])
+    resolved = summary["resolved_paths"]
+    assert resolved["data"] == str(world["raw"].resolve()) and resolved["processed"] == str(world["processed"].resolve())
+    assert resolved["weights"] == str(WEIGHTS.resolve()) and resolved["gpu_lock"] == str(tmp_path / "jobs" / "gpu.lock")
+    report = load_report(world)
+    assert_no_absolute_paths(report, where="prepare_report")  # the written report is repo-relative only
+    assert str(tmp_path) not in world["report"].read_text()
+
+    # --preflight: PASS/FAIL lines, the absolute lock path, nothing created, exit 0
+    fresh = make_world_dir_copy(world, tmp_path / "pre")
+    ok = run_cli(fresh, no_path_args(fresh, "--preflight"), cwd=cwd)
+    assert ok.returncode == 0, ok.stdout + ok.stderr[-2000:]
+    lines = ok.stdout.splitlines()
+    assert all(line.startswith(("PASS", "FAIL")) for line in lines if line.strip())
+    assert not any(line.startswith("FAIL") for line in lines)
+    assert any(str(tmp_path / "jobs" / "gpu.lock") in line and "gpu_lock" in line for line in lines)
+    assert any("holder" in line and "none" in line for line in lines)
+    assert list(cwd.iterdir()) == [] and not fresh["processed"].exists()
+
+    missing = run_cli(fresh, no_path_args(fresh, "--preflight"), cwd=cwd, WSI_ENCODER_WEIGHTS_DIR=str(tmp_path / "nope"))
+    assert missing.returncode == 2
+    assert any(line.startswith("FAIL") and "weights" in line for line in missing.stdout.splitlines())
+
+
+def make_world_dir_copy(world: dict, new_tmp: Path) -> dict:
+    """A second, independent synthetic world (its own raw dir, labels and task) for the preflight half."""
+    new_tmp.mkdir()
+    return make_world(new_tmp, world["specs"])
+
+
+def test_preflight_real_cohort_items(tmp_path, capsys, monkeypatch):
+    world = make_world(tmp_path, two_slides())
+    qc = tmp_path / "raw" / "tcga_nsclc" / "qc"
+    qc.mkdir(parents=True)
+    (qc / "qc_final_v1.json").write_text(json.dumps({"status": "complete"}))
+    sha = hashlib.sha256(world["labels"].read_bytes()).hexdigest()
+    world["task"].write_text(yaml.safe_dump({
+        "task_id": "synthetic_prep", "task_name": "Synthetic real-shaped", "label_mapping": {"neg": 0, "pos": 1},
+        "dataset_manifest": "labels.csv",
+        "dataset": {"synthetic": False, "cohort_id": "coh_synthetic0001", "label_csv_sha256": sha},
+    }))
+    monkeypatch.setenv("WSI_DATA_DIR", str(world["raw"]))
+    real = ["--task-config", str(world["task"]), "--weights-dir", str(WEIGHTS), "--target-mpp", "0.5",
+            "--mpp-tolerance", "0.05", "--output-size", "256", "--min-patches", "50", "--device", "cuda",
+            "--preflight"]
+    code, out, err = run_main(capsys, real)
+    assert code == 0, out + err
+    for item in ("label sha", "qc_final_v1.json", "slides present 2/2", "encoder weights", "patch config", "processed dir"):
+        assert any(line.startswith("PASS") and item in line for line in out.splitlines()), (item, out)
+
+    code, out, _ = run_main(capsys, [*real[:-4], "--min-patches", "1", "--device", "cuda", "--preflight"])
+    assert code == 2 and any(line.startswith("FAIL") and "patch config" in line for line in out.splitlines())
+
+    (qc / "qc_final_v1.json").write_text(json.dumps({"status": "incomplete"}))
+    code, out, _ = run_main(capsys, real)
+    assert code == 2 and any(line.startswith("FAIL") and "qc_final_v1.json" in line for line in out.splitlines())
+
+    # a real cohort outside preflight refuses a patch config that is not PATCH_DEFINITION (exit 2, nothing processed)
+    code, _, err = run_main(capsys, [
+        "--task-config", str(world["task"]), "--weights-dir", str(WEIGHTS), "--target-mpp", "0.4",
+        "--device", "cpu", "--gpu-lease", "off", "--report", str(world["report"]),
+    ])
+    assert code == 2 and json.loads(err.strip().splitlines()[-1])["error"] == "patch_definition"
+    assert not world["report"].exists()
+
+
+def test_prepare_run_manifest_and_scan(tmp_path, capsys, monkeypatch):
+    world = make_world(tmp_path, two_slides())
+    code, _, err = run_main(capsys, base_args(world))
+    assert code == 0, err
+    run_dir = world["report"].parent
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["kind"] == "prepare" and manifest["run_id"] == "prep_test"
+    assert manifest["honesty_level"] == "SYNTHETIC-TESTED"
+    assert manifest["data"]["task_id"] == "synthetic_prep" and manifest["data"]["source"] == "cohort"
+    assert manifest["data"]["label_csv_sha256"] == hashlib.sha256(world["labels"].read_bytes()).hexdigest()
+    assert manifest["data"]["cohort_id"] == "coh_synthetic0001"
+    assert manifest["gpu_lease"]["required"] is False
+    assert scan_run_dir(run_dir, check_test_ids=False)["clean"] is True
+
+    # a report directly in the runs dir (not strictly inside) gets no manifest
+    plain = tmp_path / "prep.json"
+    code, _, _ = run_main(capsys, [*base_args(world, report=False), "--report", str(plain)])
+    assert code == 0 and not (tmp_path / "run_manifest.json").exists()
+
+    # an identifier in the run directory is exit 4
+    monkeypatch.setattr(prepare_features, "scan_run_dir", lambda *_a, **_k: {"clean": False, "identifier_hits": [1]})
+    code, _, err = run_main(capsys, base_args(world))
+    assert code == 4 and json.loads(err.strip().splitlines()[-1])["error"] == "run_dir_scan"
