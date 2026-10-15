@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Phase 06 complete, ready to plan Phase 07
-last_updated: "2026-10-15T08:20:51.260Z"
+stopped_at: Completed 07-03-PLAN.md
+last_updated: "2026-10-15T08:40:06.626Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 542d939e6bd03e7776b2433e4fcd9c0a81012cb1
+state_head: 065e4a5d172ac6bb1e32724af97580a8a01aca22
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 43
+  completed_plans: 44
   percent: 20
 ---
 
@@ -31,8 +31,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 1 of 23
-Status: Executing Phase 07
+Plan: 2 of 23
+Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
@@ -99,6 +99,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 06 P20 | 14 min | 3 tasks | 10 files |
 | Phase 06 P21 | 8h 55m wall (about 25 min executor work) | 3 tasks | 1 files |
 | Phase 06 P22 | 42 min | 3 tasks | 5 files |
+| Phase 07 P03 | 10 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -180,6 +181,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-22: a review reply is accepted only from the files (unreviewed over the selected ids == 0); the one manual fail was replaced from the reserve (cohort coh_992be6e06681e0e7 to coh_753356f030c51ef1), QC finalized complete, verify and loader pass; DATA-01..05 Complete at evidenced levels, DATA-06 Partial; manual_review.csv detail text is labelled "AI visual QC" — Honest traceability, nothing rounded up
 - [Phase 06]: UAT 2026-10-15: the user confirmed and adopted the manual QC review decisions (149 pass / 1 fail replaced / 150 pass); DATA-05 provenance recorded as "AI-assisted, user-confirmed" in REQUIREMENTS.md — later phases must not read it as a purely manual review
 - [Phase 06]: 06-21: full cohort download accepted as complete only from the regenerated download_status.json (150/150 verified, 0 failed); QC passed 150/150 so the replacement loop converged at zero iterations and the YAML and SHA256SUMS.v1 stayed unchanged
+- [Phase 07]: 07-03: build_model_card adds keyword-only contract_sha256/created_at; build_synthetic_card for --allow-synthetic (reversible) — D-30 signature kept; register_model.py supplies the contract hash
+- [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
 
 ### Pending Todos
 
@@ -218,9 +221,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 06 complete, ready to plan Phase 07
+**Stopped at:** Completed 07-03-PLAN.md
 
-Last session: 2026-10-15T06:20:00Z
+Last session: 2026-10-15T08:40:06.536Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
