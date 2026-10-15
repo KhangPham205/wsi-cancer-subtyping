@@ -1,0 +1,335 @@
+"""Torch-free decisions of the TCGA-NSCLC batch preparation (Phase 7, D-05..D-09, BAS-01).
+
+``experiments/prepare_features.py`` is thin glue over this module; every decision that can be taken
+without a slide lives here and is unit-tested at its boundaries: pilot selection, the D-07 failure
+taxonomy and routing, error redaction, runtime aggregates, the worker-trial rule, the committed pilot
+benchmark builder, the registry checks and the pinned-extraction writer.
+
+Imports the standard library plus ``wsi_ai.privacy``, ``wsi_ai.datasets.tcga_nsclc``,
+``wsi_ai.runtime.paths`` and ``wsi_ai.tasks.labels`` only: no torch, no openslide, no imaging module.
+Exceptions raised by the heavy modules are recognised by class name over ``type(exc).__mro__``, never
+by importing them and never by message text.
+
+Privacy: the committed pilot benchmark carries role labels (``pilot_01``..), aggregates and one
+:func:`wsi_ai.privacy.artifact_ref` only.  The role -> ``slide_id`` map stays in the git-ignored prepare
+report (R-43, XR-09).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import random
+import statistics
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+from wsi_ai import privacy
+
+# --------------------------------------------------------------------------- constants
+PREPARE_REPORT_SCHEMA = "prepare-report/1.0"
+COHORT_EXTRACTIONS_SCHEMA = "cohort-extractions/1.0"
+PILOT_BENCHMARK_SCHEMA = "bench-tcga-prepare/1.0"
+#: Logical name (file stem of the git-ignored pilot report) the committed benchmark cites.
+PILOT_REPORT_ARTIFACT = "tcga_nsclc_prepare_resnet_pilot_v1_prepare_report"
+#: ``estimates_ledger.json`` entry ids the measured pilot replaces (pointer approach, RESEARCH Q6).
+REPLACED_ESTIMATES = ("patches_per_slide", "j2k_decode_patches_per_s")
+
+HONESTY_LEVELS = ("REAL-VERIFIED", "SYNTHETIC-TESTED")
+DEV_SPLITS = frozenset({"train", "val"})
+
+#: Keys of ``PHASE7_PILOT["patch_config"]`` (committed shape, XR-09).
+PILOT_PATCH_CONFIG_KEYS = (
+    "target_mpp",
+    "output_size",
+    "mpp_tolerance",
+    "min_tissue_fraction",
+    "max_patches",
+    "min_patches",
+    "batch_size",
+    "precision",
+    "num_workers",
+)
+#: Keys of one committed pilot row (D-08): numbers and acquisition kind, no id, key, name or path.
+PILOT_ROW_KEYS = (
+    "role",
+    "patch_count",
+    "grid_candidates",
+    "manifest_seconds",
+    "extract_seconds",
+    "patches_per_second",
+    "read_wait_share",
+    "peak_gpu_memory_allocated_bytes",
+    "process_peak_rss_bytes",
+    "from_cache",
+    "error_code",
+    "mpp",
+    "mag_class",
+    "compression",
+)
+
+
+# --------------------------------------------------------------------------- small helpers
+def _text(row: Mapping[str, Any], key: str) -> str:
+    value = row.get(key)
+    return "" if value is None else str(value).strip()
+
+
+def _number(value: Any) -> float | None:
+    """A finite float from a number or a numeric string; None for blank, bool or unparsable input."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _is_ok(row: Mapping[str, Any]) -> bool:
+    """A prepare-report row (``status``) or a committed pilot row (``error_code``) that succeeded."""
+    if "status" in row:
+        return row.get("status") == "ok"
+    return row.get("error_code") is None
+
+
+def _nearest_rank(values: Sequence[float], fraction: float) -> float:
+    ordered = sorted(values)
+    rank = max(1, math.ceil(fraction * len(ordered) - 1e-12))
+    return ordered[rank - 1]
+
+
+# --------------------------------------------------------------------------- privacy delegate
+def assert_public_json(obj: object) -> None:
+    """Committed-JSON check (R-28, R-43): a pure delegate to ``privacy.assert_committed_json_clean``.
+
+    The object is first round-tripped through JSON, so a non-serialisable value fails loudly and
+    tuples are scanned as the lists they become on disk.  No flag and no pattern of its own: every
+    leak rule is Phase 6's (06 WR-03).
+    """
+    privacy.assert_committed_json_clean(json.loads(json.dumps(obj)))
+
+
+# --------------------------------------------------------------------------- pilot selection (D-08)
+def select_pilot(
+    qc_rows: Iterable[Mapping[str, Any]],
+    *,
+    task_id: str,
+    n: int = 10,
+    seed: int = 1337,
+    class_order: Sequence[str] | None = None,
+) -> list[str]:
+    """The deterministic, class-balanced pilot: ``n // 2`` dev slides per class, classes in order.
+
+    Eligible rows are dev rows (``split`` in train/val) that passed QC.  Per class the candidates are
+    the sorted slide ids shuffled by ``random.Random(f"{seed}|pilot|{class}")``; then
+
+    1. at most one ``mag_class == "20x"`` and one ``compression == "J2K"`` slide are taken first
+       (skipped when a slide already picked has that kind),
+    2. the rest is filled with at most one slide per ``site_id`` while possible,
+    3. then in shuffle order without the site rule.
+
+    Raises ``ValueError`` naming the class and its eligible count when a class cannot supply
+    ``n // 2``.  ``task_id`` only names the task the pilot belongs to (it must be non-empty); the
+    patient pseudonym lives in the prepare report, never here.
+    """
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise ValueError("task_id must be a non-empty string")
+    if isinstance(n, bool) or not isinstance(n, int) or n <= 0 or n % 2:
+        raise ValueError("n must be a positive even integer")
+    rows = [dict(r) for r in qc_rows]
+    classes = list(class_order) if class_order is not None else sorted({_text(r, "class_label") for r in rows} - {""})
+    per_class = n // 2
+    picked: list[str] = []
+    for cls in classes:
+        by_id = {
+            _text(r, "slide_id"): r
+            for r in rows
+            if _text(r, "class_label") == cls and _text(r, "split") in DEV_SPLITS and _text(r, "qc_status") == "pass"
+        }
+        if len(by_id) < per_class:
+            raise ValueError(f"class {cls} has {len(by_id)} eligible dev rows, needs {per_class}")
+        order = sorted(by_id)
+        random.Random(f"{seed}|pilot|{cls}").shuffle(order)
+        chosen: list[str] = []
+
+        def has_kind(slide_id: str, kind: str) -> bool:
+            row = by_id[slide_id]
+            if kind == "20x":
+                return _text(row, "mag_class").casefold() == "20x"
+            return _text(row, "compression").casefold() == "j2k"
+
+        for kind in ("20x", "J2K"):
+            if any(has_kind(s, kind) for s in chosen):
+                continue
+            first = next((s for s in order if s not in chosen and has_kind(s, kind)), None)
+            if first is not None and len(chosen) < per_class:
+                chosen.append(first)
+        used_sites = {_text(by_id[s], "site_id") for s in chosen}
+        for slide_id in order:
+            if len(chosen) >= per_class:
+                break
+            site = _text(by_id[slide_id], "site_id")
+            if slide_id not in chosen and site not in used_sites:
+                chosen.append(slide_id)
+                used_sites.add(site)
+        for slide_id in order:
+            if len(chosen) >= per_class:
+                break
+            if slide_id not in chosen:
+                chosen.append(slide_id)
+        picked.extend(chosen)
+    return picked
+
+
+def pilot_roles(slide_ids: Sequence[str]) -> dict[str, str]:
+    """``{"pilot_01": slide_id, ...}`` in list order (the git-ignored role -> id map)."""
+    return {f"pilot_{index:02d}": slide_id for index, slide_id in enumerate(slide_ids, start=1)}
+
+
+# --------------------------------------------------------------------------- runtime aggregates (D-08)
+def read_wait_share(runtime: Mapping[str, Any] | None) -> float | None:
+    """``main_process_wait_for_data_seconds / runtime_seconds`` of a cache-manifest runtime block."""
+    if not runtime:
+        return None
+    wait = _number(runtime.get("main_process_wait_for_data_seconds"))
+    total = _number(runtime.get("runtime_seconds"))
+    if wait is None or total is None or total <= 0:
+        return None
+    return round(wait / total, 6)
+
+
+def _values(rows: Iterable[Mapping[str, Any]], key: str) -> list[float]:
+    return [v for v in (_number(r.get(key)) for r in rows) if v is not None]
+
+
+def _int_if_whole(value: float | None) -> float | int | None:
+    return int(value) if value is not None and float(value).is_integer() else value
+
+
+def summarize_runtime(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """The D-08 ``aggregate`` (without the projection) over the ok rows only.
+
+    No ok row: every value is ``None`` and ``"reason": "no ok rows"`` explains it.
+    """
+    ok = [r for r in rows if _is_ok(r)]
+    patches = _values(ok, "patch_count")
+    pps = _values(ok, "patches_per_second")
+    wait = _values(ok, "read_wait_share")
+    vram = _values(ok, "peak_gpu_memory_allocated_bytes")
+    rss = _values(ok, "process_peak_rss_bytes")
+    summary: dict[str, Any] = {
+        "patches_per_slide": {
+            "mean": round(statistics.fmean(patches), 4) if patches else None,
+            "median": round(statistics.median(patches), 4) if patches else None,
+            "p90": _int_if_whole(_nearest_rank(patches, 0.9)) if patches else None,
+            "max": _int_if_whole(max(patches)) if patches else None,
+        },
+        "patches_per_second": {
+            "median": round(statistics.median(pps), 4) if pps else None,
+            "min": min(pps) if pps else None,
+        },
+        "read_wait_share": {
+            "median": round(statistics.median(wait), 6) if wait else None,
+            "max": max(wait) if wait else None,
+        },
+        "peak_vram_bytes_max": _int_if_whole(max(vram)) if vram else None,
+        "peak_rss_bytes_max": _int_if_whole(max(rss)) if rss else None,
+    }
+    if not ok:
+        summary["reason"] = "no ok rows"
+    return summary
+
+
+def project_cohort_hours(qc_rows: Iterable[Mapping[str, Any]], median_pps: float | None) -> float | None:
+    """Hours to extract the whole cohort: ``sum(est_tissue_patches) / median_pps / 3600``."""
+    rate = _number(median_pps)
+    if rate is None or rate <= 0:
+        return None
+    estimates = [v for v in (_number(r.get("est_tissue_patches")) for r in qc_rows) if v is not None]
+    if not estimates:
+        return None
+    return round(sum(estimates) / rate / 3600.0, 2)
+
+
+# --------------------------------------------------------------------------- committed pilot benchmark (D-08)
+def build_pilot_benchmark(
+    report: Mapping[str, Any],
+    *,
+    report_sha256: str,
+    qc_rows: Iterable[Mapping[str, Any]],
+    host: Mapping[str, Any],
+    gpu_idle_snapshot: Mapping[str, Any],
+    software: Mapping[str, Any],
+    measured_at: str,
+    honesty_level: str,
+    num_workers_trial: Mapping[str, Any] | None = None,
+    adopted_num_workers: int,
+    replaces_estimates: Sequence[str] = REPLACED_ESTIMATES,
+) -> dict[str, Any]:
+    """The committed ``bench-tcga-prepare/1.0`` payload from a pilot prepare report.
+
+    ``report["rows"]`` is a list of rows (or a mapping slide_id -> row), each carrying ``slide_id`` and
+    ``pilot_role``; ``report["patch_config"]`` must hold the :data:`PILOT_PATCH_CONFIG_KEYS`.  The
+    output is keyed by role label only and carries one ``artifact_ref`` to the git-ignored report; it
+    passes :func:`assert_public_json` before it is returned.  ``honesty_level`` is required: it is
+    ``REAL-VERIFIED`` for the real cohort and ``SYNTHETIC-TESTED`` for fixtures, never defaulted.
+    """
+    if honesty_level not in HONESTY_LEVELS:
+        raise ValueError(f"honesty_level must be one of {HONESTY_LEVELS}")
+    if isinstance(adopted_num_workers, bool) or not isinstance(adopted_num_workers, int) or adopted_num_workers < 0:
+        raise ValueError("adopted_num_workers must be a non-negative integer")
+    config = report.get("patch_config") or {}
+    missing = [k for k in PILOT_PATCH_CONFIG_KEYS if k not in config]
+    if missing:
+        raise ValueError(f"report patch_config lacks keys: {missing}")
+    raw_rows = report.get("rows") or []
+    source_rows = list(raw_rows.values()) if isinstance(raw_rows, Mapping) else list(raw_rows)
+    qc_by_id = {_text(r, "slide_id"): r for r in qc_rows}
+    rows: dict[str, dict[str, Any]] = {}
+    for src in source_rows:
+        role = _text(src, "pilot_role")
+        if not role.startswith("pilot_"):
+            raise ValueError("every pilot report row needs a pilot_role")
+        if role in rows:
+            raise ValueError("duplicate pilot_role in the report")
+        qc = qc_by_id.get(_text(src, "slide_id"), {})
+        rows[role] = {
+            "role": role,
+            "patch_count": src.get("patch_count"),
+            "grid_candidates": src.get("grid_candidates"),
+            "manifest_seconds": src.get("manifest_seconds"),
+            "extract_seconds": src.get("extract_seconds"),
+            "patches_per_second": src.get("patches_per_second"),
+            "read_wait_share": src.get("read_wait_share"),
+            "peak_gpu_memory_allocated_bytes": src.get("peak_gpu_memory_allocated_bytes"),
+            "process_peak_rss_bytes": src.get("process_peak_rss_bytes"),
+            "from_cache": bool(src.get("from_cache", False)),
+            "error_code": src.get("error_code"),
+            "mpp": _number(qc.get("mpp_x")),
+            "mag_class": _text(qc, "mag_class") or None,
+            "compression": _text(qc, "compression") or None,
+        }
+    ordered_rows = {role: rows[role] for role in sorted(rows)}
+    aggregate = summarize_runtime(ordered_rows.values())
+    aggregate["projected_cohort_hours"] = project_cohort_hours(
+        list(qc_by_id.values()), aggregate["patches_per_second"]["median"]
+    )
+    payload: dict[str, Any] = {
+        "schema": PILOT_BENCHMARK_SCHEMA,
+        "honesty_level": honesty_level,
+        "measured_at": measured_at,
+        "host": copy.deepcopy(dict(host)),
+        "gpu_idle_snapshot": copy.deepcopy(dict(gpu_idle_snapshot)),
+        "software": copy.deepcopy(dict(software)),
+        "patch_config": {k: config[k] for k in PILOT_PATCH_CONFIG_KEYS},
+        "rows": ordered_rows,
+        "aggregate": aggregate,
+        "num_workers_trial": copy.deepcopy(dict(num_workers_trial)) if num_workers_trial is not None else None,
+        "adopted_num_workers": adopted_num_workers,
+        "replaces_estimates": list(replaces_estimates),
+        "sources": [privacy.artifact_ref(PILOT_REPORT_ARTIFACT, report_sha256)],
+    }
+    assert_public_json(payload)
+    return payload
