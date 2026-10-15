@@ -25,7 +25,7 @@ shared_hparams: tcga_nsclc_shared_hparams.yaml     # derived by the pilot-G amen
 cohort_extractions: ../../data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json
 cv:
   split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
-  split_sha256: null                               # pinned by 07-02 after the freeze
+  split_sha256: f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5 # pinned by 07-02 after the freeze
 
 model_id_prefix: tcga_nsclc_v0_abmil_resnet50trunc
 refit_model_id: tcga_nsclc_v0_abmil_resnet50trunc_v1
