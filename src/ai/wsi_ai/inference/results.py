@@ -16,8 +16,9 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 FEATURE_ID_PATTERN = re.compile(r"^feat_[0-9a-f]{16}$")
 INFERENCE_DIRNAME = "inference"
@@ -39,6 +40,28 @@ def model_confidence(result: Mapping[str, Any]) -> tuple[float, bool]:
     if calibrated is not None:
         return float(calibrated[predicted]), True
     return float(result["class_probabilities"][predicted]), False
+
+
+def format_confidence_percent(value: float, lang: Literal["en", "vi"]) -> str:
+    """Display string of a model-confidence probability, one decimal always (D-37, R-44, XR-11).
+
+    Exact-binary ``ROUND_HALF_UP``: ``Decimal(value) * 100`` quantized to 0.1 (never ``Decimal(str(value))``,
+    never float multiplication). EN ``"87.4%"``, VI ``"87,4%"``; ``-0.0`` renders as ``"0.0%"``. ``value``
+    must be a finite real in ``[0, 1]`` and not a ``bool``; ``lang`` must be ``"en"`` or ``"vi"``, else
+    ``ValueError``. Stored contracts keep numeric probabilities; this produces display text only.
+    """
+    if lang not in ("en", "vi"):
+        raise ValueError(f"lang must be 'en' or 'vi', got {lang!r}.")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"value must be a real number, got {type(value).__name__}.")  # noqa: TRY004 - spec: ValueError
+    d = Decimal(value)
+    if not d.is_finite() or d < 0 or d > 1:
+        raise ValueError(f"value must be a finite number in [0, 1], got {value!r}.")
+    q = (d * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if q == 0:
+        q = Decimal("0.0")
+    text = f"{q:.1f}%"
+    return text.replace(".", ",") if lang == "vi" else text
 
 
 def bag_feature_key(feature_ids: Sequence[str]) -> str:
