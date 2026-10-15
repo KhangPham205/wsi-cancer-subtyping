@@ -648,7 +648,11 @@ def run_pilot(tmp_path, capsys):
 
 
 def test_pilot_g_rule_and_record_v2(tmp_path, capsys):
-    from wsi_ai.evaluation.protocol import select_learning_rate
+    from wsi_ai.evaluation.protocol import (
+        check_amendment,
+        check_shared_hparams,
+        select_learning_rate,
+    )
 
     world, cfg, code, out, err = run_pilot(tmp_path, capsys)
     assert code == 0, err[-3000:]
@@ -702,6 +706,42 @@ def test_pilot_g_rule_and_record_v2(tmp_path, capsys):
     text = "".join(p.read_text(errors="replace") for p in pilot.rglob("*") if p.is_file() and p.suffix != ".pt")
     assert not any(sid in text for sid in world.test_ids)
 
+    # --- second half (07-17 Task 2): --record-pilot-g writes amendment v2 + the shared-hparams file
+    code, out, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 0, err[-3000:]
+    recorded = json.loads(out)
+    v2 = yaml.safe_load(world.protocol_path.read_text())
+    assert v2["protocol_version"] == 2 and v2["shared_hparams"]["learning_rate"] == data["chosen_lr"]
+    (amendment,) = v2["amendments"]
+    assert amendment["cv_split_sha256"] == data["cv_split_sha256"] and amendment["test_set_sha256"] == data["test_set_sha256"]
+    assert amendment["pilot_run_id"] == pilot.name and v2["shared_hparams"]["pilot_run_id"] == pilot.name
+    shared_path = world.tmp / "shared_hparams.yaml"
+    shared = yaml.safe_load(shared_path.read_text())
+    v2_sha = hashlib.sha256(world.protocol_path.read_bytes()).hexdigest()
+    assert shared["learning_rate"] == v2["shared_hparams"]["learning_rate"] and shared["eval_protocol_sha256"] == v2_sha
+    assert recorded["check_amendment"] == [] and recorded["v2_sha256"] == v2_sha
+    assert recorded["shared_hparams_sha256"] == hashlib.sha256(shared_path.read_bytes()).hexdigest()
+    assert recorded["learning_rate"] == data["chosen_lr"] and "commit" in recorded["reminder"]
+    assert check_amendment(yaml.safe_load((pilot / "eval_protocol.yaml").read_text()), v2) == []
+    assert check_shared_hparams(v2, shared_path, protocol_sha256=v2_sha) == []
+    assert "commit eval_protocol.yaml and the shared-hparams file together" in err
+
+    # a second record is refused (the protocol is amended already); the files stay as they were
+    before = (world.protocol_path.read_bytes(), shared_path.read_bytes())
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 2 and "amended" in err
+    assert (world.protocol_path.read_bytes(), shared_path.read_bytes()) == before
+
+    # a pilot run directory outside the runs root is refused (exit 2)
+    elsewhere = tmp_path.parent / f"elsewhere_{tmp_path.name}"
+    elsewhere.mkdir()
+    try:
+        for target in (elsewhere, "../escape"):
+            code, _, err = run_main(["--config", cfg, "--record-pilot-g", target], capsys)
+            assert code == 2 and stderr_json(err)["error"] == "config"
+    finally:
+        elsewhere.rmdir()
+
 
 def test_pilot_g_requires_v1(tmp_path, capsys):
     world = frozen_cv_world(tmp_path)  # protocol v2 (its fake pilot run dir is the only pilot dir)
@@ -717,6 +757,13 @@ def test_pilot_g_refuses_resume_and_unit_subsets(tmp_path, capsys):
     cfg = write_v0_config(world)
     for extra in (["--folds", "0"], ["--repeats", "0"], ["--resume", tmp_path / "20260101-0000_pilot_g_v0_aaaaaaaa"]):
         code, _, err = run_main(["--config", cfg, "--pilot-g", *extra], capsys)
+        assert code == 2, err[-1000:]
+    with pytest.raises(SystemExit) as usage:  # argparse: the two modes are mutually exclusive (usage error, exit 2)
+        run_cv.main(["--config", str(cfg), "--pilot-g", "--record-pilot-g", str(tmp_path)])
+    assert usage.value.code == 2
+    capsys.readouterr()
+    for extra in (["--preflight"], ["--check-protocol"], ["--folds", "0"], ["--repeats", "0"]):
+        code, _, err = run_main(["--config", cfg, "--record-pilot-g", tmp_path, *extra], capsys)
         assert code == 2, err[-1000:]
     assert not pilot_run_dirs(tmp_path) and not list(tmp_path.rglob("report.json"))
 
@@ -750,3 +797,64 @@ def test_pilot_g_undefined_mean_exit_2(tmp_path, capsys, monkeypatch):
     assert manifest["kind"] == "pilot_g_v0" and manifest["test_ids_absent"] is True
     assert len(manifest["units"]["failed"]) == 3 and manifest["learning_rate"] is None
     assert (pilot / "pilot_g" / "lr1" / "fold_0_rep_0" / "failure.json").is_file()
+
+    # the pilot summary has no chosen learning rate, so nothing can be recorded from it
+    monkeypatch.setattr(run_cv, "run_cv_unit", real_unit)
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 2
+    assert yaml.safe_load(world.protocol_path.read_text())["protocol_version"] == 1
+
+
+def test_record_pilot_g_refuses_a_cv_run_a_foreign_split_and_a_changed_protocol(tmp_path, capsys):
+    world, cfg, code, _, err = run_pilot(tmp_path, capsys)
+    assert code == 0, err[-2000:]
+    (pilot,) = pilot_run_dirs(tmp_path)
+    v1_bytes = world.protocol_path.read_bytes()
+
+    # a pilot run that is not a pilot_g_v0 run (here: its manifest kind edited) is refused (exit 2)
+    manifest_path = pilot / "run_manifest.json"
+    original = manifest_path.read_text()
+    manifest = json.loads(original)
+    manifest["kind"] = "cv_v0"
+    manifest_path.write_text(json.dumps(manifest))
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 2 and "pilot_g_v0" in err
+    manifest_path.write_text(original)
+
+    # a pilot summary recorded for another frozen split is an integrity failure (exit 3)
+    summary_path = pilot / "pilot_g.json"
+    summary_text = summary_path.read_text()
+    summary = json.loads(summary_text)
+    summary["cv_split_sha256"] = "0" * 64
+    summary_path.write_text(json.dumps(summary))
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 3 and "split" in err
+    summary_path.write_text(summary_text)
+
+    # a pilot that ran under another protocol file than the one being amended: exit 3 and nothing is written
+    (pilot / "eval_protocol.yaml").write_bytes(v1_bytes + b"# edited\n")
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 3, err[-1000:]
+    assert world.protocol_path.read_bytes() == v1_bytes and not (world.tmp / "shared_hparams.yaml").exists()
+    (pilot / "eval_protocol.yaml").write_bytes(v1_bytes)
+
+    # a pilot summary whose chosen lr does not follow the pre-registered rule: exit 3, nothing written
+    summary = json.loads(summary_text)
+    other = next(lr for lr in (1e-4, 5e-4) if lr != summary["chosen_lr"])
+    summary["chosen_lr"] = other
+    summary_path.write_text(json.dumps(summary))
+    code, _, err = run_main(["--config", cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 3 and "rule" in err
+    assert world.protocol_path.read_bytes() == v1_bytes and not (world.tmp / "shared_hparams.yaml").exists()
+    summary_path.write_text(summary_text)
+
+    # a real cohort needs the v1 protocol committed and git-clean before it is amended (exit 2)
+    real_cfg = write_v0_config(world, name="real_record.yaml")
+    from unittest import mock
+
+    with mock.patch.object(cv_common, "is_real_cohort", lambda _task: True), mock.patch.object(
+        cv_common, "git_tracked_and_clean", lambda _path: False
+    ):
+        code, _, err = run_main(["--config", real_cfg, "--record-pilot-g", pilot], capsys)
+    assert code == 2, err[-1000:]
+    assert world.protocol_path.read_bytes() == v1_bytes

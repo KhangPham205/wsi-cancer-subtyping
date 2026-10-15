@@ -53,28 +53,18 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-import cv_common
 import numpy as np
-from cv_common import (
-    EXIT_CONFIG,
-    EXIT_INTEGRITY,
-    EXIT_ITEMS_FAILED,
-    EXIT_MISSING_FEATURES,
-    EXIT_OK,
-    EXIT_TEST_REFUSED,
-    CliError,
-    CVInputs,
-)
+import yaml
 from wsi_ai.evaluation.cv_analysis import scan_run_dir, unit_metrics
 from wsi_ai.evaluation.protocol import (
     PILOT_G_SCHEMA,
     ProtocolError,
+    check_amendment,
+    check_shared_hparams,
+    record_pilot_g,
     select_learning_rate,
 )
-from wsi_ai.evaluation.run_manifest import (
-    make_run_id,
-    update_run_manifest,
-)
+from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, make_run_id, update_run_manifest
 from wsi_ai.evaluation.test_lock import TestAccessRefused
 from wsi_ai.models.checkpoint import CHECKPOINT_JSON
 from wsi_ai.privacy import PrivacyLeakError, assert_public_payload_clean
@@ -103,6 +93,18 @@ from wsi_ai.training.runner import (
     MissingFeaturesError,
     TrainingDivergedError,
     run_cv_unit,
+)
+
+import cv_common
+from cv_common import (
+    EXIT_CONFIG,
+    EXIT_INTEGRITY,
+    EXIT_ITEMS_FAILED,
+    EXIT_MISSING_FEATURES,
+    EXIT_OK,
+    EXIT_TEST_REFUSED,
+    CliError,
+    CVInputs,
 )
 
 
@@ -536,6 +538,74 @@ def _pilot_g(
     return EXIT_OK
 
 
+RECORD_REMINDER = (
+    "commit eval_protocol.yaml and the shared-hparams file together before the CV run (D-12)"
+)
+# ProtocolError problems that name a sha / amendment mismatch (exit 3); every other problem is a state problem (exit 2)
+_AMENDMENT_MISMATCH = ("differs from the current file", "does not follow the pre-registered rule", "amendment", "changed")
+
+
+def _record_pilot_g(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path) -> int:
+    """``--record-pilot-g RUN_DIR``: the pilot outcome becomes amendment v2 plus the derived shared-hparams file (D-12)."""
+    if args.pilot_g or args.preflight or args.check_protocol or args.resume or args.repeats is not None or args.folds is not None:
+        raise CliError(
+            EXIT_CONFIG, "--record-pilot-g takes only --config; it cannot be combined with --pilot-g, --preflight, "
+            "--check-protocol, --resume, --repeats or --folds."
+        )
+    pilot_dir = resolve_run_dir(args.record_pilot_g)  # a direct child of the runs dir, else exit 2
+    try:
+        manifest = load_run_manifest(pilot_dir)
+    except RunManifestError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    if manifest.get("kind") != PILOT_MANIFEST_KIND:
+        raise CliError(EXIT_CONFIG, f"The run directory is not a {PILOT_MANIFEST_KIND} run (kind {manifest.get('kind')!r}).")
+    inputs = cv_common.load_cv_inputs(cfg, cfg_path)
+    if inputs.real and manifest.get("honesty_level") != "TRAINED-ON-REAL":
+        raise CliError(EXIT_CONFIG, "A real cohort records only a TRAINED-ON-REAL pilot run.")
+    if manifest.get("test_ids_absent") is not True:
+        raise CliError(EXIT_TEST_REFUSED, "The pilot run was not verified free of test ids.")
+    try:
+        summary = json.loads((pilot_dir / PILOT_G_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise CliError(EXIT_CONFIG, "The pilot run has no readable pilot_g.json.") from None
+    if not isinstance(summary, dict):
+        raise CliError(EXIT_CONFIG, "pilot_g.json must be a JSON object.")
+    if summary.get("cv_split_sha256") != inputs.split_sha256:
+        raise CliError(EXIT_INTEGRITY, "The pilot was run on another frozen split file than the configured one.")
+    if summary.get("test_set_sha256") != inputs.split.test_set_sha256:
+        raise CliError(EXIT_INTEGRITY, "The pilot was run against another held-out set than the configured split's.")
+    if inputs.real and not cv_common.git_tracked_and_clean(inputs.protocol_path):
+        raise CliError(EXIT_CONFIG, "The v1 protocol must be tracked by git and clean before it is amended.")
+    try:
+        record_pilot_g(inputs.protocol_path, pilot_dir, shared_hparams_out=inputs.shared_path)
+    except ProtocolError as exc:
+        text = "; ".join(exc.problems)
+        raise CliError(EXIT_INTEGRITY if any(k in text for k in _AMENDMENT_MISMATCH) else EXIT_CONFIG, text) from None
+
+    # re-load both files and check them as the CV run will
+    v2 = cv_common.load_frozen_protocol(inputs.protocol_path)
+    v2_sha = cv_common.sha256_file(inputs.protocol_path)
+    try:
+        v1 = yaml.safe_load((pilot_dir / "eval_protocol.yaml").read_bytes())
+    except (OSError, yaml.YAMLError):
+        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy cannot be read back.") from None
+    amendment_problems = check_amendment(v1, v2) if isinstance(v1, Mapping) else ["the pilot protocol copy is not a mapping"]
+    shared_problems = check_shared_hparams(v2, inputs.shared_path, protocol_sha256=v2_sha)
+    if amendment_problems or shared_problems:
+        raise CliError(EXIT_INTEGRITY, "; ".join([*amendment_problems, *shared_problems]))
+    print(RECORD_REMINDER, file=sys.stderr, flush=True)
+    print(json.dumps({
+        "pilot_run_id": pilot_dir.name,
+        "protocol_version": v2["protocol_version"],
+        "learning_rate": v2["shared_hparams"]["learning_rate"],
+        "v2_sha256": v2_sha,
+        "shared_hparams_sha256": cv_common.sha256_file(inputs.shared_path),
+        "check_amendment": amendment_problems,
+        "reminder": RECORD_REMINDER,
+    }, indent=2))
+    return EXIT_OK
+
+
 def _preflight(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path) -> int:
     """``--preflight``: one PASS/FAIL line per item, exit 0 / 2 (3 integrity, 4 locked count). Never touches CUDA."""
     mode = "pilot_g" if args.pilot_g else "cv"
@@ -624,6 +694,8 @@ def _check_protocol(cfg: dict[str, Any], cfg_path: Path) -> int:
 def _run(args: argparse.Namespace) -> int:
     cfg_path = cv_common.resolve_arg_path(args.config)
     cfg = cv_common.load_cv_config(cfg_path)
+    if args.record_pilot_g is not None:
+        return _record_pilot_g(args, cfg, cfg_path)
     if args.check_protocol:
         return _check_protocol(cfg, cfg_path)
     lease_mode, lease_wait_s, ollama_host, min_free_gib = cv_common.lease_settings(args, cfg)
@@ -743,7 +815,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="continue a run directory of the same config")
     ap.add_argument("--preflight", action="store_true", help="PASS/FAIL checks without training or CUDA")
     ap.add_argument("--check-protocol", action="store_true", help="validate the frozen protocol and its pins")
-    ap.add_argument("--pilot-g", action="store_true", help="with --preflight: check the pilot-G (protocol v1) state")
+    pilot = ap.add_mutually_exclusive_group()
+    pilot.add_argument(
+        "--pilot-g", action="store_true",
+        help="pilot G (protocol v1): train V0 for every grid lr on every fold of repeat 0 and pick the lr by the "
+        "pre-registered rule; with --preflight: check the pilot-G state only",
+    )
+    pilot.add_argument(
+        "--record-pilot-g", default=None, metavar="RUN_DIR",
+        help="record a pilot_g_v0 run as protocol v2 and the derived shared-hparams file (D-12)",
+    )
     ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv for the preflight (real cohorts)")
     add_gpu_lease_arguments(ap, default_min_free_gib=cv_common.DEFAULT_MIN_FREE_VRAM_GIB)
     # None = "not given on the command line", so the config's ``lease:`` block can apply.
