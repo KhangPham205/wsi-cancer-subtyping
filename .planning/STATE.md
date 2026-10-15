@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-11-PLAN.md
-last_updated: "2026-10-15T12:23:01.534Z"
+stopped_at: Completed 07-12-PLAN.md
+last_updated: "2026-10-15T12:33:32.636Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: f3f882ec84dd0d08eae055ccd6b46980f4bfde8e
+state_head: 25dc05f06a2ee41476796bcc84dabdb0386d2427
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 54
+  completed_plans: 55
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 12 of 23
+Plan: 13 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -110,6 +110,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P09 | 23 min | 3 tasks | 4 files |
 | Phase 07 P10 | 15 min | 3 tasks | 4 files |
 | Phase 07 P11 | 5 min | 2 tasks | 4 files |
+| Phase 07 P12 | 2 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -209,6 +210,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-09: --extractions-out must lie inside splits_dir(); a worker trial needs an empty explicit processed dir, refuses config drift and leaves the benchmark unchanged when a trial slide fails — registry carries internal ids (R-43); a trial must measure, not hit caches
 - [Phase 07]: 07-10: run_cv_unit requires ctx.cfg['cv_provenance']; select_learning_rate tie uses a 1e-12 float guard; record_pilot_g writes the shared-hparams file before the protocol and recomputes the lr rule when per-lr fold AUCs are present — A unit checkpoint must never lack training.cv provenance; 0.905-0.900 is 0.0050000000000000044 in floats; a failure must leave v1 in place; chosen_lr must follow the pre-registered rule
 - [Phase 07]: 07-11: ModelInfo card summary filled from load_model_card behind an mtime-keyed cache; calibrated-ness stays with model_confidence only (no calibrated field) — R-30, D-33: named fields only, stale or missing card gives null fields
+- [Phase 07]: 07-12: modelConfidence decides calibrated-ness in the UI (R-30); wording rule P-2 reconciled by exempting disclaimer and scope statement plus a static PHASE7_UI_STRINGS check — Literal D-34 regex is unsatisfiable against the backend disclaimer and scope statement
 
 ### Pending Todos
 
@@ -247,9 +249,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-11-PLAN.md
+**Stopped at:** Completed 07-12-PLAN.md
 
-Last session: 2026-10-15T12:23:01.433Z
+Last session: 2026-10-15T12:33:32.547Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
