@@ -8,10 +8,14 @@ text.
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
+import pytest
 import spikelib
+from fixtures.committed_artifact_shapes import PHASE7_PILOT, PHASE8_BENCH_CMU1
+from wsi_ai.privacy import PrivacyLeakError, assert_committed_json_clean
 
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
 
@@ -41,17 +45,82 @@ def test_benchmark_json_files_have_no_internal_ids():
             raise AssertionError(f"{path.name}: {err}") from None
 
 
+#: Committed measurement files of Phases 7-8 carry their own documented schema instead of the spike envelope.
+#: The Phase 8 names are listed now so Phase 8 needs no further edit of this guard (C-03, XR-09).
+MEASUREMENT_SCHEMAS = {
+    "bench-tcga-prepare/1.0",
+    "phase8_multi_encoder_benchmark/1.0",
+    "phase8-benchmark-ids/1.0",
+}
+#: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
+_FREE_SUBTREES = frozenset({"num_workers_trial"})
+
+
+def _key_tree(value, *, key: str | None = None):
+    """The recursive key structure of a JSON object; lists and scalars are leaves."""
+    if isinstance(value, dict) and key not in _FREE_SUBTREES:
+        return {k: _key_tree(v, key=k) for k, v in value.items()}
+    return None
+
+
+def _check_benchmark(name: str, data) -> None:
+    """The envelope rule of one committed benchmark file (spike envelope or a documented measurement schema).
+
+    A measurement schema skips the spike envelope but must pass ``assert_committed_json_clean`` and, for
+    ``bench-tcga-prepare/1.0``, must have exactly the key tree of the Phase 6 shape fixture ``PHASE7_PILOT``.
+    Any other unknown schema is an error. Failures name the file and the JSON pointer, never the matched text.
+    """
+    if not isinstance(data, dict) or "schema" not in data:
+        return  # measurement files of other phases carry their own format
+    schema = data["schema"]
+    if schema == "estimates-ledger/1.0":
+        return  # the estimates ledger (D-38) is a document, not a spike envelope
+    if schema in MEASUREMENT_SCHEMAS:
+        try:
+            assert_committed_json_clean(data)
+        except PrivacyLeakError as err:
+            raise AssertionError(f"{name}: {err}") from None
+        if schema == "bench-tcga-prepare/1.0" and _key_tree(data) != _key_tree(PHASE7_PILOT):
+            raise AssertionError(f"{name}: key tree differs from the PHASE7_PILOT shape")
+        return
+    if schema != spikelib.SPIKE_RESULT_SCHEMA:
+        raise AssertionError(f"{name}: unknown schema")
+    try:
+        spikelib.validate_envelope(data)
+    except ValueError as err:
+        raise AssertionError(f"{name}: {err}") from None
+
+
 def test_spike_results_have_valid_envelope():
     """Every spike result (``schema`` key present) must be a valid spike-result/1.0 envelope."""
     for path in _benchmark_files():
-        data = _load(path)
-        if not isinstance(data, dict) or "schema" not in data:
-            continue  # measurement files of other phases carry their own format
-        if data["schema"] == "estimates-ledger/1.0":
-            continue  # the estimates ledger (D-38) is a document, not a spike envelope
-        if data["schema"] != spikelib.SPIKE_RESULT_SCHEMA:
-            raise AssertionError(f"{path.name}: unknown schema")
-        try:
-            spikelib.validate_envelope(data)
-        except ValueError as err:
-            raise AssertionError(f"{path.name}: {err}") from None
+        _check_benchmark(path.name, _load(path))
+
+
+def test_benchmark_envelope_accepts_measurement_schemas():
+    """C-03: the documented measurement schemas pass; unknown schemas and leaking payloads still fail."""
+    _check_benchmark("pilot.json", copy.deepcopy(PHASE7_PILOT))
+    with_trial = copy.deepcopy(PHASE7_PILOT)
+    with_trial["num_workers_trial"] = {"num_workers": 4, "roles": ["pilot_01"], "adopted": False}
+    _check_benchmark("pilot_trial.json", with_trial)  # the trial block is a free subtree
+    # the Phase 8 names are documented now; the ids sidecar itself is git-ignored (registry profile), never committed
+    assert {"phase8_multi_encoder_benchmark/1.0", "phase8-benchmark-ids/1.0"} <= MEASUREMENT_SCHEMAS
+    _check_benchmark("phase8.json", copy.deepcopy(PHASE8_BENCH_CMU1))
+
+    with pytest.raises(AssertionError, match="unknown schema"):
+        _check_benchmark("mystery.json", {"schema": "bench-mystery/1.0", "rows": {}})
+
+    leaking = copy.deepcopy(PHASE7_PILOT)
+    leaking["rows"]["pilot_01"]["note"] = "slide_0123456789abcdef"
+    with pytest.raises(AssertionError) as slide_err:
+        _check_benchmark("leak.json", leaking)
+    assert "slide_0123456789abcdef" not in str(slide_err.value)  # the pointer is named, never the text
+    patient = copy.deepcopy(PHASE7_PILOT)
+    patient["rows"]["pilot_02"]["patient_key"] = "pat_0123456789abcdef"
+    with pytest.raises(AssertionError):
+        _check_benchmark("leak.json", patient)
+
+    drifted = copy.deepcopy(PHASE7_PILOT)
+    drifted["rows"]["pilot_01"]["extra_measurement"] = 1
+    with pytest.raises(AssertionError, match="PHASE7_PILOT"):
+        _check_benchmark("drift.json", drifted)
