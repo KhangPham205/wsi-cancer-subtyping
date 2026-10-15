@@ -323,17 +323,37 @@ locked
 
   3. The registered V0 checkpoint (contract 1.1 with calibration) shows a real prediction in the
      AnalysisPanel for a TCGA slide. Its model card says "held-out test: not yet evaluated".
-**Plans**: 3 plans
+**Plans**: 23 plans in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
+checkpoint, as in Phase 6 — the most-cited identities are kept: 07-01 = the pinned extraction registry
+(cohort_extractions_v1.json), 07-02 = the frozen split, 07-03 = the "07-03 code tasks" gate of Phases 10 and 13
+(model card, `model_confidence`, `format_confidence_percent` + case file). 07-01, 07-02, 07-14, 07-21 and 07-22 are
+real-data plans with user checkpoints and run in the main checkout)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 07-01: Batch Phase 2 manifests + resnet caches under the GPU lease; 10-slide pilot
-  measurements
-
-- [ ] 07-02: `run_cv.py` (inner early-stopping split, OOF export), pilot G lr grid, V0 site-preserved
-  CV, calibration, bias checks
-
-- [ ] 07-03: V0 refit + `register_model.py` model card + app verification on real slides
+- [ ] 07-16-PLAN.md [1] — seam hardening: patient-level set check (05 WR-05), divergence error (WR-02), `run_training(calibration=)` (C-04), train_mil deny-by-default (D-03(d)) + granted-access record (WR-03) (BAS-02, BAS-04)
+- [ ] 07-19-PLAN.md [1] — test isolation of processed/models dirs (C-06), protocol-template fixture before the freeze (C-02), total argv scrub (05 WR-01) (BAS-02)
+- [ ] 07-05-PLAN.md [1] — privacy scanner fail-closed walker + path shapes, download.py slide_ids, registry log (06 WR-02/03/04/08) (BAS-01)
+- [ ] 07-04-PLAN.md [1] — `cohort_batch`: pilot selection, failure codes/routes, redaction, aggregates, worker-trial rule, pilot benchmark builder, registry writer (BAS-01)
+- [ ] 07-03-PLAN.md [1] — calibrated `result.json` fields, `model_confidence`, `format_confidence_percent` + shared case file, `model_card.py` (BAS-04; Phase 10/13 gate)
+- [ ] 07-06-PLAN.md [1] — `cv_analysis`: OOF, corrected CIs, pooled bootstrap, pooled/cross-fitted temperature, run-dir leak scan (BAS-03, BAS-02)
+- [ ] 07-07-PLAN.md [1] — `bias`: acquisition metadata, site/scanner probes, confounder baselines, strata (BAS-03)
+- [ ] 07-08-PLAN.md [2] — `cv_freeze` + `freeze_cv_split.py` (one `make_cv_split` call, Phase 5 I/O, `--verify`) + shared site-cohort fixtures (BAS-02)
+- [ ] 07-09-PLAN.md [2] — `prepare_features.py` D-05..D-10 rework (lease order, codes, pilot, worker trial, registry) + benchmark envelope (C-03) (BAS-01)
+- [ ] 07-10-PLAN.md [2] — `CVContext`/`run_cv_unit` over Phase 5 `run_training`; protocol v1 freeze, lr rule, amendment v2 functions (BAS-02)
+- [ ] 07-11-PLAN.md [2] — backend card summary + calibration passthrough; skip-guarded `test_phase7_real_tcga.py` (BAS-04)
+- [ ] 07-12-PLAN.md [3] — AnalysisPanel: model-confidence heading, calibration tags, scope line, model-card line (BAS-04)
+- [ ] 07-13-PLAN.md [3] — `run_cv.py` CV mode, `cv_common.py`, V0 config, lock-key preflight, exit codes 1-6, resume (BAS-02)
+- [ ] 07-14-PLAN.md [3] — REAL: approved 10-slide pilot, worker trial, committed pilot JSON, Key numbers (BAS-01)
+- [ ] 07-01-PLAN.md [4] — REAL: approved full 150-slide preparation, failure routing via the Phase 6 loop, pinned registry (BAS-01)
+- [ ] 07-15-PLAN.md [4] — `analyze_cv.py` + REPORT.md renderer + torch-free import test (BAS-03)
+- [ ] 07-02-PLAN.md [5] — REAL: protocol v1 freeze (user decision), split freeze + `--verify`, sha pinned and committed (BAS-02)
+- [ ] 07-17-PLAN.md [5] — `run_cv.py --pilot-g` / `--record-pilot-g`, reproducibility check, analysis call (BAS-02)
+- [ ] 07-18-PLAN.md [5] — `run_refit` + `refit_model.py` + `register_model.py` model card, exits 7/8 (BAS-04)
+- [ ] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
+- [ ] 07-21-PLAN.md [6] — REAL: pilot G → amendment v2 (user commit) → V0 site-preserved 5×3 CV + analysis (BAS-02, BAS-03)
+- [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04)
+- [ ] 07-23-PLAN.md [8] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks (BAS-01..04)
 
 ### Phase 8: Dual-path encoders & cohort features
 
