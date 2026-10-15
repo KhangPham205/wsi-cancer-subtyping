@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from wsi_ai.evaluation.metrics import balanced_accuracy
+from wsi_ai.evaluation.metrics import balanced_accuracy, binary_auroc
 from wsi_ai.evaluation.stats import monte_carlo_p_value
 
 #: D-24 interpretation sentence, verbatim. Used when the probe shows the factor is identifiable.
@@ -50,6 +50,9 @@ QC_FIELDS = ("mpp_x", "mag_class", "scanner_id", "compression", "scan_year")
 #: Fields cross-checked against the label CSV ``extra`` (D-23).
 CROSS_CHECKED_FIELDS = ("mag_class", "compression")
 
+MISSING_LEVEL = "missing"
+OTHER_LEVEL = "other"
+DEFAULT_CONFOUNDERS = ("scanner_id", "mag_class", "compression", "scan_year", "site_id")
 
 _PCA_FALLBACKS = (24, 16)
 _PCA_MIN_CONDITION = 1e-8
@@ -456,4 +459,126 @@ def site_probe(
     identifiable = bool(p is not None and bal is not None and chance is not None and p < 0.05 and bal > chance)
     result["identifiable"] = identifiable
     result["interpretation"] = SITE_PROBE_INTERPRETATION if identifiable else SITE_PROBE_NOT_IDENTIFIABLE
+    return result
+
+
+def _scanner_levels(values: Mapping[str, Any]) -> tuple[dict[str, str], int]:
+    """Level per slide: present levels with < 2 slides become ``other``; absent ones are ``missing``."""
+    counts: dict[str, int] = {}
+    for v in values.values():
+        if v is not None:
+            counts[str(v)] = counts.get(str(v), 0) + 1
+    merged = {lvl for lvl, c in counts.items() if c < 2}
+    out = {}
+    for sid, v in values.items():
+        if v is None:
+            out[sid] = MISSING_LEVEL
+        elif str(v) in merged:
+            out[sid] = OTHER_LEVEL
+        else:
+            out[sid] = str(v)
+    return out, len(merged)
+
+
+def scanner_probe(
+    metadata: Mapping[str, Mapping[str, Any]],
+    features_by_slide: Mapping[str, Any],
+    patient_keys: Mapping[str, str],
+    **kw: Any,
+) -> dict[str, Any]:
+    """Scanner probe (D-25): the site-probe method on ``scanner_id``.
+
+    Present levels with fewer than 2 slides are merged into ``other``; slides without a ``scanner_id``
+    form their own ``missing`` level (RESEARCH Pitfall 9) so their class signal is never hidden.
+    """
+    ids, matrix, groups = _probe_inputs(list(metadata), features_by_slide, patient_keys)
+    if not ids:
+        result = _undefined_probe("no slides", {}, 0)
+        result["n_levels_merged_into_other"] = 0
+        return result
+    levels, merged = _scanner_levels({s: metadata[s].get("scanner_id") for s in ids})
+    result = _probe(matrix, [levels[s] for s in ids], groups, **kw)
+    result["n_levels_merged_into_other"] = int(merged)
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# D-25: confounder-only baselines
+# --------------------------------------------------------------------------- #
+def _level_of(metadata: Mapping[str, Mapping[str, Any]], slide_id: str, factor: str) -> str:
+    value = metadata.get(slide_id, {}).get(factor)
+    return MISSING_LEVEL if value is None else str(value)
+
+
+def confounder_baselines(
+    folds: Sequence[Any],
+    metadata: Mapping[str, Mapping[str, Any]],
+    labels_by_slide: Mapping[str, int],
+    *,
+    factors: Sequence[str] = DEFAULT_CONFOUNDERS,
+    positive_index: int = 1,
+    flag_threshold: float = 0.60,
+) -> dict[str, Any]:
+    """Class prediction from one acquisition factor alone, on each unit's outer split (D-25).
+
+    Per fold the outer-train is ``train + inner_val``; the positive rate per level is
+    ``(n_positive + 0.5) / (n + 1)`` and a level unseen in outer-train gets the outer-train overall
+    rate. The outer val is scored; AUC is per fold and pooled out-of-fold per repeat. Any pooled AUC
+    above ``flag_threshold`` is listed in ``flags`` (reported, never a gate). For ``site_id`` the val
+    sites are unseen, so every score of a fold equals that fold's prior and the per-fold AUC must be
+    exactly 0.5 (or undefined when the fold lacks a class); anything else means a site leak and
+    raises ``ValueError``. The pooled site AUC is reported, not asserted.
+    """
+    per_factor: dict[str, Any] = {}
+    flags: list[str] = []
+    site_ok: bool | None = None
+    for factor in factors:
+        per_fold: list[dict[str, Any]] = []
+        pooled_scores: dict[int, list[float]] = {}
+        pooled_y: dict[int, list[int]] = {}
+        for fold in folds:
+            outer_train = list(fold.train) + list(fold.inner_val)
+            y_train = np.array([int(labels_by_slide[s]) == positive_index for s in outer_train], dtype=np.int64)
+            overall = float(y_train.mean()) if y_train.shape[0] else 0.5
+            tallies: dict[str, list[int]] = {}
+            for sid, yi in zip(outer_train, y_train):
+                t = tallies.setdefault(_level_of(metadata, sid, factor), [0, 0])
+                t[0] += int(yi)
+                t[1] += 1
+            rate = {lvl: (pos + 0.5) / (n + 1) for lvl, (pos, n) in tallies.items()}
+            val = list(fold.val)
+            scores = np.array([rate.get(_level_of(metadata, s, factor), overall) for s in val], dtype=np.float64)
+            y_val = np.array([int(labels_by_slide[s]) == positive_index for s in val], dtype=np.int64)
+            auc, reason = binary_auroc(y_val, scores)
+            per_fold.append({
+                "repeat": int(fold.repeat), "fold": int(fold.fold), "n_val": len(val),
+                "auc": auc, "auc_reason": reason,
+            })
+            pooled_scores.setdefault(int(fold.repeat), []).extend(scores.tolist())
+            pooled_y.setdefault(int(fold.repeat), []).extend(y_val.tolist())
+        pooled: dict[str, Any] = {}
+        for repeat in sorted(pooled_scores):
+            auc, reason = binary_auroc(np.array(pooled_y[repeat]), np.array(pooled_scores[repeat]))
+            pooled[f"rep_{repeat}"] = {"auc": auc, "auc_reason": reason}
+            if auc is not None and auc > flag_threshold:
+                flags.append(f"{factor}: pooled AUC {auc:.3f} > {flag_threshold:.2f} (repeat {repeat})")
+        entry: dict[str, Any] = {"per_fold": per_fold, "pooled": pooled}
+        missing_slides = {s for f in folds for s in (*f.val,) if _level_of(metadata, s, factor) == MISSING_LEVEL}
+        if missing_slides:
+            entry["missing_level"] = {
+                "n_slides_in_val": len(missing_slides),
+                "n_positive": int(sum(int(labels_by_slide[s]) == positive_index for s in missing_slides)),
+            }
+        per_factor[factor] = entry
+        if factor == "site_id":
+            site_ok = all(r["auc"] is None or r["auc"] == 0.5 for r in per_fold)
+    result = {
+        "positive_index": int(positive_index),
+        "flag_threshold": float(flag_threshold),
+        "factors": per_factor,
+        "flags": flags,
+        "per_fold_site_auc_ok": site_ok,
+    }
+    if site_ok is False:
+        raise ValueError("site baseline is not 0.5 in a site-preserved fold")
     return result

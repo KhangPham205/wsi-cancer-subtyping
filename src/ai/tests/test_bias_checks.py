@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from test_training_runner import write_cache
+
 from wsi_ai.evaluation.bias import (
     confounder_baselines,
     load_acquisition_metadata,
