@@ -34,9 +34,12 @@ import functools
 import hashlib
 import json
 import os
+import platform
+import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
@@ -92,6 +95,7 @@ from wsi_ai.runtime.paths import (
     relative_to_repo,
     repo_root,
     resolved_paths_summary,
+    splits_dir,
 )
 from wsi_ai.slide_identity import compute_slide_id, slide_file_version
 from wsi_ai.tasks.labels import LabelValidationError, load_labeled_dataset
@@ -197,6 +201,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--limit", type=int, default=None, help="process at most N of the selected slides")
     ap.add_argument("--qc-csv", type=Path, default=None,
                     help="slides_qc.csv (default for a real cohort: <raw data dir>/tcga_nsclc/qc/slides_qc.csv)")
+    ap.add_argument("--pilot", type=int, default=None, metavar="N",
+                    help="process the deterministic class-balanced dev pilot of N slides (implies --partition dev)")
+    ap.add_argument("--benchmark-out", type=Path, default=None,
+                    help="write the bench-tcga-prepare/1.0 JSON of a --pilot (or rewrite it with --worker-trial-of)")
+    ap.add_argument("--worker-trial-of", type=Path, default=None, metavar="PILOT_REPORT",
+                    help="re-extract the two slowest ok pilot slides with --num-workers into an explicit "
+                         "--processed-dir and rewrite --benchmark-out with the trial block")
+    ap.add_argument("--extractions-out", type=Path, default=None,
+                    help="write cohort_extractions_v1.json (+.sha256) when every slide is ok "
+                         "(needs --report and --partition all)")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--precision", default="auto")
     ap.add_argument("--batch-size", type=int, default=32)
@@ -223,6 +237,32 @@ def _validate_flags(args: argparse.Namespace) -> None:
         raise CliError(EXIT_CONFIG, "config", "--limit must be at least 1")
     if args.mpp_tolerance < 0 or args.mpp_tolerance > 0.10:
         raise CliError(EXIT_CONFIG, "config", "--mpp-tolerance must lie in [0, 0.10]")
+    if args.pilot is not None:
+        if args.pilot < 2 or args.pilot % 2:
+            raise CliError(EXIT_CONFIG, "pilot", "--pilot must be a positive even number")
+        if args.partition == "test" or args.slide_ids is not None or args.limit is not None:
+            raise CliError(EXIT_CONFIG, "pilot", "--pilot selects development slides itself: no --partition test, "
+                           "--slide-ids or --limit")
+        args.partition = "dev"  # --pilot implies dev
+    if args.benchmark_out is not None:
+        if args.pilot is None and args.worker_trial_of is None:
+            raise CliError(EXIT_CONFIG, "benchmark_out", "--benchmark-out needs --pilot or --worker-trial-of")
+        if args.pilot is not None and args.report is None:
+            raise CliError(EXIT_CONFIG, "benchmark_out",
+                           "--benchmark-out of a pilot run needs --report: the benchmark cites the written pilot report")
+    if args.extractions_out is not None and (
+        args.report is None or args.partition != "all" or args.pilot is not None
+        or args.slide_ids is not None or args.limit is not None or args.worker_trial_of is not None
+    ):
+        raise CliError(EXIT_CONFIG, "extractions_out", "--extractions-out needs --report and --partition all, "
+                       "without --slide-ids, --limit, --pilot or --worker-trial-of")
+    if args.worker_trial_of is not None:
+        if args.benchmark_out is None or args.processed_dir is None:
+            raise CliError(EXIT_CONFIG, "worker_trial", "--worker-trial-of needs --benchmark-out and an explicit "
+                           "--processed-dir (not the default processed dir)")
+        if args.pilot is not None or args.slide_ids is not None or args.limit is not None or args.report is not None:
+            raise CliError(EXIT_CONFIG, "worker_trial", "--worker-trial-of takes its slides from the pilot report: "
+                           "no --pilot, --slide-ids, --limit or --report")
 
 
 # --------------------------------------------------------------------------- dataset and selection
@@ -248,6 +288,24 @@ def _read_qc_rows(path: Path) -> list[dict[str, str]]:
             return [dict(row) for row in csv.DictReader(handle)]
     except OSError:
         raise CliError(EXIT_CONFIG, "config", "the slides_qc.csv file cannot be read") from None
+
+
+def _select_pilot(args: argparse.Namespace, task: Any, dataset: Any, qc_rows: list[dict[str, str]]) -> tuple[list[Any], dict[str, str]]:
+    """The pilot samples in ``select_pilot`` order and the ``slide_id -> pilot_01..`` role map (kept in the report)."""
+    if not qc_rows:
+        raise CliError(EXIT_CONFIG, "pilot", "--pilot needs the slides_qc.csv rows (--qc-csv)")
+    try:
+        ids = cohort_batch.select_pilot(qc_rows, task_id=task.task_id, n=args.pilot, class_order=task.class_names)
+    except ValueError as exc:
+        raise CliError(EXIT_CONFIG, "pilot", str(exc)) from None
+    by_id = dataset.by_slide_id()
+    unknown = [i for i in ids if i not in by_id]
+    if unknown:
+        raise CliError(EXIT_CONFIG, "pilot", f"{len(unknown)} pilot slide(s) are not in the labeled dataset")
+    samples = [by_id[i] for i in ids]
+    if any(_partition_of(s) != "dev" for s in samples):
+        raise CliError(EXIT_CONFIG, "pilot", "a pilot slide is not a development slide of the labeled dataset")
+    return samples, {slide_id: role for role, slide_id in cohort_batch.pilot_roles(ids).items()}
 
 
 def _select_samples(args: argparse.Namespace, dataset: Any) -> list[Any]:
@@ -450,6 +508,7 @@ def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> Simpl
     except OSError:
         raise CliError(EXIT_CONFIG, "config", "the label table of the task config cannot be read") from None
     real = cohort_batch.is_real_cohort(task)
+    outputs = _resolve_outputs(args, real=real, processed=processed) if not preflight else {}
     if real and not preflight:  # preflight reports the same mismatch as a FAIL line instead
         _assert_patch_definition(args)
     run_dir = None if preflight or report_path is None else _run_dir_of(report_path)
@@ -459,12 +518,61 @@ def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> Simpl
         qc_path = data_dir / COHORT_DIR / "qc" / "slides_qc.csv"
     if qc_path is not None and (args.qc_csv is not None or qc_path.is_file()):
         qc_rows = _read_qc_rows(qc_path)
-    samples = _select_samples(args, dataset)
+    roles: dict[str, str] = {}
+    if args.pilot is not None:
+        samples, roles = _select_pilot(args, task, dataset, qc_rows)
+    else:
+        samples = _select_samples(args, dataset)
+    if outputs.get("extractions_out") is not None and any(_partition_of(s) is None for s in samples):
+        raise CliError(EXIT_CONFIG, "extractions_out", "--extractions-out needs a split column: every slide must be "
+                       "a development (train/val) or test slide")
     return SimpleNamespace(
         task=task, task_path=task_path, dataset=dataset, real=real, data_dir=data_dir, processed=processed,
-        weights=weights, report_path=report_path, run_dir=run_dir, qc_rows=qc_rows, qc_by_id={r.get("slide_id", ""): r for r in qc_rows},
-        samples=samples,
+        weights=weights, report_path=report_path, run_dir=run_dir, qc_rows=qc_rows,
+        qc_by_id={r.get("slide_id", ""): r for r in qc_rows}, samples=samples, roles=roles,
+        benchmark_out=outputs.get("benchmark_out"), extractions_out=outputs.get("extractions_out"),
+        trial_of=outputs.get("trial_of"),
     )
+
+
+def _inside(path: Path, root: Path) -> bool:
+    resolved, base = path.resolve(), root.resolve()
+    return resolved != base and resolved.is_relative_to(base)
+
+
+def _resolve_outputs(args: argparse.Namespace, *, real: bool, processed: Path) -> dict[str, Path | None]:
+    """Resolve and vet the pilot / trial / registry output paths before any work starts (T-07-31, T-07-33, T-07-34)."""
+    out: dict[str, Path | None] = {"benchmark_out": None, "extractions_out": None, "trial_of": None}
+    try:
+        if args.benchmark_out is not None:
+            bench = _resolve(args.benchmark_out)
+            if not real and _inside(bench, repo_root() / "experiments" / "benchmarks"):
+                raise CliError(EXIT_CONFIG, "benchmark_out",
+                               "a synthetic run may not write into experiments/benchmarks (committed measurements only)")
+            out["benchmark_out"] = bench
+        if args.extractions_out is not None:
+            registry = _resolve(args.extractions_out)
+            if not _inside(registry, splits_dir()):
+                raise CliError(EXIT_CONFIG, "extractions_out",
+                               "--extractions-out must lie inside the (git-ignored) splits directory")
+            out["extractions_out"] = registry
+        if args.worker_trial_of is not None:
+            default = runtime_paths.processed_dir()
+            if processed.resolve() == default.resolve() or processed.resolve().is_relative_to(default.resolve()):
+                raise CliError(EXIT_CONFIG, "worker_trial",
+                               "--processed-dir of a worker trial must not be the default processed dir "
+                               "(its caches would be hit instead of measured)")
+            if processed.exists() and any(processed.iterdir()):
+                raise CliError(EXIT_CONFIG, "worker_trial", "--processed-dir of a worker trial must be empty or absent")
+            trial_of = _resolve(args.worker_trial_of)
+            if not trial_of.is_file():
+                raise CliError(EXIT_CONFIG, "worker_trial", "the --worker-trial-of pilot report does not exist")
+            if out["benchmark_out"] is None or not out["benchmark_out"].is_file():
+                raise CliError(EXIT_CONFIG, "worker_trial", "--benchmark-out must be the existing pilot benchmark")
+            out["trial_of"] = trial_of
+    except PathConfigError as exc:
+        raise CliError(EXIT_CONFIG, "config", str(exc)) from None
+    return out
 
 
 def _run_dir_of(report_path: Path) -> Path | None:
@@ -591,18 +699,101 @@ def _write_prepare_manifest(ctx: SimpleNamespace, report: dict[str, Any], report
                        f"the prepare run directory holds {len(scan['identifier_hits'])} identifier finding(s)")
 
 
-def _run(args: argparse.Namespace) -> int:
-    if args.preflight:
-        return _preflight(args)
-    ctx = _load_context(args)
+# --------------------------------------------------------------------------- pilot benchmark helpers
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _gpu_idle_snapshot() -> dict[str, int | None]:
+    """One ``nvidia-smi`` reading (fixed argv, 10 s timeout) taken before the lease; nulls when unavailable."""
+    snapshot: dict[str, int | None] = {"memory_used_mib": None, "memory_total_mib": None, "utilisation_percent": None}
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.total,utilization.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        used, total, util = (int(float(v.strip())) for v in proc.stdout.strip().splitlines()[0].split(","))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return snapshot
+    return {"memory_used_mib": used, "memory_total_mib": total, "utilisation_percent": util}
+
+
+def _host_info(device: Any) -> dict[str, Any]:
+    """CPU, RAM and (when the run used CUDA) GPU of the host; no hostname, no user, no path."""
+    cpu_model = None
+    ram_total = None
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.lower().startswith("model name"):
+                cpu_model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                ram_total = int(line.split()[1]) * 1024
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    cuda = bool(device is not None and device.is_cuda)
+    total_bytes = device.total_memory_bytes if cuda else None
+    return {
+        "cpu_model": cpu_model or platform.processor() or None,
+        "gpu_name": device.name if cuda else None,
+        "gpu_total_mib": int(total_bytes // (1024 * 1024)) if total_bytes else None,
+        "logical_cpus": os.cpu_count(),
+        "ram_total_bytes": ram_total,
+    }
+
+
+def _software_versions() -> dict[str, str | None]:
+    import torch
+    import torchvision
+
+    return {"python": platform.python_version(), "torch": torch.__version__, "torchvision": torchvision.__version__}
+
+
+def _cohort_view(report: dict[str, Any]) -> dict[str, Any]:
+    """The report as ``cohort_batch`` reads it: its row list is called ``rows`` there, ``slides`` in the file."""
+    return {**report, "rows": report["slides"]}
+
+
+def _write_benchmark(path: Path, payload: dict[str, Any]) -> None:
+    try:
+        cohort_batch.assert_public_json(payload)  # again, after any late edit of the payload (R-43)
+    except PrivacyLeakError as exc:
+        raise CliError(EXIT_LEAK, "benchmark_leak", f"the benchmark holds an identifier and was not written: {exc}") from None
+    _write_json_atomic(path, payload)
+
+
+def _pilot_benchmark(ctx: SimpleNamespace, args: argparse.Namespace, report: dict[str, Any], report_sha: str,
+                     device: Any, gpu_idle: dict[str, int | None]) -> dict[str, Any]:
+    try:
+        payload = cohort_batch.build_pilot_benchmark(
+            _cohort_view(report), report_sha256=report_sha, qc_rows=ctx.qc_rows, host=_host_info(device),
+            gpu_idle_snapshot=gpu_idle, software=_software_versions(), measured_at=_utc_now(),
+            honesty_level="REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED",
+            adopted_num_workers=args.num_workers, num_workers_trial=None,
+        )
+    except PrivacyLeakError as exc:
+        raise CliError(EXIT_LEAK, "benchmark_leak", f"the benchmark holds an identifier and was not written: {exc}") from None
+    except ValueError as exc:
+        raise CliError(EXIT_CONFIG, "benchmark_out", str(exc)) from None
+    return payload
+
+
+# --------------------------------------------------------------------------- one extraction pass
+def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[Any],
+                  roles: dict[str, str]) -> SimpleNamespace:
+    """The single GPU session of an invocation: lease -> unload -> headroom -> device -> encoder -> per-slide loop."""
     patch_cfg = _build_patch_config(args)
     tissue_cfg = TissueDetectionConfig()
     extract_cfg = FeatureExtractionConfig(batch_size=args.batch_size, num_workers=args.num_workers,
                                           device=args.device, precision=args.precision)
-    total = len(ctx.samples)
+    total = len(samples)
     rows: list[dict[str, Any]] = []
     started = time.perf_counter()
-    hold_start = started
     with gpu_session(
         device=args.device, mode=args.gpu_lease, holder_kind="cli",
         holder_id=f"prepare_features:{os.getpid()}", purpose="batch_features",
@@ -620,19 +811,129 @@ def _run(args: argparse.Namespace) -> int:
                 )
             print(f"NOTE: device={args.device} fell back to CPU ({device.fallback_reason}); extraction will be slow.")
         encoder = load_encoder(EncoderConfig(args.encoder_id, ctx.weights), device)
-        for i, sample in enumerate(ctx.samples, start=1):
+        for i, sample in enumerate(samples, start=1):
             row = process_slide(
                 sample, dataset=ctx.dataset, args=args, data_dir=ctx.data_dir, processed_dir=ctx.processed,
                 patch_cfg=patch_cfg, tissue_cfg=tissue_cfg, encoder=encoder, extract_cfg=extract_cfg,
                 qc=ctx.qc_by_id.get(sample.slide_id),
             )
+            if sample.slide_id in roles:
+                row["pilot_role"] = roles[sample.slide_id]
             rows.append(row)
             outcome = f"ok ({row['patch_count']} patches)" if row["status"] == "ok" else f"failed ({row['error_code']})"
             print(f"[{i}/{total}] {sample.slide_id}: {outcome}")
             if session.lease is not None:
                 session.lease.update_holder(progress={"done": i, "total": total})
         hold_s = time.perf_counter() - hold_start
-    seconds = round(time.perf_counter() - started, 1)
+    return SimpleNamespace(
+        rows=rows, device=device, session=session, hold_s=hold_s, tissue_cfg=tissue_cfg,
+        seconds=round(time.perf_counter() - started, 1),
+    )
+
+
+def _error_codes(rows: list[dict[str, Any]]) -> dict[str, int]:
+    codes: dict[str, int] = {}
+    for r in rows:
+        if r["error_code"]:
+            codes[r["error_code"]] = codes.get(r["error_code"], 0) + 1
+    return codes
+
+
+def _final_summary(ctx: SimpleNamespace, args: argparse.Namespace, passed: SimpleNamespace, **extra: Any) -> dict[str, Any]:
+    """The last stdout line: counts, codes and the absolute resolved paths (never a slide name or path)."""
+    rows = passed.rows
+    resolved = {"data": ctx.data_dir, "processed": ctx.processed, "weights": ctx.weights, "gpu_lock": gpu_lock_path()}
+    for name in ("report_path", "benchmark_out", "extractions_out"):
+        if getattr(ctx, name) is not None:
+            resolved[name.removesuffix("_path")] = getattr(ctx, name)
+    return {
+        "task_id": ctx.task.task_id,
+        "honesty_level": "REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED",
+        "partition": args.partition,
+        "n_selected": len(rows),
+        "ok": sum(r["status"] == "ok" for r in rows),
+        "failed": sum(r["status"] == "failed" for r in rows),
+        "error_codes": _error_codes(rows),
+        "seconds": passed.seconds,
+        **extra,
+        "resolved_paths": resolved_paths_summary(**resolved),
+    }
+
+
+# --------------------------------------------------------------------------- worker trial (D-08)
+def _run_worker_trial(ctx: SimpleNamespace, args: argparse.Namespace) -> int:
+    """A fresh process re-extracts the two slowest ok pilot slides with ``--num-workers``; rewrites the benchmark."""
+    pilot_bytes = ctx.trial_of.read_bytes()
+    try:
+        pilot = json.loads(pilot_bytes)
+        base_rows = cohort_batch.slowest_rows([r for r in pilot["slides"] if r.get("pilot_role")], 2)
+        pilot_config = pilot["patch_config"]
+    except (ValueError, KeyError, TypeError):
+        raise CliError(EXIT_CONFIG, "worker_trial", "--worker-trial-of is not a pilot prepare report") from None
+    if pilot.get("schema") != cohort_batch.PREPARE_REPORT_SCHEMA or len(base_rows) < 2:
+        raise CliError(EXIT_CONFIG, "worker_trial", "the pilot report needs a prepare-report/1.0 schema and two ok pilot rows")
+    if pilot.get("dataset_sha256") != ctx.dataset.sha256 or pilot.get("task_id") != ctx.task.task_id:
+        raise CliError(EXIT_INTEGRITY, "worker_trial", "the pilot report belongs to another task or dataset")
+    now = _report_patch_config(args)
+    drift = [k for k in ("target_mpp", "output_size", "mpp_tolerance", "min_tissue_fraction", "max_patches",
+                         "resolution_mode", "native_level") if pilot_config.get(k) != now[k]]
+    if drift:
+        raise CliError(EXIT_CONFIG, "worker_trial", f"the patch configuration differs from the pilot report in: {drift}")
+    try:
+        bench = json.loads(ctx.benchmark_out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise CliError(EXIT_CONFIG, "worker_trial", "--benchmark-out is not readable JSON") from None
+    honesty = "REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED"
+    if not isinstance(bench, dict) or bench.get("schema") != cohort_batch.PILOT_BENCHMARK_SCHEMA \
+            or bench.get("honesty_level") != honesty:
+        raise CliError(EXIT_CONFIG, "worker_trial", "--benchmark-out is not the pilot benchmark of this task")
+
+    by_id = ctx.dataset.by_slide_id()
+    roles = {r["slide_id"]: r["pilot_role"] for r in base_rows}
+    samples = [by_id[r["slide_id"]] for r in base_rows if r["slide_id"] in by_id]
+    if len(samples) != len(base_rows):
+        raise CliError(EXIT_CONFIG, "worker_trial", "a pilot slide is not in the labeled dataset")
+    passed = _extract_rows(ctx, args, samples, roles)
+    trial_rows = passed.rows
+    failed = [r for r in trial_rows if r["status"] != "ok"]
+    if failed:  # a trial that did not measure must not become a measurement
+        print(f"Worker trial: {len(failed)} slide(s) failed {_error_codes(trial_rows)}; the benchmark is unchanged.")
+        print(json.dumps(_final_summary(ctx, args, passed, benchmark=None), sort_keys=True))
+        return EXIT_FAILED
+    trial = cohort_batch.adopt_num_workers(
+        base_rows, trial_rows, base_workers=int(pilot_config["num_workers"]), trial_workers=args.num_workers,
+    )
+    trial["num_workers_tried"] = args.num_workers
+    trial["note"] = "slide bytes may be in the OS page cache after the pilot; the gain is an upper bound"
+    payload = cohort_batch.build_pilot_benchmark(
+        _cohort_view(pilot), report_sha256=hashlib.sha256(pilot_bytes).hexdigest(), qc_rows=ctx.qc_rows,
+        host=bench["host"], gpu_idle_snapshot=bench["gpu_idle_snapshot"], software=bench["software"],
+        measured_at=bench["measured_at"], honesty_level=honesty, num_workers_trial=trial,
+        adopted_num_workers=trial["num_workers"], replaces_estimates=bench.get("replaces_estimates") or (),
+    )
+    gain, median = trial["median_pps_gain"], payload["aggregate"]["patches_per_second"]["median"]
+    if trial["adopted"] and gain is not None and median:  # projected hours at the adopted rate
+        payload["aggregate"]["projected_cohort_hours"] = cohort_batch.project_cohort_hours(ctx.qc_rows, median * (1 + gain))
+    _write_benchmark(ctx.benchmark_out, payload)
+    verdict = "adopted" if trial["adopted"] else "not adopted"
+    print(f"Worker trial: {args.num_workers} workers vs {pilot_config['num_workers']} on {len(samples)} slides: "
+          f"median gain {gain}, {verdict}.")
+    print(json.dumps(_final_summary(ctx, args, passed, benchmark=relative_to_repo(ctx.benchmark_out),
+                                    num_workers_trial={k: trial[k] for k in ("num_workers", "adopted", "median_pps_gain")}),
+                     sort_keys=True))
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------- run
+def _run(args: argparse.Namespace) -> int:
+    if args.preflight:
+        return _preflight(args)
+    ctx = _load_context(args)
+    if ctx.trial_of is not None:
+        return _run_worker_trial(ctx, args)
+    gpu_idle = _gpu_idle_snapshot() if ctx.benchmark_out is not None else None  # before the lease (D-08)
+    passed = _extract_rows(ctx, args, ctx.samples, ctx.roles)
+    rows, session = passed.rows, passed.session
 
     summary_session = session.summary()
     report = {
@@ -643,9 +944,9 @@ def _run(args: argparse.Namespace) -> int:
         "cohort_id": (ctx.task.extra.get("dataset") or {}).get("cohort_id"),
         "encoder_id": args.encoder_id,
         "patch_config": _report_patch_config(args),
-        "tissue_config_key": tissue_cfg.cache_key(),
+        "tissue_config_key": passed.tissue_cfg.cache_key(),
         "partition": args.partition,
-        "device": device.to_dict(),
+        "device": passed.device.to_dict(),
         "gpu_session": summary_session,
         "paths": {
             "data": relative_to_repo(ctx.data_dir),
@@ -653,15 +954,15 @@ def _run(args: argparse.Namespace) -> int:
             "weights": relative_to_repo(ctx.weights),
             "lock": relative_to_repo(gpu_lock_path()),
         },
-        "lease": _lease_block(session, hold_s),
+        "lease": _lease_block(session, passed.hold_s),
         "ollama_unload": summary_session["unload"],
-        "seconds": seconds,
+        "seconds": passed.seconds,
         "ok": sum(r["status"] == "ok" for r in rows),
         "failed": sum(r["status"] == "failed" for r in rows),
         "slides": rows,
     }
     try:
-        cohort_batch.check_prepare_report({**report, "rows": rows})
+        cohort_batch.check_prepare_report(_cohort_view(report))
     except (PrivacyLeakError, PathLeakError) as exc:
         raise CliError(EXIT_LEAK, "report_leak", f"the prepare report holds an identifier and was not written: {exc}") from None
     report_sha = None
@@ -669,28 +970,27 @@ def _run(args: argparse.Namespace) -> int:
         report_sha = hashlib.sha256(_write_json_atomic(ctx.report_path, report)).hexdigest()
     if ctx.run_dir is not None and report_sha is not None:
         _write_prepare_manifest(ctx, report, report_sha, summary_session)
-    print(f"Done: {report['ok']} ok, {report['failed']} failed in {seconds} s.")
-    codes: dict[str, int] = {}
-    for r in rows:
-        if r["error_code"]:
-            codes[r["error_code"]] = codes.get(r["error_code"], 0) + 1
-    final = {
-        "task_id": ctx.task.task_id,
-        "honesty_level": "REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED",
-        "partition": args.partition,
-        "n_selected": total,
-        "ok": report["ok"],
-        "failed": report["failed"],
-        "error_codes": codes,
-        "seconds": seconds,
-        "report": relative_to_repo(ctx.report_path) if ctx.report_path is not None else None,
-        "report_sha256": report_sha,
-        "resolved_paths": resolved_paths_summary(
-            data=ctx.data_dir, processed=ctx.processed, weights=ctx.weights, gpu_lock=gpu_lock_path(),
-            **({"report": ctx.report_path} if ctx.report_path is not None else {}),
-        ),
-    }
-    print(json.dumps(final, sort_keys=True))
+    extra: dict[str, Any] = {"report": relative_to_repo(ctx.report_path) if ctx.report_path is not None else None,
+                             "report_sha256": report_sha}
+    if ctx.extractions_out is not None and report["failed"] == 0:
+        try:
+            registry_sha = cohort_batch.write_cohort_extractions(
+                _cohort_view(report), ctx.extractions_out, prepare_report_sha256=report_sha)
+        except cohort_batch.CohortExtractionsConflict as exc:
+            raise CliError(EXIT_INTEGRITY, "extractions_conflict", str(exc)) from None
+        except PrivacyLeakError as exc:
+            raise CliError(EXIT_LEAK, "extractions_leak", f"the registry holds an identifier and was not written: {exc}") from None
+        except ValueError as exc:
+            raise CliError(EXIT_CONFIG, "extractions_out", str(exc)) from None
+        extra["extractions"] = relative_to_repo(ctx.extractions_out)
+        extra["extractions_sha256"] = registry_sha
+    if ctx.benchmark_out is not None and report_sha is not None:
+        payload = _pilot_benchmark(ctx, args, report, report_sha, passed.device, gpu_idle)
+        _write_benchmark(ctx.benchmark_out, payload)
+        extra["benchmark"] = relative_to_repo(ctx.benchmark_out)
+        extra["worker_trial_recommended"] = cohort_batch.needs_worker_trial(rows)
+    print(f"Done: {report['ok']} ok, {report['failed']} failed in {passed.seconds} s.")
+    print(json.dumps(_final_summary(ctx, args, passed, **extra), sort_keys=True))
     return EXIT_OK if report["failed"] == 0 else EXIT_FAILED
 
 

@@ -576,7 +576,8 @@ def test_worker_trial_rewrites_benchmark(tmp_path, capsys):
     assert pilot_report.read_bytes() == report_bytes  # the pilot report is never touched
     after = json.loads(bench_path.read_text())
     trial = after["num_workers_trial"]
-    assert {"num_workers", "roles", "median_pps_gain", "peak_rss_bytes_max", "adopted", "note"} <= set(trial)
+    assert {"num_workers", "num_workers_tried", "roles", "median_pps_gain", "peak_rss_bytes_max", "adopted", "note"} <= set(trial)
+    assert trial["num_workers_tried"] == 2
     assert len(trial["roles"]) == 2 and set(trial["roles"]) <= set(after["rows"])
     assert "page cache" in trial["note"] and isinstance(trial["adopted"], bool)
     assert after["adopted_num_workers"] == trial["num_workers"] in (0, 2)
