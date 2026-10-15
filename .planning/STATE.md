@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-08-PLAN.md
-last_updated: "2026-10-15T11:34:00.551Z"
+stopped_at: Completed 07-09-PLAN.md
+last_updated: "2026-10-15T12:02:35.264Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 9c55f6a8d2e21ba19c0608a18b876e6bec2aedbe
+state_head: f1142256cd24bf8ad34c42081bb97e8d9d08c45a
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 51
+  completed_plans: 52
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 9 of 23
+Plan: 10 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -107,6 +107,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P16 | 28 min | 3 tasks | 5 files |
 | Phase 07 P19 | 30 min | 3 tasks | 8 files |
 | Phase 07 P08 | 19 min | 3 tasks | 5 files |
+| Phase 07 P09 | 23 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -202,6 +203,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-08: build_frozen_split cross-checks protocol, registry and label-table shas in the library (FrozenSplitIntegrityError), so verify and the Phase 9 sensitivity hook also refuse another cohort's registry — RESEARCH Pitfall 5; T-07-26
 - [Phase 07]: 07-08: a real cohort must equal exactly the flag-selected R-41 config (SITE_CV_5X3, or PATIENT_SENSITIVITY_CV_5X3 with sensitivity=True); only synthetic fixtures may use the reduced shape — D-13, XR-02
 - [Phase 07]: 07-08: freeze run manifest provenance is manifest['provenance'] (write_run_manifest merges extra at the top level); the CLI removes only files it just wrote when post-write re-assertion fails — refuse-overwrite must not strand an invalid frozen file
+- [Phase 07]: 07-09: prepare-report/1.0 file keeps slides[] (legacy) and cohort_batch reads it via a thin rows view; gpu_session block kept beside lease and ollama_unload — test_experiment_scripts and test_gpu_lease_cli read slides and gpu_session; no duplicated rows in the file
+- [Phase 07]: 07-09: --extractions-out must lie inside splits_dir(); a worker trial needs an empty explicit processed dir, refuses config drift and leaves the benchmark unchanged when a trial slide fails — registry carries internal ids (R-43); a trial must measure, not hit caches
 
 ### Pending Todos
 
@@ -240,9 +243,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-08-PLAN.md
+**Stopped at:** Completed 07-09-PLAN.md
 
-Last session: 2026-10-15T11:34:00.464Z
+Last session: 2026-10-15T12:02:35.166Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

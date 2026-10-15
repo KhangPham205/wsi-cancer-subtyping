@@ -229,7 +229,7 @@ See `key-decisions` above. In short: the file keeps `slides[]` and a thin adapte
 
 - `GpuLease.read_holder` named in the plan is the module-level `wsi_ai.runtime.gpu_lease.read_holder`; used that.
 - `phase8-benchmark-ids/1.0` is listed in `MEASUREMENT_SCHEMAS` as the plan states, but its sidecar fixture carries internal ids by design (git-ignored, registry profile) and would not pass `assert_committed_json_clean`; the test therefore only asserts the name is documented and exercises the guard with the committed Phase 8 benchmark fixture. Phase 8 decides whether that schema ever appears in `experiments/benchmarks/`.
-- Verification runs: `experiments` suite 347 passed (before the final comment-only edit of the trial block key; the two affected tests were re-run green), `src/ai` suite exit 0 (1 skipped, unchanged), `experiments/benchmarks/` untouched after the test run.
+- Verification runs: `experiments` suite 347 passed (full run after the last code edit), `src/ai` suite exit 0 (1 skipped, unchanged), `experiments/benchmarks/` untouched after the test run.
 
 ## Known Stubs
 
