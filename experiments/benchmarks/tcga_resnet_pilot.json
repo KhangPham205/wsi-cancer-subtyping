@@ -1,0 +1,239 @@
+{
+  "adopted_num_workers": 4,
+  "aggregate": {
+    "patches_per_second": {
+      "median": 171.74,
+      "min": 69.11
+    },
+    "patches_per_slide": {
+      "max": 24100,
+      "mean": 8712.3,
+      "median": 6643.0,
+      "p90": 14054
+    },
+    "peak_rss_bytes_max": 1710944256,
+    "peak_vram_bytes_max": 294634496,
+    "projected_cohort_hours": 1.39,
+    "read_wait_share": {
+      "max": 0.87003,
+      "median": 0.680832
+    }
+  },
+  "gpu_idle_snapshot": {
+    "memory_total_mib": 4096,
+    "memory_used_mib": 348,
+    "utilisation_percent": 0
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_total_mib": 3761,
+    "logical_cpus": 16,
+    "ram_total_bytes": 16365944832
+  },
+  "measured_at": "2026-10-15T13:21:59Z",
+  "num_workers_trial": {
+    "adopted": true,
+    "median_pps_base": 73.35,
+    "median_pps_gain": 0.785412,
+    "median_pps_trial": 130.96,
+    "note": "slide bytes may be in the OS page cache after the pilot; the gain is an upper bound",
+    "num_workers": 4,
+    "num_workers_tried": 4,
+    "peak_rss_bytes_max": 1589850112,
+    "roles": [
+      "pilot_02",
+      "pilot_07"
+    ]
+  },
+  "patch_config": {
+    "batch_size": 32,
+    "max_patches": 100000,
+    "min_patches": 50,
+    "min_tissue_fraction": 0.1,
+    "mpp_tolerance": 0.05,
+    "num_workers": 2,
+    "output_size": 256,
+    "precision": "auto",
+    "target_mpp": 0.5
+  },
+  "replaces_estimates": [
+    "patches_per_slide",
+    "j2k_decode_patches_per_s"
+  ],
+  "rows": {
+    "pilot_01": {
+      "compression": "JPEG",
+      "error_code": null,
+      "extract_seconds": 4.903,
+      "from_cache": false,
+      "grid_candidates": 5865,
+      "mag_class": "20x",
+      "manifest_seconds": 0.764,
+      "mpp": 0.5005,
+      "patch_count": 2425,
+      "patches_per_second": 494.55,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1578999808,
+      "read_wait_share": 0.034877,
+      "role": "pilot_01"
+    },
+    "pilot_02": {
+      "compression": "J2K",
+      "error_code": null,
+      "extract_seconds": 36.97,
+      "from_cache": false,
+      "grid_candidates": 12629,
+      "mag_class": "40x",
+      "manifest_seconds": 0.306,
+      "mpp": 0.2325,
+      "patch_count": 2555,
+      "patches_per_second": 69.11,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1624145920,
+      "read_wait_share": 0.87003,
+      "role": "pilot_02"
+    },
+    "pilot_03": {
+      "compression": "JPEG",
+      "error_code": null,
+      "extract_seconds": 25.78,
+      "from_cache": false,
+      "grid_candidates": 23205,
+      "mag_class": "40x",
+      "manifest_seconds": 0.337,
+      "mpp": 0.2468,
+      "patch_count": 4601,
+      "patches_per_second": 178.47,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1633034240,
+      "read_wait_share": 0.66858,
+      "role": "pilot_03"
+    },
+    "pilot_04": {
+      "compression": "JPEG",
+      "error_code": null,
+      "extract_seconds": 136.288,
+      "from_cache": false,
+      "grid_candidates": 69452,
+      "mag_class": "40x",
+      "manifest_seconds": 0.566,
+      "mpp": 0.2527,
+      "patch_count": 24100,
+      "patches_per_second": 176.83,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1643565056,
+      "read_wait_share": 0.671512,
+      "role": "pilot_04"
+    },
+    "pilot_05": {
+      "compression": "JPEG",
+      "error_code": null,
+      "extract_seconds": 46.342,
+      "from_cache": false,
+      "grid_candidates": 28388,
+      "mag_class": "40x",
+      "manifest_seconds": 0.206,
+      "mpp": 0.2527,
+      "patch_count": 7723,
+      "patches_per_second": 166.65,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1660952576,
+      "read_wait_share": 0.690151,
+      "role": "pilot_05"
+    },
+    "pilot_06": {
+      "compression": "JPEG",
+      "error_code": null,
+      "extract_seconds": 10.542,
+      "from_cache": false,
+      "grid_candidates": 12644,
+      "mag_class": "20x",
+      "manifest_seconds": 0.61,
+      "mpp": 0.5005,
+      "patch_count": 5563,
+      "patches_per_second": 527.68,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1661091840,
+      "read_wait_share": 0.016411,
+      "role": "pilot_06"
+    },
+    "pilot_07": {
+      "compression": "J2K",
+      "error_code": null,
+      "extract_seconds": 48.975,
+      "from_cache": false,
+      "grid_candidates": 19588,
+      "mag_class": "40x",
+      "manifest_seconds": 0.389,
+      "mpp": 0.252,
+      "patch_count": 3800,
+      "patches_per_second": 77.59,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1661091840,
+      "read_wait_share": 0.855784,
+      "role": "pilot_07"
+    },
+    "pilot_08": {
+      "compression": "J2K",
+      "error_code": null,
+      "extract_seconds": 152.426,
+      "from_cache": false,
+      "grid_candidates": 36058,
+      "mag_class": "40x",
+      "manifest_seconds": 0.32,
+      "mpp": 0.252,
+      "patch_count": 14054,
+      "patches_per_second": 92.2,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1661091840,
+      "read_wait_share": 0.824761,
+      "role": "pilot_08"
+    },
+    "pilot_09": {
+      "compression": "JPEG",
+      "error_code": null,
+      "extract_seconds": 66.118,
+      "from_cache": false,
+      "grid_candidates": 34668,
+      "mag_class": "40x",
+      "manifest_seconds": 0.767,
+      "mpp": 0.2505,
+      "patch_count": 12016,
+      "patches_per_second": 181.74,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1710944256,
+      "read_wait_share": 0.662679,
+      "role": "pilot_09"
+    },
+    "pilot_10": {
+      "compression": "J2K",
+      "error_code": null,
+      "extract_seconds": 107.616,
+      "from_cache": false,
+      "grid_candidates": 23874,
+      "mag_class": "40x",
+      "manifest_seconds": 0.874,
+      "mpp": 0.252,
+      "patch_count": 10286,
+      "patches_per_second": 95.58,
+      "peak_gpu_memory_allocated_bytes": 294634496,
+      "process_peak_rss_bytes": 1710944256,
+      "read_wait_share": 0.816431,
+      "role": "pilot_10"
+    }
+  },
+  "schema": "bench-tcga-prepare/1.0",
+  "software": {
+    "python": "3.12.3",
+    "torch": "2.14.0+cu130",
+    "torchvision": "0.29.0+cu130"
+  },
+  "sources": [
+    {
+      "artifact": "tcga_nsclc_prepare_resnet_pilot_v1_prepare_report",
+      "sha256": "99cd463915c40dd7a3a51817ab8b969b51f1b3cd77feaa15e23e70c9f840cba3"
+    }
+  ]
+}
