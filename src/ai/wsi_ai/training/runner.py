@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import statistics
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +47,7 @@ from wsi_ai.models.checkpoint import (
     save_checkpoint,
     software_versions,
 )
+from wsi_ai.privacy import assert_public_payload_clean
 from wsi_ai.tasks.labels import LabeledDataset
 from wsi_ai.tasks.splits import assert_partitions_disjoint
 from wsi_ai.tasks.task_config import TaskConfig, public_task_dict
@@ -391,6 +394,186 @@ def run_training(
         best_epoch=result.best_epoch,
         stopped_early=result.stopped_early,
         epoch_seconds=float(statistics.median(epoch_times)) if epoch_times else None,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Phase 7/9 CV unit (D-15, D-16, D-19): one fold model through the SAME run_training seam
+# --------------------------------------------------------------------------- #
+CV_UNIT_REPORT_SCHEMA = "cv-unit-report/1.0"
+CV_UNIT_SEED_BASE = 1337
+_CV_PROVENANCE_KEYS = ("cv_split_sha256", "test_set_sha256", "eval_protocol_sha256")
+
+
+@dataclass(frozen=True)
+class CVContext(TrainingContext):
+    """A :class:`TrainingContext` for CV units (D-15).
+
+    The only added fields are ``cfg``, ``test_ids``, ``test_policy`` and ``lease``; ``model_config`` is a
+    read-only alias of ``model_overrides`` (never a second field, so ``CVContext(model_config=...)`` is a
+    ``TypeError``). ``cfg`` carries the provenance a unit records: ``cv_provenance`` (the three shas
+    ``cv_split_sha256``, ``test_set_sha256``, ``eval_protocol_sha256``), ``config_sha256``, ``variant``
+    (default ``V0``) and optionally ``ablation``. ``lease`` is the caller's held GPU lease (D-16).
+    """
+
+    cfg: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    test_ids: frozenset[str] = frozenset()
+    test_policy: str = "locked"  # "locked" | "evaluate" (D-03)
+    lease: Any = None
+
+    @property
+    def model_config(self) -> Mapping[str, Any]:
+        return self.model_overrides
+
+
+@dataclass(frozen=True)
+class CVUnitSpec:
+    """One outer-CV unit: ``variant`` x ``repeat`` x ``fold`` with its slide-id roles (from ``CVFold``)."""
+
+    variant: str
+    repeat: int
+    fold: int
+    train_ids: Sequence[str]
+    inner_val_ids: Sequence[str]
+    outer_val_ids: Sequence[str]
+    seed: int
+    learning_rate: float
+    model_id: str
+    unit_dir: Path
+
+
+@dataclass
+class CVUnitResult:
+    report: dict[str, Any]
+    oof_rows: list[dict[str, Any]]
+    checkpoint_dir: Path
+    best_epoch: int
+    stopped_early: bool
+    epoch_seconds: float | None
+    unit_seconds: float
+
+
+def unit_seed(repeat: int, fold: int, *, base: int = CV_UNIT_SEED_BASE) -> int:
+    """``base + 100*repeat + fold`` with 0-based indices; identical across variants (equals ``CVFold.unit_seed``)."""
+    return int(base) + 100 * int(repeat) + int(fold)
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _cv_provenance(ctx: CVContext) -> dict[str, str]:
+    prov = ctx.cfg.get("cv_provenance")
+    if not isinstance(prov, Mapping) or any(not isinstance(prov.get(k), str) for k in _CV_PROVENANCE_KEYS):
+        raise ValueError(f"ctx.cfg['cv_provenance'] must carry {list(_CV_PROVENANCE_KEYS)} (D-16).")
+    return {k: prov[k] for k in _CV_PROVENANCE_KEYS}
+
+
+def _oof_rows(spec: CVUnitSpec, ctx: CVContext, predictions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """D-19 rows from the seam's ``outer_val`` predictions: ``patient_key`` only, never ``patient_id``."""
+    by_slide = ctx.dataset.by_slide_id()
+    rows: list[dict[str, Any]] = []
+    for p in predictions:
+        sample = by_slide[p["slide_id"]]
+        rows.append({
+            "repeat": spec.repeat,
+            "fold": spec.fold,
+            "slide_id": p["slide_id"],
+            "patient_key": ctx.dataset.patient_key(sample),
+            "site_id": sample.site_id,
+            "true_index": p["true_index"],
+            "true_label": p["true_label"],
+            "logits": list(p["logits"]),
+            "probabilities": dict(p["probabilities"]),
+            "unit_model_id": spec.model_id,
+            "seed": spec.seed,
+            "lr": spec.learning_rate,
+        })
+    return rows
+
+
+def run_cv_unit(spec: CVUnitSpec, ctx: CVContext, *, log: Callable[[str], None] = print) -> CVUnitResult:
+    """Train and evaluate ONE CV unit through the Phase 5 seam (exactly one :func:`run_training` call).
+
+    The unit trains on ``spec.train_ids``, selects on ``spec.inner_val_ids`` and evaluates ``train``,
+    ``inner_val`` and ``outer_val``. OOF rows (D-19) come from the seam's ``outer_val`` predictions
+    (prediction order of ``run_training``, i.e. sorted slide ids) and ``<unit_dir>/report.json``
+    (``cv-unit-report/1.0``) is written atomically after the registry privacy profile accepts it.
+
+    The GPU lease is held per invocation by the CALLER (``run_cv.py``) and is never acquired or released
+    here. ``TrainingDivergedError`` propagates; the CLI records the unit as diverged.
+    """
+    provenance = _cv_provenance(ctx)
+    started = time.perf_counter()
+    cv_meta = {"repeat": spec.repeat, "fold": spec.fold, "unit_seed": spec.seed, **provenance}
+    training_meta: dict[str, Any] = {"cv": cv_meta}
+    if ctx.cfg.get("ablation"):
+        training_meta["ablation"] = ctx.cfg["ablation"]
+    output = run_training(
+        ctx,
+        train_ids=spec.train_ids,
+        val_ids=spec.inner_val_ids,
+        eval_sets={
+            "train": spec.train_ids,
+            "inner_val": spec.inner_val_ids,
+            "outer_val": spec.outer_val_ids,
+        },
+        out_dir=spec.unit_dir,
+        model_id=spec.model_id,
+        seed=spec.seed,
+        learning_rate=spec.learning_rate,
+        training_meta=training_meta,
+        log=log,
+    )
+    oof_rows = _oof_rows(spec, ctx, output.predictions["outer_val"])
+    base = output.report
+    unit_seconds = time.perf_counter() - started
+    report: dict[str, Any] = {
+        "schema": CV_UNIT_REPORT_SCHEMA,
+        "unit": {
+            "variant": ctx.cfg.get("variant", "V0"),
+            "repeat": spec.repeat,
+            "fold": spec.fold,
+            "seed": spec.seed,
+            "lr": spec.learning_rate,
+        },
+        "metrics": {name: output.metrics[name] for name in ("train", "inner_val", "outer_val")},
+        "test": {"status": "locked"},
+        "history": base["history"],
+        "best_epoch": base["best_epoch"],
+        "stopped_early": output.stopped_early,
+        "selection_metric": base["selection_metric"],
+        "training_config": base["training_config"],
+        "model_config": base["model_config"],
+        "device": base["device"],
+        "class_weights": base["class_weights"],
+        "class_weights_note": base["class_weights_note"],
+        "architecture": base["architecture"],
+        "encoders": base["encoders"],
+        "feature_selection": base["feature_selection"],
+        "epoch_seconds": output.epoch_seconds,
+        "unit_seconds": unit_seconds,
+        "checkpoint": {"model_id": spec.model_id, "weights_sha256": output.contract.weights_sha256},
+        "config_sha256": ctx.cfg.get("config_sha256"),
+    }
+    report = json.loads(json.dumps(report))
+    assert_public_payload_clean(report)
+    _write_json_atomic(Path(spec.unit_dir) / "report.json", report)
+    return CVUnitResult(
+        report=report,
+        oof_rows=oof_rows,
+        checkpoint_dir=output.checkpoint_dir,
+        best_epoch=output.best_epoch,
+        stopped_early=output.stopped_early,
+        epoch_seconds=output.epoch_seconds,
+        unit_seconds=unit_seconds,
     )
 
 
