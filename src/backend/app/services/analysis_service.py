@@ -42,12 +42,13 @@ from wsi_ai.inference.results import (
     list_inference_results,
     load_inference_result,
 )
-from wsi_ai.models.checkpoint import CheckpointError, check_patch_compatibility
+from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, check_patch_compatibility
 from wsi_ai.models.model_registry import (
     MODEL_UNAVAILABLE_MESSAGE,
     ModelNotFoundError,
     ModelRegistry,
 )
+from wsi_ai.models.model_card import MODEL_CARD_FILE, load_model_card
 from wsi_ai.workers.analysis_worker import JOB_FEATURE_EXTRACTION, JOB_INFERENCE
 from wsi_ai.workers.job_store import JOB_ID_PATTERN, JobRecord
 
@@ -96,6 +97,9 @@ class AnalysisService:
         self.models_dir = settings.resolved_models_dir
         self.encoder_weights_dir = settings.resolved_encoder_weights_dir
         self.model_registry = ModelRegistry(self.models_dir, allow_synthetic=settings.allow_synthetic_models)
+        # {model_id: ((model_card.json mtime_ns, checkpoint.json mtime_ns), card summary)}: analysis_status is
+        # polled every second, so the card is re-read only when one of its two files changes (D-33).
+        self._card_cache: dict[str, tuple[tuple[int | None, int | None], dict[str, Any]]] = {}
 
     # ------------------------------------------------------------------ catalogues
     def list_encoders(self) -> list[EncoderInfo]:
@@ -120,6 +124,7 @@ class AnalysisService:
         out = []
         for entry in self.model_registry.list_models():
             s = entry.summary or {}
+            card = self._card_summary(entry.model_id) if entry.status == "available" else {}
             out.append(ModelInfo(
                 model_id=entry.model_id,
                 status=entry.status,
@@ -133,8 +138,26 @@ class AnalysisService:
                 patch_extraction=s.get("patch_extraction"),
                 provenance=s.get("provenance"),
                 created_at=s.get("created_at"),
+                **card,
             ))
         return out
+
+    def _card_summary(self, model_id: str) -> dict[str, Any]:
+        """Public card fields of one available model, or ``{}`` (all null) when it has no valid current card.
+
+        Only named fields are copied; neither the raw card nor the checkpoint summary reaches the response.
+        """
+        try:
+            directory = self.model_registry.resolve_dir(model_id)
+        except CheckpointError:
+            return {}
+        key = (_mtime_ns(directory / MODEL_CARD_FILE), _mtime_ns(directory / CHECKPOINT_JSON))
+        cached = self._card_cache.get(model_id)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        summary = _card_public_fields(load_model_card(directory)) if key[0] is not None else {}
+        self._card_cache[model_id] = (key, summary)
+        return summary
 
     # ------------------------------------------------------------------ Phase 2 data
     def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:
@@ -382,6 +405,34 @@ def _feature_info(meta: dict[str, Any]) -> FeatureCacheInfo:
         runtime=meta.get("runtime"),
         created_at=meta.get("created_at"),
     )
+
+
+def _mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
+    """ModelInfo card fields from a validated model card (``None`` card -> no fields)."""
+    if card is None:
+        return {}
+
+    def section(name: str) -> dict[str, Any]:
+        value = card.get(name)
+        return value if isinstance(value, dict) else {}
+
+    cv = section("cv_estimate")
+    scope = section("task").get("scope_statement")
+    return {
+        "variant": section("model").get("variant"),
+        "honesty_level": card.get("honesty_level"),
+        "held_out_test_status": section("held_out_test").get("status"),
+        "cv_estimate": {k: cv.get(k) for k in ("metric", "mean", "ci95", "label")} if cv else None,
+        "calibration_method": section("calibration").get("method"),
+        "scope_statement": scope.get("en") if isinstance(scope, dict) else None,
+    }
 
 
 def _result_fields(result: dict[str, Any]) -> dict[str, Any]:

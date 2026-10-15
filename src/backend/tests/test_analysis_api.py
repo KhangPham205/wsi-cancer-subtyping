@@ -175,6 +175,213 @@ def test_synthetic_checkpoints_hidden_from_real_api(tmp_path, data_dir, wsi_path
         assert r.status_code == 404 and r.json()["error"]["code"] == "model_unavailable"
 
 
+# --------------------------------------------------------------------------- Phase 7: card summary (D-33)
+TRAINED_MODEL_ID = "tcga_nsclc_v0_abmil_resnet50trunc_v1"
+CARD_WEIGHTS_SHA = "a" * 64
+_CARD_CV = {
+    "cv_run_id": "20260901T000000Z_cv-v0_abcd1234", "cv_split_sha256": "d" * 64, "test_set_sha256": "e" * 64,
+    "eval_protocol_sha256": "f" * 64, "grouping": "site", "n_folds": 5, "n_repeats": 3,
+    "label": "model-selection estimate",
+    "summary": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t"}},
+    "lr_selection": {"pilot_run_id": "20260820T000000Z_pilot-g_01234567", "learning_rate": 0.0003},
+}
+_CARD_CALIBRATION = {
+    "method": "temperature", "temperature": 1.3, "fitted_on": "pooled_oof_logits", "n_predictions": 4500,
+    "repeats": 3, "log_t_bounds": [-3.0, 3.0], "source_run_id": _CARD_CV["cv_run_id"],
+    "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "nll": 0.3}, "note": "Fitted on pooled out-of-fold logits.",
+}
+
+
+def _card_task():
+    from wsi_ai.datasets import tcga_nsclc
+    from wsi_ai.tasks.task_config import TaskConfig
+
+    return TaskConfig.from_dict({
+        "task_id": tcga_nsclc.TASK_ID, "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+        "label_mapping": {"LUAD": 0, "LUSC": 1}, "label_source": "GDC cases metadata (Data Release 0.0)",
+        "dataset": {
+            "name": "tcga_nsclc_luad_lusc_v1", "source": "NCI Genomic Data Commons", "gdc_data_release": "0.0",
+            "dbgap_accession": "phs000000",
+            "counts": {"patients": 900, "slides": 1000, "per_class": {"LUAD": 450, "LUSC": 450},
+                       "institutions": {"selected": 40, "test": 8, "dev": 32}},
+            "cohort_id": "cohort_" + "0" * 16, "label_csv_sha256": "a" * 64,
+            "selection_manifest_sha256": "b" * 64, "selection_config_fingerprint": "c" * 16,
+            "synthetic": True, "selection_manifest": "../../data/raw/x.csv",
+        },
+        "class_display_names": tcga_nsclc.CLASS_DISPLAY_NAMES,
+    })
+
+
+def write_trained_model_dir(models_dir: Path, *, model_id: str = TRAINED_MODEL_ID, with_card: bool = True) -> Path:
+    """A trained-provenance registry entry (checkpoint.json + model_card.json, no weights file).
+
+    Synthetic summaries only; nothing here is a result of any model. The registry and the card reader
+    parse the contract JSON, so no PyTorch is needed.
+    """
+    import json
+
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+    from wsi_ai.models.model_card import build_model_card
+
+    contract = CheckpointContract(
+        model_id=model_id, model_version="1.0.0", architecture="abmil",
+        model_config={"in_dim": 32, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8, "dropout": 0.25,
+                      "gated": True},
+        task={"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+              "label_mapping": {"LUAD": 0, "LUSC": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        embedding_dim=32,
+        encoder={"encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0",
+                 "encoder_weights_sha256": "c" * 64, "preprocessing_fingerprint": "527fffca099d25b1"},
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"cv": dict(_CARD_CV), "refit": {"train_n": 800, "inner_val_n": 100, "best_epoch": 17,
+                                                  "stopped_early": True, "seed": 7}},
+        software={"python": "3.12.0"}, provenance=PROVENANCE_TRAINED, weights_sha256=CARD_WEIGHTS_SHA,
+        calibration=dict(_CARD_CALIBRATION),
+    )
+    assert contract.validate() == []
+    directory = models_dir / model_id
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    if with_card:
+        card = build_model_card(
+            contract,
+            cv_summary={"label": "model-selection estimate", "n_patients": 900, "n_slides": 1000,
+                        "metrics": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t",
+                                                "n": 15}},
+                        "pooled_oof": {"roc_auc": 0.89}},
+            calibration={"temperature": 1.3, "before": {"brier": 0.12, "ece_em5": 0.06, "nll": 0.4},
+                         "transfer_note": "T is fitted on cross-validation logits and applied to the refit model."},
+            bias={"site_probe": {"auc": 0.7}, "scanner_probe": {"auc": 0.6}, "confounder_baselines": {},
+                  "flags": []},
+            cv_manifest={"run_id": _CARD_CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False},
+                         "test_access_count": 0},
+            refit_manifest={"run_id": "20260905T000000Z_refit-v0_89abcdef",
+                            "git": {"commit": "1234567", "dirty": False}, "software": {"python": "3.12.0"},
+                            "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
+                            "test_access_count": 0},
+            task=_card_task(), contract_sha256="b" * 64,
+        )
+        (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+def _json_keys(node) -> set[str]:
+    if isinstance(node, dict):
+        return set(node) | {k for v in node.values() for k in _json_keys(v)}
+    if isinstance(node, list):
+        return {k for v in node for k in _json_keys(v)}
+    return set()
+
+
+CARD_FIELDS = ("variant", "honesty_level", "held_out_test_status", "cv_estimate", "calibration_method",
+               "scope_statement")
+
+
+def test_models_list_exposes_card_summary(client, settings):
+    import json
+
+    from wsi_ai.models.model_card import SCOPE_STATEMENT_EN
+
+    directory = write_trained_model_dir(settings.models_dir)
+    (entry,) = client.get("/api/models").json()
+    assert entry["model_id"] == TRAINED_MODEL_ID and entry["status"] == "available"
+    assert entry["variant"] == "V0"
+    assert entry["honesty_level"] == "TRAINED-ON-REAL"
+    assert entry["held_out_test_status"] == "not_yet_evaluated"
+    assert entry["cv_estimate"] == {"metric": "roc_auc", "mean": 0.9, "ci95": [0.88, 0.92],
+                                    "label": "model-selection estimate"}
+    assert entry["calibration_method"] == "temperature"
+    assert entry["scope_statement"] == SCOPE_STATEMENT_EN
+    assert "calibrated" not in _json_keys(entry)  # R-30: calibrated-ness is decided by model_confidence only
+    body = json.dumps(entry)
+    assert "model_card" not in body and "weights_sha256" not in body and str(settings.models_dir) not in body
+
+    card_path = directory / "model_card.json"
+    card = json.loads(card_path.read_text())
+    card["model"]["weights_sha256"] = "9" * 64  # a card for some other checkpoint
+    card_path.write_text(json.dumps(card))
+    (stale,) = client.get("/api/models").json()
+    assert stale["status"] == "available"
+    assert all(stale[name] is None for name in CARD_FIELDS)
+
+
+def test_models_without_card_have_null_card_fields(client, settings):
+    write_trained_model_dir(settings.models_dir, with_card=False)
+    (entry,) = client.get("/api/models").json()
+    assert entry["status"] == "available" and all(entry[name] is None for name in CARD_FIELDS)
+
+
+def test_inference_result_passes_calibration_fields_without_calibrated_key(client, settings, slide_id):
+    import json
+
+    inf_id = "inf_" + "1" * 16
+    legacy_id = "inf_" + "2" * 16
+    base = {
+        "status": "completed", "slide_id": slide_id, "slide_version": "v", "extraction_id": "ext_" + "0" * 16,
+        "task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC", "model_id": TRAINED_MODEL_ID,
+        "model_version": "1.0.0", "model_architecture": "abmil", "model_provenance": "trained_on_labeled_data",
+        "encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0", "feature_cache_id": "feat_" + "0" * 16,
+        "feature_cache_hit": True, "class_names": ["LUAD", "LUSC"], "predicted_class": "LUAD", "predicted_index": 0,
+        "class_probabilities": {"LUAD": 0.9, "LUSC": 0.1}, "patch_count": 16, "attention_available": True,
+        "device": {"device": "cpu"}, "runtime": {}, "pipeline_version": "1.0.0", "disclaimer": "x",
+        "created_at": "2026-10-15T00:00:00Z",
+    }
+    calibration = {"method": "temperature", "temperature": 1.3, "source": "checkpoint_contract"}
+    probs = {"LUAD": 0.8, "LUSC": 0.2}
+    for iid, extra in ((inf_id, {"calibration": calibration, "calibrated_class_probabilities": probs}),
+                       (legacy_id, {})):
+        d = settings.processed_dir / slide_id / "inference" / iid
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps({**base, "inference_id": iid, **extra}))
+
+    result = client.get(f"/api/inference/{inf_id}").json()["result"]
+    assert result["calibration"] == calibration
+    assert result["calibrated_class_probabilities"] == probs
+    assert result["class_probabilities"] == {"LUAD": 0.9, "LUSC": 0.1}
+    assert "calibrated" not in _json_keys(result)
+
+    legacy = client.get(f"/api/inference/{legacy_id}").json()["result"]
+    assert legacy["calibration"] is None and legacy["calibrated_class_probabilities"] is None
+
+    status = client.get(f"/api/slides/{slide_id}/analysis-status").json()
+    assert {r["inference_id"] for r in status["inference_results"]} == {inf_id, legacy_id}
+    assert "calibrated" not in _json_keys(status)
+
+
+def test_models_card_read_is_cached_by_mtime(client, settings, monkeypatch):
+    import os
+
+    import app.services.analysis_service as service_module
+
+    directory = write_trained_model_dir(settings.models_dir)
+    calls = []
+    real = service_module.load_model_card
+
+    def spy(model_dir):
+        calls.append(model_dir)
+        return real(model_dir)
+
+    monkeypatch.setattr(service_module, "load_model_card", spy)
+    first = client.get("/api/models").json()
+    second = client.get("/api/models").json()
+    assert first == second and first[0]["honesty_level"] == "TRAINED-ON-REAL"
+    assert len(calls) == 1, "the second poll must be served from the cache"
+
+    card_path = directory / "model_card.json"
+    stat = card_path.stat()
+    os.utime(card_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    assert client.get("/api/models").json() == first
+    assert len(calls) == 2, "touching model_card.json must trigger a re-read"
+
+    ckpt = directory / "checkpoint.json"
+    stat = ckpt.stat()
+    os.utime(ckpt, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    client.get("/api/models")
+    assert len(calls) == 3, "touching checkpoint.json must trigger a re-read"
+
+
 def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
     """The FastAPI process stays free of PyTorch; heavy work lives in workers."""
     script = textwrap.dedent(f"""

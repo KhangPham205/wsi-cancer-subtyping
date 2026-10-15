@@ -71,6 +71,13 @@ class ModelInfo(BaseModel):
     patch_extraction: dict[str, Any] | None = None
     provenance: str | None = None
     created_at: str | None = None
+    # Model-card summary (D-33): named fields from a validated card, never the raw card.
+    variant: str | None = None
+    honesty_level: str | None = None
+    held_out_test_status: Literal["not_yet_evaluated", "evaluated"] | None = None
+    cv_estimate: dict[str, Any] | None = None  # {metric, mean, ci95, label}
+    calibration_method: str | None = None
+    scope_statement: str | None = None
 
 
 class JobInfo(BaseModel):
@@ -153,6 +160,9 @@ class InferenceResult(BaseModel):
     predicted_class: str
     predicted_index: int
     class_probabilities: dict[str, float]
+    # Temperature-calibrated probabilities (R-30). Calibrated-ness is decided only by model_confidence().
+    calibration: dict[str, Any] | None = None
+    calibrated_class_probabilities: dict[str, float] | None = None
     patch_count: int
     attention_available: bool
     device: dict[str, Any]
