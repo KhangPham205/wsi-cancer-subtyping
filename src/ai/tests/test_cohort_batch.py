@@ -6,17 +6,23 @@ real TCGA identity and no value is a performance claim.
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
+import random
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from fixtures.committed_artifact_shapes import PHASE7_PILOT
+from fixtures.committed_artifact_shapes import PHASE7_COHORT_EXTRACTIONS, PHASE7_PILOT
 from wsi_ai import privacy
 from wsi_ai.datasets import cohort_batch as cb
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.runtime.paths import PathLeakError
 
 TASK_ID = "tcga_nsclc_luad_lusc"
 SHA = "ab" * 32
@@ -231,6 +237,19 @@ def test_pilot_roles_and_registry_order():
     assert [by_id[s]["class_label"] for s in default[:5]] == ["LUAD"] * 5
 
 
+def test_registry_order_is_independent_of_row_order(tmp_path):
+    report = _extractions_report(40)
+    shuffled = copy.deepcopy(report)
+    random.Random(5).shuffle(shuffled["rows"])
+    first = tmp_path / "a" / "cohort_extractions_v1.json"
+    second = tmp_path / "b" / "cohort_extractions_v1.json"
+    sha_a = cb.write_cohort_extractions(report, first, prepare_report_sha256=SHA)
+    sha_b = cb.write_cohort_extractions(shuffled, second, prepare_report_sha256=SHA)
+    assert sha_a == sha_b and first.read_bytes() == second.read_bytes()
+    ids = [slide["slide_id"] for slide in json.loads(first.read_text())["slides"]]
+    assert ids == sorted(ids) and len(ids) == 40
+
+
 def test_select_pilot_short_class_raises_naming_class_and_count():
     rows = _qc_rows()
     thin = [r for r in rows if r["class_label"] == "LUAD"] + [
@@ -365,3 +384,264 @@ def test_boundaries_inclusive_as_specified():
             cb.precheck_mpp(0.5, bad, 0.25, 0.05)
         with pytest.raises(cb.NoMppError):
             cb.precheck_mpp(0.5, 0.25, bad, 0.05)
+
+
+# --------------------------------------------------------------------------- runtime aggregates (D-08)
+def _ok_rows(n: int = 10) -> list[dict]:
+    return [
+        {
+            "slide_id": _slide_id(i),
+            "pilot_role": f"pilot_{i:02d}",
+            "status": "ok",
+            "patch_count": 100 * i,
+            "patches_per_second": 10.0 * i,
+            "read_wait_share": 0.01 * i,
+            "peak_gpu_memory_allocated_bytes": 1_000_000 * i,
+            "process_peak_rss_bytes": 2_000_000 * i,
+        }
+        for i in range(1, n + 1)
+    ]
+
+
+def test_summarize_runtime_and_read_wait_share():
+    assert cb.read_wait_share({"main_process_wait_for_data_seconds": 2.0, "runtime_seconds": 10.0}) == pytest.approx(0.2)
+    assert cb.read_wait_share({"main_process_wait_for_data_seconds": 2.0, "runtime_seconds": 0}) is None
+    assert cb.read_wait_share({"main_process_wait_for_data_seconds": 2.0}) is None
+    assert cb.read_wait_share({}) is None and cb.read_wait_share(None) is None
+    rows = _ok_rows() + [
+        {"slide_id": _slide_id(99), "status": "failed", "patch_count": 10**9, "patches_per_second": 0.001,
+         "read_wait_share": 0.99, "peak_gpu_memory_allocated_bytes": 10**12, "process_peak_rss_bytes": 10**12},
+    ]
+    agg = cb.summarize_runtime(rows)
+    assert agg["patches_per_slide"] == {"mean": 550.0, "median": 550.0, "p90": 900, "max": 1000}
+    assert agg["patches_per_second"] == {"median": 55.0, "min": 10.0}
+    assert agg["read_wait_share"]["median"] == pytest.approx(0.055)
+    assert agg["read_wait_share"]["max"] == pytest.approx(0.10)
+    assert agg["peak_vram_bytes_max"] == 10_000_000 and agg["peak_rss_bytes_max"] == 20_000_000
+    assert "reason" not in agg
+    assert set(agg) == set(PHASE7_PILOT["aggregate"]) - {"projected_cohort_hours"}
+    assert set(agg["patches_per_slide"]) == set(PHASE7_PILOT["aggregate"]["patches_per_slide"])
+    assert cb.project_cohort_hours([{"est_tissue_patches": "3600"}, {"est_tissue_patches": ""}], 1.0) == 1.0
+    assert cb.project_cohort_hours([{"est_tissue_patches": "100"}], None) is None
+    assert cb.project_cohort_hours([{"est_tissue_patches": "100"}], 0) is None
+
+
+def test_worker_trial_thresholds():
+    def rows_with(shares):
+        return [{"status": "ok", "slide_id": _slide_id(i), "read_wait_share": v} for i, v in enumerate(shares)]
+
+    assert cb.needs_worker_trial(rows_with([0.10, 0.10, 0.10])) is False  # exactly 0.10 does not trigger
+    assert cb.needs_worker_trial(rows_with([0.0, 0.10, 0.5])) is False
+    assert cb.needs_worker_trial(rows_with([0.1001, 0.1001, 0.0])) is True
+    assert cb.needs_worker_trial(rows_with([0.2, 0.3, 0.4])) is True
+    slow = cb.slowest_rows(_ok_rows() + [{"slide_id": "x", "status": "failed", "patches_per_second": 0.1}], k=2)
+    assert [r["pilot_role"] for r in slow] == ["pilot_01", "pilot_02"]
+    tied = [
+        {"slide_id": "slide_b", "status": "ok", "patches_per_second": 5.0},
+        {"slide_id": "slide_a", "status": "ok", "patches_per_second": 5.0},
+        {"slide_id": "slide_c", "status": "ok", "patches_per_second": 9.0},
+    ]
+    assert [r["slide_id"] for r in cb.slowest_rows(tied, k=2)] == ["slide_a", "slide_b"]
+
+
+def _trial(pps: float, rss: int, role: str) -> dict:
+    return {"status": "ok", "pilot_role": role, "patches_per_second": pps, "process_peak_rss_bytes": rss}
+
+
+def test_boundaries_worker_trial_adoption_inclusive_as_specified():
+    base = [_trial(20.0, 2 * 1024**3, "pilot_03"), _trial(20.0, 2 * 1024**3, "pilot_07")]
+    adopt = cb.adopt_num_workers(base, [_trial(23.0, 2 * 1024**3, "pilot_03"), _trial(23.0, 2 * 1024**3, "pilot_07")],
+                                 base_workers=2)
+    assert adopt["adopted"] is True and adopt["num_workers"] == 4  # gain exactly 15 % adopts
+    assert adopt["median_pps_gain"] == pytest.approx(0.15) and adopt["roles"] == ["pilot_03", "pilot_07"]
+    assert adopt["median_pps_base"] == 20.0 and adopt["median_pps_trial"] == 23.0
+    below = cb.adopt_num_workers(base, [_trial(22.9, 1024**3, "pilot_03")] * 2, base_workers=2)
+    assert below["adopted"] is False and below["num_workers"] == 2
+    at_limit = cb.adopt_num_workers(base, [_trial(40.0, 3 * 1024**3, "pilot_03")] * 2, base_workers=2)
+    assert at_limit["adopted"] is False and at_limit["peak_rss_bytes_max"] == 3 * 1024**3  # < 3 GiB only
+    under = cb.adopt_num_workers(base, [_trial(40.0, 3 * 1024**3 - 1, "pilot_03")] * 2, base_workers=2)
+    assert under["adopted"] is True
+    assert set(adopt) == {"num_workers", "roles", "median_pps_base", "median_pps_trial", "median_pps_gain",
+                          "peak_rss_bytes_max", "adopted"}
+
+
+# --------------------------------------------------------------------------- empty inputs
+def test_empty_inputs_are_explicit():
+    empty = cb.summarize_runtime([])
+    assert empty["reason"] == "no ok rows"
+    assert empty["patches_per_slide"] == {"mean": None, "median": None, "p90": None, "max": None}
+    assert empty["patches_per_second"] == {"median": None, "min": None}
+    assert empty["read_wait_share"] == {"median": None, "max": None}
+    assert empty["peak_vram_bytes_max"] is None and empty["peak_rss_bytes_max"] is None
+    only_failed = cb.summarize_runtime([{"status": "failed", "patch_count": 5}])
+    assert only_failed["reason"] == "no ok rows"
+    assert cb.needs_worker_trial([]) is False and cb.slowest_rows([]) == []
+    none_adopted = cb.adopt_num_workers([], [], base_workers=2)
+    assert none_adopted["adopted"] is False and none_adopted["median_pps_gain"] is None
+    assert cb.project_cohort_hours([], 10.0) is None
+    with pytest.raises(ValueError, match="class LUAD has 0 eligible dev rows"):
+        cb.select_pilot([{"slide_id": "s", "class_label": "LUAD", "split": "test", "qc_status": "pass"}], task_id=TASK_ID)
+    assert cb.is_real_cohort(SimpleNamespace(extra={})) is False
+    assert cb.is_real_cohort(SimpleNamespace(extra={"dataset": {"cohort_id": "coh_x"}})) is False  # synthetic undeclared
+    assert cb.is_real_cohort(SimpleNamespace(extra={"dataset": {"cohort_id": "coh_x", "synthetic": True}})) is False
+    assert cb.is_real_cohort(SimpleNamespace(extra={"dataset": {"synthetic": False}})) is False
+    assert cb.is_real_cohort(SimpleNamespace(extra={"dataset": {"cohort_id": "coh_x", "synthetic": False}})) is True
+
+
+# --------------------------------------------------------------------------- pinned extractions (D-09)
+def _extractions_report(n: int = 3) -> dict:
+    return {
+        "schema": cb.PREPARE_REPORT_SCHEMA,
+        "task_id": PHASE7_COHORT_EXTRACTIONS["task_id"],
+        "cohort_id": PHASE7_COHORT_EXTRACTIONS["cohort_id"],
+        "dataset_sha256": PHASE7_COHORT_EXTRACTIONS["dataset_sha256"],
+        "label_csv_sha256": PHASE7_COHORT_EXTRACTIONS["label_csv_sha256"],
+        "encoder_id": PHASE7_COHORT_EXTRACTIONS["encoder_id"],
+        "tissue_config_key": PHASE7_COHORT_EXTRACTIONS["tissue_config_key"],
+        "patch_config": {**PHASE7_COHORT_EXTRACTIONS["patch_config"], "batch_size": 32, "precision": "auto",
+                         "num_workers": 2},
+        "rows": [
+            {
+                "slide_id": _slide_id(0xABC000 + i),
+                "partition": "dev" if i % 3 else "test",
+                "status": "ok",
+                "extraction_id": f"ext_{i:016x}",
+                "feature_id": f"feat_{i:016x}",
+                "patch_count": 1000 + i,
+                "class_label": "LUAD",
+                "error": None,
+            }
+            for i in range(n)
+        ],
+    }
+
+
+def test_write_cohort_extractions_canonical_no_paths_no_labels(tmp_path):
+    out = tmp_path / "cohort_extractions_v1.json"
+    report = _extractions_report(5)
+    sha = cb.write_cohort_extractions(report, out, prepare_report_sha256=SHA)
+    raw = out.read_bytes()
+    assert sha == hashlib.sha256(raw).hexdigest()
+    assert raw.endswith(b"\n") and raw.isascii()
+    payload = json.loads(raw)
+    assert raw == (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+    assert set(payload) == set(PHASE7_COHORT_EXTRACTIONS)
+    assert payload["schema"] == cb.COHORT_EXTRACTIONS_SCHEMA
+    assert payload["prepare_report_sha256"] == SHA
+    assert payload["patch_config"] == PHASE7_COHORT_EXTRACTIONS["patch_config"]  # runtime-only keys are not pins
+    ids = [s["slide_id"] for s in payload["slides"]]
+    assert ids == sorted(ids)
+    assert all(set(s) == {"slide_id", "partition", "extraction_id", "patch_count", "feature_id"} for s in payload["slides"])
+    text = raw.decode("ascii")
+    assert "LUAD" not in text and "class_label" not in text and "/" not in text.replace("cohort-extractions/1.0", "")
+    assert privacy.scan_public_payload(payload) == []
+    assert (tmp_path / "cohort_extractions_v1.json.sha256").read_text() == f"{sha}  cohort_extractions_v1.json\n"
+    # same pins, a different prepare_report_sha256 (timings change every rerun) -> no-op
+    assert cb.write_cohort_extractions(report, out, prepare_report_sha256="cd" * 32) == sha
+    assert out.read_bytes() == raw
+    # a changed extraction_id is refused, and the message carries counts only
+    changed = copy.deepcopy(report)
+    changed["rows"][0]["extraction_id"] = "ext_" + "f" * 16
+    with pytest.raises(cb.CohortExtractionsConflict) as conflict:
+        cb.write_cohort_extractions(changed, out, prepare_report_sha256=SHA)
+    assert "ext_" not in str(conflict.value) and "slide_" not in str(conflict.value)
+    assert out.read_bytes() == raw
+    # any failed row, or no rows: nothing is written
+    failed = copy.deepcopy(report)
+    failed["rows"][1]["status"] = "failed"
+    fresh = tmp_path / "other" / "cohort_extractions_v1.json"
+    assert cb.write_cohort_extractions(failed, fresh, prepare_report_sha256=SHA) is None
+    assert not fresh.exists() and not fresh.parent.exists()
+    assert cb.write_cohort_extractions({**report, "rows": []}, fresh, prepare_report_sha256=SHA) is None
+    assert not fresh.exists()
+
+
+def test_write_cohort_extractions_refuses_leaking_payload(tmp_path):
+    report = _extractions_report(2)
+    report["rows"][0]["feature_id"] = "TCGA-AB-1234"
+    with pytest.raises(privacy.PrivacyLeakError):
+        cb.write_cohort_extractions(report, tmp_path / "x.json", prepare_report_sha256=SHA)
+    assert not (tmp_path / "x.json").exists()
+
+
+# --------------------------------------------------------------------------- prepare report registry profile
+def _prepare_report() -> dict:
+    rows = []
+    for i in range(1, 4):
+        rows.append(
+            {
+                "slide_id": _slide_id(i),
+                "partition": "dev",
+                "patient_key": "pat_" + f"{i:016x}",
+                "pilot_role": f"pilot_{i:02d}",
+                "status": "ok",
+                "extraction_id": "ext_" + f"{i:016x}",
+                "feature_id": "feat_" + f"{i:016x}",
+                "patch_count": 1000,
+                "error_code": None,
+                "error": None,
+            }
+        )
+    return {
+        "schema": cb.PREPARE_REPORT_SCHEMA,
+        "task_id": TASK_ID,
+        "label_csv_sha256": SHA,
+        "cohort_id": "coh_753356f030c51ef1",
+        "patch_config": dict(PHASE7_PILOT["patch_config"]),
+        "tissue_config_key": "tissue_default",
+        "paths": {
+            "data": "data/raw/tcga_nsclc",
+            "processed": "data/processed/tcga_nsclc",
+            "weights": "data/weights",
+            "lock": "$WSI_JOBS_DIR/gpu.lock",
+        },
+        "lease": {"required": True, "acquired": True, "lock_file_rel": "$WSI_JOBS_DIR/gpu.lock", "wait_s": 0.0,
+                  "hold_s": 12.5},
+        "ollama_unload": {"unloaded": []},
+        "rows": rows,
+    }
+
+
+def test_prepare_report_registry_profile_allows_ids_rejects_barcodes_and_abs_paths():
+    cb.check_prepare_report(_prepare_report())  # ids, patient_key, pilot_role and repo-relative paths pass
+    injections = {
+        "barcode": ("rows", 0, "error", "OSError: case TCGA-AB-1234 failed"),
+        "uuid": ("rows", 1, "error", "OSError: 123e4567-e89b-12d3-a456-426614174000"),
+        "svs name": ("rows", 2, "error", "OSError: x.svs failed"),
+        "abs path": ("rows", 0, "error", "OSError: /media/Data/x/slide"),
+    }
+    for label, (_, index, key, value) in injections.items():
+        bad = _prepare_report()
+        bad["rows"][index][key] = value
+        with pytest.raises(privacy.PrivacyLeakError):
+            cb.check_prepare_report(bad)
+    # the paths{} block and lease.lock_file_rel are excused from PATH_LIKE only: still no absolute path,
+    # barcode, UUID or file name
+    for where, value in (
+        (("paths", "data"), "/media/Data/x"),
+        (("paths", "weights"), "~/weights"),
+        (("paths", "processed"), "C:\\data\\processed"),
+        (("paths", "data"), "data/raw/TCGA-AB-1234"),
+        (("paths", "data"), "data/raw/123e4567-e89b-12d3-a456-426614174000"),
+        (("paths", "data"), "data/raw/slide.svs"),
+        (("lease", "lock_file_rel"), "/home/someone/jobs/gpu.lock"),
+        (("lease", "lock_file_rel"), "jobs/TCGA-AB-1234/gpu.lock"),
+    ):
+        bad = _prepare_report()
+        bad[where[0]][where[1]] = value
+        with pytest.raises((privacy.PrivacyLeakError, PathLeakError)):
+            cb.check_prepare_report(bad)
+    bad = _prepare_report()
+    bad["rows"][0]["note"] = "/abs/path/here"
+    with pytest.raises((privacy.PrivacyLeakError, PathLeakError)):
+        cb.check_prepare_report(bad)
+
+
+def test_run_registry_paths_are_git_ignored():
+    root = Path(__file__).resolve().parents[3]
+    done = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", "experiments/runs/tcga_nsclc_prepare_resnet_v1/prepare_report.json"],
+        cwd=root,
+        capture_output=True,
+    )
+    assert done.returncode == 0
