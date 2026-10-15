@@ -45,6 +45,7 @@ from wsi_ai.models.checkpoint import (
     software_versions,
 )
 from wsi_ai.tasks.labels import LabeledDataset
+from wsi_ai.tasks.splits import assert_partitions_disjoint
 from wsi_ai.tasks.task_config import TaskConfig, public_task_dict
 from wsi_ai.training.bag_dataset import BagRecord, FeatureBagDataset, FeatureSelector, resolve_bags
 from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError, evaluate_bags, train_mil
@@ -165,12 +166,22 @@ def _roles(ctx: TrainingContext, n_parts: int) -> list[str]:
     return ["primary"] if n_parts == 1 else [f"part{k}" for k in range(n_parts)]
 
 
-def _check_sets(train_ids: Sequence[str], val_ids: Sequence[str], eval_sets: Mapping[str, Sequence[str]]) -> None:
-    """Refuse set layouts that would train or select on evaluation data (05-REVIEW CR-02, WR-02).
+def _check_sets(
+    train_ids: Sequence[str],
+    val_ids: Sequence[str],
+    eval_sets: Mapping[str, Sequence[str]],
+    dataset: LabeledDataset,
+) -> None:
+    """Refuse set layouts that would train or select on evaluation data (05-REVIEW CR-02, WR-02, WR-05).
 
-    ``eval_sets["train"]`` / ``eval_sets["val"]`` must be the training / selection ids; train and
-    val must be disjoint; any other eval set is either an exact copy of train or val (e.g. Phase 7's
-    ``inner_val``) or disjoint from both. Messages carry counts and set names, never slide ids.
+    Slide level: ``eval_sets["train"]`` / ``eval_sets["val"]`` must be the training / selection ids;
+    train and val must be disjoint; any other eval set is either an exact copy of train or val (e.g.
+    Phase 7's ``inner_val``) or disjoint from both. Patient level (WR-05): the DISTINCT partitions
+    (train, val and every eval set that is neither of them) must not share a patient, so a patient
+    with one slide in training and another in an evaluation set is refused
+    (:class:`~wsi_ai.tasks.splits.PatientLeakageError`). Site-level separation is the CV splitter's
+    business (``check_sites=False``). Messages carry counts, set names and ``pat_`` keys, never slide
+    ids or raw patient ids.
     """
     train, val = set(train_ids), set(val_ids)
     for name, ref in (("train", train), ("val", val)):
@@ -178,12 +189,15 @@ def _check_sets(train_ids: Sequence[str], val_ids: Sequence[str], eval_sets: Map
             raise ValueError(f"eval_sets['{name}'] must equal {name}_ids; pass other ids under another name.")
     if overlap := len(train & val):
         raise ValueError(f"train_ids and val_ids share {overlap} slide(s).")
+    distinct: dict[str, Sequence[str]] = {"train": train_ids, "val": val_ids}
     for name, ids in eval_sets.items():
         ids_set = set(ids)
         if ids_set in (train, val):
             continue
         if overlap := len(ids_set & (train | val)):
             raise ValueError(f"eval_sets['{name}'] shares {overlap} slide(s) with train_ids/val_ids.")
+        distinct[f"eval:{name}"] = ids
+    assert_partitions_disjoint(distinct, dataset, check_sites=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -200,13 +214,21 @@ def run_training(
     seed: int | None = None,
     learning_rate: float | None = None,
     training_meta: Mapping[str, Any] | None = None,
+    calibration: Mapping[str, Any] | None = None,
     log: Callable[[str], None] = print,
 ) -> TrainingRunOutput:
-    """Train on ``train_ids`` (selection on ``val_ids``), evaluate each ``eval_sets`` entry once, save a 1.1 checkpoint."""
+    """Train on ``train_ids`` (selection on ``val_ids``), evaluate each ``eval_sets`` entry once, save a 1.1 checkpoint.
+
+    The set layout is refused when it leaks at slide or patient level (:func:`_check_sets`). The
+    optional ``calibration`` mapping is the refit's temperature block (D-28/D-29); it is validated by
+    :meth:`CheckpointContract.validate` before anything is written (a ``fitted_on`` that names a test
+    set is refused) and lands in the one ``checkpoint.json`` this call saves. ``None`` keeps the
+    uncalibrated contract shape.
+    """
     if ctx.missing_features not in MISSING_FEATURES_MODES:
         raise ValueError(f"missing_features must be one of {list(MISSING_FEATURES_MODES)}.")
     task = ctx.task
-    _check_sets(train_ids, val_ids, eval_sets)
+    _check_sets(train_ids, val_ids, eval_sets, ctx.dataset)
 
     # ---- resolve bags for every set --------------------------------------------------
     sets: dict[str, Sequence[str]] = {"train": train_ids, "val": val_ids, **dict(eval_sets)}
@@ -302,6 +324,7 @@ def run_training(
         software=software_versions(),
         provenance=ctx.provenance,
         encoders=encoders,
+        calibration=dict(calibration) if calibration is not None else None,
     )
     errors = contract.validate()
     if errors:
