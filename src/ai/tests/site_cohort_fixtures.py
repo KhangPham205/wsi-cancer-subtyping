@@ -1,0 +1,366 @@
+"""Synthetic site-cohort fixtures shared by the Phase 7 suites (07-08).
+
+Importable from both pytest suites (``src/ai/tests`` is on ``sys.path`` for ``src/ai`` and, through
+``experiments/tests/conftest.py``, for ``experiments``). Everything here is SYNTHETIC: ids are
+``SYNPAT-<site>-<class><n>`` patients and ``slide_`` ids derived from ``synthetic/...`` refs, nothing is a
+TCGA identity, and nothing is evidence of classification performance.
+
+Helpers
+-------
+``phase6_shaped_rows``     label rows with the Phase 6 shape (dev sites + whole test sites, a ``fold`` column).
+``write_task``             labels CSV + task YAML (``dataset.cohort_id`` / ``label_csv_sha256`` / ``synthetic``).
+``write_frozen_protocol``  a frozen ``eval-protocol/1.0`` built from the committed template fixture.
+``write_registry``         a ``cohort-extractions/1.0`` pin file through the production writer.
+``build_freeze_inputs``    task + dataset + frozen protocol + registry in one namespace.
+``run_cv_world``           the 8-site D-17 cohort with pinned resnet-style caches for the ``run_cv`` suites.
+
+Tests that use a registry or caches pass ``tmp_path``: the autouse isolation fixture points
+``WSI_SPLITS_DIR`` at ``tmp_path/"splits"`` and ``WSI_PROCESSED_DIR`` at ``tmp_path/"processed"``, which is
+where these helpers write.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import yaml
+from wsi_ai.datasets.cohort_batch import write_cohort_extractions
+from wsi_ai.slide_identity import compute_slide_id
+from wsi_ai.tasks.labels import LabeledDataset, load_labeled_dataset
+from wsi_ai.tasks.task_config import TaskConfig, load_task_config
+
+CLASSES = ("LUAD", "LUSC")
+SYNTHETIC_TASK_ID = "synthetic_site_task"
+ENCODER_ID = "resnet50_trunc_imagenet"
+#: Patch-definition fingerprint of the pinned caches (the real resnet pilot value).
+PATCH_FINGERPRINT = "527fffca099d25b1"
+CSV_COLUMNS = (
+    "slide_id", "slide_ref", "patient_id", "class_label", "split", "fold", "site_id", "mag_class", "compression",
+)
+#: Registry patch config (what a prepare run pins); runtime-only keys are dropped by the writer.
+REGISTRY_PATCH_CONFIG = {"target_mpp": 0.5, "output_size": 256, "mpp_tolerance": 0.05, "min_patches": 50}
+PREPARE_REPORT_SHA256 = "ab" * 32
+
+_TESTS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _TESTS_DIR.parents[2]
+TEMPLATE_PROTOCOL = _TESTS_DIR / "fixtures" / "eval_protocol_template.yaml"
+TRAIN_DEFAULTS = _REPO_ROOT / "experiments" / "configs" / "train_paper_defaults.yaml"
+
+
+def _hex(*parts: str, n: int = 16) -> str:
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:n]
+
+
+def default_pin(slide_id: str) -> str:
+    """The deterministic synthetic extraction id of a slide."""
+    return "ext_" + _hex("extraction", slide_id)
+
+
+# --------------------------------------------------------------------------- rows
+def phase6_shaped_rows(
+    n_dev_sites: int = 10, n_test_sites: int = 2, per_class: int = 3, n_folds: int = 5
+) -> list[dict[str, Any]]:
+    """Phase 6-shaped label rows: dev sites ``S00..`` with a ``fold`` column, whole test sites ``T00..``.
+
+    Every site holds ``per_class`` patients per class with one slide each; dev site ``i`` is in fold
+    ``i % n_folds`` (2 sites per fold for 10 sites over 5 folds); test rows have ``split == test`` and an
+    empty fold. ``mag_class`` and ``compression`` vary deterministically.
+    """
+    rows: list[dict[str, Any]] = []
+
+    def add(site: str, index: int, split: str, fold: object) -> None:
+        for cls in CLASSES:
+            for p in range(per_class):
+                rows.append(
+                    {
+                        "patient_id": f"SYNPAT-{site}-{cls}{p}",
+                        "class_label": cls,
+                        "site_id": site,
+                        "split": split,
+                        "fold": fold,
+                        "mag_class": "20x" if (index + p) % 5 == 0 else "40x",
+                        "compression": "J2K" if (index + p) % 4 == 0 else "JPEG",
+                    }
+                )
+
+    for i in range(n_dev_sites):
+        add(f"S{i:02d}", i, "train", i % n_folds)
+    for j in range(n_test_sites):
+        add(f"T{j:02d}", n_dev_sites + j, "test", "")
+    return rows
+
+
+def write_task(
+    tmp: Path | str,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    task_id: str = SYNTHETIC_TASK_ID,
+    synthetic: bool = True,
+    stem: str = "task",
+) -> Path:
+    """Write ``<stem>_labels.csv`` and ``<stem>.yaml`` under ``tmp``; return the task YAML path.
+
+    The YAML declares ``dataset: {cohort_id, label_csv_sha256, synthetic}`` like the real cohort task
+    (``synthetic: false`` makes :func:`wsi_ai.datasets.cohort_batch.is_real_cohort` true).
+    """
+    tmp = Path(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    lines = [",".join(CSV_COLUMNS)]
+    for row in rows:
+        ref = f"synthetic/{row['patient_id']}_s0.tif"
+        cells = {
+            "slide_id": compute_slide_id(ref),
+            "slide_ref": ref,
+            "patient_id": row["patient_id"],
+            "class_label": row["class_label"],
+            "split": row.get("split", ""),
+            "fold": row.get("fold", ""),
+            "site_id": row.get("site_id", ""),
+            "mag_class": row.get("mag_class", ""),
+            "compression": row.get("compression", ""),
+        }
+        lines.append(",".join("" if cells[c] is None else str(cells[c]) for c in CSV_COLUMNS))
+    csv_path = tmp / f"{stem}_labels.csv"
+    csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    sha = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    task = {
+        "task_id": task_id,
+        "task_name": "Synthetic site cohort (SYNTHETIC fixture, not a performance claim)",
+        "label_mapping": {"LUAD": 0, "LUSC": 1},
+        "prediction_unit": "slide",
+        "grouping": "patient",
+        "dataset_manifest": csv_path.name,
+        "dataset": {"cohort_id": "coh_" + sha[:16], "label_csv_sha256": sha, "synthetic": bool(synthetic)},
+    }
+    path = tmp / f"{stem}.yaml"
+    path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def load_task_dataset(task_path: Path | str) -> tuple[TaskConfig, LabeledDataset]:
+    task = load_task_config(task_path)
+    return task, load_labeled_dataset(task.dataset_manifest, task, data_dir=None, require_files=False)
+
+
+# --------------------------------------------------------------------------- protocol
+def write_frozen_protocol(
+    path: Path | str,
+    task_path: Path | str,
+    *,
+    reduced: bool,
+    n_folds: int = 3,
+    n_repeats: int = 2,
+    tweak: Any = None,
+) -> Path:
+    """A frozen ``eval-protocol/1.0`` for the task: the committed template filled and frozen.
+
+    ``reduced`` swaps the ``cv`` block for the SYNTHETIC-TESTED reduced shape (``n_folds`` x ``n_repeats``,
+    ``fold_columns [fold, null, ...]``); ``tweak(data)`` may edit the dict before it is written.
+    """
+    task = yaml.safe_load(Path(task_path).read_text(encoding="utf-8"))
+    data = yaml.safe_load(TEMPLATE_PROTOCOL.read_text(encoding="utf-8"))
+    data["status"] = "frozen"
+    data["task_id"] = task["task_id"]
+    data["cohort_id"] = task["dataset"]["cohort_id"]
+    data["label_csv_sha256"] = task["dataset"]["label_csv_sha256"]
+    data["training_defaults_sha256"] = hashlib.sha256(TRAIN_DEFAULTS.read_bytes()).hexdigest()
+    data["repeat_index_base"] = 0
+    if reduced:
+        data["cv"]["n_folds"] = n_folds
+        data["cv"]["n_repeats"] = n_repeats
+        data["cv"]["fold_columns"] = ["fold"] + [None] * (n_repeats - 1)
+    if tweak is not None:
+        tweak(data)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return target
+
+
+# --------------------------------------------------------------------------- registry
+def write_registry(
+    path: Path | str,
+    dataset: LabeledDataset,
+    *,
+    cohort_id: str,
+    pins: Mapping[str, str] | None = None,
+    features: Mapping[str, str] | None = None,
+    encoder_id: str = ENCODER_ID,
+) -> SimpleNamespace:
+    """Write ``cohort_extractions_v1.json`` (+ sidecar) through the production writer.
+
+    ``pins`` overrides the extraction id per slide id, ``features`` the feature id; the defaults are
+    deterministic synthetic ids. Returns ``path``, ``sha`` (file bytes), ``payload`` and ``pins``.
+    """
+    rows = []
+    for sample in dataset.samples:
+        sid = sample.slide_id
+        rows.append(
+            {
+                "slide_id": sid,
+                "partition": "test" if sample.split == "test" else "dev",
+                "status": "ok",
+                "extraction_id": (pins or {}).get(sid, default_pin(sid)),
+                "feature_id": (features or {}).get(sid, "feat_" + _hex("feature", sid)),
+                "patch_count": 20 + int(_hex("patches", sid, n=2), 16) % 10,
+            }
+        )
+    report = {
+        "task_id": dataset.task.task_id,
+        "cohort_id": cohort_id,
+        "dataset_sha256": dataset.sha256,
+        "label_csv_sha256": dataset.sha256,
+        "encoder_id": encoder_id,
+        "tissue_config_key": "tissue_default",
+        "patch_config": dict(REGISTRY_PATCH_CONFIG),
+        "rows": rows,
+    }
+    target = Path(path)
+    sha = write_cohort_extractions(report, target, prepare_report_sha256=PREPARE_REPORT_SHA256)
+    assert sha is not None
+    payload = json.loads(target.read_bytes())
+    return SimpleNamespace(
+        path=target, sha=sha, payload=payload, pins={s["slide_id"]: s["extraction_id"] for s in payload["slides"]}
+    )
+
+
+# --------------------------------------------------------------------------- one freeze input set
+def build_freeze_inputs(
+    tmp: Path | str,
+    rows: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    synthetic: bool = True,
+    reduced: bool = False,
+    tweak: Any = None,
+    pins: Mapping[str, str] | None = None,
+    features: Mapping[str, str] | None = None,
+    make_features: Any = None,
+) -> SimpleNamespace:
+    """Task YAML, dataset, frozen protocol and registry for one freeze (default rows: the 5-fold fixture).
+
+    ``make_features(dataset, pins)`` (optional) runs after the dataset is loaded and before the registry is
+    written; it creates whatever the registry pins (feature caches) and returns ``{slide_id: feature_id}``.
+    """
+    tmp = Path(tmp)
+    rows = list(rows) if rows is not None else phase6_shaped_rows()
+    task_path = write_task(tmp, rows, synthetic=synthetic)
+    task, dataset = load_task_dataset(task_path)
+    protocol_path = write_frozen_protocol(tmp / "eval_protocol_frozen.yaml", task_path, reduced=reduced, tweak=tweak)
+    protocol = yaml.safe_load(protocol_path.read_text(encoding="utf-8"))
+    cohort_id = task.extra["dataset"]["cohort_id"]
+    if make_features is not None:
+        full_pins = {s.slide_id: (pins or {}).get(s.slide_id, default_pin(s.slide_id)) for s in dataset.samples}
+        features = make_features(dataset, full_pins)
+    registry = write_registry(
+        tmp / "splits" / task.task_id / "cohort_extractions_v1.json",
+        dataset,
+        cohort_id=cohort_id,
+        pins=pins,
+        features=features,
+    )
+    return SimpleNamespace(
+        tmp=tmp,
+        rows=rows,
+        task_path=task_path,
+        labels_path=task.dataset_manifest,
+        task=task,
+        dataset=dataset,
+        task_id=task.task_id,
+        cohort_id=cohort_id,
+        protocol_path=protocol_path,
+        protocol=protocol,
+        protocol_sha=hashlib.sha256(protocol_path.read_bytes()).hexdigest(),
+        registry_path=registry.path,
+        registry_sha=registry.sha,
+        registry=registry.payload,
+        pins=registry.pins,
+        out=tmp / "splits" / task.task_id / "cv_split_v1.json",
+        test_ids=sorted(s.slide_id for s in dataset.samples if s.split == "test"),
+        dev_ids=sorted(s.slide_id for s in dataset.samples if s.split != "test"),
+    )
+
+
+# --------------------------------------------------------------------------- the run_cv world (D-17)
+def run_cv_world(
+    tmp: Path | str,
+    *,
+    n_sites: int = 8,
+    n_test_sites: int = 2,
+    n_folds: int = 3,
+    epochs: int = 4,
+    synthetic: bool = True,
+) -> SimpleNamespace:
+    """The D-17 test cohort: ``n_sites`` sites x (3 LUAD + 3 LUSC patients, one slide each).
+
+    ``n_test_sites`` whole sites are the held-out test (empty ``fold``); the dev sites are spread over
+    ``n_folds`` folds (2 sites per fold for 6 dev sites over 3 folds). Every slide has a pinned,
+    resnet-style feature cache (``encoder_id`` ``resnet50_trunc_imagenet``, dim 16, patch fingerprint
+    ``527fffca099d25b1``) under ``tmp/processed``; two dev slides ALSO have a NEWER cache with another
+    extraction id (``decoys``) so a consumer that follows the registry pins is distinguishable from one
+    that takes the newest cache. The registry is ``tmp/splits/<task_id>/cohort_extractions_v1.json``.
+    The frozen protocol uses the reduced D-13 shape (``n_folds`` x 2 repeats) and ``epochs`` is carried for
+    the training configs of later plans.
+    """
+    import numpy as np
+    from test_training_runner import (  # lazy: pulls torch-dependent test helpers
+        T_NEW,
+        write_cache,
+    )
+
+    tmp = Path(tmp)
+    rows = phase6_shaped_rows(
+        n_dev_sites=n_sites - n_test_sites, n_test_sites=n_test_sites, per_class=3, n_folds=n_folds
+    )
+    processed = tmp / "processed"
+    rng = np.random.default_rng(0)
+    decoys: dict[str, dict[str, str]] = {}
+
+    def make_features(dataset: LabeledDataset, pins: Mapping[str, str]) -> dict[str, str]:
+        features: dict[str, str] = {}
+        dev_slides = [s for s in dataset.samples if s.split != "test"]
+        decoy_ids = {dev_slides[0].slide_id, dev_slides[-1].slide_id}
+        for sample in dataset.samples:
+            sid = sample.slide_id
+            n = 12 + int(rng.integers(0, 8))
+            features[sid] = write_cache(
+                processed, sid, sample.label_index, rng, encoder_id=ENCODER_ID, dim=16, n=n,
+                extraction_id=pins[sid], fingerprint=PATCH_FINGERPRINT,
+            )
+            if sid in decoy_ids:
+                other = "ext_" + _hex("decoy", sid)
+                decoys[sid] = {
+                    "extraction_id": other,
+                    "feature_id": write_cache(
+                        processed, sid, sample.label_index, rng, encoder_id=ENCODER_ID, dim=16, n=n,
+                        extraction_id=other, fingerprint=PATCH_FINGERPRINT, created_at=T_NEW,
+                    ),
+                }
+        return features
+
+    inputs = build_freeze_inputs(
+        tmp, rows, synthetic=synthetic, reduced=True, tweak=_reduced_tweak(n_folds), make_features=make_features
+    )
+    dataset = inputs.dataset
+    features = {s["slide_id"]: s["feature_id"] for s in inputs.registry["slides"]}
+    inputs.processed = processed
+    inputs.features = features
+    inputs.decoys = decoys
+    inputs.encoder_id = ENCODER_ID
+    inputs.patch_fingerprint = PATCH_FINGERPRINT
+    inputs.epochs = epochs
+    inputs.n_folds = n_folds
+    inputs.n_repeats = 2
+    inputs.ids = [s.slide_id for s in dataset.samples]
+    return inputs
+
+
+def _reduced_tweak(n_folds: int):
+    def tweak(data: dict[str, Any]) -> None:
+        data["cv"]["n_folds"] = n_folds
+
+    return tweak
