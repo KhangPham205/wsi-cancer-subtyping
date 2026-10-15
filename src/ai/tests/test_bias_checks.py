@@ -309,7 +309,7 @@ def test_stratified_metrics_single_class_undefined_reason():
     assert single["roc_auc"] is None and single["roc_auc_reason"] == "single class in stratum"
     both = block["40x"]
     assert both["n"] == 3 and both["n_correct"] == 2
-    assert both["roc_auc"] == pytest.approx(0.5) and both["roc_auc_reason"] is None
+    assert both["roc_auc"] == pytest.approx(1.0) and both["roc_auc_reason"] is None  # 0.9, 0.4 > 0.2
     assert result["mag_class"]["single_level"] is False
 
 

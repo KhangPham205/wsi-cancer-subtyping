@@ -33,6 +33,7 @@ import numpy as np
 
 from wsi_ai.evaluation.metrics import balanced_accuracy, binary_auroc
 from wsi_ai.evaluation.stats import monte_carlo_p_value
+from wsi_ai.evaluation.uncertainty import wilson_interval
 
 #: D-24 interpretation sentence, verbatim. Used when the probe shows the factor is identifiable.
 SITE_PROBE_INTERPRETATION = (
@@ -52,6 +53,7 @@ CROSS_CHECKED_FIELDS = ("mag_class", "compression")
 
 MISSING_LEVEL = "missing"
 OTHER_LEVEL = "other"
+DEFAULT_STRATA = ("mag_class", "compression", "scanner_id", "site_id", "scan_year")
 DEFAULT_CONFOUNDERS = ("scanner_id", "mag_class", "compression", "scan_year", "site_id")
 
 _PCA_FALLBACKS = (24, 16)
@@ -582,3 +584,61 @@ def confounder_baselines(
     if site_ok is False:
         raise ValueError("site baseline is not 0.5 in a site-preserved fold")
     return result
+
+
+# --------------------------------------------------------------------------- #
+# D-26: strata
+# --------------------------------------------------------------------------- #
+def stratified_metrics(
+    oof_rows: Sequence[Mapping[str, Any]],
+    metadata: Mapping[str, Mapping[str, Any]],
+    *,
+    strata: Sequence[str] = DEFAULT_STRATA,
+    positive_index: int = 1,
+) -> dict[str, Any]:
+    """OOF accuracy (Wilson CI) and ROC-AUC per level of each stratum and repeat (D-26).
+
+    ``{stratum: {"rep_<r>": {level: {n, n_correct, accuracy, accuracy_ci95, roc_auc, roc_auc_reason}},
+    "single_level": bool}}``. The predicted class is the argmax of the OOF probabilities; AUC uses the
+    positive-class probability and only when both classes are present in the stratum level. A missing
+    value is level ``missing``; an empty stratum level is omitted.
+    """
+    out: dict[str, Any] = {}
+    for stratum in strata:
+        by_repeat: dict[int, dict[str, list[Mapping[str, Any]]]] = {}
+        for row in oof_rows:
+            level = _level_of(metadata, str(row["slide_id"]), stratum)
+            by_repeat.setdefault(int(row["repeat"]), {}).setdefault(level, []).append(row)
+        block: dict[str, Any] = {}
+        all_levels: set[str] = set()
+        for repeat in sorted(by_repeat):
+            per_level: dict[str, Any] = {}
+            for level in sorted(by_repeat[repeat]):
+                all_levels.add(level)
+                rows = by_repeat[repeat][level]
+                probs = [np.asarray(r["probabilities"], dtype=np.float64) for r in rows]
+                y = np.array([int(r["true_index"]) for r in rows], dtype=np.int64)
+                pred = np.array([int(np.argmax(p)) for p in probs], dtype=np.int64)
+                n = len(rows)
+                n_correct = int((pred == y).sum())
+                ci, _ = wilson_interval(n_correct, n)
+                is_binary = all(p.shape[0] == 2 for p in probs)
+                y_pos = (y == positive_index).astype(np.int64)
+                if not is_binary:
+                    auc, reason = None, "not a binary task"
+                elif len(set(y.tolist())) < 2:
+                    auc, reason = None, "single class in stratum"
+                else:
+                    auc, reason = binary_auroc(y_pos, np.array([p[positive_index] for p in probs]))
+                per_level[level] = {
+                    "n": n,
+                    "n_correct": n_correct,
+                    "accuracy": n_correct / n,
+                    "accuracy_ci95": None if ci is None else [float(ci[0]), float(ci[1])],
+                    "roc_auc": auc,
+                    "roc_auc_reason": reason,
+                }
+            block[f"rep_{repeat}"] = per_level
+        block["single_level"] = len(all_levels) == 1
+        out[stratum] = block
+    return out
