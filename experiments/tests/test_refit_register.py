@@ -17,6 +17,7 @@ import shutil
 from pathlib import Path
 
 import analyze_cv
+import pytest
 import refit_model
 import register_model
 import yaml
@@ -28,6 +29,7 @@ from site_cohort_fixtures import (
 )
 from test_run_cv import SMALL, cv_run_dirs, run_main
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.runtime.paths import experiments_runs_dir
 
 TRAINED = "trained_on_labeled_data"
 SYNTHETIC = "synthetic_test_fixture"
@@ -293,3 +295,118 @@ def test_register_shortcut_review_required(tmp_path, capsys):
     assert code == 0, err
     card = json.loads((other / "synthetic_v0_abmil_v1" / "model_card.json").read_text(encoding="utf-8"))
     assert card["shortcut_review"] is None and card["cv_estimate"]["mean"] == 0.95
+
+
+# --------------------------------------------------------------------------- fold checkpoints, run dirs, divergence (Task 3)
+def test_register_refuses_fold_checkpoint(tmp_path, capsys):
+    """A CV fold model (``training.cv.fold``, no calibration, no refit block) never enters the registry."""
+    world, run_dir, _ = refitted_world(tmp_path, capsys)
+    fold_dir = world.cv_dir / "cv" / "fold_0_rep_0" / "checkpoint" / "synthetic_v0_abmil__r0f0"
+    contract = json.loads((fold_dir / "checkpoint.json").read_text())
+    assert contract["training"]["cv"]["fold"] == 0 and contract["calibration"] is None
+    assert "refit" not in contract["training"]
+    runs = ("--cv-run", world.cv_dir, "--refit-run", run_dir)
+    registry = tmp_path / "registry"
+
+    trained_fold = as_trained(fold_dir, tmp_path / "trained_fold")
+    for checkpoint, flags in ((trained_fold, ()), (trained_fold, ("--allow-synthetic",)), (fold_dir, ("--allow-synthetic",))):
+        code, _, err = run_register(capsys, "--checkpoint", checkpoint, "--models-dir", registry, *runs, *flags)
+        assert code == 7, err  # refused as a fold model before the synthetic flag matters
+        assert "not a refit checkpoint" in err and "fold" in err
+        assert not registry.exists() or not list(registry.iterdir())
+
+
+def test_refit_run_dir_must_be_inside_runs_root(tmp_path, capsys):
+    """``--run-dir`` as Phase 9 D-35 uses it (``<runs>/refit/<V>``) is accepted; anything outside exits 2."""
+    world = completed_cv_world(tmp_path, capsys)
+    nested = experiments_runs_dir() / "refit" / "V0"
+    code, out, err = run_refit_cli(world, capsys, "--run-dir", nested)
+    assert code == 0, err[-3000:]
+    assert json.loads(out)["run_dir"].endswith("refit/V0")
+    checkpoint_dir = nested / "checkpoint" / "synthetic_v0_abmil_v1"
+    assert (checkpoint_dir / "checkpoint.json").is_file()
+    assert json.loads((nested / "run_manifest.json").read_text())["kind"] == "refit_v0"
+
+    # an existing run directory is never overwritten (exit 3)
+    code, _, err = run_refit_cli(world, capsys, "--run-dir", nested)
+    assert code == 3, err
+    assert (checkpoint_dir / "checkpoint.json").is_file()
+
+    # outside the runs root: exit 2 and nothing is created there
+    elsewhere = tmp_path.parent / f"{tmp_path.name}_elsewhere"
+    for bad in (elsewhere, experiments_runs_dir()):
+        code, _, err = run_refit_cli(world, capsys, "--run-dir", bad)
+        assert code == 2, err
+    assert not elsewhere.exists()
+
+    # a nested refit run registers too (--refit-run goes through assert_run_dir_allowed)
+    code, _, err = run_register(
+        capsys, "--checkpoint", checkpoint_dir, "--models-dir", tmp_path / "registry", "--cv-run", world.cv_dir,
+        "--refit-run", nested, "--allow-synthetic",
+    )
+    assert code == 0, err
+    # ... and a run dir outside the root is refused with exit 2
+    code, _, err = run_register(
+        capsys, "--checkpoint", checkpoint_dir, "--models-dir", tmp_path / "registry2", "--cv-run", world.cv_dir,
+        "--refit-run", elsewhere, "--allow-synthetic",
+    )
+    assert code == 2, err
+
+
+def test_refit_divergence_exit_1(tmp_path, capsys, monkeypatch):
+    world = completed_cv_world(tmp_path, capsys)
+
+    def diverge(*args, **kwargs):
+        raise refit_model.TrainingDivergedError("training")
+
+    monkeypatch.setattr(refit_model, "run_refit", diverge)
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 1 and out == ""
+    payload = json.loads(err.strip().splitlines()[-1])
+    assert payload["error"] == "training_diverged" and payload["stage"] == "training"
+    assert refit_run_dirs(tmp_path) == []  # no run directory, hence no checkpoint, is left behind
+    assert not list(tmp_path.rglob("checkpoint/synthetic_v0_abmil_v1"))
+
+
+@pytest.mark.parametrize(
+    ("make_error", "code", "name"),
+    [
+        (lambda: refit_model.GpuBusyError("busy", reason="lease_held"), 5, "gpu_busy"),
+        (lambda: refit_model.MissingFeaturesError(1, {"x": ["slide"]}), 6, "missing_features"),
+        (
+            lambda: refit_model.TestAccessRefused("refused", reason_code="test_id_in_training_sets", access_count=0),
+            4,
+            "test_access_refused",
+        ),
+    ],
+)
+def test_refit_runtime_errors_follow_the_exit_table(tmp_path, capsys, monkeypatch, make_error, code, name):
+    world = completed_cv_world(tmp_path, capsys)
+
+    def fail(*args, **kwargs):
+        raise make_error()
+
+    monkeypatch.setattr(refit_model, "run_refit", fail)
+    got, _, err = run_refit_cli(world, capsys)
+    assert got == code
+    assert json.loads(err.strip().splitlines()[-1])["error"] == name
+    assert refit_run_dirs(tmp_path) == []
+
+
+def test_refit_needs_a_complete_cv_run(tmp_path, capsys):
+    world = completed_cv_world(tmp_path, capsys)
+    (world.cv_dir / "calibration" / "temperature.json").unlink()
+    code, _, err = run_refit_cli(world, capsys)
+    assert code == 2 and "temperature" in err
+    assert refit_run_dirs(tmp_path) == []
+
+
+def test_refit_learning_rate_must_equal_the_cv_runs(tmp_path, capsys):
+    world = completed_cv_world(tmp_path, capsys)
+    manifest_path = world.cv_dir / "run_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["learning_rate"] = 0.5
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    code, _, err = run_refit_cli(world, capsys)
+    assert code == 3 and json.loads(err.strip().splitlines()[-1])["error"] == "learning_rate_mismatch"
+    assert refit_run_dirs(tmp_path) == []
