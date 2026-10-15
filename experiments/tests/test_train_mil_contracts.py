@@ -375,3 +375,152 @@ def test_train_mil_divergence_exit_1(synthetic_experiment, monkeypatch, capsys):
     assert not any(sid in json.dumps(err) for sid in slide_ids)
     run_dir = only_run_dir(synthetic_experiment, "synthetic_run")
     assert not (run_dir / "checkpoint").exists() and not (run_dir / "report.json").exists()
+
+
+def _granted_synthetic(exp: Path, monkeypatch, module) -> None:
+    monkeypatch.setenv("WSI_REPO_ROOT", str(REPO))
+    assert module is not None and (exp / "train.yaml").is_file()
+
+
+def _assert_record_kept(exp: Path, *, eval_error: str) -> dict:
+    run_dir = only_run_dir(exp, "synthetic_run")
+    report = json.loads((run_dir / "report.json").read_text())
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert report["test_access"]["status"] == "granted_evaluation_failed"
+    assert report["test_access"]["count"] == 1
+    assert report["test_access"]["eval_error"] == eval_error
+    assert report["metrics"]["test"] is None and report["predictions"]["test"] == []
+    assert manifest["test_access"]["status"] == "granted_evaluation_failed"
+    assert manifest["test_access_count"] == 1
+    return report
+
+
+def test_test_eval_failure_after_grant_keeps_record(synthetic_experiment, monkeypatch, capsys):
+    module = load_cli()
+    _granted_synthetic(synthetic_experiment, monkeypatch, module)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(module, "evaluate_ids", boom)
+    code = module.main(["--config", str(synthetic_experiment / "train.yaml")])
+    assert code == 3
+    err = last_json_line(capsys.readouterr().err)
+    assert err["error"] == "test_evaluation_failed" and err["reason"] == "RuntimeError"
+    _assert_record_kept(synthetic_experiment, eval_error="RuntimeError")
+
+
+def test_test_eval_missing_features_after_grant_exit_6(synthetic_experiment, monkeypatch, capsys):
+    from wsi_ai.training.runner import MissingFeaturesError
+
+    module = load_cli()
+    _granted_synthetic(synthetic_experiment, monkeypatch, module)
+
+    def gone(*args, **kwargs):
+        raise MissingFeaturesError(1, {"test": ["x"]})
+
+    monkeypatch.setattr(module, "evaluate_ids", gone)
+    code = module.main(["--config", str(synthetic_experiment / "train.yaml")])
+    assert code == 6
+    err = last_json_line(capsys.readouterr().err)
+    assert err["error"] == "missing_features" and err["n_missing"] == 1
+    _assert_record_kept(synthetic_experiment, eval_error="MissingFeaturesError")
+
+
+def test_lock_busy_maps_to_integrity(synthetic_experiment, monkeypatch, capsys):
+    from wsi_ai.runtime.filelock import LockBusyError
+
+    module = load_cli()
+    _granted_synthetic(synthetic_experiment, monkeypatch, module)
+
+    def busy(self, *args, **kwargs):
+        raise LockBusyError("held by someone else: x.lock")
+
+    monkeypatch.setattr(module.TestLock, "acquire", busy)
+    code = module.main(["--config", str(synthetic_experiment / "train.yaml")])
+    assert code == 3
+    assert "busy or unreadable" in capsys.readouterr().err
+
+
+def test_unreadable_lock_file_maps_to_integrity(synthetic_experiment, monkeypatch, capsys):
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    module = load_cli()
+    _granted_synthetic(synthetic_experiment, monkeypatch, module)
+
+    def corrupt(self):  # what a half-written / hand-edited lock file does inside acquire()
+        json.loads("{not json")
+
+    monkeypatch.setattr(TestLock, "_read", corrupt)
+    assert module.main(["--config", str(synthetic_experiment / "train.yaml")]) == 3
+    assert "busy or unreadable" in capsys.readouterr().err
+
+
+def add_split_column(exp: Path) -> None:
+    """Predefined patient-level split: P0-P17 train, P18-P23 val, P24-P29 test (the cohort-style layout)."""
+    labels = exp / "labels.csv"
+    lines = labels.read_text().splitlines()
+    out = [lines[0] + ",split"]
+    for line in lines[1:]:
+        patient = int(line.split(",")[2][1:])
+        out.append(line + "," + ("train" if patient < 18 else "val" if patient < 24 else "test"))
+    labels.write_text("\n".join(out) + "\n")
+
+
+def test_train_mil_refuses_locked_test_policy(synthetic_experiment):
+    add_split_column(synthetic_experiment)
+    cfg = read_cfg(synthetic_experiment)
+    cfg["test_policy"] = "locked"
+    proc = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)))
+    assert proc.returncode == 4, proc.stderr[-3000:] + proc.stdout[-2000:]
+    err = last_json_line(proc.stderr)
+    assert err["error"] == "test_access_refused" and err["reason"] == "cohort_test_locked"
+    assert "run_cv.py" in err["message"]
+    assert not (synthetic_experiment / "runs").exists()  # refused before any run dir
+
+
+def test_train_mil_refuses_real_cohort_test_by_default(synthetic_experiment):
+    add_split_column(synthetic_experiment)
+    # (a) test rows and no test_policy
+    proc = run_cli("--config", str(synthetic_experiment / "train.yaml"))
+    assert proc.returncode == 4, proc.stderr[-3000:] + proc.stdout[-2000:]
+    assert last_json_line(proc.stderr)["reason"] == "cohort_test_locked"
+    assert not (synthetic_experiment / "runs").exists()
+
+    # (b) evaluate needs BOTH the flag and a reason; the config key alone is refused
+    cfg = read_cfg(synthetic_experiment)
+    cfg["test_policy"] = "evaluate"
+    cfg_path = write_cfg(synthetic_experiment, cfg)
+    alone = run_cli("--config", str(cfg_path))
+    assert alone.returncode == 4, alone.stderr[-3000:] + alone.stdout[-2000:]
+    assert not (synthetic_experiment / "runs").exists()
+    # ... and the flags alone (no test_policy: evaluate) are refused too
+    cfg.pop("test_policy")
+    flags_only = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)),
+                         "--new-test-access", "--reason", "phase 16 rehearsal")
+    assert flags_only.returncode == 4, flags_only.stderr[-3000:] + flags_only.stdout[-2000:]
+    assert not (synthetic_experiment / "runs").exists()
+
+    # (c) policy + flag + reason passes the guard; the Phase 5 lock then decides (granted here)
+    cfg["test_policy"] = "evaluate"
+    ok = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)),
+                 "--new-test-access", "--reason", "phase 16 rehearsal")
+    assert ok.returncode == 0, ok.stderr[-3000:] + ok.stdout[-2000:]
+
+
+def test_train_mil_refuses_cohort_declared_in_task_yaml(synthetic_experiment):
+    task = yaml.safe_load((synthetic_experiment / "task.yaml").read_text())
+    task["dataset"] = {"cohort_id": "coh_0000000000000000", "test_split": "site_disjoint"}
+    (synthetic_experiment / "task.yaml").write_text(yaml.safe_dump(task))
+    proc = run_cli("--config", str(synthetic_experiment / "train.yaml"))  # no split column in the CSV
+    assert proc.returncode == 4, proc.stderr[-3000:] + proc.stdout[-2000:]
+    assert last_json_line(proc.stderr)["reason"] == "cohort_test_locked"
+    assert not (synthetic_experiment / "runs").exists()
+
+
+def test_train_mil_unknown_test_policy_exit_2(synthetic_experiment):
+    cfg = read_cfg(synthetic_experiment)
+    cfg["test_policy"] = "peek"
+    proc = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)))
+    assert proc.returncode == 2, proc.stderr[-3000:] + proc.stdout[-2000:]
+    assert "test_policy" in proc.stderr
