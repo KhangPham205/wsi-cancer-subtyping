@@ -207,3 +207,175 @@ def test_prediction_rows_carry_patient_key_not_patient_id(tmp_path):
     raw_ids = {s.patient_id for s in ds.samples}
     assert not any(str(v) in raw_ids for row in result.oof_rows for v in row.values() if isinstance(v, str))
     assert_public_payload_clean(json.loads(json.dumps(result.oof_rows)))
+
+
+# --------------------------------------------------------------------------- #
+# Task 2: guards (D-03(c), D-16)
+# --------------------------------------------------------------------------- #
+class _SpyLease:
+    """A held lease that records any acquire/release (a unit must never call them)."""
+
+    def __init__(self, held: bool = True):
+        self.held = held
+        self.calls: list[str] = []
+
+    def acquire(self, *a, **kw):
+        self.calls.append("acquire")
+
+    def release(self, *a, **kw):
+        self.calls.append("release")
+
+    def update_holder(self, *a, **kw):
+        self.calls.append("update_holder")
+
+
+def _no_training(monkeypatch):
+    calls: list[dict] = []
+
+    def boom(ctx, **kw):
+        calls.append(kw)
+        raise AssertionError("run_training must not be called")
+
+    monkeypatch.setattr(runner, "run_training", boom)
+    return calls
+
+
+@pytest.mark.parametrize("where", ["outer_val", "train", "inner_val"])
+def test_run_cv_unit_refuses_test_ids_when_locked(tmp_path, monkeypatch, where):
+    from wsi_ai.evaluation.test_lock import TestAccessRefused
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    test_id = ids[0] if where == "train" else (ids[22] if where == "inner_val" else ids[27])
+    ctx = _cv_ctx(task, ds, processed, test_ids=frozenset({test_id}), test_policy="locked")
+    calls = _no_training(monkeypatch)
+    spec = _spec(ids, tmp_path)
+    with pytest.raises(TestAccessRefused) as exc:
+        run_cv_unit(spec, ctx)
+    assert exc.value.reason_code == "test_id_in_training_sets"
+    assert exc.value.access_count == 0
+    assert calls == []  # run_training was never reached
+    assert not spec.unit_dir.exists()  # no unit dir content is written
+    assert test_id not in str(exc.value)  # the refusal never echoes a slide id
+
+
+def test_run_cv_unit_test_policy_evaluate_skips_the_guard(tmp_path):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    ctx = _cv_ctx(task, ds, processed, test_ids=frozenset({ids[27]}), test_policy="evaluate")
+    assert run_cv_unit(_spec(ids, tmp_path), ctx).oof_rows
+
+
+def test_run_cv_unit_refuses_empty_outer_val(tmp_path, monkeypatch):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    calls = _no_training(monkeypatch)
+    with pytest.raises(ValueError, match="outer_val"):
+        run_cv_unit(_spec(ids, tmp_path, outer_val_ids=()), _cv_ctx(task, ds, processed))
+    assert calls == []
+
+
+def test_run_cv_unit_refusal_reports_existing_lock_count(tmp_path, monkeypatch):
+    from wsi_ai.evaluation.test_lock import TestAccessRefused, TestLock
+    from wsi_ai.tasks.splits import test_set_sha256
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    test_ids = frozenset({ids[27], ids[28]})
+    monkeypatch.setattr(TestLock, "access_count", lambda self: 2)
+    seen = {}
+    real_init = TestLock.__init__
+
+    def init(self, task_id, sha, **kw):
+        seen["args"] = (task_id, sha)
+        real_init(self, task_id, sha, **kw)
+
+    monkeypatch.setattr(TestLock, "__init__", init)
+    ctx = _cv_ctx(task, ds, processed, test_ids=test_ids)
+    with pytest.raises(TestAccessRefused) as exc:
+        run_cv_unit(_spec(ids, tmp_path), ctx)
+    assert exc.value.access_count == 2
+    assert seen["args"] == (task.task_id, test_set_sha256(sorted(test_ids)))
+
+
+def test_run_cv_unit_uses_caller_lease_never_acquires(tmp_path, monkeypatch):
+    from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    # cpu run with a held lease: the lease object is never touched
+    lease = _SpyLease(held=True)
+    run_cv_unit(_spec(ids, tmp_path), _cv_ctx(task, ds, processed, lease=lease))
+    assert lease.calls == []
+    # a device that needs the GPU lease: refused before training without a held caller lease
+    monkeypatch.setattr(runner, "lease_required", lambda device, mode="auto", *, cuda_available: True)
+    calls = _no_training(monkeypatch)
+    cuda_cfg = quick_cfg(device="cuda")
+    for bad in (None, _SpyLease(held=False)):
+        ctx = _cv_ctx(task, ds, processed, training_config=cuda_cfg, lease=bad)
+        with pytest.raises(GpuLeaseConfigError):
+            run_cv_unit(_spec(ids, tmp_path / "x"), ctx)
+        assert bad is None or bad.calls == []
+    assert calls == []
+
+
+def test_run_cv_unit_with_held_lease_reaches_training_on_a_leased_device(tmp_path, monkeypatch):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    monkeypatch.setattr(runner, "lease_required", lambda device, mode="auto", *, cuda_available: True)
+    lease = _SpyLease(held=True)
+    seen: list[str] = []
+    real = runner.run_training
+
+    def spy(ctx, **kw):
+        seen.append("trained")
+        return real(ctx, **kw)
+
+    monkeypatch.setattr(runner, "run_training", spy)
+    ctx = _cv_ctx(task, ds, processed, lease=lease)  # config device stays cpu so training itself runs
+    run_cv_unit(_spec(ids, tmp_path), ctx)
+    assert seen == ["trained"] and lease.calls == []
+
+
+def test_unit_seed_rule(tmp_path):
+    from wsi_ai.tasks.splits import SITE_CV_5X3, make_cv_split
+
+    assert (unit_seed(0, 0), unit_seed(1, 2), unit_seed(2, 4)) == (1337, 1439, 1541)
+    task, ds, _, _ = _site_dataset(tmp_path)
+    split = make_cv_split(
+        ds,
+        dataclasses.replace(SITE_CV_5X3, test_strategy="none", fold_columns=None, n_folds=3, n_repeats=2),
+    )
+    assert split.folds
+    for fold in split.folds:
+        assert unit_seed(fold.repeat, fold.fold) == fold.unit_seed
+
+
+def _site_dataset(tmp_path):
+    """A small 6-site dataset (5 slides per site, labels alternate inside every site)."""
+    from wsi_ai.slide_identity import compute_slide_id
+    from wsi_ai.tasks.labels import load_labeled_dataset
+    from wsi_ai.tasks.task_config import GroupingStrategy, TaskConfig
+
+    task = TaskConfig(
+        task_id="site_task", task_name="Site", label_mapping={"neg": 0, "pos": 1},
+        grouping=GroupingStrategy.SITE,
+    )
+    rows = ["slide_id,slide_ref,patient_id,class_label,site_id"]
+    ids = []
+    for i in range(30):
+        ref = f"synthetic/site{i}.tif"
+        sid = compute_slide_id(ref)
+        ids.append(sid)
+        rows.append(f"{sid},{ref},P{i},{task.class_names[i % 2]},S{i // 5}")
+    csv = tmp_path / "site_labels.csv"
+    csv.write_text("\n".join(rows) + "\n")
+    return task, load_labeled_dataset(csv, task), None, ids
+
+
+def test_run_cv_unit_propagates_divergence(tmp_path, monkeypatch):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+
+    def diverge(ctx, **kw):
+        raise runner.TrainingDivergedError("training")
+
+    monkeypatch.setattr(runner, "run_training", diverge)
+    spec = _spec(ids, tmp_path)
+    with pytest.raises(runner.TrainingDivergedError) as exc:
+        run_cv_unit(spec, _cv_ctx(task, ds, processed))
+    assert exc.value.stage == "training"
+    assert not (spec.unit_dir / "report.json").exists()
