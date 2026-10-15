@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-03-PLAN.md
-last_updated: "2026-10-15T08:40:06.626Z"
+stopped_at: Completed 07-04-PLAN.md
+last_updated: "2026-10-15T08:57:06.442Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 065e4a5d172ac6bb1e32724af97580a8a01aca22
+state_head: d2986c99a198293d49e2a4aa413f17824a981893
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 44
+  completed_plans: 45
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 2 of 23
+Plan: 3 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -100,6 +100,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 06 P21 | 8h 55m wall (about 25 min executor work) | 3 tasks | 1 files |
 | Phase 06 P22 | 42 min | 3 tasks | 5 files |
 | Phase 07 P03 | 10 min | 3 tasks | 8 files |
+| Phase 07 P04 | 15 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -183,6 +184,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-21: full cohort download accepted as complete only from the regenerated download_status.json (150/150 verified, 0 failed); QC passed 150/150 so the replacement loop converged at zero iterations and the YAML and SHA256SUMS.v1 stayed unchanged
 - [Phase 07]: 07-03: build_model_card adds keyword-only contract_sha256/created_at; build_synthetic_card for --allow-synthetic (reversible) — D-30 signature kept; register_model.py supplies the contract hash
 - [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
+- [Phase 07]: 07-04: write_cohort_extractions pins exclude runtime-only patch_config keys (batch_size, precision, num_workers) so a rerun with a different worker count is not a conflict — D-09 idempotent rerun; D-10 allows 2 or 4 workers
+- [Phase 07]: 07-04: build_pilot_benchmark needs report rows with slide_id, pilot_role, status and runtime keys, and a patch_config with the nine PHASE7_PILOT keys (contract for 07-09) — Strict contract avoids guessing the report shape
 
 ### Pending Todos
 
@@ -221,9 +224,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-03-PLAN.md
+**Stopped at:** Completed 07-04-PLAN.md
 
-Last session: 2026-10-15T08:40:06.536Z
+Last session: 2026-10-15T08:57:06.359Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
