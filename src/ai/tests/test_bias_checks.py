@@ -20,6 +20,7 @@ from wsi_ai.evaluation.bias import (
     mean_pooled_features,
     scanner_probe,
     site_probe,
+    stratified_metrics,
 )
 from wsi_ai.features.feature_store import FEATURE_MANIFEST, features_root
 from wsi_ai.tasks.labels import LabeledDataset, LabeledSample
@@ -276,3 +277,49 @@ def test_confounder_baseline_flags_planted_confounder():
     assert result["factors"]["mag_class"]["pooled"]["rep_0"]["auc"] > 0.60
     assert any(f.startswith("mag_class:") and "> 0.60" in f for f in result["flags"])
     assert result["per_fold_site_auc_ok"] is True
+
+
+# ---------------------------------------------------------------------------
+# Task 3: stratified OOF metrics with Wilson CIs (D-26)
+# ---------------------------------------------------------------------------
+
+
+def _oof(slide: int, repeat: int, true_index: int, p_pos: float) -> dict:
+    return {"repeat": repeat, "fold": 0, "slide_id": sid(slide), "true_index": true_index,
+            "probabilities": [1.0 - p_pos, p_pos]}
+
+
+def test_stratified_metrics_single_class_undefined_reason():
+    # level "40x": both classes; level "20x": only class 1 (all correct); one slide has no QC mag_class
+    metadata = {
+        sid(0): {"mag_class": "40x"}, sid(1): {"mag_class": "40x"}, sid(2): {"mag_class": "40x"},
+        sid(3): {"mag_class": "20x"}, sid(4): {"mag_class": "20x"}, sid(5): {"mag_class": None},
+    }
+    rows = [
+        _oof(0, 0, 1, 0.9), _oof(1, 0, 0, 0.2), _oof(2, 0, 1, 0.4),
+        _oof(3, 0, 1, 0.8), _oof(4, 0, 1, 0.7), _oof(5, 0, 0, 0.1),
+    ]
+    result = stratified_metrics(rows, metadata, strata=("mag_class",))
+    block = result["mag_class"]["rep_0"]
+    assert list(block) == ["20x", "40x", "missing"]  # levels sorted, missing is its own level
+    single = block["20x"]
+    assert single["n"] == 2 and single["n_correct"] == 2 and single["accuracy"] == 1.0
+    lo, hi = single["accuracy_ci95"]
+    assert 0.0 < lo < 1.0 and hi == pytest.approx(1.0)
+    assert single["roc_auc"] is None and single["roc_auc_reason"] == "single class in stratum"
+    both = block["40x"]
+    assert both["n"] == 3 and both["n_correct"] == 2
+    assert both["roc_auc"] == pytest.approx(0.5) and both["roc_auc_reason"] is None
+    assert result["mag_class"]["single_level"] is False
+
+
+def test_stratified_metrics_single_level_stratum():
+    metadata = {sid(i): {"mag_class": "40x", "site_id": f"s{i % 2}"} for i in range(4)}
+    rows = [_oof(i, r, i % 2, 0.8 if i % 2 else 0.2) for r in (0, 1) for i in range(4)]
+    result = stratified_metrics(rows, metadata, strata=("mag_class", "site_id"))
+    assert result["mag_class"]["single_level"] is True
+    assert list(result["mag_class"]["rep_0"]) == ["40x"]
+    assert result["site_id"]["single_level"] is False
+    # keyed per repeat, all repeats present
+    assert {"rep_0", "rep_1"} <= set(result["mag_class"])
+    assert result["mag_class"]["rep_1"]["40x"]["roc_auc"] == pytest.approx(1.0)
