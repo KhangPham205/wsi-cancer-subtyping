@@ -344,3 +344,34 @@ def test_unknown_architecture_exit_2(synthetic_experiment):
     proc = run_cli("--config", str(write_cfg(synthetic_experiment, cfg)))
     assert proc.returncode == 2, proc.stderr[-3000:] + proc.stdout[-2000:]
     assert "architecture" in proc.stderr
+
+
+# --------------------------------------------- 07-16: divergence, held-out record, D-03(d)
+def load_cli():
+    """Import ``experiments/train_mil.py`` as a fresh module so tests can monkeypatch its names."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("train_mil_under_test", EXPERIMENTS / "train_mil.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_train_mil_divergence_exit_1(synthetic_experiment, monkeypatch, capsys):
+    import wsi_ai.training.trainer as trainer
+    from wsi_ai.evaluation.metrics import NonFiniteProbabilitiesError
+
+    def boom(*args, **kwargs):
+        raise NonFiniteProbabilitiesError("y_prob contains non-finite values (NaN/inf); refusing to compute metrics.")
+
+    module = load_cli()
+    monkeypatch.setenv("WSI_REPO_ROOT", str(REPO))
+    monkeypatch.setattr(trainer, "classification_metrics", boom)
+    code = module.main(["--config", str(synthetic_experiment / "train.yaml")])
+    assert code == 1 and code != 2
+    err = last_json_line(capsys.readouterr().err)
+    assert err["error"] == "training_diverged" and err["stage"] == "training" and err["message"]
+    slide_ids = [ln.split(",")[0] for ln in (synthetic_experiment / "labels.csv").read_text().splitlines()[1:]]
+    assert not any(sid in json.dumps(err) for sid in slide_ids)
+    run_dir = only_run_dir(synthetic_experiment, "synthetic_run")
+    assert not (run_dir / "checkpoint").exists() and not (run_dir / "report.json").exists()

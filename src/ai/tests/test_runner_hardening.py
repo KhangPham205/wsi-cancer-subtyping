@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 from test_training_runner import (
     TEST,
@@ -18,10 +19,14 @@ from test_training_runner import (
     selector,
 )
 
+from wsi_ai.evaluation.metrics import (
+    NonFiniteProbabilitiesError,
+    classification_metrics,
+)
 from wsi_ai.models.checkpoint import CheckpointError, load_checkpoint, read_contract
 from wsi_ai.tasks.labels import load_labeled_dataset
 from wsi_ai.tasks.splits import PatientLeakageError
-from wsi_ai.training.runner import run_training
+from wsi_ai.training.runner import TrainingDivergedError, run_training
 
 CALIBRATION = {
     "method": "temperature",
@@ -122,3 +127,31 @@ def test_run_training_without_calibration_unchanged(tmp_path):
     assert saved["format_version"] == "1.1"
     assert out.contract.calibration is None
     assert read_contract(out.checkpoint_dir).calibration is None
+
+
+# --------------------------------------------------------------------------- #
+# WR-02: divergence is a named failure
+# --------------------------------------------------------------------------- #
+def test_non_finite_probabilities_error_is_value_error():
+    probs = np.array([[0.5, 0.5], [float("nan"), 0.2]])
+    with pytest.raises(NonFiniteProbabilitiesError) as ei:
+        classification_metrics([0, 1], probs, ["a", "b"])
+    assert isinstance(ei.value, ValueError)
+    assert "non-finite" in str(ei.value)
+
+
+def test_run_training_maps_divergence(tmp_path, monkeypatch):
+    from wsi_ai.training import trainer
+
+    def boom(*args, **kwargs):
+        raise NonFiniteProbabilitiesError("y_prob contains non-finite values (NaN/inf); refusing to compute metrics.")
+
+    monkeypatch.setattr(trainer, "classification_metrics", boom)
+    task, ds, processed, ids = build_world(tmp_path)
+    ctx = make_ctx(task, ds, processed, [selector("enc_a")])
+    with pytest.raises(TrainingDivergedError) as ei:
+        _run(ctx, ids, tmp_path, eval_sets={"val": ids[VAL]})
+    assert isinstance(ei.value, RuntimeError) and not isinstance(ei.value, ValueError)
+    assert ei.value.stage == "training"
+    assert not any(sid in str(ei.value) for sid in ids)
+    assert not (tmp_path / "run" / "checkpoint").exists()
