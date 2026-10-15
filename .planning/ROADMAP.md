@@ -323,7 +323,7 @@ locked
 
   3. The registered V0 checkpoint (contract 1.1 with calibration) shows a real prediction in the
      AnalysisPanel for a TCGA slide. Its model card says "held-out test: not yet evaluated".
-**Plans**: 12/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
+**Plans**: 13/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
 checkpoint, as in Phase 6 — the most-cited identities are kept: 07-01 = the pinned extraction registry
 (cohort_extractions_v1.json), 07-02 = the frozen split, 07-03 = the "07-03 code tasks" gate of Phases 10 and 13
 (model card, `model_confidence`, `format_confidence_percent` + case file). 07-01, 07-02, 07-14, 07-21 and 07-22 are
@@ -343,7 +343,7 @@ Plans (wave in brackets):
 - [x] 07-10-PLAN.md [2] — `CVContext`/`run_cv_unit` over Phase 5 `run_training`; protocol v1 freeze, lr rule, amendment v2 functions (BAS-02)
 - [x] 07-11-PLAN.md [2] — backend card summary + calibration passthrough; skip-guarded `test_phase7_real_tcga.py` (BAS-04)
 - [x] 07-12-PLAN.md [3] — AnalysisPanel: model-confidence heading, calibration tags, scope line, model-card line (BAS-04)
-- [ ] 07-13-PLAN.md [3] — `run_cv.py` CV mode, `cv_common.py`, V0 config, lock-key preflight, exit codes 1-6, resume (BAS-02)
+- [x] 07-13-PLAN.md [3] — `run_cv.py` CV mode, `cv_common.py`, V0 config, lock-key preflight, exit codes 1-6, resume (BAS-02)
 - [ ] 07-14-PLAN.md [3] — REAL: approved 10-slide pilot, worker trial, committed pilot JSON, Key numbers (BAS-01)
 - [ ] 07-01-PLAN.md [4] — REAL: approved full 150-slide preparation, failure routing via the Phase 6 loop, pinned registry (BAS-01)
 - [ ] 07-15-PLAN.md [4] — `analyze_cv.py` + REPORT.md renderer + torch-free import test (BAS-03)
@@ -729,7 +729,7 @@ Plans:
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
-| 7. Baseline MIL on real data | v1.0 | 12/23 | In Progress|  |
+| 7. Baseline MIL on real data | v1.0 | 13/23 | In Progress|  |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
