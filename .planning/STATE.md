@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-18-PLAN.md
-last_updated: "2026-10-15T18:35:19.943Z"
+stopped_at: Completed 07-20-PLAN.md
+last_updated: "2026-10-15T19:01:46.748Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 4c02701f4f9c50089bebf4233ca62764b6e1210a
+state_head: fc034de47d8f474ec0df38810c98b7dec401d592
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 62
+  completed_plans: 63
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 20 of 23
+Plan: 21 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -118,6 +118,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P02 | 24 min | 3 tasks | 3 files |
 | Phase 07 P17 | 45min | 3 tasks | 5 files |
 | Phase 07 P18 | 28 min | 3 tasks | 6 files |
+| Phase 07 P20 | 25 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -226,6 +227,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-17: pilot fold AUC comes from unit_metrics over OOF rows (unit reports hold macro_auroc only); pilot_g.json arms carry fold ids; --record-pilot-g exits 3 for sha/amendment/rule mismatches and 2 for state problems; the analysis runs in process only for complete CV runs — keeps pilot and CV fold AUCs on one definition; complete runs leave every D-17 file
 - [Phase 07]: 07-18: a synthetic cohort cannot produce a trained-provenance checkpoint, so register_model tests use a trained-provenance COPY of the refit checkpoint; runs recorded SYNTHETIC-TESTED need --allow-synthetic — Honesty (R-29): a TRAINED-ON-REAL card must never describe a synthetic-cohort run
 - [Phase 07]: 07-18: shortcut rule is strict (CV mean ROC-AUC > 0.95 needs --shortcut-review-note, exit 8) and reads cv/summary.json; register_model exits are 0/2/3/7/8 only — D-22/D-31
+- [Phase 07]: 07-20: Phase 7 ADRs are ADR-36 (site-preserved 5x3 CV runner, in-place protocol freeze, pilot G amendment v2, divergence exit 1) and ADR-37 (pooled-OOF temperature, optional result fields, model-card/1.0, D-34 wording reconciliation); ADR-25 stays reserved — Next two free numbers after ADR-35; test_datasets_docs no longer requires the Phase 6 ADR to be the highest
+- [Phase 07]: 07-20: docs do not copy the cohort id; the Phase 6 runbook names dataset.cohort_id in the committed task YAML — A post-QC replacement changed the id once (06-REVIEW WR-07)
 
 ### Pending Todos
 
@@ -264,9 +267,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-18-PLAN.md
+**Stopped at:** Completed 07-20-PLAN.md
 
-Last session: 2026-10-15T18:35:19.846Z
+Last session: 2026-10-15T19:01:46.634Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

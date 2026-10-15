@@ -323,7 +323,7 @@ locked
 
   3. The registered V0 checkpoint (contract 1.1 with calibration) shows a real prediction in the
      AnalysisPanel for a TCGA slide. Its model card says "held-out test: not yet evaluated".
-**Plans**: 19/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
+**Plans**: 20/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
 checkpoint, as in Phase 6 — the most-cited identities are kept: 07-01 = the pinned extraction registry
 (cohort_extractions_v1.json), 07-02 = the frozen split, 07-03 = the "07-03 code tasks" gate of Phases 10 and 13
 (model card, `model_confidence`, `format_confidence_percent` + case file). 07-01, 07-02, 07-14, 07-21 and 07-22 are
@@ -350,7 +350,7 @@ Plans (wave in brackets):
 - [x] 07-02-PLAN.md [5] — REAL: protocol v1 freeze (user decision), split freeze + `--verify`, sha pinned and committed (BAS-02)
 - [x] 07-17-PLAN.md [5] — `run_cv.py --pilot-g` / `--record-pilot-g`, reproducibility check, analysis call (BAS-02)
 - [x] 07-18-PLAN.md [5] — `run_refit` + `refit_model.py` + `register_model.py` model card, exits 7/8 (BAS-04)
-- [ ] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
+- [x] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
 - [ ] 07-21-PLAN.md [6] — REAL: pilot G → amendment v2 (user commit) → V0 site-preserved 5×3 CV + analysis (BAS-02, BAS-03)
 - [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04)
 - [ ] 07-23-PLAN.md [8] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks (BAS-01..04)
@@ -729,7 +729,7 @@ Plans:
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
-| 7. Baseline MIL on real data | v1.0 | 19/23 | In Progress|  |
+| 7. Baseline MIL on real data | v1.0 | 20/23 | In Progress|  |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
