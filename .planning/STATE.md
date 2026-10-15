@@ -2,49 +2,49 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 06
-current_phase_name: TCGA-NSCLC cohort acquisition & QC
-status: executing
-stopped_at: Completed 06-22-PLAN.md
-last_updated: "2026-10-15T05:09:53.706Z"
+current_phase: 07
+current_phase_name: Baseline MIL on real data (first real checkpoint)
+status: planning
+stopped_at: Phase 06 complete, ready to plan Phase 07
+last_updated: "2026-10-15T06:17:38.290Z"
 last_activity: 2026-10-15
-last_activity_desc: 06-22 complete (QC finalized complete, cohort coh_753356f030c51ef1 verified and loader-accepted, DATA-01..05 Complete, DATA-06 Partial)
-state_head: 1f8c3c346f693e8894f0ebc6f5d6f0547874a4fb
+last_activity_desc: Phase 06 complete, transitioned to Phase 07
+state_head: 1db8bb3c50cfc9b67e6951af71d80504707758cc
 progress:
   total_phases: 15
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 43
   completed_plans: 43
-  percent: 13
+  percent: 20
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-12)
+See: .planning/PROJECT.md (updated 2026-10-15)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 06 — TCGA-NSCLC cohort acquisition & QC
+**Current focus:** Phase 07 — Baseline MIL on real data (first real checkpoint)
 
 ## Current Position
 
-Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 22 of 22 Phase 6 plans done (06-22 complete); Phase 6 is ready for phase verification
-Status: Phase 6 plans complete — verify phase 6 next
-Last activity: 2026-10-15 — 06-22 complete (manual review 149 pass / 1 fail, 1 reserve replacement, repeat review 150 pass; qc_final_v1.json complete; verify exit 0; loader accepted with files present; DATA-01..05 Complete at evidenced levels, DATA-06 Partial). Restart the backend to refresh the slide registry
+Phase: 07 — Baseline MIL on real data (first real checkpoint)
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-10-15 — Phase 06 complete, transitioned to Phase 07
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 plans 22/22 done as of 2026-10-15 (verification pending). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
+Progress: [████████████████████] 43/43 executable plans ([██░░░░░░░░] 20%); 3/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06) — phases 07–18 have no executable plans yet
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 21 (Phase 04: 4, Phase 05: 17)
+- Total plans completed: 43 (Phase 04: 4, Phase 05: 17, Phase 06: 22)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -54,6 +54,7 @@ Progress: [████████████████████] 21/21 e
 |-------|-------|-------|----------|
 | 04 | 4 | - | - |
 | 05 | 17 | - | - |
+| 06 | 22 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -177,6 +178,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-18: user chose Q-A 150 patients (75+75, cap 3, test 15+15), Q-B --mag-policy auto (resolved to balance), Q-G no, pilot download approved; real v1 cohort coh_992be6e06681e0e7 drawn and verified — User reply 'default' at the blocking-human checkpoint (D-19, D-30); only YAML and SHA256SUMS.v1 committed (D-57)
 - [Phase 06]: 06-20: ADR-35 records the Phase 6 decisions (ADR-25 stays reserved for Phase 14); the acknowledgement is pinned to the tcga_nsclc constants by test_datasets_docs.py and every Phase 6 doc is scanned identifier-free — DATA-06 docs part at I,S; the requirement stays Partial until Phase 10 About-data and Phase 15 PDF; runbook ETA 24-66 h single-stream for 122.24 GB with the 2-4 stream scaling (A1) still unmeasured until the 06-21 pilot
 - [Phase 06]: 06-22: a review reply is accepted only from the files (unreviewed over the selected ids == 0); the one manual fail was replaced from the reserve (cohort coh_992be6e06681e0e7 to coh_753356f030c51ef1), QC finalized complete, verify and loader pass; DATA-01..05 Complete at evidenced levels, DATA-06 Partial; manual_review.csv detail text is labelled "AI visual QC" — Honest traceability, nothing rounded up
+- [Phase 06]: UAT 2026-10-15: the user confirmed and adopted the manual QC review decisions (149 pass / 1 fail replaced / 150 pass); DATA-05 provenance recorded as "AI-assisted, user-confirmed" in REQUIREMENTS.md — later phases must not read it as a purely manual review
 - [Phase 06]: 06-21: full cohort download accepted as complete only from the regenerated download_status.json (150/150 verified, 0 failed); QC passed 150/150 so the replacement loop converged at zero iterations and the YAML and SHA256SUMS.v1 stayed unchanged
 
 ### Pending Todos
@@ -185,6 +187,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - Previous 05-REVIEW findings after `--fix` (2026-10-11, see 05-REVIEW-FIX.md / 05-REVIEW-DISPOSITION.md): 15 fixed; open for a design decision: WR-01 (test-lock honesty level is self-declared), WR-07 (same-process lease re-entry; current test pins lease_timeout), WR-09 second half (require a frozen protocol for TRAINED-ON-REAL — would break train_mil until Phase 7 freezes it), WR-11 policy (denylist on "test" vs strict fitted_on allowlist); IN-01..IN-04 not in scope. Behaviour change: classification_metrics now raises ValueError on non-finite probabilities (was brier/nll None).
 - 05-REVIEWS.md (pre-planning cross-AI review) still says "re-review pending"; re-review against the executed plans or close it.
 - 05-UAT.md is still `status: partial` (tests 13 CMU-1 real-cache pin and 14 live RUN-01 recorded as blocked); both are now covered (pin PASSED on this host, gpu_lease_live.json committed in 56c2160) — refresh it via `/gsd-verify-work 5`.
+- 06-REVIEW.md: 0 critical / 10 warning / 6 info open (none changes the committed cohort, 06-VERIFICATION.md). WR-07 stale runbook (`docs/dataset-tcga-nsclc.md` still says download/QC pending and cites the pre-replacement cohort id; `experiments/README.md` banner) is the most visible; fix with `/gsd-code-review 06 --fix`.
+- 06-SECURITY.md (verified, threats_open 0): six open non-blocking threats T-06-63..68 (CSV formula injection, GDC UUIDs in download CLI stdout, file name in a registry log, privacy scanner gaps, annotation classifier order, public TCGA identifiers in pre-Phase-6 committed files).
 - Phase 05 security gate: no 05-SECURITY.md yet (secure-phase hook active) — run `/gsd-secure-phase 05`.
 
 - Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
@@ -201,6 +205,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
 - [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
 - [Phase 7] Close 05-REVIEW.md WR-01 (manifest path scrub), WR-03 (test-lock access before evaluation) and WR-05 (patient-level overlap in `run_training`) before the first real-data training run or held-out access.
+- [Phase 7] Close 06-REVIEW.md WR-02/03 (privacy scanner fails open on some path shapes and container types), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) before Phase 7 passes exception text and job payloads through `wsi_ai.privacy`; restart the backend so the slide registry sees the final cohort.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
 
 ## Deferred Items
@@ -213,9 +218,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-22-PLAN.md
+**Stopped at:** Phase 06 complete, ready to plan Phase 07
 
-Last session: 2026-10-15T05:09:53.651Z
+Last session: 2026-10-15T06:20:00Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
@@ -251,6 +256,7 @@ Merge 2026-10-12: `origin/phase05` merged into `planning/v1-clinicgraphrag`; onl
 Post-merge steps per 05-DECOUPLING.md: run all suites on this reference host (the CMU-1 pins in
 `test_contract_regression_pins.py` must PASS, not skip); then 05-16 (live RUN-01 check, Ollama present here) and 05-17 (docs closure, its
 `04-04-SUMMARY.md` precondition now holds); then `/gsd-verify-work 5`.
+Phase 06 completed 2026-10-15: 22/22 plans; 06-VERIFICATION.md passed 4/4 (independent MD5 re-hash, OpenSlide + MPP on 150/150, loaders with files present); UAT 1/1 passed (manual review provenance: AI-assisted, user-confirmed); 06-SECURITY.md verified (71 threats, 65 closed, 6 open below the high threshold); code review 0/10/6 open.
 Phase 05 completed 2026-10-12: post-merge suites on this host src/ai 577/1 skipped (CMU-1 real-cache pin PASSED), src/backend 153, experiments 237/1 skipped;
 05-16 RUN-01 live check passed with qwen2.5:7b-instruct-q4_K_M (REAL-VERIFIED, user-approved); 05-17 docs closure (ADR-32..34); code re-review 0/10/6; 05-VERIFICATION.md passed 4/4, 12/12.
 Resume file: None

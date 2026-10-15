@@ -1,8 +1,8 @@
 ---
 phase: 06-tcga-nsclc-cohort-acquisition-qc
 verified: 2026-10-15T13:00:00Z
-status: human_needed
-score: 4/4 roadmap success criteria verified (automated); 1 human-confirmation item open
+status: passed
+score: 4/4 roadmap success criteria verified (automated); 1 human-confirmation item confirmed in 06-UAT.md (2026-10-15)
 behavior_unverified: 0
 overrides_applied: 0
 human_verification:
@@ -15,7 +15,7 @@ human_verification:
 
 **Phase Goal:** A reproducible, documented, site-balanced TCGA-NSCLC LUAD-vs-LUSC cohort (default 150 patients) is on local disk, MD5-verified and quality-checked, with a label CSV and task config derived only from frozen GDC DR46 metadata, a site-disjoint test set and site-preserved folds.
 **Verified:** 2026-10-15
-**Status:** human_needed (all automated truths pass; one provenance confirmation item)
+**Status:** passed (all automated truths pass; the provenance item was confirmed by the user in 06-UAT.md on 2026-10-15: AI-assisted, user-confirmed)
 **Re-verification:** No - initial verification
 
 Privacy note: no TCGA barcode, GDC UUID or slide file name appears in this report. Everything under `data/` was only read, never changed.

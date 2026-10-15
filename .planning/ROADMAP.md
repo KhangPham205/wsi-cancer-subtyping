@@ -97,7 +97,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 5: Training & evaluation contracts** — site/patient k-fold CV, checkpoint 1.1, (completed 2026-10-12)
   multi-part bags, trainer scheduler, statistics library, test lock, GPU lease
 
-- [ ] **Phase 6: TCGA-NSCLC cohort acquisition & QC** — GDC metadata builder, site-balanced
+- [x] **Phase 6: TCGA-NSCLC cohort acquisition & QC** — GDC metadata builder, site-balanced (completed 2026-10-15)
   selection, resumable downloader, QC, labels and task config
 
 - [ ] **Phase 7: Baseline MIL on real data** — resnet features for the cohort, site-preserved CV,
@@ -708,7 +708,7 @@ Plans:
 | 3. Feature Extraction, MIL & Inference | v0.3 | — | Complete (real training blocked → Phase 7) | 2026-09-23 |
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
-| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | In Progress|  |
+| 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |

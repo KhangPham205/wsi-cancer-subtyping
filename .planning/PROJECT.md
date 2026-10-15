@@ -52,6 +52,13 @@ The tool supports screening and education; it does not diagnose.
   GPU lease + Ollama unload + repo-rooted `WSI_*` paths; ADR-32..34 (CV-01..03, CTR-01..04, TRN-01,
   EVL-01..03, RUN-01) — Phase 5 (I+S; EVL-03 I; RUN-01 also R — live check with a loaded
   qwen2.5:7b-instruct-q4_K_M passed, `experiments/benchmarks/gpu_lease_live.json`)
+- ✓ TCGA-NSCLC LUAD/LUSC cohort from frozen GDC DR46 metadata: 150 patients (75 + 75) from 28 sites,
+  site-disjoint test (15 + 15, 5 whole institutions) and five site-preserved folds (12 + 12 each);
+  150 of 150 slides MD5-verified, open in OpenSlide with MPP, QC pass; one manual-review fail
+  replaced from the reserve; label CSV, selection and task YAML byte-reproducible (`verify`, cohort
+  `coh_753356f030c51ef1`); `wsi_ai.privacy`, display-name redaction and the TCGA acknowledgement;
+  ADR-35 (DATA-01..05; DATA-06 Partial) — Phase 6 (tooling I+S, cohort R; the manual QC review is
+  AI-assisted, user-confirmed)
 
 ### Active
 
@@ -65,8 +72,13 @@ The tool supports screening and education; it does not diagnose.
   the run manifest, test-lock access recorded before evaluation, `train_mil.py` exit codes and
   orphan run dirs, patient-level overlap check in `run_training`, live-check `lease_waited_s`,
   `fitted_on` rule, browser-setup cleanup, docs accuracy (05-REVIEW.md WR-01..10; emerged in Phase 5)
-- [ ] TCGA-NSCLC LUAD/LUSC cohort: site-balanced, downloaded, QC'd, labelled from GDC metadata
-  only (DATA)
+- [ ] Close the Phase 6 review and security follow-ups before Phase 7 sends exception text and job
+  payloads through the privacy scanner: stale runbook and `experiments/README.md` (WR-07), scanner
+  path/container gaps (WR-02/03), GDC UUIDs in download CLI stdout (WR-04), file name in a registry
+  log (WR-08), annotation keep-before-exclude order (WR-06), CSV formula injection (IN-01), public
+  TCGA identifiers in pre-Phase-6 committed files (06-REVIEW.md; 06-SECURITY.md T-06-63..68;
+  emerged in Phase 6)
+- [ ] DATA-06 remainder: About-data render (Phase 10) and the PDF acknowledgement + RPT-03 (Phase 15)
 - [ ] First real trained checkpoint (resnet baseline) registered with a model card (BAS)
 - [ ] AGDPF-style dual-path encoders (ConvNeXtV2 + Swin) with read-once cohort extraction (ENC)
 - [ ] Dual-path channel-attention fusion MIL and a Table-5 ablation with correct statistics (FUS)
@@ -123,8 +135,9 @@ The tool supports screening and education; it does not diagnose.
   - RTX 3050 Laptop GPU with 4 GB (about 3.3–3.5 GiB usable).
   - 589 GB free disk; Linux, on an ntfs3 volume.
   - Ollama 0.32.4 is installed.
-- **Data.** Only `data/raw/CMU-1.svs` is present locally (unlabelled). TCGA DX slides are open
-  access on GDC (DR46).
+- **Data.** `data/raw/CMU-1.svs` (unlabelled) and, since Phase 6, the 150-slide TCGA-NSCLC
+  cohort under `data/raw/tcga_nsclc/` (git-ignored; only the task YAML and `SHA256SUMS.v1` are
+  committed). TCGA DX slides are open access on GDC (DR46).
 - **User.** A Vietnamese student. Communicate in Vietnamese; code, config, schemas, tests and
   technical docs are in English.
 
@@ -160,11 +173,11 @@ The tool supports screening and education; it does not diagnose.
 |----------|-----------|---------|
 | D1: Adapt AGDPF-Net to WSI (frozen ConvNeXtV2 + Swin → per-patch channel-attention fusion → ABMIL; Table-5 ablation; attention heatmap replaces Grad-CAM) | Faithful to the paper's vision contribution while fitting gigapixel MIL | — Pending (user, 2026-09-28) |
 | D2: Qwen2.5-7B-Instruct via local Ollama, behind a provider interface | Matches the paper; local, no cost, private | — Pending (user, 2026-09-28); ADR-29 accepted-amended (user, 2026-10-11): D2 kept (q4_K_M), swap risk open until re-measured before Phase 13 |
-| D3: TCGA-NSCLC LUAD vs LUSC, open-access DX slides, subset of about 150 patients | Documented labels; domain matches the paper (adenocarcinoma / squamous) | — Pending (user, 2026-09-28) |
+| D3: TCGA-NSCLC LUAD vs LUSC, open-access DX slides, subset of about 150 patients | Documented labels; domain matches the paper (adenocarcinoma / squamous) | ✓ Realised in Phase 6 (ADR-35): 150 patients, 75 LUAD / 75 LUSC, GDC DR46; user chose the defaults at 06-18 |
 | D4: Bilingual EN/VI output, selectable in the UI; evidence stays in its source language | Vietnamese users; evidence integrity | — Pending (user, 2026-09-28) |
 | R-01: All retrieval, generation and PDF work runs in worker jobs; Q&A = job + polling; no raw token streaming | No-torch API rule; post-generation governance | — Pending |
 | R-02: Kernel-flock GPU lease, Ollama unload before CUDA, gpu/cpu job lanes, priorities | 4 GB VRAM + 4.5 GB RAM cannot host both workloads | ✓ Lease + Ollama unload implemented (ADR-34, Phase 5) and verified live (RUN-01 R); job lanes/priorities pending (Phase 14) |
-| R-10: Site-preserved 5-fold × 3 CV + site-disjoint test unlocked once, corrected paired t-test | TCGA site effects; small n; honest statistics | ✓ Protocol, test lock and corrected t-test implemented on synthetic data (ADR-33, Phase 5); real cohort and the single unlock pending (Phases 6, 15) |
+| R-10: Site-preserved 5-fold × 3 CV + site-disjoint test unlocked once, corrected paired t-test | TCGA site effects; small n; honest statistics | ✓ Protocol, test lock and corrected t-test implemented on synthetic data (ADR-33, Phase 5); real cohort built and site-disjoint (Phase 6); the single unlock is pending (Phase 15) |
 | R-13/R-14: Qdrant `:memory:` from our immutable index files; bge-m3 via Ollama; curated evidence-quoted KG | Keeps the paper's Qdrant with no service, no pickle and full provenance | — Pending (KG part); runtime ✓ ADR-30 accepted (user, 2026-10-11): bge-m3 on CPU + qdrant `:memory:` measured go |
 | R-15: Code-owned fixed safety blocks, deterministic router, EN+VI rule engine, dynamic cite enum | Makes the paper's governance concrete and testable | — Pending |
 | ADR-28: Ollama is an external, digest-pinned runtime; app and spikes never pull | User-controlled model store; reproducible pins | ✓ Accepted (user, 2026-10-11) — Phase 4 |
@@ -172,6 +185,7 @@ The tool supports screening and education; it does not diagnose.
 | ADR-32: Checkpoint contract 1.1, `build_model` factory, extraction-grouped multi-part bags with a contract-order bag key; multi-encoder inference refused until Phase 9 | Multi-encoder fusion without re-keying Phase 3 IDs (pins 527fffca099d25b1 / feat_4f087f39734f8c14 / inf_ec4db68eb1718257) | ✓ Accepted — Phase 5 |
 | ADR-33: One `make_cv_split` (SITE_CV_5X3), `cv-split/1.0` canonical bytes, `test_set_sha256`-keyed test lock, `run-manifest/1.0`, pre-registration template frozen in Phase 7 | Leakage-safe, test-once evaluation that later phases cannot bypass | ✓ Accepted — Phase 5 |
 | ADR-34: GPU lease (flock + sidecar), Ollama unload without pulls, two-stage VRAM headroom, absolute-only `WSI_*` paths, shared exit codes (5 = gpu_busy) | One arbitration path for every GPU consumer; never a silent CPU fallback | ✓ Accepted — Phase 5; RUN-01 REAL-VERIFIED 2026-10-12 |
+| ADR-35: TCGA-NSCLC cohort — GDC-metadata labels (`project_id` + ICD-O-3 cross-check), institution sites, within-site balanced sha256 hash-rank draw, site-disjoint test + site-preserved folds, magnification policy (`auto` → `balance`), own resumable MD5-verified downloader, QC replacement from the reserve | Leakage-safe, reproducible real cohort with no identifier in committed files | ✓ Accepted — Phase 6 |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -189,4 +203,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-12 after Phase 5 (training & evaluation contracts)*
+*Last updated: 2026-10-15 after Phase 6 (TCGA-NSCLC cohort acquisition & QC)*
