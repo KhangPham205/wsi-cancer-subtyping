@@ -1,6 +1,6 @@
 # Pre-registered evaluation protocol (07 D-11, D-12). Frozen: the only permitted change is the pilot-G amendment (protocol_version 2); anything else needs protocol_version 3 and a DECISIONS entry.
 schema: eval-protocol/1.0
-protocol_version: 1
+protocol_version: 2
 status: frozen
 task_id: tcga_nsclc_luad_lusc
 cohort_id: coh_753356f030c51ef1
@@ -52,10 +52,10 @@ lr_selection:
   tie_tolerance_auc: 0.005
   tie_break: lower_lr
 shared_hparams:
-  learning_rate: null
+  learning_rate: 0.0001
   selected_by: pilot_g
-  pilot_run_id: null
-  pilot_summary_sha256: null
+  pilot_run_id: 20261015-1902_pilot_g_v0_1d848a6d
+  pilot_summary_sha256: 3f2a37790d7f7eeda42f7d8493d5824d17b86ee376f1d308823089ecf0ec850f
 hypotheses:
   H1:
     a: V4
@@ -125,4 +125,13 @@ shortcut_review_trigger:
 wording:
   no_difference: no detectable difference at this sample size
   better_requires: holm_adjusted_corrected_test
-amendments: []
+amendments:
+- from_version: 1
+  from_sha256: c28c1686ec1e615826222e8f96da8361b4d821f5027f3c87ceb34574617d1a64
+  changed_keys:
+  - shared_hparams
+  reason: record pilot-G outcome under the pre-registered lr_selection rule
+  pilot_run_id: 20261015-1902_pilot_g_v0_1d848a6d
+  cv_split_sha256: f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5
+  test_set_sha256: 809bb4c70f2f7f690cf13421a30cb73645e7b4c211efe004bd40a0b145f7c3aa
+  recorded_at: '2026-10-15T19:35:12Z'
