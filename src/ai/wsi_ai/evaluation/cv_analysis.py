@@ -672,6 +672,253 @@ def _interval(ci: Any) -> str:
     return f"[{_num(ci[0])}, {_num(ci[1])}]"
 
 
+def _reason(value: Any, reason: Any) -> str:
+    """A number, or ``undefined`` with its reason in parentheses."""
+    text = _num(value)
+    if text == "undefined" and reason:
+        return f"undefined ({reason})"
+    return text
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+    out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    out += ["| " + " | ".join(row) + " |" for row in rows]
+    return out + [""]
+
+
+#: Tables of the "Shortcut review required" section (D-22) and the order of the strata of D-26.
+SHORTCUT_FACTORS = (("scanner_id", "Scanner"), ("mag_class", "Magnification"))
+STRATA_ORDER = ("mag_class", "compression", "scanner_id", "site_id", "scan_year")
+SHORTCUT_THRESHOLD = 0.95
+EXPECTED_AUC_RANGE = "0.85–0.93"
+
+
+def _headline_lines(summary: Mapping[str, Any], analysis: Mapping[str, Any]) -> list[str]:
+    first = summary["metrics"]["roc_auc"]
+    n_units, n_repeats = len(first["unit_values"]), len(first["repeat_means"])
+    lines = [
+        "## Headline metrics",
+        "",
+        f"Mean over {n_units} CV units ({n_repeats} repeats). Interval: corrected repeated-CV t interval "
+        f"(method {first['ci_method']}, test/train ratio {first['ratio']:.3f}, correction factor "
+        f"{_num(first['correction_factor'])}); resampling unit: the CV unit (repeat, fold). Intervals are not clipped to [0, 1].",
+        "Brier is the mean of (p - y)^2 in [0, 1] (the two-class score is halved); a lower value means "
+        "probabilities closer to the outcomes. Brier is the headline calibration number and ECE is secondary.",
+        "",
+    ]
+    rows = []
+    for name in HEADLINE_METRICS:
+        block = summary["metrics"][name]
+        rows.append([
+            _METRIC_TITLES[name], _num(block["mean"]), _num(block["sd"]), _interval(block["ci95"]),
+            ", ".join(_num(v) for v in block["repeat_means"]),
+        ])
+    lines += _table(["Metric", "Mean", "SD", "Corrected 95 % CI", "Repeat means"], rows)
+    excluded = [
+        f"{_METRIC_TITLES[n]}: {summary['metrics'][n]['n_excluded']} unit(s) excluded "
+        f"({'; '.join(summary['metrics'][n]['excluded_reasons']) or 'undefined'})"
+        for n in HEADLINE_METRICS if summary["metrics"][n]["n_excluded"]
+    ]
+    if excluded:
+        lines += ["Units with an undefined metric are excluded from its mean, SD and interval: " + "; ".join(excluded) + ".", ""]
+    sd_rep = first["sd_repeat_means"]
+    lines += [f"SD of the repeat means (ROC-AUC): {_num(sd_rep)}.", ""]
+    return lines
+
+
+def _pooled_lines(summary: Mapping[str, Any], analysis: Mapping[str, Any]) -> list[str]:
+    pooled = summary["pooled_oof"]
+    repeats = sorted(pooled)
+    n_boot = analysis.get("n_boot")
+    size = f"B = {n_boot}" if n_boot is not None else "B not recorded"
+    seed = analysis.get("bootstrap_seed")
+    lines = [
+        "## Pooled out-of-fold predictions (secondary)",
+        "",
+        f"Each repeat pools every development slide once. Interval: percentile bootstrap, resampling unit: "
+        f"patient (cluster), class-stratified, {size}" + (f", seed {seed}." if seed is not None else "."),
+        "",
+    ]
+    if n_boot is not None and int(n_boot) != 10000:
+        lines += [f"The bootstrap size differs from the pre-registered B = 10000 ({n_boot}); this is a diagnostic run.", ""]
+    rows = []
+    for name in HEADLINE_METRICS:
+        cells = []
+        for rep in repeats:
+            block = pooled[rep][name]
+            cells.append(f"{_num(block['value'])} {_interval(block['ci95'])}")
+        rows.append([_METRIC_TITLES[name], *cells])
+    lines += _table(["Metric", *repeats], rows)
+    undefined = {
+        rep: {n: pooled[rep][n]["undefined_resamples"] for n in HEADLINE_METRICS if pooled[rep][n]["undefined_resamples"]}
+        for rep in repeats
+    }
+    if any(undefined.values()):
+        lines += ["Undefined bootstrap resamples: " + "; ".join(
+            f"{rep} " + ", ".join(f"{_METRIC_TITLES[n]} {k}" for n, k in counts.items())
+            for rep, counts in undefined.items() if counts
+        ) + ".", ""]
+    else:
+        lines += ["Undefined bootstrap resamples: 0 for every metric and repeat.", ""]
+    if any("note" in pooled[rep] for rep in repeats):
+        lines += ["Patient-level equals slide-level here (one slide per patient).", ""]
+    return lines
+
+
+def _calibration_lines(temperature: Mapping[str, Any] | None) -> list[str]:
+    lines = ["## Calibration (temperature scaling)", ""]
+    if temperature is None:
+        return lines + ["Calibration was not computed for this report.", ""]
+    after, insample, before = temperature["after_crossfit"], temperature["after_insample"], temperature["before"]
+    lines += [
+        f"One temperature T = {_num(temperature['temperature'])} (log T = {_num(temperature['log_t'])}, "
+        f"at_bound: {'yes' if temperature['at_bound'] else 'no'}) is fitted on the pooled out-of-fold logits "
+        f"({temperature['n_predictions']} predictions over {temperature['repeats']} repeats). "
+        f"T per repeat: " + ", ".join(f"{k} {_num(v)}" for k, v in sorted(temperature["per_repeat_t"].items())) + ".",
+        "",
+    ]
+    rows = []
+    for key, title in (("brier", "Brier (headline)"), ("ece_em5", "ECE (5 equal-mass bins)"),
+                       ("ece_ew10", "ECE (10 equal-width bins)"), ("nll", "NLL")):
+        rows.append([title, _num(before[key]), _num(after[key]), _num(insample[key])])
+    lines += _table(["Metric", "Before (T = 1)", "After, cross-fitted", f"After, {insample['label']}"], rows)
+    lines += [
+        f"The cross-fitted values scale fold k of a repeat with a T fitted on the other folds of that repeat "
+        f"({after['n_fits']} fits, {after['n_fits_at_bound']} at the bound), so no prediction is scaled by a T "
+        "that saw it. The in-sample values are labelled in-sample for T.",
+        f"Transfer note: {temperature['transfer_note']}.",
+        "",
+    ]
+    return lines
+
+
+def _probe_line(name: str, probe: Mapping[str, Any]) -> str:
+    if probe.get("balanced_accuracy") is None:
+        return f"{name}: undefined ({probe.get('reason') or probe.get('balanced_accuracy_reason') or 'no reason recorded'})."
+    p = probe.get("p_value")
+    p_text = _num(p) if p is not None else f"undefined ({probe.get('p_reason')})"
+    return (
+        f"{name}: {probe['n_levels']} levels over {probe['n_slides']} slides, balanced accuracy "
+        f"{_num(probe['balanced_accuracy'])} against chance {_num(probe['chance'])} (top-1 accuracy "
+        f"{_num(probe['top1_accuracy'])}, majority baseline {_num(probe['majority_baseline'])}); permutation p = "
+        f"{p_text} with {probe['n_permutations']} permutations; method {probe['method']}, PCA dimension "
+        f"{probe['pca_dim']}."
+    )
+
+
+def _strata_lines(strata: Mapping[str, Any], factors: Sequence[str]) -> list[str]:
+    lines: list[str] = []
+    for factor in factors:
+        block = strata.get(factor)
+        if not block or "rep_0" not in block:
+            continue
+        levels = block["rep_0"]
+        rows = []
+        for level in sorted(levels):
+            cell = levels[level]
+            rows.append([
+                level, str(cell["n"]), _num(cell["accuracy"]), _interval(cell["accuracy_ci95"]),
+                _reason(cell["roc_auc"], cell.get("roc_auc_reason")),
+            ])
+        title = f"{factor}" + (" (single level)" if block.get("single_level") else "")
+        lines += [f"Stratum {title}, repeat 0:", ""]
+        lines += _table(["Level", "n", "Accuracy", "Wilson 95 % CI", "ROC-AUC"], rows)
+    return lines
+
+
+def _bias_lines(bias: Mapping[str, Any] | None) -> list[str]:
+    lines = ["## Bias checks", ""]
+    if bias is None:
+        return lines + ["Bias checks were not computed for this report.", ""]
+    site, scanner = bias["site_probe"], bias["scanner_probe"]
+    lines += [_probe_line("Site probe", site), "", f"Interpretation: {site['interpretation']}", ""]
+    lines += [_probe_line("Scanner probe", scanner), ""]
+    baselines = bias["confounder_baselines"]
+    repeats = sorted({rep for f in baselines["factors"].values() for rep in f["pooled"]})
+    rows = []
+    for factor, entry in baselines["factors"].items():
+        rows.append([factor, *[_reason(entry["pooled"][r]["auc"], entry["pooled"][r].get("auc_reason")) if r in entry["pooled"] else "-" for r in repeats]])
+    lines += ["Confounder-only baselines: pooled out-of-fold ROC-AUC of the class from one acquisition factor alone.", ""]
+    lines += _table(["Factor", *repeats], rows)
+    site_ok = baselines.get("per_fold_site_auc_ok")
+    lines += [
+        "Per-fold site-only ROC-AUC is exactly 0.5 or undefined in every fold: " + ("yes" if site_ok else "not checked") + ".",
+    ]
+    flags = list(bias.get("flags") or baselines.get("flags") or [])
+    if flags:
+        lines += ["", "Flags (a pooled AUC above 0.60 is reported, never a pass/fail verdict on the model):", ""]
+        lines += [f"- {flag}" for flag in flags]
+    else:
+        lines += ["", f"Flags: no factor has a pooled AUC above {baselines['flag_threshold']:.2f}."]
+    lines += ["", "Strata of the out-of-fold predictions (repeat 0 here; every repeat is in the bias JSON):", ""]
+    lines += _strata_lines(bias["strata"], STRATA_ORDER)
+    return lines
+
+
+def _shortcut_lines(summary: Mapping[str, Any], bias: Mapping[str, Any] | None, class_names: Sequence[str]) -> list[str]:
+    mean = summary["metrics"]["roc_auc"]["mean"]
+    lines = [
+        "## Shortcut review required",
+        "",
+        f"The mean CV ROC-AUC ({_num(mean)}) is above {SHORTCUT_THRESHOLD:.2f}. Before this result is relied on, "
+        "check that the model does not read the scanner, the magnification or the site instead of the tissue.",
+        "",
+    ]
+    if bias is None:
+        return lines + ["The bias checks were not computed, so the review tables are unavailable.", ""]
+    strata = bias["strata"]
+    for factor, title in SHORTCUT_FACTORS:
+        block = strata.get(factor) or {}
+        counts, levels = block.get("class_counts") or {}, (block.get("rep_0") or {})
+        if not counts:
+            lines += [f"{title} x class: not available.", ""]
+            continue
+        rows = []
+        for level in sorted(counts):
+            cell = levels.get(level) or {}
+            rows.append([
+                level, *[str(counts[level].get(c, 0)) for c in class_names], str(cell.get("n", "-")),
+                _num(cell.get("accuracy")), _reason(cell.get("roc_auc"), cell.get("roc_auc_reason")),
+            ])
+        lines += [f"{title} x class (development slides; accuracy and ROC-AUC from repeat 0):", ""]
+        lines += _table([title, *class_names, "n scored", "Accuracy", "ROC-AUC"], rows)
+    site, scanner = bias["site_probe"], bias["scanner_probe"]
+    lines += [
+        "Probes: " + _probe_line("site", site) + " " + _probe_line("scanner", scanner),
+        "",
+        "Strata: see the bias section above for every stratum with Wilson intervals.",
+        "",
+    ]
+    return lines
+
+
+def _limitation_lines(summary: Mapping[str, Any], temperature: Mapping[str, Any] | None) -> list[str]:
+    best = summary.get("best_epoch_distribution")
+    stopped = summary.get("stopped_early_count")
+    epochs = (
+        f" Best epoch over the units: minimum {best['min']:g}, median {best['median']:g}, maximum {best['max']:g}"
+        + (f"; {stopped} unit(s) stopped early." if stopped is not None else ".")
+        if best else ""
+    )
+    return [
+        "## Limitations",
+        "",
+        "- TCGA-NSCLC is a research cohort, not a screening population.",
+        "- Only FFPE diagnostic slides are used.",
+        "- The encoder is an ImageNet ResNet-50, an engineering baseline and not a pathology foundation model.",
+        "- There is no external test set.",
+        "- Site and scanner effects may remain in the features (see the bias checks above).",
+        "- Attention weights are not an explanation of the prediction.",
+        "- The learning rate was chosen on V0 repeat 0, so that repeat's score is slightly optimistic.",
+        "- The temperature comes from the CV fold models and is applied to the refit model as an approximation.",
+        "- The model outputs LUAD or LUSC for any slide, including slides that are neither.",
+        "- The inner early-stopping split is patient-grouped within the outer-train sites, so early stopping sees "
+        "validation patients from training sites; this affects only the stopping epoch, not the outer-fold estimate."
+        + epochs,
+        "",
+    ]
+
+
 def render_report_md(
     summary: Mapping[str, Any],
     temperature: Mapping[str, Any] | None,
@@ -685,16 +932,20 @@ def render_report_md(
 
     ``honesty_level`` ``TRAINED-ON-REAL`` states the model-selection label; every other level is a synthetic
     fixture and the text starts with :data:`SYNTHETIC_BANNER` and never uses the model-selection wording (D-01).
-    The text carries aggregates only: no path, barcode, GDC id, internal id or patient key.
+    ``bias`` is ``{site_probe, scanner_probe, confounder_baselines, strata, flags}`` (or ``None``);
+    ``manifest["analysis"]`` (optional) carries the bootstrap size the analysis used. The text carries
+    aggregates only (no path, barcode, GDC id, internal id or patient key) and never compares models: there
+    is no comparison before Phase 9.
     """
     synthetic = honesty_level != "TRAINED-ON-REAL"
+    analysis = manifest.get("analysis") or {}
+    class_names = list(summary["class_counts"])
     lines: list[str] = []
     if synthetic:
         lines += [SYNTHETIC_BANNER, ""]
-    lines += ["# Baseline MIL cross-validation report", ""]
-    lines += [f"Honesty level: {honesty_level}.", ""]
+    lines += ["# Baseline MIL cross-validation report", "", f"Honesty level: {honesty_level}.", ""]
     if not synthetic:
-        lines += [f"These numbers are a {summary['label']}.", ""]
+        lines += [f"Every metric below is a {summary['label']}.", ""]
 
     counts = ", ".join(f"{name} {n}" for name, n in summary["class_counts"].items())
     lines += [
@@ -703,22 +954,28 @@ def render_report_md(
         f"Held-out test accessed {summary['test_access_count']} times.",
         "",
     ]
-
-    lines += ["## Headline metrics", ""]
-    first = summary["metrics"]["roc_auc"]
+    lines += _headline_lines(summary, analysis)
+    lines += _pooled_lines(summary, analysis)
+    lines += _calibration_lines(temperature)
+    lines += _bias_lines(bias)
     lines += [
-        f"Mean over {len(first['unit_values'])} units with the corrected repeated-CV interval "
-        f"(method {first['ci_method']}, test/train ratio {first['ratio']:.3f}; resampling unit: the CV unit).",
+        "## Context",
         "",
-        "| Metric | Mean | SD | Corrected 95 % CI | Repeat means |",
-        "|---|---|---|---|---|",
+        f"The expected ROC-AUC range of this kind of baseline is {EXPECTED_AUC_RANGE} (E: estimate from the "
+        "literature, DATASET §7.3). It is context only, not a target, and this report compares nothing.",
+        "",
     ]
-    for name in HEADLINE_METRICS:
-        block = summary["metrics"][name]
-        repeats = ", ".join(_num(v) for v in block["repeat_means"])
-        lines.append(
-            f"| {_METRIC_TITLES[name]} | {_num(block['mean'])} | {_num(block['sd'])} | "
-            f"{_interval(block['ci95'])} | {repeats} |"
-        )
-    lines.append("")
+    if lr_selection is not None:
+        chosen = lr_selection.get("chosen_lr")
+        lines += [
+            "## Learning rate",
+            "",
+            "lr chosen on V0 repeat 0; its CV score is slightly optimistic."
+            + (f" Chosen learning rate: {chosen:g}." if isinstance(chosen, (int, float)) and not isinstance(chosen, bool) else ""),
+            "",
+        ]
+    mean_auc = summary["metrics"]["roc_auc"]["mean"]
+    if mean_auc is not None and mean_auc > SHORTCUT_THRESHOLD:
+        lines += _shortcut_lines(summary, bias, class_names)
+    lines += _limitation_lines(summary, temperature)
     return "\n".join(lines)

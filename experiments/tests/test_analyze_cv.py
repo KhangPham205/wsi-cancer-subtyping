@@ -162,6 +162,15 @@ def test_analyze_cv_writes_bias_files(tmp_path, capsys):
     for stratum in ("mag_class", "compression", "site_id"):
         assert {"rep_0", "rep_1"} <= set(strata[stratum])
     assert set(strata["site_id"]["rep_0"]) <= {f"S{i:02d}" for i in range(6)}
+    counts = strata["scanner_id"]["class_counts"]  # the tables of a shortcut review: dev slides per scanner and class
+    assert set(counts) == {"SCN-A", "SCN-B", "SCN-C"}
+    assert sum(sum(per_class.values()) for per_class in counts.values()) == len(world.dev_ids)
+
+    report = (run_dir / "REPORT.md").read_text(encoding="utf-8")
+    assert "## Bias checks" in report and "Site probe:" in report and "Stratum site_id" in report
+    manifest = read_json(run_dir / "run_manifest.json")
+    assert manifest["analysis"] == {"n_boot": 100, "bootstrap_seed": 1337, "probe_permutations": 10}
+    assert "B = 100" in report and "diagnostic run" in report  # a reduced bootstrap is never presented as pre-registered
 
     # no raw patient id of the fixture CSV, and no timing, in any written file
     raw = "".join(p.read_text(encoding="utf-8") for p in written_files(run_dir))

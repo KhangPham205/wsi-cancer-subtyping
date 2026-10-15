@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import sys
 
@@ -15,18 +16,28 @@ import pytest
 from scipy.special import softmax
 from scipy.stats import t as t_dist
 
+from wsi_ai.evaluation.bias import (
+    confounder_baselines,
+    scanner_probe,
+    site_probe,
+    stratified_metrics,
+)
 from wsi_ai.evaluation.cv_analysis import (
     CI_METHOD,
     HEADLINE_METRICS,
     MODEL_SELECTION_LABEL,
     OOF_KEYS,
+    SYNTHETIC_BANNER,
+    TEMPERATURE_TRANSFER_NOTE,
     cv_test_train_ratio,
     fit_and_crossfit_temperature,
     load_oof,
     pooled_oof_metrics,
+    render_report_md,
     summarize_cv,
     unit_metrics,
 )
+from wsi_ai.privacy import PATIENT_KEY, scan_public_payload
 from wsi_ai.tasks.labels import patient_key
 
 CLASS_NAMES = ["LUAD", "LUSC"]
@@ -476,3 +487,132 @@ def test_scan_run_dir_ignores_empty_ids_and_rejects_missing_dir(tmp_path):
     broken = tmp_path / "run" / "broken.json"
     broken.write_text("{not json " + BARCODE, encoding="utf-8")
     assert [h["kind"] for h in scan_run_dir(root)["identifier_hits"]] == ["TCGA_BARCODE"]
+
+
+# ---------------------------------------------------------------------------
+# 07-15: REPORT.md wording, labels and the torch-free import list
+# ---------------------------------------------------------------------------
+
+REPORT_ANALYSIS = {"n_boot": 10000, "bootstrap_seed": 1337, "probe_permutations": 10}
+
+
+def _report_inputs(*, n_boot: int = 50):
+    """Summary, temperature and bias JSON built from synthetic OOF rows through the production functions."""
+    from types import SimpleNamespace
+
+    rows = _oof_rows()
+    summary = summarize_cv(
+        rows, class_names=CLASS_NAMES, ratio=0.25, label=MODEL_SELECTION_LABEL,
+        unit_reports=[{"best_epoch": 10 + i, "stopped_early": i % 4 == 0} for i in range(15)],
+        n_boot=n_boot,
+    )
+    temperature, _ = fit_and_crossfit_temperature(rows)
+    rng = np.random.default_rng(5)
+    slides = [f"slide_{i:016x}" for i in range(N_SLIDES)]
+    metadata = {
+        sid: {
+            "site_id": f"site{i % 4}", "mpp_x": 0.25, "mag_class": "20x" if i % 5 == 0 else "40x",
+            "scanner_id": f"SCN-{i % 3}", "compression": "JPEG", "scan_year": 2010 + i % 3, "missing": {},
+        }
+        for i, sid in enumerate(slides)
+    }
+    features = {sid: rng.normal(size=8) + (i % 4) for i, sid in enumerate(slides)}
+    keys = {sid: patient_key("tcga_nsclc_luad_lusc_v1", f"patient-{i}") for i, sid in enumerate(slides)}
+    labels = {sid: i % 2 for i, sid in enumerate(slides)}
+    folds = []
+    for repeat in range(2):
+        for fold in range(3):
+            val = [s for i, s in enumerate(slides) if metadata[s]["site_id"] == f"site{fold}" or (fold == 2 and i % 4 == 3)]
+            val_sites = {metadata[s]["site_id"] for s in val}
+            train = [s for s in slides if metadata[s]["site_id"] not in val_sites]
+            folds.append(SimpleNamespace(repeat=repeat, fold=fold, train=train[:-2], inner_val=train[-2:], val=val))
+    baselines = confounder_baselines(folds, metadata, labels)
+    strata_rows = [{**r, "probabilities": [r["probabilities"]["LUAD"], r["probabilities"]["LUSC"]]} for r in rows]
+    strata = stratified_metrics(strata_rows, metadata)
+    for stratum, block in strata.items():
+        counts: dict[str, dict[str, int]] = {}
+        for sid in slides:
+            level = str(metadata[sid][stratum])
+            counts.setdefault(level, {"LUAD": 0, "LUSC": 0})[CLASS_NAMES[labels[sid]]] += 1
+        block["class_counts"] = counts
+    bias = {
+        "site_probe": site_probe(metadata, features, keys, n_permutations=5),
+        "scanner_probe": scanner_probe(metadata, features, keys, n_permutations=5),
+        "confounder_baselines": baselines,
+        "strata": strata,
+        "flags": list(baselines["flags"]),
+    }
+    return summary, temperature, bias
+
+
+def _report(honesty: str, *, mean_auc: float | None = None, lr_selection=None) -> str:
+    summary, temperature, bias = _report_inputs()
+    if honesty == "SYNTHETIC-TESTED":
+        summary["label"] = SYNTHETIC_BANNER
+    if mean_auc is not None:
+        summary["metrics"]["roc_auc"]["mean"] = mean_auc
+    return render_report_md(
+        summary, temperature, bias, {"analysis": REPORT_ANALYSIS, "test_access_count": 0},
+        honesty_level=honesty, lr_selection=lr_selection,
+    )
+
+
+def test_summary_label_and_synthetic_banner():
+    synthetic = _report("SYNTHETIC-TESTED")
+    assert synthetic.splitlines()[0] == SYNTHETIC_BANNER == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+    assert "model-selection estimate" not in synthetic
+    assert "Honesty level: SYNTHETIC-TESTED" in synthetic
+
+    real = _report("TRAINED-ON-REAL", lr_selection={"chosen_lr": 1e-4})
+    assert not real.startswith(SYNTHETIC_BANNER) and SYNTHETIC_BANNER not in real
+    assert MODEL_SELECTION_LABEL == "model-selection estimate (site-preserved 5×3 CV on the development set)"
+    assert MODEL_SELECTION_LABEL in real
+    assert f"{N_SLIDES} patients, {N_SLIDES} slides" in real  # n patients and n slides
+    assert CI_METHOD in real and "resampling unit" in real
+    assert "Held-out test accessed 0 times" in real
+    assert "Brier" in real and "(p - y)^2" in real  # headline calibration number and its convention (C-09)
+    assert "at_bound" in real and TEMPERATURE_TRANSFER_NOTE in real
+    assert "after, cross-fitted" in real.lower() and "in-sample for T" in real
+    summary, temperature, bias = _report_inputs()
+    assert bias["site_probe"]["interpretation"] in real  # printed as the module returned it (D-24)
+    assert "Confounder-only baselines" in real and "Stratum mag_class" in real
+    assert "0.85" in real and "(E:" in real and "DATASET §7.3" in real
+    assert "patient-grouped" in real and "lr chosen on V0 repeat 0; its CV score is slightly optimistic" in real
+    assert "Shortcut review required" not in real  # synthetic AUCs stay below 0.95
+    for text in (synthetic, real):
+        assert not re.search(r"\bbetter\b|outperform", text, re.IGNORECASE)
+        assert text.endswith("\n")
+
+
+def test_report_md_shortcut_section_strictly_above_095():
+    assert "Shortcut review required" not in _report("TRAINED-ON-REAL", mean_auc=0.95)
+    above = _report("TRAINED-ON-REAL", mean_auc=0.9501)
+    assert "## Shortcut review required" in above
+    assert "Scanner x class" in above and "Magnification x class" in above
+    assert "Probes: " in above and "Strata: " in above
+    synthetic = _report("SYNTHETIC-TESTED", mean_auc=0.99)
+    assert "## Shortcut review required" in synthetic and "model-selection estimate" not in synthetic
+
+
+def test_report_md_has_no_paths_or_ids():
+    for honesty in ("TRAINED-ON-REAL", "SYNTHETIC-TESTED"):
+        text = _report(honesty, mean_auc=0.97, lr_selection={"chosen_lr": 1e-4})
+        assert scan_public_payload(text, forbid_internal_ids=True) == []
+        assert PATIENT_KEY.search(text) is None
+        assert "slide_" not in text and "pat_" not in text
+
+
+def test_modules_import_without_torch():
+    modules = [
+        "wsi_ai.evaluation.cv_analysis", "wsi_ai.evaluation.bias", "wsi_ai.evaluation.protocol",
+        "wsi_ai.tasks.cv_freeze", "wsi_ai.datasets.cohort_batch", "wsi_ai.models.model_card",
+        "wsi_ai.inference.results",
+    ]
+    code = (
+        "import importlib, sys\n"
+        f"for name in {modules!r}:\n"
+        "    importlib.import_module(name)\n"
+        "assert 'torch' not in sys.modules, 'torch imported'\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

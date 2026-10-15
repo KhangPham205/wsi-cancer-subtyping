@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai.evaluation.bias import (
+    MISSING_LEVEL,
     confounder_baselines,
     load_acquisition_metadata,
     mean_pooled_features,
@@ -315,7 +316,16 @@ def compute_bias(
     out["confounder_baselines"] = baselines
     # the OOF rows carry probabilities as {class: p}; the strata read them as a list in class order
     rows = [{**r, "probabilities": [r["probabilities"][c] for c in class_names]} for r in oof]
-    out["strata"] = stratified_metrics(rows, metadata)
+    strata = stratified_metrics(rows, metadata)
+    for stratum, block in strata.items():  # class counts per level: the tables of a shortcut review (D-22)
+        counts: dict[str, dict[str, int]] = {}
+        for sid in inputs.dev_ids:
+            value = metadata[sid].get(stratum)
+            level = MISSING_LEVEL if value is None else str(value)
+            per_class = counts.setdefault(level, {name: 0 for name in class_names})
+            per_class[class_names[labels[sid]]] += 1
+        block["class_counts"] = counts
+    out["strata"] = strata
     out["flags"] = list(baselines["flags"])
     return out
 
@@ -372,8 +382,13 @@ def _run(args: argparse.Namespace) -> int:
         _write_json(path, payload)
         written.append(path)
 
+    analysis = {  # recorded in the manifest so that the report can state the sizes the analysis used
+        "n_boot": int(args.n_boot),
+        "bootstrap_seed": 1337,
+        "probe_permutations": int(args.probe_permutations),
+    }
     report = _checked_report(
-        render_report_md(summary, temperature, bias, manifest, honesty_level=honesty)
+        render_report_md(summary, temperature, bias, {**manifest, "analysis": analysis}, honesty_level=honesty)
     )
     report_path = run_dir / "REPORT.md"
     _atomic_write_text(report_path, report)
@@ -386,7 +401,7 @@ def _run(args: argparse.Namespace) -> int:
     scan = scan_run_dir(
         run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
     )
-    update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]))
+    update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]), analysis=analysis)
     if not scan["clean"]:
         message = "The run directory holds test ids or TCGA identifiers."
         raise CliError(
