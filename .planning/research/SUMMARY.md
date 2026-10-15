@@ -255,7 +255,8 @@ register left open.
 |---|---|
 | GDC pool (DR46) | 1,053 DX slides / 956 patients, 823.7 GB (M) |
 | v1 subset | 150 patients, 28 institutions, ≈127 GB raw, ≈145 GB with features (M, simulated selection) |
-| Patches / slide at 0.5 mpp, 256 px | ≈10k mean, up to 30k (E; the pilot replaces this) |
+| Patches / slide at 0.5 mpp, 256 px | mean 8712.3, median 6643, p90 14054, max 24100 (M, Phase 7 pilot, 10 dev slides; `experiments/benchmarks/tcga_resnet_pilot.json`) |
+| resnet rate with slide reads (Phase 7 pilot) | median 171.74 patches/s, min 69.11 patches/s; median read_wait_share 0.680832; adopted num_workers 4 (worker trial on the 2 slowest slides: median 73.35 → 130.96 patches/s, gain 0.785412, an upper bound because the slide bytes were in the OS page cache); projected full-cohort time 1.39 h at the adopted rate (2.48 h at the pilot's 2 workers); peak RSS ≤ 1710944256 B, peak VRAM ≤ 294634496 B (M, Phase 7 pilot, 10 dev slides) |
 | Extraction rate (GPU-only) | resnet 529 p/s; ConvNeXtV2-T 256; Swin-T 367; dual 140–154; triple 117 p/s; peak ≤ 1.25 GiB (M) |
 | Cohort extraction, triple pass | ≈3.6 h at 10k patches/slide (E) |
 | Qwen2.5-7B Q4 decode | 5–7 tok/s with partial offload (E); report ≈1.5–2 min; follow-up ≈1 min (E) |
