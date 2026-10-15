@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-01-PLAN.md
-last_updated: "2026-10-15T15:55:32.932Z"
+stopped_at: Completed 07-15-PLAN.md
+last_updated: "2026-10-15T16:19:20.214Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: a055e9079080f76dd590a2eafd550c87d4dab29a
+state_head: 0b429b4060856ab64ccabed2a2c5ab496389e221
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 58
+  completed_plans: 59
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 16 of 23
+Plan: 17 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -114,6 +114,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P13 | 28 min | 3 tasks | 5 files |
 | Phase 07 P14 | 17 min | 3 tasks | 2 files |
 | Phase 07 P01 | 2h 16m | 3 tasks | 0 files |
+| Phase 07 P15 | 25 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -217,6 +218,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-13: run_cv holds the held-out lock read-only by test_set_sha256 (legacy split-sha lock exit 3, count != 0 exit 4); synthetic provenance selectors match encoder id + patch signature only; --check-protocol is structural, mode-specific v1/v2 requirement lives in --preflight and the run — XR-01 lock key independence; synthetic caches carry placeholder identities; keep the check usable before and after pilot G
 - [Phase 07]: 07-14: adopted num_workers 4 for the full extraction (worker trial gain 0.785412, RSS under 3 GiB); projection 1.39 h at 4 workers (upper bound, 2 J2K slides, page-cached), 2.48 h at 2 workers
 - [Phase 07]: 07-01: full 150-slide prepare ran clean (150 ok, 0 failed, 7656.9 s, 4 workers); approve-run-only reply honoured, no replacement loop needed, cohort yaml and checksums unchanged — Registry cohort_extractions_v1.json written with final dataset sha; ready for split freeze
+- [Phase 07]: 07-15: analyze_cv loads the run's config byte copy against the recorded original path, re-verifies split and registry shas twice (exit 3), and records bootstrap size in run_manifest.analysis (summary.json key set stays pinned) — A reduced bootstrap must never read as pre-registered; D-20 summary shape is test-pinned
 
 ### Pending Todos
 
@@ -255,9 +257,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-01-PLAN.md
+**Stopped at:** Completed 07-15-PLAN.md
 
-Last session: 2026-10-15T15:55:32.843Z
+Last session: 2026-10-15T16:19:20.116Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
