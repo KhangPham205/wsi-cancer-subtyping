@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-17-PLAN.md
-last_updated: "2026-10-15T18:03:35.494Z"
+stopped_at: Completed 07-18-PLAN.md
+last_updated: "2026-10-15T18:35:19.943Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 7030b3e292afdd36ae2f495d83ae5f442e624322
+state_head: 4c02701f4f9c50089bebf4233ca62764b6e1210a
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 61
+  completed_plans: 62
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 19 of 23
+Plan: 20 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -117,6 +117,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P15 | 25 min | 3 tasks | 5 files |
 | Phase 07 P02 | 24 min | 3 tasks | 3 files |
 | Phase 07 P17 | 45min | 3 tasks | 5 files |
+| Phase 07 P18 | 28 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -223,6 +224,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-15: analyze_cv loads the run's config byte copy against the recorded original path, re-verifies split and registry shas twice (exit 3), and records bootstrap size in run_manifest.analysis (summary.json key set stays pinned) — A reduced bootstrap must never read as pre-registered; D-20 summary shape is test-pinned
 - [Phase 07]: 07-02: eval_protocol v1 frozen and committed with user approval (approve-executor-commits); cv_split_v1 frozen and verified; split sha f3f3b5dd45e0 pinned in tcga_nsclc_v0_cv.yaml; held-out lock key test_set_sha256 809bb4c70f2f — One-way pre-registration (D-11, D-12, D-13); pilot G itself is left to 07-17/07-21
 - [Phase 07]: 07-17: pilot fold AUC comes from unit_metrics over OOF rows (unit reports hold macro_auroc only); pilot_g.json arms carry fold ids; --record-pilot-g exits 3 for sha/amendment/rule mismatches and 2 for state problems; the analysis runs in process only for complete CV runs — keeps pilot and CV fold AUCs on one definition; complete runs leave every D-17 file
+- [Phase 07]: 07-18: a synthetic cohort cannot produce a trained-provenance checkpoint, so register_model tests use a trained-provenance COPY of the refit checkpoint; runs recorded SYNTHETIC-TESTED need --allow-synthetic — Honesty (R-29): a TRAINED-ON-REAL card must never describe a synthetic-cohort run
+- [Phase 07]: 07-18: shortcut rule is strict (CV mean ROC-AUC > 0.95 needs --shortcut-review-note, exit 8) and reads cv/summary.json; register_model exits are 0/2/3/7/8 only — D-22/D-31
 
 ### Pending Todos
 
@@ -261,9 +264,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-17-PLAN.md
+**Stopped at:** Completed 07-18-PLAN.md
 
-Last session: 2026-10-15T18:03:35.396Z
+Last session: 2026-10-15T18:35:19.846Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
