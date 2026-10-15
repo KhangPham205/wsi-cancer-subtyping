@@ -19,8 +19,10 @@ import numpy as np
 import pytest
 import wsi_ai
 import yaml
+from fixtures.committed_artifact_shapes import PHASE7_PILOT
 from wsi_ai.datasets import cohort_batch
 from wsi_ai.evaluation.cv_analysis import scan_run_dir
+from wsi_ai.privacy import PrivacyLeakError, artifact_ref
 from wsi_ai.runtime.device import ResolvedDevice
 from wsi_ai.runtime.paths import assert_no_absolute_paths
 from wsi_ai.slide_identity import compute_slide_id
@@ -468,3 +470,169 @@ def test_prepare_run_manifest_and_scan(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(prepare_features, "scan_run_dir", lambda *_a, **_k: {"clean": False, "identifier_hits": [1]})
     code, _, err = run_main(capsys, base_args(world))
     assert code == 4 and json.loads(err.strip().splitlines()[-1])["error"] == "run_dir_scan"
+
+
+# --------------------------------------------------------------------------- task 3
+def pilot_world(tmp_path: Path) -> tuple[dict, Path]:
+    """Ten dev slides (5 per class, distinct sites) and a synthetic ``slides_qc.csv`` with one 20x and one J2K per class."""
+    specs = [
+        {"name": f"p{i}", "cls": "neg" if i < 5 else "pos", "split": "train" if i % 2 == 0 else "val", "site": f"S{i:02d}"}
+        for i in range(10)
+    ]
+    world = make_world(tmp_path, specs)
+    world["report"] = tmp_path / "pilot" / "prepare_report.json"
+    lines = ["patient_id,slide_id,class_label,split,site_id,mpp_x,mag_class,compression,est_tissue_patches,qc_status"]
+    for i, (spec, slide_id) in enumerate(zip(specs, world["ids"], strict=True)):
+        mag = "20x" if i in (1, 6) else "40x"
+        compression = "J2K" if i in (2, 7) else "JPEG"
+        lines.append(f"PAT{i:03d},{slide_id},{spec['cls']},{spec['split']},{spec['site']},0.5,{mag},{compression},100,pass")
+    qc = tmp_path / "slides_qc.csv"
+    qc.write_text("\n".join(lines) + "\n")
+    return world, qc
+
+
+def key_tree(value, *, key=None):
+    if isinstance(value, dict) and key != "num_workers_trial":
+        return {k: key_tree(v, key=k) for k, v in value.items()}
+    return None
+
+
+def run_pilot(world: dict, qc: Path, capsys, *extra: str) -> tuple[int, Path]:
+    bench = world["tmp"] / "bench.json"
+    code, _, err = run_main(capsys, base_args(world, "--pilot", "10", "--qc-csv", str(qc),
+                                              "--benchmark-out", str(bench), *extra))
+    assert code == 0, err[-2000:]
+    return code, bench
+
+
+def test_pilot_benchmark_json_public(tmp_path, capsys):
+    world, qc = pilot_world(tmp_path)
+    _, bench_path = run_pilot(world, qc, capsys)
+    bench = json.loads(bench_path.read_text())
+
+    cohort_batch.assert_public_json(bench)  # = privacy.assert_committed_json_clean
+    assert key_tree(bench) == key_tree(PHASE7_PILOT)
+    assert list(bench["rows"]) == [f"pilot_{n:02d}" for n in range(1, 11)]
+    assert bench["honesty_level"] == "SYNTHETIC-TESTED" and bench["schema"] == "bench-tcga-prepare/1.0"
+    assert bench["num_workers_trial"] is None and bench["adopted_num_workers"] == 0
+    assert {"error", "patient_key", "slide_id"}.isdisjoint(bench["rows"]["pilot_01"])
+    text = bench_path.read_text()
+    assert ".tif" not in text and str(tmp_path) not in text
+    for slide_id in world["ids"]:
+        assert slide_id not in text
+    # mag / compression come from the qc csv, the role order is class order
+    assert [r["mag_class"] for r in bench["rows"].values()].count("20x") == 2
+    assert [r["compression"] for r in bench["rows"].values()].count("J2K") == 2
+
+    report_bytes = world["report"].read_bytes()
+    assert bench["sources"] == [artifact_ref(
+        "tcga_nsclc_prepare_resnet_pilot_v1_prepare_report", hashlib.sha256(report_bytes).hexdigest())]
+    report = json.loads(report_bytes)
+    assert [r["pilot_role"] for r in report["slides"]] == [f"pilot_{n:02d}" for n in range(1, 11)]
+    assert {r["partition"] for r in report["slides"]} == {"dev"} and report["partition"] == "dev"
+    assert set(bench["host"]) == set(PHASE7_PILOT["host"]) and set(bench["software"]) == set(PHASE7_PILOT["software"])
+    assert set(bench["gpu_idle_snapshot"]) == set(PHASE7_PILOT["gpu_idle_snapshot"])
+
+    for leak in ({"slide_id": "slide_0123456789abcdef"}, {"patient_key": "pat_0123456789abcdef"}):
+        bad = json.loads(text)
+        bad["rows"]["pilot_01"].update(leak)
+        with pytest.raises(PrivacyLeakError):
+            cohort_batch.assert_public_json(bad)
+
+
+def test_benchmark_out_refuses_committed_dir_for_synthetic(tmp_path, capsys):
+    world, qc = pilot_world(tmp_path)
+    target = REPO / "experiments" / "benchmarks" / "x_synthetic_refused.json"
+    code, _, err = run_main(capsys, base_args(world, "--pilot", "10", "--qc-csv", str(qc),
+                                              "--benchmark-out", "experiments/benchmarks/x_synthetic_refused.json"))
+    assert code == 2 and json.loads(err.strip().splitlines()[-1])["error"] == "benchmark_out"
+    assert not target.exists() and not world["processed"].exists()  # refused before any work
+
+    code, _, err = run_main(capsys, base_args(world, "--benchmark-out", str(tmp_path / "b.json")))  # no --pilot
+    assert code == 2 and json.loads(err.strip().splitlines()[-1])["error"] == "benchmark_out"
+    code, _, err = run_main(capsys, base_args(world, "--pilot", "10", "--qc-csv", str(qc),
+                                              "--benchmark-out", str(tmp_path / "b.json"), report=False))  # no --report
+    assert code == 2 and not (tmp_path / "b.json").exists()
+    code, _, err = run_main(capsys, base_args(world, "--pilot", "10", "--partition", "test", "--qc-csv", str(qc)))
+    assert code == 2
+
+
+def test_worker_trial_rewrites_benchmark(tmp_path, capsys):
+    world, qc = pilot_world(tmp_path)
+    _, bench_path = run_pilot(world, qc, capsys)
+    pilot_report = world["report"]
+    report_bytes, before = pilot_report.read_bytes(), json.loads(bench_path.read_text())
+
+    trial_dir = tmp_path / "trial"
+    trial_args = ["--num-workers", "2", "--worker-trial-of", str(pilot_report), "--benchmark-out", str(bench_path),
+                  "--qc-csv", str(qc)]
+    # the default processed dir would hit the pilot caches: refused
+    code, _, err = run_main(capsys, base_args(world, *trial_args, report=False))
+    assert code == 2 and json.loads(err.strip().splitlines()[-1])["error"] == "worker_trial"
+    assert json.loads(bench_path.read_text()) == before
+
+    code, out, err = run_main(capsys, base_args(world, *trial_args, "--processed-dir", str(trial_dir), report=False))
+    assert code == 0, err[-2000:]
+    assert pilot_report.read_bytes() == report_bytes  # the pilot report is never touched
+    after = json.loads(bench_path.read_text())
+    trial = after["num_workers_trial"]
+    assert {"num_workers", "roles", "median_pps_gain", "peak_rss_bytes_max", "adopted", "note"} <= set(trial)
+    assert len(trial["roles"]) == 2 and set(trial["roles"]) <= set(after["rows"])
+    assert "page cache" in trial["note"] and isinstance(trial["adopted"], bool)
+    assert after["adopted_num_workers"] == trial["num_workers"] in (0, 2)
+    assert after["rows"] == before["rows"] and after["sources"] == before["sources"]
+    assert after["host"] == before["host"] and after["measured_at"] == before["measured_at"]
+    cohort_batch.assert_public_json(after)
+    assert key_tree(after) == key_tree(PHASE7_PILOT)
+    assert ".tif" not in bench_path.read_text() and "worker trial" in out.lower()
+    assert trial_dir.is_dir()  # the trial caches live under the explicit dir (deleted by the operator, D-08)
+
+
+def test_extractions_out_written_only_when_all_ok(tmp_path, capsys):
+    specs = [
+        {"name": "c", "cls": "neg", "split": "test"}, {"name": "a", "cls": "pos", "split": "train"},
+        {"name": "b", "cls": "neg", "split": "val"},
+    ]
+    world = make_world(tmp_path, specs)
+    out = tmp_path / "splits" / "synthetic_prep" / "cohort_extractions_v1.json"
+    args = base_args(world, "--extractions-out", str(out))
+
+    code, _, err = run_main(capsys, args)
+    assert code == 0, err[-2000:]
+    sidecar = out.with_name(out.name + ".sha256")
+    raw = out.read_bytes()
+    assert sidecar.read_text() == f"{hashlib.sha256(raw).hexdigest()}  {out.name}\n"
+    registry = json.loads(raw)
+    assert registry["schema"] == "cohort-extractions/1.0" and registry["task_id"] == "synthetic_prep"
+    assert registry["prepare_report_sha256"] == hashlib.sha256(world["report"].read_bytes()).hexdigest()
+    ids = [s["slide_id"] for s in registry["slides"]]
+    assert ids == sorted(world["ids"]) and len(ids) == 3
+    partition = {s["slide_id"]: s["partition"] for s in registry["slides"]}
+    assert partition[world["ids"][0]] == "test" and partition[world["ids"][1]] == partition[world["ids"][2]] == "dev"
+    assert all(set(s) == {"slide_id", "partition", "extraction_id", "patch_count", "feature_id"} for s in registry["slides"])
+    assert b".tif" not in raw and b"num_workers" not in raw and b"batch_size" not in raw
+
+    code, _, err = run_main(capsys, args)  # identical rerun: no-op, same bytes
+    assert code == 0, err[-2000:]
+    assert out.read_bytes() == raw
+
+    tampered = json.loads(raw)
+    tampered["dataset_sha256"] = "0" * 64
+    out.write_text(json.dumps(tampered, indent=2, sort_keys=True) + "\n")
+    changed = out.read_bytes()
+    code, _, err = run_main(capsys, args)  # different pins: exit 3, file untouched
+    assert code == 3 and json.loads(err.strip().splitlines()[-1])["error"] == "extractions_conflict"
+    assert out.read_bytes() == changed
+
+    # a failing slide: exit 1 and no registry
+    (world["raw"] / "a.tif").unlink()
+    other = tmp_path / "splits" / "synthetic_prep" / "other_extractions.json"
+    code, _, _ = run_main(capsys, base_args(world, "--extractions-out", str(other)))
+    assert code == 1 and not other.exists() and not other.with_name(other.name + ".sha256").exists()
+
+    # usage errors (exit 2): a partition other than all, a selection, no report
+    for extra in (["--partition", "dev"], ["--limit", "2"], ["--pilot", "10"]):
+        code, _, err = run_main(capsys, base_args(world, *extra, "--extractions-out", str(other)))
+        assert code == 2 and not other.exists()
+    code, _, _ = run_main(capsys, base_args(world, "--extractions-out", str(other), report=False))
+    assert code == 2 and not other.exists()
