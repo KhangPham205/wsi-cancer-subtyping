@@ -30,6 +30,12 @@ export const PHASE7_UI_STRINGS = {
   calibratedTag: "temperature-calibrated",
   uncalibratedTag: "uncalibrated softmax",
   rawSoftmaxSummary: "Raw softmax",
+  cvLabel: "CV ROC-AUC",
+  ciLabel: "95 % CI",
+  ciUnavailable: "CI n/a",
+  selectionEstimate: "model-selection estimate",
+  heldOutNotEvaluated: "Held-out test: not yet evaluated",
+  heldOutEvaluated: "Held-out test: evaluated",
 } as const;
 
 /**
@@ -270,6 +276,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
                     Synthetic test fixture — not a trained classifier; outputs are meaningless.
                   </p>
                 )}
+                {selectedModel && <ModelCardLine model={selectedModel} />}
                 {activeInferenceJob ? (
                   <JobProgress job={activeInferenceJob} label="Inference running" testId="analysis-inference-running" />
                 ) : (
@@ -296,7 +303,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
                 </ul>
               </details>
             )}
-            {result && <PredictionView result={result} />}
+            {result && <PredictionView result={result} model={selectedModel} />}
           </section>
 
           {failedJob && (
@@ -350,7 +357,35 @@ function ProbabilityList({ result, probabilities }: { result: InferenceResult; p
   );
 }
 
-function PredictionView({ result }: { result: InferenceResult }) {
+/** Honest one-line model card: what the model is, how it was estimated, and that no held-out test exists yet (D-34). */
+function ModelCardLine({ model }: { model: ModelInfo }) {
+  if (!model.honesty_level) return null;
+  const cv = model.cv_estimate;
+  const ci = cv?.ci95 ?? null;
+  const heldOut =
+    model.held_out_test_status === "evaluated"
+      ? PHASE7_UI_STRINGS.heldOutEvaluated
+      : PHASE7_UI_STRINGS.heldOutNotEvaluated;
+  return (
+    <p className="processing-stat muted" data-testid="analysis-model-card-line">
+      {model.honesty_level}
+      {cv && (
+        <>
+          {" · "}
+          {PHASE7_UI_STRINGS.cvLabel} {cv.mean.toFixed(3)} (
+          {ci
+            ? `${PHASE7_UI_STRINGS.ciLabel} ${ci[0].toFixed(3)}–${ci[1].toFixed(3)}`
+            : PHASE7_UI_STRINGS.ciUnavailable}
+          ), {PHASE7_UI_STRINGS.selectionEstimate}
+        </>
+      )}
+      {" · "}
+      <span data-testid="analysis-held-out-status">{heldOut}</span>
+    </p>
+  );
+}
+
+function PredictionView({ result, model }: { result: InferenceResult; model: ModelInfo | null }) {
   // Calibrated-ness is decided only by modelConfidence() (R-30), never by ad-hoc field checks here.
   const { calibrated } = modelConfidence(result);
   return (
@@ -405,6 +440,11 @@ function PredictionView({ result }: { result: InferenceResult }) {
           <code>{result.feature_cache_id}</code> {result.feature_cache_hit ? "(cached)" : "(extracted)"}
         </dd>
       </dl>
+      {model?.scope_statement && (
+        <p className="muted analysis-scope" data-testid="analysis-scope-statement">
+          {model.scope_statement}
+        </p>
+      )}
       <p className="muted analysis-disclaimer">{result.disclaimer}</p>
     </div>
   );

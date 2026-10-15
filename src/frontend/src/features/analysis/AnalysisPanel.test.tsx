@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AnalysisPanel } from "./AnalysisPanel";
+import { AnalysisPanel, PHASE7_UI_STRINGS } from "./AnalysisPanel";
 import { modelConfidence } from "../../services/api";
 import type { AnalysisStatusResponse, InferenceResult, JobInfo, ModelInfo } from "../../services/api";
 
@@ -57,6 +57,11 @@ function job(overrides: Partial<JobInfo>): JobInfo {
     ...overrides,
   };
 }
+
+const SCOPE_STATEMENT =
+  "This model only distinguishes LUAD from LUSC on H&E diagnostic slides. It will output one of these two for " +
+  "any slide, including normal lung, other tumour types, metastases or non-lung tissue.";
+const FORBIDDEN_WORDING = /severity|diagnos|detect/i;
 
 const RESULT_DISCLAIMER = "Research software output. Not a clinical diagnosis.";
 
@@ -210,5 +215,58 @@ describe("AnalysisPanel", () => {
     expect(screen.getByTestId("analysis-confidence-uncalibrated")).toHaveTextContent("uncalibrated softmax");
     expect(screen.queryByTestId("analysis-confidence-calibrated")).not.toBeInTheDocument();
     expect(screen.getByText("75.0%")).toBeInTheDocument();
+  });
+  it("shows temperature-calibrated model confidence, scope and held-out-not-evaluated line", async () => {
+    const result = makeResult({
+      calibrated_class_probabilities: { alpha: 0.4, beta: 0.6 },
+      calibration: { method: "temperature_scaling", temperature: 1.8, source: "cv_oof" },
+    });
+    mockFetch(() =>
+      predictionStatus(result, {
+        variant: "V0",
+        honesty_level: "TRAINED-ON-REAL",
+        held_out_test_status: "not_yet_evaluated",
+        cv_estimate: { metric: "roc_auc", mean: 0.9, ci95: [0.85, 0.95], label: "model-selection estimate" },
+        calibration_method: "temperature_scaling",
+        scope_statement: SCOPE_STATEMENT,
+      }),
+    );
+    const { container } = render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-confidence-calibrated")).toHaveTextContent("temperature-calibrated");
+    expect(screen.queryByTestId("analysis-confidence-uncalibrated")).not.toBeInTheDocument();
+    expect(screen.getByText("60.0%")).toBeInTheDocument(); // calibrated value shown at the top level
+    expect(screen.getByTestId("analysis-scope-statement").textContent).toBe(SCOPE_STATEMENT);
+    const line = screen.getByTestId("analysis-model-card-line");
+    expect(line).toHaveTextContent("TRAINED-ON-REAL");
+    expect(line).toHaveTextContent("CV ROC-AUC 0.900 (95 % CI 0.850–0.950), model-selection estimate");
+    expect(screen.getByTestId("analysis-held-out-status")).toHaveTextContent("Held-out test: not yet evaluated");
+
+    // Wording rule (D-34 as reconciled, P-2): minus the disclaimer, the backend result disclaimer and the scope
+    // statement, the rendered panel text carries no severity / diagnosis / detection wording.
+    const rendered = (container.textContent ?? "")
+      .split("(not severity)").join("")
+      .split(RESULT_DISCLAIMER).join("")
+      .split(SCOPE_STATEMENT).join("");
+    expect(rendered).not.toMatch(FORBIDDEN_WORDING);
+    expect(container.textContent).toContain(RESULT_DISCLAIMER);
+
+    // Static check: every string Phase 7 adds is free of the words except "(not severity)".
+    for (const text of Object.values(PHASE7_UI_STRINGS)) {
+      expect(text.split("(not severity)").join("")).not.toMatch(FORBIDDEN_WORDING);
+    }
+  });
+
+  it("states CI n/a and an evaluated held-out status without inventing numbers", async () => {
+    mockFetch(() =>
+      predictionStatus(makeResult(), {
+        honesty_level: "TRAINED-ON-REAL",
+        held_out_test_status: "evaluated",
+        cv_estimate: { metric: "roc_auc", mean: 0.8, ci95: null, label: "model-selection estimate" },
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-model-card-line")).toHaveTextContent("CI n/a");
+    expect(screen.getByTestId("analysis-held-out-status")).toHaveTextContent("Held-out test: evaluated");
+    expect(screen.queryByTestId("analysis-scope-statement")).not.toBeInTheDocument();
   });
 });
