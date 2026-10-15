@@ -36,6 +36,7 @@ import torch
 import yaml
 
 from wsi_ai.evaluation.metrics import NonFiniteProbabilitiesError
+from wsi_ai.evaluation.test_lock import TestAccessRefused, TestLock
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
 from wsi_ai.models.checkpoint import (
@@ -48,8 +49,9 @@ from wsi_ai.models.checkpoint import (
     software_versions,
 )
 from wsi_ai.privacy import assert_public_payload_clean
+from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError, lease_required
 from wsi_ai.tasks.labels import LabeledDataset
-from wsi_ai.tasks.splits import assert_partitions_disjoint
+from wsi_ai.tasks.splits import assert_partitions_disjoint, test_set_sha256
 from wsi_ai.tasks.task_config import TaskConfig, public_task_dict
 from wsi_ai.training.bag_dataset import BagRecord, FeatureBagDataset, FeatureSelector, resolve_bags
 from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError, evaluate_bags, train_mil
@@ -499,6 +501,29 @@ def _oof_rows(spec: CVUnitSpec, ctx: CVContext, predictions: Sequence[Mapping[st
     return rows
 
 
+def _refuse_locked_test_ids(spec: CVUnitSpec, ctx: CVContext) -> None:
+    """D-03(c): a locked test id must never reach a bag resolver. Reads the test lock, never acquires it."""
+    if ctx.test_policy != "locked" or not ctx.test_ids:
+        return
+    used = set(spec.train_ids) | set(spec.inner_val_ids) | set(spec.outer_val_ids)
+    if used.isdisjoint(ctx.test_ids):
+        return
+    lock = TestLock(ctx.task.task_id, test_set_sha256(sorted(ctx.test_ids)))
+    raise TestAccessRefused(
+        "a test slide id is in a CV unit's training or evaluation sets",
+        reason_code="test_id_in_training_sets",
+        access_count=lock.access_count(),
+    )
+
+
+def _require_caller_lease(ctx: CVContext) -> None:
+    """D-16: a unit on the GPU runs under the caller's held lease; it never acquires one itself."""
+    if lease_required(ctx.training_config.device, "auto", cuda_available=torch.cuda.is_available) and not (
+        ctx.lease is not None and getattr(ctx.lease, "held", False)
+    ):
+        raise GpuLeaseConfigError("CV units on the GPU need the caller's lease (D-16).")
+
+
 def run_cv_unit(spec: CVUnitSpec, ctx: CVContext, *, log: Callable[[str], None] = print) -> CVUnitResult:
     """Train and evaluate ONE CV unit through the Phase 5 seam (exactly one :func:`run_training` call).
 
@@ -507,10 +532,19 @@ def run_cv_unit(spec: CVUnitSpec, ctx: CVContext, *, log: Callable[[str], None] 
     (prediction order of ``run_training``, i.e. sorted slide ids) and ``<unit_dir>/report.json``
     (``cv-unit-report/1.0``) is written atomically after the registry privacy profile accepts it.
 
+    Guards, all before any training or file write: an empty ``outer_val_ids`` is a ``ValueError``; with
+    ``ctx.test_policy == "locked"`` a test id in any role raises Phase 5 ``TestAccessRefused``
+    (D-03(c); the lock is only read, never acquired); a device that needs the
+    GPU lease without a held ``ctx.lease`` raises ``GpuLeaseConfigError``.
+
     The GPU lease is held per invocation by the CALLER (``run_cv.py``) and is never acquired or released
     here. ``TrainingDivergedError`` propagates; the CLI records the unit as diverged.
     """
     provenance = _cv_provenance(ctx)
+    if not list(spec.outer_val_ids):
+        raise ValueError("A CV unit needs a non-empty outer_val set.")
+    _refuse_locked_test_ids(spec, ctx)
+    _require_caller_lease(ctx)
     started = time.perf_counter()
     cv_meta = {"repeat": spec.repeat, "fold": spec.fold, "unit_seed": spec.seed, **provenance}
     training_meta: dict[str, Any] = {"cv": cv_meta}
