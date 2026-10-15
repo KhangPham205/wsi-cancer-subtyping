@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 06
 current_phase_name: TCGA-NSCLC cohort acquisition & QC
 status: executing
-stopped_at: Completed 06-21-PLAN.md
-last_updated: "2026-10-15T03:53:25.338Z"
+stopped_at: Completed 06-22-PLAN.md
+last_updated: "2026-10-15T05:09:53.706Z"
 last_activity: 2026-10-15
-last_activity_desc: 06-21 complete (150/150 real slides downloaded and verified, 2 spike slides quarantined, QC 150 pass / 0 fail, replacement loop converged at zero iterations)
-state_head: 3ed5897812eb7bb76edf2512f2c3e8d490d5a828
+last_activity_desc: 06-22 complete (QC finalized complete, cohort coh_753356f030c51ef1 verified and loader-accepted, DATA-01..05 Complete, DATA-06 Partial)
+state_head: 1f8c3c346f693e8894f0ebc6f5d6f0547874a4fb
 progress:
   total_phases: 15
   completed_phases: 2
   total_plans: 43
-  completed_plans: 42
+  completed_plans: 43
   percent: 13
 ---
 
@@ -31,11 +31,11 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 06 (TCGA-NSCLC cohort acquisition & QC) — EXECUTING
-Plan: 06-22 next (21 of 22 Phase 6 plans done; 06-22 is the last real-data plan: manual contact-sheet review, finalize, final verify)
-Status: Ready to execute
-Last activity: 2026-10-15 — 06-21 complete (user-run full download verified 150/150 and 122.2 GB; prune moved 2 unselected spike slides to quarantine; real OpenSlide QC 150 pass / 0 fail; no replacement needed; verify exit 0; restart the backend to refresh the registry). DATA-04/DATA-05 stay pending the 06-22 manual review and the shared-ID gate
+Plan: 22 of 22 Phase 6 plans done (06-22 complete); Phase 6 is ready for phase verification
+Status: Phase 6 plans complete — verify phase 6 next
+Last activity: 2026-10-15 — 06-22 complete (manual review 149 pass / 1 fail, 1 reserve replacement, repeat review 150 pass; qc_final_v1.json complete; verify exit 0; loader accepted with files present; DATA-01..05 Complete at evidenced levels, DATA-06 Partial). Restart the backend to refresh the slide registry
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 executing (20/22 plans done as of 2026-10-14). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–5 executed; Phase 6 plans 22/22 done as of 2026-10-15 (verification pending). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
 Progress: [████████████████████] 21/21 executable plans ([█░░░░░░░░░] 13%); 2/15 v1.0 phases complete (Phase 04, Phase 05) — phases 06–18 have no executable plans yet
@@ -97,6 +97,7 @@ Progress: [████████████████████] 21/21 e
 | Phase 06 P18 | 44 min | 3 tasks | 2 files |
 | Phase 06 P20 | 14 min | 3 tasks | 10 files |
 | Phase 06 P21 | 8h 55m wall (about 25 min executor work) | 3 tasks | 1 files |
+| Phase 06 P22 | 42 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -175,6 +176,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-19: slides_qc.csv applies the manual review (manual fail shows as X_QC_MANUAL) while qc_records.jsonl stays raw and append-only; run/finalize exit 1 print status on stdout only — merge_failures reads the raw automatic history before apply_manual_review; stderr JSON is reserved for refused input and integrity errors
 - [Phase 06]: 06-18: user chose Q-A 150 patients (75+75, cap 3, test 15+15), Q-B --mag-policy auto (resolved to balance), Q-G no, pilot download approved; real v1 cohort coh_992be6e06681e0e7 drawn and verified — User reply 'default' at the blocking-human checkpoint (D-19, D-30); only YAML and SHA256SUMS.v1 committed (D-57)
 - [Phase 06]: 06-20: ADR-35 records the Phase 6 decisions (ADR-25 stays reserved for Phase 14); the acknowledgement is pinned to the tcga_nsclc constants by test_datasets_docs.py and every Phase 6 doc is scanned identifier-free — DATA-06 docs part at I,S; the requirement stays Partial until Phase 10 About-data and Phase 15 PDF; runbook ETA 24-66 h single-stream for 122.24 GB with the 2-4 stream scaling (A1) still unmeasured until the 06-21 pilot
+- [Phase 06]: 06-22: a review reply is accepted only from the files (unreviewed over the selected ids == 0); the one manual fail was replaced from the reserve (cohort coh_992be6e06681e0e7 to coh_753356f030c51ef1), QC finalized complete, verify and loader pass; DATA-01..05 Complete at evidenced levels, DATA-06 Partial; manual_review.csv detail text is labelled "AI visual QC" — Honest traceability, nothing rounded up
 - [Phase 06]: 06-21: full cohort download accepted as complete only from the regenerated download_status.json (150/150 verified, 0 failed); QC passed 150/150 so the replacement loop converged at zero iterations and the YAML and SHA256SUMS.v1 stayed unchanged
 
 ### Pending Todos
@@ -211,9 +213,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-21-PLAN.md
+**Stopped at:** Completed 06-22-PLAN.md
 
-Last session: 2026-10-15T03:53:25.277Z
+Last session: 2026-10-15T05:09:53.651Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
