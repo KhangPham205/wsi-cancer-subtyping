@@ -29,11 +29,13 @@ JSON object on stderr; stdout is one JSON summary. Neither 5 nor 6 ever falls ba
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +51,8 @@ from cv_common import (
 )
 from wsi_ai.evaluation.cv_analysis import scan_run_dir
 from wsi_ai.evaluation.run_manifest import make_run_id, update_run_manifest
-from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError
+from wsi_ai.evaluation.test_lock import TestAccessRefused
+from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError, read_holder
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
     add_gpu_lease_arguments,
@@ -60,7 +63,10 @@ from wsi_ai.runtime.paths import (
     PathConfigError,
     experiments_runs_dir,
     gpu_lock_path,
+    processed_dir,
+    raw_data_dir,
     relative_to_repo,
+    repo_root,
     resolve_run_dir,
     resolved_paths_summary,
 )
@@ -90,6 +96,33 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 def _unit_log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def _runtime_errors() -> Iterator[None]:
+    """Map the typed runtime failures of feature resolution, the lease and the units onto the D-05 exit table."""
+    try:
+        yield
+    except GpuBusyError as exc:
+        raise CliError(
+            GPU_BUSY_EXIT_CODE, str(exc), {"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}
+        ) from None
+    except TestAccessRefused as exc:
+        raise CliError(
+            EXIT_TEST_REFUSED, str(exc),
+            {"error": "test_access_refused", "reason_code": exc.reason_code, "message": str(exc)},
+        ) from None
+    except MissingFeaturesError as exc:
+        raise CliError(
+            EXIT_MISSING_FEATURES, str(exc),
+            {"error": "missing_features", "n_missing": exc.n_missing, "message": str(exc)},
+        ) from None
+    except FeatureIdentityError:
+        raise CliError(EXIT_INTEGRITY, "Selected feature caches mix encoders or patch definitions.") from None
+    except GpuLeaseConfigError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    except ValueError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
 
 
 def _check_no_test_ids(specs: list[Any], inputs: CVInputs) -> None:
@@ -139,20 +172,115 @@ def _aggregate_oof(run_dir: Path, specs: list[Any], inputs: CVInputs) -> list[di
     return rows
 
 
+def _preflight(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path) -> int:
+    """``--preflight``: one PASS/FAIL line per item, exit 0 / 2 (3 integrity, 4 locked count). Never touches CUDA."""
+    mode = "pilot_g" if args.pilot_g else "cv"
+    report = cv_common.Report()
+    report.ok("config", f"{cfg_path.name} (run_kind cv, test_policy locked)")
+    try:
+        inputs = cv_common.load_cv_inputs(cfg, cfg_path)
+    except CliError as exc:
+        report.fail("inputs", str(exc), exc.code)
+        print(report.text())
+        return report.exit_code
+    report.ok(
+        "inputs",
+        f"{len(inputs.dev_ids)} development slide(s), {len(inputs.test_ids)} held-out slide(s) (never opened); "
+        f"split sha256 {inputs.split_sha256}",
+    )
+    if inputs.split_pinned:
+        report.ok("split_pin", "cv.split_sha256 matches the split file")
+    elif mode == "pilot_g":
+        report.fail("split_pin", "cv.split_sha256 is null; pilot G needs it pinned")
+    else:
+        report.ok("split_pin", "cv.split_sha256 is null (synthetic cohort)")
+    report.run(
+        f"protocol[{mode}]",
+        lambda: "protocol v{protocol_version} sha256 {protocol_sha256}; training defaults sha256 {training_defaults_sha256}".format(
+            **cv_common.check_preregistration(mode, inputs, cfg, cfg_path)
+        ),
+    )
+    report.run("legacy_lock", lambda: cv_common.check_no_legacy_lock(inputs) or "no lock file named after the split sha")
+    try:
+        lock = cv_common.read_lock(inputs)
+    except CliError as exc:
+        report.fail("test_lock", str(exc), exc.code)
+    else:
+        line = f"{lock['lock_file_rel']} key=test_set_sha256 access_count={lock['access_count']}"
+        if lock["access_count"] == 0:
+            report.ok("test_lock", line)
+        else:
+            report.fail("test_lock", line, cv_common.EXIT_TEST_REFUSED)
+    lock_path = gpu_lock_path()
+    default_lock = repo_root() / "data" / "jobs" / "gpu.lock"
+    if os.environ.get("WSI_JOBS_DIR") or lock_path == default_lock:
+        report.ok("gpu_lock", str(lock_path))
+    else:
+        report.fail("gpu_lock", f"{lock_path} is not the repository default {default_lock}")
+    holder = read_holder(lock_path)
+    report.ok(
+        "gpu_holder",
+        "none" if holder is None else f"{holder.holder_kind} {holder.holder_id} pid={holder.pid} purpose={holder.purpose}",
+    )
+
+    def features() -> str:
+        selectors, _ = cv_common.build_selectors(inputs)
+        _, missing, _ = resolve_bags(
+            processed_dir(), inputs.dataset, list(inputs.dev_ids), list(selectors), extraction_ids=inputs.pins
+        )
+        if missing:
+            raise CliError(cv_common.EXIT_CONFIG, f"{len(missing)} development slide(s) have no pinned feature cache")
+        return f"all {len(inputs.dev_ids)} development slides resolve at their pinned extraction"
+
+    report.run("features", features)
+    if inputs.real:
+        qc_path = cv_common.resolve_arg_path(args.qc_csv) if args.qc_csv else raw_data_dir() / "tcga_nsclc" / "qc" / "slides_qc.csv"
+
+        def qc() -> str:
+            try:
+                header = qc_path.read_text(encoding="utf-8").splitlines()[0].split(",")
+            except (OSError, IndexError):
+                raise CliError(cv_common.EXIT_CONFIG, "slides_qc.csv is not readable") from None
+            absent = [c for c in cv_common.QC_REQUIRED_COLUMNS if c not in header]
+            if absent:
+                raise CliError(cv_common.EXIT_CONFIG, f"slides_qc.csv lacks the acquisition column(s) {absent}")
+            return "acquisition columns present"
+
+        report.run("qc_csv", qc)
+    print(report.text())
+    return report.exit_code
+
+
+def _check_protocol(cfg: dict[str, Any], cfg_path: Path) -> int:
+    report = cv_common.check_protocol(cfg, cfg_path)
+    print(report.text())
+    return report.exit_code
+
+
 def _run(args: argparse.Namespace) -> int:
     cfg_path = cv_common.resolve_arg_path(args.config)
     cfg = cv_common.load_cv_config(cfg_path)
+    if args.check_protocol:
+        return _check_protocol(cfg, cfg_path)
     lease_mode, lease_wait_s, ollama_host, min_free_gib = cv_common.lease_settings(args, cfg)
     try:
         validate_lease_mode(lease_mode, str(cfg["training"].get("device", "auto")))
     except GpuLeaseConfigError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
+    resume_dir = resolve_run_dir(args.resume) if args.resume else None  # direct child of the runs dir, else exit 2
 
+    if args.preflight:
+        return _preflight(args, cfg, cfg_path)
     inputs = cv_common.load_cv_inputs(cfg, cfg_path)
+    if args.pilot_g:
+        raise CliError(EXIT_CONFIG, "--pilot-g is a preflight / check mode in this CLI version; the pilot run comes in 07-17.")
+    if resume_dir is not None:
+        raise CliError(EXIT_CONFIG, "--resume is not available yet.")
+    cv_common.check_preregistration("cv", inputs, cfg, cfg_path)  # D-12: v2, amendment, shas, git-clean (real)
     repeats = cv_common.parse_index_list(args.repeats, upper=inputs.split.config.n_repeats, name="repeats")
     folds = cv_common.parse_index_list(args.folds, upper=inputs.split.config.n_folds, name="folds")
     lr = cv_common.protocol_learning_rate(inputs)
-    lock_before = cv_common.lock_status(inputs)
+    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
     ctx = cv_common.build_cv_context(inputs, cfg, learning_rate=lr)
 
     run_id = make_run_id(cv_common.CV_MANIFEST_KIND, inputs.config_sha256)
@@ -162,7 +290,8 @@ def _run(args: argparse.Namespace) -> int:
         base_dir=run_dir / "cv", variant=cfg["variant"],
     )
     _check_no_test_ids(specs, inputs)  # D-03(b)/(c): before any bag is resolved
-    _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
+    with _runtime_errors():
+        _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
 
     if run_dir.exists():
         raise CliError(EXIT_INTEGRITY, "The run directory already exists; refusing to overwrite it.")
@@ -173,7 +302,7 @@ def _run(args: argparse.Namespace) -> int:
 
     completed: list[dict[str, Any]] = []
     started = time.monotonic()
-    try:
+    with _runtime_errors():
         with gpu_session(
             device=ctx.training_config.device,
             mode=lease_mode,
@@ -193,28 +322,13 @@ def _run(args: argparse.Namespace) -> int:
                     session.lease.update_holder(progress={"done": index, "total": len(specs)})
             lease_summary = session.summary()
             hold_s = time.monotonic() - started
-    except GpuBusyError as exc:
-        raise CliError(
-            GPU_BUSY_EXIT_CODE, str(exc), {"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}
-        ) from None
-    except MissingFeaturesError as exc:
-        raise CliError(
-            EXIT_MISSING_FEATURES, str(exc),
-            {"error": "missing_features", "n_missing": exc.n_missing, "message": str(exc)},
-        ) from None
-    except FeatureIdentityError:
-        raise CliError(EXIT_INTEGRITY, "Selected feature caches mix encoders or patch definitions.") from None
-    except GpuLeaseConfigError as exc:
-        raise CliError(EXIT_CONFIG, str(exc)) from None
-    except ValueError as exc:
-        raise CliError(EXIT_CONFIG, str(exc)) from None
 
     if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
         raise CliError(EXIT_INTEGRITY, "The frozen split file changed during the run.")
     _aggregate_oof(run_dir, specs, inputs)
 
     reports = [json.loads((Path(s.unit_dir) / "report.json").read_text(encoding="utf-8")) for s in specs]
-    lock_after = cv_common.lock_status(inputs)
+    lock_after = cv_common.read_lock(inputs)
     lock = {
         "task_id": lock_before["task_id"],
         "test_set_sha256": lock_before["test_set_sha256"],
@@ -245,6 +359,12 @@ def _run(args: argparse.Namespace) -> int:
             {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
              "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
         )
+    if lock_after["access_count"] != lock_before["access_count"]:
+        message = "The held-out test lock count changed during the run."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
+        )
     print(json.dumps({
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),
@@ -261,6 +381,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", required=True, type=Path)
     ap.add_argument("--repeats", default=None, help="comma list of repeat indices (default: all)")
     ap.add_argument("--folds", default=None, help="comma list or inclusive range of fold indices, e.g. 0-4")
+    ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="continue a run directory of the same config")
+    ap.add_argument("--preflight", action="store_true", help="PASS/FAIL checks without training or CUDA")
+    ap.add_argument("--check-protocol", action="store_true", help="validate the frozen protocol and its pins")
+    ap.add_argument("--pilot-g", action="store_true", help="with --preflight: check the pilot-G (protocol v1) state")
+    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv for the preflight (real cohorts)")
     add_gpu_lease_arguments(ap, default_min_free_gib=cv_common.DEFAULT_MIN_FREE_VRAM_GIB)
     # None = "not given on the command line", so the config's ``lease:`` block can apply.
     ap.set_defaults(gpu_lease=None, lease_wait_s=None, ollama_host=None, min_free_vram_gib=None)

@@ -6,21 +6,44 @@ test and 6 sites are development, two per fold of a reduced 3-fold CV. Nothing h
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import hashlib
 import json
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
+import cv_common
+import pytest
 import run_cv
-from site_cohort_fixtures import make_v2_protocol, run_cv_world, run_freeze_cli, write_v0_config
+import yaml
+from site_cohort_fixtures import (
+    TRAIN_DEFAULTS,
+    make_v2_protocol,
+    run_cv_world,
+    run_freeze_cli,
+    write_frozen_protocol,
+    write_v0_config,
+)
+from wsi_ai.evaluation.test_lock import TestLock
+from wsi_ai.features.feature_store import features_root
+from wsi_ai.runtime.paths import eval_locks_dir, gpu_lock_path
 from wsi_ai.tasks.labels import patient_key
 from wsi_ai.tasks.splits import assert_partitions_disjoint, load_cv_split
 
 
-def frozen_cv_world(tmp_path, **config_kwargs):
-    """The D-17 world, frozen, amended to protocol v2 and with a SYNTHETIC-TESTED V0 config (cpu, lease off)."""
+def frozen_world_v1(tmp_path):
+    """The D-17 world with its split frozen under protocol v1 (no pilot-G amendment yet)."""
     world = run_cv_world(tmp_path)
     done = run_freeze_cli(world)
     assert done.returncode == 0, done.stderr
+    return world
+
+
+def frozen_cv_world(tmp_path, **config_kwargs):
+    """The D-17 world, frozen, amended to protocol v2 and with a SYNTHETIC-TESTED V0 config (cpu, lease off)."""
+    world = frozen_world_v1(tmp_path)
     v2 = make_v2_protocol(world)
     world.v2 = v2
     world.cfg_path = write_v0_config(world, v2, **config_kwargs)
@@ -157,3 +180,261 @@ def test_run_cv_cv_mode_writes_units_oof_manifest(tmp_path, capsys):
         assert feature_id == world.features[sid]
         if sid in world.decoys:
             assert feature_id != world.decoys[sid]["feature_id"]
+
+
+# ---------------------------------------------------------------- Task 2: pre-registration, lock key, exit codes
+def stderr_json(text: str) -> dict:
+    return json.loads(text.strip().splitlines()[-1])
+
+
+def test_cv_refuses_v1_protocol_or_bad_amendment(tmp_path, capsys):
+    world = frozen_world_v1(tmp_path)
+    code, _, err = run_main(["--config", write_v0_config(world)], capsys)  # protocol still v1
+    assert code == 2 and "v2" in err and not cv_run_dirs(tmp_path)
+
+    v2 = make_v2_protocol(world)
+    # a v2 whose cv.seed was edited is not the pilot run's v1 plus one amendment
+    edited = yaml.safe_load(v2.path.read_text())
+    edited["cv"]["seed"] = 1400
+    edited_path = tmp_path / "edited_protocol.yaml"
+    edited_path.write_text(yaml.safe_dump(edited, sort_keys=False))
+    cfg = write_v0_config(world, SimpleNamespace(path=edited_path, shared_path=v2.shared_path), name="edited.yaml")
+    code, _, err = run_main(["--config", cfg], capsys)
+    assert code == 3 and "amendment" in err and not cv_run_dirs(tmp_path)
+
+    # a shared-hparams file whose learning rate differs from v2
+    shared = yaml.safe_load(v2.shared_path.read_text())
+    shared["learning_rate"] = 5e-4
+    other = tmp_path / "shared_other.yaml"
+    other.write_text(yaml.safe_dump(shared, sort_keys=False))
+    cfg = write_v0_config(world, SimpleNamespace(path=v2.path, shared_path=other), name="shared.yaml")
+    code, _, err = run_main(["--config", cfg], capsys)
+    assert code == 3 and "learning_rate" in err and not cv_run_dirs(tmp_path)
+
+    # an edited copy of the training defaults no longer matches training_defaults_sha256
+    defaults = tmp_path / "train_defaults_edited.yaml"
+    defaults.write_text(TRAIN_DEFAULTS.read_text() + "\n# edited\n")
+    cfg = write_v0_config(world, v2, name="defaults.yaml", training_defaults=str(defaults))
+    code, _, err = run_main(["--config", cfg], capsys)
+    assert code == 3 and "training_defaults_sha256" in err and not cv_run_dirs(tmp_path)
+
+    # an amendment recorded for another frozen split is refused too
+    record_edit = yaml.safe_load(v2.path.read_text())
+    assert record_edit["amendments"][0]["cv_split_sha256"] == v2.split_sha
+
+
+def test_run_cv_refuses_test_in_eval_sets(tmp_path, capsys, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+    real_load = cv_common.load_cv_inputs
+
+    def inject(cfg, cfg_path):
+        inputs = real_load(cfg, cfg_path)
+        first = inputs.split.folds[0]
+        poisoned = dataclasses.replace(first, val=(*first.val, inputs.test_ids[0]))
+        inputs.split = dataclasses.replace(inputs.split, folds=(poisoned, *inputs.split.folds[1:]))
+        return inputs
+
+    monkeypatch.setattr(cv_common, "load_cv_inputs", inject)
+    code, _, err = run_main(["--config", world.cfg_path], capsys)
+    assert code == 4, err[-2000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "test_access_refused" and payload["reason_code"] == "test_id_in_training_sets"
+    assert not list(tmp_path.rglob("report.json")) and not any(sid in err for sid in world.test_ids)
+
+
+def test_missing_features_exit_6(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    sid = min(world.decoys)  # this slide also has a NEWER cache of another extraction: the pin still decides
+    shutil.rmtree(features_root(world.processed, sid) / world.features[sid])
+    code, out, err = run_main(["--config", world.cfg_path], capsys)
+    assert code == 6, err[-2000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "missing_features" and payload["n_missing"] == 1
+    assert sid not in err and not cv_run_dirs(tmp_path) and "Training" not in out
+
+
+def test_lease_off_requires_cpu_device(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path, device="cuda", lease=False)
+    code, _, err = run_main(["--config", world.cfg_path], capsys)
+    assert code == 2 and "lease" in err.lower() and not cv_run_dirs(tmp_path)
+
+
+def test_run_dir_outside_runs_root_refused(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    elsewhere = tmp_path.parent / f"elsewhere_{tmp_path.name}"
+    elsewhere.mkdir()
+    try:
+        for target in (elsewhere, tmp_path / "nested" / "run", "../escape"):
+            code, _, err = run_main(["--config", world.cfg_path, "--resume", target], capsys)
+            assert code == 2, err[-1000:]
+            assert stderr_json(err)["error"] == "config"
+    finally:
+        elsewhere.rmdir()
+    assert not cv_run_dirs(tmp_path)
+
+
+def _lock_line(out: str) -> str:
+    (line,) = [ln for ln in out.splitlines() if "test_lock:" in ln]
+    return line.split("test_lock:", 1)[1].strip()
+
+
+def test_preflight_lock_key_is_test_set_sha256(tmp_path, capsys):
+    """XR-01: the held-out lock is keyed by test.slide_ids_sha256, never by the split file sha."""
+    world = frozen_cv_world(tmp_path)
+    doc = json.loads(world.out.read_text())
+    test_sha = doc["test"]["slide_ids_sha256"]
+    split_sha = hashlib.sha256(world.out.read_bytes()).hexdigest()
+    expected = f"$WSI_EVAL_LOCKS_DIR/{world.task_id}/{test_sha}.json key=test_set_sha256 access_count=0"
+
+    code, out, err = run_main(["--config", world.cfg_path, "--preflight"], capsys)
+    assert code == 0, out + err
+    assert all(line.startswith(("PASS", "FAIL")) for line in out.splitlines() if line.strip())
+    assert _lock_line(out) == expected
+    assert f"gpu_lock: {gpu_lock_path()}" in out and "gpu_holder: none" in out
+    assert "no lock file named after the split sha" in out and not list(eval_locks_dir().rglob("*"))
+
+    # (a) another split of the same dataset: a different repeat-1 seed changes the dev folds and the file sha
+    def reseed(data):
+        data["cv"]["seed"] = 1400
+        data["cv"]["refit"]["seed"] = 1400
+
+    alt_protocol = write_frozen_protocol(tmp_path / "alt_protocol.yaml", world.task_path, reduced=True, tweak=reseed)
+    alt_world = copy.copy(world)
+    alt_world.protocol_path = alt_protocol
+    alt_out = world.out.with_name("cv_split_alt.json")
+    done = run_freeze_cli(alt_world, "--out", str(alt_out))
+    assert done.returncode == 0, done.stderr
+    alt_doc = json.loads(alt_out.read_text())
+    assert alt_doc["test"]["slide_ids_sha256"] == test_sha
+    assert alt_doc["repeats"][1]["folds"] != doc["repeats"][1]["folds"]  # the dev folds really differ
+    # (b) the same split re-serialised with another key order
+    reorder_out = world.out.with_name("cv_split_reordered.json")
+    reorder_out.write_text(json.dumps(doc, sort_keys=True, indent=1))
+    assert reorder_out.read_bytes() != world.out.read_bytes()
+    variants = {}
+    for name, path in (("alt", alt_out), ("reordered", reorder_out)):
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert sha != split_sha
+        cfg = write_v0_config(
+            world, world.v2, name=f"{name}.yaml",
+            tweak=lambda c, path=path, sha=sha: c["cv"].update(split_file=str(path), split_sha256=sha),
+        )
+        code, out, _ = run_main(["--config", cfg, "--preflight"], capsys)
+        assert code == 3  # these splits are not the one the amendment recorded, but the lock line is unaffected
+        assert _lock_line(out) == expected
+        variants[name] = (cfg, sha)
+
+    # a planted lock named after the split-FILE sha is a legacy key: preflight and CV mode exit 3
+    lock = TestLock.from_cv_split_dict(doc)
+    legacy = lock.path.with_name(f"{split_sha}.json")
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text("{}")
+    code, out, _ = run_main(["--config", world.cfg_path, "--preflight"], capsys)
+    assert code == 3 and any(ln.startswith("FAIL legacy_lock") for ln in out.splitlines())
+    code, _, err = run_main(["--config", world.cfg_path], capsys)
+    assert code == 3 and "legacy" in err
+    legacy.unlink()
+
+    # after a Phase 5 access on that key, every variant reads count 1 on the same path, and CV mode refuses
+    grant = lock.acquire(
+        subject={"checkpoint_sha256s": ["0" * 64]}, subject_kind="checkpoint_set", run_id="xr01-test",
+        honesty_level="SYNTHETIC-TESTED", confirm_first_access=True,
+    )
+    assert grant.test_access_count == 1
+    expected_after = expected.replace("access_count=0", "access_count=1")
+    code, out, _ = run_main(["--config", world.cfg_path, "--preflight"], capsys)
+    assert code == 4 and _lock_line(out) == expected_after
+    for cfg, _sha in variants.values():
+        _, out, _ = run_main(["--config", cfg, "--preflight"], capsys)
+        assert _lock_line(out) == expected_after
+    code, _, err = run_main(["--config", world.cfg_path], capsys)
+    assert code == 4 and stderr_json(err)["error"] == "test_access_refused" and not cv_run_dirs(tmp_path)
+
+    # nothing under the lock directory is named after a split-file sha
+    names = {p.name for p in (eval_locks_dir() / world.task_id).iterdir()}
+    assert f"{test_sha}.json" in names
+    shas = {split_sha, *(sha for _, sha in variants.values())}
+    assert not any(name.startswith(sha) for name in names for sha in shas)
+
+
+def test_run_cv_gpu_busy_exit_5_distinct_from_missing_features_exit_6(tmp_path, capsys):
+    """XR-12: a busy GPU is exit 5 {gpu_busy} and never trains on the CPU; a missing pinned cache is exit 6."""
+    from wsi_ai.runtime.gpu_lease import GpuLease
+
+    world = frozen_cv_world(tmp_path, device="cuda", lease="auto")
+    lease = GpuLease(gpu_lock_path(), holder_kind="cli", holder_id="test_holder", purpose="test")
+    lease.acquire(0.0)
+    try:
+        code, out, err = run_main(["--config", world.cfg_path, "--lease-wait-s", "0.3"], capsys)
+    finally:
+        lease.release()
+    assert code == 5, err[-2000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "gpu_busy" and payload["reason"] == "lease_timeout" and payload["message"]
+    assert not list(tmp_path.rglob("report.json")) and "Training" not in out and "Training" not in err
+
+    sid = min(world.decoys)
+    shutil.rmtree(features_root(world.processed, sid) / world.features[sid])
+    code, _, err = run_main(["--config", world.cfg_path, "--lease-wait-s", "0.3"], capsys)
+    assert code == 6
+    payload = stderr_json(err)
+    assert payload["error"] == "missing_features" and payload["n_missing"] == 1 and sid not in err
+
+
+def test_check_protocol_reports_shas(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    code, out, err = run_main(["--config", world.cfg_path, "--check-protocol"], capsys)
+    assert code == 0, out + err
+    assert f"protocol_sha256: {world.v2.v2_sha}" in out
+    assert "PASS training_defaults" in out and "PASS cv_config: from_protocol_cv: 3 folds x 2 repeats" in out
+    assert "PASS amendment" in out and "PASS shared_hparams" in out
+    defaults = tmp_path / "defaults_copy.yaml"
+    defaults.write_text(TRAIN_DEFAULTS.read_text() + "\n# edited\n")
+    cfg = write_v0_config(world, world.v2, name="bad_defaults.yaml", training_defaults=str(defaults))
+    code, out, _ = run_main(["--config", cfg, "--check-protocol"], capsys)
+    assert code == 3 and "FAIL training_defaults" in out
+
+
+def test_check_protocol_v1_is_pending_and_template_exits_2(tmp_path, capsys):
+    world = frozen_world_v1(tmp_path)
+    code, out, _ = run_main(["--config", write_v0_config(world), "--check-protocol"], capsys)
+    assert code == 0 and "pilot-G amendment is still pending" in out
+    # the preflight of the pilot-G state accepts v1 (pilot G needs the pin, the unamended protocol and a clean lock)
+    code, out, _ = run_main(["--config", write_v0_config(world), "--preflight", "--pilot-g"], capsys)
+    assert code == 0 and "PASS protocol[pilot_g]" in out
+    # CV mode needs v2
+    code, out, _ = run_main(["--config", write_v0_config(world), "--preflight"], capsys)
+    assert code == 2 and "FAIL protocol[cv]" in out
+    # a template protocol (the shipped file) is not a frozen protocol: exit 2
+    template = Path(__file__).resolve().parents[1] / "configs" / "eval_protocol.yaml"
+    cfg = write_v0_config(world, SimpleNamespace(path=template, shared_path=tmp_path / "none.yaml"), name="template.yaml")
+    code, out, _ = run_main(["--config", cfg, "--check-protocol"], capsys)
+    assert code == 2 and "FAIL protocol" in out
+
+
+def test_real_cohort_requires_recipe_and_committed_files(tmp_path, monkeypatch):
+    """T-07-47: a real cohort run needs the paper recipe unchanged and tracked, clean pre-registration files."""
+    world = frozen_cv_world(tmp_path)
+    cfg = cv_common.load_cv_config(world.cfg_path)
+    inputs = dataclasses.replace(cv_common.load_cv_inputs(cfg, world.cfg_path), real=True)
+    monkeypatch.setattr(cv_common, "verify_cv_mapping", lambda *a, **k: None)  # the reduced synthetic shape
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.check_preregistration("cv", inputs, cfg, world.cfg_path)
+    assert err.value.code == 2 and "train_paper_defaults" in str(err.value)  # epochs, tiny model, ...
+    monkeypatch.setattr(cv_common, "recipe_problems", lambda _inputs: [])
+    monkeypatch.setattr(cv_common, "git_tracked_and_clean", lambda _path: False)
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.check_preregistration("cv", inputs, cfg, world.cfg_path)
+    assert err.value.code == 2 and "tracked by git" in str(err.value)
+    monkeypatch.setattr(cv_common, "git_tracked_and_clean", lambda _path: True)
+    assert cv_common.check_preregistration("cv", inputs, cfg, world.cfg_path)["protocol_version"] == 2
+    # the pilot-G mode needs the unamended v1: the v2 world refuses
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.check_preregistration("pilot_g", inputs, cfg, world.cfg_path)
+    assert err.value.code == 2
+
+
+def test_git_tracked_and_clean_uses_fixed_argv(tmp_path):
+    assert cv_common.git_tracked_and_clean(TRAIN_DEFAULTS) is True
+    assert cv_common.git_tracked_and_clean(tmp_path / "outside.yaml") is False
+    assert cv_common.git_tracked_and_clean(TRAIN_DEFAULTS.parent / "no_such_file.yaml") is False

@@ -27,6 +27,9 @@ import yaml
 from wsi_ai.datasets.cohort_batch import COHORT_EXTRACTIONS_SCHEMA, is_real_cohort
 from wsi_ai.evaluation.protocol import (
     ProtocolError,
+    check_amendment,
+    check_shared_hparams,
+    check_training_defaults,
     load_protocol,
 )
 from wsi_ai.evaluation.run_manifest import write_run_manifest
@@ -44,11 +47,23 @@ from wsi_ai.runtime.paths import (
     processed_dir,
     relative_to_repo,
     repo_root,
+    resolve_run_dir,
 )
 from wsi_ai.tasks.cv_freeze import FrozenSplitIntegrityError, extraction_pins
-from wsi_ai.tasks.labels import LabelValidationError, LabeledDataset, load_labeled_dataset
-from wsi_ai.tasks.splits import CrossValidationSplit, CVSplitError, load_cv_split
-from wsi_ai.tasks.task_config import TaskConfigError, TaskConfig, load_task_config
+from wsi_ai.tasks.labels import (
+    LabeledDataset,
+    LabelValidationError,
+    load_labeled_dataset,
+)
+from wsi_ai.tasks.splits import (
+    PATIENT_SENSITIVITY_CV_5X3,
+    SITE_CV_5X3,
+    CrossValidationSplit,
+    CVConfig,
+    CVSplitError,
+    load_cv_split,
+)
+from wsi_ai.tasks.task_config import TaskConfig, TaskConfigError, load_task_config
 from wsi_ai.training.bag_dataset import FeatureSelector
 from wsi_ai.training.runner import (
     CVContext,
@@ -86,7 +101,7 @@ _REQUIRED_KEYS = (
     "training_defaults", "shared_hparams", "cohort_extractions", "cv", "model_id_prefix", "features",
     "model", "training",
 )
-_QC_REQUIRED_COLUMNS = (
+QC_REQUIRED_COLUMNS = (
     "slide_id", "split", "site_id", "mpp_x", "mag_class", "scanner_id", "scan_year", "compression",
     "est_tissue_patches", "qc_status",
 )
@@ -548,8 +563,8 @@ def held_out_lock(inputs: CVInputs) -> TestLock:
         raise CliError(EXIT_INTEGRITY, f"The split's held-out block is not usable as a lock key: {exc}") from None
 
 
-def lock_status(inputs: CVInputs) -> dict[str, Any]:
-    """``{task_id, test_set_sha256, lock_file_rel, access_count}`` read from the Phase 5 test lock."""
+def read_lock(inputs: CVInputs) -> dict[str, Any]:
+    """``{task_id, test_set_sha256, lock_file_rel, access_count}`` read from the Phase 5 test lock (no checks)."""
     lock = held_out_lock(inputs)
     try:
         count = lock.access_count()
@@ -561,6 +576,300 @@ def lock_status(inputs: CVInputs) -> dict[str, Any]:
         "lock_file_rel": relative_to_repo(lock.path),
         "access_count": count,
     }
+
+
+def check_no_legacy_lock(inputs: CVInputs) -> None:
+    """A lock file named after the split-FILE sha is a legacy key (D-03(f)): exit 3."""
+    legacy = held_out_lock(inputs).path.with_name(f"{inputs.split_sha256}.json")
+    if legacy.exists():
+        raise CliError(
+            EXIT_INTEGRITY, "A held-out lock keyed by the split-file sha exists; the lock key is test_set_sha256.",
+            {"error": "legacy_lock_key", "message": "legacy lock keyed by the split-file sha"},
+        )
+
+
+def lock_status(inputs: CVInputs, *, require_unaccessed: bool = True) -> dict[str, Any]:
+    """:func:`read_lock` after the legacy-key check; a non-zero count exits 4 unless ``require_unaccessed`` is false."""
+    check_no_legacy_lock(inputs)
+    status = read_lock(inputs)
+    if require_unaccessed and status["access_count"] != 0:
+        message = f"The held-out test set has been accessed {status['access_count']} time(s); CV runs need 0."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "test_access_refused", "reason_code": "test_set_already_accessed", "message": message},
+        )
+    return status
+
+
+# --------------------------------------------------------------------------- pre-registration (D-12)
+def git_tracked_and_clean(path: Path | str) -> bool:
+    """True iff ``path`` is tracked by git and has no uncommitted change (fixed argv, no shell, cwd = repo root)."""
+    root = repo_root().resolve()
+    try:
+        rel = Path(path).resolve().relative_to(root).as_posix()
+    except ValueError:
+        return False
+    try:
+        tracked = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "--", rel],
+            cwd=str(root), capture_output=True, text=True, timeout=30, check=False,
+        )
+        if tracked.returncode != 0:
+            return False
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--", rel],
+            cwd=str(root), capture_output=True, text=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return status.returncode == 0 and not status.stdout.strip()
+
+
+def verify_training_defaults(protocol: Mapping[str, Any], defaults_path: Path) -> None:
+    """The training defaults file must still match the protocol's ``training_defaults_sha256`` (mismatch exits 3)."""
+    problems = check_training_defaults(protocol, defaults_path)
+    if problems:
+        mismatch = any("does not match" in p for p in problems)
+        raise CliError(EXIT_INTEGRITY if mismatch else EXIT_CONFIG, "; ".join(problems))
+
+
+def verify_cv_mapping(
+    protocol: Mapping[str, Any], *, real: bool, split_config: CVConfig | None = None
+) -> CVConfig:
+    """The protocol ``cv`` block must map onto a ``CVConfig`` (real cohorts: onto ``SITE_CV_5X3`` and the patient
+    sensitivity overlay onto ``PATIENT_SENSITIVITY_CV_5X3``) and equal the frozen split's config (exit 3)."""
+    try:
+        config = CVConfig.from_protocol_cv(protocol["cv"])
+        sensitivity = CVConfig.from_protocol_cv(protocol["cv"], sensitivity=True)
+    except (CVSplitError, KeyError, TypeError, ValueError):
+        raise CliError(EXIT_CONFIG, "The protocol cv block does not map onto a CVConfig.") from None
+    if real and (config != SITE_CV_5X3 or sensitivity != PATIENT_SENSITIVITY_CV_5X3):
+        raise CliError(EXIT_CONFIG, "The protocol cv block drifted from SITE_CV_5X3 for a real cohort.")
+    if split_config is not None and config != split_config:
+        raise CliError(EXIT_INTEGRITY, "The protocol cv block differs from the config of the frozen split.")
+    return config
+
+
+def verify_amendment(
+    protocol: Mapping[str, Any], *, split_sha256: str | None = None, test_set_sha256: str | None = None
+) -> dict[str, Any]:
+    """Check v2 against the pilot run's byte copy of v1 (``check_amendment``) and the amendment record (exit 2/3).
+
+    ``split_sha256`` / ``test_set_sha256`` (when given) must equal the values the amendment recorded.
+    """
+    amendments = protocol.get("amendments")
+    record = amendments[-1] if isinstance(amendments, list) and amendments else None
+    if not isinstance(record, Mapping):
+        raise CliError(EXIT_CONFIG, "The protocol carries no amendment record.")
+    try:
+        pilot_dir = resolve_run_dir(str(record.get("pilot_run_id")))
+        v1_bytes = (pilot_dir / "eval_protocol.yaml").read_bytes()
+    except (PathConfigError, OSError):
+        raise CliError(EXIT_CONFIG, "The pilot run of the amendment is not available (eval_protocol.yaml copy).") from None
+    if hashlib.sha256(v1_bytes).hexdigest() != record.get("from_sha256"):
+        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy does not match the amendment's from_sha256.")
+    try:
+        v1 = yaml.safe_load(v1_bytes)
+    except yaml.YAMLError:
+        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy is not valid YAML.") from None
+    if not isinstance(v1, Mapping):
+        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy is not a mapping.")
+    problems = check_amendment(v1, protocol)
+    if problems:
+        raise CliError(EXIT_INTEGRITY, "amendment check failed: " + "; ".join(problems))
+    if split_sha256 is not None and record.get("cv_split_sha256") != split_sha256:
+        raise CliError(EXIT_INTEGRITY, "The amendment was recorded for another frozen split file.")
+    if test_set_sha256 is not None and record.get("test_set_sha256") != test_set_sha256:
+        raise CliError(EXIT_INTEGRITY, "The amendment was recorded for another held-out set.")
+    return dict(record)
+
+
+def recipe_problems(inputs: CVInputs) -> list[str]:
+    """Training / model keys of the config that differ from ``train_paper_defaults.yaml`` (device excluded)."""
+    try:
+        defaults = load_training_defaults(inputs.defaults_path)
+    except (OSError, TrainingConfigError):
+        return ["training defaults file is not readable"]
+    problems: list[str] = []
+    want = dict(defaults.get("training") or {})
+    have = {**want, **{k: v for k, v in inputs.cfg["training"].items() if k != "device"}}
+    problems += [f"training.{k}" for k in sorted(set(have) | set(want)) if have.get(k) != want.get(k)]
+    want_model = dict(defaults.get("model") or {})
+    have_model = {**want_model, **inputs.cfg["model"]}
+    problems += [f"model.{k}" for k in sorted(set(have_model) | set(want_model)) if have_model.get(k) != want_model.get(k)]
+    return problems
+
+
+def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], cfg_path: Path | str) -> dict[str, Any]:
+    """The D-12 guards of a run: raise :class:`CliError` 2 (state or usage) or 3 (sha or amendment mismatch).
+
+    ``pilot_g``: unamended v1 with ``shared_hparams.learning_rate`` null, the split pin set, the split frozen
+    under exactly this protocol file, matching training-defaults sha.
+    ``cv`` / ``refit``: protocol v2 with a passing amendment check against the pilot run's copy (and the
+    split and held-out shas the amendment recorded), matching training-defaults sha, a shared-hparams file
+    consistent with v2.
+    Real cohorts additionally need the paper recipe unchanged and the protocol, the config (and, for cv/refit,
+    the shared-hparams file) tracked by git and clean; synthetic runs skip only the git checks and the recipe check.
+    Returns the facts a preflight prints.
+    """
+    if mode not in ("pilot_g", "cv", "refit"):
+        raise ValueError("mode must be pilot_g, cv or refit")
+    protocol = load_frozen_protocol(inputs.protocol_path)
+    version = protocol["protocol_version"]
+    if protocol.get("task_id") != inputs.task.task_id:
+        raise CliError(EXIT_INTEGRITY, "The protocol was frozen for another task.")
+    shared = protocol.get("shared_hparams") if isinstance(protocol.get("shared_hparams"), Mapping) else {}
+    extra = inputs.split_mapping.get("extra") if isinstance(inputs.split_mapping.get("extra"), dict) else {}
+    if mode == "pilot_g":
+        if version != 1 or protocol["amendments"]:
+            raise CliError(EXIT_CONFIG, "Pilot G needs the unamended protocol v1.")
+        if shared.get("learning_rate") is not None:
+            raise CliError(EXIT_CONFIG, "Pilot G needs shared_hparams.learning_rate to be null in v1.")
+        if not inputs.split_pinned:
+            raise CliError(EXIT_CONFIG, "Pilot G needs cv.split_sha256 pinned in the config.")
+        verify_training_defaults(protocol, inputs.defaults_path)
+        if extra.get("eval_protocol_sha256") != inputs.protocol_sha256:
+            raise CliError(EXIT_INTEGRITY, "The frozen split was not built under this protocol file.")
+    else:
+        if version != 2 or not protocol["amendments"]:
+            raise CliError(
+                EXIT_CONFIG, f"A {mode} run needs the amended protocol v2 (found version {version}); run pilot G first."
+            )
+        record = verify_amendment(
+            protocol, split_sha256=inputs.split_sha256, test_set_sha256=inputs.split.test_set_sha256
+        )
+        if extra.get("eval_protocol_sha256") != record.get("from_sha256"):
+            raise CliError(EXIT_INTEGRITY, "The frozen split was not built under the protocol the amendment started from.")
+        verify_training_defaults(protocol, inputs.defaults_path)
+        if not inputs.shared_path.is_file():
+            raise CliError(EXIT_CONFIG, "The shared-hparams file does not exist.")
+        problems = check_shared_hparams(protocol, inputs.shared_path, protocol_sha256=inputs.protocol_sha256)
+        if problems:
+            raise CliError(EXIT_INTEGRITY, "shared hparams: " + "; ".join(problems))
+    verify_cv_mapping(protocol, real=inputs.real, split_config=inputs.split.config)
+    if inputs.real:
+        diverged = recipe_problems(inputs)
+        if diverged:
+            raise CliError(EXIT_CONFIG, f"The config differs from train_paper_defaults.yaml: {diverged}.")
+        files = [("protocol", inputs.protocol_path), ("config", Path(cfg_path))]
+        if mode != "pilot_g":
+            files.append(("shared hparams", inputs.shared_path))
+        dirty = [name for name, path in files if not git_tracked_and_clean(path)]
+        if dirty:
+            raise CliError(EXIT_CONFIG, f"Not tracked by git or modified since the last commit: {dirty}.")
+    return {
+        "mode": mode,
+        "protocol_version": version,
+        "protocol_sha256": inputs.protocol_sha256,
+        "training_defaults_sha256": protocol.get("training_defaults_sha256"),
+        "learning_rate": shared.get("learning_rate"),
+    }
+
+
+# --------------------------------------------------------------------------- PASS / FAIL reports
+class Report:
+    """PASS / FAIL lines of ``--preflight`` and ``--check-protocol`` (D-02) and the exit code they imply."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.codes: list[int] = []
+
+    def ok(self, name: str, detail: str = "") -> None:
+        self.lines.append(f"PASS {name}" + (f": {detail}" if detail else ""))
+
+    def fail(self, name: str, detail: str, code: int = EXIT_CONFIG) -> None:
+        self.lines.append(f"FAIL {name}: {detail}")
+        self.codes.append(code)
+
+    def run(self, name: str, fn: Any) -> Any:
+        """Run ``fn``; PASS with its returned detail text, or FAIL with the :class:`CliError` message."""
+        try:
+            result = fn()
+        except CliError as exc:
+            self.fail(name, str(exc), exc.code)
+            return None
+        self.ok(name, result if isinstance(result, str) else "")
+        return result if result is not None else True
+
+    @property
+    def exit_code(self) -> int:
+        if not self.codes:
+            return EXIT_OK
+        for code in (EXIT_INTEGRITY, EXIT_TEST_REFUSED):
+            if code in self.codes:
+                return code
+        return EXIT_CONFIG
+
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+def check_protocol(cfg: Mapping[str, Any], cfg_path: Path | str) -> Report:
+    """``--check-protocol``: validate the frozen protocol, its training-defaults pin, the ``cv`` mapping and,
+    for v2, the amendment and the shared-hparams file. Needs neither the label table nor the split bytes."""
+    report = Report()
+    cfg_path = Path(cfg_path)
+    protocol_path = resolve_ref(cfg_path, cfg["eval_protocol"])
+    defaults_path = resolve_ref(cfg_path, cfg["training_defaults"])
+    shared_path = resolve_ref(cfg_path, cfg["shared_hparams"])
+    protocol = report.run("protocol", lambda: load_frozen_protocol(protocol_path))
+    if protocol is None:
+        return report
+    protocol_sha = sha256_file(protocol_path)
+    version = protocol["protocol_version"]
+    report.ok("protocol_sha256", protocol_sha)
+    report.run("training_defaults", lambda: (
+        verify_training_defaults(protocol, defaults_path)
+        or f"sha256 matches training_defaults_sha256 ({protocol.get('training_defaults_sha256')})"
+    ))
+
+    def cv_mapping() -> str:
+        try:
+            real = is_real_cohort(load_task_config(resolve_ref(cfg_path, cfg["task_config"])))
+        except (TaskConfigError, OSError):
+            raise CliError(EXIT_CONFIG, "The task config cannot be read to decide the cohort kind.") from None
+        split_config = None
+        split_path = resolve_ref(cfg_path, cfg["cv"]["split_file"])
+        if split_path.is_file():
+            try:
+                split_config = CVConfig.from_dict(json.loads(split_path.read_bytes().decode("utf-8"))["config"])
+            except (CVSplitError, KeyError, TypeError, ValueError):
+                split_config = None
+        config = verify_cv_mapping(protocol, real=real, split_config=split_config)
+        return (
+            f"from_protocol_cv: {config.n_folds} folds x {config.n_repeats} repeats, grouping {config.grouping}"
+            + ("; equals SITE_CV_5X3" if real else "; reduced shape allowed (synthetic)")
+            + ("; equals the frozen split config" if split_config is not None else "")
+        )
+
+    report.run("cv_config", cv_mapping)
+    if version == 1:
+        report.ok("amendment", "protocol v1: the pilot-G amendment is still pending")
+        return report
+
+    def amendment() -> str:
+        split_path = resolve_ref(cfg_path, cfg["cv"]["split_file"])
+        split_sha = test_sha = None
+        if split_path.is_file():
+            split_sha = sha256_file(split_path)
+            try:
+                test_sha = json.loads(split_path.read_bytes().decode("utf-8"))["test"]["slide_ids_sha256"]
+            except (KeyError, TypeError, ValueError):
+                test_sha = None
+        verify_amendment(protocol, split_sha256=split_sha, test_set_sha256=test_sha)
+        return f"protocol v{version}: only shared_hparams changed against the pilot run's copy"
+
+    def shared() -> str:
+        if not shared_path.is_file():
+            raise CliError(EXIT_CONFIG, "The shared-hparams file does not exist.")
+        problems = check_shared_hparams(protocol, shared_path, protocol_sha256=protocol_sha)
+        if problems:
+            raise CliError(EXIT_INTEGRITY, "; ".join(problems))
+        return "consistent with the protocol"
+
+    report.run("amendment", amendment)
+    report.run("shared_hparams", shared)
+    return report
 
 
 # --------------------------------------------------------------------------- manifest
