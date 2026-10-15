@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-16-PLAN.md
-last_updated: "2026-10-15T10:26:02.874Z"
+stopped_at: Completed 07-19-PLAN.md
+last_updated: "2026-10-15T10:54:21.486Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 118f71d87ff53835570ef4c6edc8100e75c4b58a
+state_head: 6bd2e46ec299b5f1105016679a0902605ccd9cc2
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 49
+  completed_plans: 50
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 7 of 23
+Plan: 8 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -105,6 +105,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P06 | 15 min | 3 tasks | 2 files |
 | Phase 07 P07 | 11 min | 3 tasks | 2 files |
 | Phase 07 P16 | 28 min | 3 tasks | 5 files |
+| Phase 07 P19 | 30 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -195,6 +196,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-06: cv_analysis metric blocks add correction_factor/ci_reason/excluded_reasons beside D-20 keys; per_repeat_t is {rep_<r>: T}; scan_run_dir excludes PATH_LIKE (C-07) and rejects a missing run dir
 - [Phase 07]: 07-07: bias probes keep scanner/scan_year missing as its own level 'missing' (other only for present levels with <2 slides); site permutation null shuffles labels at patient level; site_probe prints the D-24 sentence only when identifiability is shown — RESEARCH Pitfall 9 and honesty prohibition; flags are reported, never a pass/fail gate
 - [Phase 07]: 07-16: run_training(calibration=) is the C-04 entry point; divergence is TrainingDivergedError and exits 1 (EXIT_ITEMS_FAILED); train_mil denies cohort test access by default (D-03(d)) and records every granted held-out access — One checkpoint write, validated by the contract; D-05 reserves 1 for a failed batch item; closes 05-REVIEW WR-02/WR-03/WR-05 before real-data training
+- [Phase 07]: 07-19: protocol freeze happens in place; Phase 5 template content kept as test fixture src/ai/tests/fixtures/eval_protocol_template.yaml (reversible, ADR-36 in 07-20) — write_run_manifest always reads eval_protocol_path(); a second protocol file would record the wrong sha in every manifest
+- [Phase 07]: 07-19: run_manifest._scrub_arg path tokens end at , : = or end of argument (not whitespace); contains_absolute_path backstop deferred to the Phase 5 owner (runtime/paths.py untouched) — repo lives under a directory with spaces; D-02/XR-03 forbid Phase 7 edits to paths.py
 
 ### Pending Todos
 
@@ -233,9 +236,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-16-PLAN.md
+**Stopped at:** Completed 07-19-PLAN.md
 
-Last session: 2026-10-15T10:26:02.774Z
+Last session: 2026-10-15T10:54:21.395Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
