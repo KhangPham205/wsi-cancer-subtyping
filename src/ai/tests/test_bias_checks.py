@@ -14,12 +14,15 @@ import numpy as np
 import pytest
 from test_training_runner import write_cache
 from wsi_ai.evaluation.bias import (
+    confounder_baselines,
     load_acquisition_metadata,
     mean_pooled_features,
+    scanner_probe,
     site_probe,
 )
 from wsi_ai.features.feature_store import FEATURE_MANIFEST, features_root
 from wsi_ai.tasks.labels import LabeledDataset, LabeledSample
+from wsi_ai.tasks.splits import CVFold
 from wsi_ai.tasks.task_config import TaskConfig
 
 TASK = TaskConfig(task_id="synthetic_task", task_name="Synthetic", label_mapping={"neg": 0, "pos": 1})
@@ -186,3 +189,89 @@ def test_bias_imports_without_torch():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+# ---------------------------------------------------------------------------
+# Task 2: scanner probe and confounder-only baselines (D-25)
+# ---------------------------------------------------------------------------
+
+
+def test_scanner_probe_other_and_missing_levels():
+    rng = np.random.default_rng(3)
+    scanners = ["scan_a"] * 8 + ["scan_b"] * 8 + ["scan_c"] + ["scan_d"] + [None] * 3
+    n = len(scanners)
+    metadata = {sid(i): {"scanner_id": scanners[i]} for i in range(n)}
+    features = {sid(i): rng.normal(size=6) for i in range(n)}
+    patients = {sid(i): f"pat_{i:016x}" for i in range(n)}
+    result = scanner_probe(metadata, features, patients, n_permutations=5)
+    assert result["level_counts"] == {"missing": 3, "other": 2, "scan_a": 8, "scan_b": 8}
+    assert result["n_levels"] == 4 and result["n_levels_merged_into_other"] == 2
+    assert result["chance"] == pytest.approx(0.25)
+    assert result["n_permutations"] == 5 and result["p_value"] is not None
+
+
+def _site_folds(labels: dict[str, int], sites: dict[str, str], n_folds: int = 4) -> list[CVFold]:
+    """Site-preserved folds: every site is in exactly one val fold and never in that fold's train."""
+    site_list = sorted(set(sites.values()))
+    folds = []
+    for f in range(n_folds):
+        val_sites = {s for i, s in enumerate(site_list) if i % n_folds == f}
+        val = tuple(sorted(x for x in labels if sites[x] in val_sites))
+        rest = sorted(x for x in labels if sites[x] not in val_sites)
+        folds.append(CVFold(repeat=0, fold=f, unit_seed=1, fold_source="assigned",
+                            train=tuple(rest[2:]), inner_val=tuple(rest[:2]), val=val))
+    return folds
+
+
+def _confounder_world(aligned: bool, seed: int = 4):
+    rng = np.random.default_rng(seed)
+    n_sites, per_site = 12, 4
+    labels, sites, metadata = {}, {}, {}
+    for k in range(n_sites * per_site):
+        slide = sid(k)
+        label = int(rng.integers(0, 2))
+        labels[slide] = label
+        sites[slide] = f"site_{k // per_site}"
+        metadata[slide] = {
+            "site_id": sites[slide],
+            "mag_class": ("40x" if label else "20x") if aligned else ("40x" if rng.random() < 0.5 else "20x"),
+            "compression": "J2K" if rng.random() < 0.5 else "JPEG",
+            "scanner_id": None if k % 7 == 0 else f"scan_{k % 3}",
+            "scan_year": None if k % 7 == 0 else 2008 + k % 3,
+        }
+    return labels, sites, metadata
+
+
+def test_site_confounder_baseline_half_per_fold():
+    labels, sites, metadata = _confounder_world(aligned=False)
+    folds = _site_folds(labels, sites)
+    result = confounder_baselines(folds, metadata, labels)
+    per_fold = result["factors"]["site_id"]["per_fold"]
+    assert len(per_fold) == 4
+    for row in per_fold:
+        assert row["auc"] is None or row["auc"] == 0.5
+    assert result["per_fold_site_auc_ok"] is True
+    # the pooled value is reported without assertion
+    assert "auc" in result["factors"]["site_id"]["pooled"]["rep_0"]
+    assert set(result["factors"]) == {"scanner_id", "mag_class", "compression", "scan_year", "site_id"}
+    # the missing scanner level stays explicit
+    assert result["factors"]["scanner_id"]["missing_level"]["n_slides_in_val"] > 0
+
+
+def test_site_confounder_baseline_raises_when_a_site_leaks():
+    """Val sites that also occur in outer-train (a site leak) give a non-0.5 site baseline: refuse."""
+    labels = {sid(0): 1, sid(1): 1, sid(2): 0, sid(3): 0, sid(4): 1, sid(5): 0}
+    sites = {sid(0): "A", sid(1): "A", sid(2): "B", sid(3): "B", sid(4): "A", sid(5): "B"}
+    metadata = {k: {"site_id": v} for k, v in sites.items()}
+    leaky = CVFold(repeat=0, fold=0, unit_seed=1, fold_source="assigned",
+                   train=(sid(0), sid(2)), inner_val=(sid(1), sid(3)), val=(sid(4), sid(5)))
+    with pytest.raises(ValueError, match="site baseline is not 0.5"):
+        confounder_baselines([leaky], metadata, labels, factors=("site_id",))
+
+
+def test_confounder_baseline_flags_planted_confounder():
+    labels, sites, metadata = _confounder_world(aligned=True)
+    result = confounder_baselines(_site_folds(labels, sites), metadata, labels)
+    assert result["factors"]["mag_class"]["pooled"]["rep_0"]["auc"] > 0.60
+    assert any(f.startswith("mag_class:") and "> 0.60" in f for f in result["flags"])
+    assert result["per_fold_site_auc_ok"] is True
