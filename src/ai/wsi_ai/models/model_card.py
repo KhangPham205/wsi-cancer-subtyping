@@ -1,0 +1,408 @@
+"""Model card ``model-card/1.0``: build, validate and safely load (D-30, R-29, R-30; no PyTorch import).
+
+A model card is the public, human-readable description of one registered checkpoint. It sits next to
+``checkpoint.json`` as ``model_card.json`` and is bound to that checkpoint by ``weights_sha256``: a card
+whose weights hash differs from the checkpoint's is never shown (:func:`load_model_card` returns ``None``).
+
+Honesty rules enforced here (R-29, REPORT-UI 3.2):
+
+* the card speaks of *model confidence* and *model-selection estimates* only, never of disease probability,
+  severity, diagnosis or detection;
+* ``held_out_test`` says "not yet evaluated" until Phase 16 evaluates the frozen test set;
+* a trained card needs the cross-validation estimate, the calibration block and the refit block, so a fold
+  checkpoint cannot be registered with a card;
+* the whole card passes ``wsi_ai.privacy.scan_public_payload`` with ``forbid_internal_ids=True``; URLs and
+  DOIs are allowed only in the acknowledgement, attribution and GDC citation fields.
+
+The module is forward-compatible: unknown keys (``model-card/1.1`` and ``/1.2`` add some) are ignored.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from wsi_ai import privacy
+from wsi_ai.models.checkpoint import (
+    CHECKPOINT_JSON,
+    CheckpointContract,
+    CheckpointError,
+    read_contract,
+)
+
+MODEL_CARD_SCHEMA = "model-card/1.0"
+MODEL_CARD_FILE = "model_card.json"
+HELD_OUT_NOT_EVALUATED = "Held-out test: not yet evaluated"
+HELD_OUT_NOT_EVALUATED_STATUS = "not_yet_evaluated"
+HELD_OUT_EVALUATED_STATUS = "evaluated"
+SCOPE_STATEMENT_EN = (
+    "This model only distinguishes LUAD from LUSC on H&E diagnostic slides. "
+    "It will output one of these two for any slide, including normal lung, other tumour types, "
+    "metastases or non-lung tissue."
+)
+#: The only fields that may carry URLs or DOIs (acknowledgement, attribution, GDC citation).
+URL_FIELDS = ("acknowledgement", "attribution", "gdc_citation")
+
+HONESTY_SYNTHETIC = "SYNTHETIC-TESTED"
+HONESTY_TRAINED = "TRAINED-ON-REAL"
+HONESTY_NOTE = "CV model-selection estimate; held-out test not yet evaluated"
+SYNTHETIC_HONESTY_NOTE = "Synthetic test fixture with random weights; its outputs carry no diagnostic meaning."
+ARCHITECTURE_DESCRIPTION = "resnet50_trunc (frozen, ImageNet) → gated ABMIL (256/128, dropout 0.35) → linear head"
+IMAGENET_ENCODER_NOTE = "ImageNet-pretrained, not a pathology foundation model"
+BRIER_NOTE = (
+    "Brier score: mean over slides of the summed squared class-probability error, halved for two classes "
+    "(range 0 to 1), the convention of evaluation.metrics.brier_score."
+)
+DEFAULT_CV_J = 15
+
+#: The nine D-30 limitations, in D-30 order.
+LIMITATIONS = (
+    "TCGA is a public research cohort, not a screening population.",
+    "Only formalin-fixed paraffin-embedded (FFPE) diagnostic (DX) slides were used.",
+    "The encoder is ImageNet-pretrained, not a pathology foundation model.",
+    "There is no external test set, so generalisation to other sites and scanners is unknown.",
+    "Site and scanner effects may influence the model output.",
+    "Attention shows where the model weighted patches; it is not an explanation of the model output.",
+    "The learning rate was chosen on repeat 0 of the cross-validation.",
+    "Transferring the temperature from cross-validation logits to the refit model is an approximation.",
+    "The model outputs LUAD or LUSC for any slide, including non-lung tissue and other tumour types.",
+)
+SYNTHETIC_LIMITATIONS = (
+    "Synthetic test fixture with randomly initialised weights; its outputs carry no diagnostic meaning.",
+)
+
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_VALID_HELD_OUT = (HELD_OUT_NOT_EVALUATED_STATUS, HELD_OUT_EVALUATED_STATUS)
+_VALID_HONESTY = (HONESTY_SYNTHETIC, HONESTY_TRAINED)
+
+
+# --------------------------------------------------------------------------- builders
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _manifest_sha256(manifest: Mapping[str, Any]) -> str:
+    """Digest of a run manifest's canonical JSON (sorted keys, compact separators)."""
+    blob = json.dumps(manifest, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _encoders_block(contract: CheckpointContract) -> list[dict[str, Any]]:
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+
+    out: list[dict[str, Any]] = []
+    for entry in contract.encoders or []:
+        spec = ENCODER_SPECS.get(entry.get("encoder_id"))
+        out.append(
+            {
+                "role": entry.get("role"),
+                "encoder_id": entry.get("encoder_id"),
+                "encoder_version": entry.get("encoder_version"),
+                "display_name": spec.display_name if spec is not None else entry.get("encoder_id"),
+                "license": spec.license if spec is not None else entry.get("license"),
+                "category": spec.category if spec is not None else None,
+                "note": IMAGENET_ENCODER_NOTE if spec is not None and spec.pretraining_domain == "natural_images" else None,
+            }
+        )
+    return out
+
+
+def _model_block(contract: CheckpointContract, contract_sha256: str, created_at: str | None) -> dict[str, Any]:
+    if not (isinstance(contract.weights_sha256, str) and _SHA256_HEX.fullmatch(contract.weights_sha256)):
+        raise ValueError("The contract has no weights_sha256; save the checkpoint before building its card.")
+    return {
+        "model_id": contract.model_id,
+        "model_version": contract.model_version,
+        "created_at": created_at or _utc_now(),
+        "weights_sha256": contract.weights_sha256,
+        "weights_sha256_prefix": contract.weights_sha256[:12],
+        "contract_sha256": contract_sha256,
+        "variant": "V0",
+        "architecture": contract.architecture,
+        "architecture_description": ARCHITECTURE_DESCRIPTION,
+    }
+
+
+def _held_out_block(*manifests: Mapping[str, Any]) -> dict[str, Any]:
+    counts = [int(m.get("test_access_count", 0) or 0) for m in manifests if isinstance(m, Mapping)]
+    return {
+        "status": HELD_OUT_NOT_EVALUATED_STATUS,
+        "text": HELD_OUT_NOT_EVALUATED,
+        "test_access_count": max(counts, default=0),
+    }
+
+
+def _training_data_block(task: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(training_data, public_summary)`` from the Phase 6 allowlist projection (C-08)."""
+    from wsi_ai.datasets.tcga_nsclc import public_dataset_summary
+
+    summary = public_dataset_summary(task)
+    counts = _mapping(summary.get("counts"))
+    institutions = counts.get("institutions")
+    n_institutions = institutions.get("selected") if isinstance(institutions, dict) else institutions
+    block = {
+        "dataset": summary.get("name"),
+        "cohort_id": summary.get("cohort_id"),
+        "source": summary.get("source"),
+        "gdc_data_release": summary.get("gdc_data_release"),
+        "label_source": summary.get("label_source"),
+        "n_patients": copy.deepcopy(counts.get("per_class")),
+        "n_slides": counts.get("slides"),
+        "n_institutions": n_institutions,
+        "label_csv_sha256": summary.get("label_csv_sha256"),
+        "selection_manifest_sha256": summary.get("selection_manifest_sha256"),
+        "acknowledgement": summary.get("acknowledgement"),
+        "attribution": summary.get("attribution"),
+        "gdc_citation": summary.get("gdc_citation"),
+    }
+    return block, summary
+
+
+def build_model_card(
+    contract: CheckpointContract,
+    *,
+    cv_summary: Mapping[str, Any],
+    calibration: Mapping[str, Any],
+    bias: Mapping[str, Any],
+    cv_manifest: Mapping[str, Any],
+    refit_manifest: Mapping[str, Any],
+    task: Any,
+    shortcut_note: str | None = None,
+    contract_sha256: str,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Assemble the D-30 card of a trained checkpoint and validate it before returning.
+
+    ``contract_sha256`` is the sha256 of the registered ``checkpoint.json`` bytes (supplied by
+    ``register_model.py``); ``created_at`` defaults to now (UTC). Raises ``ValueError`` when the contract is
+    not a trained, cross-validated, calibrated refit checkpoint or when the card fails validation.
+    """
+    if contract.is_synthetic:
+        raise ValueError("build_model_card is for trained checkpoints; use build_synthetic_card for fixtures.")
+    cv = _mapping(contract.training.get("cv"))
+    refit = _mapping(contract.training.get("refit"))
+    if not refit:
+        raise ValueError("The contract has no training.refit block: a fold checkpoint cannot get a model card.")
+    if not isinstance(contract.calibration, dict):
+        raise ValueError("The contract has no calibration block: a model card needs a calibrated checkpoint.")  # noqa: TRY004
+
+    roc_auc = _mapping(_mapping(cv_summary.get("metrics")).get("roc_auc"))
+    n_folds, n_repeats = cv.get("n_folds"), cv.get("n_repeats")
+    cv_j = n_folds * n_repeats if isinstance(n_folds, int) and isinstance(n_repeats, int) else DEFAULT_CV_J
+    training_data, summary = _training_data_block(task)
+    temperature_block = _mapping(calibration)
+    card_calibration = copy.deepcopy(contract.calibration)
+    card_calibration["before"] = copy.deepcopy(temperature_block.get("before"))
+    if temperature_block.get("transfer_note") is not None:
+        card_calibration["transfer_note"] = temperature_block["transfer_note"]
+    card_calibration["note"] = " ".join(part for part in (card_calibration.get("note"), BRIER_NOTE) if part)
+    lr_selection = _mapping(cv.get("lr_selection"))
+    git = _mapping(refit_manifest.get("git"))
+
+    card: dict[str, Any] = {
+        "schema": MODEL_CARD_SCHEMA,
+        "model": _model_block(contract, contract_sha256, created_at),
+        "encoders": _encoders_block(contract),
+        "task": {
+            "task_id": contract.task.get("task_id"),
+            "task_name": contract.task.get("task_name"),
+            "class_names": contract.class_names,
+            "class_display_names": copy.deepcopy(summary.get("class_display_names")),
+            "vi_status": "UNVERIFIED",
+            "scope_statement": {"en": SCOPE_STATEMENT_EN, "vi": None},
+        },
+        "training_data": training_data,
+        "protocol": {
+            "cv": copy.deepcopy(cv),
+            "refit": copy.deepcopy(refit),
+            "eval_protocol_sha256": cv.get("eval_protocol_sha256"),
+            "cv_split_sha256": cv.get("cv_split_sha256"),
+            "lr": {
+                "value": lr_selection.get("learning_rate"),
+                "selected_by": "pilot_g",
+                "pilot_run_id": lr_selection.get("pilot_run_id"),
+            },
+        },
+        "cv_estimate": {
+            "metric": "roc_auc",
+            "mean": roc_auc.get("mean"),
+            "sd": roc_auc.get("sd"),
+            "ci95": copy.deepcopy(roc_auc.get("ci95")),
+            "ci_method": roc_auc.get("ci_method"),
+            "J": cv_j,
+            "label": "model-selection estimate",
+        },
+        "metrics": {
+            "cv": copy.deepcopy(cv_summary.get("metrics")),
+            "pooled_oof": copy.deepcopy(cv_summary.get("pooled_oof")),
+        },
+        "held_out_test": _held_out_block(cv_manifest, refit_manifest),
+        "calibration": card_calibration,
+        "confidence_bands": None,
+        "bias_checks": copy.deepcopy(dict(bias)),
+        "shortcut_review": {"triggered": True, "note": shortcut_note} if shortcut_note else None,
+        "honesty_level": HONESTY_TRAINED,
+        "honesty_note": HONESTY_NOTE,
+        "limitations": list(LIMITATIONS),
+        "provenance": {
+            "git_commit": git.get("commit"),
+            "git_dirty": git.get("dirty"),
+            "software": copy.deepcopy(refit_manifest.get("software")),
+            "pilot_run_id": lr_selection.get("pilot_run_id"),
+            "cv_run_id": cv.get("cv_run_id") or cv_manifest.get("run_id"),
+            "refit_run_id": refit_manifest.get("run_id"),
+            "task_config_sha256": _mapping(refit_manifest.get("config")).get("sha256"),
+            "run_manifest_sha256": _manifest_sha256(refit_manifest),
+        },
+    }
+    errors = validate_model_card(card, contract=contract)
+    if errors:
+        raise ValueError("Invalid model card: " + "; ".join(errors))
+    return card
+
+
+def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) -> dict[str, Any]:
+    """The minimal SYNTHETIC-TESTED card ``register_model.py --allow-synthetic`` writes (D-31)."""
+    if not contract.is_synthetic:
+        raise ValueError("build_synthetic_card is for synthetic test fixtures only.")
+    card: dict[str, Any] = {
+        "schema": MODEL_CARD_SCHEMA,
+        "model": _model_block(contract, contract_sha256, None),
+        "encoders": _encoders_block(contract),
+        "task": {
+            "task_id": contract.task.get("task_id"),
+            "task_name": contract.task.get("task_name"),
+            "class_names": contract.class_names,
+            "class_display_names": None,
+            "vi_status": "UNVERIFIED",
+            "scope_statement": None,
+        },
+        "cv_estimate": None,
+        "calibration": None,
+        "confidence_bands": None,
+        "held_out_test": _held_out_block(),
+        "honesty_level": HONESTY_SYNTHETIC,
+        "honesty_note": SYNTHETIC_HONESTY_NOTE,
+        "limitations": list(SYNTHETIC_LIMITATIONS),
+    }
+    errors = validate_model_card(card, contract=contract)
+    if errors:
+        raise ValueError("Invalid model card: " + "; ".join(errors))
+    return card
+
+
+# --------------------------------------------------------------------------- validation
+def validate_model_card(card: Any, *, contract: CheckpointContract | None = None) -> list[str]:
+    """Every problem with ``card`` (empty list = valid); unknown keys are ignored (forward-compatible)."""
+    if not isinstance(card, dict):
+        return ["card must be a mapping."]
+    errors: list[str] = []
+    schema = card.get("schema")
+    if not (isinstance(schema, str) and schema.startswith("model-card/1.")):
+        errors.append("schema must start with 'model-card/1.'.")
+
+    errors.extend(
+        f"privacy: {finding.pointer or '(root)'}:{finding.kind}"
+        for finding in privacy.scan_public_payload(card, url_fields=URL_FIELDS, forbid_internal_ids=True)
+    )
+
+    honesty = card.get("honesty_level")
+    if honesty not in _VALID_HONESTY:
+        errors.append(f"honesty_level must be one of {list(_VALID_HONESTY)}.")
+    if contract is not None:
+        if contract.is_synthetic and honesty != HONESTY_SYNTHETIC:
+            errors.append(f"a synthetic checkpoint requires honesty_level {HONESTY_SYNTHETIC}.")
+        if not contract.is_synthetic and honesty == HONESTY_SYNTHETIC:
+            errors.append("a trained checkpoint cannot carry a SYNTHETIC-TESTED card.")
+    trained = honesty == HONESTY_TRAINED
+    if trained:
+        errors.extend(_trained_requirements(card, contract))
+
+    model = _mapping(card.get("model"))
+    card_sha = model.get("weights_sha256")
+    if not (isinstance(card_sha, str) and _SHA256_HEX.fullmatch(card_sha)):
+        errors.append("model.weights_sha256 must be a 64-character lower-case hex digest.")
+    elif contract is not None and card_sha != contract.weights_sha256:
+        errors.append("model.weights_sha256 does not equal the checkpoint's weights_sha256.")
+    prefix = model.get("weights_sha256_prefix")
+    if isinstance(card_sha, str) and prefix is not None and prefix != card_sha[:12]:
+        errors.append("model.weights_sha256_prefix does not match model.weights_sha256.")
+    if contract is not None and model.get("model_id") != contract.model_id:
+        errors.append("model.model_id does not equal the checkpoint's model_id.")
+
+    errors.extend(_held_out_errors(card.get("held_out_test")))
+    limitations = card.get("limitations")
+    if not (isinstance(limitations, list) and limitations and all(isinstance(x, str) for x in limitations)):
+        errors.append("limitations must be a non-empty list of strings.")
+    return errors
+
+
+def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    errors: list[str] = []
+    if not _mapping(card.get("cv_estimate")):
+        errors.append("cv_estimate is required for a trained card.")
+    if not _mapping(card.get("calibration")):
+        errors.append("calibration is required for a trained card.")
+    if not _mapping(_mapping(card.get("protocol")).get("refit")):
+        errors.append("protocol.refit is required for a trained card (a fold checkpoint has no refit).")
+    scope = _mapping(_mapping(card.get("task")).get("scope_statement"))
+    if scope.get("en") != SCOPE_STATEMENT_EN:
+        errors.append("task.scope_statement.en must be the fixed scope statement.")
+    if contract is not None:
+        if not isinstance(contract.training, dict) or not _mapping(contract.training.get("refit")):
+            errors.append("the checkpoint contract has no training.refit block (fold checkpoint).")
+        if not isinstance(contract.calibration, dict):
+            errors.append("the checkpoint contract has no calibration block.")
+    return errors
+
+
+def _held_out_errors(held_out: Any) -> list[str]:
+    if not isinstance(held_out, dict):
+        return ["held_out_test must be a mapping."]
+    status, count = held_out.get("status"), held_out.get("test_access_count")
+    errors: list[str] = []
+    if status not in _VALID_HELD_OUT:
+        errors.append(f"held_out_test.status must be one of {list(_VALID_HELD_OUT)}.")
+    if not (isinstance(count, int) and not isinstance(count, bool) and count >= 0):
+        errors.append("held_out_test.test_access_count must be an integer >= 0.")
+    elif status == HELD_OUT_EVALUATED_STATUS and count < 1:
+        errors.append("held_out_test.status 'evaluated' requires test_access_count >= 1.")
+    if status == HELD_OUT_NOT_EVALUATED_STATUS and held_out.get("text") != HELD_OUT_NOT_EVALUATED:
+        errors.append(f"held_out_test.text must be {HELD_OUT_NOT_EVALUATED!r} while not evaluated.")
+    return errors
+
+
+# --------------------------------------------------------------------------- loading
+def load_model_card(model_dir: Path) -> dict[str, Any] | None:
+    """The card of the checkpoint in ``model_dir``, or ``None`` (never raises, never imports torch).
+
+    ``None`` when the card is missing, unreadable, invalid, or its ``weights_sha256`` differs from
+    ``checkpoint.json``'s, so a stale card is never shown (R-29). Unknown keys are ignored.
+    """
+    directory = Path(model_dir)
+    try:
+        card = json.loads((directory / MODEL_CARD_FILE).read_text(encoding="utf-8"))
+        checkpoint = json.loads((directory / CHECKPOINT_JSON).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(card, dict) or not isinstance(checkpoint, dict):
+        return None
+    try:
+        contract = read_contract(directory)
+    except CheckpointError:
+        return None
+    if checkpoint.get("weights_sha256") != _mapping(card.get("model")).get("weights_sha256"):
+        return None
+    if validate_model_card(card, contract=contract):
+        return None
+    return card

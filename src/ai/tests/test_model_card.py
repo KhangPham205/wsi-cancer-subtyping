@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from test_abmil_and_checkpoint import make_contract
+
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.models.abmil import ABMILConfig
 from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
