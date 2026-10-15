@@ -13,7 +13,7 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 2. WSI Image Processing ✅ (tissue detection, ROI, patches)
 3. Feature Extraction, MIL & Inference ✅ engineering · ⛔ real-data training BLOCKED (no labeled dataset)
 4–18. **Milestone v1.0 "ClinicGraphRAG-WSI"** (planned 2026-09-28; Phases 4–5 done, Phase 6
-   TCGA-NSCLC cohort tooling implemented, download and QC pending) — re-implements
+   TCGA-NSCLC cohort acquired and QC-complete: 150 slides, DATA-06 Partial) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;

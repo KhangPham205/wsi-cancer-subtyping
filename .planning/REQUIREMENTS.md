@@ -130,19 +130,19 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Cohort data (DATA) — Phase 6
 
-- [ ] **DATA-01** (I,S): A torch-free `wsi_ai.datasets.gdc` client and a selection builder freeze
+- [x] **DATA-01** (I,S): A torch-free `wsi_ai.datasets.gdc` client and a selection builder freeze
   the DR46 metadata (files, cases, annotations, status) with sha256. The builder applies the
   documented label rule (project_id cross-checked against the primary-disease ICD-O-3 morphology)
   and the exclusion policy (`X_*` reason codes). It normalises institution names into `site_id`.
-- [ ] **DATA-02** (I,S,R): A deterministic within-institution class-balanced selection (default 75
+- [x] **DATA-02** (I,S,R): A deterministic within-institution class-balanced selection (default 75
   LUAD + 75 LUSC, seed 1337, reserve list) assigns a site-disjoint test set and site-preserved
   folds. It writes `selection_v1.csv`, `exclusions_v1.csv`, the label CSV and
   `experiments/configs/tcga_nsclc_luad_lusc.yaml`, all accepted by the existing loaders. The
   builder asserts one row per patient, no institution in two partitions and class balance.
-- [ ] **DATA-03** (I,R): A header probe (Range reads of the TIFF ImageDescription only) records
+- [x] **DATA-03** (I,R): A header probe (Range reads of the TIFF ImageDescription only) records
   MPP, AppMag, scanner, scan date and compression for the candidates. The magnification policy
   (Q-B) is applied and recorded.
-- [ ] **DATA-04** (I,S,R): A resumable, idempotent downloader:
+- [x] **DATA-04** (I,S,R): A resumable, idempotent downloader:
   - Range-resumes with lenient Content-Range parsing;
   - verifies MD5, retries with backoff and publishes atomically via `os.replace`;
   - writes a `.verified.json` sidecar and a JSONL log, with a free-disk guard, 2–4 concurrent
@@ -150,7 +150,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
   It runs as a CLI only. The user runs it; slides land in
   `data/raw/tcga_nsclc/slides/<file_id>/<file_name>`.
-- [ ] **DATA-05** (I,R): Post-download QC opens every slide with OpenSlide and records MPP, levels,
+- [x] **DATA-05** (I,R): Post-download QC opens every slide with OpenSlide and records MPP, levels,
   scanner and compression in `slides_qc.csv`. QC failures are replaced from the reserve list and
   logged. The step also produces a thumbnail contact sheet and scanner × class and magnification ×
   class tables.
@@ -544,7 +544,12 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | EVL-01, EVL-02 | Phase 5 | Complete (I,S) |
 | EVL-03 | Phase 5 | Complete (I) |
 | RUN-01 | Phase 5 | Complete (I,S,R; REAL-VERIFIED in `experiments/benchmarks/gpu_lease_live.json`) |
-| DATA-01, DATA-02, DATA-03, DATA-04, DATA-05, DATA-06 | Phase 6 | Pending |
+| DATA-01 | Phase 6 | Complete (I,S; R: real DR46 freeze in `data/raw/tcga_nsclc/metadata/freeze_v1.json`, `expected_vs_actual` explained in `docs/dataset-tcga-nsclc.md`, D-11 eligibility sign-off by the user, 06-16) |
+| DATA-02 | Phase 6 | Complete (I,S,R; `build_selection.py verify` exit 0 after the final replacement, cohort `coh_753356f030c51ef1`, `SHA256SUMS.v1` committed, 75 LUAD + 75 LUSC, test 15 + 15 on 5 whole institutions, 1 reserve replacement, no `X_BALANCE_DROP`) |
+| DATA-03 | Phase 6 | Complete (I,R; `qc/headers_v1.jsonl` covers 792 of 792 frame rows, `summary_v1.json.magnification_policy` requested `auto` applied `balance`, recorded in ADR-35) |
+| DATA-04 | Phase 6 | Complete (I,S,R; pilot MB/s in the runbook, `download.py status` verified 150 == selected 150, failed 0, every `.verified.json` md5 equals the manifest md5) |
+| DATA-05 | Phase 6 | Complete (I,R; `qc_final_v1.json` complete: 150 verified, 150 QC pass, 0 unreviewed, 0 pending replacements; `slides_qc.csv` 150 of 150 pass; `manifest/replacements_v1.csv` logs the one manual-review failure; `qc/confounders_v1.md` present. Manual review recorded in `qc/manual_review.csv`, whose detail text is labelled "AI visual QC") |
+| DATA-06 | Phase 6 | Partial: Phase 6 parts (constants, README/docs, redaction, `wsi_ai.privacy` API scan) I,S; About-data render → Phase 10; PDF render + RPT-03 → Phase 15 |
 | BAS-01, BAS-02, BAS-03, BAS-04 | Phase 7 | Pending |
 | ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 | Phase 8 | Pending |
 | FUS-01, FUS-02, FUS-03, FUS-04, FUS-05 | Phase 9 | Pending |
