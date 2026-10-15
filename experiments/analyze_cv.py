@@ -25,6 +25,7 @@ report. Timings are printed on stdout only.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import os
@@ -33,6 +34,14 @@ import time
 from pathlib import Path
 from typing import Any
 
+from wsi_ai.evaluation.bias import (
+    confounder_baselines,
+    load_acquisition_metadata,
+    mean_pooled_features,
+    scanner_probe,
+    site_probe,
+    stratified_metrics,
+)
 from wsi_ai.evaluation.cv_analysis import (
     MODEL_SELECTION_LABEL,
     SYNTHETIC_BANNER,
@@ -45,12 +54,14 @@ from wsi_ai.evaluation.cv_analysis import (
 )
 from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, update_run_manifest
 from wsi_ai.privacy import PATIENT_KEY, PrivacyLeakError, assert_public_payload_clean, scan_public_payload
-from wsi_ai.runtime.paths import PathConfigError, relative_to_repo, resolve_run_dir
+from wsi_ai.features.feature_store import FeatureCacheError
+from wsi_ai.runtime.paths import PathConfigError, processed_dir, raw_data_dir, relative_to_repo, resolve_run_dir
 
 import cv_common
 from cv_common import (
     EXIT_CONFIG,
     EXIT_INTEGRITY,
+    EXIT_MISSING_FEATURES,
     EXIT_OK,
     EXIT_TEST_REFUSED,
     CliError,
@@ -59,6 +70,7 @@ from cv_common import (
 
 MANIFEST_KIND = cv_common.CV_MANIFEST_KIND
 DEFAULT_N_BOOT = 10000
+DEFAULT_PROBE_PERMUTATIONS = 200  # D-24: 200 label permutations, seed 1337
 
 
 # --------------------------------------------------------------------------- writing
@@ -219,6 +231,95 @@ def _unit_reports(run_dir: Path, manifest: dict[str, Any]) -> list[dict[str, Any
     return reports
 
 
+# --------------------------------------------------------------------------- bias checks (D-23..D-26)
+def _acquisition_metadata(args: argparse.Namespace, inputs: CVInputs) -> dict[str, dict[str, Any]]:
+    """Acquisition metadata of the DEVELOPMENT slides from the label table and ``slides_qc.csv`` (D-23).
+
+    An explicit ``--qc-csv`` or a real cohort needs a readable table (exit 2). A synthetic cohort without the
+    default table gets ``None`` fields with a reason (nothing is inferred from file names).
+    """
+    explicit = args.qc_csv is not None
+    qc_path = (
+        cv_common.resolve_arg_path(args.qc_csv) if explicit
+        else raw_data_dir() / "tcga_nsclc" / "qc" / "slides_qc.csv"
+    )
+    if not qc_path.is_file():
+        if explicit or inputs.real:
+            raise CliError(EXIT_CONFIG, "slides_qc.csv is not readable (pass --qc-csv).")
+        qc_path = None
+    try:
+        metadata = load_acquisition_metadata(inputs.dataset, qc_path)
+    except (OSError, UnicodeDecodeError, csv.Error):
+        raise CliError(EXIT_CONFIG, "slides_qc.csv is not readable.") from None
+    dev = set(inputs.dev_ids)
+    return {sid: entry for sid, entry in metadata.items() if sid in dev}  # the held-out slides are never used
+
+
+def _feature_ids(inputs: CVInputs) -> dict[str, str]:
+    """The pinned ``feature_id`` of every development slide, from the verified registry."""
+    dev = set(inputs.dev_ids)
+    pinned = {
+        str(entry["slide_id"]): str(entry["feature_id"])
+        for entry in inputs.registry.get("slides", [])
+        if isinstance(entry, dict) and entry.get("slide_id") in dev and entry.get("feature_id")
+    }
+    if set(pinned) != dev:
+        raise CliError(
+            EXIT_MISSING_FEATURES, f"{len(dev - set(pinned))} development slide(s) have no pinned feature id.",
+            {"error": "missing_features", "n_missing": len(dev - set(pinned)),
+             "message": "development slides without a pinned feature id"},
+        )
+    return pinned
+
+
+def compute_bias(
+    args: argparse.Namespace,
+    inputs: CVInputs,
+    oof: list[dict[str, Any]],
+    class_names: list[str],
+    timings: dict[str, float],
+) -> dict[str, Any]:
+    """The four DATASET 3.4 bias results; wall-clock values are removed from the JSON and kept in ``timings``."""
+    metadata = _acquisition_metadata(args, inputs)
+    by_id = inputs.dataset.by_slide_id()
+    patient_keys = {sid: inputs.dataset.patient_key(by_id[sid]) for sid in inputs.dev_ids}
+    labels = {sid: int(by_id[sid].label_index) for sid in inputs.dev_ids}
+
+    t0 = time.monotonic()
+    try:
+        slide_ids, matrix = mean_pooled_features(processed_dir(), _feature_ids(inputs))
+    except FeatureCacheError:
+        raise CliError(
+            EXIT_MISSING_FEATURES, "A pinned feature cache of a development slide cannot be opened.",
+            {"error": "missing_features", "message": "a pinned development feature cache cannot be opened"},
+        ) from None
+    features = {sid: matrix[i] for i, sid in enumerate(slide_ids)}
+    timings["mean_pool_s"] = round(time.monotonic() - t0, 3)
+
+    probe_kw = {"n_permutations": int(args.probe_permutations)}
+    out: dict[str, Any] = {}
+    for name, fn in (("site_probe", site_probe), ("scanner_probe", scanner_probe)):
+        t0 = time.monotonic()
+        raw = fn(metadata, features, patient_keys, **probe_kw)
+        out[name] = _drop_timing(raw, [])
+        timings[f"{name}_s"] = round(time.monotonic() - t0, 3)
+    out["site_probe"]["n_sites"] = out["site_probe"]["n_levels"]
+
+    try:
+        baselines = confounder_baselines(inputs.split.folds, metadata, labels)
+    except ValueError:
+        raise CliError(
+            EXIT_INTEGRITY, "A site-only baseline is not 0.5 in a site-preserved fold (a site leak).",
+            {"error": "integrity", "message": "site baseline is not 0.5 in a site-preserved fold"},
+        ) from None
+    out["confounder_baselines"] = baselines
+    # the OOF rows carry probabilities as {class: p}; the strata read them as a list in class order
+    rows = [{**r, "probabilities": [r["probabilities"][c] for c in class_names]} for r in oof]
+    out["strata"] = stratified_metrics(rows, metadata)
+    out["flags"] = list(baselines["flags"])
+    return out
+
+
 # --------------------------------------------------------------------------- run
 def _run(args: argparse.Namespace) -> int:
     started = time.monotonic()
@@ -256,16 +357,20 @@ def _run(args: argparse.Namespace) -> int:
     except ValueError as exc:
         raise CliError(EXIT_CONFIG, f"The temperature cannot be fitted: {exc}") from None
 
+    bias = compute_bias(args, inputs, oof, class_names, timings)  # everything is computed before anything is written
+
     written: list[Path] = []
     for path, payload in (
         (run_dir / "cv" / "summary.json", summary),
         (run_dir / "calibration" / "temperature.json", temperature),
         (run_dir / "calibration" / "oof_reliability.json", reliability),
+        (run_dir / "bias" / "site_probe.json", bias["site_probe"]),
+        (run_dir / "bias" / "scanner_probe.json", bias["scanner_probe"]),
+        (run_dir / "bias" / "confounder_baselines.json", bias["confounder_baselines"]),
+        (run_dir / "bias" / "strata.json", bias["strata"]),
     ):
         _write_json(path, payload)
         written.append(path)
-
-    bias: dict[str, Any] | None = None
 
     report = _checked_report(
         render_report_md(summary, temperature, bias, manifest, honesty_level=honesty)
@@ -306,7 +411,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--run", required=True, help="run id or run directory of a completed CV run")
     ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv with the acquisition columns")
     ap.add_argument("--summary-md", default=None, type=Path, help="also write REPORT.md to this path")
+    # speed-ups for synthetic tests; the defaults are the pre-registered values (D-20, D-24) and the chosen
+    # values are recorded inside the JSON (n_boot of the bootstrap, n_permutations of the probes)
     ap.add_argument("--n-boot", default=DEFAULT_N_BOOT, type=int, help=argparse.SUPPRESS)
+    ap.add_argument("--probe-permutations", default=DEFAULT_PROBE_PERMUTATIONS, type=int, help=argparse.SUPPRESS)
     return ap
 
 

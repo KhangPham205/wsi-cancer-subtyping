@@ -23,7 +23,7 @@ import run_cv
 
 #: Deterministic synthetic acquisition table: three scanners spread over the eight sites.
 SCANNER_OF_SITE = {"S00": "SCN-A", "S01": "SCN-A", "S02": "SCN-B", "S03": "SCN-B", "S04": "SCN-C", "S05": "SCN-C"}
-SMALL = ["--n-boot", "100"]
+SMALL = ["--n-boot", "100", "--probe-permutations", "10"]
 
 
 def write_qc_csv(world, path: Path | None = None) -> Path:
@@ -134,3 +134,51 @@ def test_analyze_cv_rerun_is_byte_identical(tmp_path, capsys):
     assert analyze(args, capsys)[0] == 0
     second = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in written_files(run_dir)}
     assert first == second and "summary.json" in first and "REPORT.md" in first
+
+
+# ---------------------------------------------------------------- Task 2: the bias outputs
+def test_analyze_cv_writes_bias_files(tmp_path, capsys):
+    world, run_dir = completed_run(tmp_path, capsys)
+    args = ["--run", run_dir.name, "--qc-csv", write_qc_csv(world), *SMALL]
+    code, _, err = analyze(args, capsys)
+    assert code == 0, err[-3000:]
+    bias_dir = run_dir / "bias"
+    assert sorted(p.name for p in bias_dir.glob("*.json")) == [
+        "confounder_baselines.json", "scanner_probe.json", "site_probe.json", "strata.json",
+    ]
+
+    site = read_json(bias_dir / "site_probe.json")
+    assert {"n_sites", "balanced_accuracy", "chance", "p_value", "method"} <= set(site)
+    assert site["n_sites"] == 6 and abs(site["chance"] - 1 / 6) < 1e-9
+    assert "seconds" not in json.dumps(site)  # wall-clock lives on stdout only
+    scanner = read_json(bias_dir / "scanner_probe.json")
+    assert scanner["n_levels"] == 3
+
+    baselines = read_json(bias_dir / "confounder_baselines.json")
+    assert baselines["per_fold_site_auc_ok"] is True
+    assert set(baselines["factors"]) == {"scanner_id", "mag_class", "compression", "scan_year", "site_id"}
+
+    strata = read_json(bias_dir / "strata.json")
+    for stratum in ("mag_class", "compression", "site_id"):
+        assert {"rep_0", "rep_1"} <= set(strata[stratum])
+    assert set(strata["site_id"]["rep_0"]) <= {f"S{i:02d}" for i in range(6)}
+
+    # no raw patient id of the fixture CSV, and no timing, in any written file
+    raw = "".join(p.read_text(encoding="utf-8") for p in written_files(run_dir))
+    assert "SYNPAT-" not in raw
+    for sample in world.dataset.samples:
+        assert sample.patient_id not in raw
+
+
+def test_analyze_cv_without_qc_csv_reports_missing_metadata(tmp_path, capsys):
+    """A synthetic cohort without ``slides_qc.csv``: acquisition fields are missing with a reason, not invented."""
+    world, run_dir = completed_run(tmp_path, capsys)
+    missing = tmp_path / "no_such_qc.csv"
+    code, _, err = analyze(["--run", run_dir.name, "--qc-csv", missing, *SMALL], capsys)
+    assert code == 2 and "slides_qc" in err  # an explicit path that cannot be read is a usage error
+    code, _, err = analyze(["--run", run_dir.name, *SMALL], capsys)
+    assert code == 0, err[-2000:]
+    scanner = read_json(run_dir / "bias" / "scanner_probe.json")
+    assert scanner["n_levels"] == 1  # every slide is the "missing" level
+    strata = read_json(run_dir / "bias" / "strata.json")
+    assert strata["scanner_id"]["single_level"] is True
