@@ -246,7 +246,9 @@ def run_training(
     optional ``calibration`` mapping is the refit's temperature block (D-28/D-29); it is validated by
     :meth:`CheckpointContract.validate` before anything is written (a ``fitted_on`` that names a test
     set is refused) and lands in the one ``checkpoint.json`` this call saves. ``None`` keeps the
-    uncalibrated contract shape.
+    uncalibrated contract shape. A ``training_meta["refit"]`` mapping (the D-29 ``training.refit`` block of
+    :func:`run_refit`) is completed with the result's ``best_epoch`` and ``stopped_early``, which are only
+    known after training; the caller's mapping is never mutated.
     """
     if ctx.missing_features not in MISSING_FEATURES_MODES:
         raise ValueError(f"missing_features must be one of {list(MISSING_FEATURES_MODES)}.")
@@ -339,6 +341,11 @@ def run_training(
     }
     if training_meta:
         training.update(dict(training_meta))
+        refit_meta = training.get("refit")
+        if isinstance(refit_meta, Mapping):  # D-29: only known after training (07-18)
+            training["refit"] = {
+                **dict(refit_meta), "best_epoch": result.best_epoch, "stopped_early": result.stopped_early,
+            }
     contract = CheckpointContract(
         model_id=model_id,
         model_version=ctx.model_version,
@@ -503,9 +510,14 @@ def _oof_rows(spec: CVUnitSpec, ctx: CVContext, predictions: Sequence[Mapping[st
 
 def _refuse_locked_test_ids(spec: CVUnitSpec, ctx: CVContext) -> None:
     """D-03(c): a locked test id must never reach a bag resolver. Reads the test lock, never acquires it."""
+    _refuse_locked_ids(ctx, (*spec.train_ids, *spec.inner_val_ids, *spec.outer_val_ids))
+
+
+def _refuse_locked_ids(ctx: CVContext, ids: Sequence[str]) -> None:
+    """The D-03(c) guard over any collection of slide ids (CV units and the refit share it)."""
     if ctx.test_policy != "locked" or not ctx.test_ids:
         return
-    used = set(spec.train_ids) | set(spec.inner_val_ids) | set(spec.outer_val_ids)
+    used = set(ids)
     if used.isdisjoint(ctx.test_ids):
         return
     lock = TestLock(ctx.task.task_id, test_set_sha256(sorted(ctx.test_ids)))
@@ -608,6 +620,58 @@ def run_cv_unit(spec: CVUnitSpec, ctx: CVContext, *, log: Callable[[str], None] 
         stopped_early=output.stopped_early,
         epoch_seconds=output.epoch_seconds,
         unit_seconds=unit_seconds,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Phase 7/9 refit (D-28, D-29): one model on the whole development set through the SAME seam
+# --------------------------------------------------------------------------- #
+def run_refit(
+    ctx: CVContext,
+    split: Any,
+    *,
+    model_id: str,
+    learning_rate: float,
+    seed: int = CV_UNIT_SEED_BASE,
+    calibration: Mapping[str, Any],
+    out_dir: Path,
+    training_cv: Mapping[str, Any],
+    log: Callable[[str], None] = print,
+) -> TrainingRunOutput:
+    """Refit on ``split.refit.train`` (early stopping on ``split.refit.inner_val``) through ONE :func:`run_training` call.
+
+    ``split`` is the frozen :class:`~wsi_ai.tasks.splits.CrossValidationSplit` (only ``split.refit`` is read):
+    Phase 7 builds no refit split of its own (D-28, R-41). The train set and the inner validation set are
+    evaluated (``eval_sets`` ``train`` and ``inner_val``); no held-out set is ever evaluated. ``calibration``
+    is the D-29 temperature block and ``training_cv`` the D-29 ``training.cv`` block assembled by the CLI;
+    ``training.refit`` ``{train_n, inner_val_n, best_epoch, stopped_early, seed}`` is completed by the seam.
+
+    Guards, all before any training or file write, are those of :func:`run_cv_unit`: with
+    ``ctx.test_policy == "locked"`` a test id in the refit sets raises Phase 5 ``TestAccessRefused``
+    (D-03(c); the lock is only read, never acquired), and a device that needs the GPU lease without the
+    caller's held ``ctx.lease`` raises ``GpuLeaseConfigError``. The lease is never acquired or released here.
+    ``TrainingDivergedError`` propagates and nothing is saved.
+    """
+    train, inner_val = tuple(split.refit.train), tuple(split.refit.inner_val)
+    if not train or not inner_val:
+        raise ValueError("The refit needs a non-empty train set and inner validation set.")
+    _refuse_locked_ids(ctx, (*train, *inner_val))
+    _require_caller_lease(ctx)
+    return run_training(
+        ctx,
+        train_ids=train,
+        val_ids=inner_val,
+        eval_sets={"train": train, "inner_val": inner_val},
+        out_dir=Path(out_dir),
+        model_id=model_id,
+        seed=seed,
+        learning_rate=learning_rate,
+        training_meta={
+            "cv": dict(training_cv),
+            "refit": {"train_n": len(train), "inner_val_n": len(inner_val), "seed": int(seed)},
+        },
+        calibration=calibration,
+        log=log,
     )
 
 

@@ -379,3 +379,136 @@ def test_run_cv_unit_propagates_divergence(tmp_path, monkeypatch):
         run_cv_unit(spec, _cv_ctx(task, ds, processed))
     assert exc.value.stage == "training"
     assert not (spec.unit_dir / "report.json").exists()
+
+
+# --------------------------------------------------------------------------- #
+# 07-18: run_refit (D-28, D-29) - one seam call on the frozen refit split
+# --------------------------------------------------------------------------- #
+REFIT_CALIBRATION = {
+    "method": "temperature",
+    "temperature": 1.25,
+    "fitted_on": "pooled_oof_logits",
+    "n_predictions": 90,
+    "repeats": 3,
+    "log_t_bounds": [-3.0, 3.0],
+    "source_run_id": "20260101-0000_cv_v0_abcd1234",
+    "after_crossfit": {"brier": 0.2, "ece_em5": 0.05, "nll": 0.5},
+    "note": "T from CV fold models applied to the refit model (approximation)",
+}
+REFIT_TRAINING_CV = {
+    "cv_run_id": "20260101-0000_cv_v0_abcd1234",
+    "cv_split_sha256": SHA_A,
+    "test_set_sha256": SHA_B,
+    "eval_protocol_sha256": SHA_C,
+    "grouping": "site",
+    "n_folds": 5,
+    "n_repeats": 3,
+    "label": "model-selection estimate",
+    "summary": {"roc_auc": {"mean": 0.8, "sd": 0.05, "ci95": [0.7, 0.9], "ci_method": "corrected_t"}},
+    "lr_selection": {"pilot_run_id": "20260101-0000_pilot_g_v0_abcd1234", "learning_rate": 1e-3},
+}
+
+
+def _refit_split(ids):
+    from types import SimpleNamespace
+
+    from wsi_ai.tasks.splits import RefitSplit
+
+    return SimpleNamespace(refit=RefitSplit(seed=1337, train=tuple(ids[TRAIN]), inner_val=tuple(ids[VAL])))
+
+
+def test_run_refit_uses_refit_split_and_records_refit_block(tmp_path, monkeypatch):
+    from wsi_ai.models.checkpoint import read_contract
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    split = _refit_split(ids)
+    ctx = _cv_ctx(task, ds, processed)
+    spy = _Spy(runner.run_training)
+    monkeypatch.setattr(runner, "run_training", spy)
+    out_dir = tmp_path / "refit_run"
+
+    output = run_refit(
+        ctx, split, model_id="refit_v0", learning_rate=2e-3, seed=1337, calibration=REFIT_CALIBRATION,
+        out_dir=out_dir, training_cv=REFIT_TRAINING_CV, log=lambda s: None,
+    )
+
+    assert len(spy.calls) == 1  # exactly one seam call
+    call = spy.calls[0]
+    assert list(call["train_ids"]) == list(split.refit.train)
+    assert list(call["val_ids"]) == list(split.refit.inner_val)
+    assert set(call["eval_sets"]) == {"train", "inner_val"}  # no held-out set is ever evaluated
+    assert list(call["eval_sets"]["inner_val"]) == list(split.refit.inner_val)
+    assert call["out_dir"] == out_dir and call["model_id"] == "refit_v0"
+    assert call["seed"] == 1337 and call["learning_rate"] == 2e-3
+    assert call["calibration"] == REFIT_CALIBRATION  # the 07-16 kwarg carries the block
+
+    contract = read_contract(output.checkpoint_dir)
+    assert contract.format_version == "1.1" and contract.validate() == []
+    assert contract.calibration == REFIT_CALIBRATION
+    assert contract.training["cv"] == REFIT_TRAINING_CV
+    assert "fold" not in contract.training["cv"]
+    assert contract.training["refit"] == {
+        "train_n": len(split.refit.train),
+        "inner_val_n": len(split.refit.inner_val),
+        "best_epoch": output.best_epoch,
+        "stopped_early": output.stopped_early,
+        "seed": 1337,
+    }
+    assert set(output.metrics) == {"train", "inner_val"}
+    # the caller's blocks are never mutated
+    assert "refit" not in REFIT_TRAINING_CV and "refit" not in call["training_meta"]["cv"]
+
+
+def test_run_refit_refuses_test_ids_before_training(tmp_path, monkeypatch):
+    from wsi_ai.evaluation.test_lock import TestAccessRefused
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    split = _refit_split(ids)
+    leaked = split.refit.inner_val[0]
+    ctx = _cv_ctx(task, ds, processed, test_ids=frozenset({leaked}), test_policy="locked")
+    calls = _no_training(monkeypatch)
+    out_dir = tmp_path / "refit_run"
+    with pytest.raises(TestAccessRefused) as exc:
+        run_refit(
+            ctx, split, model_id="refit_v0", learning_rate=1e-3, calibration=REFIT_CALIBRATION,
+            out_dir=out_dir, training_cv=REFIT_TRAINING_CV,
+        )
+    assert exc.value.reason_code == "test_id_in_training_sets" and exc.value.access_count == 0
+    assert leaked not in str(exc.value)
+    assert calls == [] and not out_dir.exists()
+
+
+def test_run_refit_needs_the_callers_lease_on_the_gpu(tmp_path, monkeypatch):
+    from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    monkeypatch.setattr(runner, "lease_required", lambda device, mode="auto", *, cuda_available: True)
+    calls = _no_training(monkeypatch)
+    for bad in (None, _SpyLease(held=False)):
+        ctx = _cv_ctx(task, ds, processed, training_config=quick_cfg(device="cuda"), lease=bad)
+        with pytest.raises(GpuLeaseConfigError):
+            run_refit(
+                ctx, _refit_split(ids), model_id="refit_v0", learning_rate=1e-3,
+                calibration=REFIT_CALIBRATION, out_dir=tmp_path / "x", training_cv=REFIT_TRAINING_CV,
+            )
+    assert calls == []
+
+
+def test_run_refit_propagates_divergence_and_saves_nothing(tmp_path, monkeypatch):
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+
+    def diverge(ctx, **kw):
+        raise runner.TrainingDivergedError("training")
+
+    monkeypatch.setattr(runner, "run_training", diverge)
+    with pytest.raises(runner.TrainingDivergedError):
+        run_refit(
+            _cv_ctx(task, ds, processed), _refit_split(ids), model_id="refit_v0", learning_rate=1e-3,
+            calibration=REFIT_CALIBRATION, out_dir=tmp_path / "x", training_cv=REFIT_TRAINING_CV,
+        )
+    assert not (tmp_path / "x").exists()

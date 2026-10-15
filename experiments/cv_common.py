@@ -1,8 +1,8 @@
 """Shared CLI helpers of the Phase 7 cross-validation CLIs (07-13; D-02, D-03, D-12, D-14, D-17).
 
-Imported by ``run_cv.py`` today and by ``refit_model.py`` / ``analyze_cv.py`` (07-15, 07-18) and Phase 9's
-``run_ablation.py`` later. Nothing here trains or evaluates anything; it loads and checks the pre-registered
-inputs of a CV run, builds the :class:`~wsi_ai.training.runner.CVContext` and unit specs, and writes the
+Imported by ``run_cv.py`` today and by ``refit_model.py`` / ``register_model.py`` / ``analyze_cv.py`` (07-15,
+07-18) and Phase 9's ``run_ablation.py`` later. Nothing here trains or evaluates anything; it loads and checks
+the pre-registered inputs of a CV run, builds the :class:`~wsi_ai.training.runner.CVContext` and unit specs, and writes the
 run manifest.
 
 Exit codes (one table for every Phase 5-9 and 16 CLI, 07 D-05): 0 ok, 1 an item failed (a diverged unit),
@@ -34,7 +34,11 @@ from wsi_ai.evaluation.protocol import (
     check_training_defaults,
     load_protocol,
 )
-from wsi_ai.evaluation.run_manifest import write_run_manifest
+from wsi_ai.evaluation.run_manifest import (
+    RunManifestError,
+    load_run_manifest,
+    write_run_manifest,
+)
 from wsi_ai.evaluation.test_lock import TestLock
 from wsi_ai.features.encoder_specs import (
     UnknownEncoderError,
@@ -46,6 +50,8 @@ from wsi_ai.models.factory import supported_architectures
 from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE
 from wsi_ai.runtime.paths import (
     PathConfigError,
+    RunDirError,
+    assert_run_dir_allowed,
     processed_dir,
     relative_to_repo,
     repo_root,
@@ -998,3 +1004,111 @@ def write_cv_manifest(
         },
     )
 
+
+# --------------------------------------------------------------------------- completed CV run (07-18)
+def resolve_run_ref(ref: str | Path, *, must_exist: bool = True) -> Path:
+    """A run id or a direct child path via :func:`resolve_run_dir`; a deeper path (Phase 9 ``refit/<V>``) via
+    :func:`assert_run_dir_allowed`. Anything outside the experiments runs dir raises ``RunDirError`` (exit 2)."""
+    if isinstance(ref, str) and "/" not in ref and "\\" not in ref:
+        return resolve_run_dir(ref, must_exist=must_exist)
+    path = assert_run_dir_allowed(Path(ref))
+    if must_exist and not path.is_dir():
+        raise RunDirError("The run directory does not exist.")
+    return path
+
+
+def read_json_file(path: Path, what: str) -> dict[str, Any]:
+    """A JSON object from ``path``; a missing, unreadable or non-object file exits 2 naming ``what`` only."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise CliError(EXIT_CONFIG, f"{what} is missing or not valid JSON.") from None
+    if not isinstance(data, dict):
+        raise CliError(EXIT_CONFIG, f"{what} must be a JSON object.")
+    return data
+
+
+@dataclass
+class CompletedCVRun:
+    """A finished ``cv_v0`` run directory and the analysis files a refit and a registration read (07-18)."""
+
+    run_dir: Path
+    manifest: dict[str, Any]
+    summary: dict[str, Any]
+    temperature: dict[str, Any]
+    bias: dict[str, Any] | None  # {site_probe, scanner_probe, confounder_baselines, flags}; None when a file is missing
+    protocol: dict[str, Any] | None  # the run's byte copy of the evaluation protocol, parsed
+    protocol_sha256: str | None
+
+    @property
+    def run_id(self) -> str:
+        return str(self.manifest.get("run_id"))
+
+
+def load_completed_cv_run(run_dir: Path) -> CompletedCVRun:
+    """Load a COMPLETE ``cv_v0`` run: kind, every unit done, no failure, ``cv/summary.json`` and
+    ``calibration/temperature.json`` present (exit 2 otherwise); a run not verified free of test ids exits 4."""
+    try:
+        manifest = load_run_manifest(run_dir)
+    except RunManifestError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    if manifest.get("kind") != CV_MANIFEST_KIND:
+        raise CliError(EXIT_CONFIG, f"The run directory is not a {CV_MANIFEST_KIND} run (kind {manifest.get('kind')!r}).")
+    units = manifest.get("units")
+    problems: list[str] = []
+    if not isinstance(units, dict) or not isinstance(units.get("completed"), list):
+        problems.append("no units recorded")
+    else:
+        if units.get("failed"):
+            problems.append(f"{len(units['failed'])} failed unit(s)")
+        if not isinstance(units.get("total"), int) or len(units["completed"]) != units["total"]:
+            problems.append(f"{len(units['completed'])} of {units.get('total')} units completed")
+    if manifest.get("status") != "completed":
+        problems.append(f"manifest status {manifest.get('status')!r}")
+    if problems:
+        raise CliError(
+            EXIT_CONFIG, "The CV run is incomplete (" + "; ".join(problems) + ").",
+            {"error": "incomplete_run", "problems": problems, "message": "The CV run is incomplete."},
+        )
+    if manifest.get("test_ids_absent") is not True:
+        raise CliError(EXIT_TEST_REFUSED, "The CV run was not verified free of test ids.")
+    summary = read_json_file(run_dir / "cv" / "summary.json", "cv/summary.json (run analyze_cv.py first)")
+    temperature = read_json_file(
+        run_dir / "calibration" / "temperature.json", "calibration/temperature.json (run analyze_cv.py first)"
+    )
+    bias: dict[str, Any] | None = {}
+    for name in ("site_probe", "scanner_probe", "confounder_baselines"):
+        path = run_dir / "bias" / f"{name}.json"
+        if not path.is_file():
+            bias = None
+            break
+        bias[name] = read_json_file(path, f"bias/{name}.json")
+    if bias is not None:
+        flags = bias["confounder_baselines"].get("flags")
+        bias["flags"] = list(flags) if isinstance(flags, list) else []
+    protocol: dict[str, Any] | None = None
+    protocol_sha: str | None = None
+    try:
+        raw = (run_dir / "eval_protocol.yaml").read_bytes()
+        protocol_sha = hashlib.sha256(raw).hexdigest()
+        loaded = yaml.safe_load(raw)
+        protocol = loaded if isinstance(loaded, dict) else None
+    except (OSError, yaml.YAMLError):
+        protocol = None
+    return CompletedCVRun(
+        run_dir=run_dir, manifest=manifest, summary=summary, temperature=temperature, bias=bias,
+        protocol=protocol, protocol_sha256=protocol_sha,
+    )
+
+
+def load_run_task(manifest: Mapping[str, Any], run_dir: Path) -> TaskConfig:
+    """The :class:`TaskConfig` a CV run trained on: the run's config copy, its ``task_config`` reference resolved
+    against the config's recorded original location (the ``analyze_cv.py`` convention)."""
+    config_copy = run_dir / "config.yaml"
+    recorded = manifest.get("config") if isinstance(manifest.get("config"), dict) else {}
+    cfg = load_cv_config(config_copy)
+    original = resolve_recorded_path(recorded.get("path"))
+    try:
+        return load_task_config(resolve_ref(original, cfg["task_config"]))
+    except (TaskConfigError, OSError):
+        raise CliError(EXIT_CONFIG, "The task config of the CV run cannot be read.") from None
