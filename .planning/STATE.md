@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-13-PLAN.md
-last_updated: "2026-10-15T13:02:53.422Z"
+stopped_at: Completed 07-14-PLAN.md
+last_updated: "2026-10-15T13:28:33.163Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: fc9724a97b155a4b7ff501ba7b451d020d3cfb3b
+state_head: 637c6adca366240db38744161ade78d0b2d212ad
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 56
+  completed_plans: 57
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 14 of 23
+Plan: 15 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -112,6 +112,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P11 | 5 min | 2 tasks | 4 files |
 | Phase 07 P12 | 2 min | 2 tasks | 3 files |
 | Phase 07 P13 | 28 min | 3 tasks | 5 files |
+| Phase 07 P14 | 17 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -213,6 +214,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-11: ModelInfo card summary filled from load_model_card behind an mtime-keyed cache; calibrated-ness stays with model_confidence only (no calibrated field) — R-30, D-33: named fields only, stale or missing card gives null fields
 - [Phase 07]: 07-12: modelConfidence decides calibrated-ness in the UI (R-30); wording rule P-2 reconciled by exempting disclaimer and scope statement plus a static PHASE7_UI_STRINGS check — Literal D-34 regex is unsatisfiable against the backend disclaimer and scope statement
 - [Phase 07]: 07-13: run_cv holds the held-out lock read-only by test_set_sha256 (legacy split-sha lock exit 3, count != 0 exit 4); synthetic provenance selectors match encoder id + patch signature only; --check-protocol is structural, mode-specific v1/v2 requirement lives in --preflight and the run — XR-01 lock key independence; synthetic caches carry placeholder identities; keep the check usable before and after pilot G
+- [Phase 07]: 07-14: adopted num_workers 4 for the full extraction (worker trial gain 0.785412, RSS under 3 GiB); projection 1.39 h at 4 workers (upper bound, 2 J2K slides, page-cached), 2.48 h at 2 workers
 
 ### Pending Todos
 
@@ -251,9 +253,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-13-PLAN.md
+**Stopped at:** Completed 07-14-PLAN.md
 
-Last session: 2026-10-15T13:02:53.321Z
+Last session: 2026-10-15T13:28:33.063Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
