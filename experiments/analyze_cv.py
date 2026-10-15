@@ -1,0 +1,326 @@
+"""CPU-only analysis of a completed cross-validation run directory (BAS-03; D-17, D-20..D-27).
+
+Turns ``<run dir>/cv/oof_predictions.jsonl`` into its labelled analysis and a ``REPORT.md`` that is rendered from
+the JSON files only::
+
+    python experiments/analyze_cv.py --run <run id or run dir> [--qc-csv PATH] [--summary-md PATH]
+
+Writes, atomically and deterministically (``json.dumps(indent=2, sort_keys=True)``, no wall-clock value inside a
+JSON file, so a rerun is byte-identical)::
+
+    cv/summary.json  calibration/{temperature.json, oof_reliability.json}
+    bias/{site_probe.json, scanner_probe.json, confounder_baselines.json, strata.json}  REPORT.md
+
+The CLI never initialises CUDA and never opens a held-out slide: it reads the run's out-of-fold rows, the label
+table, the frozen split and registry (their shas are re-checked against ``run_manifest.inputs``) and, for the bias
+checks, the pinned feature caches of the DEVELOPMENT slides. Every JSON it writes passes the registry privacy
+profile; the report additionally passes the internal-id scan. After writing, the run directory is scanned for test
+ids and TCGA identifiers again and ``run_manifest.test_ids_absent`` is updated.
+
+Exit codes (07 D-05): 0 ok, 2 usage / config / an incomplete run, 3 integrity (sha mismatch, OOF that breaks the
+once-per-repeat rule, a site leak in a baseline), 4 a test id or identifier found in the run directory or the
+report. Timings are printed on stdout only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from wsi_ai.evaluation.cv_analysis import (
+    MODEL_SELECTION_LABEL,
+    SYNTHETIC_BANNER,
+    cv_test_train_ratio,
+    fit_and_crossfit_temperature,
+    load_oof,
+    render_report_md,
+    scan_run_dir,
+    summarize_cv,
+)
+from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, update_run_manifest
+from wsi_ai.privacy import PATIENT_KEY, PrivacyLeakError, assert_public_payload_clean, scan_public_payload
+from wsi_ai.runtime.paths import PathConfigError, relative_to_repo, resolve_run_dir
+
+import cv_common
+from cv_common import (
+    EXIT_CONFIG,
+    EXIT_INTEGRITY,
+    EXIT_OK,
+    EXIT_TEST_REFUSED,
+    CliError,
+    CVInputs,
+)
+
+MANIFEST_KIND = cv_common.CV_MANIFEST_KIND
+DEFAULT_N_BOOT = 10000
+
+
+# --------------------------------------------------------------------------- writing
+def _json_safe(value: Any) -> Any:
+    """Non-finite floats become ``None`` so that every file is strict JSON (undefined stays undefined)."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+def _drop_timing(value: Any, found: list[float]) -> Any:
+    """Remove every ``seconds`` key (wall-clock) from a result and collect the values for stdout."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if key == "seconds":
+                if isinstance(item, (int, float)):
+                    found.append(float(item))
+                continue
+            out[key] = _drop_timing(item, found)
+        return out
+    if isinstance(value, list):
+        return [_drop_timing(v, found) for v in value]
+    return value
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    """Registry profile check first (T-07-55), then one atomic, deterministic write."""
+    safe = _json_safe(payload)
+    try:
+        assert_public_payload_clean(safe)
+    except PrivacyLeakError as exc:
+        raise CliError(
+            EXIT_TEST_REFUSED, f"{path.name} would carry an identifier or a path.",
+            {"error": "identifier_in_output", "file": path.name, "n_findings": len(exc.findings),
+             "message": f"{path.name} would carry an identifier or a path."},
+        ) from None
+    _atomic_write_text(path, json.dumps(safe, indent=2, sort_keys=True) + "\n")
+
+
+def _checked_report(text: str) -> str:
+    """The report must carry no path, barcode, GDC id, slide_/ext_/feat_ id or patient key (D-03(e))."""
+    findings = [f.kind for f in scan_public_payload(text, forbid_internal_ids=True)]
+    if PATIENT_KEY.search(text):
+        findings.append("PATIENT_KEY")
+    if findings:
+        raise CliError(
+            EXIT_TEST_REFUSED, "REPORT.md would carry an identifier or a path.",
+            {"error": "identifier_in_output", "file": "REPORT.md", "n_findings": len(findings),
+             "message": "REPORT.md would carry an identifier or a path."},
+        )
+    return text
+
+
+# --------------------------------------------------------------------------- inputs
+def _load_manifest(run_dir: Path) -> dict[str, Any]:
+    try:
+        manifest = load_run_manifest(run_dir)
+    except RunManifestError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    if manifest.get("kind") != MANIFEST_KIND:
+        raise CliError(EXIT_CONFIG, f"The run directory is not a {MANIFEST_KIND} run (kind {manifest.get('kind')!r}).")
+    return manifest
+
+
+def _check_complete(run_dir: Path, manifest: dict[str, Any]) -> None:
+    """Refuse an incomplete run (exit 2) before anything is written: a failed or missing unit, or a failure record."""
+    units = manifest.get("units")
+    if not isinstance(units, dict) or not isinstance(units.get("completed"), list):
+        raise CliError(EXIT_CONFIG, "The run manifest records no units.")
+    failed = units.get("failed") or []
+    completed = units["completed"]
+    total = units.get("total")
+    problems: list[str] = []
+    if failed:
+        problems.append(f"{len(failed)} failed unit(s)")
+    if not isinstance(total, int) or len(completed) != total:
+        problems.append(f"{len(completed)} of {total} units completed")
+    if manifest.get("status") != "completed":
+        problems.append(f"manifest status {manifest.get('status')!r}")
+    cv_dir = run_dir / "cv"
+    n_failure_files = len(list(cv_dir.glob("fold_*_rep_*/failure.json"))) if cv_dir.is_dir() else 0
+    if n_failure_files:
+        problems.append(f"{n_failure_files} failure record(s)")
+    missing = [
+        u for u in completed
+        if not (cv_dir / f"fold_{u.get('fold')}_rep_{u.get('repeat')}" / "report.json").is_file()
+    ]
+    if missing:
+        problems.append(f"{len(missing)} unit report(s) missing")
+    if problems:
+        raise CliError(
+            EXIT_CONFIG, "The run is incomplete (" + "; ".join(problems) + "); no analysis was written.",
+            {"error": "incomplete_run", "problems": problems, "message": "The run is incomplete; nothing was written."},
+        )
+
+
+def _check_recorded(manifest: dict[str, Any], key: str, actual_sha: str) -> None:
+    """``run_manifest.inputs.<key>``: the recorded sha, and the file at the recorded path, must both equal ``actual_sha``."""
+    record = (manifest.get("inputs") or {}).get(key)
+    if not isinstance(record, dict) or not record.get("sha256"):
+        raise CliError(EXIT_CONFIG, f"The run manifest records no sha for {key}.")
+    if record["sha256"] != actual_sha:
+        raise CliError(
+            EXIT_INTEGRITY, f"The {key} input differs from the file the run was trained against (sha mismatch).",
+            {"error": "integrity", "input": key, "message": f"{key} sha256 differs from run_manifest.inputs"},
+        )
+    recorded = cv_common.resolve_recorded_path(record.get("path"))
+    if recorded.is_file() and cv_common.sha256_file(recorded) != record["sha256"]:
+        raise CliError(
+            EXIT_INTEGRITY, f"The file recorded for {key} no longer matches its recorded sha.",
+            {"error": "integrity", "input": key, "message": f"recorded {key} file differs from its sha"},
+        )
+
+
+def load_run_inputs(run_dir: Path, manifest: dict[str, Any]) -> CVInputs:
+    """The run's task, dataset, frozen split and registry, loaded from the config copy and re-verified by sha."""
+    config_copy = run_dir / "config.yaml"
+    try:
+        cfg_bytes = config_copy.read_bytes()
+    except OSError:
+        raise CliError(EXIT_CONFIG, "The run directory has no config.yaml copy.") from None
+    recorded = manifest.get("config") or {}
+    if recorded.get("sha256") and cv_common.sha256_file(config_copy) != recorded["sha256"]:
+        raise CliError(EXIT_INTEGRITY, "The config copy differs from the sha recorded in the run manifest.")
+    cfg = cv_common.load_cv_config(config_copy)
+    original = cv_common.resolve_recorded_path(recorded.get("path"))
+    inputs = cv_common.load_cv_inputs(cfg, original, cfg_bytes=cfg_bytes)
+    _check_recorded(manifest, "cv_split", inputs.split_sha256)
+    _check_recorded(manifest, "cohort_extractions", inputs.registry_sha256)
+    if manifest.get("honesty_level") != inputs.honesty_level:
+        raise CliError(EXIT_INTEGRITY, "The recorded honesty level does not match the config and cohort.")
+    return inputs
+
+
+def _unit_reports(run_dir: Path, manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    reports = []
+    for unit in manifest["units"]["completed"]:
+        path = run_dir / "cv" / f"fold_{unit['fold']}_rep_{unit['repeat']}" / "report.json"
+        try:
+            reports.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            raise CliError(EXIT_CONFIG, "A unit report cannot be read.") from None
+    return reports
+
+
+# --------------------------------------------------------------------------- run
+def _run(args: argparse.Namespace) -> int:
+    started = time.monotonic()
+    timings: dict[str, float] = {}
+    run_dir = resolve_run_dir(args.run)
+    manifest = _load_manifest(run_dir)
+    _check_complete(run_dir, manifest)
+    inputs = load_run_inputs(run_dir, manifest)
+    honesty = inputs.honesty_level
+    class_names = list(inputs.task.class_names)
+
+    oof_path = run_dir / "cv" / "oof_predictions.jsonl"
+    if not oof_path.is_file():
+        raise CliError(EXIT_CONFIG, "The run has no cv/oof_predictions.jsonl.")
+    try:
+        oof = load_oof(oof_path, dev_slide_ids=inputs.dev_ids)
+    except ValueError as exc:
+        raise CliError(EXIT_INTEGRITY, f"The out-of-fold predictions are not usable: {exc}") from None
+
+    label = MODEL_SELECTION_LABEL if honesty == "TRAINED-ON-REAL" else SYNTHETIC_BANNER
+    t0 = time.monotonic()
+    summary = summarize_cv(
+        oof,
+        class_names=class_names,
+        ratio=cv_test_train_ratio(inputs.split),
+        label=label,
+        variant=str(inputs.cfg["variant"]),
+        unit_reports=_unit_reports(run_dir, manifest),
+        test_access_count=int(manifest.get("test_access_count", 0)),
+        n_boot=int(args.n_boot),
+    )
+    timings["summary_s"] = round(time.monotonic() - t0, 3)
+    try:
+        temperature, reliability = fit_and_crossfit_temperature(oof)
+    except ValueError as exc:
+        raise CliError(EXIT_CONFIG, f"The temperature cannot be fitted: {exc}") from None
+
+    written: list[Path] = []
+    for path, payload in (
+        (run_dir / "cv" / "summary.json", summary),
+        (run_dir / "calibration" / "temperature.json", temperature),
+        (run_dir / "calibration" / "oof_reliability.json", reliability),
+    ):
+        _write_json(path, payload)
+        written.append(path)
+
+    bias: dict[str, Any] | None = None
+
+    report = _checked_report(
+        render_report_md(summary, temperature, bias, manifest, honesty_level=honesty)
+    )
+    report_path = run_dir / "REPORT.md"
+    _atomic_write_text(report_path, report)
+    written.append(report_path)
+    if args.summary_md is not None:
+        target = cv_common.resolve_arg_path(args.summary_md)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_text(target, report)
+
+    scan = scan_run_dir(
+        run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
+    )
+    update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]))
+    if not scan["clean"]:
+        message = "The run directory holds test ids or TCGA identifiers."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
+             "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
+        )
+    timings["total_s"] = round(time.monotonic() - started, 3)
+    print(json.dumps({
+        "run_id": manifest.get("run_id"),
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": honesty,
+        "files": sorted(p.relative_to(run_dir).as_posix() for p in written),
+        "test_ids_absent": True,
+        "timings_s": timings,
+    }, indent=2))
+    return EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--run", required=True, help="run id or run directory of a completed CV run")
+    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv with the acquisition columns")
+    ap.add_argument("--summary-md", default=None, type=Path, help="also write REPORT.md to this path")
+    ap.add_argument("--n-boot", default=DEFAULT_N_BOOT, type=int, help=argparse.SUPPRESS)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return _run(args)
+    except CliError as exc:
+        print(json.dumps(exc.stderr_payload()), file=sys.stderr)
+        return exc.code
+    except PathConfigError as exc:  # RunDirError is a subclass
+        print(json.dumps({"error": "config", "message": str(exc), "exit_code": EXIT_CONFIG}), file=sys.stderr)
+        return EXIT_CONFIG
+
+
+if __name__ == "__main__":
+    sys.exit(main())

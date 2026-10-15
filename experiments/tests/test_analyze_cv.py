@@ -1,0 +1,136 @@
+"""``experiments/analyze_cv.py`` on a SYNTHETIC completed CV run (07-15).
+
+The cohort is the D-17 world of ``site_cohort_fixtures`` (8 sites, 2 held-out, a reduced 3-fold x 2-repeat CV).
+Nothing here is a performance claim: the numbers only prove that the pipeline arranges, labels and writes them.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from site_cohort_fixtures import (
+    make_v2_protocol,
+    run_cv_world,
+    run_freeze_cli,
+    write_v0_config,
+)
+from wsi_ai.evaluation.cv_analysis import SYNTHETIC_BANNER
+
+import analyze_cv
+import run_cv
+
+#: Deterministic synthetic acquisition table: three scanners spread over the eight sites.
+SCANNER_OF_SITE = {"S00": "SCN-A", "S01": "SCN-A", "S02": "SCN-B", "S03": "SCN-B", "S04": "SCN-C", "S05": "SCN-C"}
+SMALL = ["--n-boot", "100"]
+
+
+def write_qc_csv(world, path: Path | None = None) -> Path:
+    """A synthetic ``slides_qc.csv`` (only the columns the analysis reads plus the D-43 header)."""
+    from cv_common import QC_REQUIRED_COLUMNS
+
+    path = path or world.tmp / "slides_qc.csv"
+    lines = [",".join(QC_REQUIRED_COLUMNS)]
+    for i, sample in enumerate(world.dataset.samples):
+        cells = {
+            "slide_id": sample.slide_id,
+            "split": sample.split or "",
+            "site_id": sample.site_id or "",
+            "mpp_x": "0.25",
+            "mag_class": (sample.extra or {}).get("mag_class", "40x"),
+            "scanner_id": SCANNER_OF_SITE.get(sample.site_id or "", "SCN-D"),
+            "scan_year": str(2010 + i % 3),
+            "compression": (sample.extra or {}).get("compression", "JPEG"),
+            "est_tissue_patches": "100",
+            "qc_status": "ok",
+        }
+        lines.append(",".join(cells[c] for c in QC_REQUIRED_COLUMNS))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def completed_run(tmp_path, capsys):
+    """Freeze, amend, train the reduced CV of the synthetic world; return ``(world, run_dir)``."""
+    world = run_cv_world(tmp_path)
+    done = run_freeze_cli(world)
+    assert done.returncode == 0, done.stderr
+    world.v2 = make_v2_protocol(world)
+    world.cfg_path = write_v0_config(world, world.v2)
+    assert run_cv.main(["--config", str(world.cfg_path)]) == 0
+    capsys.readouterr()
+    (run_dir,) = sorted(p for p in tmp_path.iterdir() if p.is_dir() and "_cv_v0_" in p.name)
+    return world, run_dir
+
+
+def analyze(args, capsys):
+    """``analyze_cv.main`` in-process; returns ``(exit code, stdout, stderr)``."""
+    code = analyze_cv.main([str(a) for a in args])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def written_files(run_dir: Path) -> list[Path]:
+    """Every file ``analyze_cv`` writes inside a run directory."""
+    names = ["cv/summary.json", "REPORT.md"]
+    found = [run_dir / n for n in names]
+    found += sorted((run_dir / "calibration").glob("*.json"))
+    found += sorted((run_dir / "bias").glob("*.json"))
+    return found
+
+
+# ---------------------------------------------------------------- Task 1: the tracer
+def test_analyze_cv_end_to_end_synthetic(tmp_path, capsys):
+    world, run_dir = completed_run(tmp_path, capsys)
+    qc = write_qc_csv(world)
+    code, out, err = analyze(["--run", run_dir.name, "--qc-csv", qc, *SMALL], capsys)
+    assert code == 0, err[-3000:]
+    stdout = json.loads(out)
+    assert stdout["honesty_level"] == "SYNTHETIC-TESTED" and stdout["test_ids_absent"] is True
+
+    summary = read_json(run_dir / "cv" / "summary.json")
+    assert {
+        "variant", "label", "n_patients", "n_slides", "class_counts", "n_institutions", "metrics", "pooled_oof",
+        "best_epoch_distribution", "stopped_early_count", "epoch_seconds", "test_access_count",
+    } <= set(summary)
+    assert summary["label"] == SYNTHETIC_BANNER
+    assert summary["n_slides"] == len(world.dev_ids) and summary["test_access_count"] == 0
+    assert sorted(summary["pooled_oof"]) == ["rep_0", "rep_1"]
+    assert len(summary["metrics"]["roc_auc"]["unit_values"]) == 6
+
+    temperature = read_json(run_dir / "calibration" / "temperature.json")
+    assert temperature["temperature"] > 0 and temperature["fitted_on"] == "pooled_oof_logits"
+    assert (run_dir / "calibration" / "oof_reliability.json").is_file()
+
+    report = (run_dir / "REPORT.md").read_text(encoding="utf-8")
+    assert report.splitlines()[0] == SYNTHETIC_BANNER
+    assert "model-selection estimate" not in report
+
+    manifest = read_json(run_dir / "run_manifest.json")
+    assert manifest["test_ids_absent"] is True
+
+
+def test_analyze_cv_refuses_incomplete_run(tmp_path, capsys):
+    world, run_dir = completed_run(tmp_path, capsys)
+    unit = run_dir / "cv" / "fold_1_rep_0"
+    (unit / "failure.json").write_text(json.dumps({"status": "diverged", "stage": "train"}), encoding="utf-8")
+    code, _, err = analyze(["--run", run_dir.name, "--qc-csv", write_qc_csv(world), *SMALL], capsys)
+    assert code == 2, err[-2000:]
+    assert json.loads(err.strip().splitlines()[-1])["error"] == "incomplete_run"
+    assert not (run_dir / "cv" / "summary.json").exists() and not (run_dir / "REPORT.md").exists()
+    assert not (run_dir / "calibration").exists()
+
+
+def test_analyze_cv_rerun_is_byte_identical(tmp_path, capsys):
+    world, run_dir = completed_run(tmp_path, capsys)
+    qc = write_qc_csv(world)
+    args = ["--run", run_dir.name, "--qc-csv", qc, *SMALL]
+    assert analyze(args, capsys)[0] == 0
+    first = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in written_files(run_dir)}
+    assert analyze(args, capsys)[0] == 0
+    second = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in written_files(run_dir)}
+    assert first == second and "summary.json" in first and "REPORT.md" in first

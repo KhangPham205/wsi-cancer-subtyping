@@ -62,6 +62,9 @@ OOF_KEYS = frozenset({
 #: Wording of the headline numbers (EVALUATION §3.8): a model-selection estimate, not a test result.
 MODEL_SELECTION_LABEL = "model-selection estimate (site-preserved 5×3 CV on the development set)"
 
+#: First line of every synthetic report (D-01): a pipeline check, never a performance claim.
+SYNTHETIC_BANNER = "SYNTHETIC FIXTURE — pipeline check only, not performance"
+
 #: Metrics summarised per unit and pooled (D-20).
 HEADLINE_METRICS = (
     "roc_auc", "balanced_accuracy", "accuracy", "macro_f1", "brier", "nll", "ece_em5", "ece_ew10",
@@ -638,3 +641,84 @@ def scan_run_dir(
         "identifier_hits": identifier_hits,
         "clean": not test_id_hits and not identifier_hits,
     }
+
+
+# --------------------------------------------------------------------------------------
+# REPORT.md (D-01, D-20..D-26): rendered from the JSON files only, never from raw rows
+# --------------------------------------------------------------------------------------
+
+_METRIC_TITLES = {
+    "roc_auc": "ROC-AUC",
+    "balanced_accuracy": "Balanced accuracy",
+    "accuracy": "Accuracy",
+    "macro_f1": "Macro-F1",
+    "brier": "Brier",
+    "nll": "NLL",
+    "ece_em5": "ECE (5 equal-mass bins)",
+    "ece_ew10": "ECE (10 equal-width bins)",
+}
+
+
+def _num(value: Any) -> str:
+    """Three decimals; an undefined value is the word ``undefined`` (never a placeholder number)."""
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return "undefined"
+    return f"{float(value):.3f}"
+
+
+def _interval(ci: Any) -> str:
+    if not ci:
+        return "undefined"
+    return f"[{_num(ci[0])}, {_num(ci[1])}]"
+
+
+def render_report_md(
+    summary: Mapping[str, Any],
+    temperature: Mapping[str, Any] | None,
+    bias: Mapping[str, Any] | None,
+    manifest: Mapping[str, Any],
+    *,
+    honesty_level: str,
+    lr_selection: Mapping[str, Any] | None = None,
+) -> str:
+    """REPORT.md of one CV run, from ``cv/summary.json``, ``calibration/temperature.json`` and the bias JSON.
+
+    ``honesty_level`` ``TRAINED-ON-REAL`` states the model-selection label; every other level is a synthetic
+    fixture and the text starts with :data:`SYNTHETIC_BANNER` and never uses the model-selection wording (D-01).
+    The text carries aggregates only: no path, barcode, GDC id, internal id or patient key.
+    """
+    synthetic = honesty_level != "TRAINED-ON-REAL"
+    lines: list[str] = []
+    if synthetic:
+        lines += [SYNTHETIC_BANNER, ""]
+    lines += ["# Baseline MIL cross-validation report", ""]
+    lines += [f"Honesty level: {honesty_level}.", ""]
+    if not synthetic:
+        lines += [f"These numbers are a {summary['label']}.", ""]
+
+    counts = ", ".join(f"{name} {n}" for name, n in summary["class_counts"].items())
+    lines += [
+        f"Data: {summary['n_patients']} patients, {summary['n_slides']} slides "
+        f"({counts} patients per class), {summary['n_institutions']} institutions.",
+        f"Held-out test accessed {summary['test_access_count']} times.",
+        "",
+    ]
+
+    lines += ["## Headline metrics", ""]
+    first = summary["metrics"]["roc_auc"]
+    lines += [
+        f"Mean over {len(first['unit_values'])} units with the corrected repeated-CV interval "
+        f"(method {first['ci_method']}, test/train ratio {first['ratio']:.3f}; resampling unit: the CV unit).",
+        "",
+        "| Metric | Mean | SD | Corrected 95 % CI | Repeat means |",
+        "|---|---|---|---|---|",
+    ]
+    for name in HEADLINE_METRICS:
+        block = summary["metrics"][name]
+        repeats = ", ".join(_num(v) for v in block["repeat_means"])
+        lines.append(
+            f"| {_METRIC_TITLES[name]} | {_num(block['mean'])} | {_num(block['sd'])} | "
+            f"{_interval(block['ci95'])} | {repeats} |"
+        )
+    lines.append("")
+    return "\n".join(lines)

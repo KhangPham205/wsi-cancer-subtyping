@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -136,6 +138,34 @@ def resolve_ref(cfg_path: Path | str, value: str | Path) -> Path:
 
 def sha256_file(path: Path | str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+_RECORDED_VAR = re.compile(r"^\$(WSI_[A-Z0-9_]+)(?:/(.*))?$")
+
+
+def resolve_recorded_path(text: str) -> Path:
+    """The file a run manifest recorded with ``relative_to_repo`` (07-15; D-02, D-27).
+
+    ``"$WSI_<VAR>/rest"`` is the absolute directory in the environment variable ``WSI_<VAR>`` joined with
+    ``rest`` (the variable must be set and absolute, else exit 2); anything else is relative to
+    :func:`repo_root`. An absolute text or a ``..`` segment is refused (exit 2) because a recorded path never
+    contains either. Nothing here touches the file system beyond reading the environment.
+    """
+    if not isinstance(text, str) or not text.strip():
+        raise CliError(EXIT_CONFIG, "The run manifest lacks a recorded input path.")
+    match = _RECORDED_VAR.fullmatch(text)
+    if text.startswith("$") and match is None:
+        raise CliError(EXIT_CONFIG, "A recorded input path uses an unknown variable form.")
+    rest = (match.group(2) or "") if match is not None else text
+    if Path(rest).is_absolute() or ".." in Path(rest).parts:
+        raise CliError(EXIT_CONFIG, "A recorded input path is absolute or leaves its root.")
+    if match is None:
+        return repo_root() / rest
+    var = match.group(1)
+    base = os.environ.get(var)
+    if not base or not Path(base).is_absolute():
+        raise CliError(EXIT_CONFIG, f"The recorded input path needs {var} set to an absolute directory.")
+    return Path(base) / rest if rest else Path(base)
 
 
 # --------------------------------------------------------------------------- config
@@ -301,14 +331,19 @@ def load_registry(path: Path) -> tuple[dict[str, Any], str]:
     return registry, sha
 
 
-def load_cv_inputs(cfg: dict[str, Any], cfg_path: Path | str) -> CVInputs:
+def load_cv_inputs(cfg: dict[str, Any], cfg_path: Path | str, *, cfg_bytes: bytes | None = None) -> CVInputs:
     """Load and cross-check the task, the frozen split (pin, ``load_cv_split``), the registry and the file refs.
+
+    ``cfg_bytes`` (07-15) replaces the bytes read from ``cfg_path``: ``analyze_cv.py`` passes the run
+    directory's byte copy of the config and the recorded original path, so file references still resolve
+    relative to where the config lived while the sha is that of the copy.
 
     The held-out slides are identified here (``split.test``) and never resolved: ``dev_ids`` and ``pins`` cover
     the development slides only (D-03(b)). A null split pin on a real cohort exits 2, a pin mismatch exits 3.
     """
     cfg_path = Path(cfg_path)
-    cfg_bytes = cfg_path.read_bytes()
+    if cfg_bytes is None:
+        cfg_bytes = cfg_path.read_bytes()
     try:
         task = load_task_config(resolve_ref(cfg_path, cfg["task_config"]))
         if task.dataset_manifest is None:
