@@ -18,16 +18,23 @@ report (R-43, XR-09).
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
+import os
 import random
 import re
 import statistics
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from wsi_ai import privacy
-from wsi_ai.datasets.tcga_nsclc import NOT_REPLACEABLE_PREPARE_CODES, PREPARE_FAILURE_REASONS
+from wsi_ai.datasets.tcga_nsclc import (
+    NOT_REPLACEABLE_PREPARE_CODES,
+    PREPARE_FAILURE_REASONS,
+)
+from wsi_ai.runtime.paths import assert_no_absolute_paths
 
 # --------------------------------------------------------------------------- constants
 PREPARE_REPORT_SCHEMA = "prepare-report/1.0"
@@ -114,6 +121,13 @@ def assert_public_json(obj: object) -> None:
 
 
 # --------------------------------------------------------------------------- pilot selection (D-08)
+def _has_kind(row: Mapping[str, Any], kind: str) -> bool:
+    """The rare acquisition kinds the pilot covers first: ``20x`` magnification class, ``J2K`` compression."""
+    if kind == "20x":
+        return _text(row, "mag_class").casefold() == "20x"
+    return _text(row, "compression").casefold() == "j2k"
+
+
 def select_pilot(
     qc_rows: Iterable[Mapping[str, Any]],
     *,
@@ -156,16 +170,10 @@ def select_pilot(
         random.Random(f"{seed}|pilot|{cls}").shuffle(order)
         chosen: list[str] = []
 
-        def has_kind(slide_id: str, kind: str) -> bool:
-            row = by_id[slide_id]
-            if kind == "20x":
-                return _text(row, "mag_class").casefold() == "20x"
-            return _text(row, "compression").casefold() == "j2k"
-
         for kind in ("20x", "J2K"):
-            if any(has_kind(s, kind) for s in chosen):
+            if any(_has_kind(by_id[s], kind) for s in chosen):
                 continue
-            first = next((s for s in order if s not in chosen and has_kind(s, kind)), None)
+            first = next((s for s in order if s not in chosen and _has_kind(by_id[s], kind)), None)
             if first is not None and len(chosen) < per_class:
                 chosen.append(first)
         used_sites = {_text(by_id[s], "site_id") for s in chosen}
@@ -299,7 +307,7 @@ def redact_error(exc: BaseException, slide_ref: str) -> str:
     """
     try:
         message = str(exc)
-    except Exception:  # a hostile __str__ must not break the report
+    except Exception:  # noqa: BLE001 - a hostile __str__ must not break the report
         message = ""
     text = f"{type(exc).__name__}: {message}"
     ref = str(slide_ref or "")
@@ -464,3 +472,212 @@ def build_pilot_benchmark(
     }
     assert_public_json(payload)
     return payload
+
+
+# --------------------------------------------------------------------------- worker trial (D-08)
+def needs_worker_trial(rows: Iterable[Mapping[str, Any]], threshold: float = 0.10) -> bool:
+    """True iff the median ``read_wait_share`` of the ok rows is strictly above ``threshold`` (VISION 7.2)."""
+    shares = _values([r for r in rows if _is_ok(r)], "read_wait_share")
+    return bool(shares) and statistics.median(shares) > threshold
+
+
+def slowest_rows(rows: Iterable[Mapping[str, Any]], k: int = 2) -> list[Mapping[str, Any]]:
+    """The ``k`` ok rows with the lowest ``patches_per_second``; ties broken by ``slide_id``."""
+    ok = [r for r in rows if _is_ok(r) and _number(r.get("patches_per_second")) is not None]
+    return sorted(ok, key=lambda r: (_number(r.get("patches_per_second")), _text(r, "slide_id")))[:k]
+
+
+def adopt_num_workers(
+    base_rows: Iterable[Mapping[str, Any]],
+    trial_rows: Iterable[Mapping[str, Any]],
+    *,
+    base_workers: int,
+    trial_workers: int = 4,
+    min_gain: float = 0.15,
+    rss_limit_bytes: int = 3 * 1024**3,
+) -> dict[str, Any]:
+    """Adopt ``trial_workers`` iff the median patches/s gain is ``>= min_gain`` and peak RSS ``< limit``.
+
+    The result is the committed ``num_workers_trial`` block: roles and numbers only.  Without a
+    measurable gain or a measured peak RSS nothing is adopted.
+    """
+    base = [r for r in base_rows if _is_ok(r)]
+    trial = [r for r in trial_rows if _is_ok(r)]
+    base_pps = _values(base, "patches_per_second")
+    trial_pps = _values(trial, "patches_per_second")
+    rss = _values(trial, "process_peak_rss_bytes")
+    median_base = statistics.median(base_pps) if base_pps else None
+    median_trial = statistics.median(trial_pps) if trial_pps else None
+    gain = None
+    if median_base is not None and median_trial is not None and median_base > 0:
+        gain = (median_trial - median_base) / median_base
+    peak_rss = max(rss) if rss else None
+    adopted = gain is not None and gain >= min_gain - 1e-12 and peak_rss is not None and peak_rss < rss_limit_bytes
+    return {
+        "num_workers": trial_workers if adopted else base_workers,
+        "roles": [_text(r, "pilot_role") for r in base_rows if _text(r, "pilot_role")],
+        "median_pps_base": round(median_base, 4) if median_base is not None else None,
+        "median_pps_trial": round(median_trial, 4) if median_trial is not None else None,
+        "median_pps_gain": round(gain, 6) if gain is not None else None,
+        "peak_rss_bytes_max": _int_if_whole(peak_rss),
+        "adopted": bool(adopted),
+    }
+
+
+def is_real_cohort(task: Any) -> bool:
+    """True iff the task's ``extra["dataset"]`` declares a ``cohort_id`` and ``synthetic`` is explicitly false.
+
+    Decides ``REAL-VERIFIED`` vs ``SYNTHETIC-TESTED`` and whether the real ``PATCH_DEFINITION`` is asserted.
+    An absent ``synthetic`` key is not "false": undeclared provenance is never treated as real.
+    """
+    extra = getattr(task, "extra", None)
+    dataset = extra.get("dataset") if isinstance(extra, Mapping) else None
+    if not isinstance(dataset, Mapping):
+        return False
+    cohort_id = dataset.get("cohort_id")
+    return isinstance(cohort_id, str) and bool(cohort_id.strip()) and dataset.get("synthetic") is False
+
+
+# --------------------------------------------------------------------------- prepare report (D-05, finding P-1)
+def _walk_strings(obj: object, pointer: str = "") -> Iterator[tuple[str, str]]:
+    if isinstance(obj, str):
+        yield pointer, obj
+    elif isinstance(obj, Mapping):
+        for key, value in obj.items():
+            yield from _walk_strings(value, f"{pointer}/{key}")
+    elif isinstance(obj, (list, tuple)):
+        for index, value in enumerate(obj):
+            yield from _walk_strings(value, f"{pointer}/{index}")
+
+
+def _assert_repo_relative(value: object, pointer: str) -> None:
+    """A repo-relative path block: no absolute path, barcode, UUID or slide/table/tensor file name.
+
+    ``PATH_LIKE`` cannot be applied here (``data/`` is one of its anchors, C-07), so the absolute-path
+    rule is :func:`assert_no_absolute_paths` and the identity rules are the scanner's two identity kinds
+    plus this module's file-name pattern.
+    """
+    assert_no_absolute_paths(value, where=f"prepare_report{pointer}")
+    findings = [
+        privacy.PrivacyFinding(f"{pointer}{f.pointer}", f.kind)
+        for f in privacy.scan_public_payload(value)
+        if f.kind in ("TCGA_BARCODE", "GDC_UUID")
+    ]
+    findings += [privacy.PrivacyFinding(f"{pointer}{p}", "PATH_LIKE") for p, text in _walk_strings(value) if _FILE_NAME.search(text)]
+    if findings:
+        raise privacy.PrivacyLeakError(sorted(set(findings), key=lambda f: (f.pointer, f.kind)))
+
+
+def check_prepare_report(report: Mapping[str, Any]) -> None:
+    """Registry-profile check of a prepare report (R-43), reconciled with the repo-relative ``paths{}`` block.
+
+    ``slide_``/``ext_``/``feat_`` ids, ``patient_key`` and ``pilot_role`` are registry-legal.  The
+    ``paths`` block and ``lease.lock_file_rel`` hold repo-relative paths that ``PATH_LIKE`` would flag, so
+    they are excluded from that scan and checked by :func:`_assert_repo_relative` instead; everything
+    else gets the full registry profile.  Raises ``PrivacyLeakError`` or ``PathLeakError``.
+    """
+    doc = json.loads(json.dumps(report))
+    paths_block = doc.pop("paths", None)
+    lease = doc.get("lease")
+    lock_rel = lease.pop("lock_file_rel", None) if isinstance(lease, dict) else None
+    privacy.assert_public_payload_clean(doc)
+    assert_no_absolute_paths(doc, where="prepare_report")
+    _assert_repo_relative(paths_block, "/paths")
+    _assert_repo_relative(lock_rel, "/lease/lock_file_rel")
+
+
+# --------------------------------------------------------------------------- pinned extractions (D-09)
+class CohortExtractionsConflict(RuntimeError):
+    """An existing ``cohort_extractions_v1.json`` has different pins than the run being written (exit 3)."""
+
+
+#: Runtime-only knobs of the patch config: changing them never changes an extraction, so they are not pins.
+_RUNTIME_ONLY_PATCH_KEYS = frozenset({"batch_size", "precision", "num_workers", "prefetch_factor"})
+_EXTRACTION_HEADER_KEYS = (
+    "task_id",
+    "cohort_id",
+    "dataset_sha256",
+    "label_csv_sha256",
+    "encoder_id",
+    "tissue_config_key",
+)
+_EXTRACTION_SLIDE_KEYS = ("slide_id", "partition", "extraction_id", "patch_count", "feature_id")
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    try:
+        with open(tmp, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _pins(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if k != "prepare_report_sha256"}
+
+
+def _conflict_counts(existing: Mapping[str, Any], new: Mapping[str, Any]) -> str:
+    header = sum(1 for k in set(existing) | set(new) if k != "slides" and existing.get(k) != new.get(k))
+    old = {s.get("slide_id"): s for s in existing.get("slides") or [] if isinstance(s, Mapping)}
+    fresh = {s.get("slide_id"): s for s in new.get("slides") or []}
+    slides = sum(1 for sid in set(old) | set(fresh) if old.get(sid) != fresh.get(sid))
+    return f"{header} header fields and {slides} slides differ"
+
+
+def write_cohort_extractions(report: Mapping[str, Any], out: Path | str, *, prepare_report_sha256: str) -> str | None:
+    """Write the canonical ``cohort-extractions/1.0`` pin of a fully successful prepare run (D-09).
+
+    Returns the sha256 of the file, or ``None`` (nothing written) when there are no rows or any row is not
+    ``ok``.  The payload holds ids and counts only, sorted by ``slide_id``, and passes the registry profile
+    before it is written.  An existing file with the same pins (``prepare_report_sha256`` ignored, it changes
+    on every rerun) is kept; different pins raise :class:`CohortExtractionsConflict` (counts only).  Bytes are
+    ``json.dumps(indent=2, sort_keys, ensure_ascii) + "\\n"`` plus a ``"<sha>  <name>"`` sidecar.
+    """
+    if not isinstance(prepare_report_sha256, str) or not privacy.ARTIFACT_SHA256.fullmatch(prepare_report_sha256):
+        raise ValueError("prepare_report_sha256 must be 64 lowercase hex characters")
+    raw_rows = report.get("rows") or []
+    rows = list(raw_rows.values()) if isinstance(raw_rows, Mapping) else list(raw_rows)
+    if not rows or any(r.get("status") != "ok" for r in rows):
+        return None
+    missing = [k for k in _EXTRACTION_HEADER_KEYS + ("patch_config",) if k not in report]
+    if missing:
+        raise ValueError(f"report lacks keys: {missing}")
+    slides = [{k: r.get(k) for k in _EXTRACTION_SLIDE_KEYS} for r in rows]
+    if any(v is None for slide in slides for v in slide.values()):
+        raise ValueError("every ok row needs slide_id, partition, extraction_id, patch_count and feature_id")
+    slides.sort(key=lambda slide: slide["slide_id"])
+    if len({slide["slide_id"] for slide in slides}) != len(slides):
+        raise ValueError("duplicate slide_id in the prepare report")
+    payload: dict[str, Any] = {
+        "schema": COHORT_EXTRACTIONS_SCHEMA,
+        **{k: report[k] for k in _EXTRACTION_HEADER_KEYS},
+        "patch_config": {k: v for k, v in report["patch_config"].items() if k not in _RUNTIME_ONLY_PATCH_KEYS},
+        "prepare_report_sha256": prepare_report_sha256,
+        "slides": slides,
+    }
+    payload = json.loads(json.dumps(payload))
+    privacy.assert_public_payload_clean(payload)
+    data = (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+    target = Path(out)
+    if target.exists():
+        existing_bytes = target.read_bytes()
+        try:
+            existing = json.loads(existing_bytes)
+        except ValueError as exc:
+            raise CohortExtractionsConflict("existing cohort extractions are not valid JSON") from exc
+        if not isinstance(existing, dict) or _pins(existing) != _pins(payload):
+            raise CohortExtractionsConflict(
+                "existing cohort extractions have different pins: "
+                + _conflict_counts(existing if isinstance(existing, dict) else {}, payload)
+            )
+        return hashlib.sha256(existing_bytes).hexdigest()
+    sha = hashlib.sha256(data).hexdigest()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(target, data)
+    _atomic_write(target.with_name(target.name + ".sha256"), f"{sha}  {target.name}\n".encode("ascii"))
+    return sha

@@ -17,7 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from fixtures.committed_artifact_shapes import PHASE7_COHORT_EXTRACTIONS, PHASE7_PILOT
 from wsi_ai import privacy
 from wsi_ai.datasets import cohort_batch as cb
@@ -265,7 +264,7 @@ def test_cohort_batch_imports_without_torch():
         "assert 'torch' not in sys.modules, 'torch imported';"
         "assert 'openslide' not in sys.modules, 'openslide imported'"
     )
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
 
 
@@ -610,7 +609,7 @@ def test_prepare_report_registry_profile_allows_ids_rejects_barcodes_and_abs_pat
         "svs name": ("rows", 2, "error", "OSError: x.svs failed"),
         "abs path": ("rows", 0, "error", "OSError: /media/Data/x/slide"),
     }
-    for label, (_, index, key, value) in injections.items():
+    for _, index, key, value in injections.values():
         bad = _prepare_report()
         bad["rows"][index][key] = value
         with pytest.raises(privacy.PrivacyLeakError):
@@ -643,5 +642,6 @@ def test_run_registry_paths_are_git_ignored():
         ["git", "check-ignore", "--no-index", "-q", "experiments/runs/tcga_nsclc_prepare_resnet_v1/prepare_report.json"],
         cwd=root,
         capture_output=True,
+        check=False,
     )
     assert done.returncode == 0
