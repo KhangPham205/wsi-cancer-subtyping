@@ -6,14 +6,17 @@ real TCGA identity and no value is a performance claim.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from fixtures.committed_artifact_shapes import PHASE7_PILOT
 from wsi_ai import privacy
 from wsi_ai.datasets import cohort_batch as cb
+from wsi_ai.datasets import tcga_nsclc
 
 TASK_ID = "tcga_nsclc_luad_lusc"
 SHA = "ab" * 32
@@ -245,3 +248,120 @@ def test_cohort_batch_imports_without_torch():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+# --------------------------------------------------------------------------- failure taxonomy (D-07)
+def _foreign(name: str, base: type = Exception) -> type:
+    """A class named like a heavy-module exception, built without importing that module."""
+    return type(name, (base,), {})
+
+
+FOREIGN_CODES = {
+    "MppOutOfToleranceError": "mpp_out_of_tolerance",
+    "PatchCountLimitError": "candidate_cap_reached",
+    "OpenSlideError": "slide_unreadable",
+    "OpenSlideUnsupportedFormatError": "slide_unreadable",
+    "ExtractionOOMError": "cuda_out_of_memory",
+    "OutOfMemoryError": "cuda_out_of_memory",
+    "FeatureCacheError": "feature_cache_error",
+    "PatchManifestError": "manifest_error",
+}
+
+
+def test_classify_failure_codes():
+    own = {
+        cb.SlideMissingError: "slide_missing",
+        cb.SlideIdMismatchError: "slide_id_mismatch",
+        cb.NoMppError: "no_mpp",
+        cb.MppPrecheckError: "mpp_out_of_tolerance",
+        cb.TooFewPatchesError: "too_few_patches",
+    }
+    for cls, code in own.items():
+        assert cb.classify_failure(cls("x")) == code
+        assert cls.code == code
+    for name, code in FOREIGN_CODES.items():
+        assert cb.classify_failure(_foreign(name)("boom")) == code, name
+    sub = _foreign("CacheCorrupt", _foreign("FeatureCacheError", RuntimeError))
+    assert cb.classify_failure(sub("boom")) == "feature_cache_error"
+    # the message is never read
+    assert cb.classify_failure(ValueError("openslide could not open the file: out of memory")) == "internal_error"
+    assert cb.classify_failure(_foreign("OpenSlideError")("")) == "slide_unreadable"
+    with pytest.raises(cb.TooFewPatchesError) as caught:
+        cb.check_patch_count(49, 50)
+    assert cb.classify_failure(caught.value) == "too_few_patches"
+    assert set(FOREIGN_CODES.values()) | set(own.values()) | {"internal_error"} == set(cb.FAILURE_CODES)
+    assert len(cb.FAILURE_CODES) == 11
+
+
+def test_foreign_exception_class_names_exist_in_their_modules():
+    """The names cohort_batch matches on are the real class names (read as text, never imported)."""
+    root = Path(__file__).resolve().parents[1] / "wsi_ai"
+    expected = {
+        "imaging/patch_extraction.py": ("MppOutOfToleranceError", "PatchCountLimitError"),
+        "imaging/patch_manifest.py": ("PatchManifestError",),
+        "features/extractor.py": ("ExtractionOOMError",),
+        "features/feature_store.py": ("FeatureCacheError",),
+    }
+    for rel, names in expected.items():
+        text = (root / rel).read_text(encoding="utf-8")
+        for name in names:
+            assert re.search(rf"^class {name}\b", text, re.MULTILINE), (rel, name)
+
+
+def test_replaceable_codes_match_phase6_map():
+    assert cb.REPLACEABLE_CODES == set(tcga_nsclc.PREPARE_FAILURE_REASONS)
+    assert isinstance(cb.REPLACEABLE_CODES, frozenset)
+    for code in cb.REPLACEABLE_CODES:
+        assert cb.route_failure(code) == "replace"
+    assert cb.route_failure("slide_missing") == "refetch"
+    for code in tcga_nsclc.NOT_REPLACEABLE_PREPARE_CODES - {"slide_missing"}:
+        assert cb.route_failure(code) == "fix_and_rerun"
+    assert set(cb.FAILURE_CODES) == set(tcga_nsclc.PREPARE_FAILURE_REASONS) | tcga_nsclc.NOT_REPLACEABLE_PREPARE_CODES
+    with pytest.raises(ValueError):
+        cb.route_failure("not_a_code")
+
+
+def test_redact_error_strips_paths_barcodes_uuids():
+    slide_ref = "TCGA-LUAD/TCGA-AB-1234-01Z-00-DX1.123e4567-e89b-12d3-a456-426614174000.svs"
+    barcode_name = "TCGA-AB-1234-01Z-00-DX1.123e4567-e89b-12d3-a456-426614174000.svs"
+    messages = [
+        f"cannot open /media/Data/x/data/raw/tcga_nsclc/{slide_ref}: unsupported",
+        f"bad file {slide_ref} (truncated)",
+        f"bad file {barcode_name}.",
+        "case TCGA-AB-1234 has no tissue",
+        "file 123e4567-e89b-12d3-a456-426614174000 missing",
+        "weights x.safetensors, table labels.csv, cache feat.h5 and 'model.pt'",
+        r"C:\Users\someone\slide.svs failed",
+        "see https://api.gdc.cancer.gov/data/123e4567-e89b-12d3-a456-426614174000 now",
+        "path=~/data/raw/x and name=a.svs_extra",
+    ]
+    for text in messages:
+        result = cb.redact_error(OSError(text), slide_ref)
+        assert result.startswith("OSError: "), result
+        assert len(result) <= 300
+        assert privacy.scan_public_payload({"e": result}) == [], result
+        for fragment in ("TCGA-AB-1234", "123e4567", ".svs", "/media", "data/raw", "someone", "gdc.cancer"):
+            assert fragment not in result, (fragment, result)
+    kept = cb.redact_error(ValueError("tissue fraction 0.04 below 0.1"), slide_ref)
+    assert kept == "ValueError: tissue fraction 0.04 below 0.1"
+    assert "<slide>" in cb.redact_error(ValueError(f"cannot read {slide_ref}"), slide_ref)
+    assert len(cb.redact_error(ValueError("word " * 500), slide_ref)) == 300
+
+
+def test_boundaries_inclusive_as_specified():
+    # min-patches: exactly min passes, one fewer is too_few_patches
+    cb.check_patch_count(50, 50)
+    with pytest.raises(cb.TooFewPatchesError):
+        cb.check_patch_count(49, 50)
+    # MPP pre-check: target/slide exactly 1 - tol passes, a hair below fails
+    cb.precheck_mpp(0.5, 0.5 / 0.95, 0.5 / 0.95, 0.05)
+    cb.precheck_mpp(0.5, 0.25, 0.25, 0.05)
+    with pytest.raises(cb.MppPrecheckError):
+        cb.precheck_mpp(0.5, 0.5 / 0.9499, 0.5 / 0.9499, 0.05)
+    with pytest.raises(cb.MppPrecheckError):  # either axis
+        cb.precheck_mpp(0.5, 0.25, 0.6, 0.05)
+    for bad in (None, 0.0, -0.25, float("nan")):
+        with pytest.raises(cb.NoMppError):
+            cb.precheck_mpp(0.5, bad, 0.25, 0.05)
+        with pytest.raises(cb.NoMppError):
+            cb.precheck_mpp(0.5, 0.25, bad, 0.05)
