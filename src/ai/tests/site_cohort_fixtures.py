@@ -13,6 +13,8 @@ Helpers
 ``write_registry``         a ``cohort-extractions/1.0`` pin file through the production writer.
 ``build_freeze_inputs``    task + dataset + frozen protocol + registry in one namespace.
 ``run_cv_world``           the 8-site D-17 cohort with pinned resnet-style caches for the ``run_cv`` suites.
+``make_v2_protocol``       the pilot-G amendment of a frozen world (07-13): fake pilot run dir, v2 protocol, shared hparams.
+``write_v0_config``        a SYNTHETIC-TESTED V0 CV config (cpu, lease off, few epochs) for ``experiments/run_cv.py``.
 
 Tests that use a registry or caches pass ``tmp_path``: the autouse isolation fixture points
 ``WSI_SPLITS_DIR`` at ``tmp_path/"splits"`` and ``WSI_PROCESSED_DIR`` at ``tmp_path/"processed"``, which is
@@ -48,6 +50,11 @@ CSV_COLUMNS = (
 #: Registry patch config (what a prepare run pins); runtime-only keys are dropped by the writer.
 REGISTRY_PATCH_CONFIG = {"target_mpp": 0.5, "output_size": 256, "mpp_tolerance": 0.05, "min_patches": 50}
 PREPARE_REPORT_SHA256 = "ab" * 32
+#: Patch signature of the synthetic caches (``test_training_runner.PATCH_CFG``; the selector compares these keys).
+PATCH_EXTRACTION = {
+    "resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+    "target_mpp_x": None, "target_mpp_y": None, "native_level": 0,
+}
 
 _TESTS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _TESTS_DIR.parents[2]
@@ -396,3 +403,102 @@ def _reduced_tweak(n_folds: int):
         data["cv"]["n_folds"] = n_folds
 
     return tweak
+
+
+# --------------------------------------------------------------------------- v2 protocol and the V0 config (07-13)
+def make_v2_protocol(world: SimpleNamespace, *, lr: float = 1e-4) -> SimpleNamespace:
+    """Amend the frozen v1 protocol of ``world`` to v2 as ``run_cv.py --record-pilot-g`` would (07-13, D-12).
+
+    Call it AFTER the freeze CLI ran: the fake pilot run (``<runs dir>/<stamp>_pilot_g_v0_<sha8>/``) holds the
+    byte copy of the v1 protocol and a ``pilot-g/1.0`` summary naming the frozen split's file sha and test-set
+    sha, then :func:`wsi_ai.evaluation.protocol.record_pilot_g` rewrites ``world.protocol_path`` as v2 and writes
+    ``<tmp>/shared_hparams.yaml``. Returns ``path`` (the v2 protocol), ``shared_path``, ``pilot_dir``, ``v1_bytes``,
+    ``v1_sha``, ``v2_sha``, ``split_sha`` and ``summary``.
+    """
+    from wsi_ai.evaluation.protocol import protocol_file_sha256, record_pilot_g
+    from wsi_ai.runtime.paths import experiments_runs_dir
+
+    assert world.out.is_file(), "freeze the split before amending the protocol"
+    split_bytes = world.out.read_bytes()
+    split_sha = hashlib.sha256(split_bytes).hexdigest()
+    test_sha = json.loads(split_bytes)["test"]["slide_ids_sha256"]
+    v1_bytes = world.protocol_path.read_bytes()
+    v1_sha = hashlib.sha256(v1_bytes).hexdigest()
+    runs = experiments_runs_dir()
+    pilot_dir = runs / f"20260101-0000_pilot_g_v0_{v1_sha[:8]}"
+    pilot_dir.mkdir(parents=True)
+    (pilot_dir / "eval_protocol.yaml").write_bytes(v1_bytes)
+    (pilot_dir / "pilot_g.json").write_text(
+        json.dumps(
+            {
+                "schema": "pilot-g/1.0",
+                "run_id": pilot_dir.name,
+                "chosen_lr": lr,
+                "cv_split_sha256": split_sha,
+                "test_set_sha256": test_sha,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    shared_path = world.tmp / "shared_hparams.yaml"
+    summary = record_pilot_g(world.protocol_path, pilot_dir, shared_hparams_out=shared_path)
+    return SimpleNamespace(
+        path=world.protocol_path, shared_path=shared_path, pilot_dir=pilot_dir, v1_bytes=v1_bytes, v1_sha=v1_sha,
+        v2_sha=protocol_file_sha256(world.protocol_path), split_sha=split_sha, summary=summary,
+    )
+
+
+def write_v0_config(
+    world: SimpleNamespace,
+    v2: SimpleNamespace | None = None,
+    *,
+    name: str = "v0_cv.yaml",
+    device: str = "cpu",
+    lease: bool | str = False,
+    epochs: int | None = None,
+    split_sha256: str | None = "auto",
+    tweak: Any = None,
+    **overrides: Any,
+) -> Path:
+    """Write a SYNTHETIC-TESTED V0 CV config for ``run_cv.py`` next to the world's files; return its path.
+
+    The recipe is the paper default except ``epochs`` (``world.epochs`` by default), a tiny model and ``device``
+    (``cpu``) with the GPU lease off (D-13 reduced configuration). ``split_sha256="auto"`` pins the frozen split
+    file's sha (``None`` leaves the pin null); ``v2`` supplies the amended protocol and shared-hparams paths
+    (default: ``world.protocol_path`` and ``<tmp>/shared_hparams.yaml``). ``overrides`` replace top-level keys,
+    ``tweak(cfg)`` edits the dict last. There is no ``learning_rate`` key: it comes from the protocol.
+    """
+    sha = hashlib.sha256(world.out.read_bytes()).hexdigest() if split_sha256 == "auto" and world.out.is_file() else (
+        None if split_sha256 in (None, "auto") else split_sha256
+    )
+    cfg: dict[str, Any] = {
+        "run_kind": "cv",
+        "variant": "V0",
+        "architecture": "abmil",
+        "provenance": "synthetic_test_fixture",
+        "test_policy": "locked",
+        "task_config": str(world.task_path),
+        "eval_protocol": str(v2.path if v2 is not None else world.protocol_path),
+        "training_defaults": str(TRAIN_DEFAULTS),
+        "shared_hparams": str(v2.shared_path if v2 is not None else world.tmp / "shared_hparams.yaml"),
+        "cohort_extractions": str(world.registry_path),
+        "cv": {"split_file": str(world.out), "split_sha256": sha},
+        "model_id_prefix": "synthetic_v0_abmil",
+        "refit_model_id": "synthetic_v0_abmil_v1",
+        "features": {"encoder_id": ENCODER_ID, "patch_extraction": dict(PATCH_EXTRACTION)},
+        "missing_features": "error",
+        "model": {"hidden_dim": 8, "attention_dim": 4, "dropout": 0.35, "gated": True},
+        "training": {
+            "epochs": int(epochs if epochs is not None else getattr(world, "epochs", 4)),
+            "max_instances_train": 32,
+            "device": device,
+        },
+        "lease": {"enabled": lease, "wait_s": 1800},
+    }
+    cfg.update(overrides)
+    if tweak is not None:
+        tweak(cfg)
+    path = world.tmp / name
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path

@@ -1,0 +1,66 @@
+# V0 (ABMIL, ResNet50-truncated ImageNet features) site-preserved 5x3 cross-validation on TCGA-NSCLC (07 D-14).
+#
+# File references below are relative to THIS file (the train_mil.py convention); they are anchored to the
+# repository, never to the working directory. Data directories (processed features, splits, runs, the GPU
+# lock, the held-out test lock) are NOT configured here: they come from wsi_ai.runtime.paths, so the WSI_*
+# variables and test tmp dirs apply. Probe: python -m wsi_ai.runtime.paths --json
+#
+# Pre-registration: the learning rate has no entry in this file. It is taken ONLY from the frozen evaluation
+# protocol (v2, shared_hparams.learning_rate, set by pilot G). The training recipe below must equal
+# train_paper_defaults.yaml (every key except the device); run_cv.py refuses a real run otherwise.
+# The held-out test set is locked (07 D-03): run_cv.py never reads, trains on or evaluates it.
+#
+# Exit codes (07 D-05): 0 ok, 1 a unit diverged, 2 usage/config/protocol/preflight, 3 integrity,
+# 4 test access refused or a test id leaked, 5 gpu_busy, 6 missing features.
+run_kind: cv
+variant: V0
+architecture: abmil
+provenance: trained_on_labeled_data
+test_policy: locked
+
+task_config: tcga_nsclc_luad_lusc.yaml
+eval_protocol: eval_protocol.yaml
+training_defaults: train_paper_defaults.yaml
+shared_hparams: tcga_nsclc_shared_hparams.yaml     # derived by the pilot-G amendment; consistency check only
+cohort_extractions: ../../data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json
+cv:
+  split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
+  split_sha256: null                               # pinned by 07-02 after the freeze
+
+model_id_prefix: tcga_nsclc_v0_abmil_resnet50trunc
+refit_model_id: tcga_nsclc_v0_abmil_resnet50trunc_v1
+
+features:
+  encoder_id: resnet50_trunc_imagenet
+  encoder_weights_dir: ../../data/models/encoders   # pins the exact weights (SHA-256)
+  patch_extraction:
+    resolution_mode: target_mpp
+    output_width: 256
+    output_height: 256
+    target_mpp_x: 0.5
+    target_mpp_y: 0.5
+    native_level: null
+missing_features: error
+
+model:
+  hidden_dim: 256
+  attention_dim: 128
+  dropout: 0.35
+  gated: true
+
+training:
+  seed: 1337
+  epochs: 100
+  weight_decay: 5.0e-4
+  lr_scheduler: {type: reduce_on_plateau, factor: 0.5, patience: 2, min_lr: 1.0e-6}
+  selection_metric: val_loss
+  early_stopping_patience: 5
+  class_weighting: inverse_frequency
+  max_instances_train: 8192
+  grad_accum_bags: 1
+  deterministic: true
+  device: cuda                                      # cpu only as an explicit, recorded edit; never an auto fallback
+
+lease:
+  enabled: auto                                     # auto | true | false (false only with device: cpu)
+  wait_s: 1800
