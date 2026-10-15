@@ -85,7 +85,7 @@ class SlideRegistry:
                 except _SkipFile:
                     continue
                 except OSError as exc:
-                    logger.warning("Cannot stat %s: %s", path.name, exc)
+                    logger.warning("Cannot stat a slide file (%s)", type(exc).__name__)
                     continue
 
         records.sort(key=lambda r: r.display_name.lower())
