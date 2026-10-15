@@ -35,7 +35,12 @@ from typing import Any
 
 import numpy as np
 
-from wsi_ai.evaluation.calibration import expected_calibration_error
+from wsi_ai.evaluation.calibration import (
+    apply_temperature,
+    calibration_summary,
+    expected_calibration_error,
+    fit_temperature,
+)
 from wsi_ai.evaluation.metrics import (
     balanced_accuracy,
     binary_auroc,
@@ -44,6 +49,7 @@ from wsi_ai.evaluation.metrics import (
     negative_log_likelihood,
 )
 from wsi_ai.evaluation.stats import corrected_cv_mean_ci
+from wsi_ai.evaluation.uncertainty import patient_cluster_bootstrap
 
 #: Keys of one OOF line (D-19). There is deliberately no ``patient_id``.
 OOF_KEYS = frozenset({
@@ -60,6 +66,13 @@ HEADLINE_METRICS = (
 )
 
 CI_METHOD = "corrected_repeated_cv_t"
+TEMPERATURE_TRANSFER_NOTE = "T from CV fold models applied to the refit model (approximation)"
+INSAMPLE_LABEL = "in-sample for T"
+
+#: File suffixes the run-dir scan reads (binary weights and feature files are skipped).
+SCAN_SUFFIXES = frozenset({".json", ".jsonl", ".yaml", ".yml", ".md", ".txt"})
+#: Identifier kinds that count as a leak in a run directory (C-07 part (ii)).
+SCAN_IDENTIFIER_KINDS = frozenset({"TCGA_BARCODE", "GDC_UUID"})
 
 
 # --------------------------------------------------------------------------------------
@@ -311,6 +324,8 @@ def summarize_cv(
     variant: str = "V0",
     unit_reports: Sequence[Mapping[str, Any]] | None = None,
     test_access_count: int = 0,
+    n_boot: int = 10000,
+    seed: int = 1337,
 ) -> dict[str, Any]:
     """The D-20 summary (``cv/summary.json``).
 
@@ -318,7 +333,7 @@ def summarize_cv(
     repeat means, SD of the repeat means and the corrected 95 % CI from
     :func:`wsi_ai.evaluation.stats.corrected_cv_mean_ci` with the given test/train ``ratio``
     (``MeanCI.ci`` is stored as ``ci95``; the correction factor and the Phase 5 reason for a missing
-    CI are kept next to it). ``pooled_oof`` is filled per repeat by the pooled bootstrap step.
+    CI are kept next to it). ``pooled_oof["rep_<r>"]`` comes from :func:`pooled_oof_metrics`.
 
     ``unit_reports`` (one mapping per unit, optional) may carry ``best_epoch``, ``stopped_early`` and
     ``epoch_seconds`` (a number or a list of numbers); they fill ``best_epoch_distribution``,
@@ -346,7 +361,11 @@ def summarize_cv(
         patients_by_class.setdefault(str(r["true_label"]), set()).add(str(r["patient_key"]))
     sites = {r["site_id"] for r in reference if r["site_id"] is not None}
 
-    pooled: dict[str, Any] = {}  # filled per repeat by pooled_oof_metrics (D-20 secondary)
+    pooled: dict[str, Any] = {}
+    for repeat in sorted(set(unit_repeats)):
+        pooled[f"rep_{repeat}"] = pooled_oof_metrics(
+            [r for r in oof_rows if int(r["repeat"]) == repeat], class_names, n_boot=n_boot, seed=seed
+        )
 
     best_epochs: list[float] = []
     stopped_early: int | None = None
@@ -376,3 +395,137 @@ def summarize_cv(
         "epoch_seconds": seconds,
         "test_access_count": int(test_access_count),
     }
+
+
+# --------------------------------------------------------------------------------------
+# Pooled OOF with the patient-cluster, class-stratified bootstrap (D-20)
+# --------------------------------------------------------------------------------------
+
+
+def pooled_oof_metrics(
+    rows: Sequence[Mapping[str, Any]],
+    class_names: Sequence[str],
+    *,
+    n_boot: int = 10000,
+    seed: int = 1337,
+) -> dict[str, Any]:
+    """Pooled metrics of one repeat's OOF rows with percentile bootstrap CIs.
+
+    Each headline metric is the ``BootstrapResult.to_dict()`` of
+    :func:`wsi_ai.evaluation.uncertainty.patient_cluster_bootstrap` (cluster = ``patient_key``,
+    class-stratified, percentile; ``undefined_resamples`` counts resamples where the metric was
+    undefined). Beside the metrics: ``n``, the confusion matrix, per-class P/R/F1/AP with
+    prevalence, and a ``note`` when every patient has one slide.
+    """
+    if not rows:
+        raise ValueError("pooled_oof_metrics needs at least one row.")
+    y, p = _arrays(rows, class_names)
+    keys = [str(r["patient_key"]) for r in rows]
+
+    def make_fn(name: str) -> Callable[[np.ndarray, np.ndarray], tuple[float | None, str | None]]:
+        fn = _METRIC_FNS[name]
+        return lambda yt, ys: fn(yt, ys, class_names)
+
+    out: dict[str, Any] = {}
+    for name in HEADLINE_METRICS:
+        result = patient_cluster_bootstrap(
+            make_fn(name), y, p, keys, n_boot=n_boot, seed=seed, stratify_by_label=True
+        )
+        out[name] = result.to_dict()
+
+    full = classification_metrics(y, p, list(class_names))
+    out["n"] = int(y.shape[0])
+    out["confusion_matrix"] = full["confusion_matrix"]
+    out["confusion_matrix_axes"] = full["confusion_matrix_axes"]
+    out["per_class"] = full["per_class"]
+    if len(set(keys)) == len(keys):
+        out["note"] = "patient-level equals slide-level (one slide per patient)"
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# Pooled and cross-fitted temperature (D-21)
+# --------------------------------------------------------------------------------------
+
+
+def _calibration_block(summary: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: summary[key] for key in ("brier", "ece_em5", "ece_ew10", "nll")}
+
+
+def _reliability_block(summary: Mapping[str, Any]) -> dict[str, Any]:
+    return {"em5": summary["reliability_em5"], "ew10": summary["reliability_ew10"]}
+
+
+def fit_and_crossfit_temperature(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    log_t_bounds: tuple[float, float] = (-3.0, 3.0),
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Fit one temperature on all pooled OOF logits and cross-fit the "after" metrics (D-21).
+
+    Returns ``(temperature.json dict, oof_reliability.json dict)``. The pooled T minimises NLL over
+    every row of every repeat (``calibration.fit_temperature`` over log T in ``log_t_bounds``);
+    ``per_repeat_t`` is the T of each repeat alone. ``after_crossfit`` scales fold k of repeat r
+    with a T fitted on the other folds of repeat r only, so no row is scaled by a T that saw it;
+    ``after_insample`` applies the pooled T to all rows and is labelled "in-sample for T".
+    A temperature is only ever fitted on OOF logits, never on held-out test logits.
+    """
+    if not rows:
+        raise ValueError("fit_and_crossfit_temperature needs at least one row.")
+    logits = np.asarray([[float(v) for v in r["logits"]] for r in rows], dtype=np.float64)
+    y = np.asarray([int(r["true_index"]) for r in rows], dtype=np.int64)
+    repeats = np.asarray([int(r["repeat"]) for r in rows], dtype=np.int64)
+    folds = np.asarray([int(r["fold"]) for r in rows], dtype=np.int64)
+    bounds = (float(log_t_bounds[0]), float(log_t_bounds[1]))
+
+    pooled = fit_temperature(logits, y, log_t_bounds=bounds)
+    if pooled.temperature is None:
+        raise ValueError(f"pooled temperature is undefined: {pooled.reason}")
+
+    repeat_ids = sorted(set(repeats.tolist()))
+    per_repeat_t: dict[str, float | None] = {}
+    for repeat in repeat_ids:
+        mask = repeats == repeat
+        per_repeat_t[f"rep_{repeat}"] = fit_temperature(logits[mask], y[mask], log_t_bounds=bounds).temperature
+
+    crossfit_probs = np.zeros_like(logits)
+    n_fits = 0
+    n_fits_at_bound = 0
+    for repeat in repeat_ids:
+        in_repeat = repeats == repeat
+        for fold in sorted(set(folds[in_repeat].tolist())):
+            held_out = in_repeat & (folds == fold)
+            fit_rows = in_repeat & (folds != fold)
+            if not fit_rows.any():
+                raise ValueError(f"repeat {repeat}: no other folds to fit a temperature for fold {fold}.")
+            fit = fit_temperature(logits[fit_rows], y[fit_rows], log_t_bounds=bounds)
+            if fit.temperature is None:
+                raise ValueError(f"repeat {repeat}: temperature undefined for fold {fold}: {fit.reason}")
+            n_fits += 1
+            n_fits_at_bound += int(fit.at_bound)
+            crossfit_probs[held_out] = apply_temperature(logits[held_out], fit.temperature)
+
+    before = calibration_summary(y, apply_temperature(logits, 1.0))
+    crossfit = calibration_summary(y, crossfit_probs)
+    insample = calibration_summary(y, apply_temperature(logits, pooled.temperature))
+
+    temperature = {
+        "method": "temperature",
+        "temperature": pooled.temperature,
+        "log_t": pooled.log_t,
+        "n_predictions": int(y.shape[0]),
+        "fitted_on": "pooled_oof_logits",
+        "repeats": len(repeat_ids),
+        "per_repeat_t": per_repeat_t,
+        "bounds": [bounds[0], bounds[1]],
+        "at_bound": bool(pooled.at_bound),
+        "before": _calibration_block(before),
+        "after_crossfit": {**_calibration_block(crossfit), "n_fits": n_fits, "n_fits_at_bound": n_fits_at_bound},
+        "after_insample": {**_calibration_block(insample), "label": INSAMPLE_LABEL},
+        "transfer_note": TEMPERATURE_TRANSFER_NOTE,
+    }
+    reliability = {
+        "before": _reliability_block(before),
+        "after_crossfit": _reliability_block(crossfit),
+    }
+    return temperature, reliability
