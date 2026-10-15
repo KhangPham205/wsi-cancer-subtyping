@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-07-PLAN.md
-last_updated: "2026-10-15T09:57:05.586Z"
+stopped_at: Completed 07-16-PLAN.md
+last_updated: "2026-10-15T10:26:02.874Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: c65b8ab5bd4ff06ac1da7a8aaede5be8614db94b
+state_head: 118f71d87ff53835570ef4c6edc8100e75c4b58a
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 48
+  completed_plans: 49
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 6 of 23
+Plan: 7 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -104,6 +104,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P05 | 20 min | 2 tasks | 7 files |
 | Phase 07 P06 | 15 min | 3 tasks | 2 files |
 | Phase 07 P07 | 11 min | 3 tasks | 2 files |
+| Phase 07 P16 | 28 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -193,6 +194,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-05: download.py stdout carries slide_ids and counts only (fetch --dry-run planned_slide_ids, prune planned/moved counts); registry stat-error log names the exception class only — 06-REVIEW WR-04/WR-08 (T-06-64, T-06-66): GDC UUIDs and TCGA file names never reach stdout or logs; 07-20 must update the runbook keys
 - [Phase 07]: 07-06: cv_analysis metric blocks add correction_factor/ci_reason/excluded_reasons beside D-20 keys; per_repeat_t is {rep_<r>: T}; scan_run_dir excludes PATH_LIKE (C-07) and rejects a missing run dir
 - [Phase 07]: 07-07: bias probes keep scanner/scan_year missing as its own level 'missing' (other only for present levels with <2 slides); site permutation null shuffles labels at patient level; site_probe prints the D-24 sentence only when identifiability is shown — RESEARCH Pitfall 9 and honesty prohibition; flags are reported, never a pass/fail gate
+- [Phase 07]: 07-16: run_training(calibration=) is the C-04 entry point; divergence is TrainingDivergedError and exits 1 (EXIT_ITEMS_FAILED); train_mil denies cohort test access by default (D-03(d)) and records every granted held-out access — One checkpoint write, validated by the contract; D-05 reserves 1 for a failed batch item; closes 05-REVIEW WR-02/WR-03/WR-05 before real-data training
 
 ### Pending Todos
 
@@ -217,7 +219,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 4 follow-up] 04-REVIEW.md warnings open: WR-01 nested `*/data/` not git-ignored, WR-02/03 spike sanitizer gaps (mid-string paths, NaN), WR-04 WeasyPrint https-probe evidence + phase4-report §7 claim, WR-05 GDC stream byte caps — `/gsd-code-review 04 --fix`.
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
 - [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
-- [Phase 7] Close 05-REVIEW.md WR-01 (manifest path scrub), WR-03 (test-lock access before evaluation) and WR-05 (patient-level overlap in `run_training`) before the first real-data training run or held-out access.
+- [Phase 7] RESOLVED 2026-10-15 at 07-16: 05-REVIEW.md WR-02 (divergence mislabelled as config error), WR-03 (granted held-out access without report/manifest) and WR-05 (patient-level overlap in `run_training`) closed with tests; WR-01 (manifest path scrub) still open before the first real-data training run.
 - [Phase 7] RESOLVED 2026-10-15 at 07-05: 06-REVIEW.md WR-02/03 (scanner fail-open), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) closed with tests; still restart the backend so the slide registry sees the final cohort and the new log line; 07-20 updates the runbook for the changed download.py stdout keys.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
 
@@ -231,9 +233,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-07-PLAN.md
+**Stopped at:** Completed 07-16-PLAN.md
 
-Last session: 2026-10-15T09:57:05.473Z
+Last session: 2026-10-15T10:26:02.774Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

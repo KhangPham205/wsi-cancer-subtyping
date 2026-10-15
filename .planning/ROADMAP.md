@@ -323,7 +323,7 @@ locked
 
   3. The registered V0 checkpoint (contract 1.1 with calibration) shows a real prediction in the
      AnalysisPanel for a TCGA slide. Its model card says "held-out test: not yet evaluated".
-**Plans**: 5/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
+**Plans**: 6/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
 checkpoint, as in Phase 6 — the most-cited identities are kept: 07-01 = the pinned extraction registry
 (cohort_extractions_v1.json), 07-02 = the frozen split, 07-03 = the "07-03 code tasks" gate of Phases 10 and 13
 (model card, `model_confidence`, `format_confidence_percent` + case file). 07-01, 07-02, 07-14, 07-21 and 07-22 are
@@ -331,7 +331,7 @@ real-data plans with user checkpoints and run in the main checkout)
 
 Plans (wave in brackets):
 
-- [ ] 07-16-PLAN.md [1] — seam hardening: patient-level set check (05 WR-05), divergence error (WR-02), `run_training(calibration=)` (C-04), train_mil deny-by-default (D-03(d)) + granted-access record (WR-03) (BAS-02, BAS-04)
+- [x] 07-16-PLAN.md [1] — seam hardening: patient-level set check (05 WR-05), divergence error (WR-02), `run_training(calibration=)` (C-04), train_mil deny-by-default (D-03(d)) + granted-access record (WR-03) (BAS-02, BAS-04)
 - [ ] 07-19-PLAN.md [1] — test isolation of processed/models dirs (C-06), protocol-template fixture before the freeze (C-02), total argv scrub (05 WR-01) (BAS-02)
 - [x] 07-05-PLAN.md [1] — privacy scanner fail-closed walker + path shapes, download.py slide_ids, registry log (06 WR-02/03/04/08) (BAS-01)
 - [x] 07-04-PLAN.md [1] — `cohort_batch`: pilot selection, failure codes/routes, redaction, aggregates, worker-trial rule, pilot benchmark builder, registry writer (BAS-01)
@@ -729,7 +729,7 @@ Plans:
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
-| 7. Baseline MIL on real data | v1.0 | 5/23 | In Progress|  |
+| 7. Baseline MIL on real data | v1.0 | 6/23 | In Progress|  |
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
