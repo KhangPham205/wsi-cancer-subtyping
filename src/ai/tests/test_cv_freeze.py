@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from site_cohort_fixtures import build_freeze_inputs, phase6_shaped_rows
+from site_cohort_fixtures import build_freeze_inputs, phase6_shaped_rows, run_freeze_cli
 from wsi_ai.tasks import cv_freeze
 from wsi_ai.tasks.cv_freeze import (
     EXTRA_KEYS,
@@ -255,6 +255,12 @@ def test_protocol_cv_drift_exit_2(tmp_path, spy, what):
     with pytest.raises(FrozenSplitConfigError, match=r"drifted from the frozen configuration"):
         _build(world)
     assert spy == []  # refused before any split is built
+    # CLI level: exit 2 with one JSON error object on stderr, and nothing is written
+    done = run_freeze_cli(world)
+    assert done.returncode == 2, done.stderr
+    error = json.loads(done.stderr)
+    assert error["error"] == "protocol_drift" and error["exit_code"] == 2
+    assert not world.out.exists()
     # the same block is allowed for a synthetic fixture (SYNTHETIC-TESTED may use the reduced shape)
     if what == "reduced":
         synthetic = build_freeze_inputs(tmp_path / "syn", rows, synthetic=True, reduced=True)
@@ -310,3 +316,54 @@ def test_verify_frozen_split_is_a_byte_comparison(world):
     index = raw.index(b'"ext_') + 6
     world.out.write_bytes(raw[:index] + (b"0" if raw[index:index + 1] != b"0" else b"1") + raw[index + 1:])
     assert verify_frozen_split(world.out, world.dataset, world.protocol, world.registry, **kwargs) is False
+
+
+# --------------------------------------------------------------------------- Task 3: the CLI
+def test_freeze_verify_byte_identical_via_phase5_bytes(world, tmp_path):
+    other_cwd = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    done = run_freeze_cli(world, cwd=other_cwd)  # paths never depend on the working directory
+    assert done.returncode == 0, done.stderr
+    summary = json.loads(done.stdout)
+    assert summary["mode"] == "freeze" and summary["honesty_level"] == "SYNTHETIC-TESTED"
+    assert summary["n_outer_folds"] == 15 and summary["n_test_slides"] == 12 and summary["n_dev_slides"] == 60
+    assert summary["n_extraction_pins"] == 72
+    # the file is exactly Phase 5's canonical bytes of a fresh in-process build
+    split, extra = _build(world)
+    raw = world.out.read_bytes()
+    assert raw == cv_split_canonical_bytes(split, world.dataset, extra=extra)
+    sha = world.out.with_name("cv_split_v1.json.sha256").read_text()
+    assert sha == f"{summary['split_sha256']}  cv_split_v1.json\n"
+    assert sorted(p.name for p in world.out.parent.iterdir()) == [
+        "cohort_extractions_v1.json", "cohort_extractions_v1.json.sha256", "cv_split_v1.json", "cv_split_v1.json.sha256",
+    ]
+    # --verify in a fresh subprocess
+    ok = run_freeze_cli(world, "--verify", cwd=other_cwd)
+    assert ok.returncode == 0, ok.stderr
+    assert json.loads(ok.stdout)["verified"] is True
+    assert world.out.read_bytes() == raw  # verify never writes
+    # a one-byte change anywhere is exit 3: a pin inside extra (valid JSON) and a held-out slide id
+    for needle, offset in ((b'"ext_', 6), (b'"slide_ids": [', 20)):
+        index = raw.index(needle) + offset
+        flipped = raw[:index] + (b"0" if raw[index:index + 1] != b"0" else b"1") + raw[index + 1:]
+        world.out.write_bytes(flipped)
+        bad = run_freeze_cli(world, "--verify", cwd=other_cwd)
+        assert bad.returncode == 3, (needle, bad.stderr)
+        assert json.loads(bad.stderr)["exit_code"] == 3
+        world.out.write_bytes(raw)
+    assert run_freeze_cli(world, "--verify", cwd=other_cwd).returncode == 0
+    # the file is only ever serialised by Phase 5
+    assert "json.dump" not in Path(cv_freeze.__file__).read_text(encoding="utf-8")
+
+
+def test_freeze_cli_refuses_inputs_that_do_not_match(world, tmp_path):
+    # --out outside the splits directory is a configuration error and nothing is written there
+    outside = tmp_path / "elsewhere" / "cv_split_v1.json"
+    done = run_freeze_cli(world, "--out", str(outside))
+    assert done.returncode == 2 and not outside.exists()
+    # a registry that differs from its sidecar is an integrity error (exit 3)
+    registry = world.registry_path
+    registry.write_bytes(registry.read_bytes().replace(b"ext_", b"exu_", 1))
+    done = run_freeze_cli(world)
+    assert done.returncode == 3 and json.loads(done.stderr)["error"] == "registry_sha_mismatch"
+    assert not world.out.exists()

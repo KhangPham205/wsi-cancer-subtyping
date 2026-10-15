@@ -23,6 +23,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -283,6 +286,35 @@ def build_freeze_inputs(
         test_ids=sorted(s.slide_id for s in dataset.samples if s.split == "test"),
         dev_ids=sorted(s.slide_id for s in dataset.samples if s.split != "test"),
     )
+
+
+# --------------------------------------------------------------------------- the freeze CLI
+FREEZE_SCRIPT = _REPO_ROOT / "experiments" / "freeze_cv_split.py"
+
+
+def run_freeze_cli(
+    world: SimpleNamespace, *extra_args: str, cwd: Path | str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run ``experiments/freeze_cv_split.py`` of THIS checkout in a fresh interpreter (worktree-safe).
+
+    The child gets ``WSI_REPO_ROOT`` of this checkout and imports the same ``wsi_ai`` tree as the test
+    process; the isolation variables of the autouse fixture are inherited through ``os.environ``.
+    """
+    import wsi_ai
+
+    env = {
+        **os.environ,
+        "WSI_REPO_ROOT": str(_REPO_ROOT),
+        "PYTHONPATH": str(Path(wsi_ai.__file__).resolve().parents[1]),
+    }
+    argv = [
+        sys.executable, str(FREEZE_SCRIPT),
+        "--task-config", str(world.task_path),
+        "--protocol", str(world.protocol_path),
+        "--extractions", str(world.registry_path),
+        *extra_args,
+    ]
+    return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=str(cwd or world.tmp), check=False)
 
 
 # --------------------------------------------------------------------------- the run_cv world (D-17)
