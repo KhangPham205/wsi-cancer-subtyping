@@ -21,11 +21,13 @@ import copy
 import json
 import math
 import random
+import re
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from wsi_ai import privacy
+from wsi_ai.datasets.tcga_nsclc import NOT_REPLACEABLE_PREPARE_CODES, PREPARE_FAILURE_REASONS
 
 # --------------------------------------------------------------------------- constants
 PREPARE_REPORT_SCHEMA = "prepare-report/1.0"
@@ -186,6 +188,135 @@ def select_pilot(
 def pilot_roles(slide_ids: Sequence[str]) -> dict[str, str]:
     """``{"pilot_01": slide_id, ...}`` in list order (the git-ignored role -> id map)."""
     return {f"pilot_{index:02d}": slide_id for index, slide_id in enumerate(slide_ids, start=1)}
+
+
+# --------------------------------------------------------------------------- failure taxonomy (D-07)
+class PrepareCheckError(Exception):
+    """A per-slide pre-check of the batch prepare failed; ``code`` is its D-07 failure code."""
+
+    code = "internal_error"
+
+
+class SlideMissingError(PrepareCheckError):
+    code = "slide_missing"
+
+
+class SlideIdMismatchError(PrepareCheckError):
+    code = "slide_id_mismatch"
+
+
+class NoMppError(PrepareCheckError):
+    code = "no_mpp"
+
+
+class MppPrecheckError(PrepareCheckError):
+    code = "mpp_out_of_tolerance"
+
+
+class TooFewPatchesError(PrepareCheckError):
+    code = "too_few_patches"
+
+
+#: The eleven D-07 codes.
+FAILURE_CODES = (
+    "slide_missing",
+    "slide_unreadable",
+    "slide_id_mismatch",
+    "no_mpp",
+    "mpp_out_of_tolerance",
+    "candidate_cap_reached",
+    "too_few_patches",
+    "cuda_out_of_memory",
+    "feature_cache_error",
+    "manifest_error",
+    "internal_error",
+)
+#: Codes a replacement slide is drawn for: exactly the Phase 6 intake map (06 D-46).
+REPLACEABLE_CODES = frozenset(PREPARE_FAILURE_REASONS)
+
+#: Exception class name -> code, matched over ``type(exc).__mro__`` (never the message, never an import).
+_FOREIGN_CLASS_CODES = {
+    "MppOutOfToleranceError": "mpp_out_of_tolerance",
+    "PatchCountLimitError": "candidate_cap_reached",
+    "OpenSlideError": "slide_unreadable",
+    "OpenSlideUnsupportedFormatError": "slide_unreadable",
+    "ExtractionOOMError": "cuda_out_of_memory",
+    "OutOfMemoryError": "cuda_out_of_memory",
+    "FeatureCacheError": "feature_cache_error",
+    "PatchManifestError": "manifest_error",
+}
+
+
+def precheck_mpp(target_mpp: float, slide_mpp_x: float | None, slide_mpp_y: float | None, tolerance: float) -> None:
+    """The D-07 MPP pre-check: a missing MPP is ``no_mpp``; ``target / slide < 1 - tol`` (either axis) fails."""
+    for slide_mpp in (slide_mpp_x, slide_mpp_y):
+        value = _number(slide_mpp)
+        if value is None or value <= 0:
+            raise NoMppError("the slide has no usable MPP")
+        if target_mpp / value < 1.0 - tolerance - 1e-12:
+            raise MppPrecheckError("the slide resolution is outside the MPP tolerance")
+
+
+def check_patch_count(n: int, min_patches: int) -> None:
+    """Fewer than ``min_patches`` patches is ``too_few_patches``; exactly ``min_patches`` passes."""
+    if n < min_patches:
+        raise TooFewPatchesError(f"{n} patches, minimum {min_patches}")
+
+
+def classify_failure(exc: BaseException) -> str:
+    """The D-07 code of an exception, by type or class name only (the message is never read)."""
+    if isinstance(exc, PrepareCheckError):
+        return exc.code
+    for cls in type(exc).__mro__:
+        code = _FOREIGN_CLASS_CODES.get(cls.__name__)
+        if code is not None:
+            return code
+    return "internal_error"
+
+
+def route_failure(code: str) -> str:
+    """``replace`` (Phase 6 add-failure loop), ``refetch`` (``slide_missing``) or ``fix_and_rerun``."""
+    if code in REPLACEABLE_CODES:
+        return "replace"
+    if code == "slide_missing":
+        return "refetch"
+    if code in NOT_REPLACEABLE_PREPARE_CODES:
+        return "fix_and_rerun"
+    raise ValueError(f"unknown failure code {code!r}")
+
+
+_FILE_NAME = re.compile(r"\.(?:svs|tiff?|csv|h5|pt|safetensors)(?![A-Za-z0-9])", re.IGNORECASE)
+ERROR_MAX_CHARS = 300
+
+
+def redact_error(exc: BaseException, slide_ref: str) -> str:
+    """``"<ExceptionClass>: <message>"`` with every identity and path replaced by a placeholder (R-27, R-28).
+
+    Token based by design (06-REVIEW WR-02), independent of the scanner: the slide ref and its file name
+    become ``<slide>``; a whitespace-delimited token containing ``/`` or a backslash becomes ``<path>``;
+    TCGA barcodes and GDC UUIDs become ``<barcode>`` / ``<uuid>``; a token naming a slide, table or
+    tensor file becomes ``<file>``.  The result is cut to :data:`ERROR_MAX_CHARS` characters.
+    """
+    try:
+        message = str(exc)
+    except Exception:  # a hostile __str__ must not break the report
+        message = ""
+    text = f"{type(exc).__name__}: {message}"
+    ref = str(slide_ref or "")
+    for needle in sorted({ref, ref.replace("\\", "/").rsplit("/", 1)[-1]}, key=len, reverse=True):
+        if needle:
+            text = text.replace(needle, "<slide>")
+    tokens = []
+    for token in text.split():
+        if "/" in token or "\\" in token:
+            token = "<path>"
+        else:
+            token = privacy.TCGA_BARCODE.sub("<barcode>", token)
+            token = privacy.GDC_UUID.sub("<uuid>", token)
+            if _FILE_NAME.search(token):
+                token = "<file>"
+        tokens.append(token)
+    return " ".join(tokens)[:ERROR_MAX_CHARS]
 
 
 # --------------------------------------------------------------------------- runtime aggregates (D-08)
