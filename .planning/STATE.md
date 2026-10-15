@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-10-15T08:57:06.442Z"
+stopped_at: Completed 07-05-PLAN.md
+last_updated: "2026-10-15T09:19:00.640Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: d2986c99a198293d49e2a4aa413f17824a981893
+state_head: 7a1f4a48650beed4c090b5796f4ec734eb533311
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 45
+  completed_plans: 46
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 3 of 23
+Plan: 4 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -101,6 +101,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 06 P22 | 42 min | 3 tasks | 5 files |
 | Phase 07 P03 | 10 min | 3 tasks | 8 files |
 | Phase 07 P04 | 15 min | 3 tasks | 2 files |
+| Phase 07 P05 | 20 min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -186,6 +187,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
 - [Phase 07]: 07-04: write_cohort_extractions pins exclude runtime-only patch_config keys (batch_size, precision, num_workers) so a rerun with a different worker count is not a conflict — D-09 idempotent rerun; D-10 allows 2 or 4 workers
 - [Phase 07]: 07-04: build_pilot_benchmark needs report rows with slide_id, pilot_role, status and runtime keys, and a patch_config with the nine PHASE7_PILOT keys (contract for 07-09) — Strict contract avoids guessing the report shape
+- [Phase 07]: 07-05: wsi_ai.privacy walker is fail-closed (Mapping/set/frozenset/bytes inspected, TypeError on unknown types) and PATH_LIKE is broadened additively; ~user/ requires a letter after ~ and ./ ../ need a following segment — 06-REVIEW WR-02/03: a scanner must never report clean for uninspected data; legit prose (~3/4, 1/2, LUAD/LUSC, /api routes) stays clean; pattern names unchanged for Phase 13
+- [Phase 07]: 07-05: download.py stdout carries slide_ids and counts only (fetch --dry-run planned_slide_ids, prune planned/moved counts); registry stat-error log names the exception class only — 06-REVIEW WR-04/WR-08 (T-06-64, T-06-66): GDC UUIDs and TCGA file names never reach stdout or logs; 07-20 must update the runbook keys
 
 ### Pending Todos
 
@@ -211,7 +214,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
 - [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
 - [Phase 7] Close 05-REVIEW.md WR-01 (manifest path scrub), WR-03 (test-lock access before evaluation) and WR-05 (patient-level overlap in `run_training`) before the first real-data training run or held-out access.
-- [Phase 7] Close 06-REVIEW.md WR-02/03 (privacy scanner fails open on some path shapes and container types), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) before Phase 7 passes exception text and job payloads through `wsi_ai.privacy`; restart the backend so the slide registry sees the final cohort.
+- [Phase 7] RESOLVED 2026-10-15 at 07-05: 06-REVIEW.md WR-02/03 (scanner fail-open), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) closed with tests; still restart the backend so the slide registry sees the final cohort and the new log line; 07-20 updates the runbook for the changed download.py stdout keys.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
 
 ## Deferred Items
@@ -224,9 +227,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-04-PLAN.md
+**Stopped at:** Completed 07-05-PLAN.md
 
-Last session: 2026-10-15T08:57:06.359Z
+Last session: 2026-10-15T09:19:00.542Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
