@@ -1,0 +1,376 @@
+"""Model card ``model-card/1.0``: build, validate, load (D-30, R-29).
+
+Only synthetic contracts and synthetic dataset summaries are used.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from test_abmil_and_checkpoint import make_contract
+from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.models.abmil import ABMILConfig
+from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+from wsi_ai.models.model_card import (
+    HELD_OUT_NOT_EVALUATED,
+    LIMITATIONS,
+    MODEL_CARD_SCHEMA,
+    SCOPE_STATEMENT_EN,
+    URL_FIELDS,
+    build_model_card,
+    build_synthetic_card,
+    load_model_card,
+    validate_model_card,
+)
+from wsi_ai.tasks.task_config import TaskConfig
+
+WEIGHTS_SHA = "a" * 64
+CONTRACT_SHA = "b" * 64
+RESNET = {
+    "encoder_id": "resnet50_trunc_imagenet",
+    "encoder_version": "1.0.0",
+    "encoder_weights_sha256": "c" * 64,
+    "preprocessing_fingerprint": "527fffca099d25b1",
+}
+CV = {
+    "cv_run_id": "20260901T000000Z_cv-v0_abcd1234",
+    "cv_split_sha256": "d" * 64,
+    "test_set_sha256": "e" * 64,
+    "eval_protocol_sha256": "f" * 64,
+    "grouping": "site",
+    "n_folds": 5,
+    "n_repeats": 3,
+    "label": "model-selection estimate",
+    "summary": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t"}},
+    "lr_selection": {"pilot_run_id": "20260820T000000Z_pilot-g_01234567", "learning_rate": 0.0003},
+}
+REFIT = {"train_n": 800, "inner_val_n": 100, "best_epoch": 17, "stopped_early": True, "seed": 7}
+CALIBRATION = {
+    "method": "temperature",
+    "temperature": 1.3,
+    "fitted_on": "pooled_oof_logits",
+    "n_predictions": 4500,
+    "repeats": 3,
+    "log_t_bounds": [-3.0, 3.0],
+    "source_run_id": CV["cv_run_id"],
+    "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "nll": 0.3},
+    "note": "Fitted on pooled out-of-fold logits.",
+}
+CV_SUMMARY = {
+    "label": "model-selection estimate",
+    "n_patients": 900,
+    "n_slides": 1000,
+    "metrics": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t", "n": 15}},
+    "pooled_oof": {"roc_auc": 0.89},
+}
+TEMPERATURE = {
+    "temperature": 1.3,
+    "log_t": 0.262,
+    "n_predictions": 4500,
+    "fitted_on": "pooled_oof_logits",
+    "repeats": 3,
+    "bounds": [-3.0, 3.0],
+    "before": {"brier": 0.12, "ece_em5": 0.06, "ece_ew10": 0.07, "nll": 0.4},
+    "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "ece_ew10": 0.04, "nll": 0.3},
+    "after_insample": {"brier": 0.1, "ece_em5": 0.02, "ece_ew10": 0.03, "nll": 0.29},
+    "transfer_note": "T is fitted on cross-validation logits and applied to the refit model.",
+}
+BIAS = {"site_probe": {"auc": 0.7}, "scanner_probe": {"auc": 0.6}, "confounder_baselines": {}, "flags": []}
+CV_MANIFEST = {"run_id": CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False}, "test_access_count": 0}
+REFIT_MANIFEST = {
+    "run_id": "20260905T000000Z_refit-v0_89abcdef",
+    "git": {"commit": "1234567", "dirty": False},
+    "software": {"python": "3.12.0", "torch": "2.5.0"},
+    "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
+    "test_access_count": 0,
+}
+
+
+def trained_task() -> TaskConfig:
+    return TaskConfig.from_dict(
+        {
+            "task_id": tcga_nsclc.TASK_ID,
+            "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+            "label_mapping": {"LUAD": 0, "LUSC": 1},
+            "label_source": "GDC cases metadata (Data Release 0.0)",
+            "dataset": {
+                "name": "tcga_nsclc_luad_lusc_v1",
+                "source": "NCI Genomic Data Commons",
+                "gdc_data_release": "0.0",
+                "dbgap_accession": "phs000000",
+                "counts": {
+                    "patients": 900,
+                    "slides": 1000,
+                    "per_class": {"LUAD": 450, "LUSC": 450},
+                    "institutions": {"selected": 40, "test": 8, "dev": 32},
+                },
+                "cohort_id": "cohort_" + "0" * 16,
+                "label_csv_sha256": "a" * 64,
+                "selection_manifest_sha256": "b" * 64,
+                "selection_config_fingerprint": "c" * 16,
+                "synthetic": True,
+                "selection_manifest": "../../data/raw/x.csv",
+            },
+            "class_display_names": tcga_nsclc.CLASS_DISPLAY_NAMES,
+        }
+    )
+
+
+def trained_contract(**overrides) -> CheckpointContract:
+    base = dict(
+        model_id="tcga_nsclc_v0_abmil_resnet50trunc_v1",
+        model_version="1.0.0",
+        model_config=ABMILConfig(in_dim=32, num_classes=2, hidden_dim=16, attention_dim=8, dropout=0.25).to_dict(),
+        task={
+            "task_id": tcga_nsclc.TASK_ID,
+            "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+            "label_mapping": {"LUAD": 0, "LUSC": 1},
+            "num_classes": 2,
+            "prediction_unit": "slide",
+        },
+        encoder=dict(RESNET),
+        training={"cv": copy.deepcopy(CV), "refit": dict(REFIT)},
+        calibration=copy.deepcopy(CALIBRATION),
+        weights_sha256=WEIGHTS_SHA,
+        provenance=PROVENANCE_TRAINED,
+    )
+    base.update(overrides)
+    contract = make_contract(**base)
+    assert contract.validate() == []
+    return contract
+
+
+def synthetic_contract() -> CheckpointContract:
+    contract = make_contract()
+    contract.weights_sha256 = WEIGHTS_SHA
+    assert contract.validate() == []
+    return contract
+
+
+def build_trained(**overrides) -> tuple[CheckpointContract, dict]:
+    contract = trained_contract()
+    kwargs = dict(
+        cv_summary=CV_SUMMARY,
+        calibration=TEMPERATURE,
+        bias=BIAS,
+        cv_manifest=CV_MANIFEST,
+        refit_manifest=REFIT_MANIFEST,
+        task=trained_task(),
+        contract_sha256=CONTRACT_SHA,
+    )
+    kwargs.update(overrides)
+    return contract, build_model_card(contract, **kwargs)
+
+
+def write_model_dir(directory: Path, contract: CheckpointContract, card: object | None) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    if card is not None:
+        (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+# --------------------------------------------------------------------------- build
+def test_trained_card_has_d30_blocks():
+    contract, card = build_trained()
+    assert card["schema"] == MODEL_CARD_SCHEMA == "model-card/1.0"
+    assert validate_model_card(card, contract=contract) == []
+    model = card["model"]
+    assert model["weights_sha256"] == WEIGHTS_SHA and model["weights_sha256_prefix"] == WEIGHTS_SHA[:12]
+    assert model["contract_sha256"] == CONTRACT_SHA and model["variant"] == "V0"
+    assert card["encoders"][0]["note"] == "ImageNet-pretrained, not a pathology foundation model"
+    assert card["task"]["scope_statement"] == {"en": SCOPE_STATEMENT_EN, "vi": None}
+    assert card["task"]["vi_status"] == "UNVERIFIED"
+    assert card["training_data"]["n_patients"] == {"LUAD": 450, "LUSC": 450}
+    assert card["training_data"]["n_institutions"] == 40
+    assert card["cv_estimate"] == {
+        "metric": "roc_auc", "mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t", "J": 15,
+        "label": "model-selection estimate",
+    }
+    assert card["calibration"]["before"] == TEMPERATURE["before"]
+    assert "Brier score" in card["calibration"]["note"]
+    assert card["confidence_bands"] is None and card["shortcut_review"] is None
+    assert card["honesty_level"] == "TRAINED-ON-REAL"
+    assert card["honesty_note"] == "CV model-selection estimate; held-out test not yet evaluated"
+    assert card["limitations"] == list(LIMITATIONS) and len(LIMITATIONS) == 9
+    assert card["provenance"]["refit_run_id"] == REFIT_MANIFEST["run_id"]
+    assert card["provenance"]["task_config_sha256"] == "9" * 64
+    json.dumps(card)
+
+
+def test_shortcut_note_is_recorded():
+    _, card = build_trained(shortcut_note="Site probe flagged; reviewed by the team.")
+    assert card["shortcut_review"] == {"triggered": True, "note": "Site probe flagged; reviewed by the team."}
+
+
+def test_trained_card_requires_cv_calibration_refit():
+    contract, card = build_trained()
+    for path, needle in (
+        (("cv_estimate",), "cv_estimate"),
+        (("calibration",), "calibration"),
+        (("protocol", "refit"), "protocol.refit"),
+    ):
+        broken = copy.deepcopy(card)
+        node = broken
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = None
+        errors = validate_model_card(broken, contract=contract)
+        assert any(needle in e and "required" in e for e in errors), (path, errors)
+
+    fold = trained_contract(
+        training={"cv": {**CV, "fold": 0}},
+        calibration=None,
+    )
+    assert fold.validate() == []
+    with pytest.raises(ValueError, match="fold checkpoint"):
+        build_model_card(
+            fold, cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
+            refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=CONTRACT_SHA,
+        )
+    assert validate_model_card(card, contract=fold)  # a card never validates against a fold contract
+
+
+def test_held_out_text_when_no_access():
+    _, card = build_trained()
+    assert card["held_out_test"] == {
+        "status": "not_yet_evaluated",
+        "text": HELD_OUT_NOT_EVALUATED,
+        "test_access_count": 0,
+    }
+    assert HELD_OUT_NOT_EVALUATED == "Held-out test: not yet evaluated"
+
+
+def test_evaluated_status_requires_access():
+    contract, card = build_trained()
+    card["held_out_test"] = {"status": "evaluated", "text": "evaluated", "test_access_count": 0}
+    assert any("test_access_count >= 1" in e for e in validate_model_card(card, contract=contract))
+    card["held_out_test"]["test_access_count"] = 1
+    assert validate_model_card(card, contract=contract) == []
+
+
+# --------------------------------------------------------------------------- privacy
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "/home/user/data/raw/slide.svs",
+        "TCGA-A1-B2C3",
+        "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "slide_0123456789abcdef",
+        "feat_0123456789abcdef",
+        "labels.csv",
+    ],
+)
+def test_card_privacy_scan_rejects_paths_barcodes_uuids_internal_ids_allows_ack_urls(leak):
+    contract, card = build_trained()
+    # The acknowledgement/attribution/gdc_citation URLs, DOIs and the text "TCGA-LUAD" are allowed.
+    assert any(url in card["training_data"]["acknowledgement"] for url in ("https://",))
+    assert "TCGA-LUAD" in card["training_data"]["attribution"]
+    assert "doi:" in card["training_data"]["gdc_citation"]
+    assert validate_model_card(card, contract=contract) == []
+    for field in URL_FIELDS:
+        assert field in card["training_data"]
+
+    leaky = copy.deepcopy(card)
+    leaky["training_data"]["label_source"] = f"label text {leak} more"
+    errors = validate_model_card(leaky, contract=contract)
+    assert any(e.startswith("privacy:") for e in errors), errors
+    assert all(leak not in e for e in errors), "the matched text must never be echoed"
+
+
+def test_card_rejects_url_outside_allowed_fields():
+    contract, card = build_trained()
+    card["training_data"]["label_source"] = "see https://example.org/labels"
+    assert any("URL_OUTSIDE_ALLOWED_FIELD" in e for e in validate_model_card(card, contract=contract))
+
+
+# --------------------------------------------------------------------------- synthetic
+def test_synthetic_card_honesty_level():
+    contract = synthetic_contract()
+    card = build_synthetic_card(contract, contract_sha256=CONTRACT_SHA)
+    assert card["honesty_level"] == "SYNTHETIC-TESTED"
+    assert card["cv_estimate"] is None and card["calibration"] is None
+    assert "training_data" not in card
+    assert card["held_out_test"]["status"] == "not_yet_evaluated"
+    assert validate_model_card(card, contract=contract) == []
+
+    claimed = {**card, "honesty_level": "TRAINED-ON-REAL"}
+    assert validate_model_card(claimed, contract=contract)
+
+    _, trained_card = build_trained()
+    assert validate_model_card({**trained_card, "honesty_level": "SYNTHETIC-TESTED"}, contract=trained_contract())
+
+    with pytest.raises(ValueError):
+        build_synthetic_card(trained_contract(), contract_sha256=CONTRACT_SHA)
+    with pytest.raises(ValueError):
+        build_model_card(
+            contract, cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
+            refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=CONTRACT_SHA,
+        )
+
+
+def test_card_weights_sha_must_equal_contract():
+    contract, card = build_trained()
+    other = trained_contract(weights_sha256="0" * 64)
+    assert any("weights_sha256" in e for e in validate_model_card(card, contract=other))
+    card["model"]["weights_sha256_prefix"] = "000000000000"
+    assert any("prefix" in e for e in validate_model_card(card, contract=contract))
+
+
+# --------------------------------------------------------------------------- load
+def test_load_model_card_none_when_missing_invalid_or_stale_sha(tmp_path):
+    contract, card = build_trained()
+
+    assert load_model_card(tmp_path / "does_not_exist") is None
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert load_model_card(empty) is None
+
+    no_card = write_model_dir(tmp_path / "no_card", contract, None)
+    assert load_model_card(no_card) is None
+
+    zero = write_model_dir(tmp_path / "zero", contract, None)
+    (zero / "model_card.json").write_bytes(b"")
+    assert load_model_card(zero) is None
+
+    bad_json = write_model_dir(tmp_path / "bad_json", contract, None)
+    (bad_json / "model_card.json").write_text("{not json")
+    assert load_model_card(bad_json) is None
+
+    invalid = write_model_dir(tmp_path / "invalid", contract, {**card, "schema": "other/1"})
+    assert load_model_card(invalid) is None
+
+    not_a_mapping = write_model_dir(tmp_path / "list", contract, [1, 2, 3])
+    assert load_model_card(not_a_mapping) is None
+
+    stale = copy.deepcopy(card)
+    stale["model"]["weights_sha256"] = "1" * 64
+    stale["model"]["weights_sha256_prefix"] = "1" * 12
+    assert load_model_card(write_model_dir(tmp_path / "stale", contract, stale)) is None
+
+    good = write_model_dir(tmp_path / "good", contract, card)
+    assert load_model_card(good) == card
+    assert load_model_card(str(good)) == card
+
+
+def test_load_model_card_ignores_unknown_keys(tmp_path):
+    contract, card = build_trained()
+    future = copy.deepcopy(card)
+    future["schema"] = "model-card/1.2"
+    future["ablation"] = {"variants": ["V0", "V1"]}
+    future["model"]["encoder_license_notice"] = "Licence notice text."
+    future["held_out_test"]["evaluated_at"] = "2026-12-01"
+    assert validate_model_card(future, contract=contract) == []
+    loaded = load_model_card(write_model_dir(tmp_path / "future", contract, future))
+    assert loaded == future
+
+
+def test_model_card_module_is_torch_free():
+    code = "import sys, wsi_ai.models.model_card; assert 'torch' not in sys.modules"
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
