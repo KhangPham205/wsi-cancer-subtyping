@@ -374,3 +374,105 @@ def test_crossfit_uses_only_other_folds(monkeypatch):
 def test_temperature_rejects_empty():
     with pytest.raises(ValueError):
         fit_and_crossfit_temperature([])
+
+
+# ---------------------------------------------------------------------------
+# Task 3: scan_run_dir (D-03(e), C-07)
+# ---------------------------------------------------------------------------
+
+TEST_SLIDE = "slide_" + "ab" * 8
+TEST_PATIENT = "pat_" + "cd" * 8
+BARCODE = "TCGA-" + "AB" + "-" + "1234"
+GDC_UUID_TEXT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+def _clean_run_dir(root):
+    (root / "checkpoint" / "x").mkdir(parents=True)
+    (root / "checkpoint" / "x" / "checkpoint.json").write_text(
+        json.dumps({"weights_file": "model_weights.pt", "dataset": {"source": "labels_v1.csv"}}), encoding="utf-8"
+    )
+    (root / "checkpoint" / "x" / "model_weights.pt").write_bytes(
+        b"\x00\x01binary " + TEST_SLIDE.encode() + b" " + BARCODE.encode()
+    )
+    (root / "run_manifest.json").write_text(
+        json.dumps({"command": {"argv": ["python", "train.py", "data/raw/x/slides_qc.csv"]}}), encoding="utf-8"
+    )
+    (root / "REPORT.md").write_text("Joined with slides_qc.csv on slide_id.\n", encoding="utf-8")
+    (root / "features.h5").write_bytes(b"\x89HDF" + TEST_PATIENT.encode())
+    return root
+
+
+def _scan(root, **kwargs):
+    from wsi_ai.evaluation.cv_analysis import scan_run_dir
+
+    return scan_run_dir(
+        root, test_slide_ids=[TEST_SLIDE], test_patient_keys=[TEST_PATIENT], **kwargs
+    )
+
+
+def test_scan_run_dir_flags_test_ids_and_barcodes_not_filenames(tmp_path):
+    root = _clean_run_dir(tmp_path / "run")
+    clean = _scan(root)
+    assert clean == {"files_scanned": 3, "test_id_hits": [], "identifier_hits": [], "clean": True}
+
+    (root / "report.json").write_text(json.dumps({"rows": [{"slide": TEST_SLIDE}]}), encoding="utf-8")
+    (root / "oof.jsonl").write_text(
+        json.dumps({"k": 1}) + "\n" + json.dumps({"patient": TEST_PATIENT}) + "\n", encoding="utf-8"
+    )
+    (root / "REPORT.md").write_text(f"Case {BARCODE} was reviewed.\n", encoding="utf-8")
+    (root / "checkpoint" / "x" / "checkpoint.json").write_text(
+        json.dumps({"note": GDC_UUID_TEXT}), encoding="utf-8"
+    )
+    result = _scan(root)
+    assert result["clean"] is False
+    assert result["files_scanned"] == 5
+    assert result["test_id_hits"] == ["oof.jsonl", "report.json"]
+    hits = {(h["file"], h["kind"]) for h in result["identifier_hits"]}
+    assert hits == {("REPORT.md", "TCGA_BARCODE"), ("checkpoint/x/checkpoint.json", "GDC_UUID")}
+    assert all(set(h) == {"file", "pointer", "kind"} for h in result["identifier_hits"])
+    rendered = json.dumps(result)
+    for secret in (TEST_SLIDE, TEST_PATIENT, BARCODE, GDC_UUID_TEXT):
+        assert secret not in rendered
+    json_hit = next(h for h in result["identifier_hits"] if h["file"].endswith("checkpoint.json"))
+    assert json_hit["pointer"] == "/note"
+
+
+def test_scan_run_dir_check_test_ids_false_keeps_identifier_part(tmp_path):
+    root = _clean_run_dir(tmp_path / "run")
+    (root / "split.json").write_text(json.dumps({"test": [TEST_SLIDE, TEST_PATIENT]}), encoding="utf-8")
+    (root / "notes.txt").write_text(f"see {BARCODE}\n", encoding="utf-8")
+    skipped = _scan(root, check_test_ids=False)
+    assert skipped["test_id_hits"] == []
+    assert [(h["file"], h["kind"]) for h in skipped["identifier_hits"]] == [("notes.txt", "TCGA_BARCODE")]
+    assert skipped["clean"] is False
+    full = _scan(root)
+    assert full["test_id_hits"] == ["split.json"]
+
+
+def test_scan_run_dir_yaml_jsonl_pointers_and_symlinks(tmp_path):
+    root = _clean_run_dir(tmp_path / "run")
+    (root / "config.yaml").write_text(f"data:\n  ref: {GDC_UUID_TEXT}\n", encoding="utf-8")
+    (root / "log.jsonl").write_text(json.dumps({"a": 1}) + "\n" + json.dumps({"b": BARCODE}) + "\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.json").write_text(json.dumps({"x": BARCODE}), encoding="utf-8")
+    (root / "linked.json").symlink_to(outside / "leak.json")
+    (root / "linkdir").symlink_to(outside, target_is_directory=True)
+    result = _scan(root)
+    assert {(h["file"], h["pointer"], h["kind"]) for h in result["identifier_hits"]} == {
+        ("config.yaml", "/data/ref", "GDC_UUID"),
+        ("log.jsonl", "/1/b", "TCGA_BARCODE"),
+    }
+    assert result["files_scanned"] == 5  # checkpoint.json, run_manifest.json, REPORT.md, config.yaml, log.jsonl
+
+
+def test_scan_run_dir_ignores_empty_ids_and_rejects_missing_dir(tmp_path):
+    from wsi_ai.evaluation.cv_analysis import scan_run_dir
+
+    root = _clean_run_dir(tmp_path / "run")
+    assert scan_run_dir(root, test_slide_ids=["", ""], test_patient_keys=[""])["clean"] is True
+    with pytest.raises(ValueError):
+        scan_run_dir(tmp_path / "absent")
+    broken = tmp_path / "run" / "broken.json"
+    broken.write_text("{not json " + BARCODE, encoding="utf-8")
+    assert [h["kind"] for h in scan_run_dir(root)["identifier_hits"]] == ["TCGA_BARCODE"]
