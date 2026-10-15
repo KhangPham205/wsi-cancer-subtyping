@@ -10,6 +10,7 @@ import copy
 import dataclasses
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from typing import ClassVar
 import pytest
 import yaml
 from site_cohort_fixtures import (
+    TEMPLATE_PROTOCOL,
     TRAIN_DEFAULTS,
     make_v2_protocol,
     run_cv_world,
@@ -409,8 +411,8 @@ def test_check_protocol_v1_is_pending_and_template_exits_2(tmp_path, capsys):
     # CV mode needs v2
     code, out, _ = run_main(["--config", write_v0_config(world), "--preflight"], capsys)
     assert code == 2 and "FAIL protocol[cv]" in out
-    # a template protocol (the shipped file) is not a frozen protocol: exit 2
-    template = Path(__file__).resolve().parents[1] / "configs" / "eval_protocol.yaml"
+    # a template protocol (the byte-copy fixture; the live file is frozen since 07-02) is not a frozen protocol: exit 2
+    template = TEMPLATE_PROTOCOL
     cfg = write_v0_config(world, SimpleNamespace(path=template, shared_path=tmp_path / "none.yaml"), name="template.yaml")
     code, out, _ = run_main(["--config", cfg, "--check-protocol"], capsys)
     assert code == 2 and "FAIL protocol" in out
@@ -588,7 +590,8 @@ def test_v0_config_training_matches_paper_defaults():
     assert cfg["model"] == defaults["model"]
     assert "learning_rate" not in cfg["training"] and "lr" not in cfg["training"]
     assert cfg["lease"] == {"enabled": "auto", "wait_s": 1800}
-    assert cfg["cv"]["split_sha256"] is None and cfg["test_policy"] == "locked"
+    # 07-02 pinned the frozen split's sha (the split file itself is git-ignored, so only the shape is asserted here)
+    assert re.fullmatch(r"[0-9a-f]{64}", cfg["cv"]["split_sha256"]) and cfg["test_policy"] == "locked"
     assert (cfg["run_kind"], cfg["variant"], cfg["provenance"]) == ("cv", "V0", "trained_on_labeled_data")
     assert cfg["missing_features"] == "error"
     assert cfg["features"]["encoder_id"] == "resnet50_trunc_imagenet"
