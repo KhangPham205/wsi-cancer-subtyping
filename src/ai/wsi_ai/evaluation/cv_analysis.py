@@ -31,6 +31,7 @@ import math
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -50,6 +51,7 @@ from wsi_ai.evaluation.metrics import (
 )
 from wsi_ai.evaluation.stats import corrected_cv_mean_ci
 from wsi_ai.evaluation.uncertainty import patient_cluster_bootstrap
+from wsi_ai.privacy import scan_public_payload
 
 #: Keys of one OOF line (D-19). There is deliberately no ``patient_id``.
 OOF_KEYS = frozenset({
@@ -529,3 +531,110 @@ def fit_and_crossfit_temperature(
         "after_crossfit": _reliability_block(crossfit),
     }
     return temperature, reliability
+
+
+# --------------------------------------------------------------------------------------
+# Run-directory leak scan (D-03(e), C-07)
+# --------------------------------------------------------------------------------------
+
+
+def _documents(suffix: str, text: str) -> list[tuple[str, Any]]:
+    """``(pointer prefix, parsed object)`` pairs; unparsable content stays one string."""
+    if suffix == ".json":
+        try:
+            return [("", json.loads(text))]
+        except (ValueError, RecursionError):
+            return [("", text)]
+    if suffix == ".jsonl":
+        documents: list[tuple[str, Any]] = []
+        for number, line in enumerate(text.splitlines()):
+            if not line.strip():
+                continue
+            try:
+                documents.append((f"/{number}", json.loads(line)))
+            except (ValueError, RecursionError):
+                documents.append((f"/{number}", line))
+        return documents
+    if suffix in (".yaml", ".yml"):
+        import yaml
+
+        try:
+            return [("", yaml.safe_load(text))]
+        except (yaml.YAMLError, ValueError, RecursionError):
+            return [("", text)]
+    return [("", text)]
+
+
+def _identifier_findings(suffix: str, text: str) -> list[tuple[str, str]]:
+    """``(pointer, kind)`` for every TCGA barcode / GDC UUID in one file (registry-profile scanner)."""
+    found: list[tuple[str, str]] = []
+    for prefix, document in _documents(suffix, text):
+        try:
+            findings = scan_public_payload(document)
+        except TypeError:  # a YAML type the walker refuses (fail-closed): scan the raw text instead
+            findings = scan_public_payload(text)
+            prefix = ""
+        found.extend((prefix + f.pointer, f.kind) for f in findings if f.kind in SCAN_IDENTIFIER_KINDS)
+    return found
+
+
+def scan_run_dir(
+    run_dir: str | os.PathLike[str],
+    *,
+    test_slide_ids: Iterable[str] = (),
+    test_patient_keys: Iterable[str] = (),
+    check_test_ids: bool = True,
+) -> dict[str, Any]:
+    """The D-03(e) scan of a training run directory (C-07): prove "no test id, no TCGA identity".
+
+    Every regular file under ``run_dir`` with a suffix in ``.json .jsonl .yaml .yml .md .txt`` is read
+    (checkpoints included; symlinks are never followed, binary ``.pt``/``.h5`` files are skipped):
+
+    (i)  when ``check_test_ids``: no test ``slide_id`` and no test ``patient_key`` may occur as a
+         substring of the file text (label-free prepare and freeze-split runs pass
+         ``check_test_ids=False`` because they legitimately list test slides);
+    (ii) no ``TCGA_BARCODE`` or ``GDC_UUID`` finding of :func:`wsi_ai.privacy.scan_public_payload`
+         (registry profile) in the parsed JSON / each JSONL line / YAML, or in the raw text of
+         ``.md`` / ``.txt`` files and of files that do not parse.
+
+    ``PATH_LIKE`` is deliberately not part of this scan (C-07): the registry profile flags legitimate
+    content such as ``model_weights.pt`` in every ``checkpoint.json``, a ``*.csv`` basename in
+    ``training.dataset.source`` and repo-relative ``data/raw/...`` argv entries in manifests. File
+    names are therefore not violations; the writers of run-level JSON/MD enforce the full registry
+    profile on their own payloads before writing.
+
+    Returns ``{"files_scanned", "test_id_hits": [relative path, ...], "identifier_hits":
+    [{"file", "pointer", "kind"}, ...], "clean"}``. Paths are relative to ``run_dir`` and findings
+    never contain the matched text (T-07-22). A missing ``run_dir`` raises ``ValueError`` because an
+    empty scan would report a false "clean".
+    """
+    root = Path(run_dir)
+    if not root.is_dir():
+        raise ValueError("run_dir does not exist or is not a directory.")
+    needles = tuple(sorted({str(i) for i in (*test_slide_ids, *test_patient_keys) if str(i)}))
+
+    files_scanned = 0
+    test_id_hits: list[str] = []
+    identifier_hits: list[dict[str, str]] = []
+    for current, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = Path(current) / name
+            suffix = path.suffix.lower()
+            if suffix not in SCAN_SUFFIXES or path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            files_scanned += 1
+            if check_test_ids and any(needle in text for needle in needles):
+                test_id_hits.append(relative)
+            for pointer, kind in _identifier_findings(suffix, text):
+                identifier_hits.append({"file": relative, "pointer": pointer, "kind": kind})
+    test_id_hits.sort()
+    identifier_hits.sort(key=lambda h: (h["file"], h["pointer"], h["kind"]))
+    return {
+        "files_scanned": files_scanned,
+        "test_id_hits": test_id_hits,
+        "identifier_hits": identifier_hits,
+        "clean": not test_id_hits and not identifier_hits,
+    }
