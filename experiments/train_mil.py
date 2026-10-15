@@ -81,6 +81,7 @@ from wsi_ai.training.runner import (
     FeatureIdentityError,
     MissingFeaturesError,
     TrainingContext,
+    TrainingDivergedError,
     evaluate_ids,
     load_training_defaults,
     merge_training_config,
@@ -89,9 +90,12 @@ from wsi_ai.training.runner import (
 from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError
 
 REPORT_SCHEMA = "train-report/1.1"
-# Shared exit-code table (07 D-05): 0 ok, 2 config, 3 integrity, 4 test access refused,
-# 5 gpu_busy, 6 missing features. Neither 5 nor 6 ever falls back to training on the CPU.
+# Shared exit-code table (07 D-05): 0 ok, 1 training diverged, 2 config, 3 integrity, 4 test access
+# refused, 5 gpu_busy, 6 missing features. Neither 5 nor 6 ever falls back to training on the CPU.
 EXIT_OK = 0
+# >= 1 batch item failed (prepare: slide; training CLIs: diverged run); stderr carries the reason
+# (07-16 decision on 05-REVIEW WR-02).
+EXIT_ITEMS_FAILED = 1
 EXIT_CONFIG = 2
 EXIT_INTEGRITY = 3
 EXIT_TEST_REFUSED = 4
@@ -441,6 +445,11 @@ def _run(args: argparse.Namespace) -> int:
         ) from None
     except GpuLeaseConfigError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
+    except TrainingDivergedError as exc:  # a RuntimeError: must never reach the config handler below
+        raise CliError(
+            EXIT_ITEMS_FAILED, str(exc),
+            {"error": "training_diverged", "stage": exc.stage, "message": str(exc)},
+        ) from None
     except ValueError as exc:  # e.g. empty train/val partitions after feature selection
         raise CliError(EXIT_CONFIG, str(exc)) from None
     if status == "locked_not_evaluated":

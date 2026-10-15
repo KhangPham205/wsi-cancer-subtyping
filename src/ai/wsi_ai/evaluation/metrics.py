@@ -10,6 +10,10 @@ silently replaced by 0 or 1:
 
 Macro averages are computed over the classes whose value is defined, and the
 classes included are reported alongside.
+
+Non-finite probabilities are refused with :class:`NonFiniteProbabilitiesError` (a
+``ValueError`` subclass, so existing ``ValueError`` handlers keep working); the training seam
+maps it to ``TrainingDivergedError`` (05-REVIEW WR-02).
 """
 
 from __future__ import annotations
@@ -17,6 +21,10 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+
+
+class NonFiniteProbabilitiesError(ValueError):
+    """``y_prob`` holds NaN or infinity: the model diverged, the metrics are undefined."""
 
 
 def classification_metrics(
@@ -40,7 +48,7 @@ def classification_metrics(
         return {"n_samples": 0, "accuracy": None, "macro_f1": None, "note": "empty evaluation set"}
 
     if not np.isfinite(y_prob).all():
-        raise ValueError("y_prob contains non-finite values (NaN/inf); refusing to compute metrics.")
+        raise NonFiniteProbabilitiesError("y_prob contains non-finite values (NaN/inf); refusing to compute metrics.")
 
     y_pred = y_prob.argmax(axis=1)
     cm = confusion_matrix(y_true, y_pred, num_classes)

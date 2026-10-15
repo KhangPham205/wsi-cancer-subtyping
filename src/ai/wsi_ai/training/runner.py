@@ -33,6 +33,7 @@ from typing import Any
 import torch
 import yaml
 
+from wsi_ai.evaluation.metrics import NonFiniteProbabilitiesError
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
 from wsi_ai.models.checkpoint import (
@@ -69,6 +70,20 @@ class MissingFeaturesError(RuntimeError):
 
 class FeatureIdentityError(RuntimeError):
     """The selected bags mix encoder identities or patch definitions."""
+
+
+class TrainingDivergedError(RuntimeError):
+    """The model produced non-finite probabilities (05-REVIEW WR-02).
+
+    ``stage`` is ``"training"`` (a validation pass during training) or ``"evaluation"`` (the
+    post-selection evaluation of an eval set). The message carries the stage only, never a slide id;
+    nothing is saved when this is raised. It is a runtime failure of one training item, not a
+    configuration error (CLIs exit 1, not 2).
+    """
+
+    def __init__(self, stage: str) -> None:
+        self.stage = stage
+        super().__init__(f"training diverged: non-finite probabilities during {stage}")
 
 
 @dataclass(frozen=True)
@@ -154,7 +169,10 @@ def evaluate_ids(
         raise MissingFeaturesError(len(missing), {"evaluate": missing})
     dev = torch.device(device)
     model.to(dev)
-    return _evaluate_bags(ctx, model, bags, dev)
+    try:
+        return _evaluate_bags(ctx, model, bags, dev)
+    except NonFiniteProbabilitiesError as exc:
+        raise TrainingDivergedError("evaluation") from exc
 
 
 def _roles(ctx: TrainingContext, n_parts: int) -> list[str]:
@@ -279,14 +297,20 @@ def run_training(
         f"Training {ctx.architecture} on {len(train_ds)} slides (val {len(val_ds)}), "
         f"embedding_dim={embedding_dim}, classes={task.class_names}"
     )
-    result = train_mil(model_config, train_ds, val_ds, cfg, task.class_names, log, architecture=ctx.architecture)
+    try:
+        result = train_mil(model_config, train_ds, val_ds, cfg, task.class_names, log, architecture=ctx.architecture)
+    except NonFiniteProbabilitiesError as exc:
+        raise TrainingDivergedError("training") from exc
 
     # ---- evaluate each requested set once, after selection ------------------------------
     device = next(result.model.parameters()).device
     metrics: dict[str, dict[str, Any] | None] = {}
     predictions: dict[str, list[dict[str, Any]]] = {}
-    for name in eval_sets:
-        metrics[name], predictions[name] = _evaluate_bags(ctx, result.model, bags[name], device)
+    try:
+        for name in eval_sets:
+            metrics[name], predictions[name] = _evaluate_bags(ctx, result.model, bags[name], device)
+    except NonFiniteProbabilitiesError as exc:
+        raise TrainingDivergedError("evaluation") from exc
 
     # ---- contract ---------------------------------------------------------------------
     encoders = []
