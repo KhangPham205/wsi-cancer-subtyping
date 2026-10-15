@@ -91,9 +91,13 @@ def test_cmu1_feature_id_from_literal_identity():
     assert FeatureCacheIdentity(**CMU1_IDENTITY).feature_id() == CMU1_FEATURE_ID
 
 
-def test_cmu1_feature_id_real_cache():
+def test_cmu1_feature_id_real_cache(monkeypatch):
     from wsi_ai.runtime.paths import PathConfigError, processed_dir
 
+    # The autouse ``_isolate_wsi_env`` points WSI_PROCESSED_DIR at an empty tmp dir (R-40).
+    # This pin exists to prove the repository's real CMU-1 cache, so it opts back out of
+    # the isolation for this one read-only lookup.
+    monkeypatch.delenv("WSI_PROCESSED_DIR", raising=False)
     try:
         processed = processed_dir()
     except PathConfigError as exc:
