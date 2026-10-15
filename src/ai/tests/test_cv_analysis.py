@@ -21,7 +21,9 @@ from wsi_ai.evaluation.cv_analysis import (
     MODEL_SELECTION_LABEL,
     OOF_KEYS,
     cv_test_train_ratio,
+    fit_and_crossfit_temperature,
     load_oof,
+    pooled_oof_metrics,
     summarize_cv,
     unit_metrics,
 )
@@ -217,3 +219,158 @@ def test_cv_analysis_imports_without_torch():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+# ---------------------------------------------------------------------------
+# Task 2: pooled bootstrap and temperature (D-20, D-21)
+# ---------------------------------------------------------------------------
+
+
+def _planted_oof(seed: int = 11, n_slides: int = 300, n_repeats: int = 3, temperature: float = 2.5) -> list[dict]:
+    """OOF whose labels are drawn from softmax(z / T): the pooled fit must recover T."""
+    rng = np.random.default_rng(seed)
+    rows: list[dict] = []
+    for repeat in range(n_repeats):
+        z = rng.normal(0.0, 5.0, (n_slides, 2))
+        p_true = softmax(z / temperature, axis=1)
+        y = (rng.random(n_slides) < p_true[:, 1]).astype(int)
+        p = softmax(z, axis=1)
+        for i in range(n_slides):
+            rows.append({
+                "repeat": repeat,
+                "fold": (i + repeat) % N_FOLDS,
+                "slide_id": f"slide_{i:016x}",
+                "patient_key": f"pat_{i:016x}",
+                "site_id": f"site{i % 4}",
+                "true_index": int(y[i]),
+                "true_label": CLASS_NAMES[int(y[i])],
+                "logits": [float(z[i, 0]), float(z[i, 1])],
+                "probabilities": {"LUAD": float(p[i, 0]), "LUSC": float(p[i, 1])},
+                "unit_model_id": f"unit_{repeat}",
+                "seed": 1337,
+                "lr": 1e-4,
+            })
+    return rows
+
+
+def test_pooled_bootstrap_class_stratified_seeded():
+    from wsi_ai.evaluation.metrics import binary_auroc
+    from wsi_ai.evaluation.uncertainty import patient_cluster_bootstrap
+
+    rows = [r for r in _oof_rows() if r["repeat"] == 0]
+    out = pooled_oof_metrics(rows, CLASS_NAMES, n_boot=200, seed=1337)
+    y = np.asarray([r["true_index"] for r in rows])
+    p = np.asarray([[r["probabilities"]["LUAD"], r["probabilities"]["LUSC"]] for r in rows])
+    keys = [r["patient_key"] for r in rows]
+    direct = patient_cluster_bootstrap(
+        lambda yt, ys: binary_auroc((yt == 1).astype(int), ys[:, 1]),
+        y, p, keys, n_boot=200, seed=1337, stratify_by_label=True,
+    )
+    assert out["roc_auc"] == direct.to_dict()
+    assert out["roc_auc"]["ci_method"] == "percentile"
+    assert out["roc_auc"]["undefined_resamples"] == 0  # class-stratified: both classes always present
+    assert out["roc_auc"]["n_clusters"] == N_SLIDES
+    assert pooled_oof_metrics(rows, CLASS_NAMES, n_boot=200, seed=1337) == out
+    assert tuple(m for m in out if m in HEADLINE_METRICS) == HEADLINE_METRICS
+    assert out["n"] == N_SLIDES and np.asarray(out["confusion_matrix"]).sum() == N_SLIDES
+    assert [c["class_name"] for c in out["per_class"]] == CLASS_NAMES
+    assert out["note"] == "patient-level equals slide-level (one slide per patient)"
+    other_seed = pooled_oof_metrics(rows, CLASS_NAMES, n_boot=200, seed=7)
+    assert other_seed["roc_auc"]["ci95"] != out["roc_auc"]["ci95"]
+
+
+def test_pooled_oof_single_class_repeat_reports_none_with_reason():
+    rows = [r for r in _oof_rows() if r["repeat"] == 0]
+    for r in rows:
+        r["true_index"], r["true_label"] = 0, "LUAD"
+    out = pooled_oof_metrics(rows, CLASS_NAMES, n_boot=50)
+    assert out["roc_auc"]["value"] is None and out["roc_auc"]["ci95"] is None
+    assert out["roc_auc"]["reason"]
+    assert out["accuracy"]["value"] is not None
+
+
+def test_summary_fills_pooled_oof_per_repeat():
+    rows = _oof_rows()
+    summary = summarize_cv(
+        rows, class_names=CLASS_NAMES, ratio=0.25, label=MODEL_SELECTION_LABEL, n_boot=30, seed=5
+    )
+    assert set(summary["pooled_oof"]) == {"rep_0", "rep_1", "rep_2"}
+    direct = pooled_oof_metrics([r for r in rows if r["repeat"] == 1], CLASS_NAMES, n_boot=30, seed=5)
+    assert summary["pooled_oof"]["rep_1"] == direct
+
+
+def test_temperature_recovers_planted_T():
+    rows = _planted_oof()
+    temperature, reliability = fit_and_crossfit_temperature(rows)
+    assert temperature["temperature"] == pytest.approx(2.5, abs=0.2)
+    assert temperature["at_bound"] is False
+    assert temperature["n_predictions"] == 900
+    assert temperature["repeats"] == 3
+    assert set(temperature["per_repeat_t"]) == {"rep_0", "rep_1", "rep_2"}
+    assert temperature["log_t"] == pytest.approx(np.log(temperature["temperature"]))
+    assert temperature["bounds"] == [-3.0, 3.0]
+    # calibration improves: in-sample NLL <= before, cross-fitted close to in-sample
+    assert temperature["after_insample"]["nll"] <= temperature["before"]["nll"]
+    assert temperature["after_crossfit"]["nll"] == pytest.approx(temperature["after_insample"]["nll"], abs=0.02)
+    assert temperature["after_crossfit"]["brier"] < temperature["before"]["brier"]
+    assert set(reliability) == {"before", "after_crossfit"}
+    for block in reliability.values():
+        assert sum(b["count"] for b in block["em5"]) == 900
+        assert len(block["ew10"]) == 10
+
+
+def test_temperature_dict_has_the_d21_keys():
+    temperature, _ = fit_and_crossfit_temperature(_planted_oof(n_slides=60))
+    assert set(temperature) == {
+        "method", "temperature", "log_t", "n_predictions", "fitted_on", "repeats", "per_repeat_t",
+        "bounds", "at_bound", "before", "after_crossfit", "after_insample", "transfer_note",
+    }
+    assert temperature["method"] == "temperature"
+    assert temperature["fitted_on"] == "pooled_oof_logits"
+    assert set(temperature["before"]) == {"brier", "ece_em5", "ece_ew10", "nll"}
+    assert set(temperature["after_crossfit"]) >= {"brier", "ece_em5", "ece_ew10", "nll"}
+    assert set(temperature["after_insample"]) >= {"brier", "ece_em5", "ece_ew10", "nll", "label"}
+    assert temperature["after_insample"]["label"] == "in-sample for T"
+    assert temperature["transfer_note"] == "T from CV fold models applied to the refit model (approximation)"
+    json.dumps(temperature)
+
+
+def test_crossfit_uses_only_other_folds(monkeypatch):
+    from wsi_ai.evaluation import cv_analysis
+
+    rows = _planted_oof(n_slides=60)
+    row_of = {(round(r["logits"][0], 12), round(r["logits"][1], 12)): (r["repeat"], r["fold"]) for r in rows}
+    assert len(row_of) == len(rows)  # every logit pair identifies exactly one row
+    calls: list[list[tuple[int, int]]] = []
+    real = cv_analysis.fit_temperature
+
+    def spy(logits, y_true, **kwargs):
+        calls.append([row_of[(round(a, 12), round(b, 12))] for a, b in np.asarray(logits)])
+        return real(logits, y_true, **kwargs)
+
+    monkeypatch.setattr(cv_analysis, "fit_temperature", spy)
+    fit_and_crossfit_temperature(rows)
+
+    seen_sets = [frozenset(c) for c in calls]
+    all_pairs = {(r["repeat"], r["fold"]) for r in rows}
+    for repeat in range(3):
+        for fold in range(N_FOLDS):
+            others = frozenset(
+                (r["repeat"], r["fold"]) for r in rows if r["repeat"] == repeat and r["fold"] != fold
+            )
+            # fitted rows are identified by (repeat, fold) pairs -> the call for (r, k) fits exactly those
+            matching = [c for c in calls if frozenset(c) == others]
+            assert len(matching) == 1, (repeat, fold)
+            assert (repeat, fold) not in matching[0]
+            assert all(rep == repeat for rep, _ in matching[0])
+    # every fit is the pooled set, one whole repeat, or one repeat minus one fold; nothing else
+    allowed = {frozenset(all_pairs)}
+    allowed |= {frozenset(p for p in all_pairs if p[0] == r) for r in range(3)}
+    allowed |= {frozenset(p for p in all_pairs if p[0] == r and p[1] != k) for r in range(3) for k in range(N_FOLDS)}
+    assert all(s in allowed for s in seen_sets)
+    assert len(calls) == 1 + 3 + 15
+
+
+def test_temperature_rejects_empty():
+    with pytest.raises(ValueError):
+        fit_and_crossfit_temperature([])
