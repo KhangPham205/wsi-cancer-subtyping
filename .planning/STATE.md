@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-15-PLAN.md
-last_updated: "2026-10-15T16:19:20.214Z"
+stopped_at: Completed 07-02-PLAN.md
+last_updated: "2026-10-15T17:39:40.907Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: 0b429b4060856ab64ccabed2a2c5ab496389e221
+state_head: b4a0ec1d3f1c5b8e5be6163a57816121cd8d6a8c
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 66
-  completed_plans: 59
+  completed_plans: 60
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 17 of 23
+Plan: 18 of 23
 Status: Ready to execute
 Last activity: 2026-10-15 — Phase 07 execution started
 
@@ -115,6 +115,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P14 | 17 min | 3 tasks | 2 files |
 | Phase 07 P01 | 2h 16m | 3 tasks | 0 files |
 | Phase 07 P15 | 25 min | 3 tasks | 5 files |
+| Phase 07 P02 | 24 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -219,6 +220,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-14: adopted num_workers 4 for the full extraction (worker trial gain 0.785412, RSS under 3 GiB); projection 1.39 h at 4 workers (upper bound, 2 J2K slides, page-cached), 2.48 h at 2 workers
 - [Phase 07]: 07-01: full 150-slide prepare ran clean (150 ok, 0 failed, 7656.9 s, 4 workers); approve-run-only reply honoured, no replacement loop needed, cohort yaml and checksums unchanged — Registry cohort_extractions_v1.json written with final dataset sha; ready for split freeze
 - [Phase 07]: 07-15: analyze_cv loads the run's config byte copy against the recorded original path, re-verifies split and registry shas twice (exit 3), and records bootstrap size in run_manifest.analysis (summary.json key set stays pinned) — A reduced bootstrap must never read as pre-registered; D-20 summary shape is test-pinned
+- [Phase 07]: 07-02: eval_protocol v1 frozen and committed with user approval (approve-executor-commits); cv_split_v1 frozen and verified; split sha f3f3b5dd45e0 pinned in tcga_nsclc_v0_cv.yaml; held-out lock key test_set_sha256 809bb4c70f2f — One-way pre-registration (D-11, D-12, D-13); pilot G itself is left to 07-17/07-21
 
 ### Pending Todos
 
@@ -257,9 +259,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-15-PLAN.md
+**Stopped at:** Completed 07-02-PLAN.md
 
-Last session: 2026-10-15T16:19:20.116Z
+Last session: 2026-10-15T17:39:40.814Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
