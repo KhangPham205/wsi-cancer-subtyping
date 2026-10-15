@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 07
+current_phase: 7
 current_phase_name: Baseline MIL on real data (first real checkpoint)
-status: planning
+status: executing
 stopped_at: Phase 06 complete, ready to plan Phase 07
-last_updated: "2026-10-15T06:17:38.290Z"
+last_updated: "2026-10-15T08:09:43.457Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 06 complete, transitioned to Phase 07
-state_head: 1db8bb3c50cfc9b67e6951af71d80504707758cc
+state_head: 19cd0710b28740b86c03003902e0b8ac2f316639
 progress:
   total_phases: 15
   completed_phases: 3
-  total_plans: 43
+  total_plans: 66
   completed_plans: 43
   percent: 20
 ---
@@ -30,9 +30,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 07 — Baseline MIL on real data (first real checkpoint)
+Phase: 7 (Baseline MIL on real data (first real checkpoint)) — READY TO EXECUTE
 Plan: Not started
-Status: Ready to plan
+Status: Ready to execute
 Last activity: 2026-10-15 — Phase 06 complete, transitioned to Phase 07
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.

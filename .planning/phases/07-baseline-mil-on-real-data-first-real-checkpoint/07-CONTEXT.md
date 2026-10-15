@@ -101,7 +101,7 @@ keep their numbers, and D-37 is new.
 ## Implementation Decisions
 
 ### A. Honesty, inputs, test lock
-- **D-01 Honesty labels (R-23; EVALUATION §8 "Honest reporting" 1 and 3).**
+- **D-01:** **Honesty labels (R-23; EVALUATION §8 "Honest reporting" 1 and 3).**
   - `run_manifest.honesty_level` depends on the artifact kind:
     - `"REAL-VERIFIED"`: the prepare run, the freeze-split run and the pilot benchmark JSON. They are measured on real slides and involve no training.
     - `"TRAINED-ON-REAL"`: the pilot G, CV and refit runs, and the registered model card.
@@ -113,7 +113,7 @@ keep their numbers, and D-37 is new.
     - the test-access count.
   - Pilot G numbers are labelled `"lr-selection pilot (repeat 0) — not a performance estimate"`.
   - A synthetic `REPORT.md` starts with `SYNTHETIC FIXTURE — pipeline check only, not performance` and never contains "model-selection estimate" (tested).
-- **D-02 Consumed interfaces, paths and preflight.** `prepare_features.py … --preflight` and `run_cv.py --config … --preflight` print a PASS/FAIL line per item and exit 0 or 2.
+- **D-02:** **Consumed interfaces, paths and preflight.** `prepare_features.py … --preflight` and `run_cv.py --config … --preflight` print a PASS/FAIL line per item and exit 0 or 2.
   - **Paths (R-25).** These rules apply to every Phase 7 CLI (`prepare_features`, `freeze_cv_split`, `run_cv`, `analyze_cv`, `refit_model`, `register_model`):
     - Data locations come from `wsi_ai.runtime.paths`: `repo_root()`, `data_root()` / `raw_data_dir()` (what older text called `data_dir()`, R-42), `processed_dir()`, `models_dir()`, `jobs_dir()`, `gpu_lock_path()`, `eval_locks_dir()`, `splits_dir()`, `experiments_runs_dir()` and `resolve_run_dir()` (05 D-01). That means the `WSI_*` variables, or else the repo root. They **never** come from the CWD.
     - `WSI_*` values must be absolute; a relative value is refused with `PathConfigError` (exit 2) (05 D-01, R-42). A relative path *argument* is resolved against `repo_root()`. Absolute arguments are used as given; the existing tests pass absolute tmp paths.
@@ -153,7 +153,7 @@ keep their numbers, and D-37 is new.
       - Phase 7 never passes its own flags or patterns beyond these three calls. The patterns are `PATH_LIKE`, `TCGA_BARCODE`, `GDC_UUID` and `INTERNAL_ID`;
     - `tcga_nsclc.public_dataset_summary(task)` (06 D-32), `TCGA_ACKNOWLEDGEMENT` and `GDC_CITATION` (R-39);
     - `qc_final_v1.json.status == "complete"`, and `build_selection.py verify` exits 0.
-- **D-03 Test policy = LOCKED (R-10).**
+- **D-03:** **Test policy = LOCKED (R-10).**
   - (a) Every Phase 7 config carries `test_policy: locked`.
   - (b) The runners filter to `split != "test"` **before** `resolve_bags`; test caches are never opened.
   - (c) `run_cv_unit` and `run_refit` raise Phase 5's `TestAccessRefused` (`reason_code="test_id_in_training_sets"`) **before** calling Phase 5 `run_training`, if any train, val or eval id is in `ctx.test_ids` while `ctx.test_policy == "locked"`. Phase 5's seam itself knows nothing of test ids (05 D-30), so the guard lives in the Phase 7 wrappers.
@@ -175,13 +175,13 @@ keep their numbers, and D-37 is new.
     - `cv_split_sha256` is **provenance only**: it is recorded in `run_manifest.inputs`, `training.cv` and the v2 amendment, never in a lock path.
     - Re-freezing with other dev folds or another serialisation therefore leaves the lock path and count unchanged.
     - The count must be 0, and it is printed in every report and in `--preflight`. If `--preflight` finds a lock file named `<cv_split_sha256>.json` under `<eval_locks_dir()>/<task_id>/` (a legacy key), it fails with exit 3.
-- **D-04 App-verification slide.**
+- **D-04:** **App-verification slide.**
   - It is the first dev slide (`partition == "dev"` in `cohort_extractions_v1.json`) by sorted `slide_id` that has its pinned manifest and cache.
   - It is in-sample for the refit, so the prediction is **not** evidence, and the UI shows no ground truth.
   - The rule "no predictions on test-institution slides until Phase 16" goes into `experiments/README.md` and `docs/DEV_GUIDE.md`. Phase 16 preflight checks it.
 
 ### B. Batch preparation and pilot (BAS-01)
-- **D-05 `experiments/prepare_features.py` extensions.** Existing flags keep their meaning, and `--encoder-id` stays single (making it repeatable is Phase 8 D-38).
+- **D-05:** **`experiments/prepare_features.py` extensions.** Existing flags keep their meaning, and `--encoder-id` stays single (making it repeatable is Phase 8 D-38).
   - Path flags:
     - `--data-dir`, `--processed-dir` and `--weights-dir` stop being required (`:87-89`). Their defaults come from `wsi_ai.runtime.paths` (R-25).
     - Relative values resolve against `repo_root()`. Existing absolute-path callers are unchanged.
@@ -219,7 +219,7 @@ keep their numbers, and D-37 is new.
     | 6 | missing or misaligned features (including an extraction-pin mismatch) |
     | 7 | model card invalid or registration inputs missing (register only) |
     | 8 | shortcut review required (register only) |
-- **D-06 Lease (R-02, R-26).**
+- **D-06:** **Lease (R-02, R-26).**
   - The lease decision is made before anything touches CUDA, by `lease_required(device, mode, cuda_available=torch.cuda.is_available())`. `torch.cuda.is_available()` creates no context.
     - `on`: always true.
     - `auto`: true iff the device string is `cuda`/`cuda:N`, or it is `auto` and CUDA is available.
@@ -238,7 +238,7 @@ keep their numbers, and D-37 is new.
   - The steps above are exactly Phase 5's `gpu_session` (05 D-44), already wired into `prepare_features.py` by 05 D-46. Phase 7 keeps that session and adds only the `--allow-cpu` check after it.
   - The same decision and order apply to `run_cv.py` (**once per invocation**, D-16/D-17) and `refit_model.py` (D-28), each through `gpu_session(..., holder_kind="cli", purpose="cv_training" | "refit")`.
   - `freeze_cv_split.py`, `analyze_cv.py` and `register_model.py` are CPU-only. They never initialise CUDA and take no lease.
-- **D-07 Failure codes.**
+- **D-07:** **Failure codes.**
   - **Dataset load.** Load with `load_labeled_dataset(..., data_dir=None, require_files=False)`. With `data_dir` set, `labels.py:164-172` rejects the **whole** dataset on a single missing file or slide_id/slide_ref mismatch, so a per-slide code could never be reached.
   - **Per-slide pre-checks:** the file exists → otherwise `slide_missing`; `compute_slide_id(slide_ref) == slide_id` → otherwise `slide_id_mismatch`; then the MPP checks.
   - The torch-free `wsi_ai.datasets.cohort_batch.classify_failure(exc) -> str` maps exceptions by type or class name, never by message.
@@ -263,7 +263,7 @@ keep their numbers, and D-37 is new.
     - *Engineering* codes (`slide_id_mismatch`, `cuda_out_of_memory`, `feature_cache_error`, `manifest_error`, `internal_error`) are fixed and rerun, never replaced; Phase 6 refuses them with `E_NOT_REPLACEABLE`.
   - A replacement changes the label CSV, so `label_csv_sha256` and `cohort_id` change too. The full prepare run is therefore repeated (cache hits skip finished slides), so that the final report and `cohort_extractions_v1.json` carry the final dataset sha. All of this must finish before D-13.
   - Transient codes are rerun. TRAINED-ON-REAL runs reject `missing_features: skip` (exit 2).
-- **D-08 Pilot.**
+- **D-08:** **Pilot.**
   - `cohort_batch.select_pilot(qc_rows, *, task_id, n=10, seed=1337) -> list[slide_id]` reads the dev rows (`split ∈ {train, val}`, `qc_status == pass`) of `slides_qc.csv`. That file is the locked contract for it (06 D-43).
     - Per class it takes 5 slides: first ≤ 1 with `mag_class=="20x"` and ≤ 1 with `compression=="J2K"` (when present), in `random.Random(f"1337|pilot|{class}")` order over sorted slide_ids.
     - It fills the rest with ≤ 1 slide per `site_id` while possible.
@@ -280,7 +280,7 @@ keep their numbers, and D-37 is new.
   - `cohort_batch.assert_public_json(obj)` is a thin wrapper over Phase 6 `wsi_ai.privacy.assert_committed_json_clean(obj)` (R-28/R-43), with **no flags or patterns of its own**. `PATIENT_KEY`, `INTERNAL_ID`, `artifact_ref` shape and paths are all Phase 6's checks.
   - Git-ignored registries (the prepare report, `cohort_extractions_v1.json`) are checked with `privacy.assert_public_payload_clean` (registry profile).
   - `model_card.validate_model_card` uses `scan_public_payload(card, url_fields=…, forbid_internal_ids=True)` (D-30). The leak patterns are implemented once, and there is no bare "no `/`" rule.
-- **D-09 Stable prepare artifacts.**
+- **D-09:** **Stable prepare artifacts.**
   - The full run writes `experiments/runs/tcga_nsclc_prepare_resnet_v1/{prepare_report.json, run_manifest.json}` under a fixed name (REAL-VERIFIED).
   - **Pinned extractions.** `--extractions-out` writes `data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json` plus `.sha256` (schema `cohort-extractions/1.0`), through `cohort_batch.write_cohort_extractions(report, out)`.
     - Fields: `{schema, task_id, cohort_id, dataset_sha256, label_csv_sha256, encoder_id, patch_config, tissue_config_key, prepare_report_sha256, slides: [{slide_id, partition, extraction_id, patch_count, feature_id}]}`.
@@ -289,7 +289,7 @@ keep their numbers, and D-37 is new.
     - Different existing content → exit 3. Identical content → no-op.
   - `cohort_extractions_v1.json` is the **pinned extraction** for every later phase: 08 D-38 `--extractions-in`, 09 D-02(e), and Phase 16's extraction match.
   - Rerunning the identical command is idempotent: manifests are reused (`:73-75`) and caches hit.
-- **D-10 Fixed patch definition** (identical for Phases 8–9):
+- **D-10:** **Fixed patch definition** (identical for Phases 8–9):
   - target_mpp 0.5 × 0.5, 256 × 256 px, `mpp_tolerance` 0.05, `min_tissue_fraction` 0.1, `max_patches` 100 000;
   - `--min-patches 50`. This is an acceptance threshold, not part of the `extraction_id`;
   - `TissueDetectionConfig()` defaults (`:124`), batch 32, precision auto, `num_workers` from D-08.
@@ -300,7 +300,7 @@ keep their numbers, and D-37 is new.
   ```
 
 ### C. Pre-registration and frozen split
-- **D-11 `experiments/configs/eval_protocol.yaml` v1**, frozen by the user **before pilot G**.
+- **D-11:** **`experiments/configs/eval_protocol.yaml` v1**, frozen by the user **before pilot G**.
   - Phase 5's template supplies the key names; the values are fixed here.
   - This file covers everything Phase 9 needs (09 D-20..D-26), so Phase 9's freeze step becomes a confirmation.
   - Repeat indices are **0-based** everywhere (`repeat: 0`, `rep_0..rep_2`, `r0f0`). R-11 / EVALUATION §3.2.4 / §3.10 "repeat 1" means index 0.
@@ -351,7 +351,7 @@ keep their numbers, and D-37 is new.
     - `check_amendment(v1, v2) -> list[str]`;
     - `record_pilot_g(path, pilot_run_dir, *, shared_hparams_out)`.
   - `run_cv.py --check-protocol` prints the validation result, the protocol sha and the `training_defaults` sha check.
-- **D-12 Amendment v2** (records the pilot outcome under the pre-registered rule).
+- **D-12:** **Amendment v2** (records the pilot outcome under the pre-registered rule).
   - `run_cv.py --record-pilot-g <pilot_run_dir>` rewrites the file as:
     - v1 + `protocol_version: 2`;
     - filled `shared_hparams{learning_rate, pilot_run_id, pilot_summary_sha256}`;
@@ -375,7 +375,7 @@ keep their numbers, and D-37 is new.
       - the protocol, the shared-hparams file and the v0 config committed and git-clean.
     - Failures exit 2; sha or amendment mismatches exit 3.
   - Any later change needs `protocol_version: 3` and a DECISIONS entry. Phase 9 pins the v2 sha.
-- **D-13 Frozen split.**
+- **D-13:** **Frozen split.**
   - CLI (thin): `experiments/freeze_cv_split.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml --protocol experiments/configs/eval_protocol.yaml --extractions data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json --out data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json`.
     - It writes `cv_split_v1.json` and `cv_split_v1.json.sha256`.
     - `created_at` and the provenance go into `experiments/runs/tcga_nsclc_cv_split_v1/run_manifest.json` (REAL-VERIFIED), **not** into the split file.
@@ -419,7 +419,7 @@ keep their numbers, and D-37 is new.
     - The file itself stays git-ignored under `<splits_dir()>/tcga_nsclc_luad_lusc/` and is reproducible with `--verify`.
 
 ### D. Training machinery (BAS-02)
-- **D-14 `experiments/configs/tcga_nsclc_v0_cv.yaml`.**
+- **D-14:** **`experiments/configs/tcga_nsclc_v0_cv.yaml`.**
   - Path rules (R-25):
     - Data directories (raw, processed, splits, runs) are **not** in the YAML. They come from `wsi_ai.runtime.paths`, so `WSI_*` overrides and tmp test dirs work, and run dirs are created inside `experiments_runs_dir()`.
     - File references are relative to the file (the `train_mil.py` `_resolve` convention). They are anchored to the repo, never to the CWD. This is config, not a committed JSON artifact. Committed JSON (the pilot benchmark) refers to git-ignored registries only by logical name + sha256 (D-08, R-43).
@@ -440,7 +440,7 @@ keep their numbers, and D-37 is new.
     - `enabled ∈ {auto, true, false}` follows the D-06 rule.
     - `false` is allowed only with `training.device: cpu`; otherwise exit 2.
     - The lock path is always `gpu_lock_path()` and is never configured.
-- **D-15 Runner seam: consumed from Phase 5 (R-41, XR-03; reconciled 2026-09-29).** `src/ai/wsi_ai/training/runner.py` is **created by 05-03**. Phase 7 only **adds** `CVContext`, `CVUnitSpec`, `CVUnitResult`, `run_cv_unit` (07-02) and `run_refit` (07-03) to it. There is no second runner and no training loop.
+- **D-15:** **Runner seam: consumed from Phase 5 (R-41, XR-03; reconciled 2026-09-29).** `src/ai/wsi_ai/training/runner.py` is **created by 05-03**. Phase 7 only **adds** `CVContext`, `CVUnitSpec`, `CVUnitResult`, `run_cv_unit` (07-02) and `run_refit` (07-03) to it. There is no second runner and no training loop.
   - The seam is Phase 5's `run_training(ctx: TrainingContext, *, train_ids, val_ids, eval_sets, out_dir, model_id, seed=None, learning_rate=None, training_meta=None, log=print) -> TrainingRunOutput` (05 D-30), unchanged. `val_ids` is the inner split only.
   - **`CVContext` subclasses Phase 5's `TrainingContext`:**
     ```python
@@ -463,7 +463,7 @@ keep their numbers, and D-37 is new.
     - extraction pinning through `TrainingContext.extraction_ids` → `resolve_bags(..., extraction_ids=)` (05 D-21). A pin mismatch counts as missing (exit 6), which stops an app-created, newer, ROI-limited cache from being picked;
     - path-sanitised `task` blocks via `public_task_dict` (05 D-09).
   - OOF rows written by `run_cv_unit` (D-19) carry `patient_key` (Phase 5 `patient_key(task_id, patient_id)`, R-27), never `patient_id`. The logits are copied from the `TrainingRunOutput.predictions` rows.
-- **D-16 `run_cv_unit` (the Phase 9 interface).**
+- **D-16:** **`run_cv_unit` (the Phase 9 interface).**
   - Signature: `run_cv_unit(spec: CVUnitSpec, ctx: CVContext) -> CVUnitResult`.
     - `CVUnitSpec(variant, repeat, fold, train_ids, inner_val_ids, outer_val_ids, seed, learning_rate, model_id, unit_dir)`, filled from the loaded split's `CVFold` (05 D-12).
     - `ctx` is the D-15 `CVContext(TrainingContext)`. Phase 9 derives per-variant contexts with `dataclasses.replace(ctx, architecture=…, selectors=…, encoder_roles=…, model_overrides=…)` (09 D-25).
@@ -480,7 +480,7 @@ keep their numbers, and D-37 is new.
     - `cv/fold_{k}_rep_{r}/report.json` and `checkpoint/<prefix>__r{r}f{k}/` are written atomically;
     - fold checkpoints are contract 1.1 with `training.cv={repeat, fold, unit_seed, cv_split_sha256, test_set_sha256, eval_protocol_sha256}` and are **kept** (≈1–2 MB each) for the Phase 16 stability checks. `cv_split_sha256` is provenance, and `test_set_sha256` is the lock key (R-41).
   - Class weights (`trainer.py:86-94`) are computed on the unit's outer-train bags only. Val loss is also class-weighted (`:113,142`); this is recorded.
-- **D-17 `experiments/run_cv.py`.**
+- **D-17:** **`experiments/run_cv.py`.**
   - CLI: `--config PATH [--pilot-g] [--record-pilot-g RUN_DIR] [--repeats 0,1,2] [--folds 0-4] [--resume RUN_DIR] [--preflight] [--check-protocol]`.
   - `run_id = YYYYMMDD-HHMM_{pilotg-v0|cv-v0}_<config-sha8>` (EVALUATION §7). The run dir is `experiments_runs_dir()/<run_id>/`.
   - Layout of the run dir:
@@ -496,7 +496,7 @@ keep their numbers, and D-37 is new.
   - `run_manifest.test_lock = {task_id, test_set_sha256, lock_file_rel, access_count_before, access_count_after}`, read under the D-03(f) key. `cv_split_sha256` stays under `inputs` as provenance.
   - `--resume` (resolved by Phase 5 `resolve_run_dir`, a direct child of `experiments_runs_dir()`) skips units whose report and checkpoint exist with the same config sha.
   - Exit codes: the D-05 shared table (0 · 2 config or protocol · 3 split sha, leakage or amendment · 4 test access refused or leaked · 5 gpu_busy · 6 missing or misaligned features).
-- **D-18 Pilot G** (`--pilot-g`, protocol v1).
+- **D-18:** **Pilot G** (`--pilot-g`, protocol v1).
   - Runs V0 × {1e-4, 5e-4} × repeat 0 × 5 folds = 10 units. Repeat index 0 is R-11's "repeat 1".
   - `pilot_g.json` (`pilot-g/1.0`) contains:
     - per lr: `fold_auc[5]`, mean, `epoch_seconds{median, p90}`, `load_share`, `epochs_run[5]`, `best_epoch[5]`, `unit_seconds[5]`;
@@ -505,13 +505,13 @@ keep their numbers, and D-37 is new.
   - Rule: pick the higher mean fold ROC-AUC; if |Δ| ≤ 0.005, pick 1e-4. Undefined fold AUCs are excluded and counted. If a mean is undefined, exit 2.
   - Then run `--record-pilot-g` (D-12). The V0 CV run **re-runs** repeat 0 with the chosen lr, together with repeats 1–2 (15 units). `cv/reproducibility.json` holds the max |Δ fold AUC| against the pilot; > 0.02 is flagged, not a gate (EVALUATION §8 eng. 8).
   - REPORT.md states: "lr chosen on V0 repeat 0; its CV score is slightly optimistic" (EVALUATION §3.2.4).
-- **D-19 OOF schema.**
+- **D-19:** **OOF schema.**
   - One line per (repeat, dev slide): `{"repeat", "fold", "slide_id", "patient_key", "site_id", "true_index", "true_label", "logits": [z_LUAD, z_LUSC], "probabilities": {"LUAD", "LUSC"}, "unit_model_id", "seed", "lr"}`.
   - There is no `patient_id`, barcode, GDC UUID or file name (R-27). `slide_id` is the internal pseudonymous id and stays in git-ignored run files only.
   - Each dev slide appears exactly once per repeat, which is asserted. Phase 9 appends the same schema per variant.
 
 ### E. Metrics, calibration and wording (BAS-03)
-- **D-20 Metrics.**
+- **D-20:** **Metrics.**
   - Computed per unit and pooled: ROC-AUC (primary, `binary_auroc` at `metrics.py:97`), balanced accuracy, accuracy, macro-F1, per-class P/R/F1, AP per positive class next to its prevalence, Brier, NLL, ECE (5 equal-mass and 10 equal-width bins), and the confusion matrix.
   - They use `classification_metrics` (`metrics.py:22`) plus the Phase 5 functions. Undefined values are `None` plus a reason.
   - **One implementation of statistics (R-36).** `cv_analysis` only aggregates and delegates to Phase 5 `wsi_ai.evaluation.stats` / `uncertainty` / `calibration`. A missing generic function (for example `corrected_cv_mean_ci(values, ratio)`) is added **in** `wsi_ai.evaluation.stats`, never in a Phase 7 module.
@@ -521,33 +521,33 @@ keep their numbers, and D-37 is new.
     - The CI comes from the Phase 5 cluster bootstrap, with cluster key = `patient_key`, class-stratified, B 10 000, seed 1337, percentile. The count of undefined resamples is reported.
     - Patient-level metrics equal slide-level ones here (one slide per patient); state this.
   - `cv/summary.json`: `{variant, label, n_patients, n_slides, class_counts, n_institutions, metrics{<m>: {unit_values[15], mean, sd, repeat_means[3], sd_repeat_means, ci95, ci_method, ratio}}, pooled_oof{rep_r: {<m>: {value, ci95, ci_method, n, undefined_resamples}}}, best_epoch_distribution, stopped_early_count, epoch_seconds, test_access_count}`.
-- **D-21 Temperature (EVALUATION §3.6).**
+- **D-21:** **Temperature (EVALUATION §3.6).**
   - A single T minimises NLL over **all pooled OOF logits of the 3 repeats** (3 × n_dev). It uses Phase 5 `fit_temperature` over log T ∈ [−3, 3]. T per repeat is also reported.
   - "After" metrics are **cross-fitted**: within repeat r, fold k is scaled with a T fitted on the other 4 folds. The in-sample after-T values are also given, labelled "in-sample for T", which is comparable with 09 D-24.
   - `calibration/temperature.json`: `{method: "temperature", temperature, log_t, n_predictions, fitted_on: "pooled_oof_logits", repeats: 3, per_repeat_t, bounds, before{brier, ece_em5, ece_ew10, nll}, after_crossfit{…}, after_insample{…}, transfer_note: "T from CV fold models applied to the refit model (approximation)"}`.
   - `oof_reliability.json` holds per-bin count, mean confidence and accuracy, before and after.
   - Brier is the headline calibration number; ECE is secondary.
-- **D-22 Wording and the shortcut trigger.**
+- **D-22:** **Wording and the shortcut trigger.**
   - EVALUATION §3.8 wording applies: "no detectable difference at this sample size"; "better" is never used, because there is no comparison in this phase.
   - REPORT.md shows the expected AUC range 0.85–0.93 (DATASET §7.3, labelled E) as context only.
   - If the mean CV ROC-AUC is > 0.95, REPORT.md adds a "Shortcut review required" section (scanner and magnification × class tables, probes, strata). `register_model.py` then exits **8** unless `--shortcut-review-note "…"` is given; the note is stored in the card.
 
 ### F. Bias checks (BAS-03; DATASET §3.4)
-- **D-23 Acquisition metadata.**
+- **D-23:** **Acquisition metadata.**
   - `bias.load_acquisition_metadata(dataset, qc_csv: Path | None = None) -> dict[slide_id, dict]`, keyed by `slide_id` (the argument order Phase 16 calls with):
     - `site_id` comes through Phase 5's first-class accessor (CV-02), not from `extra`;
     - `mpp_x, mag_class, scanner_id, compression, scan_year` come from `slides_qc.csv` (06 D-43, the locked contract, joined on `slide_id`);
     - `mag_class` and `compression` also exist in the label CSV `extra` (06 D-28; `labels.py:183`). They are cross-checked, and a mismatch is a warning.
   - A missing value is `None` plus a reason. Values are never inferred from filenames.
   - `run_cv.py --preflight` checks that the columns exist. Joins are on `slide_id`, never on a barcode.
-- **D-24 Site probe (Howard-style).**
+- **D-24:** **Site probe (Howard-style).**
   - Features: each dev slide's 1024-d cache is mean-pooled (`FeatureCacheEntry.load_embeddings`, `feature_store.py:133-137`, torch-free).
   - Model: leave-one-patient-out. On the training part: z-score, then PCA-32, then multinomial L2 logistic regression predicting `site_id` (λ = 1/n_train, SciPy L-BFGS-B, no scikit-learn).
   - Reported: top-1 accuracy, balanced accuracy, chance (1/n_sites), the majority baseline, and a permutation p-value.
     - The p-value uses 200 site-label permutations with seed 1337.
     - `bias.py` runs the refits and delegates p = (1+#≥obs)/201 to Phase 5 `stats.monte_carlo_p_value(observed, null_values, alternative="greater")` (05 D-34, R-36).
   - Interpretation text: "site is identifiable from features; within-site class balance plus site-preserved folds mean this does not by itself inflate the LUAD/LUSC CV estimate".
-- **D-25 Scanner probe and confounder-only baselines.**
+- **D-25:** **Scanner probe and confounder-only baselines.**
   - The scanner probe uses the same method with `scanner_id`; levels with fewer than 2 slides become `other`.
   - `confounder_baselines.json` covers c ∈ {scanner_id, mag_class, compression, scan_year, site_id}:
     - a per-level LUSC rate is fitted on each unit's outer-train (Laplace 1/2), and scored on its outer val;
@@ -557,11 +557,11 @@ keep their numbers, and D-37 is new.
     - The assertion is **per fold**: AUC == 0.5 exactly, or undefined when a fold lacks a class.
     - The pooled value is reported but not asserted, because priors differ between folds when |LUAD − LUSC| ≤ 2.
   - Any AUC > 0.60 is flagged in REPORT.md. It is a flag, not a gate.
-- **D-26 Strata.**
+- **D-26:** **Strata.**
   - OOF metrics are stratified by `mag_class`, `compression`, `scanner_id`, `site_id` and `scan_year`: repeat 0 in REPORT.md, all repeats in the JSON.
   - Each stratum reports n and accuracy with a Wilson CI (Phase 5 `uncertainty`), and AUC only when both classes are present (else `None` plus a reason).
   - A single-level stratum, for example under a `40x_only` policy, is reported as such.
-- **D-27 Placement.**
+- **D-27:** **Placement.**
   - Torch-free modules, with a subprocess no-torch import test:
     - `src/ai/wsi_ai/evaluation/cv_analysis.py`: `load_oof`, `summarize_cv`, `pooled_oof_metrics`, `fit_and_crossfit_temperature`;
     - `src/ai/wsi_ai/evaluation/bias.py`: `load_acquisition_metadata`, `mean_pooled_features`, `site_probe`, `confounder_baselines`, `stratified_metrics`;
@@ -570,7 +570,7 @@ keep their numbers, and D-37 is new.
   - The CLI `experiments/analyze_cv.py --run DIR [--qc-csv PATH] [--summary-md PATH]` is idempotent and CPU-only, and is also called at the end of `run_cv.py`. It renders REPORT.md from JSON only.
 
 ### G. Refit, contract, model card, registration and app (BAS-04)
-- **D-28 Refit.**
+- **D-28:** **Refit.**
   - The core is `runner.run_refit(ctx: CVContext, split: CrossValidationSplit, *, model_id, learning_rate, seed=1337, calibration)`, a thin wrapper like `run_cv_unit`: the D-03(c) guard, then one Phase 5 `run_training(ctx, train_ids=split.refit.train, val_ids=split.refit.inner_val, eval_sets={"train": …, "inner_val": …}, …)`, and the `calibration` block goes into the contract.
   - The CLI is `experiments/refit_model.py --config PATH --cv-run DIR [--model-id ID] [--model-version 1.0.0] [--run-dir DIR]`.
     - `main(argv)` is importable.
@@ -584,13 +584,13 @@ keep their numbers, and D-37 is new.
   - **The tested checkpoint is the registered checkpoint (R-29).**
     - The registered output of this refit, identified by `(model_id, weights_sha256, contract_sha256)`, is the **V0 member of the Phase 16 frozen test set**.
     - Phase 9 references it (09 D-35/D-36 `source: "registered_phase7"`) and never refits V0. Phase 16 evaluates exactly this checkpoint.
-- **D-29 Contract 1.1 content.**
+- **D-29:** **Contract 1.1 content.**
   - `format_version "1.1"`, `architecture "abmil"`, `provenance "trained_on_labeled_data"`, and `weights_sha256` (set by `save_checkpoint`, `checkpoint.py:250`).
   - `encoders[0]` = resnet with preprocessing fingerprint `527fffca099d25b1` (R-06 pin). `encoder` equals `encoders[0]`, because `analysis_service.py:284-288` reads it.
   - `calibration = {method: "temperature", temperature, fitted_on: "pooled_oof_logits", n_predictions, repeats: 3, log_t_bounds, source_run_id, after_crossfit{brier, ece_em5, nll}, note}`. These are the 09 D-10 key names.
   - `training.cv = {cv_run_id, cv_split_sha256, test_set_sha256, eval_protocol_sha256, grouping: "site", n_folds: 5, n_repeats: 3, label: "model-selection estimate", summary{roc_auc, balanced_accuracy, accuracy, brier: {mean, sd, ci95, ci_method}}, lr_selection{pilot_run_id, learning_rate}}`. `cv_split_sha256` is provenance; `test_set_sha256` is the lock key Phase 16 checks (R-41).
   - `training.refit = {train_n, inner_val_n, best_epoch, stopped_early, seed}`.
-- **D-30 `model_card.json` (`model-card/1.0`).**
+- **D-30:** **`model_card.json` (`model-card/1.0`).**
   - Torch-free module `src/ai/wsi_ai/models/model_card.py`:
     - `build_model_card(contract, *, cv_summary, calibration, bias, cv_manifest, refit_manifest, task, shortcut_note=None) -> dict`;
     - `validate_model_card(card, *, contract=None) -> list[str]`;
@@ -624,7 +624,7 @@ keep their numbers, and D-37 is new.
   - `checkpoint.json` stays immutable.
     - Phase 16 replaces `model_card.json` atomically, **only if** the card's `weights_sha256` equals the evaluated checkpoint's (R-29).
     - Phase 9 extends the builder (encoders' licence notice, ablation block).
-- **D-31 `experiments/register_model.py`.**
+- **D-31:** **`experiments/register_model.py`.**
   - New flags: `--cv-run DIR`, `--refit-run DIR` (both inside `experiments_runs_dir()`), `--shortcut-review-note TEXT`.
   - `--models-dir` defaults via `wsi_ai.runtime.paths` (`WSI_MODELS_DIR` or `<repo>/data/models/checkpoints`); an explicit value, as in the tests, wins.
   - It builds and validates the card against the checkpoint's contract, writes it into the tmp copy (`:46-47`) before the rename (`:48`), and prints the card's held-out line.
@@ -633,7 +633,7 @@ keep their numbers, and D-37 is new.
     - new: 7 = a trained checkpoint without `--cv-run` / `--refit-run`, or an invalid card (errors listed; includes a weights-sha mismatch); 8 = shortcut review required;
     - it never uses 4, 5 or 6, which keep their D-05 meanings.
   - `--allow-synthetic` without runs still succeeds, writing a minimal SYNTHETIC-TESTED card. This keeps `test_experiment_scripts.py:88-117` green.
-- **D-32 Calibrated inference output and the model-confidence contract (R-30; no version bump).**
+- **D-32:** **Calibrated inference output and the model-confidence contract (R-30; no version bump).**
   - `Prediction.calibrated_probabilities(temperature) -> np.ndarray = softmax(logits / T)` in NumPy (`predictor.py:27-36`; the same name as 09 D-13).
   - In `run_slide_inference`, after `predict` (`pipeline.py:151`), `result.json` gains exactly two keys:
     - `calibration: {"method": "temperature", "temperature": T, "source": "checkpoint"} | null`;
@@ -645,7 +645,7 @@ keep their numbers, and D-37 is new.
     - It is the only way any consumer decides calibrated-ness: this phase's tests, the backend and the frontend mirror here, and Phases 9, 10, 12, 13 and 15.
   - `class_probabilities` (`:176`) stays the raw softmax. The argmax is unchanged, which is asserted.
   - `compute_inference_id` (`results.py:28-31`) and `INFERENCE_PIPELINE_VERSION` (`results.py:25`) are **untouched**. The single bump is Phase 9's (R-08), and registered model_ids are never overwritten, so no cached result can go stale.
-- **D-33 Backend (additive, torch-free, no new route or `WSI_*` key).**
+- **D-33:** **Backend (additive, torch-free, no new route or `WSI_*` key).**
   - `ModelInfo` (`schemas/analysis.py:60-72`) gains:
     - `variant: str | None`, `honesty_level: str | None`;
     - `held_out_test_status: Literal["not_yet_evaluated", "evaluated"] | None`;
@@ -656,7 +656,7 @@ keep their numbers, and D-37 is new.
     - The read may be cached by the mtimes of the card and `checkpoint.json`, because `analysis_status` (`:354`) is polled every second.
     - The raw card is never served.
   - `InferenceResult` (`:134-161`) gains `calibration: dict[str, Any] | None = None` and `calibrated_class_probabilities: dict[str, float] | None = None`, and no `calibrated` field. They pass through `_result_fields` (`:386-387`).
-- **D-34 AnalysisPanel (minimal; the Screening tab is Phase 10).**
+- **D-34:** **AnalysisPanel (minimal; the Screening tab is Phase 10).**
   - The TS `ModelInfo` (`api.ts:278-291`) and `InferenceResult` (`:333-361`) mirror the new fields.
   - `api.ts` adds `modelConfidence(result)`, which mirrors the Python rule: calibrated iff `calibrated_class_probabilities` is non-null.
   - In `PredictionView` (`AnalysisPanel.tsx:322-369`):
@@ -666,7 +666,7 @@ keep their numbers, and D-37 is new.
     - the scope line `analysis-scope-statement` is taken from `ModelInfo.scope_statement`.
   - Below the model select (`:244-255`), `analysis-model-card-line` reads "{honesty_level} · CV ROC-AUC {mean} (95 % CI {lo}–{hi}), model-selection estimate · " followed by `analysis-held-out-status` "Held-out test: not yet evaluated".
   - **Wording rule:** no severity, diagnosis or detection claims. The only allowed occurrence of "severity" is the "(not severity)" disclaimer in the heading. The vitest assertion checks exactly this: the rendered panel text, minus that disclaimer, matches no `/severity|diagnos|detect/i`. Strings stay English.
-- **D-35 Real verification (R-40 test isolation).**
+- **D-35:** **Real verification (R-40 test isolation).**
   - `src/backend/tests/test_phase7_real_tcga.py::test_real_v0_prediction_on_dev_slide` is skipped unless the registered model dir, the label CSV, `cohort_extractions_v1.json` and a D-04 slide with its pinned manifest and cache all exist.
   - It also skips, with the reason "GPU lease held by …", while `GpuLease.read_holder(gpu_lock_path())` reports a live holder. The test's own worker lease is on a tmp lock and would not exclude a real CLI; this matches Phase 8's `gpu_lease_free`.
   - `Settings` (keys as in `test_phase3_real_svs.py`):
@@ -684,7 +684,7 @@ keep their numbers, and D-37 is new.
     - `GET /api/models` shows `honesty_level == "TRAINED-ON-REAL"`, `held_out_test_status == "not_yet_evaluated"` and `calibration_method == "temperature"`;
     - `wsi_ai.privacy.scan_public_payload` finds no barcode, UUID or file name in `/api/slides`, the slide metadata, `/api/models` or the result. A failure there is a Phase 6 D-49 redaction defect, not something to work around.
   - Manual check: in the app, select the extraction whose id equals the pinned one. `list_patch_manifests` sorts newest first, so an app-made extraction could be the default. Then Run prediction and put a screenshot in the 07-03 SUMMARY.
-- **D-37 Confidence display formatter (R-44, XR-11; added 2026-09-29). 07-03 owns it.**
+- **D-37:** **Confidence display formatter (R-44, XR-11; added 2026-09-29). 07-03 owns it.**
   - **API** (stdlib only; in the torch-free `src/ai/wsi_ai/inference/results.py`, next to `model_confidence`):
     ```python
     def format_confidence_percent(value: float, lang: Literal["en", "vi"]) -> str
@@ -724,7 +724,7 @@ keep their numbers, and D-37 is new.
   - Why raw ICU is not used (measured 2026-09-29, Node 24.18 / ICU 78.3): ICU rounds the shortest round-trip decimal, so 0.6785 → 67.9% and 0.8755 → 87.6%. The exact-binary rule gives 67.8% / 87.5%. This matches the corrected R-44.
 
 ### H. Docs and ADRs
-- **D-36 Documentation.**
+- **D-36:** **Documentation.**
   - `experiments/README.md`: replace `:7-10`; add the TCGA runbook (prepare → protocol v1 → freeze split → pilot G → record v2 → CV → analyze → refit → register) and the dev-slide rule. Every command runs from the repo root, and paths come from `WSI_*` or the repo root (R-25).
   - `docs/TODO.md:108-111`: closed at L ("CV estimate; held-out test pending Phase 16").
   - `docs/DEV_GUIDE.md` (commands, the exit-code table), `docs/ARCHITECTURE.md` (modules, CLIs, artifacts, `model_confidence`, `format_confidence_percent` and the shared case file), `AGENTS.md` (status and test counts).
