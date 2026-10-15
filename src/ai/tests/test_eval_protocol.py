@@ -294,8 +294,9 @@ def test_record_pilot_g_writes_matching_shared_hparams_yaml(tmp_path):
 
     v2 = _load(protocol)
     shared = _load(out_yaml)
+    assert SHARED_HPARAMS_SCHEMA == "shared-hparams/1.0"
     assert shared == {
-        "schema": SHARED_HPARAMS_SCHEMA == "shared-hparams/1.0",
+        "schema": "shared-hparams/1.0",
         "learning_rate": v2["shared_hparams"]["learning_rate"],
         "selected_by": "pilot_g",
         "pilot_run_id": RUN_ID,
