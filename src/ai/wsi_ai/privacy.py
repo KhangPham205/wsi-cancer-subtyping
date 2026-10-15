@@ -13,7 +13,13 @@ Design notes
 ------------
 * There is deliberately no bare "contains ``/``" rule: ``LUAD/LUSC``, ``1/2``,
   ``and/or`` and the app-relative route ``/api/slides/slide_<hex>/slide.dzi`` are
-  all legitimate in public text.  :data:`PATH_LIKE` is anchored instead.
+  all legitimate in public text.  :data:`PATH_LIKE` is anchored instead: every alternative
+  needs a token boundary (start of text, whitespace, a quote, or one of ``( = , ; : [ { < > |``
+  and the backtick) so ``label:/abs/path`` and ``[/abs/path]`` are caught, and the repo-root
+  alternatives also fire after a path separator (``../../data/raw``, ``foo/data/x``).
+* The walker is fail-closed (06-REVIEW WR-03): it inspects every Mapping, list, tuple, set,
+  frozenset and bytes value it is handed and raises :class:`TypeError` for any other non-scalar
+  type, because reporting "clean" for data that was never inspected is false assurance.
 * Barcodes and UUIDs use ASCII alphanumeric lookarounds rather than ``\\b``:
   ``\\b`` does not fire after ``_``, so ``slide_TCGA-..`` would slip through
   (RESEARCH C4).
@@ -36,8 +42,9 @@ Committed JSON cites a git-ignored artifact only through :func:`artifact_ref`, n
 
 from __future__ import annotations
 
+import numbers
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping, Set
 from dataclasses import dataclass
 
 # --------------------------------------------------------------------------- patterns
@@ -62,15 +69,28 @@ URL_OR_DOI = re.compile(r"https?://\S+|doi:\s*10\.\d{4,9}/\S+", re.IGNORECASE)
 
 _SEG = r"[A-Za-z0-9._~@%+-]+"
 
-#: Anchored filesystem-path detector (no bare "contains /" rule).  ``B`` is a token
-#: boundary: start of text, or a preceding whitespace / quote / ``(`` / ``=`` / ``,`` / ``;``.
+#: Token boundary for :data:`PATH_LIKE`: start of text, or a preceding whitespace / quote / ``(`` /
+#: ``=`` / ``,`` / ``;`` / ``:`` / ``[`` / ``{`` / ``<`` / ``>`` / ``|`` / backtick.
+_B = r"""(?:^|(?<=[\s"'(=,;:\[{<>|`]))"""
+#: Boundary that also accepts a path separator (repo-root segments inside a longer path).
+_BS = r"""(?:^|(?<=[\s"'(=,;:\[{<>|`/\\]))"""
+
+#: Anchored filesystem-path detector (no bare "contains /" rule).  Alternatives, in order: absolute
+#: POSIX root (>= 2 segments, never ``/api/``), Windows drive, UNC share, ``~``/``~user`` home,
+#: ``$HOME/`` and ``%VAR%`` forms, ``file://``, ``./`` and ``../`` relative paths, a repo-root
+#: segment (``data/``, ``tcga_nsclc/``, ``experiments/runs/``) after any boundary or separator,
+#: and slide / table / tensor file names.  Names and flags are an additive contract (Phase 13).
 PATH_LIKE = re.compile(
     rf"""
-    (?:^|(?<=[\s"'(=,;]))/(?!api/){_SEG}(?:/{_SEG})+           # absolute POSIX root, >= 2 segments
+    {_B}/(?!api/){_SEG}(?:/{_SEG})+                              # absolute POSIX root, >= 2 segments
   | (?<![A-Za-z0-9])[A-Za-z]:[\\/]                               # Windows drive root (not the s:/ of https://)
-  | (?:^|(?<=[\s"'(=,;]))\\\\[^\s\\/]+\\                         # UNC share (a comment must not end in a backslash)
-  | (?:^|(?<=[\s"'(=,;]))~/                                      # home
-  | (?:^|(?<=[\s"'(=,;]))(?:data|tcga_nsclc)/                    # repo data roots
+  | {_B}\\\\[^\s\\/]+\\                                       # UNC share (a comment must not end in a backslash)
+  | {_B}~(?:[A-Za-z_][A-Za-z0-9._-]*)?/                          # home, ~user (not the ~3/4 of prose)
+  | (?<![A-Za-z0-9])file://                                      # file URL
+  | (?<![A-Za-z0-9])\$HOME/                                      # $HOME form
+  | (?<![A-Za-z0-9])%\w+%[\\/]                                    # %VAR%\\ or %VAR%/ form
+  | {_BS}\.{{1,2}}/{_SEG}                                        # ./x and ../x relative paths
+  | {_BS}(?:data|tcga_nsclc|experiments/runs)/                   # repo roots, also after a path separator
   | [A-Za-z0-9._~@%+-]\.(?:svs|csv|h5|pt|safetensors)(?![A-Za-z0-9])  # slide / table / tensor file names
     """,
     re.IGNORECASE | re.VERBOSE,
@@ -145,16 +165,29 @@ def _scan_string(text: str, field: str | None, url_fields: frozenset[str], forbi
     return kinds
 
 
+def _is_scalar(node: object) -> bool:
+    """Values that cannot carry text: None, bool, numbers (incl. numpy scalars) and 0-d numpy scalars."""
+    if node is None or isinstance(node, (bool, numbers.Number)):
+        return True
+    # numpy.bool_ is not a registered Number; recognise numpy scalars without importing numpy.
+    return type(node).__module__ == "numpy" and getattr(node, "shape", None) == ()
+
+
 def _walk_payload(
     obj: object,
     kinds_of: Callable[[str, str | None], list[str]],
-    mapping_kinds: Callable[[dict], list[str]] | None = None,
+    mapping_kinds: Callable[[Mapping], list[str]] | None = None,
 ) -> list[PrivacyFinding]:
     """Shared walker: strings go through ``kinds_of(text, field)``, mappings through ``mapping_kinds``.
 
     Both profiles use it, so a pointer means the same thing in either (a key that itself
     leaks is rendered as ``*key<n>``, its 0-based position).  The result is de-duplicated
     and sorted.
+
+    Fail-closed (06-REVIEW WR-03): every Mapping, list, tuple, set, frozenset, str and
+    bytes/bytearray is inspected (bytes are decoded as UTF-8 with ``errors="replace"``);
+    None, bool and numbers are skipped; any other type raises :class:`TypeError` naming the
+    type, never a clean result for data that was not looked at.
     """
     found: set[tuple[str, str]] = set()
 
@@ -162,22 +195,43 @@ def _walk_payload(
         if isinstance(node, str):
             for kind in kinds_of(node, field):
                 found.add((pointer, kind))
-        elif isinstance(node, dict):
+        elif isinstance(node, (bytes, bytearray)):
+            for kind in kinds_of(bytes(node).decode("utf-8", errors="replace"), field):
+                found.add((pointer, kind))
+        elif isinstance(node, Mapping):
             if mapping_kinds is not None:
                 for kind in mapping_kinds(node):
                     found.add((pointer, kind))
             for position, (key, value) in enumerate(node.items()):
-                token = _pointer_token(key)
-                if isinstance(key, str):
-                    key_kinds = kinds_of(key, None)
-                    if key_kinds:
-                        token = f"*key{position}"
-                        for kind in key_kinds:
-                            found.add((f"{pointer}/{token}", kind))
-                walk(value, f"{pointer}/{token}", key if isinstance(key, str) else None)
+                walk(value, f"{pointer}/{_key_token(key, position, pointer)}", key if isinstance(key, str) else None)
         elif isinstance(node, (list, tuple)):
             for index, value in enumerate(node):
                 walk(value, f"{pointer}/{index}", field)
+        elif isinstance(node, Set):
+            for index, value in enumerate(sorted(node, key=repr)):
+                walk(value, f"{pointer}/{index}", field)
+        elif _is_scalar(node):
+            return
+        else:
+            raise TypeError(f"unscannable payload type {type(node).__name__}")
+
+    def _key_token(key: object, position: int, pointer: str) -> str:
+        """Scan a mapping key and return its pointer token (``*key<n>`` when the key leaks or is opaque)."""
+        if isinstance(key, (str, bytes, bytearray)):
+            text = key if isinstance(key, str) else bytes(key).decode("utf-8", errors="replace")
+            key_kinds = kinds_of(text, None)
+            if key_kinds:
+                token = f"*key{position}"
+                for kind in key_kinds:
+                    found.add((f"{pointer}/{token}", kind))
+                return token
+            return _pointer_token(text)
+        if _is_scalar(key):
+            return _pointer_token(key)
+        # A tuple / frozenset / other hashable key: inspect it (TypeError if unscannable); never print it.
+        token = f"*key{position}"
+        walk(key, f"{pointer}/{token}", None)
+        return token
 
     walk(obj, "", None)
     return [PrivacyFinding(pointer, kind) for pointer, kind in sorted(found)]
@@ -191,7 +245,8 @@ def scan_public_payload(
 ) -> list[PrivacyFinding]:
     """Scan a JSON-like payload for identifier leaks.
 
-    Walks dicts (keys *and* values), lists and tuples; other scalars are ignored.
+    Walks mappings (keys *and* values), lists, tuples, sets and frozensets, decodes bytes, and skips
+    None / bool / numbers; any other type raises :class:`TypeError` (fail-closed, WR-03).
     URLs and DOIs are allowed only in a value whose nearest enclosing key is in
     ``url_fields``; elsewhere they are ``URL_OUTSIDE_ALLOWED_FIELD``.
     ``INTERNAL_ID`` is reported only with ``forbid_internal_ids=True``.
@@ -258,7 +313,7 @@ def _committed_string_kinds(text: str, field: str | None) -> list[str]:
     return kinds
 
 
-def _committed_mapping_kinds(mapping: dict) -> list[str]:
+def _committed_mapping_kinds(mapping: Mapping) -> list[str]:
     if "artifact" not in mapping:
         return []
     well_formed = (

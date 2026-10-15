@@ -7,12 +7,14 @@ core identifiers and differ on the edges.  ``SAMPLES`` below IS the recorded dif
 
 * both flag: TCGA barcodes, GDC UUIDs, ``slide_/ext_/feat_/inf_/job_`` ids, absolute POSIX /
   Windows / UNC / ``~/`` paths, ``data/`` and ``tcga_nsclc/`` roots, ``.svs/.csv/.h5/.pt/.safetensors``
-  tokens and bare ``http(s)://`` URLs (privacy reports the URL as ``URL_OUTSIDE_ALLOWED_FIELD``
-  because committed JSON has no ``url_fields``);
-* spikelib only: ``file://`` URLs, the ``.part/.tif/.tiff`` tokens, and the host and user name of
-  the machine (whole tokens, at least 4 characters);
-* privacy only: ``pat_<16 hex>`` patient keys, ``experiments/runs/`` paths and a malformed
-  ``{"artifact", "sha256"}`` reference.
+  tokens, ``file://`` URLs (privacy since 07-05) and bare ``http(s)://`` URLs (privacy reports the
+  URL as ``URL_OUTSIDE_ALLOWED_FIELD`` because committed JSON has no ``url_fields``);
+* spikelib only: the ``.part/.tif/.tiff`` tokens, and the host and user name of the machine (whole
+  tokens, at least 4 characters);
+* privacy only: ``pat_<16 hex>`` patient keys, ``experiments/runs/`` paths, a malformed
+  ``{"artifact", "sha256"}`` reference and, since 07-05 (06-REVIEW WR-02), the path shapes spikelib's
+  anchored-at-start patterns miss: ``../`` and ``./`` relative paths, a ``data/`` root inside a longer
+  path, ``label:/abs`` and ``[/abs]`` forms, ``~user/``, ``$HOME/`` and ``%VAR%\\`` homes.
 
 The table is copied into the 06-20 ADR and ``docs/TODO.md``.  Phase 18 may point spikelib at
 ``wsi_ai.privacy`` (deferred, 06-CONTEXT).  Until then a drift in either scanner fails here
@@ -52,6 +54,11 @@ SAMPLES: list[tuple[str, object, bool, bool]] = [
     ("unc_share", "\\\\host\\share", True, True),
     ("home_relative", "~/x", True, True),
     ("data_root", "data/raw/x", True, True),
+    ("file_url", "file:///tmp/x", True, True),
+    ("tcga_root_inside_path", "a/tcga_nsclc/slides/x", True, True),
+    ("label_then_home_path", "path:/home/u/secret/x", True, True),
+    ("bracketed_home_path", "[/home/u/x/y]", True, True),
+    ("file_url_home", "file:///home/u/a/b", True, True),
     ("tcga_root", "tcga_nsclc/slides", True, True),
     ("svs_name", "x.svs", True, True),
     ("csv_name", "x.csv", True, True),
@@ -60,7 +67,6 @@ SAMPLES: list[tuple[str, object, bool, bool]] = [
     ("safetensors_name", "x.safetensors", True, True),
     ("bare_url", "https://example.org", True, True),
     # ---- spikelib only
-    ("file_url", "file:///tmp/x", True, False),
     ("part_token", "x.part", True, False),
     ("tif_token", "x.tif", True, False),
     ("tiff_token", "x.tiff", True, False),
@@ -68,6 +74,14 @@ SAMPLES: list[tuple[str, object, bool, bool]] = [
     ("patient_key", f"pat_{HEX16}", False, True),
     ("runs_path", "experiments/runs/r1/x.json", False, True),
     ("malformed_artifact_ref", {"artifact": "x.json", "sha256": "0"}, False, True),
+    ("relative_parent_data", "../../data/raw/x", False, True),
+    ("relative_cwd_data", "./data/x", False, True),
+    ("data_root_inside_path", "foo/data/raw/x", False, True),
+    ("angle_root_data", "<root>/data/raw", False, True),
+    ("label_then_system_path", "error:/var/log/a", False, True),
+    ("tilde_user_home", "~user/x/y", False, True),
+    ("dollar_home", "$HOME/x/y", False, True),
+    ("percent_var_home", "%USERPROFILE%\\x", False, True),
     # ---- clean for both
     ("project_ids", "LUAD/LUSC", False, False),
     ("tcga_project", "TCGA-LUAD", False, False),
@@ -116,5 +130,19 @@ def test_documented_difference_sets() -> None:
     privacy_only = {s[0] for s in SAMPLES if s[3] and not s[2]}
     # The shared core: every identifier class the committed profile exists to stop.
     assert {"barcode", "gdc_uuid", "slide_id", "posix_home", "windows_slash", "unc_share", "data_root", "svs_name"} <= both
-    assert {"file_url", "part_token", "tif_token", "tiff_token"} <= spikelib_only
-    assert privacy_only == {"patient_key", "runs_path", "malformed_artifact_ref"}
+    assert {"file_url", "tcga_root_inside_path", "label_then_home_path", "bracketed_home_path"} <= both
+    assert {"part_token", "tif_token", "tiff_token"} <= spikelib_only
+    assert "file_url" not in spikelib_only
+    assert privacy_only == {
+        "patient_key",
+        "runs_path",
+        "malformed_artifact_ref",
+        "relative_parent_data",
+        "relative_cwd_data",
+        "data_root_inside_path",
+        "angle_root_data",
+        "label_then_system_path",
+        "tilde_user_home",
+        "dollar_home",
+        "percent_var_home",
+    }
