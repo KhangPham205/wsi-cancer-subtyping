@@ -7,7 +7,9 @@ run manifest.
 
 Exit codes (one table for every Phase 5-9 and 16 CLI, 07 D-05): 0 ok, 1 an item failed (a diverged unit),
 2 usage / config / protocol / preflight, 3 integrity (sha or amendment mismatch, leakage, refusal to
-overwrite), 4 test access refused or a test id leaked, 5 ``gpu_busy``, 6 missing or non-pinned features.
+overwrite), 4 test access refused or a test id leaked (a CV run that recorded a held-out access is refused
+as complete, 07-27 CR-01), 5 ``gpu_busy``, 6 missing or non-pinned features, 9 ``refit_uninformative`` (the
+refit's chance-level guard refused the checkpoint; raised by ``refit_model.py``, 07-28).
 Messages and payloads carry counts, reason codes and set names, never slide ids or patient ids.
 """
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -29,11 +32,13 @@ import yaml
 from wsi_ai.datasets.cohort_batch import COHORT_EXTRACTIONS_SCHEMA, is_real_cohort
 from wsi_ai.evaluation.protocol import (
     ProtocolError,
-    check_amendment,
+    check_protocol_chain,
     check_shared_hparams,
     check_training_defaults,
     load_protocol,
+    protocol_refit_block,
 )
+from wsi_ai.evaluation.refit_rule import validate_refit_block
 from wsi_ai.evaluation.run_manifest import (
     RunManifestError,
     load_run_manifest,
@@ -88,6 +93,7 @@ EXIT_INTEGRITY = 3
 EXIT_TEST_REFUSED = 4
 EXIT_GPU_BUSY = GPU_BUSY_EXIT_CODE
 EXIT_MISSING_FEATURES = 6
+EXIT_REFIT_UNINFORMATIVE = 9  # 07 D-05: the refit guard refused an uninformative checkpoint (refit_model.py, 07-28)
 
 TEST_POLICIES = ("locked",)
 PROVENANCES = (PROVENANCE_TRAINED, PROVENANCE_SYNTHETIC)
@@ -103,6 +109,7 @@ _ERROR_NAMES = {
     EXIT_TEST_REFUSED: "test_access_refused",
     EXIT_GPU_BUSY: "gpu_busy",
     EXIT_MISSING_FEATURES: "missing_features",
+    EXIT_REFIT_UNINFORMATIVE: "refit_uninformative",
 }
 _REQUIRED_KEYS = (
     "run_kind", "variant", "architecture", "provenance", "test_policy", "task_config", "eval_protocol",
@@ -691,38 +698,94 @@ def verify_cv_mapping(
     return config
 
 
+@dataclass(frozen=True)
+class ChainCopies:
+    """The byte copies that prove the amendment chain: the pilot run's v1 and, for v3, the CV run's v2."""
+
+    record: dict[str, Any]  # amendments[0], the pilot-G record
+    v1: Mapping[str, Any]
+    v2: Mapping[str, Any] | None  # the CV run's copy, only for a v3 protocol
+
+
+def _read_copy(run_ref: Any, *, what: str, expected_sha: Any) -> Mapping[str, Any]:
+    """A run directory's ``eval_protocol.yaml`` copy: unavailable exits 2, a sha or content problem exits 3."""
+    try:
+        run_dir = resolve_run_dir(str(run_ref))
+        raw = (run_dir / "eval_protocol.yaml").read_bytes()
+    except (PathConfigError, OSError):
+        raise CliError(EXIT_CONFIG, f"The {what} of the amendment is not available (eval_protocol.yaml copy).") from None
+    if hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise CliError(EXIT_INTEGRITY, f"The {what}'s protocol copy does not match the amendment's from_sha256.")
+    try:
+        loaded = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        raise CliError(EXIT_INTEGRITY, f"The {what}'s protocol copy is not valid YAML.") from None
+    if not isinstance(loaded, Mapping):
+        raise CliError(EXIT_INTEGRITY, f"The {what}'s protocol copy is not a mapping.")
+    return loaded
+
+
+def load_chain_copies(protocol: Mapping[str, Any]) -> ChainCopies:
+    """Resolve and byte-check the run copies the amendment chain of ``protocol`` stands on (D-12, R-25).
+
+    Version 2: the pilot run's copy of v1 (``amendments[0].pilot_run_id``, sha == ``from_sha256``). Version 3:
+    additionally the CV run's copy of v2 (``amendments[1].cv_run_id``, sha == ``amendments[1].from_sha256``).
+    A run directory or copy that is not available exits 2; a sha or YAML problem exits 3. Both run ids go
+    through :func:`resolve_run_dir`, so each must be a direct child of the experiments runs dir.
+    """
+    version = protocol.get("protocol_version")
+    amendments = protocol.get("amendments")
+    record = amendments[0] if isinstance(amendments, list) and amendments else None
+    if not isinstance(record, Mapping):
+        raise CliError(EXIT_CONFIG, "The protocol carries no amendment record.")
+    if version not in (2, 3) or isinstance(version, bool):
+        raise CliError(EXIT_CONFIG, "Only an amended protocol v2 or v3 has an amendment chain to verify.")
+    v1 = _read_copy(record.get("pilot_run_id"), what="pilot run", expected_sha=record.get("from_sha256"))
+    v2 = None
+    if version == 3:
+        refit_record = amendments[1] if len(amendments) > 1 else None
+        if not isinstance(refit_record, Mapping):
+            raise CliError(EXIT_CONFIG, "The protocol v3 carries no refit-rule amendment record.")
+        v2 = _read_copy(
+            refit_record.get("cv_run_id"), what="CV run", expected_sha=refit_record.get("from_sha256")
+        )
+    return ChainCopies(record=dict(record), v1=v1, v2=v2)
+
+
 def verify_amendment(
     protocol: Mapping[str, Any], *, split_sha256: str | None = None, test_set_sha256: str | None = None
 ) -> dict[str, Any]:
-    """Check v2 against the pilot run's byte copy of v1 (``check_amendment``) and the amendment record (exit 2/3).
+    """Check the amendment chain of ``protocol`` against the run byte copies (exit 2/3); returns the pilot-G record.
 
-    ``split_sha256`` / ``test_set_sha256`` (when given) must equal the values the amendment recorded.
+    v2: ``check_amendment`` against the pilot run's copy of v1. v3 (07-27): additionally the CV run's byte copy
+    of v2 named by ``amendments[1].cv_run_id`` (sha == ``amendments[1].from_sha256``) and the whole chain
+    through :func:`check_protocol_chain`. ``split_sha256`` / ``test_set_sha256`` (when given) must equal the
+    values the pilot-G amendment recorded.
     """
-    amendments = protocol.get("amendments")
-    record = amendments[-1] if isinstance(amendments, list) and amendments else None
-    if not isinstance(record, Mapping):
-        raise CliError(EXIT_CONFIG, "The protocol carries no amendment record.")
-    try:
-        pilot_dir = resolve_run_dir(str(record.get("pilot_run_id")))
-        v1_bytes = (pilot_dir / "eval_protocol.yaml").read_bytes()
-    except (PathConfigError, OSError):
-        raise CliError(EXIT_CONFIG, "The pilot run of the amendment is not available (eval_protocol.yaml copy).") from None
-    if hashlib.sha256(v1_bytes).hexdigest() != record.get("from_sha256"):
-        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy does not match the amendment's from_sha256.")
-    try:
-        v1 = yaml.safe_load(v1_bytes)
-    except yaml.YAMLError:
-        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy is not valid YAML.") from None
-    if not isinstance(v1, Mapping):
-        raise CliError(EXIT_INTEGRITY, "The pilot run's protocol copy is not a mapping.")
-    problems = check_amendment(v1, protocol)
+    copies = load_chain_copies(protocol)
+    problems = check_protocol_chain(protocol, v1=copies.v1, v2=copies.v2)
     if problems:
         raise CliError(EXIT_INTEGRITY, "amendment check failed: " + "; ".join(problems))
+    record = copies.record
     if split_sha256 is not None and record.get("cv_split_sha256") != split_sha256:
         raise CliError(EXIT_INTEGRITY, "The amendment was recorded for another frozen split file.")
     if test_set_sha256 is not None and record.get("test_set_sha256") != test_set_sha256:
         raise CliError(EXIT_INTEGRITY, "The amendment was recorded for another held-out set.")
     return dict(record)
+
+
+def verify_refit_block(protocol: Mapping[str, Any], *, real: bool) -> dict[str, Any] | None:
+    """The v3 ``cv.refit`` block (None for v1/v2); a real cohort needs exactly the canonical block (exit 3).
+
+    A synthetic cohort accepts any structurally valid block (null guard thresholds disable a check), which is
+    the escape the synthetic fixtures use.
+    """
+    block = protocol_refit_block(protocol)
+    if protocol.get("protocol_version") == 3 or block is not None:
+        problems = validate_refit_block(block, canonical=real)
+        if problems:
+            raise CliError(EXIT_INTEGRITY, "The protocol cv.refit block is not valid: " + "; ".join(problems))
+    return block
 
 
 def recipe_problems(inputs: CVInputs) -> list[str]:
@@ -746,9 +809,11 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
 
     ``pilot_g``: unamended v1 with ``shared_hparams.learning_rate`` null, the split pin set, the split frozen
     under exactly this protocol file, matching training-defaults sha.
-    ``cv`` / ``refit``: protocol v2 with a passing amendment check against the pilot run's copy (and the
-    split and held-out shas the amendment recorded), matching training-defaults sha, a shared-hparams file
-    consistent with v2.
+    ``cv`` / ``refit``: protocol v2 or v3 with a passing amendment check against the pilot run's copy (and the
+    split and held-out shas the amendment recorded) and, for v3, the CV run's copy of v2 and the whole chain
+    v1 -> v2 -> v3; matching training-defaults sha, a shared-hparams file consistent with the protocol. A real
+    cohort's v3 ``cv.refit`` must equal the canonical block (exit 3). The refusal of a v2 refit is
+    ``refit_model.py``'s (07-28): this check returns ``refit_rule`` (the v3 block, ``None`` under v2) for it.
     Real cohorts additionally need the paper recipe unchanged and the protocol, the config (and, for cv/refit,
     the shared-hparams file) tracked by git and clean; synthetic runs skip only the git checks and the recipe check.
     Returns the facts a preflight prints.
@@ -761,6 +826,7 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         raise CliError(EXIT_INTEGRITY, "The protocol was frozen for another task.")
     shared = protocol.get("shared_hparams") if isinstance(protocol.get("shared_hparams"), Mapping) else {}
     extra = inputs.split_mapping.get("extra") if isinstance(inputs.split_mapping.get("extra"), dict) else {}
+    refit_rule: dict[str, Any] | None = None
     if mode == "pilot_g":
         if version != 1 or protocol["amendments"]:
             raise CliError(EXIT_CONFIG, "Pilot G needs the unamended protocol v1.")
@@ -772,9 +838,10 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         if extra.get("eval_protocol_sha256") != inputs.protocol_sha256:
             raise CliError(EXIT_INTEGRITY, "The frozen split was not built under this protocol file.")
     else:
-        if version != 2 or not protocol["amendments"]:
+        if version not in (2, 3) or not protocol["amendments"]:
             raise CliError(
-                EXIT_CONFIG, f"A {mode} run needs the amended protocol v2 (found version {version}); run pilot G first."
+                EXIT_CONFIG,
+                f"A {mode} run needs the amended protocol v2 or v3 (found version {version}); run pilot G first.",
             )
         record = verify_amendment(
             protocol, split_sha256=inputs.split_sha256, test_set_sha256=inputs.split.test_set_sha256
@@ -787,6 +854,7 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         problems = check_shared_hparams(protocol, inputs.shared_path, protocol_sha256=inputs.protocol_sha256)
         if problems:
             raise CliError(EXIT_INTEGRITY, "shared hparams: " + "; ".join(problems))
+        refit_rule = verify_refit_block(protocol, real=inputs.real)
     verify_cv_mapping(protocol, real=inputs.real, split_config=inputs.split.config)
     if inputs.real:
         diverged = recipe_problems(inputs)
@@ -804,6 +872,7 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         "protocol_sha256": inputs.protocol_sha256,
         "training_defaults_sha256": protocol.get("training_defaults_sha256"),
         "learning_rate": shared.get("learning_rate"),
+        "refit_rule": refit_rule,
     }
 
 
@@ -847,7 +916,8 @@ class Report:
 
 def check_protocol(cfg: Mapping[str, Any], cfg_path: Path | str) -> Report:
     """``--check-protocol``: validate the frozen protocol, its training-defaults pin, the ``cv`` mapping and,
-    for v2, the amendment and the shared-hparams file. Needs neither the label table nor the split bytes."""
+    for v2 and v3, the amendment chain, the v3 refit rule and the shared-hparams file. Needs neither the label
+    table nor the split bytes."""
     report = Report()
     cfg_path = Path(cfg_path)
     protocol_path = resolve_ref(cfg_path, cfg["eval_protocol"])
@@ -898,7 +968,23 @@ def check_protocol(cfg: Mapping[str, Any], cfg_path: Path | str) -> Report:
             except (KeyError, TypeError, ValueError):
                 test_sha = None
         verify_amendment(protocol, split_sha256=split_sha, test_set_sha256=test_sha)
+        if version == 3:
+            return "protocol v3: chain v1 -> v2 -> v3 verified (pilot run copy, CV run copy)"
         return f"protocol v{version}: only shared_hparams changed against the pilot run's copy"
+
+    def refit_rule() -> str:
+        try:
+            real = is_real_cohort(load_task_config(resolve_ref(cfg_path, cfg["task_config"])))
+        except (TaskConfigError, OSError):
+            raise CliError(EXIT_CONFIG, "The task config cannot be read to decide the cohort kind.") from None
+        block = verify_refit_block(protocol, real=real)
+        guard = block["guard"]
+        thresholds = ", ".join(f"{key} {guard[key]}" for key in sorted(guard))
+        return (
+            f"rule {block['rule']}; E = {block['median']} median of the CV-unit best epochs ({block['epochs_from']}); "
+            f"weights {block['weights']}; lr_scheduler {block['lr_scheduler']}; early_stopping {block['early_stopping']}; "
+            f"guard {thresholds}" + ("; equals the canonical block" if real else "; synthetic block allowed")
+        )
 
     def shared() -> str:
         if not shared_path.is_file():
@@ -909,6 +995,8 @@ def check_protocol(cfg: Mapping[str, Any], cfg_path: Path | str) -> Report:
         return "consistent with the protocol"
 
     report.run("amendment", amendment)
+    if version == 3:
+        report.run("refit_rule", refit_rule)
     report.run("shared_hparams", shared)
     return report
 
@@ -1099,6 +1187,57 @@ def load_completed_cv_run(run_dir: Path) -> CompletedCVRun:
         run_dir=run_dir, manifest=manifest, summary=summary, temperature=temperature, bias=bias,
         protocol=protocol, protocol_sha256=protocol_sha,
     )
+
+
+def cv_best_epochs(cv_run: CompletedCVRun) -> list[int]:
+    """The ``best_epoch`` of every completed unit of a CV run, as integers (07-27; GAP-1, D-12).
+
+    Reads ``cv/fold_{fold}_rep_{repeat}/report.json`` of every ``units.completed`` entry (one per unit, the count
+    must equal ``units.total``; each ``best_epoch`` an ``int`` >= 1, a bool refused). When ``cv/summary.json``
+    carries ``best_epoch_distribution.values`` the multiset must equal the unit epochs: the summary stores them
+    as floats (``40.0``), so each is compared as ``int(v)`` after checking ``v == int(v)``; a non-integral value
+    is refused. Any problem exits 3; no completed unit exits 2. There is never a default list: this is the
+    input of ``refit_rule.refit_epochs``.
+    """
+    units = cv_run.manifest.get("units")
+    completed = units.get("completed") if isinstance(units, Mapping) else None
+    total = units.get("total") if isinstance(units, Mapping) else None
+    if not isinstance(completed, list) or not completed:
+        raise CliError(EXIT_CONFIG, "The CV run has no completed unit; there is no default best-epoch list.")
+    if not isinstance(total, int) or isinstance(total, bool) or len(completed) != total:
+        raise CliError(EXIT_INTEGRITY, f"The CV run completed {len(completed)} of {total} units; every unit is needed.")
+    seen: set[tuple[int, int]] = set()
+    epochs: list[int] = []
+    for entry in completed:
+        repeat = entry.get("repeat") if isinstance(entry, Mapping) else None
+        fold = entry.get("fold") if isinstance(entry, Mapping) else None
+        if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in (repeat, fold)):
+            raise CliError(EXIT_INTEGRITY, "A completed unit of the manifest lacks an integer repeat and fold.")
+        if (repeat, fold) in seen:
+            raise CliError(EXIT_INTEGRITY, "The manifest lists a unit twice.")
+        seen.add((repeat, fold))
+        report_path = Path(cv_run.run_dir) / "cv" / f"fold_{fold}_rep_{repeat}" / "report.json"
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise CliError(EXIT_INTEGRITY, f"The report of unit repeat {repeat} fold {fold} is missing or not valid JSON.") from None
+        best = report.get("best_epoch") if isinstance(report, dict) else None
+        if not isinstance(best, int) or isinstance(best, bool) or best < 1:
+            raise CliError(EXIT_INTEGRITY, f"The best_epoch of unit repeat {repeat} fold {fold} is not an integer >= 1.")
+        epochs.append(best)
+    distribution = cv_run.summary.get("best_epoch_distribution") if isinstance(cv_run.summary, Mapping) else None
+    values = distribution.get("values") if isinstance(distribution, Mapping) else None
+    if values is not None:
+        if not isinstance(values, list):
+            raise CliError(EXIT_INTEGRITY, "cv/summary.json best_epoch_distribution.values must be a list.")
+        as_int: list[int] = []
+        for v in values:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v != int(v):
+                raise CliError(EXIT_INTEGRITY, "cv/summary.json best_epoch_distribution.values holds a non-integral epoch.")
+            as_int.append(int(v))
+        if sorted(as_int) != sorted(epochs):
+            raise CliError(EXIT_INTEGRITY, "The unit best epochs differ from cv/summary.json best_epoch_distribution.values.")
+    return epochs
 
 
 def load_run_task(manifest: Mapping[str, Any], run_dir: Path) -> TaskConfig:

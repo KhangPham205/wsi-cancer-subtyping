@@ -14,6 +14,9 @@ Helpers
 ``build_freeze_inputs``    task + dataset + frozen protocol + registry in one namespace.
 ``run_cv_world``           the 8-site D-17 cohort with pinned resnet-style caches for the ``run_cv`` suites.
 ``make_v2_protocol``       the pilot-G amendment of a frozen world (07-13): fake pilot run dir, v2 protocol, shared hparams.
+``make_v3_protocol``       the refit-rule amendment of a v2 world (07-27): v3 protocol through ``record_refit_rule``.
+``synthetic_refit_block``  the canonical ``cv.refit`` block with another guard (SYNTHETIC fixtures only);
+                           ``PERMISSIVE_GUARD`` disables every check, ``IMPOSSIBLE_GUARD`` no refit can pass.
 ``write_v0_config``        a SYNTHETIC-TESTED V0 CV config (cpu, lease off, few epochs) for ``experiments/run_cv.py``.
 
 Tests that use a registry or caches pass ``tmp_path``: the autouse isolation fixture points
@@ -35,6 +38,7 @@ from typing import Any
 
 import yaml
 from wsi_ai.datasets.cohort_batch import write_cohort_extractions
+from wsi_ai.evaluation.refit_rule import canonical_refit_block
 from wsi_ai.slide_identity import compute_slide_id
 from wsi_ai.tasks.labels import LabeledDataset, load_labeled_dataset
 from wsi_ai.tasks.task_config import TaskConfig, load_task_config
@@ -446,6 +450,51 @@ def make_v2_protocol(world: SimpleNamespace, *, lr: float = 1e-4) -> SimpleNames
     return SimpleNamespace(
         path=world.protocol_path, shared_path=shared_path, pilot_dir=pilot_dir, v1_bytes=v1_bytes, v1_sha=v1_sha,
         v2_sha=protocol_file_sha256(world.protocol_path), split_sha=split_sha, summary=summary,
+    )
+
+
+#: Guard with every check disabled (null thresholds, inner-val ROC-AUC not required): the 07-25 synthetic escape,
+#: so a few-epoch SYNTHETIC refit always passes. Never valid for a real cohort (canonical block only).
+PERMISSIVE_GUARD: dict[str, Any] = {
+    "train_nll_margin_below_ln_k": None,
+    "train_balanced_accuracy_min": None,
+    "inner_val_auroc_required": False,
+    "inner_val_chance_auroc_max": None,
+    "inner_val_chance_nll_tolerance": None,
+}
+#: The canonical guard with a margin of 0.69: train NLL <= ln 2 - 0.69 = 0.003, which no synthetic refit reaches.
+IMPOSSIBLE_GUARD: dict[str, Any] = {**canonical_refit_block()["guard"], "train_nll_margin_below_ln_k": 0.69}
+
+
+def synthetic_refit_block(guard: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The canonical ``cv.refit`` block with its ``guard`` replaced (default :data:`PERMISSIVE_GUARD`).
+
+    SYNTHETIC fixtures only: a real cohort records and registers the canonical block, and
+    ``validate_refit_block(..., canonical=True)`` refuses this one.
+    """
+    block = canonical_refit_block()
+    block["guard"] = dict(PERMISSIVE_GUARD if guard is None else guard)
+    return block
+
+
+def make_v3_protocol(
+    world: SimpleNamespace, cv_run_dir: Path | str, *, refit_block: Mapping[str, Any] | None = None
+) -> SimpleNamespace:
+    """Amend the v2 protocol of ``world`` to v3 as ``run_cv.py --record-refit-rule`` would (07-27, D-12, ADR-38).
+
+    ``cv_run_dir`` is a run directory under the runs dir whose ``eval_protocol.yaml`` is the byte copy of the
+    current v2 file (a real synthetic CV run, or a directory holding just that copy). ``refit_block`` is passed
+    to :func:`wsi_ai.evaluation.protocol.record_refit_rule` unchanged (``None`` = the canonical block; a
+    synthetic variant comes from :func:`synthetic_refit_block`). The shared-hparams file is not touched.
+    Returns ``path`` (the v3 protocol), ``shared_path``, ``sha`` (the v3 file sha) and ``record`` (the result of
+    ``record_refit_rule``).
+    """
+    from wsi_ai.evaluation.protocol import protocol_file_sha256, record_refit_rule
+
+    record = record_refit_rule(world.protocol_path, cv_run_dir, refit_block=refit_block)
+    return SimpleNamespace(
+        path=world.protocol_path, shared_path=world.tmp / "shared_hparams.yaml",
+        sha=protocol_file_sha256(world.protocol_path), record=record,
     )
 
 

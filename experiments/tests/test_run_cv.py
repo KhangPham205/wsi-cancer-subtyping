@@ -22,15 +22,18 @@ from site_cohort_fixtures import (
     TEMPLATE_PROTOCOL,
     TRAIN_DEFAULTS,
     make_v2_protocol,
+    make_v3_protocol,
     run_cv_world,
     run_freeze_cli,
+    synthetic_refit_block,
     write_frozen_protocol,
     write_v0_config,
 )
+from wsi_ai.evaluation.refit_rule import canonical_refit_block, refit_epochs
 from wsi_ai.evaluation.test_lock import TestLock
 from wsi_ai.features.feature_store import features_root
 from wsi_ai.runtime.device import ResolvedDevice
-from wsi_ai.runtime.paths import eval_locks_dir, gpu_lock_path
+from wsi_ai.runtime.paths import eval_locks_dir, experiments_runs_dir, gpu_lock_path
 from wsi_ai.tasks.labels import patient_key
 from wsi_ai.tasks.splits import assert_partitions_disjoint, load_cv_split
 from wsi_ai.training.runner import TrainingDivergedError
@@ -967,3 +970,349 @@ def test_run_cv_propagates_an_analysis_failure(tmp_path, capsys, monkeypatch):
     assert stderr_json(err) == {"error": "integrity", "message": "analysis refused"}
     (run_dir,) = cv_run_dirs(tmp_path)
     assert (run_dir / "cv" / "reproducibility.json").is_file() and not (run_dir / "REPORT.md").exists()
+
+
+# ---------------------------------------------------------------- 07-27 Task 1: protocol v3 through the CLIs (GAP-1, ADR-38)
+def complete_cv_run(world, tmp_path, capsys) -> Path:
+    """One complete synthetic CV run (6 units, in-process analysis) of the v2 world; returns its directory."""
+    code, _, err = run_main(["--config", world.cfg_path, *SMALL], capsys)
+    assert code == 0, err[-3000:]
+    (run_dir,) = cv_run_dirs(tmp_path)
+    return run_dir
+
+
+def fake_cv_run(world, name: str = "20260102-0000_cv_v0_aaaaaaaa") -> Path:
+    """A run directory holding only the byte copy of the CURRENT protocol (enough for the v3 chain, not a complete run)."""
+    run = experiments_runs_dir() / name
+    run.mkdir(parents=True)
+    (run / "eval_protocol.yaml").write_bytes(world.protocol_path.read_bytes())
+    return run
+
+
+def unit_best_epochs(run_dir: Path) -> list[int]:
+    return [
+        json.loads((run_dir / "cv" / f"fold_{k}_rep_{r}" / "report.json").read_text())["best_epoch"]
+        for r in range(2)
+        for k in range(3)
+    ]
+
+
+def prereg_error(world, mode: str = "cv") -> cv_common.CliError:
+    """The CliError ``check_preregistration`` raises for the protocol file as it is NOW (inputs are re-read)."""
+    cfg = cv_common.load_cv_config(world.cfg_path)
+    inputs = cv_common.load_cv_inputs(cfg, world.cfg_path)
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.check_preregistration(mode, inputs, cfg, world.cfg_path)
+    return err.value
+
+
+def test_record_refit_rule_cli_writes_v3_and_check_protocol_passes(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    run_dir = complete_cv_run(world, tmp_path, capsys)
+    v2_bytes = world.protocol_path.read_bytes()
+    v2 = yaml.safe_load(v2_bytes)
+    shared_before = world.v2.shared_path.read_bytes()
+    manifest_before = (run_dir / "run_manifest.json").read_bytes()
+    summary_before = (run_dir / "cv" / "summary.json").read_bytes()
+
+    code, out, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 0, err[-3000:]
+    printed = json.loads(out)
+    v3_bytes = world.protocol_path.read_bytes()
+    v3 = yaml.safe_load(v3_bytes)
+    assert v3["protocol_version"] == 3 and len(v3["amendments"]) == 2 and v3["amendments"][0] == v2["amendments"][0]
+    assert v3["cv"]["refit"] == canonical_refit_block()
+    assert {k: val for k, val in v3["cv"].items() if k != "refit"} == {k: val for k, val in v2["cv"].items() if k != "refit"}
+    refit_amendment = v3["amendments"][1]
+    assert refit_amendment["cv_run_id"] == run_dir.name and refit_amendment["changed_keys"] == ["cv.refit"]
+    assert refit_amendment["from_sha256"] == hashlib.sha256(v2_bytes).hexdigest() and refit_amendment["decision"] == "ADR-38"
+
+    assert printed["cv_run_id"] == run_dir.name and printed["protocol_version"] == 3
+    assert printed["v3_sha256"] == hashlib.sha256(v3_bytes).hexdigest()
+    assert printed["from_sha256"] == hashlib.sha256(v2_bytes).hexdigest()
+    assert printed["refit"] == canonical_refit_block() and printed["check_protocol_chain"] == []
+    assert printed["refit_epochs_preview"] == refit_epochs(unit_best_epochs(run_dir))
+    assert printed["reminder"] == run_cv.RECORD_V3_REMINDER and run_cv.RECORD_V3_REMINDER in err
+    assert "ADR-38" in err and "ONE commit" in err
+
+    # nothing else moved: the shared hparams, the CV run and its analysis stay byte for byte, and it stays loadable
+    assert world.v2.shared_path.read_bytes() == shared_before
+    assert (run_dir / "run_manifest.json").read_bytes() == manifest_before
+    assert (run_dir / "cv" / "summary.json").read_bytes() == summary_before
+    assert (run_dir / "eval_protocol.yaml").read_bytes() == v2_bytes
+    assert cv_common.load_completed_cv_run(run_dir).run_id == run_dir.name
+
+    code, out, err = run_main(["--config", world.cfg_path, "--check-protocol"], capsys)
+    assert code == 0, out + err
+    assert "PASS amendment: protocol v3: chain v1 -> v2 -> v3 verified (pilot run copy, CV run copy)" in out
+    (line,) = [ln for ln in out.splitlines() if ln.startswith("PASS refit_rule")]
+    assert "fixed_epochs" in line and "lower" in line and "final_epoch" in line and "none" in line
+    assert "train_nll_margin_below_ln_k 0.025" in line and "synthetic block allowed" in line
+    assert "PASS shared_hparams" in out and "PASS cv_config" in out
+
+    code, out, err = run_main(["--config", world.cfg_path, "--preflight"], capsys)
+    assert code == 0, out + err
+    assert "PASS protocol[cv]: protocol v3 sha256 " + printed["v3_sha256"] in out
+
+
+def test_preregistration_accepts_v2_and_v3_and_reports_the_refit_rule(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    cfg = cv_common.load_cv_config(world.cfg_path)
+    inputs = cv_common.load_cv_inputs(cfg, world.cfg_path)
+    for mode in ("cv", "refit"):
+        facts = cv_common.check_preregistration(mode, inputs, cfg, world.cfg_path)
+        assert facts["protocol_version"] == 2 and facts["refit_rule"] is None
+    assert yaml.safe_load(world.protocol_path.read_text())["protocol_version"] == 2
+
+    block = synthetic_refit_block()  # SYNTHETIC: every guard check disabled
+    v3 = make_v3_protocol(world, fake_cv_run(world), refit_block=block)
+    inputs3 = cv_common.load_cv_inputs(cfg, world.cfg_path)
+    for mode in ("cv", "refit"):
+        facts = cv_common.check_preregistration(mode, inputs3, cfg, world.cfg_path)
+        assert facts["protocol_version"] == 3 and facts["refit_rule"] == block
+        assert facts["protocol_sha256"] == v3.sha and facts["learning_rate"] == world.v2.summary["learning_rate"]
+    assert prereg_error(world, "pilot_g").code == 2  # pilot G still needs the unamended v1
+
+    code, out, err = run_main(["--config", world.cfg_path, "--check-protocol"], capsys)
+    assert code == 0, out + err
+    assert "chain v1 -> v2 -> v3 verified" in out and "synthetic block allowed" in out
+
+    # the v2 CV tests above stay valid: a v3 world still resolves the learning rate from the protocol
+    assert cv_common.protocol_learning_rate(inputs3) == world.v2.summary["learning_rate"]
+
+
+def test_v3_chain_refuses_a_tampered_or_missing_cv_copy(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    v2_bytes = world.protocol_path.read_bytes()
+    cv_dir = fake_cv_run(world)
+    make_v3_protocol(world, cv_dir, refit_block=synthetic_refit_block())
+    v3_bytes = world.protocol_path.read_bytes()
+    cfg = cv_common.load_cv_config(world.cfg_path)
+    cv_common.check_preregistration("cv", cv_common.load_cv_inputs(cfg, world.cfg_path), cfg, world.cfg_path)
+
+    # (a) the CV run's copy no longer has the sha the v3 amendment recorded: exit 3
+    (cv_dir / "eval_protocol.yaml").write_bytes(v2_bytes + b"# edited\n")
+    err = prereg_error(world)
+    assert err.code == 3 and "CV run" in str(err)
+    code, out, _ = run_main(["--config", world.cfg_path, "--check-protocol"], capsys)
+    assert code == 3 and "FAIL amendment" in out
+    (cv_dir / "eval_protocol.yaml").write_bytes(v2_bytes)
+
+    # (b) the pilot run's copy is tampered: exit 3
+    pilot_copy = world.v2.pilot_dir / "eval_protocol.yaml"
+    pilot_bytes = pilot_copy.read_bytes()
+    pilot_copy.write_bytes(pilot_bytes + b"# edited\n")
+    err = prereg_error(world)
+    assert err.code == 3 and "pilot run" in str(err)
+    pilot_copy.write_bytes(pilot_bytes)
+
+    # (c) the sha matches but the copy is not the v2 the chain needs (its cv.seed was edited): exit 3 from the chain check
+    edited = yaml.safe_load(v2_bytes)
+    edited["cv"]["seed"] = 1400
+    edited_bytes = yaml.safe_dump(edited, sort_keys=False).encode()
+    (cv_dir / "eval_protocol.yaml").write_bytes(edited_bytes)
+    forged = yaml.safe_load(v3_bytes)
+    forged["amendments"][1]["from_sha256"] = hashlib.sha256(edited_bytes).hexdigest()
+    world.protocol_path.write_text(yaml.safe_dump(forged, sort_keys=False))
+    err = prereg_error(world)
+    assert err.code == 3 and "amendment check failed" in str(err)
+    (cv_dir / "eval_protocol.yaml").write_bytes(v2_bytes)
+    world.protocol_path.write_bytes(v3_bytes)
+
+    # (d) the CV run directory is missing or the id leaves the runs dir: exit 2
+    moved = tmp_path.parent / f"moved_{tmp_path.name}"
+    shutil.move(str(cv_dir), str(moved))
+    try:
+        assert prereg_error(world).code == 2
+        forged = yaml.safe_load(v3_bytes)
+        forged["amendments"][1]["cv_run_id"] = "../escape"
+        world.protocol_path.write_text(yaml.safe_dump(forged, sort_keys=False))
+        assert prereg_error(world).code == 2
+    finally:
+        shutil.move(str(moved), str(cv_dir))
+        world.protocol_path.write_bytes(v3_bytes)
+    cv_common.check_preregistration("cv", cv_common.load_cv_inputs(cfg, world.cfg_path), cfg, world.cfg_path)
+
+
+def test_record_refit_rule_refusals(tmp_path, capsys, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+    v2_bytes = world.protocol_path.read_bytes()
+    code, _, err = run_main(["--config", world.cfg_path, "--folds", "0"], capsys)  # 2 of 6 units: incomplete
+    assert code == 0, err[-2000:]
+    (run_dir,) = cv_run_dirs(tmp_path)
+
+    # an incomplete subset run is refused (exit 2) and v2 stays
+    code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 2 and "incomplete" in err and world.protocol_path.read_bytes() == v2_bytes
+    code, _, err = run_main(["--config", world.cfg_path, "--resume", run_dir, *SMALL], capsys)
+    assert code == 0, err[-2000:]
+
+    # usage: the flag takes only --config; the two record modes are exclusive
+    for extra in (["--preflight"], ["--check-protocol"], ["--folds", "0"], ["--repeats", "0"], ["--resume", run_dir]):
+        code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir, *extra], capsys)
+        assert code == 2, err[-1000:]
+    with pytest.raises(SystemExit) as usage:
+        run_cv.main(["--config", str(world.cfg_path), "--record-refit-rule", str(run_dir), "--pilot-g"])
+    assert usage.value.code == 2
+    capsys.readouterr()
+
+    # a run outside the runs dir, a nested path and a traversal are refused (exit 2, R-25)
+    elsewhere = tmp_path.parent / f"elsewhere_{tmp_path.name}"
+    elsewhere.mkdir()
+    try:
+        for target in (elsewhere, tmp_path / "nested" / "run", "../escape"):
+            code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", target], capsys)
+            assert code == 2 and stderr_json(err)["error"] == "config", err[-1000:]
+    finally:
+        elsewhere.rmdir()
+
+    # a CV run made on another held-out set / split than the configured one: exit 3 and nothing is written
+    manifest_path = run_dir / "run_manifest.json"
+    original = manifest_path.read_text()
+    for key_path in (("split", "test_set_sha256"), ("inputs", "cv_split", "sha256")):
+        manifest = json.loads(original)
+        node = manifest
+        for key in key_path[:-1]:
+            node = node[key]
+        node[key_path[-1]] = "0" * 64
+        manifest_path.write_text(json.dumps(manifest))
+        code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+        assert code == 3 and world.protocol_path.read_bytes() == v2_bytes, err[-1000:]
+    manifest_path.write_text(original)
+
+    # a CV run that ran under another protocol file than the committed one: exit 3, v2 stays
+    (run_dir / "eval_protocol.yaml").write_bytes(v2_bytes + b"# edited\n")
+    code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 3 and world.protocol_path.read_bytes() == v2_bytes, err[-1000:]
+    (run_dir / "eval_protocol.yaml").write_bytes(v2_bytes)
+
+    # a real cohort needs a TRAINED-ON-REAL run and a tracked, clean v2 file (exit 2)
+    real_load = cv_common.load_cv_inputs
+    monkeypatch.setattr(
+        cv_common, "load_cv_inputs", lambda cfg, path, **kw: dataclasses.replace(real_load(cfg, path, **kw), real=True)
+    )
+    code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 2 and "TRAINED-ON-REAL" in err and world.protocol_path.read_bytes() == v2_bytes
+    manifest = json.loads(original)
+    manifest["honesty_level"] = "TRAINED-ON-REAL"
+    manifest_path.write_text(json.dumps(manifest))
+    monkeypatch.setattr(cv_common, "git_tracked_and_clean", lambda _path: False)
+    code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 2 and "tracked by git" in err and world.protocol_path.read_bytes() == v2_bytes
+    monkeypatch.setattr(cv_common, "git_tracked_and_clean", lambda _path: True)
+    code, out, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 0, err[-2000:]
+    assert yaml.safe_load(world.protocol_path.read_text())["cv"]["refit"] == canonical_refit_block()
+    assert json.loads(out)["protocol_version"] == 3
+
+    # a second record on v3 is refused (exit 2) and leaves the file alone
+    v3_bytes = world.protocol_path.read_bytes()
+    code, _, err = run_main(["--config", world.cfg_path, "--record-refit-rule", run_dir], capsys)
+    assert code == 2 and "v2" in err and world.protocol_path.read_bytes() == v3_bytes
+
+
+def test_real_cohort_v3_requires_the_canonical_refit_block(tmp_path, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+    v2_bytes = world.protocol_path.read_bytes()
+    cfg = cv_common.load_cv_config(world.cfg_path)
+    monkeypatch.setattr(cv_common, "verify_cv_mapping", lambda *a, **k: None)  # the reduced synthetic shape
+    monkeypatch.setattr(cv_common, "recipe_problems", lambda _inputs: [])
+    monkeypatch.setattr(cv_common, "git_tracked_and_clean", lambda _path: True)
+
+    def real_check(mode="cv"):
+        inputs = dataclasses.replace(cv_common.load_cv_inputs(cfg, world.cfg_path), real=True)
+        return cv_common.check_preregistration(mode, inputs, cfg, world.cfg_path)
+
+    cv_dir = fake_cv_run(world)
+    for guard_variant in (synthetic_refit_block(), synthetic_refit_block({**canonical_refit_block()["guard"], "train_nll_margin_below_ln_k": 0.69})):
+        make_v3_protocol(world, cv_dir, refit_block=guard_variant)  # structurally valid, not the canonical block
+        with pytest.raises(cv_common.CliError) as err:
+            real_check()
+        assert err.value.code == 3 and "pre-registered" in str(err.value) and "guard" in str(err.value)
+        world.protocol_path.write_bytes(v2_bytes)  # back to v2 for the next variant
+
+    make_v3_protocol(world, cv_dir)  # the canonical block
+    for mode in ("cv", "refit"):
+        assert real_check(mode)["refit_rule"] == canonical_refit_block()
+
+
+def test_cv_best_epochs_matches_the_unit_reports_and_the_summary(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    run_dir = complete_cv_run(world, tmp_path, capsys)
+    cv_run = cv_common.load_completed_cv_run(run_dir)
+    epochs = cv_common.cv_best_epochs(cv_run)
+    assert epochs == unit_best_epochs(run_dir)  # manifest order is (repeat, fold)
+    assert len(epochs) == 6 and all(type(e) is int and e >= 1 for e in epochs)
+    assert sorted(epochs) == sorted(int(v) for v in cv_run.summary["best_epoch_distribution"]["values"])
+    assert refit_epochs(epochs) == sorted(epochs)[(len(epochs) - 1) // 2]
+
+    # a summary that disagrees with the unit reports is refused (exit 3)
+    bad = copy.deepcopy(cv_run.summary)
+    bad["best_epoch_distribution"]["values"][0] += 1
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.cv_best_epochs(dataclasses.replace(cv_run, summary=bad))
+    assert err.value.code == 3 and "summary" in str(err.value)
+
+    # fewer completed units than units.total, a duplicated unit and a missing unit report are integrity failures
+    short = copy.deepcopy(cv_run.manifest)
+    short["units"]["completed"] = short["units"]["completed"][:-1]
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.cv_best_epochs(dataclasses.replace(cv_run, manifest=short))
+    assert err.value.code == 3
+    twice = copy.deepcopy(cv_run.manifest)
+    twice["units"]["completed"][-1] = dict(twice["units"]["completed"][0])
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.cv_best_epochs(dataclasses.replace(cv_run, manifest=twice))
+    assert err.value.code == 3
+    report = run_dir / "cv" / "fold_0_rep_0" / "report.json"
+    kept = report.read_bytes()
+    report.unlink()
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.cv_best_epochs(cv_run)
+    assert err.value.code == 3
+    report.write_bytes(kept)
+
+    # an empty list is never defaulted (exit 2)
+    empty = copy.deepcopy(cv_run.manifest)
+    empty["units"]["completed"], empty["units"]["total"] = [], 0
+    with pytest.raises(cv_common.CliError) as err:
+        cv_common.cv_best_epochs(dataclasses.replace(cv_run, manifest=empty))
+    assert err.value.code == 2
+    assert cv_common.cv_best_epochs(cv_run) == epochs  # the run itself was not touched
+
+
+def test_cv_best_epochs_accepts_a_float_valued_summary_distribution(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    run_dir = complete_cv_run(world, tmp_path, capsys)
+    cv_run = cv_common.load_completed_cv_run(run_dir)
+    epochs = cv_common.cv_best_epochs(cv_run)
+
+    # the real run's summary stores the values as floats (40.0, 53.0, ...): same epochs, float type
+    as_float = copy.deepcopy(cv_run.summary)
+    as_float["best_epoch_distribution"]["values"] = [float(e) for e in epochs]
+    assert all(type(v) is float for v in as_float["best_epoch_distribution"]["values"])
+    assert cv_common.cv_best_epochs(dataclasses.replace(cv_run, summary=as_float)) == epochs
+    as_int = copy.deepcopy(cv_run.summary)
+    as_int["best_epoch_distribution"]["values"] = list(epochs)
+    assert cv_common.cv_best_epochs(dataclasses.replace(cv_run, summary=as_int)) == epochs
+
+    # a non-integral value, a bool and a non-finite value are refused (exit 3)
+    for poison in (epochs[0] + 0.5, True, float("nan"), float("inf"), "3"):
+        bad = copy.deepcopy(as_float)
+        bad["best_epoch_distribution"]["values"][0] = poison
+        with pytest.raises(cv_common.CliError) as err:
+            cv_common.cv_best_epochs(dataclasses.replace(cv_run, summary=bad))
+        assert err.value.code == 3, poison
+
+    # a unit report whose best_epoch is a bool, a float or zero is refused (exit 3)
+    report = run_dir / "cv" / "fold_0_rep_0" / "report.json"
+    kept = report.read_text()
+    for poison in (True, 3.0, 0):
+        data = json.loads(kept)
+        data["best_epoch"] = poison
+        report.write_text(json.dumps(data))
+        with pytest.raises(cv_common.CliError) as err:
+            cv_common.cv_best_epochs(cv_run)
+        assert err.value.code == 3, poison
+    report.write_text(kept)
+    assert cv_common.cv_best_epochs(cv_run) == epochs

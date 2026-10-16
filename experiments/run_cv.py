@@ -13,12 +13,17 @@ Run::
     python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --pilot-g
     python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --record-pilot-g <pilot run dir>
     python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml
+    python experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --record-refit-rule <CV run dir>
 
 ``--pilot-g`` (protocol v1) trains V0 for every learning rate of the pre-registered grid on every fold of repeat 0
 in one GPU session, picks the learning rate with ``protocol.select_learning_rate`` (the only place the rule lives)
 and writes ``pilot_g.json``. ``--record-pilot-g`` turns that outcome into protocol v2 and the derived
 shared-hparams file (D-12). The CV run (protocol v2) trains every unit, writes ``cv/reproducibility.json`` (its
 repeat 0 against the pilot) and then runs ``analyze_cv.py`` in process, so a finished run holds every D-17 file.
+``--record-refit-rule`` (07-27; GAP-1, ADR-38) turns the committed v2 into protocol v3 from a COMPLETE CV run that
+ran under exactly that v2: ``cv.refit`` becomes the pre-registered refit rule and chance-level guard, one amendment
+is appended and the shared-hparams file is not rewritten. It prints the E preview (the lower median of the unit
+best epochs) and the chain check; the CV run itself is never modified.
 
 Run directory ``<experiments runs dir>/<YYYYMMDD-HHMM>_cv_v0_<config-sha8>/``::
 
@@ -34,7 +39,9 @@ verified at the start and again at the end.
 
 Exit codes (07 D-05): 0 ok, 1 a unit diverged, 2 usage / config / protocol / preflight, 3 integrity,
 4 test access refused or a test id leaked, 5 ``gpu_busy``, 6 missing or non-pinned features. Errors are one
-JSON object on stderr; stdout is one JSON summary. Neither 5 nor 6 ever falls back to the CPU.
+JSON object on stderr; stdout is one JSON summary. Neither 5 nor 6 ever falls back to the CPU. A run whose
+held-out lock count changed or whose directory leaked ends with manifest status ``refused_test_lock`` or
+``refused_test_ids`` (never ``completed``) and exits 4; ``load_completed_cv_run`` refuses such a run.
 """
 
 from __future__ import annotations
@@ -61,10 +68,13 @@ from wsi_ai.evaluation.protocol import (
     PILOT_G_SCHEMA,
     ProtocolError,
     check_amendment,
+    check_protocol_chain,
     check_shared_hparams,
     record_pilot_g,
+    record_refit_rule,
     select_learning_rate,
 )
+from wsi_ai.evaluation.refit_rule import RefitRuleError, refit_epochs
 from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, make_run_id, update_run_manifest
 from wsi_ai.evaluation.test_lock import TestAccessRefused
 from wsi_ai.models.checkpoint import CHECKPOINT_JSON
@@ -609,6 +619,72 @@ def _record_pilot_g(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Pat
     return EXIT_OK
 
 
+RECORD_V3_REMINDER = (
+    "Review the v2 -> v3 diff, then commit experiments/configs/eval_protocol.yaml together with the ADR-38 entry "
+    "of docs/DECISIONS.md in ONE commit before any refit."
+)
+
+
+def _record_refit_rule(args: argparse.Namespace, cfg: dict[str, Any], cfg_path: Path) -> int:
+    """``--record-refit-rule RUN_DIR``: the committed v2 plus a complete CV run become protocol v3 (GAP-1; D-12; ADR-38).
+
+    The CV run is only read: it must be a complete ``cv_v0`` run (``load_completed_cv_run``) whose split and
+    held-out shas equal the config's. The E preview is computed BEFORE anything is written, so a run whose unit
+    reports disagree with its summary leaves v2 in place. The shared-hparams file is not rewritten (v3 changes
+    only ``cv.refit``; ``check_shared_hparams`` accepts the v2 sha it names).
+    """
+    if args.preflight or args.check_protocol or args.resume or args.repeats is not None or args.folds is not None:
+        raise CliError(
+            EXIT_CONFIG, "--record-refit-rule takes only --config; it cannot be combined with --preflight, "
+            "--check-protocol, --resume, --repeats or --folds."
+        )
+    cv_dir = resolve_run_dir(args.record_refit_rule)  # a direct child of the runs dir, else exit 2 (R-25)
+    inputs = cv_common.load_cv_inputs(cfg, cfg_path)
+    cv_run = cv_common.load_completed_cv_run(cv_dir)  # complete, test-id-clean, no recorded access (exit 2 / 4)
+    manifest = cv_run.manifest
+    if inputs.real and manifest.get("honesty_level") != "TRAINED-ON-REAL":
+        raise CliError(EXIT_CONFIG, "A real cohort records the refit rule only from a TRAINED-ON-REAL CV run.")
+    run_inputs = manifest.get("inputs") if isinstance(manifest.get("inputs"), Mapping) else {}
+    run_split = run_inputs.get("cv_split") if isinstance(run_inputs.get("cv_split"), Mapping) else {}
+    recorded_split = manifest.get("split") if isinstance(manifest.get("split"), Mapping) else {}
+    if run_split.get("sha256") != inputs.split_sha256:
+        raise CliError(EXIT_INTEGRITY, "The CV run was made on another frozen split file than the configured one.")
+    if recorded_split.get("test_set_sha256") != inputs.split.test_set_sha256:
+        raise CliError(EXIT_INTEGRITY, "The CV run was made against another held-out set than the configured split's.")
+    try:
+        preview = refit_epochs(cv_common.cv_best_epochs(cv_run))
+    except RefitRuleError as exc:
+        raise CliError(EXIT_INTEGRITY, str(exc)) from None
+    if inputs.real and not cv_common.git_tracked_and_clean(inputs.protocol_path):
+        raise CliError(EXIT_CONFIG, "The v2 protocol must be tracked by git and clean before the refit rule is recorded.")
+    try:
+        record_refit_rule(inputs.protocol_path, cv_dir)
+    except ProtocolError as exc:
+        raise CliError(EXIT_INTEGRITY if exc.kind == "integrity" else EXIT_CONFIG, "; ".join(exc.problems)) from None
+
+    # re-load the file and check it as every CLI will: the chain through both run copies, then the shared hparams
+    v3 = cv_common.load_frozen_protocol(inputs.protocol_path)
+    v3_sha = cv_common.sha256_file(inputs.protocol_path)
+    copies = cv_common.load_chain_copies(v3)
+    chain_problems = check_protocol_chain(v3, v1=copies.v1, v2=copies.v2)
+    shared_problems = check_shared_hparams(v3, inputs.shared_path, protocol_sha256=v3_sha)
+    if chain_problems or shared_problems:
+        raise CliError(EXIT_INTEGRITY, "; ".join([*chain_problems, *shared_problems]))
+    cv_common.verify_amendment(v3, split_sha256=inputs.split_sha256, test_set_sha256=inputs.split.test_set_sha256)
+    print(RECORD_V3_REMINDER, file=sys.stderr, flush=True)
+    print(json.dumps({
+        "cv_run_id": cv_dir.name,
+        "protocol_version": v3["protocol_version"],
+        "v3_sha256": v3_sha,
+        "from_sha256": v3["amendments"][-1]["from_sha256"],
+        "refit": v3["cv"]["refit"],
+        "refit_epochs_preview": preview,
+        "check_protocol_chain": chain_problems,
+        "reminder": RECORD_V3_REMINDER,
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- reproducibility and analysis (D-17, D-18)
 REPRODUCIBILITY_THRESHOLD = 0.02
 _FLAG_EPS = 1e-12  # float guard: |delta| = 0.02 (0.82 - 0.80 is 0.020000000000000018) is not "> 0.02"
@@ -787,6 +863,8 @@ def _run(args: argparse.Namespace) -> int:
     cfg = cv_common.load_cv_config(cfg_path)
     if args.record_pilot_g is not None:
         return _record_pilot_g(args, cfg, cfg_path)
+    if args.record_refit_rule is not None:
+        return _record_refit_rule(args, cfg, cfg_path)
     if args.check_protocol:
         return _check_protocol(cfg, cfg_path)
     lease_mode, lease_wait_s, ollama_host, min_free_gib = cv_common.lease_settings(args, cfg)
@@ -923,6 +1001,11 @@ def build_parser() -> argparse.ArgumentParser:
     pilot.add_argument(
         "--record-pilot-g", default=None, metavar="RUN_DIR",
         help="record a pilot_g_v0 run as protocol v2 and the derived shared-hparams file (D-12)",
+    )
+    pilot.add_argument(
+        "--record-refit-rule", default=None, metavar="RUN_DIR",
+        help="record the committed v2 as protocol v3 (the pre-registered refit rule and guard, ADR-38) from a "
+        "complete cv_v0 run that ran under that v2",
     )
     ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv for the preflight and the analysis (real cohorts)")
     # speed-ups for synthetic tests; the defaults are the pre-registered values (D-20, D-24) of analyze_cv.py
