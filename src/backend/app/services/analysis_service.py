@@ -39,6 +39,7 @@ from wsi_ai.imaging.patch_manifest import (
 from wsi_ai.inference.results import (
     INFERENCE_ID_PATTERN,
     compute_inference_id,
+    format_confidence_percent,
     list_inference_results,
     load_inference_result,
 )
@@ -435,5 +436,20 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _display_percents(probs: Any) -> dict[str, str] | None:
+    """D-37 display strings for a class -> probability map; ``None`` when the map is not a mapping or any
+    value is missing, non-finite, out of [0, 1] or not a real number (the panel then shows n/a, never a guess)."""
+    if not isinstance(probs, dict):
+        return None
+    try:
+        return {str(name): format_confidence_percent(value, "en") for name, value in probs.items()}
+    except (ValueError, TypeError):
+        return None
+
+
 def _result_fields(result: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in result.items() if k in InferenceResult.model_fields}
+    fields = {k: v for k, v in result.items() if k in InferenceResult.model_fields}
+    # Always derived from the stored numbers (stored and fresh results alike): any stored display text is ignored.
+    fields["class_probabilities_display"] = _display_percents(fields.get("class_probabilities"))
+    fields["calibrated_class_probabilities_display"] = _display_percents(fields.get("calibrated_class_probabilities"))
+    return fields

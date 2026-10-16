@@ -375,6 +375,10 @@ export interface InferenceResult {
   // Temperature-calibrated output (R-30). Calibrated-ness is decided only by modelConfidence().
   calibration?: { method: string; temperature: number; source: string } | null;
   calibrated_class_probabilities?: Record<string, number> | null;
+  // D-37 display strings ("82.1%") rendered by the backend (format_confidence_percent); the panel shows these
+  // verbatim and never formats a number itself. null/absent => the panel shows "n/a".
+  class_probabilities_display?: Record<string, string> | null;
+  calibrated_class_probabilities_display?: Record<string, string> | null;
 }
 
 /**

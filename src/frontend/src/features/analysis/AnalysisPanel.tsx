@@ -36,6 +36,7 @@ export const PHASE7_UI_STRINGS = {
   selectionEstimate: "model-selection estimate",
   heldOutNotEvaluated: "Held-out test: not yet evaluated",
   heldOutEvaluated: "Held-out test: evaluated",
+  notAvailable: "n/a",
 } as const;
 
 /**
@@ -338,18 +339,32 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
   );
 }
 
-function ProbabilityList({ result, probabilities }: { result: InferenceResult; probabilities: Record<string, number> }) {
+/**
+ * Every percentage shown here is the backend's D-37 display string (`format_confidence_percent`); Phase 7 adds no
+ * TypeScript formatter (D-37). A class without a display string reads "n/a" rather than an invented 0.0%. The numeric
+ * value only drives the bar width, and only when it is a finite probability.
+ */
+function ProbabilityList({
+  result,
+  probabilities,
+  display,
+}: {
+  result: InferenceResult;
+  probabilities: Record<string, number>;
+  display?: Record<string, string> | null;
+}) {
   return (
     <ul className="analysis-probs">
       {result.class_names.map((name) => {
-        const p = probabilities[name] ?? 0;
+        const p = probabilities[name];
+        const width = typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1 ? p * 100 : 0;
         return (
           <li key={name} className={name === result.predicted_class ? "analysis-probs__top" : undefined}>
             <span className="analysis-probs__name">{name}</span>
             <span className="analysis-probs__bar">
-              <span style={{ width: `${(p * 100).toFixed(1)}%` }} />
+              <span style={{ width: `${width.toFixed(1)}%` }} />
             </span>
-            <span className="analysis-probs__value">{(p * 100).toFixed(1)}%</span>
+            <span className="analysis-probs__value">{display?.[name] ?? PHASE7_UI_STRINGS.notAvailable}</span>
           </li>
         );
       })}
@@ -407,14 +422,26 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
       </p>
       {calibrated ? (
         <>
-          <ProbabilityList result={result} probabilities={result.calibrated_class_probabilities ?? {}} />
+          <ProbabilityList
+            result={result}
+            probabilities={result.calibrated_class_probabilities ?? {}}
+            display={result.calibrated_class_probabilities_display}
+          />
           <details className="analysis-details">
             <summary>{PHASE7_UI_STRINGS.rawSoftmaxSummary}</summary>
-            <ProbabilityList result={result} probabilities={result.class_probabilities} />
+            <ProbabilityList
+              result={result}
+              probabilities={result.class_probabilities}
+              display={result.class_probabilities_display}
+            />
           </details>
         </>
       ) : (
-        <ProbabilityList result={result} probabilities={result.class_probabilities} />
+        <ProbabilityList
+          result={result}
+          probabilities={result.class_probabilities}
+          display={result.class_probabilities_display}
+        />
       )}
       <dl className="metadata-grid analysis-meta">
         <dt>Task</dt>

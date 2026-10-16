@@ -163,6 +163,9 @@ class InferenceResult(BaseModel):
     # Temperature-calibrated probabilities (R-30). Calibrated-ness is decided only by model_confidence().
     calibration: dict[str, Any] | None = None
     calibrated_class_probabilities: dict[str, float] | None = None
+    # Display strings from format_confidence_percent (D-37); the numbers stay the contract.
+    class_probabilities_display: dict[str, str] | None = None
+    calibrated_class_probabilities_display: dict[str, str] | None = None
     patch_count: int
     attention_available: bool
     device: dict[str, Any]
