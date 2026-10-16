@@ -5,11 +5,11 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-21-PLAN.md
-last_updated: "2026-10-16T00:58:19.749Z"
+stopped_at: "Halted 07-22-PLAN.md after refit, before registration (user: Stop, plan the fix)"
+last_updated: "2026-10-16T12:27:53.394Z"
 last_activity: 2026-10-15
 last_activity_desc: Phase 07 execution started
-state_head: f1027cdb711edcfe5be70798f99eb4c471c56411
+state_head: cb90d7fff49bae1174b08d8c3b6b6255475e7f72
 progress:
   total_phases: 15
   completed_phases: 3
@@ -31,8 +31,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 22 of 23
-Status: Ready to execute
+Plan: 22 of 23 (HALTED after the refit, before registration; 07-23 blocked)
+Status: Halted - refit-rule change needs protocol v3 (/gsd-plan-phase 7 --gaps)
 Last activity: 2026-10-15 — Phase 07 execution started
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
@@ -231,6 +231,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-20: Phase 7 ADRs are ADR-36 (site-preserved 5x3 CV runner, in-place protocol freeze, pilot G amendment v2, divergence exit 1) and ADR-37 (pooled-OOF temperature, optional result fields, model-card/1.0, D-34 wording reconciliation); ADR-25 stays reserved — Next two free numbers after ADR-35; test_datasets_docs no longer requires the Phase 6 ADR to be the highest
 - [Phase 07]: 07-20: docs do not copy the cohort id; the Phase 6 runbook names dataset.cohort_id in the committed task YAML — A post-QC replacement changed the id once (06-REVIEW WR-07)
 - [Phase 07]: 07-21: shared lr 1e-4 (pilot G tie rule), protocol v2 committed (0c0033c); real V0 CV run 20261015-2325_cv_v0_1d848a6d: ROC-AUC 0.739 [0.624, 0.855] corrected CI (model-selection estimate), T 1.205, test access 0; shortcut trigger not fired — pre-registered rule applied unchanged; user approved at 07-21
+- [Phase 07]: 07-22 HALTED (not complete): V0 refit run 20261016-1203_refit_v0_1d848a6d early-stopped at epoch 7 (best_epoch 2) on the initial loss plateau, inner-val ROC-AUC 0.531, essentially untrained checkpoint; nothing registered, run dir kept as evidence, test access count 0; user: Stop, plan the fix — Refit-rule change (fixed epoch count, minimum epochs or larger patience) alters the pre-registered procedure and needs protocol_version 3 plus a DECISIONS entry via /gsd-plan-phase 7 --gaps; an unchanged rerun is deterministic and reproduces the same checkpoint; 07-23 stays blocked
 
 ### Pending Todos
 
@@ -258,6 +259,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 7] RESOLVED 2026-10-15 at 07-16: 05-REVIEW.md WR-02 (divergence mislabelled as config error), WR-03 (granted held-out access without report/manifest) and WR-05 (patient-level overlap in `run_training`) closed with tests; WR-01 (manifest path scrub) still open before the first real-data training run.
 - [Phase 7] RESOLVED 2026-10-15 at 07-05: 06-REVIEW.md WR-02/03 (scanner fail-open), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) closed with tests; still restart the backend so the slide registry sees the final cohort and the new log line; 07-20 updates the runbook for the changed download.py stdout keys.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
+- [Phase 7] 07-22 halted: V0 refit early-stopped on the initial loss plateau (best_epoch 2, inner-val AUC 0.531); refit-rule change needs protocol v3 + DECISIONS before re-refit and registration; 07-23 blocked
 
 ## Deferred Items
 
@@ -269,9 +271,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-21-PLAN.md
+**Stopped at:** Halted 07-22-PLAN.md after refit, before registration (user: Stop, plan the fix)
 
-Last session: 2026-10-16T00:58:19.646Z
+Last session: 2026-10-16T12:27:53.291Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

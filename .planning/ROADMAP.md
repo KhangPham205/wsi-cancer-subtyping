@@ -352,7 +352,7 @@ Plans (wave in brackets):
 - [x] 07-18-PLAN.md [5] — `run_refit` + `refit_model.py` + `register_model.py` model card, exits 7/8 (BAS-04)
 - [x] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
 - [x] 07-21-PLAN.md [6] — REAL: pilot G → amendment v2 (user commit) → V0 site-preserved 5×3 CV + analysis (BAS-02, BAS-03)
-- [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04)
+- [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04) — HALTED 2026-10-16 after the refit (early-stopped at best epoch 2, essentially untrained); nothing registered; refit-rule change needs protocol v3 + DECISIONS
 - [ ] 07-23-PLAN.md [8] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks (BAS-01..04)
 
 ### Phase 8: Dual-path encoders & cohort features
