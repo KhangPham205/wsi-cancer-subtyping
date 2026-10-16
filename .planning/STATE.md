@@ -5,15 +5,15 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: "Halted 07-22-PLAN.md after refit, before registration (user: Stop, plan the fix)"
-last_updated: "2026-10-16T12:27:53.394Z"
-last_activity: 2026-10-15
-last_activity_desc: Phase 07 execution started
-state_head: cb90d7fff49bae1174b08d8c3b6b6255475e7f72
+stopped_at: "Gap closure planned: 07-24..07-32 + revised 07-23 (protocol v3 refit rule: fixed 39 epochs, final weights); 07-22 halted, remainder superseded by 07-32"
+last_updated: "2026-10-16T14:07:59.286Z"
+last_activity: 2026-10-16
+last_activity_desc: Phase 07 gap-closure plans created and plan-checked
+state_head: bdb8eaefd50ed94757762433f39d95e4f3b7ea85
 progress:
   total_phases: 15
   completed_phases: 3
-  total_plans: 66
+  total_plans: 75
   completed_plans: 64
   percent: 20
 ---
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 22 of 23 (HALTED after the refit, before registration; 07-23 blocked)
-Status: Halted - refit-rule change needs protocol v3 (/gsd-plan-phase 7 --gaps)
-Last activity: 2026-10-15 — Phase 07 execution started
+Phase: 07 (Baseline MIL on real data (first real checkpoint)) — READY TO EXECUTE
+Plan: 21 of 32 executed; gap closure 07-24..07-32 + revised 07-23 ready (07-22 HALTED, remainder superseded by 07-32)
+Status: Ready to execute gap closure (/gsd-execute-phase 07 --gaps-only); refit rule decided 2026-10-16: fixed E = 39 epochs (CV lower-median best epoch), constant lr 1e-4, final weights, protocol v3 + ADR-38 (user commit in 07-31)
+Last activity: 2026-10-16 — Phase 07 gap-closure plans created (9dd4c0b, revised bdb8eae); plan check passed
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
