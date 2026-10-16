@@ -73,7 +73,9 @@ function makeResult(overrides: Partial<InferenceResult> = {}): InferenceResult {
     model_provenance: "trained_on_labeled_data", encoder_id: encoder.encoder_id, encoder_version: "1.0.0",
     encoder_category: encoder.category, feature_cache_id: "feat_1", feature_cache_hit: true,
     class_names: ["alpha", "beta"], predicted_class: "beta", predicted_index: 1,
-    class_probabilities: { alpha: 0.25, beta: 0.75 }, patch_count: 40, attention_available: true,
+    class_probabilities: { alpha: 0.25, beta: 0.75 },
+    class_probabilities_display: { alpha: "25.0%", beta: "75.0%" },
+    patch_count: 40, attention_available: true,
     device: { device: "cuda:0", name: "GPU" }, runtime: { total_seconds: 1.5 }, pipeline_version: "1.0.0",
     disclaimer: RESULT_DISCLAIMER, created_at: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -159,7 +161,9 @@ describe("AnalysisPanel", () => {
       model_provenance: "trained_on_labeled_data", encoder_id: encoder.encoder_id, encoder_version: "1.0.0",
       encoder_category: encoder.category, feature_cache_id: "feat_1", feature_cache_hit: true,
       class_names: ["alpha", "beta"], predicted_class: "beta", predicted_index: 1,
-      class_probabilities: { alpha: 0.25, beta: 0.75 }, patch_count: 40, attention_available: true,
+      class_probabilities: { alpha: 0.25, beta: 0.75 },
+      class_probabilities_display: { alpha: "25.0%", beta: "75.0%" },
+      patch_count: 40, attention_available: true,
       device: { device: "cuda:0", name: "GPU" }, runtime: { total_seconds: 1.5 }, pipeline_version: "1.0.0",
       disclaimer: "Research software output. Not a clinical diagnosis.", created_at: "2026-01-01T00:00:00Z",
     };
@@ -219,6 +223,7 @@ describe("AnalysisPanel", () => {
   it("shows temperature-calibrated model confidence, scope and held-out-not-evaluated line", async () => {
     const result = makeResult({
       calibrated_class_probabilities: { alpha: 0.4, beta: 0.6 },
+      calibrated_class_probabilities_display: { alpha: "40.0%", beta: "60.0%" },
       calibration: { method: "temperature_scaling", temperature: 1.8, source: "cv_oof" },
     });
     mockFetch(() =>
@@ -268,5 +273,66 @@ describe("AnalysisPanel", () => {
     expect(await screen.findByTestId("analysis-model-card-line")).toHaveTextContent("CI n/a");
     expect(screen.getByTestId("analysis-held-out-status")).toHaveTextContent("Held-out test: evaluated");
     expect(screen.queryByTestId("analysis-scope-statement")).not.toBeInTheDocument();
+  });
+
+  it("renders backend display strings instead of float rounding", async () => {
+    // 0.8825 and 0.1175 are float-rounding traps: (p * 100).toFixed(1) would show 88.3% / 11.8%.
+    mockFetch(() =>
+      predictionStatus(
+        makeResult({
+          predicted_class: "alpha",
+          predicted_index: 0,
+          class_probabilities: { alpha: 0.8825, beta: 0.1175 },
+          class_probabilities_display: { alpha: "88.2%", beta: "11.7%" },
+        }),
+      ),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByText("88.2%")).toBeInTheDocument();
+    expect(screen.getByText("11.7%")).toBeInTheDocument();
+    expect(screen.queryByText("88.3%")).not.toBeInTheDocument();
+    expect(screen.queryByText("11.8%")).not.toBeInTheDocument();
+  });
+
+  it("shows n/a for a class without a display string", async () => {
+    mockFetch(() =>
+      predictionStatus(
+        makeResult({
+          class_probabilities: { alpha: 0.25, beta: 0.75 },
+          class_probabilities_display: { beta: "75.0%" },
+        }),
+      ),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByText("75.0%")).toBeInTheDocument();
+    const alpha = screen.getByText("alpha").closest("li")!;
+    expect(alpha.querySelector(".analysis-probs__value")).toHaveTextContent(/^n\/a$/);
+    expect(screen.queryByText("0.0%")).not.toBeInTheDocument();
+  });
+
+  it("does not crash when the CV mean or CI is missing", async () => {
+    mockFetch(() =>
+      predictionStatus(makeResult(), {
+        honesty_level: "TRAINED-ON-REAL",
+        held_out_test_status: "not_yet_evaluated",
+        cv_estimate: { metric: "roc_auc", mean: null, ci95: null, label: "model-selection estimate" },
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    const line = await screen.findByTestId("analysis-model-card-line");
+    expect(line).toHaveTextContent("CV ROC-AUC n/a");
+    expect(line).toHaveTextContent("CI n/a");
+    expect(screen.getByTestId("analysis-predicted-class")).toHaveTextContent("beta");
+    expect(screen.getByTestId("analysis-held-out-status")).toHaveTextContent("Held-out test: not yet evaluated");
+  });
+
+  it("states that a model without a card has no documented performance", async () => {
+    mockFetch(() => predictionStatus(makeResult(), { honesty_level: null }));
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-model-card-line")).toHaveTextContent(
+      "No model card: performance not documented",
+    );
+    expect(screen.getByTestId("analysis-model-card-line").textContent).not.toMatch(FORBIDDEN_WORDING);
+    expect(screen.queryByTestId("analysis-held-out-status")).not.toBeInTheDocument();
   });
 });
