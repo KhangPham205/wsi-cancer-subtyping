@@ -17,18 +17,22 @@ import shutil
 from pathlib import Path
 
 import analyze_cv
+import cv_common
 import pytest
 import refit_model
 import register_model
 import yaml
 from site_cohort_fixtures import (
     make_v2_protocol,
+    make_v3_protocol,
     run_cv_world,
     run_freeze_cli,
+    synthetic_refit_block,
     write_v0_config,
 )
 from test_run_cv import SMALL, cv_run_dirs, run_main
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.evaluation.refit_rule import refit_epochs
 from wsi_ai.runtime.paths import experiments_runs_dir
 
 TRAINED = "trained_on_labeled_data"
@@ -58,8 +62,14 @@ def _document_task(world) -> None:
     world.task_path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
 
 
-def completed_cv_world(tmp_path, capsys, **config_kwargs):
-    """The D-17 world frozen, amended to v2 and driven through a complete CV run plus an explicit analysis."""
+def completed_cv_world(tmp_path, capsys, *, protocol="v3", refit_guard=None, **config_kwargs):
+    """The D-17 world frozen, amended to v2, driven through a complete CV run plus an explicit analysis and then
+    amended to v3 as ``run_cv.py --record-refit-rule`` would (07-28: a refit needs the pre-registered rule).
+
+    ``protocol="v2"`` leaves the protocol at v2 (the refit must refuse it). ``refit_guard`` is the guard of the
+    synthetic ``cv.refit`` block (default: the permissive one, so a few-epoch synthetic refit passes; the
+    canonical guard is judged by the 07-25 unit tests and the real runs, never by a synthetic outcome).
+    """
     world = run_cv_world(tmp_path)
     _document_task(world)
     done = run_freeze_cli(world)
@@ -71,7 +81,15 @@ def completed_cv_world(tmp_path, capsys, **config_kwargs):
     (world.cv_dir,) = cv_run_dirs(tmp_path)
     assert analyze_cv.main(["--run", str(world.cv_dir), *SMALL]) == 0  # idempotent; do not rely on run_cv's own call
     capsys.readouterr()
+    world.v3 = None
+    if protocol == "v3":
+        world.v3 = make_v3_protocol(world, world.cv_dir, refit_block=synthetic_refit_block(refit_guard))
     return world
+
+
+def cv_epochs(world) -> list[int]:
+    """The best epochs of the CV run's units, as ``refit_model`` reads them."""
+    return cv_common.cv_best_epochs(cv_common.load_completed_cv_run(world.cv_dir))
 
 
 def run_refit_cli(world, capsys, *extra):
@@ -156,7 +174,8 @@ def test_refit_register_synthetic_writes_card(tmp_path, capsys):
     split_doc = json.loads(world.out.read_text())
     assert cv["cv_split_sha256"] == sha256(world.out)
     assert cv["test_set_sha256"] == split_doc["test"]["slide_ids_sha256"]
-    assert cv["eval_protocol_sha256"] == world.v2.v2_sha and cv["cv_run_id"] == world.cv_dir.name
+    assert cv["eval_protocol_sha256"] == world.v3.sha and cv["cv_run_id"] == world.cv_dir.name
+    assert cv["cv_eval_protocol_sha256"] == world.v2.v2_sha  # the protocol copy the CV run itself ran under
     assert (cv["grouping"], cv["n_folds"], cv["n_repeats"], cv["label"]) == ("site", 3, 2, "model-selection estimate")
     assert set(cv["summary"]) == {"roc_auc", "balanced_accuracy", "accuracy", "brier"}
     assert set(cv["summary"]["roc_auc"]) == {"mean", "sd", "ci95", "ci_method"}
@@ -164,7 +183,10 @@ def test_refit_register_synthetic_writes_card(tmp_path, capsys):
     assert "fold" not in cv  # a refit is not a fold model
 
     refit = contract["training"]["refit"]
-    assert set(refit) == {"train_n", "inner_val_n", "best_epoch", "stopped_early", "seed"}
+    assert set(refit) == {
+        "train_n", "inner_val_n", "seed", "rule", "epochs", "epochs_from", "median", "weights", "lr_scheduler",
+        "early_stopping", "inner_val_role", "epochs_source", "best_epoch", "stopped_early",
+    }
     assert refit["train_n"] == len(split_doc["refit"]["train_slide_ids"])
     assert refit["inner_val_n"] == len(split_doc["refit"]["inner_val_slide_ids"])
     assert refit["train_n"] + refit["inner_val_n"] == len(world.dev_ids)  # the whole development set
@@ -409,4 +431,46 @@ def test_refit_learning_rate_must_equal_the_cv_runs(tmp_path, capsys):
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     code, _, err = run_refit_cli(world, capsys)
     assert code == 3 and json.loads(err.strip().splitlines()[-1])["error"] == "learning_rate_mismatch"
+    assert refit_run_dirs(tmp_path) == []
+
+
+# --------------------------------------------------------------------------- protocol v3 refit (07-28 Task 1)
+def test_refit_v3_trains_fixed_epochs_with_final_weights(tmp_path, capsys):
+    """GAP-1: E = the lower median of the CV units' best epochs; exactly E epochs, final weights, rule recorded."""
+    world = completed_cv_world(tmp_path, capsys)
+    best = cv_epochs(world)
+    expected = refit_epochs(best)
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    assert json.loads(out)["refit_epochs"] == expected
+
+    (run_dir,) = refit_run_dirs(tmp_path)
+    report = json.loads((run_dir / "report.json").read_text())
+    assert len(report["history"]) == expected and report["stopped_early"] is False
+    assert report["best_epoch"] == expected  # the final epoch's weights are the kept ones
+    contract = json.loads(
+        (run_dir / "checkpoint" / "synthetic_v0_abmil_v1" / "checkpoint.json").read_text()
+    )
+    config = contract["training"]["config"]
+    assert config["restore_best"] is False and config["epochs"] == expected
+    assert config["lr_scheduler"]["type"] == "none" and config["early_stopping_patience"] == expected
+    refit = contract["training"]["refit"]
+    assert refit["epochs"] == expected and refit["rule"] == "fixed_epochs" and refit["weights"] == "final_epoch"
+    assert refit["epochs_source"] == {
+        "cv_run_id": world.cv_dir.name, "n_units": len(best), "statistic": "lower_median",
+        "best_epochs_sorted": sorted(best),
+    }
+    assert report["refit_rule"]["epochs"] == expected and report["refit_rule"]["protocol_version"] == 3
+    assert report["refit_rule"]["epochs_source"] == refit["epochs_source"]
+    assert report["refit_rule"]["rule"] == "fixed_epochs"
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["refit_rule"] == report["refit_rule"]
+
+
+def test_refit_requires_protocol_v3(tmp_path, capsys):
+    """A refit under the v2 protocol (no pre-registered rule) is refused before any run dir exists."""
+    world = completed_cv_world(tmp_path, capsys, protocol="v2")
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 2 and out == ""
+    assert "protocol v3" in err
     assert refit_run_dirs(tmp_path) == []

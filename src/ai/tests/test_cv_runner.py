@@ -417,6 +417,16 @@ def _refit_split(ids):
     return SimpleNamespace(refit=RefitSplit(seed=1337, train=tuple(ids[TRAIN]), inner_val=tuple(ids[VAL])))
 
 
+EPOCHS_SOURCE = {"cv_run_id": "20260101-0000_cv_v0_deadbeef", "n_units": 4, "statistic": "lower_median"}
+
+
+def _refit_rule_kwargs(epochs: int = 3) -> dict:
+    """The protocol-v3 arguments of ``run_refit`` (07-28): the canonical rule, E and where E came from."""
+    from wsi_ai.evaluation.refit_rule import canonical_refit_block
+
+    return {"refit_rule": canonical_refit_block(), "refit_epochs": epochs, "epochs_source": dict(EPOCHS_SOURCE)}
+
+
 def test_run_refit_uses_refit_split_and_records_refit_block(tmp_path, monkeypatch):
     from wsi_ai.models.checkpoint import read_contract
     from wsi_ai.training.runner import run_refit
@@ -430,7 +440,7 @@ def test_run_refit_uses_refit_split_and_records_refit_block(tmp_path, monkeypatc
 
     output = run_refit(
         ctx, split, model_id="refit_v0", learning_rate=2e-3, seed=1337, calibration=REFIT_CALIBRATION,
-        out_dir=out_dir, training_cv=REFIT_TRAINING_CV, log=lambda s: None,
+        out_dir=out_dir, training_cv=REFIT_TRAINING_CV, log=lambda s: None, **_refit_rule_kwargs(),
     )
 
     assert len(spy.calls) == 1  # exactly one seam call
@@ -451,10 +461,20 @@ def test_run_refit_uses_refit_split_and_records_refit_block(tmp_path, monkeypatc
     assert contract.training["refit"] == {
         "train_n": len(split.refit.train),
         "inner_val_n": len(split.refit.inner_val),
-        "best_epoch": output.best_epoch,
-        "stopped_early": output.stopped_early,
         "seed": 1337,
+        "rule": "fixed_epochs",
+        "epochs": 3,
+        "epochs_from": "cv_median_best_epoch",
+        "median": "lower",
+        "weights": "final_epoch",
+        "lr_scheduler": "none",
+        "early_stopping": "none",
+        "inner_val_role": "monitoring_and_guard",
+        "epochs_source": EPOCHS_SOURCE,
+        "best_epoch": 3,
+        "stopped_early": False,
     }
+    assert "guard" not in contract.training["refit"]  # the thresholds are not copied into the contract
     assert set(output.metrics) == {"train", "inner_val"}
     # the caller's blocks are never mutated
     assert "refit" not in REFIT_TRAINING_CV and "refit" not in call["training_meta"]["cv"]
@@ -473,7 +493,7 @@ def test_run_refit_refuses_test_ids_before_training(tmp_path, monkeypatch):
     with pytest.raises(TestAccessRefused) as exc:
         run_refit(
             ctx, split, model_id="refit_v0", learning_rate=1e-3, calibration=REFIT_CALIBRATION,
-            out_dir=out_dir, training_cv=REFIT_TRAINING_CV,
+            out_dir=out_dir, training_cv=REFIT_TRAINING_CV, **_refit_rule_kwargs(),
         )
     assert exc.value.reason_code == "test_id_in_training_sets" and exc.value.access_count == 0
     assert leaked not in str(exc.value)
@@ -493,6 +513,7 @@ def test_run_refit_needs_the_callers_lease_on_the_gpu(tmp_path, monkeypatch):
             run_refit(
                 ctx, _refit_split(ids), model_id="refit_v0", learning_rate=1e-3,
                 calibration=REFIT_CALIBRATION, out_dir=tmp_path / "x", training_cv=REFIT_TRAINING_CV,
+                **_refit_rule_kwargs(),
             )
     assert calls == []
 
@@ -510,5 +531,98 @@ def test_run_refit_propagates_divergence_and_saves_nothing(tmp_path, monkeypatch
         run_refit(
             _cv_ctx(task, ds, processed), _refit_split(ids), model_id="refit_v0", learning_rate=1e-3,
             calibration=REFIT_CALIBRATION, out_dir=tmp_path / "x", training_cv=REFIT_TRAINING_CV,
+            **_refit_rule_kwargs(),
         )
     assert not (tmp_path / "x").exists()
+
+
+# --------------------------------------------------------------------------- #
+# 07-28: run_refit applies the protocol-v3 rule (GAP-1): fixed E epochs, constant lr, final weights
+# --------------------------------------------------------------------------- #
+def test_run_refit_trains_fixed_epochs_with_final_weights(tmp_path):
+    from wsi_ai.models.checkpoint import read_contract
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    # a CV-style config (reduce_on_plateau, patience 2, best-epoch restore) that the rule must override
+    ctx = _cv_ctx(
+        task, ds, processed,
+        training_config=quick_cfg(epochs=10, early_stopping_patience=2, lr_scheduler={"type": "reduce_on_plateau"}),
+    )
+    output = run_refit(
+        ctx, _refit_split(ids), model_id="refit_v0", learning_rate=2e-3, seed=1337, calibration=REFIT_CALIBRATION,
+        out_dir=tmp_path / "refit_run", training_cv=REFIT_TRAINING_CV, log=lambda s: None, **_refit_rule_kwargs(3),
+    )
+    assert len(output.history) == 3 and output.stopped_early is False
+    assert all(row["lr"] == 2e-3 for row in output.history)  # the constant shared learning rate
+    assert output.best_epoch == 3  # the final weights are the kept ones
+    contract = read_contract(output.checkpoint_dir)
+    config = contract.training["config"]
+    assert config["epochs"] == 3 and config["early_stopping_patience"] == 3
+    assert config["lr_scheduler"]["type"] == "none" and config["restore_best"] is False
+    refit = contract.training["refit"]
+    assert refit["rule"] == "fixed_epochs" and refit["epochs"] == 3 and refit["weights"] == "final_epoch"
+    assert refit["epochs_from"] == "cv_median_best_epoch" and refit["median"] == "lower"
+    assert refit["lr_scheduler"] == "none" and refit["early_stopping"] == "none"
+    assert refit["inner_val_role"] == "monitoring_and_guard"
+    assert refit["epochs_source"] == EPOCHS_SOURCE
+    assert refit["best_epoch"] == 3 and refit["stopped_early"] is False
+    assert set(output.metrics) == {"train", "inner_val"}
+
+
+@pytest.mark.parametrize(
+    ("rule_kind", "epochs"),
+    [("early_stopping", 3), ("canonical", 0), ("canonical", -2), ("canonical", True)],
+)
+def test_run_refit_refuses_invalid_rule_before_training(tmp_path, monkeypatch, rule_kind, epochs):
+    from wsi_ai.evaluation.refit_rule import RefitRuleError, canonical_refit_block
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    calls = _no_training(monkeypatch)
+    out_dir = tmp_path / "refit_run"
+    rule = "early_stopping" if rule_kind == "early_stopping" else canonical_refit_block()
+    with pytest.raises(RefitRuleError):
+        run_refit(
+            _cv_ctx(task, ds, processed), _refit_split(ids), model_id="refit_v0", learning_rate=1e-3,
+            calibration=REFIT_CALIBRATION, out_dir=out_dir, training_cv=REFIT_TRAINING_CV,
+            refit_rule=rule, refit_epochs=epochs, epochs_source=dict(EPOCHS_SOURCE),
+        )
+    assert calls == [] and not out_dir.exists()
+
+
+@pytest.mark.parametrize("breakage", ["short_history", "stopped_early"])
+def test_run_refit_rule_postcondition(tmp_path, monkeypatch, breakage):
+    from wsi_ai.evaluation.refit_rule import RefitRuleError
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    real = runner.run_training
+
+    def broken(ctx, **kw):
+        output = real(ctx, **kw)
+        if breakage == "short_history":
+            return dataclasses.replace(output, history=output.history[:2])
+        return dataclasses.replace(output, stopped_early=True)
+
+    monkeypatch.setattr(runner, "run_training", broken)
+    with pytest.raises(RefitRuleError):
+        run_refit(
+            _cv_ctx(task, ds, processed), _refit_split(ids), model_id="refit_v0", learning_rate=1e-3,
+            calibration=REFIT_CALIBRATION, out_dir=tmp_path / "refit_run", training_cv=REFIT_TRAINING_CV,
+            log=lambda s: None, **_refit_rule_kwargs(3),
+        )
+
+
+def test_run_cv_unit_training_config_unchanged(tmp_path):
+    """The CV path keeps its recipe: best-epoch restore, the configured scheduler and patience (D-16)."""
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    ctx = _cv_ctx(
+        task, ds, processed,
+        training_config=quick_cfg(early_stopping_patience=3, lr_scheduler={"type": "reduce_on_plateau"}),
+    )
+    result = run_cv_unit(_spec(ids, tmp_path), ctx)
+    config = json.loads((result.checkpoint_dir / "checkpoint.json").read_text())["training"]["config"]
+    assert config["restore_best"] is True
+    assert config["lr_scheduler"]["type"] == "reduce_on_plateau"
+    assert config["early_stopping_patience"] == 3
