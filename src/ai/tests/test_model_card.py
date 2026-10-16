@@ -25,6 +25,7 @@ from wsi_ai.models.model_card import (
     URL_FIELDS,
     build_model_card,
     build_synthetic_card,
+    calibration_qualification,
     load_model_card,
     validate_model_card,
 )
@@ -76,8 +77,12 @@ TEMPERATURE = {
     "fitted_on": "pooled_oof_logits",
     "repeats": 3,
     "bounds": [-3.0, 3.0],
+    "at_bound": False,
+    "per_repeat_t": [1.25, 1.3, 1.35],
     "before": {"brier": 0.12, "ece_em5": 0.06, "ece_ew10": 0.07, "nll": 0.4},
-    "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "ece_ew10": 0.04, "nll": 0.3},
+    "after_crossfit": {
+        "brier": 0.1, "ece_em5": 0.03, "ece_ew10": 0.04, "nll": 0.3, "n_fits": 45, "n_fits_at_bound": 0,
+    },
     "after_insample": {"brier": 0.1, "ece_em5": 0.02, "ece_ew10": 0.03, "nll": 0.29},
     "transfer_note": "T is fitted on cross-validation logits and applied to the refit model.",
 }
@@ -253,6 +258,83 @@ def test_evaluated_status_requires_access():
     assert any("test_access_count >= 1" in e for e in validate_model_card(card, contract=contract))
     card["held_out_test"]["test_access_count"] = 1
     assert validate_model_card(card, contract=contract) == []
+
+
+def test_not_yet_evaluated_requires_zero_access_count(tmp_path):
+    contract, card = build_trained()
+    card["held_out_test"]["test_access_count"] = 1
+    assert any("test_access_count == 0" in e for e in validate_model_card(card, contract=contract))
+    assert load_model_card(write_model_dir(tmp_path / "touched", contract, card)) is None
+    assert load_model_card(write_model_dir(tmp_path / "clean", contract, build_trained()[1])) is not None
+
+
+@pytest.mark.parametrize(
+    "manifest_patch",
+    [{"test_access_count": 1}, {"test_lock": {"access_count_after": 1}}, {"test_access_count": None}],
+)
+@pytest.mark.parametrize("which", ["cv_manifest", "refit_manifest"])
+def test_build_refuses_manifests_with_test_access(which, manifest_patch):
+    base = copy.deepcopy(CV_MANIFEST if which == "cv_manifest" else REFIT_MANIFEST)
+    base.update(manifest_patch)
+    with pytest.raises(ValueError, match="held-out test|test_access_count"):
+        build_trained(**{which: base})
+    clean = {**copy.deepcopy(REFIT_MANIFEST), "test_lock": {"access_count_after": 0}}
+    _, card = build_trained(refit_manifest=clean)
+    assert card["held_out_test"]["test_access_count"] == 0
+
+
+def test_card_carries_temperature_flags():
+    _, card = build_trained()  # the contract calibration has no flags: fall back to temperature.json
+    assert card["calibration"]["at_bound"] is False
+    assert card["calibration"]["n_fits_at_bound"] == 0
+    assert card["calibration"]["per_repeat_t"] == TEMPERATURE["per_repeat_t"]
+    own = {**copy.deepcopy(CALIBRATION), "at_bound": False, "n_fits_at_bound": 0, "per_repeat_t": [1.3, 1.3, 1.3]}
+    contract = trained_contract(calibration=own)
+    card = build_model_card(
+        contract, cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
+        refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=CONTRACT_SHA,
+    )
+    assert card["calibration"]["per_repeat_t"] == [1.3, 1.3, 1.3]  # the contract wins over temperature.json
+
+
+def test_card_refuses_at_bound_temperature():
+    with pytest.raises(ValueError, match="at_bound"):
+        build_trained(calibration={**copy.deepcopy(TEMPERATURE), "at_bound": True})
+    at_bound_contract = trained_contract(calibration={**copy.deepcopy(CALIBRATION), "at_bound": True})
+    with pytest.raises(ValueError, match="at_bound"):
+        build_model_card(
+            at_bound_contract, cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
+            refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=CONTRACT_SHA,
+        )
+    contract, card = build_trained()
+    for bad in (True, None, "false", 0):
+        edited = copy.deepcopy(card)
+        edited["calibration"]["at_bound"] = bad
+        assert any("calibration.at_bound must be false" in e for e in validate_model_card(edited, contract=contract))
+    del card["calibration"]["at_bound"]
+    assert any("calibration.at_bound must be false" in e for e in validate_model_card(card, contract=contract))
+    missing = {**copy.deepcopy(TEMPERATURE)}
+    del missing["at_bound"]
+    with pytest.raises(ValueError, match="at_bound"):
+        build_trained(calibration=missing)
+
+
+def test_calibration_qualification_is_generated():
+    temperature = {
+        "before": {"brier": 0.214, "ece_em5": 0.036, "nll": 0.622},
+        "after_crossfit": {"brier": 0.218, "ece_em5": 0.042, "nll": 0.631},
+    }
+    text = calibration_qualification(temperature)
+    for needle in ("0.214", "0.218", "0.036", "0.042", "0.622", "0.631", "lower is better", "refit", "5 equal-mass bins"):
+        assert needle in text, needle
+    assert not any(word in text.lower() for word in ("severity", "diagnos", "detect"))
+    assert calibration_qualification(
+        {"before": {"brier": 0.1, "ece_em5": 0.2, "nll": 0.3}, "after_crossfit": {"brier": 0.5, "ece_em5": 0.6, "nll": 0.7}}
+    ) != text  # nothing is hard-coded
+    with pytest.raises(ValueError):
+        calibration_qualification({"before": {"brier": 0.1}, "after_crossfit": {}})
+    _, card = build_trained(calibration={**copy.deepcopy(TEMPERATURE), **temperature})
+    assert card["calibration"]["qualification"] == text
 
 
 # --------------------------------------------------------------------------- privacy
