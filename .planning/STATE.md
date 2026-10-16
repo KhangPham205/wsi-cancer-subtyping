@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-25-PLAN.md
-last_updated: "2026-10-16T15:15:04.205Z"
+stopped_at: Completed 07-26-PLAN.md
+last_updated: "2026-10-16T16:19:39.589Z"
 last_activity: 2026-10-16
 last_activity_desc: Phase 07 execution started
-state_head: fe4ac37f630871990f9437cf8bc57742764ffa48
+state_head: 69d37b30a79c9dfde2d67b890001dd642ed3f5ef
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 67
+  completed_plans: 68
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 3 of 32
+Plan: 4 of 32
 Status: Ready to execute
 Last activity: 2026-10-16 — Phase 07 execution started
 
@@ -122,6 +122,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P21 | 95min | 3 tasks | 2 files |
 | Phase 07 P24 | 15 min | 2 tasks | 2 files |
 | Phase 07 P25 | 17 min | 2 tasks | 4 files |
+| Phase 07 P26 | 63 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -237,6 +238,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-24: XR-03 exception - TrainingConfig.restore_best opt-in (default True) lets protocol-v3 refit keep final-epoch weights; best_epoch means epoch whose weights the model carries
 - [Phase 07]: 07-25: refit guard inner_val_not_at_chance passes only when its refusal (AUC <= 0.5 AND |NLL - ln K| <= 0.005) is definitely false; undefined metrics fail closed — Pre-registered GAP-2 thresholds fixed before any v3 refit; AUC <= 0.5 alone is not a refusal at 14-18 inner-val slides
 - [Phase 07]: 07-25: check_shared_hparams for protocol v3 expects the v2 sha (from_sha256 of the from_version 2 record) so tcga_nsclc_shared_hparams.yaml stays unchanged — v3 changes only cv.refit; the derived shared-hparams file names the protocol version that recorded the lr
+- [Phase 07]: 07-26: refit-rule limitation sits before the temperature-transfer item; final_epoch contract without integer epochs makes card build raise; missing manifest test_access_count is an error — Absence is not evidence of zero held-out accesses; card text must carry E or refuse
 
 ### Pending Todos
 
@@ -276,9 +278,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-25-PLAN.md
+**Stopped at:** Completed 07-26-PLAN.md
 
-Last session: 2026-10-16T15:15:04.100Z
+Last session: 2026-10-16T16:19:39.487Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
