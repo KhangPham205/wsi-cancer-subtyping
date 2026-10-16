@@ -10,8 +10,10 @@ from __future__ import annotations
 import pytest
 import torch
 from test_training import DIM, synthetic_setup  # noqa: F401  (fixture re-export)
+from test_training_runner import TRAIN, VAL, build_world, make_ctx, quick_cfg, selector
 from wsi_ai.models.abmil import ABMILConfig
 from wsi_ai.training.bag_dataset import FeatureBagDataset, FeatureSelector, resolve_bags
+from wsi_ai.training.runner import run_training
 from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError, train_mil
 
 _TIMING_KEYS = {"epoch_seconds", "load_seconds"}
@@ -121,3 +123,30 @@ def test_restore_best_must_be_a_bool(bad):
 def test_to_dict_records_restore_best():
     assert TrainingConfig().to_dict()["restore_best"] is True
     assert TrainingConfig(restore_best=False).to_dict()["restore_best"] is False
+
+
+# --------------------------------------------------------------------------- seam (run_training)
+
+
+def _seam_run(tmp_path, cfg):
+    task, ds, processed, ids = build_world(tmp_path)
+    ctx = make_ctx(task, ds, processed, [selector("enc_a")], training_config=cfg)
+    return run_training(
+        ctx, train_ids=ids[TRAIN], val_ids=ids[VAL], eval_sets={"val": ids[VAL]},
+        out_dir=tmp_path / "run", model_id="seam_model", log=lambda s: None,
+    )
+
+
+def test_run_training_records_restore_best_false(tmp_path):
+    out = _seam_run(tmp_path, quick_cfg(epochs=3, early_stopping_patience=3, restore_best=False))
+    assert out.contract.training["config"]["restore_best"] is False
+    assert out.report["training_config"]["restore_best"] is False
+    assert out.best_epoch == 3 == len(out.history)
+    assert out.contract.training["best_epoch"] == 3
+    assert out.contract.validate() == []
+
+
+def test_run_training_default_records_restore_best_true(tmp_path):
+    out = _seam_run(tmp_path, quick_cfg())
+    assert out.contract.training["config"]["restore_best"] is True
+    assert out.report["training_config"]["restore_best"] is True
