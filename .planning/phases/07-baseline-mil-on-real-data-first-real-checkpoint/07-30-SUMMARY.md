@@ -132,7 +132,7 @@ Each task was committed atomically (both are TDD, so each has a RED and a GREEN 
 - `src/backend/tests/test_analysis_api.py` - `test_inference_result_carries_d37_display_strings` and related cases
 - `src/frontend/src/services/api.ts` - display fields on `InferenceResult`; nullable `cv_estimate` mean and CI bounds
 - `src/frontend/src/features/analysis/AnalysisPanel.tsx` - `notAvailable` and `noModelCard` strings, `ProbabilityList` display prop, guarded `ModelCardLine`
-- `src/frontend/src/features/analysis/AnalysisPanel.test.tsx` - fixtures gain display maps; four new cases (14 `it(` lines, up from 10 before this plan's additions)
+- `src/frontend/src/features/analysis/AnalysisPanel.test.tsx` - fixtures gain display maps; four new cases (18 `it(` lines, up from 14)
 
 ## Decisions Made
 - Display maps are always derived from stored numbers, never trusted from stored text, so legacy results render correctly.
