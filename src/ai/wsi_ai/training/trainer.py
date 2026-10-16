@@ -4,6 +4,7 @@
 * The validation set drives checkpoint selection and early stopping; the test
   set is never seen here (it is evaluated separately, once, by the caller).
 * Optional inverse-frequency class weighting for imbalanced training sets.
+* ``restore_best=False`` (opt-in, protocol v3 refit) keeps the final epoch's weights.
 * Seeds Python, NumPy, and PyTorch; the per-epoch training order is drawn from
   a seeded generator.
 """
@@ -98,6 +99,7 @@ class TrainingConfig:
     deterministic: bool = True
     lr_scheduler: LRSchedulerConfig | Mapping[str, Any] | str | None = None
     grad_accum_bags: int = 1
+    restore_best: bool = True  # False: keep the final epoch's weights (07-24, XR-03 exception)
 
     def __post_init__(self) -> None:
         if self.selection_metric not in SELECTION_METRICS:
@@ -108,6 +110,8 @@ class TrainingConfig:
             raise ValueError("epochs and early_stopping_patience must be >= 1.")
         if isinstance(self.grad_accum_bags, bool) or not isinstance(self.grad_accum_bags, int) or self.grad_accum_bags < 1:
             raise TrainingConfigError(f"grad_accum_bags must be an integer >= 1, got {self.grad_accum_bags!r}.")
+        if not isinstance(self.restore_best, bool):
+            raise TrainingConfigError(f"restore_best must be a bool, got {self.restore_best!r}.")
         object.__setattr__(self, "lr_scheduler", LRSchedulerConfig.coerce(self.lr_scheduler))
 
     def to_dict(self) -> dict[str, Any]:
@@ -117,7 +121,7 @@ class TrainingConfig:
 @dataclass
 class TrainingResult:
     model: nn.Module
-    best_epoch: int
+    best_epoch: int  # epoch whose weights the model carries (the last epoch when restore_best=False)
     best_value: float
     selection_metric: str
     history: list[dict[str, Any]]
@@ -208,6 +212,8 @@ def train_mil(
     best_state: dict[str, torch.Tensor] | None = None
     best_epoch = 0
     best_val: tuple[dict[str, Any], list[dict[str, Any]]] = ({}, [])
+    last_value = best_value
+    last_val = best_val
     history: list[dict[str, Any]] = []
     epochs_without_improvement = 0
     stopped_early = False
@@ -265,6 +271,7 @@ def train_mil(
         history.append(record)
         value = record[config.selection_metric]
         value = (-math.inf if mode == "max" else math.inf) if value is None else float(value)
+        last_value, last_val = value, (val_metrics, val_preds)
         improved = value > best_value if mode == "max" else value < best_value
         if improved or best_state is None:
             best_value, best_epoch = value, epoch
@@ -284,7 +291,10 @@ def train_mil(
             break
 
     assert best_state is not None
-    model.load_state_dict(best_state)
+    if config.restore_best:
+        model.load_state_dict(best_state)
+    else:  # keep the last epoch's weights and report that epoch's values
+        best_epoch, best_value, best_val = history[-1]["epoch"], last_value, last_val
     model.eval()
     return TrainingResult(
         model=model,
