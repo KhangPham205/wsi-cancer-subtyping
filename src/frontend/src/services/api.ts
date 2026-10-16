@@ -299,7 +299,7 @@ export interface ModelInfo {
   variant?: string | null;
   honesty_level?: string | null;
   held_out_test_status?: "not_yet_evaluated" | "evaluated" | null;
-  cv_estimate?: { metric: string; mean: number; ci95: [number, number] | null; label: string } | null;
+  cv_estimate?: { metric: string; mean: number | null; ci95: [number | null, number | null] | null; label: string } | null;
   calibration_method?: string | null;
   scope_statement?: string | null;
 }

@@ -37,6 +37,7 @@ export const PHASE7_UI_STRINGS = {
   heldOutNotEvaluated: "Held-out test: not yet evaluated",
   heldOutEvaluated: "Held-out test: evaluated",
   notAvailable: "n/a",
+  noModelCard: "No model card: performance not documented",
 } as const;
 
 /**
@@ -372,11 +373,29 @@ function ProbabilityList({
   );
 }
 
-/** Honest one-line model card: what the model is, how it was estimated, and that no held-out test exists yet (D-34). */
+/**
+ * Honest one-line model card: what the model is, how it was estimated, and that no held-out test exists yet (D-34).
+ * A model without a valid card says so instead of rendering nothing, and a null or non-finite CV number reads "n/a"
+ * instead of throwing (WR-08).
+ */
 function ModelCardLine({ model }: { model: ModelInfo }) {
-  if (!model.honesty_level) return null;
+  if (!model.honesty_level) {
+    return (
+      <p className="processing-stat muted" data-testid="analysis-model-card-line">
+        {PHASE7_UI_STRINGS.noModelCard}
+      </p>
+    );
+  }
   const cv = model.cv_estimate;
   const ci = cv?.ci95 ?? null;
+  const cvText =
+    cv && typeof cv.mean === "number" && Number.isFinite(cv.mean)
+      ? cv.mean.toFixed(3)
+      : PHASE7_UI_STRINGS.notAvailable;
+  const ciText =
+    ci && ci.length === 2 && ci.every((b) => typeof b === "number" && Number.isFinite(b))
+      ? `${PHASE7_UI_STRINGS.ciLabel} ${(ci[0] as number).toFixed(3)}–${(ci[1] as number).toFixed(3)}`
+      : PHASE7_UI_STRINGS.ciUnavailable;
   const heldOut =
     model.held_out_test_status === "evaluated"
       ? PHASE7_UI_STRINGS.heldOutEvaluated
@@ -387,11 +406,7 @@ function ModelCardLine({ model }: { model: ModelInfo }) {
       {cv && (
         <>
           {" · "}
-          {PHASE7_UI_STRINGS.cvLabel} {cv.mean.toFixed(3)} (
-          {ci
-            ? `${PHASE7_UI_STRINGS.ciLabel} ${ci[0].toFixed(3)}–${ci[1].toFixed(3)}`
-            : PHASE7_UI_STRINGS.ciUnavailable}
-          ), {PHASE7_UI_STRINGS.selectionEstimate}
+          {PHASE7_UI_STRINGS.cvLabel} {cvText} ({ciText}), {PHASE7_UI_STRINGS.selectionEstimate}
         </>
       )}
       {" · "}
