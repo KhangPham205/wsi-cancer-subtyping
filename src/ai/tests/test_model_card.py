@@ -6,6 +6,7 @@ Only synthetic contracts and synthetic dataset summaries are used.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from test_abmil_and_checkpoint import make_contract
 
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.models.abmil import ABMILConfig
+from wsi_ai.models import model_card as model_card_module
 from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
 from wsi_ai.models.model_card import (
     HELD_OUT_NOT_EVALUATED,
@@ -93,6 +95,7 @@ REFIT_MANIFEST = {
     "git": {"commit": "1234567", "dirty": False},
     "software": {"python": "3.12.0", "torch": "2.5.0"},
     "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
+    "variant": "V0",
     "test_access_count": 0,
 }
 
@@ -335,6 +338,104 @@ def test_calibration_qualification_is_generated():
         calibration_qualification({"before": {"brier": 0.1}, "after_crossfit": {}})
     _, card = build_trained(calibration={**copy.deepcopy(TEMPERATURE), **temperature})
     assert card["calibration"]["qualification"] == text
+
+
+def v0_contract(**overrides) -> CheckpointContract:
+    config = ABMILConfig(in_dim=32, num_classes=2, hidden_dim=256, attention_dim=128, dropout=0.35, gated=True)
+    return trained_contract(model_config=config.to_dict(), **overrides)
+
+
+def build_for(contract: CheckpointContract, **overrides) -> dict:
+    kwargs = dict(
+        cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
+        refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=CONTRACT_SHA,
+    )
+    kwargs.update(overrides)
+    return build_model_card(contract, **kwargs)
+
+
+def test_architecture_description_comes_from_the_contract():
+    assert model_card_module.describe_architecture(v0_contract()) == (
+        "resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head"
+    )
+    config = ABMILConfig(in_dim=32, num_classes=2, hidden_dim=64, attention_dim=128, dropout=0.35, gated=False)
+    assert model_card_module.describe_architecture(trained_contract(model_config=config.to_dict())) == (
+        "resnet50_trunc_imagenet (frozen) → ABMIL (64/128, dropout 0.35) → linear head"
+    )
+    two = v0_contract()
+    two.encoders = [{"encoder_id": "enc_a"}, {"encoder_id": "enc_b"}]
+    assert model_card_module.describe_architecture(two).startswith("enc_a + enc_b (frozen) → gated ABMIL")
+    other = v0_contract()
+    other.architecture = "transformer_mil"
+    assert model_card_module.describe_architecture(other) == "resnet50_trunc_imagenet (frozen) → transformer_mil"
+    card = build_for(v0_contract())
+    assert card["model"]["architecture_description"] == model_card_module.describe_architecture(v0_contract())
+    assert card["model"]["architecture"] == "abmil"
+    # the fixture contract (hidden 16 / attention 8 / dropout 0.25) is described by its own numbers, not V0's
+    assert "ABMIL (16/8, dropout 0.25)" in build_trained()[1]["model"]["architecture_description"]
+
+
+def test_variant_comes_from_the_refit_manifest():
+    _, card = build_trained(refit_manifest={**copy.deepcopy(REFIT_MANIFEST), "variant": "V3"})
+    assert card["model"]["variant"] == "V3"
+    for bad in ("v0", "", None, "V", "V1a", " V0", 3):
+        with pytest.raises(ValueError, match="variant"):
+            build_trained(refit_manifest={**copy.deepcopy(REFIT_MANIFEST), "variant": bad})
+    missing = copy.deepcopy(REFIT_MANIFEST)
+    del missing["variant"]
+    with pytest.raises(ValueError, match="variant"):
+        build_trained(refit_manifest=missing)
+    contract, card = build_trained()
+    card["model"]["variant"] = "v0"
+    assert any("model.variant" in e for e in validate_model_card(card, contract=contract))
+    card["model"]["variant"] = None
+    assert validate_model_card(card, contract=contract) == []
+
+
+def test_validate_rejects_description_or_architecture_drift():
+    contract, card = build_trained()
+    assert validate_model_card(card, contract=contract) == []
+    edited = copy.deepcopy(card)
+    edited["model"]["architecture_description"] = "resnet50_trunc (frozen, ImageNet) → gated ABMIL (256/128, dropout 0.35) → linear head"
+    assert any("architecture_description" in e for e in validate_model_card(edited, contract=contract))
+    edited = copy.deepcopy(card)
+    edited["model"]["architecture"] = "other_mil"
+    assert any("model.architecture " in e for e in validate_model_card(edited, contract=contract))
+    # a card built for one checkpoint does not validate against a checkpoint with a different configuration
+    wider = trained_contract(
+        model_config=ABMILConfig(in_dim=32, num_classes=2, hidden_dim=64, attention_dim=8, dropout=0.25).to_dict()
+    )
+    assert any("architecture_description" in e for e in validate_model_card(card, contract=wider))
+    assert validate_model_card(card) == []  # without a contract nothing is compared
+
+
+def test_refit_rule_limitation(monkeypatch):
+    plain = build_trained()[1]["limitations"]
+    assert plain == list(LIMITATIONS)
+    refit = {**REFIT, "weights": "final_epoch", "epochs": 39}
+    contract = trained_contract(training={"cv": copy.deepcopy(CV), "refit": refit})
+    limitations = build_for(contract)["limitations"]
+    extra = [text for text in limitations if "fixed 39 epochs" in text]
+    assert len(extra) == 1 and "final weights" in extra[0] and "early-stopped fold models" in extra[0]
+    assert extra[0] == (
+        "The registered model was refit for a fixed 39 epochs on the whole development set and keeps its final "
+        "weights (protocol v3); the cross-validation estimate comes from early-stopped fold models, so it "
+        "describes the training procedure, not this exact model."
+    )
+    assert [text for text in limitations if text != extra[0]] == list(LIMITATIONS)  # D-30 order is kept
+    best = trained_contract(training={"cv": copy.deepcopy(CV), "refit": {**REFIT, "weights": "best_epoch", "epochs": 39}})
+    assert not any("fixed" in text for text in build_for(best)["limitations"])
+
+    from wsi_ai.features import encoder_specs
+
+    spec = encoder_specs.ENCODER_SPECS["resnet50_trunc_imagenet"]
+    monkeypatch.setitem(
+        encoder_specs.ENCODER_SPECS, "resnet50_trunc_imagenet", dataclasses.replace(spec, pretraining_domain="pathology")
+    )
+    pathology = build_for(trained_contract())
+    assert pathology["encoders"][0]["note"] is None
+    assert not any("ImageNet" in text for text in pathology["limitations"])
+    assert len(pathology["limitations"]) == len(LIMITATIONS) - 1
 
 
 # --------------------------------------------------------------------------- privacy
