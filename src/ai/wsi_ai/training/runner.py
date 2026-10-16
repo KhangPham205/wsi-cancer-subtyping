@@ -21,6 +21,7 @@ the learning rate has no default there and must be supplied explicitly.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import os
@@ -36,6 +37,7 @@ import torch
 import yaml
 
 from wsi_ai.evaluation.metrics import NonFiniteProbabilitiesError
+from wsi_ai.evaluation.refit_rule import RefitRuleError, refit_training_overrides, validate_refit_block
 from wsi_ai.evaluation.test_lock import TestAccessRefused, TestLock
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
@@ -636,15 +638,34 @@ def run_refit(
     calibration: Mapping[str, Any],
     out_dir: Path,
     training_cv: Mapping[str, Any],
+    refit_rule: Mapping[str, Any],
+    refit_epochs: int,
+    epochs_source: Mapping[str, Any],
     log: Callable[[str], None] = print,
 ) -> TrainingRunOutput:
-    """Refit on ``split.refit.train`` (early stopping on ``split.refit.inner_val``) through ONE :func:`run_training` call.
+    """Refit on ``split.refit.train`` through ONE :func:`run_training` call under the protocol-v3 rule.
+
+    The rule (protocol v3, ADR-38; :mod:`wsi_ai.evaluation.refit_rule`) is exactly ``refit_epochs`` (E)
+    epochs at the constant shared learning rate, no early stopping, and the final weights are kept. The
+    context's training config is replaced by :func:`~wsi_ai.evaluation.refit_rule.refit_training_overrides`
+    (epochs E, early-stopping patience E, no learning-rate scheduler, ``restore_best`` False); the CV path
+    (:func:`run_cv_unit`) keeps its own recipe. ``split.refit.inner_val`` is evaluated for monitoring and for
+    the chance-level guard only and selects nothing; callers evaluate
+    :func:`~wsi_ai.evaluation.refit_rule.evaluate_refit_guard` on ``output.metrics``.
+
+    ``refit_rule`` is the pre-registered ``cv.refit`` block of the protocol, ``refit_epochs`` the E derived from
+    the variant's own CV run and ``epochs_source`` the (JSON-safe) record of where E came from. An invalid rule
+    or ``E < 1`` raises :class:`~wsi_ai.evaluation.refit_rule.RefitRuleError` before anything is written, and so
+    does a result whose history is not exactly E epochs long or that stopped early.
 
     ``split`` is the frozen :class:`~wsi_ai.tasks.splits.CrossValidationSplit` (only ``split.refit`` is read):
     Phase 7 builds no refit split of its own (D-28, R-41). The train set and the inner validation set are
     evaluated (``eval_sets`` ``train`` and ``inner_val``); no held-out set is ever evaluated. ``calibration``
     is the D-29 temperature block and ``training_cv`` the D-29 ``training.cv`` block assembled by the CLI;
-    ``training.refit`` ``{train_n, inner_val_n, best_epoch, stopped_early, seed}`` is completed by the seam.
+    ``training.refit`` carries ``{train_n, inner_val_n, seed}``, the rule's descriptive keys (``rule``,
+    ``epochs``, ``epochs_from``, ``median``, ``weights``, ``lr_scheduler``, ``early_stopping``,
+    ``inner_val_role``; the guard thresholds are not copied), ``epochs_source``, and ``best_epoch`` and
+    ``stopped_early`` completed by the seam.
 
     Guards, all before any training or file write, are those of :func:`run_cv_unit`: with
     ``ctx.test_policy == "locked"`` a test id in the refit sets raises Phase 5 ``TestAccessRefused``
@@ -652,13 +673,19 @@ def run_refit(
     caller's held ``ctx.lease`` raises ``GpuLeaseConfigError``. The lease is never acquired or released here.
     ``TrainingDivergedError`` propagates and nothing is saved.
     """
+    problems = validate_refit_block(refit_rule, canonical=False)
+    if problems:
+        raise RefitRuleError("refit rule: " + "; ".join(problems))
+    overrides = refit_training_overrides(refit_rule, refit_epochs)  # also refuses E < 1 and a non-integer E
     train, inner_val = tuple(split.refit.train), tuple(split.refit.inner_val)
     if not train or not inner_val:
         raise ValueError("The refit needs a non-empty train set and inner validation set.")
     _refuse_locked_ids(ctx, (*train, *inner_val))
     _require_caller_lease(ctx)
-    return run_training(
-        ctx,
+    refit_ctx = dataclasses.replace(ctx, training_config=dataclasses.replace(ctx.training_config, **overrides))
+    epochs = int(refit_epochs)
+    output = run_training(
+        refit_ctx,
         train_ids=train,
         val_ids=inner_val,
         eval_sets={"train": train, "inner_val": inner_val},
@@ -668,11 +695,30 @@ def run_refit(
         learning_rate=learning_rate,
         training_meta={
             "cv": dict(training_cv),
-            "refit": {"train_n": len(train), "inner_val_n": len(inner_val), "seed": int(seed)},
+            "refit": {
+                "train_n": len(train),
+                "inner_val_n": len(inner_val),
+                "seed": int(seed),
+                "rule": refit_rule["rule"],
+                "epochs": epochs,
+                "epochs_from": refit_rule["epochs_from"],
+                "median": refit_rule["median"],
+                "weights": refit_rule["weights"],
+                "lr_scheduler": refit_rule["lr_scheduler"],
+                "early_stopping": refit_rule["early_stopping"],
+                "inner_val_role": refit_rule["inner_val_role"],
+                "epochs_source": copy.deepcopy(dict(epochs_source)),
+            },
         },
         calibration=calibration,
         log=log,
     )
+    if len(output.history) != epochs or output.stopped_early:
+        raise RefitRuleError(
+            f"The refit ran {len(output.history)} epoch(s) (stopped early: {output.stopped_early}); "
+            f"the pre-registered rule is exactly {epochs}."
+        )
+    return output
 
 
 # --------------------------------------------------------------------------- #

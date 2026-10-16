@@ -1,11 +1,18 @@
 """Refit V0 on the whole development set and save it as a calibrated contract 1.1 (BAS-04; D-28, D-29).
 
 Thin CLI over :func:`wsi_ai.training.runner.run_refit`: ONE Phase 5 ``run_training`` call on the frozen refit
-split (``split.refit.train``, early stopping on ``split.refit.inner_val``) inside ONE GPU session (lease, Ollama
-unload, VRAM headroom, then CUDA). The CLI builds no split of its own. It is generic by config, so Phase 9 reuses
-it for V1-V5.
+split (``split.refit.train``; ``split.refit.inner_val`` is monitored and guarded, it selects nothing) inside ONE
+GPU session (lease, Ollama unload, VRAM headroom, then CUDA). The CLI builds no split of its own. It is generic
+by config, so Phase 9 reuses it for V1-V5.
 
-The learning rate is the protocol-v2 one (asserted equal to the shared-hparams file's and to the CV run's), the
+Protocol v3 (ADR-38). The refit is the PRE-REGISTERED one: a protocol without the v3 ``cv.refit`` rule is refused
+(exit 2, "A refit needs protocol v3"). E is the lower median of the best epochs of THIS variant's CV units
+(``cv_common.cv_best_epochs``, ``refit_rule.refit_epochs``); the refit trains exactly E epochs at the constant
+shared learning rate with no early stopping and keeps the FINAL weights. The rule, E and the CV run E came from
+(``cv_run_id``, ``n_units``, ``statistic``, the sorted best epochs) are recorded in ``contract.training.refit``,
+in ``report.json`` (``refit_rule``) and in the run manifest.
+
+The learning rate is the protocol's (asserted equal to the shared-hparams file's and to the CV run's), the
 temperature is the pooled out-of-fold one of the CV run's ``calibration/temperature.json`` (an approximation when
 applied to the refit model, and labelled so inside the checkpoint). The held-out test set stays locked (07 D-03):
 the run reads the test lock only (count must be 0) and finishes by scanning the run directory for test slide ids,
@@ -59,6 +66,7 @@ from cv_common import (
     CVInputs,
 )
 from wsi_ai.evaluation.cv_analysis import TEMPERATURE_TRANSFER_NOTE, scan_run_dir
+from wsi_ai.evaluation.refit_rule import refit_epochs
 from wsi_ai.evaluation.run_manifest import (
     make_run_id,
     update_run_manifest,
@@ -172,8 +180,9 @@ def _runtime_errors() -> Iterator[None]:
 def check_cv_run_matches(inputs: CVInputs, cv_run: CompletedCVRun, learning_rate: float) -> str:
     """The refit inputs must be exactly the ones the CV run used (exit 3); returns the pilot run id of the amendment.
 
-    Compared: the split file sha and the held-out set sha, the protocol bytes, the honesty level and the learning
-    rate across the v2 protocol, the shared-hparams file, the CV run's protocol copy and its manifest.
+    Compared: the split file sha and the held-out set sha, the honesty level and the learning rate across the
+    protocol, the shared-hparams file, the CV run's protocol copy and its manifest. The CV run's protocol copy
+    must be the current file, or the v2 file that the v3 refit-rule amendment of THIS CV run started from.
     """
     manifest = cv_run.manifest
     recorded = manifest.get("inputs") if isinstance(manifest.get("inputs"), dict) else {}
@@ -185,7 +194,10 @@ def check_cv_run_matches(inputs: CVInputs, cv_run: CompletedCVRun, learning_rate
         raise CliError(EXIT_INTEGRITY, "The held-out set differs from the one the CV run used.")
     if manifest.get("honesty_level") != inputs.honesty_level:
         raise CliError(EXIT_INTEGRITY, "The CV run's honesty level does not match the config and cohort.")
-    if cv_run.protocol_sha256 != inputs.protocol_sha256:
+    protocol = cv_common.load_frozen_protocol(inputs.protocol_path)
+    if cv_run.protocol_sha256 != inputs.protocol_sha256 and cv_run.protocol_sha256 != _v2_sha_amended_from(
+        protocol, cv_run
+    ):
         raise CliError(EXIT_INTEGRITY, "The evaluation protocol differs from the CV run's protocol copy.")
 
     def shared_lr(source: Any) -> Any:
@@ -197,7 +209,7 @@ def check_cv_run_matches(inputs: CVInputs, cv_run: CompletedCVRun, learning_rate
     except (OSError, yaml.YAMLError):
         raise CliError(EXIT_CONFIG, "The shared-hparams file cannot be read.") from None
     values = {
-        "the v2 protocol": learning_rate,
+        "the protocol": learning_rate,
         "the shared-hparams file": shared_file.get("learning_rate") if isinstance(shared_file, Mapping) else None,
         "the CV run's protocol copy": shared_lr(cv_run.protocol),
         "the CV run manifest": manifest.get("learning_rate"),
@@ -209,8 +221,25 @@ def check_cv_run_matches(inputs: CVInputs, cv_run: CompletedCVRun, learning_rate
             {"error": "learning_rate_mismatch", "sources": different,
              "message": "the learning rate is not the same in the protocol, the shared-hparams file and the CV run"},
         )
-    protocol_shared = cv_common.load_frozen_protocol(inputs.protocol_path).get("shared_hparams") or {}
+    protocol_shared = protocol.get("shared_hparams") or {}
     return str(protocol_shared.get("pilot_run_id"))
+
+
+def _v2_sha_amended_from(protocol: Mapping[str, Any], cv_run: CompletedCVRun) -> str | None:
+    """The v2 file sha the v3 refit-rule amendment of THIS CV run started from, else ``None``.
+
+    The CV run ran under the v2 protocol and the v3 amendment (``run_cv.py --record-refit-rule``) recorded that
+    run: its copy is accepted only when the last amendment changed exactly ``cv.refit`` and names this run id.
+    """
+    amendments = protocol.get("amendments")
+    last = amendments[-1] if isinstance(amendments, list) and amendments else None
+    if (
+        isinstance(last, Mapping)
+        and last.get("changed_keys") == ["cv.refit"]
+        and last.get("cv_run_id") == cv_run.run_id
+    ):
+        return last.get("from_sha256")
+    return None
 
 
 def _same_number(value: Any, expected: float) -> bool:
@@ -250,6 +279,7 @@ def build_training_cv_block(
         "cv_split_sha256": inputs.split_sha256,
         "test_set_sha256": inputs.split.test_set_sha256,
         "eval_protocol_sha256": inputs.protocol_sha256,
+        "cv_eval_protocol_sha256": cv_run.protocol_sha256,
         "grouping": config.grouping,
         "n_folds": config.n_folds,
         "n_repeats": config.n_repeats,
@@ -337,7 +367,26 @@ def _run(args: argparse.Namespace) -> int:
     cv_dir = resolve_run_dir(args.cv_run)  # a direct child of the runs dir, else exit 2
     cv_run = cv_common.load_completed_cv_run(cv_dir)
     inputs = cv_common.load_cv_inputs(cfg, cfg_path)
-    cv_common.check_preregistration("refit", inputs, cfg, cfg_path)  # D-12: v2, amendment, shas, git-clean (real)
+    facts = cv_common.check_preregistration("refit", inputs, cfg, cfg_path)  # D-12: chain, shas, git-clean (real)
+    rule = facts["refit_rule"]
+    if rule is None:
+        raise CliError(
+            EXIT_CONFIG,
+            "A refit needs protocol v3 (the pre-registered refit rule, ADR-38); "
+            "record it with run_cv.py --record-refit-rule and commit it first.",
+        )
+    best_epochs = cv_common.cv_best_epochs(cv_run)  # this variant's own CV units (GAP-1)
+    with _runtime_errors():
+        epochs = refit_epochs(best_epochs)  # the lower median; RefitRuleError is a ValueError -> exit 2
+    epochs_source = {
+        "cv_run_id": cv_run.run_id,
+        "n_units": len(best_epochs),
+        "statistic": "lower_median",
+        "best_epochs_sorted": sorted(best_epochs),
+    }
+    refit_rule_record = {
+        "protocol_version": facts["protocol_version"], **rule, "epochs": epochs, "epochs_source": epochs_source,
+    }
     run_dir, run_id = _choose_run_dir(args, inputs)
     lr = cv_common.protocol_learning_rate(inputs)
     pilot_run_id = check_cv_run_matches(inputs, cv_run, lr)
@@ -368,6 +417,7 @@ def _run(args: argparse.Namespace) -> int:
             output = run_refit(
                 refit_ctx, inputs.split, model_id=model_id, learning_rate=lr, seed=seed,
                 calibration=calibration, out_dir=run_dir, training_cv=training_cv, log=_log,
+                refit_rule=rule, refit_epochs=epochs, epochs_source=epochs_source,
             )
             lease_summary = session.summary()
             hold_s = time.monotonic() - started
@@ -396,6 +446,7 @@ def _run(args: argparse.Namespace) -> int:
             "learning_rate": lr,
             "seed": seed,
             "refit": contract.training["refit"],
+            "refit_rule": refit_rule_record,
             "calibration": calibration,
             "cv_run_id": cv_run.run_id,
             "epoch_seconds": output.epoch_seconds,
@@ -450,6 +501,7 @@ def _run(args: argparse.Namespace) -> int:
                 "cv_run_id": cv_run.run_id,
                 "test_lock": _lock_block(lock_before, lock_after),
                 "refit": dict(contract.training["refit"]),
+                "refit_rule": refit_rule_record,
                 "calibration": {"temperature": calibration["temperature"], "source_run_id": cv_run.run_id},
             },
         )
@@ -487,6 +539,7 @@ def _run(args: argparse.Namespace) -> int:
         "temperature": calibration["temperature"],
         "learning_rate": lr,
         "best_epoch": output.best_epoch,
+        "refit_epochs": epochs,
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
