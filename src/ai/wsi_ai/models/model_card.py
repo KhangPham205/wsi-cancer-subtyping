@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -133,13 +134,60 @@ def _model_block(contract: CheckpointContract, contract_sha256: str, created_at:
     }
 
 
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _test_access_problems(manifests: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Why a run manifest cannot back a "not yet evaluated" card (CR-01, D-03(f)); empty = no access recorded."""
+    problems: list[str] = []
+    for name, manifest in manifests.items():
+        manifest = _mapping(manifest)
+        count = manifest.get("test_access_count")
+        if not _is_count(count):
+            problems.append(f"the {name} manifest has no integer test_access_count")
+        elif count != 0:
+            problems.append(f"the {name} manifest records test_access_count {count}")
+        lock_after = _mapping(manifest.get("test_lock")).get("access_count_after", 0)
+        if not _is_count(lock_after):
+            problems.append(f"the {name} manifest has a non-integer test_lock.access_count_after")
+        elif lock_after != 0:
+            problems.append(f"the {name} manifest records test_lock.access_count_after {lock_after}")
+    return problems
+
+
 def _held_out_block(*manifests: Mapping[str, Any]) -> dict[str, Any]:
-    counts = [int(m.get("test_access_count", 0) or 0) for m in manifests if isinstance(m, Mapping)]
+    counts = [m.get("test_access_count", 0) for m in manifests if isinstance(m, Mapping)]
     return {
         "status": HELD_OUT_NOT_EVALUATED_STATUS,
         "text": HELD_OUT_NOT_EVALUATED,
-        "test_access_count": max(counts, default=0),
+        "test_access_count": max((c for c in counts if _is_count(c)), default=0),
     }
+
+
+def _metric_text(block: Mapping[str, Any], key: str, where: str) -> str:
+    value = block.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"The calibration numbers are incomplete: {where}.{key} is missing.")
+    return f"{value:.3f}"
+
+
+def calibration_qualification(temperature: Mapping[str, Any]) -> str:
+    """The sentence that qualifies "calibrated", generated from ``temperature.json`` (no number hard-coded).
+
+    States the cross-fitted before/after Brier, ECE (5 equal-mass bins) and NLL with three decimals and that the
+    temperature comes from the CV fold models and is applied to a different (refit) model (D-21, D-30).
+    """
+    before, after = _mapping(temperature.get("before")), _mapping(temperature.get("after_crossfit"))
+    parts = []
+    for label, key in (("Brier", "brier"), ("ECE (5 equal-mass bins)", "ece_em5"), ("NLL", "nll")):
+        parts.append(f"{label} {_metric_text(before, key, 'before')} before and {_metric_text(after, key, 'after_crossfit')} after")
+    return (
+        "Temperature scaling was fitted on pooled out-of-fold logits of the cross-validation fold models. "
+        "Cross-fitted on those predictions it changed " + ", ".join(parts) + " (lower is better). "
+        "The temperature is applied to a different (refit) model, so it is an approximation, not a measured "
+        "property of the registered model."
+    )
 
 
 def _training_data_block(task: Any) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -200,9 +248,23 @@ def build_model_card(
     n_folds, n_repeats = cv.get("n_folds"), cv.get("n_repeats")
     cv_j = n_folds * n_repeats if isinstance(n_folds, int) and isinstance(n_repeats, int) else DEFAULT_CV_J
     training_data, summary = _training_data_block(task)
+    problems = _test_access_problems({"CV": cv_manifest, "refit": refit_manifest})
+    if problems:
+        raise ValueError(
+            "Invalid model card: a run recorded a held-out test access or no access count; " + "; ".join(problems)
+        )
     temperature_block = _mapping(calibration)
     card_calibration = copy.deepcopy(contract.calibration)
     card_calibration["before"] = copy.deepcopy(temperature_block.get("before"))
+    shipped_fits = _mapping(temperature_block.get("after_crossfit"))
+    for key, fallback in (
+        ("at_bound", temperature_block.get("at_bound")),
+        ("n_fits_at_bound", shipped_fits.get("n_fits_at_bound")),
+        ("per_repeat_t", temperature_block.get("per_repeat_t")),
+    ):
+        if key not in card_calibration:
+            card_calibration[key] = copy.deepcopy(fallback)
+    card_calibration["qualification"] = calibration_qualification(temperature_block)
     if temperature_block.get("transfer_note") is not None:
         card_calibration["transfer_note"] = temperature_block["transfer_note"]
     card_calibration["note"] = " ".join(part for part in (card_calibration.get("note"), BRIER_NOTE) if part)
@@ -351,8 +413,11 @@ def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract 
     errors: list[str] = []
     if not _mapping(card.get("cv_estimate")):
         errors.append("cv_estimate is required for a trained card.")
-    if not _mapping(card.get("calibration")):
+    calibration = _mapping(card.get("calibration"))
+    if not calibration:
         errors.append("calibration is required for a trained card.")
+    elif calibration.get("at_bound") is not False:
+        errors.append("calibration.at_bound must be false: a temperature at its fitting bound is never shipped.")
     if not _mapping(_mapping(card.get("protocol")).get("refit")):
         errors.append("protocol.refit is required for a trained card (a fold checkpoint has no refit).")
     scope = _mapping(_mapping(card.get("task")).get("scope_statement"))
@@ -377,6 +442,8 @@ def _held_out_errors(held_out: Any) -> list[str]:
         errors.append("held_out_test.test_access_count must be an integer >= 0.")
     elif status == HELD_OUT_EVALUATED_STATUS and count < 1:
         errors.append("held_out_test.status 'evaluated' requires test_access_count >= 1.")
+    elif status == HELD_OUT_NOT_EVALUATED_STATUS and count != 0:
+        errors.append("held_out_test.status 'not_yet_evaluated' requires test_access_count == 0.")
     if status == HELD_OUT_NOT_EVALUATED_STATUS and held_out.get("text") != HELD_OUT_NOT_EVALUATED:
         errors.append(f"held_out_test.text must be {HELD_OUT_NOT_EVALUATED!r} while not evaluated.")
     return errors
