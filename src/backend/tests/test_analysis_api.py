@@ -353,6 +353,72 @@ def test_inference_result_passes_calibration_fields_without_calibrated_key(clien
     assert "calibrated" not in _json_keys(status)
 
 
+def test_inference_result_carries_d37_display_strings(client, settings, slide_id):
+    import json
+
+    base = {
+        "status": "completed", "slide_id": slide_id, "slide_version": "v", "extraction_id": "ext_" + "0" * 16,
+        "task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC", "model_id": TRAINED_MODEL_ID,
+        "model_version": "1.0.0", "model_architecture": "abmil", "model_provenance": "trained_on_labeled_data",
+        "encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0", "feature_cache_id": "feat_" + "0" * 16,
+        "feature_cache_hit": True, "class_names": ["LUAD", "LUSC"], "predicted_class": "LUAD", "predicted_index": 0,
+        "patch_count": 16, "attention_available": True,
+        "device": {"device": "cpu"}, "runtime": {}, "pipeline_version": "1.0.0", "disclaimer": "x",
+        "created_at": "2026-10-15T00:00:00Z",
+    }
+    calibration = {"method": "temperature", "temperature": 1.3, "source": "checkpoint_contract"}
+    cases = {
+        "inf_" + "3" * 16: {
+            "class_probabilities": {"LUAD": 0.8205, "LUSC": 0.1795}, "calibration": calibration,
+            "calibrated_class_probabilities": {"LUAD": 0.0075, "LUSC": 0.9925},
+        },
+        "inf_" + "4" * 16: {"class_probabilities": {"LUAD": 0.8205, "LUSC": 0.1795}},  # legacy: no calibration
+        "inf_" + "5" * 16: {"class_probabilities": {"LUAD": 1.5, "LUSC": 0.1795}},  # out of range -> null map
+    }
+    for iid, extra in cases.items():
+        d = settings.processed_dir / slide_id / "inference" / iid
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps({**base, "inference_id": iid, **extra}))
+
+    shown = client.get("/api/inference/inf_" + "3" * 16).json()["result"]
+    assert shown["class_probabilities_display"] == {"LUAD": "82.1%", "LUSC": "17.9%"}
+    assert shown["calibrated_class_probabilities_display"] == {"LUAD": "0.7%", "LUSC": "99.3%"}
+    assert "calibrated" not in _json_keys(shown)
+    # the numbers stay the contract
+    assert shown["class_probabilities"] == {"LUAD": 0.8205, "LUSC": 0.1795}
+
+    legacy = client.get("/api/inference/inf_" + "4" * 16).json()["result"]
+    assert legacy["class_probabilities_display"] == {"LUAD": "82.1%", "LUSC": "17.9%"}
+    assert legacy["calibrated_class_probabilities_display"] is None
+
+    bad = client.get("/api/inference/inf_" + "5" * 16).json()["result"]
+    assert bad["class_probabilities_display"] is None
+
+    # the same strings reach the aggregate status the panel reads
+    status = client.get(f"/api/slides/{slide_id}/analysis-status").json()
+    by_id = {r["inference_id"]: r for r in status["inference_results"]}
+    assert by_id["inf_" + "3" * 16]["calibrated_class_probabilities_display"] == {"LUAD": "0.7%", "LUSC": "99.3%"}
+    assert by_id["inf_" + "5" * 16]["class_probabilities_display"] is None
+    assert "calibrated" not in _json_keys(status)
+
+
+@pytest.mark.parametrize("probs", [
+    None, [0.5, 0.5], "LUAD", {"LUAD": None, "LUSC": 0.5}, {"LUAD": float("nan"), "LUSC": 0.5},
+    {"LUAD": float("inf"), "LUSC": 0.5}, {"LUAD": -0.1, "LUSC": 1.1}, {"LUAD": True, "LUSC": 0.5},
+    {"LUAD": "0.5", "LUSC": 0.5},
+])
+def test_display_percents_is_null_for_a_map_with_a_bad_value(probs):
+    from app.services.analysis_service import _display_percents
+
+    assert _display_percents(probs) is None
+
+
+def test_display_percents_uses_the_d37_rule():
+    from app.services.analysis_service import _display_percents
+
+    assert _display_percents({"LUAD": 0.9925, "LUSC": 0.0075}) == {"LUAD": "99.3%", "LUSC": "0.7%"}
+
+
 def test_models_card_read_is_cached_by_mtime(client, settings, monkeypatch):
     import os
 
