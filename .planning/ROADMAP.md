@@ -323,7 +323,7 @@ locked
 
   3. The registered V0 checkpoint (contract 1.1 with calibration) shows a real prediction in the
      AnalysisPanel for a TCGA slide. Its model card says "held-out test: not yet evaluated".
-**Plans**: 21/23 plans executed in 8 waves (fine granularity; the three CONTEXT plans split by context budget and by
+**Plans**: 21/32 plans executed (23 original plans in 8 waves + 9 gap-closure plans 07-24..07-32 from 07-VERIFICATION.md GAP-1..GAP-6, waves 1-11; 07-23 revised in place) (fine granularity; the three CONTEXT plans split by context budget and by
 checkpoint, as in Phase 6 — the most-cited identities are kept: 07-01 = the pinned extraction registry
 (cohort_extractions_v1.json), 07-02 = the frozen split, 07-03 = the "07-03 code tasks" gate of Phases 10 and 13
 (model card, `model_confidence`, `format_confidence_percent` + case file). 07-01, 07-02, 07-14, 07-21 and 07-22 are
@@ -352,8 +352,20 @@ Plans (wave in brackets):
 - [x] 07-18-PLAN.md [5] — `run_refit` + `refit_model.py` + `register_model.py` model card, exits 7/8 (BAS-04)
 - [x] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
 - [x] 07-21-PLAN.md [6] — REAL: pilot G → amendment v2 (user commit) → V0 site-preserved 5×3 CV + analysis (BAS-02, BAS-03)
-- [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04) — HALTED 2026-10-16 after the refit (early-stopped at best epoch 2, essentially untrained); nothing registered; refit-rule change needs protocol v3 + DECISIONS
-- [ ] 07-23-PLAN.md [8] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks (BAS-01..04)
+- [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04) — HALTED 2026-10-16 after the refit (early-stopped at best epoch 2, essentially untrained); nothing registered; remainder superseded by 07-32 (halted SUMMARY kept as written)
+- [ ] 07-23-PLAN.md [11] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks with the recorded XR-03 exception, protocol-v3 notes for Phases 9/16 (BAS-01..04) — revised in place for gap closure, depends on 07-32
+
+Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed E = median CV best epoch, final weights, protocol v3):
+
+- [ ] 07-24-PLAN.md [1] — GAP-1: `TrainingConfig.restore_best` opt-in (default True), the one recorded XR-03 exception (BAS-04)
+- [ ] 07-25-PLAN.md [3] — GAP-1/2: torch-free `refit_rule.py` (lower-median E, overrides, chance-level guard) + protocol v3 functions (record, chain check, v3-aware shared-hparams check) (BAS-04)
+- [ ] 07-26-PLAN.md [4] — GAP-3/4: model card — CR-01 held-out accounting, at-bound T (WR-02), contract-derived architecture/variant (WR-06), qualified calibration and refit-rule wording (BAS-04)
+- [ ] 07-27-PLAN.md [6] — GAP-1/3: CLIs accept and chain-verify v3, `run_cv.py --record-refit-rule`, `cv_best_epochs`, exit 9 constant, CR-01 for CV runs (BAS-02, BAS-04)
+- [ ] 07-28-PLAN.md [7] — GAP-1/2/3/4: `run_refit` + `refit_model.py` under v3 (fixed E, final weights, guard, exit 9, CR-01 ordering, WR-02, WR-05) (BAS-04)
+- [ ] 07-29-PLAN.md [8] — GAP-2/3/4: `register_model.py` refuses uninformative / pre-v3 / accessed / at-bound checkpoints, `--dry-run`; exit-code table 0-9, runbook, architecture (BAS-04)
+- [ ] 07-30-PLAN.md [5] — GAP-4: AnalysisPanel D-37 display strings from the backend (WR-07), crash guard and no-card line (WR-08) (BAS-04)
+- [ ] 07-31-PLAN.md [9] — REAL: guard back-test + E = 39, protocol v3 + ADR-38 as ONE user-approved commit (BAS-04)
+- [ ] 07-32-PLAN.md [10] — REAL: v3 refit → guard → dry-run card → user-approved permanent registration → real backend test → app check (BAS-04, GAP-5)
 
 ### Phase 8: Dual-path encoders & cohort features
 
