@@ -375,6 +375,45 @@ def test_architecture_description_comes_from_the_contract():
     assert "ABMIL (16/8, dropout 0.25)" in build_trained()[1]["model"]["architecture_description"]
 
 
+def _without(contract: CheckpointContract, *keys: str) -> CheckpointContract:
+    contract.model_config = {k: v for k, v in contract.model_config.items() if k not in keys}
+    return contract
+
+
+def test_architecture_description_omits_values_the_contract_does_not_record():
+    # 07-26 regression: a contract without `dropout` crashed with a TypeError; the card must also never claim a default
+    described = model_card_module.describe_architecture(_without(v0_contract(), "dropout"))
+    assert described == "resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128) → linear head"
+    assert "dropout" not in described
+    assert "None" not in described
+    assert "0.25" not in described
+
+    no_dims = model_card_module.describe_architecture(_without(v0_contract(), "hidden_dim", "attention_dim"))
+    assert no_dims == "resnet50_trunc_imagenet (frozen) → gated ABMIL (dropout 0.35) → linear head"
+
+    one_dim = model_card_module.describe_architecture(_without(v0_contract(), "attention_dim"))
+    assert one_dim == "resnet50_trunc_imagenet (frozen) → gated ABMIL (hidden 256, dropout 0.35) → linear head"
+    other_dim = model_card_module.describe_architecture(_without(v0_contract(), "hidden_dim"))
+    assert other_dim == "resnet50_trunc_imagenet (frozen) → gated ABMIL (attention 128, dropout 0.35) → linear head"
+
+    bare = model_card_module.describe_architecture(
+        _without(v0_contract(), "hidden_dim", "attention_dim", "dropout", "gated")
+    )
+    assert bare == "resnet50_trunc_imagenet (frozen) → ABMIL → linear head"
+
+    # the V0 contract keeps the documented constant
+    assert model_card_module.describe_architecture(v0_contract()) == model_card_module.ARCHITECTURE_DESCRIPTION
+
+
+def test_card_for_a_contract_without_dropout_builds_and_validates():
+    contract = _without(trained_contract(), "dropout")
+    card = build_for(contract)
+    assert "dropout" not in card["model"]["architecture_description"]
+    assert card["model"]["architecture_description"] == model_card_module.describe_architecture(contract)
+    # validate_model_card compares against describe_architecture(contract), so the two stay consistent
+    assert validate_model_card(card, contract=contract) == []
+
+
 def test_variant_comes_from_the_refit_manifest():
     _, card = build_trained(refit_manifest={**copy.deepcopy(REFIT_MANIFEST), "variant": "V3"})
     assert card["model"]["variant"] == "V3"

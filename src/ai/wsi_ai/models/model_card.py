@@ -135,10 +135,20 @@ def describe_architecture(contract: CheckpointContract) -> str:
         return f"{encoders} (frozen) → {contract.architecture}"
     config = _mapping(contract.model_config)
     gated = "gated " if config.get("gated") else ""
-    return (
-        f"{encoders} (frozen) → {gated}ABMIL "
-        f"({config.get('hidden_dim')}/{config.get('attention_dim')}, dropout {config.get('dropout'):g}) → linear head"
-    )
+    # Only values the contract records are described; a missing one is omitted, never defaulted or printed as None.
+    hidden, attention, dropout = (config.get(key) for key in ("hidden_dim", "attention_dim", "dropout"))
+    details: list[str] = []
+    if hidden is not None and attention is not None:
+        details.append(f"{hidden}/{attention}")
+    elif hidden is not None:
+        details.append(f"hidden {hidden}")
+    elif attention is not None:
+        details.append(f"attention {attention}")
+    if dropout is not None:
+        numeric = isinstance(dropout, (int, float)) and not isinstance(dropout, bool)
+        details.append(f"dropout {dropout:g}" if numeric else f"dropout {dropout}")
+    shape = f" ({', '.join(details)})" if details else ""
+    return f"{encoders} (frozen) → {gated}ABMIL{shape} → linear head"
 
 
 def _is_variant(value: Any) -> bool:
