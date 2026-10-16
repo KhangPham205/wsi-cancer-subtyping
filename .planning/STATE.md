@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: "Gap closure planned: 07-24..07-32 + revised 07-23 (protocol v3 refit rule: fixed 39 epochs, final weights); 07-22 halted, remainder superseded by 07-32"
-last_updated: "2026-10-16T14:07:59.286Z"
+stopped_at: Completed 07-24-PLAN.md
+last_updated: "2026-10-16T14:56:53.065Z"
 last_activity: 2026-10-16
-last_activity_desc: Phase 07 gap-closure plans created and plan-checked
-state_head: bdb8eaefd50ed94757762433f39d95e4f3b7ea85
+last_activity_desc: Phase 07 execution started
+state_head: 2e6cf07cbc201ab2f669d9841de8527200e8300b
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 64
+  completed_plans: 66
   percent: 20
 ---
 
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 07 (Baseline MIL on real data (first real checkpoint)) — READY TO EXECUTE
-Plan: 21 of 32 executed; gap closure 07-24..07-32 + revised 07-23 ready (07-22 HALTED, remainder superseded by 07-32)
-Status: Ready to execute gap closure (/gsd-execute-phase 07 --gaps-only); refit rule decided 2026-10-16: fixed E = 39 epochs (CV lower-median best epoch), constant lr 1e-4, final weights, protocol v3 + ADR-38 (user commit in 07-31)
-Last activity: 2026-10-16 — Phase 07 gap-closure plans created (9dd4c0b, revised bdb8eae); plan check passed
+Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
+Plan: 2 of 32
+Status: Ready to execute
+Last activity: 2026-10-16 — Phase 07 execution started
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
@@ -120,6 +120,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P18 | 28 min | 3 tasks | 6 files |
 | Phase 07 P20 | 25 min | 2 tasks | 6 files |
 | Phase 07 P21 | 95min | 3 tasks | 2 files |
+| Phase 07 P24 | 15 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -232,6 +233,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-20: docs do not copy the cohort id; the Phase 6 runbook names dataset.cohort_id in the committed task YAML — A post-QC replacement changed the id once (06-REVIEW WR-07)
 - [Phase 07]: 07-21: shared lr 1e-4 (pilot G tie rule), protocol v2 committed (0c0033c); real V0 CV run 20261015-2325_cv_v0_1d848a6d: ROC-AUC 0.739 [0.624, 0.855] corrected CI (model-selection estimate), T 1.205, test access 0; shortcut trigger not fired — pre-registered rule applied unchanged; user approved at 07-21
 - [Phase 07]: 07-22 HALTED (not complete): V0 refit run 20261016-1203_refit_v0_1d848a6d early-stopped at epoch 7 (best_epoch 2) on the initial loss plateau, inner-val ROC-AUC 0.531, essentially untrained checkpoint; nothing registered, run dir kept as evidence, test access count 0; user: Stop, plan the fix — Refit-rule change (fixed epoch count, minimum epochs or larger patience) alters the pre-registered procedure and needs protocol_version 3 plus a DECISIONS entry via /gsd-plan-phase 7 --gaps; an unchanged rerun is deterministic and reproduces the same checkpoint; 07-23 stays blocked
+- [Phase 07]: 07-24: XR-03 exception - TrainingConfig.restore_best opt-in (default True) lets protocol-v3 refit keep final-epoch weights; best_epoch means epoch whose weights the model carries
 
 ### Pending Todos
 
@@ -271,9 +273,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Halted 07-22-PLAN.md after refit, before registration (user: Stop, plan the fix)
+**Stopped at:** Completed 07-24-PLAN.md
 
-Last session: 2026-10-16T12:27:53.291Z
+Last session: 2026-10-16T14:56:52.968Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
