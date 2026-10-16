@@ -1316,3 +1316,91 @@ def test_cv_best_epochs_accepts_a_float_valued_summary_distribution(tmp_path, ca
         assert err.value.code == 3, poison
     report.write_text(kept)
     assert cv_common.cv_best_epochs(cv_run) == epochs
+
+
+# ---------------------------------------------------------------- 07-27 Task 2: CR-01 for CV runs (GAP-3, D-03(e)/(f))
+def bump_lock_from_second_read(monkeypatch) -> None:
+    """``cv_common.read_lock`` reports one more held-out access from its second call on (the 'after' read)."""
+    real = cv_common.read_lock
+    calls = {"n": 0}
+
+    def bumped(inputs):
+        status = real(inputs)
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            status = {**status, "access_count": status["access_count"] + 1}
+        return status
+
+    monkeypatch.setattr(cv_common, "read_lock", bumped)
+
+
+def test_cv_lock_change_writes_refused_manifest_and_exits_4(tmp_path, capsys, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+    bump_lock_from_second_read(monkeypatch)
+    code, _, err = run_main(["--config", world.cfg_path, *SMALL], capsys)
+    assert code == 4, err[-3000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "test_access_refused" and payload["reason_code"] == "test_lock_changed"
+    (run_dir,) = cv_run_dirs(tmp_path)
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["status"] == "refused_test_lock"
+    assert manifest["test_lock"]["access_count_before"] == 0 and manifest["test_lock"]["access_count_after"] == 1
+    # no analysis, reproducibility or summary is written for a run whose lock count changed
+    for name in ("REPORT.md", "cv/summary.json", "cv/reproducibility.json", "calibration/temperature.json"):
+        assert not (run_dir / name).exists(), name
+    monkeypatch.undo()
+    with pytest.raises(cv_common.CliError):
+        cv_common.load_completed_cv_run(run_dir)
+
+
+def test_dirty_scan_sets_refused_status(tmp_path, capsys, monkeypatch):
+    world = frozen_cv_world(tmp_path)
+    monkeypatch.setattr(
+        run_cv, "scan_run_dir", lambda *a, **k: {"clean": False, "test_id_hits": ["x"], "identifier_hits": []}
+    )
+    code, _, err = run_main(["--config", world.cfg_path, *SMALL], capsys)
+    assert code == 4, err[-3000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "test_ids_in_run_dir" and payload["n_test_id_hits"] == 1
+    (run_dir,) = cv_run_dirs(tmp_path)
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    assert manifest["status"] == "refused_test_ids" and manifest["test_ids_absent"] is False
+    monkeypatch.undo()
+    with pytest.raises(cv_common.CliError):
+        cv_common.load_completed_cv_run(run_dir)
+
+
+def test_pilot_g_lock_change_writes_refused_manifest_and_exits_4(tmp_path, capsys, monkeypatch):
+    world = frozen_world_v1(tmp_path)
+    cfg = write_v0_config(world)
+    bump_lock_from_second_read(monkeypatch)
+    code, out, err = run_main(["--config", cfg, "--pilot-g"], capsys)
+    assert code == 4, err[-3000:]
+    assert stderr_json(err)["reason_code"] == "test_lock_changed"
+    (pilot,) = pilot_run_dirs(tmp_path)
+    manifest = json.loads((pilot / "run_manifest.json").read_text())
+    assert manifest["status"] == "refused_test_lock" and manifest["test_lock"]["access_count_after"] == 1
+    assert not out.strip()  # the refused run prints no success summary
+
+
+def test_load_completed_cv_run_refuses_a_recorded_access(tmp_path, capsys):
+    world = frozen_cv_world(tmp_path)
+    run_dir = complete_cv_run(world, tmp_path, capsys)
+    assert cv_common.load_completed_cv_run(run_dir).manifest["test_access_count"] == 0  # control: loads
+    manifest_path = run_dir / "run_manifest.json"
+    kept = manifest_path.read_text()
+
+    for edit in (
+        lambda m: m.__setitem__("test_access_count", 1),
+        lambda m: m["test_lock"].__setitem__("access_count_after", 1),
+        lambda m: m.__setitem__("test_access_count", False),  # not the int 0
+        lambda m: m.__setitem__("test_access_count", None),
+    ):
+        data = json.loads(kept)
+        edit(data)
+        manifest_path.write_text(json.dumps(data))
+        with pytest.raises(cv_common.CliError) as err:
+            cv_common.load_completed_cv_run(run_dir)
+        assert err.value.code == 4 and "held-out test access" in str(err.value)
+    manifest_path.write_text(kept)
+    assert cv_common.load_completed_cv_run(run_dir).manifest["test_access_count"] == 0
