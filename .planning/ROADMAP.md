@@ -353,7 +353,7 @@ Plans (wave in brackets):
 - [x] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
 - [x] 07-21-PLAN.md [6] — REAL: pilot G → amendment v2 (user commit) → V0 site-preserved 5×3 CV + analysis (BAS-02, BAS-03)
 - [ ] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04) — HALTED 2026-10-16 after the refit (early-stopped at best epoch 2, essentially untrained); nothing registered; remainder superseded by 07-32 (halted SUMMARY kept as written)
-- [ ] 07-23-PLAN.md [11] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks with the recorded XR-03 exception, protocol-v3 notes for Phases 9/16 (BAS-01..04) — revised in place for gap closure, depends on 07-32
+- [ ] 07-23-PLAN.md [11] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks with the recorded XR-03 exception (commit subjects + trainer.py diff), protocol-v3 notes for Phases 9/16 and 07-CONTEXT D-28/D-29 (BAS-01..04); BAS-04 and the Phase 3 blockers close only in branch A of the 07-32 Outcome block (registered, real test 1 passed, app check confirmed) — revised in place for gap closure, depends on 07-32
 
 Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed E = median CV best epoch, final weights, protocol v3):
 
@@ -365,7 +365,7 @@ Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed
 - [ ] 07-29-PLAN.md [8] — GAP-2/3/4: `register_model.py` refuses uninformative / pre-v3 / accessed / at-bound checkpoints, `--dry-run`; exit-code table 0-9, runbook, architecture (BAS-04)
 - [ ] 07-30-PLAN.md [5] — GAP-4: AnalysisPanel D-37 display strings from the backend (WR-07), crash guard and no-card line (WR-08) (BAS-04)
 - [ ] 07-31-PLAN.md [9] — REAL: guard back-test + E = 39, protocol v3 + ADR-38 as ONE user-approved commit (BAS-04)
-- [ ] 07-32-PLAN.md [10] — REAL: v3 refit → guard → dry-run card → user-approved permanent registration → real backend test → app check (BAS-04, GAP-5)
+- [ ] 07-32-PLAN.md [10] — REAL: v3 refit → guard → dry-run card → user-approved permanent registration → real backend test → blocking user app check, reply recorded verbatim in the Outcome block 07-23 reads (BAS-04, GAP-5); no depends_on edge to the halted 07-22 (#2830)
 
 ### Phase 8: Dual-path encoders & cohort features
 
