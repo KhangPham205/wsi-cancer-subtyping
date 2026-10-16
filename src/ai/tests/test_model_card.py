@@ -16,8 +16,8 @@ import pytest
 from test_abmil_and_checkpoint import make_contract
 
 from wsi_ai.datasets import tcga_nsclc
-from wsi_ai.models.abmil import ABMILConfig
 from wsi_ai.models import model_card as model_card_module
+from wsi_ai.models.abmil import ABMILConfig
 from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
 from wsi_ai.models.model_card import (
     HELD_OUT_NOT_EVALUATED,
@@ -346,10 +346,10 @@ def v0_contract(**overrides) -> CheckpointContract:
 
 
 def build_for(contract: CheckpointContract, **overrides) -> dict:
-    kwargs = dict(
-        cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
-        refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=CONTRACT_SHA,
-    )
+    kwargs = {
+        "cv_summary": CV_SUMMARY, "calibration": TEMPERATURE, "bias": BIAS, "cv_manifest": CV_MANIFEST,
+        "refit_manifest": REFIT_MANIFEST, "task": trained_task(), "contract_sha256": CONTRACT_SHA,
+    }
     kwargs.update(overrides)
     return build_model_card(contract, **kwargs)
 
@@ -424,7 +424,7 @@ def test_refit_rule_limitation(monkeypatch):
     )
     assert [text for text in limitations if text != extra[0]] == list(LIMITATIONS)  # D-30 order is kept
     best = trained_contract(training={"cv": copy.deepcopy(CV), "refit": {**REFIT, "weights": "best_epoch", "epochs": 39}})
-    assert not any("fixed" in text for text in build_for(best)["limitations"])
+    assert not any("fixed 39 epochs" in text for text in build_for(best)["limitations"])
 
     from wsi_ai.features import encoder_specs
 

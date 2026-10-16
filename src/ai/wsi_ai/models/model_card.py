@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai import privacy
+from wsi_ai.evaluation.refit_rule import WEIGHTS_FINAL_EPOCH
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
     CheckpointContract,
@@ -54,7 +55,8 @@ HONESTY_SYNTHETIC = "SYNTHETIC-TESTED"
 HONESTY_TRAINED = "TRAINED-ON-REAL"
 HONESTY_NOTE = "CV model-selection estimate; held-out test not yet evaluated"
 SYNTHETIC_HONESTY_NOTE = "Synthetic test fixture with random weights; its outputs carry no diagnostic meaning."
-ARCHITECTURE_DESCRIPTION = "resnet50_trunc (frozen, ImageNet) → gated ABMIL (256/128, dropout 0.35) → linear head"
+#: The documented V0 example of :func:`describe_architecture`; the card text itself is always derived from the contract.
+ARCHITECTURE_DESCRIPTION = "resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head"
 IMAGENET_ENCODER_NOTE = "ImageNet-pretrained, not a pathology foundation model"
 BRIER_NOTE = (
     "Brier score: mean over slides of the summed squared class-probability error, halved for two classes "
@@ -74,11 +76,16 @@ LIMITATIONS = (
     "Transferring the temperature from cross-validation logits to the refit model is an approximation.",
     "The model outputs LUAD or LUSC for any slide, including non-lung tissue and other tumour types.",
 )
+_IMAGENET_LIMITATION = "The encoder is ImageNet-pretrained, not a pathology foundation model."
+_TEMPERATURE_TRANSFER_LIMITATION = (
+    "Transferring the temperature from cross-validation logits to the refit model is an approximation."
+)
 SYNTHETIC_LIMITATIONS = (
     "Synthetic test fixture with randomly initialised weights; its outputs carry no diagnostic meaning.",
 )
 
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_VARIANT = re.compile(r"V[0-9]+")
 _VALID_HELD_OUT = (HELD_OUT_NOT_EVALUATED_STATUS, HELD_OUT_EVALUATED_STATUS)
 _VALID_HONESTY = (HONESTY_SYNTHETIC, HONESTY_TRAINED)
 
@@ -118,7 +125,53 @@ def _encoders_block(contract: CheckpointContract) -> list[dict[str, Any]]:
     return out
 
 
-def _model_block(contract: CheckpointContract, contract_sha256: str, created_at: str | None) -> dict[str, Any]:
+def describe_architecture(contract: CheckpointContract) -> str:
+    """One line describing the checkpoint's encoders and head, derived from the contract (WR-06, D-30).
+
+    For V0: ``resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head``.
+    """
+    encoders = " + ".join(str(entry.get("encoder_id")) for entry in contract.encoders or [])
+    if contract.architecture != "abmil":
+        return f"{encoders} (frozen) → {contract.architecture}"
+    config = _mapping(contract.model_config)
+    gated = "gated " if config.get("gated") else ""
+    return (
+        f"{encoders} (frozen) → {gated}ABMIL "
+        f"({config.get('hidden_dim')}/{config.get('attention_dim')}, dropout {config.get('dropout'):g}) → linear head"
+    )
+
+
+def _is_variant(value: Any) -> bool:
+    return isinstance(value, str) and _VARIANT.fullmatch(value) is not None
+
+
+def _limitations(contract: CheckpointContract, encoders: list[dict[str, Any]]) -> list[str]:
+    """The D-30 limitations in order; the ImageNet item only for ImageNet encoders, plus the refit-rule item."""
+    all_imagenet = bool(encoders) and all(entry.get("note") == IMAGENET_ENCODER_NOTE for entry in encoders)
+    refit = _mapping(_mapping(contract.training).get("refit"))
+    refit_item = None
+    if refit.get("weights") == WEIGHTS_FINAL_EPOCH:
+        epochs = refit.get("epochs")
+        if not _is_count(epochs) or epochs < 1:
+            raise ValueError("Invalid model card: training.refit.epochs must be a positive integer for final_epoch weights.")
+        refit_item = (
+            f"The registered model was refit for a fixed {epochs} epochs on the whole development set and keeps "
+            "its final weights (protocol v3); the cross-validation estimate comes from early-stopped fold models, "
+            "so it describes the training procedure, not this exact model."
+        )
+    out: list[str] = []
+    for item in LIMITATIONS:
+        if item == _IMAGENET_LIMITATION and not all_imagenet:
+            continue
+        if item == _TEMPERATURE_TRANSFER_LIMITATION and refit_item is not None:
+            out.append(refit_item)
+        out.append(item)
+    return out
+
+
+def _model_block(
+    contract: CheckpointContract, contract_sha256: str, created_at: str | None, variant: str | None
+) -> dict[str, Any]:
     if not (isinstance(contract.weights_sha256, str) and _SHA256_HEX.fullmatch(contract.weights_sha256)):
         raise ValueError("The contract has no weights_sha256; save the checkpoint before building its card.")
     return {
@@ -128,9 +181,9 @@ def _model_block(contract: CheckpointContract, contract_sha256: str, created_at:
         "weights_sha256": contract.weights_sha256,
         "weights_sha256_prefix": contract.weights_sha256[:12],
         "contract_sha256": contract_sha256,
-        "variant": "V0",
+        "variant": variant,
         "architecture": contract.architecture,
-        "architecture_description": ARCHITECTURE_DESCRIPTION,
+        "architecture_description": describe_architecture(contract),
     }
 
 
@@ -248,6 +301,9 @@ def build_model_card(
     n_folds, n_repeats = cv.get("n_folds"), cv.get("n_repeats")
     cv_j = n_folds * n_repeats if isinstance(n_folds, int) and isinstance(n_repeats, int) else DEFAULT_CV_J
     training_data, summary = _training_data_block(task)
+    variant = _mapping(refit_manifest).get("variant")
+    if not _is_variant(variant):
+        raise ValueError("Invalid model card: the refit manifest variant must match ^V[0-9]+$ (e.g. 'V0').")
     problems = _test_access_problems({"CV": cv_manifest, "refit": refit_manifest})
     if problems:
         raise ValueError(
@@ -270,11 +326,12 @@ def build_model_card(
     card_calibration["note"] = " ".join(part for part in (card_calibration.get("note"), BRIER_NOTE) if part)
     lr_selection = _mapping(cv.get("lr_selection"))
     git = _mapping(refit_manifest.get("git"))
+    encoders = _encoders_block(contract)
 
     card: dict[str, Any] = {
         "schema": MODEL_CARD_SCHEMA,
-        "model": _model_block(contract, contract_sha256, created_at),
-        "encoders": _encoders_block(contract),
+        "model": _model_block(contract, contract_sha256, created_at, variant),
+        "encoders": encoders,
         "task": {
             "task_id": contract.task.get("task_id"),
             "task_name": contract.task.get("task_name"),
@@ -315,7 +372,7 @@ def build_model_card(
         "shortcut_review": {"triggered": True, "note": shortcut_note} if shortcut_note else None,
         "honesty_level": HONESTY_TRAINED,
         "honesty_note": HONESTY_NOTE,
-        "limitations": list(LIMITATIONS),
+        "limitations": _limitations(contract, encoders),
         "provenance": {
             "git_commit": git.get("commit"),
             "git_dirty": git.get("dirty"),
@@ -339,7 +396,7 @@ def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) 
         raise ValueError("build_synthetic_card is for synthetic test fixtures only.")
     card: dict[str, Any] = {
         "schema": MODEL_CARD_SCHEMA,
-        "model": _model_block(contract, contract_sha256, None),
+        "model": _model_block(contract, contract_sha256, None, None),
         "encoders": _encoders_block(contract),
         "task": {
             "task_id": contract.task.get("task_id"),
@@ -401,6 +458,13 @@ def validate_model_card(card: Any, *, contract: CheckpointContract | None = None
         errors.append("model.weights_sha256_prefix does not match model.weights_sha256.")
     if contract is not None and model.get("model_id") != contract.model_id:
         errors.append("model.model_id does not equal the checkpoint's model_id.")
+    if model.get("variant") is not None and not _is_variant(model.get("variant")):
+        errors.append("model.variant must be null or match ^V[0-9]+$.")
+    if contract is not None:
+        if model.get("architecture") != contract.architecture:
+            errors.append("model.architecture does not equal the checkpoint's architecture.")
+        if model.get("architecture_description") != describe_architecture(contract):
+            errors.append("model.architecture_description does not match the description derived from the checkpoint.")
 
     errors.extend(_held_out_errors(card.get("held_out_test")))
     limitations = card.get("limitations")

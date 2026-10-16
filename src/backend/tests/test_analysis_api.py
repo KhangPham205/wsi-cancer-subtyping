@@ -263,7 +263,7 @@ def write_trained_model_dir(models_dir: Path, *, model_id: str = TRAINED_MODEL_I
             refit_manifest={"run_id": "20260905T000000Z_refit-v0_89abcdef",
                             "git": {"commit": "1234567", "dirty": False}, "software": {"python": "3.12.0"},
                             "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
-                            "test_access_count": 0},
+                            "variant": "V0", "test_access_count": 0},
             task=_card_task(), contract_sha256="b" * 64,
         )
         (directory / "model_card.json").write_text(json.dumps(card))
