@@ -1319,8 +1319,11 @@ def test_cv_best_epochs_accepts_a_float_valued_summary_distribution(tmp_path, ca
 
 
 # ---------------------------------------------------------------- 07-27 Task 2: CR-01 for CV runs (GAP-3, D-03(e)/(f))
-def bump_lock_from_second_read(monkeypatch) -> None:
-    """``cv_common.read_lock`` reports one more held-out access from its second call on (the 'after' read)."""
+def bump_lock_from_second_read(monkeypatch):
+    """``cv_common.read_lock`` reports one more held-out access from its second call on (the 'after' read).
+
+    Returns the genuine ``read_lock`` so a test can restore it (``monkeypatch.undo`` would also drop the runs-dir env).
+    """
     real = cv_common.read_lock
     calls = {"n": 0}
 
@@ -1332,11 +1335,12 @@ def bump_lock_from_second_read(monkeypatch) -> None:
         return status
 
     monkeypatch.setattr(cv_common, "read_lock", bumped)
+    return real
 
 
 def test_cv_lock_change_writes_refused_manifest_and_exits_4(tmp_path, capsys, monkeypatch):
     world = frozen_cv_world(tmp_path)
-    bump_lock_from_second_read(monkeypatch)
+    real_read_lock = bump_lock_from_second_read(monkeypatch)
     code, _, err = run_main(["--config", world.cfg_path, *SMALL], capsys)
     assert code == 4, err[-3000:]
     payload = stderr_json(err)
@@ -1348,7 +1352,7 @@ def test_cv_lock_change_writes_refused_manifest_and_exits_4(tmp_path, capsys, mo
     # no analysis, reproducibility or summary is written for a run whose lock count changed
     for name in ("REPORT.md", "cv/summary.json", "cv/reproducibility.json", "calibration/temperature.json"):
         assert not (run_dir / name).exists(), name
-    monkeypatch.undo()
+    monkeypatch.setattr(cv_common, "read_lock", real_read_lock)
     with pytest.raises(cv_common.CliError):
         cv_common.load_completed_cv_run(run_dir)
 
@@ -1365,7 +1369,6 @@ def test_dirty_scan_sets_refused_status(tmp_path, capsys, monkeypatch):
     (run_dir,) = cv_run_dirs(tmp_path)
     manifest = json.loads((run_dir / "run_manifest.json").read_text())
     assert manifest["status"] == "refused_test_ids" and manifest["test_ids_absent"] is False
-    monkeypatch.undo()
     with pytest.raises(cv_common.CliError):
         cv_common.load_completed_cv_run(run_dir)
 

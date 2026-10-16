@@ -374,25 +374,37 @@ def _create_run_dir(run_id: str, inputs: CVInputs) -> Path:
     return run_dir
 
 
-def _final_scan(run_dir: Path, inputs: CVInputs, lock_before: Mapping[str, Any], lock_after: Mapping[str, Any]) -> None:
-    """Scan the finished run directory for test ids / TCGA identifiers and compare the test-lock count (exit 4)."""
+def _final_scan(run_dir: Path, inputs: CVInputs) -> None:
+    """Scan the finished run directory for test ids / TCGA identifiers (exit 4); scan only (CR-01).
+
+    The lock-count comparison is decided by the caller BEFORE the manifest is written. A clean scan records
+    ``test_ids_absent``; a dirty one rewrites the status to ``refused_test_ids`` so the run can never load as complete.
+    """
     scan = scan_run_dir(
         run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
     )
-    update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]))
-    if not scan["clean"]:
-        message = "The run directory holds test ids or TCGA identifiers."
-        raise CliError(
-            EXIT_TEST_REFUSED, message,
-            {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
-             "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
-        )
-    if lock_after["access_count"] != lock_before["access_count"]:
-        message = "The held-out test lock count changed during the run."
-        raise CliError(
-            EXIT_TEST_REFUSED, message,
-            {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
-        )
+    if scan["clean"]:
+        update_run_manifest(run_dir, test_ids_absent=True)
+        return
+    update_run_manifest(run_dir, test_ids_absent=False, status="refused_test_ids")
+    message = "The run directory holds test ids or TCGA identifiers."
+    raise CliError(
+        EXIT_TEST_REFUSED, message,
+        {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
+         "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
+    )
+
+
+def _lock_changed(lock_before: Mapping[str, Any], lock_after: Mapping[str, Any]) -> bool:
+    return lock_after["access_count"] != lock_before["access_count"]
+
+
+def _raise_lock_changed() -> None:
+    message = "The held-out test lock count changed during the run."
+    raise CliError(
+        EXIT_TEST_REFUSED, message,
+        {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
+    )
 
 
 def _pilot_g(
@@ -520,15 +532,21 @@ def _pilot_g(
     _write_json_atomic(run_dir / PILOT_G_FILE, pilot)
 
     lock_after = cv_common.read_lock(inputs)
+    lock_changed = _lock_changed(lock_before, lock_after)  # decided BEFORE a completed manifest exists (CR-01)
+    if lock_changed:
+        status = "refused_test_lock"
+    else:
+        status = "completed" if chosen is not None and not failed else "units_failed"
     cv_common.write_cv_manifest(
         run_dir, run_id=run_id, inputs=inputs, lease=_lease_block(lease_summary, hold_s),
         lock=_lock_block(lock_before, lock_after), units_completed=completed, units_failed=failed,
-        n_units_total=len(all_specs), reports=reports, learning_rate=chosen,
-        status="completed" if chosen is not None and not failed else "units_failed",
+        n_units_total=len(all_specs), reports=reports, learning_rate=chosen, status=status,
         kind=PILOT_MANIFEST_KIND,
         extra={"pilot_g": {"grid": grid, "repeat": repeat, "chosen_lr": chosen, "status": pilot["status"]}},
     )
-    _final_scan(run_dir, inputs, lock_before, lock_after)
+    _final_scan(run_dir, inputs)
+    if lock_changed:
+        _raise_lock_changed()
     print(json.dumps({
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),
@@ -949,17 +967,25 @@ def _run(args: argparse.Namespace) -> int:
 
     reports = [json.loads((Path(sp.unit_dir) / "report.json").read_text(encoding="utf-8")) for sp in done_specs]
     lock_after = cv_common.read_lock(inputs)
+    lock_changed = _lock_changed(lock_before, lock_after)  # decided BEFORE a completed manifest exists (CR-01)
+    if lock_changed:
+        status = "refused_test_lock"
+    else:
+        status = "units_failed" if failed else "completed"
     cv_common.write_cv_manifest(
         run_dir, run_id=run_id, inputs=inputs, lease=_lease_block(lease_summary, hold_s),
         lock=_lock_block(lock_before, lock_after), units_completed=completed,
         units_failed=failed, n_units_total=len(inputs.split.folds), units_resumed=resumed, reports=reports,
-        learning_rate=lr, status="units_failed" if failed else "completed",
+        learning_rate=lr, status=status,
     )
     reproducibility = analysis = None
-    if not failed and len(completed) == len(inputs.split.folds):  # a complete run finishes with its analysis (D-17)
+    complete = not failed and len(completed) == len(inputs.split.folds)
+    if complete and not lock_changed:  # a complete run finishes with its analysis (D-17); a refused one writes none
         reproducibility = _write_reproducibility(run_dir, inputs, specs, lr)
         analysis = _run_analysis(run_dir, args)
-    _final_scan(run_dir, inputs, lock_before, lock_after)
+    _final_scan(run_dir, inputs)
+    if lock_changed:
+        _raise_lock_changed()
     print(json.dumps({
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),

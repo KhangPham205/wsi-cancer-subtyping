@@ -1133,6 +1133,16 @@ class CompletedCVRun:
         return str(self.manifest.get("run_id"))
 
 
+def _is_zero(value: Any) -> bool:
+    """True only for the integer 0 (a bool, a float 0.0 or a missing value is not a verified zero)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value == 0
+
+
+def _lock_after_count(manifest: Mapping[str, Any]) -> Any:
+    lock = manifest.get("test_lock")
+    return lock.get("access_count_after") if isinstance(lock, Mapping) else None
+
+
 def load_completed_cv_run(run_dir: Path) -> CompletedCVRun:
     """Load a COMPLETE ``cv_v0`` run: kind, every unit done, no failure, ``cv/summary.json`` and
     ``calibration/temperature.json`` present (exit 2 otherwise); a run not verified free of test ids exits 4."""
@@ -1160,6 +1170,14 @@ def load_completed_cv_run(run_dir: Path) -> CompletedCVRun:
         )
     if manifest.get("test_ids_absent") is not True:
         raise CliError(EXIT_TEST_REFUSED, "The CV run was not verified free of test ids.")
+    access_count = manifest.get("test_access_count")
+    lock_after = _lock_after_count(manifest)
+    if not _is_zero(access_count) or not _is_zero(lock_after):  # CR-01: never take such a run as complete
+        raise CliError(
+            EXIT_TEST_REFUSED, "The CV run recorded a held-out test access; it is never used.",
+            {"error": "test_access_refused", "reason_code": "test_access_recorded",
+             "message": "The CV run recorded a held-out test access; it is never used."},
+        )
     summary = read_json_file(run_dir / "cv" / "summary.json", "cv/summary.json (run analyze_cv.py first)")
     temperature = read_json_file(
         run_dir / "calibration" / "temperature.json", "calibration/temperature.json (run analyze_cv.py first)"
