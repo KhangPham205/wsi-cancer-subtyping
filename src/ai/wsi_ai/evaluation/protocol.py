@@ -11,6 +11,12 @@ Phase 7 adds the functions that move the file through its life (07-10; D-11, D-1
 (v1 -> v2, the single permitted amendment, plus the derived shared-hparams file),
 :func:`check_amendment` and :func:`check_shared_hparams`. They read and write
 ``yaml.safe_load`` / ``yaml.safe_dump`` text only; messages never echo file contents.
+
+07-25 adds protocol v3 (GAP-1; ADR-38): :func:`record_refit_rule` (v2 -> v3, the second and last permitted
+amendment: ``cv.refit`` becomes the pre-registered refit rule and chance-level guard of
+``wsi_ai.evaluation.refit_rule``), :func:`check_refit_amendment`, :func:`check_protocol_chain` (v1 -> v2 -> v3)
+and :func:`protocol_refit_block`; :func:`check_shared_hparams` accepts a v3 protocol whose derived
+shared-hparams file still names the v2 sha. Nothing outside ``cv.refit`` may change.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
+from wsi_ai.evaluation.refit_rule import canonical_refit_block, validate_refit_block
 from wsi_ai.runtime.paths import RUN_ID_PATTERN, eval_protocol_path
 
 PROTOCOL_SCHEMA = "eval-protocol/1.0"
@@ -55,8 +62,9 @@ _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 class ProtocolError(ValueError):
     """The protocol file is missing, unreadable or violates the D-36 rules."""
 
-    def __init__(self, problems: list[str]) -> None:
+    def __init__(self, problems: list[str], *, kind: str | None = None) -> None:
         self.problems = list(problems)
+        self.kind = kind  # None, "state" (wrong protocol version/state) or "integrity" (bytes differ)
         super().__init__("invalid evaluation protocol: " + "; ".join(self.problems))
 
 
@@ -220,6 +228,17 @@ _AMENDMENT_REASON = "record pilot-G outcome under the pre-registered lr_selectio
 _LR_RULE = "higher mean fold ROC-AUC; |delta| <= tie_tolerance_auc -> lower lr"
 _MISSING = object()
 _LR_EPS = 1e-12  # float guard so a delta of exactly the tolerance (0.905 - 0.900) is still a tie
+FROZEN_HEADER_V3 = (
+    "# Pre-registered evaluation protocol (07 D-11, D-12; ADR-38). Frozen: v2 recorded the pilot-G learning "
+    "rate, v3 the refit rule (fixed epochs, final weights) and its chance-level guard; any further change "
+    "needs protocol_version 4 and a DECISIONS entry."
+)
+REFIT_AMENDMENT_REASON = (
+    "pre-register the refit rule (fixed E epochs = lower median of the CV-unit best epochs, constant shared "
+    "lr, no early stopping, final weights) and the chance-level guard after the v2 refit early-stopped on "
+    "the initial loss plateau"
+)
+_REFIT_DECISION = "ADR-38"
 
 
 def _sha256_hex(value: object) -> bool:
@@ -375,6 +394,173 @@ def check_amendment(v1: Mapping, v2: Mapping) -> list[str]:
             problems.append("shared_hparams.learning_rate: must be set in the amended protocol")
     return sorted(problems)
 
+
+def check_refit_amendment(v2: Mapping, v3: Mapping) -> list[str]:
+    """Problems if ``v3`` differs from ``v2`` in anything but the one permitted refit-rule amendment (D-12).
+
+    Every top-level key except ``protocol_version``, ``amendments`` and ``cv`` is equal; every ``cv`` key
+    except ``refit`` is equal; ``cv.refit`` keeps ``seed`` and ``inner_val_fraction`` and is a structurally
+    valid refit block; ``protocol_version`` goes 2 -> 3; and ``amendments`` extends v2's by exactly one
+    record (``from_version`` 2, ``changed_keys == ["cv.refit"]``, a 64-hex ``from_sha256``, a run-id
+    ``cv_run_id`` and ``decision`` ADR-38). Canonical-ness of the block is not decided here (synthetic
+    fixtures use variants); real cohorts require ``validate_refit_block(..., canonical=True)``.
+    """
+    problems = [
+        f"{key}: changed"
+        for key in sorted(set(v2) | set(v3))
+        if key not in {"protocol_version", "amendments", "cv"} and v2.get(key, _MISSING) != v3.get(key, _MISSING)
+    ]
+    old_cv, new_cv = v2.get("cv"), v3.get("cv")
+    if not isinstance(old_cv, Mapping) or not isinstance(new_cv, Mapping):
+        problems.append("cv: must be a mapping in both versions")
+    else:
+        problems += [
+            f"cv.{key}: changed"
+            for key in sorted(set(old_cv) | set(new_cv))
+            if key != "refit" and old_cv.get(key, _MISSING) != new_cv.get(key, _MISSING)
+        ]
+        old_refit, new_refit = old_cv.get("refit"), new_cv.get("refit")
+        if not isinstance(old_refit, Mapping) or not isinstance(new_refit, Mapping):
+            problems.append("cv.refit: must be a mapping in both versions")
+        else:
+            for key in ("seed", "inner_val_fraction"):
+                if old_refit.get(key, _MISSING) != new_refit.get(key, _MISSING):
+                    problems.append(f"cv.refit.{key}: changed")
+            problems += [f"cv.refit: {p}" for p in validate_refit_block(new_refit, canonical=False)]
+    version = v2.get("protocol_version")
+    if version != 2 or v3.get("protocol_version") != 3:
+        problems.append("protocol_version: must go from 2 to 3")
+    old, new = v2.get("amendments"), v3.get("amendments")
+    if not isinstance(old, list) or not isinstance(new, list) or len(new) != len(old) + 1 or new[:-1] != old:
+        problems.append("amendments: must extend the previous list by exactly one record")
+    else:
+        record = new[-1]
+        if not isinstance(record, Mapping):
+            problems.append("amendments[-1]: must be a mapping")
+        else:
+            if record.get("from_version") != 2 or not _is_int(record.get("from_version")):
+                problems.append("amendments[-1].from_version: must be 2")
+            if record.get("changed_keys") != ["cv.refit"]:
+                problems.append("amendments[-1].changed_keys: must be ['cv.refit']")
+            if not _sha256_hex(record.get("from_sha256")):
+                problems.append("amendments[-1].from_sha256: must be a 64-hex sha256")
+            run_id = record.get("cv_run_id")
+            if not isinstance(run_id, str) or RUN_ID_PATTERN.fullmatch(run_id) is None:
+                problems.append("amendments[-1].cv_run_id: must be a valid run id")
+            if record.get("decision") != _REFIT_DECISION:
+                problems.append(f"amendments[-1].decision: must be {_REFIT_DECISION}")
+    return sorted(problems)
+
+
+def check_protocol_chain(current: Mapping, *, v1: Mapping, v2: Mapping | None = None) -> list[str]:
+    """Problems in the amendment chain v1 -> v2 (-> v3) ending at ``current`` (D-12).
+
+    Version 2: ``check_amendment(v1, current)``. Version 3: the v2 copy is required (the CV run's byte copy),
+    ``check_amendment(v1, v2)`` and ``check_refit_amendment(v2, current)`` must be empty and the first
+    amendment record must be the one v2 carries. Any other version is ``unsupported``.
+    """
+    version = current.get("protocol_version")
+    if version == 2 and _is_int(version):
+        return check_amendment(v1, current)
+    if version == 3 and _is_int(version):
+        if v2 is None:
+            return ["protocol_version 3: the v2 protocol is required to check the chain"]
+        problems = check_amendment(v1, v2) + check_refit_amendment(v2, current)
+        old, new = v2.get("amendments"), current.get("amendments")
+        if not (isinstance(old, list) and isinstance(new, list) and old and new and new[0] == old[0]):
+            problems.append("amendments[0]: must be the v2 amendment record")
+        return sorted(set(problems))
+    return ["protocol_version: unsupported"]
+
+
+def protocol_refit_block(protocol: Mapping) -> dict | None:
+    """The pre-registered ``cv.refit`` block of a v3 (or later) protocol; None for v1 and v2."""
+    version = protocol.get("protocol_version")
+    cv = protocol.get("cv")
+    if not _is_int(version) or version < 3 or not isinstance(cv, Mapping) or not isinstance(cv.get("refit"), Mapping):
+        return None
+    return json.loads(json.dumps(cv["refit"]))  # a detached copy of plain YAML scalars
+
+
+def record_refit_rule(
+    path: Path | str,
+    cv_run_dir: Path | str,
+    *,
+    refit_block: Mapping | None = None,
+    recorded_at: str | None = None,
+) -> dict:
+    """Rewrite the frozen v2 as v3 with the pre-registered refit rule (GAP-1; D-12; ADR-38).
+
+    Requires a valid frozen v2 with exactly one amendment (the pilot-G record; a v1, an already-amended v3 or
+    any other state is refused with ``kind == "state"``) and a CV run whose byte copy of the protocol equals
+    the current file (``kind == "integrity"``: the CV ran under exactly the committed v2). ``refit_block``
+    defaults to :func:`canonical_refit_block`; anything else is for synthetic fixtures only, a real cohort
+    passes ``None``. v3 = v2 + ``protocol_version: 3`` + ``cv.refit`` replaced + ONE appended amendment;
+    ``check_refit_amendment(v2, v3)`` must be empty. The shared-hparams file is never touched; the write is
+    atomic, so a refusal leaves v2 in place.
+    """
+    run_dir = Path(cv_run_dir)
+    raw_v2, v2 = _read_mapping(path, "protocol")
+    problems = validate_protocol(v2, require_frozen=True)
+    if problems:
+        raise ProtocolError(problems, kind="state")
+    amendments = v2["amendments"]
+    if (
+        v2["protocol_version"] != 2
+        or not isinstance(amendments, list)
+        or len(amendments) != 1
+        or not isinstance(amendments[0], Mapping)
+        or amendments[0].get("changed_keys") != ["shared_hparams"]
+    ):
+        message = (
+            "protocol: only a v2 with exactly the pilot-G amendment can record the refit rule; "
+            "a further change needs protocol_version 4 and a DECISIONS entry"
+        )
+        raise ProtocolError([message], kind="state")
+    run_id = run_dir.name
+    if RUN_ID_PATTERN.fullmatch(run_id) is None:
+        raise ProtocolError(["cv run: the directory name is not a valid run id"])
+    try:
+        cv_copy = (run_dir / "eval_protocol.yaml").read_bytes()
+    except OSError:
+        raise ProtocolError(["cv run: eval_protocol.yaml byte copy not readable"], kind="integrity") from None
+    if cv_copy != raw_v2:
+        raise ProtocolError(
+            ["cv run: its protocol copy differs from the current file (the CV must run under v2)"],
+            kind="integrity",
+        )
+
+    try:
+        block = canonical_refit_block() if refit_block is None else json.loads(json.dumps(dict(refit_block)))
+    except (TypeError, ValueError):
+        raise ProtocolError(["refit_block: must be a mapping of plain YAML values"]) from None
+    record = {
+        "from_version": 2,
+        "from_sha256": hashlib.sha256(raw_v2).hexdigest(),
+        "changed_keys": ["cv.refit"],
+        "reason": REFIT_AMENDMENT_REASON,
+        "cv_run_id": run_id,
+        "decision": _REFIT_DECISION,
+        "recorded_at": recorded_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    v3 = dict(v2)
+    v3["protocol_version"] = 3
+    v3["cv"] = {**dict(v2["cv"]), "refit": block}
+    v3["amendments"] = [*amendments, record]
+    problems = validate_protocol(v3, require_frozen=True) + check_refit_amendment(v2, v3)
+    if problems:
+        raise ProtocolError(sorted(problems))
+
+    payload = _dump_yaml(v3, FROZEN_HEADER_V3)
+    _atomic_write_bytes(path, payload)
+    return {
+        "protocol_version": 3,
+        "from_sha256": record["from_sha256"],
+        "eval_protocol_sha256": hashlib.sha256(payload).hexdigest(),
+        "cv_run_id": run_id,
+        "refit": block,
+        "amendment": record,
+    }
 
 
 def select_learning_rate(lr_selection: Mapping, fold_aucs_by_lr: Mapping) -> dict:
@@ -532,7 +718,13 @@ def record_pilot_g(
 
 
 def check_shared_hparams(protocol: Mapping, shared_hparams_path: Path | str, *, protocol_sha256: str) -> list[str]:
-    """Problems if the derived shared-hparams file disagrees with the (amended) protocol (D-12)."""
+    """Problems if the derived shared-hparams file disagrees with the (amended) protocol (D-12).
+
+    For protocol v1/v2 the file names ``protocol_sha256``. A v3 protocol (07-25) changes only ``cv.refit``,
+    so the committed shared-hparams file keeps naming the v2 sha that recorded the learning rate: the
+    expected ``eval_protocol_sha256`` is then the ``from_sha256`` of the amendment record with
+    ``from_version`` 2 (``protocol_sha256`` is not used), and a file naming any other sha is refused.
+    """
     try:
         _, shared = _read_mapping(shared_hparams_path, "shared hparams")
     except ProtocolError as exc:
@@ -547,6 +739,15 @@ def check_shared_hparams(protocol: Mapping, shared_hparams_path: Path | str, *, 
     for key in ("learning_rate", "pilot_run_id", "pilot_summary_sha256"):
         if expected.get(key) is None or shared.get(key) != expected.get(key):
             problems.append(f"{key}: does not match the protocol's shared_hparams")
-    if shared.get("eval_protocol_sha256") != protocol_sha256:
+    expected_sha: object = protocol_sha256
+    version = protocol.get("protocol_version")
+    if _is_int(version) and version >= 3:
+        amendments = protocol.get("amendments")
+        from_v2 = [
+            a.get("from_sha256") for a in (amendments if isinstance(amendments, list) else [])
+            if isinstance(a, Mapping) and a.get("from_version") == 2
+        ]
+        expected_sha = from_v2[0] if len(from_v2) == 1 and _sha256_hex(from_v2[0]) else None
+    if expected_sha is None or shared.get("eval_protocol_sha256") != expected_sha:
         problems.append("eval_protocol_sha256: does not match the protocol file")
     return problems

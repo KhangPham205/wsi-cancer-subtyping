@@ -15,19 +15,26 @@ import pytest
 import yaml
 from wsi_ai.evaluation.protocol import (
     FROZEN_HEADER,
+    FROZEN_HEADER_V3,
     PILOT_G_SCHEMA,
+    REFIT_AMENDMENT_REASON,
     SHARED_HPARAMS_SCHEMA,
     ProtocolError,
     check_amendment,
+    check_protocol_chain,
+    check_refit_amendment,
     check_shared_hparams,
     check_training_defaults,
     load_protocol,
     protocol_file_sha256,
+    protocol_refit_block,
     record_pilot_g,
+    record_refit_rule,
     select_learning_rate,
     validate_protocol,
     write_frozen_v1,
 )
+from wsi_ai.evaluation.refit_rule import canonical_refit_block
 from wsi_ai.runtime.paths import experiments_configs_dir
 from wsi_ai.tasks.splits import PATIENT_SENSITIVITY_CV_5X3, SITE_CV_5X3, CVConfig
 from wsi_ai.tasks.task_config import TaskConfig
@@ -38,6 +45,7 @@ LABEL_SHA = "ab" * 32
 SPLIT_SHA = "c1" * 32
 TEST_SHA = "d2" * 32
 RUN_ID = "20261016-0900_pilot_g_v0_abcd1234"
+CV_RUN_ID = "20261017-1000_cv_v0_5x3_beef5678"
 LR_SELECTION = {
     "grid": [1.0e-4, 5.0e-4], "variant": "V0", "repeat": 0, "metric": "mean_fold_roc_auc",
     "tie_tolerance_auc": 0.005, "tie_break": "lower_lr",
@@ -329,3 +337,222 @@ def test_training_defaults_sha_mismatch_detected(tmp_path):
     assert problems and all("training_defaults" in p for p in problems)
     assert check_training_defaults({k: v for k, v in v1.items() if k != "training_defaults_sha256"}, defaults)
     assert check_training_defaults(v1, tmp_path / "gone.yaml")
+
+
+# --------------------------------------------------------------------------- #
+# protocol v3: refit rule recorded as an amendment of v2 (07-25; GAP-1, D-12)
+# --------------------------------------------------------------------------- #
+def _frozen_v2(tmp_path: Path) -> tuple[Path, Path, bytes, dict]:
+    """A v2 written by the production ``record_pilot_g`` plus its derived shared-hparams file."""
+    protocol, _ = _frozen_v1(tmp_path)
+    v1_bytes = protocol.read_bytes()
+    shared = tmp_path / "tcga_nsclc_shared_hparams.yaml"
+    record_pilot_g(protocol, _pilot_dir(tmp_path, protocol), shared_hparams_out=shared,
+                   recorded_at="2026-10-16T09:00:00Z")
+    return protocol, shared, v1_bytes, yaml.safe_load(v1_bytes)
+
+
+def _cv_dir(tmp_path: Path, protocol: Path, *, name: str = CV_RUN_ID, protocol_bytes: bytes | None = None) -> Path:
+    run = tmp_path / "cv_runs" / name
+    run.mkdir(parents=True)
+    (run / "eval_protocol.yaml").write_bytes(protocol.read_bytes() if protocol_bytes is None else protocol_bytes)
+    return run
+
+
+def _v3_world(tmp_path: Path) -> dict:
+    protocol, shared, _, v1 = _frozen_v2(tmp_path)
+    v2_bytes = protocol.read_bytes()
+    v2 = yaml.safe_load(v2_bytes)
+    run = _cv_dir(tmp_path, protocol)
+    result = record_refit_rule(protocol, run, recorded_at="2026-10-17T10:00:00Z")
+    return {"protocol": protocol, "shared": shared, "v1": v1, "v2": v2, "v2_bytes": v2_bytes,
+            "v3": _load(protocol), "run": run, "result": result}
+
+
+def test_record_refit_rule_writes_v3(tmp_path):
+    w = _v3_world(tmp_path)
+    v2, v3, protocol = w["v2"], w["v3"], w["protocol"]
+
+    loaded = load_protocol(protocol, require_frozen=True)  # passes the fail-closed loader
+    assert loaded == v3 and validate_protocol(v3, require_frozen=True) == []
+    assert v3["protocol_version"] == 3
+    assert v3["cv"]["refit"] == canonical_refit_block()
+    assert protocol.read_text().startswith(FROZEN_HEADER_V3)
+    assert "ADR-38" in FROZEN_HEADER_V3 and REFIT_AMENDMENT_REASON
+
+    assert len(v3["amendments"]) == 2 and v3["amendments"][0] == v2["amendments"][0]
+    assert v3["amendments"][1] == {
+        "from_version": 2, "from_sha256": hashlib.sha256(w["v2_bytes"]).hexdigest(),
+        "changed_keys": ["cv.refit"], "reason": REFIT_AMENDMENT_REASON, "cv_run_id": CV_RUN_ID,
+        "decision": "ADR-38", "recorded_at": "2026-10-17T10:00:00Z",
+    }
+    # nothing but cv.refit, protocol_version and one appended record changed
+    changed = {k for k in set(v2) | set(v3) if v2.get(k) != v3.get(k)}
+    assert changed == {"protocol_version", "cv", "amendments"}
+    assert {k for k in v2["cv"] if v2["cv"][k] != v3["cv"].get(k)} == {"refit"}
+    assert v3["cv"]["refit"]["seed"] == v2["cv"]["refit"]["seed"] == 1337
+    assert check_refit_amendment(v2, v3) == []
+
+    assert w["result"]["protocol_version"] == 3 and w["result"]["cv_run_id"] == CV_RUN_ID
+    assert w["result"]["from_sha256"] == hashlib.sha256(w["v2_bytes"]).hexdigest()
+    assert w["result"]["eval_protocol_sha256"] == protocol_file_sha256(protocol) != w["result"]["from_sha256"]
+    assert w["result"]["refit"] == canonical_refit_block() and w["result"]["amendment"] == v3["amendments"][1]
+    # the CV run's own byte copy is the v2 the amendment names
+    assert check_refit_amendment(_load(w["run"] / "eval_protocol.yaml"), v3) == []
+    assert not list(tmp_path.glob("*.tmp*"))
+
+
+def test_record_refit_rule_does_not_touch_shared_hparams(tmp_path):
+    protocol, shared, _, _ = _frozen_v2(tmp_path)
+    shared_before = shared.read_bytes()
+    record_refit_rule(protocol, _cv_dir(tmp_path, protocol))
+    assert shared.read_bytes() == shared_before
+
+
+def test_record_refit_rule_refusals(tmp_path):
+    # v1 (unamended) is refused: the lr amendment comes first
+    (tmp_path / "a").mkdir()
+    protocol, _ = _frozen_v1(tmp_path / "a")
+    before = protocol.read_bytes()
+    with pytest.raises(ProtocolError) as exc:
+        record_refit_rule(protocol, _cv_dir(tmp_path / "a", protocol))
+    assert exc.value.kind == "state" and protocol.read_bytes() == before
+
+    # a second call on an existing v3 is refused
+    (tmp_path / "b").mkdir()
+    w = _v3_world(tmp_path / "b")
+    v3_bytes = w["protocol"].read_bytes()
+    other = _cv_dir(tmp_path / "b", w["protocol"], name="20261017-1100_cv_v0_5x3_cafe0000")
+    with pytest.raises(ProtocolError) as exc:
+        record_refit_rule(w["protocol"], other)
+    assert exc.value.kind == "state" and w["protocol"].read_bytes() == v3_bytes
+
+    # a CV copy whose bytes differ is an integrity problem
+    (tmp_path / "c").mkdir()
+    protocol, _, _, _ = _frozen_v2(tmp_path / "c")
+    before = protocol.read_bytes()
+    foreign = _cv_dir(tmp_path / "c", protocol, protocol_bytes=before + b"# edited after the CV ran\n")
+    with pytest.raises(ProtocolError) as exc:
+        record_refit_rule(protocol, foreign)
+    assert exc.value.kind == "integrity" and protocol.read_bytes() == before
+    missing_copy = tmp_path / "c" / "cv_runs" / "20261017-1200_cv_v0_5x3_dead0000"
+    missing_copy.mkdir()
+    with pytest.raises(ProtocolError) as exc:
+        record_refit_rule(protocol, missing_copy)
+    assert exc.value.kind == "integrity" and protocol.read_bytes() == before
+
+    # a CV dir name that is not a run id
+    bad_name = _cv_dir(tmp_path / "c", protocol, name="not a run id!")
+    with pytest.raises(ProtocolError):
+        record_refit_rule(protocol, bad_name)
+    # a structurally invalid refit block is refused (seed changed), nothing written
+    good = _cv_dir(tmp_path / "c", protocol, name="20261017-1300_cv_v0_5x3_f00d0000")
+    broken = canonical_refit_block()
+    broken["seed"] = 7
+    with pytest.raises(ProtocolError):
+        record_refit_rule(protocol, good, refit_block=broken)
+    assert protocol.read_bytes() == before and not list((tmp_path / "c").glob("*.tmp*"))
+
+
+def test_record_refit_rule_accepts_a_synthetic_variant_block(tmp_path):
+    protocol, _, _, _ = _frozen_v2(tmp_path)
+    block = canonical_refit_block()
+    block["guard"]["inner_val_chance_nll_tolerance"] = None  # structurally valid, synthetic only
+    record_refit_rule(protocol, _cv_dir(tmp_path, protocol), refit_block=block)
+    assert _load(protocol)["cv"]["refit"] == block
+
+
+def test_check_refit_amendment_flags_other_changes(tmp_path):
+    w = _v3_world(tmp_path)
+    v2, v3 = w["v2"], w["v3"]
+    assert check_refit_amendment(v2, v3) == []
+
+    def variant(mutate):
+        out = copy.deepcopy(v3)
+        mutate(out)
+        return check_refit_amendment(v2, out)
+
+    assert variant(lambda p: p.update(alpha=0.01))
+    assert variant(lambda p: p["cv"].update(n_folds=4))
+    assert variant(lambda p: p["cv"]["refit"].update(seed=7))
+    assert variant(lambda p: p["cv"]["refit"].update(inner_val_fraction=0.2))
+    assert variant(lambda p: p["shared_hparams"].update(learning_rate=5.0e-4))
+    assert variant(lambda p: p.update(primary_metric="cv_accuracy"))
+    assert variant(lambda p: p["amendments"].append(copy.deepcopy(p["amendments"][-1])))  # a second record
+    assert variant(lambda p: p["amendments"][-1].update(from_version=1))
+    assert variant(lambda p: p["amendments"][-1].update(changed_keys=["cv.refit", "alpha"]))
+    assert variant(lambda p: p["amendments"][-1].update(from_sha256="nope"))
+    assert variant(lambda p: p["amendments"][-1].update(cv_run_id="not a run id!"))
+    assert variant(lambda p: p["amendments"][-1].update(decision="ADR-37"))
+    assert variant(lambda p: p["amendments"].__setitem__(0, {"tampered": True}))  # earlier record rewritten
+    assert variant(lambda p: p.update(amendments=p["amendments"][:1]))  # record missing
+    assert variant(lambda p: p.update(protocol_version=4))
+    assert variant(lambda p: p["cv"]["refit"].update(rule="early_stopping"))
+    prefixed = variant(lambda p: p["cv"]["refit"].update(rule="early_stopping"))
+    assert any(problem.startswith("cv.refit: ") for problem in prefixed)
+    assert variant(lambda p: p["cv"].pop("refit"))
+
+
+def test_check_protocol_chain_v2_and_v3(tmp_path):
+    w = _v3_world(tmp_path)
+    v1, v2, v3 = w["v1"], w["v2"], w["v3"]
+    assert check_protocol_chain(v2, v1=v1) == []
+    assert check_protocol_chain(v3, v1=v1, v2=v2) == []
+    assert check_protocol_chain(v3, v1=v1)  # v3 needs the v2 copy
+    bad_v2 = copy.deepcopy(v2)
+    bad_v2["alpha"] = 0.01  # a v2 that does not follow from v1
+    assert check_protocol_chain(v3, v1=v1, v2=bad_v2)
+    assert check_protocol_chain(v3, v1=v1, v2=v1)  # v1 passed as v2
+    swapped = copy.deepcopy(v3)
+    swapped["amendments"][0]["pilot_run_id"] = "someone-elses-pilot"
+    assert check_protocol_chain(swapped, v1=v1, v2=v2)  # the first record must be the v2 one
+    assert check_protocol_chain(v2, v1=v2)  # v1 that is not v1 does not make a valid v2
+    assert check_protocol_chain({**v3, "protocol_version": 4}, v1=v1, v2=v2) == ["protocol_version: unsupported"]
+    assert check_protocol_chain(v1, v1=v1) == ["protocol_version: unsupported"]
+
+
+def test_check_shared_hparams_v3_names_the_v2_sha(tmp_path):
+    w = _v3_world(tmp_path)
+    v2, v3, shared = w["v2"], w["v3"], w["shared"]
+    v2_sha = hashlib.sha256(w["v2_bytes"]).hexdigest()
+    v3_sha = protocol_file_sha256(w["protocol"])
+    assert v2_sha != v3_sha and _load(shared)["eval_protocol_sha256"] == v2_sha
+
+    assert check_shared_hparams(v2, shared, protocol_sha256=v2_sha) == []  # as before
+    assert check_shared_hparams(v3, shared, protocol_sha256=v3_sha) == []  # v3 names the v2 sha it amends
+
+    named_v3 = _load(shared)
+    named_v3["eval_protocol_sha256"] = v3_sha
+    shared.write_text(yaml.safe_dump(named_v3, sort_keys=False))
+    assert any(p.startswith("eval_protocol_sha256") for p in check_shared_hparams(v3, shared, protocol_sha256=v3_sha))
+    named_other = dict(named_v3, eval_protocol_sha256="0" * 64)
+    shared.write_text(yaml.safe_dump(named_other, sort_keys=False))
+    assert check_shared_hparams(v3, shared, protocol_sha256=v3_sha)
+    # a v3 whose record from version 2 is gone cannot be matched to any shared-hparams file
+    no_record = copy.deepcopy(v3)
+    no_record["amendments"] = [a for a in no_record["amendments"] if a.get("from_version") != 2]
+    shared.write_text(yaml.safe_dump(dict(named_v3, eval_protocol_sha256=v2_sha), sort_keys=False))
+    assert check_shared_hparams(no_record, shared, protocol_sha256=v3_sha)
+    # the learning rate is still compared
+    drift = dict(_load(shared), learning_rate=5.0e-4)
+    shared.write_text(yaml.safe_dump(drift, sort_keys=False))
+    assert any(p.startswith("learning_rate") for p in check_shared_hparams(v3, shared, protocol_sha256=v3_sha))
+
+
+def test_protocol_refit_block(tmp_path):
+    w = _v3_world(tmp_path)
+    assert protocol_refit_block(w["v3"]) == canonical_refit_block()
+    assert protocol_refit_block(w["v2"]) is None and protocol_refit_block(w["v1"]) is None
+    assert protocol_refit_block({}) is None
+    block = protocol_refit_block(w["v3"])
+    block["seed"] = 0  # a copy: the protocol mapping is not mutated through it
+    assert w["v3"]["cv"]["refit"]["seed"] == 1337
+
+
+def test_protocol_module_stays_torch_free_with_v3():
+    import subprocess
+    import sys
+
+    code = "import sys, wsi_ai.evaluation.protocol; assert 'torch' not in sys.modules"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
