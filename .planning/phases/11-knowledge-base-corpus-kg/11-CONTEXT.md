@@ -1122,3 +1122,22 @@
 
 *Phase: 11-knowledge-base-corpus-kg*
 *Context gathered: 2026-09-29*
+
+<user_decisions_2026_10_17>
+## User Decisions Recorded 2026-10-17
+
+The user chose "build as the recommended option" for every open item below. These win over the `<user_actions>` defaults where they differ; where they only confirm a default, the default is now a decision, not an assumption. Checkpoints that ask these questions resolve to the answers here (the executor still stops at a checkpoint whose action needs a physical act or a signature).
+
+| ID | Decision | Still required |
+|---|---|---|
+| **Q-C** | The user confirms strictly non-commercial use (course project), consistent with the CC-BY-NC ConvNeXtV2 ratification of 2026-10-12. **Keep StatPearls.** Licensed text and anything derived from ND sources (chunks, index) stays local and is never published or deployed publicly. | The supervisor signs `knowledge/reviews/approvals/supervisor_<date>.md` (Q-C and the second approvals). |
+| **Q-D** | **Pending; build EN-only.** BYT 4825/QĐ-BYT stays `pending` and is not acquired. If the supervisor later accepts the Art. 15(2) basis, BYT is pinned, flipped to `active`, and the index is rebuilt (no code change). | Supervisor decision, recorded in the same approvals file. |
+| **U-3** | **Default:** the executor drafts the KG edges from the pinned corpus only; the student reviews every edge and VI alias. The KG label states AI-drafted / student-reviewed. The Phase 12 gold set stays student-authored (Q-J default) so the KG and the gold set are not drafted by the same agent. | Student review of every edge and VI alias (≈3–5 h). |
+| **U-4** | **Yes:** index the first-party VI (and EN) AI-output explainer as a `project_statement` with UNVERIFIED wording. | — |
+| **gpu_busy exit code** (RESEARCH Open Question 3) | The knowledge and retrieval CLI family (Phases 11/12) keeps **exit 4** for `gpu_busy` / `gpu_lease_unavailable` / `llm_unavailable` and **5 = internal error** (D-06, 12 D-35). Phase 5 CLIs keep exit 5. The user approves amending the `AGENTS.md` sentence ("`gpu_busy` (exit 5)") to state that each CLI family has its own exit table and that scripts must match on `error_code: "gpu_busy"`. The amendment lands in the plan that ships the knowledge CLI exit table, so docs never describe code that does not exist. | — |
+| **Install** | Approved: the `rag-build` extra (`beautifulsoup4`, `lxml>=6.1.3`, `pypdf`) via `pip install -e "src/ai[ml,dev,rag-build]"` once 11-01 defines the extra. | — |
+| **Manual acquisition** | The student downloads in a browser (scripted fetches hit bot pages): CDC ×3 now; StatPearls ×2 (Q-C confirmed); NHS ×2 only if `sources fetch` is refused; BYT not acquired while Q-D is pending. The executor runs the `pin` commands on instruction. | The student's downloads. |
+| **Ollama host** | At the R steps (real build, `-m ollama` live tests), first try a user-space (no sudo) Ollama install on this host plus `ollama pull bge-m3:567m`. Proceed only if `/api/tags` reports ADR-30's full digest `7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab`; on any mismatch, stop (the pinned check refuses, correctly) and use the reference host instead. Never change the pin to match a different digest without a new ADR. | The user approves the download (~1.2 GB model plus the binary) when 11-04 R starts. |
+
+Not decided here (left to the planner and research recommendations, unless the user overrides): RESEARCH Open Questions 1 (index identity includes `full_text_sha256`), 2 (record the EVS-returned NCIt version), 4 (`FetchError("unexpected_content")`) and the KG-shortfall rule (fewer than 80 quote-backed edges).
+</user_decisions_2026_10_17>
