@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-24-PLAN.md
-last_updated: "2026-10-16T14:56:53.065Z"
+stopped_at: Completed 07-25-PLAN.md
+last_updated: "2026-10-16T15:15:04.205Z"
 last_activity: 2026-10-16
 last_activity_desc: Phase 07 execution started
-state_head: 2e6cf07cbc201ab2f669d9841de8527200e8300b
+state_head: fe4ac37f630871990f9437cf8bc57742764ffa48
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 66
+  completed_plans: 67
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 2 of 32
+Plan: 3 of 32
 Status: Ready to execute
 Last activity: 2026-10-16 — Phase 07 execution started
 
@@ -121,6 +121,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P20 | 25 min | 2 tasks | 6 files |
 | Phase 07 P21 | 95min | 3 tasks | 2 files |
 | Phase 07 P24 | 15 min | 2 tasks | 2 files |
+| Phase 07 P25 | 17 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -234,6 +235,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-21: shared lr 1e-4 (pilot G tie rule), protocol v2 committed (0c0033c); real V0 CV run 20261015-2325_cv_v0_1d848a6d: ROC-AUC 0.739 [0.624, 0.855] corrected CI (model-selection estimate), T 1.205, test access 0; shortcut trigger not fired — pre-registered rule applied unchanged; user approved at 07-21
 - [Phase 07]: 07-22 HALTED (not complete): V0 refit run 20261016-1203_refit_v0_1d848a6d early-stopped at epoch 7 (best_epoch 2) on the initial loss plateau, inner-val ROC-AUC 0.531, essentially untrained checkpoint; nothing registered, run dir kept as evidence, test access count 0; user: Stop, plan the fix — Refit-rule change (fixed epoch count, minimum epochs or larger patience) alters the pre-registered procedure and needs protocol_version 3 plus a DECISIONS entry via /gsd-plan-phase 7 --gaps; an unchanged rerun is deterministic and reproduces the same checkpoint; 07-23 stays blocked
 - [Phase 07]: 07-24: XR-03 exception - TrainingConfig.restore_best opt-in (default True) lets protocol-v3 refit keep final-epoch weights; best_epoch means epoch whose weights the model carries
+- [Phase 07]: 07-25: refit guard inner_val_not_at_chance passes only when its refusal (AUC <= 0.5 AND |NLL - ln K| <= 0.005) is definitely false; undefined metrics fail closed — Pre-registered GAP-2 thresholds fixed before any v3 refit; AUC <= 0.5 alone is not a refusal at 14-18 inner-val slides
+- [Phase 07]: 07-25: check_shared_hparams for protocol v3 expects the v2 sha (from_sha256 of the from_version 2 record) so tcga_nsclc_shared_hparams.yaml stays unchanged — v3 changes only cv.refit; the derived shared-hparams file names the protocol version that recorded the lr
 
 ### Pending Todos
 
@@ -273,9 +276,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-24-PLAN.md
+**Stopped at:** Completed 07-25-PLAN.md
 
-Last session: 2026-10-16T14:56:52.968Z
+Last session: 2026-10-16T15:15:04.100Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
