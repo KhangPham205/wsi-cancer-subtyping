@@ -40,6 +40,60 @@ Downloads torchvision `IMAGENET1K_V1` ResNet-50 (102 MB, BSD-3) and verifies
 its SHA-256 prefix. This is an ImageNet engineering baseline, not a pathology
 foundation model. The loader never downloads implicitly.
 
+#### Dual-path encoders (Phase 8: ConvNeXtV2-T and Swin-T, 768-d each)
+
+All commands run from the repo root; `PY=src/backend/.venv/bin/python`. The `timm` and
+`safetensors` dependencies are in the `[ml]` extra:
+`cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]"`.
+
+```bash
+# ConvNeXtV2-T (CC-BY-NC-4.0): downloads, verifies the pinned sha256 and size, records the acceptance
+$PY -m wsi_ai.features.weights download --encoder convnextv2_tiny_in22k_imagenet \
+    --dest data/models/encoders --accept-license cc-by-nc-4.0
+# Swin-T (MIT): no acceptance needed
+$PY -m wsi_ai.features.weights download --encoder swin_tiny_in22k_imagenet --dest data/models/encoders
+# File already in place (e.g. copied or fetched earlier): verify it and record only the acceptance
+$PY -m wsi_ai.features.weights accept --encoder convnextv2_tiny_in22k_imagenet \
+    --dest data/models/encoders --accept-license cc-by-nc-4.0
+# Per-encoder availability, licence state, expected vs installed size
+$PY -m wsi_ai.features.weights status --dest data/models/encoders
+```
+
+Licences:
+
+| Encoder | Licence | Note |
+|---------|---------|------|
+| `convnextv2_tiny_in22k_imagenet` | CC-BY-NC-4.0 (Meta) | Non-commercial use only. The restriction propagates to every checkpoint trained on its features (dual-path V1, V3-V5); it is shown in `/api/encoders` and the AnalysisPanel badge. |
+| `swin_tiny_in22k_imagenet` | MIT (Microsoft, via timm) | none |
+| `resnet50_trunc_imagenet` | BSD-3-Clause (torchvision) | none |
+
+**Q-C:** the user must confirm strictly non-commercial use in their own message before an
+agent passes `--accept-license cc-by-nc-4.0`. A relayed or assumed confirmation does not count.
+The acceptance is written to `<weights dir>/<encoder_id>/LICENSE_ACCEPTED.json`, bound to the
+sha256 of the installed file (a different file is not accepted); it is git-ignored and never
+committed. Until it exists, `status` reports `available: false` for ConvNeXtV2.
+
+Offline loading: the loader reads `<weights dir>/<encoder_id>/model.safetensors` only and never
+downloads. `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1` are set in code
+(`wsi_ai.features.timm_backbones`) before `timm` is imported; only the `download` CLI touches the network.
+
+Weights CLI exit codes:
+
+| Code | Meaning |
+|------|---------|
+| 0 | Installed and verified (acceptance recorded where required) |
+| 1 | Download failed (transport or runtime error; nothing was installed) |
+| 2 | Usage: licence not accepted, unknown encoder, `accept` without an installed file, bad arguments |
+| 3 | Checksum failed (downloaded or installed file does not match the pinned sha256/size) |
+
+Golden rule: `src/ai/tests/data/encoder_golden.json` pins the CPU fp32 embeddings of a fixed
+uint8 batch (numbers, versions, weights sha256 and the recipe only). A `timm`/`torch` upgrade
+that breaks it requires an `encoder_version` bump, not a silent re-write. Regenerate only
+deliberately: `cd src/ai && WSI_TEST_WRITE_GOLDEN=1 ../backend/.venv/bin/python -m pytest tests/test_timm_encoders.py -k golden`.
+
+Precision: both dual-path encoders run fp16 autocast (`auto_precision=None`); the real-patch
+parity test (`test_fp16_matches_fp32_on_real_cmu1_patches`, 256 CMU-1 rows) requires min cosine >= 0.999.
+
 ## Frontend setup
 
 ```bash
