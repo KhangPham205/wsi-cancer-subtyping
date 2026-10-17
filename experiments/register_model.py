@@ -321,10 +321,25 @@ def _run(args: argparse.Namespace) -> int:
     if errors:
         raise _refuse(contract, errors)
 
+    if args.dry_run:
+        # The card already passed validate_model_card and scan_public_payload(forbid_internal_ids=True), so this
+        # carries no identifier or path. Nothing is created: no registry directory, no temporary copy.
+        print(json.dumps(
+            {
+                "dry_run": True,
+                "model_id": contract.model_id,
+                "weights_sha256_prefix": contract.weights_sha256[:12],
+                "target_exists": False,
+                "card": card,
+            },
+            indent=2, allow_nan=False,
+        ))
+        return EXIT_OK
+
     target_root.mkdir(parents=True, exist_ok=True)
     tmp = target_root / f".{contract.model_id}.tmp-{uuid.uuid4().hex[:8]}"
-    shutil.copytree(args.checkpoint, tmp)
     try:
+        shutil.copytree(args.checkpoint, tmp)
         # The card goes into the temporary copy BEFORE the rename; checkpoint.json is never modified.
         (tmp / MODEL_CARD_FILE).write_text(json.dumps(card, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         if load_model_card(tmp) is None:
@@ -352,6 +367,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--allow-synthetic", action="store_true", help="tests only")
     ap.add_argument("--cv-run", default=None, metavar="RUN", help="the completed cv_v0 run of the checkpoint (inside the runs dir)")
     ap.add_argument("--refit-run", default=None, metavar="RUN", help="the refit run that produced the checkpoint (inside the runs dir)")
+    ap.add_argument(
+        "--dry-run", action="store_true",
+        help="run every check, then print the card that would be written as JSON and write nothing",
+    )
     ap.add_argument("--shortcut-review-note", default=None, metavar="TEXT", help="required when the CV mean ROC-AUC is above 0.95")
     return ap
 
