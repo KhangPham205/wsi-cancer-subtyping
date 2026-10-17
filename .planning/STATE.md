@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-14-PLAN.md
-last_updated: "2026-10-17T08:59:19.704Z"
+stopped_at: Completed 08-02-PLAN.md
+last_updated: "2026-10-17T09:19:59.197Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: da116bf35c2476ee095a06379cc102e9f04c8f76
+state_head: dfa531a84be6ccc6c393acaf44114eb876d13faf
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 87
+  completed_plans: 88
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 14 of 18
+Plan: 15 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -143,6 +143,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P08 | 35min | 3 tasks | 3 files |
 | Phase 08 P13 | 30 min | 3 tasks | 2 files |
 | Phase 08 P14 | 18 min | 3 tasks | 2 files |
+| Phase 08 P02 | 25 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -285,6 +286,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-13: --verify-only needs no patch flags (resolution group no longer argparse-required); Phase 7 report writer keeps exit 4, new Phase 8 writers exit 3 — The documented 5b command carries no patch flags; session decision 1 scopes exit 3 to new Phase 8 writers
 - [Phase 08]: 08-14: benchmark --multi takes gpu_idle_snapshot inside gpu_session (after lease/unload/headroom) and before resolve_device (D-47 step 3) — Genuinely idle reading, still context-free; plan task text listed it before the session but D-47 and the plan truth say after
 - [Phase 08]: 08-14: --compare-cache with no valid resnet cache exits 6 missing_features; --device auto resolving to CPU exits 2 cpu_fallback_refused — Fail loudly instead of null parity or a silent CPU benchmark (D-50, D-46)
+- [Phase 08]: 08-02: composite feature request creates one job for the missing encoders only; cache hits are reported on the submit response, so the job result cache_hits lists only the computed encoders — Observed on the real CMU-1 app run; matches 08-CONTEXT D-30
 
 ### Pending Todos
 
@@ -330,9 +332,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-14-PLAN.md
+**Stopped at:** Completed 08-02-PLAN.md
 
-Last session: 2026-10-17T08:59:19.546Z
+Last session: 2026-10-17T09:19:59.027Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
