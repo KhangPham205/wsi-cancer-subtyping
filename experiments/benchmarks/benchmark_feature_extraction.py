@@ -341,9 +341,12 @@ def _check_slide_flags(args: argparse.Namespace) -> None:
             EXIT_USAGE, "usage", "a slide source is required: give --slide together with --manifest",
             reason="no_slide_mode",
         )
-    if args.slide is None or args.manifest is None:
-        raise BenchmarkExit(EXIT_USAGE, "usage", "--slide and --manifest must be given together",
+    if args.manifest is None:
+        raise BenchmarkExit(EXIT_USAGE, "usage", "--slide needs --manifest: give both together",
                             reason="slide_without_manifest")
+    if args.slide is None:
+        raise BenchmarkExit(EXIT_USAGE, "usage", "--manifest needs --slide: give both together",
+                            reason="manifest_without_slide")
 
 
 def build_parser() -> argparse.ArgumentParser:
