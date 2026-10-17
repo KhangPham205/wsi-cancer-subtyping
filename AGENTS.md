@@ -16,7 +16,9 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    TCGA-NSCLC cohort acquired and QC-complete: 150 slides, DATA-06 Partial; Phase 7: V0 trained,
    calibrated and registered under pre-registered protocol v3, its CV model-selection estimate is
    ROC-AUC 0.739 (corrected 95 % CI 0.624-0.855), held-out test not yet evaluated and pending Phase 16;
-   report `docs/phase7-report.md`, ADR-36..38) — re-implements
+   report `docs/phase7-report.md`, ADR-36..38; Phase 8: ConvNeXtV2-T and Swin-T features extracted for all
+   150 cohort slides next to the ResNet-50 caches, N/N, no classification claim for any encoder; report
+   `docs/phase8-report.md`, ADR-39) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -44,11 +46,11 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      177 passed (incl. real-SVS tests, the real V0 test and repo-hygiene)
+src/backend/tests/      196 passed, 0 skipped (incl. real-SVS tests, the real V0 test and repo-hygiene; Phase 8 start 177)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
-src/ai/tests/           1427 passed, 1 skipped
+src/ai/tests/           1586 passed, 1 skipped (Phase 8 start 1427 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
                         datasets/tcga_nsclc/ (cohort CLIs)
@@ -71,8 +73,18 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 - **Phase 2 manifests** are read/written only via `wsi_ai/imaging/patch_manifest.py`.
 - **Feature caches** are keyed by slide version + manifest fingerprint + encoder weights
   + preprocessing; written atomically; row i == manifest row i.
-- **Encoder:** `resnet50_trunc_imagenet` = ImageNet engineering baseline, not a
-  pathology foundation model. Weights installed explicitly; never auto-downloaded.
+- **Encoders (Phase 8, three registered; none is a pathology foundation model):**
+  `resnet50_trunc_imagenet` (default, 1024-d, BSD-3, the V0 baseline),
+  `convnextv2_tiny_in22k_imagenet` (768-d, **CC-BY-NC-4.0, non-commercial use only**) and
+  `swin_tiny_in22k_imagenet` (768-d, MIT). Weights are installed explicitly with
+  `python -m wsi_ai.features.weights {download,accept,status}`, never auto-downloaded and never
+  committed. ConvNeXtV2 needs `--accept-license cc-by-nc-4.0` (or `weights accept`), recorded in a
+  sha-bound, git-ignored `LICENSE_ACCEPTED.json`; **the non-commercial restriction propagates to
+  every checkpoint trained on its features**. `timm` and `safetensors` are in the `[ml]` extra only,
+  imported lazily inside worker processes (the API stays torch- and timm-free). Several caches of one
+  extraction are produced by `extract_features_multi` (one patch read, one cache per encoder,
+  all-or-nothing publish); the API takes `encoder_ids` (legacy `encoder_id` still accepted) and
+  refuses multi-encoder prediction until Phase 9.
 - **Models:** only from the trusted registry (`WSI_MODELS_DIR`), `weights_only` loading,
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
@@ -92,10 +104,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 177 passed (incl. the real V0 test; it skips when no V0 is registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 1427 passed, 1 skipped
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 426 passed
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 24 passed
+cd src/backend && .venv/bin/python -m pytest              # 196 passed (incl. the real V0 test; it skips when no V0 is registered)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 1586 passed, 1 skipped (test_filelock.py:133, Linux reads /proc)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 475 passed
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 28 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```

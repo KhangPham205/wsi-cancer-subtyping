@@ -1,7 +1,7 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
-> Last updated: 2026-10-15.
+> Last updated: 2026-10-18.
 > Mark `[x]` only when verified. See `docs/PLAN.md` for roadmap.
 
 ## Phase 1 — Completed (verified 2026-09-20)
@@ -231,6 +231,44 @@ and is pending Phase 16. Levels are the ones reached, nothing is rounded up.
 - [ ] The CV estimate (0.739) is below the 0.85-0.93 literature context range; read it as a baseline, not a target. The registered model was
       refit for a fixed 39 epochs and differs from the early-stopped fold models that produced the estimate (ADR-38)
 - [ ] Card provenance records `git_dirty: true`, caused only by the unrelated tracked `.planning/milestone.lock`
+
+## Phase 8 — Dual-path encoders & cohort features (milestone v1.0)
+
+Plan: `.planning/phases/08-dual-path-encoders-cohort-features/`. Report: `docs/phase8-report.md`; decision: ADR-39.
+Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data). Levels are the ones
+reached, nothing is rounded up. **No classification or quality claim is made for any encoder**: ConvNeXtV2-T and Swin-T are
+frozen IN-22k ImageNet encoders, not pathology foundation models, and nothing was trained or evaluated in this phase.
+
+What shipped, per plan:
+
+- [x] 08-01 Q-C licence acceptance (user: "non-commercial use only"), real dual-path weights verified offline, committed numbers-only golden, fp16 autocast kept for both encoders (min cosine 0.999968 ConvNeXtV2 / 0.999956 Swin on 256 real CMU-1 rows) — ENC-01, ENC-04 (I,S,R)
+- [x] 08-02 Real CMU-1 evidence: one worker job reads 4,524 patches once and writes three caches; the running app serves a composite request from the ResNet-50 hit plus one job for the other two — ENC-02 (R); the app run is real evidence for ENC-03, which stays at I,S
+- [x] 08-03 Cohort run: ConvNeXtV2-T and Swin-T for all 150 slides under one GPU lease, 4 workers, 3.08 h, 150 ok / 0 failed; `cohort_features_v1.json` N/N and `failures.json` empty — ENC-05 (R)
+- [x] 08-04, 08-05 Two pinned timm encoder specs with a sha-bound `LICENSE_ACCEPTED.json`, weights CLI (`download`, `accept`, `status`; exit codes 0-3), offline timm/safetensors loaders and one fp32 GPU-resize preprocessing path
+- [x] 08-06, 08-07 Raw uint8 patch dataset, finalize/publish split of the cache writer, composite job key, `extract_features_multi` (single read, per-encoder cache-hit skip and OOM split, all-or-nothing publish)
+- [x] 08-08, 08-09, 08-10 Worker, API (`encoder_ids`, composite GET, licence fields, `ModelInfo.encoder_ids`) and AnalysisPanel (required encoder set from the selected model, per-encoder rows, non-commercial badge)
+- [x] 08-11..08-15 Torch-free N/N cohort-features verifier and registry writer, benchmark writer and shape fixture, `prepare_features.py` multi-encoder mode with `--verify-only`, `benchmark_feature_extraction.py --multi` and `--auto-select 40x` (JPEG and J2K slides, 30-min thermal loop)
+- [x] 08-16 REAL-VERIFIED benchmarks `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json` (role labels only; id sidecars git-ignored); D-43 rule chose 4 workers, dual path projected 3.23 h
+- [x] 08-17 `docs/phase8-report.md`, ADR-39, DEV_GUIDE and `experiments/README.md` runbooks
+- [x] 08-18 Exit checks and traceability: ENC-01..ENC-05 recorded at their evidenced levels in `.planning/REQUIREMENTS.md`, README licence note, Phase 9/7 hand-off wording
+- [x] Suites green at plan 08-18 (Phase 8 start in brackets): wsi_ai 1586 passed, 1 skipped [1427 + 1] · backend 196 passed, 0 skipped [177] ·
+      experiments 475 passed, 0 skipped [426] · vitest 28 [24] · `tsc --noEmit` clean · `vite build` ok · Playwright 1 [1] (see `AGENTS.md`).
+      The only skip is `src/ai/tests/test_filelock.py:133` ("Linux reads /proc"). Counts exceed the planned additions
+      (about +64 / +9 / +9 / +4) because of parametrised tests and extra tests added during execution.
+- [x] Regression exit checks: resnet fingerprint `527fffca099d25b1` and CMU-1 `feat_4f087f39734f8c14` unchanged
+      (`test_contract_regression_pins.py`, 7 passed, none skipped); `FEATURE_ALGORITHM_VERSION == "1.0.0"`;
+      `INFERENCE_PIPELINE_VERSION == "1.0.0"` (not bumped, Phase 9 owns the bump); `src/ai/wsi_ai/inference/pipeline.py` untouched by Phase 8
+
+Remaining limitations and hand-offs:
+
+- [ ] V0 versus V1..V4 carries a resolution confound: ResNet-50 stays at 256 px native while the dual-path encoders see a GPU 256→224 resize, so a V0-vs-V1..V4 difference mixes encoder and input resolution (documented in the report and ADR-39); the confound is not present within V1..V4
+- [ ] The ConvNeXtV2-T weights are CC-BY-NC-4.0 (non-commercial use only); the restriction propagates to every dual-path checkpoint trained on its features (README "Model weights and licences")
+- [ ] Phase 9 (09-02) must remove or invert the API multi-encoder predict guards (422) and Phase 5's pipeline guard (`test_inference.py::test_multi_encoder_contract_refused_before_extraction`) and bump `INFERENCE_PIPELINE_VERSION` once
+- [ ] 08-03 observed a system-wide swap increase of +8.4 MiB during the cohort run (swap area already near full); the cause is unattributed and the other D-43 memory limits held with margin
+- [ ] `qc_final_v1.json` (Phase 6) has no `.sha256` sidecar; the extraction CLI does not read it
+- [ ] Two intermittent src/ai tests are logged in `.planning/phases/08-dual-path-encoders-cohort-features/deferred-items.md` (a GDC test double and the real-GPU fp16-vs-fp32 test under GPU contention); neither failed in the 08-18 runs
+- [x] Found at 08-18: `test_benchmark_refuses_missing_upstream_artifacts` (and two sibling tests) called `monkeypatch.undo()`, which dropped the experiments isolation env, so a full suite run overwrote the git-ignored real id sidecars in `experiments/runs/phase8_benchmarks/`; fixed with a scoped patcher and the sidecars were restored byte-identically (sha256 equals the refs in the committed benchmark JSON)
+- [x] Found at 08-18: `src/backend/tests/test_phase3_real_svs.py::test_real_embeddings_flow_through_mil_predictor` picked the newest cache of the extraction, which is a 768-d ConvNeXtV2/Swin cache once the 08-02 app run exists; it now selects the ResNet-50 cache
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 
