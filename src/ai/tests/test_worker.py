@@ -288,3 +288,141 @@ def test_worker_legacy_encoder_id_spec_unchanged(synthetic, manifest, slide_path
     assert {k: v for k, v in legacy_result.items() if k != "runtime"} == {
         k: v for k, v in listed_result.items() if k != "runtime"
     }
+
+
+def run_job(spec, events=None):
+    sink = events if events is not None else []
+    return analysis_worker.run_feature_extraction_job(spec, lambda *a: sink.append(a))
+
+
+def test_worker_rejects_weights_changed_after_submit(synthetic, manifest, slide_path, processed_dir):
+    from wsi_ai.features.encoder import EncoderUnavailableError
+
+    ids = ["syn_enc_a", "syn_enc_b"]
+    fresh = run_job(synthetic.spec(manifest, slide_path, processed_dir, ids))
+    synthetic.loaded.clear()
+
+    # The ids the API computed at submit time are accepted ...
+    matching = synthetic.spec(manifest, slide_path, processed_dir, ids, feature_ids=fresh["feature_ids"])
+    assert run_job(matching)["feature_ids"] == fresh["feature_ids"]
+    # ... a different list (weights changed after submit), even one that is fully cached, is refused before any load.
+    stale = synthetic.spec(
+        manifest, slide_path, processed_dir, ids, feature_ids=["feat_" + "0" * 16, fresh["feature_ids"][1]]
+    )
+    with pytest.raises(EncoderUnavailableError) as excinfo:
+        run_job(stale)
+    assert str(excinfo.value) == "Installed encoder weights changed after the job was submitted."
+    assert classify_error(excinfo.value) == (
+        "encoder_unavailable", "Installed encoder weights changed after the job was submitted.",
+    )
+    wrong_length = synthetic.spec(manifest, slide_path, processed_dir, ids, feature_ids=fresh["feature_ids"][:1])
+    with pytest.raises(EncoderUnavailableError, match="changed after the job was submitted"):
+        run_job(wrong_length)
+    assert synthetic.loaded == []
+
+
+def test_worker_all_hit_loads_nothing(synthetic, manifest, slide_path, processed_dir, monkeypatch):
+    ids = ["syn_enc_a", "syn_enc_b"]
+    first = run_job(synthetic.spec(manifest, slide_path, processed_dir, ids))
+    synthetic.loaded.clear()
+    resolved: list[str] = []
+    monkeypatch.setattr("wsi_ai.runtime.device.resolve_device", lambda pref="auto": resolved.append(pref))
+    events: list[tuple[str, int, int]] = []
+    again = run_job(synthetic.spec(manifest, slide_path, processed_dir, ids), events)
+    assert synthetic.loaded == [] and resolved == []
+    assert again["cache_hits"] == [True, True] and again["cache_hit"] is True
+    assert again["feature_ids"] == first["feature_ids"]
+    assert events == [("cache_hit", manifest.patch_count, manifest.patch_count)]
+
+
+def test_worker_refuses_timm_encoder_on_cpu_fallback(synthetic, manifest, slide_path, processed_dir, monkeypatch):
+    from wsi_ai.runtime.device import DeviceUnavailableError
+
+    timm_id = "syn_enc_b"
+    synthetic.monkeypatch.setitem(
+        ENCODER_SPECS, timm_id, dataclasses.replace(ENCODER_SPECS[timm_id], library="timm")
+    )
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+
+    auto = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", timm_id], extraction={
+        "batch_size": 8, "num_workers": 0, "device": "auto", "precision": "auto",
+    })
+    with pytest.raises(DeviceUnavailableError, match="set device=cpu explicitly") as excinfo:
+        run_job(auto)
+    assert classify_error(excinfo.value)[0] == "device_unavailable"
+    assert synthetic.loaded == []  # refused before anything is loaded
+
+    # A non-timm encoder may still use the documented auto fallback to the CPU.
+    non_timm = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a"], extraction=auto["extraction"])
+    assert run_job(non_timm)["cache_hits"] == [False]
+    synthetic.loaded.clear()
+
+    # An explicit cpu is allowed for the timm encoder, and a cached timm encoder is never refused.
+    explicit = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", timm_id])
+    assert run_job(explicit)["cache_hits"] == [True, False]
+    assert run_job(auto)["cache_hits"] == [True, True]
+
+
+def test_worker_relies_on_gpu_session_headroom(synthetic, manifest, slide_path, processed_dir, monkeypatch):
+    import inspect
+
+    from wsi_ai.features.extractor import MULTI_ENCODER_MIN_FREE_BYTES
+    from wsi_ai.runtime import gpu_lease, gpu_session
+    from wsi_ai.runtime import device as device_module
+
+    assert MULTI_ENCODER_MIN_FREE_BYTES == gpu_lease.DEFAULT_MIN_FREE_BYTES
+    assert "check_cuda_headroom" not in inspect.getsource(analysis_worker.run_feature_extraction_job)
+
+    headroom: list[object] = []
+    monkeypatch.setattr(gpu_lease, "check_cuda_headroom", lambda *a, **k: headroom.append(a))
+    monkeypatch.setattr(gpu_session, "check_cuda_headroom", lambda *a, **k: headroom.append(a))
+    resolved: list[str] = []
+    real_resolve = device_module.resolve_device
+
+    def recording_resolve(pref="auto"):
+        # Only the job function's own calls count (the synthetic encoder builder resolves a device too).
+        if sys._getframe(1).f_code.co_name == "run_feature_extraction_job":
+            resolved.append(pref)
+        return real_resolve(pref)
+
+    monkeypatch.setattr(device_module, "resolve_device", recording_resolve)
+
+    ids = ["syn_enc_a", "syn_enc_b"]
+    run_job(synthetic.spec(manifest, slide_path, processed_dir, ids))
+    assert resolved == ["cpu"] and headroom == []  # a job with missing parts resolves the device once
+    run_job(synthetic.spec(manifest, slide_path, processed_dir, ids))
+    assert resolved == ["cpu"] and headroom == []  # an all-hit job never touches the device
+
+
+def test_classify_unsupported_preprocessing_as_encoder_unavailable(
+    synthetic, manifest, slide_path, processed_dir, tmp_path
+):
+    from wsi_ai.features.encoder import EncoderUnavailableError, UnsupportedPreprocessingError
+
+    error = UnsupportedPreprocessingError("Encoder 'x' resizes with resize_backend='pil'.")
+    assert classify_error(error) == ("encoder_unavailable", str(error))
+
+    # An unaccepted licence reaches the same job error through the availability check.
+    licensed = Synthetic(
+        synthetic.monkeypatch, tmp_path / "licensed", ids=("syn_enc_c",),
+        syn_enc_c={"license_requires_acceptance": True, "license_id": "cc-by-nc-4.0"},
+    )
+    with pytest.raises(EncoderUnavailableError, match="cc-by-nc-4.0") as excinfo:
+        run_job(licensed.spec(manifest, slide_path, processed_dir, ["syn_enc_c"]))
+    assert classify_error(excinfo.value)[0] == "encoder_unavailable"
+    assert licensed.loaded == []
+
+
+def test_worker_releases_encoders_on_failure(synthetic, manifest, slide_path, processed_dir, monkeypatch):
+    released: list[int] = []
+    monkeypatch.setattr("wsi_ai.runtime.device.release_cuda_memory", lambda: released.append(1))
+
+    def boom(**kwargs):
+        raise RuntimeError("extraction exploded")
+
+    monkeypatch.setattr("wsi_ai.features.extractor.extract_features_multi", boom)
+    with pytest.raises(RuntimeError, match="extraction exploded"):
+        run_job(synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", "syn_enc_b"]))
+    assert synthetic.loaded == ["syn_enc_a", "syn_enc_b"]
+    assert released == [1]
+    assert list_feature_caches(processed_dir, manifest.slide_id) == []
