@@ -16,14 +16,17 @@ import numpy as np
 import pytest
 import torch
 from conftest import make_tiny_encoder
+from test_feature_cache_and_extraction import CountingEncoder
 from torch.utils.data import DataLoader
 
+from wsi_ai.features.encoder import UnsupportedPreprocessingError
 from wsi_ai.features.encoder_specs import (
     IMAGENET_MEAN,
     IMAGENET_STD,
     PreprocessingConfig,
 )
 from wsi_ai.features.extractor import (
+    ExtractionOOMError,
     FeatureExtractionConfig,
     extract_features,
     extract_features_multi,
@@ -337,3 +340,231 @@ class TestMultiExtraction:
         )
         assert legacy.entry.feature_id == together[2].entry.feature_id
         assert np.allclose(legacy.entry.load_embeddings(), together[2].entry.load_embeddings(), atol=1e-5)
+
+
+def feature_dirs(processed_dir, manifest):
+    root = features_root(processed_dir, manifest.slide_id)
+    return sorted(p.name for p in root.iterdir() if p.name.startswith("feat_")) if root.exists() else []
+
+
+def cache_json(entry):
+    return json.loads((entry.directory / FEATURE_MANIFEST).read_text())
+
+
+def string_values(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from string_values(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from string_values(value)
+
+
+class TestMultiSkipsAndFailures:
+    def test_multi_skips_cached_encoder(self, slide_path, manifest, processed_dir):
+        first = run_multi(manifest, slide_path, processed_dir, [torch_enc("enc_alpha", 16)])[0]
+        mtimes = {
+            name: (first.entry.directory / name).stat().st_mtime_ns
+            for name in ("features.h5", FEATURE_MANIFEST)
+        }
+        outcomes = run_multi(manifest, slide_path, processed_dir, three_encoders())
+        assert [o.cache_hit for o in outcomes] == [True, False, False]
+        assert outcomes[0].entry.feature_id == first.entry.feature_id
+        for name, mtime in mtimes.items():
+            assert (first.entry.directory / name).stat().st_mtime_ns == mtime
+        assert len(feature_dirs(processed_dir, manifest)) == 3
+
+    def test_multi_all_hit_builds_no_loader(self, slide_path, manifest, processed_dir, monkeypatch):
+        import wsi_ai.features.extractor as extractor
+
+        run_multi(manifest, slide_path, processed_dir, three_encoders())
+        built: list[int] = []
+
+        def spy_loader(*args, **kwargs):
+            built.append(1)
+            raise AssertionError("no DataLoader may be built when every encoder hits")
+
+        monkeypatch.setattr(extractor, "DataLoader", spy_loader)
+        events: list[tuple[str, int, int]] = []
+        outcomes = run_multi(
+            manifest, slide_path, processed_dir, three_encoders(), progress=lambda *a: events.append(a)
+        )
+        assert built == []
+        assert all(o.cache_hit for o in outcomes)
+        n = manifest.patch_count
+        assert events[-1] == ("cache_hit", n, n)
+
+    def test_multi_failure_publishes_nothing(self, slide_path, manifest, processed_dir):
+        encoders = [torch_enc("enc_alpha", 16), CountingEncoder(torch_enc("enc_beta", 8), fail_after=1)]
+        with pytest.raises(RuntimeError, match="simulated crash"):
+            run_multi(manifest, slide_path, processed_dir, encoders)
+        assert feature_dirs(processed_dir, manifest) == []
+        assert tmp_dirs(processed_dir, manifest) == []
+        # Every per-feature lock is free again and a rerun without the failure succeeds.
+        outcomes = run_multi(manifest, slide_path, processed_dir, [torch_enc("enc_alpha", 16), torch_enc("enc_beta", 8)])
+        assert [o.cache_hit for o in outcomes] == [False, False]
+        assert len(feature_dirs(processed_dir, manifest)) == 2
+
+    def test_multi_finalize_failure_aborts_all(self, slide_path, manifest, processed_dir, monkeypatch):
+        real_finalize = FeatureCacheWriter.finalize
+        calls: list[int] = []
+
+        def flaky_finalize(self, runtime):
+            calls.append(1)
+            if len(calls) == 2:
+                raise FeatureCacheError("simulated finalize failure")
+            return real_finalize(self, runtime)
+
+        monkeypatch.setattr(FeatureCacheWriter, "finalize", flaky_finalize)
+        with pytest.raises(FeatureCacheError, match="simulated finalize failure"):
+            run_multi(manifest, slide_path, processed_dir, three_encoders())
+        assert feature_dirs(processed_dir, manifest) == []
+        assert tmp_dirs(processed_dir, manifest) == []
+        monkeypatch.undo()
+        outcomes = run_multi(manifest, slide_path, processed_dir, three_encoders())
+        assert [o.cache_hit for o in outcomes] == [False, False, False]
+
+    def test_multi_oom_split_is_per_encoder(self, slide_path, manifest, processed_dir, tmp_path):
+        outcomes = run_multi(
+            manifest, slide_path, processed_dir,
+            [CountingEncoder(torch_enc("enc_alpha", 16), oom_above=2), torch_enc("enc_beta", 8)],
+        )
+        alpha, beta = (cache_json(o.entry)["runtime"] for o in outcomes)
+        assert alpha["oom_events"] > 0
+        assert alpha["smallest_batch_used"] < MULTI_CFG.batch_size
+        assert beta["oom_events"] == 0
+        assert beta["smallest_batch_used"] == MULTI_CFG.batch_size
+        # The split never drops or reorders a patch: values equal an unsplit run.
+        plain_dir = tmp_path / "plain"
+        plain_dir.mkdir()
+        plain = run_multi(manifest, slide_path, plain_dir, [torch_enc("enc_alpha", 16)])[0]
+        assert np.allclose(plain.entry.load_embeddings(), outcomes[0].entry.load_embeddings(), atol=1e-5)
+
+    def test_multi_oom_policy_fail_and_min_batch_raise(self, slide_path, manifest, processed_dir):
+        encoders = [CountingEncoder(torch_enc("enc_alpha", 16), oom_above=0), torch_enc("enc_beta", 8)]
+        with pytest.raises(ExtractionOOMError):
+            run_multi(manifest, slide_path, processed_dir, encoders)
+        assert feature_dirs(processed_dir, manifest) == []
+        assert tmp_dirs(processed_dir, manifest) == []
+
+    def test_multi_preprocess_oom_raises_without_split(self, slide_path, manifest, processed_dir, monkeypatch):
+        import wsi_ai.features.extractor as extractor
+
+        calls: list[int] = []
+
+        def oom_preprocess(batch, config):
+            calls.append(int(batch.shape[0]))
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory (simulated)")
+
+        monkeypatch.setattr(extractor, "preprocess_uint8_batch", oom_preprocess)
+        with pytest.raises(ExtractionOOMError, match="preprocessing"):
+            run_multi(manifest, slide_path, processed_dir, three_encoders())
+        assert len(calls) == 1  # no retry with a smaller batch
+        assert feature_dirs(processed_dir, manifest) == []
+        assert tmp_dirs(processed_dir, manifest) == []
+
+
+class TestMultiBookkeeping:
+    def test_multi_preprocess_once_per_fingerprint(self, slide_path, manifest, processed_dir, monkeypatch):
+        import wsi_ai.features.extractor as extractor
+
+        calls: list[str] = []
+        real = extractor.preprocess_uint8_batch
+
+        def spy(batch, config):
+            calls.append(config.fingerprint())
+            return real(batch, config)
+
+        monkeypatch.setattr(extractor, "preprocess_uint8_batch", spy)
+        encoders = three_encoders()
+        run_multi(manifest, slide_path, processed_dir, encoders)
+        batches = -(-manifest.patch_count // MULTI_CFG.batch_size)
+        distinct = {enc.preprocessing.fingerprint() for enc in encoders}
+        assert len(distinct) == 2
+        assert len(calls) == batches * len(distinct)
+        assert set(calls) == distinct
+
+    def test_multi_progress_counts_patches_through_all_encoders(self, slide_path, manifest, processed_dir):
+        events: list[tuple[str, int, int]] = []
+        run_multi(manifest, slide_path, processed_dir, three_encoders(), progress=lambda *a: events.append(a))
+        n = manifest.patch_count
+        assert {name for name, _, _ in events} == {"feature_extraction"}
+        assert events[0] == ("feature_extraction", 0, n)
+        assert events[-1] == ("feature_extraction", n, n)
+        done = [d for _, d, _ in events]
+        assert done == sorted(done) and len(set(done)) == len(done)
+        assert {t for _, _, t in events} == {n}
+
+    def test_multi_rejects_legacy_pil_resize_spec(self, slide_path, manifest, processed_dir):
+        legacy = make_tiny_encoder(encoder_id="enc_pil", resize_to=64)  # resize_backend None
+        with pytest.raises(UnsupportedPreprocessingError):
+            run_multi(manifest, slide_path, processed_dir, [torch_enc("enc_alpha", 16), legacy])
+        assert feature_dirs(processed_dir, manifest) == []
+
+    def test_multi_rejects_duplicate_encoder_ids(self, slide_path, manifest, processed_dir):
+        with pytest.raises(ValueError, match="Duplicate encoder ids"):
+            run_multi(manifest, slide_path, processed_dir, [torch_enc("enc_alpha", 16), torch_enc("enc_alpha", 8)])
+
+    def test_multi_rejects_empty_encoders(self, slide_path, manifest, processed_dir):
+        with pytest.raises(ValueError, match="at least one encoder"):
+            run_multi(manifest, slide_path, processed_dir, [])
+
+    def test_multi_runtime_block_per_encoder_and_pathless(self, slide_path, manifest, processed_dir, tmp_path):
+        run_multi(manifest, slide_path, processed_dir, [torch_enc("enc_alpha", 16)])
+        outcomes = run_multi(manifest, slide_path, processed_dir, three_encoders())
+        fresh = [o for o in outcomes if not o.cache_hit]
+        assert len(fresh) == 2
+        n = manifest.patch_count
+        pass_ids = set()
+        for o in fresh:
+            doc = cache_json(o.entry)
+            runtime, encoder = doc["runtime"], doc["encoder"]
+            for key in (
+                "device", "precision", "batch_size", "num_workers", "prefetch_factor", "pin_memory",
+                "oom_policy", "oom_events", "smallest_batch_used", "patch_count", "runtime_seconds",
+                "patches_per_second", "main_process_wait_for_data_seconds", "encode_seconds",
+                "peak_gpu_memory_allocated_bytes", "process_peak_rss_bytes", "software",
+            ):
+                assert key in runtime, key
+            assert runtime["precision"] == "fp32" and runtime["patch_count"] == n
+            assert runtime["peak_gpu_memory_allocated_bytes"] is None  # CPU pass
+            info = runtime["multi_encoder_pass"]
+            assert set(info) == {
+                "pass_id", "written_encoder_ids", "cache_hit_encoder_ids", "shared_read", "rows_loaded",
+                "preprocess_seconds",
+            }
+            assert info["written_encoder_ids"] == ["enc_beta", "enc_gamma"]
+            assert info["cache_hit_encoder_ids"] == ["enc_alpha"]
+            assert info["shared_read"] is True and info["rows_loaded"] == n
+            pass_ids.add(info["pass_id"])
+            for key in ("library", "library_model_name", "weights_revision", "license_id", "pooling"):
+                assert key in encoder, key
+            assert encoder["encoder_id"] == o.entry.identity["encoder_id"]
+            for value in [*string_values(runtime), *string_values(encoder)]:
+                assert str(tmp_path) not in value
+                assert not value.startswith("/")
+        assert len(pass_ids) == 1
+
+    def test_extract_features_delegates_for_torch_backend(self, slide_path, manifest, processed_dir, monkeypatch):
+        import wsi_ai.features.extractor as extractor
+
+        seen: list[list[str]] = []
+        real = extractor.extract_features_multi
+
+        def spy(**kwargs):
+            seen.append([e.encoder_id for e in kwargs["encoders"]])
+            return real(**kwargs)
+
+        monkeypatch.setattr(extractor, "extract_features_multi", spy)
+        common = dict(
+            slide_path=slide_path, current_slide_version=slide_file_version(slide_path),
+            manifest=manifest, processed_dir=processed_dir, config=MULTI_CFG,
+        )
+        torch_outcome = extract_features(encoder=torch_enc("enc_alpha", 16), **common)
+        assert seen == [["enc_alpha"]]
+        assert not torch_outcome.cache_hit
+        extract_features(encoder=make_tiny_encoder(encoder_id="enc_gamma", embedding_dim=16, resize_to=None), **common)
+        extract_features(encoder=make_tiny_encoder(encoder_id="enc_pil", resize_to=64), **common)
+        assert seen == [["enc_alpha"]]
