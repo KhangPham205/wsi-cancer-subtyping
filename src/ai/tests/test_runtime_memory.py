@@ -6,12 +6,12 @@ Everything is measured on this host's ``/proc``; no value is a performance claim
 from __future__ import annotations
 
 import multiprocessing
-import os
 import subprocess
 import sys
 import time
 
 import pytest
+
 from wsi_ai.runtime import memory
 from wsi_ai.runtime.memory import ProcessTreeMemorySampler
 
