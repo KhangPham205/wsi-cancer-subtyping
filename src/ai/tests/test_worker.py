@@ -8,7 +8,13 @@ import sys
 import time
 
 import pytest
-from conftest import REAL_ENCODER_WEIGHTS_DIR, make_tiny_encoder, requires_real_encoder
+from conftest import (
+    REAL_ENCODER_WEIGHTS_DIR,
+    make_tiny_encoder,
+    requires_cuda,
+    requires_dual_weights,
+    requires_real_encoder,
+)
 from wsi_ai.features.encoder_specs import ENCODER_SPECS, encoder_weights_path, file_sha256
 from wsi_ai.features.extractor import FeatureExtractionConfig, extract_features_multi
 from wsi_ai.features.feature_store import list_feature_caches
@@ -426,3 +432,42 @@ def test_worker_releases_encoders_on_failure(synthetic, manifest, slide_path, pr
     assert synthetic.loaded == ["syn_enc_a", "syn_enc_b"]
     assert released == [1]
     assert list_feature_caches(processed_dir, manifest.slide_id) == []
+
+
+# --------------------------------------------------------------------------- SC2 (real weights, real CUDA)
+@requires_dual_weights
+@requires_real_encoder
+@requires_cuda
+def test_real_worker_multi_encoder_extraction_end_to_end(gpu_lease_free, cmu1_manifest, processed_dir):
+    """SC2: one worker job extracts ResNet-50, ConvNeXtV2-T and Swin-T for CMU-1 in a single shared-read pass.
+
+    Runs the job function in process into a tmp ``processed_dir`` (the real caches are never touched); the
+    ``gpu_session`` lease/unload/headroom order belongs to ``main()`` and is covered by the arbitration tests.
+    """
+    slide, real_manifest = cmu1_manifest
+    ids = ["resnet50_trunc_imagenet", "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet"]
+    spec = {
+        "slide_id": real_manifest.slide_id,
+        "slide_path": str(slide),
+        "expected_slide_version": slide_file_version(slide),
+        "extraction_dir": str(real_manifest.directory),
+        "encoder_id": ids[0],
+        "encoder_ids": ids,
+        "encoder_weights_dir": str(REAL_ENCODER_WEIGHTS_DIR),
+        "processed_dir": str(processed_dir),
+        "extraction": {"batch_size": 32, "num_workers": 2, "device": "cuda", "precision": "auto"},
+    }
+    events: list[tuple[str, int, int]] = []
+    result = analysis_worker.run_feature_extraction_job(spec, lambda *a: events.append(a))
+
+    assert result["cache_hits"] == [False, False, False]
+    assert result["encoder_ids"] == ids and result["embedding_dims"] == [1024, 768, 768]
+    pass_info = result["runtime"]["multi_encoder_pass"]
+    assert pass_info["rows_loaded"] == 4524 == real_manifest.patch_count
+    assert pass_info["shared_read"] is True
+    assert pass_info["written_encoder_ids"] == ids
+    assert result["feature_id"] == result["feature_ids"][0] == "feat_4f087f39734f8c14"
+    caches = list_feature_caches(processed_dir, real_manifest.slide_id)
+    assert sorted(m["feature_id"] for m in caches) == sorted(result["feature_ids"])
+    assert {m["identity"]["extraction_id"] for m in caches} == {real_manifest.extraction_id}
+    assert [e for e in events if e[0] == "loading_encoder"] == [("loading_encoder", 0, real_manifest.patch_count)]
