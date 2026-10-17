@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-01-PLAN.md
-last_updated: "2026-10-17T07:52:35.505Z"
+stopped_at: Completed 08-08-PLAN.md
+last_updated: "2026-10-17T08:15:07.925Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: d2de9573cb13e3b56ecfad0c3d1a14711d7ada12
+state_head: 1f1962ffd5f0f68fbb35deadffd5732662bbbb69
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 84
+  completed_plans: 85
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 10 of 18
+Plan: 12 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -140,6 +140,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P07 | 9 min | 3 tasks | 2 files |
 | Phase 08 P10 | 10 min | 2 tasks | 3 files |
 | Phase 08 P01 | 12 min | 3 tasks | 3 files |
+| Phase 08 P08 | 35min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -278,6 +279,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-10: a required encoder the server does not list is treated as unavailable (never dropped) so panel gating cannot pass on a partial encoder set — Gating over the full required set (D-35)
 - [Phase 08]: 08-01: Q-C confirmed by user ('non-commercial use only', 2026-10-17); ConvNeXtV2 CC-BY-NC acceptance recorded sha-bound, git-ignored — Licence acceptance only after the user's own message (T-08-38)
 - [Phase 08]: 08-01 D-18: fp16 autocast kept for both dual-path encoders (min cosine 0.999968 ConvNeXtV2 / 0.999956 Swin on 256 real CMU-1 rows); no ADR — Real-patch parity >= 0.999; auto_precision stays None
+- [Phase 08]: 08-08: all-hit worker jobs short-circuit; timm CPU fallback refused only for missing timm encoders with device auto — D-27 steps 3-4, R-26; cached, non-timm and explicit-cpu cases stay allowed
 
 ### Pending Todos
 
@@ -323,9 +325,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-01-PLAN.md
+**Stopped at:** Completed 08-08-PLAN.md
 
-Last session: 2026-10-17T07:52:35.358Z
+Last session: 2026-10-17T08:15:07.775Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
