@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-03-PLAN.md
-last_updated: "2026-10-17T16:58:11.108Z"
+stopped_at: Completed 08-17-PLAN.md
+last_updated: "2026-10-17T17:09:08.179Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 1759fe60ce420e2cf183d096e362f19420fd32e5
+state_head: 3871a328b78fb6728b522fff212cfe4baf16bff1
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 121
-  completed_plans: 91
+  completed_plans: 92
   percent: 27
 ---
 
@@ -32,7 +32,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
 Plan: 18 of 18
-Status: Ready to execute
+Status: Ready to execute (08-18 remaining; 08-17 complete)
 Last activity: 2026-10-17 — Phase 08 execution started
 
 Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
@@ -148,6 +148,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P15 | 25 min | 3 tasks | 2 files |
 | Phase 08 P16 | 38 min | 3 tasks | 2 files |
 | Phase 08 P03 | 3h 15m | 3 tasks | 1 files |
+| Phase 08 P17 | 14 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -294,6 +295,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-15: TCGA-mode benchmark configs are cold passes (page cache dropped) and the J2K block carries every config group at workers 2 and 4 — The D-43 worker rule reads read_wait_share and the overnight run reads cold (Pitfall 5); the PHASE8_BENCH_TCGA40X shape pins configs[0] to a resnet single and its configs to cold: true
 - [Phase 08]: 08-16: D-43 rule chose 4 workers for the overnight cohort run; dual path projected 3.23 h (1,534,322 patches), one night — Measured on real CMU-1 and TCGA 40x JPEG+J2K: J2K read_wait_share at 2 workers 0.515, memory ok at 4 workers (swap delta <= 0), thermal drift 1.54 pct (power cap only)
 - [Phase 08]: 08-03: cohort dual-path extraction ran under one lease with 4 workers, 150 ok / 0 failed in 11078.9 s (3.08 h, one attempt, no reruns); 5b exit 0, cohort_features_v1 n_ok 150 of 150, failures.json empty; ENC-05 evidence complete — REAL-VERIFIED run; run-level swap delta +8.4 MiB (swap area already near full, cause unattributed) reported as an observation, other D-43 memory limits held with margin
+- [Phase 08]: ADR-39 recorded for the Phase 8 dual-path encoder decision (number re-checked at write time; ADR-25 untouched, ADR-40 unused) — Plan 08-17 D-45; the file ended at ADR-38 and no conditional precision or Nano ADR was triggered
 
 ### Pending Todos
 
@@ -339,9 +341,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-03-PLAN.md
+**Stopped at:** Completed 08-17-PLAN.md
 
-Last session: 2026-10-17T16:58:10.945Z
+Last session: 2026-10-17T17:09:08.006Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
