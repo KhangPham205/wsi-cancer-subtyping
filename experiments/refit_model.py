@@ -33,8 +33,17 @@ inside the experiments runs dir)::
 Exit codes (07 D-05): 0 ok, 1 training diverged (nothing is written), 2 usage / config / protocol / preflight /
 an incomplete CV run / a run directory outside the runs dir, 3 integrity (learning rate, protocol, split or
 held-out set differs from the CV run; refusal to overwrite), 4 test access refused or a test id leaked, 5
-``gpu_busy``, 6 missing or non-pinned features. Errors are one JSON object on stderr; stdout is one JSON summary.
-Neither 5 nor 6 ever falls back to the CPU.
+``gpu_busy``, 6 missing or non-pinned features, 9 the chance-level guard refused the refit checkpoint as
+uninformative. Errors are one JSON object on stderr; stdout is one JSON summary. Neither 5 nor 6 ever falls back
+to the CPU.
+
+The chance-level guard (protocol v3, ADR-38) judges the FINAL weights' train and inner-validation metrics with the
+thresholds of the pre-registered ``cv.refit.guard`` (``refit_rule.evaluate_refit_guard``). Run manifest status
+(CR-01: ``completed`` is the LAST write, after the lock comparison, the guard and the scan): ``completed`` (guard
+passed, lock count unchanged, directory clean), ``refused_test_lock`` (lock count changed, exit 4),
+``refused_uninformative`` (guard failed, exit 9; the run directory and its checkpoint are kept as evidence and are
+not registrable), ``refused_test_ids`` (a dirty scan, exit 4); ``finalizing`` is the transient status while the scan
+runs. The verdict is recorded as ``refit_guard`` in ``report.json`` and in the manifest.
 """
 
 from __future__ import annotations
@@ -66,7 +75,7 @@ from cv_common import (
     CVInputs,
 )
 from wsi_ai.evaluation.cv_analysis import TEMPERATURE_TRANSFER_NOTE, scan_run_dir
-from wsi_ai.evaluation.refit_rule import refit_epochs
+from wsi_ai.evaluation.refit_rule import evaluate_refit_guard, refit_epochs
 from wsi_ai.evaluation.run_manifest import (
     make_run_id,
     update_run_manifest,
@@ -424,6 +433,18 @@ def _run(args: argparse.Namespace) -> int:
         if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
             raise CliError(EXIT_INTEGRITY, "The frozen split file changed during the run.")
         lock_after = cv_common.read_lock(inputs)
+        lock_changed = lock_after["access_count"] != lock_before["access_count"]  # decided BEFORE any 'completed' (CR-01)
+        with _runtime_errors():
+            guard = evaluate_refit_guard(  # the kept (final) weights, judged by the pre-registered thresholds (GAP-2)
+                output.metrics["train"], output.metrics["inner_val"], rule["guard"],
+                num_classes=len(inputs.task.class_names),
+            )
+        if lock_changed:
+            status = "refused_test_lock"
+        elif not guard["passed"]:
+            status = "refused_uninformative"
+        else:
+            status = "finalizing"  # becomes 'completed' only as the very last write, after the scan
         contract = output.contract
         report = {
             "schema": REFIT_REPORT_SCHEMA,
@@ -447,6 +468,7 @@ def _run(args: argparse.Namespace) -> int:
             "seed": seed,
             "refit": contract.training["refit"],
             "refit_rule": refit_rule_record,
+            "refit_guard": guard,
             "calibration": calibration,
             "cv_run_id": cv_run.run_id,
             "epoch_seconds": output.epoch_seconds,
@@ -488,7 +510,7 @@ def _run(args: argparse.Namespace) -> int:
                 "test_access_count": int(lock_after["access_count"]),
                 "test_set_sha256": lock_after["test_set_sha256"],
             },
-            status="completed",
+            status=status,
             extra={
                 "inputs": {
                     "cv_run": {"run_id": cv_run.run_id},
@@ -502,26 +524,39 @@ def _run(args: argparse.Namespace) -> int:
                 "test_lock": _lock_block(lock_before, lock_after),
                 "refit": dict(contract.training["refit"]),
                 "refit_rule": refit_rule_record,
+                "refit_guard": guard,
                 "calibration": {"temperature": calibration["temperature"], "source_run_id": cv_run.run_id},
             },
         )
         scan = scan_run_dir(
             run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
         )
-        update_run_manifest(run_dir, test_ids_absent=bool(scan["clean"]))
-        if not scan["clean"]:
+        if scan["clean"]:
+            update_run_manifest(run_dir, test_ids_absent=True)
+        else:
+            update_run_manifest(run_dir, test_ids_absent=False, status="refused_test_ids")
             message = "The run directory holds test ids or TCGA identifiers."
             raise CliError(
                 EXIT_TEST_REFUSED, message,
                 {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
                  "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
             )
-        if lock_after["access_count"] != lock_before["access_count"]:
+        if lock_changed:
             message = "The held-out test lock count changed during the run."
             raise CliError(
                 EXIT_TEST_REFUSED, message,
                 {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
             )
+        if not guard["passed"]:  # the run dir and its checkpoint stay as evidence; they are not registrable
+            message = (
+                "The refit checkpoint is uninformative under the pre-registered chance-level guard (protocol v3); "
+                "it is kept as evidence and is not registrable."
+            )
+            raise CliError(
+                cv_common.EXIT_REFIT_UNINFORMATIVE, message,
+                {"error": "refit_uninformative", "failed_checks": guard["failed"], "message": message},
+            )
+        update_run_manifest(run_dir, status="completed")  # the LAST manifest write (CR-01, T-07-98)
     except BaseException:
         if created and not (run_dir / "run_manifest.json").exists():  # nothing usable was produced: leave no stub
             _remove_created(run_dir)
@@ -540,6 +575,8 @@ def _run(args: argparse.Namespace) -> int:
         "learning_rate": lr,
         "best_epoch": output.best_epoch,
         "refit_epochs": epochs,
+        "refit_guard_passed": True,
+        "kept_epoch": output.best_epoch,
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
