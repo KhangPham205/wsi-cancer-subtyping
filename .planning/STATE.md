@@ -22,29 +22,29 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-15)
+See: .planning/PROJECT.md (updated 2026-10-17)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 07 — Baseline MIL on real data (first real checkpoint)
+**Current focus:** Phase 08 — Dual-path encoders & cohort features
 
 ## Current Position
 
 Phase: 08 — Dual-path encoders & cohort features
-Plan: Not started
+Plan: Not started (Phase 08 has no executable plans yet)
 Status: Ready to plan
 Last activity: 2026-10-17 — Phase 07 complete, transitioned to Phase 08
 
-Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [████████████████████] 43/43 executable plans ([██░░░░░░░░] 20%); 3/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06) — phases 07–18 have no executable plans yet
+Progress: [████████████████████] 75/75 executable plans (100%); 4/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06, Phase 07) — phases 08–18 have no executable plans yet
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 75 (Phase 04: 4, Phase 05: 17, Phase 06: 22)
+- Total plans completed: 75 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -282,7 +282,13 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 7] RESOLVED 2026-10-15 at 07-16: 05-REVIEW.md WR-02 (divergence mislabelled as config error), WR-03 (granted held-out access without report/manifest) and WR-05 (patient-level overlap in `run_training`) closed with tests; WR-01 (manifest path scrub) still open before the first real-data training run.
 - [Phase 7] RESOLVED 2026-10-15 at 07-05: 06-REVIEW.md WR-02/03 (scanner fail-open), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) closed with tests; still restart the backend so the slide registry sees the final cohort and the new log line; 07-20 updates the runbook for the changed download.py stdout keys.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
-- [Phase 7] 07-22 halted: V0 refit early-stopped on the initial loss plateau (best_epoch 2, inner-val AUC 0.531); refit-rule change needs protocol v3 + DECISIONS before re-refit and registration; 07-23 blocked
+- [Phase 7] RESOLVED 2026-10-17: the 07-22 halt (V0 refit early-stopped at best epoch 2, inner-val ROC-AUC 0.531, not registered) was closed by protocol v3 (ADR-38, c5627c6) and the 07-32 registration; 07-23 closed BAS-04.
+- [Phase 9] 07-REVIEW CR-01 (non-blocking): `--allow-synthetic` can write a TRAINED-ON-REAL card for a SYNTHETIC-TESTED run; fix before Phase 9 registers more models.
+- [Phase 16] 07-REVIEW WR-01 (non-blocking): registration does not re-read the live held-out test lock; fix before Phase 16.
+- [Phase 7 follow-up] 07-REVIEW WR-03 (non-blocking): `git_dirty` is true on the V0 card (tracked `.planning/milestone.lock`; CV and refit at different commits).
+- [Phase 10] 07-REVIEW WR-04 (non-blocking): API/UI omit the refit and temperature-transfer qualifiers that are on the model card; fix before Phase 10 or any demo.
+- [Phase 7] Phase 07 security gate: no 07-SECURITY.md yet — run `/gsd-secure-phase 07`.
+- [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
 
 ## Deferred Items
 
@@ -296,7 +302,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 **Stopped at:** Phase 07 complete, ready to plan Phase 08
 
-Last session: 2026-10-17T03:26:26.580Z
+Last session: 2026-10-17T03:56:01.000Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

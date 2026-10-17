@@ -5,7 +5,10 @@
 A local, single-user web application for histopathology whole-slide images (WSI), built as a
 university medical-image-processing project. Users can view WSIs and run tissue/patch processing.
 They then get a lung-cancer subtype prediction (LUAD vs LUSC) from a multiple-instance-learning
-model trained on real labelled TCGA slides, along with an attention heatmap. The current milestone
+model trained on real labelled TCGA slides, along with an attention heatmap. Since Phase 7 the V0
+baseline (resnet50_trunc + gated ABMIL) is a real registered checkpoint: its site-preserved 5×3 CV
+ROC-AUC is 0.739 (corrected 95 % CI 0.624–0.855), a model-selection estimate below the 0.85–0.93
+literature context. The held-out test set has not been evaluated yet (Phase 16). The current milestone
 adds a re-implementation of the paper *ClinicGraphRAG* (Melon et al., Discover AI 2026, 6:833,
 `docs/s44163-026-01492-w.pdf`), adapted from 2-D CT to WSI. A local LLM (Qwen2.5-7B-Instruct via
 Ollama) turns the prediction into an evidence-grounded, safety-filtered, bilingual (EN/VI) "AI
@@ -59,6 +62,16 @@ The tool supports screening and education; it does not diagnose.
   `coh_753356f030c51ef1`); `wsi_ai.privacy`, display-name redaction and the TCGA acknowledgement;
   ADR-35 (DATA-01..05; DATA-06 Partial) — Phase 6 (tooling I+S, cohort R; the manual QC review is
   AI-assisted, user-confirmed)
+- ✓ First real trained checkpoint: V0 (resnet50_trunc ImageNet features + gated ABMIL) on the real
+  cohort — 150 of 150 slides prepared with a 10-slide pilot; site-preserved 5×3 CV (15 units, 120
+  development slides) with OOF predictions, corrected-CI ROC-AUC 0.739 [0.624, 0.855]
+  (model-selection estimate; the lr 1e-4 was chosen on repeat 0, so slightly optimistic), pooled-OOF
+  temperature T = 1.205 (no calibration gain reported as it came out: Brier 0.2143 → 0.2181), site and
+  scanner probes and strata; refit under protocol v3 (fixed E = 39 epochs, final weights, chance-level
+  guard), registered as `tcga_nsclc_v0_abmil_resnet50trunc_v1` v1.0.0 with a `model-card/1.0` saying
+  "held-out test: not yet evaluated" (access count 0); real prediction shown in the AnalysisPanel
+  (user-confirmed); ADR-36..38 (BAS-01 R, BAS-02 I·S·R, BAS-03 L, BAS-04 L·R) — Phase 7 (REAL-VERIFIED;
+  the held-out test stays pending until Phase 16, so no held-out performance claim)
 
 ### Active
 
@@ -79,7 +92,12 @@ The tool supports screening and education; it does not diagnose.
   TCGA identifiers in pre-Phase-6 committed files (06-REVIEW.md; 06-SECURITY.md T-06-63..68;
   emerged in Phase 6)
 - [ ] DATA-06 remainder: About-data render (Phase 10) and the PDF acknowledgement + RPT-03 (Phase 15)
-- [ ] First real trained checkpoint (resnet baseline) registered with a model card (BAS)
+- [ ] Close the Phase 7 review follow-ups (non-blocking, 07-REVIEW.md): CR-01 `--allow-synthetic` can write
+  a TRAINED-ON-REAL card for a SYNTHETIC-TESTED run (before Phase 9 registers more models); WR-01
+  registration does not re-read the live held-out lock (before Phase 16); WR-03 `git_dirty` true on the
+  V0 card (tracked `.planning/milestone.lock`, CV and refit at different commits); WR-04 API/UI omit the
+  refit and temperature-transfer qualifiers that are on the card (before Phase 10 or any demo) (emerged
+  in Phase 7)
 - [ ] AGDPF-style dual-path encoders (ConvNeXtV2 + Swin) with read-once cohort extraction (ENC)
 - [ ] Dual-path channel-attention fusion MIL and a Table-5 ablation with correct statistics (FUS)
 - [ ] Attention heatmap, top-k patches and a screening-output panel with a model card (XAI)
@@ -186,6 +204,9 @@ The tool supports screening and education; it does not diagnose.
 | ADR-33: One `make_cv_split` (SITE_CV_5X3), `cv-split/1.0` canonical bytes, `test_set_sha256`-keyed test lock, `run-manifest/1.0`, pre-registration template frozen in Phase 7 | Leakage-safe, test-once evaluation that later phases cannot bypass | ✓ Accepted — Phase 5 |
 | ADR-34: GPU lease (flock + sidecar), Ollama unload without pulls, two-stage VRAM headroom, absolute-only `WSI_*` paths, shared exit codes (5 = gpu_busy) | One arbitration path for every GPU consumer; never a silent CPU fallback | ✓ Accepted — Phase 5; RUN-01 REAL-VERIFIED 2026-10-12 |
 | ADR-35: TCGA-NSCLC cohort — GDC-metadata labels (`project_id` + ICD-O-3 cross-check), institution sites, within-site balanced sha256 hash-rank draw, site-disjoint test + site-preserved folds, magnification policy (`auto` → `balance`), own resumable MD5-verified downloader, QC replacement from the reserve | Leakage-safe, reproducible real cohort with no identifier in committed files | ✓ Accepted — Phase 6 |
+| ADR-36: Site-preserved 5×3 CV runner (one frozen `cv_split_v1.json`, per-slide pinned extractions, locked test policy), in-place protocol freeze in `eval_protocol.yaml`, V0 lr chosen by pilot G and recorded as amendment v2 (lr 1e-4 by the tie rule) | Leakage-safe, pre-registered V0 estimate that later phases cannot bypass; the refit V0 is the Phase 16 V0 member | ✓ Accepted — Phase 7; real V0 CV ROC-AUC 0.739 [0.624, 0.855], model-selection estimate, test access 0 |
+| ADR-37: Pooled-OOF temperature in checkpoint 1.1, optional calibrated `result.json` fields read through `model_confidence()` (no pipeline-version bump), one-decimal display rule, `model-card/1.0` bound to the weights sha | One calibrated-ness rule for every consumer; a card that cannot describe another checkpoint | ✓ Accepted — Phase 7; T = 1.205 fitted on 360 pooled OOF predictions; calibration did not improve Brier/ECE/NLL and the card says so |
+| ADR-38: Protocol v3 refit rule — fixed E epochs (E = 39, lower median of the CV best epochs), constant lr, final weights (`restore_best` XR-03 exception), chance-level guard before registration | The v2 refit early-stopped at best epoch 2 (inner-val ROC-AUC 0.531) and was never registered; thresholds were chosen after reading those metrics and fixed before the v3 refit; any further change needs protocol v4 | ✓ Accepted — Phase 7; v3 refit passed the guard, V0 registered (07-32) |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -203,4 +224,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-15 after Phase 6 (TCGA-NSCLC cohort acquisition & QC)*
+*Last updated: 2026-10-17 after Phase 7 (Baseline MIL on real data — first real checkpoint)*
