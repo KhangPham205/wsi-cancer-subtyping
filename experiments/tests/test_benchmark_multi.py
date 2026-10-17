@@ -704,3 +704,186 @@ def test_benchmark_auto_select_tcga_payload_shape(cohort, capsys):
     summary = json.loads(out.strip().splitlines()[-1])
     assert summary["slide_id"] == jpeg_id and summary["j2k"] == {"slide_role": J2K_ROLE, "slide_id": j2k_id}
     assert summary["cohort_rule"]["num_workers"] == projection["num_workers"]
+
+
+# --------------------------------------------------------------------------- 08-15 task 2: thermal sampling, cold reads, power state
+SMI_LINE = "41, 1755, 35.20, 97, 2310, 0x0000000000000001, Not Active, Not Active, Active"
+
+
+def test_parse_thermal_sample():
+    bench = _load_script()
+    assert bench.parse_thermal_sample(SMI_LINE) == {
+        "temperature_c": 41, "clocks_sm_mhz": 1755, "power_draw_w": 35.2, "utilization_gpu_percent": 97,
+        "memory_used_mib": 2310, "clocks_event_reasons_active": "0x0000000000000001",
+        "hw_thermal_slowdown": False, "sw_thermal_slowdown": False, "sw_power_cap": True,
+    }
+    sample = bench.parse_thermal_sample("[N/A], 1755, [N/A], 97, 2310, [N/A], [Not Supported], Active, Not Active")
+    assert sample["temperature_c"] is None and sample["power_draw_w"] is None
+    assert sample["clocks_event_reasons_active"] is None and sample["hw_thermal_slowdown"] is None
+    assert sample["clocks_sm_mhz"] == 1755 and sample["sw_thermal_slowdown"] is True and sample["sw_power_cap"] is False
+    assert set(bench.parse_thermal_sample("garbage").values()) == {None}  # malformed line: all None, no exception
+    assert set(bench.parse_thermal_sample("").values()) == {None}
+
+
+def test_query_thermal_sample_uses_fixed_argv_and_survives_a_missing_binary(monkeypatch):
+    bench = _load_script()
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen.update(argv=argv, kwargs=kwargs)
+        return SimpleNamespace(stdout=SMI_LINE + "\n", returncode=0)
+
+    monkeypatch.setattr(bench.subprocess, "run", fake_run)
+    assert bench.query_thermal_sample()["temperature_c"] == 41
+    assert isinstance(seen["argv"], list) and seen["argv"][0] == "nvidia-smi"
+    assert "clocks_event_reasons.sw_power_cap" in seen["argv"][1] and seen["kwargs"]["timeout"] == 10
+    assert "shell" not in seen["kwargs"]
+
+    def missing(*_a, **_k):
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(bench.subprocess, "run", missing)
+    assert set(bench.query_thermal_sample().values()) == {None}
+
+
+def test_drift_pct_rounding_and_zero():
+    bench = _load_script()
+    assert bench.drift_pct(150.0, 141.0) == 6.0
+    assert bench.drift_pct(150.0, 140.9) == 6.07
+    assert bench.drift_pct(100.0, 103.5) == -3.5  # a rate that rose is a negative drift
+    assert bench.drift_pct(150.0, 150.0) == 0.0
+    assert bench.drift_pct(0, 141.0) is None and bench.drift_pct(None, 141.0) is None
+    assert bench.drift_pct(150.0, None) is None
+
+
+class FakeClock:
+    """A deterministic clock: every ``step`` advances it by 0.125 s (exact in binary floating point)."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_thermal_loop_records_windows():
+    bench = _load_script()
+    clock = FakeClock()
+
+    def step():
+        clock.now += 0.125
+        # the first 1.5 s read 8 patches per step (64/s), later windows 4 per step (32/s); 0.01 s of every step is data wait
+        return (8 if clock.now <= 1.5 else 4), 0.01
+
+    result = bench.thermal_loop(
+        step, minutes=0.05, interval_s=0.5, clock=clock,
+        query=lambda: {"temperature_c": 61, "sw_power_cap": False}, power=lambda: {"ac_online": True, "power_profile": "performance"},
+    )
+    samples = result["samples"]
+    assert len(samples) == 6 and result["minutes"] == 0.05 and result["sample_interval_s"] == 0.5
+    assert [s["t_s"] for s in samples] == [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+    for sample in samples:
+        assert {"t_s", "patches_per_second", "read_wait_share", "temperature_c", "sw_power_cap"} <= set(sample)
+        assert sample["read_wait_share"] == 0.08  # 4 steps x 0.01 s over 0.5 s
+    assert [s["patches_per_second"] for s in samples] == [64.0, 64.0, 64.0, 32.0, 32.0, 32.0]
+    # span = min(300, 3 s / 3) = 1 s: the first window pair against the last window pair
+    assert result["rate_first_5min"] == 64.0 and result["rate_last_5min"] == 32.0 and result["drift_pct"] == 50.0
+    assert result["power"] == {"ac_online": True, "power_profile": "performance"}
+
+
+def test_thermal_loop_with_the_real_clock_and_a_short_run():
+    bench = _load_script()
+    import time
+
+    def step():
+        time.sleep(0.01)
+        return 2, 0.001
+
+    result = bench.thermal_loop(step, minutes=0.01, interval_s=0.2, query=lambda: {}, power=lambda: {})
+    assert len(result["samples"]) >= 2
+    assert result["rate_first_5min"] is not None and result["drift_pct"] is not None
+    only = bench.thermal_loop(step, minutes=0.005, interval_s=30.0, query=lambda: {}, power=lambda: {})
+    assert len(only["samples"]) == 1  # a run shorter than half an interval still records its single window
+
+
+def test_drop_page_cache_advises_dontneed(tmp_path, monkeypatch):
+    bench = _load_script()
+    target = tmp_path / "slide_stand_in.bin"
+    target.write_bytes(b"x")
+    calls = []
+    monkeypatch.setattr(os, "posix_fadvise", lambda fd, offset, length, advice: calls.append((offset, length, advice)))
+    assert bench.drop_page_cache(target) is True
+    assert calls == [(0, 0, os.POSIX_FADV_DONTNEED)]
+    assert bench.drop_page_cache(tmp_path / "missing.bin") is False
+    monkeypatch.delattr(os, "posix_fadvise")  # a platform without it: nothing is dropped and the caller labels cold: false
+    assert bench.drop_page_cache(target) is False
+
+
+def test_cold_measurements_drop_page_cache(cohort, capsys, monkeypatch):
+    bench = cohort.bench
+    real = bench.drop_page_cache
+    dropped: list[Path] = []
+    monkeypatch.setattr(bench, "drop_page_cache", lambda path: dropped.append(Path(path)) or True)
+    code, out, err = run_auto(cohort, capsys)
+    assert code == 0, err[-2000:] + out[-2000:]
+    committed = json.loads(cohort.output.read_text())
+    jpeg, j2k = cohort.slides["d_jpeg_mid"], cohort.slides["d_j2k_mid"]
+
+    # a cold pass (page cache dropped first) and then a warm repeat per worker count; every config is a cold pass
+    assert [(r["num_workers"], r["cold"]) for r in committed["read_throughput"]] == [(0, True), (0, False)]
+    assert [(r["num_workers"], r["cold"]) for r in committed["j2k"]["read_throughput"]] == [
+        (2, True), (2, False), (4, True), (4, False)]
+    assert all(c["cold"] is True for c in [*committed["configs"], *committed["j2k"]["configs"]])
+    # one drop per cold measurement and none before a warm one; the full cold extraction drops too
+    jpeg_drops = 1 + len(committed["configs"]) + 1
+    j2k_drops = 2 + len(committed["j2k"]["configs"])
+    assert dropped.count(jpeg) == jpeg_drops and dropped.count(j2k) == j2k_drops and len(dropped) == jpeg_drops + j2k_drops
+
+    # a platform without posix_fadvise: nothing is dropped and nothing is labelled cold
+    monkeypatch.setattr(bench, "drop_page_cache", real)
+    monkeypatch.delattr(os, "posix_fadvise")
+    code, out, err = run_auto(cohort, capsys)
+    assert code == 0, err[-2000:] + out[-2000:]
+    committed = json.loads(cohort.output.read_text())
+    rows = [*committed["read_throughput"], *committed["configs"], *committed["j2k"]["read_throughput"], *committed["j2k"]["configs"]]
+    assert rows and all(r["cold"] is False for r in rows)
+
+
+def test_cmu1_mode_is_warm_and_only_the_cold_extraction_drops_the_cache(world, capsys, monkeypatch):
+    dropped: list[Path] = []
+    monkeypatch.setattr(world.bench, "drop_page_cache", lambda path: dropped.append(Path(path)) or True)
+    code, out, err = run(world, capsys)
+    assert code == 0, err[-2000:] + out[-2000:]
+    committed = json.loads(world.output.read_text())
+    assert all(r["cold"] is False for r in [*committed["read_throughput"], *committed["configs"]])
+    assert dropped == [world.slide]  # the "cold" extraction measurement only
+
+
+def test_power_state_absent_is_none(tmp_path, monkeypatch):
+    bench = _load_script()
+
+    def missing(*_a, **_k):
+        raise FileNotFoundError("powerprofilesctl")
+
+    monkeypatch.setattr(bench.subprocess, "run", missing)
+    assert bench.power_state(root=tmp_path / "no_power_supply") == {"ac_online": None, "power_profile": None}
+
+    supplies = tmp_path / "power_supply"
+    for name, kind, online in (("AC", "Mains", "1"), ("BAT0", "Battery", None), ("USB", "USB", "0")):
+        (supplies / name).mkdir(parents=True)
+        (supplies / name / "type").write_text(kind + "\n")
+        if online is not None:
+            (supplies / name / "online").write_text(online + "\n")
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return SimpleNamespace(stdout="performance\n", returncode=0)
+
+    monkeypatch.setattr(bench.subprocess, "run", fake_run)
+    assert bench.power_state(root=supplies) == {"ac_online": True, "power_profile": "performance"}
+    assert calls[0][0] == ["powerprofilesctl", "get"] and "shell" not in calls[0][1] and calls[0][1]["timeout"] <= 10
+    (supplies / "AC" / "online").write_text("0\n")  # on battery: the mains supply is offline, the USB one is ignored
+    assert bench.power_state(root=supplies)["ac_online"] is False
+    monkeypatch.setattr(bench.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout="not a profile!\n", returncode=0))
+    assert bench.power_state(root=supplies)["power_profile"] is None  # junk output is never recorded
