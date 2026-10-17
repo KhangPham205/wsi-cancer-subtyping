@@ -280,6 +280,13 @@ export interface EncoderInfo {
   source: string;
   available: boolean;
   unavailable_reason?: string | null;
+  // Phase 8 (D-31): library and licence fields. Optional so older backends keep working.
+  library?: string;
+  license_id?: string | null;
+  license_url?: string | null;
+  license_requires_acceptance?: boolean;
+  license_accepted?: boolean | null;
+  weights_size_bytes?: number | null;
 }
 
 export interface ModelInfo {
@@ -292,6 +299,8 @@ export interface ModelInfo {
   task_name?: string | null;
   class_names: string[];
   encoder_id?: string | null;
+  // Phase 8 (D-29/D-31): every encoder the model needs; empty/absent for single-encoder models (use encoder_id).
+  encoder_ids?: string[];
   patch_extraction?: Record<string, unknown> | null;
   provenance?: string | null;
   created_at?: string | null;
@@ -342,6 +351,10 @@ export interface FeatureStatusResponse {
   status: ProcessingStatus;
   cache?: FeatureCacheInfo | null;
   job?: JobInfo | null;
+  // Phase 8 (D-31): per-encoder detail for a multi-encoder request.
+  feature_ids?: string[];
+  encoder_ids?: string[];
+  caches?: FeatureCacheInfo[];
 }
 
 export interface InferenceResult {
@@ -437,7 +450,7 @@ export async function fetchAnalysisStatus(slideId: string): Promise<AnalysisStat
 
 export async function startFeatureExtraction(
   slideId: string,
-  request: { extraction_id: string; encoder_id?: string } & ExtractionOverrides,
+  request: { extraction_id: string; encoder_id?: string; encoder_ids?: string[] } & ExtractionOverrides,
 ): Promise<FeatureStatusResponse> {
   return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/features/extract`, request));
 }

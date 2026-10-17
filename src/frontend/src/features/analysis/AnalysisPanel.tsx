@@ -8,6 +8,8 @@ import {
 import type {
   AnalysisStatusResponse,
   InferenceResult,
+  EncoderInfo,
+  FeatureCacheInfo,
   JobInfo,
   ModelInfo,
   PatchExtractionSummary,
@@ -100,7 +102,6 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
     extractions.find((e) => e.extraction_id === extractionId) ??
     extractions.find((e) => e.status === "ready") ??
     null;
-  const encoder = status?.encoders[0] ?? null;
   const availableModels: ModelInfo[] = useMemo(
     () => (status?.models ?? []).filter((m) => m.status === "available"),
     [status],
@@ -108,10 +109,24 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
   const invalidModels = (status?.models ?? []).filter((m) => m.status === "invalid");
   const selectedModel = availableModels.find((m) => m.model_id === modelId) ?? availableModels[0] ?? null;
 
-  const featureCache =
-    status?.feature_caches.find(
-      (f) => f.extraction_id === selectedExtraction?.extraction_id && f.encoder_id === encoder?.encoder_id,
-    ) ?? null;
+  // D-35: the encoders the selected model needs, never "whichever encoder is listed first".
+  const requiredEncoderIds: string[] = useMemo(() => {
+    if (selectedModel?.encoder_ids && selectedModel.encoder_ids.length > 0) return selectedModel.encoder_ids;
+    if (selectedModel?.encoder_id) return [selectedModel.encoder_id];
+    const first = status?.encoders[0];
+    return first ? [first.encoder_id] : [];
+  }, [selectedModel, status]);
+  // A required encoder the API does not list is unavailable (null), never silently dropped.
+  const requiredEncoders: (EncoderInfo | null)[] = requiredEncoderIds.map(
+    (id) => status?.encoders.find((e) => e.encoder_id === id) ?? null,
+  );
+  const requiredCaches: (FeatureCacheInfo | null)[] = requiredEncoderIds.map(
+    (id) =>
+      status?.feature_caches.find(
+        (f) => f.extraction_id === selectedExtraction?.extraction_id && f.encoder_id === id,
+      ) ?? null,
+  );
+  const allFeaturesCached = requiredCaches.length > 0 && requiredCaches.every((c) => c !== null);
   const activeFeatureJob = status?.active_jobs.find((j) => j.job_type === "feature_extraction") ?? null;
   const activeInferenceJob = status?.active_jobs.find((j) => j.job_type === "inference") ?? null;
   const failedJob =
@@ -122,17 +137,20 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
     ) ?? null;
 
   const extractionReady = selectedExtraction?.status === "ready";
-  const encoderReady = encoder?.available === true;
+  const encodersReady = requiredEncoders.length > 0 && requiredEncoders.every((e) => e?.available === true);
 
   const handleExtractFeatures = useCallback(async () => {
-    if (!slideId || !selectedExtraction || !encoder) return;
+    if (!slideId || !selectedExtraction || requiredEncoderIds.length === 0) return;
     setSubmitting(true);
     setActionError(null);
     try {
-      const res = await startFeatureExtraction(slideId, {
-        extraction_id: selectedExtraction.extraction_id,
-        encoder_id: encoder.encoder_id,
-      });
+      // D-36: exactly {extraction_id, encoder_id} for one encoder; the set form only for several.
+      const res = await startFeatureExtraction(
+        slideId,
+        requiredEncoderIds.length === 1
+          ? { extraction_id: selectedExtraction.extraction_id, encoder_id: requiredEncoderIds[0] }
+          : { extraction_id: selectedExtraction.extraction_id, encoder_ids: requiredEncoderIds },
+      );
       if (res.job) setTrackedJobIds((ids) => [...ids, res.job!.job_id]);
       setTick((x) => x + 1);
     } catch (e) {
@@ -140,7 +158,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
     } finally {
       setSubmitting(false);
     }
-  }, [slideId, selectedExtraction, encoder]);
+  }, [slideId, selectedExtraction, requiredEncoderIds]);
 
   const handlePredict = useCallback(async () => {
     if (!slideId || !selectedExtraction || !selectedModel) return;
@@ -213,38 +231,54 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
           {/* ---- Features ---- */}
           <section className="processing-section">
             <h3>Features</h3>
-            {encoder && (
-              <p className="processing-stat">
-                Encoder: {encoder.display_name}{" "}
-                <span className="analysis-badge" title={encoder.source}>{encoder.category}</span>
-              </p>
+            {requiredEncoders.map((enc, i) =>
+              enc ? (
+                <p className="processing-stat" key={enc.encoder_id}>
+                  Encoder: {enc.display_name}{" "}
+                  <span className="analysis-badge" title={enc.source}>{enc.category}</span>
+                </p>
+              ) : (
+                <p className="processing-stat" key={requiredEncoderIds[i]}>
+                  Encoder: <code>{requiredEncoderIds[i]}</code>
+                </p>
+              ),
             )}
-            {encoder && !encoderReady && (
+            {requiredEncoders.length > 0 && !encodersReady && (
               <p className="error" data-testid="analysis-encoder-unavailable">
-                Encoder unavailable: {encoder.unavailable_reason}
+                Encoder unavailable:{" "}
+                {requiredEncoders
+                  .map((enc, i) => (enc?.available === true ? null : enc?.unavailable_reason ?? `${requiredEncoderIds[i]} is not listed by the server.`))
+                  .filter(Boolean)
+                  .join(" ")}
               </p>
             )}
             {activeFeatureJob ? (
               <JobProgress job={activeFeatureJob} label="Feature extraction running" testId="analysis-feature-running" />
-            ) : featureCache ? (
+            ) : allFeaturesCached ? (
               <div data-testid="analysis-features-ready">
-                <p className="processing-stat">
-                  Features ready: {featureCache.patch_count} × {featureCache.embedding_dim}
-                </p>
-                <p className="processing-stat muted">
-                  <code>{featureCache.feature_id}</code> {describeRuntime(featureCache.runtime)}
-                </p>
+                {requiredCaches.map((cache) =>
+                  cache ? (
+                    <div key={cache.feature_id}>
+                      <p className="processing-stat">
+                        Features ready: {cache.patch_count} × {cache.embedding_dim}
+                      </p>
+                      <p className="processing-stat muted">
+                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
+                      </p>
+                    </div>
+                  ) : null,
+                )}
               </div>
             ) : (
               selectedExtraction && (
                 <p className="muted" data-testid="analysis-features-missing">Features not extracted.</p>
               )
             )}
-            {!featureCache && !activeFeatureJob && (
+            {!allFeaturesCached && !activeFeatureJob && (
               <button
                 className="processing-btn"
                 onClick={handleExtractFeatures}
-                disabled={submitting || !extractionReady || !encoderReady}
+                disabled={submitting || !extractionReady || !encodersReady}
                 data-testid="analysis-extract-features"
               >
                 Extract features
@@ -285,7 +319,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
                   <button
                     className="processing-btn"
                     onClick={handlePredict}
-                    disabled={submitting || !extractionReady || !encoderReady || !selectedModel}
+                    disabled={submitting || !extractionReady || !encodersReady || !selectedModel}
                     data-testid="analysis-predict"
                   >
                     {result ? "Re-run prediction" : "Run prediction"}

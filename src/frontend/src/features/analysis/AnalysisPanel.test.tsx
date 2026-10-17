@@ -136,6 +136,28 @@ describe("AnalysisPanel", () => {
     });
   });
 
+  it("requests every encoder the selected model needs", async () => {
+    const ids = ["resnet50_trunc_imagenet", "convnextv2_base_imagenet", "swin_tiny_imagenet"];
+    const encoders = ids.map((id) => ({ ...encoder, encoder_id: id, display_name: `Encoder ${id}` }));
+    const fetchMock = mockFetch((url) =>
+      url.endsWith("/features/extract")
+        ? { feature_id: "feat_1", slide_id: "slide_a", extraction_id: extraction.extraction_id,
+            encoder_id: ids[0], status: "queued", job: job({ status: "queued" }) }
+        : status({
+            encoders,
+            models: [{ model_id: "dual_model", status: "available", class_names: ["alpha", "beta"],
+                       encoder_ids: ids, provenance: "trained_on_labeled_data" }],
+          }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    await screen.findByTestId("analysis-patch-ready");
+    await waitFor(() => expect(screen.getByTestId("analysis-extract-features")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("analysis-extract-features"));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/features/extract"))).toBe(true));
+    const post = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/features/extract"))!;
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ extraction_id: extraction.extraction_id, encoder_ids: ids });
+  });
+
   it("disables extraction when encoder weights are missing", async () => {
     mockFetch(() =>
       status({ encoders: [{ ...encoder, available: false, unavailable_reason: "Encoder weights are not installed." }] }),
