@@ -510,25 +510,31 @@ Not a rename/refactor phase. One state-bearing item deserves an explicit answer 
 | A7 | SE reduction r = 16 and the sigmoid gate remain project choices that the AGDPF paper does not state (carried from VISION §1 in CONTEXT; Hu et al. confirm r = 16 as the SE default) | State of the Art | Model-card wording only |
 | A8 | The suggested 20-24 plan decomposition and wave graph below is advisory | Plan Structure | Planner decides |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **How do per-variant model knobs reach the Phase 7 CLIs that rebuild contexts from a config?**
    - What we know: `run_ablation` can build each variant's context itself (D-25). `refit_model.py`, `analyze_cv.py` and `register_model.py` re-derive the context or task from a config file; `refit_model` builds its context from `cfg["model"]` only and checks git tracking of its config.
    - What's unclear: whether to (a) factor `refit_model._run`'s core into a callable that accepts a prepared context + `cfg_path/cfg_bytes`, or (b) add a validated `variant_model` key to the CV-config schema that `build_cv_context` merges into `model_overrides`.
    - Recommendation: (a) for refit (smallest surface, keeps all guard/manifest logic in one place), and keep `analyze_cv`/`register_model` config-driven (they never train). Record the choice in ADR (c).
+   - RESOLVED: option (a). 09-22 Task 1 factors `refit_model._run` into `refit_model.refit_from_cv_run(...)` (with `context_hook` and `held_lease`), and `run_ablation --stage refit` calls it once per variant. `analyze_cv` stays config-driven: 09-20 Task 1 runs `analyze_cv.main(["--run", variant_dir, ...])` over the per-variant configs that 09-18 materialises. `register_model` stays config-driven too, using 09-17's nested run refs. 09-27 Task 2 records the choice in ADR (c).
 
 2. **What happens if a V1-V5 refit fails the pre-registered chance-level guard (exit 9)?**
    - What we know: exit 9 keeps evidence and blocks registration; a rule change needs protocol v4 + DECISIONS entry.
    - What's unclear: the user's preferred path (stop and report vs re-plan with a v4 amendment).
    - Recommendation: default "pause and report" (as for the shortcut review); surface the E preview and the CV best-epoch list before any refit lease.
+   - RESOLVED: pause and report. In 09-22 a refused guard exits 9 (`refit_uninformative`), keeps the run dir and stops the stage before the next variant; Task 3 adds `--stage refit --dry-run`, which prints the E preview and takes no lease. 09-25 Task 1 is a user checkpoint that shows the E preview and the exit-9 policy before any refit lease. On exit 9, 09-25 Task 3 stops the plan and reports the variant and `failed_checks`, with no retry. Any rule change needs a protocol v4 amendment. 09-27 Task 2 records this in ADR (c).
 
 3. **Tie tolerance and the H2 comparator rule.** Protocol v3 says `tie_tolerance: 0.0` and `comparator_rule: V1 or V2 with higher CV mean ROC-AUC` (no tie-break). Recommendation: implement the protocol values; apply "tie -> V1" only as an explicitly labelled fallback for exactly equal means; mark D-32's 1e-12 as superseded in ADR (c).
+   - RESOLVED: the protocol values are used. 09-20 reads `tie_tolerance` from protocol `stats.tie_tolerance` (0.0) and selects the H2 comparator by `comparator_rule`. An exact tie falls back to V1 with a label (`test_stats_compare_tie_tolerance_from_protocol` and `test_h2_tie_uses_v1_labelled_fallback`, 09-20 Task 2). 09-27 Task 2 records in ADR (c) that D-32's 1e-12 is superseded (DR-09), together with the labelled tie fallback.
 
 4. **Where to record the WR-11 decision** (noisy strict-`<` best-epoch rule retained on purpose). Recommendation: one sentence in ADR (c) and in REPORT.md limitations; no trainer change (it would change `training_defaults_sha256`, i.e. protocol v4).
+   - RESOLVED: 09-27 Task 2 adds one sentence to ADR (c). The REPORT.md limitations carry the retained noisy best-epoch rule: this is a 09-20 must-have, tested in 09-20 Task 3 by `test_report_trained_labels_and_sections`. No plan changes the trainer.
 
 5. **Plan-ID consumer map.** Phases 10, 13-16 cite "09-02" (pipeline bump, fixture) and "09-03" (frozen set, registered V1-V5, V4 deployed). Recommendation: add a "Consumer plan-ID map" line to ROADMAP Phase 9 (as Phases 5 and 8 did) naming which final plan IDs those two references mean.
+   - RESOLVED: the ROADMAP Phase 9 section now has a "Consumer plan-ID map" line. "09-02" means 09-02 merged, which implies 09-06, 09-07, 09-08 and 09-09. "09-03" means 09-03 merged. The V4 app evidence is 09-26, and `wsi_ai.evaluation.wording` (reused by Phase 16) is 09-10.
 
 6. **Real-stage start condition.** Recommendation: gate on `cohort_features_v1.json` present with a matching sidecar, `n_ok == n_slides`, empty `failures.json` (08-03 task 3), not on 08-17/08-18.
+   - RESOLVED: real stages are gated on the coverage registry, not on 08-17/08-18. The 09-23 Task 1 checkpoint prints the `cohort_features_v1.json` summary (n_ok == n_slides, matching sidecar, `failures.json` == []). The 09-23 Task 2 `<precondition>` requires the same facts. The real preflight then rechecks N/N coverage on the pinned extractions (09-18 D-02(e); 09-23 must-have).
 
 ## Environment Availability
 
