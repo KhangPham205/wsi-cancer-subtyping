@@ -162,21 +162,25 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Baseline on real data (BAS) — Phase 7
 
-- [ ] **BAS-01** (R): Batch preparation builds Phase 2 manifests and resnet50_trunc feature caches
+- [x] **BAS-01** (R): Batch preparation builds Phase 2 manifests and resnet50_trunc feature caches
   for every cohort slide under the GPU lease. Failures are reported per slide, and a 10-slide pilot
   replaces the patches-per-slide and throughput estimates.
-- [ ] **BAS-02** (I,S,R): `run_training()` is refactored, and `experiments/run_cv.py` runs
+  *Complete at R (07-01, 07-14): 150 ok, 0 failed in 7656.9 s; pilot in `experiments/benchmarks/tcga_resnet_pilot.json`.*
+- [x] **BAS-02** (I,S,R): `run_training()` is refactored, and `experiments/run_cv.py` runs
   site-preserved 5-fold × 3 CV with inner early-stopping splits. It exports out-of-fold (OOF)
   predictions and a per-fold `report.json`. Pilot G (lr ∈ {1e-4, 5e-4}) measures epoch time and
   fixes the shared lr.
-- [ ] **BAS-03** (L): V0 (resnet50_trunc + gated ABMIL) CV results are reported with CIs and
+  *Complete at I,S,R (07-02..07-17, 07-21; ADR-36): frozen split and protocol v1, amendment v2, pilot run `20261015-1902_pilot_g_v0_1d848a6d` fixed lr 1e-4.*
+- [x] **BAS-03** (L): V0 (resnet50_trunc + gated ABMIL) CV results are reported with CIs and
   calibration (temperature fitted on the pooled OOF logits). They come with bias checks: an
   institution/site probe on mean-pooled features and metrics stratified by scanner and
   magnification. Everything is labelled "model-selection estimate".
-- [ ] **BAS-04** (L,R): V0 is refit on the full development set, calibrated and registered through
+  *Complete at L (07-21; ADR-37): run `20261015-2325_cv_v0_1d848a6d`, ROC-AUC mean 0.739, corrected 95 % CI 0.624-0.855, model-selection estimate; the held-out test was accessed 0 times and is pending Phase 16.*
+- [x] **BAS-04** (L,R): V0 is refit on the full development set, calibrated and registered through
   `register_model.py`, which emits `model_card.json`. The app then shows a real prediction on a
   TCGA slide, and the model card says "held-out test: not yet evaluated". This clears the Phase 3
   blocker.
+  *Complete at L,R (07-32, 07-23; ADR-38): protocol-v3 refit `20261017-0237_refit_v0_1d848a6d` (E = 39, final weights, guard passed), registered as `tcga_nsclc_v0_abmil_resnet50trunc_v1` v1.0.0; the real backend test passed and the user confirmed the app display; the card says "Held-out test: not yet evaluated".*
 
 ### Dual-path encoders (ENC) — Phase 8
 
@@ -550,7 +554,10 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | DATA-04 | Phase 6 | Complete (I,S,R; pilot MB/s in the runbook, `download.py status` verified 150 == selected 150, failed 0, every `.verified.json` md5 equals the manifest md5) |
 | DATA-05 | Phase 6 | Complete (I,R; `qc_final_v1.json` complete: 150 verified, 150 QC pass, 0 unreviewed, 0 pending replacements; `slides_qc.csv` 150 of 150 pass; `manifest/replacements_v1.csv` logs the one manual-review failure; `qc/confounders_v1.md` present. Manual review recorded in `qc/manual_review.csv`, whose detail text is labelled "AI visual QC"; provenance: AI-assisted, user-confirmed (06-UAT, 2026-10-15)) |
 | DATA-06 | Phase 6 | Partial: Phase 6 parts (constants, README/docs, redaction, `wsi_ai.privacy` API scan) I,S; About-data render → Phase 10; PDF render + RPT-03 → Phase 15 |
-| BAS-01, BAS-02, BAS-03, BAS-04 | Phase 7 | Pending |
+| BAS-01 | Phase 7 | Complete (R; 150 of 150 slides prepared, 0 failed, 07-01; pilot replaced the estimates, 07-14) |
+| BAS-02 | Phase 7 | Complete (I,S,R; split and protocol v1, amendment v2, pilot G lr 1e-4, ADR-36) |
+| BAS-03 | Phase 7 | Complete (L; CV model-selection estimate ROC-AUC 0.739, corrected 95 % CI 0.624-0.855, run `20261015-2325_cv_v0_1d848a6d`; held-out test not evaluated, pending Phase 16; ADR-37) |
+| BAS-04 | Phase 7 | Complete (L,R; protocol-v3 refit registered as `tcga_nsclc_v0_abmil_resnet50trunc_v1`, real backend test passed, user-confirmed app display, ADR-38) |
 | ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 | Phase 8 | Pending |
 | FUS-01, FUS-02, FUS-03, FUS-04, FUS-05 | Phase 9 | Pending |
 | XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
