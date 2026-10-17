@@ -23,7 +23,14 @@ Example (any directory)::
     python experiments/prepare_features.py --task-config experiments/configs/my_task.yaml \\
         --target-mpp 0.5 --output-size 256 --report experiments/runs/my_prepare/prepare_report.json
 
-Exit codes (shared D-05 table): 0 ok, 1 at least one slide failed, 2 usage / config, 5 ``gpu_busy``.
+Phase 8 (the cohort run, ENC-05): ``--encoder-id`` is repeatable (every encoder loads once inside the single GPU
+session and each slide is read once for all of them); ``--extractions-in`` pins the Phase 7 grid read-only (nothing is ever
+written to a manifest directory); ``--split-file`` records the frozen split; ``--verify-only`` is a separate, torch-free
+command that takes no GPU lease and proves N/N feature coverage into ``--features-out``.
+
+Exit codes (shared D-05 / D-50 table): 0 ok (``--verify-only``: N/N), 1 at least one slide failed, 2 usage / config / missing
+precondition, 3 integrity (sidecar, schema, drift, privacy finding in a Phase 8 output), 4 leak (Phase 7 paths only),
+5 ``gpu_busy``, 6 missing or misaligned features (``--verify-only`` with ``n_ok < n_slides``).
 """
 
 from __future__ import annotations
@@ -44,18 +51,18 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
+from wsi_ai import privacy
 from wsi_ai.datasets import cohort_batch
 from wsi_ai.datasets.cohort_io import COHORT_DIR
 from wsi_ai.datasets.tcga_nsclc import PATCH_DEFINITION
 from wsi_ai.evaluation.cv_analysis import scan_run_dir
 from wsi_ai.evaluation.run_manifest import RunManifestError, write_run_manifest
-from wsi_ai.features.encoder import EncoderConfig, load_encoder
 from wsi_ai.features.encoder_specs import (
     DEFAULT_ENCODER_ID,
+    UnknownEncoderError,
     encoder_availability,
     get_encoder_spec,
 )
-from wsi_ai.features.extractor import FeatureExtractionConfig, extract_features
 from wsi_ai.imaging.patch_extraction import (
     ExtractionResolutionMode,
     PatchExtractionConfig,
@@ -84,6 +91,7 @@ from wsi_ai.runtime.gpu_session import (
     gpu_session,
     validate_lease_mode,
 )
+from wsi_ai.runtime.memory import ProcessTreeMemorySampler
 from wsi_ai.runtime.paths import (
     RUN_ID_PATTERN,
     PathConfigError,
@@ -105,20 +113,67 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_CONFIG = 2
 EXIT_INTEGRITY = 3
-EXIT_LEAK = 4
+EXIT_LEAK = 4  # Phase 7 leak paths only; no Phase 8 addition exits 4 (session decision 1, D-50)
 EXIT_GPU_BUSY = GPU_BUSY_EXIT_CODE
+EXIT_MISSING_FEATURES = 6
+
+#: Schema of the ``--verify-only`` report (git-ignored, registry profile).
+VERIFY_REPORT_SCHEMA = "cohort-verify-report/1.0"
 
 #: ``split`` values of a development row; ``partition`` of a report row is ``dev`` / ``test`` / ``None``.
 DEV_SPLITS = ("train", "val")
 
 
 class CliError(Exception):
-    """A tabled failure: one JSON object on stderr and ``code`` as the exit status."""
+    """A tabled failure: one JSON object on stderr and ``code`` as the exit status.
 
-    def __init__(self, code: int, error: str, message: str) -> None:
+    ``reason`` and ``extra`` (counts only, never a path or an exception text) join the stderr JSON when present.
+    """
+
+    def __init__(self, code: int, error: str, message: str, *, reason: str | None = None, **extra: Any) -> None:
         super().__init__(message)
         self.code = code
         self.error = error
+        self.reason = reason
+        self.extra = extra
+
+
+# --------------------------------------------------------------------------- torch-free import seam (D-39)
+# ``wsi_ai.features.encoder`` / ``wsi_ai.features.extractor`` import torch at module level. These wrappers keep the
+# historic module-level names (existing tests monkeypatch ``prepare_features.load_encoder``) but import on first call,
+# so ``--verify-only`` (and ``--preflight``) never load torch.
+def EncoderConfig(*args: Any, **kwargs: Any) -> Any:
+    from wsi_ai.features.encoder import EncoderConfig as _EncoderConfig
+
+    return _EncoderConfig(*args, **kwargs)
+
+
+def load_encoder(*args: Any, **kwargs: Any) -> Any:
+    from wsi_ai.features.encoder import load_encoder as _load_encoder
+
+    return _load_encoder(*args, **kwargs)
+
+
+def FeatureExtractionConfig(*args: Any, **kwargs: Any) -> Any:
+    from wsi_ai.features.extractor import (
+        FeatureExtractionConfig as _FeatureExtractionConfig,
+    )
+
+    return _FeatureExtractionConfig(*args, **kwargs)
+
+
+def extract_features(*args: Any, **kwargs: Any) -> Any:
+    from wsi_ai.features.extractor import extract_features as _extract_features
+
+    return _extract_features(*args, **kwargs)
+
+
+def extract_features_multi(*args: Any, **kwargs: Any) -> Any:
+    from wsi_ai.features.extractor import (
+        extract_features_multi as _extract_features_multi,
+    )
+
+    return _extract_features_multi(*args, **kwargs)
 
 
 # --------------------------------------------------------------------------- Phase 2 manifest
@@ -184,8 +239,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--data-dir", type=Path, default=None, help="default: raw_data_dir()")
     ap.add_argument("--processed-dir", type=Path, default=None, help="default: processed_dir()")
     ap.add_argument("--weights-dir", type=Path, default=None, help="default: encoder_weights_dir()")
-    ap.add_argument("--encoder-id", default=DEFAULT_ENCODER_ID)
-    res = ap.add_mutually_exclusive_group(required=True)
+    ap.add_argument("--encoder-id", dest="encoder_ids", action="append", default=None, metavar="ENCODER_ID",
+                    help=f"repeatable; every encoder loads once and each slide is read once for all of them "
+                         f"(default: {DEFAULT_ENCODER_ID}); the first one is part 0")
+    # required unless --verify-only; _validate_flags enforces it (the grid is pinned by --extractions-in there)
+    res = ap.add_mutually_exclusive_group(required=False)
     res.add_argument("--target-mpp", type=float, help="physical patch resolution (requires slide MPP)")
     res.add_argument("--native-level", type=int, help="native pyramid level (no MPP required)")
     ap.add_argument("--mpp-tolerance", type=float, default=0.05,
@@ -211,6 +269,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--extractions-out", type=Path, default=None,
                     help="write cohort_extractions_v1.json (+.sha256) when every slide is ok "
                          "(needs --report and --partition all)")
+    ap.add_argument("--extractions-in", type=Path, default=None,
+                    help="Phase 7 cohort_extractions_v1.json: extract on its pinned grid, read-only (never writes a manifest)")
+    ap.add_argument("--split-file", type=Path, default=None,
+                    help="Phase 7 frozen cv_split_v1.json: verified and its sha256 recorded (read through load_cv_split)")
+    ap.add_argument("--verify-only", action="store_true",
+                    help="torch-free N/N coverage check of --extractions-in against the caches; takes no GPU lease; "
+                         "needs --features-out; exit 6 unless every slide has every encoder")
+    ap.add_argument("--features-out", type=Path, default=None,
+                    help="with --verify-only: write cohort_features_v1.json (+.sha256) here, even when coverage is incomplete")
+    ap.add_argument("--min-free-gb", type=float, default=20.0,
+                    help="refuse to start when less disk than this is free under the processed dir (default 20)")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--precision", default="auto")
     ap.add_argument("--batch-size", type=int, default=32)
@@ -230,7 +299,53 @@ def _resolve(value: Path) -> Path:
     return path if path.is_absolute() else repo_root() / path
 
 
+def _validate_encoder_ids(args: argparse.Namespace) -> None:
+    ids = list(args.encoder_ids) if args.encoder_ids else [DEFAULT_ENCODER_ID]  # fill after parsing (append-default bug)
+    duplicates = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicates:
+        raise CliError(EXIT_CONFIG, "config", f"duplicate --encoder-id: {duplicates}")
+    for encoder_id in ids:
+        try:
+            get_encoder_spec(encoder_id)
+        except UnknownEncoderError:
+            raise CliError(EXIT_CONFIG, "config", f"unknown --encoder-id {encoder_id!r}") from None
+    args.encoder_ids = ids
+    args.encoder_id = ids[0]  # part 0: the legacy single-encoder keys of the report and its rows
+
+
+def _validate_phase8_flags(args: argparse.Namespace) -> None:
+    if args.min_free_gb < 0:
+        raise CliError(EXIT_CONFIG, "config", "--min-free-gb must not be negative")
+    if args.verify_only:
+        if args.features_out is None:
+            raise CliError(EXIT_CONFIG, "config", "--verify-only needs --features-out (it has no default)")
+        if args.extractions_in is None:
+            raise CliError(EXIT_CONFIG, "config", "--verify-only needs --extractions-in (the pinned slide list)")
+        if args.gpu_lease == "on":
+            raise CliError(EXIT_CONFIG, "config", "--verify-only is not a GPU consumer: --gpu-lease on is refused")
+        if (args.pilot is not None or args.worker_trial_of is not None or args.benchmark_out is not None
+                or args.extractions_out is not None):
+            raise CliError(EXIT_CONFIG, "config", "--verify-only takes none of --pilot, --worker-trial-of, "
+                           "--benchmark-out or --extractions-out")
+    else:
+        if args.features_out is not None:
+            raise CliError(EXIT_CONFIG, "config", "--features-out belongs to --verify-only")
+        if args.target_mpp is None and args.native_level is None:
+            raise CliError(EXIT_CONFIG, "config", "one of --target-mpp or --native-level is required")
+    if args.extractions_in is not None and (
+        args.extractions_out is not None or args.pilot is not None or args.worker_trial_of is not None
+        or args.benchmark_out is not None
+    ):
+        raise CliError(EXIT_CONFIG, "config", "--extractions-in reads the pinned grid: no --extractions-out, "
+                       "--pilot, --worker-trial-of or --benchmark-out")
+    if args.extractions_out is not None and len(args.encoder_ids) > 1:
+        raise CliError(EXIT_CONFIG, "extractions_out", "--extractions-out pins one feature_id per slide: "
+                       "it takes a single --encoder-id")
+
+
 def _validate_flags(args: argparse.Namespace) -> None:
+    _validate_encoder_ids(args)
+    _validate_phase8_flags(args)
     if args.min_patches < 1:
         raise CliError(EXIT_CONFIG, "config", "--min-patches must be at least 1")
     if args.limit is not None and args.limit < 1:
@@ -334,6 +449,7 @@ _ROW_KEYS = (
     "patch_count", "grid_candidates", "manifest_seconds", "extract_seconds", "patches_per_second",
     "read_wait_share", "peak_gpu_memory_allocated_bytes", "process_peak_rss_bytes", "from_cache",
     "manifest_reused", "feature_cache_hit", "mpp", "mag_class", "compression",
+    "feature_ids", "cache_hits", "encode_seconds",  # Phase 8 (D-38): one entry per encoder; part 0 keeps the legacy keys
 )
 
 
@@ -350,6 +466,26 @@ def _check_mpp(target_mpp: float, mpp_x: float | None, mpp_y: float | None, *, t
     cohort_batch.precheck_mpp(target_mpp, mpp_x, mpp_y, tolerance)
 
 
+def _pinned_manifest(registry_row: dict[str, Any], slide_id: str, processed_dir: Path, slide_version: str):
+    """The pinned manifest of a ``--extractions-in`` row, read-only; absent, unreadable or stale is ``manifest_missing``."""
+    out_dir = processed_dir / slide_id / registry_row["extraction_id"]
+    try:
+        manifest = load_patch_manifest(out_dir)
+    except (PatchManifestError, OSError, KeyError, TypeError, ValueError):
+        raise cohort_batch.ManifestMissingError("the pinned patch manifest is absent or unreadable") from None
+    if manifest.slide_version != slide_version:
+        raise cohort_batch.ManifestMissingError("the pinned patch manifest is stale: the slide file changed")
+    if manifest.extraction_id != registry_row["extraction_id"] or manifest.patch_count != registry_row["patch_count"]:
+        raise cohort_batch.ManifestMismatchError("the pinned patch manifest disagrees with its registry row")
+    return manifest
+
+
+def _fresh_runtime(outcomes: list[Any]) -> dict[str, Any]:
+    """The runtime block row-level numbers come from: the first freshly written cache, else part 0 (legacy behaviour)."""
+    fresh = [o for o in outcomes if not o.cache_hit]
+    return ((fresh[0] if fresh else outcomes[0]).entry.manifest.get("runtime")) or {}
+
+
 def process_slide(
     sample: Any,
     *,
@@ -359,11 +495,15 @@ def process_slide(
     processed_dir: Path,
     patch_cfg: PatchExtractionConfig,
     tissue_cfg: TissueDetectionConfig,
-    encoder: Any,
-    extract_cfg: FeatureExtractionConfig,
+    encoders: list[Any],
+    extract_cfg: Any,
     qc: dict[str, str] | None,
+    registry_row: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One report row (D-05). Any failure becomes ``status "failed"`` with its D-07 code; nothing is raised."""
+    """One report row (D-05). Any failure becomes ``status "failed"`` with its D-07 code; nothing is raised.
+
+    With ``registry_row`` (``--extractions-in``) the grid is the pinned one and nothing is written to a manifest dir.
+    """
     row: dict[str, Any] = dict.fromkeys(_ROW_KEYS)
     row.update(slide_id=sample.slide_id, partition=_partition_of(sample), status="failed")
     row["mag_class"], row["compression"] = _acquisition(sample, qc)
@@ -384,10 +524,14 @@ def process_slide(
             precheck = functools.partial(_check_mpp, args.target_mpp, tolerance=args.mpp_tolerance)
         started = time.perf_counter()
         try:
-            manifest, manifest_reused = prepare_manifest(
-                slide_path, sample.slide_id, processed_dir, patch_cfg, tissue_cfg,
-                precheck=precheck, slide_info=info,
-            )
+            if registry_row is not None:
+                manifest = _pinned_manifest(registry_row, sample.slide_id, processed_dir, slide_file_version(slide_path))
+                manifest_reused = True
+            else:
+                manifest, manifest_reused = prepare_manifest(
+                    slide_path, sample.slide_id, processed_dir, patch_cfg, tissue_cfg,
+                    precheck=precheck, slide_info=info,
+                )
         finally:
             row["mpp"] = info.get("mpp_x")
         row["manifest_seconds"] = round(time.perf_counter() - started, 3)
@@ -398,13 +542,21 @@ def process_slide(
         cohort_batch.check_patch_count(manifest.patch_count, args.min_patches)
         # Phase 14 inserts its yield hook (maybe_yield) at this point of the per-slide loop.
         wall_start = time.perf_counter()
-        outcome = extract_features(slide_path=slide_path, current_slide_version=slide_file_version(slide_path),
-                                   manifest=manifest, encoder=encoder, processed_dir=processed_dir,
-                                   config=extract_cfg)
-        runtime = outcome.entry.manifest.get("runtime") or {}
-        row["feature_id"] = outcome.entry.feature_id
-        row["feature_cache_hit"] = outcome.cache_hit
-        row["from_cache"] = bool(manifest_reused and outcome.cache_hit)
+        outcomes = extract_features_multi(
+            slide_path=slide_path, current_slide_version=slide_file_version(slide_path),
+            manifest=manifest, encoders=encoders, processed_dir=processed_dir, config=extract_cfg,
+        )
+        runtime = _fresh_runtime(outcomes)
+        encoder_ids = [e.encoder_id for e in encoders]
+        row["feature_ids"] = {eid: o.entry.feature_id for eid, o in zip(encoder_ids, outcomes, strict=True)}
+        row["cache_hits"] = {eid: bool(o.cache_hit) for eid, o in zip(encoder_ids, outcomes, strict=True)}
+        row["encode_seconds"] = {
+            eid: (o.entry.manifest.get("runtime") or {}).get("encode_seconds")
+            for eid, o in zip(encoder_ids, outcomes, strict=True)
+        }
+        row["feature_id"] = outcomes[0].entry.feature_id
+        row["feature_cache_hit"] = bool(outcomes[0].cache_hit)
+        row["from_cache"] = bool(manifest_reused and all(o.cache_hit for o in outcomes))
         row["extract_seconds"] = runtime.get("runtime_seconds", round(time.perf_counter() - wall_start, 3))
         row["patches_per_second"] = runtime.get("patches_per_second")
         row["read_wait_share"] = cohort_batch.read_wait_share(runtime)
@@ -509,9 +661,9 @@ def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> Simpl
         raise CliError(EXIT_CONFIG, "config", "the label table of the task config cannot be read") from None
     real = cohort_batch.is_real_cohort(task)
     outputs = _resolve_outputs(args, real=real, processed=processed) if not preflight else {}
-    if real and not preflight:  # preflight reports the same mismatch as a FAIL line instead
+    if real and not preflight and not args.verify_only:  # preflight reports the same mismatch as a FAIL line instead
         _assert_patch_definition(args)
-    run_dir = None if preflight or report_path is None else _run_dir_of(report_path)
+    run_dir = None if preflight or report_path is None or args.verify_only else _run_dir_of(report_path)
     qc_rows: list[dict[str, str]] = []
     qc_path = _resolve(args.qc_csv) if args.qc_csv is not None else None
     if qc_path is None and real:
@@ -526,13 +678,69 @@ def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> Simpl
     if outputs.get("extractions_out") is not None and any(_partition_of(s) is None for s in samples):
         raise CliError(EXIT_CONFIG, "extractions_out", "--extractions-out needs a split column: every slide must be "
                        "a development (train/val) or test slide")
+    extractions = _load_extractions_in(args, task, dataset, samples) if args.extractions_in is not None else None
     return SimpleNamespace(
         task=task, task_path=task_path, dataset=dataset, real=real, data_dir=data_dir, processed=processed,
         weights=weights, report_path=report_path, run_dir=run_dir, qc_rows=qc_rows,
         qc_by_id={r.get("slide_id", ""): r for r in qc_rows}, samples=samples, roles=roles,
         benchmark_out=outputs.get("benchmark_out"), extractions_out=outputs.get("extractions_out"),
-        trial_of=outputs.get("trial_of"),
+        trial_of=outputs.get("trial_of"), features_out=outputs.get("features_out"), extractions=extractions, cv_split_sha256=None,
     )
+
+
+# --------------------------------------------------------------------------- Phase 8 upstream artefacts (D-38)
+def _read_pinned_file(path: Path, what: str) -> tuple[bytes, str]:
+    """The bytes and sha256 of a registry file whose ``"<sha>  <name>"`` sidecar must agree (exit 3 otherwise)."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise CliError(EXIT_INTEGRITY, f"{what}_unreadable", f"the {what} file cannot be read") from None
+    sha = hashlib.sha256(data).hexdigest()
+    sidecar = path.with_name(path.name + ".sha256")
+    try:
+        recorded = sidecar.read_text(encoding="utf-8").split()[0]
+    except (OSError, IndexError):
+        raise CliError(EXIT_INTEGRITY, f"{what}_sidecar_missing", f"the {what} file has no readable .sha256 sidecar") from None
+    if recorded != sha:
+        raise CliError(EXIT_INTEGRITY, f"{what}_sidecar_mismatch", f"the {what} file differs from its .sha256 sidecar")
+    return data, sha
+
+
+def _load_extractions_in(args: argparse.Namespace, task: Any, dataset: Any, samples: list[Any]) -> SimpleNamespace:
+    """The Phase 7 pinned-extraction registry (07 D-09), verified; ``rows`` maps the selected slide ids to their pins."""
+    try:
+        path = _resolve(args.extractions_in)
+    except PathConfigError as exc:
+        raise CliError(EXIT_CONFIG, "config", str(exc)) from None
+    if not path.is_file():
+        raise CliError(EXIT_CONFIG, "config", "the --extractions-in file does not exist")
+    data, sha = _read_pinned_file(path, "extractions")
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise CliError(EXIT_INTEGRITY, "extractions_unreadable", "the extraction registry is not valid JSON") from None
+    if not isinstance(payload, dict) or payload.get("schema") != cohort_batch.COHORT_EXTRACTIONS_SCHEMA:
+        raise CliError(EXIT_INTEGRITY, "extractions_schema",
+                       f"the extraction registry is not a {cohort_batch.COHORT_EXTRACTIONS_SCHEMA} file")
+    slides = payload.get("slides")
+    if not isinstance(slides, list) or not slides or not all(
+        isinstance(r, dict) and isinstance(r.get("slide_id"), str) and isinstance(r.get("extraction_id"), str)
+        and isinstance(r.get("patch_count"), int) for r in slides
+    ):
+        raise CliError(EXIT_INTEGRITY, "extractions_unreadable", "the extraction registry has no valid slide rows")
+    by_id = {r["slide_id"]: r for r in slides}
+    if len(by_id) != len(slides):
+        raise CliError(EXIT_INTEGRITY, "extractions_unreadable", "the extraction registry repeats a slide id")
+    if payload.get("task_id") != task.task_id or payload.get("dataset_sha256") != dataset.sha256:
+        raise CliError(EXIT_INTEGRITY, "extractions_mismatch", "the extraction registry belongs to another task or dataset")
+    known = dataset.by_slide_id()
+    foreign = [i for i in by_id if i not in known]
+    absent = [s.slide_id for s in samples if s.slide_id not in by_id]
+    if foreign or absent:
+        raise CliError(EXIT_INTEGRITY, "extractions_mismatch",
+                       f"the extraction registry and the dataset disagree: {len(foreign)} registry slide(s) are not in "
+                       f"the dataset, {len(absent)} selected slide(s) are not in the registry")
+    return SimpleNamespace(path=path, sha256=sha, payload=payload, by_id=by_id)
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -542,8 +750,14 @@ def _inside(path: Path, root: Path) -> bool:
 
 def _resolve_outputs(args: argparse.Namespace, *, real: bool, processed: Path) -> dict[str, Path | None]:
     """Resolve and vet the pilot / trial / registry output paths before any work starts (T-07-31, T-07-33, T-07-34)."""
-    out: dict[str, Path | None] = {"benchmark_out": None, "extractions_out": None, "trial_of": None}
+    out: dict[str, Path | None] = {"benchmark_out": None, "extractions_out": None, "trial_of": None, "features_out": None}
     try:
+        if args.features_out is not None:
+            features = _resolve(args.features_out)
+            if not (_inside(features, splits_dir()) or _inside(features, experiments_runs_dir())):
+                raise CliError(EXIT_CONFIG, "features_out", "--features-out must lie inside the (git-ignored) splits "
+                               "or experiments runs directory")
+            out["features_out"] = features
         if args.benchmark_out is not None:
             bench = _resolve(args.benchmark_out)
             if not real and _inside(bench, repo_root() / "experiments" / "benchmarks"):
@@ -645,11 +859,12 @@ def _preflight(args: argparse.Namespace) -> int:
             item(status == "complete", "qc_final_v1.json status complete")
         present = sum((ctx.data_dir / s.slide_ref).is_file() for s in ctx.samples)
         item(present == len(ctx.samples), f"slides present {present}/{len(ctx.samples)} (partition {args.partition})")
-        try:
-            info = encoder_availability(get_encoder_spec(args.encoder_id), ctx.weights)
-            item(bool(info["available"]), f"encoder weights installed ({args.encoder_id})")
-        except (KeyError, ValueError):
-            item(False, f"encoder weights installed ({args.encoder_id}): unknown encoder id")
+        for encoder_id in args.encoder_ids:
+            try:
+                info = encoder_availability(get_encoder_spec(encoder_id), ctx.weights)
+                item(bool(info["available"]), f"encoder weights installed ({encoder_id})")
+            except (KeyError, ValueError):
+                item(False, f"encoder weights installed ({encoder_id}): unknown encoder id")
         if ctx.real:
             item(_patch_definition_matches(args) and args.min_patches == 50,
                  "patch config equals PATCH_DEFINITION and --min-patches 50")
@@ -784,9 +999,37 @@ def _pilot_benchmark(ctx: SimpleNamespace, args: argparse.Namespace, report: dic
 
 
 # --------------------------------------------------------------------------- one extraction pass
+def _gpu_probe(device: Any) -> Callable[[], int | None] | None:
+    """Used GPU memory of the whole device in MiB for the D-49 sampler (``None`` off CUDA)."""
+    if not getattr(device, "is_cuda", False):
+        return None
+
+    def probe() -> int | None:
+        import torch
+
+        free, total = torch.cuda.mem_get_info()
+        return int((total - free) // (1024 * 1024))
+
+    return probe
+
+
+def _load_encoders(ctx: SimpleNamespace, args: argparse.Namespace, device: Any) -> list[Any]:
+    """Every requested encoder, loaded once, in ``--encoder-id`` order (part 0 first)."""
+    encoders = []
+    for encoder_id in args.encoder_ids:
+        try:
+            encoders.append(load_encoder(EncoderConfig(encoder_id, ctx.weights), device))
+        except Exception as exc:
+            code = cohort_batch.classify_failure(exc)
+            if code in ("encoder_unavailable", "device_unavailable"):
+                raise CliError(EXIT_CONFIG, code, f"encoder {encoder_id} cannot be loaded ({code})") from None
+            raise
+    return encoders
+
+
 def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[Any],
                   roles: dict[str, str]) -> SimpleNamespace:
-    """The single GPU session of an invocation: lease -> unload -> headroom -> device -> encoder -> per-slide loop."""
+    """The single GPU session of an invocation: lease -> unload -> headroom -> device -> encoders -> per-slide loop."""
     patch_cfg = _build_patch_config(args)
     tissue_cfg = TissueDetectionConfig()
     extract_cfg = FeatureExtractionConfig(batch_size=args.batch_size, num_workers=args.num_workers,
@@ -794,6 +1037,7 @@ def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[
     total = len(samples)
     rows: list[dict[str, Any]] = []
     started = time.perf_counter()
+    pinned = ctx.extractions.by_id if ctx.extractions is not None else {}
     with gpu_session(
         device=args.device, mode=args.gpu_lease, holder_kind="cli",
         holder_id=f"prepare_features:{os.getpid()}", purpose="batch_features",
@@ -810,24 +1054,25 @@ def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[
                     "pass --allow-cpu to accept a slow CPU run or choose --device cpu explicitly",
                 )
             print(f"NOTE: device={args.device} fell back to CPU ({device.fallback_reason}); extraction will be slow.")
-        encoder = load_encoder(EncoderConfig(args.encoder_id, ctx.weights), device)
-        for i, sample in enumerate(samples, start=1):
-            row = process_slide(
-                sample, dataset=ctx.dataset, args=args, data_dir=ctx.data_dir, processed_dir=ctx.processed,
-                patch_cfg=patch_cfg, tissue_cfg=tissue_cfg, encoder=encoder, extract_cfg=extract_cfg,
-                qc=ctx.qc_by_id.get(sample.slide_id),
-            )
-            if sample.slide_id in roles:
-                row["pilot_role"] = roles[sample.slide_id]
-            rows.append(row)
-            outcome = f"ok ({row['patch_count']} patches)" if row["status"] == "ok" else f"failed ({row['error_code']})"
-            print(f"[{i}/{total}] {sample.slide_id}: {outcome}")
-            if session.lease is not None:
-                session.lease.update_holder(progress={"done": i, "total": total})
+        encoders = _load_encoders(ctx, args, device)
+        with ProcessTreeMemorySampler(gpu_probe=_gpu_probe(device)) as sampler:
+            for i, sample in enumerate(samples, start=1):
+                row = process_slide(
+                    sample, dataset=ctx.dataset, args=args, data_dir=ctx.data_dir, processed_dir=ctx.processed,
+                    patch_cfg=patch_cfg, tissue_cfg=tissue_cfg, encoders=encoders, extract_cfg=extract_cfg,
+                    qc=ctx.qc_by_id.get(sample.slide_id), registry_row=pinned.get(sample.slide_id),
+                )
+                if sample.slide_id in roles:
+                    row["pilot_role"] = roles[sample.slide_id]
+                rows.append(row)
+                outcome = f"ok ({row['patch_count']} patches)" if row["status"] == "ok" else f"failed ({row['error_code']})"
+                print(f"[{i}/{total}] {sample.slide_id}: {outcome}")
+                if session.lease is not None:
+                    session.lease.update_holder(progress={"done": i, "total": total})
         hold_s = time.perf_counter() - hold_start
     return SimpleNamespace(
         rows=rows, device=device, session=session, hold_s=hold_s, tissue_cfg=tissue_cfg,
-        seconds=round(time.perf_counter() - started, 1),
+        seconds=round(time.perf_counter() - started, 1), memory=sampler.summary(),
     )
 
 
@@ -925,10 +1170,112 @@ def _run_worker_trial(ctx: SimpleNamespace, args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- run
+# --------------------------------------------------------------------------- --verify-only (D-38, D-39, D-47)
+def _encoder_identities(args: argparse.Namespace, weights: Path) -> list[dict[str, Any]]:
+    """The cache identity of every requested encoder, torch-free (spec + weights checksum, never a model load)."""
+    identities = []
+    for encoder_id in args.encoder_ids:
+        spec = get_encoder_spec(encoder_id)
+        info = encoder_availability(spec, weights)
+        if not info["available"]:
+            raise CliError(EXIT_CONFIG, "encoder_unavailable", f"encoder {encoder_id} is not available: {info['reason']}")
+        identities.append({
+            "encoder_id": encoder_id,
+            "encoder_version": spec.encoder_version,
+            "weights_sha256": info["weights_sha256"],
+            "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
+            "embedding_dim": spec.embedding_dim,
+            "license_id": spec.license_id,
+        })
+    return identities
+
+
+def _public_or_exit3(payload: Any, what: str) -> None:
+    """The registry-profile privacy scan of a Phase 8 output; a finding is exit 3 and nothing is written (D-50)."""
+    try:
+        privacy.assert_public_payload_clean(json.loads(json.dumps(payload)))
+    except PrivacyLeakError as exc:
+        raise CliError(EXIT_INTEGRITY, "privacy_leak", f"the {what} holds an identifier and was not written: {exc}") from None
+
+
+def _run_verify_only(ctx: SimpleNamespace, args: argparse.Namespace) -> int:
+    """Prove N/N feature coverage without touching the GPU: no lease, no unload, no device, no encoder, no torch."""
+    started = time.perf_counter()
+    selected = {s.slide_id for s in ctx.samples}
+    rows = [r for r in ctx.extractions.payload["slides"] if r["slide_id"] in selected]
+    identities = _encoder_identities(args, ctx.weights)
+    try:
+        registry = cohort_batch.verify_cohort_features(
+            ctx.processed, rows, identities, task_id=ctx.task.task_id, dataset_sha256=ctx.dataset.sha256,
+            cohort_extractions_sha256=ctx.extractions.sha256, cv_split_sha256=ctx.cv_split_sha256,
+        )
+    except ValueError as exc:
+        raise CliError(EXIT_INTEGRITY, "extractions_unreadable", f"the registry rows cannot be verified: {exc}") from None
+    summary = registry["summary"]
+    n_missing = sum(1 for s in registry["slides"] if s["status"] == "missing")
+    n_misaligned = sum(1 for s in registry["slides"] if s["status"] == "misaligned")
+    try:
+        failures = cohort_batch.build_feature_failures(registry)
+    except PrivacyLeakError as exc:
+        raise CliError(EXIT_INTEGRITY, "privacy_leak", f"failures.json holds an identifier and was not written: {exc}") from None
+    report = {
+        "schema": VERIFY_REPORT_SCHEMA,
+        "task_id": ctx.task.task_id,
+        "dataset_sha256": ctx.dataset.sha256,
+        "cohort_id": (ctx.task.extra.get("dataset") or {}).get("cohort_id"),
+        "cohort_extractions_sha256": ctx.extractions.sha256,
+        "cv_split_sha256": ctx.cv_split_sha256,
+        "encoder_ids": list(args.encoder_ids),
+        "partition": args.partition,
+        "n_slides": summary["n_slides"],
+        "n_ok": summary["n_ok"],
+        "n_missing": n_missing,
+        "n_misaligned": n_misaligned,
+        "ok": summary["n_ok"] == summary["n_slides"],
+        "seconds": round(time.perf_counter() - started, 1),
+    }
+    for payload, what in ((registry, "cohort features registry"), (failures, "failures.json"), (report, "verify report")):
+        _public_or_exit3(payload, what)  # every scan before the first byte is written
+
+    try:
+        features_sha = cohort_batch.write_cohort_features(registry, ctx.features_out)
+    except PrivacyLeakError as exc:
+        raise CliError(EXIT_INTEGRITY, "privacy_leak", f"the cohort features registry holds an identifier and was not written: {exc}") from None
+    failures_path = (ctx.report_path.parent if ctx.report_path is not None else ctx.features_out.parent) / "failures.json"
+    _write_json_atomic(failures_path, failures)  # written even when empty
+    if ctx.report_path is not None:
+        report["features_sha256"] = features_sha
+        _write_json_atomic(ctx.report_path, report)
+    print(f"Verified: {report['n_ok']}/{report['n_slides']} slides complete for {len(args.encoder_ids)} encoder(s).")
+    resolved = {"processed": ctx.processed, "weights": ctx.weights, "features_out": ctx.features_out,
+                "failures": failures_path}
+    if ctx.report_path is not None:
+        resolved["report"] = ctx.report_path
+    print(json.dumps({
+        "task_id": ctx.task.task_id,
+        "honesty_level": "REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED",
+        "mode": "verify_only",
+        "partition": args.partition,
+        "n_slides": report["n_slides"], "n_ok": report["n_ok"], "n_missing": n_missing, "n_misaligned": n_misaligned,
+        "features_sha256": features_sha,
+        "resolved_paths": resolved_paths_summary(**resolved),
+    }, sort_keys=True))
+    if report["ok"]:
+        return EXIT_OK
+    raise CliError(
+        EXIT_MISSING_FEATURES, "missing_features",
+        f"{report['n_slides'] - report['n_ok']} of {report['n_slides']} slides lack a complete, aligned cache set",
+        reason="missing" if n_missing else "misaligned", n_missing=n_missing, n_misaligned=n_misaligned,
+    )
+
+
+# --------------------------------------------------------------------------- run
 def _run(args: argparse.Namespace) -> int:
     if args.preflight:
         return _preflight(args)
     ctx = _load_context(args)
+    if args.verify_only:
+        return _run_verify_only(ctx, args)
     if ctx.trial_of is not None:
         return _run_worker_trial(ctx, args)
     gpu_idle = _gpu_idle_snapshot() if ctx.benchmark_out is not None else None  # before the lease (D-08)
@@ -943,6 +1290,7 @@ def _run(args: argparse.Namespace) -> int:
         "label_csv_sha256": ctx.dataset.sha256,
         "cohort_id": (ctx.task.extra.get("dataset") or {}).get("cohort_id"),
         "encoder_id": args.encoder_id,
+        "encoder_ids": list(args.encoder_ids),
         "patch_config": _report_patch_config(args),
         "tissue_config_key": passed.tissue_cfg.cache_key(),
         "partition": args.partition,
@@ -957,10 +1305,13 @@ def _run(args: argparse.Namespace) -> int:
         "lease": _lease_block(session, passed.hold_s),
         "ollama_unload": summary_session["unload"],
         "seconds": passed.seconds,
+        "memory": passed.memory,
         "ok": sum(r["status"] == "ok" for r in rows),
         "failed": sum(r["status"] == "failed" for r in rows),
         "slides": rows,
     }
+    if ctx.extractions is not None:
+        report["cohort_extractions_sha256"] = ctx.extractions.sha256
     try:
         cohort_batch.check_prepare_report(_cohort_view(report))
     except (PrivacyLeakError, PathLeakError) as exc:
@@ -999,7 +1350,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _run(args)
     except CliError as exc:
-        print(json.dumps({"error": exc.error, "message": str(exc), "exit_code": exc.code}), file=sys.stderr)
+        payload = {"error": exc.error, "message": str(exc), "exit_code": exc.code}
+        if exc.reason is not None:
+            payload["reason"] = exc.reason
+        payload.update(exc.extra)
+        print(json.dumps(payload), file=sys.stderr)
         return exc.code
     except GpuBusyError as exc:  # never fall back to CPU (D-46, XR-12)
         print(json.dumps({"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}), file=sys.stderr)
