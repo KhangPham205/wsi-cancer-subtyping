@@ -658,3 +658,147 @@ def test_refit_model_version_defaults_to_1_0_0(tmp_path, capsys):
     code, out, err = run_refit_cli(world, capsys)
     assert code == 0, err[-3000:]
     assert json.loads(out)["model_version"] == "1.0.0"
+
+
+# --------------------------------------------------------------------------- registration gate (07-29 Task 1)
+def _edit_json(path: Path, edit) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    edit(data)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _registry_untouched(registry: Path) -> bool:
+    """Nothing was registered and no hidden temporary copy was left behind."""
+    return not registry.exists() or not list(registry.iterdir())
+
+
+def _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path, *extra):
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    code, out, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic", *extra,
+    )
+    return code, out, err, registry
+
+
+def test_register_refuses_a_refit_without_a_guard_verdict(tmp_path, capsys):
+    """GAP-2: the halted-run shape (no refit_guard, no refit_rule in the manifest) is never registrable."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+
+    def halted_shape(manifest: dict) -> None:
+        del manifest["refit_guard"]
+        del manifest["refit_rule"]
+
+    _edit_json(run_dir / "run_manifest.json", halted_shape)
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "guard verdict" in err and "protocol v3" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_refuses_a_failed_guard(tmp_path, capsys):
+    """GAP-2: a refit the guard refused (exit 9, directory kept as evidence) is never registrable."""
+    world, run_dir, checkpoint_dir = _refitted_with_guard(tmp_path, capsys, IMPOSSIBLE_GUARD)
+    assert _manifest(run_dir)["refit_guard"]["passed"] is False
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "guard did not pass" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_refuses_an_inconsistent_guard(tmp_path, capsys):
+    """GAP-2: a True verdict that the recorded metrics and thresholds do not reproduce is refused."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    assert _manifest(run_dir)["refit_guard"]["passed"] is True
+
+    def tamper(manifest: dict) -> None:  # the verdict stays True, the thresholds are made impossible
+        manifest["refit_guard"]["thresholds"] = dict(IMPOSSIBLE_GUARD)
+
+    _edit_json(run_dir / "run_manifest.json", tamper)
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "does not match" in err and "guard" in err
+    assert _registry_untouched(registry)
+
+
+def _refitted_with_guard(tmp_path, capsys, guard):
+    """A world whose refit ran under ``guard``; the refit may be refused (exit 9), its directory is kept."""
+    world = completed_cv_world(tmp_path, capsys, refit_guard=guard)
+    code, _, err = run_refit_cli(world, capsys)
+    assert code in (0, cv_common.EXIT_REFIT_UNINFORMATIVE), err[-3000:]
+    (run_dir,) = refit_run_dirs(tmp_path)
+    return world, run_dir, run_dir / "checkpoint" / "synthetic_v0_abmil_v1"
+
+
+@pytest.mark.parametrize("target", ["cv", "refit"])
+@pytest.mark.parametrize("field", ["test_access_count", "access_count_after"])
+def test_register_refuses_recorded_test_access(tmp_path, capsys, target, field):
+    """GAP-3 / CR-01: 'not yet evaluated' is only written for runs that recorded zero held-out accesses."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    path = (world.cv_dir if target == "cv" else run_dir) / "run_manifest.json"
+
+    def touch(manifest: dict) -> None:
+        if field == "test_access_count":
+            manifest["test_access_count"] = 1
+        else:
+            manifest["test_lock"]["access_count_after"] = 1
+
+    _edit_json(path, touch)
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "held-out test access" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_refuses_an_at_bound_calibration(tmp_path, capsys):
+    """GAP-4 / WR-02: a temperature that sits at its fitting bound is never registered."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    _edit_json(trained / "checkpoint.json", lambda c: c["calibration"].__setitem__("at_bound", True))
+    registry = tmp_path / "registry"
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic",
+    )
+    assert code == 7, err
+    assert "fitting bound" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_refuses_a_pre_v3_refit_rule(tmp_path, capsys):
+    """GAP-1: a contract whose refit block is not the v3 rule (fixed epochs, final weights) is refused."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    _edit_json(trained / "checkpoint.json", lambda c: c["training"]["refit"].__setitem__("weights", "best_epoch"))
+    registry = tmp_path / "registry"
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic",
+    )
+    assert code == 7, err
+    assert "protocol v3" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_trained_real_thresholds_must_be_canonical(tmp_path, capsys):
+    """A TRAINED-ON-REAL refit must have been judged by the canonical protocol v3 guard, not a permissive one."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    assert _manifest(run_dir)["refit_guard"]["thresholds"] != cv_common_canonical_guard()
+    for path in (world.cv_dir / "run_manifest.json", run_dir / "run_manifest.json"):
+        _edit_json(path, lambda m: m.__setitem__("honesty_level", "TRAINED-ON-REAL"))
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir,
+    )
+    assert code == 7, err
+    assert "canonical" in err
+    assert _registry_untouched(registry)
+
+
+def cv_common_canonical_guard() -> dict:
+    from wsi_ai.evaluation.refit_rule import canonical_refit_block
+
+    return canonical_refit_block()["guard"]
