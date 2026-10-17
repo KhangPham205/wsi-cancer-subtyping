@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,7 @@ from wsi_ai.features.extractor import (
     build_feature_identity,
     extract_features,
 )
+from wsi_ai.imaging.patch_manifest import MANIFEST_FILENAME
 from wsi_ai.privacy import (
     artifact_ref,
     assert_committed_json_clean,
@@ -887,3 +889,229 @@ def test_power_state_absent_is_none(tmp_path, monkeypatch):
     assert bench.power_state(root=supplies)["ac_online"] is False
     monkeypatch.setattr(bench.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout="not a profile!\n", returncode=0))
     assert bench.power_state(root=supplies)["power_profile"] is None  # junk output is never recorded
+
+
+# --------------------------------------------------------------------------- 08-15 task 3: auto-select guards and the XR-17 benchmark half
+def forbid_work(cohort, monkeypatch) -> list[str]:
+    """Fail the test if a GPU session, a device resolution, an encoder load or a cold read is attempted."""
+    import wsi_ai.runtime.gpu_session as gpu_session_module
+
+    touched: list[str] = []
+
+    def forbidden(name):
+        def _fail(*_a, **_k):
+            touched.append(name)
+            raise AssertionError(f"must not call {name}")
+        return _fail
+
+    monkeypatch.setattr(gpu_session_module, "GpuLease", forbidden("GpuLease"))
+    for name in ("gpu_session", "resolve_device", "load_encoder", "drop_page_cache", "measure_multi"):
+        monkeypatch.setattr(cohort.bench, name, forbidden(name))
+    return touched
+
+
+def assert_nothing_happened(cohort, touched: list[str]) -> None:
+    """No lease file, no sidecar, no committed file, no encoder, no processed output."""
+    assert touched == [] and cohort.loader.loaded == []
+    jobs = cohort.tmp / "jobs"
+    assert not jobs.exists() or list(jobs.iterdir()) == []  # no lease taken
+    assert not cohort.output.exists() and not cohort.sidecar_dir.exists()
+
+
+def one_line_error(err: str) -> dict:
+    return one_error_line(err)
+
+
+def test_benchmark_cli_guards(cohort, capsys, monkeypatch):
+    touched = forbid_work(cohort, monkeypatch)
+    bench = cohort.bench
+    base = auto_args(cohort)
+
+    def without(*flags: str) -> list[str]:
+        out, skip = [], 0
+        for i, arg in enumerate(base):
+            if skip:
+                skip -= 1
+            elif arg in flags:
+                skip = 1
+            else:
+                out.append(arg)
+        return out
+
+    cases = {
+        # both modes, neither mode, only one worker count
+        "auto_select_with_slide": [*base, "--slide", str(cohort.slides["d_jpeg_mid"]), "--manifest", str(cohort.tmp)],
+        "auto_select_with_slide_only_manifest": [*base, "--manifest", str(cohort.tmp)],
+        "no_slide_mode": ["--multi", "--device", "cpu", "--gpu-lease", "off", "--output", str(cohort.output)],
+        "workers_2_and_4_required": [*without("--num-workers-list"), "--num-workers-list", "2"],
+        "workers_2_and_4_required_only_4": [*without("--num-workers-list"), "--num-workers-list", "0,4"],
+        # missing inputs / dual encoders / foreign flags / thermal interval
+        "auto_select_inputs": without("--qc-csv"),
+        "dual_encoders_required": [*without("--encoder-id"), "--encoder-id", RESNET],
+        "expect_feature_id_with_auto_select": [*base, "--expect-feature-id", f"{RESNET}=feat_0000000000000000"],
+        "thermal_interval": [*without("--thermal-interval-s"), "--thermal-interval-s", "61"],
+        "thermal_interval_zero": [*without("--thermal-interval-s"), "--thermal-interval-s", "0"],
+        "usage": [*without("--thermal-minutes"), "--thermal-minutes", "-1"],
+        "auto_flags_without_auto_select": [
+            "--multi", "--slide", str(cohort.slides["d_jpeg_mid"]), "--manifest", str(cohort.tmp), "--qc-csv", str(cohort.qc),
+            "--device", "cpu", "--gpu-lease", "off",
+        ],
+    }
+    for name, argv in cases.items():
+        code = bench.main(argv)
+        payload = one_line_error(capsys.readouterr().err)
+        assert code == 2, name
+        assert payload["error"] == "usage" and payload["message"], name
+        expected_reason = name.removesuffix("_only_manifest").removesuffix("_only_4").removesuffix("_zero")
+        assert payload["reason"] in (expected_reason, name) or name == "usage", (name, payload)
+    # --gpu-lease off without --device cpu is refused before any CUDA call, in this mode too
+    code = bench.main(auto_args(cohort, "--device", "cuda", "--gpu-lease", "off"))
+    assert code == 2 and one_line_error(capsys.readouterr().err)["error"] == "gpu_lease_config"
+    assert_nothing_happened(cohort, touched)
+
+
+def snapshot(*paths: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in paths}
+
+
+def restore(saved: dict[Path, bytes]) -> None:
+    for path, data in saved.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def test_benchmark_refuses_missing_upstream_artifacts(cohort, capsys, monkeypatch):
+    """XR-17 runtime check: no QC, registry or split -> exit 2 naming the upstream plan; a pin that differs -> exit 3."""
+    touched = forbid_work(cohort, monkeypatch)
+    registry_sidecar = cohort.registry.with_name(cohort.registry.name + ".sha256")
+    split_sidecar = cohort.split.with_name(cohort.split.name + ".sha256")
+    pinned = snapshot(cohort.qc, cohort.registry, registry_sidecar, cohort.split, split_sidecar)
+
+    def refused(expected_code: int) -> dict:
+        code, out, err = run_auto(cohort, capsys, "--gpu-lease", "on")  # a lease would be taken if the gate let it through
+        payload = one_line_error(err)
+        assert code == expected_code and out == "", (code, payload)
+        assert_nothing_happened(cohort, touched)
+        return payload
+
+    # absent artefacts: exit 2 precondition_missing naming the plan that produces each one
+    for path, token in ((cohort.qc, "06-03"), (cohort.registry, "07-01"), (cohort.split, "07-02 split freeze")):
+        path.unlink()
+        payload = refused(2)
+        assert payload["error"] == "precondition_missing" and token in payload["message"], token
+        restore(pinned)
+    cohort.qc.unlink()  # upstream order: the QC gate (06-03) is named first when several artefacts are missing
+    cohort.registry.unlink()
+    assert "06-03" in refused(2)["message"]
+    restore(pinned)
+
+    # pins that differ: exit 3 (a sidecar that disagrees, is missing or a file of another dataset)
+    registry_sidecar.write_text(f"{'0' * 64}  {cohort.registry.name}\n")
+    assert refused(3)["error"] == "extractions_sidecar_mismatch"
+    restore(pinned)
+    registry_sidecar.unlink()
+    assert refused(3)["error"] == "extractions_sidecar_missing"
+    restore(pinned)
+    split_sidecar.write_text(f"{'1' * 64}  {cohort.split.name}\n")
+    assert refused(3)["error"] == "split_sidecar_mismatch"
+    restore(pinned)
+    registry = json.loads(cohort.registry.read_text())
+    registry["dataset_sha256"] = "2" * 64
+    cohort.rewrite_registry(registry)
+    assert refused(3)["error"] == "extractions_mismatch"
+    restore(pinned)
+    split = json.loads(cohort.split.read_text())
+    split["dataset_sha256"] = "3" * 64
+    write_pinned(cohort.split, split)
+    assert refused(3)["error"] == "split_integrity"
+    restore(pinned)
+
+    # the same command runs once everything is restored (the gate is the only thing that stopped it)
+    monkeypatch.undo()
+    monkeypatch.setattr(cohort.bench, "load_encoder", cohort.loader)
+    code, out, err = run_auto(cohort, capsys)
+    assert code == 0, err[-2000:] + out[-2000:]
+
+
+def test_benchmark_blocked_without_j2k_or_dev_candidate(cohort, capsys, monkeypatch):
+    touched = forbid_work(cohort, monkeypatch)
+    dev_j2k = ("d_j2k_small", "d_j2k_mid", "d_j2k_big")
+
+    def blocked(label: str) -> None:
+        code, out, err = run_auto(cohort, capsys, "--gpu-lease", "on")
+        assert code == 2 and f"BLOCKED: {label}" in out, (out, err)
+        payload = one_line_error(err)
+        assert payload["error"] == "blocked" and payload["message"].startswith(label)
+        for name, slide_id in cohort.ids.items():  # neither ids nor file names of any slide in the message
+            assert slide_id not in out + err and name not in out + err
+        assert_nothing_happened(cohort, touched)
+
+    # no development J2K slide (the held-out J2K slide exists but a test slide is never used; J2K never relaxes)
+    write_qc(cohort.qc, cohort, **{name: {"compression": "JPEG"} for name in dev_j2k})
+    blocked("J2K")
+    # only held-out 40x slides: no development candidate of any kind
+    write_qc(cohort.qc, cohort, **{name: {"mag_class": "20x"} for name, *_ in COHORT_SPECS if not name.startswith("t_")})
+    blocked("JPEG")
+    # a failed QC row is never a candidate either
+    write_qc(cohort.qc, cohort, **{name: {"qc_status": "fail"} for name in dev_j2k})
+    blocked("J2K")
+
+
+def test_benchmark_vocabulary_drift_exits_3(cohort, capsys, monkeypatch):
+    touched = forbid_work(cohort, monkeypatch)
+    write_qc(cohort.qc, cohort, d_jpeg_mid={"compression": "jpeg2000"})  # not a Phase 6 vocabulary value
+    code, out, err = run_auto(cohort, capsys, "--gpu-lease", "on")
+    assert code == 3 and one_line_error(err)["error"] == "qc_inconsistent"
+    assert_nothing_happened(cohort, touched)
+    write_qc(cohort.qc, cohort, d_jpeg_mid={"split": "test"})  # the QC split disagrees with the registry partition
+    code, out, err = run_auto(cohort, capsys, "--gpu-lease", "on")
+    assert code == 3 and one_line_error(err)["error"] == "qc_inconsistent"
+    assert_nothing_happened(cohort, touched)
+
+
+def test_benchmark_missing_manifest_exits_6(cohort, capsys, monkeypatch):
+    touched = forbid_work(cohort, monkeypatch)
+    jpeg, j2k = cohort.manifest_of["d_jpeg_mid"], cohort.manifest_of["d_j2k_mid"]
+    registry_by_id = {r["slide_id"]: r for r in cohort.registry_rows}
+
+    def failing(expected_code: int, error: str, reason: str) -> None:
+        code, out, err = run_auto(cohort, capsys, "--gpu-lease", "on")
+        payload = one_line_error(err)
+        assert (code, payload["error"], payload["reason"]) == (expected_code, error, reason), payload
+        for slide_id in cohort.ids.values():
+            assert slide_id not in out + err
+        assert_nothing_happened(cohort, touched)
+
+    # the picked JPEG slide's manifest directory is absent
+    backup = cohort.tmp / "manifest_backup"
+    shutil.move(str(jpeg.directory), str(backup))
+    failing(6, "missing_features", "manifest_missing")
+    shutil.move(str(backup), str(jpeg.directory))
+    # ... or the J2K slide's
+    shutil.move(str(j2k.directory), str(backup))
+    failing(6, "missing_features", "manifest_missing")
+    shutil.move(str(backup), str(j2k.directory))
+    # the registry's resnet cache of the JPEG slide is absent
+    cache = cohort.manifests / jpeg.slide_id / "features" / registry_by_id[jpeg.slide_id]["feature_id"]
+    shutil.move(str(cache), str(backup))
+    failing(6, "missing_features", "resnet_cache_missing")
+    shutil.move(str(backup), str(cache))
+    # a manifest that reports another slide id or another extraction id is an integrity error (exit 3)
+    manifest_file = jpeg.directory / MANIFEST_FILENAME
+    original = manifest_file.read_bytes()
+    for key in ("slide_id", "extraction_id"):
+        meta = json.loads(original)
+        meta[key] = cohort.manifest_of["d_jpeg_small"].metadata[key]
+        manifest_file.write_text(json.dumps(meta))
+        failing(3, "manifest_mismatch", "manifest_mismatch")
+    manifest_file.write_bytes(original)
+    # the slide file itself is missing under --data-dir: a precondition, not a measurement
+    slide = cohort.slides["d_jpeg_mid"]
+    slide.rename(slide.with_suffix(".moved"))
+    failing(2, "precondition_missing", "slide_missing")
+    slide.with_suffix(".moved").rename(slide)
+
+    monkeypatch.undo()
+    monkeypatch.setattr(cohort.bench, "load_encoder", cohort.loader)
+    code, out, err = run_auto(cohort, capsys)
+    assert code == 0, err[-2000:] + out[-2000:]  # restored: the run goes through
