@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-02-PLAN.md
-last_updated: "2026-10-17T09:19:59.197Z"
+stopped_at: Completed 08-15-PLAN.md
+last_updated: "2026-10-17T09:46:39.705Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: dfa531a84be6ccc6c393acaf44114eb876d13faf
+state_head: b8e3962b4f01f7e12513dd3722b38c20523028a8
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 88
+  completed_plans: 89
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 15 of 18
+Plan: 16 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -144,6 +144,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P13 | 30 min | 3 tasks | 2 files |
 | Phase 08 P14 | 18 min | 3 tasks | 2 files |
 | Phase 08 P02 | 25 min | 3 tasks | 3 files |
+| Phase 08 P15 | 25 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -287,6 +288,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-14: benchmark --multi takes gpu_idle_snapshot inside gpu_session (after lease/unload/headroom) and before resolve_device (D-47 step 3) — Genuinely idle reading, still context-free; plan task text listed it before the session but D-47 and the plan truth say after
 - [Phase 08]: 08-14: --compare-cache with no valid resnet cache exits 6 missing_features; --device auto resolving to CPU exits 2 cpu_fallback_refused — Fail loudly instead of null parity or a silent CPU benchmark (D-50, D-46)
 - [Phase 08]: 08-02: composite feature request creates one job for the missing encoders only; cache hits are reported on the submit response, so the job result cache_hits lists only the computed encoders — Observed on the real CMU-1 app run; matches 08-CONTEXT D-30
+- [Phase 08]: 08-15: TCGA-mode benchmark configs are cold passes (page cache dropped) and the J2K block carries every config group at workers 2 and 4 — The D-43 worker rule reads read_wait_share and the overnight run reads cold (Pitfall 5); the PHASE8_BENCH_TCGA40X shape pins configs[0] to a resnet single and its configs to cold: true
 
 ### Pending Todos
 
@@ -332,9 +334,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-02-PLAN.md
+**Stopped at:** Completed 08-15-PLAN.md
 
-Last session: 2026-10-17T09:19:59.027Z
+Last session: 2026-10-17T09:46:39.532Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
