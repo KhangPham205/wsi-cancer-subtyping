@@ -393,7 +393,7 @@ Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed
 
   4. The API process still imports neither torch nor timm, and the AnalysisPanel requests exactly
      the encoders the selected model needs.
-**Plans**: 1/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 2/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 6-7 — the most-cited identities are kept: 08-01 = weights installed + licence accepted + golden + precision
 decided; 08-02 = `extract_features_multi` / `encoder_ids` / D-33 guard proven on CMU-1 (09-02's edge); 08-03 = cohort
 coverage `cohort_features_v1.json` N/N (09-03's edge). 08-01, 08-02, 08-03 and 08-16 are real-data plans that run in the
@@ -402,7 +402,7 @@ main checkout; 08-01, 08-03, 08-05 and 08-16 have blocking user checkpoints)
 Plans (wave in brackets):
 
 - [x] 08-04-PLAN.md [1] — encoder registry: two pinned timm specs, PreprocessingConfig/EncoderSpec fields (fingerprints unchanged), checksum-only verifier, sha-bound licence acceptance, weights CLI `--accept-license`/`accept`/`status`, exit codes 0-3; D-01 audit (ENC-01, ENC-04)
-- [ ] 08-06-PLAN.md [1] — raw uint8 dataset mode, `FeatureCacheWriter.finalize/publish`, `feature_job_key`, `JobStore.latest_containing` (ENC-02, ENC-03)
+- [x] 08-06-PLAN.md [1] — raw uint8 dataset mode, `FeatureCacheWriter.finalize/publish`, `feature_job_key`, `JobStore.latest_containing` (ENC-02, ENC-03)
 - [ ] 08-11-PLAN.md [1] — `cohort_batch`: `verify_cohort_features` + registry writer, `select_benchmark_slide` (strict J2K variant), Phase 8 failure codes; `runtime.memory` process-tree sampler (ENC-05)
 - [ ] 08-12-PLAN.md [1] — torch-free benchmark artefact writer (committed role labels + git-ignored id sidecars), shape-fixture edit, D-43 `cohort_parameters` (ENC-05; XR-09)
 - [ ] 08-05-PLAN.md [2] — USER package-legitimacy checkpoint; `[ml]` timm/safetensors; offline `timm_backbones`; `preprocess_uint8_batch`; conftest fixtures (`make_tiny_encoder` keywords, `gpu_lease_free`, `cmu1_manifest`) (ENC-01, ENC-04)
@@ -762,7 +762,7 @@ Plans:
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
-| 8. Dual-path encoders & cohort features | v1.0 | 1/18 | In Progress|  |
+| 8. Dual-path encoders & cohort features | v1.0 | 2/18 | In Progress|  |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |

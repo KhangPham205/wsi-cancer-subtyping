@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-04-PLAN.md
-last_updated: "2026-10-17T05:32:19.538Z"
+stopped_at: Completed 08-06-PLAN.md
+last_updated: "2026-10-17T06:03:15.394Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 1bc648d862af81465b401b177edfd64755cc89c2
+state_head: ad7c599dcb47826d365edbb38fa0a85d2c019d82
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 76
+  completed_plans: 77
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 2 of 18
+Plan: 3 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -132,6 +132,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 07 P32 | 26 min | 4 tasks | 2 files |
 | Phase 07 P23 | 22 min | 3 tasks | 9 files |
 | Phase 08 P04 | 20 min | 3 tasks | 3 files |
+| Phase 08 P06 | 40 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -258,6 +259,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-32: V0 registered permanently (tcga_nsclc_v0_abmil_resnet50trunc_v1 v1.0.0, weights sha256 prefix dd5681a1820a) from the guard-passed protocol-v3 refit after user approval; real backend test 1 passed; app check CONFIRMED by the user with an executor-captured Playwright screenshot; held-out test still not evaluated (access count 0); refit training and inner-validation figures are not a performance estimate — Closes GAP-5 and gives ROADMAP success criterion 3 its evidence; the only performance estimate remains the CV model-selection estimate 0.739 (95 pct CI 0.624-0.855); 07-23 closes BAS-04 on the CONFIRMED Outcome block
 - [Phase 08]: 08-04: licence acceptance is a sha-bound LICENSE_ACCEPTED.json created only by the weights CLI (download --accept-license / accept); availability only reads it — Licence consent is the user's act (Q-C); a record for another file digest or licence id counts as no record
 - [Phase 08]: 08-04: weights CLI exit codes limited to 0-3 with a stderr JSON {error, reason, message}; new Phase 8 writers exit 3 for privacy findings while Phase 7 EXIT_LEAK=4 paths stay (F-02) — Session ruling 2026-10-17; D-50 shared table
+- [Phase 08]: 08-06: feature_job_key returns the id itself for one id (single-encoder dedup keys unchanged), sorted unique '+'-join for several — D-30; keeps existing single-encoder jobs byte-identical
+- [Phase 08]: 08-06: JobStore.latest_containing uses exact '+'-token instr() with bound parameters and refuses '+'/'%' tokens; callers validate FEATURE_ID_PATTERN — D-32, T-08-06; no prefix collisions or SQL injection
 
 ### Pending Todos
 
@@ -303,9 +306,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-04-PLAN.md
+**Stopped at:** Completed 08-06-PLAN.md
 
-Last session: 2026-10-17T05:32:19.378Z
+Last session: 2026-10-17T06:03:15.234Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
