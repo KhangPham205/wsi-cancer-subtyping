@@ -1,0 +1,1 @@
+No external API integration: Phase 8 only extends the project's own FastAPI endpoints (encoder_ids, licence fields) and, through the explicit weights CLI, downloads two sha256-pinned static weight files from fixed Hugging Face revision URLs once (no API surface is consumed; loading is offline afterwards with HF_HUB_OFFLINE=1).
