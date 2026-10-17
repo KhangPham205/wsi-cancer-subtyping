@@ -1,6 +1,6 @@
-# Pre-registered evaluation protocol (07 D-11, D-12). Frozen: the only permitted change is the pilot-G amendment (protocol_version 2); anything else needs protocol_version 3 and a DECISIONS entry.
+# Pre-registered evaluation protocol (07 D-11, D-12; ADR-38). Frozen: v2 recorded the pilot-G learning rate, v3 the refit rule (fixed epochs, final weights) and its chance-level guard; any further change needs protocol_version 4 and a DECISIONS entry.
 schema: eval-protocol/1.0
-protocol_version: 2
+protocol_version: 3
 status: frozen
 task_id: tcga_nsclc_luad_lusc
 cohort_id: coh_753356f030c51ef1
@@ -32,6 +32,19 @@ cv:
   refit:
     inner_val_fraction: 0.15
     seed: 1337
+    rule: fixed_epochs
+    epochs_from: cv_median_best_epoch
+    median: lower
+    weights: final_epoch
+    lr_scheduler: none
+    early_stopping: none
+    inner_val_role: monitoring_and_guard
+    guard:
+      train_nll_margin_below_ln_k: 0.025
+      train_balanced_accuracy_min: 0.6
+      inner_val_auroc_required: true
+      inner_val_chance_auroc_max: 0.5
+      inner_val_chance_nll_tolerance: 0.005
   sensitivity:
     grouping: patient
     test_strategy: predefined
@@ -135,3 +148,13 @@ amendments:
   cv_split_sha256: f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5
   test_set_sha256: 809bb4c70f2f7f690cf13421a30cb73645e7b4c211efe004bd40a0b145f7c3aa
   recorded_at: '2026-10-15T19:35:12Z'
+- from_version: 2
+  from_sha256: ce45108841caa17bcee920792795062762b521f534b5aef9c0dd076a4b8636e2
+  changed_keys:
+  - cv.refit
+  reason: pre-register the refit rule (fixed E epochs = lower median of the CV-unit
+    best epochs, constant shared lr, no early stopping, final weights) and the chance-level
+    guard after the v2 refit early-stopped on the initial loss plateau
+  cv_run_id: 20261015-2325_cv_v0_1d848a6d
+  decision: ADR-38
+  recorded_at: '2026-10-17T02:24:43Z'

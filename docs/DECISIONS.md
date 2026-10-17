@@ -1383,6 +1383,102 @@ and a migration), or the display rule changes for a language other than English 
 
 ---
 
+## ADR-38: Protocol v3 refit rule — fixed E epochs (lower median of the variant's CV-unit best epochs), constant shared lr, final weights — and a chance-level guard before registration; TrainingConfig.restore_best as the recorded XR-03 exception
+
+**Status:** Accepted (user-approved at 07-31; Phase 7 gap closure GAP-1/GAP-2; implements the refit part of BAS-04; ADR-25 stays reserved for Phase 14)
+
+**Context:** The first refit of V0 under protocol v2 early-stopped on an 18-slide inner-validation split (patience 5)
+while the loss was still on its initial plateau: it stopped after epoch 7 with best epoch 2, inner-validation ROC-AUC
+0.531, inner-validation NLL 0.694 (chance level ln 2 is 0.693) and 17 of the 18 inner-validation slides predicted
+LUAD. Its training-set figures were NLL 0.688 and balanced accuracy 0.559. The refit was deterministic and its manifest
+said `completed`, so it would have been registrable as the permanent V0 member of the Phase 16 frozen test set. It was
+not registered (07-22 halted at the user's decision). The v2 CV run (15 units, 120 development slides) shows why the
+rule failed. At epoch 7 the 14 units that reached it had inner-validation loss 0.684 to 0.693 (the 15th stopped at
+epoch 6, also on the plateau); 12 of 15 units left the plateau (inner-validation loss below 0.68) between epochs 10 and 37,
+median 14; fold 0 / repeat 1 failed exactly like the refit (stopped at epoch 6, best epoch 1), so 2 of 16 trainings
+failed under the v2 rule; in 11 of 15 units the learning rate was still 1e-4 at the best epoch. The CV best epochs
+sorted are [1, 17, 23, 29, 30, 38, 39, 39, 40, 42, 46, 52, 53, 58, 73]. Everything below concerns how the refit is
+trained and when it may be registered; nothing in it says how well V0 classifies, and the cross-validation figure stays
+a model-selection estimate on the development set (ROC-AUC 0.739), never a test result.
+
+**Decision:**
+
+- **Fixed-epoch refit rule (`cv.refit`, protocol v3).** The refit trains for exactly **E** epochs, where E is the
+  **lower median** of the best epochs of the 15 CV units of the same variant's CV run
+  (`refit_rule.refit_epochs(cv_common.cv_best_epochs(run))`; for an even count the lower of the two middle values).
+  For V0, E = **39**, computed from the unit reports of CV run `20261015-2325_cv_v0_1d848a6d`. The unit that failed
+  (best epoch 1) stays in the list; it is not dropped. The learning rate is the constant shared rate of the protocol
+  (1e-4), the scheduler is `none`, early stopping is `none` and the weights kept are the **final epoch's**
+  (`weights: final_epoch`). The refit inner-validation split (fraction 0.15, seed 1337) is kept but only monitors
+  and feeds the guard (`inner_val_role: monitoring_and_guard`); it no longer selects an epoch.
+- **Chance-level guard, judged on the kept (final) weights, thresholds pre-registered.** `evaluate_refit_guard` runs
+  four checks and fails closed on any undefined metric (K = 2, ln K = 0.693147):
+  1. `train_nll_below_chance`: training-set NLL <= ln K - 0.025 (0.668147);
+  2. `train_balanced_accuracy`: training-set balanced accuracy >= 0.6;
+  3. `inner_val_auroc_defined`: the inner-validation macro ROC-AUC is defined;
+  4. `inner_val_not_at_chance`: refused iff inner-validation macro ROC-AUC <= 0.5 **and** |inner-validation NLL - ln K| <= 0.005.
+  A refused guard is a designed stop: `refit_model.py` exits **9** (`refit_uninformative`, manifest status
+  `refused_uninformative`), the checkpoint is never registrable, and `register_model.py` re-evaluates the same guard
+  and refuses a refit that was not guarded, was recorded before protocol v3, accessed the held-out set, or sits at a bound.
+- **Back-test on the real files (read-only, before this commit).** With the canonical thresholds, 14 of the 15 CV
+  units pass; fold 0 / repeat 1 is refused (`train_nll_below_chance`: NLL 0.691; `train_balanced_accuracy`: 0.500;
+  `inner_val_not_at_chance`: inner-validation ROC-AUC 0.367). Per check over the 15 units: `train_nll_below_chance`
+  14 pass / 1 fail, `train_balanced_accuracy` 14 / 1, `inner_val_auroc_defined` 15 / 0, `inner_val_not_at_chance` 14 / 1.
+  The passing units have training NLL at most 0.650 and training balanced accuracy at least 0.695; one passing unit
+  has inner-validation ROC-AUC 0.469 with NLL 0.683 (|NLL - ln 2| = 0.0105 > 0.005), which is why a ROC-AUC at or below 0.5
+  alone is not a refusal. The halted v2 refit is refused by `train_nll_below_chance` (0.688 against 0.668) and
+  `train_balanced_accuracy` (0.559 against 0.6); its inner-validation ROC-AUC of 0.531 does not trip check 4, so the
+  training-set checks are the ones that catch it.
+- **Honest note on the thresholds.** The thresholds were chosen after reading the per-unit CV metrics and the halted
+  refit's metrics. They are not blind. They are fixed here, before the v3 refit exists, and nothing may be tuned after
+  that refit or any later refit has been seen. A back-test that had not matched the planned separation would have
+  stopped the plan for a user decision instead of a threshold change.
+- **`TrainingConfig.restore_best` is the one recorded XR-03 exception.** XR-03 says the shared trainer is unchanged
+  by Phase 7. The final-weights rule needs one opt-in field, `TrainingConfig.restore_best` (default `True`, must be a
+  real bool); with `False` the trainer keeps the last epoch's weights and reports that epoch as `best_epoch`. The
+  default path, the selection rule, the early-stopping counter, the scheduler and class weighting are unchanged, the CV
+  path never sets it, and `training_defaults_sha256` does not change. The refit applies the rule through
+  `refit_training_overrides` (E epochs, patience E, scheduler none, `restore_best: False`) in one `run_training` call
+  and refuses a history whose length is not E. `training.refit` additionally records the rule keys as built (`rule`,
+  `epochs`, `epochs_from`, `median`, `weights`, `lr_scheduler`, `early_stopping`, `inner_val_role`, `epochs_source`
+  next to `train_n`, `inner_val_n`, `seed`).
+- **Pre-registration chain.** `run_cv.py --record-refit-rule` wrote protocol v3 from the committed v2 and the real CV
+  run: only `cv.refit` and one appended amendment record change (`from_version` 2, `from_sha256` = the v2 bytes, whose
+  prefix is `ce45108841ca`, `changed_keys` `[cv.refit]`, `cv_run_id`, `decision: ADR-38`). `check_protocol_chain` over
+  the v1 copy of the pilot run, the v2 copy of the CV run and v3 returns no problem, and every CLI verifies it from the
+  run copies. The v3 sha prefix is `bc8594450a82`. The shared-hparams file (it names the v2 sha) and
+  `train_paper_defaults.yaml` do not change; the v2 CV run stays the valid source of the estimate and of E.
+- **Supersedes** the locked 07-CONTEXT decisions D-28 and D-29 as follows. D-28 (refit early stopping on
+  `refit.inner_val_slide_ids` and best-epoch weights) is replaced by the fixed-E, final-weights rule; D-29 (the
+  `training.refit` key set `{train_n, inner_val_n, best_epoch, stopped_early, seed}`) is extended by the v3 rule keys,
+  with `best_epoch` the kept final epoch and `stopped_early` false. 07-23 adds the dated pointer notes in 07-CONTEXT. The
+  lr source and the split of D-28 are unchanged.
+- **Any further change needs `protocol_version` 4 and a DECISIONS entry.** That includes E, the lower-median rule, a
+  threshold, a disabled check and the weights rule.
+
+**Consequences:**
+
+- The registered refit is no longer one of the early-stopped fold models that produced the 0.739 estimate: the
+  estimate describes the training procedure (a model trained with early stopping on the CV folds), not the exact
+  checkpoint that is registered. The model card says so.
+- The temperature T = 1.205 was fitted on pooled out-of-fold logits of fold models and is applied to the refit, which
+  is an approximation; cross-fitted CV showed no gain from scaling on this development data (Brier 0.214 -> 0.218), so
+  calibrated confidence is stated as approximate.
+- A guard failure of the v3 refit is a designed stop (exit 9, nothing registered), not an invitation to retune: no
+  further rule change is possible without protocol v4, which would be a new plan and a new user approval.
+- Phase 9: every variant's refit uses the same rule with E from that variant's own CV run and passes the same guard
+  before registration (exit 9 when refused). Phase 9 never refits V0 (ADR-36).
+- Phase 16: the pinned protocol sha becomes the v3 sha, verified as the v1 -> v2 -> v3 chain, and Phase 16 evaluates
+  exactly the registered checkpoint (R-29).
+- Held-out test access stays 0; no step of this decision read it.
+
+**Revisit if:** the guard refuses the v3 refit or a Phase 9 refit (a protocol v4 plan, never an executor retry), the
+cross-validation of another variant shows a best-epoch distribution too wide for a median rule, the registered
+checkpoint's Phase 16 result differs materially from the CV estimate, or the trainer needs another opt-in (a new
+recorded exception).
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
