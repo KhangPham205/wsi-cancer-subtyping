@@ -471,3 +471,13 @@ def test_real_worker_multi_encoder_extraction_end_to_end(gpu_lease_free, cmu1_ma
     assert sorted(m["feature_id"] for m in caches) == sorted(result["feature_ids"])
     assert {m["identity"]["extraction_id"] for m in caches} == {real_manifest.extraction_id}
     assert [e for e in events if e[0] == "loading_encoder"] == [("loading_encoder", 0, real_manifest.patch_count)]
+    # Numbers only (no ids, paths or names): the SC2 evidence copied into docs/phase8-report.md (run with -s).
+    by_feature = {m["feature_id"]: m for m in caches}
+    print("SC2 multi_encoder_pass:", {k: v for k, v in pass_info.items() if k != "pass_id"})
+    for encoder_id, feature_id in zip(ids, result["feature_ids"]):
+        rt = by_feature[feature_id]["runtime"]
+        print(
+            f"SC2 encode_seconds[{encoder_id}] = {rt['encode_seconds']} "
+            f"(job runtime_seconds {rt['runtime_seconds']}, {rt['patches_per_second']} patches/s, "
+            f"precision {rt['precision']})"
+        )
