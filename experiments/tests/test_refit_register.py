@@ -574,3 +574,87 @@ def test_refit_completed_is_the_last_manifest_write(tmp_path, capsys, monkeypatc
     assert seen[0] == ("write", "finalizing")
     assert seen[-1] == ("update", "completed")
     assert [s for _, s in seen].count("completed") == 1
+
+
+# --------------------------------------------------------------------------- WR-02 and WR-05 (07-28 Task 3)
+def _temperature(world) -> dict:
+    return json.loads((world.cv_dir / "calibration" / "temperature.json").read_text(encoding="utf-8"))
+
+
+def test_refit_calibration_block_carries_the_fit_flags(tmp_path, capsys):
+    """WR-02: the checkpoint says whether the shipped temperature's fit hit its bound."""
+    world = completed_cv_world(tmp_path, capsys)
+    code, _, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    temperature = _temperature(world)
+    (run_dir,) = refit_run_dirs(tmp_path)
+    contract = json.loads((run_dir / "checkpoint" / "synthetic_v0_abmil_v1" / "checkpoint.json").read_text())
+    calibration = contract["calibration"]
+    assert calibration["at_bound"] is temperature["at_bound"] is False
+    assert calibration["n_fits_at_bound"] == temperature["after_crossfit"]["n_fits_at_bound"]
+    assert calibration["per_repeat_t"] == temperature["per_repeat_t"] and calibration["per_repeat_t"]
+    report = json.loads((run_dir / "report.json").read_text())
+    assert report["calibration"]["at_bound"] is False
+
+
+def test_refit_refuses_an_at_bound_temperature(tmp_path, capsys):
+    world = completed_cv_world(tmp_path, capsys)
+    path = world.cv_dir / "calibration" / "temperature.json"
+    temperature = _temperature(world)
+    temperature["at_bound"] = True
+    path.write_text(json.dumps(temperature, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 2 and out == ""
+    assert "bound" in err
+    assert refit_run_dirs(tmp_path) == []
+
+
+def _config_copy(world, tmp_path, name, edit) -> Path:
+    cfg = yaml.safe_load(world.cfg_path.read_text(encoding="utf-8"))
+    edit(cfg)
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def test_refit_config_must_match_the_cv_run_config(tmp_path, capsys):
+    """WR-05: the refit recipe is the CV run's recipe; ids, version and lease may differ."""
+    world = completed_cv_world(tmp_path, capsys)
+    changed = _config_copy(world, tmp_path, "hidden.yaml", lambda cfg: cfg["model"].__setitem__("hidden_dim", 16))
+    code = refit_model.main(["--config", str(changed), "--cv-run", str(world.cv_dir)])
+    captured = capsys.readouterr()
+    assert code == 3, captured.err[-3000:]
+    assert "model" in captured.err and "differs from the CV run's config" in captured.err
+    assert refit_run_dirs(tmp_path) == []
+
+    renamed = _config_copy(
+        world, tmp_path, "renamed.yaml",
+        lambda cfg: (cfg.__setitem__("refit_model_id", "synthetic_v0_abmil_other"), cfg.__setitem__("model_version", "9.9.9")),
+    )
+    code = refit_model.main(["--config", str(renamed), "--cv-run", str(world.cv_dir)])
+    captured = capsys.readouterr()
+    assert code == 0, captured.err[-3000:]
+    (run_dir,) = refit_run_dirs(tmp_path)
+    assert (run_dir / "checkpoint" / "synthetic_v0_abmil_other" / "checkpoint.json").is_file()
+
+
+def test_refit_model_version_from_the_config(tmp_path, capsys):
+    world = completed_cv_world(tmp_path, capsys, model_version="1.2.0")
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    assert json.loads(out)["model_version"] == "1.2.0"
+    (run_dir,) = refit_run_dirs(tmp_path)
+    contract = json.loads((run_dir / "checkpoint" / "synthetic_v0_abmil_v1" / "checkpoint.json").read_text())
+    assert contract["model_version"] == "1.2.0"
+
+    shutil.rmtree(run_dir)
+    code, out, err = run_refit_cli(world, capsys, "--model-version", "2.0.0")
+    assert code == 0, err[-3000:]
+    assert json.loads(out)["model_version"] == "2.0.0"
+
+
+def test_refit_model_version_defaults_to_1_0_0(tmp_path, capsys):
+    world = completed_cv_world(tmp_path, capsys)
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    assert json.loads(out)["model_version"] == "1.0.0"
