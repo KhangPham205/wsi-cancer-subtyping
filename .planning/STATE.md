@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-06-PLAN.md
-last_updated: "2026-10-17T06:03:15.394Z"
+stopped_at: Completed 08-11-PLAN.md
+last_updated: "2026-10-17T06:19:56.394Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: ad7c599dcb47826d365edbb38fa0a85d2c019d82
+state_head: 07e936d1a662e57cae74dbe94742fb7669ba6bc4
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 77
+  completed_plans: 78
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 3 of 18
+Plan: 4 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -133,6 +133,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 07 P23 | 22 min | 3 tasks | 9 files |
 | Phase 08 P04 | 20 min | 3 tasks | 3 files |
 | Phase 08 P06 | 40 min | 2 tasks | 5 files |
+| Phase 08 P11 | 16 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -261,6 +262,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-04: weights CLI exit codes limited to 0-3 with a stderr JSON {error, reason, message}; new Phase 8 writers exit 3 for privacy findings while Phase 7 EXIT_LEAK=4 paths stay (F-02) — Session ruling 2026-10-17; D-50 shared table
 - [Phase 08]: 08-06: feature_job_key returns the id itself for one id (single-encoder dedup keys unchanged), sorted unique '+'-join for several — D-30; keeps existing single-encoder jobs byte-identical
 - [Phase 08]: 08-06: JobStore.latest_containing uses exact '+'-token instr() with bound parameters and refuses '+'/'%' tokens; callers validate FEATURE_ID_PATTERN — D-32, T-08-06; no prefix collisions or SQL injection
+- [Phase 08]: 08-11: cohort registry slide status reports misaligned over missing when both occur; cache lookup is by exact expected feature_id — Misalignment is the stronger honesty claim and feature_id is a hash of the full identity
+- [Phase 08]: 08-11: select_benchmark_slide validates Phase 6 vocabulary on every joined qc row; J2K benchmark slide picked with allow_relax=False — Session decision 2: the J2K benchmark slide is required and must never fall back to JPEG
 
 ### Pending Todos
 
@@ -306,9 +309,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-06-PLAN.md
+**Stopped at:** Completed 08-11-PLAN.md
 
-Last session: 2026-10-17T06:03:15.234Z
+Last session: 2026-10-17T06:19:56.229Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
