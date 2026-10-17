@@ -24,6 +24,7 @@ CUDA out-of-memory policy (``oom_policy``):
 
 from __future__ import annotations
 
+import importlib.metadata
 import platform
 import time
 from collections.abc import Callable
@@ -247,6 +248,14 @@ def _encode_resilient(
         return torch.cat([first, second], dim=0)
 
 
+def _distribution_version(name: str) -> str | None:
+    """Installed version via package metadata (no import of the package itself)."""
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def software_versions() -> dict[str, str | None]:
     import torchvision
 
@@ -261,6 +270,8 @@ def software_versions() -> dict[str, str | None]:
         "python": platform.python_version(),
         "torch": torch.__version__,
         "torchvision": torchvision.__version__,
+        "timm": _distribution_version("timm"),
+        "safetensors": _distribution_version("safetensors"),
         "cuda_runtime": torch.version.cuda,
         "numpy": np.__version__,
         "openslide_python": openslide_version,

@@ -56,6 +56,11 @@ def preprocess_patch(image: Image.Image, config: PreprocessingConfig) -> torch.T
     """Convert a PIL patch to a normalized float32 CHW tensor."""
     if image.mode != "RGB":
         image = image.convert("RGB")
+    if config.resize_backend == "torch":
+        # Shared device-side path (D-08): one implementation for previews, extraction and tests.
+        arr = np.asarray(image, dtype=np.uint8)
+        chw = torch.from_numpy(arr.copy()).permute(2, 0, 1).unsqueeze(0).contiguous()
+        return preprocess_uint8_batch(chw, config)[0].cpu()
     if config.resize_to is not None and image.size != (config.resize_to, config.resize_to):
         interp = _INTERPOLATION[config.interpolation]
         image = image.resize((config.resize_to, config.resize_to), interp)
