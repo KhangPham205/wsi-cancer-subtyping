@@ -231,18 +231,14 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
           {/* ---- Features ---- */}
           <section className="processing-section">
             <h3>Features</h3>
-            {requiredEncoders.map((enc, i) =>
-              enc ? (
-                <p className="processing-stat" key={enc.encoder_id}>
-                  Encoder: {enc.display_name}{" "}
-                  <span className="analysis-badge" title={enc.source}>{enc.category}</span>
-                </p>
-              ) : (
-                <p className="processing-stat" key={requiredEncoderIds[i]}>
-                  Encoder: <code>{requiredEncoderIds[i]}</code>
-                </p>
-              ),
-            )}
+            {requiredEncoderIds.map((id, i) => (
+              <EncoderRow
+                key={id}
+                encoderId={id}
+                encoder={requiredEncoders[i]}
+                cached={requiredCaches[i] !== null}
+              />
+            ))}
             {requiredEncoders.length > 0 && !encodersReady && (
               <p className="error" data-testid="analysis-encoder-unavailable">
                 Encoder unavailable:{" "}
@@ -351,6 +347,41 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
         </>
       )}
     </aside>
+  );
+}
+
+/**
+ * One required encoder: display name, category badge and cache status for the selected extraction (D-37). A
+ * licence that needs acceptance (CC-BY-NC) is always visible next to the encoder (T-08-36). Text nodes only (T-08-35).
+ */
+function EncoderRow({
+  encoderId,
+  encoder,
+  cached,
+}: {
+  encoderId: string;
+  encoder: EncoderInfo | null;
+  cached: boolean;
+}) {
+  const unavailable = encoder?.available !== true;
+  const cacheStatus = unavailable && !cached ? "unavailable" : cached ? "cached" : "missing";
+  const licenceName = encoder?.license_id ?? encoder?.license ?? "";
+  return (
+    <div className="processing-stat" data-testid={"analysis-encoder-row-" + encoderId}>
+      Encoder: {encoder ? encoder.display_name : <code>{encoderId}</code>}{" "}
+      {encoder && (
+        <span className="analysis-badge" title={encoder.source}>{encoder.category}</span>
+      )}{" "}
+      <span className="muted">· {cacheStatus}</span>
+      {encoder?.license_requires_acceptance === true && (
+        <>
+          {" "}
+          <span className="analysis-badge" data-testid={"analysis-license-badge-" + encoderId}>
+            Non-commercial licence: {licenceName.toUpperCase()}
+          </span>
+        </>
+      )}
+    </div>
   );
 }
 

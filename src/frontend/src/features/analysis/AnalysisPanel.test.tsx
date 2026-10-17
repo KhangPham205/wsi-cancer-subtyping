@@ -158,6 +158,72 @@ describe("AnalysisPanel", () => {
     expect(JSON.parse(String(post[1]!.body))).toEqual({ extraction_id: extraction.extraction_id, encoder_ids: ids });
   });
 
+  it("shows a non-commercial licence badge for CC-BY-NC encoders", async () => {
+    const ids = ["resnet50_trunc_imagenet", "convnextv2_base_imagenet"];
+    const convnext = {
+      ...encoder, encoder_id: ids[1], display_name: "ConvNeXtV2 Base", library: "timm",
+      license_id: "cc-by-nc-4.0", license_requires_acceptance: true, license_accepted: true,
+    };
+    mockFetch(() =>
+      status({
+        encoders: [encoder, convnext],
+        models: [{ model_id: "dual_model", status: "available", class_names: ["alpha", "beta"], encoder_ids: ids }],
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-encoder-row-" + ids[0])).toHaveTextContent("ResNet-50");
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[1])).toHaveTextContent("ConvNeXtV2 Base");
+    expect(screen.getByTestId("analysis-license-badge-" + ids[1])).toHaveTextContent(
+      "Non-commercial licence: CC-BY-NC-4.0",
+    );
+    expect(screen.queryByTestId("analysis-license-badge-" + ids[0])).not.toBeInTheDocument();
+  });
+
+  it("disables extraction and prediction when any required encoder is unavailable", async () => {
+    const ids = ["resnet50_trunc_imagenet", "convnextv2_base_imagenet"];
+    const convnext = {
+      ...encoder, encoder_id: ids[1], display_name: "ConvNeXtV2 Base",
+      available: false, unavailable_reason: "Encoder weights are not installed.",
+    };
+    mockFetch(() =>
+      status({
+        encoders: [encoder, convnext],
+        models: [{ model_id: "dual_model", status: "available", class_names: ["alpha", "beta"], encoder_ids: ids }],
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-encoder-unavailable")).toHaveTextContent("not installed");
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[0])).toHaveTextContent("missing");
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[1])).toHaveTextContent("unavailable");
+    expect(screen.getByTestId("analysis-extract-features")).toBeDisabled();
+    expect(screen.getByTestId("analysis-predict")).toBeDisabled();
+  });
+
+  it("treats features as ready only when every required cache exists", async () => {
+    const ids = ["resnet50_trunc_imagenet", "convnextv2_base_imagenet"];
+    const convnext = { ...encoder, encoder_id: ids[1], display_name: "ConvNeXtV2 Base" };
+    const cache = (encoder_id: string, feature_id: string) => ({
+      feature_id, extraction_id: extraction.extraction_id, patch_count: 40, embedding_dim: 1024,
+      encoder_id, encoder_version: "1.0.0",
+    });
+    const models = [{ model_id: "dual_model", status: "available" as const, class_names: ["alpha", "beta"], encoder_ids: ids }];
+    let caches = [cache(ids[0], "feat_a")];
+    mockFetch(() => status({ encoders: [encoder, convnext], models, feature_caches: caches }));
+    const { unmount } = render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-features-missing")).toBeInTheDocument();
+    expect(screen.queryByTestId("analysis-features-ready")).not.toBeInTheDocument();
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[0])).toHaveTextContent("cached");
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[1])).toHaveTextContent("missing");
+    expect(screen.getByTestId("analysis-extract-features")).toBeInTheDocument();
+    unmount();
+
+    caches = [cache(ids[0], "feat_a"), cache(ids[1], "feat_b")];
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-features-ready")).toBeInTheDocument();
+    expect(screen.queryByTestId("analysis-features-missing")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("analysis-extract-features")).not.toBeInTheDocument();
+  });
+
   it("disables extraction when encoder weights are missing", async () => {
     mockFetch(() =>
       status({ encoders: [{ ...encoder, available: false, unavailable_reason: "Encoder weights are not installed." }] }),
