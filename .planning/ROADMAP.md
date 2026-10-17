@@ -447,17 +447,47 @@ estimates; the test set stays locked until Phase 16)
 
   4. The site-effect sensitivity analysis (institution-grouped vs patient-grouped CV for V0/V4) is
      reported.
-**Plans**: 3 plans
+**Plans**: 28 plans (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+Phases 7-8 — the most-cited identities are kept: 09-01 = the `dual_path_abmil` model; 09-02 = the single
+`INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 bump + the D-44 fixture, merged only after the whole multi-encoder inference
+path; 09-03 = registered V1–V5, deployed V4 and `refit/frozen_set.json`. 09-23..09-26 and 09-03 are real-data plans
+that run in the main checkout with user checkpoints)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 09-01: `wsi_ai.models.dual_path` (V1–V5, optional V6/V7) + contract 1.1 validation +
-  synthetic tests
+- [ ] 09-01-PLAN.md [1] — ABMIL instance-encoder hook + exact class contributions; `wsi_ai.models.dual_path` (V1–V5, V6 refused), factory, exact param counts (FUS-01)
+- [ ] 09-10-PLAN.md [1] — `wsi_ai.evaluation.wording` small-n wording (FUS-03, FUS-04)
+- [ ] 09-12-PLAN.md [1] — Phase 7 CLIs accept nested `variants/<V>` runs; `analyze_cv --skip-probes`; two-encoder probe features from the coverage registry (FUS-03, FUS-04)
+- [ ] 09-13-PLAN.md [1] — `freeze_cv_split.py --grouping patient --purpose sensitivity` through `build_frozen_split` (XR-02) (FUS-05)
+- [ ] 09-14-PLAN.md [1] — promote the run_cv unit-loop helpers into `cv_common` (FUS-03)
+- [ ] 09-04-PLAN.md [2] — torch-free dual-path contract validation, factory round-trip, cross-branch tests (FUS-01)
+- [ ] 09-05-PLAN.md [2] — "signal only in branch 2" and LayerNorm-invariance learning tests (FUS-01)
+- [ ] 09-06-PLAN.md [2] — attention.h5 1.1 / result.json 1.1 keys on the single-part path, torch-free reader + verifier, `verify_inference.py` (FUS-02)
+- [ ] 09-15-PLAN.md [2] — split-role pre-registration and site-baseline keyword for the patient-grouped sensitivity runs (FUS-05)
+- [ ] 09-07-PLAN.md [3] — multi-part `run_slide_inference` (pipeline guard removed, missing parts only, composite id) (FUS-02)
+- [ ] 09-11-PLAN.md [3] — `variant_context` over the one Phase 5 runner (XR-03), default-closed test-id guard, `training.ablation` in refits (FUS-03, FUS-04)
+- [ ] 09-16-PLAN.md [3] — model-card/1.1 (encoders, licences, ablation, deployment) + 07-REVIEW CR-01 (FUS-04)
+- [ ] 09-08-PLAN.md [4] — worker + backend: one job per dual-path predict, API guard removed, `fusion`/`deployed`/card qualifiers (FUS-02, FUS-04)
+- [ ] 09-17-PLAN.md [4] — `register_model.py --ablation-run --deployed` + 07-REVIEW WR-01/WR-05 (FUS-04)
+- [ ] 09-18-PLAN.md [4] — `ablation_table5.yaml`, `run_ablation.py` preflight (D-02 a–j, D-45 codes, XR-01/XR-02 tests), dry-run (FUS-03)
+- [ ] 09-09-PLAN.md [5] — AnalysisPanel: deployed default, all encoder ids, pipeline line, card qualifiers (FUS-02, FUS-04)
+- [ ] 09-19-PLAN.md [5] — `--stage cv` (one lease per invocation, resume, XR-12) and `--estimate` with D-40 overrides (FUS-03)
+- [ ] 09-02-PLAN.md [6] — the single pipeline-version bump + D-44 three-case fixture + skip-guarded real V4 test (FUS-02)
+- [ ] 09-20-PLAN.md [6] — `--stage analyze` + `stats_compare.py` (H1–H3 corrected t + Holm, paper-style column) + REPORT.md (FUS-03)
+- [ ] 09-21-PLAN.md [7] — `--stage sensitivity` + `site_effect.json` (FUS-05)
+- [ ] 09-22-PLAN.md [8] — `--stage refit` (V1–V5, protocol v3) via the factored refit core + `--stage freeze` (FUS-04)
+- [ ] 09-23-PLAN.md [9] — REAL: protocol/compute approval, patient split freeze + sha commit, preflight, `--estimate` (FUS-03, FUS-05)
+- [ ] 09-27-PLAN.md [9] — ADRs (a)–(c), ARCHITECTURE, experiments README (FUS-01..05)
+- [ ] 09-24-PLAN.md [10] — REAL: overnight `--stage cv`, `--stage analyze`, rendered Table-5 report (FUS-03)
+- [ ] 09-25-PLAN.md [11] — REAL: `--stage sensitivity` and `--stage refit` V1–V5 after the E preview (FUS-04, FUS-05)
+- [ ] 09-03-PLAN.md [12] — REAL: user-approved registration of V1–V5 (V4 deployed) + `--stage freeze` (FUS-04)
+- [ ] 09-26-PLAN.md [13] — REAL: app check on a development slide, `verify_inference.py`, real backend tests unskipped (FUS-02, FUS-04)
+- [ ] 09-28-PLAN.md [14] — exit checks, test counts, honest FUS traceability, TODO (FUS-01..05)
 
-- [ ] 09-02: Multi-encoder inference path (pipeline/worker/API/result.json) + `class_contribution`
-  + single pipeline-version bump
-- [ ] 09-03: `run_ablation.py` + `stats_compare.py` + V0–V5 CV runs + V4 refit/calibrate/register +
-  sensitivity analysis
+Consumer plan-ID map: "09-02" in Phases 10 and 13–15 (R-47 real-persistence gate, D-44 fixture, 1.1.0 artifacts) = 09-02
+merged, which implies 09-06 (1.1 artifacts, single attention reader), 09-07 (multi-part pipeline), 09-08 (worker/API)
+and 09-09 (panel); "09-03" in Phases 10 and 16 (registered V1–V5, deployed V4, frozen set of registered checkpoints) =
+09-03 merged; the V4 app evidence is 09-26; `wsi_ai.evaluation.wording` reused by Phase 16 = 09-10.
 
 ### Phase 10: Explainability & screening output UI
 
