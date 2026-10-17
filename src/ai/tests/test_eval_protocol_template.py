@@ -127,7 +127,7 @@ def test_unhashable_family_entry_reported_not_raised() -> None:
 
 
 def test_fixture_is_byte_copy_while_template() -> None:
-    """The fixture tracks the live file until it is frozen, then only its ``cv`` block."""
+    """The fixture tracks the live file until it is frozen, then only its ``cv`` block (v3 adds keys to ``cv.refit``)."""
     live_path = eval_protocol_path()
     live = _live()
     if live["status"] == "template":
@@ -135,7 +135,14 @@ def test_fixture_is_byte_copy_while_template() -> None:
         return
     frozen = load_protocol(live_path)  # require_frozen=True: the frozen file must validate
     assert frozen["status"] == "frozen"
-    assert frozen["cv"] == _template()["cv"]
+    # Protocol v3 (ADR-38) pre-registered exactly one change inside ``cv``: the refit rule keys.
+    # Everything else in ``cv`` is still the template, and the template's own refit keys are kept.
+    template_cv = _template()["cv"]
+    frozen_cv = dict(frozen["cv"])
+    frozen_refit = dict(frozen_cv.pop("refit"))
+    template_refit = dict(template_cv["refit"])
+    assert {k: v for k, v in template_cv.items() if k != "refit"} == frozen_cv
+    assert {k: frozen_refit.get(k) for k in template_refit} == template_refit
 
 
 def test_manifest_records_frozen_status(tmp_path, monkeypatch) -> None:
