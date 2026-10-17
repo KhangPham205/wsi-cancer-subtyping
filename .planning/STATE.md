@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Phase 07 complete, ready to plan Phase 08
-last_updated: "2026-10-17T05:08:02.139Z"
+stopped_at: Completed 08-04-PLAN.md
+last_updated: "2026-10-17T05:32:19.538Z"
 last_activity: 2026-10-17
-last_activity_desc: Phase 07 complete, transitioned to Phase 08
-state_head: 2e28a20377143fff8335d26ee5bff8d9827df077
+last_activity_desc: Phase 08 execution started
+state_head: 1bc648d862af81465b401b177edfd64755cc89c2
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 75
+  completed_plans: 76
   percent: 27
 ---
 
@@ -30,15 +30,15 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 08 (Dual-path encoders & cohort features) — READY TO EXECUTE
-Plan: Not started (Phase 08 has no executable plans yet)
+Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
+Plan: 2 of 18
 Status: Ready to execute
-Last activity: 2026-10-17 — Phase 07 complete, transitioned to Phase 08
+Last activity: 2026-10-17 — Phase 08 execution started
 
 Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 
-Progress: [████████████████████] 75/75 executable plans (100%); 4/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06, Phase 07) — phases 08–18 have no executable plans yet
+Progress: [████████████████████] 75/75 executable plans ([███░░░░░░░] 27%); 4/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06, Phase 07) — phases 08–18 have no executable plans yet
 
 ## Performance Metrics
 
@@ -131,6 +131,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 07 P31 | 35 min | 3 tasks | 2 files |
 | Phase 07 P32 | 26 min | 4 tasks | 2 files |
 | Phase 07 P23 | 22 min | 3 tasks | 9 files |
+| Phase 08 P04 | 20 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -255,6 +256,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-29: register_model refuses (exit 7) unguarded, pre-v3, held-out-accessed and at-bound refits; --dry-run prints the exact card and writes nothing; docs carry exit 9 — Registration is one-way (R-29); the recorded guard verdict is recomputed, never trusted; exit codes stay 0/2/3/7/8 for register_model (D-31)
 - [Phase 07]: 07-31: protocol v3 pre-registered (fixed E epochs = lower median of CV best epochs, E = 39 for V0; constant lr; final weights; chance-level guard) and committed with ADR-38 as one user-approved commit c5627c6; any further change needs protocol v4 — GAP-1/GAP-2 required process; back-test: 14/15 CV units pass, failed CV unit and halted refit refused; thresholds chosen after reading those metrics (stated in ADR-38)
 - [Phase 07]: 07-32: V0 registered permanently (tcga_nsclc_v0_abmil_resnet50trunc_v1 v1.0.0, weights sha256 prefix dd5681a1820a) from the guard-passed protocol-v3 refit after user approval; real backend test 1 passed; app check CONFIRMED by the user with an executor-captured Playwright screenshot; held-out test still not evaluated (access count 0); refit training and inner-validation figures are not a performance estimate — Closes GAP-5 and gives ROADMAP success criterion 3 its evidence; the only performance estimate remains the CV model-selection estimate 0.739 (95 pct CI 0.624-0.855); 07-23 closes BAS-04 on the CONFIRMED Outcome block
+- [Phase 08]: 08-04: licence acceptance is a sha-bound LICENSE_ACCEPTED.json created only by the weights CLI (download --accept-license / accept); availability only reads it — Licence consent is the user's act (Q-C); a record for another file digest or licence id counts as no record
+- [Phase 08]: 08-04: weights CLI exit codes limited to 0-3 with a stderr JSON {error, reason, message}; new Phase 8 writers exit 3 for privacy findings while Phase 7 EXIT_LEAK=4 paths stay (F-02) — Session ruling 2026-10-17; D-50 shared table
 
 ### Pending Todos
 
@@ -300,9 +303,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 07 complete, ready to plan Phase 08
+**Stopped at:** Completed 08-04-PLAN.md
 
-Last session: 2026-10-17T03:56:01.000Z
+Last session: 2026-10-17T05:32:19.378Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
