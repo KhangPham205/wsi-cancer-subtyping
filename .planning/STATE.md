@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-16-PLAN.md
-last_updated: "2026-10-17T15:31:42.612Z"
+stopped_at: Completed 08-03-PLAN.md
+last_updated: "2026-10-17T16:58:11.108Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 6adc8a268d8fd9cac3f1720b153f3c8322f29be5
+state_head: 1759fe60ce420e2cf183d096e362f19420fd32e5
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 121
-  completed_plans: 90
+  completed_plans: 91
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 17 of 18
+Plan: 18 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -147,6 +147,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P02 | 25 min | 3 tasks | 3 files |
 | Phase 08 P15 | 25 min | 3 tasks | 2 files |
 | Phase 08 P16 | 38 min | 3 tasks | 2 files |
+| Phase 08 P03 | 3h 15m | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -292,6 +293,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-02: composite feature request creates one job for the missing encoders only; cache hits are reported on the submit response, so the job result cache_hits lists only the computed encoders — Observed on the real CMU-1 app run; matches 08-CONTEXT D-30
 - [Phase 08]: 08-15: TCGA-mode benchmark configs are cold passes (page cache dropped) and the J2K block carries every config group at workers 2 and 4 — The D-43 worker rule reads read_wait_share and the overnight run reads cold (Pitfall 5); the PHASE8_BENCH_TCGA40X shape pins configs[0] to a resnet single and its configs to cold: true
 - [Phase 08]: 08-16: D-43 rule chose 4 workers for the overnight cohort run; dual path projected 3.23 h (1,534,322 patches), one night — Measured on real CMU-1 and TCGA 40x JPEG+J2K: J2K read_wait_share at 2 workers 0.515, memory ok at 4 workers (swap delta <= 0), thermal drift 1.54 pct (power cap only)
+- [Phase 08]: 08-03: cohort dual-path extraction ran under one lease with 4 workers, 150 ok / 0 failed in 11078.9 s (3.08 h, one attempt, no reruns); 5b exit 0, cohort_features_v1 n_ok 150 of 150, failures.json empty; ENC-05 evidence complete — REAL-VERIFIED run; run-level swap delta +8.4 MiB (swap area already near full, cause unattributed) reported as an observation, other D-43 memory limits held with margin
 
 ### Pending Todos
 
@@ -337,9 +339,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-16-PLAN.md
+**Stopped at:** Completed 08-03-PLAN.md
 
-Last session: 2026-10-17T13:26:15.195Z
+Last session: 2026-10-17T16:58:10.945Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
