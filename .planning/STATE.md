@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-28-PLAN.md
-last_updated: "2026-10-17T01:15:43.608Z"
+stopped_at: Completed 07-29-PLAN.md
+last_updated: "2026-10-17T02:23:05.076Z"
 last_activity: 2026-10-16
 last_activity_desc: Phase 07 execution started
-state_head: 1d05d4cb014d8e28a04d02e14e7cef137421aeff
+state_head: 50924921c45f1832a183d656fdf7fb1e18116bcb
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 71
+  completed_plans: 72
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 29 of 32 (next: 07-29; 07-28 complete)
+Plan: 30 of 32 (07-29 complete; remaining plans per ROADMAP)
 Status: Ready to execute
 Last activity: 2026-10-16 — Phase 07 execution started
 
@@ -126,6 +126,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P30 | 38 min | 2 tasks | 6 files |
 | Phase 07 P27 | 29 min | 2 tasks | 6 files |
 | Phase 07 P28 | wall 7h42m | 3 tasks | 4 files |
+| Phase 07 P29 | 75 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -247,6 +248,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-27: CR-01 for CV runs - lock outcome decided before the manifest; refused_test_lock / refused_test_ids statuses; loader refuses a recorded held-out access (exit 4) — A run whose lock count changed or directory leaked can never load as complete
 - [Phase 07]: 07-28: run_refit takes the pre-registered v3 rule as required keyword-only args; refit CLI derives E from the variant's own CV run and writes manifest status completed only as the last write (guard passed, lock unchanged, scan clean); refused runs exit 4 or 9 and keep their evidence — GAP-1/2/3, CR-01, T-07-98/99
 - [Phase 07]: 07-28: refit config must equal the CV run's config on RECIPE_KEYS (exit 3); an at-bound pooled temperature is refused before the lease; model version = flag, else config, else 1.0.0 — WR-05, WR-02
+- [Phase 07]: 07-29: register_model refuses (exit 7) unguarded, pre-v3, held-out-accessed and at-bound refits; --dry-run prints the exact card and writes nothing; docs carry exit 9 — Registration is one-way (R-29); the recorded guard verdict is recomputed, never trusted; exit codes stay 0/2/3/7/8 for register_model (D-31)
 
 ### Pending Todos
 
@@ -286,9 +288,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-28-PLAN.md
+**Stopped at:** Completed 07-29-PLAN.md
 
-Last session: 2026-10-17T01:15:43.505Z
+Last session: 2026-10-17T02:23:00.441Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
