@@ -1,46 +1,30 @@
 ---
 phase: 07-baseline-mil-on-real-data-first-real-checkpoint
-reviewed: 2026-10-16T00:00:00Z
+reviewed: 2026-10-17T00:00:00Z
 depth: standard
-files_reviewed: 70
+files_reviewed: 77
 files_reviewed_list:
-  - src/ai/wsi_ai/training/runner.py
-  - src/ai/wsi_ai/evaluation/cv_analysis.py
-  - src/ai/wsi_ai/evaluation/bias.py
-  - src/ai/wsi_ai/evaluation/protocol.py
-  - src/ai/wsi_ai/evaluation/run_manifest.py
-  - src/ai/wsi_ai/evaluation/metrics.py
-  - src/ai/wsi_ai/privacy.py
-  - src/ai/wsi_ai/datasets/cohort_batch.py
-  - src/ai/wsi_ai/tasks/cv_freeze.py
-  - src/ai/wsi_ai/models/model_card.py
-  - src/ai/wsi_ai/inference/pipeline.py
-  - src/ai/wsi_ai/inference/predictor.py
-  - src/ai/wsi_ai/inference/results.py
-  - src/backend/app/schemas/analysis.py
-  - src/backend/app/services/analysis_service.py
-  - src/backend/app/services/slide_registry.py
-  - src/frontend/src/services/api.ts
-  - src/frontend/src/features/analysis/AnalysisPanel.tsx
-  - experiments/run_cv.py
-  - experiments/cv_common.py
+  - AGENTS.md
+  - docs/ARCHITECTURE.md
+  - docs/dataset-tcga-nsclc.md
+  - docs/DECISIONS.md
+  - docs/DEV_GUIDE.md
+  - docs/phase7-report.md
+  - docs/TODO.md
   - experiments/analyze_cv.py
-  - experiments/prepare_features.py
-  - experiments/freeze_cv_split.py
-  - experiments/refit_model.py
-  - experiments/register_model.py
-  - experiments/train_mil.py
-  - experiments/datasets/tcga_nsclc/download.py
+  - experiments/benchmarks/tcga_resnet_pilot.json
   - experiments/configs/eval_protocol.yaml
   - experiments/configs/tcga_nsclc_shared_hparams.yaml
   - experiments/configs/tcga_nsclc_v0_cv.yaml
-  - experiments/benchmarks/tcga_resnet_pilot.json
   - experiments/conftest.py
-  - src/ai/tests/conftest.py
-  - src/backend/tests/conftest.py
-  - src/ai/tests/site_cohort_fixtures.py
-  - src/ai/tests/fixtures/confidence_format_cases.json
-  - src/ai/tests/fixtures/eval_protocol_template.yaml
+  - experiments/cv_common.py
+  - experiments/datasets/tcga_nsclc/download.py
+  - experiments/freeze_cv_split.py
+  - experiments/prepare_features.py
+  - experiments/README.md
+  - experiments/refit_model.py
+  - experiments/register_model.py
+  - experiments/run_cv.py
   - experiments/tests/test_analyze_cv.py
   - experiments/tests/test_benchmark_json_hygiene.py
   - experiments/tests/test_gpu_lease_cli.py
@@ -50,6 +34,11 @@ files_reviewed_list:
   - experiments/tests/test_run_cv.py
   - experiments/tests/test_tcga_nsclc_download_cli.py
   - experiments/tests/test_train_mil_contracts.py
+  - experiments/train_mil.py
+  - src/ai/tests/conftest.py
+  - src/ai/tests/fixtures/confidence_format_cases.json
+  - src/ai/tests/fixtures/eval_protocol_template.yaml
+  - src/ai/tests/site_cohort_fixtures.py
   - src/ai/tests/test_bias_checks.py
   - src/ai/tests/test_cohort_batch.py
   - src/ai/tests/test_confidence_format.py
@@ -63,107 +52,148 @@ files_reviewed_list:
   - src/ai/tests/test_inference.py
   - src/ai/tests/test_model_card.py
   - src/ai/tests/test_privacy.py
+  - src/ai/tests/test_refit_rule.py
   - src/ai/tests/test_run_manifest.py
   - src/ai/tests/test_runner_hardening.py
+  - src/ai/tests/test_trainer_final_weights.py
+  - src/ai/wsi_ai/datasets/cohort_batch.py
+  - src/ai/wsi_ai/evaluation/bias.py
+  - src/ai/wsi_ai/evaluation/cv_analysis.py
+  - src/ai/wsi_ai/evaluation/metrics.py
+  - src/ai/wsi_ai/evaluation/protocol.py
+  - src/ai/wsi_ai/evaluation/refit_rule.py
+  - src/ai/wsi_ai/evaluation/run_manifest.py
+  - src/ai/wsi_ai/inference/pipeline.py
+  - src/ai/wsi_ai/inference/predictor.py
+  - src/ai/wsi_ai/inference/results.py
+  - src/ai/wsi_ai/models/model_card.py
+  - src/ai/wsi_ai/privacy.py
+  - src/ai/wsi_ai/tasks/cv_freeze.py
+  - src/ai/wsi_ai/training/runner.py
+  - src/ai/wsi_ai/training/trainer.py
+  - src/backend/app/schemas/analysis.py
+  - src/backend/app/services/analysis_service.py
+  - src/backend/app/services/slide_registry.py
+  - src/backend/tests/conftest.py
   - src/backend/tests/test_analysis_api.py
   - src/backend/tests/test_phase7_real_tcga.py
   - src/backend/tests/test_registry.py
   - src/frontend/src/features/analysis/AnalysisPanel.test.tsx
-  - docs/ARCHITECTURE.md
-  - docs/DECISIONS.md
-  - docs/DEV_GUIDE.md
-  - docs/dataset-tcga-nsclc.md
-  - experiments/README.md
+  - src/frontend/src/features/analysis/AnalysisPanel.tsx
+  - src/frontend/src/services/api.ts
 findings:
   critical: 1
   warning: 11
-  info: 9
-  total: 21
+  info: 4
+  total: 16
 status: issues_found
 ---
 
 # Phase 7: Code Review Report
 
-**Reviewed:** 2026-10-16
+**Reviewed:** 2026-10-17
 **Depth:** standard
-**Files Reviewed:** 70 (scope list; see "Review coverage" for how deeply each tier was read)
+**Files Reviewed:** 77 (scope list; see "Review coverage" for how deeply each tier was read)
 **Status:** issues_found
 
 ## Summary
 
-Priority 1 production source was read in full (runner, cv_analysis, bias, protocol, run_manifest, metrics, privacy,
-cohort_batch, cv_freeze, model_card, inference, backend schema/services, AnalysisPanel, all Phase 7 CLIs, the download
-CLI) together with `training/trainer.py`, `models/model_registry.py`, `runtime/device.py` and `runtime/gpu_session.py`
-where they are called by the reviewed code. Priority 2 configs and the committed pilot benchmark were read (the
-benchmark passes `scan_committed_json` with zero findings). Tests and docs received a light pass only (targeted
-greps, the conftest fixtures, the privacy parity table, `test_phase7_real_tcga.py`, the exit-code doc sections);
-no per-test line review was done.
+This is a re-review after gap-closure plans 07-24..07-32 and 07-23. Priority went to the 32 files those plans touched
+(the whole registration chain `refit_model.py` / `register_model.py` / `cv_common.py` / `run_cv.py`, `refit_rule.py`,
+`protocol.py`, `runner.py`, `trainer.py`, `model_card.py`, the backend service/schema and the panel). The three suites
+that cover those files were also run read-only (`src/ai` refit-rule / model-card / protocol / template / final-weights
+tests, and `experiments/tests/test_refit_register.py` + `test_run_cv.py`: 75 passed). Collected counts match the docs
+(`src/ai` 1428 = 1427 passed + 1 skipped, backend 177, experiments 426). The registered V0 card and the two refit run
+manifests under `data/` and `experiments/runs/` were read (counts and metric values only) to check the code against the
+artefact that was actually produced.
 
-The pre-registration chain (protocol v1 -> v2 amendment check, sha pins, git-clean gate), patient/site-level
-split re-assertions, the test-id guard before bag resolution, the label-free run-dir scan and the privacy
-scanner are in good shape. The defects found cluster in four places: (1) the refit -> register path does not carry
-the test-lock accounting through to the model card, (2) the temperature that becomes the shipped "calibrated
-confidence" drops its at-bound flag and is not bound to the CV run's configuration, (3) the "never a silent CPU
-fallback" rule is only enforced where the committed config happens to say `cuda`, and (4) a few UI/API paths
-display or serve things without the honesty qualifiers the ADRs require.
+**Previous findings, verified against the current code and artefacts:**
 
-Context for the halted refit (plan 07-22): the early stop at epoch 7 with best epoch 2 is produced by
-`trainer.train_mil`'s selection rule (WR-04), not by `runner.run_refit`; the runner passes the frozen refit split
-through unchanged.
+| Previous | Status | Evidence |
+|---|---|---|
+| CR-01 held-out accounting | **Fixed** (refit, CV, registration, card) | `refit_model.py:474-486,598` decides `lock_changed` and the guard first, writes `finalizing` / `refused_*`, and writes `completed` as the very last manifest update; `run_cv.py:969-980` decides the lock before `write_cv_manifest`; `cv_common.py:1171-1180` refuses a recorded access; `register_model.py:116-127` and `model_card.py:204-219,519-520` require integer 0. The real V0 card says `test_access_count: 0` and both manifests carry `access_count_after: 0`. See CR-01 below for a different honesty hole on the same path. |
+| WR-02 at-bound temperature | **Fixed** | `refit_model.py:432` refuses `at_bound is not False` before the lease; `build_calibration_block` carries `at_bound`, `n_fits_at_bound`, `per_repeat_t`; `register_model.py:219` and `model_card.py:493` refuse. Real V0: T = 1.2048, `at_bound: false`, `n_fits_at_bound: 0`. |
+| WR-05 refit config binding | **Fixed** | `check_cv_run_config` (`refit_model.py:198-215`) compares the recipe keys against the CV run's byte copy of the config (exit 3); `model_version` now `args > config > default` (`:448`). |
+| WR-06 card architecture / variant | **Fixed** (variant: from the refit manifest) | `describe_architecture` derives the line from the contract and `validate_model_card` compares it (`model_card.py:473-477`); `variant` must match `^V[0-9]+$` and is taken from the refit manifest (a plain config copy that `check_cv_run_config` ties to the CV run's). |
+| WR-07 percent display | **Fixed** | `analysis_service._result_fields` always derives `*_display` strings from the stored numbers with `format_confidence_percent` (exact `Decimal` half-up; I re-derived that the 28-digit context cannot create a spurious tie for doubles); the panel renders them verbatim and shows `n/a` for a missing class (`AnalysisPanel.tsx:348-374`). |
+| WR-08 `ModelCardLine` | **Fixed** | null/non-finite `mean` and CI render `n/a` / `CI n/a`; a model without a valid card renders "No model card: performance not documented". Residual: IN-01. |
+| WR-04 trainer selection noise | **Mitigated, root cause open** | The v3 refit (fixed E = 39, final weights, `restore_best=False`) no longer depends on the rule, and `run_refit` asserts exactly E epochs. The strict `<` with no `min_delta` still decides the CV units' `best_epoch` (one real unit has best epoch 1). See WR-11. |
+| WR-01 test-id guard default-open | **Not fixed** | `runner.py:518-530` unchanged. WR-02 below. |
+| WR-03 CPU fallback / exit mapping | **Not fixed** | WR-06 below. |
+| WR-09 registry cache | **Not fixed** | WR-09 below. |
+| WR-10 `scan_run_dir` empty needles | **Not fixed** | WR-08 below. |
+| WR-11 partial analysis / subset status | **Not fixed** | WR-10 below. |
+| IN-01, IN-02, IN-05, IN-07, IN-08, IN-09 | **Not fixed** (IN-06 first half fixed: `copytree` is now inside the `try`) | IN-02 / IN-04 and WR-03 below. |
+
+The pre-registration chain, the v3 rule and guard (`refit_rule.py`), the amendment-chain checks (`protocol.py`), the
+fixed-epoch refit (`runner.run_refit`, `trainer.restore_best`) and the registration gate are in good shape. No defect
+was found in how E, the guard thresholds or the chain shas are computed or compared. The remaining problems are a
+card-honesty hole behind the `--allow-synthetic` flag (CR-01), live-lock and provenance gaps in the registration
+gate, and the carried-forward robustness items.
 
 ## Critical Issues
 
-### CR-01: A refit whose test-lock count changed still leaves a "completed", registrable run, and the model card can say "not yet evaluated" with `test_access_count >= 1`
+### CR-01: `--allow-synthetic` registers a SYNTHETIC-TESTED cohort run with a `TRAINED-ON-REAL` card
 
-**File:** `experiments/refit_model.py:406-472`, `experiments/register_model.py:107-140`,
-`src/ai/wsi_ai/models/model_card.py:136-142,369-382`
-**Issue:** `refit_model._run` writes `run_manifest.json` with `status="completed"` and
-`test_access.test_access_count = lock_after["access_count"]` (line 406-440), then runs the scan and
-`update_run_manifest(test_ids_absent=bool(scan["clean"]))` (456-459), and only afterwards compares
-`lock_after` with `lock_before` (467-472) and exits 4. When the count changed (or on any later failure) the run
-directory is kept (the cleanup at 473-476 only removes a stub with no manifest) and its manifest reads
-`completed` + `test_ids_absent: true`. `register_model._load_runs` checks only `kind`, `status`, the model list,
-`test_ids_absent` and the cv_run linkage - it never looks at `test_access_count`. `build_model_card` then sets
-`held_out_test = {status: "not_yet_evaluated", text: "Held-out test: not yet evaluated",
-test_access_count: max(counts)}` and `_held_out_errors` accepts any non-negative count together with the
-"not evaluated" status. The same hole exists for the CV manifest (`run_cv._final_scan` sets `test_ids_absent`
-before it compares the lock count, and `load_completed_cv_run` ignores the count; only the later refit's
-`lock_status` start-of-run check happens to catch it). The result is a registered checkpoint "Phase 16 will
-test" whose public card says the held-out set was never touched while the lock says it was - exactly the
-accounting the project's core value forbids.
-**Fix:**
+**File:** `experiments/register_model.py:228-234`, `src/ai/wsi_ai/models/model_card.py:383,456-458`
+**Issue:** For a non-synthetic contract, `_load_runs` refuses runs whose `honesty_level` is not `TRAINED-ON-REAL`
+only when `--allow-synthetic` is absent (exit 2). With the flag the check is skipped entirely, but
+`build_model_card` hard-codes `"honesty_level": HONESTY_TRAINED` (`model_card.py:383`), `validate_model_card` accepts
+it for any non-synthetic contract (`:454-456`), and `_trained_requirements` never looks at the runs. A
+checkpoint trained on a synthetic cohort with `provenance: trained_on_labeled_data` (allowed by
+`cv_common.PROVENANCES`) therefore gets a registry entry whose card says "TRAINED-ON-REAL", with a CV estimate and
+a `training_data` block from the synthetic cohort. The backend lists it like any real model
+(`analysis_service._card_public_fields` copies `honesty_level` and `cv_estimate`), and the panel prints
+"TRAINED-ON-REAL · CV ROC-AUC ..." for it. The tests in `test_refit_register.py` (lines 224-880) register through
+exactly this path and so lock the false claim in. Reach is limited to an operator passing the "tests only" flag, and
+the real registry today holds only the real V0, but a false honesty level on a registrable card is the one claim
+this project must never make ("Synthetic fixtures must never be reported as performance", AGENTS.md).
+**Fix:** derive the card's honesty level from the runs, not from a constant, and let the flag only waive the exit-2
+refusal:
 ```python
-# refit_model.py: decide the lock outcome BEFORE writing the manifest, and never leave a completed manifest behind
-lock_after = cv_common.read_lock(inputs)
-if lock_after["access_count"] != lock_before["access_count"]:
-    raise CliError(EXIT_TEST_REFUSED, "The held-out test lock count changed during the run.",
-                   {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": "..."})
-# ... write_run_manifest(...), scan_run_dir(...), update_run_manifest(...)
-
-# register_model._load_runs: refuse a run whose recorded access count is not 0
-for name, m in (("CV", cv_run.manifest), ("refit", refit_manifest)):
-    if int(m.get("test_access_count", 0) or 0) != 0:
-        problems.append(f"the {name} run recorded {m.get('test_access_count')} held-out test access(es).")
-
-# model_card._held_out_errors: not_yet_evaluated requires count == 0
-if status == HELD_OUT_NOT_EVALUATED_STATUS and count != 0:
-    errors.append("held_out_test.status 'not_yet_evaluated' requires test_access_count == 0.")
+# model_card.build_model_card
+run_levels = {_mapping(cv_manifest).get("honesty_level"), _mapping(refit_manifest).get("honesty_level")}
+if run_levels != {HONESTY_TRAINED}:
+    honesty, note = HONESTY_SYNTHETIC, SYNTHETIC_HONESTY_NOTE   # a synthetic-cohort card can never read TRAINED-ON-REAL
+else:
+    honesty, note = HONESTY_TRAINED, HONESTY_NOTE
+...
+# validate_model_card: pass the manifests' level (or a flag) and reject TRAINED for a SYNTHETIC-TESTED run
 ```
-Apply the same ordering in `run_cv._final_scan` (compare the lock first, or set `status` to a non-completed
-value before raising).
+and update the tests to expect `SYNTHETIC-TESTED` for the synthetic-cohort worlds (the real-card assertions stay).
 
 ## Warnings
 
-### WR-01: The test-id guard is default-open (empty `test_ids` or an unknown `test_policy` silently disables it)
+### WR-01: Registration never reads the live held-out lock; the card's "not yet evaluated, 0 accesses" is a snapshot of two older manifests
 
-**File:** `src/ai/wsi_ai/training/runner.py:516-528` (and `CVContext` defaults at 428-431)
+**File:** `experiments/register_model.py:116-127,180-235,277-357`, `src/ai/wsi_ai/models/model_card.py:222-228`
+**Issue:** The held-out accounting is checked only from the CV and refit run manifests (`test_access_count`,
+`test_lock.access_count_after`), which were written when those runs ended. Registration is one-way and writes
+`held_out_test = {status: not_yet_evaluated, test_access_count: 0}` from those snapshots. If the lock count changed
+after the refit finished (an ad-hoc evaluation, a Phase 16 rehearsal, a second tool that acquires the lock), nothing
+in the registration path notices, and the card asserts a count the lock contradicts. The lock is the single source of
+truth (`cv_common.read_lock`, already used by `refit_model` and `run_cv`), and `register_model` is the last gate
+before an irreversible write.
+**Fix:** re-read the lock at registration and refuse on any non-zero count (and on a lock-key mismatch with the CV
+run's `test_set_sha256`):
+```python
+# _load_runs, after the manifest checks
+inputs = cv_common.load_cv_inputs(cv_common.load_cv_config(cv_run.run_dir / "config.yaml"), original_cfg_path)
+live = cv_common.read_lock(inputs)
+if live["access_count"] != 0 or live["test_set_sha256"] != cv_run.manifest["split"]["test_set_sha256"]:
+    problems.append(f"the held-out test lock currently records {live['access_count']} access(es).")
+```
+(or a smaller helper that opens `TestLock.from_cv_split_dict` of the frozen split).
+
+### WR-02: The test-id guard is still default-open (carried from the previous WR-01)
+
+**File:** `src/ai/wsi_ai/training/runner.py:518-530` (and `CVContext` defaults at 430-432)
 **Issue:** `_refuse_locked_ids` returns without checking anything when `ctx.test_policy != "locked"` or
 `not ctx.test_ids`. `CVContext.test_ids` defaults to `frozenset()` and `test_policy` is an unvalidated string, so a
-consumer that forgets to pass the held-out ids (Phase 9 contexts, a test double, a typo such as `"lock"`) gets no
-protection and no warning. `cv_common.build_cv_context` sets both correctly today, but the guard is the D-03(c)
-last line of defence and should fail closed. A second small defect in the same function: if the lock file is
-unreadable, `lock.access_count()` raises `ValueError`/`JSONDecodeError`, which `_runtime_errors` maps to exit 2
-instead of the intended `TestAccessRefused` (exit 4).
+Phase 9 context, a test double, or a typo (`"lock"`) gets no protection and no warning; `run_refit` now shares the
+guard (`:683`). If the lock file is unreadable, `lock.access_count()` raises `ValueError` / `OSError`, which the CLIs
+map to exit 2 instead of the intended `TestAccessRefused` (exit 4). `cv_common.build_cv_context` sets both fields
+correctly today, so this is a latent hole, not a live one.
 **Fix:**
 ```python
 def _refuse_locked_ids(ctx, ids):
@@ -183,253 +213,188 @@ def _refuse_locked_ids(ctx, ids):
                             reason_code="test_id_in_training_sets", access_count=count)
 ```
 
-### WR-02: The shipped temperature drops its `at_bound` flag and is accepted whatever its value
+### WR-03: The registered V0 carries `git_dirty: true`, the gate ignores it, and the CV and refit ran at different commits (carried IN-09, now observed)
 
-**File:** `experiments/refit_model.py:220-234`, `src/ai/wsi_ai/evaluation/cv_analysis.py:517-531`,
-`src/ai/wsi_ai/models/checkpoint.py:483-500`
-**Issue:** `temperature.json` records `at_bound`, `log_t`, `per_repeat_t` and `after_crossfit.n_fits_at_bound`.
-`build_calibration_block` copies only `temperature`, `n_predictions`, `repeats`, `bounds` and three
-`after_crossfit` numbers into the checkpoint contract. A pooled T pinned at a bound of `log T in [-3, 3]`
-(T ~ 0.05 or ~ 20) means the one-parameter fit did not converge; it is then applied to a different (refit) model
-and displayed to users as "temperature-calibrated" model confidence. With near-constant logits (the loss plateau
-seen in the real refit) a T near 0.05 multiplies logits by about 20 and turns an uninformative model into one
-that shows confident-looking percentages. Contract validation only enforces `0 < T <= MAX_CALIBRATION_TEMPERATURE`.
-**Fix:** carry `at_bound`, `n_fits_at_bound` and `per_repeat_t` into `build_calibration_block`, and make
-`refit_model` (and `register_model`) refuse - or require an explicit review note for - `at_bound is True`, a
-lower-bound T below 1 on a refit that early-stopped, or `n_fits_at_bound > 0`. At minimum surface
-`at_bound` in the model card `calibration` block so the UI can drop the "temperature-calibrated" tag.
+**File:** `src/ai/wsi_ai/evaluation/run_manifest.py:106-121`, `src/ai/wsi_ai/models/model_card.py:338,386-395`,
+`experiments/cv_common.py:863-868`
+**Issue:** The real V0 card has `provenance.git_commit = 1e3fedd...` and `git_dirty: true`; the CV run
+(`0c0033c`), the halted refit (`cb90d7f`) and the v3 refit (`1e3fedd`) manifests are all `dirty: true`.
+`check_preregistration` demands that only the protocol, config and shared-hparams files are git-clean, and
+`git_state()["dirty"]` is true for any porcelain line (it fires for `.planning/milestone.lock`, which is modified
+right now). The flag therefore cannot tell "a planning file changed" from "`wsi_ai` was edited", so the checkpoint
+that "Phase 16 will test" has no verifiable code state, and the card records only the refit's commit, not the CV
+run's, although the code changed between them (07-24..07-32 touched `trainer.py` and `runner.py`; the CV path is
+unchanged by design, but nothing records that).
+**Fix:** compute a scoped dirty flag (`git status --porcelain -- src experiments docs/DECISIONS.md`, ignoring
+`.planning/`), refuse a real run when tracked source is dirty (or require `--allow-dirty-source` with a recorded
+note), and add the CV run's `git.commit` to the card's `provenance`.
 
-### WR-03: "Never a silent CPU fallback" is not enforced for `device: auto`; several runtime errors map to the wrong exit code
+### WR-04: The API and the panel surface neither the refit-specific limitation nor the temperature-transfer qualification
 
-**File:** `experiments/cv_common.py:211-253,487-499`, `src/ai/wsi_ai/training/runner.py:531-536`,
-`experiments/run_cv.py:131-155`, `experiments/refit_model.py:138-168`
-**Issue:** `load_cv_config` accepts any `training.device` (the key may even be absent, and `recipe_problems`
-deliberately excludes `device`). With `device: auto` and no usable CUDA, `lease_required("auto", ...)` is False,
-`_require_caller_lease` passes, `gpu_session` yields without a lease and `train_mil -> resolve_device("auto")`
-returns the CPU with only a `fallback_reason` stored in the report. `prepare_features.py` refuses exactly this
-(`cpu_fallback_refused`, line 805-811); AGENTS.md ("never a silent CPU fallback") and DEV_GUIDE ("Codes 5 and 6
-never fall back to the CPU") promise it for every GPU consumer. Separately, `DeviceUnavailableError` (explicit
-`cuda` without CUDA) and, in `run_cv`, `CheckpointError` are `RuntimeError`s that neither `_runtime_errors`
-handles, so the process dies with a traceback and Python's exit status 1, which the shared table reserves for
-"a unit diverged".
-**Fix:** in `load_cv_config` require `training.device in ("cuda", "cpu")` for `provenance: trained_on_labeled_data`
-(or reject `auto` unless an `--allow-cpu` style flag is passed), and add
-`except DeviceUnavailableError -> CliError(EXIT_CONFIG, ...)` and `except CheckpointError -> CliError(EXIT_CONFIG, ...)`
-to `run_cv._runtime_errors` (refit already has the latter).
+**File:** `src/backend/app/services/analysis_service.py:418-436`, `src/frontend/src/features/analysis/AnalysisPanel.tsx:381-416,426-437`
+**Issue:** The card carries two sentences that qualify the numbers users read: the limitation "the registered model was
+refit for a fixed 39 epochs ... the cross-validation estimate ... describes the training procedure, not this exact
+model", and `calibration.qualification` ("the temperature is applied to a different (refit) model, so it is an
+approximation"). `_card_public_fields` copies neither, and the UI shows a bare "temperature-calibrated" tag and
+"CV ROC-AUC 0.739 (95 % CI 0.624-0.855), model-selection estimate" next to the prediction. The refit model's own
+sanity numbers (`docs/phase7-report.md`: inner-validation n = 18, ROC-AUC 0.593, balanced accuracy 0.500, NLL 0.816,
+above ln 2) exist only in the report. The display labels are literally correct, but a reader of the app cannot learn
+that the 0.739 belongs to the fold models and the confidence scaling to another model.
+**Fix:** add `refit_note` and `calibration_note` (both strings from the validated card) to `ModelInfo` and render them
+under the `ModelCardLine` (a `title`/`<details>` is enough); keep the PHASE7 wording test over the new strings.
 
-### WR-04: Early stopping and best-epoch selection operate on loss noise on a plateau (cause candidate for the halted refit)
+### WR-05: Card numbers are assembled from mutable run files that nothing binds to the contract, and `analyze_cv` can be re-run in place with a hidden `--n-boot`
 
-**File:** `src/ai/wsi_ai/training/trainer.py:266-284` (outside the review list, but this is the code the refit runs)
-**Issue:** The selection rule is a strict `value < best_value` with no minimum improvement, and the patience counter
-starts at epoch 1 with `early_stopping_patience: 5`. The LR scheduler, by contrast, uses a relative `threshold`
-of 1e-4. While the model is still on the initial plateau (val loss ~ ln 2 = 0.6931 on an 18-slide inner-val set,
-class-weighted), sub-1e-3 fluctuations decide which epoch is "best": epoch 2 wins by noise and epochs 3-7 fail to
-beat it, so training stops at epoch 7 with a near-initial model, which is then saved, calibrated and would be
-registered. Nothing in `run_refit`/`run_training` detects that the selected model is no better than chance
-(`val_macro_auroc`/`val_accuracy` are in the history but unused). Changing the rule changes the pre-registered
-recipe (`training_defaults_sha256`), so this is a decision, but the defect is real.
-**Fix:** options for the refit-rule decision: add `min_delta`/`min_epochs` (e.g. no stopping before the loss has
-left the plateau, delta equal to the scheduler threshold) to `TrainingConfig` and to `train_paper_defaults.yaml`
-(new `training_defaults_sha256` under protocol v3); and/or make `run_refit` refuse to save when the selected
-epoch's `val_macro_auroc` is `None` or <= 0.5 or `best_value` is within a tolerance of ln(K). Record the chosen rule
-in DECISIONS before re-running 07-22.
+**File:** `src/ai/wsi_ai/models/model_card.py:322-336,365-377`, `experiments/register_model.py:243-266`,
+`experiments/analyze_cv.py:387-403,454-455`
+**Issue:** `card.calibration.temperature` comes from the contract (recorded at refit time) while
+`calibration.before`, `calibration.qualification` and `calibration.transfer_note` are taken from the CV run's current
+`calibration/temperature.json`; `cv_estimate` and `metrics` come from the current `cv/summary.json`, whereas
+`protocol.cv` (the contract's `training.cv.summary`) was frozen at refit time. `analyze_cv.py` overwrites those files
+in place (no guard against a second run), and `--n-boot` / `--probe-permutations` (suppressed from `--help`) accept any
+value on a real run; the report marks B != 10000 as "diagnostic", but `register_model` never checks
+`manifest.analysis.n_boot` or compares the files with the contract. A re-analysis after the refit can therefore
+produce a card that contradicts its own checkpoint (two different CIs, or a qualification computed from another T).
+**Fix:** in `register_model._load_runs` require `cv_run.temperature["temperature"] == contract.calibration["temperature"]`,
+`cv_run.summary["metrics"]` equal to `contract.training["cv"]["summary"]` on the keys the contract stores, and
+`manifest["analysis"]["n_boot"] == protocol bootstrap.B` (and the pre-registered probe permutations) for a
+`TRAINED-ON-REAL` run; or make `analyze_cv.py` refuse to overwrite an existing `cv/summary.json`.
 
-### WR-05: The refit is not bound to the CV run's configuration (only to the split, protocol and learning rate)
+### WR-06: "Never a silent CPU fallback" is still not enforced for `device: auto`; `DeviceUnavailableError` / `CheckpointError` still escape (carried WR-03)
 
-**File:** `experiments/refit_model.py:172-213,347-356`
-**Issue:** `check_cv_run_matches` compares the split sha, test-set sha, honesty level, protocol bytes and learning
-rate, but not the config sha, architecture, `model`, `training` or `features` blocks. The temperature that
-`build_calibration_block` takes from `cv_run.temperature` belongs to fold models of the CV config. A refit run
-from a config that differs in any of those keys (for example `refit_model_id` changed after the failed refit, a
-committed change that alters the config sha, then something else edited alongside it) passes every check
-while `calibration.source_run_id` and `training.cv.cv_run_id` assert that the CV run produced this recipe. In
-addition, `args.model_version` (default `"1.0.0"`) unconditionally overrides `cfg["model_version"]` via
-`dataclasses.replace(ctx, model_version=args.model_version)`, so a `model_version` set in the config is silently
-ignored.
-**Fix:** compare the CV run's config copy to the refit config on the keys that define the recipe:
+**File:** `experiments/cv_common.py:219-260,494-506`, `experiments/run_cv.py:141-165`, `experiments/refit_model.py:155-185`
+**Issue:** `load_cv_config` accepts any `training.device` (or none) and `recipe_problems` excludes `device`. The committed
+config says `device: cuda` (so the real runs were GPU), but nothing enforces it: with `auto` and no usable CUDA the lease
+is not required and `train_mil` falls back to the CPU with only a `fallback_reason` in the report, which contradicts
+AGENTS.md and DEV_GUIDE. Separately `DeviceUnavailableError` (explicit `cuda` without CUDA) and, in `run_cv`,
+`CheckpointError` are `RuntimeError`s that neither `_runtime_errors` handles (refit handles only the latter), so the
+process ends in a traceback with Python's exit status 1, which the shared table reserves for "a unit diverged".
+**Fix:** for `provenance: trained_on_labeled_data` require `training.device in ("cuda", "cpu")` (reject `auto`), and add
+`except DeviceUnavailableError -> CliError(EXIT_CONFIG, ...)` to both `_runtime_errors` and
+`except CheckpointError -> CliError(EXIT_CONFIG, ...)` to `run_cv`.
+
+### WR-07: The refit's check that the CV run's protocol copy is valid passes by accident when the copy is missing
+
+**File:** `experiments/refit_model.py:235-239`
+**Issue:** `cv_run.protocol_sha256` is `None` when the CV run's `eval_protocol.yaml` copy is unreadable
+(`load_completed_cv_run` tolerates this, `cv_common.py:1195-1203`). The refusal condition is
+`sha != current and sha != _v2_sha_amended_from(...)`; for a v3 protocol whose last amendment names a different CV
+run, `_v2_sha_amended_from` returns `None`, so `None != None` is False and the protocol-copy check does not fire. The
+run is still refused later, but only because `shared_lr(cv_run.protocol)` is `None` and the generic "learning rate ...
+differs" message is raised, which names the wrong cause and would stop working if the learning-rate comparison ever
+changed.
+**Fix:** refuse explicitly before the comparison:
 ```python
-cv_cfg = yaml.safe_load((cv_run.run_dir / "config.yaml").read_bytes())
-for key in ("architecture", "model", "training", "features", "variant", "task_config", "provenance"):
-    if cv_cfg.get(key) != cfg.get(key):
-        raise CliError(EXIT_INTEGRITY, f"The refit config differs from the CV run's config in '{key}'.")
+if cv_run.protocol_sha256 is None:
+    raise CliError(EXIT_INTEGRITY, "The CV run has no readable protocol copy (eval_protocol.yaml).")
 ```
-and use `args.model_version or cfg.get("model_version", DEFAULT_MODEL_VERSION)`.
 
-### WR-06: The model card hard-codes architecture, variant and encoder claims instead of deriving them from the contract
-
-**File:** `src/ai/wsi_ai/models/model_card.py:56,114,130`
-**Issue:** `ARCHITECTURE_DESCRIPTION` ("resnet50_trunc (frozen, ImageNet) -> gated ABMIL (256/128, dropout 0.35) ->
-linear head") and `"variant": "V0"` are constants written into every card; `LIMITATIONS` states the encoder is
-ImageNet-pretrained. `refit_model.py` is documented as "generic by config, so Phase 9 reuses it for V1-V5", and
-`validate_model_card` never compares these fields with `contract.model_config`/`contract.encoders`. A card for a
-checkpoint trained with other dimensions, dropout or encoder would validate and be shown by the API
-(`variant` is copied into `ModelInfo`).
-**Fix:** build the description from `contract.model_config` (`hidden_dim`, `attention_dim`, `dropout`, `gated`) and
-`contract.encoders`; take `variant` from `contract.training["cv"]`/the refit manifest `variant`; add a validation
-rule that rejects a card whose derived description differs from the contract.
-
-### WR-07: AnalysisPanel renders percentages with `(p * 100).toFixed(1)` instead of the ADR display rule, and defaults missing probabilities to 0
-
-**File:** `src/frontend/src/features/analysis/AnalysisPanel.tsx:344-353`
-**Issue:** DECISIONS (D-37/R-44/XR-11) mandates exact-binary half-up rounding via `format_confidence_percent` and
-says Phase 7 adds no TypeScript formatter, yet the panel formats with float multiplication and `toFixed`.
-Checked against the Python rule over 40k values: 796 disagree on tie-adjacent inputs (for example 0.8825 -> "88.3"
-vs the specified "88.2", 0.0075 -> "0.8" vs "0.7", 0.8205 -> "82.0" vs "82.1"). Practical impact is small for
-12-digit probabilities, but it is a spec deviation in the one number users read. Also `probabilities[name] ?? 0`
-shows a missing class (stale or malformed `calibrated_class_probabilities`) as a confident-looking "0.0%" rather
-than an error.
-**Fix:** have the backend return display strings produced by `format_confidence_percent` (or implement the Decimal
-rule in TS against `confidence_format_cases.json`), and render "n/a" when a class key is missing:
-`const p = probabilities[name]; if (p == null) return <li ...>n/a</li>;`
-
-### WR-08: `ModelCardLine` can crash the whole panel and says nothing for a model without a valid card
-
-**File:** `src/frontend/src/features/analysis/AnalysisPanel.tsx:361-385`,
-`src/backend/app/services/analysis_service.py:417-435`, `src/ai/wsi_ai/models/model_card.py:350-366`
-**Issue:** `cv.mean.toFixed(3)` runs on `cv_estimate.mean`, which the backend copies verbatim (`cv.get("mean")`);
-`summarize_cv` yields `mean: null` when no unit has a defined ROC-AUC and `_trained_requirements` only demands a
-non-empty `cv_estimate` mapping, so such a card is valid and the render throws a `TypeError`, blanking the panel
-(no error boundary). Conversely `if (!model.honesty_level) return null;` renders nothing for a model with no valid
-card, and `AnalysisService.submit_prediction` does not require a card at all, so a trained checkpoint copied into
-`WSI_MODELS_DIR` by hand is selectable and predicts with no honesty line, no CV estimate and no held-out status.
-**Fix:** require `isFinite(cv.mean)` in the type guard (render `CV ROC-AUC undefined` otherwise); for
-`provenance !== "synthetic_test_fixture"` and `!honesty_level` render an explicit "No model card: performance not
-documented" line, and consider refusing `submit_prediction` for trained models whose `load_model_card` is `None`
-(plain "unavailable" per the project core value).
-
-### WR-09: `SlideRegistry.discover()` cache is keyed on the data dir's own mtime only
-
-**File:** `src/backend/app/services/slide_registry.py:63-93`
-**Issue:** The cache is invalidated by `data_dir.stat().st_mtime_ns`. Adding, replacing or removing a file in a
-subdirectory (every TCGA slide lives under `tcga_nsclc/slides/<id>/`) does not change the root mtime, so new slides
-are not discovered and pruned slides stay listed until restart; `download.py`'s own docstring tells operators to
-"restart the backend so the registry drops the pruned slides". `resolve` papers over deletions only.
-**Fix:** key the cache on a cheap recursive signature (max mtime over directories visited by `os.walk`) or add a
-short TTL (a few seconds) plus an explicit `invalidate()` the downloader/prune path can call.
-
-### WR-10: `scan_run_dir` reports "clean" when it has nothing to look for
+### WR-08: `scan_run_dir` reports "clean" when it has nothing to look for (carried WR-10)
 
 **File:** `src/ai/wsi_ai/evaluation/cv_analysis.py:617-642`
-**Issue:** With `check_test_ids=True` and empty `test_slide_ids`/`test_patient_keys`, `needles` is `()` and
-`any(needle in text for needle in ())` is always False, so a caller that passes the wrong (empty) id list gets
-`clean: True` and then records `test_ids_absent: true` in the manifest - a false proof of absence, the same
-failure mode the function already guards for a missing directory.
+**Issue:** With `check_test_ids=True` and empty `test_slide_ids` and `test_patient_keys`, `needles == ()` and
+`any(needle in text for needle in ())` is always False, so a caller that passes the wrong (empty) list gets
+`clean: True` and records `test_ids_absent: true`, a false proof of absence. Today all callers pass
+`inputs.test_ids` (non-empty for the frozen split), so this is latent.
 **Fix:** `if check_test_ids and not needles: raise ValueError("check_test_ids needs at least one test slide id or patient key.")`.
 
-### WR-11: Partial or interrupted analysis leaves a half-written run that still loads as complete; subset CV runs are labelled "completed"
+### WR-09: `SlideRegistry.discover()` cache is keyed on the data directory's own mtime (carried)
 
-**File:** `experiments/analyze_cv.py:392-403`, `experiments/run_cv.py:874-884`
-**Issue:** `analyze_cv` computes everything first but then writes seven files in a loop; a privacy refusal on a later
-file (`strata.json`) leaves `summary.json` and `temperature.json` in place, which is all `load_completed_cv_run`
-requires (bias is optional there), while the manifest already says `test_ids_absent: true` from `run_cv`. In
-`run_cv`, `--repeats`/`--folds` subset runs write `status="completed"` (only `failed` flips it to `units_failed`)
-although `len(completed) != n_units_total`; later consumers catch it via the unit count, but the status field is
-misleading. If `_run_analysis` raises a non-`CliError` (for example `ValueError` from `summarize_cv`), `_final_scan`
-never runs and `test_ids_absent` is never recorded.
-**Fix:** write the analysis files to a temp directory and `os.replace` them in one step (or delete the ones written
-on failure), set `status="partial"` when `len(completed) < n_units_total`, and run `_final_scan` in a `finally`
-(or catch `ValueError` around `_run_analysis` and map it to exit 3).
+**File:** `src/backend/app/services/slide_registry.py:63-93`
+**Issue:** Adding or removing a file below `tcga_nsclc/slides/<id>/` does not change the root directory's mtime, so new
+slides are not listed and pruned slides stay listed until a restart (`download.py` even tells operators to restart the
+backend). `resolve` only papers over deletions.
+**Fix:** key the cache on a cheap recursive signature (max mtime over the directories `os.walk` visits) or add a short
+TTL plus an explicit `invalidate()` the downloader can call.
+
+### WR-10: Subset CV runs are labelled "completed", and a failing analysis leaves a half-written run (carried WR-11)
+
+**File:** `experiments/run_cv.py:969-986`, `experiments/analyze_cv.py:387-403`
+**Issue:** `--repeats` / `--folds` runs write `status="completed"` with `len(completed) != n_units_total`
+(only `failed` flips it to `units_failed`). `load_completed_cv_run` still rejects them by the unit count, so this is a
+misleading status, not a hole. `analyze_cv` writes seven files in a loop, so a privacy refusal on `strata.json` leaves
+`summary.json` and `temperature.json` (all `load_completed_cv_run` needs) in place; and a non-`CliError` raised by
+`_run_analysis` (for example `ValueError` from `summarize_cv`) skips `_final_scan`, leaving a "completed" manifest with
+no `test_ids_absent` (fail-closed: the loader then exits 4, with a misleading reason).
+**Fix:** `status = "partial"` when `len(completed) < n_units_total`; write the analysis files to a temp directory and
+`os.replace` them in one step; wrap `_run_analysis` so `ValueError` becomes exit 3 and run `_final_scan` in a `finally`.
+
+### WR-11: The trainer's selection rule is still a strict `<` with no minimum improvement (carried WR-04)
+
+**File:** `src/ai/wsi_ai/training/trainer.py:275-282`
+**Issue:** The v3 refit no longer depends on this rule, but the CV units (and Phase 9 units) still do: on the initial
+loss plateau sub-1e-3 fluctuations pick `best_epoch` and patience 5 stops the unit, which is why one real unit has
+best epoch 1 and why E = 39 is a median over a noisy list. Changing it changes `training_defaults_sha256` (a protocol
+v4 decision), so this is a documented limitation rather than a quick fix.
+**Fix:** record the decision in DECISIONS before Phase 9: add `min_delta` / `min_epochs` to `TrainingConfig` and the
+paper-defaults file under a new `training_defaults_sha256`, or state in the Phase 9 plan that the noisy best-epoch rule is
+retained on purpose.
 
 ## Info
 
-### IN-01: `prepare_features` real-cohort check does not enforce `--min-patches 50`, the preflight and docs do
+### IN-01: `ModelCardLine` asserts "not yet evaluated" without data, and a trained model without a card is still predictable
 
-**File:** `experiments/prepare_features.py:604-610,654-655`
-**Issue:** `_assert_patch_definition` compares only the `PATCH_DEFINITION` fields (it has no `min_patches`), while the
-preflight FAILs unless `--min-patches 50`, and the argparse default is 1. A real run started without
-`--min-patches 50` is accepted, records `patch_config.min_patches = 1` in the pinned registry and lets a 1-patch slide
-count as `ok`.
-**Fix:** put `min_patches: 50` into `PATCH_DEFINITION` (or a sibling constant) and assert it in
-`_assert_patch_definition`.
+**File:** `src/frontend/src/features/analysis/AnalysisPanel.tsx:399-402`, `src/backend/app/services/analysis_service.py:295-336`
+**Issue:** `heldOut` is "not yet evaluated" for every status other than `"evaluated"`, including `null`/absent; a card
+always supplies the status today (the validator guarantees it), but the fallback claims something the data does not say.
+`submit_prediction` still does not require a valid card, so a hand-copied trained checkpoint predicts and shows
+calibrated confidence under the "No model card" line.
+**Fix:** render `n/a` for a null status; optionally refuse `submit_prediction` for a non-synthetic model whose
+`load_model_card` is `None`.
 
-### IN-02: `adopt_num_workers` iterates `base_rows` twice
+### IN-02: Carried-forward small items (unchanged since the last review)
 
-**File:** `src/ai/wsi_ai/datasets/cohort_batch.py:504,518`
-**Issue:** The parameter is typed `Iterable`; `base = [r for r in base_rows ...]` consumes a generator and the `roles`
-comprehension at line 518 then sees nothing. Today the only caller passes a list.
-**Fix:** `base_rows = list(base_rows)` at the top of the function.
+**File:** `experiments/prepare_features.py:196,604-610,654` (`--min-patches` default 1, not asserted),
+`src/ai/wsi_ai/datasets/cohort_batch.py:504,518` (generator input consumed twice), `src/ai/wsi_ai/datasets/cohort_batch.py:683`
+(sidecar written after the registry, so a crash between them wedges later calls), `src/ai/wsi_ai/evaluation/bias.py:301`
+(`assert` for a data invariant; `_typed` does not catch `OverflowError`), `src/ai/wsi_ai/evaluation/metrics.py:96-101`
+(unreachable `else` branch), `src/ai/wsi_ai/privacy.py:94` (no `tif|tiff` file-name rule), `experiments/run_cv.py:576,614`
+(`_AMENDMENT_MISMATCH` substring matching picks the exit code of `--record-pilot-g`; `--record-refit-rule` already uses
+`ProtocolError.kind`).
+**Fix:** as in the previous review: assert `min_patches == 50` for real runs, `base_rows = list(base_rows)`, rewrite a
+missing sidecar in the "same pins" branch, raise instead of `assert`, add `tiff?` to `PATH_LIKE`, give the pilot-G
+`ProtocolError` a `kind`.
 
-### IN-03: `train_mil.py` duplicates `cv_common` helpers
+### IN-03: The halted v2 refit run is still a `completed` run directory
 
-**File:** `experiments/train_mil.py:118-124,150-174,192-224`
-**Issue:** `CliError`, `_lease_settings`, `_encoder_entries` and `_headline` are near copies of
-`cv_common.CliError/lease_settings/encoder_entries` and `runner._headline`; the three `CliError` classes already
-differ in signature (`prepare_features`, `freeze_cv_split`, `cv_common`). Drift between copies of the exit-code
-logic is a standing risk.
-**Fix:** move the shared pieces into one module (`cv_common` or a new `cli_common`) and import them.
+**File:** `experiments/runs/20261016-1203_refit_v0_1d848a6d/run_manifest.json` (data, not code)
+**Issue:** The 07-22 refit that early-stopped on the plateau has `status: completed`, `test_ids_absent: true` and no
+`refit_guard` / `refit_rule`. The registration gate refuses it (`_refit_rule_problems`, `_guard_problems`), but only by
+the absence of keys, and the directory is a plausible target for a future `--refit-run` typo.
+**Fix:** keep it as evidence but add a committed note (or a `superseded_by` field written by a small CLI) so the status
+alone cannot be mistaken for "registrable".
 
-### IN-04: Fragile string matching to choose the exit code in `--record-pilot-g`
+### IN-04: `load_inference_result` and the status endpoint still trust stored results (carried IN-07)
 
-**File:** `experiments/run_cv.py:548,584-586`
-**Issue:** `_AMENDMENT_MISMATCH` substrings (`"changed"`, `"amendment"`, ...) decide exit 3 versus 2 from the free-text
-`ProtocolError` messages; rewording a message silently changes the exit code.
-**Fix:** give `ProtocolError` a `kind` (`"state"` / `"integrity"`) set by the raiser.
-
-### IN-05: Dead code and unchecked parse errors in the evaluation helpers
-
-**File:** `src/ai/wsi_ai/evaluation/metrics.py:96-101`, `src/ai/wsi_ai/evaluation/bias.py:67-72,301`
-**Issue:** `classification_metrics` re-checks `np.isfinite(y_prob).all()` after it already raised on non-finite input,
-so the `else` branch (`brier, nll = None`) is unreachable; `bias._typed` catches `ValueError` but
-`int(float("inf"))` raises `OverflowError`; `bias._folds` uses a bare `assert` for a data invariant (stripped
-under `-O`); `site_probe` reports `n_excluded_without_site` as `len(metadata) - len(ids)`, which also counts slides
-dropped for a missing feature or patient key.
-**Fix:** drop the dead branch, catch `(ValueError, OverflowError)`, raise `ValueError` instead of `assert`, and count
-the three exclusion reasons separately.
-
-### IN-06: Registration and extraction-registry write ordering leaves recoverable-only failure states
-
-**File:** `experiments/register_model.py:229-243`, `src/ai/wsi_ai/datasets/cohort_batch.py:667-683`
-**Issue:** `shutil.copytree(args.checkpoint, tmp)` runs before the `try`, so a partial copy leaves a hidden
-`.<model_id>.tmp-*` directory in the registry; `write_cohort_extractions` writes the registry, then its sidecar -
-if the process dies between them, every later call hits the "existing pins equal" branch, returns the existing
-sha and never writes the sidecar, so `load_registry` fails with "no .sha256 sidecar" until the file is deleted by hand.
-**Fix:** move `copytree` inside the `try`; in the "same pins" branch rewrite a missing/mismatching sidecar.
-
-### IN-07: `load_inference_result` and the status endpoint are not robust to malformed stored results
-
-**File:** `src/ai/wsi_ai/inference/results.py:101-105`, `src/backend/app/services/analysis_service.py:381-383`
-**Issue:** `json.loads(...)` may return a non-dict (`.get` -> `AttributeError`), and `analysis_status` builds
-`InferenceResult(**_result_fields(r))` for up to ten stored results with no guard, so one hand-edited or truncated
-`result.json` that still says `"status": "completed"` turns the whole one-second status poll into HTTP 500.
-**Fix:** `isinstance(result, dict)` in the loader; wrap the per-result construction in `try/except ValidationError`
-and skip (and log a count of) invalid results.
-
-### IN-08: Privacy scanner has no `.tif`/`.tiff` file-name rule although those are supported slide formats
-
-**File:** `src/ai/wsi_ai/privacy.py:94`, `experiments/tests/test_privacy_spikelib_parity.py:73-79`
-**Issue:** `PATH_LIKE`'s file-name alternative lists `svs|csv|h5|pt|safetensors`; `x.tif`/`x.tiff` pass
-`scan_committed_json`, while `cohort_batch._FILE_NAME` (error redaction) does include `tiff?`. The parity test
-records this as a known spikelib-only difference, so it is accepted, but the registry profile of a synthetic or
-non-TCGA cohort can then carry a slide file name. The same test module computes `socket.gethostname()` and
-`getpass.getuser()` at import time; `getuser()` raises in a container without a passwd entry, turning that into a
-collection error.
-**Fix:** add `tiff?` (additively, Phase 13 hashes the file) and guard the host/user lookups with `try/except` in the test.
-
-### IN-09: Provenance records `git_dirty` but nothing acts on it
-
-**File:** `src/ai/wsi_ai/evaluation/run_manifest.py:106-121`, `src/ai/wsi_ai/models/model_card.py:257-260`,
-`experiments/cv_common.py:795-800`
-**Issue:** `check_preregistration` demands that protocol, config and shared-hparams are git-clean, not the source
-tree; a refit made with uncommitted `wsi_ai` changes registers a checkpoint that "Phase 16 will test" whose card
-shows `git_dirty: true` only as data.
-**Fix:** for real cohorts refuse (or require a note) when `git_state()["dirty"]` is true for tracked source paths
-(`git status --porcelain -- src experiments`), ignoring `.planning/`.
+**File:** `src/ai/wsi_ai/inference/results.py:101-105`, `src/backend/app/services/analysis_service.py:321,382-383`
+**Issue:** `json.loads(...)` may return a non-dict (`.get` raises `AttributeError`), and `InferenceResult(**_result_fields(r))`
+for up to ten stored results has no guard, so one truncated or hand-edited `result.json` that still says
+`"status": "completed"` turns the one-second status poll into HTTP 500.
+**Fix:** `isinstance(result, dict)` in the loader; wrap the per-result construction in `try/except ValidationError` and
+skip (log a count of) invalid results.
 
 ---
 
 ## Review coverage
 
-- **Read in full:** all Priority 1 files except `api.ts` (only the Phase 7 diff, `modelConfidence` and the new
-  `ModelInfo`/`InferenceResult` fields); Priority 2 configs and `tcga_resnet_pilot.json`.
-- **Also read for context:** `training/trainer.py`, `models/model_registry.py`, `runtime/device.py`,
-  `runtime/gpu_session.py`, parts of `models/checkpoint.py`, `evaluation/test_lock.py`.
-- **Light pass only:** all Priority 3 tests/fixtures (conftests, privacy parity, `test_phase7_real_tcga.py`, skip/sleep
-  greps) and Priority 4 docs (identifier/absolute-path grep returned nothing; exit-code tables are consistent with the
-  CLIs except for the CPU-fallback statement in WR-03).
-- **Not verified:** that any individual test actually asserts the behaviours above; no test was run.
+- **Read in full:** `refit_model.py`, `register_model.py`, `cv_common.py`, `run_cv.py`, `refit_rule.py`, `protocol.py`,
+  `runner.py`, `trainer.py`, `model_card.py`, `analysis_service.py`, `schemas/analysis.py`, `AnalysisPanel.tsx`,
+  `analyze_cv.py` (from the analysis section on), the `api.ts` diff since 95079cd, `results.format_confidence_percent`
+  and the calibration parts of `pipeline.py` / `predictor.py` / `cv_analysis.py`.
+- **Executed (read-only, `-p no:cacheprovider`):** `src/ai` tests for refit rule, model card, protocol, template and
+  final weights; `experiments/tests/test_refit_register.py` and `test_run_cv.py` (75 passed); `--collect-only` counts for
+  `src/ai`, backend and experiments, which match AGENTS.md.
+- **Real artefacts read (counts and metric values only):** the registered V0 `model_card.json`, the v3 refit and halted
+  v2 refit manifests and `report.json`, the CV run manifest.
+- **Checked by targeted grep only:** `slide_registry.py`, `cohort_batch.py`, `bias.py`, `metrics.py`, `privacy.py`,
+  `prepare_features.py` (carried items); `freeze_cv_split.py`, `train_mil.py`, `download.py`, `cv_freeze.py`,
+  `run_manifest.py` (except `git_state` / `update_run_manifest`), `bias.py`, the other test modules, fixtures, conftests
+  and docs received no per-line review. Docs were checked for the suite counts and the registered-V0 numbers (0.739,
+  0.624-0.855, E = 39, T = 1.2048), which agree with the artefacts.
+- **Not verified:** that every individual test asserts the behaviour its name claims; no frontend or backend suite was run.
 
 ---
 
-_Reviewed: 2026-10-16_
+_Reviewed: 2026-10-17_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
