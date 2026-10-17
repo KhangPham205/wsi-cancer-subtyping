@@ -578,6 +578,7 @@ keep their numbers, and D-37 is new.
     - It is generic by config, so Phase 9 can reuse it for V1–V5.
     - It follows the D-06 lease order: one Phase 5 `gpu_session(purpose="refit")` for the invocation, held in `ctx.lease`.
   - It trains on the Phase 5 refit split (`split.refit.train`, i.e. `refit.train_slide_ids`) from the same single `make_cv_split` call, and early-stops on `refit.inner_val_slide_ids`. Phase 7 builds no refit split of its own.
+  - **Amendment 2026-10 (ADR-38, protocol v3; additions only).** Early stopping on the refit inner-validation split and the best-epoch weights are superseded for the refit by the v3 rule: fixed E = the lower median of the CV-unit best epochs (E = 39 for V0), constant shared lr, final weights through `TrainingConfig.restore_best=False`, the inner-validation split only evaluated for the chance-level guard, exit 9 when the guard refuses. The lr source and the split of this decision are unchanged. See ADR-38.
   - It uses the protocol-v2 lr (asserted equal to the CV run's and the shared-hparams file's) and T from `<cv-run>/calibration/temperature.json`.
   - It writes `{run_manifest.json, config.yaml, report.json (metrics.test {status: "locked"}), checkpoint/<model_id>/}` into the run dir. The default run dir is `experiments/runs/<stamp>_refit-v0_<sha8>/`. Exit codes follow the D-05 table.
   - Default id: `tcga_nsclc_v0_abmil_resnet50trunc_v1`.
@@ -590,6 +591,7 @@ keep their numbers, and D-37 is new.
   - `calibration = {method: "temperature", temperature, fitted_on: "pooled_oof_logits", n_predictions, repeats: 3, log_t_bounds, source_run_id, after_crossfit{brier, ece_em5, nll}, note}`. These are the 09 D-10 key names.
   - `training.cv = {cv_run_id, cv_split_sha256, test_set_sha256, eval_protocol_sha256, grouping: "site", n_folds: 5, n_repeats: 3, label: "model-selection estimate", summary{roc_auc, balanced_accuracy, accuracy, brier: {mean, sd, ci95, ci_method}}, lr_selection{pilot_run_id, learning_rate}}`. `cv_split_sha256` is provenance; `test_set_sha256` is the lock key Phase 16 checks (R-41).
   - `training.refit = {train_n, inner_val_n, best_epoch, stopped_early, seed}`.
+  - **Amendment 2026-10 (ADR-38, protocol v3; additions only).** `training.refit` additionally records the v3 rule keys exactly as built (07-28): `rule`, `epochs`, `epochs_from`, `median`, `weights`, `lr_scheduler`, `early_stopping`, `inner_val_role`, `epochs_source`, next to `train_n`, `inner_val_n`, `seed`; `best_epoch` is the kept final epoch and `stopped_early` is false. See ADR-38.
 - **D-30:** **`model_card.json` (`model-card/1.0`).**
   - Torch-free module `src/ai/wsi_ai/models/model_card.py`:
     - `build_model_card(contract, *, cv_summary, calibration, bias, cv_manifest, refit_manifest, task, shortcut_note=None) -> dict`;
@@ -1271,6 +1273,7 @@ keep their numbers, and D-37 is new.
   - **XR-03 (runner):**
     - `test_cv_context_is_training_context_and_model_config_aliases_overrides`, `test_run_cv_unit_goes_through_phase5_run_training`, `test_run_cv_unit_uses_caller_lease_never_acquires` and `test_run_cv_holds_one_lease_per_invocation` are green;
     - `git diff` for 07-02/07-03 touches neither `training/{trainer,bag_dataset}.py` nor `runtime/{paths,gpu_lease}.py`.
+    - **Amendment 2026-10 (ADR-38, protocol v3; additions only).** The one recorded exception is 07-24's `TrainingConfig.restore_best` opt-in (default `True`) in `training/trainer.py`; 07-23 Task 1 checked it on the trainer.py diff since the phase base (7 hunks, +12/-2 lines). `bag_dataset.py`, `runtime/paths.py` and `runtime/gpu_lease.py` stay untouched. See ADR-38.
   - **XR-09 (committed JSON):** `test_pilot_benchmark_json_public` (`assert_committed_json_clean`, rows `pilot_01..pilot_10`, key tree = `PHASE7_PILOT`) and `test_prepare_report_registry_profile_…` are green, and the 07-01 verify command on the committed file passes.
   - **XR-11 (confidence format):**
     - `test_confidence_format.py::*` is green;
