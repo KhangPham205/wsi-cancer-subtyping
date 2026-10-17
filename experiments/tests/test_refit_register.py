@@ -839,7 +839,15 @@ def test_register_dry_run_writes_nothing(tmp_path, capsys):
     )
     assert code == 0, err
     written = json.loads((registry / payload["model_id"] / "model_card.json").read_text(encoding="utf-8"))
-    assert written == payload["card"]
+    # the only registration-time field is model.created_at (one-second resolution); compare everything else
+    import copy
+
+    stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+    dry_card, real_card = copy.deepcopy(payload["card"]), copy.deepcopy(written)
+    dry_stamp, real_stamp = dry_card["model"].pop("created_at"), real_card["model"].pop("created_at")
+    assert stamp.fullmatch(dry_stamp) and stamp.fullmatch(real_stamp)
+    assert real_stamp >= dry_stamp  # real registration ran after the dry run (ISO UTC sorts lexically)
+    assert real_card == dry_card
 
 
 def test_register_dry_run_still_refuses(tmp_path, capsys):
