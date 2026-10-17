@@ -360,7 +360,12 @@ def test_fp16_matches_fp32_on_real_cmu1_patches(cmu1_manifest, gpu_lease_free):
                 full = encoder.encode_batch(pre)
                 reduced = encoder.encode_batch(pre, dtype)
                 cosines.append(torch.nn.functional.cosine_similarity(full, reduced, dim=1).cpu())
-            assert float(torch.cat(cosines).min()) >= 0.999, encoder_id
+            all_cosines = torch.cat(cosines)
+            print(
+                f"[precision] {encoder_id} {spec.auto_precision or 'fp16'}-vs-fp32 rows={all_cosines.numel()} "
+                f"min_cos={float(all_cosines.min()):.6f} mean_cos={float(all_cosines.mean()):.6f}"
+            )
+            assert float(all_cosines.min()) >= 0.999, encoder_id
         finally:
             del encoder
             torch.cuda.empty_cache()

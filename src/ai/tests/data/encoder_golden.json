@@ -1,0 +1,50 @@
+{
+  "convnextv2_tiny_in22k_imagenet": {
+    "recipe": "torch.Generator().manual_seed(1234); torch.randint(0, 256, (2, 3, 256, 256), dtype=uint8); preprocess_uint8_batch (DUAL_PATH_PREPROCESSING); CPU fp32 forward",
+    "row0_first8": [
+      0.2660698890686035,
+      -0.36055317521095276,
+      0.6835609674453735,
+      -0.35138025879859924,
+      -0.297823429107666,
+      -0.19403524696826935,
+      -0.47251826524734497,
+      -1.1152805089950562
+    ],
+    "row_l2": [
+      16.581073760986328,
+      16.946130752563477
+    ],
+    "row_sum": [
+      -19.817779541015625,
+      -19.54217529296875
+    ],
+    "timm_version": "1.0.30",
+    "torch_version": "2.14.0+cu130",
+    "weights_sha256": "6652fd90fc9c23977659e58515778e16fbbcd43f0b01fc693089cebe6d64c2a9"
+  },
+  "swin_tiny_in22k_imagenet": {
+    "recipe": "torch.Generator().manual_seed(1234); torch.randint(0, 256, (2, 3, 256, 256), dtype=uint8); preprocess_uint8_batch (DUAL_PATH_PREPROCESSING); CPU fp32 forward",
+    "row0_first8": [
+      -0.059346720576286316,
+      -0.3941200375556946,
+      0.13239595293998718,
+      0.13037486374378204,
+      0.30184584856033325,
+      -0.08660604804754257,
+      1.228689432144165,
+      -0.013895602896809578
+    ],
+    "row_l2": [
+      7.254754066467285,
+      7.1195969581604
+    ],
+    "row_sum": [
+      -11.953814506530762,
+      -11.736268997192383
+    ],
+    "timm_version": "1.0.30",
+    "torch_version": "2.14.0+cu130",
+    "weights_sha256": "ccf222293c0b68831517657388e1adbb58094d6cf7c65938abd37f7bf782aa1f"
+  }
+}
