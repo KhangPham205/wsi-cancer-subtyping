@@ -23,14 +23,14 @@ encoder, or model code here.
 | `configs/tcga_nsclc_v0_cv.yaml` | V0 cross-validation config (the split file and its sha pin, the training recipe; no learning rate) |
 | `configs/tcga_nsclc_shared_hparams.yaml` | Written by `run_cv.py --record-pilot-g`: the shared learning rate derived from protocol v2 |
 | `datasets/tcga_nsclc/` | TCGA-NSCLC cohort CLIs: `build_selection.py` (freeze, frame, draw, verify), `probe_headers.py`, `download.py` (fetch, status, prune), `qc_slides.py` (run, add-failure, finalize); runbook: [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) |
-| `prepare_features.py` | Batch preparation (Phase 7): Phase 2 manifests + Phase 3 feature caches for every labeled slide, a coded report row per slide, `--preflight`, `--pilot`, `--worker-trial-of`, `--extractions-out` |
+| `prepare_features.py` | Batch preparation (Phase 7): Phase 2 manifests + Phase 3 feature caches for every labeled slide, a coded report row per slide, `--preflight`, `--pilot`, `--worker-trial-of`, `--extractions-out`; Phase 8 adds repeatable `--encoder-id`, `--extractions-in`, `--split-file`, `--verify-only` / `--features-out`, `--min-free-gb` (see [Phase 8 multi-encoder features](#phase-8-multi-encoder-features)) |
 | `freeze_cv_split.py` | Freeze the site-preserved 5x3 CV split once (`cv_split_v1.json`), `--verify` byte comparison |
 | `run_cv.py` | V0 cross-validation, pilot G (`--pilot-g`, `--record-pilot-g`), the protocol v3 refit rule (`--record-refit-rule`), `--preflight`, `--check-protocol`, `--resume` |
 | `analyze_cv.py` | Idempotent CPU-only analysis of a completed CV run (summary, calibration, bias files, `REPORT.md`) |
 | `refit_model.py` | Refit V0 on the whole development set under the protocol v3 rule (fixed E epochs, final weights, chance-level guard; exit 9 when the guard refuses) and write the calibrated checkpoint |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
 | `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card; `--dry-run` runs every check and prints the card without writing anything |
-| `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, and the RUN-01 live check (`gpu_lease_live_check.py`) |
+| `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, the Phase 8 multi-encoder benchmark (`benchmark_feature_extraction.py --multi` / `--auto-select 40x`; commands in `docs/DEV_GUIDE.md` section Benchmarks) and the RUN-01 live check (`gpu_lease_live_check.py`) |
 | `benchmarks/*.json` | Spike results (`spike-result/1.0`) and the real 10-slide preparation measurement (`tcga_resnet_pilot.json`, `bench-tcga-prepare/1.0`, role labels `pilot_01` to `pilot_10` only), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
 | `spikes/` | Phase 4 feasibility spikes and the torch-free `spikelib.py` (see `spikes/README.md`) |
 | `runs/` | Run outputs (git-ignored) |
@@ -262,6 +262,100 @@ access, and a temperature at its fitting bound.
 
 After registering, restart the backend so its registry lists the model; `GET /api/models` then shows the model card
 summary (honesty level, CV estimate, "Held-out test: not yet evaluated").
+
+## Phase 8 multi-encoder features
+
+Phase 8 caches two more frozen encoders, ConvNeXtV2-T (`convnextv2_tiny_in22k_imagenet`, CC-BY-NC-4.0) and Swin-T
+(`swin_tiny_in22k_imagenet`, MIT), next to ResNet-50 (`resnet50_trunc_imagenet`) for every cohort slide, on the same pinned
+Phase 7 patch grid. Each slide is read once for all encoders; the ResNet-50 caches are reused unchanged (cache hits), so only
+the two new encoders are computed. The result is evidence about coverage and speed, never about classification: no feature is
+evaluated here. The decision is ADR-39 in `docs/DECISIONS.md`; the measurements are in `docs/phase8-report.md`.
+
+Same ground rules as the V0 runbook above (main checkout only, one GPU job at a time, `WSI_*` paths absolute, relative
+command-line paths resolve against the repository root), plus these preconditions: the three encoders are `available`
+(`python -m wsi_ai.features.weights status --dest data/models/encoders`, the ConvNeXtV2-T licence acceptance recorded; see
+`docs/DEV_GUIDE.md`), `cohort_extractions_v1.json` and `cv_split_v1.json` exist with matching `.sha256` sidecars, the TCGA 40x
+benchmark has been run (it fixes `--num-workers`, see `docs/DEV_GUIDE.md` section Benchmarks), the laptop is on AC power in the
+`performance` profile, and at least 20 GB of disk is free under the processed directory (the default of `--min-free-gb`;
+about 9.8 GB were written for the 150-slide cohort).
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"; cd "$REPO"
+
+# 5a. Extract the two new encoders for the whole cohort under one GPU lease (ResNet-50 is a cache hit).
+#     --num-workers is the value the benchmark's worker rule chose (4 for the real cohort, else 2). The patch flags must
+#     repeat the Phase 7 values exactly: a difference exits 3 (extractions_drift) before any slide is read.
+"$PY" experiments/prepare_features.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --data-dir data/raw --processed-dir data/processed --weights-dir data/models/encoders \
+  --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
+  --target-mpp 0.5 --mpp-tolerance 0.05 --output-size 256 --min-tissue-fraction 0.1 --max-patches 100000 --min-patches 50 \
+  --partition all --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+  --device cuda --precision auto --batch-size 32 --num-workers 4 --gpu-lease on \
+  --report experiments/runs/features_tcga_nsclc_v1/prepare_report.json
+
+# 5b. Verify N/N coverage: a separate command (no lease, no device, no torch). It writes the cohort registry and failures.json.
+"$PY" experiments/prepare_features.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --data-dir data/raw --processed-dir data/processed --weights-dir data/models/encoders \
+  --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet --encoder-id swin_tiny_in22k_imagenet \
+  --partition all --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+  --verify-only --features-out data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json \
+  --report experiments/runs/features_tcga_nsclc_v1/verify_report.json
+```
+
+A smoke run first is cheap: command 5a with `--limit 2` and a throw-away `--report` directory, then 5b against a throw-away
+`--features-out`; 5b is expected to exit 6 with exactly the two smoke slides ok and the rest missing. To resume an
+interrupted or partly failed 5a, rerun the identical command: encoders whose cache already exists are skipped.
+
+**New and extended flags** (`prepare_features.py`):
+
+| Flag | Meaning |
+|------|---------|
+| `--encoder-id ID` | Repeatable. Every encoder is loaded once inside the single GPU session and each slide is read once for all of them. The default is `resnet50_trunc_imagenet`; the first one given is part 0 of the report rows. A duplicate or unknown id exits 2 |
+| `--extractions-in PATH` | The Phase 7 `cohort_extractions_v1.json`: extract on its pinned grid, read-only (a manifest directory is never written). A sidecar or schema mismatch exits 3; it cannot be combined with `--extractions-out`, `--pilot`, `--worker-trial-of` or `--benchmark-out` |
+| `--split-file PATH` | The frozen `cv_split_v1.json`: verified against its sidecar and the dataset, and its sha256 recorded |
+| `--verify-only` | Separate, torch-free coverage check of `--extractions-in` against the caches. Needs `--features-out` and `--extractions-in`; takes no lease (`--gpu-lease on` exits 2), and needs no patch flags, `--device` or `--num-workers`; it refuses `--pilot`, `--worker-trial-of`, `--benchmark-out` and `--extractions-out` (exit 2). Exit 0 only when every slide has every encoder, aligned; otherwise exit 6 |
+| `--features-out PATH` | With `--verify-only` only (otherwise exit 2): write `cohort_features_v1.json` (`cohort-features/1.0`) and its `.sha256` sidecar, even when coverage is incomplete. `failures.json` is written next to `--report` (or next to `--features-out`) and is empty when coverage is complete |
+| `--min-free-gb N` | Refuse to start (exit 2) when less than N GB is free under the processed directory; default 20. It applies to every non-preflight, non-verify run, including Phase 7 style runs |
+
+`--extractions-out` (Phase 7) still pins one feature id per slide, so it accepts a single `--encoder-id` only.
+
+**Benchmark flags** (`benchmarks/benchmark_feature_extraction.py`; full commands, the lock rule, the headroom and the memory
+fields are in `docs/DEV_GUIDE.md` section Benchmarks): `--multi` (read-once multi-encoder benchmark of one explicit
+`--slide` + `--manifest`), `--auto-select 40x` (implies `--multi`; picks a development 40x JPEG slide and the required
+strict 40x J2K slide; needs `--task-config`, `--extractions-in`, `--split-file`, `--qc-csv`), `--manifests-root` and
+`--data-dir` (read-only roots for `--auto-select`; defaults from `wsi_ai.runtime.paths`), `--encoder-id` (repeatable),
+`--num-workers-list` (`2,4` for `--auto-select`), `--thermal-minutes` / `--thermal-interval-s`, `--precision-rows`,
+`--batch-sizes`, `--read-workers`, `--expect-feature-id ENC=<id>`, `--compare-cache DIR`.
+
+**Outputs.**
+
+| Output | Where | Committed? |
+|--------|-------|------------|
+| Feature caches of the new encoders | the processed directory (`data/processed`) | no (git-ignored) |
+| Prepare report, verify report, `failures.json` | `experiments/runs/features_tcga_nsclc_v1/` | no (git-ignored; slide ids only inside) |
+| `cohort_features_v1.json` + `.sha256` | `data/splits/tcga_nsclc_luad_lusc/` | no (git-ignored; the Phase 9 pairing input) |
+| Benchmark id sidecars | `experiments/runs/phase8_benchmarks/phase8_bench_ids_<role>.json` | no (git-ignored) |
+| `phase8_multi_encoder_cmu1.json`, `phase8_multi_encoder_tcga40x.json` | `experiments/benchmarks/` | yes (role labels and aggregates only; guarded by `tests/test_benchmark_json_hygiene.py`) |
+
+**Closure rule.** The cohort run is complete only when command 5b exits 0: `cohort_features_v1.json` reports
+`n_ok == n_slides` (N of N, development and test slides) and `failures.json` is an empty list. Failures during the run
+(`gpu_busy`, a transient out-of-memory, low disk) are resolved by rerunning and are listed with their resolution in
+`docs/phase8-report.md`; a failure that survives reruns keeps the cohort run blocked and goes to the user (the cohort is never
+skipped silently). Test-institution features are extracted label-free: nothing is trained, evaluated or predicted on them.
+
+**Exit codes for the Phase 8 additions** (the one shared table in `docs/DEV_GUIDE.md`):
+
+| Code | `prepare_features.py` | `benchmark_feature_extraction.py` |
+|------|-----------------------|-----------------------------------|
+| 0 | ok (`--verify-only`: N of N) | ok |
+| 1 | at least one slide failed (rows carry an `error_code`, for example `manifest_missing`, `manifest_mismatch`, `cuda_out_of_memory`); a rerun resumes | not used |
+| 2 | usage, configuration or missing precondition (duplicate `--encoder-id`, `--gpu-lease off` without `--device cpu`, `--gpu-lease on` with `--verify-only`, `--verify-only` without `--features-out`, free disk below `--min-free-gb`, an absent registry, split or QC file, a relative `WSI_*` value) | usage, configuration or precondition, no development candidate (BLOCKED), a refused synthetic measurement, `--device auto` resolving to the CPU |
+| 3 | integrity: an `--extractions-in` or `--split-file` sidecar or schema mismatch, `extractions_drift`, an identifier or privacy finding in a Phase 8 output (nothing written) | integrity: sidecar or manifest mismatch, `feature_id_mismatch`, a privacy finding (nothing written) |
+| 4 | **Phase 7's existing identifier-leak paths keep exit 4 unchanged** (`run_dir_scan`, `benchmark_leak`, `report_leak`, `extractions_leak`); no Phase 8 addition uses 4 | never |
+| 5 | `gpu_busy`: lease timeout, Ollama unload failure or too little free VRAM; no encoder loaded, no CPU fallback | `gpu_busy`, same rule |
+| 6 | missing or misaligned features: `--verify-only` with `n_ok < n_slides` (the registry is still written) | missing features: the registry row's manifest directory or ResNet-50 cache is absent |
 
 ## `train_mil.py` configuration keys and flags (Phase 5)
 

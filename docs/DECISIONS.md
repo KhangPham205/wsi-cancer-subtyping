@@ -1479,6 +1479,125 @@ recorded exception).
 
 ---
 
+## ADR-39: Dual-path frozen encoders: IN-22k matched ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction
+
+**Status:** Accepted (Phase 8; implements ENC-01 to ENC-05; ADR-25 stays reserved for Phase 14; a conditional precision
+or Nano ADR, which would have been ADR-40, was not needed)
+
+**Context:** Milestone v1.0 re-implements the two frozen ImageNet branches of the AGDPF-Net paper (a ConvNeXtV2 CNN branch
+and a Swin Transformer branch, each pooled to a vector) on WSI patches, next to the ResNet-50 baseline of V0. Phase 9 fuses
+the two 768-d per-patch embeddings, so all three encoders must be cached on one shared patch grid for the whole
+TCGA-NSCLC cohort (150 slides, 1,534,322 patches) on a 4 GiB laptop GPU, offline, without changing the identity of any
+existing ResNet-50 cache, and with the ConvNeXtV2 CC-BY-NC licence consented to explicitly. The paper names neither the
+model sizes nor the pretraining tags; that it used the Tiny size is UNVERIFIED. Nothing in this decision evaluates a
+feature: it fixes what is extracted and how, never how well it classifies.
+
+**Decision:**
+
+- **Pins and licences (D-02).** Two encoders are appended to the registry after `resnet50_trunc_imagenet`, both 768-d,
+  `library="timm"`, `encoder_version` 1.0.0, weights read from `model.safetensors`:
+  `convnextv2_tiny_in22k_imagenet` = `convnextv2_tiny.fcmae_ft_in22k_in1k` at Hugging Face revision `b1dd4623`, sha256
+  prefix `6652fd90fc9c`, 114,561,694 bytes, **CC-BY-NC-4.0**, pooling `gap_prelogits`; `swin_tiny_in22k_imagenet` =
+  `swin_tiny_patch4_window7_224.ms_in22k_ft_in1k` at revision `d80a6aa3`, sha256 prefix `ccf222293c0b`, 114,286,722 bytes,
+  **MIT**, pooling `gap` (final LayerNorm, then GAP). The full 64-hex digest is the pin (`weights_sha256_prefix` holds
+  all 64 characters), so a prefix check is an equality check. The ResNet-50 spec only gains descriptive fields.
+  Both encoders are frozen ImageNet engineering baselines, not pathology foundation models.
+- **Metadata-only specs, unchanged identities (D-05, D-07).** The new `EncoderSpec` and `PreprocessingConfig` fields are
+  appended with defaults and never hashed into a cache identity; `FeatureCacheIdentity`, `FEATURE_ALGORITHM_VERSION` and the
+  format version are unchanged. The ResNet-50 preprocessing fingerprint (`527fffca099d25b1`) and therefore every existing
+  ResNet-50 feature identity are byte-stable; the two new encoders share the fingerprint `9762f2843cec838d`
+  (resize 224, bicubic, antialias, torch backend, ImageNet mean and standard deviation). A timm or torch upgrade that breaks
+  the committed numbers-only golden embeddings requires an `encoder_version` bump, which changes the identity on purpose.
+- **Offline timm builder (D-11).** `wsi_ai.features.timm_backbones` is imported lazily by `load_encoder` only. It sets
+  `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1` before importing timm, builds the model through
+  `pretrained_cfg_overlay={"file": ...}` (a strict load of the 1000-class checkpoint, safetensors, no pickle), calls
+  `reset_classifier(0)` and returns `forward_head(forward_features(x), pre_logits=True)`, 768-d. Nothing but the weights CLI
+  touches the network, and the loader never downloads.
+- **Checksum-only verification plus a sha-bound licence record (D-14, D-15).** `weights download` and `weights accept` verify
+  the pinned checksum and size independently of the licence; a spec that needs acceptance is `available` only while
+  `<weights dir>/<encoder_id>/LICENSE_ACCEPTED.json` exists with a `weights_sha256` equal to the installed file's digest. The
+  record is git-ignored. A missing or wrong consent flag exits 2 before any network access. The consent comes from the
+  user's own message (recorded in plan 08-01: "non-commercial use only", 2026-10-17); an agent never infers it.
+- **One device-side preprocessing (D-08, D-09).** `preprocess_uint8_batch` runs on the batch's device in fp32, outside
+  autocast: uint8 to float, resize 256 to 224 (bicubic, antialias, clamp to [0, 1]), ImageNet normalisation. There is no
+  centre crop (the whole field of view is kept, at an effective 0.571 um/px), no stain normalisation and no augmentation,
+  and one Phase 2 manifest serves every encoder. The double resample (Phase 2 Lanczos, then bicubic) and the missing
+  re-quantisation to uint8 are accepted. ResNet-50 keeps its native 256 px input.
+- **Precision rule and outcome (D-18).** Default `auto` is fp16 autocast on CUDA; an encoder falls back to bf16 and then
+  fp32 only if its minimum per-patch fp16-versus-fp32 cosine on at least 256 real patches is below 0.999. Measured outcome
+  (REAL-VERIFIED, `docs/phase8-report.md`, "Precision decision"): the minimum cosine is 0.999905 or higher for all three
+  encoders on CMU-1 and TCGA rows, so `auto_precision` stays `None` (fp16) for both new encoders and no precision ADR
+  was needed. The Phase 4 spike had measured bf16 at 0.9953 (ConvNeXtV2-T) and 0.9983 (Swin-T), both below the gate.
+  Precision stays runtime-only (ADR-19) and is recorded per encoder in the cache runtime block.
+- **Read-once multi-encoder extraction with finalize-then-publish (D-21, D-22).** `extract_features_multi` reads each
+  uint8 batch once, moves it to the device once, preprocesses once per distinct fingerprint and runs every missing encoder
+  on it, with per-encoder statistics and the per-encoder out-of-memory split. `FeatureCacheWriter.commit` is split into
+  `finalize` (all rows written, file closed, manifest written into the temporary directory) and `publish` (atomic
+  directory publish, lock release, re-verification). Every writer is finalized before any is published, and an error
+  anywhere aborts all of them. A process that dies between two publishes leaves complete, independently valid caches that a
+  rerun cache-hits. Progress is in patch units (`loading_encoder` once, then `feature_extraction`).
+- **Composite job dedup.** One API job covers the encoders that are still missing; the job is stored under the
+  `+`-joined key of its missing parts, and an encoder whose cache already exists is returned in the submit response but
+  is not recomputed. The legacy single `encoder_id` request keeps working unchanged.
+- **Committed role-labelled benchmarks with git-ignored id sidecars (D-41).** `experiments/benchmarks/phase8_multi_encoder_cmu1.json`
+  and `..._tcga40x.json` carry role labels, aggregates and `artifact_ref` inputs only; the slide, extraction and feature
+  identifiers live in git-ignored sidecars written first, whose sha256 the committed file cites. A privacy finding writes
+  nothing and exits 3. The 06 D-56 shape fixture was edited in the same commit as the benchmark writer (session ruling, the
+  checker was not weakened).
+- **The J2K benchmark is required (session ruling A2).** A 40x J2K development slide is measured next to the JPEG-preferring
+  40x slide and never relaxed to JPEG, because J2K reading is the binding bottleneck for 81 of the 150 cohort slides.
+- **D-43 worker rule with swap at most 0 (F-05).** The overnight cohort run uses 4 DataLoader workers only if the dual
+  configuration's `read_wait_share` at 2 workers is above 0.10 and the 4-worker dual configuration kept
+  `system_mem_available_min_mib` at least 1024, `process_tree_peak_pss_mib` at most 3584 and `swap_used_delta_mib` at most 0
+  (a negative delta, swap released, passes); the main-process RSS plays no part. Measured outcome: 4 workers (read wait 0.084
+  JPEG, 0.515 J2K; PSS 1889.7 and 2007.8 MiB; projection 3.23 h); the measured cohort run took 3.08 h with 150 slides ok and 0
+  failed. The whole-system swap counter rose by 8.4 MiB during that run (cause unattributed, UNVERIFIED), which is recorded as
+  an observation, not hidden.
+- **Exit codes per the one shared table (D-50, session ruling A1 and the F-02 scoping).** Every Phase 8 CLI addition uses
+  the shared table: 0 ok, 1 a batch item failed, 2 usage, configuration or missing precondition (also a refused synthetic
+  benchmark and `--device auto` resolving to the CPU), 3 integrity or an identifier or privacy finding in a Phase 8 output,
+  5 `gpu_busy` (never a CPU run), 6 missing or misaligned features. **No Phase 8 addition exits 4, 7, 8 or 75, and Phase 7's
+  existing identifier-leak paths in `prepare_features.py` keep exit 4 unchanged.** The five new failure codes live in a
+  separate tuple and route to fix-and-rerun, never to cohort replacement (F-03).
+- **Cohort closure rule (D-43).** The cohort registry is complete only at N of N over every Phase 7 registry slide, development
+  and test, with an empty `failures.json`; a surviving failure keeps ENC-05 blocked and goes to the user. Test-slide features
+  were extracted label-free.
+
+**Consequences:**
+
+- The CC-BY-NC-4.0 restriction propagates to every checkpoint trained on ConvNeXtV2-T features (the dual-path variants V1 and
+  V3 to V5 of Phase 9). It is shown in the encoder spec, `/api/encoders`, the AnalysisPanel badge, and is to be carried into
+  the model card and the PDF report. Swin-T (MIT) and ResNet-50 (BSD-3-Clause) carry no restriction.
+- V0 (ResNet-50, 256 px native) versus V1 to V4 (224 px, resized at 0.571 um/px) differs in input resolution as well as in
+  encoder. This is a documented confound between V0 and the dual-path variants, not one within V1 to V4.
+- The 150-slide dual-path caches add 9.79 GB (4.56 GiB per new encoder, MEASURED); the 3.08 h run held the GPU lease
+  throughout. Every feature of the cohort is label-free, so Phase 9 can pair them without re-extraction.
+- Phase 9 removes the API predict guard that refuses multi-encoder models today (plan 09-02) and reads the N/N cohort registry
+  (plan 09-03).
+- The benchmarks measured one slide per role and one pass per configuration; run-to-run variance was not measured, and the
+  thermal loop covered the 2-worker dual configuration on one JPEG slide (drift 1.54 %, software power cap only).
+- No classification or feature-quality claim exists for the new encoders after this phase; whether they help is a Phase 9
+  question answered by a pre-registered evaluation.
+
+**Alternatives considered:**
+
+- *ConvNeXtV2-Nano (640-d, about 1.6 times faster):* not registered. The projected 3.23 h and the measured 3.08 h are far below
+  the 8 h threshold at which a multi-night split or Nano would have been considered, and Nano would change V1 to 640-d.
+- *Swin average-pool 2x2 (3,072-d):* not registered; optional for Phase 9. A flattened Swin map (37,632-d) was rejected
+  (about 113 GB in fp16 for the cohort, E; a 9.6 M-parameter first layer; orientation-sensitive).
+- *timm's default Swin tag (`ms_in1k`):* not used; the IN-22k pair keeps the two branches matched. A switch would be a one-line spec change.
+- *A stdlib streaming downloader:* not used; the pinned `torch.hub` download followed the Hugging Face redirect in the
+  Phase 4 spike (recorded in its result file), so the contingency stayed unused.
+- *CPU (PIL) resize in the DataLoader workers, or one extraction pass per encoder:* not chosen. The loader returns raw
+  uint8 patches so that one device-side resize serves both new encoders and every patch is read once for all of them.
+- *bf16 for either encoder:* rejected by the 0.999 gate in the Phase 4 spike; fp16 passes in every real-patch measurement.
+
+**Revisit if:** the paper's model size or pretraining tags turn out to differ from Tiny and IN-22k, a timm or torch upgrade
+breaks the golden embeddings, the ConvNeXtV2 licence terms change, a pathology foundation model replaces either branch, the
+cohort grows beyond what one overnight run covers, or an fp16 parity measurement ever falls below 0.999.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

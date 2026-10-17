@@ -210,6 +210,10 @@ Codes 5 and 6 never fall back to the CPU: a busy GPU is `gpu_busy`, and features
 their pin are `missing_features`, never recomputed silently and never trained on a CPU instead. Code 5 is
 distinct from 6 in every CLI (XR-12). Phase 16's earlier 75 and its "5 = missing features" are retired.
 
+Phase 8 scope of row 4: the new Phase 8 writers (`--features-out`, the `--verify-only` report, `failures.json`, the
+benchmark JSON and its sidecars) exit **3** on an identifier or privacy finding and write nothing; no Phase 8 addition exits
+4, 7, 8 or 75. The existing Phase 7 identifier-leak paths in `prepare_features.py` keep exit 4 unchanged.
+
 **Dev-slide rule (D-04).** Until Phase 16 no script and no app check makes a prediction on a test-institution slide of
 the TCGA-NSCLC cohort. A real-data check of the app path uses the first development slide of the pinned extraction
 registry; the held-out lock (`access_count` 0) is read, never incremented, before Phase 16.
@@ -347,6 +351,88 @@ Measurement window rules (D-20):
   evaluation claims.
 
 ## Benchmarks
+
+### Phase 8 multi-encoder benchmark (CMU-1 and TCGA 40x)
+
+Run from the repository root, in the main checkout only (the real data under `data/` is git-ignored and absent from a
+worktree), with the shared venv:
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"; cd "$REPO"
+
+# CMU-1: every encoder reads the slide once per pass (the production extract_features_multi path)
+"$PY" experiments/benchmarks/benchmark_feature_extraction.py \
+  --slide data/raw/CMU-1.svs --manifest data/processed/<slide_id>/<extraction_id> \
+  --weights-dir data/models/encoders --multi --device cuda --gpu-lease on \
+  --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet \
+  --encoder-id swin_tiny_in22k_imagenet \
+  --output experiments/benchmarks/phase8_multi_encoder_cmu1.json
+
+# TCGA 40x: picks one development 40x JPEG slide and the required development 40x J2K slide (strict, never relaxed to
+# JPEG), measures 2 and 4 workers on both, runs the 30-minute thermal loop on the JPEG slide and fills cohort_projection
+"$PY" experiments/benchmarks/benchmark_feature_extraction.py \
+  --auto-select 40x --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+  --qc-csv data/raw/tcga_nsclc/qc/slides_qc.csv --multi --num-workers-list 2,4 \
+  --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet \
+  --encoder-id swin_tiny_in22k_imagenet --device cuda --gpu-lease on --thermal-minutes 30 \
+  --output experiments/benchmarks/phase8_multi_encoder_tcga40x.json
+```
+
+`data/processed/<slide_id>/<extraction_id>` is the Phase 2 manifest directory of the CMU-1 slide. Optional CMU-1 flags: `--expect-feature-id ENC=<feature id>` (repeatable; asserts that an
+encoder's identity is unchanged, a difference exits 3) and `--compare-cache DIR` (a processed directory holding an existing
+ResNet-50 cache to compare cosines with). `--auto-select` implies `--multi`, needs `--task-config`, `--extractions-in`,
+`--split-file` and `--qc-csv`, and needs `--num-workers-list` to contain both 2 and 4 (the D-43 worker rule reads both).
+Test-institution slides are never benchmarked. The committed JSON holds role labels and aggregates only
+(`cmu1`, `tcga_40x_bench_a`, `tcga_j2k_bench_b`); the internal ids go to git-ignored sidecars under
+`experiments/runs/phase8_benchmarks/`, and a privacy finding writes nothing. The measured results and their reading are in
+`docs/phase8-report.md`.
+
+**The GPU lock is always `gpu_lock_path()`** (`$WSI_JOBS_DIR/gpu.lock`, otherwise `<repo>/data/jobs/gpu.lock`). There is no
+`--jobs-dir` flag and no lock path in any config, so the lock is identical from any working directory: a benchmark started
+from `src/backend` and a cohort run started from the repository root exclude each other. Order: lease, unload Ollama
+models, check free VRAM, only then device resolution and encoder loads.
+
+**VRAM headroom.** The check requires the 2 GiB default (`--min-free-vram-gib`, default 2.0) plus a 512 MiB CUDA-context
+reserve, so about 2.5 GiB of free VRAM is needed before the run starts. A busy or too-small GPU exits 5 (`gpu_busy`) with
+no encoder loaded, and the benchmark never falls back to the CPU: `--device auto` resolving to the CPU exits 2
+(`cpu_fallback_refused`); pass `--device cpu` to benchmark the CPU on purpose. The benchmark's `--gpu-lease` default is `on` (the other GPU CLIs default
+to `auto`), and `off` is accepted only with `--device cpu`.
+
+**Memory fields, by what they measure.** Each `read_throughput[]` and `configs[]` entry carries two kinds of memory value:
+
+| Field | Covers |
+|-------|--------|
+| `main_process_peak_rss_mib` (and `process_peak_rss_bytes` in the extractor runtime and prepare-report rows) | the main process only; it misses the DataLoader workers entirely and plays no part in the worker rule |
+| `memory.process_tree_peak_pss_mib` | the main process plus all descendants (the workers), proportional set size, summed from `/proc/<pid>/smaps_rollup`; the figure the worker-rule limit of 3584 MiB applies to |
+| `memory.process_tree_peak_rss_mib` | the same process tree, resident set size; shared pages are counted once per process, so it is an upper bound and is not comparable with the PSS limit |
+| `memory.system_mem_available_min_mib` | whole system, the minimum of `MemAvailable` (limit: at least 1024) |
+| `memory.swap_used_delta_mib` | whole system, `SwapTotal - SwapFree` at the end minus at the start (limit: at most 0; a negative value passes); it is system-wide and not attributed to the process |
+| `memory.gpu_used_peak_mib`, `memory.sampler_interval_s` | whole-GPU sampled peak and the sampling period |
+
+The `memory` values come from `wsi_ai.runtime.memory.ProcessTreeMemorySampler` (a background thread sampling `/proc` every
+0.5 s; every field is `None` off Linux). The worker rule of the cohort run (`--num-workers 4` only if the dual
+configuration's `read_wait_share` at 2 workers is above 0.10 and the 4-worker dual configuration kept all three memory
+limits; otherwise 2) is computed from the committed TCGA file.
+
+Benchmark exit codes (the shared table above; the benchmark never uses 1, 4, 7 or 8):
+
+| Code | Meaning |
+|------|---------|
+| 0 | ok |
+| 2 | usage, configuration or precondition: both or neither slide mode, `--slide` without `--manifest`, a missing QC table, extraction registry or split (it names the producing plan), no development candidate (`BLOCKED`), a refused synthetic measurement in `experiments/benchmarks/`, `--device auto` resolving to the CPU |
+| 3 | integrity: a `.sha256` sidecar mismatch, a manifest of another slide or extraction, `--expect-feature-id` differs (`feature_id_mismatch`), an identifier or privacy finding in an output (nothing written) |
+| 5 | `gpu_busy`: lease timeout, Ollama unload failure or too little free VRAM (never a CPU run) |
+| 6 | missing features: the registry row's manifest directory or ResNet-50 cache is absent |
+
+Measurement hygiene: be present, keep the laptop on AC power in the `performance` power profile (the thermal block records
+both), and run no other GPU consumer, test suite or build during the window (serialized sessions, as for the spikes).
+
+### Legacy single-encoder benchmark (Phase 3)
+
+The original single-encoder report (no `--multi`), kept for reference; it writes into `perf_results/` and is not a Phase 8
+artefact:
 
 ```bash
 cd src/backend
