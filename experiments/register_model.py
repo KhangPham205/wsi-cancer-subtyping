@@ -20,10 +20,22 @@ A trained checkpoint needs BOTH ``--cv-run`` and ``--refit-run`` (inside the exp
 ROC-AUC strictly above 0.95 looks too good to be true: it needs ``--shortcut-review-note`` (stored in the card).
 Runs recorded as SYNTHETIC-TESTED can only be registered with ``--allow-synthetic`` (tests only).
 
-Exit codes: 0 registered, 2 a synthetic checkpoint or synthetic-cohort runs without ``--allow-synthetic`` / a run
-directory outside the runs dir / a bad path setting, 3 the target exists, 7 a trained checkpoint without both
-runs, an invalid card (errors listed; includes a weights-sha mismatch, a fold checkpoint, a run that does not
-belong to the checkpoint), 8 shortcut review required. Neither 4, 5 nor 6 is ever used here.
+Registration is one-way, so every check runs first and nothing is written until all of them pass. A checkpoint is
+refused (exit 7, every problem listed) when its refit run has no guard verdict (``refit_guard``), a verdict that is not
+a pass, or one that the refit's ``report.json`` metrics do not reproduce under the recorded thresholds (and, for a
+TRAINED-ON-REAL run, thresholds other than the canonical protocol v3 guard); when the CV or the refit manifest records
+a held-out test access (``test_access_count`` or ``test_lock.access_count_after`` not 0); when a trained contract's
+refit is not the protocol v3 rule (fixed epochs, final weights) or the temperature is at its fitting bound.
+
+``--dry-run`` runs every check, builds and validates the card and prints ``{dry_run, model_id,
+weights_sha256_prefix, target_exists, card}`` as JSON on stdout; it writes nothing (no registry directory, no
+temporary copy) and refuses with the same exit codes.
+
+Exit codes: 0 registered (or a dry run passed), 2 a synthetic checkpoint or synthetic-cohort runs without
+``--allow-synthetic`` / a run directory outside the runs dir / a bad path setting, 3 the target exists, 7 a trained
+checkpoint without both runs, an invalid card or an unregistrable refit (errors listed; includes a weights-sha
+mismatch, a fold checkpoint, a run that does not belong to the checkpoint, the guard, held-out accounting, v3 rule
+and at-bound refusals above), 8 shortcut review required. Neither 4, 5 nor 6 is ever used here.
 """
 
 from __future__ import annotations
@@ -37,6 +49,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from wsi_ai.evaluation.refit_rule import (
+    REFIT_RULE_FIXED_EPOCHS,
+    WEIGHTS_FINAL_EPOCH,
+    RefitRuleError,
+    canonical_refit_block,
+    evaluate_refit_guard,
+)
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
     CheckpointContract,
@@ -61,6 +80,7 @@ EXIT_INVALID = 7
 EXIT_SHORTCUT = 8
 SHORTCUT_AUC = 0.95  # a CV mean ROC-AUC strictly above this needs a written review note (D-22)
 TRAINED_HONESTY = "TRAINED-ON-REAL"
+PROTOCOL_V3 = 3  # the refit rule version a registrable checkpoint was made under (ADR-38)
 
 
 class RegisterError(Exception):
@@ -86,6 +106,75 @@ def _fold_problems(contract: CheckpointContract) -> list[str]:
 
 def _missing_runs(args: argparse.Namespace) -> list[str]:
     return [flag for flag, value in (("--cv-run", args.cv_run), ("--refit-run", args.refit_run)) if value is None]
+
+
+def _is_zero(value: Any) -> bool:
+    """True only for the integer 0 (a bool, a float or a missing value is not a verified zero)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value == 0
+
+
+def _access_problems(name: str, manifest: dict[str, Any]) -> list[str]:
+    """CR-01 / D-03(f): 'Held-out test: not yet evaluated' is only written for a run with zero recorded accesses."""
+    lock = manifest.get("test_lock")
+    after = lock.get("access_count_after") if isinstance(lock, dict) else None
+    problems: list[str] = []
+    for label, value in (("test_access_count", manifest.get("test_access_count")), ("test_lock.access_count_after", after)):
+        if not _is_zero(value):
+            problems.append(
+                f"the {name} run recorded a held-out test access ({label} {value!r}); "
+                "a model with a touched held-out set is never registered."
+            )
+    return problems
+
+
+def _refit_rule_problems(contract: CheckpointContract, refit_manifest: dict[str, Any]) -> list[str]:
+    """GAP-1: only a refit made under the protocol v3 rule (fixed epochs, final weights) is registrable."""
+    training = contract.training if isinstance(contract.training, dict) else {}
+    refit = training.get("refit") if isinstance(training.get("refit"), dict) else {}
+    rule = refit_manifest.get("refit_rule")
+    version = rule.get("protocol_version") if isinstance(rule, dict) else None
+    if (
+        refit.get("rule") == REFIT_RULE_FIXED_EPOCHS
+        and refit.get("weights") == WEIGHTS_FINAL_EPOCH
+        and isinstance(version, int) and not isinstance(version, bool) and version == PROTOCOL_V3
+    ):
+        return []
+    return ["the refit predates the protocol v3 refit rule (ADR-38) and cannot be registered."]
+
+
+def _guard_problems(
+    contract: CheckpointContract, refit_manifest: dict[str, Any], refit_dir: Path
+) -> list[str]:
+    """GAP-2: the refit's guard verdict must be a pass that the recorded metrics reproduce under the recorded thresholds
+    (canonical ones for a TRAINED-ON-REAL run)."""
+    import cv_common
+
+    guard = refit_manifest.get("refit_guard")
+    if not isinstance(guard, dict):
+        return ["the refit run has no guard verdict (refit_guard); an unjudged refit is never registered."]
+    problems: list[str] = []
+    if guard.get("passed") is not True:
+        problems.append(f"the refit's chance-level guard did not pass (failed: {guard.get('failed')!r}).")
+    thresholds = guard.get("thresholds")
+    if refit_manifest.get("honesty_level") == TRAINED_HONESTY and thresholds != canonical_refit_block()["guard"]:
+        problems.append("the refit's guard thresholds are not the canonical protocol v3 guard.")
+    try:
+        metrics = cv_common.read_json_file(refit_dir / "report.json", "the refit report.json").get("metrics")
+        if not isinstance(metrics, dict):
+            raise RefitRuleError("the refit report.json has no metrics")
+        recomputed = evaluate_refit_guard(
+            metrics.get("train") or {}, metrics.get("inner_val") or {}, thresholds if isinstance(thresholds, dict) else {},
+            num_classes=len(contract.class_names),
+        )
+    except (cv_common.CliError, RefitRuleError) as exc:
+        problems.append(f"the refit's guard verdict could not be recomputed: {exc}")
+    else:
+        if recomputed["passed"] != guard.get("passed") or recomputed["failed"] != guard.get("failed"):
+            problems.append(
+                "the refit's recorded guard verdict does not match the verdict recomputed from its report.json "
+                "metrics and recorded thresholds."
+            )
+    return problems
 
 
 def _load_runs(args: argparse.Namespace, contract: CheckpointContract) -> tuple[Any, dict[str, Any], list[str]]:
@@ -119,10 +208,16 @@ def _load_runs(args: argparse.Namespace, contract: CheckpointContract) -> tuple[
         problems.append("the refit run does not list this checkpoint (model_id and weights_sha256).")
     if refit_manifest.get("test_ids_absent") is not True:
         problems.append("the refit run was not verified free of test ids.")
+    for name, manifest in (("CV", cv_run.manifest), ("refit", refit_manifest)):
+        problems.extend(_access_problems(name, manifest))
+    problems.extend(_guard_problems(contract, refit_manifest, refit_dir))
     if not contract.is_synthetic:
+        problems.extend(_refit_rule_problems(contract, refit_manifest))
         training = contract.training if isinstance(contract.training, dict) else {}
         cv = training.get("cv") if isinstance(training.get("cv"), dict) else {}
         calibration = contract.calibration if isinstance(contract.calibration, dict) else {}
+        if calibration.get("at_bound") is not False:
+            problems.append("the temperature is at its fitting bound (calibration.at_bound is not false).")
         split = cv_run.manifest.get("split") if isinstance(cv_run.manifest.get("split"), dict) else {}
         if cv.get("cv_run_id") != cv_run.run_id or calibration.get("source_run_id") != cv_run.run_id:
             problems.append("the CV run is not the one this checkpoint was calibrated from (cv_run_id).")
