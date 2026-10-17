@@ -140,7 +140,9 @@ def test_no_barcode_uuid_filename_or_path_in_api_bodies(data_dir: Path, app, cli
             for needle in forbidden:
                 assert needle not in text, (template, response.status_code)
             if "json" in content_type:
-                assert scan_public_payload(response.json()) == [], (template, response.status_code)
+                # ``license_url`` (08-09, D-31) is the one intentional URL in a public body: the encoder licence terms.
+                assert scan_public_payload(response.json(), url_fields={"license_url"}) == [], (
+                    template, response.status_code)
             elif "xml" in content_type:
                 assert scan_public_payload({"xml": response.text}, url_fields={"xml"}) == [], template
             else:

@@ -119,6 +119,12 @@ class AnalysisService:
                 source=spec.source,
                 available=avail["available"],
                 unavailable_reason=avail["reason"],
+                library=spec.library,
+                license_id=spec.license_id,
+                license_url=spec.license_url,
+                license_requires_acceptance=spec.license_requires_acceptance,
+                license_accepted=avail.get("license_accepted"),
+                weights_size_bytes=spec.weights_size_bytes,
             ))
         return infos
 
@@ -137,6 +143,7 @@ class AnalysisService:
                 task_name=s.get("task_name"),
                 class_names=s.get("class_names", []),
                 encoder_id=s.get("encoder_id"),
+                encoder_ids=list(s.get("encoder_ids") or ([s["encoder_id"]] if s.get("encoder_id") else [])),
                 patch_extraction=s.get("patch_extraction"),
                 provenance=s.get("provenance"),
                 created_at=s.get("created_at"),
@@ -329,6 +336,10 @@ class AnalysisService:
             raise ModelUnavailableError(str(exc)) from exc
         except CheckpointError as exc:
             raise ModelUnavailableError(f"Model '{req.model_id}' has an invalid checkpoint: {exc}") from exc
+
+        # D-33: the pipeline would silently use part 0 of a multi-encoder contract; refuse before any job exists.
+        if len(contract.encoders or []) >= 2:
+            raise IncompatibleModelError("Multi-encoder inference is not available in this version.")
 
         problems = check_patch_compatibility(contract, manifest.extraction_config)
         if problems:

@@ -59,6 +59,13 @@ class EncoderInfo(BaseModel):
     source: str
     available: bool
     unavailable_reason: str | None = None
+    # Phase 8 (D-31): library and licence fields; all optional so older clients keep working.
+    library: str = "torchvision"
+    license_id: str | None = None
+    license_url: str | None = None
+    license_requires_acceptance: bool = False
+    license_accepted: bool | None = None
+    weights_size_bytes: int | None = None
 
 
 class ModelInfo(BaseModel):
@@ -71,6 +78,7 @@ class ModelInfo(BaseModel):
     task_name: str | None = None
     class_names: list[str] = Field(default_factory=list)
     encoder_id: str | None = None
+    encoder_ids: list[str] = Field(default_factory=list)
     patch_extraction: dict[str, Any] | None = None
     provenance: str | None = None
     created_at: str | None = None
