@@ -81,7 +81,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - (d) The config `training` block, minus `learning_rate` and `device`, equals `train_paper_defaults.yaml` and the Phase 7 `tcga_nsclc_v0_cv.yaml` training block (07 D-14). The device is a run-level override (D-29), not part of this equality.
   - (e) Feature coverage:
     - every **dev** slide has resnet, ConvNeXtV2 and Swin caches on its pinned `extraction_id`. The pin comes from `data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json` (07 D-09); its sha must equal its `.sha256` file and the split's `cohort_extractions_sha256`, and it must agree with the split's `extraction_ids`;
-    - Phase 8's coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` (schema `cohort-features/1.0`, 08 D-39; git-ignored, resolved through `wsi_ai.runtime.paths`) is N/N, lists every dev slide as `ok` on that same `extraction_id`, and its `cohort_extractions_sha256` equals the pin file's sha. (Earlier drafts called it `experiments/runs/features_tcga_nsclc_v1/coverage.json`; that path is not used.)
+    - Phase 8's coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` (schema `cohort-features/1.0`, 08 D-39; git-ignored, resolved through `wsi_ai.runtime.paths`) is N/N, lists every dev slide as `ok` on that same `extraction_id`, and its `cohort_extractions_sha256` equals the pin file's sha. (Earlier drafts named a different registry file under `experiments/runs/`; that path is not used.)
     - A pin-file sha disagreement is integrity (exit 3). A dev slide without a cache on its pinned extraction for a required encoder (`missing_features`), or with a registry status `missing`/`misaligned` or parts whose identities disagree (`misaligned_features`), exits **6** (D-45).
 
     **Gap rule.** Phase 9 requires N/N on the dev set. 08 D-39 already closes Phase 8 only at N/N with an empty `failures.json`; this rule covers a gap that appears afterwards (for example, a deleted or stale cache).
@@ -862,6 +862,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - D-07 (`resize_backend`), D-20/D-21 (`extract_features_multi`, fingerprint `9762f2843cec838d`);
   - D-26–D-28 (job spec, worker, error mapping), D-31 (`ModelInfo.encoder_ids`), D-33 (the two predict guards removed here);
   - D-38/D-39 (`--extractions-in`, `verify_cohort_features`, the N/N coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`); 08-01's `make_tiny_encoder` keywords.
+  - Phase 8 shipped the multi-encoder pieces this phase builds on: plan 08-02 (worker, API and guards), 08-07 (`extract_features_multi`) and 08-03 (N/N coverage of the cohort).
 - `.planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md` D-02, D-05/D-06 (`load_attention`, the single reader of D-17); `.planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md` D-05 (access-set members, consumes `frozen_set.json`), D-07 (locks under the same `test_set_sha256` that `frozen_set.json` carries).
 - Consumers:
   - `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` reads confidence through `model_confidence()` (R-30);
