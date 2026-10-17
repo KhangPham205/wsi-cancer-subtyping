@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-11-PLAN.md
-last_updated: "2026-10-17T06:19:56.394Z"
+stopped_at: Completed 08-12-PLAN.md
+last_updated: "2026-10-17T06:35:04.690Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 07e936d1a662e57cae74dbe94742fb7669ba6bc4
+state_head: 897f7414ae23a198e7a516dcde336926234159be
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 78
+  completed_plans: 79
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 4 of 18
+Plan: 5 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -134,6 +134,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P04 | 20 min | 3 tasks | 3 files |
 | Phase 08 P06 | 40 min | 2 tasks | 5 files |
 | Phase 08 P11 | 16 min | 3 tasks | 4 files |
+| Phase 08 P12 | 45 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -264,6 +265,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-06: JobStore.latest_containing uses exact '+'-token instr() with bound parameters and refuses '+'/'%' tokens; callers validate FEATURE_ID_PATTERN — D-32, T-08-06; no prefix collisions or SQL injection
 - [Phase 08]: 08-11: cohort registry slide status reports misaligned over missing when both occur; cache lookup is by exact expected feature_id — Misalignment is the stronger honesty claim and feature_id is a hash of the full identity
 - [Phase 08]: 08-11: select_benchmark_slide validates Phase 6 vocabulary on every joined qc row; J2K benchmark slide picked with allow_relax=False — Session decision 2: the J2K benchmark slide is required and must never fall back to JPEG
+- [Phase 08]: 08-12: cohort_parameters takes dual rates at the chosen worker count; split_across_nights uses the rounded projected_hours_dual (8.0 h does not split)
+- [Phase 08]: 08-12: write_benchmark_artifacts refuses (privacy_leak / synthetic_in_committed_dir / invalid_payload) before any write; sidecars written first, committed file last
 
 ### Pending Todos
 
@@ -309,9 +312,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-11-PLAN.md
+**Stopped at:** Completed 08-12-PLAN.md
 
-Last session: 2026-10-17T06:19:56.229Z
+Last session: 2026-10-17T06:35:04.546Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
