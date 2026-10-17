@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-10-PLAN.md
-last_updated: "2026-10-17T07:45:19.556Z"
+stopped_at: Completed 08-01-PLAN.md
+last_updated: "2026-10-17T07:52:35.505Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 4dea37be4d195aa780f809da7a586238bd8acb50
+state_head: d2de9573cb13e3b56ecfad0c3d1a14711d7ada12
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 83
+  completed_plans: 84
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 9 of 18
+Plan: 10 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -139,6 +139,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P05 | 15 min | 3 tasks | 6 files |
 | Phase 08 P07 | 9 min | 3 tasks | 2 files |
 | Phase 08 P10 | 10 min | 2 tasks | 3 files |
+| Phase 08 P01 | 12 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -275,6 +276,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-05: timm/safetensors pinned in [ml] only; timm imported lazily inside load_encoder's timm branch; one fp32 preprocess_uint8_batch path serves CPU previews, GPU extraction and tests — Keeps the API process torch/timm-free (D-10, D-11) and removes CPU/GPU preprocessing drift (D-08)
 - [Phase 08]: 08-07: extract_features_multi groups encoders by preprocessing fingerprint per batch (preprocess once, encode members, free), finalizes all writers before publishing in input order; MULTI_ENCODER_MIN_FREE_BYTES aliases gpu_lease.DEFAULT_MIN_FREE_BYTES (F-01) — Bounds peak GPU memory to one preprocessed batch and makes the multi publish all-or-nothing
 - [Phase 08]: 08-10: a required encoder the server does not list is treated as unavailable (never dropped) so panel gating cannot pass on a partial encoder set — Gating over the full required set (D-35)
+- [Phase 08]: 08-01: Q-C confirmed by user ('non-commercial use only', 2026-10-17); ConvNeXtV2 CC-BY-NC acceptance recorded sha-bound, git-ignored — Licence acceptance only after the user's own message (T-08-38)
+- [Phase 08]: 08-01 D-18: fp16 autocast kept for both dual-path encoders (min cosine 0.999968 ConvNeXtV2 / 0.999956 Swin on 256 real CMU-1 rows); no ADR — Real-patch parity >= 0.999; auto_precision stays None
 
 ### Pending Todos
 
@@ -320,9 +323,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-10-PLAN.md
+**Stopped at:** Completed 08-01-PLAN.md
 
-Last session: 2026-10-17T07:45:19.395Z
+Last session: 2026-10-17T07:52:35.358Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
