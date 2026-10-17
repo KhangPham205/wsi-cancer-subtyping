@@ -2,20 +2,20 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 07
-current_phase_name: Baseline MIL on real data (first real checkpoint)
-status: executing
-stopped_at: Completed 07-23-PLAN.md
-last_updated: "2026-10-17T03:26:26.701Z"
+current_phase: 08
+current_phase_name: Dual-path encoders & cohort features
+status: planning
+stopped_at: Phase 07 complete, ready to plan Phase 08
+last_updated: "2026-10-17T03:54:27.917Z"
 last_activity: 2026-10-17
-last_activity_desc: Phase 07 execution started
-state_head: d07c431a833aaffca4bd08b3a808d4a4d80ab871
+last_activity_desc: Phase 07 complete, transitioned to Phase 08
+state_head: ec425b72cda55dcac1c9313892fe5f2fd2525bac
 progress:
   total_phases: 15
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 75
   completed_plans: 75
-  percent: 20
+  percent: 27
 ---
 
 # Project State
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 32 of 32 (07-32 complete: V0 registered, real test 1 passed, app check CONFIRMED, summary 665105e; 07-23 remains: closes BAS-04 on the CONFIRMED Outcome block)
-Status: Ready to execute (07-23)
-Last activity: 2026-10-17 — 07-32 complete
+Phase: 08 — Dual-path encoders & cohort features
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-10-17 — Phase 07 complete, transitioned to Phase 08
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
@@ -44,7 +44,7 @@ Progress: [████████████████████] 43/43 e
 
 **Velocity:**
 
-- Total plans completed: 43 (Phase 04: 4, Phase 05: 17, Phase 06: 22)
+- Total plans completed: 75 (Phase 04: 4, Phase 05: 17, Phase 06: 22)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -55,6 +55,7 @@ Progress: [████████████████████] 43/43 e
 | 04 | 4 | - | - |
 | 05 | 17 | - | - |
 | 06 | 22 | - | - |
+| 07 | 32 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -293,7 +294,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-23-PLAN.md
+**Stopped at:** Phase 07 complete, ready to plan Phase 08
 
 Last session: 2026-10-17T03:26:26.580Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
