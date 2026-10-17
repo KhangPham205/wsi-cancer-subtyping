@@ -648,7 +648,7 @@ def test_benchmark_auto_select_tcga_payload_shape(cohort, capsys):
     assert j2k["slide"]["compression"] == "J2K"
     assert j2k["selection"] == {"rule": "D-42", "mag_class": "40x", "compression": "J2K",
                                 "compression_relaxed": False, "n_candidates": 3}
-    assert [r["num_workers"] for r in j2k["read_throughput"]] == [2, 4]
+    assert [r["num_workers"] for r in j2k["read_throughput"]] == [2, 2, 4, 4]  # a cold pass and a warm repeat each
     assert {(tuple(c["encoders"]), c["num_workers"]) for c in j2k["configs"]} >= {((CONVNEXT, SWIN), 2), ((CONVNEXT, SWIN), 4)}
     assert {(c["encoders"] == [CONVNEXT, SWIN], c["num_workers"]) for c in committed["configs"]} >= {(True, 2), (True, 4)}
 
@@ -799,10 +799,10 @@ def test_thermal_loop_with_the_real_clock_and_a_short_run():
         time.sleep(0.01)
         return 2, 0.001
 
-    result = bench.thermal_loop(step, minutes=0.01, interval_s=0.2, query=lambda: {}, power=lambda: {})
+    result = bench.thermal_loop(step, minutes=0.01, interval_s=0.2, query=dict, power=dict)
     assert len(result["samples"]) >= 2
     assert result["rate_first_5min"] is not None and result["drift_pct"] is not None
-    only = bench.thermal_loop(step, minutes=0.005, interval_s=30.0, query=lambda: {}, power=lambda: {})
+    only = bench.thermal_loop(step, minutes=0.005, interval_s=30.0, query=dict, power=dict)
     assert len(only["samples"]) == 1  # a run shorter than half an interval still records its single window
 
 

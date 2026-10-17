@@ -425,9 +425,71 @@ def query_thermal_sample() -> dict[str, Any]:
     return parse_thermal_sample(lines[0] if lines else "")
 
 
-def power_state() -> dict[str, Any]:
-    """``{ac_online, power_profile}`` of the host (filled in by the next commit of plan 08-15)."""
-    return {"ac_online": None, "power_profile": None}
+_POWER_SUPPLY_ROOT = Path("/sys/class/power_supply")
+_POWER_PROFILE = re.compile(r"^[a-z][a-z-]{0,31}$")
+
+
+def _ac_online(root: Path) -> bool | None:
+    """True when a mains supply reports ``online`` 1 (any supply with an ``online`` file when none is typed ``Mains``)."""
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return None
+    readings: list[tuple[str, bool]] = []
+    for entry in entries:
+        try:
+            online = (entry / "online").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if online not in ("0", "1"):
+            continue
+        try:
+            kind = (entry / "type").read_text(encoding="utf-8").strip()
+        except OSError:
+            kind = ""
+        readings.append((kind, online == "1"))
+    mains = [on for kind, on in readings if kind == "Mains"]
+    chosen = mains or [on for _, on in readings]
+    return any(chosen) if chosen else None
+
+
+def power_state(*, root: Path = _POWER_SUPPLY_ROOT) -> dict[str, Any]:
+    """``{ac_online, power_profile}``: ``/sys/class/power_supply/*/online`` and ``powerprofilesctl get`` (fixed argv).
+
+    Either value is ``None`` when its source is absent, fails or prints anything but a plain profile name; a
+    laptop that throttles on battery or in a power-saver profile is then visible next to the thermal samples.
+    """
+    profile = None
+    try:
+        proc = subprocess.run(["powerprofilesctl", "get"], capture_output=True, text=True, timeout=5, check=False)
+        text = proc.stdout.strip().splitlines()[0].strip() if proc.stdout.strip() else ""
+        profile = text if _POWER_PROFILE.fullmatch(text) else None
+    except (OSError, subprocess.SubprocessError, IndexError):
+        pass
+    return {"ac_online": _ac_online(root), "power_profile": profile}
+
+
+def drop_page_cache(path: Path | str) -> bool:
+    """Ask the kernel to drop the cached pages of one file (``posix_fadvise``); ``False`` when that is not possible.
+
+    Used before every *cold* measurement (Pitfall 5): the overnight cohort run reads slides cold from disk, a repeated
+    pass over one slide would not.  Only clean pages are dropped, no privilege needed.  The caller labels a
+    measurement ``cold: true`` only when this returned ``True``.
+    """
+    advise = getattr(os, "posix_fadvise", None)
+    if advise is None:
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        advise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except (OSError, AttributeError):
+        return False
+    finally:
+        os.close(fd)
+    return True
 
 
 def drift_pct(rate_first: float | None, rate_last: float | None) -> float | None:
@@ -907,10 +969,15 @@ def _loader_kwargs(batch_size: int, num_workers: int, pin_memory: bool) -> dict[
     return kw
 
 
-def measure_read_throughput(plan: SimpleNamespace, subset: int, num_workers: int, gpu_probe) -> dict[str, Any]:
-    """Raw uint8 read throughput of the first ``subset`` rows at one worker count, inside the D-49 sampler."""
+def measure_read_throughput(plan: SimpleNamespace, subset: int, num_workers: int, gpu_probe, *,
+                            cold: bool = False) -> dict[str, Any]:
+    """Raw uint8 read throughput of the first ``subset`` rows at one worker count, inside the D-49 sampler.
+
+    ``cold`` drops the slide's page cache first and labels the row ``cold: true`` only if that worked.
+    """
     count_rows = min(subset, plan.manifest.patch_count)
     ds = ManifestPatchDataset(plan.slide, plan.manifest, raw=True, indices=range(count_rows))
+    cold_label = drop_page_cache(plan.slide) if cold else False
     try:
         with ProcessTreeMemorySampler(SAMPLER_INTERVAL_S, gpu_probe=gpu_probe) as sampler:
             t0 = time.perf_counter()
@@ -920,8 +987,20 @@ def measure_read_throughput(plan: SimpleNamespace, subset: int, num_workers: int
         ds.close()
     return {
         "num_workers": num_workers, "patches": count, "seconds": round(seconds, 3),
-        "patches_per_second": _rate(count, seconds), "cold": False, "memory": sampler.summary(),
+        "patches_per_second": _rate(count, seconds), "cold": cold_label, "memory": sampler.summary(),
     }
+
+
+def measure_reads(view: SimpleNamespace, subset: int, workers_list, probe, *, cold_then_warm: bool) -> list[dict[str, Any]]:
+    """One read pass per worker count, or (TCGA mode) a cold pass followed by a warm repeat for each."""
+    rows = []
+    for workers in workers_list:
+        if cold_then_warm:
+            rows.append(measure_read_throughput(view, subset, workers, probe, cold=True))
+        rows.append(measure_read_throughput(view, subset, workers, probe))
+    for row in rows:
+        _log(json.dumps({k: row[k] for k in ("num_workers", "cold", "patches", "seconds", "patches_per_second")}))
+    return rows
 
 
 def config_groups(encoder_ids: list[str]) -> list[list[str]]:
@@ -971,12 +1050,13 @@ class _EncodePass:
 
 def measure_config(
     plan: SimpleNamespace, encoders: list[Any], *, batch_size: int, num_workers: int, subset: int,
-    args_device: str, gpu_probe,
+    args_device: str, gpu_probe, cold: bool = False,
 ) -> dict[str, Any]:
     """Time one raw-loader pass of ``subset`` rows for a group of encoders, exactly as the production pass does.
 
     Each batch is moved to the device once, preprocessed once per preprocessing fingerprint and encoded by every
-    encoder with its effective precision.  One warm-up batch is excluded from the timing.
+    encoder with its effective precision.  One warm-up batch is excluded from the timing.  ``cold`` drops the slide's
+    page cache after the warm-up batch and labels the entry ``cold: true`` only if that worked.
     """
     runner = _EncodePass(encoders, batch_size=batch_size, num_workers=num_workers, args_device=args_device)
     device, use_cuda = runner.device, runner.use_cuda
@@ -988,6 +1068,7 @@ def measure_config(
         if use_cuda:
             torch.cuda.synchronize(device)
             torch.cuda.reset_peak_memory_stats(device)
+        cold_label = drop_page_cache(plan.slide) if cold else False
         loader = DataLoader(ds, **_loader_kwargs(batch_size, num_workers, use_cuda))
         with ProcessTreeMemorySampler(SAMPLER_INTERVAL_S, gpu_probe=gpu_probe) as sampler:
             count = 0
@@ -1021,7 +1102,7 @@ def measure_config(
         "peak_gpu_memory_reserved_mib": round(torch.cuda.max_memory_reserved(device) / 2**20, 1) if use_cuda else None,
         "main_process_peak_rss_mib": main_process_peak_rss_mib(),
         "memory": sampler.summary(),
-        "cold": False,
+        "cold": cold_label,
     }
 
 
@@ -1146,13 +1227,12 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
     probe = gpu_memory_used_mib if resolved.is_cuda else None
     reference = check_identity_expectations(plan, by_id)  # fail fast, before minutes of measurement
 
+    tcga = plan.auto is not None
     _log("== raw patch read throughput")
-    read_rows = [measure_read_throughput(plan, args.subset, w, probe) for w in plan.read_workers]
-    for row in read_rows:
-        _log(json.dumps({k: row[k] for k in ("num_workers", "patches", "seconds", "patches_per_second")}))
+    read_rows = measure_reads(plan, args.subset, plan.read_workers, probe, cold_then_warm=tcga)
 
     _log("== read + encode configurations")
-    configs = measure_config_grid(plan, plan, args, by_id, plan.workers_list, probe)
+    configs = measure_config_grid(plan, plan, args, by_id, plan.workers_list, probe, cold=tcga)
 
     _log("== cold multi-encoder extraction and cache hit")
     temp = tempfile.TemporaryDirectory() if plan.processed_dir is None else None
@@ -1161,6 +1241,7 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
         run_cfg = FeatureExtractionConfig(batch_size=plan.batch_sizes[0], num_workers=plan.workers_list[0],
                                           device=args.device)
         version = slide_file_version(plan.slide)
+        drop_page_cache(plan.slide)  # the extraction is named and measured cold: its slide reads start from disk
         t0 = time.perf_counter()
         cold = extract_features_multi(
             slide_path=plan.slide, current_slide_version=version, manifest=plan.manifest, encoders=encoders,
@@ -1232,16 +1313,20 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
 
 def measure_config_grid(
     view: SimpleNamespace, plan: SimpleNamespace, args: argparse.Namespace, by_id: dict[str, Any],
-    workers_list: list[int] | tuple[int, ...], probe,
+    workers_list: list[int] | tuple[int, ...], probe, *, cold: bool = False,
 ) -> list[dict[str, Any]]:
-    """Every config group (singles, dual pair, full set) per batch size and worker count over ``view``'s slide."""
+    """Every config group (singles, dual pair, full set) per batch size and worker count over ``view``'s slide.
+
+    ``cold`` (TCGA mode) makes every entry a cold pass: the overnight cohort run reads cold, so the read-wait share the
+    D-43 worker rule looks at must not come from a warm page cache.
+    """
     configs = []
     for batch_size in plan.batch_sizes:
         for num_workers in workers_list:
             for group in config_groups(plan.encoder_ids):
                 entry = measure_config(
                     view, [by_id[eid] for eid in group], batch_size=batch_size, num_workers=num_workers,
-                    subset=args.subset, args_device=args.device, gpu_probe=probe,
+                    subset=args.subset, args_device=args.device, gpu_probe=probe, cold=cold,
                 )
                 configs.append(entry)
                 _log(json.dumps({k: entry[k] for k in ("encoders", "batch_size", "num_workers", "patches_per_second")}))
@@ -1256,13 +1341,11 @@ def measure_j2k(plan: SimpleNamespace, args: argparse.Namespace, by_id: dict[str
     """
     j2k = plan.auto.j2k
     view = SimpleNamespace(slide=j2k.slide, manifest=j2k.manifest)
-    read_rows = [measure_read_throughput(view, args.subset, workers, probe) for workers in RULE_WORKERS]
-    for row in read_rows:
-        _log(json.dumps({k: row[k] for k in ("num_workers", "patches", "seconds", "patches_per_second")}))
     return {
         "slide_role": J2K_ROLE, "patch_count": j2k.manifest.patch_count, "slide": j2k.slide_facts,
-        "selection": j2k.selection, "read_throughput": read_rows,
-        "configs": measure_config_grid(view, plan, args, by_id, RULE_WORKERS, probe),
+        "selection": j2k.selection,
+        "read_throughput": measure_reads(view, args.subset, RULE_WORKERS, probe, cold_then_warm=True),
+        "configs": measure_config_grid(view, plan, args, by_id, RULE_WORKERS, probe, cold=True),
     }
 
 
