@@ -161,3 +161,161 @@ def test_all_cached_returns_200_completed(client, slide_id, extraction_id, synth
     assert body["feature_id"] == fid_a and body["cache"]["feature_id"] == fid_a
     assert [cache["feature_id"] for cache in body["caches"]] == [fid_a, fid_b]
     assert client.app.state.job_service.list_jobs(slide_id) == []
+
+
+# --------------------------------------------------------------------------- catalogue and licences (D-31)
+LICENCE_FIELDS = (
+    "library", "license_id", "license_url", "license_requires_acceptance", "license_accepted", "weights_size_bytes",
+)
+
+
+def test_encoders_catalogue_lists_dual_specs_after_default(client):
+    encoders = client.get("/api/encoders").json()
+    assert [e["encoder_id"] for e in encoders] == [
+        "resnet50_trunc_imagenet", "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet",
+    ]
+    for entry in encoders:
+        assert set(LICENCE_FIELDS) <= set(entry), entry
+    resnet, convnext, swin = encoders
+    assert resnet["library"] == "torchvision" and resnet["license_requires_acceptance"] is False
+    assert convnext["library"] == "timm" and convnext["license_id"] == "cc-by-nc-4.0"
+    assert convnext["license_requires_acceptance"] is True
+    assert convnext["license_url"] and convnext["weights_size_bytes"] == 114561694
+    assert convnext["license_accepted"] is None and convnext["available"] is False  # nothing installed here
+    assert swin["license_id"] == "mit" and swin["license_requires_acceptance"] is False
+
+
+# --------------------------------------------------------------------------- request validation (D-29)
+@pytest.mark.parametrize("encoders", [
+    {"encoder_ids": ["synth_a", "synth_a"]},
+    {"encoder_ids": ["synth_a", "synth_b", "synth_c", "synth_d", "synth_e"]},
+    {"encoder_ids": []},
+    {"encoder_ids": ["Synth_A"]},
+    {"encoder_ids": ["synth/a"]},
+    {"encoder_ids": ["synth-a"]},
+    {"encoder_ids": ["_synth"]},
+    {"encoder_ids": ["a" * 65]},
+    {"encoder_ids": ["synth_a"], "encoder_id": "synth_a"},
+    {"encoder_ids": ["synth_a"], "encoder_id": "resnet50_trunc_imagenet"},
+])
+def test_encoder_ids_validation(client, slide_id, encoders):
+    body = {"extraction_id": "ext_" + "0" * 16, **encoders}
+    assert client.post(f"/api/slides/{slide_id}/features/extract", json=body).status_code == 422
+
+
+def test_first_failing_encoder_id_is_named(client, slide_id, extraction_id, synth_encoders, monkeypatch, settings):
+    a, b, *_ = synth_encoders
+    install_synthetic_encoder(monkeypatch, settings.resolved_encoder_weights_dir, "synth_missing", install_file=False)
+
+    unknown = extract(client, slide_id, extraction_id, encoder_ids=[a, "nope_encoder", "synth_missing"])
+    assert unknown.status_code == 422 and unknown.json()["error"]["code"] == "unknown_encoder"
+    assert "nope_encoder" in unknown.json()["error"]["detail"]
+
+    unavailable = extract(client, slide_id, extraction_id, encoder_ids=[a, "synth_missing", b])
+    assert unavailable.status_code == 409 and unavailable.json()["error"]["code"] == "encoder_unavailable"
+    assert "synth_missing" in unavailable.json()["error"]["detail"]
+    assert client.app.state.job_service.list_jobs(slide_id) == []  # nothing submitted on a failed validation
+
+
+def test_nc_encoder_without_acceptance_is_409_encoder_unavailable(
+    client, slide_id, extraction_id, monkeypatch, settings, tmp_path
+):
+    from wsi_ai.features.encoder_specs import build_license_record, encoder_weights_path, file_sha256, license_record_path
+
+    weights_dir = settings.resolved_encoder_weights_dir
+    spec = install_synthetic_encoder(
+        monkeypatch, weights_dir, "synth_nc", license_id="cc-by-nc-4.0",
+        license_requires_acceptance=True, license_url="https://example.invalid/licence",
+    )
+
+    for body in ({"encoder_ids": ["synth_nc"]}, {"encoder_id": "synth_nc"}):
+        resp = extract(client, slide_id, extraction_id, **body)
+        assert resp.status_code == 409, resp.text
+        error = resp.json()["error"]
+        assert error["code"] == "encoder_unavailable"
+        assert "synth_nc" in error["detail"] and "cc-by-nc-4.0" in error["detail"]
+        assert str(tmp_path) not in error["detail"]  # no filesystem path reaches the client
+    assert client.app.state.job_service.list_jobs(slide_id) == []
+
+    entry = next(e for e in client.get("/api/encoders").json() if e["encoder_id"] == "synth_nc")
+    assert entry["available"] is False and entry["license_accepted"] is False
+    assert entry["license_requires_acceptance"] is True and entry["license_id"] == "cc-by-nc-4.0"
+
+    # positive control: a sha-bound acceptance record makes the same request submit a job
+    record = build_license_record(
+        spec, file_sha256(encoder_weights_path(spec, weights_dir)), accepted_via="accept", accepted_at="2026-01-01T00:00:00Z"
+    )
+    import json
+
+    license_record_path(spec, weights_dir).write_text(json.dumps(record))
+    assert extract(client, slide_id, extraction_id, encoder_ids=["synth_nc"]).status_code == 202
+
+
+# --------------------------------------------------------------------------- models and the predict guard (D-31, D-33)
+def write_model(models_dir: Path, model_id: str, parts: list[dict], *, format_version: str = "1.1") -> None:
+    """Randomly initialised ABMIL whose contract lists ``parts`` (a SYNTHETIC fixture, never a result)."""
+    import torch
+    from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
+    from wsi_ai.models.abmil import ABMIL, ABMILConfig
+    from wsi_ai.models.checkpoint import CheckpointContract, save_checkpoint, software_versions
+
+    dim = sum(p["embedding_dim"] for p in parts)
+    cfg = ABMILConfig(in_dim=dim, num_classes=2, hidden_dim=16, attention_dim=8, dropout=0.25)
+    identity_keys = ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")
+    extra = {"encoders": parts} if format_version == "1.1" else {}
+    contract = CheckpointContract(
+        model_id=model_id, model_version="0.0.0-synthetic", architecture="abmil", model_config=cfg.to_dict(),
+        task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+              "label_mapping": {"synthetic_a": 0, "synthetic_b": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        embedding_dim=dim, encoder={k: parts[0][k] for k in identity_keys},
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": FEATURE_ALGORITHM, "version": FEATURE_ALGORITHM_VERSION},
+        training={"note": "randomly initialized synthetic fixture"}, software=software_versions(),
+        provenance="synthetic_test_fixture", format_version=format_version, **extra,
+    )
+    torch.manual_seed(0)
+    save_checkpoint(models_dir / model_id, contract, ABMIL(cfg))
+
+
+def model_part(role: str, dim: int, suffix: str) -> dict:
+    return {
+        "role": role, "encoder_id": f"synth_{suffix}", "encoder_version": "1.0.0",
+        "encoder_weights_sha256": f"synthetic-weights-{suffix}", "preprocessing_fingerprint": f"fp-{suffix}",
+        "embedding_dim": dim, "license": None,
+    }
+
+
+@pytest.fixture
+def synthetic_models_client(settings, wsi_path):
+    """A client whose registry also lists SYNTHETIC checkpoints (allow_synthetic_models), worker disabled."""
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+
+    with TestClient(create_app(settings.model_copy(update={"allow_synthetic_models": True}))) as c:
+        yield c
+
+
+def test_models_expose_encoder_ids(synthetic_models_client, settings):
+    write_model(settings.resolved_models_dir, "two_part", [model_part("part0", 16, "a"), model_part("part1", 8, "b")])
+    write_model(settings.resolved_models_dir, "one_part", [model_part("primary", 16, "a")], format_version="1.0")
+    by_id = {m["model_id"]: m for m in synthetic_models_client.get("/api/models").json()}
+    assert by_id["two_part"]["encoder_ids"] == ["synth_a", "synth_b"]
+    assert by_id["two_part"]["encoder_id"] == "synth_a"
+    assert by_id["one_part"]["encoder_ids"] == ["synth_a"]  # a 1.0 contract falls back to [encoder_id]
+
+
+def test_predict_refuses_multi_encoder_model(synthetic_models_client, settings):
+    c = synthetic_models_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    ext = c.post(
+        f"/api/slides/{sid}/patches/extract",
+        json={"extraction": {"resolution_mode": "native_level", "native_level": 0}, "roi": ROI_16},
+    ).json()["extraction_id"]
+    write_model(settings.resolved_models_dir, "two_part", [model_part("part0", 16, "a"), model_part("part1", 8, "b")])
+    resp = c.post(f"/api/slides/{sid}/predict", json={"extraction_id": ext, "model_id": "two_part"})
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "incompatible_model"
+    assert error["detail"] == "Multi-encoder inference is not available in this version."
+    assert c.app.state.job_service.list_jobs(sid) == []  # refused before any job row exists

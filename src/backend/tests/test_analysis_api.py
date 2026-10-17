@@ -459,13 +459,24 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
         from app.core.config import Settings
         from app.main import create_app
         s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
-                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=True)
+                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False)
         with TestClient(create_app(s)) as c:
             sid = c.get("/api/slides").json()[0]["slide_id"]
             for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
                 assert c.get(url).status_code == 200, url
+            # Multi-encoder extraction (D-34): any 2xx/4xx answer is fine, the point is the import set.
+            roi = {{"x": 0, "y": 0, "width": 1024, "height": 1024}}
+            saved = c.post(f"/api/slides/{{sid}}/patches/extract", json={{
+                "extraction": {{"resolution_mode": "native_level", "native_level": 0}}, "roi": roi}})
+            assert saved.status_code == 200, saved.text
+            posted = c.post(f"/api/slides/{{sid}}/features/extract", json={{
+                "extraction_id": saved.json()["extraction_id"],
+                "encoder_ids": ["resnet50_trunc_imagenet", "swin_tiny_in22k_imagenet"]}})
+            assert posted.status_code < 500, posted.text
         assert "torch" not in sys.modules, "torch was imported by the API process"
+        assert "torchvision" not in sys.modules, "torchvision was imported by the API process"
         assert "timm" not in sys.modules, "timm was imported by the API process"
+        assert "safetensors.torch" not in sys.modules, "safetensors.torch was imported by the API process"
         assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
         assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
         print("OK")
