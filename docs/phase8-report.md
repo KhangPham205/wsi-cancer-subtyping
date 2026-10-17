@@ -1,7 +1,8 @@
 # Phase 8 Report: dual-path encoders and cohort features
 
 > Language: English (D-44). Code, API and technical documentation: English.
-> Status: skeleton created by plan 08-02; the later sections are filled by plans 08-03 and 08-17.
+> Status: complete as of plan 08-17 (skeleton created by plan 08-02; cohort sections by plan 08-03; benchmarks, precision,
+> deviations, licence and artefact sections by plan 08-17).
 > Committed text carries counts, role labels and measured numbers only. It never carries slide, extraction,
 > feature, inference or job ids, slide file names, TCGA barcodes or data paths (R-43).
 
@@ -14,11 +15,238 @@
 | E | An estimate or a projection that no run has confirmed. Always named as such, and replaced by a measurement when one exists. |
 
 Role labels used instead of identifiers: `cmu1` is the single real CMU-1 development slide (4524 patches in its
-pinned extraction).
+pinned extraction); `tcga_40x_bench_a` is the 40x JPEG TCGA development slide used by the benchmark (12,591 patches);
+`tcga_j2k_bench_b` is the 40x J2K TCGA development slide used by the benchmark (8,516 patches).
+
+## Status summary
+
+| Level | Status |
+|-------|--------|
+| IMPLEMENTED | Two frozen IN-22k dual-path encoders (ConvNeXtV2-T, Swin-T, 768-d each) next to the ResNet-50 baseline, GPU 224 preprocessing, read-once multi-encoder extraction, composite job and API, licence-gated weights CLI, benchmark and cohort CLIs (tests and counts are recorded by plan 08-18, not repeated here) |
+| REAL-VERIFIED (R) | Real weights loaded offline (plan 08-01); one extraction job writing three caches from one patch read, through the worker and through the running backend on `cmu1` (plan 08-02); both benchmarks on the RTX 3050 laptop GPU (plan 08-16); features for all 150 cohort slides, dual path, N/N coverage verified torch-free (plan 08-03) |
+| MEASURED headline numbers | `cmu1` triple path 123.36 patches/s at 2 workers; TCGA 40x dual path at 4 workers 141.94 (JPEG) and 123.36 (J2K) patches/s; cohort run 150 ok / 0 failed in 3.08 h; 30-minute thermal drift 1.54 % (power cap only); new caches 9.79 GB |
+| Observations carried forward | System swap counter rose by 8.4 MiB during the cohort run (cause unattributed, UNVERIFIED); the QC finalisation file has no `.sha256` sidecar (not read by the extraction CLI); one slide per benchmark role and one pass per configuration |
+| NOT CLAIMED | **No classification performance and no feature-quality claim is made for any encoder in this phase.** No feature was evaluated, the cohort extraction is label-free (no label enters a feature), and no model was trained on the new features. Equal-or-better than ResNet-50 is not shown and not implied |
 
 ## Benchmarks
 
-_Filled by plans 08-16 and 08-17._
+Two committed, role-labelled benchmark files hold the measurements of this section (REAL-VERIFIED: real slides, real
+weights, the RTX 3050 laptop GPU, the production `extract_features_multi` path, no mocks):
+`experiments/benchmarks/phase8_multi_encoder_cmu1.json` (measured 2026-10-17T12:48:32Z) and
+`experiments/benchmarks/phase8_multi_encoder_tcga40x.json` (measured 2026-10-17T13:24:41Z), schema
+`phase8_multi_encoder_benchmark/1.0`. Every figure in the tables below is copied from those two files (MEASURED); a percentage is plain
+arithmetic on two copied numbers. Nothing here was re-measured for the report.
+
+### Setup
+
+| Item | Value | Label |
+|------|-------|-------|
+| Host | 12th Gen Intel(R) Core(TM) i5-12500H, 16 logical CPUs, 16,365,948,928 bytes RAM; NVIDIA GeForce RTX 3050 Laptop GPU (4096 MiB card, torch reports 3761 MiB total) | MEASURED |
+| Software | Python 3.12.3, torch 2.14.0+cu130, torchvision 0.29.0+cu130, timm 1.0.30, safetensors 0.8.0, CUDA runtime 13.0, numpy 2.5.3, openslide-python 1.4.6 (library 3.4.1), wsi_ai 0.2.0 | MEASURED |
+| Slide `cmu1` | 20x JPEG, 0.499 um/px, 4,524 patches (the single real development slide) | MEASURED |
+| Slide `tcga_40x_bench_a` | 40x JPEG, 0.2525 um/px, 12,591 patches; picked by the D-42 rule among 44 development candidates, no relaxation | MEASURED |
+| Slide `tcga_j2k_bench_b` | 40x J2K, 0.252 um/px, 8,516 patches; picked strictly among 74 development candidates (never relaxed to JPEG) | MEASURED |
+| Per-configuration pass | 768 patches, batch size 32, fp16 autocast for every encoder; 2 workers on `cmu1`, 2 and 4 workers on the TCGA slides | MEASURED |
+| Cold or warm reads | `cmu1` configurations are warm (`cold` false). The TCGA configuration passes are cold (`cold` true: first read from disk); the raw read-throughput entries carry both a cold and a warm pass | MEASURED |
+| GPU before the run | `cmu1`: 528 MiB used, 0 % utilisation, 42 C. TCGA: 670 MiB used, 0 % utilisation, 50 C | MEASURED |
+| GPU lease | used in both runs, wait 0.0 s; hold time 67.99 s (`cmu1`) and 2131.73 s (TCGA, including the 30-minute thermal loop) | MEASURED |
+| Sample size | one slide per role, one pass per configuration; run-to-run variance was not measured | MEASURED (limitation) |
+
+**Reference column.** "VISION 7.1 ref" is the research reference (VISION section 7.1, GPU-only, batch 32, random-init
+reference implementations; the ConvNeXtV2 reference was a re-implementation, not timm; hardware of that measurement is not
+restated here). It is quoted from the `comparison_to_research` block of both files: ResNet-50 529, ConvNeXtV2-T
+256, Swin-T 367, dual 140-151, triple 117-118 patches/s. It is a GPU-only
+rate; our rates include reading the slide, so the two are not a like-for-like comparison and a difference is not an
+encoder-quality statement.
+
+**Memory field labels (D-49).** `Main-process RSS peak` is the main process only (`main_process_peak_rss_mib`, the
+extractor's `process_peak_rss_bytes` family) and misses the DataLoader workers entirely. `Process-tree PSS peak` and
+`Process-tree RSS peak` sum the main process and all descendants (`wsi_ai.runtime.memory.ProcessTreeMemorySampler`, sampled
+every 0.5 s from `/proc`); PSS is the figure the D-43 limit applies to, RSS counts shared pages once per process and is an upper bound.
+`System MemAvailable minimum` and `System swap delta` are whole-system values, sampled.
+
+### CMU-1 (`cmu1`, 20x JPEG, 4,524 patches, 2 workers, warm)
+
+| Encoder set | patches/s (MEASURED) | VISION 7.1 ref | `read_wait_share` | Peak VRAM allocated / reserved (MiB) |
+|---|---|---|---|---|
+| ResNet-50 | 491.84 | 529 | 0.0834 | 501.2 / 638.0 |
+| ConvNeXtV2-T | 273.41 | 256 | 0.0413 | 759.3 / 1156.0 |
+| Swin-T | 344.3 | 367 | 0.0508 | 658.4 / 1156.0 |
+| ConvNeXtV2-T + Swin-T | 159.33 | 140-151 | 0.024 | 759.3 / 1156.0 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 123.36 | 117-118 | 0.0192 | 759.3 / 1156.0 |
+
+| Encoder set | Process-tree PSS peak (MiB) | Process-tree RSS peak (MiB) | System `MemAvailable` minimum (MiB) | System swap delta (MiB) | Main-process RSS peak (MiB) |
+|---|---|---|---|---|---|
+| ResNet-50 | 1525.7 | 3420.8 | 5581.1 | 0.0 | 1425.1 |
+| ConvNeXtV2-T | 1668.7 | 3819.5 | 5460.3 | 0.0 | 1566.6 |
+| Swin-T | 1721.6 | 3974.7 | 5495.3 | 0.0 | 1620.6 |
+| ConvNeXtV2-T + Swin-T | 1731.2 | 3983.0 | 5457.4 | -0.0 | 1629.1 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 1732.5 | 3983.2 | 5459.5 | -0.0 | 1629.5 |
+
+Against the research reference (arithmetic on the MEASURED rates): ResNet-50 -7.0 %, ConvNeXtV2-T +6.8 %,
+Swin-T -6.2 %; the dual rate (159.33) is above the reference range (+5.5 % above its upper end) and the triple rate
+(123.36) is above its range (+4.5 % above its upper end). So on this slide two single encoders are below the reference and the
+combined sets are above it; reading is not the limit on this slide (`read_wait_share` 0.0192 to 0.0834). Peak allocated VRAM of
+the triple set is 759.3 MiB (reference 742 MiB at batch 32 plus about 0.3-0.4 GiB CUDA context, from the research reference).
+
+Raw patch reading, no encoder (MEASURED, 768 patches):
+
+| DataLoader workers | patches | seconds | patches/s | cold pass | PSS peak (MiB) |
+|---|---|---|---|---|---|
+| 0 | 768 | 1.263 | 608.24 | false | 946.5 |
+| 2 | 768 | 0.739 | 1039.11 | false | 1058.3 |
+| 4 | 768 | 0.477 | 1609.34 | false | 946.4 |
+
+Full cold extraction of the slide through the production multi-encoder path (MEASURED): 4,524 rows loaded once, three caches
+written in one pass in 36.529 s (124.31 patches/s, `read_wait_share` 0.0037, peak VRAM allocated 759.3 MiB), cache sizes
+18.38 / 13.88 / 13.88 MB (ResNet-50 / ConvNeXtV2-T / Swin-T), and a repeat lookup is a cache hit in 0.0022 s.
+ResNet-50 identity parity against the pre-existing Phase 3 cache: `feature_id_equal` true, minimum and mean cosine 1.0 / 1.0 (REAL-VERIFIED). The Phase 3
+production ResNet-50 pass on this slide ran at 503.71 patches/s (MEASURED earlier, from its cache manifest, 2 workers);
+the 2-worker single-encoder pass above gives 491.84.
+
+### TCGA 40x JPEG slide (`tcga_40x_bench_a`, 12,591 patches, cold passes)
+
+| Encoder set | Workers | patches/s (MEASURED) | VISION 7.1 ref | `read_wait_share` | Peak VRAM allocated / reserved (MiB) |
+|---|---|---|---|---|---|
+| ResNet-50 | 2 | 173.41 | 529 | 0.6679 | 501.2 / 638.0 |
+| ConvNeXtV2-T | 2 | 177.36 | 256 | 0.3565 | 759.3 / 1156.0 |
+| Swin-T | 2 | 180.12 | 367 | 0.4984 | 658.4 / 1156.0 |
+| ConvNeXtV2-T + Swin-T | 2 | 148.68 | 140-151 | 0.084 | 759.3 / 1156.0 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 2 | 107.34 | 117-118 | 0.0582 | 759.3 / 1156.0 |
+| ResNet-50 | 4 | 270.74 | 529 | 0.4498 | 509.3 / 1156.0 |
+| ConvNeXtV2-T | 4 | 221.94 | 256 | 0.1846 | 759.3 / 1156.0 |
+| Swin-T | 4 | 259.21 | 367 | 0.279 | 658.4 / 1156.0 |
+| ConvNeXtV2-T + Swin-T | 4 | 141.94 | 140-151 | 0.096 | 759.3 / 1156.0 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 4 | 99.91 | 117-118 | 0.0723 | 759.3 / 1156.0 |
+
+| Encoder set | Workers | Process-tree PSS peak (MiB) | Process-tree RSS peak (MiB) | System `MemAvailable` minimum (MiB) | System swap delta (MiB) | Main-process RSS peak (MiB) |
+|---|---|---|---|---|---|---|
+| ResNet-50 | 2 | 1532.9 | 3413.8 | 5445.0 | 0.0 | 1427.0 |
+| ConvNeXtV2-T | 2 | 1672.8 | 3807.7 | 5402.1 | -0.1 | 1569.4 |
+| Swin-T | 2 | 1733.5 | 3970.0 | 5364.3 | -0.0 | 1625.7 |
+| ConvNeXtV2-T + Swin-T | 2 | 1747.6 | 3987.2 | 5303.7 | 67.0 | 1643.3 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 2 | 1756.4 | 3995.2 | 5315.5 | 60.9 | 1651.3 |
+| ResNet-50 | 4 | 1863.4 | 6344.7 | 5268.9 | -0.5 | 1652.3 |
+| ConvNeXtV2-T | 4 | 1876.1 | 6350.8 | 5282.6 | 92.3 | 1660.3 |
+| Swin-T | 4 | 1873.8 | 6353.0 | 5300.4 | 37.4 | 1660.6 |
+| ConvNeXtV2-T + Swin-T | 4 | 1889.7 | 6368.5 | 5361.7 | -0.0 | 1676.6 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 4 | 1889.5 | 6368.0 | 5391.2 | -0.2 | 1676.7 |
+
+Against the research reference (arithmetic on MEASURED rates): at 2 workers ResNet-50 -67.2 %, ConvNeXtV2-T -30.7 %,
+Swin-T -50.9 %; the dual rate (148.68) lies inside the reference range, the triple rate (107.34) is
+-8.3 % against the lower end of its range. At 4 workers the single-encoder rates rise (ResNet-50 270.74, ConvNeXtV2-T 221.94, Swin-T 259.21)
+but the dual rate does not (141.94 against 148.68 at 2 workers) and the triple rate falls (99.91 against 107.34); for the combined sets
+the read wait share is small (dual 0.084 at 2 workers, 0.096 at 4), consistent with an encode-limited rate, and the cause of the lower 4-worker figure is not
+attributed (UNVERIFIED; each pass is single and cold). The single-encoder passes are partly read-bound (`read_wait_share` 0.3565 to 0.6679 at 2 workers), so their rates partly show the reading, not the encoders.
+
+Raw patch reading, no encoder (MEASURED, 768 patches):
+
+| DataLoader workers | patches | seconds | patches/s | cold pass | PSS peak (MiB) |
+|---|---|---|---|---|---|
+| 0 | 768 | 8.33 | 92.2 | true | 949.1 |
+| 0 | 768 | 8.388 | 91.56 | false | 949.2 |
+| 2 | 768 | 3.947 | 194.59 | true | 1066.3 |
+| 2 | 768 | 3.859 | 199.03 | false | 1065.5 |
+| 4 | 768 | 2.335 | 328.9 | true | 1179.4 |
+| 4 | 768 | 2.23 | 344.39 | false | 1180.2 |
+
+Full cold extraction of this slide through the production path (MEASURED): 12,591 rows, three caches in one pass in 111.18 s
+(113.39 patches/s, `read_wait_share` 0.0048, peak VRAM allocated 759.3 MiB), cache sizes 51.0 / 38.5 / 38.5 MB,
+cache hit 0.0021 s. ResNet-50 identity parity: `feature_id_equal` true, minimum and mean cosine 1.0 / 1.0 (REAL-VERIFIED).
+
+### TCGA 40x J2K slide (`tcga_j2k_bench_b`, 8,516 patches, cold passes)
+
+This slide is required by the session ruling (a J2K slide is measured as well, never replaced by a JPEG slide) because 81 of
+the 150 cohort slides are J2K. Raw reads and the five encoder sets at 2 and 4 workers were measured here; no full extraction or thermal loop was run on this slide.
+
+| Encoder set | Workers | patches/s (MEASURED) | VISION 7.1 ref | `read_wait_share` | Peak VRAM allocated / reserved (MiB) |
+|---|---|---|---|---|---|
+| ResNet-50 | 2 | 84.87 | 529 | 0.8417 | 509.3 / 1434.0 |
+| ConvNeXtV2-T | 2 | 82.01 | 256 | 0.71 | 759.3 / 1434.0 |
+| Swin-T | 2 | 81.07 | 367 | 0.7787 | 657.9 / 1434.0 |
+| ConvNeXtV2-T + Swin-T | 2 | 79.3 | 140-151 | 0.515 | 759.3 / 1434.0 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 2 | 78.46 | 117-118 | 0.3772 | 759.3 / 1434.0 |
+| ResNet-50 | 4 | 133.57 | 529 | 0.7502 | 509.3 / 1434.0 |
+| ConvNeXtV2-T | 4 | 123.19 | 256 | 0.563 | 759.3 / 1434.0 |
+| Swin-T | 4 | 129.77 | 367 | 0.6437 | 657.9 / 1434.0 |
+| ConvNeXtV2-T + Swin-T | 4 | 123.36 | 140-151 | 0.2414 | 759.3 / 1434.0 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 4 | 108.85 | 117-118 | 0.1321 | 759.3 / 1434.0 |
+
+| Encoder set | Workers | Process-tree PSS peak (MiB) | Process-tree RSS peak (MiB) | System `MemAvailable` minimum (MiB) | System swap delta (MiB) | Main-process RSS peak (MiB) |
+|---|---|---|---|---|---|---|
+| ResNet-50 | 2 | 1901.0 | 4349.5 | 5458.8 | -0.0 | 2069.4 |
+| ConvNeXtV2-T | 2 | 1899.9 | 4349.6 | 5498.8 | 0.0 | 2069.4 |
+| Swin-T | 2 | 1895.1 | 4349.1 | 5497.1 | 0.0 | 2069.4 |
+| ConvNeXtV2-T + Swin-T | 2 | 1899.7 | 4355.0 | 5496.2 | -0.1 | 2069.4 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 2 | 1900.1 | 4352.3 | 5519.0 | -0.0 | 2069.4 |
+| ResNet-50 | 4 | 2008.1 | 6910.5 | 5373.3 | 0.0 | 2069.4 |
+| ConvNeXtV2-T | 4 | 2003.7 | 6915.1 | 5383.3 | 0.0 | 2069.4 |
+| Swin-T | 4 | 2009.0 | 6910.4 | 5380.2 | -0.0 | 2069.4 |
+| ConvNeXtV2-T + Swin-T | 4 | 2007.8 | 6910.5 | 5348.5 | -0.0 | 2069.4 |
+| ResNet-50 + ConvNeXtV2-T + Swin-T | 4 | 2006.2 | 6910.4 | 5364.3 | 0.0 | 2069.4 |
+
+Against the research reference (arithmetic on MEASURED rates): at 2 workers every set is far below it (dual -43.4 %, triple -32.9 % against the lower ends of the ranges);
+at 4 workers dual 123.36 is -11.9 % and triple 108.85 is -7.0 % against the lower ends. J2K reading is the bottleneck: the dual
+`read_wait_share` is 0.515 at 2 workers and 0.2414 at 4, and the raw read rate is about 79.84 patches/s at 2 workers and 143.47 at 4 (warm).
+At 4 workers the J2K dual rate is -13.1 % against the JPEG slide.
+
+Raw patch reading, no encoder (MEASURED, 768 patches):
+
+| DataLoader workers | patches | seconds | patches/s | cold pass | PSS peak (MiB) |
+|---|---|---|---|---|---|
+| 2 | 768 | 9.646 | 79.62 | true | 1877.5 |
+| 2 | 768 | 9.619 | 79.84 | false | 1883.1 |
+| 4 | 768 | 5.455 | 140.8 | true | 1992.0 |
+| 4 | 768 | 5.353 | 143.47 | false | 1984.6 |
+
+### Thermal behaviour (MEASURED, JPEG slide)
+
+`--thermal-minutes 30` looped the dual configuration (ConvNeXtV2-T + Swin-T, 2 workers, batch 32, per the benchmark code) over every row of the JPEG slide
+for 30 minutes with 60 samples every 30 s, on AC power with the `performance` power profile (`ac_online` true).
+
+| Quantity | Value | Label |
+|----------|-------|-------|
+| Rate, first 5 minutes / last 5 minutes | 160.6 / 158.12 patches/s | MEASURED |
+| `drift_pct` | 1.54 % | MEASURED |
+| Per-sample rate, minimum to maximum | 155.77 to 162.15 patches/s | MEASURED |
+| GPU temperature, minimum to maximum | 78 to 82 C | MEASURED |
+| SM clock, minimum to maximum | 1792 to 1890 MHz | MEASURED |
+| Board power, minimum to maximum | 76.87 to 80.01 W | MEASURED |
+| `clocks_event_reasons_active` | `0x0000000000000004` (software power cap) in all 60 samples | MEASURED |
+| `hw_thermal_slowdown` / `sw_thermal_slowdown` | false in all 60 samples | MEASURED |
+| Maximum per-window `read_wait_share` | 0.0373 | MEASURED |
+
+No thermal-slowdown flag was set in any sample and the only active clock event reason was the software power cap, so the
+1.54 % drift is not a sign of thermal throttling. The loop was recorded for the 2-worker dual configuration on a JPEG slide only; the thermal behaviour of the 4-worker run on the
+cohort (including the J2K slides) was not sampled (no thermal data exists for the 3.08 h cohort run).
+
+### D-43 evidence: worker rule and memory limits (MEASURED)
+
+The worker rule of the cohort run (plan 08-03) reads these benchmark values. All four conditions held, so it chose 4 workers; the J2K slide is the binding evidence (the JPEG slide alone, 0.084, would not have justified it).
+
+| Condition (D-43, F-05 swap reading) | JPEG slide | J2K slide | Limit |
+|---|---|---|---|
+| Dual `read_wait_share` at 2 workers | 0.084 | 0.515 | above 0.10 selects 4 workers |
+| Dual at 4 workers, `system_mem_available_min_mib` | 5361.7 | 5348.5 | at least 1024 |
+| Dual at 4 workers, `process_tree_peak_pss_mib` | 1889.7 | 2007.8 | at most 3584 |
+| Dual at 4 workers, `swap_used_delta_mib` | -0.0 | -0.0 | at most 0 |
+
+The main-process RSS peak plays no part in the rule (dual at 4 workers: 1676.6 MiB on the JPEG slide, 2069.4 MiB on the J2K slide).
+Positive whole-system swap deltas were also sampled in other configurations: JPEG slide, 2 workers, dual 67.0 MiB and triple 60.9 MiB; 4 workers,
+ConvNeXtV2-T alone 92.3 MiB and Swin-T alone 37.4 MiB. The rule does not read those rows, the counter is system-wide, and
+the cause is not attributed (UNVERIFIED); the cohort run later saw a +8.4 MiB system swap delta (see "Cohort extraction run").
+
+### Cohort projection from the benchmark (E, then replaced by a measurement)
+
+| Item | Value | Label |
+|------|-------|-------|
+| Cohort patches | 1,534,322 (JPEG 747,552, J2K 786,770) | MEASURED (counts from the pinned registry) |
+| Dual rate used at 4 workers | JPEG 141.94, J2K 123.36 patches/s | MEASURED |
+| `projected_hours_dual` | 3.23 h, `split_across_nights` false | E (projection) |
+| Measured wall time of the cohort run | 3.08 h (11078.9 s), see "Cohort extraction run" | MEASURED |
+
+Estimates replaced by measurements: the pre-benchmark estimate of a cold triple pass on `cmu1` (about 40 s, E) is replaced by 36.529 s; the pre-benchmark
+cohort estimate (about 2.9 h plus 10-30 % for 40x reads and thermal effects, E) is replaced by the 3.23 h projection and then by the measured 3.08 h.
 
 ## Cohort parameters
 
@@ -136,8 +364,30 @@ Transient conditions checked and not seen: `gpu_busy` (lease wait 0.0 s), CUDA o
 
 ## Precision decision
 
-_Filled by plan 08-17. The per-encoder decision made in 08-01 (fp16 autocast for both new encoders, minimum cosine
-against fp32 of 0.99997 and 0.99996 on 256 real cmu1 rows) is the input to that section._
+**Decision (MEASURED evidence): fp16 autocast for both new encoders (and for ResNet-50, unchanged).** The default precision
+stays `auto`, which means fp16 autocast on CUDA; `auto_precision` stays `None` on both new encoder specs, so no bf16 or fp32
+fallback was needed and no conditional precision ADR was written. The gate (D-18) is a minimum per-patch cosine of at least
+0.999 between the fp16 and the fp32 embedding of the same encoder on at least 256 real patches. Precision is runtime-only
+(ADR-19): it is not part of the feature identity, and the cohort run recorded fp16 autocast for both new encoders.
+
+| Evidence | Rows | ResNet-50 min / mean cosine | ConvNeXtV2-T min / mean cosine | Swin-T min / mean cosine | Label |
+|----------|------|------------------------------|---------------------------------|---------------------------|-------|
+| Plan 08-01 real-weight test on `cmu1` (`test_fp16_matches_fp32_on_real_cmu1_patches`) | 256 | not part of that test | 0.999968 / 0.999997 | 0.999956 / 0.999998 | REAL-VERIFIED |
+| CMU-1 benchmark (`precision_parity`, seeded rows) | 256 | 0.999989 / 1.0 | 0.999968 / 0.999998 | 0.999905 / 0.999998 | MEASURED |
+| TCGA 40x JPEG slide benchmark (`precision_parity`, seeded rows) | 256 | 0.999994 / 1.0 | 0.99999 / 0.999998 | 0.999921 / 0.999997 | MEASURED |
+
+Every row passes the 0.999 gate (`passes` true in both benchmark files). The lowest value over all rows and encoders is
+0.999905 (Swin-T, CMU-1 benchmark); the Swin-T minimum differs between the three row samples (0.999956, 0.999905, 0.999921),
+so it depends on which rows are drawn, and all three are above the gate. The earlier shorthand "0.99997 and 0.99996" for the
+08-01 test is these 0.999968 and 0.999956 rounded.
+
+Related checks on the preprocessing (REAL-VERIFIED, plan 08-01 and the benchmarks): the GPU resize equals the CPU resize within
+an absolute tolerance of 1e-4 on 16 real rows, and the ResNet-50 feature identity produced by the multi-encoder path equals the
+pre-existing Phase 3 identity (`feature_id_equal` true, minimum cosine 1.0 in both benchmark files; the cohort run reused
+the ResNet-50 caches unchanged for all 150 slides).
+
+What this decision does not show: the cosine compares one encoder's two precisions with each other. It says the fp16
+shortcut does not move the embeddings noticeably; it says nothing about how useful the embeddings are.
 
 ## Storage
 
@@ -239,3 +489,72 @@ data/` shows nothing.
 
 **UI note.** The AnalysisPanel shows only the default encoder row for this slide because no dual-path model is
 registered yet; the multi-row rendering is covered by vitest.
+
+## Paper deviations kept
+
+The dual-path design follows the AGDPF-Net paper (two frozen ImageNet branches, ConvNeXtV2 and Swin Transformer, global
+average pooling) re-implemented on WSI patches. These are the deviations that remain in force; none of them has been evaluated
+in this phase.
+
+| Id | Paper | This project | Label |
+|----|-------|--------------|-------|
+| P1 | CT image classification | WSI patches: one 768-d embedding per patch and per encoder on one shared patch grid; the slide-level task is multiple-instance learning (Phase 9) | design |
+| P5 | Image augmentation in the paper's pipeline | No augmentation and no stain normalisation for the cached features (VISION section 3) | design |
+| GAP | A flattened Swin feature map | Global average pooling to 768-d per branch (ConvNeXtV2: GAP plus head LayerNorm; Swin: final LayerNorm, then GAP). The flattened map would be 37,632-d, about 113 GB in fp16 for the cohort, a 9.6 M-parameter first layer and orientation-sensitive (VISION section 4) | E for the 113 GB figure |
+| Resize | Same 224 x 224 ImageNet-normalised input to both branches | The 256 px Phase 2 patch is resized to 224 on the GPU with bicubic interpolation and antialiasing, at an effective 0.571 um/px (0.5 um/px x 256/224); no centre crop (the full field of view is kept); no stain normalisation. The double resample (Phase 2 Lanczos, then bicubic) and the missing re-quantisation to uint8 after the resize are accepted | design |
+| Resolution confound | n/a | ResNet-50 stays at 256 px native, so V0 versus V1 to V4 differs in input resolution as well as in encoder; this is a documented confound between V0 and V1 to V4, not one within V1 to V4 | design |
+| Sizes and tags | Not named in the paper | Tiny size and the matched IN-22k to IN-1k fine-tuned pair were chosen for a clean ablation (ConvNeXtV2-T `fcmae_ft_in22k_in1k`, Swin-T `ms_in22k_ft_in1k`). That the paper used Tiny is **UNVERIFIED**. timm's default Swin tag (`ms_in1k`) is not used | design, UNVERIFIED |
+| Frozen Swin | Not stated | Swin is frozen, like ConvNeXtV2 and ResNet-50 | design |
+| Not pathology models | n/a | All three encoders are ImageNet engineering baselines, not pathology foundation models | design |
+
+The research reference rates in the benchmark tables come from random-initialisation reference implementations (the ConvNeXtV2
+one a re-implementation, not timm), so they test speed only, never weights or quality.
+
+## Licence
+
+| Encoder | Licence | Consequence |
+|---------|---------|-------------|
+| ConvNeXtV2-T (`convnextv2_tiny_in22k_imagenet`) | CC-BY-NC-4.0 (Meta ConvNeXt-V2 weights, non-commercial use only) | Loading is gated: the weights are `available` only while a sha-bound acceptance record exists. The record (git-ignored) was written after the user's own reply "non-commercial use only" (2026-10-17, plan 08-01) |
+| Swin-T (`swin_tiny_in22k_imagenet`) | MIT (Microsoft Swin Transformer weights via timm) | none |
+| ResNet-50 truncated (`resnet50_trunc_imagenet`) | BSD-3-Clause (torchvision) | none |
+
+**CC-BY-NC propagation.** Every checkpoint trained on ConvNeXtV2-T features inherits the non-commercial restriction. That covers
+the dual-path variants V1 and V3 to V5 of Phase 9 (V0 is ResNet-50 only). The restriction is shown in the encoder spec, in
+`GET /api/encoders` (`license_requires_acceptance`, `license_accepted`), and in the AnalysisPanel as a non-commercial licence
+badge next to the encoder; it is to be carried into the model card and the PDF report in later phases.
+
+## Artefacts
+
+**Committed files.**
+
+| Path | Content |
+|------|---------|
+| `experiments/benchmarks/phase8_multi_encoder_cmu1.json` | CMU-1 multi-encoder benchmark, role labels and aggregates, REAL-VERIFIED |
+| `experiments/benchmarks/phase8_multi_encoder_tcga40x.json` | TCGA 40x JPEG and required J2K benchmark with the 30-minute thermal block and the cohort projection, REAL-VERIFIED |
+| `src/ai/tests/data/encoder_golden.json` | Numbers-only golden embeddings of the two new encoders (plan 08-01) |
+| `docs/phase8-report.md` | This report |
+
+**Git-ignored files, cited by logical name and sha256 only** (the digests were re-computed from the files at the time of writing and
+equal the references inside the committed benchmark JSON files and the cohort sections above):
+
+| `artifact_ref` logical name | sha256 |
+|-----------------------------|--------|
+| `phase8_bench_ids_cmu1` | `395096931b83d3725d82dda351a64bbca4e8aa42ebb128fc602f2897d97279a0` |
+| `phase8_bench_ids_tcga_40x_bench_a` | `bbc038f4ab00c41ab1aa674b1226294cb3ac9bb88f949faa351d894c2cbf9c2c` |
+| `phase8_bench_ids_tcga_j2k_bench_b` | `839c5d2b67a7590415dd9470db860ea4eeb9acc3017ba7f90c71bb0c7a1ccaf2` |
+| `cv_split_v1` (input of the TCGA benchmark) | `f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5` |
+| `cohort_extractions_v1` (input of the TCGA benchmark) | `831e48e831dfa80c0a2fdbc9460c702d2d08f97077ab71244858a5b4b3a5f58c` |
+| `features_tcga_nsclc_v1_prepare_report` | `77b56f2e3bdfa9226883a4a5cb64edb1c8c42bdadd6ff90294234677b243d5bd` |
+| `features_tcga_nsclc_v1_verify_report` | `0399a272f1f56cc644de62ef5cc7868ea08dbaa62dd2a3fb4fdd7306cfb0862e` |
+| `features_tcga_nsclc_v1_failures` | `37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570` |
+| `cohort_features_v1` | `487507e63ea63cee0fa2accc2196f01e72f1e61cd2dbb75b24d8e4a45e44521d` |
+
+The three benchmark id sidecars hold the internal identifiers of the benchmark slides, caches and extractions and never leave
+the machine. The dual-path caches themselves live in the git-ignored processed directory.
+
+## Hand-off to Phase 9
+
+- Plan 09-03 reads `cohort_features_v1` (schema `cohort-features/1.0`, N/N, 150 of 150) for its pairing and needs nothing else from this phase.
+- Plan 09-02 must delete or invert the API predict guard that refuses multi-encoder models today (and its test), when multi-encoder inference lands.
+- V1 and V3 to V5 inherit the CC-BY-NC restriction (see "Licence").
+- Every Phase 9 number is a new measurement; nothing in this report is an estimate of how the dual-path models will perform.
