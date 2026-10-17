@@ -11,16 +11,30 @@ import hashlib
 import json
 import random
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
-from fixtures.committed_artifact_shapes import PHASE7_COHORT_EXTRACTIONS, PHASE7_PILOT
+from conftest import build_manifest, make_textured_tiff
+from fixtures.committed_artifact_shapes import (
+    PHASE7_COHORT_EXTRACTIONS,
+    PHASE7_PILOT,
+    PHASE8_COHORT_FEATURES,
+)
+
 from wsi_ai import privacy
 from wsi_ai.datasets import cohort_batch as cb
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.features.feature_store import (
+    FEATURE_MANIFEST,
+    FeatureCacheIdentity,
+    FeatureCacheWriter,
+    features_root,
+)
 from wsi_ai.runtime.paths import PathLeakError
 
 TASK_ID = "tcga_nsclc_luad_lusc"
@@ -645,3 +659,199 @@ def test_run_registry_paths_are_git_ignored():
         check=False,
     )
     assert done.returncode == 0
+
+
+# --------------------------------------------------------------------------- cohort feature coverage (D-39, tracer)
+EMBEDDING_DIM = 4
+_FEATURES_PINS = {
+    "task_id": TASK_ID,
+    "dataset_sha256": PHASE8_COHORT_FEATURES["dataset_sha256"],
+    "cohort_extractions_sha256": PHASE8_COHORT_FEATURES["cohort_extractions_sha256"],
+    "cv_split_sha256": PHASE8_COHORT_FEATURES["cv_split_sha256"],
+}
+
+
+def _encoder_identities() -> list[dict]:
+    """The fixture's encoder block (ids read at test time, never hard-coded) with a small test dim."""
+    return [{**encoder, "embedding_dim": EMBEDDING_DIM} for encoder in PHASE8_COHORT_FEATURES["encoders"]]
+
+
+def _write_cache(processed_dir, manifest, encoder: dict):
+    identity = FeatureCacheIdentity.build(
+        manifest,
+        encoder_id=encoder["encoder_id"],
+        encoder_version=encoder["encoder_version"],
+        encoder_weights_sha256=encoder["weights_sha256"],
+        preprocessing_fingerprint=encoder["preprocessing_fingerprint"],
+    )
+    embeddings = np.random.default_rng(0).normal(size=(manifest.patch_count, EMBEDDING_DIM)).astype(np.float32)
+    with FeatureCacheWriter(processed_dir, identity, manifest, EMBEDDING_DIM, {"encoder_id": encoder["encoder_id"]}) as w:
+        w.write_batch(np.arange(manifest.patch_count), embeddings)
+        w.commit({"note": "synthetic"})
+    return identity
+
+
+def _features_cohort(tmp_path, n: int = 2):
+    """``n`` synthetic slides with a manifest and one cache per fixture encoder; returns rows, identities, dir."""
+    data_dir, processed_dir = tmp_path / "raw", tmp_path / "processed"
+    data_dir.mkdir()
+    processed_dir.mkdir()
+    encoders = _encoder_identities()
+    rows, manifests = [], []
+    for index in range(n):
+        slide = make_textured_tiff(data_dir / f"slide{index}.tif", base=512, seed=index)
+        manifest = build_manifest(slide, data_dir, processed_dir)
+        manifests.append(manifest)
+        rows.append(
+            {
+                "slide_id": manifest.slide_id,
+                "partition": "dev" if index % 2 == 0 else "test",
+                "extraction_id": manifest.extraction_id,
+                "patch_count": manifest.patch_count,
+                "feature_id": "feat_" + f"{index:016x}",
+            }
+        )
+        for encoder in encoders:
+            _write_cache(processed_dir, manifest, encoder)
+    return rows, encoders, processed_dir, manifests
+
+
+def _verify(rows, encoders, processed_dir, **overrides):
+    return cb.verify_cohort_features(processed_dir, rows, encoders, **{**_FEATURES_PINS, **overrides})
+
+
+def test_verify_cohort_features_all_ok_key_tree(tmp_path):
+    rows, encoders, processed_dir, manifests = _features_cohort(tmp_path)
+    registry = _verify(rows, encoders, processed_dir)
+    assert _key_tree(registry) == _key_tree(PHASE8_COHORT_FEATURES)
+    assert set(registry) == set(PHASE8_COHORT_FEATURES)
+    assert registry["schema"] == cb.COHORT_FEATURES_SCHEMA == "cohort-features/1.0"
+    assert [set(s) for s in registry["slides"]] == [set(s) for s in PHASE8_COHORT_FEATURES["slides"]]
+    assert set(registry["summary"]) == set(PHASE8_COHORT_FEATURES["summary"])
+    assert [s["slide_id"] for s in registry["slides"]] == [r["slide_id"] for r in rows], "input order is kept"
+    encoder_ids = [e["encoder_id"] for e in encoders]
+    for slide, row, manifest in zip(registry["slides"], rows, manifests):
+        assert slide["status"] == "ok" and slide["error_code"] is None
+        assert slide["patch_count"] == row["patch_count"] and slide["partition"] == row["partition"]
+        assert list(slide["feature_ids"]) == encoder_ids
+        assert all(re.fullmatch(r"feat_[0-9a-f]{16}", f) for f in slide["feature_ids"].values())
+    assert registry["summary"]["n_slides"] == 2 and registry["summary"]["n_ok"] == 2
+    assert registry["summary"]["n_failed"] == 0
+    assert set(registry["summary"]["bytes_by_encoder"]) == set(encoder_ids)
+    assert all(size > 0 for size in registry["summary"]["bytes_by_encoder"].values())
+    assert cb.build_feature_failures(registry) == []
+
+    out = tmp_path / "out" / "cohort_features_v1.json"
+    sha = cb.write_cohort_features(registry, out)
+    raw = out.read_bytes()
+    assert sha == hashlib.sha256(raw).hexdigest()
+    assert raw.endswith(b"\n") and raw.isascii()
+    payload = json.loads(raw)
+    assert raw == (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+    assert (tmp_path / "out" / "cohort_features_v1.json.sha256").read_text() == f"{sha}  cohort_features_v1.json\n"
+    assert privacy.scan_public_payload(payload) == []
+    # a rerun differs only in created_at
+    again = tmp_path / "out" / "again.json"
+    cb.write_cohort_features(_verify(rows, encoders, processed_dir, created_at="2030-01-01T00:00:00Z"), again)
+    first = json.loads(raw)
+    second = json.loads(again.read_bytes())
+    first.pop("created_at"), second.pop("created_at")
+    assert first == second
+
+
+def test_verify_cohort_features_detects_misalignment(tmp_path):
+    rows, encoders, processed_dir, manifests = _features_cohort(tmp_path, n=4)
+    first_encoder, second_encoder = encoders[0], encoders[1]
+
+    # slide 0: a cache whose recorded patch count lies -> misaligned_features
+    identity = FeatureCacheIdentity.build(
+        manifests[0],
+        encoder_id=first_encoder["encoder_id"],
+        encoder_version=first_encoder["encoder_version"],
+        encoder_weights_sha256=first_encoder["weights_sha256"],
+        preprocessing_fingerprint=first_encoder["preprocessing_fingerprint"],
+    )
+    manifest_file = features_root(processed_dir, manifests[0].slide_id) / identity.feature_id() / FEATURE_MANIFEST
+    tampered = json.loads(manifest_file.read_text())
+    tampered["patch_count"] += 1
+    manifest_file.write_text(json.dumps(tampered))
+
+    # slide 1: one encoder's cache deleted -> missing_features
+    deleted = FeatureCacheIdentity.build(
+        manifests[1],
+        encoder_id=second_encoder["encoder_id"],
+        encoder_version=second_encoder["encoder_version"],
+        encoder_weights_sha256=second_encoder["weights_sha256"],
+        preprocessing_fingerprint=second_encoder["preprocessing_fingerprint"],
+    )
+    shutil.rmtree(features_root(processed_dir, manifests[1].slide_id) / deleted.feature_id())
+
+    # slide 2: the registry row claims another patch count than the manifest -> manifest_mismatch
+    rows[2] = {**rows[2], "patch_count": rows[2]["patch_count"] + 1}
+
+    # slide 3: the manifest directory is gone -> manifest_missing
+    shutil.rmtree(processed_dir / manifests[3].slide_id / manifests[3].extraction_id)
+
+    registry = _verify(rows, encoders, processed_dir)
+    statuses = [(s["status"], s["error_code"]) for s in registry["slides"]]
+    assert statuses == [
+        ("misaligned", "misaligned_features"),
+        ("missing", "missing_features"),
+        ("misaligned", "manifest_mismatch"),
+        ("missing", "manifest_missing"),
+    ]
+    assert registry["summary"]["n_ok"] == 0 and registry["summary"]["n_failed"] == 4
+    assert first_encoder["encoder_id"] not in registry["slides"][0]["feature_ids"]
+    assert second_encoder["encoder_id"] in registry["slides"][0]["feature_ids"]
+    assert second_encoder["encoder_id"] not in registry["slides"][1]["feature_ids"]
+    assert registry["slides"][3]["feature_ids"] == {}
+    assert all(s["status"] in cb.VERIFY_STATUSES for s in registry["slides"])
+
+    failures = cb.build_feature_failures(registry)
+    assert [f["slide_id"] for f in failures] == [r["slide_id"] for r in rows]
+    assert [f["error_code"] for f in failures] == [code for _, code in statuses]
+    assert failures[0]["missing_encoder_ids"] == [first_encoder["encoder_id"]]
+    assert failures[1]["missing_encoder_ids"] == [second_encoder["encoder_id"]]
+    assert failures[3]["missing_encoder_ids"] == [e["encoder_id"] for e in encoders]
+    assert all(set(f) == {"slide_id", "partition", "error_code", "missing_encoder_ids"} for f in failures)
+    assert "Error" not in json.dumps(failures) and "/" not in json.dumps(failures)
+
+
+
+def test_verify_cohort_features_refuses_empty_registry(tmp_path):
+    _, encoders, processed_dir, _ = _features_cohort(tmp_path, n=1)
+    with pytest.raises(ValueError, match="no slides"):
+        _verify([], encoders, processed_dir)
+    with pytest.raises(ValueError):
+        _verify([{"slide_id": "slide_0", "extraction_id": "ext_0", "patch_count": 1}] * 2, encoders, processed_dir)
+    with pytest.raises(ValueError, match="encoder"):
+        _verify([{"slide_id": "slide_0", "extraction_id": "ext_0", "patch_count": 1}], [], processed_dir)
+    with pytest.raises(ValueError, match="plain identifier"):
+        _verify([{"slide_id": "../x", "extraction_id": "ext_0", "patch_count": 1}], encoders, processed_dir)
+
+
+def test_cohort_features_schema_has_no_paths(tmp_path):
+    rows, encoders, processed_dir, _ = _features_cohort(tmp_path)
+    registry = _verify(rows, encoders, processed_dir)
+    privacy.assert_public_payload_clean(json.loads(json.dumps(registry)))
+    text = json.dumps(registry)
+    assert "slide_" in text and "ext_" in text and "feat_" in text
+    leaks = {
+        "barcode": "TCGA-AB-1234-01Z-00-DX1",
+        "gdc_uuid": "123e4567-e89b-12d3-a456-426614174000",
+        "path": "/home/someone/data/raw/x",
+    }
+    for kind, leak in leaks.items():
+        poisoned = copy.deepcopy(registry)
+        poisoned["encoders"][0]["license_id"] = leak
+        target = tmp_path / f"leak_{kind}" / "cohort_features_v1.json"
+        with pytest.raises(privacy.PrivacyLeakError):
+            cb.write_cohort_features(poisoned, target)
+        assert not target.exists() and not target.with_name(target.name + ".sha256").exists(), kind
+        failing = copy.deepcopy(registry)
+        failing["slides"][0].update(status="missing", error_code=leak, feature_ids={})
+        with pytest.raises(privacy.PrivacyLeakError):
+            cb.build_feature_failures(failing)
+    with pytest.raises(ValueError, match="schema"):
+        cb.write_cohort_features({**registry, "schema": "other/1.0"}, tmp_path / "x.json")
+    assert not (tmp_path / "x.json").exists()

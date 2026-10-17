@@ -7,6 +7,8 @@ benchmark builder, the registry checks and the pinned-extraction writer.
 
 Imports the standard library plus ``wsi_ai.privacy``, ``wsi_ai.datasets.tcga_nsclc``,
 ``wsi_ai.runtime.paths`` and ``wsi_ai.tasks.labels`` only: no torch, no openslide, no imaging module.
+The Phase 8 coverage verifier imports ``wsi_ai.features.feature_store`` and
+``wsi_ai.imaging.patch_manifest`` lazily inside its functions (both are torch-free).
 Exceptions raised by the heavy modules are recognised by class name over ``type(exc).__mro__``, never
 by importing them and never by message text.
 
@@ -26,6 +28,7 @@ import random
 import re
 import statistics
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +42,9 @@ from wsi_ai.runtime.paths import assert_no_absolute_paths
 # --------------------------------------------------------------------------- constants
 PREPARE_REPORT_SCHEMA = "prepare-report/1.0"
 COHORT_EXTRACTIONS_SCHEMA = "cohort-extractions/1.0"
+COHORT_FEATURES_SCHEMA = "cohort-features/1.0"
+#: Per-slide coverage status of the cohort-features registry (D-39).
+VERIFY_STATUSES = ("ok", "missing", "misaligned")
 PILOT_BENCHMARK_SCHEMA = "bench-tcga-prepare/1.0"
 #: Logical name (file stem of the git-ignored pilot report) the committed benchmark cites.
 PILOT_REPORT_ARTIFACT = "tcga_nsclc_prepare_resnet_pilot_v1_prepare_report"
@@ -681,3 +687,218 @@ def write_cohort_extractions(report: Mapping[str, Any], out: Path | str, *, prep
     _atomic_write(target, data)
     _atomic_write(target.with_name(target.name + ".sha256"), f"{sha}  {target.name}\n".encode("ascii"))
     return sha
+
+
+# --------------------------------------------------------------------------- cohort feature coverage (D-39)
+_ENCODER_IDENTITY_KEYS = (
+    "encoder_id",
+    "encoder_version",
+    "weights_sha256",
+    "preprocessing_fingerprint",
+    "embedding_dim",
+    "license_id",
+)
+_FEATURES_HEADER_KEYS = ("task_id", "dataset_sha256", "cohort_extractions_sha256", "cv_split_sha256")
+#: Corruptions of an on-disk manifest or cache that make it "unreadable" rather than a programming error.
+_UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError)
+
+
+def _path_component(value: Any, what: str) -> str:
+    """A registry id used as a directory name: a non-empty single path component, never ``..``."""
+    if not isinstance(value, str) or not value or value in {".", ".."} or "/" in value or "\\" in value or "\0" in value:
+        raise ValueError(f"{what} must be a plain identifier, not a path")
+    return value
+
+
+def _tree_bytes(directory: Path) -> int:
+    return sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+
+
+def _verify_slide(
+    processed_dir: Path, row: Mapping[str, Any], encoders: Sequence[Mapping[str, Any]]
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """One registry slide entry plus the cache bytes of the encoders that are ``ok`` (lazy heavy imports)."""
+    from wsi_ai.features.feature_store import (
+        FeatureCacheError,
+        FeatureCacheIdentity,
+        features_root,
+        open_feature_cache,
+    )
+    from wsi_ai.imaging.patch_manifest import PatchManifestError, load_patch_manifest
+
+    slide_id = _path_component(row.get("slide_id"), "slide_id")
+    extraction_id = _path_component(row.get("extraction_id"), "extraction_id")
+    entry: dict[str, Any] = {
+        "slide_id": slide_id,
+        "partition": row.get("partition"),
+        "extraction_id": extraction_id,
+        "patch_count": row.get("patch_count"),
+        "feature_ids": {},
+        "status": "ok",
+        "error_code": None,
+    }
+    sizes: dict[str, int] = {}
+    try:
+        manifest = load_patch_manifest(processed_dir / slide_id / extraction_id)
+    except (PatchManifestError, *_UNREADABLE):
+        entry["status"], entry["error_code"] = "missing", "manifest_missing"
+        return entry, sizes
+    if (manifest.slide_id, manifest.extraction_id, manifest.patch_count) != (
+        slide_id,
+        extraction_id,
+        row.get("patch_count"),
+    ):
+        entry["status"], entry["error_code"] = "misaligned", "manifest_mismatch"
+        return entry, sizes
+
+    outcomes: list[str] = []
+    for encoder in encoders:
+        encoder_id = encoder["encoder_id"]
+        identity = FeatureCacheIdentity.build(
+            manifest,
+            encoder_id=encoder_id,
+            encoder_version=encoder["encoder_version"],
+            encoder_weights_sha256=encoder["weights_sha256"],
+            preprocessing_fingerprint=encoder["preprocessing_fingerprint"],
+        )
+        directory = features_root(processed_dir, slide_id) / identity.feature_id()
+        if not directory.is_dir():
+            outcomes.append("missing")
+            continue
+        try:
+            open_feature_cache(
+                directory,
+                expected_identity=identity,
+                expected_patch_count=manifest.patch_count,
+                expected_dim=int(encoder["embedding_dim"]),
+            )
+            size = _tree_bytes(directory)
+        except (FeatureCacheError, *_UNREADABLE):
+            outcomes.append("misaligned")
+            continue
+        entry["feature_ids"][encoder_id] = identity.feature_id()
+        sizes[encoder_id] = size
+    if "misaligned" in outcomes:
+        entry["status"], entry["error_code"] = "misaligned", "misaligned_features"
+    elif "missing" in outcomes:
+        entry["status"], entry["error_code"] = "missing", "missing_features"
+    return entry, sizes
+
+
+def verify_cohort_features(
+    processed_dir: Path | str,
+    extraction_rows: Sequence[Mapping[str, Any]],
+    encoder_identities: Sequence[Mapping[str, Any]],
+    *,
+    task_id: str,
+    dataset_sha256: str,
+    cohort_extractions_sha256: str,
+    cv_split_sha256: str,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """The N/N coverage registry of schema ``COHORT_FEATURES_SCHEMA`` (D-39, ENC-05, ENC-02).
+
+    ``extraction_rows`` are the pinned Phase 7 registry slides (``slide_id``, ``partition``,
+    ``extraction_id``, ``patch_count``); they are kept in input order.  ``encoder_identities`` is an
+    ordered list of ``{encoder_id, encoder_version, weights_sha256, preprocessing_fingerprint,
+    embedding_dim, license_id}``.  For each slide the patch manifest under
+    ``processed_dir/<slide_id>/<extraction_id>`` must agree with the row, and every encoder needs one
+    completed cache whose identity (slide version, extraction id, manifest fingerprint, weights,
+    preprocessing), patch count and embedding dim match.  The slide status is
+
+    * ``ok`` (``error_code`` None): every encoder validated,
+    * ``missing``: no manifest (``manifest_missing``) or no cache for some encoder (``missing_features``),
+    * ``misaligned``: the manifest disagrees with the row (``manifest_mismatch``) or a cache exists but
+      fails validation (``misaligned_features``, which wins over ``missing_features``).
+
+    Misalignment is never reported as ``ok``; an empty registry or a duplicate slide id raises
+    ``ValueError`` (never a vacuous 0/0).  ``feature_ids`` maps ``encoder_id`` -> ``feat_`` id for the
+    encoders found ``ok``.
+    """
+    rows = [dict(r) for r in extraction_rows]
+    if not rows:
+        raise ValueError("the extraction registry has no slides; refusing a vacuous coverage claim")
+    slide_ids = [r.get("slide_id") for r in rows]
+    if len(set(slide_ids)) != len(slide_ids):
+        raise ValueError("duplicate slide_id in the extraction registry")
+    encoders = [dict(e) for e in encoder_identities]
+    if not encoders:
+        raise ValueError("at least one encoder identity is required")
+    for encoder in encoders:
+        missing = [k for k in _ENCODER_IDENTITY_KEYS if k not in encoder]
+        if missing:
+            raise ValueError(f"encoder identity lacks keys: {missing}")
+    if len({e["encoder_id"] for e in encoders}) != len(encoders):
+        raise ValueError("duplicate encoder_id in the encoder identities")
+    base = Path(processed_dir)
+
+    slides: list[dict[str, Any]] = []
+    bytes_by_encoder = {e["encoder_id"]: 0 for e in encoders}
+    for row in rows:
+        entry, sizes = _verify_slide(base, row, encoders)
+        slides.append(entry)
+        for encoder_id, size in sizes.items():
+            bytes_by_encoder[encoder_id] += size
+    n_ok = sum(1 for s in slides if s["status"] == "ok")
+    return {
+        "schema": COHORT_FEATURES_SCHEMA,
+        "task_id": task_id,
+        "dataset_sha256": dataset_sha256,
+        "cohort_extractions_sha256": cohort_extractions_sha256,
+        "cv_split_sha256": cv_split_sha256,
+        "created_at": created_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "encoders": encoders,
+        "slides": slides,
+        "summary": {
+            "n_slides": len(slides),
+            "n_ok": n_ok,
+            "n_failed": len(slides) - n_ok,
+            "bytes_by_encoder": bytes_by_encoder,
+        },
+    }
+
+
+def _clean_registry(registry: Mapping[str, Any]) -> dict[str, Any]:
+    """Round-trip through JSON and pass the registry profile (ids allowed; barcodes, UUIDs, paths refused)."""
+    payload = json.loads(json.dumps(registry))
+    privacy.assert_public_payload_clean(payload)
+    return payload
+
+
+def write_cohort_features(registry: Mapping[str, Any], out: Path | str) -> str:
+    """Write ``cohort_features_v1.json`` atomically with a ``"<sha>  <name>"`` sidecar; return the sha256.
+
+    The registry profile scan runs before any byte is written, so a finding leaves nothing behind (R-43,
+    T-08-09).  Bytes are ``json.dumps(indent=2, sort_keys, ensure_ascii) + "\\n"`` so a rerun differs only in
+    ``created_at``.  An existing file is overwritten: whether that is allowed is the CLI's decision.
+    """
+    if registry.get("schema") != COHORT_FEATURES_SCHEMA:
+        raise ValueError(f"registry schema must be {COHORT_FEATURES_SCHEMA!r}")
+    payload = _clean_registry(registry)
+    data = (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+    sha = hashlib.sha256(data).hexdigest()
+    target = Path(out)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(target, data)
+    _atomic_write(target.with_name(target.name + ".sha256"), f"{sha}  {target.name}\n".encode("ascii"))
+    return sha
+
+
+def build_feature_failures(registry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """``failures.json`` rows ``{slide_id, partition, error_code, missing_encoder_ids}`` of every non-ok slide.
+
+    ``missing_encoder_ids`` are the registry encoders with no validated cache for the slide, in registry
+    order.  No exception text is carried (R-27); the rows pass the same registry profile as the registry.
+    """
+    encoder_ids = [e["encoder_id"] for e in registry.get("encoders") or []]
+    rows = [
+        {
+            "slide_id": slide["slide_id"],
+            "partition": slide["partition"],
+            "error_code": slide["error_code"],
+            "missing_encoder_ids": [e for e in encoder_ids if e not in (slide.get("feature_ids") or {})],
+        }
+        for slide in registry.get("slides") or []
+        if slide.get("status") != "ok"
+    ]
+    return _clean_registry({"rows": rows})["rows"]
