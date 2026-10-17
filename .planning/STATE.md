@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-08-PLAN.md
-last_updated: "2026-10-17T08:15:07.925Z"
+stopped_at: Completed 08-13-PLAN.md
+last_updated: "2026-10-17T08:40:02.280Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 1f1962ffd5f0f68fbb35deadffd5732662bbbb69
+state_head: c7a70c100d084cb02a7975c7841feac8cd3dff22
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 85
+  completed_plans: 86
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 12 of 18
+Plan: 13 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -141,6 +141,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P10 | 10 min | 2 tasks | 3 files |
 | Phase 08 P01 | 12 min | 3 tasks | 3 files |
 | Phase 08 P08 | 35min | 3 tasks | 3 files |
+| Phase 08 P13 | 30 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -280,6 +281,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-01: Q-C confirmed by user ('non-commercial use only', 2026-10-17); ConvNeXtV2 CC-BY-NC acceptance recorded sha-bound, git-ignored — Licence acceptance only after the user's own message (T-08-38)
 - [Phase 08]: 08-01 D-18: fp16 autocast kept for both dual-path encoders (min cosine 0.999968 ConvNeXtV2 / 0.999956 Swin on 256 real CMU-1 rows); no ADR — Real-patch parity >= 0.999; auto_precision stays None
 - [Phase 08]: 08-08: all-hit worker jobs short-circuit; timm CPU fallback refused only for missing timm encoders with device auto — D-27 steps 3-4, R-26; cached, non-timm and explicit-cpu cases stay allowed
+- [Phase 08]: 08-13: --verify-only needs no patch flags (resolution group no longer argparse-required); Phase 7 report writer keeps exit 4, new Phase 8 writers exit 3 — The documented 5b command carries no patch flags; session decision 1 scopes exit 3 to new Phase 8 writers
 
 ### Pending Todos
 
@@ -325,9 +327,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-08-PLAN.md
+**Stopped at:** Completed 08-13-PLAN.md
 
-Last session: 2026-10-17T08:15:07.775Z
+Last session: 2026-10-17T08:40:02.122Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
