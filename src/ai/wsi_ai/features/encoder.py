@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from PIL import Image
 from torch import nn
 
@@ -39,6 +40,10 @@ _INTERPOLATION = {"bilinear": Image.BILINEAR, "bicubic": Image.BICUBIC, "lanczos
 
 class EncoderUnavailableError(RuntimeError):
     """The encoder cannot be loaded (weights missing or failing checksum)."""
+
+
+class UnsupportedPreprocessingError(EncoderUnavailableError):
+    """The preprocessing config cannot be applied by this code path (e.g. a resize without the torch backend)."""
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,37 @@ def preprocess_patch(image: Image.Image, config: PreprocessingConfig) -> torch.T
     mean = torch.tensor(config.mean, dtype=torch.float32).view(3, 1, 1)
     std = torch.tensor(config.std, dtype=torch.float32).view(3, 1, 1)
     return (tensor - mean) / std
+
+
+def preprocess_uint8_batch(batch: torch.Tensor, config: PreprocessingConfig) -> torch.Tensor:
+    """uint8 ``[B, 3, H, W]`` -> normalised float32 batch, on the batch's own device (D-08).
+
+    The single preprocessing implementation for the torch-backend encoders: CPU previews, GPU extraction
+    and tests all go through it. Always fp32 and outside autocast: ``x/255`` -> bicubic (antialiased)
+    resize -> clamp to [0, 1] -> ImageNet normalisation.
+    """
+    if batch.dtype != torch.uint8 or batch.ndim != 4 or batch.shape[1] != 3:
+        raise ValueError(
+            f"Expected a uint8 [B, 3, H, W] batch, got dtype={batch.dtype} shape={tuple(batch.shape)}."
+        )
+    resize_to = config.resize_to
+    if resize_to is not None and config.resize_backend != "torch":
+        raise UnsupportedPreprocessingError(
+            "The uint8 batch path only supports resizing with resize_backend='torch'; "
+            f"got resize_to={resize_to} with resize_backend={config.resize_backend!r}."
+        )
+    x = batch.float() / 255.0
+    if resize_to is not None and (x.shape[-2] != resize_to or x.shape[-1] != resize_to):
+        x = F.interpolate(
+            x,
+            size=(resize_to, resize_to),
+            mode=config.interpolation,
+            antialias=bool(config.antialias),
+            align_corners=False,
+        ).clamp_(0, 1)
+    mean = torch.tensor(config.mean, dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+    std = torch.tensor(config.std, dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+    return (x - mean) / std
 
 
 class Encoder:
@@ -161,15 +197,23 @@ def load_encoder(config: EncoderConfig, device: ResolvedDevice | str = "auto") -
         raise EncoderUnavailableError(availability["reason"])
     path = encoder_weights_path(spec, config.weights_dir)
 
-    if spec.encoder_id == "resnet50_trunc_imagenet":
-        from torchvision.models import resnet50
+    if spec.library == "torchvision":
+        if spec.encoder_id == "resnet50_trunc_imagenet":
+            from torchvision.models import resnet50
 
-        backbone = resnet50(weights=None)
-        # weights_only=True: only tensors / primitive containers are unpickled.
-        state = torch.load(str(path), map_location="cpu", weights_only=True)
-        backbone.load_state_dict(state, strict=True)
-        module: nn.Module = ResNetTrunk(backbone)
-    else:  # pragma: no cover - guarded by the registry
-        raise EncoderUnavailableError(f"No builder for encoder '{spec.encoder_id}'.")
+            backbone = resnet50(weights=None)
+            # weights_only=True: only tensors / primitive containers are unpickled.
+            state = torch.load(str(path), map_location="cpu", weights_only=True)
+            backbone.load_state_dict(state, strict=True)
+            module: nn.Module = ResNetTrunk(backbone)
+        else:  # pragma: no cover - guarded by the registry
+            raise EncoderUnavailableError(f"No builder for encoder '{spec.encoder_id}'.")
+    elif spec.library == "timm":
+        # Lazy: importing timm_backbones forces HF offline mode and imports timm.
+        from wsi_ai.features.timm_backbones import build_timm_backbone
+
+        module = build_timm_backbone(spec, path)
+    else:
+        raise EncoderUnavailableError(f"Encoder '{spec.encoder_id}' uses unsupported library '{spec.library}'.")
 
     return Encoder(spec, module, resolved, availability["weights_sha256"])
