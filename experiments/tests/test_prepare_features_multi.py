@@ -9,12 +9,15 @@ every output lands in a tmp dir (``--device cpu --gpu-lease off``, tmp ``WSI_JOB
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_prepare_features_batch import (
@@ -24,12 +27,16 @@ from test_prepare_features_batch import (
     make_world,
     run_main,
 )
+from wsi_ai.datasets import cohort_batch
 from wsi_ai.features.encoder_specs import (
     DEFAULT_ENCODER_ID,
     ENCODER_SPECS,
     encoder_weights_path,
     file_sha256,
 )
+from wsi_ai.tasks.labels import load_labeled_dataset
+from wsi_ai.tasks.splits import CVConfig, make_cv_split, write_cv_split
+from wsi_ai.tasks.task_config import load_task_config
 
 prepare_features = pytest.importorskip("prepare_features")
 pytestmark = pytest.mark.skipif(
@@ -235,3 +242,208 @@ def test_verify_only_subprocess_never_imports_torch(tmp_path, capsys, synthetic)
     assert proc.returncode == 0, proc.stderr[-2000:] + proc.stdout[-2000:]
     assert "TORCH_IMPORTED False" in proc.stdout
     assert json.loads(features_out.read_text())["summary"]["n_ok"] == 3
+
+
+# --------------------------------------------------------------------------- task 2: upstream preconditions and integrity
+def split_specs() -> list[dict]:
+    """Two held-out and four development slides: enough for a 2-fold patient-grouped split."""
+    specs = [{"name": "t0", "cls": "neg", "split": "test"}, {"name": "t1", "cls": "pos", "split": "test"}]
+    specs += [{"name": f"d{i}", "cls": ["neg", "pos"][i % 2], "split": "train"} for i in range(4)]
+    return specs
+
+
+def freeze_split(world: dict) -> tuple[Path, str]:
+    """A real frozen ``cv-split/1.0`` file plus its sidecar (``write_cv_split``), as 07-02 would have written it."""
+    task = load_task_config(world["task"])
+    dataset = load_labeled_dataset(task.dataset_manifest, task, data_dir=None, require_files=False)
+    split = make_cv_split(dataset, CVConfig(n_folds=2, n_repeats=1, grouping="patient", test_strategy="predefined"))
+    path = world["tmp"] / "splits" / "synthetic_prep" / "cv_split_v1.json"
+    return path, write_cv_split(path, split, dataset)
+
+
+def rewrite_pinned(path: Path, payload: dict) -> None:
+    """Rewrite a registry file and its sidecar consistently (so only the content, not the sidecar, is wrong)."""
+    data = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
+    path.write_bytes(data)
+    path.with_name(path.name + ".sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n")
+
+
+def forbid_gpu(monkeypatch) -> None:
+    """Fail the test if the lease, the device resolution or a GPU session is touched."""
+    import wsi_ai.runtime.gpu_session as gpu_session_module
+
+    def forbidden(name):
+        def _fail(*_a, **_k):
+            raise AssertionError(f"must not call {name}")
+        return _fail
+
+    monkeypatch.setattr(gpu_session_module, "GpuLease", forbidden("GpuLease"))
+    monkeypatch.setattr(prepare_features, "gpu_session", forbidden("gpu_session"))
+    monkeypatch.setattr(prepare_features, "resolve_device", forbidden("resolve_device"))
+
+
+def last_error(err: str) -> dict:
+    return json.loads(err.strip().splitlines()[-1])
+
+
+def test_missing_registry_exits_2_naming_07_01(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    forbid_gpu(monkeypatch)
+    absent = _registry_path(world)
+    code, out, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(absent)))
+    assert code == 2 and out == ""
+    payload = last_error(err)
+    assert payload["error"] == "precondition_missing" and "07-01" in payload["message"]
+    assert synthetic.loaded == [] and not world["processed"].exists()  # nothing extracted, no lease
+
+
+def test_missing_split_exits_2_naming_the_07_02_split_freeze(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    forbid_gpu(monkeypatch)
+    absent = tmp_path / "splits" / "synthetic_prep" / "cv_split_v1.json"
+    before = manifest_tree(world)
+    code, out, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry), "--split-file", str(absent)))
+    assert code == 2 and out == ""
+    payload = last_error(err)
+    assert payload["error"] == "precondition_missing" and "07-02 split freeze" in payload["message"]
+    assert synthetic.loaded == [] and manifest_tree(world) == before
+
+
+def test_prepare_features_split_sha_mismatch_exits_3(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, split_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    split, split_sha = freeze_split(world)
+    run_report = tmp_path / "p8_run" / "prepare_report.json"
+    flags = ["--extractions-in", str(registry), "--split-file", str(split)]
+
+    code, out, err = run_main(capsys, _args(world, synthetic, *flags, "--report", str(run_report)))  # the frozen split is accepted
+    assert code == 0, err[-2000:] + out[-2000:]
+    assert json.loads(run_report.read_text())["cv_split_sha256"] == split_sha
+    features_out = tmp_path / "splits" / "synthetic_prep" / "cohort_features_v1.json"
+    code, out, err = run_main(capsys, [*verify_args(world, synthetic, registry, features_out, DEFAULT_ENCODER_ID),
+                                       "--split-file", str(split)])
+    assert code == 0, err[-2000:]
+    assert json.loads(features_out.read_text())["cv_split_sha256"] == split_sha  # recorded in the registry (R-41)
+
+    forbid_gpu(monkeypatch)
+    synthetic.loaded.clear()
+    sidecar = split.with_name(split.name + ".sha256")
+    original = split.read_bytes()
+    split.write_bytes(original + b"\n")  # bytes differ from the sidecar sha
+    code, out, err = run_main(capsys, _args(world, synthetic, *flags))
+    assert code == 3 and out == "" and "sidecar" in last_error(err)["error"]
+    split.write_bytes(original)
+    stated = sidecar.read_text()
+    sidecar.unlink()  # an unverifiable split is refused too
+    code, _, err = run_main(capsys, _args(world, synthetic, *flags))
+    assert code == 3
+    sidecar.write_text(stated)
+    code, out, err = run_main(capsys, [*verify_args(world, synthetic, registry, features_out, DEFAULT_ENCODER_ID),
+                                       "--split-file", str(split)])
+    assert code == 0, err[-2000:]
+    assert synthetic.loaded == []
+
+
+def test_registry_sidecar_and_schema_mismatch_exit_3(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    forbid_gpu(monkeypatch)
+    original = registry.read_bytes()
+    payload = json.loads(original)
+
+    registry.write_bytes(original + b" ")  # edited bytes, stale sidecar
+    code, _, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry)))
+    assert code == 3 and "sidecar" in last_error(err)["error"]
+
+    rewrite_pinned(registry, {**payload, "schema": "cohort-extractions/9.9"})  # consistent sidecar, wrong schema
+    code, _, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry)))
+    assert code == 3 and last_error(err)["error"] == "extractions_schema"
+    assert synthetic.loaded == []
+
+
+def test_prepare_features_extractions_in_mismatch_fails_loudly(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    forbid_gpu(monkeypatch)
+    before = manifest_tree(world)
+    code, out, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry), "--output-size", "128"))
+    assert code == 3 and out == ""  # no slide was started
+    payload = last_error(err)
+    assert payload["error"] == "extractions_drift" and "output_size" in payload["message"]
+    assert synthetic.loaded == [] and manifest_tree(world) == before
+
+
+def test_tampered_or_deleted_manifest_rows_fail_without_writing(tmp_path, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    payload = json.loads(registry.read_text())
+    by_id = {row["slide_id"]: row for row in payload["slides"]}
+    tampered_id, deleted_id, ok_id = world["ids"][0], world["ids"][1], world["ids"][2]
+    by_id[tampered_id]["extraction_id"] = "ext_0000000000000000"  # the recomputed id will differ
+    rewrite_pinned(registry, payload)
+    pinned_dir = world["processed"] / deleted_id / by_id[deleted_id]["extraction_id"]
+    shutil.move(str(pinned_dir), str(tmp_path / "moved_away"))  # absent manifest dir
+    before = manifest_tree(world)
+
+    run_report = tmp_path / "p8_run" / "prepare_report.json"
+    code, out, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry), "--report", str(run_report)))
+    assert code == 1, err[-2000:] + out[-2000:]
+    rows = {row["slide_id"]: row for row in json.loads(run_report.read_text())["slides"]}
+    assert rows[tampered_id]["status"] == "failed" and rows[tampered_id]["error_code"] == "manifest_mismatch"
+    assert rows[deleted_id]["status"] == "failed" and rows[deleted_id]["error_code"] == "manifest_missing"
+    assert rows[ok_id]["status"] == "ok"
+    assert manifest_tree(world) == before  # nothing written to a manifest dir (and none created)
+    assert not (world["processed"] / tampered_id / "ext_0000000000000000").exists()
+
+
+def test_prepare_features_rejects_duplicate_encoder_ids(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    forbid_gpu(monkeypatch)
+    code, out, err = run_main(capsys, _args(world, synthetic, *encoder_flags(SYN_A, SYN_B, SYN_A)))
+    assert code == 2 and out == "" and last_error(err)["error"] == "config"
+    assert synthetic.loaded == [] and not world["processed"].exists()
+    code, _, _ = run_main(capsys, _args(world, synthetic, *encoder_flags(SYN_A, SYN_B), "--extractions-out",
+                                        str(_registry_path(world)), "--report", str(world["report"])))
+    assert code == 2  # the Phase 7 registry pins one feature_id per slide
+
+
+def test_min_free_gb_boundary(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    one_gb = 10**9
+    seen: list[int] = []
+
+    def fake_usage(_path):
+        seen.append(1)
+        return SimpleNamespace(total=10**12, used=0, free=free[0])
+
+    monkeypatch.setattr(prepare_features.shutil, "disk_usage", fake_usage)
+    free = [one_gb - 1]
+    code, out, err = run_main(capsys, _args(world, synthetic, "--min-free-gb", "1", "--limit", "1"))
+    assert code == 2 and last_error(err)["error"] == "disk_space" and seen
+    assert synthetic.loaded == [] and not world["processed"].exists()
+    free[0] = one_gb  # exactly the minimum passes
+    code, out, err = run_main(capsys, _args(world, synthetic, "--min-free-gb", "1", "--limit", "1"))
+    assert code == 0, err[-2000:] + out[-2000:]
+
+
+def test_phase8_writers_exit_3_not_4(tmp_path, monkeypatch, capsys, synthetic):
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    real_verify = cohort_batch.verify_cohort_features
+
+    def leaky(*args, **kwargs):
+        result = real_verify(*args, **kwargs)
+        result["encoders"][0]["license_id"] = "TCGA-AB-1234-01A-01-TS1.8a9b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+        return result
+
+    monkeypatch.setattr(cohort_batch, "verify_cohort_features", leaky)
+    features_out = tmp_path / "splits" / "synthetic_prep" / "cohort_features_v1.json"
+    verify_report = tmp_path / "p8_verify" / "verify_report.json"
+    code, out, err = run_main(capsys, verify_args(world, synthetic, registry, features_out, DEFAULT_ENCODER_ID,
+                                                  report=verify_report))
+    assert code == 3 and last_error(err)["error"] == "privacy_leak"
+    assert "TCGA-AB" not in err and "TCGA-AB" not in out
+    assert not features_out.exists() and not features_out.with_name(features_out.name + ".sha256").exists()
+    assert not verify_report.exists() and not (verify_report.parent / "failures.json").exists()
+    assert prepare_features.EXIT_LEAK == 4  # Phase 7's leak paths keep their code
