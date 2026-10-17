@@ -63,11 +63,76 @@ which shows the torch-free verify path detects missing coverage on real data. Ar
 
 ## Cohort extraction run
 
-_Filled by plan 08-03._
+The full run was command 5a (three `--encoder-id`, `--partition all`, the pinned Phase 7 extraction registry and the
+frozen split, batch 32, precision `auto`, 4 workers, `--gpu-lease on`), started by the executor in the background on
+the main checkout after the user's approval and finished in one attempt. Verification was the separate torch-free
+command 5b (`--verify-only`, no lease, no device, no torch). Every number below is MEASURED from the run reports unless
+marked E.
+
+| Measurement | Value | Label |
+|-------------|-------|-------|
+| Slides ok / failed (prepare report) | 150 ok / 0 failed (120 dev, 30 test) | MEASURED |
+| Coverage verdict, command 5b | exit 0, `n_ok` 150 of `n_slides` 150, `n_missing` 0, `n_misaligned` 0 | REAL-VERIFIED |
+| Wall time of the prepare run | 11078.9 s (3.08 h) | MEASURED |
+| Projection from the benchmark | 3.23 h (11628 s); measured run was 4.7 % below | E vs MEASURED |
+| GPU lease hold time | 11078.771 s; wait for the lease 0.0 s; no Ollama model had to be unloaded | MEASURED |
+| Slides computed in the full run | 148 (the 2 smoke slides were cache hits); ResNet-50 caches were hits for all 150 | MEASURED |
+| Patches encoded in the full run (148 slides) | 1,526,741 (cohort total 1,534,322 patches) | MEASURED |
+| Overall dual-path rate (patches / wall time) | 137.81 patches/s | MEASURED |
+| Per-slide rate (148 slides) | median 138.7, minimum 69.1, maximum 160.1 patches/s | MEASURED |
+| Mean read-wait share per slide (148 slides) | 0.093 | MEASURED |
+| Encode seconds, ConvNeXtV2-T (fp16 autocast), summed over 148 slides | 5509.5 s | MEASURED |
+| Encode seconds, Swin-T (fp16 autocast), summed over 148 slides | 4242.2 s | MEASURED |
+| Workers / batch / precision used | 4 / 32 / `auto` (fp16 autocast for both new encoders, D-18) | MEASURED |
+| Device | CUDA, RTX 3050 Laptop GPU, GPU headroom 3.14 GiB free before the run (2 GiB required) | MEASURED |
+| Peak GPU memory allocated in one slide pass (maximum) | 759.3 MiB | MEASURED |
+
+The ResNet-50 encode seconds stored in the per-slide rows come from the Phase 7 caches that were reused, so they are
+not a cost of this run and are not summed here. The two smoke slides' ConvNeXtV2-T and Swin-T encode seconds are
+likewise left out of the sums above.
+
+**Run-level memory aggregate (D-49), labelled by what it measures.**
+
+| Quantity | Value | What it covers |
+|----------|-------|----------------|
+| `process_tree_peak_pss_mib` | 1924.3 MiB | process tree (main process plus the 4 workers), proportional set size, the figure the D-43 limit of 3584 MiB applies to |
+| `process_tree_peak_rss_mib` | 6417.7 MiB | process tree, resident set size; it counts shared pages once per process and is not comparable to the PSS limit |
+| Maximum per-slide `process_peak_rss_bytes` | 1663.7 MiB | main process only; plays no part in the D-43 decision |
+| `system_mem_available_min_mib` | 4308.2 MiB | whole system (limit 1024 MiB) |
+| `gpu_used_peak_mib` | 1885 MiB | whole GPU, sampled (4096 MiB card) |
+| `swap_used_delta_mib` | +8.4 MiB | whole system, sampled |
+
+Observation, not a pass: the D-43 swap criterion (`swap_used_delta_mib <= 0`) was the gate on the benchmark that chose
+4 workers. During this run the system swap counter rose by 8.4 MiB. The swap was already almost full when the run
+started (about 4.0 GiB of the 4.0 GiB swap area in use, taken by other processes, as read from `free` before the smoke test), the counter is system-wide and the
+cause is not attributed (UNVERIFIED). The other two limits held with a wide margin (available memory minimum
+4308 MiB against 1024 MiB; PSS 1924 MiB against 3584 MiB), and no slide failed, so the run is reported as complete.
+
+**Artifacts (git-ignored, cited by logical name and sha256):**
+
+| `artifact_ref` logical name | sha256 |
+|-----------------------------|--------|
+| `features_tcga_nsclc_v1_prepare_report` | `77b56f2e3bdfa9226883a4a5cb64edb1c8c42bdadd6ff90294234677b243d5bd` |
+| `features_tcga_nsclc_v1_verify_report` | `0399a272f1f56cc644de62ef5cc7868ea08dbaa62dd2a3fb4fdd7306cfb0862e` |
+| `features_tcga_nsclc_v1_failures` | `37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570` |
+| `cohort_features_v1` | `487507e63ea63cee0fa2accc2196f01e72f1e61cd2dbb75b24d8e4a45e44521d` |
+
+`cohort_features_v1` has a matching `.sha256` sidecar (the sidecar digest equals the file digest, checked) and
+carries the `cohort-features/1.0` N/N coverage registry that Phase 9 plan 09-03 reads. Test-slide features were
+extracted label-free; no label was read and nothing was evaluated, so this section makes no classification claim.
 
 ## Failures during the run and their resolution
 
-_Filled by plan 08-03._
+None (MEASURED). The full 5a run ended with 150 ok and 0 failed in its first attempt, so no rerun was needed and
+no slide was routed through the `--slide-ids` / `--precision fp32` path. `failures.json` is an empty list at close
+(logical name `features_tcga_nsclc_v1_failures`, sha256 above), and command 5b exited 0.
+
+| error_code | partition | count | resolution |
+|------------|-----------|-------|------------|
+| none | none | 0 | not applicable |
+
+Transient conditions checked and not seen: `gpu_busy` (lease wait 0.0 s), CUDA out-of-memory, non-finite embeddings,
+`manifest_mismatch` / `manifest_missing`, and low disk.
 
 ## Precision decision
 
@@ -76,7 +141,18 @@ against fp32 of 0.99997 and 0.99996 on 256 real cmu1 rows) is the input to that 
 
 ## Storage
 
-_Filled by plan 08-03._
+Measured by the `cohort_features_v1` registry (`summary.bytes_by_encoder`, MEASURED, 150 slides, one cache per
+encoder per slide):
+
+| Encoder | Cache bytes | Approximate size |
+|---------|-------------|------------------|
+| ResNet-50 truncated (1024-d, reused from Phase 7) | 6,487,755,486 | 6.04 GiB |
+| ConvNeXtV2-T (768-d, new in this run) | 4,897,445,491 | 4.56 GiB |
+| Swin-T (768-d, new in this run) | 4,897,438,884 | 4.56 GiB |
+| New in this run (ConvNeXtV2-T + Swin-T) | 9,794,884,375 | 9.12 GiB |
+
+The new caches total 9.79 GB decimal (9.12 GiB), about 4 % above the 9.4 GB estimated before the run (E). Free disk before the run was 365 GB. The
+caches live in the git-ignored processed directory; nothing is committed.
 
 ## 08-02 SC2 worker test (REAL-VERIFIED)
 
