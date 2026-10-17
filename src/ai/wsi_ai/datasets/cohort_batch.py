@@ -199,6 +199,94 @@ def select_pilot(
     return picked
 
 
+#: Phase 6 ``slides_qc.csv`` vocabulary the benchmark picker validates (D-42).
+_QC_STATUSES = frozenset({"pass", "fail"})
+_MAG_CLASSES = frozenset({"40x", "20x", "other", "unknown"})
+_COMPRESSIONS = frozenset({"JPEG", "J2K", "other", "unknown"})
+_QC_SPLITS = frozenset({"train", "val", "test"})
+_REGISTRY_PARTITIONS = frozenset({"dev", "test"})
+
+
+def _check_vocabulary(value: str, allowed: frozenset[str], column: str) -> str:
+    if value not in allowed:
+        raise ValueError(f"unknown {column} {value!r}; expected one of {sorted(allowed)}")
+    return value
+
+
+def select_benchmark_slide(
+    qc_rows: Iterable[Mapping[str, Any]],
+    extraction_rows: Iterable[Mapping[str, Any]],
+    *,
+    mag_class: str = "40x",
+    compression: str = "JPEG",
+    allow_relax: bool = True,
+) -> tuple[str, dict[str, Any]]:
+    """The D-42 benchmark slide: the median-sized dev slide of one acquisition kind.
+
+    ``qc_rows`` are Phase 6 ``slides_qc.csv`` rows, ``extraction_rows`` the pinned Phase 7 registry
+    (``slide_id``, ``partition``, ``patch_count``); they are joined on ``slide_id`` and the partition
+    comes from the registry.  Candidates are registry partition ``dev``, ``qc_status`` ``pass``, ``split``
+    ``train``/``val`` and the asked ``mag_class``/``compression``.  The pick minimises
+    ``(abs(patch_count - statistics.median(candidate counts)), slide_id)`` so ties go to the smallest id.
+
+    With no candidate and ``allow_relax`` the compression filter is dropped and ``compression_relaxed`` is
+    true; with ``allow_relax=False`` (the required J2K slide: ``compression="J2K"``) nothing is ever
+    substituted.  No candidate at all raises ``LookupError``.  Unknown Phase 6 vocabulary in a joined qc row
+    or in the arguments, or a qc split that disagrees with the registry partition, raises ``ValueError``.
+
+    Returns ``(slide_id, {rule, mag_class, compression, compression_relaxed, n_candidates})``; barcodes
+    and GDC ids of the qc rows never leave this function (T-08-10).
+    """
+    _check_vocabulary(mag_class, _MAG_CLASSES, "mag_class")
+    _check_vocabulary(compression, _COMPRESSIONS, "compression")
+    registry: dict[str, Mapping[str, Any]] = {}
+    for row in extraction_rows:
+        slide_id = _text(row, "slide_id")
+        if slide_id in registry:
+            raise ValueError("duplicate slide_id in the extraction registry")
+        _check_vocabulary(_text(row, "partition"), _REGISTRY_PARTITIONS, "partition")
+        registry[slide_id] = row
+    seen: set[str] = set()
+    pool: list[tuple[str, int, str, str]] = []  # (slide_id, patch_count, mag_class, compression) of dev, pass
+    for row in qc_rows:
+        slide_id = _text(row, "slide_id")
+        if slide_id in seen:
+            raise ValueError("duplicate slide_id in the qc rows")
+        seen.add(slide_id)
+        reg = registry.get(slide_id)
+        if reg is None:
+            continue
+        qc_status = _check_vocabulary(_text(row, "qc_status"), _QC_STATUSES, "qc_status")
+        mag = _check_vocabulary(_text(row, "mag_class"), _MAG_CLASSES, "mag_class")
+        comp = _check_vocabulary(_text(row, "compression"), _COMPRESSIONS, "compression")
+        split = _check_vocabulary(_text(row, "split"), _QC_SPLITS, "split")
+        partition = _text(reg, "partition")
+        if (split in DEV_SPLITS) != (partition == "dev"):
+            raise ValueError("a qc split and the registry partition disagree for a slide")
+        count = _number(reg.get("patch_count"))
+        if partition != "dev" or qc_status != "pass" or mag != mag_class:
+            continue
+        if count is None or count < 0 or count != int(count):
+            raise ValueError("patch_count must be a non-negative integer")
+        pool.append((slide_id, int(count), mag, comp))
+
+    candidates = [c for c in pool if c[3] == compression]
+    relaxed = False
+    if not candidates and allow_relax:
+        candidates, relaxed = list(pool), True
+    if not candidates:
+        raise LookupError(f"no dev slide with mag_class {mag_class} and compression {compression}")
+    median = statistics.median(c[1] for c in candidates)
+    slide_id = min(candidates, key=lambda c: (abs(c[1] - median), c[0]))[0]
+    return slide_id, {
+        "rule": "D-42",
+        "mag_class": mag_class,
+        "compression": compression,
+        "compression_relaxed": relaxed,
+        "n_candidates": len(candidates),
+    }
+
+
 def pilot_roles(slide_ids: Sequence[str]) -> dict[str, str]:
     """``{"pilot_01": slide_id, ...}`` in list order (the git-ignored role -> id map)."""
     return {f"pilot_{index:02d}": slide_id for index, slide_id in enumerate(slide_ids, start=1)}
@@ -231,6 +319,18 @@ class TooFewPatchesError(PrepareCheckError):
     code = "too_few_patches"
 
 
+class ManifestMissingError(PrepareCheckError):
+    """The patch manifest a feature job needs is absent or unreadable (Phase 8)."""
+
+    code = "manifest_missing"
+
+
+class ManifestMismatchError(PrepareCheckError):
+    """The patch manifest disagrees with the registry row it was resolved from (Phase 8)."""
+
+    code = "manifest_mismatch"
+
+
 #: The eleven D-07 codes.
 FAILURE_CODES = (
     "slide_missing",
@@ -245,6 +345,15 @@ FAILURE_CODES = (
     "manifest_error",
     "internal_error",
 )
+#: The Phase 8 codes (F-03): kept apart from the eleven above so ``FAILURE_CODES`` stays Phase 7's contract.
+#: Every one is an engineering failure routed to ``fix_and_rerun``, never ``replace``.
+FEATURE_FAILURE_CODES = (
+    "manifest_missing",
+    "manifest_mismatch",
+    "encoder_unavailable",
+    "device_unavailable",
+    "gpu_busy",
+)
 #: Codes a replacement slide is drawn for: exactly the Phase 6 intake map (06 D-46).
 REPLACEABLE_CODES = frozenset(PREPARE_FAILURE_REASONS)
 
@@ -258,6 +367,9 @@ _FOREIGN_CLASS_CODES = {
     "OutOfMemoryError": "cuda_out_of_memory",
     "FeatureCacheError": "feature_cache_error",
     "PatchManifestError": "manifest_error",
+    "EncoderUnavailableError": "encoder_unavailable",
+    "DeviceUnavailableError": "device_unavailable",
+    "GpuBusyError": "gpu_busy",
 }
 
 
@@ -294,7 +406,7 @@ def route_failure(code: str) -> str:
         return "replace"
     if code == "slide_missing":
         return "refetch"
-    if code in NOT_REPLACEABLE_PREPARE_CODES:
+    if code in NOT_REPLACEABLE_PREPARE_CODES or code in FEATURE_FAILURE_CODES:
         return "fix_and_rerun"
     raise ValueError(f"unknown failure code {code!r}")
 

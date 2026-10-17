@@ -870,7 +870,7 @@ def _bench_rows(spec: list[tuple]) -> tuple[list[dict], list[dict]]:
                 "patient_id": f"SYNPAT-{n:03d}",
                 "slide_id": _slide_id(n),
                 "barcode": f"TCGA-AB-{n:04d}-01Z-00-DX1",
-                "gdc_file_id": "123e4567-e89b-12d3-a456-4266141740%02d" % n,
+                "gdc_file_id": f"123e4567-e89b-12d3-a456-4266141740{n:02d}",
                 "split": split,
                 "qc_status": qc_status,
                 "mag_class": mag,
