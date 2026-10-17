@@ -377,7 +377,7 @@ class TestMultiSkipsAndFailures:
         assert len(feature_dirs(processed_dir, manifest)) == 3
 
     def test_multi_all_hit_builds_no_loader(self, slide_path, manifest, processed_dir, monkeypatch):
-        import wsi_ai.features.extractor as extractor
+        from wsi_ai.features import extractor
 
         run_multi(manifest, slide_path, processed_dir, three_encoders())
         built: list[int] = []
@@ -450,7 +450,7 @@ class TestMultiSkipsAndFailures:
         assert tmp_dirs(processed_dir, manifest) == []
 
     def test_multi_preprocess_oom_raises_without_split(self, slide_path, manifest, processed_dir, monkeypatch):
-        import wsi_ai.features.extractor as extractor
+        from wsi_ai.features import extractor
 
         calls: list[int] = []
 
@@ -468,7 +468,7 @@ class TestMultiSkipsAndFailures:
 
 class TestMultiBookkeeping:
     def test_multi_preprocess_once_per_fingerprint(self, slide_path, manifest, processed_dir, monkeypatch):
-        import wsi_ai.features.extractor as extractor
+        from wsi_ai.features import extractor
 
         calls: list[str] = []
         real = extractor.preprocess_uint8_batch
@@ -548,7 +548,7 @@ class TestMultiBookkeeping:
         assert len(pass_ids) == 1
 
     def test_extract_features_delegates_for_torch_backend(self, slide_path, manifest, processed_dir, monkeypatch):
-        import wsi_ai.features.extractor as extractor
+        from wsi_ai.features import extractor
 
         seen: list[list[str]] = []
         real = extractor.extract_features_multi

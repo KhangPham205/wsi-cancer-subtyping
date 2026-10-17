@@ -135,6 +135,19 @@ def extract_features(
     if manifest.patch_count == 0:
         raise EmptyManifestError(f"Patch manifest {manifest.extraction_id} contains no patches.")
 
+    if encoder.preprocessing.resize_backend == "torch":
+        # D-25: torch-backend encoders have one extraction implementation, the multi-encoder path.
+        return extract_features_multi(
+            slide_path=slide_path,
+            current_slide_version=current_slide_version,
+            manifest=manifest,
+            encoders=[encoder],
+            processed_dir=processed_dir,
+            config=config,
+            progress=progress,
+            force=force,
+        )[0]
+
     identity = build_feature_identity(manifest, encoder)
     if not force:
         hit = find_feature_cache(
