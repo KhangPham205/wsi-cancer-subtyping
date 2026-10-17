@@ -8,6 +8,7 @@ contracts); they say nothing about cancer-classification performance.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 
@@ -20,12 +21,18 @@ from wsi_ai.imaging.patch_manifest import (
     write_patch_manifest,
 )
 from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
+from wsi_ai.runtime.gpu_lease import read_holder
+from wsi_ai.runtime.paths import gpu_lock_path
 from wsi_ai.slide_identity import compute_slide_id, slide_file_version
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 REAL_ENCODER_WEIGHTS_DIR = Path(
     os.environ.get("WSI_TEST_ENCODER_WEIGHTS_DIR", REPO_ROOT / "data" / "models" / "encoders")
 )
+# Captured at import, BEFORE the autouse ``_isolate_wsi_env`` fixture points WSI_JOBS_DIR at a tmp dir:
+# real-CUDA tests read the holder of the REAL lock (never acquire it) and skip when a job holds the GPU.
+REAL_GPU_LOCK_PATH = gpu_lock_path()
+DUAL_ENCODER_IDS = ("convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet")
 
 
 def make_textured_tiff(path: Path, base: int = 1024, levels: int = 2, seed: int = 0) -> Path:
@@ -88,8 +95,20 @@ def build_manifest(
     return load_patch_manifest(out)
 
 
-def make_tiny_encoder(device: str = "cpu", embedding_dim: int = 16):
-    """Randomly initialized CNN wrapped in the production ``Encoder`` class."""
+def make_tiny_encoder(
+    device: str = "cpu",
+    embedding_dim: int = 16,
+    *,
+    encoder_id: str = "test_tiny_cnn",
+    resize_to: int | None = 64,
+    resize_backend: str | None = None,
+    weights_sha256: str = "synthetic-test-weights",
+):
+    """Randomly initialized CNN wrapped in the production ``Encoder`` class.
+
+    ``resize_backend="torch"`` builds a valid torch-backend config (bilinear, antialiased) so the
+    device-side ``preprocess_uint8_batch`` path can be exercised; ``resize_to=None`` means no resize.
+    """
     import torch
     from torch import nn
     from wsi_ai.features.encoder import Encoder
@@ -101,6 +120,23 @@ def make_tiny_encoder(device: str = "cpu", embedding_dim: int = 16):
     )
     from wsi_ai.runtime.device import resolve_device
 
+    if resize_backend == "torch":
+        preprocessing = PreprocessingConfig(
+            resize_to=resize_to,
+            interpolation="bilinear",
+            mean=IMAGENET_MEAN,
+            std=IMAGENET_STD,
+            antialias=True,
+            resize_backend="torch",
+        )
+    else:
+        preprocessing = PreprocessingConfig(
+            resize_to=resize_to,
+            interpolation="bilinear",
+            mean=IMAGENET_MEAN,
+            std=IMAGENET_STD,
+            resize_backend=resize_backend,
+        )
     torch.manual_seed(0)
     module = nn.Sequential(
         nn.Conv2d(3, embedding_dim, kernel_size=3, stride=4),
@@ -109,7 +145,7 @@ def make_tiny_encoder(device: str = "cpu", embedding_dim: int = 16):
         nn.Flatten(),
     )
     spec = EncoderSpec(
-        encoder_id="test_tiny_cnn",
+        encoder_id=encoder_id,
         encoder_version="0.0.1",
         display_name="Synthetic test CNN",
         category="synthetic test fixture",
@@ -121,11 +157,9 @@ def make_tiny_encoder(device: str = "cpu", embedding_dim: int = 16):
         weights_sha256_prefix=None,
         license="n/a",
         source="tests",
-        preprocessing=PreprocessingConfig(
-            resize_to=64, interpolation="bilinear", mean=IMAGENET_MEAN, std=IMAGENET_STD
-        ),
+        preprocessing=preprocessing,
     )
-    return Encoder(spec, module, resolve_device(device), weights_sha256="synthetic-test-weights")
+    return Encoder(spec, module, resolve_device(device), weights_sha256=weights_sha256)
 
 
 def real_encoder_available() -> bool:
@@ -155,6 +189,30 @@ def _cuda_available() -> bool:
 
 requires_cuda = pytest.mark.skipif(not _cuda_available(), reason="CUDA not available")
 
+requires_timm = pytest.mark.skipif(
+    importlib.util.find_spec("timm") is None,
+    reason="timm not installed (pip install -e '../ai[ml,dev]')",
+)
+
+
+def dual_weights_available() -> bool:
+    """Both dual-path encoders installed at REAL_ENCODER_WEIGHTS_DIR (checksum and licence record included)."""
+    from wsi_ai.features.encoder_specs import encoder_availability, get_encoder_spec
+
+    return all(
+        encoder_availability(get_encoder_spec(encoder_id), REAL_ENCODER_WEIGHTS_DIR)["available"]
+        for encoder_id in DUAL_ENCODER_IDS
+    )
+
+
+requires_dual_weights = pytest.mark.skipif(
+    not dual_weights_available(),
+    reason=(
+        "ConvNeXtV2/Swin weights not installed or CC-BY-NC licence not accepted "
+        "(python -m wsi_ai.features.weights status ...)"
+    ),
+)
+
 
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
@@ -183,6 +241,24 @@ def manifest(slide_path: Path, data_dir: Path, processed_dir: Path):
 @pytest.fixture
 def tiny_encoder():
     return make_tiny_encoder()
+
+
+@pytest.fixture
+def gpu_lease_free() -> None:
+    """Skip a real-CUDA test while a job holds the real GPU lease. Only reads the holder, never acquires."""
+    holder = read_holder(REAL_GPU_LOCK_PATH)
+    if holder is not None:
+        pytest.skip(f"GPU lease held by {holder.holder_kind}:{holder.holder_id}")
+
+
+@pytest.fixture
+def cmu1_manifest():
+    """``(slide path, manifest)`` of the real CMU-1 slide with its Phase 2 extraction; skips when absent."""
+    slide = REPO_ROOT / "data/raw/CMU-1.svs"
+    extraction = REPO_ROOT / "data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74"
+    if not slide.is_file() or not extraction.is_dir():
+        pytest.skip("CMU-1 slide or its patch manifest is not present")
+    return slide, load_patch_manifest(extraction)
 
 
 # ------------------------------------------------------------ test isolation (D-04)
