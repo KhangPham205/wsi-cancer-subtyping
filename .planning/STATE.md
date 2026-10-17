@@ -6,14 +6,14 @@ current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
 stopped_at: Completed 08-16-PLAN.md
-last_updated: "2026-10-17T13:26:15.351Z"
+last_updated: "2026-10-17T15:31:42.612Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: 4a130893ef1b134fd8c96f2e4371bd0000502577
+state_head: 6adc8a268d8fd9cac3f1720b153f3c8322f29be5
 progress:
   total_phases: 15
   completed_phases: 4
-  total_plans: 93
+  total_plans: 121
   completed_plans: 90
   percent: 27
 ---
@@ -37,6 +37,7 @@ Last activity: 2026-10-17 — Phase 08 execution started
 
 Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
+Phase 9 planned 2026-10-17: 28 PLAN.md files in 14 waves (09-01..09-28), ready to execute after Phase 8. Its real-data plans (09-23..09-26, 09-03) run in the main checkout and are gated on `cohort_features_v1.json` N/N.
 
 Progress: [████████████████████] 75/75 executable plans ([███░░░░░░░] 27%); 4/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06, Phase 07) — phases 08–18 have no executable plans yet
 
