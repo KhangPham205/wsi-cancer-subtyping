@@ -106,10 +106,13 @@ Status legend: **I** implemented · **S** tested with synthetic fixtures ·
 - [x] Backend API (10 endpoints) — I, S, R
 - [x] Frontend AI Analysis panel — I, S (vitest + Playwright)
 - [x] Performance measured (`experiments/benchmarks/`, numbers in `docs/phase3-report.md`)
-- [ ] **BLOCKED — real labeled dataset.** Needed to train/evaluate (L). See
+- [x] **BLOCKED — real labeled dataset.** Needed to train/evaluate (L). See
       `experiments/README.md` for the exact steps.
-- [ ] **BLOCKED — trained checkpoint.** Without it the app correctly reports
+      Closed at L (Phase 7): CV estimate; held-out test pending Phase 16 (cohort of 150 TCGA-NSCLC slides, Phase 6).
+- [x] **BLOCKED — trained checkpoint.** Without it the app correctly reports
       "Model unavailable — training/checkpoint required."
+      Closed at L (Phase 7): CV estimate; held-out test pending Phase 16 (V0 registered 2026-10-17, card says
+      "Held-out test: not yet evaluated").
 - [ ] Optional: pathology foundation-model encoder (needs license/access approval).
 - [ ] Patient-level prediction unit (contract exists; training/inference are slide-level only).
 
@@ -159,7 +162,8 @@ are the ones reached, nothing is rounded up.
 - [x] ADR-32..34 recorded in `docs/DECISIONS.md` (ADR-25 stays reserved for Phase 14)
 - [x] Suites green: wsi_ai 577 passed, 1 skipped · backend 153 passed · experiments 237 passed,
       1 skipped · vitest 16 · Playwright 1 (see `AGENTS.md`)
-- [ ] Real labelled training and evaluation (L) remain BLOCKED until the cohort exists (Phases 6-7)
+- [x] Real labelled training and evaluation (L) remain BLOCKED until the cohort exists (Phases 6-7)
+      Closed at L by Phase 7 (CV model-selection estimate; held-out test pending Phase 16), see the Phase 7 section
 - [ ] The privacy scan of `gpu_lease_live.json` is skipped until `wsi_ai.privacy` lands (06-01)
 
 ## Phase 6 — TCGA-NSCLC cohort (milestone v1.0)
@@ -196,7 +200,37 @@ all downloaded, MD5-verified and QC-passed; `qc_final_v1.json` is `complete`.
 - [ ] Optional (Phase 18): point `spikelib.sanitize` at `wsi_ai.privacy` so one scanner remains; the tested difference is in ADR-35
 - [x] Suites green at plan 06-22: wsi_ai 1180 passed, 1 skipped · backend 160 passed · experiments 308 passed ·
       vitest 16 · Playwright 1 (see `AGENTS.md`)
-- [ ] Real labelled training and evaluation (L) stays BLOCKED until Phase 7 runs on this cohort (Phase 7 preflight can now start)
+- [x] Real labelled training and evaluation (L) stays BLOCKED until Phase 7 runs on this cohort (Phase 7 preflight can now start)
+      Closed at L by Phase 7 (see the Phase 7 section)
+
+## Phase 7 — Baseline MIL on real data (milestone v1.0)
+
+Plan: `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/`. Legend as in Phase 3
+(**I** implemented · **S** synthetic tests · **R** verified on the real data · **L** trained/evaluated on real labeled data).
+Report (Vietnamese): `docs/phase7-report.md`; decisions: ADR-36, ADR-37, ADR-38 (protocol v3). Every performance number is a
+**model-selection estimate** (site-preserved 5×3 CV on the 120-slide development set); the held-out test was accessed 0 times
+and is pending Phase 16. Levels are the ones reached, nothing is rounded up.
+
+- [x] BAS-01 Batch preparation of all 150 cohort slides (manifests + resnet50_trunc caches under the GPU lease) — R
+      (150 ok, 0 failed in 7656.9 s with 4 workers, 07-01; 10-slide pilot replaced the estimates, `experiments/benchmarks/tcga_resnet_pilot.json`, 07-14)
+- [x] BAS-02 `run_training` seam, site-preserved 5×3 CV runner, pilot G fixing the shared lr 1e-4 — I, S, R
+      (frozen split and protocol v1, amendment v2 committed 0c0033c; pilot run `20261015-1902_pilot_g_v0_1d848a6d`; ADR-36)
+- [x] BAS-03 V0 CV estimate with calibration and bias checks — L (run `20261015-2325_cv_v0_1d848a6d`: ROC-AUC mean 0.739,
+      corrected 95 % CI 0.624-0.855, model-selection estimate; temperature T 1.205 gave no cross-fitted gain; site and scanner
+      identifiable from features; ADR-37)
+- [x] BAS-04 V0 refit under protocol v3, calibrated, registered and shown in the app — L·R
+      (refit run `20261017-0237_refit_v0_1d848a6d`, E = 39 fixed epochs, final weights, chance-level guard passed; registered model id
+      `tcga_nsclc_v0_abmil_resnet50trunc_v1` v1.0.0, weights sha256 prefix `dd5681a1820a`; real backend test passed; the user confirmed the
+      app display; card: "Held-out test: not yet evaluated"; ADR-38)
+- [x] ADR-36, ADR-37, ADR-38 recorded in `docs/DECISIONS.md` (ADR-25 stays reserved for Phase 14)
+- [x] XR-03 exit check: `bag_dataset.py`, `runtime/paths.py` and `runtime/gpu_lease.py` untouched since the phase base; the one recorded
+      exception is `TrainingConfig.restore_best` in `trainer.py` (07-24, commit c1163fb: 7 hunks, 12 lines added, 2 removed)
+- [x] Suites green at plan 07-23: wsi_ai 1427 passed, 1 skipped · backend 177 passed · experiments 426 passed ·
+      vitest 24 · Playwright 1 (see `AGENTS.md`)
+- [ ] Held-out test evaluation of V0 (Phase 16); until then the card and the app say "Held-out test: not yet evaluated"
+- [ ] The CV estimate (0.739) is below the 0.85-0.93 literature context range; read it as a baseline, not a target. The registered model was
+      refit for a fixed 39 epochs and differs from the early-stopped fold models that produced the estimate (ADR-38)
+- [ ] Card provenance records `git_dirty: true`, caused only by the unrelated tracked `.planning/milestone.lock`
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 

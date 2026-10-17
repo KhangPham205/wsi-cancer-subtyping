@@ -11,9 +11,12 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 (canonical: `docs/PLAN.md`):
 1. WSI Viewer ✅
 2. WSI Image Processing ✅ (tissue detection, ROI, patches)
-3. Feature Extraction, MIL & Inference ✅ engineering · ⛔ real-data training BLOCKED (no labeled dataset)
+3. Feature Extraction, MIL & Inference ✅ engineering · real-data training done in Phase 7 (below), held-out test pending Phase 16
 4–18. **Milestone v1.0 "ClinicGraphRAG-WSI"** (planned 2026-09-28; Phases 4–5 done, Phase 6
-   TCGA-NSCLC cohort acquired and QC-complete: 150 slides, DATA-06 Partial) — re-implements
+   TCGA-NSCLC cohort acquired and QC-complete: 150 slides, DATA-06 Partial; Phase 7: V0 trained,
+   calibrated and registered under pre-registered protocol v3, its CV model-selection estimate is
+   ROC-AUC 0.739 (corrected 95 % CI 0.624-0.855), held-out test not yet evaluated and pending Phase 16;
+   report `docs/phase7-report.md`, ADR-36..38) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -41,13 +44,16 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      160 passed (incl. real-SVS tests and repo-hygiene)
+src/backend/tests/      177 passed (incl. real-SVS tests, the real V0 test and repo-hygiene)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
-src/ai/tests/           1180 passed, 1 skipped
+                        evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
+src/ai/tests/           1427 passed, 1 skipped
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
                         datasets/tcga_nsclc/ (cohort CLIs)
+                        Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
+                        analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
 data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py)
 ```
@@ -86,10 +92,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 160 passed
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 1180 passed, 1 skipped
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 308 passed
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 16 passed
+cd src/backend && .venv/bin/python -m pytest              # 177 passed (incl. the real V0 test; it skips when no V0 is registered)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 1427 passed, 1 skipped
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 426 passed
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 24 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
