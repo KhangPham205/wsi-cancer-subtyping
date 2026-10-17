@@ -1,8 +1,9 @@
-"""Storage half of read-once multi-encoder extraction (Phase 8, plan 08-06).
+"""Read-once multi-encoder extraction (Phase 8, plans 08-06 and 08-07).
 
-Raw uint8 dataset mode, the two-phase ``finalize``/``publish`` writer split and
-the composite feature-job key. All fixtures are synthetic: these tests verify
-software behaviour (pixels, ordering, atomic publish), not model quality.
+08-06: raw uint8 dataset mode, the two-phase ``finalize``/``publish`` writer split and the composite
+feature-job key. 08-07: ``extract_features_multi`` (single read, one cache per encoder, all-or-nothing
+publish, per-encoder OOM split and precision). All fixtures are synthetic: these tests verify software
+behaviour (pixels, ordering, atomic publish), not model quality.
 """
 
 from __future__ import annotations
@@ -14,8 +15,19 @@ import h5py
 import numpy as np
 import pytest
 import torch
+from conftest import make_tiny_encoder
 from torch.utils.data import DataLoader
-from wsi_ai.features.encoder_specs import IMAGENET_MEAN, IMAGENET_STD, PreprocessingConfig
+
+from wsi_ai.features.encoder_specs import (
+    IMAGENET_MEAN,
+    IMAGENET_STD,
+    PreprocessingConfig,
+)
+from wsi_ai.features.extractor import (
+    FeatureExtractionConfig,
+    extract_features,
+    extract_features_multi,
+)
 from wsi_ai.features.feature_store import (
     FEATURE_MANIFEST,
     FeatureCacheError,
@@ -27,6 +39,7 @@ from wsi_ai.features.feature_store import (
     open_feature_cache,
 )
 from wsi_ai.features.patch_dataset import ManifestPatchDataset
+from wsi_ai.slide_identity import slide_file_version
 
 
 def identity_for(manifest, **overrides):
@@ -235,3 +248,92 @@ class TestFeatureJobKey:
             feature_job_key(["slide_" + "a" * 16])
         with pytest.raises(ValueError):
             feature_job_key([self.A, "feat_" + "a" * 15 + "+"])
+
+
+# --------------------------------------------------------------------------- multi extraction (08-07)
+MULTI_CFG = FeatureExtractionConfig(batch_size=4, num_workers=0, device="cpu", precision="auto")
+
+
+def torch_enc(encoder_id: str, dim: int = 16, **kw):
+    return make_tiny_encoder(encoder_id=encoder_id, embedding_dim=dim, resize_to=64, resize_backend="torch", **kw)
+
+
+def three_encoders():
+    """Two torch-backend encoders sharing one preprocessing fingerprint plus one without a resize."""
+    return [
+        torch_enc("enc_alpha", 16),
+        torch_enc("enc_beta", 8),
+        make_tiny_encoder(encoder_id="enc_gamma", embedding_dim=16, resize_to=None),
+    ]
+
+
+def run_multi(manifest, slide_path, processed_dir, encoders, config=MULTI_CFG, **kw):
+    return extract_features_multi(
+        slide_path=slide_path,
+        current_slide_version=slide_file_version(slide_path),
+        manifest=manifest,
+        encoders=encoders,
+        processed_dir=processed_dir,
+        config=config,
+        **kw,
+    )
+
+
+class TestMultiExtraction:
+    def test_multi_single_read_writes_one_cache_per_encoder(
+        self, slide_path, manifest, processed_dir, monkeypatch
+    ):
+        from wsi_ai.features import patch_dataset
+
+        reads: list[int] = []
+        real_read = patch_dataset.read_patch
+
+        def counting_read(osr, record, config):
+            reads.append(1)
+            return real_read(osr, record, config)
+
+        monkeypatch.setattr(patch_dataset, "read_patch", counting_read)
+        encoders = three_encoders()
+        outcomes = run_multi(manifest, slide_path, processed_dir, encoders)
+
+        assert len(reads) == manifest.patch_count  # every patch read exactly once, not once per encoder
+        assert [o.entry.identity["encoder_id"] for o in outcomes] == ["enc_alpha", "enc_beta", "enc_gamma"]
+        assert [o.cache_hit for o in outcomes] == [False, False, False]
+        assert {o.entry.identity["extraction_id"] for o in outcomes} == {manifest.extraction_id}
+        assert {o.entry.patch_count for o in outcomes} == {manifest.patch_count}
+        assert [o.entry.embedding_dim for o in outcomes] == [16, 8, 16]
+        assert len({o.entry.feature_id for o in outcomes}) == 3
+        assert tmp_dirs(processed_dir, manifest) == []
+        for o, enc in zip(outcomes, encoders, strict=True):
+            assert find_feature_cache(
+                processed_dir, identity_for(
+                    manifest, encoder_id=enc.encoder_id, preprocessing_fingerprint=enc.preprocessing.fingerprint()
+                ),
+                expected_patch_count=manifest.patch_count,
+            ) is not None
+            assert o.entry.feature_id == identity_for(
+                manifest, encoder_id=enc.encoder_id, preprocessing_fingerprint=enc.preprocessing.fingerprint()
+            ).feature_id()
+
+    def test_multi_feature_ids_and_values_equal_single_path(self, slide_path, manifest, processed_dir, tmp_path):
+        together = run_multi(manifest, slide_path, processed_dir, three_encoders())
+        for k, enc in enumerate(three_encoders()):
+            alone_dir = tmp_path / f"alone_{k}"
+            alone_dir.mkdir()
+            alone = run_multi(manifest, slide_path, alone_dir, [enc])[0]
+            assert alone.entry.feature_id == together[k].entry.feature_id
+            assert np.allclose(alone.entry.load_embeddings(), together[k].entry.load_embeddings(), atol=1e-5)
+
+        # The resize_to=None encoder keeps the legacy extract_features body (no delegation).
+        legacy_dir = tmp_path / "legacy"
+        legacy_dir.mkdir()
+        legacy = extract_features(
+            slide_path=slide_path,
+            current_slide_version=slide_file_version(slide_path),
+            manifest=manifest,
+            encoder=make_tiny_encoder(encoder_id="enc_gamma", embedding_dim=16, resize_to=None),
+            processed_dir=legacy_dir,
+            config=MULTI_CFG,
+        )
+        assert legacy.entry.feature_id == together[2].entry.feature_id
+        assert np.allclose(legacy.entry.load_embeddings(), together[2].entry.load_embeddings(), atol=1e-5)

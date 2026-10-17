@@ -27,7 +27,9 @@ from __future__ import annotations
 import importlib.metadata
 import platform
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -37,7 +39,11 @@ import torch
 from torch.utils.data import DataLoader
 
 import wsi_ai
-from wsi_ai.features.encoder import Encoder
+from wsi_ai.features.encoder import (
+    Encoder,
+    UnsupportedPreprocessingError,
+    preprocess_uint8_batch,
+)
 from wsi_ai.features.feature_store import (
     FeatureCacheEntry,
     FeatureCacheIdentity,
@@ -47,6 +53,12 @@ from wsi_ai.features.feature_store import (
 from wsi_ai.features.patch_dataset import ManifestPatchDataset
 from wsi_ai.imaging.patch_manifest import PatchManifest
 from wsi_ai.runtime.device import is_cuda_oom, release_cuda_memory, resolve_precision
+from wsi_ai.runtime.gpu_lease import DEFAULT_MIN_FREE_BYTES
+
+MULTI_ENCODER_MIN_FREE_BYTES = DEFAULT_MIN_FREE_BYTES
+"""Free-VRAM headroom a multi-encoder pass expects (F-01: the single-encoder lease default, 2 GiB).
+
+The headroom itself is checked by ``gpu_session`` before the pass; ``extract_features_multi`` never checks it."""
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -217,6 +229,211 @@ def extract_features(
         if use_cuda:
             release_cuda_memory()
     return ExtractionOutcome(entry=entry, cache_hit=False)
+
+
+def extract_features_multi(
+    *,
+    slide_path: str | Path,
+    current_slide_version: str,
+    manifest: PatchManifest,
+    encoders: Sequence[Encoder],
+    processed_dir: Path,
+    config: FeatureExtractionConfig,
+    progress: ProgressCallback | None = None,
+    force: bool = False,
+) -> list[ExtractionOutcome]:
+    """Read every patch once and publish one feature cache per missing encoder (D-20..D-25).
+
+    One raw uint8 ``DataLoader`` feeds every encoder: each batch is copied to the device once, preprocessed
+    once per distinct preprocessing fingerprint, then encoded by each encoder with its own precision and its
+    own OOM split. All caches are finalized before any is published, and any failure aborts every writer, so
+    a pass either publishes every missing cache or none. Outcomes are returned in ``encoders`` order.
+    """
+    encoders = list(encoders)
+    if not encoders:
+        raise ValueError("extract_features_multi needs at least one encoder.")
+    ids = [enc.encoder_id for enc in encoders]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"Duplicate encoder ids in one multi-encoder pass: {sorted(ids)}")
+    if current_slide_version != manifest.slide_version:
+        raise StaleManifestError(
+            f"Slide {manifest.slide_id} changed since patch manifest {manifest.extraction_id} "
+            "was created; re-run Phase 2 patch extraction."
+        )
+    if manifest.patch_count == 0:
+        raise EmptyManifestError(f"Patch manifest {manifest.extraction_id} contains no patches.")
+    devices = {enc.resolved_device.device for enc in encoders}
+    if len(devices) != 1:
+        raise ValueError(f"All encoders of one pass must share a device, got {sorted(devices)}.")
+    for enc in encoders:
+        prep = enc.preprocessing
+        if prep.resize_to is not None and prep.resize_backend != "torch":
+            raise UnsupportedPreprocessingError(
+                f"Encoder '{enc.encoder_id}' resizes with resize_backend={prep.resize_backend!r}; "
+                "the multi-encoder path only supports resize_backend='torch' (or no resize)."
+            )
+
+    identities = [build_feature_identity(manifest, enc) for enc in encoders]
+    outcomes: list[ExtractionOutcome | None] = [None] * len(encoders)
+    missing: list[int] = []
+    for i, (enc, identity) in enumerate(zip(encoders, identities, strict=True)):
+        hit = None
+        if not force:
+            hit = find_feature_cache(
+                processed_dir, identity,
+                expected_patch_count=manifest.patch_count, expected_dim=enc.embedding_dim,
+            )
+        if hit is not None:
+            outcomes[i] = ExtractionOutcome(entry=hit, cache_hit=True)
+        else:
+            missing.append(i)
+    if not missing:
+        if progress:
+            progress("cache_hit", manifest.patch_count, manifest.patch_count)
+        return [o for o in outcomes if o is not None]
+
+    resolved_device = encoders[0].resolved_device
+    device = encoders[0].device
+    use_cuda = resolved_device.is_cuda
+    pin_memory = use_cuda if config.pin_memory is None else config.pin_memory
+
+    precisions = {i: resolve_precision(config.precision, encoders[i].resolved_device) for i in missing}
+    stats = {i: {"oom_events": 0, "smallest_batch_used": config.batch_size} for i in missing}
+    encode_time = {i: 0.0 for i in missing}
+    groups: dict[str, list[int]] = {}
+    for i in missing:
+        groups.setdefault(encoders[i].preprocessing.fingerprint(), []).append(i)
+
+    metadata = {
+        i: encoders[i].identity()
+        | {
+            "display_name": encoders[i].spec.display_name,
+            "architecture": encoders[i].spec.architecture,
+            "license": encoders[i].spec.license,
+            "source": encoders[i].spec.source,
+            "library": encoders[i].spec.library,
+            "library_model_name": encoders[i].spec.library_model_name,
+            "weights_revision": encoders[i].spec.weights_revision,
+            "license_id": encoders[i].spec.license_id,
+            "pooling": encoders[i].spec.pooling,
+        }
+        for i in missing
+    }
+
+    dataset = ManifestPatchDataset(slide_path, manifest, raw=True)
+    loader_kwargs: dict[str, Any] = {
+        "batch_size": config.batch_size,
+        "shuffle": False,
+        "num_workers": config.num_workers,
+        "pin_memory": pin_memory,
+        "drop_last": False,
+    }
+    if config.num_workers > 0:
+        loader_kwargs["prefetch_factor"] = config.prefetch_factor
+        loader_kwargs["persistent_workers"] = False
+        if config.multiprocessing_context:
+            loader_kwargs["multiprocessing_context"] = config.multiprocessing_context
+    loader = DataLoader(dataset, **loader_kwargs)
+
+    total = manifest.patch_count
+    done = 0
+    read_wait = 0.0
+    preprocess_time = 0.0
+    try:
+        with ExitStack() as stack:
+            writers = {
+                i: stack.enter_context(
+                    FeatureCacheWriter(
+                        processed_dir, identities[i], manifest, encoders[i].embedding_dim, metadata[i]
+                    )
+                )
+                for i in missing
+            }
+            if use_cuda:
+                torch.cuda.reset_peak_memory_stats(device)
+            started = time.perf_counter()
+            if progress:
+                progress("feature_extraction", 0, total)
+            t_wait = time.perf_counter()
+            for raw, rows in loader:
+                read_wait += time.perf_counter() - t_wait
+                rows_np = rows.numpy()
+                on_device = raw.to(device, non_blocking=pin_memory)
+                for group in groups.values():
+                    t_prep = time.perf_counter()
+                    try:
+                        x = preprocess_uint8_batch(on_device, encoders[group[0]].preprocessing)
+                        if use_cuda:
+                            torch.cuda.synchronize(device)
+                    except Exception as exc:
+                        if not is_cuda_oom(exc):
+                            raise
+                        release_cuda_memory()
+                        raise ExtractionOOMError(
+                            f"CUDA out of memory preprocessing a batch of {int(raw.shape[0])} patches "
+                            f"(batch_size={config.batch_size}, device={resolved_device.device}). "
+                            "Retry with a smaller batch_size or device=cpu."
+                        ) from exc
+                    preprocess_time += time.perf_counter() - t_prep
+                    for i in group:
+                        t_enc = time.perf_counter()
+                        emb = _encode_resilient(
+                            encoders[i], x, precisions[i][0], config, stats[i]
+                        )
+                        emb_np = emb.cpu().numpy()
+                        encode_time[i] += time.perf_counter() - t_enc
+                        writers[i].write_batch(rows_np, emb_np)
+                        del emb, emb_np
+                    del x
+                done += int(rows.shape[0])
+                del raw, on_device
+                if progress:
+                    progress("feature_extraction", done, total)
+                t_wait = time.perf_counter()
+
+            elapsed = time.perf_counter() - started
+            pass_info = {
+                "pass_id": uuid.uuid4().hex[:16],
+                "written_encoder_ids": [ids[i] for i in missing],
+                "cache_hit_encoder_ids": [ids[i] for i, o in enumerate(outcomes) if o is not None],
+                "shared_read": True,
+                "rows_loaded": done,
+                "preprocess_seconds": round(preprocess_time, 3),
+            }
+            peak_gpu = int(torch.cuda.max_memory_allocated(device)) if use_cuda else None
+            software = software_versions()
+            peak_rss = _peak_rss_bytes()
+            for i in missing:
+                writers[i].finalize(
+                    {
+                        "device": encoders[i].resolved_device.to_dict(),
+                        "precision": precisions[i][1],
+                        "batch_size": config.batch_size,
+                        "num_workers": config.num_workers,
+                        "prefetch_factor": config.prefetch_factor if config.num_workers > 0 else None,
+                        "pin_memory": pin_memory,
+                        "oom_policy": config.oom_policy,
+                        "oom_events": stats[i]["oom_events"],
+                        "smallest_batch_used": stats[i]["smallest_batch_used"],
+                        "patch_count": done,
+                        "runtime_seconds": round(elapsed, 3),
+                        "patches_per_second": round(done / elapsed, 2) if elapsed > 0 else None,
+                        "main_process_wait_for_data_seconds": round(read_wait, 3),
+                        "encode_seconds": round(encode_time[i], 3),
+                        "peak_gpu_memory_allocated_bytes": peak_gpu,
+                        "process_peak_rss_bytes": peak_rss,
+                        "software": software,
+                        "multi_encoder_pass": pass_info,
+                    }
+                )
+            for i in missing:
+                outcomes[i] = ExtractionOutcome(entry=writers[i].publish(), cache_hit=False)
+    finally:
+        del loader
+        dataset.close()
+        if use_cuda:
+            release_cuda_memory()
+    return [o for o in outcomes if o is not None]
 
 
 def _encode_resilient(
