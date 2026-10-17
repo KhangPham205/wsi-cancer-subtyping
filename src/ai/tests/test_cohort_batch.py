@@ -333,6 +333,9 @@ def test_foreign_exception_class_names_exist_in_their_modules():
         "imaging/patch_manifest.py": ("PatchManifestError",),
         "features/extractor.py": ("ExtractionOOMError",),
         "features/feature_store.py": ("FeatureCacheError",),
+        "features/encoder.py": ("EncoderUnavailableError",),
+        "runtime/device.py": ("DeviceUnavailableError",),
+        "runtime/gpu_lease.py": ("GpuBusyError",),
     }
     for rel, names in expected.items():
         text = (root / rel).read_text(encoding="utf-8")
@@ -855,3 +858,146 @@ def test_cohort_features_schema_has_no_paths(tmp_path):
     with pytest.raises(ValueError, match="schema"):
         cb.write_cohort_features({**registry, "schema": "other/1.0"}, tmp_path / "x.json")
     assert not (tmp_path / "x.json").exists()
+
+
+# --------------------------------------------------------------------------- benchmark slide (D-42) and Phase 8 codes (F-03)
+def _bench_rows(spec: list[tuple]) -> tuple[list[dict], list[dict]]:
+    """``(qc_rows, extraction_rows)`` from ``(n, partition, qc, split, mag, compression, patches)`` tuples."""
+    qc, registry = [], []
+    for n, partition, qc_status, split, mag, compression, patches in spec:
+        qc.append(
+            {
+                "patient_id": f"SYNPAT-{n:03d}",
+                "slide_id": _slide_id(n),
+                "barcode": f"TCGA-AB-{n:04d}-01Z-00-DX1",
+                "gdc_file_id": "123e4567-e89b-12d3-a456-4266141740%02d" % n,
+                "split": split,
+                "qc_status": qc_status,
+                "mag_class": mag,
+                "compression": compression,
+            }
+        )
+        registry.append(
+            {
+                "slide_id": _slide_id(n),
+                "partition": partition,
+                "extraction_id": f"ext_{n:016x}",
+                "patch_count": patches,
+                "feature_id": f"feat_{n:016x}",
+            }
+        )
+    return qc, registry
+
+
+def test_select_benchmark_slide_rule():
+    qc, registry = _bench_rows(
+        [
+            (1, "dev", "pass", "train", "40x", "JPEG", 10),
+            (2, "dev", "pass", "val", "40x", "JPEG", 20),
+            (3, "dev", "pass", "train", "40x", "JPEG", 30),
+            (4, "dev", "pass", "val", "40x", "JPEG", 40),
+            (5, "dev", "fail", "train", "40x", "JPEG", 25),  # QC failure
+            (6, "test", "pass", "test", "40x", "JPEG", 25),  # test partition
+            (7, "dev", "pass", "train", "20x", "JPEG", 25),  # wrong magnification
+            (8, "dev", "pass", "train", "40x", "J2K", 25),  # wrong compression
+        ]
+    )
+    # median of [10, 20, 30, 40] is 25: 20 and 30 tie, the smaller slide_id wins
+    slide_id, selection = cb.select_benchmark_slide(qc, registry)
+    assert slide_id == _slide_id(2)
+    assert selection == {
+        "rule": "D-42",
+        "mag_class": "40x",
+        "compression": "JPEG",
+        "compression_relaxed": False,
+        "n_candidates": 4,
+    }
+    # row order and registry order do not matter
+    assert cb.select_benchmark_slide(list(reversed(qc)), list(reversed(registry)))[0] == slide_id
+    # odd candidate counts pick the median row
+    odd_qc, odd_registry = _bench_rows([(n, "dev", "pass", "train", "40x", "JPEG", c) for n, c in ((1, 5), (2, 50), (3, 9))])
+    assert cb.select_benchmark_slide(odd_qc, odd_registry)[0] == _slide_id(3)
+    # nothing but the id and the selection block leaves the picker (barcodes and GDC ids stay inside)
+    text = repr((slide_id, selection))
+    assert "TCGA" not in text and "123e4567" not in text and "SYNPAT" not in text
+    # no JPEG candidate: relax to J2K only when allowed
+    jpegless_qc, jpegless_registry = _bench_rows(
+        [(1, "dev", "pass", "train", "40x", "J2K", 100), (2, "dev", "pass", "val", "40x", "J2K", 300)]
+    )
+    relaxed_id, relaxed = cb.select_benchmark_slide(jpegless_qc, jpegless_registry)
+    assert relaxed_id == _slide_id(1) and relaxed["compression_relaxed"] is True and relaxed["n_candidates"] == 2
+    with pytest.raises(LookupError):
+        cb.select_benchmark_slide(jpegless_qc, jpegless_registry, allow_relax=False)
+    # nothing left at all
+    with pytest.raises(LookupError):
+        cb.select_benchmark_slide(qc, [r for r in registry if r["partition"] == "test"] + [])
+    with pytest.raises(LookupError):
+        cb.select_benchmark_slide([], [])
+
+
+def test_select_benchmark_slide_registry_qc_disagreement():
+    qc, registry = _bench_rows([(1, "test", "pass", "train", "40x", "JPEG", 10)])
+    with pytest.raises(ValueError, match="disagree"):
+        cb.select_benchmark_slide(qc, registry)
+    qc, registry = _bench_rows([(1, "dev", "pass", "test", "40x", "JPEG", 10)])
+    with pytest.raises(ValueError, match="disagree"):
+        cb.select_benchmark_slide(qc, registry)
+
+
+def test_select_benchmark_slide_rejects_unknown_vocabulary():
+    for column, bad in (("qc_status", "ok"), ("mag_class", "40X"), ("compression", "jpeg"), ("split", "holdout")):
+        qc, registry = _bench_rows([(1, "dev", "pass", "train", "40x", "JPEG", 10)])
+        qc[0][column] = bad
+        with pytest.raises(ValueError, match=column):
+            cb.select_benchmark_slide(qc, registry)
+    qc, registry = _bench_rows([(1, "dev", "pass", "train", "40x", "JPEG", 10)])
+    with pytest.raises(ValueError, match="mag_class"):
+        cb.select_benchmark_slide(qc, registry, mag_class="60x")
+    with pytest.raises(ValueError, match="compression"):
+        cb.select_benchmark_slide(qc, registry, compression="PNG")
+
+
+def test_select_benchmark_slide_j2k_never_relaxed():
+    qc, registry = _bench_rows(
+        [
+            (1, "dev", "pass", "train", "40x", "JPEG", 100),
+            (2, "dev", "pass", "val", "40x", "JPEG", 100),
+        ]
+    )
+    with pytest.raises(LookupError):
+        cb.select_benchmark_slide(qc, registry, compression="J2K", allow_relax=False)
+    # with a J2K candidate the strict pick is that slide, never relaxed
+    qc, registry = _bench_rows(
+        [(1, "dev", "pass", "train", "40x", "JPEG", 100), (2, "dev", "pass", "val", "40x", "J2K", 5000)]
+    )
+    slide_id, selection = cb.select_benchmark_slide(qc, registry, compression="J2K", allow_relax=False)
+    assert slide_id == _slide_id(2)
+    assert selection["compression"] == "J2K" and selection["compression_relaxed"] is False
+
+
+def test_classify_failure_new_codes():
+    assert cb.FEATURE_FAILURE_CODES == (
+        "manifest_missing",
+        "manifest_mismatch",
+        "encoder_unavailable",
+        "device_unavailable",
+        "gpu_busy",
+    )
+    assert len(cb.FAILURE_CODES) == 11
+    assert not set(cb.FEATURE_FAILURE_CODES) & set(cb.FAILURE_CODES)
+    assert cb.ManifestMissingError.code == "manifest_missing"
+    assert cb.ManifestMismatchError.code == "manifest_mismatch"
+    assert cb.classify_failure(cb.ManifestMissingError("x")) == "manifest_missing"
+    assert cb.classify_failure(cb.ManifestMismatchError("x")) == "manifest_mismatch"
+    encoder_error = _foreign("EncoderUnavailableError", RuntimeError)
+    assert cb.classify_failure(encoder_error("boom")) == "encoder_unavailable"
+    assert cb.classify_failure(_foreign("UnsupportedPreprocessingError", encoder_error)("boom")) == "encoder_unavailable"
+    assert cb.classify_failure(_foreign("DeviceUnavailableError", RuntimeError)("boom")) == "device_unavailable"
+    assert cb.classify_failure(_foreign("GpuBusyError", RuntimeError)("boom")) == "gpu_busy"
+    # the message is never read
+    assert cb.classify_failure(ValueError("the gpu is busy and the encoder is unavailable")) == "internal_error"
+    for code in cb.FEATURE_FAILURE_CODES:
+        assert cb.route_failure(code) == "fix_and_rerun"
+        assert code not in cb.REPLACEABLE_CODES
+    with pytest.raises(ValueError):
+        cb.route_failure("not_a_code")
