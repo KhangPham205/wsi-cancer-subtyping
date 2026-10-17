@@ -6,13 +6,16 @@ jobs, and inference results are addressed by opaque IDs only.
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 EXTRACTION_ID_REGEX = r"^ext_[0-9a-f]{16}$"
 MODEL_ID_REGEX = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$"
+ENCODER_ID_REGEX = r"^[a-z0-9][a-z0-9_]{0,63}$"
+_ENCODER_ID_RE = re.compile(ENCODER_ID_REGEX)
 
 DeviceChoice = Literal["auto", "cpu", "cuda"]
 PrecisionChoice = Literal["auto", "fp32", "fp16", "bf16"]
@@ -109,7 +112,22 @@ class ExtractionOverrides(BaseModel):
 
 class FeatureExtractionRequest(ExtractionOverrides):
     extraction_id: str = Field(pattern=EXTRACTION_ID_REGEX)
+    # ``encoder_id`` is the legacy single-encoder alias of ``encoder_ids[0]`` (D-29).
     encoder_id: str = "resnet50_trunc_imagenet"
+    encoder_ids: list[str] | None = Field(default=None, min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def _check_encoder_ids(self) -> "FeatureExtractionRequest":
+        if self.encoder_ids is None:
+            return self
+        if "encoder_id" in self.model_fields_set:
+            raise ValueError("set either encoder_id or encoder_ids, not both")
+        if len(set(self.encoder_ids)) != len(self.encoder_ids):
+            raise ValueError("encoder_ids must be unique")
+        for item in self.encoder_ids:
+            if not _ENCODER_ID_RE.fullmatch(item):
+                raise ValueError(f"encoder_ids items must match {ENCODER_ID_REGEX}")
+        return self
 
 
 class FeatureCacheInfo(BaseModel):
@@ -132,6 +150,10 @@ class FeatureStatusResponse(BaseModel):
     status: ProcessingStatus
     cache: FeatureCacheInfo | None = None
     job: JobInfo | None = None
+    # Multi-encoder view in request order (D-31); part 0 stays in feature_id/encoder_id/cache.
+    feature_ids: list[str] = Field(default_factory=list)
+    encoder_ids: list[str] = Field(default_factory=list)
+    caches: list[FeatureCacheInfo] = Field(default_factory=list)
 
 
 class PredictionRequest(ExtractionOverrides):

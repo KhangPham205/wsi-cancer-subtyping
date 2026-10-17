@@ -26,6 +26,7 @@ from wsi_ai.features.encoder_specs import (
 from wsi_ai.features.feature_store import (
     FEATURE_ID_PATTERN,
     FeatureCacheIdentity,
+    feature_job_key,
     find_feature_cache,
     list_feature_caches,
 )
@@ -220,7 +221,11 @@ class AnalysisService:
             raise UnknownEncoderError(str(exc)) from exc
         avail = encoder_availability(spec, self.encoder_weights_dir)
         if not avail["available"]:
-            raise EncoderUnavailableError(avail["reason"])
+            reason = avail["reason"] or "Encoder weights are not available."
+            # Name the failing encoder even when the reason text does not (e.g. a checksum failure).
+            if spec.encoder_id not in reason:
+                reason = f"Encoder '{spec.encoder_id}': {reason}"
+            raise EncoderUnavailableError(reason)
         return spec, avail["weights_sha256"]
 
     @staticmethod
@@ -248,28 +253,47 @@ class AnalysisService:
 
     def submit_feature_extraction(self, slide_id: str, req: FeatureExtractionRequest) -> FeatureStatusResponse:
         record, version, manifest = self._ready_manifest(slide_id, req.extraction_id)
-        spec, weights_sha = self._encoder(req.encoder_id)
-        identity = self._identity(manifest, spec, weights_sha)
-        feature_id = identity.feature_id()
-        base = dict(feature_id=feature_id, slide_id=slide_id, extraction_id=manifest.extraction_id, encoder_id=spec.encoder_id)
+        ids = list(req.encoder_ids) if req.encoder_ids else [req.encoder_id]
 
-        entry = find_feature_cache(
-            self.processed_dir, identity, expected_patch_count=manifest.patch_count, expected_dim=spec.embedding_dim
+        # Validate every id in request order before building any path or job: the first failure names its id (D-29).
+        specs_and_shas = [self._encoder(encoder_id) for encoder_id in ids]
+        parts = []  # (spec, feature_id, cache entry or None), request order
+        for spec, weights_sha in specs_and_shas:
+            identity = self._identity(manifest, spec, weights_sha)
+            entry = find_feature_cache(
+                self.processed_dir, identity, expected_patch_count=manifest.patch_count, expected_dim=spec.embedding_dim
+            )
+            parts.append((spec, identity.feature_id(), entry))
+
+        encoder_ids = [spec.encoder_id for spec, _, _ in parts]
+        feature_ids = [fid for _, fid, _ in parts]
+        caches = [_feature_info(entry.manifest) for _, _, entry in parts if entry is not None]
+        first_entry = parts[0][2]
+        base = dict(
+            feature_id=feature_ids[0], slide_id=slide_id, extraction_id=manifest.extraction_id,
+            encoder_id=encoder_ids[0], feature_ids=feature_ids, encoder_ids=encoder_ids, caches=caches,
         )
-        if entry is not None:
-            return FeatureStatusResponse(**base, status=ProcessingStatus.COMPLETED, cache=_feature_info(entry.manifest))
+        first_cache = _feature_info(first_entry.manifest) if first_entry is not None else None
 
-        job, _ = self.jobs.submit(JOB_FEATURE_EXTRACTION, slide_id, feature_id, {
+        missing = [(spec.encoder_id, fid) for spec, fid, entry in parts if entry is None]
+        if not missing:
+            return FeatureStatusResponse(**base, status=ProcessingStatus.COMPLETED, cache=first_cache)
+
+        missing_encoder_ids = [e for e, _ in missing]
+        missing_feature_ids = [f for _, f in missing]
+        job, _ = self.jobs.submit(JOB_FEATURE_EXTRACTION, slide_id, feature_job_key(missing_feature_ids), {
             "slide_id": slide_id,
             "slide_path": str(record.abs_path),
             "expected_slide_version": version,
             "extraction_dir": str(manifest.directory),
-            "encoder_id": spec.encoder_id,
+            "encoder_id": missing_encoder_ids[0],
+            "encoder_ids": missing_encoder_ids,
+            "feature_ids": missing_feature_ids,
             "encoder_weights_dir": str(self.encoder_weights_dir),
             "processed_dir": str(self.processed_dir),
             "extraction": self._extraction_settings(req),
         })
-        return FeatureStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
+        return FeatureStatusResponse(**base, status=ProcessingStatus(job.status), cache=first_cache, job=_job_info(job))
 
     def get_feature(self, slide_id: str, feature_id: str) -> FeatureStatusResponse:
         self.registry.resolve(slide_id)
@@ -278,17 +302,22 @@ class AnalysisService:
         for meta in list_feature_caches(self.processed_dir, slide_id):
             if meta["feature_id"] == feature_id:
                 ident = meta["identity"]
+                cache = _feature_info(meta)
                 return FeatureStatusResponse(
                     feature_id=feature_id, slide_id=slide_id, extraction_id=ident["extraction_id"],
-                    encoder_id=ident["encoder_id"], status=ProcessingStatus.COMPLETED, cache=_feature_info(meta),
+                    encoder_id=ident["encoder_id"], status=ProcessingStatus.COMPLETED, cache=cache,
+                    feature_ids=[feature_id], encoder_ids=[ident["encoder_id"]], caches=[cache],
                 )
-        job = self.jobs.latest(feature_id)
+        # A composite job is stored under the '+'-joined key of its missing parts (D-30/D-32).
+        job = self.jobs.latest_for_feature(feature_id)
         if job is None or job.slide_id != slide_id:
             raise FeatureNotFoundError(f"Feature cache '{feature_id}' not found for this slide.")
+        encoder_id = _job_encoder_id(job.spec, feature_id)
         return FeatureStatusResponse(
             feature_id=feature_id, slide_id=slide_id,
-            extraction_id=Path(job.spec["extraction_dir"]).name, encoder_id=job.spec["encoder_id"],
+            extraction_id=Path(job.spec["extraction_dir"]).name, encoder_id=encoder_id,
             status=ProcessingStatus(job.status), job=_job_info(job),
+            feature_ids=[feature_id], encoder_ids=[encoder_id],
         )
 
     # ------------------------------------------------------------------ prediction
@@ -391,6 +420,16 @@ class AnalysisService:
 # --------------------------------------------------------------------------- #
 def _job_info(job: JobRecord) -> JobInfo:
     return JobInfo(**job.public_dict())
+
+
+def _job_encoder_id(spec: dict[str, Any], feature_id: str) -> str:
+    """Encoder id of ``feature_id`` inside a feature job spec (D-32): the aligned list index, else the legacy key."""
+    encoder_ids, feature_ids = spec.get("encoder_ids"), spec.get("feature_ids")
+    if isinstance(encoder_ids, list) and isinstance(feature_ids, list) and feature_id in feature_ids:
+        index = feature_ids.index(feature_id)
+        if index < len(encoder_ids):
+            return encoder_ids[index]
+    return spec["encoder_id"]
 
 
 def _feature_info(meta: dict[str, Any]) -> FeatureCacheInfo:
