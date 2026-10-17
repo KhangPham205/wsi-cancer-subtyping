@@ -19,7 +19,9 @@ from types import SimpleNamespace
 import pytest
 from fixtures.committed_artifact_shapes import PHASE8_BENCH_CMU1, PHASE8_BENCH_IDS_SIDECAR
 from test_benchmark_json_hygiene import _deep_key_tree
+from wsi_ai.features.extractor import FeatureExtractionConfig, build_feature_identity, extract_features
 from wsi_ai.privacy import artifact_ref, assert_committed_json_clean, assert_public_payload_clean
+from wsi_ai.slide_identity import slide_file_version
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 BENCHMARK = EXPERIMENTS / "benchmarks" / "benchmark_feature_extraction.py"
@@ -178,3 +180,140 @@ def test_benchmark_synthetic_run_refused_in_committed_benchmarks_dir(world, caps
     code, _, err = run(world, capsys, output=target)
     assert code == 2 and last_error(err)["error"] == "synthetic_in_committed_dir"
     assert not target.exists() and not world.sidecar.exists()
+
+
+# --------------------------------------------------------------------------- task 2: parity and measurement edge cases
+def resnet_feature_id(world) -> str:
+    """The feature id the benchmark's tiny resnet encoder gets on the synthetic manifest (same identity inputs)."""
+    encoder = world.shared.make_tiny_encoder(
+        "cpu", DIMS[RESNET], encoder_id=RESNET, resize_to=64, resize_backend="torch"
+    )
+    return build_feature_identity(world.manifest, encoder).feature_id()
+
+
+def write_single_encoder_cache(world, directory: Path) -> str:
+    """The existing application-style resnet cache (single-encoder extraction path) that ``--compare-cache`` reads."""
+    encoder = world.shared.make_tiny_encoder(
+        "cpu", DIMS[RESNET], encoder_id=RESNET, resize_to=64, resize_backend="torch"
+    )
+    outcome = extract_features(
+        slide_path=world.slide, current_slide_version=slide_file_version(world.slide), manifest=world.manifest,
+        encoder=encoder, processed_dir=directory,
+        config=FeatureExtractionConfig(batch_size=8, num_workers=0, device="cpu"),
+    )
+    return outcome.entry.feature_id
+
+
+def test_benchmark_expect_feature_id_mismatch_exits_3(world, capsys):
+    code, out, err = run(world, capsys, "--expect-feature-id", f"{RESNET}=feat_0000000000000000")
+    payload = last_error(err)
+    assert code == 3 and payload["error"] == "feature_id_mismatch" and payload["message"]
+    assert "feat_0000000000000000" not in err and world.manifest.slide_id not in err  # no ids on the terminal
+    assert not world.output.exists() and not world.sidecar.exists()  # nothing written
+
+
+def test_benchmark_expect_feature_id_match_is_recorded(world, capsys):
+    expected = resnet_feature_id(world)
+    code, out, err = run(world, capsys, "--expect-feature-id", f"{RESNET}={expected}")
+    assert code == 0, err[-2000:] + out[-2000:]
+    committed = json.loads(world.output.read_text())
+    assert committed["resnet_parity"] == {"feature_id_equal": True, "min_cos": None, "mean_cos": None}
+    sidecar = json.loads(world.sidecar.read_text())
+    assert sidecar["resnet_parity"] == {"expected_feature_id": expected, "feature_id": expected}
+    assert expected not in world.output.read_text()  # the ids live in the sidecar only
+
+
+def test_benchmark_expect_feature_id_usage_errors_exit_2(world, capsys):
+    for bad in (f"{CONVNEXT}=feat_0000000000000000", "resnet50_trunc_imagenet=notanid", "no-equals-sign"):
+        code, _, err = run(world, capsys, "--expect-feature-id", bad, ids=(RESNET,))
+        assert code == 2 and last_error(err)["error"] == "usage", bad
+    assert not world.output.exists()
+
+
+def test_benchmark_compare_cache_cosine(world, capsys):
+    compare = world.tmp / "existing_cache"
+    feature_id = write_single_encoder_cache(world, compare)
+    assert feature_id == resnet_feature_id(world)
+
+    code, out, err = run(world, capsys, "--compare-cache", str(compare))
+    assert code == 0, err[-2000:] + out[-2000:]
+    parity = json.loads(world.output.read_text())["resnet_parity"]
+    assert parity["min_cos"] >= 0.9999 and parity["mean_cos"] >= parity["min_cos"]
+    assert parity["feature_id_equal"] is None  # no --expect-feature-id given
+
+    # without --compare-cache the cosines are null
+    world.output.unlink()
+    code, out, err = run(world, capsys)
+    assert code == 0, err[-2000:]
+    parity = json.loads(world.output.read_text())["resnet_parity"]
+    assert parity == {"feature_id_equal": None, "min_cos": None, "mean_cos": None}
+
+
+def test_benchmark_compare_cache_without_matching_cache_exits_6(world, capsys):
+    empty = world.tmp / "empty_cache"
+    empty.mkdir()
+    code, _, err = run(world, capsys, "--compare-cache", str(empty))
+    assert code == 6 and last_error(err)["error"] == "missing_features"
+    assert not world.output.exists() and not world.sidecar.exists()
+
+
+def test_benchmark_resnet_parity_is_null_without_the_resnet_encoder(world, capsys):
+    code, out, err = run(world, capsys, ids=(CONVNEXT, SWIN))
+    assert code == 0, err[-2000:]
+    committed = json.loads(world.output.read_text())
+    assert committed["resnet_parity"] is None
+    assert json.loads(world.sidecar.read_text())["resnet_parity"] is None
+    assert [c["encoders"] for c in committed["configs"]] == [[CONVNEXT], [SWIN], [CONVNEXT, SWIN]]
+
+
+def test_benchmark_precision_parity_rows(world, capsys):
+    code, out, err = run(world, capsys, "--precision-rows", "5")
+    assert code == 0, err[-2000:]
+    parity = json.loads(world.output.read_text())["precision_parity"]
+    assert set(parity) == set(CATALOGUE)
+    for entry in parity.values():  # CPU: the candidate is fp32, so the parity is exact
+        assert entry["rows"] == 5 and entry["candidate"] == "fp32" and entry["passes"] is True
+        assert entry["min_cos"] >= 0.999 and entry["mean_cos"] >= entry["min_cos"]
+    world.output.unlink()
+    code, _, err = run(world, capsys)  # default 256 rows, capped by the patch count
+    assert code == 0, err[-2000:]
+    rows = {e["rows"] for e in json.loads(world.output.read_text())["precision_parity"].values()}
+    assert rows == {min(256, world.manifest.patch_count)}
+
+
+def test_benchmark_full_extraction_and_cache_hit(world, capsys, monkeypatch):
+    scratch = world.tmp / "scratch_tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(world.bench.tempfile, "tempdir", str(scratch))  # where the default --processed-dir lives
+    code, out, err = run(world, capsys)
+    assert code == 0, err[-2000:]
+    full = json.loads(world.output.read_text())["full_extraction"]
+    assert full["rows_loaded"] == world.manifest.patch_count
+    assert 0 < full["cache_hit_seconds"] < full["cold_wall_seconds"]
+    assert set(full["cache_size_mb"]) == set(CATALOGUE) and all(v > 0 for v in full["cache_size_mb"].values())
+    assert full["runtime"]["device"] == "cpu" and set(full["runtime"]["precision"]) == set(CATALOGUE)
+    assert list(scratch.iterdir()) == []  # the default processed dir was a temp dir and is gone
+    assert not (world.tmp / "processed").exists()  # the application cache location (WSI_PROCESSED_DIR) is untouched
+
+
+def test_benchmark_explicit_processed_dir_receives_the_caches_and_stays_cold(world, capsys):
+    target = world.tmp / "bench_processed"
+    for _ in range(2):  # the second run finds the first run's caches and still measures a cold pass (force)
+        code, out, err = run(world, capsys, "--processed-dir", str(target))
+        assert code == 0, err[-2000:]
+        assert json.loads(world.output.read_text())["full_extraction"]["rows_loaded"] == world.manifest.patch_count
+    features = target / world.manifest.slide_id / "features"
+    assert len([p for p in features.iterdir() if p.name.startswith("feat_")]) == len(CATALOGUE)  # + lock files
+    assert not (world.tmp / "processed").exists()
+
+
+def test_benchmark_memory_in_every_entry(world, capsys):
+    code, out, err = run(world, capsys, "--read-workers", "0,2", "--batch-sizes", "8,16", "--num-workers-list", "0,2")
+    assert code == 0, err[-2000:]
+    committed = json.loads(world.output.read_text())
+    assert [r["num_workers"] for r in committed["read_throughput"]] == [0, 2]
+    assert len(committed["configs"]) == 2 * 2 * 5  # batch sizes x worker counts x (3 singles + dual + triple)
+    assert {(c["batch_size"], c["num_workers"]) for c in committed["configs"]} == {(8, 0), (8, 2), (16, 0), (16, 2)}
+    for entry in [*committed["read_throughput"], *committed["configs"]]:
+        assert set(entry["memory"]) == MEMORY_KEYS
+        assert entry["memory"]["process_tree_peak_rss_mib"] > 0 and entry["memory"]["system_mem_available_min_mib"] > 0
