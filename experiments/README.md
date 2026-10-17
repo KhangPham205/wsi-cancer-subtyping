@@ -25,11 +25,11 @@ encoder, or model code here.
 | `datasets/tcga_nsclc/` | TCGA-NSCLC cohort CLIs: `build_selection.py` (freeze, frame, draw, verify), `probe_headers.py`, `download.py` (fetch, status, prune), `qc_slides.py` (run, add-failure, finalize); runbook: [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) |
 | `prepare_features.py` | Batch preparation (Phase 7): Phase 2 manifests + Phase 3 feature caches for every labeled slide, a coded report row per slide, `--preflight`, `--pilot`, `--worker-trial-of`, `--extractions-out` |
 | `freeze_cv_split.py` | Freeze the site-preserved 5x3 CV split once (`cv_split_v1.json`), `--verify` byte comparison |
-| `run_cv.py` | V0 cross-validation, pilot G (`--pilot-g`, `--record-pilot-g`), `--preflight`, `--check-protocol`, `--resume` |
+| `run_cv.py` | V0 cross-validation, pilot G (`--pilot-g`, `--record-pilot-g`), the protocol v3 refit rule (`--record-refit-rule`), `--preflight`, `--check-protocol`, `--resume` |
 | `analyze_cv.py` | Idempotent CPU-only analysis of a completed CV run (summary, calibration, bias files, `REPORT.md`) |
-| `refit_model.py` | Refit V0 on the whole development set and write the calibrated checkpoint |
+| `refit_model.py` | Refit V0 on the whole development set under the protocol v3 rule (fixed E epochs, final weights, chance-level guard; exit 9 when the guard refuses) and write the calibrated checkpoint |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
-| `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card |
+| `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card; `--dry-run` runs every check and prints the card without writing anything |
 | `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, and the RUN-01 live check (`gpu_lease_live_check.py`) |
 | `benchmarks/*.json` | Spike results (`spike-result/1.0`) and the real 10-slide preparation measurement (`tcga_resnet_pilot.json`, `bench-tcga-prepare/1.0`, role labels `pilot_01` to `pilot_10` only), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
 | `spikes/` | Phase 4 feasibility spikes and the torch-free `spikelib.py` (see `spikes/README.md`) |
@@ -218,16 +218,34 @@ rate was chosen on repeat 0 of the same development folds; `REPORT.md` of a v2 r
 # 12. Analysis (idempotent, CPU only; rerun after a failed analysis or to change nothing but the report)
 "$PY" experiments/analyze_cv.py --run experiments/runs/<cv run id> --qc-csv data/raw/tcga_nsclc/qc/slides_qc.csv
 
-# 13. Refit on the whole development set with the CV temperature (calibrated checkpoint contract 1.1)
+# 13. Record the refit rule as protocol v3 (reads the complete CV run; prints the E preview, the chain check and
+#     the sha of the v3 file). Review the v2 -> v3 diff, then make ONE user commit of the protocol together with the
+#     ADR-38 entry of docs/DECISIONS.md, before any refit.
+"$PY" experiments/run_cv.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --record-refit-rule experiments/runs/<cv run id>
+git add experiments/configs/eval_protocol.yaml docs/DECISIONS.md \
+  && git commit -m "pre-register(07): amendment v3 - fixed-epoch refit rule and chance-level guard (ADR-38)"
+
+# 14. Refit on the whole development set with the CV temperature (calibrated checkpoint contract 1.1). A protocol
+#     without the v3 rule is refused (exit 2). The refit trains E epochs (the lower median of this variant's CV-unit
+#     best epochs) at the constant shared learning rate, with no early stopping, and keeps the FINAL weights; the
+#     chance-level guard then judges those final weights. Exit 9 (stderr JSON refit_uninformative) is a DESIGNED
+#     STOP: the run directory is kept as evidence (manifest status refused_uninformative), nothing is registered,
+#     and no new rule is tried without protocol v4.
 "$PY" experiments/refit_model.py --config experiments/configs/tcga_nsclc_v0_cv.yaml --cv-run experiments/runs/<cv run id>
 
-# 14. Register with the model card bound to the weights sha. A CV mean ROC-AUC above 0.95 exits 8 until a written
-#     shortcut review is passed with --shortcut-review-note "<text>".
+# 15. Dry run of the registration: runs every check (guard verdict recomputed, protocol v3 rule, zero held-out
+#     accesses, converged temperature), builds the card and prints it as JSON. It writes nothing. Read the card.
+"$PY" experiments/register_model.py --dry-run \
+  --checkpoint experiments/runs/<refit run id>/checkpoint/tcga_nsclc_v0_abmil_resnet50trunc_v1 \
+  --cv-run experiments/runs/<cv run id> --refit-run experiments/runs/<refit run id>
+
+# 16. Register with the model card bound to the weights sha (one-way: a registered model is never overwritten). A CV
+#     mean ROC-AUC above 0.95 exits 8 until a written shortcut review is passed with --shortcut-review-note "<text>".
 "$PY" experiments/register_model.py \
   --checkpoint experiments/runs/<refit run id>/checkpoint/tcga_nsclc_v0_abmil_resnet50trunc_v1 \
   --cv-run experiments/runs/<cv run id> --refit-run experiments/runs/<refit run id>
 
-# 15. Real-data check of the app path: the first development slide, cached features, the registered model
+# 17. Real-data check of the app path: the first development slide, cached features, the registered model
 cd src/backend && "$PY" -m pytest tests/test_phase7_real_tcga.py -rs
 ```
 
@@ -237,7 +255,10 @@ interval per metric, pooled out-of-fold values with a patient-cluster bootstrap)
 against the pilot's chosen-rate arm), `calibration/` (the pooled temperature, cross-fitted reliability),
 `bias/` (site and scanner probes, confounder-only baselines, strata), `REPORT.md` and `run_manifest.json` (kind
 `cv_v0`). The run directory is scanned at the end: a test-slide id or a barcode anywhere in it is exit 4.
-Registration refuses fold checkpoints and a checkpoint that was not refitted from this CV run (exit 7).
+Registration refuses (exit 7, every problem listed, nothing written) fold checkpoints, a checkpoint that was not refitted
+from this CV run, a refit without a passing guard verdict that its own `report.json` metrics reproduce (a real cohort
+also needs the canonical v3 guard thresholds), a refit made before protocol v3, a run that recorded a held-out test
+access, and a temperature at its fitting bound.
 
 After registering, restart the backend so its registry lists the model; `GET /api/models` then shows the model card
 summary (honesty level, CV estimate, "Held-out test: not yet evaluated").

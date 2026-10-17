@@ -81,6 +81,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `datasets/cohort_batch.py` | no | Batch-prepare decisions: pilot selection, the eleven failure codes and redaction, worker-trial rule, committed pilot benchmark, `check_prepare_report`, `write_cohort_extractions` (Phase 7) |
 | `tasks/cv_freeze.py` | no | Build, assert and verify the frozen `cv_split_v1.json` with per-slide extraction pins (Phase 7, ADR-36) |
 | `evaluation/cv_analysis.py` | no | Out-of-fold loading, corrected-CI summary, pooled bootstrap, pooled and cross-fitted temperature, `scan_run_dir`, `render_report_md` (Phase 7) |
+| `evaluation/refit_rule.py` | no (stdlib only) | The protocol v3 refit rule and its chance-level guard, shared by `refit_model.py`, `register_model.py` and the Phase 9 refits: `refit_epochs` (E, the lower median of the CV units' best epochs), `refit_training_overrides` (E epochs, constant shared learning rate, no early stopping, final weights), `evaluate_refit_guard`, `canonical_refit_block` (Phase 7, ADR-38) |
 | `evaluation/bias.py` | no | Acquisition metadata, site and scanner probes, confounder-only baselines, strata (Phase 7) |
 | `models/model_card.py` | no | `model-card/1.0`: build, validate, load bound to the weights sha (Phase 7, ADR-37) |
 | `evaluation/metrics.py` | no | Accuracy, macro-F1, balanced accuracy, confusion matrix, per-class P/R/F1/AUROC |
@@ -148,7 +149,7 @@ runbook in `experiments/README.md`; the exit-code table every CLI shares is in `
 
 **Torch-free modules** (importable without PyTorch, each covered by a no-torch import test):
 `wsi_ai.datasets.cohort_batch`, `wsi_ai.tasks.cv_freeze`, `wsi_ai.evaluation.cv_analysis`,
-`wsi_ai.evaluation.bias`, the Phase 7 additions of `wsi_ai.evaluation.protocol`, `wsi_ai.models.model_card`, and
+`wsi_ai.evaluation.bias`, `wsi_ai.evaluation.refit_rule`, the Phase 7 additions of `wsi_ai.evaluation.protocol`, `wsi_ai.models.model_card`, and
 `wsi_ai.inference.results` (`model_confidence`, `format_confidence_percent`). **Torch modules:**
 `wsi_ai.training.runner` (`CVContext`, `CVUnitSpec`, `run_cv_unit` for one cross-validation fold, `run_refit` for the
 final fit; both make exactly one `run_training` call and acquire no lease). Hardening that shipped with the phase:
@@ -162,10 +163,10 @@ scan; `run_manifest` scrubs absolute paths out of the recorded command.
 |-----|-------|--------|-------|
 | `prepare_features.py` | task config, label CSV, `slides_qc.csv`, slides | `prepare-report/1.0`, feature caches, run manifest; with `--pilot` the committed `bench-tcga-prepare/1.0`; with `--extractions-out` `cohort_extractions_v1.json` | `--preflight`, `--worker-trial-of`; one `gpu_session`; a coded row per slide; exit 1 if a slide failed |
 | `freeze_cv_split.py` | protocol, extraction registry | `cv_split_v1.json` + `.sha256`, `freeze_split` run manifest | writes once (exit 3 on overwrite), `--verify` byte-compares |
-| `run_cv.py` | frozen split, pinned features, protocol, V0 config | `--pilot-g`: `pilot_g.json`; `--record-pilot-g`: protocol v2 + shared-hparams file; default: a `cv_v0` run | `--preflight`, `--check-protocol`, `--resume`; one lease per invocation; a complete run calls `analyze_cv` in process |
+| `run_cv.py` | frozen split, pinned features, protocol, V0 config | `--pilot-g`: `pilot_g.json`; `--record-pilot-g`: protocol v2 + shared-hparams file; `--record-refit-rule <CV run>`: protocol v3 (the refit rule and guard, one amendment; the CV run is only read); default: a `cv_v0` run | `--preflight`, `--check-protocol`, `--resume`; one lease per invocation; a complete run calls `analyze_cv` in process |
 | `analyze_cv.py` | a complete CV run, `slides_qc.csv` | `cv/summary.json`, `calibration/`, `bias/`, `REPORT.md` | idempotent, CPU only |
-| `refit_model.py` | a complete CV run | `refit_v0` run: `report.json`, `run_manifest.json`, calibrated checkpoint 1.1 | one `gpu_session(purpose="refit")` |
-| `register_model.py` | checkpoint, CV run, refit run | the registry entry with `model_card.json` | exit 7 invalid card or inputs, exit 8 shortcut review |
+| `refit_model.py` | a complete CV run, protocol v3 | `refit_v0` run: `report.json`, `run_manifest.json`, calibrated checkpoint 1.1 | one `gpu_session(purpose="refit")`; refused (exit 2) under a protocol without the v3 rule; trains E epochs, keeps the final weights, then the chance-level guard judges them: exit 9 (`refit_uninformative`, manifest status `refused_uninformative`) keeps the run as evidence and it is never registrable; manifest status is `finalizing` until the lock comparison, the guard and the scan pass, then `completed` (or `refused_test_lock` / `refused_test_ids`, exit 4) |
+| `register_model.py` | checkpoint, CV run, refit run | the registry entry with `model_card.json` | `--dry-run` runs every check and prints the card as JSON without writing; exit 7 invalid card or inputs, or an unregistrable refit (no recomputable guard pass, pre-v3 rule, a recorded held-out access, a temperature at its bound), exit 8 shortcut review |
 
 **Data flow of the V0 chain:**
 
@@ -176,9 +177,11 @@ freeze_cv_split.py             → cv_split_v1.json (15 outer folds, inner split
 run_cv.py --pilot-g            → pilot_g.json (V0 × lr grid × repeat 0) → --record-pilot-g → protocol v2 + shared hparams
 run_cv.py                      → 15 units → out-of-fold rows (patient_key only) → analyze_cv (in process)
                                  → cv/summary.json, calibration/temperature.json, bias/*.json, REPORT.md
-refit_model.py                 → one fit on the development set, early stop on the refit inner split,
-                                 pooled-OOF temperature T into checkpoint contract 1.1
-register_model.py              → models/<model_id>/{checkpoint.json, model_weights.pt, model_card.json}
+run_cv.py --record-refit-rule  → protocol v3 (fixed-epoch refit rule + chance-level guard; user commits it with ADR-38)
+refit_model.py                 → E epochs (lower median of the CV units' best epochs), constant shared lr, no early
+                                 stopping, final weights; guard on the final weights (exit 9 refuses, run kept as
+                                 evidence); pooled-OOF temperature T into checkpoint contract 1.1
+register_model.py [--dry-run]  → (dry run: the card on stdout, nothing written) models/<model_id>/{checkpoint.json, model_weights.pt, model_card.json}
 backend /api/models            → ModelInfo card summary;  worker → result.json (calibrated fields)
 ```
 
@@ -192,7 +195,7 @@ backend /api/models            → ModelInfo card summary;  worker → result.js
 | `cohort_extractions_v1.json`, `cv_split_v1.json` (+ `.sha256` sidecars) | `data/splits/<task_id>/` | git-ignored (they carry internal ids) |
 | Pilot-G run: `pilot_g.json`, `pilot_g/lr{i}/fold_{k}_rep_0/` | `experiments/runs/<run>/` | git-ignored; never a `REPORT.md` |
 | CV run: `cv/fold_{k}_rep_{r}/{report.json, oof.jsonl, checkpoint/}`, `cv/oof_predictions.jsonl`, `cv/summary.json`, `cv/reproducibility.json`, `calibration/{temperature,oof_reliability}.json`, `bias/{site_probe,scanner_probe,confounder_baselines,strata}.json`, `REPORT.md`, byte copies of the config and protocol (no copy of the split) | `experiments/runs/<run>/` | git-ignored |
-| Refit run: `report.json` (`metrics.test` is `{status: locked}`), `run_manifest.json`, `checkpoint/<model_id>/` | `experiments/runs/<run>/` | git-ignored |
+| Refit run: `report.json` (`metrics.test` is `{status: locked}`; `refit_rule`, `refit_guard`), `run_manifest.json` (same two blocks; kept as evidence with status `refused_uninformative` after exit 9), `checkpoint/<model_id>/` | `experiments/runs/<run>/` | git-ignored |
 | Registered model and its `model_card.json` (`model-card/1.0`, bound to the weights sha; `checkpoint.json` stays unchanged) | `data/models/checkpoints/<model_id>/` | git-ignored |
 
 Every run directory is scanned at the end for test slide ids, barcodes and GDC ids (exit 4 on a finding), and every

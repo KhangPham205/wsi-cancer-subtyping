@@ -134,10 +134,10 @@ The GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
 `--lease-wait-s SECONDS` (default 1800), `--ollama-host URL` (loopback only) and
 `--min-free-vram-gib GIB` (default 2.0, and 1.0 for `train_mil.py`, `run_cv.py` and `refit_model.py`).
 
-Exit codes: **the one table shared by every CLI of Phases 5 to 9 and 16** (the Phase 5 and Phase 6 CLIs, the
+Exit codes 0 to 9: **the one table shared by every CLI of Phases 5 to 9 and 16** (the Phase 5 and Phase 6 CLIs, the
 Phase 7 batch, cross-validation, refit and registration CLIs, and the later ablation and held-out CLIs; XR-12). No
 number is reused with another meaning. A CLI uses only the rows that apply to it (the cohort CLIs of Phase 6 never
-use 4 to 8; `register_model.py` is the only user of 7 and 8):
+use 4 to 9; `register_model.py` is the only user of 7 and 8; the refit CLIs are the only users of 9):
 
 | Code | Meaning |
 |------|---------|
@@ -150,6 +150,7 @@ use 4 to 8; `register_model.py` is the only user of 7 and 8):
 | 6 | missing or misaligned features, including an extraction-pin mismatch (stderr JSON with a count, never ids or paths) |
 | 7 | model card invalid or registration inputs missing (`register_model.py` only) |
 | 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py` only) |
+| 9 | refit only (`refit_model.py`, the Phase 9 refit stage): the protocol v3 chance-level guard refused the checkpoint (stderr JSON `refit_uninformative` with the failed checks); the run is kept as evidence with status `refused_uninformative` and is never registrable |
 
 Codes 5 and 6 never fall back to the CPU: a busy GPU is `gpu_busy`, and features that do not exist or do not match
 their pin are `missing_features`, never recomputed silently and never trained on a CPU instead. Code 5 is
