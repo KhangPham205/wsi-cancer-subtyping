@@ -1,8 +1,10 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts and the Phase 7 baseline
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline and the Phase 8 dual-path encoders
 
 > Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
 > state were added on 2026-10-12, the Phase 7 modules, CLIs and artifacts on 2026-10-16
-> (section "Phase 7: baseline MIL on real data"). Rationale: `docs/DECISIONS.md`.
+> (section "Phase 7: baseline MIL on real data"), the Phase 8 encoders, multi-encoder extraction,
+> API additions and artifacts on 2026-10-17 (sections "Phase 8 read-once multi-encoder extraction",
+> "Phase 8: dual-path encoders", API contracts and On-disk artifacts). Rationale: `docs/DECISIONS.md`.
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -64,12 +66,14 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `imaging/patch_extraction.py` | no | Footprints, level selection, `read_patch` |
 | `imaging/patch_sampling.py` | no | Deterministic tissue-filtered grid (summed-area table) |
 | `imaging/patch_manifest.py` | no | Manifest read/write (atomic), content fingerprint, `compute_extraction_id` |
-| `features/encoder_specs.py` | no | Encoder registry, preprocessing config/fingerprint, weights availability |
-| `features/weights.py` | CLI | Explicit, checksum-verified weight download |
-| `features/encoder.py` | yes | `load_encoder`, `preprocess_patch`, `Encoder.encode_batch` |
-| `features/patch_dataset.py` | yes | On-demand patch dataset, per-process OpenSlide handle |
-| `features/extractor.py` | yes | Bounded DataLoader extraction, autocast, OOM policy, runtime metadata |
-| `features/feature_store.py` | no | Feature identity, incremental locked writer, validated reader |
+| `features/encoder_specs.py` | no | Three-encoder registry with licence fields (`license_id`, `license_url`, `license_requires_acceptance`), preprocessing config/fingerprint (`resize_backend`, `antialias`), weights availability incl. the sha-bound licence acceptance (Phase 8) |
+| `features/weights.py` | CLI | Explicit, checksum-verified weight download; `download`, `accept` and `status`; writes `LICENSE_ACCEPTED.json` (Phase 8) |
+| `features/timm_backbones.py` | yes | Offline timm builder: forces `HF_HUB_OFFLINE` before the first timm import and loads the pinned local `model.safetensors` strictly, no pickle (Phase 8) |
+| `features/encoder.py` | yes | `load_encoder`, `preprocess_patch`, `preprocess_uint8_batch` (GPU resize), `Encoder.encode_batch` |
+| `features/patch_dataset.py` | yes | On-demand patch dataset, per-process OpenSlide handle; `raw=True` yields the exact Phase 2 uint8 pixels (Phase 8) |
+| `features/extractor.py` | yes | Bounded DataLoader extraction, autocast, OOM policy, runtime metadata; `extract_features_multi` reads each patch once for N encoders (Phase 8) |
+| `features/multi_encoder_benchmark.py` | no | Phase 8 benchmark artefacts: id sidecar, committed role-label JSON writer and privacy checks, dual-config and memory rules, cohort parameters (Phase 8) |
+| `features/feature_store.py` | no | Feature identity, incremental locked writer (`finalize` then `publish`), validated reader, `feature_job_key` for composite jobs |
 | `models/abmil.py` | yes | Gated-attention ABMIL, exact chunked pooling |
 | `models/checkpoint.py` | lazy | Checkpoint contract, compatibility checks, safe save/load |
 | `models/model_registry.py` | lazy | Trusted registry listing/loading by `model_id` |
@@ -98,6 +102,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `runtime/filelock.py` | no | `FileLock` (flock with O_EXCL fallback) and `pid_alive` |
 | `runtime/gpu_lease.py` | no | `GpuLease`, Ollama unload, pre-init headroom, `status`/`unload` CLI (ADR-34) |
 | `runtime/gpu_session.py` | CLI | `gpu_session` order (lease, unload, headroom), shared lease flags, exit code 5 |
+| `runtime/memory.py` | no (`/proc` only) | `ProcessTreeMemorySampler`: process-tree RSS/PSS peak, `MemAvailable` minimum, swap delta, optional GPU probe; the only process-tree memory source (Phase 8) |
 | `workers/job_store.py` | no | SQLite job state machine |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
 
@@ -139,6 +144,72 @@ POST /api/slides/{id}/predict {extraction_id, model_id}
 Worker: run_slide_inference → cache hit or extract → MILPredictor (full bag, chunked)
  → data/processed/<slide_id>/inference/<inference_id>/{result.json, attention.h5}
 ```
+
+### Phase 8 read-once multi-encoder extraction
+
+One `feature_extraction` job can write the caches of up to four encoders from a single pass over the patches.
+The expensive part is reading and decoding the slide, so it is done once and shared.
+
+```
+POST /api/slides/{id}/features/extract {extraction_id, encoder_ids: [e1, e2, e3]}
+ → AnalysisService: validate every id, feature_id per encoder (torch-free), cache hit per encoder
+ → all hit? 200 completed
+ → else ONE job, dedup_key = feature_job_key(missing feature ids), spec carries the missing encoders only
+Worker main(): gpu_session (lease → Ollama unload → 2 GiB headroom check)  → run_feature_extraction_job
+ → resolve specs/availability/identities for all ids BEFORE loading any network (spec feature_ids must match)
+ → every part hit? return, no device work     (CPU-only host + timm encoder: refused, never silent)
+ → load only the missing encoders → extract_features_multi:
+     raw uint8 DataLoader (ManifestPatchDataset raw=True: the exact Phase 2 pixels)
+     per batch: ONE host-to-device copy
+       → preprocess ONCE per distinct preprocessing fingerprint
+         (ConvNeXtV2 and Swin share one: 224-px bicubic antialiased GPU resize, no crop; ResNet-50 has its own)
+       → per encoder, resilient encode (OOM batch split per encoder) with that encoder's own precision
+       → writer_i.write_batch(rows, embeddings)
+     all writers finalize → publish in INPUT order → job completed
+ → finally: encoders deleted, CUDA memory released
+```
+
+- **Order and failure semantics.** An error in the loop or in any `finalize` aborts every writer and nothing is
+  published. Publishing starts only after all writers are finalized and runs in input order. If the process
+  dies between two publishes, the result is complete, independently valid caches plus `.tmp-*` leftovers, and a
+  rerun cache-hits the finished ones. A busy writer lock raises `FeatureCacheBusyError` and aborts all writers.
+- **Progress** is reported in patch units: `("loading_encoder", 0, patch_count)` once, then
+  `("feature_extraction", done, patch_count)` where `done` counts patches that all missing encoders have embedded.
+  The panel therefore needs no change.
+- **Runtime block per cache** keeps the Phase 3 keys. Per-encoder: `precision`, `oom_events`,
+  `smallest_batch_used`, `encode_seconds`. Pass-wide: `runtime_seconds`, `patches_per_second`,
+  `main_process_wait_for_data_seconds`, `peak_gpu_memory_allocated_bytes`, `process_peak_rss_bytes`, `software`,
+  plus `multi_encoder_pass {pass_id, written_encoder_ids, cache_hit_encoder_ids, shared_read, rows_loaded,
+  preprocess_seconds}`. **`process_peak_rss_bytes` is the main process only** (`RUSAGE_SELF`): DataLoader workers
+  are not counted. Process-tree memory comes from `runtime.memory.ProcessTreeMemorySampler` and is what the
+  benchmark records; no RAM decision uses the extractor value.
+- **Single-encoder compatibility.** `extract_features` delegates to `extract_features_multi([encoder])` when the
+  encoder resizes on the GPU; otherwise its body is unchanged, so Phase 3 behaviour, feature ids and the
+  single-encoder inference path are identical. The ResNet-50 feature id produced by the multi path equals the
+  pre-Phase-8 id (REAL-VERIFIED on the CMU-1 role slide, see `docs/phase8-report.md`).
+- **Composite job and cache hits.** The job covers the missing parts only. A request whose ResNet-50 cache already
+  exists therefore creates one job for the other two encoders, and the submit response already carries the
+  existing cache in `caches`. A repeat request, or a superset whose extra parts are cached, maps to the same job
+  key; overlapping but different sets create separate jobs, which is safe because one GPU job runs at a time and
+  the later job cache-hits.
+
+### Phase 8: dual-path encoders
+
+| Encoder id | Library | Dim | Licence | Preprocessing |
+|------------|---------|----:|---------|---------------|
+| `resnet50_trunc_imagenet` | torchvision | 1024 | BSD-3-Clause | Phase 2 patch size, no resize (stays at 256 px) |
+| `convnextv2_tiny_in22k_imagenet` | timm | 768 | CC-BY-NC-4.0, acceptance required | 256→224 bicubic, antialias, on the GPU, no crop (about 0.571 µm/px) |
+| `swin_tiny_in22k_imagenet` | timm | 768 | MIT | same 224-px recipe as ConvNeXtV2 (shared fingerprint) |
+
+- **Licence gate.** CC-BY-NC-4.0 weights are unavailable until the acceptance is recorded: the CLI refuses to
+  download or accept unless `--accept-license` equals the spec's licence id, and the record
+  `LICENSE_ACCEPTED.json` is bound to the weights sha256 (a changed file invalidates it). The restriction
+  (non-commercial use only) propagates to every checkpoint trained on ConvNeXtV2 features.
+- **Weights** load offline from the pinned local `model.safetensors` (`HF_HUB_OFFLINE` is set in code, not via a
+  `WSI_*` setting). Embeddings are global-average-pooled (GAP) frozen ImageNet features, not pathology
+  foundation-model features.
+- **Precision.** Both timm encoders run fp16 autocast, decided on 256 real rows (min cosine against fp32 above
+  0.9999); each encoder carries its own precision inside the shared pass.
 
 ## Phase 7: baseline MIL on real data
 
@@ -232,13 +303,13 @@ All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
 | POST/GET | `/slides/{id}/tissue-mask[/{mask_id}[/overlay]]` | Phase 2 |
 | POST | `/slides/{id}/patches/preview`, `/slides/{id}/patches/extract` | Phase 2 |
 | GET | `/slides/{id}/patches/{extraction_id}/preview/{patch_id}` | Phase 2, JPEG |
-| GET | `/encoders` | Encoder specs + weight availability |
-| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden); Phase 7 adds the model-card summary fields (below) |
+| GET | `/encoders` | Encoder specs + weight availability; Phase 8 adds `library`, `license_id`, `license_url`, `license_requires_acceptance`, `license_accepted`, `weights_size_bytes` |
+| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden); Phase 7 adds the model-card summary fields (below); Phase 8 adds `ModelInfo.encoder_ids` (the checkpoint's encoder list, `[encoder_id]` for single-encoder models) |
 | GET | `/slides/{id}/analysis-status` | Aggregate for the AI panel |
 | GET | `/slides/{id}/patch-extractions` | Saved manifests (`ready`/`stale`/`empty`) |
-| GET | `/slides/{id}/features`, `/slides/{id}/features/{feature_id}` | Caches / status |
-| POST | `/slides/{id}/features/extract` | 200 cached · 202 queued/running |
-| POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model` |
+| GET | `/slides/{id}/features`, `/slides/{id}/features/{feature_id}` | Caches / status; the status response carries `feature_ids`, `encoder_ids` and `caches` (request order) next to the part-0 `feature_id`, `encoder_id`, `cache`; a part of a composite job is also found by its own `feature_id` |
+| POST | `/slides/{id}/features/extract` | 200 cached · 202 queued/running. Phase 8: body takes `encoder_ids` (1 to 4, unique ids), mutually exclusive with `encoder_id` (both set: 422); unknown id 422 `unknown_encoder`; unavailable (weights missing or licence not accepted) 409 `encoder_unavailable`; one job for the missing parts under a composite dedup key |
+| POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model`. Phase 8 guard: a model whose contract lists more than one encoder is refused with 422 `incompatible_model` ("Multi-encoder inference is not available in this version.") before any job exists, until Phase 9 lands multi-encoder inference |
 | GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result |
 
 ## On-disk artifacts (outside `src/`)
@@ -250,6 +321,7 @@ data/processed/<slide_id>/
   features/.tmp-* , .lock-*                               in-progress (never read as cache)
   inference/<inference_id>/result.json, attention.h5      Phase 3 results
 data/models/encoders/<encoder_id>/<weights file>          installed encoder weights
+data/models/encoders/<encoder_id>/LICENSE_ACCEPTED.json   license-acceptance/1.0, bound to the weights sha256 (git-ignored; only for licences that need acceptance)
 data/models/checkpoints/<model_id>/checkpoint.json, model_weights.pt   trusted registry
 data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker logs
 data/jobs/gpu.lock, gpu.lock.json                         GPU lease (flock) and holder sidecar
@@ -260,6 +332,10 @@ experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo
 experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access
 experiments/runs/<run>/{pilot_g.json, cv/, calibration/, bias/, REPORT.md}   Phase 7 pilot-G and CV runs (see "Phase 7: baseline MIL on real data")
 data/models/checkpoints/<model_id>/model_card.json        Phase 7 model card next to the unchanged checkpoint.json
+data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json (+ .sha256)   Phase 8 cohort-features/1.0 coverage registry (git-ignored, registry privacy profile)
+experiments/runs/features_tcga_nsclc_v1/{prepare_report,verify_report,failures}.json   Phase 8 cohort extraction run (git-ignored)
+experiments/runs/phase8_benchmarks/phase8_bench_ids_<role>.json   Phase 8 benchmark id sidecar (git-ignored; phase8-benchmark-ids/1.0)
+experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json   committed Phase 8 benchmark results: role labels and inputs refs only
 data/raw/tcga_nsclc/metadata/                             Phase 6 frozen GDC snapshot + freeze_v1.json (git-ignored)
 data/raw/tcga_nsclc/manifest/                             frame, selection, reserve, exclusions, replacements, summary_v1.json
 data/raw/tcga_nsclc/labels/                               label CSV (holds barcodes and file names; never committed)
@@ -268,6 +344,23 @@ data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json
 data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
 ```
+
+Phase 8 state notes:
+
+- `cohort_features_v1.json` (schema `cohort-features/1.0`, with a `<sha>  <name>` sidecar) is the coverage
+  registry of the cohort extraction: the encoder identities (id, version, weights sha256, preprocessing
+  fingerprint, dimension, licence id), one row per slide (partition, extraction id, patch count, feature ids per
+  encoder, status `ok|missing|misaligned`, error code) and a summary (counts and bytes per encoder). It is built by
+  `verify_cohort_features` and sits beside the Phase 7 registries. It holds no paths, file names or barcodes, but it
+  does hold internal ids, so it is git-ignored and a committed file may cite it only as an `artifact_ref` with its
+  sha256.
+- The committed benchmark files `phase8_multi_encoder_cmu1.json` and `phase8_multi_encoder_tcga40x.json`
+  (schema `phase8_multi_encoder_benchmark/1.0`) carry measurements and role labels (`cmu1`, `tcga_40x_bench_a`)
+  only. The slide, extraction and feature ids live in the git-ignored id sidecar
+  `phase8_bench_ids_<role>.json`, and the committed file refers to it by sha256 in `inputs[]`.
+  `process_peak_rss_bytes` in a cache runtime block is main-process only; the benchmark's process-tree memory
+  figures come from `runtime.memory`.
+- `LICENSE_ACCEPTED.json` is written only after the explicit licence flag and is never committed.
 
 Phase 5 state notes:
 
