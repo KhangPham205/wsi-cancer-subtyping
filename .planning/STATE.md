@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-27-PLAN.md
-last_updated: "2026-10-16T17:28:29.228Z"
+stopped_at: Completed 07-28-PLAN.md
+last_updated: "2026-10-17T01:15:43.608Z"
 last_activity: 2026-10-16
 last_activity_desc: Phase 07 execution started
-state_head: 70a5a81f6c33863268344ef1a574719dee0d4518
+state_head: 1d05d4cb014d8e28a04d02e14e7cef137421aeff
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 70
+  completed_plans: 71
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 6 of 32
+Plan: 29 of 32 (next: 07-29; 07-28 complete)
 Status: Ready to execute
 Last activity: 2026-10-16 — Phase 07 execution started
 
@@ -125,6 +125,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P26 | 63 min | 2 tasks | 3 files |
 | Phase 07 P30 | 38 min | 2 tasks | 6 files |
 | Phase 07 P27 | 29 min | 2 tasks | 6 files |
+| Phase 07 P28 | wall 7h42m | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -244,6 +245,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-30: D-37 display strings derived backend-side from stored numbers; panel shows n/a for a missing string; describeRuntime toFixed(1) left unchanged by user decision — No TS percentage formatter in Phase 7 (D-37); runtime seconds label is not a percentage
 - [Phase 07]: 07-27: describe_architecture describes only values the contract records (no default dropout, no None); user-approved fix of the 07-26 regression — The card must not claim a value the contract does not record
 - [Phase 07]: 07-27: CR-01 for CV runs - lock outcome decided before the manifest; refused_test_lock / refused_test_ids statuses; loader refuses a recorded held-out access (exit 4) — A run whose lock count changed or directory leaked can never load as complete
+- [Phase 07]: 07-28: run_refit takes the pre-registered v3 rule as required keyword-only args; refit CLI derives E from the variant's own CV run and writes manifest status completed only as the last write (guard passed, lock unchanged, scan clean); refused runs exit 4 or 9 and keep their evidence — GAP-1/2/3, CR-01, T-07-98/99
+- [Phase 07]: 07-28: refit config must equal the CV run's config on RECIPE_KEYS (exit 3); an at-bound pooled temperature is refused before the lease; model version = flag, else config, else 1.0.0 — WR-05, WR-02
 
 ### Pending Todos
 
@@ -283,9 +286,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-27-PLAN.md
+**Stopped at:** Completed 07-28-PLAN.md
 
-Last session: 2026-10-16T17:28:29.127Z
+Last session: 2026-10-17T01:15:43.505Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
