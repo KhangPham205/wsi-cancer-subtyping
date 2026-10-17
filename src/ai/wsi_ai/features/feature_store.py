@@ -36,6 +36,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,22 @@ FEATURES_DIRNAME = "features"
 FEATURES_H5 = "features.h5"
 FEATURE_MANIFEST = "feature_manifest.json"
 FEATURE_ID_PATTERN = re.compile(r"^feat_[0-9a-f]{16}$")
+
+
+def feature_job_key(feature_ids: Sequence[str]) -> str:
+    """Dedup key of a (possibly multi-encoder) feature job (D-30).
+
+    One feature id yields the id itself, so single-encoder keys stay byte-identical;
+    several yield the sorted unique ids joined by ``+``. Torch-free.
+    """
+    ids = list(feature_ids)
+    if not ids:
+        raise ValueError("feature_job_key needs at least one feature id")
+    for fid in ids:
+        if not isinstance(fid, str) or not FEATURE_ID_PATTERN.fullmatch(fid):
+            raise ValueError(f"not a feature id (expected feat_ + 16 hex): {fid!r}")
+    unique = sorted(set(ids))
+    return unique[0] if len(unique) == 1 else "+".join(unique)
 STATUS_COMPLETED = "completed"
 
 

@@ -58,6 +58,34 @@ class TestJobStore:
         assert created3 and again.job_id != job.job_id  # finished jobs don't block resubmission
         assert store.latest("feat_1").job_id == again.job_id
 
+    def test_job_store_latest_containing_exact_token(self, store):
+        a = "feat_" + "a" * 16
+        b = "feat_" + "b" * 16
+        a_longer = a + "0"  # shares the prefix of a, but is a different token
+        j_a, _ = store.submit("feature_extraction", "s", a, {})
+        j_ab, _ = store.submit("feature_extraction", "s", f"{a}+{b}", {})
+        store.submit("feature_extraction", "s", a_longer, {})
+        d = "feat_" + "d" * 16
+        store.submit("inference", "s", f"{a}+{d}", {})  # other job_type, same token (dedup spans job types)
+        assert store.latest_containing(a, job_type="feature_extraction").job_id == j_ab.job_id
+        assert store.latest_containing(b, job_type="feature_extraction").job_id == j_ab.job_id
+        assert store.latest_containing(a_longer, job_type="feature_extraction").dedup_key == a_longer
+        assert store.latest_containing("feat_" + "c" * 16, job_type="feature_extraction") is None
+        assert store.latest_containing(a[:-1], job_type="feature_extraction") is None  # prefix never matches
+        assert store.latest_containing(a, job_type="inference").dedup_key == f"{a}+{d}"
+        assert store.latest_containing(b, job_type="inference") is None
+        # newest wins, including a single-id key submitted after a composite one
+        assert store.claim_next().job_id == j_a.job_id  # oldest queued job
+        store.complete(j_a.job_id, {})
+        newest, created = store.submit("feature_extraction", "s", a, {})
+        assert created
+        assert store.latest_containing(a, job_type="feature_extraction").job_id == newest.job_id
+        for bad in (f"{a}+{b}", "feat_%", "%"):
+            with pytest.raises(ValueError):
+                store.latest_containing(bad, job_type="feature_extraction")
+        # SQL metacharacters are inert bound parameters
+        assert store.latest_containing("x' OR '1'='1", job_type="feature_extraction") is None
+
     def test_fail_and_terminal_states(self, store):
         job, _ = store.submit("inference", "s", "inf_1", {})
         store.claim_next()

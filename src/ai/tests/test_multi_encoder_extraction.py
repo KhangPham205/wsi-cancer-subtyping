@@ -21,6 +21,7 @@ from wsi_ai.features.feature_store import (
     FeatureCacheError,
     FeatureCacheIdentity,
     FeatureCacheWriter,
+    feature_job_key,
     features_root,
     find_feature_cache,
     open_feature_cache,
@@ -218,3 +219,19 @@ class TestWriterSplit:
                 w.write_batch(np.arange(3), np.zeros((3, 2), np.float32))
                 w.finalize({})
         assert tmp_dirs(processed_dir, manifest) == []
+
+
+class TestFeatureJobKey:
+    A = "feat_" + "a" * 16
+    B = "feat_" + "b" * 16
+
+    def test_feature_job_key(self):
+        assert feature_job_key([self.B]) == self.B
+        assert feature_job_key([self.B, self.A, self.B]) == f"{self.A}+{self.B}"
+        assert feature_job_key([self.A, self.B]) == feature_job_key([self.B, self.A])
+        with pytest.raises(ValueError):
+            feature_job_key([])
+        with pytest.raises(ValueError):
+            feature_job_key(["slide_" + "a" * 16])
+        with pytest.raises(ValueError):
+            feature_job_key([self.A, "feat_" + "a" * 15 + "+"])
