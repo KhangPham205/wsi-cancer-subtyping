@@ -186,6 +186,35 @@ def _runtime_errors() -> Iterator[None]:
 
 
 # --------------------------------------------------------------------------- the CV run's facts (D-28, D-29)
+#: The config keys that define the recipe a refit repeats (WR-05). ``model_id_prefix``, ``refit_model_id``,
+#: ``model_version`` and ``lease`` name or schedule the run and may differ from the CV run's.
+RECIPE_KEYS = (
+    "run_kind", "variant", "architecture", "provenance", "test_policy", "task_config", "eval_protocol",
+    "training_defaults", "shared_hparams", "cohort_extractions", "cv", "features", "missing_features", "model",
+    "training",
+)
+
+
+def check_cv_run_config(cfg: Mapping[str, Any], cv_run: CompletedCVRun) -> None:
+    """The refit config must equal the CV run's byte copy of its config on :data:`RECIPE_KEYS` (exit 3 naming them).
+
+    The CV run directory holds ``config.yaml``, the config the CV run executed. An unreadable copy exits 2.
+    """
+    try:
+        recorded = yaml.safe_load((cv_run.run_dir / "config.yaml").read_bytes())
+    except (OSError, yaml.YAMLError):
+        raise CliError(EXIT_CONFIG, "The CV run's config copy cannot be read.") from None
+    if not isinstance(recorded, Mapping):
+        raise CliError(EXIT_CONFIG, "The CV run's config copy is not a mapping.")
+    different = [key for key in RECIPE_KEYS if cfg.get(key) != recorded.get(key)]
+    if different:
+        raise CliError(
+            EXIT_INTEGRITY, f"The refit config differs from the CV run's config in {', '.join(different)}.",
+            {"error": "config_mismatch", "keys": different,
+             "message": f"The refit config differs from the CV run's config in {', '.join(different)}."},
+        )
+
+
 def check_cv_run_matches(inputs: CVInputs, cv_run: CompletedCVRun, learning_rate: float) -> str:
     """The refit inputs must be exactly the ones the CV run used (exit 3); returns the pilot run id of the amendment.
 
@@ -266,6 +295,9 @@ def build_calibration_block(temperature: Mapping[str, Any], cv_run_id: str) -> d
         "n_predictions": temperature.get("n_predictions"),
         "repeats": temperature.get("repeats"),
         "log_t_bounds": list(bounds) if isinstance(bounds, (list, tuple)) else None,
+        "at_bound": temperature.get("at_bound"),
+        "n_fits_at_bound": after.get("n_fits_at_bound"),
+        "per_repeat_t": dict(temperature["per_repeat_t"]) if isinstance(temperature.get("per_repeat_t"), Mapping) else None,
         "source_run_id": cv_run_id,
         "after_crossfit": {key: after.get(key) for key in ("brier", "ece_em5", "nll")},
         "note": TEMPERATURE_TRANSFER_NOTE,
@@ -375,6 +407,7 @@ def _run(args: argparse.Namespace) -> int:
 
     cv_dir = resolve_run_dir(args.cv_run)  # a direct child of the runs dir, else exit 2
     cv_run = cv_common.load_completed_cv_run(cv_dir)
+    check_cv_run_config(cfg, cv_run)  # WR-05: the refit recipe is the CV run's recipe (exit 3)
     inputs = cv_common.load_cv_inputs(cfg, cfg_path)
     facts = cv_common.check_preregistration("refit", inputs, cfg, cfg_path)  # D-12: chain, shas, git-clean (real)
     rule = facts["refit_rule"]
@@ -396,6 +429,11 @@ def _run(args: argparse.Namespace) -> int:
     refit_rule_record = {
         "protocol_version": facts["protocol_version"], **rule, "epochs": epochs, "epochs_source": epochs_source,
     }
+    if cv_run.temperature.get("at_bound") is not False:  # WR-02: an unconverged pooled T is not shipped (before the lease)
+        raise CliError(
+            EXIT_CONFIG,
+            "The CV run's pooled temperature is at its fitting bound; the pre-registered calibration cannot be applied.",
+        )
     run_dir, run_id = _choose_run_dir(args, inputs)
     lr = cv_common.protocol_learning_rate(inputs)
     pilot_run_id = check_cv_run_matches(inputs, cv_run, lr)
@@ -407,7 +445,8 @@ def _run(args: argparse.Namespace) -> int:
         raise CliError(EXIT_CONFIG, "No model id: pass --model-id or set refit_model_id in the config.")
     lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
     ctx = cv_common.build_cv_context(inputs, cfg, learning_rate=lr)
-    ctx = dataclasses.replace(ctx, model_version=args.model_version)
+    model_version = args.model_version or cfg.get("model_version") or DEFAULT_MODEL_VERSION
+    ctx = dataclasses.replace(ctx, model_version=str(model_version))
     with _runtime_errors():
         _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
 
@@ -588,7 +627,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", required=True, type=Path)
     ap.add_argument("--cv-run", required=True, metavar="RUN", help="run id or run directory of a completed cv_v0 run")
     ap.add_argument("--model-id", default=None, help="default: refit_model_id of the config")
-    ap.add_argument("--model-version", default=DEFAULT_MODEL_VERSION)
+    ap.add_argument(
+        "--model-version", default=None,
+        help=f"default: model_version of the config, else {DEFAULT_MODEL_VERSION}",
+    )
     ap.add_argument(
         "--run-dir", default=None, type=Path,
         help="output directory; must lie inside the experiments runs dir (Phase 9 passes <runs>/refit/<V>)",

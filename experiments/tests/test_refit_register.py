@@ -23,10 +23,10 @@ import refit_model
 import register_model
 import yaml
 from site_cohort_fixtures import (
+    IMPOSSIBLE_GUARD,
     make_v2_protocol,
     make_v3_protocol,
     run_cv_world,
-    IMPOSSIBLE_GUARD,
     run_freeze_cli,
     synthetic_refit_block,
     write_v0_config,
