@@ -885,20 +885,27 @@ def drop_page_cache(path):
 | A3 | fp16 parity measured on CMU-1 (20x) carries to TCGA 40x/J2K patches | Pitfall 8 | A slide fails with non-finite embeddings; the TCGA `precision_parity` in the 40x benchmark is the check, fp32 rerun is the remedy |
 | A4 | CPU-vs-GPU resize parity (atol 1e-4) holds for the real CUDA kernel | Validation | Not measured here (no GPU lease taken during research); the planned `test_gpu_resize_matches_cpu_resize` is the check |
 | A5 | A 0.5 s `/proc` sampler adds negligible overhead to the 4-worker run | D-49 | Throughput numbers would be slightly pessimistic; negligible expected |
-| A6 | Existing Phase 7 leak paths should keep exit 4 (F-02 default) | F-02 | User may prefer uniform 3; one-line change per site |
+| A6 | Existing Phase 7 leak paths should keep exit 4 (F-02 default). **Confirmed by user decision 1, 2026-10-17** | F-02 | User may prefer uniform 3; one-line change per site |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+All five questions were closed during `/gsd-plan-phase` on 2026-10-17. The amended CONTEXT wording is in 08-CONTEXT.md `## Session amendments (2026-10-17, plan-phase)`.
 
 1. **F-02: exit code for identifier leaks inside `prepare_features.py`**
    - Known: Phase 7 code uses 4 (`EXIT_LEAK`); D-50 says 3 and "never 4" for Phase 8.
    - Unclear: whether the owner wants uniformity within the CLI or the D-50 wording scoped to Phase 8 additions.
    - Recommendation: scope D-50 to Phase 8 additions (new outputs exit 3, existing Phase 7 paths unchanged) and record it in the 08-01 Task 0 audit.
+   - **RESOLVED (user decision 1, 2026-10-17):** new Phase 8 writers exit 3; the Phase 7 `EXIT_LEAK = 4` paths in `experiments/prepare_features.py` are unchanged; "no Phase 8 CLI uses 4" applies to Phase 8 additions only (amends D-41/D-50). Plans 08-04 (audit record), 08-13, 08-14, 08-15, 08-17 (docs) and 08-18 (exit check).
 2. **Should the J2K measurement be required?**
    - Known: 51 % of cohort patches are J2K and read-bound; CONTEXT lists it as optional.
    - Recommendation: required `configs[]` entry on one development J2K slide (dual pair, workers 2 and 4); extra ~10 min of the benchmark session.
+   - **RESOLVED (user decision 2, 2026-10-17):** the J2K TCGA measurement is REQUIRED, in addition to the JPEG-preferring 40× slide (amends D-42). Plans 08-11 (strict J2K pick, no relaxation), 08-12 (fixture `j2k` block), 08-15 (implementation) and 08-16 (real run).
 3. **Q-C confirmation** (user act, not research): the user must confirm strictly non-commercial use in their own message before an agent passes `--accept-license cc-by-nc-4.0`.
+   - **RESOLVED (process):** the confirmation is taken at the blocking human checkpoint in plan 08-01 Task 1 (`checkpoint:decision`, `gate="blocking-human"`) and quoted verbatim in 08-01-SUMMARY.md. No agent passes `--accept-license cc-by-nc-4.0` before the user's own message, and on "decline" the plan stops.
 4. **Memory-gate tolerance** for `swap_used_delta_mib` (F-05): `<= 0` versus a small positive tolerance; recommend `<= 0`.
+   - **RESOLVED (researcher default F-05, adopted 2026-10-17):** the D-43 swap gate is `swap_used_delta_mib <= 0` with no positive tolerance. Plan 08-12 (`cohort_parameters`) and plan 08-03 (the cohort run).
 5. **Fixture ownership** (F-04): edit `committed_artifact_shapes.py` (Phase 6 file) in the 08-03 commit, or constrain the writer to the fixture's current key sets; recommend editing the fixture.
+   - **RESOLVED (user decision 3, 2026-10-17):** `src/ai/tests/fixtures/committed_artifact_shapes.py` is edited to match the D-49 payload and the D-02 encoder ids (`convnextv2_tiny_in22k_imagenet`, `swin_tiny_in22k_imagenet`) in the same commit as the benchmark writer. Plan 08-12.
 
 ## Environment Availability
 
