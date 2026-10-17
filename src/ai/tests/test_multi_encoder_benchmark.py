@@ -260,3 +260,170 @@ def test_canonical_sidecar_bytes_stable_and_ref_order(tmp_path: Path) -> None:
     assert refs[1]["sha256"] == hashlib.sha256(snapshot["phase8_bench_ids_tcga_j2k_bench_b.json"]).hexdigest()
     assert [ref["artifact"] for ref in refs[2:]] == ["cv_split_v1", "cohort_extractions_v1"]
     assert all(b"\r" not in data and data.endswith(b"\n") for data in snapshot.values())
+
+
+# --------------------------------------------------------------------------- D-43 cohort worker rule (Task 3)
+DUAL = {"convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet"}
+
+
+def _dual(payload: dict, compression: str, workers: int) -> dict:
+    configs = payload["configs"] if compression == "JPEG" else payload["j2k"]["configs"]
+    for config in configs:
+        if set(config["encoders"]) == DUAL and len(config["encoders"]) == 2 and config["num_workers"] == workers:
+            return config
+    raise AssertionError("fixture has no such dual config")
+
+
+def _tcga(edits: dict | None = None) -> dict:
+    """The TCGA fixture with dual-config edits ``{(compression, workers, field): value}`` (memory.* for memory)."""
+    payload = copy.deepcopy(PHASE8_BENCH_TCGA40X)
+    for (compression, workers, field), value in (edits or {}).items():
+        config = _dual(payload, compression, workers)
+        if field.startswith("memory."):
+            config["memory"][field.removeprefix("memory.")] = value
+        else:
+            config[field] = value
+    return payload
+
+
+def _wait(jpeg: float, j2k: float) -> dict:
+    return {("JPEG", 2, "read_wait_share"): jpeg, ("J2K", 2, "read_wait_share"): j2k}
+
+
+def _memory_edit(field: str, value, *, compression: str = "JPEG") -> dict:
+    return {**_wait(0.11, 0.11), (compression, 4, f"memory.{field}"): value}
+
+
+WORKER_RULE_ROWS = {
+    "wait_exactly_0.10_is_not_enough": (_wait(0.10, 0.10), 2),
+    "wait_0.1001_jpeg_only": (_wait(0.1001, 0.10), 4),
+    "wait_0.1001_j2k_only": (_wait(0.10, 0.1001), 4),
+    "wait_missing_fails_closed": (_wait(None, None), 2),
+    "memory_limits_exactly_met": (
+        {
+            **_wait(0.11, 0.11),
+            ("JPEG", 4, "memory.system_mem_available_min_mib"): 1024,
+            ("JPEG", 4, "memory.process_tree_peak_pss_mib"): 3584,
+            ("JPEG", 4, "memory.swap_used_delta_mib"): 0,
+        },
+        4,
+    ),
+    "available_1023.9": (_memory_edit("system_mem_available_min_mib", 1023.9), 2),
+    "pss_3584.1": (_memory_edit("process_tree_peak_pss_mib", 3584.1), 2),
+    "swap_0.1": (_memory_edit("swap_used_delta_mib", 0.1), 2),
+    "swap_shrank_is_ok": (_memory_edit("swap_used_delta_mib", -12.0), 4),
+    "available_none": (_memory_edit("system_mem_available_min_mib", None), 2),
+    "pss_none": (_memory_edit("process_tree_peak_pss_mib", None), 2),
+    "swap_none": (_memory_edit("swap_used_delta_mib", None), 2),
+    "j2k_4_worker_config_alone_fails": (_memory_edit("swap_used_delta_mib", 1.0, compression="J2K"), 2),
+    "jpeg_4_worker_config_alone_fails": (_memory_edit("process_tree_peak_pss_mib", 4000.0), 2),
+    "memory_block_missing": ({**_wait(0.11, 0.11), ("J2K", 4, "memory"): None}, 2),
+}
+
+
+@pytest.mark.parametrize("row", sorted(WORKER_RULE_ROWS))
+def test_cohort_parameters_worker_rule_boundaries(row: str) -> None:
+    edits, expected_workers = WORKER_RULE_ROWS[row]
+    payload = _tcga(edits)
+    result = meb.cohort_parameters(payload)
+    assert result["num_workers"] == expected_workers
+    assert result["rule"] == "D-43 (swap_used_delta_mib <= 0, F-05)"
+    assert set(result["read_wait_share_w2"]) == {"JPEG", "J2K"}
+    assert set(result["memory_ok_w4"]) == {"JPEG", "J2K"}
+    assert set(result["dual_patches_per_second"]) == {"JPEG", "J2K"}
+
+
+def test_cohort_parameters_ignores_non_dual_and_unrelated_configs() -> None:
+    # a failing triple/resnet config or main-process RSS never decides the worker count (D-43)
+    payload = _tcga(_wait(0.11, 0.11))
+    for config in payload["configs"]:
+        if len(config["encoders"]) != 2:
+            config["memory"]["swap_used_delta_mib"] = 500.0
+            config["read_wait_share"] = 0.0
+        config["main_process_peak_rss_mib"] = 99999.0
+    assert meb.cohort_parameters(payload)["num_workers"] == 4
+
+
+def _projection(jpeg_patches: int, jpeg_rate: float, j2k_patches: int, j2k_rate: float) -> dict:
+    payload = _tcga(
+        {
+            **_wait(0.05, 0.05),
+            ("JPEG", 2, "patches_per_second"): jpeg_rate,
+            ("J2K", 2, "patches_per_second"): j2k_rate,
+        }
+    )
+    payload["cohort_projection"]["by_compression"]["JPEG"]["patches"] = jpeg_patches
+    payload["cohort_projection"]["by_compression"]["J2K"]["patches"] = j2k_patches
+    return payload
+
+
+def test_cohort_parameters_projection_and_split_boundary() -> None:
+    result = meb.cohort_parameters(_projection(700_000, 175.0, 800_000, 100.0))
+    assert result["projected_hours_dual"] == round(700_000 / 175 / 3600 + 800_000 / 100 / 3600, 2)
+    assert result["dual_patches_per_second"] == {"JPEG": 175.0, "J2K": 100.0}
+    assert result["split_across_nights"] is False  # 10.67 h would split, 3.37 h does not
+    assert result["num_workers"] == 2
+
+    exactly_eight = meb.cohort_parameters(_projection(1_440_000, 100.0, 1_440_000, 100.0))
+    assert exactly_eight["projected_hours_dual"] == 8.0
+    assert exactly_eight["split_across_nights"] is False  # 8.0 itself does not split
+
+    just_over = meb.cohort_parameters(_projection(1_440_000, 100.0, 1_443_600, 100.0))
+    assert just_over["projected_hours_dual"] == 8.01
+    assert just_over["split_across_nights"] is True
+
+    # the flag follows the published (2-decimal) figure: 8.002 h rounds to 8.0 and does not split
+    rounding = meb.cohort_parameters(_projection(1_440_000, 100.0, 1_440_720, 100.0))
+    assert rounding["projected_hours_dual"] == 8.0
+    assert rounding["split_across_nights"] is False
+
+    long_run = meb.cohort_parameters(_projection(1_500_000, 100.0, 1_500_000, 100.0))
+    assert long_run["split_across_nights"] is True
+
+
+def test_cohort_parameters_projection_uses_rates_of_the_chosen_worker_count() -> None:
+    payload = _tcga(
+        {
+            **_wait(0.11, 0.11),
+            ("JPEG", 2, "patches_per_second"): 100.0,
+            ("J2K", 2, "patches_per_second"): 100.0,
+            ("JPEG", 4, "patches_per_second"): 200.0,
+            ("J2K", 4, "patches_per_second"): 250.0,
+        }
+    )
+    result = meb.cohort_parameters(payload)
+    assert result["num_workers"] == 4
+    assert result["dual_patches_per_second"] == {"JPEG": 200.0, "J2K": 250.0}
+
+
+def test_cohort_parameters_requires_dual_configs() -> None:
+    def without(payload: dict, compression: str, workers: int) -> dict:
+        container = payload if compression == "JPEG" else payload["j2k"]
+        container["configs"] = [
+            config
+            for config in container["configs"]
+            if not (set(config["encoders"]) == DUAL and config["num_workers"] == workers)
+        ]
+        return payload
+
+    with pytest.raises(ValueError, match=r"4 workers in j2k\.configs"):
+        meb.cohort_parameters(without(_tcga(), "J2K", 4))
+    with pytest.raises(ValueError, match=r"2 workers in configs"):
+        meb.cohort_parameters(without(_tcga(), "JPEG", 2))
+    no_j2k = _tcga()
+    no_j2k["j2k"] = None
+    with pytest.raises(ValueError, match="j2k"):
+        meb.cohort_parameters(no_j2k)
+    no_projection = _tcga()
+    no_projection["cohort_projection"] = None
+    with pytest.raises(ValueError, match="by_compression"):
+        meb.cohort_parameters(no_projection)
+
+    # a dual config is found whatever the encoder order; a 3-encoder config is not a dual config
+    reordered = _tcga()
+    _dual(reordered, "JPEG", 2)["encoders"].reverse()
+    assert meb.cohort_parameters(reordered)["num_workers"] in (2, 4)
+    triple_only = _tcga()
+    triple_only["configs"] = [c for c in triple_only["configs"] if len(c["encoders"]) == 3]
+    with pytest.raises(ValueError, match="no dual-encoder config"):
+        meb.cohort_parameters(triple_only)
