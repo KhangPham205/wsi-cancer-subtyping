@@ -15,7 +15,13 @@ import h5py
 import numpy as np
 import pytest
 import torch
-from conftest import make_tiny_encoder
+from conftest import (
+    REAL_ENCODER_WEIGHTS_DIR,
+    REPO_ROOT,
+    make_tiny_encoder,
+    requires_cuda,
+    requires_real_encoder,
+)
 from test_feature_cache_and_extraction import CountingEncoder
 from torch.utils.data import DataLoader
 
@@ -568,3 +574,79 @@ class TestMultiBookkeeping:
         extract_features(encoder=make_tiny_encoder(encoder_id="enc_gamma", embedding_dim=16, resize_to=None), **common)
         extract_features(encoder=make_tiny_encoder(encoder_id="enc_pil", resize_to=64), **common)
         assert seen == [["enc_alpha"]]
+
+
+class TestPrecisionAndRealData:
+    @staticmethod
+    def fake_encoder(device: str, auto_precision: str | None):
+        from types import SimpleNamespace
+
+        from wsi_ai.runtime.device import ResolvedDevice
+
+        resolved = ResolvedDevice(requested=device, device=device, name="fake", total_memory_bytes=None)
+        return SimpleNamespace(resolved_device=resolved, spec=SimpleNamespace(auto_precision=auto_precision))
+
+    def test_effective_precision_rule(self, monkeypatch):
+        from wsi_ai.features.extractor import effective_precision
+        from wsi_ai.runtime.device import resolve_precision
+
+        monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda *a, **k: True)
+        auto = FeatureExtractionConfig(precision="auto")
+
+        cuda_bf16 = self.fake_encoder("cuda:0", "bf16")
+        assert effective_precision(cuda_bf16, auto) == "bf16"
+        assert resolve_precision(effective_precision(cuda_bf16, auto), cuda_bf16.resolved_device)[1] == "bf16-autocast"
+        # An explicit config precision overrides the spec preference.
+        assert effective_precision(cuda_bf16, FeatureExtractionConfig(precision="fp32")) == "fp32"
+        assert effective_precision(cuda_bf16, FeatureExtractionConfig(precision="fp16")) == "fp16"
+        # No spec preference: the plain auto rule (fp16 autocast on CUDA).
+        cuda_plain = self.fake_encoder("cuda:0", None)
+        assert effective_precision(cuda_plain, auto) == "auto"
+        assert resolve_precision(effective_precision(cuda_plain, auto), cuda_plain.resolved_device)[1] == "fp16-autocast"
+        # CPU: the spec preference is ignored, so resolve_precision never sees a CUDA-only value.
+        cpu_bf16 = self.fake_encoder("cpu", "bf16")
+        assert effective_precision(cpu_bf16, auto) == "auto"
+        assert resolve_precision(effective_precision(cpu_bf16, auto), cpu_bf16.resolved_device) == (None, "fp32")
+
+    @requires_cuda
+    def test_multi_cuda_extraction_records_per_encoder_precision(
+        self, gpu_lease_free, slide_path, manifest, processed_dir
+    ):
+        import dataclasses
+
+        full = make_tiny_encoder("cuda", 16, encoder_id="enc_alpha", resize_to=64, resize_backend="torch")
+        half = make_tiny_encoder("cuda", 8, encoder_id="enc_beta", resize_to=64, resize_backend="torch")
+        full.spec = dataclasses.replace(full.spec, auto_precision="fp32")
+        cuda_cfg = FeatureExtractionConfig(batch_size=4, num_workers=0, device="cuda", precision="auto")
+        outcomes = run_multi(manifest, slide_path, processed_dir, [full, half], config=cuda_cfg)
+        runtimes = [cache_json(o.entry)["runtime"] for o in outcomes]
+        assert [r["precision"] for r in runtimes] == ["fp32", "fp16-autocast"]
+        assert all(isinstance(r["peak_gpu_memory_allocated_bytes"], int) for r in runtimes)
+        assert all(r["device"]["device"].startswith("cuda") for r in runtimes)
+
+    @requires_real_encoder
+    def test_resnet_identity_via_multi_equals_pinned_cmu1_id(self, cmu1_manifest):
+        from wsi_ai.features.encoder import EncoderConfig, load_encoder
+
+        slide, manifest = cmu1_manifest
+        processed = REPO_ROOT / "data" / "processed"
+        features_dir = processed / manifest.slide_id / "features"
+        pinned = "feat_4f087f39734f8c14"
+        if not (features_dir / pinned / FEATURE_MANIFEST).is_file():
+            pytest.skip("CMU-1 feature cache not present; a miss would write into data/processed")
+        encoder = load_encoder(EncoderConfig("resnet50_trunc_imagenet", REAL_ENCODER_WEIGHTS_DIR), "cpu")
+        before = sorted(p.name for p in features_dir.iterdir())
+        events: list[tuple[str, int, int]] = []
+        outcomes = extract_features_multi(
+            slide_path=slide,
+            current_slide_version=slide_file_version(slide),
+            manifest=manifest,
+            encoders=[encoder],
+            processed_dir=processed,
+            config=FeatureExtractionConfig(batch_size=8, num_workers=0, device="cpu"),
+            progress=lambda *a: events.append(a),
+        )
+        assert [o.cache_hit for o in outcomes] == [True]
+        assert outcomes[0].entry.feature_id == pinned
+        assert events == [("cache_hit", manifest.patch_count, manifest.patch_count)]
+        assert sorted(p.name for p in features_dir.iterdir()) == before
