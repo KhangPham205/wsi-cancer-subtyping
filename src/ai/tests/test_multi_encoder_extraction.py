@@ -1,0 +1,220 @@
+"""Storage half of read-once multi-encoder extraction (Phase 8, plan 08-06).
+
+Raw uint8 dataset mode, the two-phase ``finalize``/``publish`` writer split and
+the composite feature-job key. All fixtures are synthetic: these tests verify
+software behaviour (pixels, ordering, atomic publish), not model quality.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import ExitStack
+
+import h5py
+import numpy as np
+import pytest
+import torch
+from torch.utils.data import DataLoader
+from wsi_ai.features.encoder_specs import IMAGENET_MEAN, IMAGENET_STD, PreprocessingConfig
+from wsi_ai.features.feature_store import (
+    FEATURE_MANIFEST,
+    FeatureCacheError,
+    FeatureCacheIdentity,
+    FeatureCacheWriter,
+    features_root,
+    find_feature_cache,
+    open_feature_cache,
+)
+from wsi_ai.features.patch_dataset import ManifestPatchDataset
+
+
+def identity_for(manifest, **overrides):
+    base = dict(
+        encoder_id="test_tiny_cnn", encoder_version="0.0.1",
+        encoder_weights_sha256="synthetic-test-weights", preprocessing_fingerprint="abc",
+    )
+    base.update(overrides)
+    return FeatureCacheIdentity.build(manifest, **base)
+
+
+def two_identities(manifest):
+    return (
+        identity_for(manifest, encoder_id="enc_alpha"),
+        identity_for(manifest, encoder_id="enc_beta", preprocessing_fingerprint="def"),
+    )
+
+
+def tmp_dirs(processed_dir, manifest):
+    root = features_root(processed_dir, manifest.slide_id)
+    return [p for p in root.iterdir() if p.name.startswith(".tmp-")] if root.exists() else []
+
+
+def pixel_features(batch: torch.Tensor) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministic embeddings derived from uint8 pixels: channel means (dim 3), std (dim 1)."""
+    flat = batch.to(torch.float32)
+    means = flat.mean(dim=(2, 3)).numpy()
+    std = flat.flatten(1).std(dim=1, unbiased=False).numpy().reshape(-1, 1)
+    return means.astype(np.float32), std.astype(np.float32)
+
+
+# --------------------------------------------------------------------------- raw dataset
+class TestRawDataset:
+    def test_raw_dataset_returns_phase2_uint8_pixels(self, slide_path, manifest):
+        ds = ManifestPatchDataset(slide_path, manifest, raw=True)
+        try:
+            for i in (0, manifest.patch_count // 2, manifest.patch_count - 1):
+                tensor, row = ds[i]
+                expected = np.asarray(ds.read_image(row).convert("RGB"), dtype=np.uint8).transpose(2, 0, 1)
+                assert row == i
+                assert tensor.dtype == torch.uint8
+                assert tuple(tensor.shape) == (3, manifest.output_height, manifest.output_width)
+                assert tensor.is_contiguous()
+                assert np.array_equal(tensor.numpy(), expected)
+        finally:
+            ds.close()
+
+    def test_dataset_requires_preprocessing_unless_raw(self, slide_path, manifest):
+        with pytest.raises(ValueError, match="preprocessing is required unless raw=True"):
+            ManifestPatchDataset(slide_path, manifest)
+        with pytest.raises(ValueError, match="preprocessing is required unless raw=True"):
+            ManifestPatchDataset(slide_path, manifest, None, raw=False)
+        ManifestPatchDataset(slide_path, manifest, raw=True).close()
+
+    def test_positional_callers_are_unchanged(self, slide_path, manifest):
+        cfg = PreprocessingConfig(resize_to=64, interpolation="bilinear", mean=IMAGENET_MEAN, std=IMAGENET_STD)
+        ds = ManifestPatchDataset(slide_path, manifest, cfg, [2, 0])
+        try:
+            tensor, row = ds[0]
+            assert row == 2
+            assert tensor.dtype == torch.float32 and tuple(tensor.shape) == (3, 64, 64)
+            assert len(ds) == 2
+        finally:
+            ds.close()
+
+    def test_raw_multiworker_loader_preserves_order(self, slide_path, manifest):
+        ds = ManifestPatchDataset(slide_path, manifest, raw=True)
+        loader = DataLoader(ds, batch_size=5, shuffle=False, num_workers=2)
+        rows: list[int] = []
+        first_pixels: dict[int, np.ndarray] = {}
+        for batch, batch_rows in loader:
+            rows.extend(int(r) for r in batch_rows)
+            for k, r in enumerate(batch_rows.tolist()):
+                first_pixels[r] = batch[k].numpy()
+        assert rows == list(range(manifest.patch_count))
+        # Pixels reached the right row, not just the right index.
+        main = ManifestPatchDataset(slide_path, manifest, raw=True)
+        try:
+            for r in (0, manifest.patch_count - 1):
+                assert np.array_equal(first_pixels[r], main[r][0].numpy())
+        finally:
+            main.close()
+            ds.close()
+
+
+# --------------------------------------------------------------------------- writer split
+class TestWriterSplit:
+    def test_raw_dataset_feeds_two_writers_published_in_order(self, slide_path, manifest, processed_dir):
+        ident_a, ident_b = two_identities(manifest)
+        ds = ManifestPatchDataset(slide_path, manifest, raw=True)
+        loader = DataLoader(ds, batch_size=8, num_workers=0, shuffle=False)
+        with ExitStack() as stack:
+            wa = stack.enter_context(FeatureCacheWriter(processed_dir, ident_a, manifest, 3, {"encoder_id": "a"}))
+            wb = stack.enter_context(FeatureCacheWriter(processed_dir, ident_b, manifest, 1, {"encoder_id": "b"}))
+            for batch, rows in loader:
+                means, std = pixel_features(batch)
+                wa.write_batch(rows.numpy(), means)
+                wb.write_batch(rows.numpy(), std)
+            wa.finalize({"note": "a"})
+            wb.finalize({"note": "b"})
+            # Finalized but not yet published: nothing is visible to readers.
+            assert find_feature_cache(processed_dir, ident_a, expected_patch_count=manifest.patch_count) is None
+            assert find_feature_cache(processed_dir, ident_b, expected_patch_count=manifest.patch_count) is None
+            entries = [wa.publish(), wb.publish()]
+        ds.close()
+
+        assert entries[0].feature_id == ident_a.feature_id() != entries[1].feature_id == ident_b.feature_id()
+        assert entries[0].identity["extraction_id"] == entries[1].identity["extraction_id"] == manifest.extraction_id
+        assert entries[0].patch_count == entries[1].patch_count == manifest.patch_count
+        for ident, entry in zip((ident_a, ident_b), entries, strict=True):
+            reopened = open_feature_cache(
+                entry.directory, expected_identity=ident, expected_patch_count=manifest.patch_count,
+                expected_dim=entry.embedding_dim,
+            )
+            assert reopened.feature_id == entry.feature_id
+        assert tmp_dirs(processed_dir, manifest) == []
+
+        # Embedding row i is manifest row i: recompute from the pixels one at a time.
+        probe = ManifestPatchDataset(slide_path, manifest, raw=True)
+        try:
+            emb_a = entries[0].load_embeddings()
+            emb_b = entries[1].load_embeddings()
+            for i in range(manifest.patch_count):
+                means, std = pixel_features(probe[i][0].unsqueeze(0))
+                assert np.allclose(emb_a[i], means[0], atol=1e-4)
+                assert np.allclose(emb_b[i], std[0], atol=1e-4)
+        finally:
+            probe.close()
+
+    def test_writer_commit_equals_finalize_then_publish(self, manifest, processed_dir, tmp_path):
+        ident = identity_for(manifest)
+        emb = np.random.default_rng(1).normal(size=(manifest.patch_count, 6)).astype(np.float32)
+        rows = np.arange(manifest.patch_count)
+
+        with FeatureCacheWriter(processed_dir, ident, manifest, 6, {"encoder_id": "t"}) as w:
+            w.write_batch(rows, emb)
+            via_commit = w.commit({"note": "x"})
+        commit_json = json.loads((via_commit.directory / FEATURE_MANIFEST).read_text())
+        commit_emb = via_commit.load_embeddings()
+        with h5py.File(via_commit.directory / "features.h5", "r") as f:
+            commit_keys = sorted(f.keys())
+
+        other_processed = tmp_path / "processed_two_phase"
+        other_processed.mkdir()
+        with FeatureCacheWriter(other_processed, ident, manifest, 6, {"encoder_id": "t"}) as w:
+            w.write_batch(rows, emb)
+            w.finalize({"note": "x"})
+            via_split = w.publish()
+        split_json = json.loads((via_split.directory / FEATURE_MANIFEST).read_text())
+        with h5py.File(via_split.directory / "features.h5", "r") as f:
+            split_keys = sorted(f.keys())
+
+        assert sorted(split_json) == sorted(commit_json)
+        for key in commit_json:
+            if key != "created_at":
+                assert split_json[key] == commit_json[key], key
+        assert split_keys == commit_keys
+        assert np.array_equal(via_split.load_embeddings(), commit_emb)
+
+    def test_finalized_unpublished_writer_is_aborted_on_exit(self, manifest, processed_dir):
+        ident = identity_for(manifest)
+        with FeatureCacheWriter(processed_dir, ident, manifest, 2, {}) as w:
+            w.write_batch(np.arange(manifest.patch_count), np.zeros((manifest.patch_count, 2), np.float32))
+            w.finalize({})
+            tmp = w.tmp_dir
+            assert tmp.exists()
+        assert not tmp.exists()
+        assert not w.final_dir.exists()
+        assert tmp_dirs(processed_dir, manifest) == []
+        assert find_feature_cache(processed_dir, ident, expected_patch_count=manifest.patch_count) is None
+        # The lock was released: a fresh writer can take it and publish.
+        with FeatureCacheWriter(processed_dir, ident, manifest, 2, {}) as again:
+            again.write_batch(np.arange(manifest.patch_count), np.ones((manifest.patch_count, 2), np.float32))
+            entry = again.commit({})
+        assert entry.patch_count == manifest.patch_count
+
+    def test_publish_requires_finalize(self, manifest, processed_dir):
+        ident = identity_for(manifest)
+        with pytest.raises(FeatureCacheError, match="finalize"):
+            with FeatureCacheWriter(processed_dir, ident, manifest, 2, {}) as w:
+                w.write_batch(np.arange(manifest.patch_count), np.zeros((manifest.patch_count, 2), np.float32))
+                w.publish()
+        assert not w.final_dir.exists()
+        assert tmp_dirs(processed_dir, manifest) == []
+
+    def test_finalize_refuses_missing_rows(self, manifest, processed_dir):
+        ident = identity_for(manifest)
+        with pytest.raises(FeatureCacheError, match="no embedding"):
+            with FeatureCacheWriter(processed_dir, ident, manifest, 2, {}) as w:
+                w.write_batch(np.arange(3), np.zeros((3, 2), np.float32))
+                w.finalize({})
+        assert tmp_dirs(processed_dir, manifest) == []

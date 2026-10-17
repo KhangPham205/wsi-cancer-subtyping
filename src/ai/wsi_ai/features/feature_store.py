@@ -280,6 +280,21 @@ class FeatureCacheWriter:
             for rows, emb in batches:
                 w.write_batch(rows, emb)
             entry = w.commit(runtime_metadata)
+
+    Two-phase form (all-or-nothing publish across several writers, D-22)::
+
+        with ExitStack() as stack:
+            writers = [stack.enter_context(FeatureCacheWriter(...)) for ...]
+            ...  # write_batch on every writer
+            for w in writers:
+                w.finalize(runtime_metadata)   # flush, verify, write the manifest
+            entries = [w.publish() for w in writers]  # atomic rename, in order
+
+    ``commit(runtime)`` is exactly ``finalize(runtime)`` followed by ``publish()``.
+    A finalized but unpublished writer is aborted on context exit (tmp dir
+    removed, lock released). A crash between two ``publish()`` calls leaves
+    complete, independently valid caches plus ``.tmp-*`` directories for the
+    rest; a rerun cache-hits the finished ones and recomputes only the others.
     """
 
     CHUNK_ROWS = 256
@@ -308,6 +323,7 @@ class FeatureCacheWriter:
         self._emb = None
         self._written = np.zeros(manifest.patch_count, dtype=bool)
         self._committed = False
+        self._finalized = False
 
     # -- lifecycle ------------------------------------------------------------
     def __enter__(self) -> FeatureCacheWriter:
@@ -376,6 +392,18 @@ class FeatureCacheWriter:
         return int(self._written.sum())
 
     def commit(self, runtime: dict[str, Any]) -> FeatureCacheEntry:
+        self.finalize(runtime)
+        return self.publish()
+
+    def finalize(self, runtime: dict[str, Any]) -> None:
+        """Verify every row is written, close the h5 and write the manifest into ``tmp_dir``.
+
+        Nothing becomes visible to readers until ``publish()``.
+        """
+        if self._finalized:
+            raise FeatureCacheError("Writer is already finalized.")
+        if self._h5 is None:
+            raise FeatureCacheError("Writer is not open.")
         if not np.all(self._written):
             missing = int((~self._written).sum())
             raise FeatureCacheError(f"Cannot commit: {missing} patch rows have no embedding.")
@@ -404,6 +432,14 @@ class FeatureCacheWriter:
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         (self.tmp_dir / FEATURE_MANIFEST).write_text(json.dumps(manifest, indent=2))
+        self._finalized = True
+
+    def publish(self) -> FeatureCacheEntry:
+        """Atomically rename the finalized tmp dir to ``final_dir`` and verify it."""
+        if not self._finalized:
+            raise FeatureCacheError("Cannot publish: finalize() has not been called.")
+        if self._committed:
+            raise FeatureCacheError("Writer is already published.")
         atomic_publish_dir(self.tmp_dir, self.final_dir)
         self._committed = True
         self._lock.release()

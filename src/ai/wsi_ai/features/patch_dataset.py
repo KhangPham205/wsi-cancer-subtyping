@@ -5,6 +5,10 @@ function (identical pixels to the backend patch preview), then preprocessed
 for the encoder. Nothing is preloaded: memory is bounded by the DataLoader's
 batch size x prefetch depth.
 
+With ``raw=True`` the dataset skips preprocessing and yields the exact Phase 2
+pixels as a contiguous uint8 ``[3, H, W]`` tensor, so one slide read can feed
+several encoders that each apply their own preprocessing on the device (D-19).
+
 OpenSlide handles are process-local. The handle is opened lazily in whichever
 process calls ``__getitem__`` (main process or a DataLoader worker) and is
 never pickled; a forked worker detects the PID change and opens its own.
@@ -32,9 +36,14 @@ class ManifestPatchDataset(Dataset):
         self,
         slide_path: str | Path,
         manifest: PatchManifest,
-        preprocessing: PreprocessingConfig,
+        preprocessing: PreprocessingConfig | None = None,
         indices: Sequence[int] | None = None,
+        *,
+        raw: bool = False,
     ) -> None:
+        if not raw and preprocessing is None:
+            raise ValueError("preprocessing is required unless raw=True")
+        self.raw = raw
         self.slide_path = str(slide_path)
         self.manifest = manifest
         self.preprocessing = preprocessing
@@ -55,6 +64,11 @@ class ManifestPatchDataset(Dataset):
     def __getitem__(self, i: int) -> tuple[torch.Tensor, int]:
         row = int(self.indices[i])
         image = self.read_image(row)
+        if self.raw:
+            if image.mode != "RGB":
+                image = image.convert("RGB")
+            pixels = torch.from_numpy(np.asarray(image, dtype=np.uint8).copy())
+            return pixels.permute(2, 0, 1).contiguous(), row
         return preprocess_patch(image, self.preprocessing), row
 
     def read_image(self, row: int) -> Image.Image:
