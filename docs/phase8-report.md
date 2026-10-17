@@ -22,7 +22,44 @@ _Filled by plans 08-16 and 08-17._
 
 ## Cohort parameters
 
-_Filled by plan 08-03._
+The cohort run parameters were computed by `cohort_parameters()` from the committed TCGA 40x benchmark
+(`experiments/benchmarks/phase8_multi_encoder_tcga40x.json`, REAL-VERIFIED, role labels only) under the D-43 worker
+rule, and approved by the user at the blocking checkpoint of plan 08-03 before any extraction started
+(2026-10-17, reply "executor").
+
+| Parameter | Value | Label |
+|-----------|-------|-------|
+| `num_workers` | 4 | MEASURED (rule outcome) |
+| Rule applied | D-43 with `swap_used_delta_mib <= 0` (F-05) | |
+| `read_wait_share` at 2 workers, JPEG slide (threshold > 0.10) | 0.084 | MEASURED |
+| `read_wait_share` at 2 workers, J2K slide (threshold > 0.10) | 0.515 | MEASURED |
+| Memory limits kept at 4 workers, JPEG slide | true | MEASURED |
+| Memory limits kept at 4 workers, J2K slide | true | MEASURED |
+| Dual-path rate at 4 workers, JPEG slide | 141.94 patches/s | MEASURED |
+| Dual-path rate at 4 workers, J2K slide | 123.36 patches/s | MEASURED |
+| `projected_hours_dual` | 3.23 h (1,534,322 patches) | E (projection, replaced by the measurement in the next section) |
+| `split_across_nights` | false (3.23 h is not above 8.0 h) | |
+| Batch size / precision / partition | 32 / `auto` (fp16 autocast, D-18) / `all` | |
+
+The 4-worker choice rests on the J2K slide (read wait 0.515 at 2 workers, above the 0.10 threshold) with every
+4-worker dual configuration inside the three D-49 memory limits (`system_mem_available_min_mib >= 1024`,
+`process_tree_peak_pss_mib <= 3584`, `swap_used_delta_mib <= 0`). The JPEG slide alone (0.084) would not have
+justified it; the rule needs all conditions, and the J2K slide is the binding evidence because 81 of the 150
+cohort slides are J2K.
+
+**Preconditions checked before the checkpoint (all passed).** Weights of the three encoders present
+(ConvNeXtV2-T with its sha-bound CC-BY-NC-4.0 acceptance record), 365 GB free disk (at least 20 GB needed, about
+9.4 GB expected), registry and split sidecars matching, QC finalization complete for 150 of 150 selected slides
+(150 verified, 0 unreviewed, 0 pending replacements), no GPU lease holder, no GPU compute process, no Ollama model
+resident. Observation: the QC finalization file has no `.sha256` sidecar; the extraction CLI does not read it, so
+nothing depended on one.
+
+**Smoke test (REAL-VERIFIED, 2 slides, before the full run).** Command 5a with `--limit 2` exited 0 (2 ok,
+0 failed, 72.0 s; both slides gained ConvNeXtV2-T and Swin-T caches, the ResNet-50 caches were hits). Command 5b
+(`--verify-only`) against a throw-away registry exited 6 with exactly 2 slides ok and 148 missing, 0 misaligned,
+which shows the torch-free verify path detects missing coverage on real data. Artifacts (git-ignored):
+`features_tcga_nsclc_v1_smoke_prepare_report` sha256
+`1572cfef5828e2bac373dd1361a3552d1719d0b884050db3419cb06d43b3237c`.
 
 ## Cohort extraction run
 
