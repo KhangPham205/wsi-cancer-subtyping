@@ -1,7 +1,8 @@
 ---
 phase: 10
 slug: explainability-screening-output-ui
-status: draft
+status: approved
+reviewed_at: 2026-10-17
 shadcn_initialized: false
 preset: none
 created: 2026-10-17
@@ -20,6 +21,15 @@ created: 2026-10-17
 >
 > **Privacy.** No example copy in this file contains a TCGA barcode, patient ID, GDC UUID or slide file name.
 > Class names `LUAD`/`LUSC` and numeric examples are illustrative only.
+
+### CONTEXT errata (deliberate deviations from locked text; not drift)
+
+| Erratum | D-number | Original | Replacement | Reason |
+|---------|----------|----------|-------------|--------|
+| E-1 | D-36 (`inference_running` row, "Screening UI" column) | EN template `Prediction queued/running · {stage}` | `Prediction queued · {step}` / `Prediction running · {step}` (keys `screening.inference_queued` / `screening.inference_running`) | The D-37 authored-text EN regex `\bstag(e|ing)\b` matches the literal text `{stage}` inside a template string and would fail `i18n.test.tsx` and `test_forbidden_terms_only_negated`. Only the interpolation variable name changes; the value passed in is still the job's progress label. |
+| E-2 | D-36 / D-37 (VI wording of the same row) | VI wording that a translator would naturally write as "giai đoạn" for "stage/phase" | "bước" | D-37's VI forbidden list contains `giai đoạn`; "giai đoạn" would fail the VI authored-text check. VI draft remains UNVERIFIED (D-44). |
+
+The planner treats E-1 and E-2 as binding replacements for the CONTEXT text. The orchestrator may amend the D-36 row in `10-CONTEXT.md` to `{step}` so the two files agree.
 
 ---
 
@@ -42,32 +52,40 @@ registries. Recorded as `Tool: none`; registry safety gate not applicable.
 ### Existing visual language this phase extends (read from `global.css`, not re-specified)
 
 Dark surfaces `--bg #0f1115` / `--bg-elev #161a21` / `--bg-elev2 #1d222b`, hairline `--border #2a313c`, `--text #e6e8eb`, `--muted #8a93a3`, `--accent #4aa3df`,
-`--error #e5656b`, `--ok #5bcf8a`. Panels: `12px 14px` padding, `border-left: 1px solid var(--border)`. Controls: 4px radius, `--bg-elev2` fill, 1px `--border`.
-Reused as-is by Phase 10: `.processing-section`, `.processing-btn`, `.processing-stat`, `.analysis-select`, `.analysis-badge`, `.analysis-unavailable`,
+`--error #e5656b`, `--ok #5bcf8a`. Panels: `12px 14px` padding (inherited exception, see Spacing), `border-left: 1px solid var(--border)`. Controls: 4px radius, `--bg-elev2` fill, 1px `--border`.
+Reused as-is by Phase 10: `.processing-section`, `.processing-btn`, `.processing-stat`, `.analysis-select`, `.analysis-unavailable`,
 `.analysis-probs` (+ `__top`), `.analysis-details`, `.metadata-grid`, `.muted`, `.error`, `.analysis-progress`.
+Reused **with an override**: `.analysis-badge` (10px in `global.css:179`; Phase 10 badges override it to 11px, see Typography and Color).
 
 ---
 
 ## Spacing Scale
 
-Declared values (multiples of 4):
+Declared scale (the template's 8-point scale, multiples of 4; there is **no `md` token**, the former 12px step is removed):
 
 | Token | Value | Usage in Phase 10 |
 |-------|-------|-------------------|
 | xs | 4px | gap between badge and text, tile inner padding, legend label gap, canvas label padding |
-| sm | 8px | gap between controls in a row, gallery grid gap, banner vertical padding, tooltip padding (vertical) |
-| md | 12px | panel vertical padding, `.processing-section` `padding-top`, row gap inside cards |
-| lg | 16px | section spacing (`.processing-section` `margin-top`), banner horizontal padding, card padding |
+| sm | 8px | gap between controls in a row, gallery grid gap, row gap inside cards, banner vertical padding, tooltip padding (vertical) and pointer offset (horizontal), language-toggle button padding |
+| lg | 16px | section spacing (`.processing-section` `margin-top`), banner horizontal padding, card padding, ModelCard section spacing, tooltip pointer offset (vertical) |
 | xl | 24px | gap above the assistant slot, gap between ModelCard and AboutData blocks |
 | 2xl | 32px | tab bar height |
 | 3xl | 48px | not used by Phase 10 (reserved) |
+| 4xl | 64px | not used by Phase 10 (reserved) |
 
-The template's 8-point scale is extended with 12px because the existing panels already use 12px vertical padding and `margin: 12px` rhythms; 12 is a multiple of 4.
+**New-code rule.** Every new Phase 10 style (`screening.css` and any new component style) declares padding, margin, gap and offset values from this scale only. Phase 10 introduces **no new 12px, 14px or 2px spacing declaration**. Those three values appear in this contract solely as inherited exceptions below, reached by reusing the existing class, not by re-declaring the value. Where a new component previously used 12px for parity with a neighbouring panel, it now either uses 8px or 16px from the scale or reuses the inherited selector itself (stated per component).
 
-Exceptions (all inherited, none new):
-- Screening panel horizontal padding stays **14px** (existing `.processing-panel`/`.analysis-panel` value) so the three tab panels align edge to edge. Content width at the 380px minimum column is 351px (380 − 2×14 − 1px border).
-- `.processing-stat` keeps its 2px vertical margin (existing).
-- Hairline borders are 1px; focus outlines 2px; heatmap outlines 1.5px / 3px are canvas strokes, not layout spacing.
+Exceptions (all inherited from `src/frontend/src/styles/global.css`, none new, none modified by Phase 10):
+
+| Value | Inherited selector (file:line) | How Phase 10 uses it |
+|-------|-------------------------------|----------------------|
+| 12px vertical, **14px** horizontal panel padding | `.processing-panel` `padding: 12px 14px` (`global.css:150`); same value in `.analysis-panel` (`global.css:191`) and `.metadata-panel` (`global.css:241`) | The Screening tab panel root carries the existing `.processing-panel` class (`class="processing-panel screening-panel"`), so the three tab panels align edge to edge. `screening.css` sets **no** padding on that root. Content width at the 380px minimum column is 351px (380 − 2×14 − 1px border). |
+| 12px `padding-top` | `.processing-section` `margin-top: 16px; padding-top: 12px` (`global.css:153`) | Screening sections (HeatmapControls, gallery, overview, model card, about data) are wrapped in the existing `.processing-section` class. `screening.css` does not declare its own `padding-top`. |
+| 2px vertical margin | `.processing-stat` `margin: 2px 0` (`global.css:168`) | Stats lines reuse the class as-is. |
+| 6px 12px padding, 2px margin | `.processing-btn` (`global.css:161,163`) | "Show in viewer" reuses the class as-is; the 28px minimum height is added by `min-height`, not by new padding. |
+| 6px / 3px / 10px small gaps | `.analysis-select` `margin-bottom: 6px` (`global.css:202`), `.analysis-probs li` `gap: 6px; margin: 3px 0` (`global.css:227`), `.metadata-grid` `gap: 4px 10px` (`global.css:244`) | Reused classes keep their existing values; the only Phase 10 change to these classes is the 56px value column on `.analysis-probs li` (ScreeningOutput). |
+
+- Hairline borders are 1px; divider/focus/spinner strokes 2px (the focus-ring `outline-offset` is 2px, an outline property rather than layout spacing); accent bars 3px; heatmap outlines 1.5px / 3px are canvas strokes. Border and stroke widths are not layout spacing and are outside the scale.
 - Interactive targets: minimum **28px** height for buttons, selects, switch rows and gallery buttons (WCAG 2.2 SC 2.5.8 requires 24px); tabs 32px; the range input row 28px. No touch-first targets are required (desktop-first app; see "Responsive behaviour").
 
 Layout dimensions (extends D-33; widths are locked there):
@@ -87,7 +105,7 @@ Layout dimensions (extends D-33; widths are locked there):
 
 ## Typography
 
-Four sizes, two weights, declared for all Phase 10 components. Existing sizes outside this set (15px `h1`, 10px `.analysis-badge`) are left untouched and are not used by new components.
+Four sizes, two weights, declared for all Phase 10 components. The existing 15px `h1` is left untouched and is not used by new components. The existing `.analysis-badge` is 10px (`global.css:179`); Phase 10 badges **override it to 11px** (see below) so no fifth size appears. Other Phase 3 usages of `.analysis-badge` outside the Screening tab are not modified.
 
 | Role | Size | Weight | Line Height | Used for |
 |------|------|--------|-------------|----------|
@@ -96,7 +114,8 @@ Four sizes, two weights, declared for all Phase 10 components. Existing sizes ou
 | Heading | 13px | 600 | 1.3 | `<details>` summary titles (Model card, About data), panel-level headings; uppercase + `letter-spacing: 0.05em` + `--muted` when it is an `h2` (matches `.analysis-panel h2`) |
 | Display | 16px | 600 | 1.3 | the model-predicted subtype headline only |
 
-- Weights: **400 and 600 only** for new components. Existing rules that rely on the UA default bold for `h2`/`h3` are not modified.
+- Weights: **400 and 600 only** for new components. Existing `h2`/`h3` rules (`global.css:152,154`) rely on the UA default bold (700) and are not modified; instead `screening.css` sets `font-weight: 600` explicitly on `.screening-panel h2` and `.screening-panel h3` (and on `<summary>` titles of ModelCard / AboutData), so no third weight (700) renders anywhere in the Screening tab.
+- Badge override: every Phase 10 honesty/licence/tag badge uses `.analysis-badge.screening-badge`, where `.screening-badge { font-size: 11px; font-weight: 600; line-height: 18px; height: 20px; padding: 0 8px; border-radius: 10px; }` overrides the inherited 10px size, `padding: 1px 6px` and 8px radius. Border and text colours are per the Color badge table.
 - Line height: body 1.4 is inherited from the existing `body` rule (template recommends 1.5; keeping 1.4 preserves the existing look). Heading and Display use **1.3 instead of the recommended 1.2** because Vietnamese stacked diacritics (for example capital letters with two marks) clip at 1.2 **(default)**.
 - Numerals: `font-variant-numeric: tabular-nums` on every numeric value (bars, stats, coordinates, tooltip, card metrics).
 - Long strings wrap (`overflow-wrap: anywhere` on card values, coordinates, class display names, disclaimer, acknowledgement/citation). The only ellipsis is `.analysis-probs__name` (existing) with `title` carrying the full name.
@@ -121,13 +140,15 @@ Add the three new tokens to `:root` in `screening.css` (additive; nothing in `gl
 
 Accent reserved for (exhaustive):
 1. the selected tab's 2px underline;
-2. the heatmap switch **on** fill and the opacity range thumb/track (`accent-color: var(--accent)`);
+2. the heatmap switch **on** fill, and the opacity range thumb/track and the Outlines checkbox (both via `accent-color: var(--accent)`);
 3. the predicted-class bar fill (`.analysis-probs__top`, existing);
 4. the **focused** top-k highlight stroke in the viewer (D-31) and the matching "focused" gallery tile border (`aria-current="true"`);
 5. the keyboard focus ring on every new interactive element: `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }` (tabs use `outline-offset: -2px` so the ring is not clipped by the sticky bar);
 6. the existing `.analysis-progress__fill` and ROI stroke (unchanged, not new).
 
-Honesty badges use text plus border, never colour alone (`analysis-badge`-like pill, 20px high, 11px/600, radius 10px, `padding: 0 8px`, 1px border):
+No other element uses `--accent`. In particular the loading spinner uses `--muted` (see State messages), not the accent.
+
+Honesty badges use text plus border, never colour alone (`.analysis-badge.screening-badge` pill, 20px high, 11px/600, radius 10px, `padding: 0 8px`, 1px border; the 11px size is an override of the inherited 10px, see Typography):
 
 | Badge | Border / text | Rationale |
 |-------|---------------|-----------|
@@ -169,7 +190,7 @@ Rule for every error string: problem first, then what to do next. Error codes co
 ### Non-locked copy (EN source of truth; VI is drafted by the executor and marked UNVERIFIED, D-44)
 
 All values below are **(default)** unless tagged `[locked]`. The executor must run the D-37 forbidden-term regex over these values before committing them.
-**Variable naming rule:** never name an interpolation variable `{stage}`, `{severity}`, `{risk}` or similar. The D-37 EN regex `\bstag(e|ing)\b` matches the text `{stage}` inside a template and would fail the authored-text check. Use `{step}`. In VI avoid "giai đoạn" (commonly used for "stage/phase") and use "bước".
+**Variable naming rule:** never name an interpolation variable `{stage}`, `{severity}`, `{risk}` or similar. The D-37 EN regex `\bstag(e|ing)\b` matches the text `{stage}` inside a template and would fail the authored-text check. Use `{step}`. In VI avoid "giai đoạn" (commonly used for "stage/phase") and use "bước". Both choices are recorded as CONTEXT errata E-1 and E-2 (see the table under "Authority order"): deliberate deviations from the D-36 row text, not drift.
 
 | Key | EN |
 |-----|----|
@@ -213,6 +234,7 @@ All values below are **(default)** unless tagged `[locked]`. The executor must r
 | `viewer.heatmap_size_mismatch` | Heatmap size does not match the patch grid; not drawn |
 | `viewer.tooltip.attention` / `viewer.tooltip.contribution` | Rank {rank} of {n} · attention {value} / Rank {rank} of {n} · contribution {value} |
 | `gallery.title` / `gallery.least` | Most attended patches / Least attended patches |
+| `gallery.least_overlap_note` | This slide has few patches, so some tiles here can also appear in the most attended list. |
 | `gallery.tile_alt` `[locked D-40]` | Patch rank {rank} of {n} |
 | `gallery.rank_pct` / `gallery.coords` | top {pct} / x {x}, y {y} |
 | `gallery.supports_tab` | Most {class}-supporting |
@@ -242,7 +264,13 @@ Number formatting (all through `i18n/format.ts`, D-43; no hand-built `%` strings
 
 Composition order, test ids, state rows and ARIA patterns are locked (D-33, D-35, D-36, D-39, D-40). This section adds only how each piece looks.
 
-**Language toggle (header, `LanguageToggle`).** Right-aligned in `.app__header` (`margin-left: auto`). Two adjacent buttons "EN" / "VI" in a `role="group"` labelled `lang.label`, each 28px high, `padding: 0 12px`, 12px/600; pressed state (`aria-pressed="true"`) uses `--bg-elev2` fill, `--text`, 1px `--muted` border; idle uses transparent fill, `--muted` text. The VI button carries `lang="vi"`. **(default)**
+**Focal point and visual hierarchy.** Two anchors, one per scale:
+- **Slide-level anchor:** the viewer with the heatmap layer (large black canvas, the only saturated colour field on screen). The eye lands here first once the switch is on.
+- **Panel-level anchor:** the **16px/600 "Model-predicted subtype" headline** in the ScreeningOutput card. It is the only Display-size element in the Screening tab, so nothing else competes with it for size.
+
+Resulting reading order in the right column, strongest to weakest: (1) the headline (16px/600 `--text`); (2) the sticky non-diagnostic banner (12px/600 on the caution tint with a 3px bar: persistent and unmissable, but deliberately smaller than the headline so it frames the output rather than outranking it; the synthetic banner, when shown, sits above it in the `--error` tint and likewise stays at 12px); (3) honesty badge and confidence bars (the predicted-class bar in `--accent` is the single accent data mark in the card); (4) heatmap controls and legend; (5) gallery and overview thumbnails; (6) collapsed `<details>` (model card, about data, raw softmax, least attended), which stay quiet (`--muted` summaries) until opened. Colour tints (`--caution`, `--error`) mark caveats only and never decorate the headline.
+
+**Language toggle (header, `LanguageToggle`).** Right-aligned in `.app__header` (`margin-left: auto`). Two adjacent buttons "EN" / "VI" in a `role="group"` labelled `lang.label`, each 28px high, `padding: 0 8px`, 12px/600; pressed state (`aria-pressed="true"`) uses `--bg-elev2` fill, `--text`, 1px `--muted` border; idle uses transparent fill, `--muted` text. The VI button carries `lang="vi"`. **(default)**
 
 **Language review notice (`lang-review-notice`).** Full-width strip between header and body, shown only when `lang === "vi"` and review status is not REVIEWED (D-44). Height 28px, `--caution-bg` fill over `--bg-elev`, 3px left bar `--caution`, 12px text `--text`, horizontal padding 16px, bottom border `--border`; wraps to two lines on narrow widths (min-height 28px, not fixed). Contains the word UNVERIFIED.
 
@@ -252,7 +280,7 @@ Composition order, test ids, state rows and ARIA patterns are locked (D-33, D-35
 
 **Synthetic banner (`screening-synthetic-banner`, D-35 item 2).** Directly under the sticky banner, not sticky. `--error-bg` fill, 1px `--error` border, 3px `--error` left bar, padding `8px 16px`, 12px/600 `--text`, text = safety text `synthetic_watermark`.
 
-**ScreeningOutput card (D-35 item 3).** Block on `--bg-elev2`, radius 4px, padding 16px, internal row gap 12px, in this order:
+**ScreeningOutput card (D-35 item 3).** Block on `--bg-elev2`, radius 4px, padding 16px, internal row gap 8px, in this order:
 1. Label `screening.predicted_subtype` (Caption, uppercase, `letter-spacing: 0.05em`, `--muted`).
 2. Headline: class display name, **Display** 16px/600 `--text`, wraps; `UnverifiedMark` follows it when `class_display_unverified`.
 3. Honesty row: honesty badge + one-line meaning (`screening.honesty_meaning.*`, Caption, `--muted`) on the next line.
@@ -264,18 +292,18 @@ Composition order, test ids, state rows and ARIA patterns are locked (D-33, D-35
 **OverviewThumbs (item 4).** Heading `overview.*` row (Body 12px/600), two images side by side with Caption labels beneath (`overview.original`, `overview.heatmap`). `<p data-testid="overview-heatmap-caption">` sits directly under the heatmap image: safety text `heatmap_caption`, Caption, `--text` (R-19). Image box reserves its aspect ratio via `aspect-ratio` from the first image `naturalWidth/Height` and a `--bg` placeholder so loading causes no layout shift. If the heatmap variant fails: a `.analysis-unavailable` box with `overview.unavailable` in its place; the original stays. Both thumbnails render whenever the heatmap is `available` (the static thumbnail carries its caption), independent of the viewer switch **(default)**.
 
 **HeatmapControls (item 5).** Section `h3` `heatmap.title` (Body 12px/600). Each control is a row `display: grid; grid-template-columns: 112px 1fr; gap: 8px; align-items: center; min-height: 28px`.
-- Switch (`heatmap-toggle`, `role="switch"`): button 36×20px track, radius 10px; off = `--bg-elev2` fill + 1px `--muted` outline; on = `--accent` fill; 16px circular thumb (`#fff` off-state `--muted`, `#000` on-state for 7.6:1 against `--accent`). Thumb slide is instant when `prefers-reduced-motion: reduce`, else 120ms linear (no easing library). Label = `heatmap.toggle` (primary CTA copy). While the PNG decodes: `aria-busy="true"` and a `role="status"` Caption line `heatmap.loading`.
+- Switch (`heatmap-toggle`, `role="switch"`): button 36×20px track, radius 10px, 16px circular thumb. **Off state:** track fill `--bg-elev2`, track outline 1px `--muted`, thumb fill `--muted` (5.15:1 against the track). **On state:** track fill `--accent` (no separate outline), thumb fill `#000` (7.6:1 against `--accent`). No white thumb is used in either state. Thumb slide is instant when `prefers-reduced-motion: reduce`, else 120ms linear (no easing library). Label = `heatmap.toggle` (primary CTA copy). While the PNG decodes: `aria-busy="true"` and a `role="status"` Caption line `heatmap.loading`.
 - Selects: `.analysis-select` (28px high). The norm select, when disabled for a contribution layer, has `opacity: 0.5` and `title`/adjacent Caption `heatmap.norm_fixed_hint` (disabled is explained, not silent).
 - Opacity: native range 0–1, step 0.05, default 0.5 (D-39), `accent-color: var(--accent)`, with a Caption readout to the right and `aria-valuetext` equal to it.
 - Outlines checkbox: native checkbox, 16px, `accent-color: var(--accent)`, label `heatmap.outlines`.
-- Legend: a 12px-high CSS `linear-gradient` from the 9 stops (D-13), radius 2px, 1px `--muted` border; below it Caption labels: `heatmap.legend.low` left, norm text centre, `heatmap.legend.high` right. Contribution layer: PuOr gradient with a 1px centre tick, left label `heatmap.legend.neg`, right label `heatmap.legend.pos` (direction per Color section).
+- Legend: a 16px-high CSS `linear-gradient` from the 9 stops (D-13), radius 2px, 1px `--muted` border; below it Caption labels: `heatmap.legend.low` left, norm text centre, `heatmap.legend.high` right. Contribution layer: PuOr gradient with a 1px centre tick, left label `heatmap.legend.neg`, right label `heatmap.legend.pos` (direction per Color section).
 - Stats line (`heatmap.stats`, Body 12px, tabular numerals) and, when `near_uniform`, a note block: `--caution-bg`, 3px `--caution` left bar, Caption, padding `4px 8px` (`heatmap.near_uniform`).
 - Caption: safety text `heatmap_note` (or `contribution_note`), Caption, `--muted`.
 - When the heatmap is unavailable (D-36): the whole control set is replaced by one `.analysis-unavailable` box with `heatmap.unavailable` + reason; no disabled controls are shown.
 
-**TopPatchGallery (item 6).** Section `h3` `gallery.title`, caption `gallery_note` (Caption, `--muted`) above the grid. Tile: `--bg-elev2` fill, 1px `--border`, radius 4px, padding 4px, gap 4px, containing in order: `<img loading="lazy">` (`width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--bg)`), a row with rank `#{rank}` (Body 12px/600) and `gallery.rank_pct` (Caption, `--muted`, right-aligned), a coordinates line (Caption, `--mono`, `--muted`, wraps), and a `.processing-btn` "Show in viewer" (full width, 28px min height). The tile last sent to the viewer gets `border-color: var(--accent)` and `aria-current="true"`. Image failure (`onError`) swaps the image for a dashed box with `gallery.image_unavailable`. `<details data-testid="gallery-least">` summary (`.analysis-details summary`, `--muted`) holds the 4 least-attended tiles in the same grid. **Omit the least-attended details when N ≤ k + bottom** (the two lists would show the same patches) **(default)**. Contribution tabs use the compact Tabs variant; with more than 2 classes the tab strip scrolls horizontally (`overflow-x: auto`) instead of wrapping.
+**TopPatchGallery (item 6).** Section `h3` `gallery.title`, caption `gallery_note` (Caption, `--muted`) above the grid. Tile: `--bg-elev2` fill, 1px `--border`, radius 4px, padding 4px, gap 4px, containing in order: `<img loading="lazy">` (`width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--bg)`), a row with rank `#{rank}` (Body 12px/600) and `gallery.rank_pct` (Caption, `--muted`, right-aligned), a coordinates line (Caption, `--mono`, `--muted`, wraps), and a `.processing-btn` "Show in viewer" (full width, 28px min height). The tile last sent to the viewer gets `border-color: var(--accent)` and `aria-current="true"`. Image failure (`onError`) swaps the image for a dashed box with `gallery.image_unavailable`. `<details data-testid="gallery-least">` summary (`.analysis-details summary`, `--muted`) holds the 4 least-attended tiles in the same grid. The least-attended `<details>` is **always rendered** as D-40 specifies, in every `ready` state with a gallery. When N ≤ k + bottom the two lists can overlap; the element is then kept and its first child is a Caption line `gallery.least_overlap_note` (`--muted`), followed by the tiles as usual **(default)**. Contribution tabs use the compact Tabs variant; with more than 2 classes the tab strip scrolls horizontally (`overflow-x: auto`) instead of wrapping.
 
-**ModelCard (item 7).** Collapsed `<details>`; summary = Heading `modelcard.title` + honesty badge on the same line (wraps). Body uses `.metadata-grid` (existing `auto 1fr` grid, `dt` muted) for rows; sections separated by the existing 1px `--border` hairline with 12px spacing. Emphasis rules:
+**ModelCard (item 7).** Collapsed `<details>`; summary = Heading `modelcard.title` + honesty badge on the same line (wraps). Body uses `.metadata-grid` (existing `auto 1fr` grid, `dt` muted) for rows; sections separated by the existing 1px `--border` hairline with 16px spacing (`lg`). Emphasis rules:
 - The **Held-out test** row is the only row set in 12px/600 `--text`, followed by a neutral badge `not yet evaluated` or `evaluated`; its text is the card's `held_out_test.text` verbatim.
 - Calibration row: method, temperature, then `calibration.qualification` verbatim (and `note`/`transfer_note` when present), each in `lang="en"` Caption.
 - Limitations: `<ul>` of card strings, `lang="en"`, 12px, 4px item gap.
@@ -291,9 +319,9 @@ Composition order, test ids, state rows and ARIA patterns are locked (D-33, D-35
 **Assistant slot (item 9).** Plain container, `margin-top: 24px`; no Phase 10 styling.
 
 **State messages (D-36 rows).** One shared pattern so every row looks like the existing app:
-- informational rows (`no_slide`, `no_patch_data`, `no_inference`, `no_model`, `stale`, `inference_running`, heatmap unavailable, card missing): `.analysis-unavailable` box (dashed `--border`, `--bg-elev2`, 12px, padding `8px 12px`). `stale` additionally gets a 3px `--caution` left bar.
+- informational rows (`no_slide`, `no_patch_data`, `no_inference`, `no_model`, `stale`, `inference_running`, heatmap unavailable, card missing): `.analysis-unavailable` box (existing class, unmodified: dashed `--border`, `--bg-elev2`, 12px text, `padding: 8px` from `global.css:219`; no new padding declared). `stale` additionally gets a 3px `--caution` left bar.
 - failure rows (`load_error`, `screening_error`, `texts_unavailable`, card invalid): `.error` text with `role="alert"` plus the next-step sentence in `--text`.
-- `loading`: CSS spinner 12px (`border: 2px solid var(--border); border-top-color: var(--accent)`, 0.8s linear) followed by the Body text; under `prefers-reduced-motion: reduce` the spinner is static and the text alone carries the state; the line has `role="status"`.
+- `loading`: CSS spinner 16px (`border: 2px solid var(--border); border-top-color: var(--muted)`, 0.8s linear; `--muted` on `--bg-elev` is above 4.5:1 and the accent stays reserved) followed by the Body text; under `prefers-reduced-motion: reduce` the spinner is static and the text alone carries the state; the line has `role="status"`.
 - In `no_*`, `stale`, `loading`, `*_error` and `texts_unavailable` rows the sticky banner is still shown (except where the matrix says the output is hidden, the banner remains: it is the persistent safety text).
 
 ---
@@ -314,7 +342,7 @@ Per-frame cost rule (DPR performance budget, success criterion 2): the heatmap d
 
 HUD content and styling (D-28, D-29): existing HUD base (`rgba(0,0,0,0.55)`, 1px `--border`, 6px radius, 12px text). Caption `<span data-testid="heatmap-caption">`: 12px/600 `--text`, preceded by a 24×8px static viridis (or PuOr) gradient chip with a 1px `--muted` border that identifies the active layer; caption text is the `heatmap_caption` safety text. Synthetic badge `heatmap-synthetic-watermark`: 11px/600, `--error` border, `--error-bg` fill, text `synthetic_watermark`. Notes (`viewer.heatmap_rotated`, `viewer.heatmap_size_mismatch`, `viewer-grid-dense-hint`) are 12px `--muted` spans in the same row. Rows wrap; nothing is truncated.
 
-Tooltip (`wsi-viewer__tooltip`, D-30): absolute, `z-index: 30`, `pointer-events: none`, no `aria-live`, `background: rgba(0,0,0,0.85)`, 1px `--border`, 6px radius, padding `4px 8px`, 12px `--text`, tabular numerals, max-width 240px, offset 12px right / 16px below the pointer, flipping left/up within 160×48px of the container edge. DOM text changes only when the hovered cell index changes. Hidden on pointer leave, drag-pan start, ROI mode, heatmap off, or a cell outside `top_pct`. Content per `viewer.tooltip.*`; the accessible alternative is the gallery and stats (D-30).
+Tooltip (`wsi-viewer__tooltip`, D-30): absolute, `z-index: 30`, `pointer-events: none`, no `aria-live`, `background: rgba(0,0,0,0.85)`, 1px `--border`, 6px radius, padding `4px 8px`, 12px `--text`, tabular numerals, max-width 240px, offset 8px right / 16px below the pointer, flipping left/up within 160×48px of the container edge. DOM text changes only when the hovered cell index changes. Hidden on pointer leave, drag-pan start, ROI mode, heatmap off, or a cell outside `top_pct`. Content per `viewer.tooltip.*`; the accessible alternative is the gallery and stats (D-30).
 
 ---
 
@@ -340,30 +368,90 @@ Desktop-first, as today. At the existing `max-width: 980px` breakpoint the slide
 
 ## UI Considerations
 
-Applicable state considerations resolved: 12 covered, 4 backstop, 1 unresolved. The D-36 matrix rows are the authoritative state list; empty/error copy lives in the Copywriting Contract above and is referenced here, not restated.
+Shape-rooted state coverage from the UI-consideration probe (run 2026-10-17 after checker approval; element kinds confirmed by the user). **61 applicable: 52 covered (explicit), 3 backstop, 6 dismissed with reason, 0 unresolved.** The D-36 matrix rows remain the authoritative state list; empty/error copy lives in the Copywriting Contract and is referenced here, not restated.
+
+Element kinds (user-confirmed): E1 Language toggle = interactive-control; E2 Language review notice = static-content; E3 Right-column tabs = nav; E4 Non-diagnostic banner = static-content; E5 Synthetic banner = static-content; E6 ScreeningOutput card = list-collection, static-content; E7 OverviewThumbs = media, static-content; E8 HeatmapControls = interactive-control; E9 TopPatchGallery = list-collection, nav, media, interactive-control; E10 ModelCard = list-collection, static-content; E11 AboutData = static-content; E12 State messages (D-36 rows) = static-content; E13 Viewer heatmap canvas = media; E14 Viewer HUD caption = static-content; E15 Viewer hover tooltip = static-content; E16 Resizable right column = interactive-control.
+
+| ID | Element | Category | Status | Resolution / Reason |
+|----|---------|----------|--------|---------------------|
+| E1 | Language toggle | loading | ✅ covered | Switching language is instant (no reload) and focus stays on the toggle; while the new-language safety texts are in flight the Screening tab shows the D-36 `loading` row. |
+| E1 | Language toggle | error | ✅ covered | If safety texts fail to load in the new language the Screening tab shows the D-36 `texts_unavailable` row (output hidden, banner and About data kept); the toggle's localStorage write is wrapped in try/catch and never surfaces an error. |
+| E1 | Language toggle | long-text | ➖ dismissed | Reason: Button labels are the fixed codes EN / VI in both languages; there is no variable-length text. |
+| E2 | Language review notice | overflow | ✅ covered | The review notice uses min-height 28px (not a fixed height) and wraps to two lines on narrow widths; it is never clipped. |
+| E2 | Language review notice | long-text | ✅ covered | `lang.review_notice` text wraps inside the strip with no truncation or ellipsis. |
+| E3 | Right-column tabs | loading | ➖ dismissed | Reason: Tabs switch client-side between panels; loading belongs to each panel's D-36 rows, not to the tab bar. |
+| E3 | Right-column tabs | error | ✅ covered | An unreadable or non-allowlisted `localStorage["wsi.rightTab"]` value falls back to the default tab (try/catch + allowlist, D-33). |
+| E3 | Right-column tabs | overflow | 🧪 backstop | { statement: "The 3-tab main bar fits the 380px minimum column in EN and VI, and the compact contribution-tab strip scrolls horizontally (overflow-x: auto) with more than 2 classes; confirmed in the D-55 UAT screenshots and the seeded multiclass fixture (V0/V4 are binary).", verification: backstop } |
+| E3 | Right-column tabs | long-text | 🧪 backstop | { statement: "VI tab labels (about 20-30% longer than EN) fit the 32px tab bar at the 380px minimum width without clipping; confirmed in the D-55 EN/VI UAT screenshots.", verification: backstop } |
+| E4 | Non-diagnostic banner | overflow | ✅ covered | The sticky non-diagnostic banner text wraps and is never truncated or clipped; the sticky block grows in height with its text. |
+| E4 | Non-diagnostic banner | long-text | ✅ covered | The longer VI `banner` safety text wraps inside the banner (no white-space: nowrap, no ellipsis). |
+| E5 | Synthetic banner | overflow | ✅ covered | The synthetic banner text wraps and is never truncated or clipped. |
+| E5 | Synthetic banner | long-text | ✅ covered | The `synthetic_watermark` safety text wraps in EN and VI with no ellipsis. |
+| E6 | ScreeningOutput card | empty | ✅ covered | Before an inference the Screening tab shows only the D-36 empty rows (`no_slide`, `no_patch_data`, `no_inference`) with the Copywriting Contract copy, plus `scope_note` and the class list when a model is known; no `%` is rendered before an inference (D-37). |
+| E6 | ScreeningOutput card | loading | ✅ covered | The `loading` row is a 16px `--muted` spinner plus `screening.loading` in a `role="status"` line; the spinner is static under prefers-reduced-motion. |
+| E6 | ScreeningOutput card | error | ✅ covered | `screening_error`, `load_error` and `texts_unavailable` render a `role="alert"` line with problem-first, next-step copy; unknown codes fall back to `error.unknown`. |
+| E6 | ScreeningOutput card | populated | ✅ covered | The ready card renders, in order: label, 16px/600 headline, honesty row, class-list chips, scope text, confidence block (bars on grid 90px 1fr 56px), disclaimer; one vitest and one Playwright assertion per D-36 ready row. |
+| E6 | ScreeningOutput card | partial | ✅ covered | A missing or invalid model card renders `screening.card_missing` / `screening.card_invalid` with honesty badge UNKNOWN; a calibrated result without `calibration.qualification` omits the note line; null card values render `modelcard.na`, never 0. |
+| E6 | ScreeningOutput card | overflow | ✅ covered | Class display names, scope text and disclaimer wrap (`overflow-wrap: anywhere`); only `.analysis-probs__name` ellipsizes, with `title` carrying the full name. |
+| E6 | ScreeningOutput card | zero-one-many | ✅ covered | Class chips and probability bars render one row per model class (2 for V0/V4, n for the seeded multiclass fixture); the confidence block is absent until an inference exists. |
+| E6 | ScreeningOutput card | long-text | ✅ covered | The bar value column is 56px so `100.0%` and `100,0%` fit; long class names wrap in the headline and chips. |
+| E7 | OverviewThumbs | empty | ✅ covered | When the heatmap is not available the heatmap thumbnail slot shows `overview.unavailable` and the original thumbnail remains; D-36 rows decide whether the section renders at all. |
+| E7 | OverviewThumbs | loading | ✅ covered | Thumbnail boxes reserve their aspect ratio (`aspect-ratio` + `--bg` placeholder) so image loading causes no layout shift. |
+| E7 | OverviewThumbs | error | ✅ covered | An image load failure (heatmap or original variant) swaps that image for a `.analysis-unavailable` box with `overview.unavailable`; the other thumbnail stays. |
+| E7 | OverviewThumbs | populated | ✅ covered | Original and heatmap thumbnails sit side by side with Caption labels `overview.original` / `overview.heatmap`; `overview-heatmap-caption` (safety text `heatmap_caption`) sits directly under the heatmap image (R-19). |
+| E7 | OverviewThumbs | overflow | ✅ covered | The two thumbnails share the column width and scale by aspect ratio; captions wrap. |
+| E7 | OverviewThumbs | long-text | ✅ covered | The `heatmap_caption` safety text wraps under the image and is never truncated. |
+| E8 | HeatmapControls | loading | ✅ covered | While the heatmap PNG decodes the switch has `aria-busy="true"` and a `role="status"` Caption `heatmap.loading`. |
+| E8 | HeatmapControls | error | ✅ covered | A PNG load failure shows `heatmap.image_error` (switch off and on to retry); an unavailable heatmap replaces the whole control set with one `heatmap.unavailable ({reason})` box, with no disabled controls shown. |
+| E8 | HeatmapControls | long-text | ✅ covered | Control rows use a 112px label column in which VI labels wrap (no ellipsis); rows keep min-height 28px and grow with the label. |
+| E9 | TopPatchGallery | empty | ✅ covered | The gallery renders only in D-36 ready states with attention data; other rows show their state message instead. |
+| E9 | TopPatchGallery | loading | ✅ covered | Tiles use `<img loading="lazy">` with `aspect-ratio: 1` and a `--bg` placeholder. |
+| E9 | TopPatchGallery | error | ✅ covered | An image `onError` swaps in a dashed box with `gallery.image_unavailable`; rank, coordinates and Show in viewer stay usable. |
+| E9 | TopPatchGallery | populated | ✅ covered | An `auto-fill, minmax(120px, 1fr)` grid (2 columns at 380px, 4 when widened); each tile shows the image, `#{rank}` with `gallery.rank_pct`, coordinates and a full-width Show in viewer; the last-sent tile has the accent border and `aria-current="true"`. |
+| E9 | TopPatchGallery | partial | ✅ covered | When N <= k + bottom the least-attended `<details>` still renders (D-40) and opens with the `gallery.least_overlap_note` line. |
+| E9 | TopPatchGallery | overflow | ✅ covered | Coordinates wrap anywhere; the contribution tab strip scrolls horizontally with more than 2 classes; the grid adds columns when the column is widened. |
+| E9 | TopPatchGallery | zero-one-many | ✅ covered | N = 1 shows a single tile and "1 of 1" stats (D-06: rank/linear give 1.0); N < k shows N tiles; the least-attended details is always present (D-40). |
+| E9 | TopPatchGallery | long-text | ✅ covered | Long `gallery.supports_tab` class names scroll in the compact tab strip rather than wrap; the Show in viewer label wraps inside its full-width button (min-height 28px). |
+| E10 | ModelCard | empty | ✅ covered | With no model card registered, a `screening.card_missing` box and honesty badge UNKNOWN replace the card body. |
+| E10 | ModelCard | loading | ➖ dismissed | Reason: The card arrives in the same screening response; its loading state is the ScreeningTab `loading` row (E6), not a separate state. |
+| E10 | ModelCard | error | ✅ covered | An invalid card renders `screening.card_invalid` with up to 3 server messages in `--mono` `lang="en"`, a `--error` dashed border and badge UNKNOWN. |
+| E10 | ModelCard | populated | ✅ covered | Collapsed `<details>` with `.metadata-grid` rows; the Held-out test row is the only 12px/600 row, with a neutral `not yet evaluated` / `evaluated` badge; weights appear only as the 12-character prefix. |
+| E10 | ModelCard | partial | ✅ covered | Null fields render `modelcard.na` (never 0); calibration `qualification` / `note` / `transfer_note` lines render only when present; the metrics table lists only entries that carry `ci95` (D-38). |
+| E10 | ModelCard | overflow | ✅ covered | Card values wrap (`overflow-wrap: anywhere`); `label_source` sits in a nested collapsed `<details lang="en">`. |
+| E10 | ModelCard | zero-one-many | ✅ covered | The limitations list renders 0..n card strings and shows `modelcard.na` when the card has none; the metrics table renders only when at least one evaluated entry exists. |
+| E10 | ModelCard | long-text | ✅ covered | Limitations and card-statement strings (`lang="en"`) wrap at 12px with a 4px item gap and are never truncated. |
+| E11 | AboutData | overflow | ✅ covered | Acknowledgement and citation text, including the DOI, wraps anywhere and renders as plain text with no auto-links (D-57). |
+| E11 | AboutData | long-text | ✅ covered | The long citation wraps at 12px with no truncation. |
+| E12 | State messages (D-36 rows) | overflow | ✅ covered | `.analysis-unavailable` boxes and alert lines wrap; the next-step sentence sits on its own line. |
+| E12 | State messages (D-36 rows) | long-text | ✅ covered | VI state-message copy wraps inside its box; `card_invalid` shows at most 3 server messages. |
+| E13 | Viewer heatmap canvas | empty | ✅ covered | The heatmap switch defaults off (D-39) and nothing is drawn until it is enabled; with no inference or heatmap unavailable the canvas shows only the existing tissue grid and ROI overlays. |
+| E13 | Viewer heatmap canvas | loading | ✅ covered | Nothing is drawn until the PNG has decoded (the switch is `aria-busy` meanwhile); there is no partial or progressive heatmap draw. |
+| E13 | Viewer heatmap canvas | error | ✅ covered | A PNG decode failure draws no heatmap and shows `heatmap.image_error`; a rotated view or a size mismatch hides the heatmap and shows the HUD note `viewer.heatmap_rotated` / `viewer.heatmap_size_mismatch`. |
+| E13 | Viewer heatmap canvas | populated | 🧪 backstop | { statement: "On a real TCGA prediction the heatmap aligns with the level-0 patch coordinates, and the dual-ring top-k outlines and focused ring read over both viridis ends and over tissue; confirmed by the D-55 UAT screenshots at 3 zoom levels alongside the automated real top-1 cell-colour test.", verification: backstop } |
+| E14 | Viewer HUD caption | overflow | ✅ covered | HUD rows wrap within `max-width: 70%`; nothing is truncated. |
+| E14 | Viewer HUD caption | long-text | ✅ covered | VI `heatmap_caption` and HUD notes wrap within the HUD with no ellipsis. |
+| E15 | Viewer hover tooltip | overflow | ✅ covered | The tooltip flips left or up within 160x48px of the container edge so it stays inside the viewer. |
+| E15 | Viewer hover tooltip | long-text | ✅ covered | The tooltip has max-width 240px and its content wraps; numerals are tabular and the attention value uses 3 significant digits. |
+| E16 | Resizable right column | loading | ➖ dismissed | Reason: Pure CSS `resize`; there is no data or async work behind it. |
+| E16 | Resizable right column | error | ➖ dismissed | Reason: No failure mode: CSS `resize` within the locked 380px minimum and 50vw maximum (D-33). |
+| E16 | Resizable right column | long-text | ➖ dismissed | Reason: The resize handle carries no text. |
+
+### Open-axis considerations (outside the probe's compiled taxonomy; prose-owned, carried from the researcher's table)
 
 | Category | Element(s) | Status | Resolution / Reason |
 |----------|------------|--------|---------------------|
-| empty | Screening tab (no slide / no patch data / no inference) | ✅ covered | Each renders its Copywriting row with the sticky banner still shown; one vitest case and one render assertion per D-36 row |
-| loading | ScreeningTab, heatmap PNG decode, gallery images, overview images | ✅ covered | `role="status"` spinner line; `aria-busy` on the switch; fixed aspect-ratio placeholders so no layout shift |
-| error | screening / status / safety-texts / about-data fetch failures | ✅ covered | `role="alert"` + `error.<code>` + next step; `texts_unavailable` hides output but keeps banner and About data |
-| partial | card missing / invalid, heatmap unavailable, calibration without qualification | ✅ covered | Card states per D-36; heatmap box replaces controls; qualification line is conditional |
-| stale | slide file replaced after prediction | ✅ covered | `stale` row, heatmap hidden; 409 `stale_inference` maps to it (D-36) |
-| synthetic | seeded fixture results | ✅ covered | Synthetic banner first, HUD badge, server-side watermark on overview (D-15, D-28, D-35) |
+| stale | Screening tab after the slide file is replaced | ✅ covered | `stale` row, heatmap hidden; 409 `stale_inference` maps to it (D-36) |
+| synthetic | seeded fixture results | ✅ covered | Synthetic banner first, HUD badge, server-side watermark on the overview (D-15, D-28, D-35) |
 | unverified-language | VI chrome, VI class names, VI safety texts | ✅ covered | Review notice + `UnverifiedMark` driven by `unverified_keys` and `class_display_unverified` (D-44) |
-| long-text | class display names, card strings, limitations, scope text, VI strings | ✅ covered | Wrap rules in Typography; ellipsis only on bar names with `title`; card/artifact strings carry `lang="en"` |
-| zero-one-many | gallery with N below k + bottom; single patch (N = 1) | ✅ covered | Least-attended details omitted when it would duplicate the top list; N = 1 follows D-06 (rank/linear → 1.0) and shows "1 of 1" stats |
-| overflow | dense patch grid (> 4000 rects), HUD with caption + notes, long coordinates | ✅ covered | `viewer-grid-dense-hint` (D-29); HUD wraps; coordinates wrap anywhere |
-| overflow | tooltip near container edge | ✅ covered | Flip rule in the tooltip contract; vitest on `formatHover`/placement helper |
-| a11y | switch, tabs, details, range | ✅ covered | Native elements + Tabs ARIA (D-33) + focus ring rule |
-| long-text | Vietnamese diacritics clipped by tight line-height | 🧪 backstop | Heading/Display line-height 1.3; verified visually in the D-55 UAT EN↔VI screenshots, no automated check |
-| overflow | multiclass (C > 2) contribution tabs | 🧪 backstop | Horizontal scroll rule specified; V0/V4 are binary, so only the seeded fixture with extra class names would exercise it |
-| contrast | viridis low end vs black/`--bg-elev`; yellow vs white outlines | 🧪 backstop | Legend border + dual-ring outlines specified; confirmed by the D-55 UAT screenshots at 3 zoom levels |
-| motion | `prefers-reduced-motion` | 🧪 backstop | Spec'd; jsdom has no `matchMedia`, so covered by a feature-detect unit test only, not a real media query |
-| overflow | resized column > 50vw or below 380px | ⚠ unresolved | CSS `resize` limits are locked (D-33) but the interaction of the native bottom-right grip with a flush-right column is unverified; planner treats as an assumption and checks it in `screening.spec.ts` "right column resizes" |
+| a11y | switch, tabs, details, range | ✅ covered | Native elements + Tabs ARIA (D-33) + focus-ring rule (Color rule 5) |
+| i18n diacritics | Vietnamese diacritics under tight line-height | 🧪 backstop | { statement: "Heading/Display line-height 1.3 keeps stacked Vietnamese diacritics unclipped; confirmed in the D-55 EN/VI UAT screenshots", verification: backstop } |
+| contrast | viridis low end vs black/`--bg-elev`; viridis yellow vs outlines | 🧪 backstop | { statement: "Legend border and dual-ring outlines keep both viridis ends legible; confirmed by the D-55 UAT screenshots at 3 zoom levels", verification: backstop } |
+| motion | `prefers-reduced-motion` | 🧪 backstop | { statement: "Reduced motion removes the switch transition and spinner rotation and uses fitBounds(rect, immediately); jsdom lacks matchMedia, so only a feature-detect unit test covers it", verification: backstop } |
+| layout | native resize grip on the flush-right column (> 50vw or < 380px) | ⚠ unresolved | planner must treat as assumption: CSS `resize` limits are locked (D-33) but the native bottom-right grip on a flush-right column is unverified; check in `screening.spec.ts` "right column resizes" |
 
 <!-- Status vocabulary (locked by probe-core projectTruths) retained from template:
-     ✅ covered → plain truth string; 🧪 backstop → { statement, verification: backstop }; ⚠ unresolved → explicit planner assumption. -->
+     ✅ covered → plain truth string; 🧪 backstop → { statement, verification: backstop }; ⚠ unresolved → explicit planner assumption;
+     ➖ dismissed → not lifted (reason is the audit trail). -->
 
 ---
 
@@ -374,20 +462,21 @@ Everything below was decided without interactive input and is **not** from CONTE
 1. New token `--caution #e3b341` (+ `--caution-bg`, `--error-bg`) and the roles listed in Color. `--ok` unused.
 2. `TRAINED-ON-REAL` badge is neutral (not green); `SYNTHETIC-TESTED` uses the error border; `UNKNOWN` uses caution.
 3. Typography: four sizes 11/12/13/16, weights 400/600, body line-height 1.4 (existing) and heading/display 1.3 (Vietnamese diacritics).
-4. Spacing scale extended with 12px; 14px panel padding kept as a declared inherited exception; 28px control height, 32px tabs.
+4. Spacing scale is 4/8/16/24/32/48 (64 reserved), with no 12px token; the inherited 12px, 14px and 2px values from `global.css` are declared exceptions reached only by reusing the existing classes; new CSS uses scale values only. 28px control height, 32px tabs. `.analysis-badge` is overridden to 11px/600 for Phase 10 badges; `h2`/`h3` get explicit `font-weight: 600`; the spinner is `--muted` (accent list stays exhaustive, with the Outlines checkbox added to it).
 5. Sticky tab bar and sticky non-diagnostic banner (about 82px of permanent vertical cost).
-6. Gallery grid `auto-fill, minmax(120px, 1fr)` (2 columns at 380px, 4 when widened); least-attended details omitted when N ≤ k + bottom.
+6. Gallery grid `auto-fill, minmax(120px, 1fr)` (2 columns at 380px, 4 when widened); the least-attended `<details>` is always rendered per D-40, with an overlap note inside it when N ≤ k + bottom.
 7. Overview thumbnails (original + heatmap) show side by side whenever the heatmap is available, independent of the viewer switch (caption under the heatmap image satisfies R-19).
 8. Top-k outline dual ring (black 4px + white 1.5px), focused ring (black 6px + accent 3px + white dashed), rank label pill; PuOr sign convention (purple = positive = supports the chosen class), legend end labels.
 9. `calibration.qualification` rendered inline in ScreeningOutput next to the tag (in addition to ModelCard), in a `lang="en"` line.
 10. HUD wraps with `max-width: 70%`; synthetic badge reuses the full `synthetic_watermark` text.
 11. Tooltip attention value is a 3-significant-digit number, not a percent; opacity/top-% use `formatPercent(..., 0)`, `rank_pct` uses 2 digits.
 12. `prefers-reduced-motion` handling, including `fitBounds(rect, immediately)`.
-13. Non-locked EN copy keys in the table above, including the `{step}` (not `{stage}`) interpolation rule and the VI "bước" rule, both forced by the D-37 forbidden-term regexes.
+13. Non-locked EN copy keys in the table above, including the `{step}` (not `{stage}`) interpolation rule and the VI "bước" rule, both forced by the D-37 forbidden-term regexes and recorded as CONTEXT errata E-1 and E-2 against D-36. Also the new key `gallery.least_overlap_note`.
 14. Language toggle placement (header right), review-notice strip, `UnverifiedMark` styling.
 15. `label_source` in a `lang="en"` `<details>` and null-renders-`n/a` (research F3/F4, Open Question 2).
 16. Responsive scope: desktop-first, nothing below 720px.
 17. `shadcn`/registry: not used; recorded as `Tool: none` because the gate could not be asked and CONTEXT forbids new packages.
+18. Focal-point statement: viewer heatmap as slide-level anchor, the 16px predicted-subtype headline as panel-level anchor, and the reading order that follows.
 
 Items the planner/executor must verify rather than assume: the `{stage}`-in-template regex trap (13), the PuOr direction test (8), the native resize grip behaviour (UI Considerations, ⚠ row), and that `calibration.qualification` text on the real V0 card does not trip the rendered-tab forbidden-term check (it is generated English prose and was not scanned by research).
 
@@ -404,11 +493,11 @@ Items the planner/executor must verify rather than assume: the `{stage}`-in-temp
 
 ## Checker Sign-Off
 
-- [ ] Dimension 1 Copywriting: PASS
-- [ ] Dimension 2 Visuals: PASS
-- [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
-- [ ] Dimension 5 Spacing: PASS
-- [ ] Dimension 6 Registry Safety: PASS
+- [x] Dimension 1 Copywriting: PASS
+- [x] Dimension 2 Visuals: PASS
+- [x] Dimension 3 Color: PASS
+- [x] Dimension 4 Typography: PASS
+- [x] Dimension 5 Spacing: PASS
+- [x] Dimension 6 Registry Safety: PASS
 
-**Approval:** pending
+**Approval:** approved 2026-10-17 (gsd-ui-checker, re-verification after revision 1)
