@@ -8,6 +8,7 @@ here is a performance claim; every output lands in a tmp dir (``--device cpu --g
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import importlib.util
 import json
@@ -21,12 +22,28 @@ from typing import Self
 
 import pytest
 import wsi_ai
-from fixtures.committed_artifact_shapes import PHASE8_BENCH_CMU1, PHASE8_BENCH_IDS_SIDECAR
+import yaml
+from fixtures.committed_artifact_shapes import (
+    PHASE8_BENCH_CMU1,
+    PHASE8_BENCH_IDS_SIDECAR,
+    PHASE8_BENCH_TCGA40X,
+)
 from test_benchmark_json_hygiene import _deep_key_tree
-from wsi_ai.features.extractor import FeatureExtractionConfig, build_feature_identity, extract_features
-from wsi_ai.privacy import artifact_ref, assert_committed_json_clean, assert_public_payload_clean
+from wsi_ai.features.extractor import (
+    FeatureExtractionConfig,
+    build_feature_identity,
+    extract_features,
+)
+from wsi_ai.privacy import (
+    artifact_ref,
+    assert_committed_json_clean,
+    assert_public_payload_clean,
+)
 from wsi_ai.runtime.paths import gpu_lock_path, repo_root
-from wsi_ai.slide_identity import slide_file_version
+from wsi_ai.slide_identity import compute_slide_id, slide_file_version
+from wsi_ai.tasks.labels import load_labeled_dataset
+from wsi_ai.tasks.splits import CVConfig, make_cv_split, write_cv_split
+from wsi_ai.tasks.task_config import load_task_config
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 BENCHMARK = EXPERIMENTS / "benchmarks" / "benchmark_feature_extraction.py"
@@ -479,3 +496,211 @@ def test_benchmark_lock_path_independent_of_cwd(world, capsys, monkeypatch):
         assert world.bench._resolve("experiments/x.json") == repo_root() / "experiments" / "x.json"
     assert seen == [str(expected), str(expected)]
     assert list(foreign.iterdir()) == []  # nothing is created in the CWD
+
+
+# =========================================================================== 08-15: --auto-select 40x (TCGA mode)
+TCGA_ROLE, J2K_ROLE = "tcga_40x_bench_a", "tcga_j2k_bench_b"
+BARCODE, UUID = "TCGA-AB-1234-01Z-00-DX1", "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+
+#: ``(name, class, split, compression, mag_class, base pixels)``: three development slides per acquisition kind with
+#: 4, 9 and 16 patches (the median pick is the 9-patch one) and one held-out slide per kind.
+COHORT_SPECS = (
+    ("d_jpeg_small", "neg", "train", "JPEG", "40x", 512),
+    ("d_jpeg_mid", "pos", "val", "JPEG", "40x", 768),
+    ("d_jpeg_big", "neg", "train", "JPEG", "40x", 1024),
+    ("d_j2k_small", "pos", "train", "J2K", "40x", 512),
+    ("d_j2k_mid", "neg", "val", "J2K", "40x", 768),
+    ("d_j2k_big", "pos", "train", "J2K", "40x", 1024),
+    ("t_jpeg", "neg", "test", "JPEG", "40x", 512),
+    ("t_j2k", "pos", "test", "J2K", "40x", 512),
+)
+QC_HEADER = ["patient_id", "slide_id", "gdc_file_id", "class_label", "site_id", "split", "fold", "mpp_x",
+             "objective_power", "mag_class", "compression", "qc_status"]
+
+
+def write_pinned(path: Path, payload: dict) -> str:
+    """A registry-style file plus its ``"<sha>  <name>"`` sidecar; returns the sha256."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
+    path.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    path.with_name(path.name + ".sha256").write_text(f"{sha}  {path.name}\n")
+    return sha
+
+
+def write_qc(path: Path, cohort, **override) -> None:
+    """``slides_qc.csv`` rows of the synthetic cohort (barcodes and GDC ids included: they must never leave the CLI)."""
+    rows = []
+    for i, (name, cls, split, compression, mag, _base) in enumerate(COHORT_SPECS):
+        row = {
+            "patient_id": f"{BARCODE[:12]}{i:02d}", "slide_id": cohort.ids[name], "gdc_file_id": UUID, "class_label": cls,
+            "site_id": f"S{i:02d}", "split": split, "fold": "" if split == "test" else str(i % 3), "mpp_x": "0.2525",
+            "objective_power": "40.0", "mag_class": mag, "compression": compression, "qc_status": "pass",
+        }
+        row.update(override.get(name, {}))
+        rows.append(row)
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=QC_HEADER)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+@pytest.fixture
+def cohort(tmp_path, monkeypatch):
+    """A synthetic cohort: tiny slides, labels + task, manifests and resnet caches, QC table, registry and frozen split."""
+    shared = _shared_conftest()
+    raw, manifests = tmp_path / "cohort_raw", tmp_path / "cohort_manifests"
+    raw.mkdir()
+    lines = ["slide_id,slide_ref,patient_id,class_label,split,site_id,fold"]
+    ids, slides, loaded = {}, {}, {}
+    tiny_resnet = shared.make_tiny_encoder("cpu", DIMS[RESNET], encoder_id=RESNET, resize_to=64, resize_backend="torch")
+    registry_rows = []
+    for i, (name, cls, split, _comp, _mag, base) in enumerate(COHORT_SPECS):
+        ref = f"{name}.tif"
+        slides[name] = shared.make_textured_tiff(raw / ref, base=base, levels=1, seed=i)
+        ids[name] = compute_slide_id(ref)
+        fold = "" if split == "test" else str(i % 3)
+        lines.append(",".join([ids[name], ref, f"PAT{i:03d}", cls, split, f"S{i:02d}", fold]))
+        manifest = shared.build_manifest(slides[name], raw, manifests)
+        outcome = extract_features(
+            slide_path=slides[name], current_slide_version=slide_file_version(slides[name]), manifest=manifest,
+            encoder=tiny_resnet, processed_dir=manifests, config=FeatureExtractionConfig(batch_size=8, num_workers=0, device="cpu"),
+        )
+        loaded[name] = manifest
+        registry_rows.append({
+            "slide_id": ids[name], "partition": "test" if split == "test" else "dev", "extraction_id": manifest.extraction_id,
+            "patch_count": manifest.patch_count, "feature_id": outcome.entry.feature_id,
+        })
+    labels = tmp_path / "cohort_labels.csv"
+    labels.write_text("\n".join(lines) + "\n")
+    task_path = tmp_path / "cohort_task.yaml"
+    task_path.write_text(yaml.safe_dump({
+        "task_id": "synthetic_cohort", "task_name": "Synthetic cohort", "label_mapping": {"neg": 0, "pos": 1},
+        "dataset_manifest": labels.name, "dataset": {"synthetic": True, "cohort_id": "coh_synthetic0002"},
+    }))
+    task = load_task_config(task_path)
+    dataset = load_labeled_dataset(task.dataset_manifest, task, data_dir=None, require_files=False)
+    splits_dir = tmp_path / "splits" / "synthetic_cohort"
+    split_path = splits_dir / "cv_split_v1.json"
+    split_sha = write_cv_split(
+        split_path, make_cv_split(dataset, CVConfig(n_folds=2, n_repeats=1, grouping="patient", test_strategy="predefined")),
+        dataset,
+    )
+    registry_path = splits_dir / "cohort_extractions_v1.json"
+    registry_sha = write_pinned(registry_path, {
+        "schema": "cohort-extractions/1.0", "task_id": task.task_id, "cohort_id": "coh_synthetic0002",
+        "dataset_sha256": dataset.sha256, "encoder_id": RESNET, "slides": registry_rows,
+    })
+    bench = _load_script()
+    loader = tiny_loader(shared)
+    monkeypatch.setattr(bench, "load_encoder", loader)
+    world = SimpleNamespace(
+        tmp=tmp_path, shared=shared, raw=raw, manifests=manifests, task=task_path, ids=ids, slides=slides,
+        manifest_of=loaded, registry=registry_path, registry_sha=registry_sha, registry_rows=registry_rows,
+        split=split_path, split_sha=split_sha, qc=tmp_path / "slides_qc.csv", bench=bench, loader=loader,
+        output=tmp_path / "out" / "phase8_multi_encoder_tcga40x.json", sidecar_dir=tmp_path / "phase8_benchmarks",
+        dataset=dataset, rewrite_registry=lambda payload: write_pinned(registry_path, payload),
+    )
+    write_qc(world.qc, world)
+    return world
+
+
+def auto_args(cohort, *extra: str, ids: tuple[str, ...] = CATALOGUE, output: Path | None = None) -> list[str]:
+    return [
+        "--auto-select", "40x", "--task-config", str(cohort.task), "--data-dir", str(cohort.raw),
+        "--manifests-root", str(cohort.manifests), "--extractions-in", str(cohort.registry),
+        "--split-file", str(cohort.split), "--qc-csv", str(cohort.qc), "--weights-dir", str(cohort.tmp / "weights"),
+        *encoder_flags(*ids), "--device", "cpu", "--gpu-lease", "off", "--subset", "64", "--read-workers", "0",
+        "--num-workers-list", "2,4", "--thermal-minutes", "0.02", "--thermal-interval-s", "0.5",
+        "--output", str(output or cohort.output), *extra,
+    ]
+
+
+def run_auto(cohort, capsys, *extra: str, **kwargs) -> tuple[int, str, str]:
+    code = cohort.bench.main(auto_args(cohort, *extra, **kwargs))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def sidecar_path(cohort, role: str) -> Path:
+    return cohort.sidecar_dir / f"phase8_bench_ids_{role}.json"
+
+
+# --------------------------------------------------------------------------- 08-15 task 1 (tracer): TCGA mode end to end
+def test_benchmark_auto_select_tcga_payload_shape(cohort, capsys):
+    code, out, err = run_auto(cohort, capsys)
+    assert code == 0, err[-2000:] + out[-2000:]
+    assert cohort.loader.loaded == list(CATALOGUE)  # every encoder loaded once, after the gate
+
+    text = cohort.output.read_text(encoding="utf-8")
+    committed = json.loads(text)
+    assert _deep_key_tree(committed) == _deep_key_tree(PHASE8_BENCH_TCGA40X)
+    assert_committed_json_clean(committed)
+    assert committed["slide_role"] == TCGA_ROLE and committed["honesty_level"] == "SYNTHETIC-TESTED"
+    jpeg_id, j2k_id = cohort.ids["d_jpeg_mid"], cohort.ids["d_j2k_mid"]  # the median dev slide of each kind
+    assert committed["patch_count"] == cohort.manifest_of["d_jpeg_mid"].patch_count == 9
+    assert committed["slide"] == {"mpp_x": 0.2525, "mag_class": "40x", "objective_power": 40.0, "compression": "JPEG"}
+    assert committed["selection"] == {"rule": "D-42", "mag_class": "40x", "compression": "JPEG",
+                                      "compression_relaxed": False, "n_candidates": 3}
+
+    j2k = committed["j2k"]
+    assert j2k["slide_role"] == J2K_ROLE and j2k["patch_count"] == cohort.manifest_of["d_j2k_mid"].patch_count
+    assert j2k["slide"]["compression"] == "J2K"
+    assert j2k["selection"] == {"rule": "D-42", "mag_class": "40x", "compression": "J2K",
+                                "compression_relaxed": False, "n_candidates": 3}
+    assert [r["num_workers"] for r in j2k["read_throughput"]] == [2, 4]
+    assert {(tuple(c["encoders"]), c["num_workers"]) for c in j2k["configs"]} >= {((CONVNEXT, SWIN), 2), ((CONVNEXT, SWIN), 4)}
+    assert {(c["encoders"] == [CONVNEXT, SWIN], c["num_workers"]) for c in committed["configs"]} >= {(True, 2), (True, 4)}
+
+    projection = committed["cohort_projection"]
+    assert projection["total_patches"] == sum(r["patch_count"] for r in cohort.registry_rows) == 66
+    assert {c: v["patches"] for c, v in projection["by_compression"].items()} == {"JPEG": 33, "J2K": 33}
+    assert all(v["dual_patches_per_second"] > 0 for v in projection["by_compression"].values())
+    assert projection["num_workers"] in (2, 4) and projection["projected_hours_dual"] >= 0
+    assert projection["split_across_nights"] is False
+
+    thermal = committed["thermal"]
+    assert thermal["minutes"] == 0.02 and thermal["sample_interval_s"] == 0.5 and thermal["samples"]
+    assert {"t_s", "patches_per_second", "read_wait_share", "temperature_c", "sw_power_cap"} <= set(thermal["samples"][0])
+    assert set(thermal["power"]) == {"ac_online", "power_profile"}
+
+    # inputs[]: the two id sidecars (exact bytes), then the frozen split and the extraction registry
+    sidecars = {role: sidecar_path(cohort, role) for role in (TCGA_ROLE, J2K_ROLE)}
+    assert committed["inputs"] == [
+        artifact_ref(f"phase8_bench_ids_{TCGA_ROLE}", hashlib.sha256(sidecars[TCGA_ROLE].read_bytes()).hexdigest()),
+        artifact_ref(f"phase8_bench_ids_{J2K_ROLE}", hashlib.sha256(sidecars[J2K_ROLE].read_bytes()).hexdigest()),
+        artifact_ref("cv_split_v1", hashlib.sha256(cohort.split.read_bytes()).hexdigest()),
+        artifact_ref("cohort_extractions_v1", hashlib.sha256(cohort.registry.read_bytes()).hexdigest()),
+    ]
+    assert committed["inputs"][2]["sha256"] == cohort.split_sha and committed["inputs"][3]["sha256"] == cohort.registry_sha
+
+    # id sidecars: the real ids and pins, registry profile
+    jpeg_side, j2k_side = (json.loads(sidecars[r].read_text()) for r in (TCGA_ROLE, J2K_ROLE))
+    assert _deep_key_tree(jpeg_side) == _deep_key_tree(PHASE8_BENCH_IDS_SIDECAR)
+    assert set(j2k_side) == set(PHASE8_BENCH_IDS_SIDECAR) and j2k_side["resnet_parity"] is None
+    for sidecar, slide_id, name in ((jpeg_side, jpeg_id, "d_jpeg_mid"), (j2k_side, j2k_id, "d_j2k_mid")):
+        assert_public_payload_clean(sidecar)
+        manifest = cohort.manifest_of[name]
+        assert (sidecar["slide_id"], sidecar["extraction_id"], sidecar["patch_count"]) == (
+            slide_id, manifest.extraction_id, manifest.patch_count)
+        assert sidecar["partition"] == "dev" and set(sidecar["feature_ids"]) == set(CATALOGUE)
+        assert sidecar["cv_split_sha256"] == cohort.split_sha and sidecar["cohort_extractions_sha256"] == cohort.registry_sha
+    registry_resnet_id = next(r["feature_id"] for r in cohort.registry_rows if r["slide_id"] == jpeg_id)
+    assert jpeg_side["resnet_parity"] == {"expected_feature_id": registry_resnet_id, "feature_id": registry_resnet_id}
+    assert committed["resnet_parity"]["feature_id_equal"] is True and committed["resnet_parity"]["min_cos"] >= 0.9999
+    from wsi_ai.features.extractor import build_feature_identity as identity_of
+
+    j2k_encoder = cohort.shared.make_tiny_encoder("cpu", DIMS[CONVNEXT], encoder_id=CONVNEXT, resize_to=64, resize_backend="torch")
+    assert j2k_side["feature_ids"][CONVNEXT] == identity_of(cohort.manifest_of["d_j2k_mid"], j2k_encoder).feature_id()
+
+    # privacy: ids only in the sidecars; no file name, barcode, UUID or path anywhere else
+    everything = text + out + err
+    for forbidden in (".tif", "d_jpeg", "d_j2k", "t_jpeg", "t_j2k", "TCGA-", BARCODE[:12], UUID, "cohort_raw"):
+        assert forbidden not in everything, forbidden  # stdout has absolute output paths, never a slide path
+    assert str(cohort.tmp) not in text  # the committed file has no path at all
+    assert not re.search(r"(slide|ext|feat|inf|job|pat)_[0-9a-f]{16}", text)
+    for sidecar_file in sidecars.values():
+        assert BARCODE[:12] not in sidecar_file.read_text() and UUID not in sidecar_file.read_text()
+    summary = json.loads(out.strip().splitlines()[-1])
+    assert summary["slide_id"] == jpeg_id and summary["j2k"] == {"slide_role": J2K_ROLE, "slide_id": j2k_id}
+    assert summary["cohort_rule"]["num_workers"] == projection["num_workers"]
