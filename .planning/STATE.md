@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-15-PLAN.md
-last_updated: "2026-10-17T09:46:39.705Z"
+stopped_at: Completed 08-16-PLAN.md
+last_updated: "2026-10-17T13:26:15.351Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: b8e3962b4f01f7e12513dd3722b38c20523028a8
+state_head: 4a130893ef1b134fd8c96f2e4371bd0000502577
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 89
+  completed_plans: 90
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 16 of 18
+Plan: 17 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -145,6 +145,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P14 | 18 min | 3 tasks | 2 files |
 | Phase 08 P02 | 25 min | 3 tasks | 3 files |
 | Phase 08 P15 | 25 min | 3 tasks | 2 files |
+| Phase 08 P16 | 38 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -289,6 +290,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-14: --compare-cache with no valid resnet cache exits 6 missing_features; --device auto resolving to CPU exits 2 cpu_fallback_refused — Fail loudly instead of null parity or a silent CPU benchmark (D-50, D-46)
 - [Phase 08]: 08-02: composite feature request creates one job for the missing encoders only; cache hits are reported on the submit response, so the job result cache_hits lists only the computed encoders — Observed on the real CMU-1 app run; matches 08-CONTEXT D-30
 - [Phase 08]: 08-15: TCGA-mode benchmark configs are cold passes (page cache dropped) and the J2K block carries every config group at workers 2 and 4 — The D-43 worker rule reads read_wait_share and the overnight run reads cold (Pitfall 5); the PHASE8_BENCH_TCGA40X shape pins configs[0] to a resnet single and its configs to cold: true
+- [Phase 08]: 08-16: D-43 rule chose 4 workers for the overnight cohort run; dual path projected 3.23 h (1,534,322 patches), one night — Measured on real CMU-1 and TCGA 40x JPEG+J2K: J2K read_wait_share at 2 workers 0.515, memory ok at 4 workers (swap delta <= 0), thermal drift 1.54 pct (power cap only)
 
 ### Pending Todos
 
@@ -334,9 +336,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-15-PLAN.md
+**Stopped at:** Completed 08-16-PLAN.md
 
-Last session: 2026-10-17T09:46:39.532Z
+Last session: 2026-10-17T13:26:15.195Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

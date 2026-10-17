@@ -393,7 +393,7 @@ Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed
 
   4. The API process still imports neither torch nor timm, and the AnalysisPanel requests exactly
      the encoders the selected model needs.
-**Plans**: 14/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 15/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 6-7 — the most-cited identities are kept: 08-01 = weights installed + licence accepted + golden + precision
 decided; 08-02 = `extract_features_multi` / `encoder_ids` / D-33 guard proven on CMU-1 (09-02's edge); 08-03 = cohort
 coverage `cohort_features_v1.json` N/N (09-03's edge). 08-01, 08-02, 08-03 and 08-16 are real-data plans that run in the
@@ -415,7 +415,7 @@ Plans (wave in brackets):
 - [x] 08-14-PLAN.md [4] — benchmark `--multi` CMU-1 mode through the artefact writer; XR-09/XR-12 benchmark tests (ENC-05)
 - [x] 08-02-PLAN.md [5] — REAL: SC2 worker test on CMU-1, real app run (resnet hit, two caches), ARCHITECTURE (ENC-02, ENC-03)
 - [x] 08-15-PLAN.md [5] — benchmark `--auto-select 40x` with the required J2K slide, thermal loop with throttling attribution, cold reads, cohort projection; XR-17 benchmark half (ENC-05)
-- [ ] 08-16-PLAN.md [6] — REAL: user-approved CMU-1 and TCGA 40x JPEG + J2K benchmarks, committed role-labelled JSONs (ENC-05)
+- [x] 08-16-PLAN.md [6] — REAL: user-approved CMU-1 and TCGA 40x JPEG + J2K benchmarks, committed role-labelled JSONs (ENC-05)
 - [ ] 08-03-PLAN.md [7] — REAL: D-43 parameters, user-approved cohort run, torch-free verify N/N, empty failures.json (ENC-05, ENC-02)
 - [ ] 08-17-PLAN.md [8] — phase report, ADR-39, DEV_GUIDE benchmarks, experiments README (ENC-01..05)
 - [ ] 08-18-PLAN.md [9] — exit checks, test counts, honest ENC traceability, README licence note, Phase 7/9 hand-off edits (ENC-01..05)
@@ -762,7 +762,7 @@ Plans:
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
-| 8. Dual-path encoders & cohort features | v1.0 | 14/18 | In Progress|  |
+| 8. Dual-path encoders & cohort features | v1.0 | 15/18 | In Progress|  |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
