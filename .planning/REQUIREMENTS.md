@@ -184,29 +184,34 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Dual-path encoders (ENC) — Phase 8
 
-- [ ] **ENC-01** (I,S,R): Two encoder specs, `convnextv2_tiny_in22k_imagenet` and
+- [x] **ENC-01** (I,S,R): Two encoder specs, `convnextv2_tiny_in22k_imagenet` and
   `swin_tiny_in22k_imagenet`, are added with pinned revision URLs, full sha256 and licences (R-05).
   The weights CLI requires `--accept-license` for NC licences, and `status` shows the licence and
   size. timm lives in `[ml]` only. Loading is offline (`HF_HUB_OFFLINE=1`), and the 768-d output
   is asserted.
-- [ ] **ENC-02** (I,S,R): Read-once multi-encoder extraction:
+  *Complete at I,S,R (08-01, 08-04, 08-05; ADR-39): `weights status` shows both encoders `available: true` with licence and installed size 114561694 / 114286722 bytes (re-run at 08-18); `test_encoder_specs_dual.py` (pins, licence gating, sha-bound acceptance record) and `test_real_dual_encoders_output_768_offline` pass with the socket patched.*
+- [x] **ENC-02** (I,S,R): Read-once multi-encoder extraction:
   - a raw uint8 dataset mode with per-encoder GPU preprocessing;
   - one cache per encoder, all-or-nothing commit, per-encoder cache-hit skip and per-encoder OOM
     split;
   - progress reported across all encoders (R-06).
-- [ ] **ENC-03** (I,S): Feature-extraction jobs and the API accept `encoder_ids`; the legacy
+  *Complete at I,S,R (08-06, 08-07, 08-02, 08-03): `test_multi_encoder_extraction.py` suite (single read, cache-hit skip, OOM split, all-or-nothing); real CMU-1 worker test `test_real_worker_multi_encoder_extraction_end_to_end` (one job, three caches, 4524 rows) and the 08-02 app run with a ResNet-50 cache hit; `cohort_features_v1.json` N/N (n_ok 150 of 150, 08-03).*
+- [x] **ENC-03** (I,S): Feature-extraction jobs and the API accept `encoder_ids`; the legacy
   `encoder_id` is still accepted. Jobs are deduplicated by the composite key. AnalysisPanel derives
   the required encoders from the selected model instead of `encoders[0]`.
-- [ ] **ENC-04** (I,S,R): Encoder tests cover:
+  *Complete at I,S (08-06, 08-08, 08-09, 08-10): `test_multi_encoder_api.py`, the worker multi-encoder tests and the AnalysisPanel vitests (14 existing unchanged plus 4 new, 18 total); the 08-02 app run is real supporting evidence, so the level stays I,S. Multi-encoder prediction is refused by the API until Phase 9.*
+- [x] **ENC-04** (I,S,R): Encoder tests cover:
   - no-network load (socket patched to fail);
   - output dims and a golden-embedding checksum;
   - wrong-sha refusal;
   - fp16-vs-fp32 cosine ≥ 0.999 on real patches, with a documented bf16 fallback otherwise;
   - the API process imports neither torch nor timm.
-- [ ] **ENC-05** (R): Benchmarks run on CMU-1 and on one 40× TCGA slide, recording patches/s,
+  *Complete at I,S,R (08-01, 08-05, 08-08, 08-09): `test_golden_embeddings` with the committed `src/ai/tests/data/encoder_golden.json`; `test_tampered_weights_refused`; `test_fp16_matches_fp32_on_real_cmu1_patches` on 256 real rows (min cosine 0.999968 ConvNeXtV2-T, 0.999956 Swin-T, so fp16 kept and no bf16 fallback or precision ADR); `test_api_process_does_not_import_torch` and `test_torch_free_modules_import_without_torch_or_timm`.*
+- [x] **ENC-05** (R): Benchmarks run on CMU-1 and on one 40× TCGA slide, recording patches/s,
   read-wait share, peak VRAM and thermal behaviour over 30 min. ConvNeXtV2 and Swin caches exist
   for every cohort slide (N/N coverage), and the failure report is empty at close; run-time
   failures that were re-run are explained.
+  *Complete at R (08-16, 08-03; ADR-39): REAL-VERIFIED `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json` (role labels only, JPEG and J2K blocks, 30-min thermal drift 1.54 %, `assert_committed_json_clean` passes); `cohort_features_v1.json` N/N (150 of 150), `failures.json` empty at close, a single run attempt with no failures to explain (`docs/phase8-report.md`). No classification or quality claim is made for any encoder.*
 
 ### Fusion model and ablation (FUS) — Phase 9
 
@@ -558,7 +563,11 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | BAS-02 | Phase 7 | Complete (I,S,R; split and protocol v1, amendment v2, pilot G lr 1e-4, ADR-36) |
 | BAS-03 | Phase 7 | Complete (L; CV model-selection estimate ROC-AUC 0.739, corrected 95 % CI 0.624-0.855, run `20261015-2325_cv_v0_1d848a6d`; held-out test not evaluated, pending Phase 16; ADR-37) |
 | BAS-04 | Phase 7 | Complete (L,R; protocol-v3 refit registered as `tcga_nsclc_v0_abmil_resnet50trunc_v1`, real backend test passed, user-confirmed app display, ADR-38) |
-| ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 | Phase 8 | Pending |
+| ENC-01 | Phase 8 | Complete (I,S,R; `weights status` both encoders available with licence and size, offline 768-d test, 08-01/08-04/08-05) |
+| ENC-02 | Phase 8 | Complete (I,S,R; synthetic multi-encoder suite, real CMU-1 worker test and app run, cohort N/N 150 of 150, 08-02/08-03/08-06/08-07) |
+| ENC-03 | Phase 8 | Complete (I,S; API, worker and AnalysisPanel tests, 08-08..08-10; real app run is supporting evidence only) |
+| ENC-04 | Phase 8 | Complete (I,S,R; golden, tamper refusal, fp16 parity on real patches min cosine 0.99996, import guards, 08-01/08-05/08-08/08-09) |
+| ENC-05 | Phase 8 | Complete (R; `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json`, `cohort_features_v1.json` N/N, empty `failures.json`, 08-03/08-16) |
 | FUS-01, FUS-02, FUS-03, FUS-04, FUS-05 | Phase 9 | Pending |
 | XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
 | KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
