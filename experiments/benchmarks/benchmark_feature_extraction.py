@@ -66,11 +66,13 @@ from wsi_ai.features.encoder_specs import (
 )
 from wsi_ai.features.extractor import (
     FeatureExtractionConfig,
+    build_feature_identity,
     effective_precision,
     extract_features,
     extract_features_multi,
     software_versions,
 )
+from wsi_ai.features.feature_store import find_feature_cache
 from wsi_ai.features.multi_encoder_benchmark import (
     BENCHMARK_SCHEMA,
     DUAL_ENCODERS,
@@ -398,6 +400,9 @@ def _prepare_multi(args: argparse.Namespace) -> SimpleNamespace:
     workers_list = _int_list(args.num_workers_list, "--num-workers-list", minimum=0)
     read_workers = _int_list(args.read_workers, "--read-workers", minimum=0)
     expected = _expect_ids(args.expect_feature_id, encoder_ids)
+    if args.compare_cache is not None and DEFAULT_ENCODER_ID not in encoder_ids:
+        raise BenchmarkExit(EXIT_USAGE, "usage", f"--compare-cache compares the {DEFAULT_ENCODER_ID} rows: "
+                            "request that encoder with --encoder-id", reason="compare_cache_needs_resnet")
     try:
         weights_dir = _resolve(args.weights_dir) if args.weights_dir is not None else encoder_weights_dir()
         gpu_lock_path()  # a relative WSI_JOBS_DIR is refused here, before anything is taken (R-42)
@@ -629,6 +634,7 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
             raise BenchmarkExit(EXIT_USAGE, "usage", str(exc)) from None
     by_id = {enc.encoder_id: enc for enc in encoders}
     probe = gpu_memory_used_mib if resolved.is_cuda else None
+    reference = check_identity_expectations(plan, by_id)  # fail fast, before minutes of measurement
 
     _log("== raw patch read throughput")
     read_rows = [measure_read_throughput(plan, args.subset, w, probe) for w in plan.read_workers]
@@ -691,7 +697,7 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
         }
         feature_ids = {o.entry.manifest["identity"]["encoder_id"]: o.entry.feature_id for o in cold}
         extracted = {o.entry.manifest["identity"]["encoder_id"]: o.entry for o in cold}
-        resnet_parity, parity_ids = measure_resnet_parity(plan, by_id, extracted, feature_ids)
+        resnet_parity, parity_ids = measure_resnet_parity(plan, by_id, extracted, feature_ids, reference)
     finally:
         if temp is not None:
             temp.cleanup()
@@ -711,13 +717,48 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
     }
 
 
+def check_identity_expectations(plan: SimpleNamespace, by_id: dict[str, Any]) -> Any:
+    """Exit 3 when an ``--expect-feature-id`` differs from the id the encoder's identity yields; locate the compare cache.
+
+    The extracted feature id is the identity's id (the pass publishes under it), so the check runs before any
+    measurement.  Returns the existing resnet cache entry of ``--compare-cache`` (exit 6 when it holds none), else None.
+    """
+    for encoder_id, expected in plan.expected.items():
+        actual = build_feature_identity(plan.manifest, by_id[encoder_id]).feature_id()
+        if actual != expected:  # the ids themselves stay off the terminal (R-43)
+            raise BenchmarkExit(EXIT_INTEGRITY, "feature_id_mismatch",
+                                f"the feature id of {encoder_id} differs from --expect-feature-id")
+    if plan.compare_cache is None:
+        return None
+    resnet = by_id[DEFAULT_ENCODER_ID]
+    entry = find_feature_cache(
+        plan.compare_cache, build_feature_identity(plan.manifest, resnet),
+        expected_patch_count=plan.manifest.patch_count, expected_dim=resnet.embedding_dim,
+    )
+    if entry is None:
+        raise BenchmarkExit(EXIT_MISSING_FEATURES, "missing_features",
+                            f"--compare-cache holds no valid {DEFAULT_ENCODER_ID} cache for this slide and encoder identity",
+                            reason="compare_cache_missing")
+    return entry
+
+
 def measure_resnet_parity(plan: SimpleNamespace, by_id: dict[str, Any], extracted: dict[str, Any],
-                          feature_ids: dict[str, str]) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
-    """``(committed block, sidecar block)``; ``(None, None)`` when the resnet encoder is not requested."""
+                          feature_ids: dict[str, str], reference: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """``(committed block, sidecar block)``; ``(None, None)`` when the resnet encoder is not requested.
+
+    ``feature_id_equal`` is True when ``--expect-feature-id`` was given for resnet (a mismatch already exited 3), else
+    None; the cosines compare the freshly extracted rows with the ``--compare-cache`` cache (None without it).
+    """
     if DEFAULT_ENCODER_ID not in by_id:
         return None, None
-    ids = {"expected_feature_id": plan.expected.get(DEFAULT_ENCODER_ID), "feature_id": feature_ids[DEFAULT_ENCODER_ID]}
-    return {"feature_id_equal": None, "min_cos": None, "mean_cos": None}, ids
+    expected = plan.expected.get(DEFAULT_ENCODER_ID)
+    min_cos = mean_cos = None
+    if reference is not None:
+        min_cos, mean_cos = _cosine_summary(
+            _cosines(extracted[DEFAULT_ENCODER_ID].load_embeddings(), reference.load_embeddings())
+        )
+    committed = {"feature_id_equal": None if expected is None else True, "min_cos": min_cos, "mean_cos": mean_cos}
+    return committed, {"expected_feature_id": expected, "feature_id": feature_ids[DEFAULT_ENCODER_ID]}
 
 
 # --------------------------------------------------------------------------- --multi: main

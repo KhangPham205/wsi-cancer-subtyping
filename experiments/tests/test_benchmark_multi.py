@@ -317,3 +317,22 @@ def test_benchmark_memory_in_every_entry(world, capsys):
     for entry in [*committed["read_throughput"], *committed["configs"]]:
         assert set(entry["memory"]) == MEMORY_KEYS
         assert entry["memory"]["process_tree_peak_rss_mib"] > 0 and entry["memory"]["system_mem_available_min_mib"] > 0
+
+
+def test_benchmark_honesty_level_needs_catalogue_pins_and_available_weights(world, monkeypatch):
+    bench = world.bench
+    from wsi_ai.features.encoder_specs import get_encoder_spec
+
+    def encoder(encoder_id: str, sha: str):
+        return world.shared.make_tiny_encoder(
+            "cpu", DIMS[encoder_id], encoder_id=encoder_id, resize_to=64, resize_backend="torch", weights_sha256=sha
+        )
+
+    pins = {eid: get_encoder_spec(eid).weights_sha256_prefix for eid in CATALOGUE}
+    real = [encoder(eid, pins[eid] + "ff") for eid in CATALOGUE]  # sha256 starts with the catalogue pin
+    monkeypatch.setattr(bench, "encoder_availability", lambda spec, weights_dir: {"available": True})
+    assert bench.honesty_level(real, world.tmp) == "REAL-VERIFIED"
+    synthetic = [encoder(RESNET, "synthetic-test-weights"), *real[1:]]  # one synthetic encoder taints the run
+    assert bench.honesty_level(synthetic, world.tmp) == "SYNTHETIC-TESTED"
+    monkeypatch.setattr(bench, "encoder_availability", lambda spec, weights_dir: {"available": False})
+    assert bench.honesty_level(real, world.tmp) == "SYNTHETIC-TESTED"  # pin matches but the weights are not installed
