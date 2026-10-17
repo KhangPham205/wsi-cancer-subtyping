@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
 status: executing
-stopped_at: Completed 08-09-PLAN.md
-last_updated: "2026-10-17T06:58:26.827Z"
+stopped_at: Completed 08-05-PLAN.md
+last_updated: "2026-10-17T07:14:33.841Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 08 execution started
-state_head: fbba3b140af3726698c9f7f16543999314d22986
+state_head: 667c6bec6cbd4bce2bd2e350dcec526191abf20e
 progress:
   total_phases: 15
   completed_phases: 4
   total_plans: 93
-  completed_plans: 80
+  completed_plans: 81
   percent: 27
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 6 of 18
+Plan: 7 of 18
 Status: Ready to execute
 Last activity: 2026-10-17 — Phase 08 execution started
 
@@ -136,6 +136,7 @@ Progress: [████████████████████] 75/75 e
 | Phase 08 P11 | 16 min | 3 tasks | 4 files |
 | Phase 08 P12 | 45 min | 3 tasks | 4 files |
 | Phase 08 P09 | 21 min | 2 tasks | 6 files |
+| Phase 08 P05 | 15 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -269,6 +270,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-12: cohort_parameters takes dual rates at the chosen worker count; split_across_nights uses the rounded projected_hours_dual (8.0 h does not split)
 - [Phase 08]: 08-12: write_benchmark_artifacts refuses (privacy_leak / synthetic_in_committed_dir / invalid_payload) before any write; sidecars written first, committed file last
 - [Phase 08]: 08-09: encoder_ids is the primary extract identity; legacy encoder_id aliases encoder_ids[0]; composite job keyed by feature_job_key(missing ids); API refuses multi-encoder predict (422) until Phase 9 — D-29..D-33
+- [Phase 08]: 08-05: timm/safetensors pinned in [ml] only; timm imported lazily inside load_encoder's timm branch; one fp32 preprocess_uint8_batch path serves CPU previews, GPU extraction and tests — Keeps the API process torch/timm-free (D-10, D-11) and removes CPU/GPU preprocessing drift (D-08)
 
 ### Pending Todos
 
@@ -314,9 +316,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-09-PLAN.md
+**Stopped at:** Completed 08-05-PLAN.md
 
-Last session: 2026-10-17T06:58:26.652Z
+Last session: 2026-10-17T07:14:33.639Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
