@@ -42,6 +42,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -107,6 +108,7 @@ from wsi_ai.runtime.paths import (
 )
 from wsi_ai.slide_identity import compute_slide_id, slide_file_version
 from wsi_ai.tasks.labels import LabelValidationError, load_labeled_dataset
+from wsi_ai.tasks.splits import CVSplitError, load_cv_split
 from wsi_ai.tasks.task_config import TaskConfigError, load_task_config
 
 EXIT_OK = 0
@@ -177,6 +179,51 @@ def extract_features_multi(*args: Any, **kwargs: Any) -> Any:
 
 
 # --------------------------------------------------------------------------- Phase 2 manifest
+def resolve_extraction(
+    slide_path: Path,
+    slide_id: str,
+    patch_cfg: PatchExtractionConfig,
+    tissue_cfg: TissueDetectionConfig,
+    *,
+    precheck: Callable[[float | None, float | None], None] | None = None,
+    slide_info: dict[str, Any] | None = None,
+) -> SimpleNamespace:
+    """The extraction a slide gets under ``patch_cfg``, read-only: header-only OpenSlide open, metadata-only mask id.
+
+    This is the one implementation of the extraction-id computation: ``prepare_manifest`` calls it first and the
+    ``--extractions-in`` mode compares its ``extraction_id`` with the pinned registry row, so the two cannot drift.
+    ``slide_info`` (optional) receives ``mpp_x`` / ``mpp_y``; ``precheck`` (optional) is called with them right after
+    the properties are read.  Nothing is created or written.
+    """
+    import openslide
+
+    version = slide_file_version(slide_path)
+    osr = openslide.OpenSlide(str(slide_path))
+    try:
+        width, height = osr.dimensions
+        downsamples = [float(d) for d in osr.level_downsamples]
+        mpp_x = _float(osr.properties.get(openslide.PROPERTY_NAME_MPP_X))
+        mpp_y = _float(osr.properties.get(openslide.PROPERTY_NAME_MPP_Y))
+        if slide_info is not None:
+            slide_info.update(mpp_x=mpp_x, mpp_y=mpp_y)
+        if precheck is not None:
+            precheck(mpp_x, mpp_y)
+    finally:
+        osr.close()
+    mask_id = compute_mask_id(slide_id, version, tissue_cfg.cache_key())
+    # Same geometry resolution as the backend: the ID gains the tolerance only
+    # when it changed the footprint, so both paths name the same extraction (D-13).
+    resolution = resolve_level0_footprint(patch_cfg, mpp_x, mpp_y, downsamples)
+    extraction_id = compute_extraction_id(
+        slide_id, patch_cfg, None, mask_id,
+        mpp_tolerance_applied=resolution.mpp_tolerance_applied,
+    )
+    return SimpleNamespace(
+        extraction_id=extraction_id, slide_version=version, mpp_x=mpp_x, mpp_y=mpp_y, width=width, height=height,
+        downsamples=downsamples, mask_id=mask_id, resolution=resolution,
+    )
+
+
 def prepare_manifest(
     slide_path: Path,
     slide_id: str,
@@ -194,40 +241,24 @@ def prepare_manifest(
     """
     import openslide
 
-    version = slide_file_version(slide_path)
-    osr = openslide.OpenSlide(str(slide_path))
-    try:
-        width, height = osr.dimensions
-        downsamples = [float(d) for d in osr.level_downsamples]
-        mpp_x = _float(osr.properties.get(openslide.PROPERTY_NAME_MPP_X))
-        mpp_y = _float(osr.properties.get(openslide.PROPERTY_NAME_MPP_Y))
-        if slide_info is not None:
-            slide_info.update(mpp_x=mpp_x, mpp_y=mpp_y)
-        if precheck is not None:
-            precheck(mpp_x, mpp_y)
-        thumb = read_thumbnail(osr, tissue_cfg.thumbnail_max_dimension)
-    finally:
-        osr.close()
-    mask = detect_tissue(thumb, width, height, tissue_cfg)
-    mask_id = compute_mask_id(slide_id, version, tissue_cfg.cache_key())
-    # Same geometry resolution as the backend: the ID gains the tolerance only
-    # when it changed the footprint, so both paths name the same extraction (D-13).
-    resolution = resolve_level0_footprint(patch_cfg, mpp_x, mpp_y, downsamples)
-    extraction_id = compute_extraction_id(
-        slide_id, patch_cfg, None, mask_id,
-        mpp_tolerance_applied=resolution.mpp_tolerance_applied,
-    )
-    out_dir = processed_dir / slide_id / extraction_id
+    res = resolve_extraction(slide_path, slide_id, patch_cfg, tissue_cfg, precheck=precheck, slide_info=slide_info)
+    out_dir = processed_dir / slide_id / res.extraction_id
     try:
         existing = load_patch_manifest(out_dir)
-        if existing.slide_version == version:
+        if existing.slide_version == res.slide_version:
             return existing, True
     except PatchManifestError:
         pass
-    grid = generate_patch_grid(PatchGridConfig(extraction=patch_cfg), width, height, downsamples,
-                               slide_mpp_x=mpp_x, slide_mpp_y=mpp_y, tissue_mask=mask)
-    write_patch_manifest(out_dir, slide_id=slide_id, slide_version=version, slide_width=width,
-                         slide_height=height, extraction_id=extraction_id, tissue_mask_id=mask_id,
+    osr = openslide.OpenSlide(str(slide_path))
+    try:
+        thumb = read_thumbnail(osr, tissue_cfg.thumbnail_max_dimension)
+    finally:
+        osr.close()
+    mask = detect_tissue(thumb, res.width, res.height, tissue_cfg)
+    grid = generate_patch_grid(PatchGridConfig(extraction=patch_cfg), res.width, res.height, res.downsamples,
+                               slide_mpp_x=res.mpp_x, slide_mpp_y=res.mpp_y, tissue_mask=mask)
+    write_patch_manifest(out_dir, slide_id=slide_id, slide_version=res.slide_version, slide_width=res.width,
+                         slide_height=res.height, extraction_id=res.extraction_id, tissue_mask_id=res.mask_id,
                          config=patch_cfg, result=grid)
     return load_patch_manifest(out_dir), False
 
@@ -466,14 +497,20 @@ def _check_mpp(target_mpp: float, mpp_x: float | None, mpp_y: float | None, *, t
     cohort_batch.precheck_mpp(target_mpp, mpp_x, mpp_y, tolerance)
 
 
-def _pinned_manifest(registry_row: dict[str, Any], slide_id: str, processed_dir: Path, slide_version: str):
-    """The pinned manifest of a ``--extractions-in`` row, read-only; absent, unreadable or stale is ``manifest_missing``."""
+def _pinned_manifest(registry_row: dict[str, Any], resolved: SimpleNamespace, slide_id: str, processed_dir: Path):
+    """The pinned manifest of a ``--extractions-in`` row, read-only (CTR-02 grid guarantee).
+
+    A recomputed extraction id that differs from the registry row is ``manifest_mismatch``; an absent, unreadable or
+    stale manifest directory is ``manifest_missing``.  Nothing is ever written.
+    """
+    if resolved.extraction_id != registry_row["extraction_id"]:
+        raise cohort_batch.ManifestMismatchError("the recomputed extraction id differs from the registry row")
     out_dir = processed_dir / slide_id / registry_row["extraction_id"]
     try:
         manifest = load_patch_manifest(out_dir)
     except (PatchManifestError, OSError, KeyError, TypeError, ValueError):
         raise cohort_batch.ManifestMissingError("the pinned patch manifest is absent or unreadable") from None
-    if manifest.slide_version != slide_version:
+    if manifest.slide_version != resolved.slide_version:
         raise cohort_batch.ManifestMissingError("the pinned patch manifest is stale: the slide file changed")
     if manifest.extraction_id != registry_row["extraction_id"] or manifest.patch_count != registry_row["patch_count"]:
         raise cohort_batch.ManifestMismatchError("the pinned patch manifest disagrees with its registry row")
@@ -525,7 +562,10 @@ def process_slide(
         started = time.perf_counter()
         try:
             if registry_row is not None:
-                manifest = _pinned_manifest(registry_row, sample.slide_id, processed_dir, slide_file_version(slide_path))
+                row["extraction_id"] = registry_row["extraction_id"]  # the pinned id, also when it fails below
+                resolved = resolve_extraction(slide_path, sample.slide_id, patch_cfg, tissue_cfg,
+                                              precheck=precheck, slide_info=info)
+                manifest = _pinned_manifest(registry_row, resolved, sample.slide_id, processed_dir)
                 manifest_reused = True
             else:
                 manifest, manifest_reused = prepare_manifest(
@@ -647,6 +687,8 @@ def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> Simpl
         report_path = _resolve(args.report) if args.report is not None else None
     except PathConfigError as exc:
         raise CliError(EXIT_CONFIG, "config", str(exc)) from None
+    if not preflight and not args.verify_only:
+        _check_free_disk(processed, args.min_free_gb)
     if not task_path.is_file():
         raise CliError(EXIT_CONFIG, "config", "the --task-config file does not exist")
     try:
@@ -679,12 +721,15 @@ def _load_context(args: argparse.Namespace, *, preflight: bool = False) -> Simpl
         raise CliError(EXIT_CONFIG, "extractions_out", "--extractions-out needs a split column: every slide must be "
                        "a development (train/val) or test slide")
     extractions = _load_extractions_in(args, task, dataset, samples) if args.extractions_in is not None else None
+    if extractions is not None and not args.verify_only:
+        _check_grid_drift(args, extractions)  # before any slide: the pinned grid is not ours to change
+    cv_split_sha256 = _load_split_file(args, dataset) if args.split_file is not None else None
     return SimpleNamespace(
         task=task, task_path=task_path, dataset=dataset, real=real, data_dir=data_dir, processed=processed,
         weights=weights, report_path=report_path, run_dir=run_dir, qc_rows=qc_rows,
         qc_by_id={r.get("slide_id", ""): r for r in qc_rows}, samples=samples, roles=roles,
         benchmark_out=outputs.get("benchmark_out"), extractions_out=outputs.get("extractions_out"),
-        trial_of=outputs.get("trial_of"), features_out=outputs.get("features_out"), extractions=extractions, cv_split_sha256=None,
+        trial_of=outputs.get("trial_of"), features_out=outputs.get("features_out"), extractions=extractions, cv_split_sha256=cv_split_sha256,
     )
 
 
@@ -713,7 +758,9 @@ def _load_extractions_in(args: argparse.Namespace, task: Any, dataset: Any, samp
     except PathConfigError as exc:
         raise CliError(EXIT_CONFIG, "config", str(exc)) from None
     if not path.is_file():
-        raise CliError(EXIT_CONFIG, "config", "the --extractions-in file does not exist")
+        raise CliError(EXIT_CONFIG, "precondition_missing",
+                       "the --extractions-in registry does not exist: run 07-01 (the real prepare run that writes "
+                       "cohort_extractions_v1.json) first")
     data, sha = _read_pinned_file(path, "extractions")
     try:
         payload = json.loads(data.decode("utf-8"))
@@ -741,6 +788,49 @@ def _load_extractions_in(args: argparse.Namespace, task: Any, dataset: Any, samp
                        f"the extraction registry and the dataset disagree: {len(foreign)} registry slide(s) are not in "
                        f"the dataset, {len(absent)} selected slide(s) are not in the registry")
     return SimpleNamespace(path=path, sha256=sha, payload=payload, by_id=by_id)
+
+
+def _check_grid_drift(args: argparse.Namespace, extractions: SimpleNamespace) -> None:
+    """A patch flag or the tissue config that differs from the pinned registry is exit 3, before any slide (T-08-42)."""
+    payload = extractions.payload
+    pinned = payload.get("patch_config")
+    if not isinstance(pinned, dict):
+        raise CliError(EXIT_INTEGRITY, "extractions_unreadable", "the extraction registry has no patch_config")
+    mine = {k: v for k, v in _report_patch_config(args).items() if k not in cohort_batch._RUNTIME_ONLY_PATCH_KEYS}
+    differing = sorted(k for k in set(mine) | set(pinned) if mine.get(k) != pinned.get(k))
+    if payload.get("tissue_config_key") != TissueDetectionConfig().cache_key():
+        differing.append("tissue_config_key")
+    if differing:
+        raise CliError(EXIT_INTEGRITY, "extractions_drift",
+                       f"the patch configuration differs from the extraction registry in: {differing}")
+
+
+def _load_split_file(args: argparse.Namespace, dataset: Any) -> str:
+    """Verify the frozen split (sidecar, then ``load_cv_split``) and return its sha256 (R-41, EVALUATION 3.2)."""
+    try:
+        path = _resolve(args.split_file)
+    except PathConfigError as exc:
+        raise CliError(EXIT_CONFIG, "config", str(exc)) from None
+    if not path.is_file():
+        raise CliError(EXIT_CONFIG, "precondition_missing",
+                       "the --split-file does not exist: run the 07-02 split freeze (cv_split_v1.json) first")
+    _, sha = _read_pinned_file(path, "split")
+    try:
+        load_cv_split(path, dataset)
+    except CVSplitError as exc:
+        raise CliError(EXIT_INTEGRITY, "split_integrity", f"the frozen split does not match the dataset: {exc}") from None
+    return sha
+
+
+def _check_free_disk(processed: Path, min_free_gb: float) -> None:
+    """Refuse to start below ``--min-free-gb`` free under the processed dir (exactly equal passes; T-08-46)."""
+    probe = processed
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    free = shutil.disk_usage(probe).free
+    if free < min_free_gb * 1e9:
+        raise CliError(EXIT_CONFIG, "disk_space",
+                       f"{free / 1e9:.1f} GB are free under the processed dir, --min-free-gb is {min_free_gb:g}")
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -1312,6 +1402,8 @@ def _run(args: argparse.Namespace) -> int:
     }
     if ctx.extractions is not None:
         report["cohort_extractions_sha256"] = ctx.extractions.sha256
+    if ctx.cv_split_sha256 is not None:
+        report["cv_split_sha256"] = ctx.cv_split_sha256
     try:
         cohort_batch.check_prepare_report(_cohort_view(report))
     except (PrivacyLeakError, PathLeakError) as exc:
