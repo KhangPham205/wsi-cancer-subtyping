@@ -11,10 +11,12 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 from dataclasses import replace
 
 import pytest
 from wsi_ai.features import encoder_specs as es
+from wsi_ai.features import weights
 from wsi_ai.features.encoder_specs import (
     DEFAULT_ENCODER_ID,
     DUAL_PATH_PREPROCESSING,
@@ -304,3 +306,245 @@ def test_encoder_specs_and_weights_import_torch_free():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+# --------------------------------------------------------------------------- weights CLI (D-14..D-17, D-50)
+class _Downloader:
+    """Replacement for ``weights._download_url_to_file``: never touches the network."""
+
+    def __init__(self, *, payload: bytes | None = PAYLOAD, error: BaseException | None = None) -> None:
+        self.payload = payload
+        self.error = error
+        self.calls: list[tuple[str, str, str]] = []
+
+    def __call__(self, url: str, dst: str, sha256_hex: str) -> None:
+        self.calls.append((url, dst, sha256_hex))
+        if self.error is not None:
+            raise self.error
+        assert self.payload is not None
+        with open(dst, "wb") as handle:
+            handle.write(self.payload)
+
+
+def _install_downloader(monkeypatch, **kwargs) -> _Downloader:
+    downloader = _Downloader(**kwargs)
+    monkeypatch.setattr(weights, "_download_url_to_file", downloader)
+    return downloader
+
+
+def _stderr_errors(captured: str) -> list[dict]:
+    found = []
+    for line in captured.splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and "error" in obj:
+            found.append(obj)
+    return found
+
+
+def _run(capsys, *argv):
+    code = weights.main([str(a) for a in argv])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def _read_record(spec, weights_dir):
+    return json.loads(es.license_record_path(spec, weights_dir).read_text(encoding="utf-8"))
+
+
+def test_download_nc_refused_without_accept_license(nc_spec, tmp_path, monkeypatch, capsys):
+    downloader = _install_downloader(monkeypatch)
+    code, _out, err = _run(capsys, "download", "--encoder", NC_ID, "--dest", tmp_path)
+    assert code == 2
+    assert downloader.calls == []
+    assert not any(tmp_path.iterdir())
+    assert nc_spec.license_url in err and nc_spec.source in err
+    assert "non-commercial use only; any checkpoint trained on these features inherits the restriction" in err
+    errors = _stderr_errors(err)
+    assert len(errors) == 1 and errors[0]["error"] == "license_not_accepted"
+    assert set(errors[0]) == {"error", "reason", "message"}
+
+
+def test_accept_license_value_must_match(nc_spec, tmp_path, monkeypatch, capsys):
+    downloader = _install_downloader(monkeypatch)
+    code, _out, err = _run(capsys, "download", "--encoder", NC_ID, "--dest", tmp_path, "--accept-license", "mit")
+    assert code == 2 and downloader.calls == []
+    assert _stderr_errors(err)[0]["error"] == "license_not_accepted"
+    # the comparison is case-insensitive against spec.license_id
+    code, _out, _err = _run(capsys, "download", "--encoder", NC_ID, "--dest", tmp_path, "--accept-license", "CC-BY-NC-4.0")
+    assert code == 0 and len(downloader.calls) == 1
+
+
+def test_download_nc_with_accept_license_installs_and_records(nc_spec, tmp_path, monkeypatch, capsys):
+    downloader = _install_downloader(monkeypatch)
+    code, out, _err = _run(
+        capsys, "download", "--encoder", NC_ID, "--dest", tmp_path, "--accept-license", "cc-by-nc-4.0"
+    )
+    assert code == 0
+    assert len(downloader.calls) == 1
+    url, dst, sha = downloader.calls[0]
+    assert url == nc_spec.weights_url and sha == PAYLOAD_SHA
+    assert es.encoder_weights_path(nc_spec, tmp_path).read_bytes() == PAYLOAD
+    record = _read_record(nc_spec, tmp_path)
+    assert record["weights_sha256"] == PAYLOAD_SHA
+    assert record["accepted_via"] == "download" and record["license_id"] == "cc-by-nc-4.0"
+    assert not list((tmp_path / NC_ID).glob("*.tmp*"))
+    code, out, _err = _run(capsys, "status", "--dest", tmp_path)
+    entry = next(e for e in json.loads(out) if e["encoder_id"] == NC_ID)
+    assert entry["available"] is True and entry["license_accepted"] is True
+
+
+def test_download_nc_already_installed_only_writes_record(nc_spec, tmp_path, monkeypatch, capsys):
+    downloader = _install_downloader(monkeypatch, error=AssertionError("downloader must not run"))
+    _install(nc_spec, tmp_path)
+    assert es.encoder_availability(nc_spec, tmp_path)["available"] is False  # verified file, no record
+    code, _out, _err = _run(
+        capsys, "download", "--encoder", NC_ID, "--dest", tmp_path, "--accept-license", "cc-by-nc-4.0"
+    )
+    assert code == 0
+    assert downloader.calls == []
+    assert _read_record(nc_spec, tmp_path)["weights_sha256"] == PAYLOAD_SHA
+    assert es.encoder_availability(nc_spec, tmp_path)["available"] is True
+
+
+def test_download_mit_needs_no_flag(mit_spec, tmp_path, monkeypatch, capsys):
+    downloader = _install_downloader(monkeypatch)
+    code, _out, _err = _run(capsys, "download", "--encoder", MIT_ID, "--dest", tmp_path)
+    assert code == 0 and len(downloader.calls) == 1
+    assert not es.license_record_path(mit_spec, tmp_path).exists()
+    assert es.encoder_availability(mit_spec, tmp_path)["available"] is True
+    # a stray flag on a spec without acceptance is accepted and ignored
+    code, _out, _err = _run(capsys, "download", "--encoder", MIT_ID, "--dest", tmp_path, "--accept-license", "whatever")
+    assert code == 0 and not es.license_record_path(mit_spec, tmp_path).exists()
+
+
+def test_status_reports_license_and_size(nc_spec, tmp_path, capsys):
+    _install(nc_spec, tmp_path)
+    code, out, _err = _run(capsys, "status", "--dest", tmp_path)
+    assert code == 0
+    entries = {e["encoder_id"]: e for e in json.loads(out)}
+    assert list(entries)[:3] == [RESNET_ID, CONVNEXT_ID, SWIN_ID]
+    wanted = {
+        "encoder_id",
+        "available",
+        "weights_sha256",
+        "reason",
+        "license_accepted",
+        "license",
+        "license_id",
+        "license_url",
+        "license_requires_acceptance",
+        "expected_size_bytes",
+        "installed_size_bytes",
+        "weights_revision",
+        "library",
+        "library_model_name",
+    }
+    assert all(wanted <= set(e) for e in entries.values())
+    nc = entries[NC_ID]
+    assert nc["installed_size_bytes"] == len(PAYLOAD) and nc["expected_size_bytes"] == len(PAYLOAD)
+    assert nc["license_requires_acceptance"] is True and nc["license_accepted"] is False
+    assert nc["library"] == "timm" and nc["weights_revision"] == nc_spec.weights_revision
+    resnet = entries[RESNET_ID]
+    assert resnet["installed_size_bytes"] is None and resnet["expected_size_bytes"] is None
+    assert resnet["license_accepted"] is None and resnet["library"] == "torchvision"
+    assert str(tmp_path) not in out
+
+
+def test_accept_subcommand_records_acceptance_for_verified_file(nc_spec, tmp_path, monkeypatch, capsys):
+    downloader = _install_downloader(monkeypatch)
+    _install(nc_spec, tmp_path)
+    code, out, _err = _run(capsys, "accept", "--encoder", NC_ID, "--dest", tmp_path, "--accept-license", "cc-by-nc-4.0")
+    assert code == 0 and downloader.calls == []
+    assert _read_record(nc_spec, tmp_path)["accepted_via"] == "accept"
+    assert json.loads(out)["available"] is True
+
+
+def test_accept_on_spec_without_acceptance_writes_nothing(mit_spec, tmp_path, capsys):
+    _install(mit_spec, tmp_path)
+    code, _out, _err = _run(capsys, "accept", "--encoder", MIT_ID, "--dest", tmp_path, "--accept-license", "mit")
+    assert code == 0
+    assert not es.license_record_path(mit_spec, tmp_path).exists()
+
+
+def test_weights_cli_exit_codes_follow_shared_table(nc_spec, tmp_path, monkeypatch, capsys):
+    ok_flag = ("--accept-license", "cc-by-nc-4.0")
+
+    def case(name, argv, *, expected, downloader=None, preinstall=None):
+        dest = tmp_path / name
+        dest.mkdir()
+        if downloader is not None:
+            monkeypatch.setattr(weights, "_download_url_to_file", downloader)
+        if preinstall is not None:
+            _install(nc_spec, dest, preinstall)
+        code, _out, err = _run(capsys, *[a if a != "DEST" else dest for a in argv])
+        assert code == expected, (name, code, err)
+        target = es.encoder_weights_path(nc_spec, dest)
+        return code, err, target
+
+    observed = set()
+    code, err, target = case(
+        "transport",
+        ["download", "--encoder", NC_ID, "--dest", "DEST", *ok_flag],
+        expected=1,
+        downloader=_Downloader(error=urllib.error.URLError("no route")),
+    )
+    observed.add(code)
+    assert not target.exists() and _stderr_errors(err)[0]["error"] == "download_failed"
+
+    code, err, target = case(
+        "hash_runtime_error",
+        ["download", "--encoder", NC_ID, "--dest", "DEST", *ok_flag],
+        expected=3,
+        downloader=_Downloader(error=RuntimeError("invalid hash value (expected abc, got def)")),
+    )
+    observed.add(code)
+    assert not target.exists() and _stderr_errors(err)[0]["error"] == "checksum_failed"
+
+    code, err, target = case(
+        "wrong_bytes",
+        ["download", "--encoder", NC_ID, "--dest", "DEST", *ok_flag],
+        expected=3,
+        downloader=_Downloader(payload=b"definitely not the pinned bytes"),
+    )
+    observed.add(code)
+    assert not target.exists() and _stderr_errors(err)[0]["error"] == "checksum_failed"
+    assert not es.license_record_path(nc_spec, tmp_path / "wrong_bytes").exists()
+
+    code, err, target = case("accept_no_file", ["accept", "--encoder", NC_ID, "--dest", "DEST", *ok_flag], expected=2)
+    observed.add(code)
+    assert _stderr_errors(err)[0]["error"] == "not_installed"
+
+    code, err, target = case(
+        "accept_tampered",
+        ["accept", "--encoder", NC_ID, "--dest", "DEST", *ok_flag],
+        expected=3,
+        preinstall=b"tampered bytes",
+    )
+    observed.add(code)
+    assert _stderr_errors(err)[0]["error"] == "checksum_failed"
+    assert target.exists()  # accept never deletes a file it did not download
+
+    code, err, target = case(
+        "accept_wrong_licence",
+        ["accept", "--encoder", NC_ID, "--dest", "DEST", "--accept-license", "mit"],
+        expected=2,
+        preinstall=PAYLOAD,
+    )
+    observed.add(code)
+    assert _stderr_errors(err)[0]["error"] == "license_not_accepted"
+
+    dest = tmp_path / "unknown"
+    dest.mkdir()
+    code, _out, err = _run(capsys, "download", "--encoder", "no_such_encoder", "--dest", dest)
+    observed.add(code)
+    assert code == 2 and _stderr_errors(err)[0]["error"] == "unknown_encoder"
+    assert not any(dest.iterdir())
+
+    assert observed <= {0, 1, 2, 3}
+    assert observed == {1, 2, 3}
+    # every non-zero run printed exactly one parseable stderr JSON object with the three keys
+    for line in (err,):
+        assert all(set(e) == {"error", "reason", "message"} for e in _stderr_errors(line))
