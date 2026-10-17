@@ -79,7 +79,11 @@ def run_feature_extraction_job(spec: dict[str, Any], progress) -> dict[str, Any]
     )
     from wsi_ai.features.feature_store import FeatureCacheIdentity, find_feature_cache
     from wsi_ai.imaging.patch_manifest import load_patch_manifest
-    from wsi_ai.runtime.device import release_cuda_memory, resolve_device
+    from wsi_ai.runtime.device import (
+        DeviceUnavailableError,
+        release_cuda_memory,
+        resolve_device,
+    )
     from wsi_ai.slide_identity import slide_file_version
 
     slide_path = Path(spec["slide_path"])
@@ -120,12 +124,22 @@ def run_feature_extraction_job(spec: dict[str, Any], progress) -> dict[str, Any]
         )
         parts.append((encoder_spec, identity.feature_id(), entry))
 
+    if "feature_ids" in spec and list(spec["feature_ids"]) != [feature_id for _, feature_id, _ in parts]:
+        raise EncoderUnavailableError("Installed encoder weights changed after the job was submitted.")  # D-27
+
     entries = [entry for _, _, entry in parts]
     cache_hits = [entry is not None for entry in entries]
     missing = [i for i, hit in enumerate(cache_hits) if not hit]
     if not missing:
         progress("cache_hit", manifest.patch_count, manifest.patch_count)
     else:
+        if (config.device or "auto").lower() == "auto" and any(parts[i][0].library == "timm" for i in missing):
+            import torch
+
+            if not torch.cuda.is_available():  # never a silent CPU fallback for the timm encoders (R-26)
+                raise DeviceUnavailableError(
+                    "CUDA is not available; set device=cpu explicitly to run the timm encoders on the CPU."
+                )
         device = resolve_device(config.device)
         progress("loading_encoder", 0, manifest.patch_count)
         encoders: list = []
