@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -188,13 +189,20 @@ def _install(spec, weights_dir, payload=PAYLOAD):
     return path
 
 
+def _write_replace(path, text):
+    """Write like the weights CLI does (tmp + os.replace), so the record cache sees a new inode."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _record(spec, weights_dir, sha, *, license_id=None):
     record = es.build_license_record(
         spec, sha, accepted_via="accept", accepted_at="2026-10-17T00:00:00+00:00"
     )
     if license_id is not None:
         record["license_id"] = license_id
-    es.license_record_path(spec, weights_dir).write_text(json.dumps(record), encoding="utf-8")
+    _write_replace(es.license_record_path(spec, weights_dir), json.dumps(record))
 
 
 def test_verify_weights_file_checks_the_full_pin(nc_spec, tmp_path):
@@ -241,7 +249,7 @@ def test_acceptance_record_bound_to_sha(nc_spec, tmp_path):
     _record(nc_spec, tmp_path, PAYLOAD_SHA, license_id="mit")
     assert es.encoder_availability(nc_spec, tmp_path)["license_accepted"] is False
     # an unparseable record counts as absent
-    es.license_record_path(nc_spec, tmp_path).write_text("{not json", encoding="utf-8")
+    _write_replace(es.license_record_path(nc_spec, tmp_path), "{not json")
     assert es.read_license_record(nc_spec, tmp_path) is None
     assert es.encoder_availability(nc_spec, tmp_path)["license_accepted"] is False
 

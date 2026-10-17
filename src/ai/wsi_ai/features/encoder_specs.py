@@ -255,14 +255,95 @@ def file_sha256(path: Path) -> str:
     return digest
 
 
+LICENSE_RECORD_FILENAME = "LICENSE_ACCEPTED.json"
+LICENSE_RECORD_SCHEMA = "license-acceptance/1.0"
+_ACCEPTED_VIA = ("download", "accept")
+
+
+def verify_weights_file(spec: EncoderSpec, weights_dir: Path) -> str | None:
+    """Checksum-only verification: the file digest when the file exists and matches the pin, else None.
+
+    Never licence-aware (D-14): the weights CLI uses it to decide whether a download is needed and whether
+    a fresh download is intact, independent of whether the licence has been accepted yet.
+    """
+    path = encoder_weights_path(spec, weights_dir)
+    if not path.is_file():
+        return None
+    digest = file_sha256(path)
+    if spec.weights_sha256_prefix and not digest.startswith(spec.weights_sha256_prefix):
+        return None
+    return digest
+
+
+def license_record_path(spec: EncoderSpec, weights_dir: Path) -> Path:
+    return Path(weights_dir) / spec.encoder_id / LICENSE_RECORD_FILENAME
+
+
+def build_license_record(
+    spec: EncoderSpec, weights_sha256: str, *, accepted_via: str, accepted_at: str
+) -> dict[str, Any]:
+    """The D-15 acceptance record for ``spec`` bound to the installed file digest."""
+    if accepted_via not in _ACCEPTED_VIA:
+        raise ValueError(f"accepted_via must be one of {_ACCEPTED_VIA}, got {accepted_via!r}")
+    return {
+        "schema": LICENSE_RECORD_SCHEMA,
+        "encoder_id": spec.encoder_id,
+        "license_id": spec.license_id,
+        "license": spec.license,
+        "license_url": spec.license_url,
+        "weights_url": spec.weights_url,
+        "weights_sha256": weights_sha256,
+        "accepted_at": accepted_at,
+        "accepted_via": accepted_via,
+    }
+
+
+_RECORD_CACHE: dict[tuple[str, int, int, int], dict[str, Any] | None] = {}
+_RECORD_LOCK = threading.Lock()
+
+
+def read_license_record(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any] | None:
+    """The acceptance record as written, or None when absent or unparseable.
+
+    Memoised by (path, size, mtime_ns, inode) so the status endpoint, which polls every second, does not
+    re-read the file; the weights CLI writes the record with ``os.replace`` (a new inode every time).
+    """
+    path = license_record_path(spec, weights_dir)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path.resolve()), st.st_size, st.st_mtime_ns, st.st_ino)
+    with _RECORD_LOCK:
+        if key in _RECORD_CACHE:
+            return _RECORD_CACHE[key]
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        record = loaded if isinstance(loaded, dict) else None
+    except (OSError, ValueError):
+        record = None
+    with _RECORD_LOCK:
+        _RECORD_CACHE[key] = record
+    return record
+
+
+def _license_accepted(spec: EncoderSpec, weights_dir: Path, digest: str) -> bool:
+    record = read_license_record(spec, weights_dir)
+    return bool(record) and record.get("weights_sha256") == digest and record.get("license_id") == spec.license_id
+
+
 def encoder_availability(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any]:
-    """Whether the encoder's weights are installed and pass the checksum."""
+    """Whether the encoder's weights are installed, pass the checksum and (if required) the licence gate.
+
+    Reason precedence: not installed, checksum failed, licence not accepted. No reason contains a path.
+    """
     path = encoder_weights_path(spec, weights_dir)
     info: dict[str, Any] = {
         "encoder_id": spec.encoder_id,
         "available": False,
         "weights_sha256": None,
         "reason": None,
+        "license_accepted": None,
     }
     if not path.is_file():
         info["reason"] = (
@@ -270,10 +351,18 @@ def encoder_availability(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any]
             f"python -m wsi_ai.features.weights download --encoder {spec.encoder_id} --dest <weights_dir>"
         )
         return info
-    digest = file_sha256(path)
-    if spec.weights_sha256_prefix and not digest.startswith(spec.weights_sha256_prefix):
+    digest = verify_weights_file(spec, weights_dir)
+    if digest is None:
         info["reason"] = "Encoder weights file failed checksum verification."
         return info
+    if spec.license_requires_acceptance:
+        info["license_accepted"] = _license_accepted(spec, weights_dir, digest)
+        if not info["license_accepted"]:
+            info["reason"] = (
+                f"Licence {spec.license_id} has not been accepted. Run: python -m wsi_ai.features.weights "
+                f"accept --encoder {spec.encoder_id} --dest <weights_dir> --accept-license {spec.license_id}"
+            )
+            return info
     info["available"] = True
     info["weights_sha256"] = digest
     return info
