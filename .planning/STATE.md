@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-29-PLAN.md
-last_updated: "2026-10-17T02:23:05.076Z"
+stopped_at: Completed 07-31-PLAN.md
+last_updated: "2026-10-17T02:36:18.354Z"
 last_activity: 2026-10-16
 last_activity_desc: Phase 07 execution started
-state_head: 50924921c45f1832a183d656fdf7fb1e18116bcb
+state_head: c5627c6c3015eb51a1ac7fb4970bc96f994568d8
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 72
+  completed_plans: 73
   percent: 20
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 30 of 32 (07-29 complete; remaining plans per ROADMAP)
+Plan: 31 of 32 (07-31 complete: protocol v3 + ADR-38 committed c5627c6; next 07-32)
 Status: Ready to execute
 Last activity: 2026-10-16 — Phase 07 execution started
 
@@ -127,6 +127,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P27 | 29 min | 2 tasks | 6 files |
 | Phase 07 P28 | wall 7h42m | 3 tasks | 4 files |
 | Phase 07 P29 | 75 min | 3 tasks | 5 files |
+| Phase 07 P31 | 35 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -249,6 +250,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-28: run_refit takes the pre-registered v3 rule as required keyword-only args; refit CLI derives E from the variant's own CV run and writes manifest status completed only as the last write (guard passed, lock unchanged, scan clean); refused runs exit 4 or 9 and keep their evidence — GAP-1/2/3, CR-01, T-07-98/99
 - [Phase 07]: 07-28: refit config must equal the CV run's config on RECIPE_KEYS (exit 3); an at-bound pooled temperature is refused before the lease; model version = flag, else config, else 1.0.0 — WR-05, WR-02
 - [Phase 07]: 07-29: register_model refuses (exit 7) unguarded, pre-v3, held-out-accessed and at-bound refits; --dry-run prints the exact card and writes nothing; docs carry exit 9 — Registration is one-way (R-29); the recorded guard verdict is recomputed, never trusted; exit codes stay 0/2/3/7/8 for register_model (D-31)
+- [Phase 07]: 07-31: protocol v3 pre-registered (fixed E epochs = lower median of CV best epochs, E = 39 for V0; constant lr; final weights; chance-level guard) and committed with ADR-38 as one user-approved commit c5627c6; any further change needs protocol v4 — GAP-1/GAP-2 required process; back-test: 14/15 CV units pass, failed CV unit and halted refit refused; thresholds chosen after reading those metrics (stated in ADR-38)
 
 ### Pending Todos
 
@@ -288,9 +290,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-29-PLAN.md
+**Stopped at:** Completed 07-31-PLAN.md
 
-Last session: 2026-10-17T02:23:00.441Z
+Last session: 2026-10-17T02:36:18.249Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
