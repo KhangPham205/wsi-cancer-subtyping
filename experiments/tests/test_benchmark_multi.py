@@ -11,21 +11,27 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
+import wsi_ai
 from fixtures.committed_artifact_shapes import PHASE8_BENCH_CMU1, PHASE8_BENCH_IDS_SIDECAR
 from test_benchmark_json_hygiene import _deep_key_tree
 from wsi_ai.features.extractor import FeatureExtractionConfig, build_feature_identity, extract_features
 from wsi_ai.privacy import artifact_ref, assert_committed_json_clean, assert_public_payload_clean
+from wsi_ai.runtime.paths import gpu_lock_path, repo_root
 from wsi_ai.slide_identity import slide_file_version
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 BENCHMARK = EXPERIMENTS / "benchmarks" / "benchmark_feature_extraction.py"
 WSI_AI_TESTS = EXPERIMENTS.parent / "src" / "ai" / "tests"
+WSI_AI_SRC = Path(wsi_ai.__file__).resolve().parents[1]
 
 RESNET, CONVNEXT, SWIN = "resnet50_trunc_imagenet", "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet"
 CATALOGUE = (RESNET, CONVNEXT, SWIN)
@@ -336,3 +342,140 @@ def test_benchmark_honesty_level_needs_catalogue_pins_and_available_weights(worl
     assert bench.honesty_level(synthetic, world.tmp) == "SYNTHETIC-TESTED"
     monkeypatch.setattr(bench, "encoder_availability", lambda spec, weights_dir: {"available": False})
     assert bench.honesty_level(real, world.tmp) == "SYNTHETIC-TESTED"  # pin matches but the weights are not installed
+
+
+# --------------------------------------------------------------------------- task 3: guards, exit table, CWD-independent lock
+def one_error_line(err: str) -> dict:
+    lines = [line for line in err.strip().splitlines() if line.strip()]
+    assert len(lines) == 1 and "Traceback" not in err, err
+    return json.loads(lines[0])
+
+
+def test_benchmark_slide_flags_guard(world, capsys):
+    bench = world.bench
+    both = ["--multi", "--device", "cpu", "--gpu-lease", "off", "--output", str(world.output)]
+    cases = {
+        "slide_without_manifest": [*both, "--slide", str(world.slide)],
+        "manifest_without_slide": [*both, "--manifest", str(world.manifest_dir)],
+        "no_slide_mode": both,  # neither (and no --auto-select yet)
+    }
+    for reason, argv in cases.items():
+        assert bench.main(argv) == 2, reason
+        payload = one_error_line(capsys.readouterr().err)
+        assert payload["error"] == "usage" and payload["reason"] == reason and payload["message"]
+    assert bench.main(["--device", "cpu", "--gpu-lease", "off"]) == 2  # the legacy mode needs a slide source too
+    assert one_error_line(capsys.readouterr().err)["reason"] == "no_slide_mode"
+    assert not world.output.exists() and not world.sidecar.exists()
+
+
+def test_benchmark_other_usage_errors_exit_2_before_any_work(world, capsys, monkeypatch):
+    def forbidden(*_a, **_k):
+        raise AssertionError("no device resolution or encoder load may happen for a usage error")
+
+    monkeypatch.setattr(world.bench, "resolve_device", forbidden)
+    monkeypatch.setattr(world.bench, "load_encoder", forbidden)
+    cases = {
+        "duplicate_encoder_id": ((), {"ids": (RESNET, RESNET)}),
+        "unknown_encoder": ((), {"ids": ("no_such_encoder",)}),
+        "thermal_not_available": (("--thermal-minutes", "5"), {}),
+        "usage": (("--batch-sizes", "0"), {}),
+        "compare_cache_needs_resnet": (("--compare-cache", str(world.tmp)), {"ids": (CONVNEXT,)}),
+    }
+    for reason, (extra, kwargs) in cases.items():
+        code, _, err = run(world, capsys, *extra, **kwargs)
+        assert code == 2, reason
+        assert one_error_line(err)["reason"] == reason or one_error_line(err)["error"] == reason, reason
+    assert not world.output.exists()
+
+
+_HOLDER = (
+    "import sys; from wsi_ai.runtime.gpu_lease import GpuLease; from wsi_ai.runtime.paths import gpu_lock_path; "
+    "lease = GpuLease(gpu_lock_path(), holder_kind='cli', holder_id='helper', purpose='test'); lease.acquire(0.0); "
+    "print('held', flush=True); sys.stdin.read(); lease.release()"
+)
+
+
+class HeldLease:
+    """A helper process that holds the lease on the (tmp) ``gpu_lock_path()`` until the block exits."""
+
+    def __enter__(self) -> Self:
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(WSI_AI_SRC), env.get("PYTHONPATH", "")]))
+        self.proc = subprocess.Popen([sys.executable, "-c", _HOLDER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, env=env)
+        assert self.proc.stdout.readline().strip() == "held", self.proc.stderr.read()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.proc.stdin.close()
+        self.proc.wait(timeout=30)
+
+
+def test_phase8_benchmark_exit_codes_follow_shared_table(world, capsys, monkeypatch):
+    """XR-12 acceptance for the benchmark: gpu_busy 5 (no encoder load, no CPU fallback), cuda guard 2, integrity 3, missing 6."""
+    import torch
+
+    observed: dict[str, int] = {}
+    touched: list[str] = []
+    real_resolve = world.bench.resolve_device
+
+    def recording_resolve(*args, **kwargs):
+        touched.append("resolve_device")
+        return real_resolve(*args, **kwargs)
+
+    monkeypatch.setattr(world.bench, "resolve_device", recording_resolve)
+
+    # (a) a lease held by another process: exit 5, never a CPU run
+    with HeldLease():
+        code, _, err = run(world, capsys, "--gpu-lease", "on", "--lease-wait-s", "0")
+    payload = last_error(err)
+    assert payload["error"] == "gpu_busy" and payload["reason"] and payload["message"]
+    assert world.loader.loaded == [] and touched == []  # no encoder load, no device resolution
+    assert not world.output.exists() and not world.sidecar.exists()
+    observed["gpu_busy"] = code
+
+    # (b) --gpu-lease off without --device cpu: exit 2 before any CUDA call
+    def boom(*_a, **_k):
+        raise AssertionError("CUDA must not be touched before the lease mode is validated")
+
+    for name in ("is_available", "get_device_name", "mem_get_info", "reset_peak_memory_stats"):
+        monkeypatch.setattr(torch.cuda, name, boom)
+    code = world.bench.main(multi_args(world, "--device", "cuda", "--gpu-lease", "off"))
+    err = capsys.readouterr().err
+    assert one_error_line(err)["error"] == "gpu_lease_config"
+    assert world.loader.loaded == [] and touched == []
+    observed["lease_off_cuda"] = code
+    monkeypatch.undo()  # drop the torch.cuda patches (the world fixture's load_encoder patch goes too)
+    monkeypatch.setattr(world.bench, "load_encoder", world.loader)
+
+    # (c) integrity: --expect-feature-id differs
+    code, _, err = run(world, capsys, "--expect-feature-id", f"{RESNET}=feat_ffffffffffffffff")
+    assert last_error(err)["error"] == "feature_id_mismatch"
+    observed["feature_id_mismatch"] = code
+
+    # (d) missing features: --compare-cache holds no resnet cache
+    empty = world.tmp / "no_cache"
+    empty.mkdir()
+    code, _, err = run(world, capsys, "--compare-cache", str(empty))
+    assert last_error(err)["error"] == "missing_features"
+    observed["missing_features"] = code
+
+    assert observed == {"gpu_busy": 5, "lease_off_cuda": 2, "feature_id_mismatch": 3, "missing_features": 6}
+    assert not {4, 7, 8} & set(observed.values())  # these codes never occur
+
+
+def test_benchmark_lock_path_independent_of_cwd(world, capsys, monkeypatch):
+    """The lock is ``gpu_lock_path()`` under the tmp ``WSI_JOBS_DIR`` whatever the CWD (D-46); paths resolve against the repo root."""
+    expected = world.tmp / "jobs" / "gpu.lock"
+    foreign = world.tmp / "elsewhere"
+    foreign.mkdir()
+    seen = []
+    for cwd in (foreign, repo_root() / "src" / "backend"):
+        monkeypatch.chdir(cwd)
+        assert world.bench.gpu_lock_path() == gpu_lock_path() == expected
+        code, out, err = run(world, capsys, output=world.tmp / f"out_{cwd.name}.json")
+        assert code == 0, err[-2000:]
+        seen.append(json.loads(out.strip().splitlines()[-1])["resolved_paths"]["gpu_lock"])
+        assert world.bench._resolve("experiments/x.json") == repo_root() / "experiments" / "x.json"
+    assert seen == [str(expected), str(expected)]
+    assert list(foreign.iterdir()) == []  # nothing is created in the CWD
