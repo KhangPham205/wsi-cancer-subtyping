@@ -244,6 +244,17 @@ def extract_features(
     return ExtractionOutcome(entry=entry, cache_hit=False)
 
 
+def effective_precision(encoder: Encoder, config: FeatureExtractionConfig) -> str:
+    """Precision string handed to ``resolve_precision`` for one encoder of a multi-encoder pass (D-18).
+
+    ``spec.auto_precision`` applies only when the config says ``auto``, the device is CUDA and the spec sets
+    one; every other case keeps ``config.precision``.
+    """
+    if config.precision == "auto" and encoder.resolved_device.is_cuda and encoder.spec.auto_precision:
+        return encoder.spec.auto_precision
+    return config.precision
+
+
 def extract_features_multi(
     *,
     slide_path: str | Path,
@@ -310,7 +321,10 @@ def extract_features_multi(
     use_cuda = resolved_device.is_cuda
     pin_memory = use_cuda if config.pin_memory is None else config.pin_memory
 
-    precisions = {i: resolve_precision(config.precision, encoders[i].resolved_device) for i in missing}
+    precisions = {
+        i: resolve_precision(effective_precision(encoders[i], config), encoders[i].resolved_device)
+        for i in missing
+    }
     stats = {i: {"oom_events": 0, "smallest_batch_used": config.batch_size} for i in missing}
     encode_time = {i: 0.0 for i in missing}
     groups: dict[str, list[int]] = {}
