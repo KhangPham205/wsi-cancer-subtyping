@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -802,3 +803,81 @@ def cv_common_canonical_guard() -> dict:
     from wsi_ai.evaluation.refit_rule import canonical_refit_block
 
     return canonical_refit_block()["guard"]
+
+
+# --------------------------------------------------------------------------- --dry-run (07-29 Task 2)
+def _tree_listing(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*")) if root.exists() else []
+
+
+def test_register_dry_run_writes_nothing(tmp_path, capsys):
+    """--dry-run prints the exact card and writes nothing: no registry directory, no hidden temporary copy."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    before_run, before_ckpt = _tree_listing(run_dir), _tree_listing(trained)
+    code, out, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic", "--dry-run",
+    )
+    assert code == 0, err
+    payload = json.loads(out)
+    assert set(payload) == {"dry_run", "model_id", "weights_sha256_prefix", "target_exists", "card"}
+    assert payload["dry_run"] is True and payload["target_exists"] is False
+    assert payload["model_id"] == "synthetic_v0_abmil_v1"
+    assert re.fullmatch(r"[0-9a-f]{12}", payload["weights_sha256_prefix"])
+    assert payload["weights_sha256_prefix"] == sha256(trained / "model_weights.pt")[:12]
+    assert payload["card"]["held_out_test"]["text"] == "Held-out test: not yet evaluated"
+    assert "qualification" in payload["card"]["calibration"]
+    assert not registry.exists()  # nothing created, not even the (missing) registry directory
+    assert _tree_listing(run_dir) == before_run and _tree_listing(trained) == before_ckpt
+
+    # the card printed is the card a real registration writes
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic",
+    )
+    assert code == 0, err
+    written = json.loads((registry / payload["model_id"] / "model_card.json").read_text(encoding="utf-8"))
+    assert written == payload["card"]
+
+
+def test_register_dry_run_still_refuses(tmp_path, capsys):
+    """A dry run keeps every refusal: a fold checkpoint exits 7 and an existing target exits 3."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    registry = tmp_path / "registry"
+    fold_dir = world.cv_dir / "cv" / "fold_0_rep_0" / "checkpoint" / "synthetic_v0_abmil__r0f0"
+    code, out, err = run_register(
+        capsys, "--checkpoint", as_trained(fold_dir, tmp_path / "trained_fold"), "--models-dir", registry,
+        "--cv-run", world.cv_dir, "--refit-run", run_dir, "--allow-synthetic", "--dry-run",
+    )
+    assert code == 7 and "not a refit checkpoint" in err and out == ""
+    assert not registry.exists()
+
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    args = ("--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir, "--refit-run", run_dir,
+            "--allow-synthetic")
+    assert run_register(capsys, *args)[0] == 0
+    code, out, err = run_register(capsys, *args, "--dry-run")
+    assert code == 3 and "overwrite" in err and out == ""
+    assert sorted(p.name for p in registry.iterdir()) == ["synthetic_v0_abmil_v1"]  # no tmp entry beside the model
+
+
+def test_register_a_failed_copy_leaves_no_temporary_directory(tmp_path, capsys, monkeypatch):
+    """IN-06: copytree runs inside the try, so a failed copy cannot leave a hidden temporary directory."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    real_copytree = shutil.copytree
+
+    def partial_copy(src, dst, *a, **kw):
+        real_copytree(src, dst, *a, **kw)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(register_model.shutil, "copytree", partial_copy)
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+        "--refit-run", run_dir, "--allow-synthetic",
+    )
+    assert code == 7, err
+    assert _registry_untouched(registry)
