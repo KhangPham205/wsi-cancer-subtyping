@@ -14,7 +14,11 @@ from pathlib import Path
 
 import pytest
 import spikelib
-from fixtures.committed_artifact_shapes import PHASE7_PILOT, PHASE8_BENCH_CMU1
+from fixtures.committed_artifact_shapes import (
+    PHASE7_PILOT,
+    PHASE8_BENCH_CMU1,
+    PHASE8_BENCH_TCGA40X,
+)
 from wsi_ai.privacy import PrivacyLeakError, assert_committed_json_clean
 
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
@@ -63,11 +67,28 @@ def _key_tree(value, *, key: str | None = None):
     return None
 
 
+def _deep_key_tree(value):
+    """Like ``_key_tree`` but a non-empty list is compared through its first element (Phase 8 ``configs[]`` etc.)."""
+    if isinstance(value, dict):
+        return {k: _deep_key_tree(v) for k, v in value.items()}
+    if isinstance(value, list) and value:
+        return _deep_key_tree(value[0])
+    return None
+
+
+#: Committed Phase 8 benchmark files are pinned to the shape fixture of their ``slide_role`` (08 D-41, XR-09).
+PHASE8_SHAPES = {
+    "cmu1": ("PHASE8_BENCH_CMU1", PHASE8_BENCH_CMU1),
+    "tcga_40x_bench_a": ("PHASE8_BENCH_TCGA40X", PHASE8_BENCH_TCGA40X),
+}
+
+
 def _check_benchmark(name: str, data) -> None:
     """The envelope rule of one committed benchmark file (spike envelope or a documented measurement schema).
 
     A measurement schema skips the spike envelope but must pass ``assert_committed_json_clean`` and, for
-    ``bench-tcga-prepare/1.0``, must have exactly the key tree of the Phase 6 shape fixture ``PHASE7_PILOT``.
+    ``bench-tcga-prepare/1.0``, must have exactly the key tree of the Phase 6 shape fixture ``PHASE7_PILOT``;
+    for ``phase8_multi_encoder_benchmark/1.0`` the deep key tree must equal the fixture of its ``slide_role``.
     Any other unknown schema is an error. Failures name the file and the JSON pointer, never the matched text.
     """
     if not isinstance(data, dict) or "schema" not in data:
@@ -82,6 +103,13 @@ def _check_benchmark(name: str, data) -> None:
             raise AssertionError(f"{name}: {err}") from None
         if schema == "bench-tcga-prepare/1.0" and _key_tree(data) != _key_tree(PHASE7_PILOT):
             raise AssertionError(f"{name}: key tree differs from the PHASE7_PILOT shape")
+        if schema == "phase8_multi_encoder_benchmark/1.0":
+            role = data.get("slide_role")
+            if role not in PHASE8_SHAPES:
+                raise AssertionError(f"{name}: unknown slide_role")
+            fixture_name, fixture = PHASE8_SHAPES[role]
+            if _deep_key_tree(data) != _deep_key_tree(fixture):
+                raise AssertionError(f"{name}: key tree differs from the {fixture_name} shape")
         return
     if schema != spikelib.SPIKE_RESULT_SCHEMA:
         raise AssertionError(f"{name}: unknown schema")
@@ -106,6 +134,7 @@ def test_benchmark_envelope_accepts_measurement_schemas():
     # the Phase 8 names are documented now; the ids sidecar itself is git-ignored (registry profile), never committed
     assert {"phase8_multi_encoder_benchmark/1.0", "phase8-benchmark-ids/1.0"} <= MEASUREMENT_SCHEMAS
     _check_benchmark("phase8.json", copy.deepcopy(PHASE8_BENCH_CMU1))
+    _check_benchmark("phase8_tcga.json", copy.deepcopy(PHASE8_BENCH_TCGA40X))
 
     with pytest.raises(AssertionError, match="unknown schema"):
         _check_benchmark("mystery.json", {"schema": "bench-mystery/1.0", "rows": {}})
@@ -124,3 +153,21 @@ def test_benchmark_envelope_accepts_measurement_schemas():
     drifted["rows"]["pilot_01"]["extra_measurement"] = 1
     with pytest.raises(AssertionError, match="PHASE7_PILOT"):
         _check_benchmark("drift.json", drifted)
+
+    drifted8 = copy.deepcopy(PHASE8_BENCH_TCGA40X)
+    drifted8["configs"][0]["memory"]["extra_measurement"] = 1
+    with pytest.raises(AssertionError, match="PHASE8_BENCH_TCGA40X"):
+        _check_benchmark("drift8.json", drifted8)
+    drifted_cmu1 = copy.deepcopy(PHASE8_BENCH_CMU1)
+    del drifted_cmu1["lease"]
+    with pytest.raises(AssertionError, match="PHASE8_BENCH_CMU1"):
+        _check_benchmark("drift_cmu1.json", drifted_cmu1)
+    unknown_role = copy.deepcopy(PHASE8_BENCH_CMU1)
+    unknown_role["slide_role"] = "cmu9"
+    with pytest.raises(AssertionError, match="unknown slide_role"):
+        _check_benchmark("role.json", unknown_role)
+    # the TCGA shape is not the CMU-1 shape: a file cannot borrow the other role's tree
+    wrong_role = copy.deepcopy(PHASE8_BENCH_TCGA40X)
+    wrong_role["slide_role"] = "cmu1"
+    with pytest.raises(AssertionError, match="PHASE8_BENCH_CMU1"):
+        _check_benchmark("wrong_role.json", wrong_role)
