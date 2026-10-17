@@ -26,11 +26,12 @@ from site_cohort_fixtures import (
     make_v2_protocol,
     make_v3_protocol,
     run_cv_world,
+    IMPOSSIBLE_GUARD,
     run_freeze_cli,
     synthetic_refit_block,
     write_v0_config,
 )
-from test_run_cv import SMALL, cv_run_dirs, run_main
+from test_run_cv import SMALL, bump_lock_from_second_read, cv_run_dirs, run_main
 from wsi_ai.datasets import tcga_nsclc
 from wsi_ai.evaluation.refit_rule import refit_epochs
 from wsi_ai.runtime.paths import experiments_runs_dir
@@ -474,3 +475,102 @@ def test_refit_requires_protocol_v3(tmp_path, capsys):
     assert code == 2 and out == ""
     assert "protocol v3" in err
     assert refit_run_dirs(tmp_path) == []
+
+
+# --------------------------------------------------------------------------- guard and CR-01 ordering (07-28 Task 2)
+def _stderr_json(err: str) -> dict:
+    return json.loads(err.strip().splitlines()[-1])
+
+
+def _manifest(run_dir: Path) -> dict:
+    return json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+
+
+def test_refit_guard_refusal_exits_9_without_a_completed_manifest(tmp_path, capsys):
+    """GAP-2: an uninformative refit is kept as evidence, never marked completed, and exits 9."""
+    world = completed_cv_world(tmp_path, capsys, refit_guard=IMPOSSIBLE_GUARD)
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == cv_common.EXIT_REFIT_UNINFORMATIVE == 9, err[-3000:]
+    assert out == ""  # a refused refit prints no success summary
+    payload = _stderr_json(err)
+    assert payload["error"] == "refit_uninformative"
+    assert "train_nll_below_chance" in payload["failed_checks"]
+    assert "uninformative" in payload["message"]
+
+    (run_dir,) = refit_run_dirs(tmp_path)  # the evidence is kept
+    manifest = _manifest(run_dir)
+    assert manifest["status"] == "refused_uninformative"
+    assert manifest["refit_guard"]["passed"] is False and manifest["test_ids_absent"] is True
+    assert manifest["refit_rule"]["epochs"] == refit_epochs(cv_epochs(world))
+    report = json.loads((run_dir / "report.json").read_text())
+    assert report["refit_guard"] == manifest["refit_guard"]
+    assert (run_dir / "checkpoint" / "synthetic_v0_abmil_v1" / "checkpoint.json").is_file()
+
+
+def test_refit_lock_change_exits_4_without_a_completed_manifest(tmp_path, capsys, monkeypatch):
+    """CR-01: the lock comparison is decided before any completed manifest exists."""
+    world = completed_cv_world(tmp_path, capsys)
+    bump_lock_from_second_read(monkeypatch)
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 4, err[-3000:]
+    assert out == ""
+    payload = _stderr_json(err)
+    assert payload["error"] == "test_access_refused" and payload["reason_code"] == "test_lock_changed"
+    (run_dir,) = refit_run_dirs(tmp_path)
+    manifest = _manifest(run_dir)
+    assert manifest["status"] == "refused_test_lock"
+    assert manifest["test_lock"]["access_count_before"] == 0 and manifest["test_lock"]["access_count_after"] == 1
+
+
+def test_refit_dirty_scan_exits_4(tmp_path, capsys, monkeypatch):
+    world = completed_cv_world(tmp_path, capsys)
+    monkeypatch.setattr(
+        refit_model, "scan_run_dir", lambda *a, **k: {"clean": False, "test_id_hits": ["x"], "identifier_hits": []}
+    )
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 4, err[-3000:]
+    assert out == ""
+    payload = _stderr_json(err)
+    assert payload["error"] == "test_ids_in_run_dir" and payload["n_test_id_hits"] == 1
+    (run_dir,) = refit_run_dirs(tmp_path)
+    manifest = _manifest(run_dir)
+    assert manifest["status"] == "refused_test_ids" and manifest["test_ids_absent"] is False
+
+
+def test_refit_happy_path_marks_completed_last(tmp_path, capsys):
+    world = completed_cv_world(tmp_path, capsys)
+    code, out, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    summary = json.loads(out)
+    assert summary["refit_guard_passed"] is True and summary["kept_epoch"] == summary["refit_epochs"]
+    (run_dir,) = refit_run_dirs(tmp_path)
+    manifest = _manifest(run_dir)
+    assert manifest["status"] == "completed" and manifest["test_ids_absent"] is True
+    assert manifest["test_access_count"] == 0
+    assert manifest["refit_guard"]["passed"] is True and len(manifest["refit_guard"]["checks"]) == 4
+    report = json.loads((run_dir / "report.json").read_text())
+    assert report["refit_guard"] == manifest["refit_guard"]
+
+
+def test_refit_completed_is_the_last_manifest_write(tmp_path, capsys, monkeypatch):
+    """The status passes through 'finalizing' and only the final update writes 'completed'."""
+    world = completed_cv_world(tmp_path, capsys)
+    seen: list[tuple[str, str | None]] = []
+    real_update = refit_model.update_run_manifest
+    real_write = refit_model.write_run_manifest
+
+    def spy_update(run_dir, **changes):
+        seen.append(("update", changes.get("status")))
+        return real_update(run_dir, **changes)
+
+    def spy_write(run_dir, **kwargs):
+        seen.append(("write", kwargs.get("status")))
+        return real_write(run_dir, **kwargs)
+
+    monkeypatch.setattr(refit_model, "update_run_manifest", spy_update)
+    monkeypatch.setattr(refit_model, "write_run_manifest", spy_write)
+    code, _, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    assert seen[0] == ("write", "finalizing")
+    assert seen[-1] == ("update", "completed")
+    assert [s for _, s in seen].count("completed") == 1
