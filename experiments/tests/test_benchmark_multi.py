@@ -430,7 +430,19 @@ class HeldLease:
         self.proc.wait(timeout=30)
 
 
-def test_phase8_benchmark_exit_codes_follow_shared_table(world, capsys, monkeypatch):
+@pytest.fixture
+def scoped_monkeypatch():
+    """A second MonkeyPatch for patches a test undoes mid-test.
+
+    ``monkeypatch.undo()`` would also drop the autouse isolation env of ``experiments/conftest.py``
+    (``WSI_EXPERIMENTS_RUNS_DIR``, ``WSI_JOBS_DIR``, ...), so the next benchmark run in the test would write
+    its id sidecars into the real ``experiments/runs/phase8_benchmarks`` (08-18 finding).
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        yield mp
+
+
+def test_phase8_benchmark_exit_codes_follow_shared_table(world, capsys, monkeypatch, scoped_monkeypatch):
     """XR-12 acceptance for the benchmark: gpu_busy 5 (no encoder load, no CPU fallback), cuda guard 2, integrity 3, missing 6."""
     import torch
 
@@ -458,14 +470,13 @@ def test_phase8_benchmark_exit_codes_follow_shared_table(world, capsys, monkeypa
         raise AssertionError("CUDA must not be touched before the lease mode is validated")
 
     for name in ("is_available", "get_device_name", "mem_get_info", "reset_peak_memory_stats"):
-        monkeypatch.setattr(torch.cuda, name, boom)
+        scoped_monkeypatch.setattr(torch.cuda, name, boom)
     code = world.bench.main(multi_args(world, "--device", "cuda", "--gpu-lease", "off"))
     err = capsys.readouterr().err
     assert one_error_line(err)["error"] == "gpu_lease_config"
     assert world.loader.loaded == [] and touched == []
     observed["lease_off_cuda"] = code
-    monkeypatch.undo()  # drop the torch.cuda patches (the world fixture's load_encoder patch goes too)
-    monkeypatch.setattr(world.bench, "load_encoder", world.loader)
+    scoped_monkeypatch.undo()  # drop the torch.cuda patches only; the isolation env and the loader patch stay
 
     # (c) integrity: --expect-feature-id differs
     code, _, err = run(world, capsys, "--expect-feature-id", f"{RESNET}=feat_ffffffffffffffff")
@@ -980,9 +991,9 @@ def restore(saved: dict[Path, bytes]) -> None:
         path.write_bytes(data)
 
 
-def test_benchmark_refuses_missing_upstream_artifacts(cohort, capsys, monkeypatch):
+def test_benchmark_refuses_missing_upstream_artifacts(cohort, capsys, scoped_monkeypatch):
     """XR-17 runtime check: no QC, registry or split -> exit 2 naming the upstream plan; a pin that differs -> exit 3."""
-    touched = forbid_work(cohort, monkeypatch)
+    touched = forbid_work(cohort, scoped_monkeypatch)
     registry_sidecar = cohort.registry.with_name(cohort.registry.name + ".sha256")
     split_sidecar = cohort.split.with_name(cohort.split.name + ".sha256")
     pinned = snapshot(cohort.qc, cohort.registry, registry_sidecar, cohort.split, split_sidecar)
@@ -1027,10 +1038,10 @@ def test_benchmark_refuses_missing_upstream_artifacts(cohort, capsys, monkeypatc
     restore(pinned)
 
     # the same command runs once everything is restored (the gate is the only thing that stopped it)
-    monkeypatch.undo()
-    monkeypatch.setattr(cohort.bench, "load_encoder", cohort.loader)
+    scoped_monkeypatch.undo()  # the forbid_work patches only: the isolation env must stay (sidecars go to tmp)
     code, out, err = run_auto(cohort, capsys)
     assert code == 0, err[-2000:] + out[-2000:]
+    assert cohort.sidecar_dir.is_dir() and any(cohort.sidecar_dir.iterdir())  # written under tmp, never the real runs dir
 
 
 def test_benchmark_blocked_without_j2k_or_dev_candidate(cohort, capsys, monkeypatch):
@@ -1069,8 +1080,8 @@ def test_benchmark_vocabulary_drift_exits_3(cohort, capsys, monkeypatch):
     assert_nothing_happened(cohort, touched)
 
 
-def test_benchmark_missing_manifest_exits_6(cohort, capsys, monkeypatch):
-    touched = forbid_work(cohort, monkeypatch)
+def test_benchmark_missing_manifest_exits_6(cohort, capsys, scoped_monkeypatch):
+    touched = forbid_work(cohort, scoped_monkeypatch)
     jpeg, j2k = cohort.manifest_of["d_jpeg_mid"], cohort.manifest_of["d_j2k_mid"]
     registry_by_id = {r["slide_id"]: r for r in cohort.registry_rows}
 
@@ -1111,7 +1122,7 @@ def test_benchmark_missing_manifest_exits_6(cohort, capsys, monkeypatch):
     failing(2, "precondition_missing", "slide_missing")
     slide.with_suffix(".moved").rename(slide)
 
-    monkeypatch.undo()
-    monkeypatch.setattr(cohort.bench, "load_encoder", cohort.loader)
+    scoped_monkeypatch.undo()  # the forbid_work patches only: the isolation env must stay (sidecars go to tmp)
     code, out, err = run_auto(cohort, capsys)
     assert code == 0, err[-2000:] + out[-2000:]  # restored: the run goes through
+    assert cohort.sidecar_dir.is_dir() and any(cohort.sidecar_dir.iterdir())  # written under tmp, never the real runs dir
