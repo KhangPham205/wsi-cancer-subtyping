@@ -393,7 +393,7 @@ Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed
 
   4. The API process still imports neither torch nor timm, and the AnalysisPanel requests exactly
      the encoders the selected model needs.
-**Plans**: 6/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 7/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 6-7 — the most-cited identities are kept: 08-01 = weights installed + licence accepted + golden + precision
 decided; 08-02 = `extract_features_multi` / `encoder_ids` / D-33 guard proven on CMU-1 (09-02's edge); 08-03 = cohort
 coverage `cohort_features_v1.json` N/N (09-03's edge). 08-01, 08-02, 08-03 and 08-16 are real-data plans that run in the
@@ -408,7 +408,7 @@ Plans (wave in brackets):
 - [x] 08-05-PLAN.md [2] — USER package-legitimacy checkpoint; `[ml]` timm/safetensors; offline `timm_backbones`; `preprocess_uint8_batch`; conftest fixtures (`make_tiny_encoder` keywords, `gpu_lease_free`, `cmu1_manifest`) (ENC-01, ENC-04)
 - [x] 08-09-PLAN.md [2] — backend: `encoder_ids`, composite dedup and lookup, licence fields, `ModelInfo.encoder_ids`, API multi-encoder predict guard, extended no-torch guard (ENC-03, ENC-04)
 - [ ] 08-01-PLAN.md [3] — REAL: Q-C user confirmation, licence record, offline 768-d on real weights, golden committed, fp16 parity on CMU-1, DEV_GUIDE weights (ENC-01, ENC-04)
-- [ ] 08-07-PLAN.md [3] — `extract_features_multi`: read once, preprocess per fingerprint, per-encoder precision/OOM split, all-or-nothing publish, delegation (ENC-02)
+- [x] 08-07-PLAN.md [3] — `extract_features_multi`: read once, preprocess per fingerprint, per-encoder precision/OOM split, all-or-nothing publish, delegation (ENC-02)
 - [ ] 08-10-PLAN.md [3] — AnalysisPanel required encoders, per-encoder rows, CC-BY-NC badge (ENC-03)
 - [ ] 08-08-PLAN.md [4] — worker multi-encoder job (no second headroom, F-01), torch-free import guard, SC2 real test scaffold (ENC-03, ENC-02, ENC-04)
 - [ ] 08-13-PLAN.md [4] — `prepare_features.py`: repeatable `--encoder-id`, `--extractions-in`, `--split-file`, `--verify-only`/`--features-out`, `--min-free-gb`, exit 6; XR-12/XR-17 tests (ENC-05, ENC-02)
@@ -762,7 +762,7 @@ Plans:
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
-| 8. Dual-path encoders & cohort features | v1.0 | 6/18 | In Progress|  |
+| 8. Dual-path encoders & cohort features | v1.0 | 7/18 | In Progress|  |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
