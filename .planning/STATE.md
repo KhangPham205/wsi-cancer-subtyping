@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 07
 current_phase_name: Baseline MIL on real data (first real checkpoint)
 status: executing
-stopped_at: Completed 07-31-PLAN.md
-last_updated: "2026-10-17T02:36:18.354Z"
+stopped_at: Completed 07-32-PLAN.md
+last_updated: "2026-10-17T03:02:22.784Z"
 last_activity: 2026-10-16
 last_activity_desc: Phase 07 execution started
-state_head: c5627c6c3015eb51a1ac7fb4970bc96f994568d8
+state_head: 665105e96953133e4efe43517b0cbe2fad624e26
 progress:
   total_phases: 15
   completed_phases: 3
   total_plans: 75
-  completed_plans: 73
+  completed_plans: 74
   percent: 20
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 07 (Baseline MIL on real data (first real checkpoint)) — EXECUTING
-Plan: 31 of 32 (07-31 complete: protocol v3 + ADR-38 committed c5627c6; next 07-32)
-Status: Ready to execute
-Last activity: 2026-10-16 — Phase 07 execution started
+Plan: 32 of 32 (07-32 complete: V0 registered, real test 1 passed, app check CONFIRMED, summary 665105e; 07-23 remains: closes BAS-04 on the CONFIRMED Outcome block)
+Status: Ready to execute (07-23)
+Last activity: 2026-10-17 — 07-32 complete
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
@@ -128,6 +128,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 07 P28 | wall 7h42m | 3 tasks | 4 files |
 | Phase 07 P29 | 75 min | 3 tasks | 5 files |
 | Phase 07 P31 | 35 min | 3 tasks | 2 files |
+| Phase 07 P32 | 26 min | 4 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -251,6 +252,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 07]: 07-28: refit config must equal the CV run's config on RECIPE_KEYS (exit 3); an at-bound pooled temperature is refused before the lease; model version = flag, else config, else 1.0.0 — WR-05, WR-02
 - [Phase 07]: 07-29: register_model refuses (exit 7) unguarded, pre-v3, held-out-accessed and at-bound refits; --dry-run prints the exact card and writes nothing; docs carry exit 9 — Registration is one-way (R-29); the recorded guard verdict is recomputed, never trusted; exit codes stay 0/2/3/7/8 for register_model (D-31)
 - [Phase 07]: 07-31: protocol v3 pre-registered (fixed E epochs = lower median of CV best epochs, E = 39 for V0; constant lr; final weights; chance-level guard) and committed with ADR-38 as one user-approved commit c5627c6; any further change needs protocol v4 — GAP-1/GAP-2 required process; back-test: 14/15 CV units pass, failed CV unit and halted refit refused; thresholds chosen after reading those metrics (stated in ADR-38)
+- [Phase 07]: 07-32: V0 registered permanently (tcga_nsclc_v0_abmil_resnet50trunc_v1 v1.0.0, weights sha256 prefix dd5681a1820a) from the guard-passed protocol-v3 refit after user approval; real backend test 1 passed; app check CONFIRMED by the user with an executor-captured Playwright screenshot; held-out test still not evaluated (access count 0); refit training and inner-validation figures are not a performance estimate — Closes GAP-5 and gives ROADMAP success criterion 3 its evidence; the only performance estimate remains the CV model-selection estimate 0.739 (95 pct CI 0.624-0.855); 07-23 closes BAS-04 on the CONFIRMED Outcome block
 
 ### Pending Todos
 
@@ -290,9 +292,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 07-31-PLAN.md
+**Stopped at:** Completed 07-32-PLAN.md
 
-Last session: 2026-10-17T02:36:18.249Z
+Last session: 2026-10-17T03:02:16.555Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
