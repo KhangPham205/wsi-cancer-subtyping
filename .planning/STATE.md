@@ -4,16 +4,16 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 08
 current_phase_name: Dual-path encoders & cohort features
-status: planning
+status: executing
 stopped_at: Phase 07 complete, ready to plan Phase 08
-last_updated: "2026-10-17T03:54:27.917Z"
+last_updated: "2026-10-17T05:08:02.139Z"
 last_activity: 2026-10-17
 last_activity_desc: Phase 07 complete, transitioned to Phase 08
-state_head: ec425b72cda55dcac1c9313892fe5f2fd2525bac
+state_head: 2e28a20377143fff8335d26ee5bff8d9827df077
 progress:
   total_phases: 15
   completed_phases: 4
-  total_plans: 75
+  total_plans: 93
   completed_plans: 75
   percent: 27
 ---
@@ -30,9 +30,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 08 — Dual-path encoders & cohort features
+Phase: 08 (Dual-path encoders & cohort features) — READY TO EXECUTE
 Plan: Not started (Phase 08 has no executable plans yet)
-Status: Ready to plan
+Status: Ready to execute
 Last activity: 2026-10-17 — Phase 07 complete, transitioned to Phase 08
 
 Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
