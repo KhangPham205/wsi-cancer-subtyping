@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 import sys
 import time
 
 import pytest
-from conftest import REAL_ENCODER_WEIGHTS_DIR, requires_real_encoder
+from conftest import REAL_ENCODER_WEIGHTS_DIR, make_tiny_encoder, requires_real_encoder
+from wsi_ai.features.encoder_specs import ENCODER_SPECS, encoder_weights_path, file_sha256
+from wsi_ai.features.extractor import FeatureExtractionConfig, extract_features_multi
 from wsi_ai.features.feature_store import list_feature_caches
 from wsi_ai.slide_identity import slide_file_version
 from wsi_ai.workers import analysis_worker
@@ -176,3 +179,112 @@ def test_worker_subprocess_extracts_features(store, manifest, slide_path, proces
     caches = list_feature_caches(processed_dir, manifest.slide_id)
     assert [c["feature_id"] for c in caches] == [rec.result["feature_id"]]
     assert time.time() - t0 < 600
+
+
+# --------------------------------------------------------------------------- multi-encoder job (08-08)
+SYNTHETIC_DIMS = {"syn_enc_a": 16, "syn_enc_b": 8, "syn_enc_c": 4}
+
+
+class Synthetic:
+    """Registers synthetic encoders (dummy weight files pinned by sha) and records ``load_encoder`` calls."""
+
+    def __init__(self, monkeypatch, tmp_path, ids=tuple(SYNTHETIC_DIMS), **spec_overrides):
+        self.monkeypatch = monkeypatch
+        self.weights_dir = tmp_path / "weights"
+        self.loaded: list[str] = []
+        self.encoders: dict[str, object] = {}
+        for encoder_id in ids:
+            overrides = spec_overrides.get(encoder_id, {})
+            tiny = make_tiny_encoder(
+                "cpu", SYNTHETIC_DIMS[encoder_id], encoder_id=encoder_id, resize_to=64, resize_backend="torch"
+            )
+            spec = dataclasses.replace(tiny.spec, weights_filename="weights.bin", **overrides)
+            path = encoder_weights_path(spec, self.weights_dir)
+            path.parent.mkdir(parents=True)
+            path.write_bytes(f"synthetic weights of {encoder_id}".encode())
+            sha = file_sha256(path)
+            spec = dataclasses.replace(spec, weights_sha256_prefix=sha)
+            monkeypatch.setitem(ENCODER_SPECS, encoder_id, spec)
+            self.encoders[encoder_id] = (spec, sha)
+        monkeypatch.setattr("wsi_ai.features.encoder.load_encoder", self._load)
+
+    def build(self, encoder_id, device="cpu"):
+        spec, sha = self.encoders[encoder_id]
+        return make_tiny_encoder(
+            device, spec.embedding_dim, encoder_id=encoder_id, resize_to=64, resize_backend="torch", weights_sha256=sha
+        )
+
+    def _load(self, config, device="auto"):
+        self.loaded.append(config.encoder_id)
+        return self.build(config.encoder_id, "cpu")
+
+    def precache(self, encoder_id, manifest, slide_path, processed_dir):
+        extract_features_multi(
+            slide_path=slide_path, current_slide_version=slide_file_version(slide_path), manifest=manifest,
+            encoders=[self.build(encoder_id)], processed_dir=processed_dir,
+            config=FeatureExtractionConfig(batch_size=8, num_workers=0, device="cpu"),
+        )
+
+    def spec(self, manifest, slide_path, processed_dir, ids, **extra):
+        spec = extraction_spec(manifest, slide_path, processed_dir, weights_dir=self.weights_dir)
+        spec["encoder_id"] = ids[0]
+        spec["encoder_ids"] = list(ids)
+        spec.update(extra)
+        return spec
+
+
+@pytest.fixture
+def synthetic(monkeypatch, tmp_path):
+    return Synthetic(monkeypatch, tmp_path)
+
+
+LEGACY_KEYS = ["feature_id", "cache_hit", "patch_count", "embedding_dim", "encoder_id", "extraction_id", "runtime"]
+LIST_KEYS = ["feature_ids", "encoder_ids", "cache_hits", "embedding_dims"]
+
+
+def test_worker_multi_encoder_job_result_shape(synthetic, manifest, slide_path, processed_dir):
+    ids = list(SYNTHETIC_DIMS)
+    synthetic.precache(ids[0], manifest, slide_path, processed_dir)
+    events: list[tuple[str, int, int]] = []
+    result = analysis_worker.run_feature_extraction_job(
+        synthetic.spec(manifest, slide_path, processed_dir, ids), lambda *a: events.append(a)
+    )
+
+    assert synthetic.loaded == ids[1:]  # only the missing encoders are loaded, in spec order
+    assert [e for e in events if e[0] == "loading_encoder"] == [("loading_encoder", 0, manifest.patch_count)]
+    assert events.index(("loading_encoder", 0, manifest.patch_count)) == 0
+    assert list(result) == [*LEGACY_KEYS, *LIST_KEYS]
+    assert result["cache_hits"] == [True, False, False]
+    assert result["encoder_ids"] == ids
+    assert result["embedding_dims"] == [16, 8, 4]
+    caches = {m["feature_id"]: m for m in list_feature_caches(processed_dir, manifest.slide_id)}
+    assert sorted(result["feature_ids"]) == sorted(caches) and len(set(result["feature_ids"])) == 3
+    assert [caches[f]["identity"]["encoder_id"] for f in result["feature_ids"]] == ids
+    assert len({m["identity"]["extraction_id"] for m in caches.values()}) == 1
+    # legacy part-0 keys describe the first encoder (a cache hit here)
+    assert result["feature_id"] == result["feature_ids"][0] and result["cache_hit"] is True
+    assert result["encoder_id"] == ids[0] and result["embedding_dim"] == 16
+    assert result["extraction_id"] == manifest.extraction_id and result["patch_count"] == manifest.patch_count
+    pass_info = caches[result["feature_ids"][1]]["runtime"]["multi_encoder_pass"]
+    assert pass_info["written_encoder_ids"] == ids[1:] and pass_info["rows_loaded"] == manifest.patch_count
+
+
+def test_worker_legacy_encoder_id_spec_unchanged(synthetic, manifest, slide_path, processed_dir, tmp_path):
+    only = "syn_enc_a"
+    legacy = extraction_spec(manifest, slide_path, processed_dir, weights_dir=synthetic.weights_dir)
+    legacy["encoder_id"] = only
+    assert "encoder_ids" not in legacy and "feature_ids" not in legacy
+    legacy_result = analysis_worker.run_feature_extraction_job(legacy, lambda *a: None)
+
+    other_processed = tmp_path / "processed_other"
+    other_processed.mkdir()
+    listed = synthetic.spec(manifest, slide_path, other_processed, [only])
+    listed_result = analysis_worker.run_feature_extraction_job(listed, lambda *a: None)
+
+    assert list(legacy_result) == [*LEGACY_KEYS, *LIST_KEYS]
+    assert legacy_result["cache_hit"] is False and legacy_result["cache_hits"] == [False]
+    assert legacy_result["feature_ids"] == [legacy_result["feature_id"]]
+    assert legacy_result["encoder_ids"] == [only] and legacy_result["embedding_dims"] == [16]
+    assert {k: v for k, v in legacy_result.items() if k != "runtime"} == {
+        k: v for k, v in listed_result.items() if k != "runtime"
+    }
