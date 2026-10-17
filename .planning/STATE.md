@@ -287,7 +287,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16] 07-REVIEW WR-01 (non-blocking): registration does not re-read the live held-out test lock; fix before Phase 16.
 - [Phase 7 follow-up] 07-REVIEW WR-03 (non-blocking): `git_dirty` is true on the V0 card (tracked `.planning/milestone.lock`; CV and refit at different commits).
 - [Phase 10] 07-REVIEW WR-04 (non-blocking): API/UI omit the refit and temperature-transfer qualifiers that are on the model card; fix before Phase 10 or any demo.
-- [Phase 7] Phase 07 security gate: no 07-SECURITY.md yet — run `/gsd-secure-phase 07`.
+- [Phase 7] RESOLVED 2026-10-17: Phase 07 security gate — 07-SECURITY.md verified (123/123 threats closed, threats_open 0, ASVS 1; 2 accepted low risks; review CR-01/WR-01/WR-03/WR-05 recorded as non-blocking follow-ups).
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
 
 ## Deferred Items
