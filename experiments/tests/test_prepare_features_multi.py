@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 from test_prepare_features_batch import (
@@ -34,6 +35,7 @@ from wsi_ai.features.encoder_specs import (
     encoder_weights_path,
     file_sha256,
 )
+from wsi_ai.features.feature_store import FEATURE_MANIFEST, features_root
 from wsi_ai.tasks.labels import load_labeled_dataset
 from wsi_ai.tasks.splits import CVConfig, make_cv_split, write_cv_split
 from wsi_ai.tasks.task_config import load_task_config
@@ -447,3 +449,166 @@ def test_phase8_writers_exit_3_not_4(tmp_path, monkeypatch, capsys, synthetic):
     assert not features_out.exists() and not features_out.with_name(features_out.name + ".sha256").exists()
     assert not verify_report.exists() and not (verify_report.parent / "failures.json").exists()
     assert prepare_features.EXIT_LEAK == 4  # Phase 7's leak paths keep their code
+
+
+# --------------------------------------------------------------------------- task 3: XR-12 and XR-17 acceptance
+#: The shared exit-code table as D-50 applies it to ``prepare_features.py``; 4, 7 and 8 never occur in Phase 8.
+PHASE8_EXIT_CODES = {0, 1, 2, 3, 5, 6}
+
+_HOLDER = (
+    "import sys; from wsi_ai.runtime.gpu_lease import GpuLease; from wsi_ai.runtime.paths import gpu_lock_path; "
+    "lease = GpuLease(gpu_lock_path(), holder_kind='cli', holder_id='helper', purpose='test'); lease.acquire(0.0); "
+    "print('held', flush=True); sys.stdin.read(); lease.release()"
+)
+
+
+class HeldLease:
+    """A helper process that holds the lease on the (tmp) ``gpu_lock_path()`` until the block exits."""
+
+    def __enter__(self) -> Self:
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(WSI_AI_SRC), env.get("PYTHONPATH", "")]))
+        self.proc = subprocess.Popen([sys.executable, "-c", _HOLDER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, env=env)
+        assert self.proc.stdout.readline().strip() == "held", self.proc.stderr.read()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.proc.stdin.close()
+        self.proc.wait(timeout=30)
+
+
+def build_caches(world: dict, synthetic: Synthetic, capsys, *ids: str) -> tuple[Path, list[dict]]:
+    """Phase 7 run, then a Phase 8 run of ``ids``: every cache exists. Returns the registry and the Phase 8 rows."""
+    registry = phase7_run(world, synthetic, capsys)
+    report = world["tmp"] / "p8_run" / "prepare_report.json"
+    code, out, err = run_main(
+        capsys, _args(world, synthetic, *encoder_flags(*ids), "--extractions-in", str(registry), "--report", str(report))
+    )
+    assert code == 0, err[-2000:] + out[-2000:]
+    synthetic.loaded.clear()
+    return registry, json.loads(report.read_text())["slides"]
+
+
+def _case_gpu_busy(world, synthetic, capsys, monkeypatch):
+    registry = phase7_run(world, synthetic, capsys)
+    resolved: list[str] = []
+    monkeypatch.setattr(prepare_features, "resolve_device", lambda *_a, **_k: resolved.append("resolve_device"))
+    report = world["tmp"] / "p8_run" / "prepare_report.json"
+    with HeldLease():
+        code, _, err = run_main(capsys, [
+            *_args(world, synthetic, *encoder_flags(DEFAULT_ENCODER_ID, SYN_A), "--extractions-in", str(registry),
+                   "--report", str(report)),
+            "--gpu-lease", "on", "--lease-wait-s", "0", "--device", "cuda",
+        ])
+    payload = last_error(err)
+    assert payload["error"] == "gpu_busy" and payload["reason"] and payload["message"]
+    assert synthetic.loaded == [] and resolved == []  # no encoder load, no device resolution: never a CPU fallback
+    assert not report.exists()  # no row was processed
+    return code, 5
+
+
+def _case_missing(world, synthetic, capsys, monkeypatch):
+    ids = (DEFAULT_ENCODER_ID, SYN_A, SYN_B)
+    registry, rows = build_caches(world, synthetic, capsys, *ids)
+    victim = rows[1]
+    cache = features_root(world["processed"], victim["slide_id"]) / victim["feature_ids"][SYN_A]
+    shutil.rmtree(cache)
+    features_out = world["tmp"] / "splits" / "synthetic_prep" / "cohort_features_v1.json"
+    report = world["tmp"] / "p8_verify" / "verify_report.json"
+    code, _, err = run_main(capsys, verify_args(world, synthetic, registry, features_out, *ids, report=report))
+    payload = last_error(err)
+    assert payload["error"] == "missing_features" and payload["reason"] == "missing"
+    assert payload["n_missing"] == 1 and payload["n_misaligned"] == 0 and payload["exit_code"] == 6
+    registry_out = json.loads(features_out.read_text())  # written although coverage is incomplete
+    status = {s["slide_id"]: s for s in registry_out["slides"]}
+    assert status[victim["slide_id"]]["status"] == "missing"
+    assert status[victim["slide_id"]]["error_code"] == "missing_features"
+    assert registry_out["summary"]["n_ok"] == 2 and registry_out["summary"]["n_slides"] == 3
+    failures = json.loads((report.parent / "failures.json").read_text())
+    assert [(f["slide_id"], f["missing_encoder_ids"]) for f in failures] == [(victim["slide_id"], [SYN_A])]
+    assert json.loads(report.read_text())["ok"] is False
+    return code, 6
+
+
+def _case_misaligned(world, synthetic, capsys, monkeypatch):
+    ids = (DEFAULT_ENCODER_ID, SYN_B)
+    registry, rows = build_caches(world, synthetic, capsys, *ids)
+    victim = rows[0]
+    manifest_path = features_root(world["processed"], victim["slide_id"]) / victim["feature_ids"][SYN_B] / FEATURE_MANIFEST
+    manifest = json.loads(manifest_path.read_text())
+    manifest["patch_count"] += 1  # a cache that no longer matches the patch manifest
+    manifest_path.write_text(json.dumps(manifest))
+    features_out = world["tmp"] / "splits" / "synthetic_prep" / "cohort_features_v1.json"
+    code, _, err = run_main(capsys, verify_args(world, synthetic, registry, features_out, *ids))
+    payload = last_error(err)
+    assert payload["error"] == "missing_features" and payload["reason"] == "misaligned"
+    assert payload["n_misaligned"] == 1 and payload["n_missing"] == 0
+    status = {s["slide_id"]: s["status"] for s in json.loads(features_out.read_text())["slides"]}
+    assert status[victim["slide_id"]] == "misaligned"
+    return code, 6
+
+
+def _case_split_sidecar(world, synthetic, capsys, monkeypatch):
+    registry = phase7_run(world, synthetic, capsys)
+    split, _ = freeze_split(world)
+    split.write_bytes(split.read_bytes() + b"\n")
+    code, _, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry), "--split-file", str(split)))
+    assert "sidecar" in last_error(err)["error"] and synthetic.loaded == []
+    return code, 3
+
+
+def _case_lease_off_cuda(world, synthetic, capsys, monkeypatch):
+    code, _, err = run_main(capsys, _args(world, synthetic, "--device", "cuda", "--gpu-lease", "off"))
+    assert last_error(err)["error"] == "config" and synthetic.loaded == [] and not world["processed"].exists()
+    return code, 2
+
+
+XR12_CASES = {
+    "a_gpu_busy": (_case_gpu_busy, cohort_specs),
+    "b_missing": (_case_missing, cohort_specs),
+    "c_misaligned": (_case_misaligned, cohort_specs),
+    "d_split_sidecar": (_case_split_sidecar, split_specs),
+    "e_lease_off_cuda": (_case_lease_off_cuda, cohort_specs),
+}
+
+
+@pytest.mark.parametrize("case", sorted(XR12_CASES))
+def test_phase8_cli_exit_codes_follow_shared_table(case, tmp_path, monkeypatch, capsys, synthetic):
+    """XR-12 acceptance: held lease 5, missing/misaligned features 6, sidecar mismatch 3, misuse 2; never 4, 7, 8."""
+    run_case, specs = XR12_CASES[case]
+    world = make_world(tmp_path, specs())
+    code, expected = run_case(world, synthetic, capsys, monkeypatch)
+    assert code == expected
+    assert code in PHASE8_EXIT_CODES and code not in {4, 7, 8}
+
+
+def test_phase8_clis_refuse_missing_upstream_artifacts(tmp_path, monkeypatch, capsys, synthetic):
+    """XR-17 runtime check (the prepare_features half): nothing is extracted and no lease is taken."""
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)  # a real registry for the "registry present, split missing" half
+    forbid_gpu(monkeypatch)  # the lease, the device and any GPU session are off limits in every refusal below
+    absent_registry = tmp_path / "splits" / "synthetic_prep" / "absent_extractions.json"
+    absent_split = tmp_path / "splits" / "synthetic_prep" / "cv_split_v1.json"
+    lease_on = ["--gpu-lease", "on", "--device", "cpu"]
+    before = manifest_tree(world)
+
+    # no registry: exit 2 naming 07-01 (the registry is checked before the split)
+    code, out, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(absent_registry),
+                                            "--split-file", str(absent_split), *lease_on))
+    payload = last_error(err)
+    assert code == 2 and out == "" and payload["error"] == "precondition_missing" and "07-01" in payload["message"]
+
+    # --verify-only refuses the missing registry the same way
+    code, out, err = run_main(capsys, [*verify_args(world, synthetic, absent_registry, tmp_path / "splits" / "f.json",
+                                                    DEFAULT_ENCODER_ID), "--split-file", str(absent_split)])
+    assert code == 2 and "07-01" in last_error(err)["message"]
+
+    # registry present, split missing: exit 2 naming the 07-02 split freeze
+    code, out, err = run_main(capsys, _args(world, synthetic, "--extractions-in", str(registry),
+                                            "--split-file", str(absent_split), *lease_on))
+    payload = last_error(err)
+    assert code == 2 and out == "" and payload["error"] == "precondition_missing" and "07-02 split freeze" in payload["message"]
+
+    assert synthetic.loaded == [] and manifest_tree(world) == before
+    assert not (tmp_path / "jobs" / "gpu.lock").exists()  # no lease was ever created
