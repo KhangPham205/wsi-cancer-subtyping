@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-08-PLAN.md
-last_updated: "2026-10-18T08:11:16.932Z"
+stopped_at: Completed 09-17-PLAN.md
+last_updated: "2026-10-18T08:43:12.130Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 71a96ca41c693570f3fd8d2cf013758943db4a57
+state_head: 8008ce1e3e40748b0068fc9266cc2bd3d838b571
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 106
+  completed_plans: 107
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 14 of 28
+Plan: 15 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -165,6 +165,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P11 | 25 min | 3 tasks | 3 files |
 | Phase 09 P16 | 26 min | 3 tasks | 4 files |
 | Phase 09 P08 | 26 min | 3 tasks | 6 files |
+| Phase 09 P17 | 28min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -328,6 +329,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-16: model-card/1.1 rules are keyed on schema == model-card/1.1 exactly; dual-path contracts refuse a 1.0 card and encoders are re-derived from the contract on validation — Keeps 1.0 and future 1.2 cards readable while making licence notice and encoder-count rules unbypassable for dual-path models
 - [Phase 09]: 09-16 CR-01: card honesty is derived from the CV and refit run manifests (TRAINED-ON-REAL only when both record it); provenance.run_honesty_levels is recorded; a V0 card with no recorded levels stays valid — A synthetic-cohort registration can never read TRAINED-ON-REAL; the registered V0 card is untouched
 - [Phase 09]: 09-08: dual-path predict is one composite-id job (bag_feature_key); API per-part refusals use the 'part k (role):' prefix; deployed is the single newest validated card claim (ties: greater model_id); new ModelInfo and InferenceResult fields are optional so 1.0 data still validates
+- [Phase 09]: 09-17: deployment for --deployed comes from the live frozen protocol named by the CV run config (variant mismatch exit 2, sha mismatch vs training.ablation or comparisons.json exit 3, also for ablation_member cards)
+- [Phase 09]: 09-17: WR-05 temperature/summary and WR-01 live-lock bindings apply to every non-synthetic contract; the n_boot == protocol bootstrap.B binding only to TRAINED-ON-REAL CV runs
 
 ### Pending Todos
 
@@ -376,9 +379,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-08-PLAN.md
+**Stopped at:** Completed 09-17-PLAN.md
 
-Last session: 2026-10-18T08:11:16.735Z
+Last session: 2026-10-18T08:43:11.927Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
