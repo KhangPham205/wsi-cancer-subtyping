@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-05-PLAN.md
-last_updated: "2026-10-18T05:06:51.136Z"
+stopped_at: Completed 09-06-PLAN.md
+last_updated: "2026-10-18T05:31:16.526Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 9127979f69bcb0cee1d777ec59e59ce4c8203c92
+state_head: 224c700ea40840f39c0e4d5b9ad1f1351e44e211
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 100
+  completed_plans: 101
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 8 of 28
+Plan: 9 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -159,6 +159,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P14 | 25 min | 2 tasks | 3 files |
 | Phase 09 P04 | 17 min | 2 tasks | 2 files |
 | Phase 09 P05 | 9 min | 2 tasks | 1 files |
+| Phase 09 P06 | 24 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -314,6 +315,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-13: sensitivity split is derived from the sidecar-verified primary split; config equality (replace grouping/test_strategy/fold_columns) and test.slide_ids_sha256 equality are asserted before writing, and re-asserted on --verify — T-09-44/T-09-45: the held-out set and pins must never change between primary and sensitivity splits; a sensitivity split cannot be a primary
 - [Phase 09]: 09-14: cv_common.final_scan takes an optional keyword-only scan callable and run_cv keeps a _final_scan wrapper; open_gpu_session takes keyword-only holder_id and purpose — test_run_cv.py patches run_cv.scan_run_dir and must pass unchanged, so the patch seam stays in run_cv; the lease identity run_cv:<pid> / cv_training is passed by run_cv's _open_session wrapper (DR-12, T-09-49)
 - [Phase 09]: 09-04: legacy encoder==encoders[0] mirror rule stays single-sourced in _validate_v11; no cross-part rule added (cross_part_problems already covers D-15)
+- [Phase 09]: 09-06: INFERENCE_PIPELINE_VERSION stays 1.0.0 (single bump is 09-02); attention.h5 1.1 artifacts written before it carry pipeline_version 1.0.0 and are refused by Phase 14 (R-47) — Conservative direction; one bump only
+- [Phase 09]: 09-06: load_attention_arrays in inference/results.py is the single attention.h5 reader; Phase 10 load_attention must wrap it — D-17 one reader, never two
 
 ### Pending Todos
 
@@ -362,9 +365,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-05-PLAN.md
+**Stopped at:** Completed 09-06-PLAN.md
 
-Last session: 2026-10-18T05:06:50.925Z
+Last session: 2026-10-18T05:31:16.309Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
