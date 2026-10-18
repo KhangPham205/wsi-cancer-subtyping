@@ -522,8 +522,9 @@ def compute(run_dir: Path, *, allow_partial: bool) -> tuple[dict[str, Any], dict
         "protocol_sha256": protocol_sha,
         "cv_split_sha256": inputs.split_sha256,
         "honesty_level": honesty,
-        "estimate_label": MODEL_SELECTION_LABEL if trained else None,
-        "synthetic_banner": None if trained else SYNTHETIC_BANNER,
+        # the Phase 7 convention (cv_analysis summaries): the label of a synthetic run is its banner, never the
+        # model-selection wording; register_model needs a non-empty label for either level
+        "estimate_label": MODEL_SELECTION_LABEL if trained else SYNTHETIC_BANNER,
         "test_access_count": test_access_count,
         "alpha": plan["alpha"],
         "J": len(expected),

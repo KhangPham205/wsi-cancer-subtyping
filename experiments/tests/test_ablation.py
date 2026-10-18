@@ -1358,7 +1358,9 @@ def test_stats_compare_required_fields_and_holm(an_run):
     assert doc["run_id"] == an_run.run_dir.name and doc["complete"] is True and doc["test_access_count"] == 0
     assert doc["protocol_sha256"] == sha(an_run.run_dir / "eval_protocol.yaml")
     assert doc["cv_split_sha256"] == sha(an_run.world.out) and doc["alpha"] == 0.05 and doc["J"] == 6
-    assert doc["estimate_label"] is None  # a synthetic run is never a model-selection estimate
+    # a synthetic run is never labelled a model-selection estimate: its label is the D-01 banner (Phase 7 convention)
+    assert doc["estimate_label"] == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+    assert "model-selection estimate" not in doc["estimate_label"]
     assert set(doc["h2_comparator"]) == {"variant", "rule"} and doc["h2_comparator"]["variant"] in ("V1", "V2")
     assert "observed" in doc["detectable_delta_note"]  # the observed H1 corrected-CI half-width
 
@@ -1396,6 +1398,13 @@ def test_stats_compare_required_fields_and_holm(an_run):
     assert h1["sd_delta"] == pytest.approx(diffs.std(ddof=1)) and h1["d_z"] == pytest.approx(diffs.mean() / diffs.std(ddof=1))
     assert (h1["wins"], h1["ties"], h1["losses"]) == (int((diffs > 0).sum()), int((diffs == 0).sum()), int((diffs < 0).sum()))
     assert h1["J"] == 6 and "(R-24)" in comparison(doc, "H3")["wording"]
+
+    # 09-17 consumes this file: register_model builds the card's ablation block from it without a problem
+    import register_model
+
+    block, problems = register_model._ablation_block(SimpleNamespace(training={}), doc, doc["run_id"], trained_real=True)
+    assert problems == [] and [h["id"] for h in block["hypotheses"]] == ["H1", "H2", "H3"]
+    assert block["estimate_label"] == doc["estimate_label"] and block["detectable_delta_note"] == doc["detectable_delta_note"]
 
     # a TRAINED-ON-REAL manifest (fixture variant) carries the D-01 label
     trained = stats_copy(an_run, "trained_manifest_copy")
@@ -1551,9 +1560,9 @@ def test_report_synthetic_banner_and_no_paper_comparison(an_run):
     assert "model-selection estimate" not in lowered
     assert "not comparable" not in lowered and "96.85" not in text and "paper reference" not in lowered
     assert "test accessed 0 times" in text
-    # the JSON agrees: no estimate label, the banner recorded instead
+    # the JSON agrees: the label of a synthetic run is the banner, never the model-selection wording
     doc = read_json(an_run.run_dir / "stats" / "comparisons.json")
-    assert doc["estimate_label"] is None and doc["synthetic_banner"] == text.splitlines()[0]
+    assert doc["estimate_label"] == text.splitlines()[0] and "model-selection" not in doc["estimate_label"]
     # the labelled paper-style column is still outside the family and never called the primary test
     assert "anti-conservative" in text and "not the primary test" in text
 
