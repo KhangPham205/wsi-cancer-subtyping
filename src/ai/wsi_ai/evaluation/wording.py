@@ -18,8 +18,9 @@ The rules (D-33):
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
-from typing import Any
+import numbers
+from collections.abc import Sequence
+from typing import Any, TypeGuard
 
 #: Phrases that claim equality, equivalence, superiority or proof; never produced, tested over a grid.
 BANNED_PHRASES = ("no difference", "equivalent", "outperform", "proves")
@@ -41,7 +42,7 @@ A_PRIORI_PAIRED_SE = 0.02
 A_PRIORI_N_REFERENCE = 120
 
 
-def _is_number(value: Any) -> bool:
+def _is_number(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -54,15 +55,16 @@ def _format_ci(ci95: Sequence[float]) -> str:
 
 
 def _format_p(p_adj: float) -> str:
+    """``"= 0.0123"`` (3 significant digits) or ``"< 0.001"``; includes the relation sign."""
     if p_adj < 0.001:
         return "< 0.001"
-    return f"{p_adj:#.3g}"
+    return f"= {p_adj:#.3g}"
 
 
 def _stat_parts(delta: float, ci95: Sequence[float], p_adj: float | None) -> str:
     parts = [f"Δ = {_format_delta(delta)}", f"95 % CI {_format_ci(ci95)}"]
     if p_adj is not None:
-        parts.append(f"Holm-adjusted p = {_format_p(p_adj)}")
+        parts.append(f"Holm-adjusted p {_format_p(p_adj)}")
     return ", ".join(parts)
 
 
@@ -79,7 +81,7 @@ def _result(code: str, text: str) -> dict[str, str]:
     return {"code": code, "text": _checked(text)}
 
 
-def _usable_ci(ci95: Any) -> bool:
+def _usable_ci(ci95: Any) -> TypeGuard[Sequence[float]]:
     if isinstance(ci95, (str, bytes)) or not isinstance(ci95, Sequence) or len(ci95) != 2:
         return False
     return all(_is_number(x) for x in ci95) and ci95[0] <= ci95[1]
@@ -150,3 +152,27 @@ def comparison_wording(
     if significant and hi < 0.0:
         return _result(CODE_WORSE, f"{a} scored lower than {b} on {metric} ({stats}).")
     return _result(CODE_NO_DETECTABLE_DIFFERENCE, f"No detectable difference at this sample size between {a} and {b} ({stats}).")
+
+
+def detectable_delta_statement(n_dev: int, *, observed_ci_half_width: float | None = None) -> str:
+    """The statement of how large a ΔAUROC this study can detect (D-33, DR-14, Pitfall 8).
+
+    Without ``observed_ci_half_width`` it is the VISION §6 estimate, explicitly labelled a-priori (about 0.04 AUROC,
+    paired SE about 0.02 at about 120 development slides). With it, the statement reports the observed corrected-CI
+    half-width of the paired difference (rounded to 2 decimals), computed by the caller from the stats library, so the
+    claim follows the data rather than a constant. ``n_dev`` is the number of development slides.
+    """
+    if isinstance(n_dev, bool) or not isinstance(n_dev, numbers.Integral) or n_dev <= 0:
+        raise ValueError(f"n_dev must be a positive integer, got {n_dev!r}")
+    if observed_ci_half_width is None:
+        return _checked(
+            f"With {n_dev} development slides, the a-priori estimate (VISION §6: paired SE about "
+            f"{A_PRIORI_PAIRED_SE:.2f} at about {A_PRIORI_N_REFERENCE} slides) puts the smallest detectable ΔAUROC at "
+            f"about {A_PRIORI_DETECTABLE_DELTA:.2f}. This is an a-priori value, not measured from these data."
+        )
+    if not _is_number(observed_ci_half_width) or observed_ci_half_width < 0.0:
+        raise ValueError(f"observed_ci_half_width must be a finite number >= 0, got {observed_ci_half_width!r}")
+    return _checked(
+        f"On the observed paired differences ({n_dev} development slides) the corrected 95 % CI half-width is "
+        f"{observed_ci_half_width:.2f} AUROC, so differences smaller than about that size are not detectable here."
+    )

@@ -38,6 +38,8 @@ def test_better_requires_significance_and_ci():
     assert better["code"] == "better"
     assert better["text"].startswith("V4 scored higher than V3 on ROC-AUC")
     assert "Holm-adjusted p = 0.0100" in better["text"]
+    tiny_p = _word(delta=0.03, ci95=[0.01, 0.05], p_adj=0.0004)
+    assert "Holm-adjusted p < 0.001" in tiny_p["text"]
 
     ci_covers_zero = _word(delta=0.02, ci95=[-0.01, 0.05], p_adj=0.01)
     assert ci_covers_zero["code"] == "no_detectable_difference"
