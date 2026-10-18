@@ -12,6 +12,7 @@ nothing raises ``rule_unmatched``; an unused exclude rule only warns.
 from __future__ import annotations
 
 import pytest
+
 from wsi_ai.knowledge.errors import NormalizationError
 from wsi_ai.knowledge.normalizers.sections import (
     RuleUsage,

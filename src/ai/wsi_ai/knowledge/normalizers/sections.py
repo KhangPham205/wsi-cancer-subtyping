@@ -3,8 +3,7 @@
 A heading path is compared after :func:`~wsi_ai.text.normalize.clean_text`,
 case-sensitively.  A ``path`` rule covers the section and its descendants unless
 ``self_only`` restricts it to its own blocks; ``match_prefix`` is a prefix of
-``" > ".join(path)`` and ``match`` a substring of it (both land in Task 2).
-Specificity is the matched depth and the most specific rule wins; an include and
+``" > ".join(path)`` and ``match`` a substring of it.  Specificity is the matched depth and the most specific rule wins; an include and
 an exclude matching at the same depth exclude the block (ties go to exclude, the
 dosage layer-1 backstop).  A block whose path matches no rule raises
 ``unknown_heading``: a section the curator never reviewed is a build failure,
@@ -47,9 +46,16 @@ class SectionDecision(NamedTuple):
 def match_depth(rule: SectionRule | ExcludedSectionRule, path: Sequence[str]) -> int | None:
     """The specificity of *rule* for *path*, or ``None`` when it does not match.
 
-    Task 1 covers the ``path`` matcher: an exact cleaned prefix of the cleaned
-    heading path, restricted to the section itself when ``self_only``.  The
-    ``match_prefix`` / ``match`` matchers land in Task 2 and never match here.
+    Every comparison uses :func:`~wsi_ai.text.normalize.clean_text` of both
+    sides (case is preserved, so matching stays case-sensitive):
+
+    * ``path``: exact cleaned prefix of the cleaned heading path, covering the
+      section and its descendants unless ``self_only`` restricts it to its own
+      blocks; specificity is the rule path length;
+    * ``match_prefix``: a prefix of ``" > ".join(path)``; specificity is the
+      number of ``" > "`` components in the prefix;
+    * ``match``: a substring of the joined path; specificity is the number of
+      components up to the end of the first occurrence.
     """
     cleaned = [clean_text(part) for part in path]
     if rule.path is not None:
@@ -59,6 +65,19 @@ def match_depth(rule: SectionRule | ExcludedSectionRule, path: Sequence[str]) ->
         if rule.self_only and len(cleaned) != len(wanted):
             return None
         return len(wanted)
+    if rule.match_prefix is not None:
+        prefix = clean_text(rule.match_prefix)
+        joined = PATH_JOINER.join(cleaned)
+        if not joined.startswith(prefix):
+            return None
+        return len(prefix.split(PATH_JOINER))
+    if rule.match is not None:
+        needle = clean_text(rule.match)
+        joined = PATH_JOINER.join(cleaned)
+        found = joined.find(needle)
+        if found < 0:
+            return None
+        return len(joined[: found + len(needle)].split(PATH_JOINER))
     return None
 
 
