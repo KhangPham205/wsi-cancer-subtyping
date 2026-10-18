@@ -118,3 +118,49 @@ def test_validate_kg_hook_not_available(tmp_path):
     assert proc.returncode == 0, proc.stderr[-2000:]
     payload = _one_json(proc)
     assert payload["kg"] == "not_available"
+
+
+def test_list_sorted_and_status_filter(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    proc = _run_cli(tmp_path, "list", "--knowledge-dir", str(tree), "--status", "active")
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is True
+    assert payload["command"] == "sources list"
+    ids = [e["source_id"] for e in payload["entries"]]
+    assert ids == sorted(ids)
+    assert len(ids) == 4
+    assert all(e["status"] == "active" for e in payload["entries"])
+    for e in payload["entries"]:
+        assert set(e) >= {"source_id", "status", "format", "acquisition", "licence_id", "language"}
+
+
+def test_list_all_statuses(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    proc = _run_cli(tmp_path, "list", "--knowledge-dir", str(tree))
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert len(payload["entries"]) == 5
+
+
+def test_umbrella_cli_same_output(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    direct = _run_cli(tmp_path, "validate", "--knowledge-dir", str(tree))
+    assert direct.returncode == 0, direct.stderr[-2000:]
+    env = _env()
+    umbrella = subprocess.run(
+        [sys.executable, "-m", "wsi_ai.knowledge.cli", "sources", "validate",
+         "--knowledge-dir", str(tree)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert umbrella.returncode == 0, umbrella.stderr[-2000:]
+    direct_payload = _one_json(direct)
+    umbrella_lines = umbrella.stdout.strip().splitlines()
+    assert len(umbrella_lines) == 1
+    umbrella_payload = json.loads(umbrella_lines[0])
+    assert umbrella_payload["command"] == "sources validate"
+    assert umbrella_payload == direct_payload
