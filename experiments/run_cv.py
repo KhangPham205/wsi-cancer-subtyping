@@ -53,11 +53,10 @@ import io
 import json
 import math
 import os
-import shutil
 import statistics
 import sys
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -75,15 +74,11 @@ from wsi_ai.evaluation.protocol import (
     select_learning_rate,
 )
 from wsi_ai.evaluation.refit_rule import RefitRuleError, refit_epochs
-from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, make_run_id, update_run_manifest
-from wsi_ai.evaluation.test_lock import TestAccessRefused
-from wsi_ai.models.checkpoint import CHECKPOINT_JSON
+from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, make_run_id
 from wsi_ai.privacy import PrivacyLeakError, assert_public_payload_clean
-from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError, read_holder
+from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError, read_holder
 from wsi_ai.runtime.gpu_session import (
-    GPU_BUSY_EXIT_CODE,
     add_gpu_lease_arguments,
-    gpu_session,
     validate_lease_mode,
 )
 from wsi_ai.runtime.paths import (
@@ -99,9 +94,6 @@ from wsi_ai.runtime.paths import (
 )
 from wsi_ai.training.bag_dataset import resolve_bags
 from wsi_ai.training.runner import (
-    CV_UNIT_REPORT_SCHEMA,
-    FeatureIdentityError,
-    MissingFeaturesError,
     TrainingDivergedError,
     run_cv_unit,
 )
@@ -112,7 +104,6 @@ from cv_common import (
     EXIT_CONFIG,
     EXIT_INTEGRITY,
     EXIT_ITEMS_FAILED,
-    EXIT_MISSING_FEATURES,
     EXIT_OK,
     EXIT_TEST_REFUSED,
     CliError,
@@ -120,129 +111,35 @@ from cv_common import (
 )
 
 
-def _write_jsonl_atomic(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
-    try:
-        tmp.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+# The unit-loop helpers live in cv_common (09-14, DR-12) so run_ablation.py shares one implementation; the private
+# names stay as module-level aliases so every call site (and any monkeypatch of a run_cv attribute) keeps working.
+_write_jsonl_atomic = cv_common.write_jsonl_atomic
+_read_jsonl = cv_common.read_jsonl
+_runtime_errors = cv_common.runtime_errors
+_unit_complete = cv_common.unit_complete
+_reset_unit_dir = cv_common.reset_unit_dir
+_write_failure = cv_common.write_unit_failure
+_check_no_test_ids = cv_common.check_no_test_ids
+_preflight_features = cv_common.preflight_features
+_aggregate_oof = cv_common.aggregate_oof
+_lease_block = cv_common.lease_block
+_lock_block = cv_common.lock_block
+_lock_changed = cv_common.lock_changed
+_raise_lock_changed = cv_common.raise_lock_changed
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+def _open_session(ctx: Any, lease_cfg: tuple[str, float, str | None, float]) -> Any:
+    """The ONE GPU session of a run_cv invocation (lease, Ollama unload, VRAM headroom); units never acquire (D-16)."""
+    return cv_common.open_gpu_session(ctx, lease_cfg, holder_id=f"run_cv:{os.getpid()}", purpose="cv_training")
+
+
+def _final_scan(run_dir: Path, inputs: CVInputs) -> None:
+    """:func:`cv_common.final_scan` through this module's ``scan_run_dir`` (a test patches it here)."""
+    cv_common.final_scan(run_dir, inputs, scan=scan_run_dir)
 
 
 def _unit_log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
-
-
-@contextlib.contextmanager
-def _runtime_errors() -> Iterator[None]:
-    """Map the typed runtime failures of feature resolution, the lease and the units onto the D-05 exit table."""
-    try:
-        yield
-    except GpuBusyError as exc:
-        raise CliError(
-            GPU_BUSY_EXIT_CODE, str(exc), {"error": "gpu_busy", "reason": exc.reason, "message": str(exc)}
-        ) from None
-    except TestAccessRefused as exc:
-        raise CliError(
-            EXIT_TEST_REFUSED, str(exc),
-            {"error": "test_access_refused", "reason_code": exc.reason_code, "message": str(exc)},
-        ) from None
-    except MissingFeaturesError as exc:
-        raise CliError(
-            EXIT_MISSING_FEATURES, str(exc),
-            {"error": "missing_features", "n_missing": exc.n_missing, "message": str(exc)},
-        ) from None
-    except FeatureIdentityError:
-        raise CliError(EXIT_INTEGRITY, "Selected feature caches mix encoders or patch definitions.") from None
-    except GpuLeaseConfigError as exc:
-        raise CliError(EXIT_CONFIG, str(exc)) from None
-    except ValueError as exc:
-        raise CliError(EXIT_CONFIG, str(exc)) from None
-
-
-def _unit_complete(spec: Any, config_sha256: str) -> bool:
-    """A unit is reusable on ``--resume`` when its report (same config sha), OOF rows and checkpoint exist."""
-    unit_dir = Path(spec.unit_dir)
-    try:
-        report = json.loads((unit_dir / "report.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return (
-        isinstance(report, dict)
-        and report.get("schema") == CV_UNIT_REPORT_SCHEMA
-        and report.get("config_sha256") == config_sha256
-        and (unit_dir / "oof.jsonl").is_file()
-        and (unit_dir / "checkpoint" / spec.model_id / CHECKPOINT_JSON).is_file()
-        and not (unit_dir / "failure.json").exists()
-    )
-
-
-def _reset_unit_dir(spec: Any, cv_dir: Path) -> None:
-    """Remove the leftovers of an unfinished or failed unit (inside ``<run dir>/cv`` only) before it is retrained."""
-    unit_dir = Path(spec.unit_dir).resolve()
-    if not unit_dir.is_relative_to(cv_dir.resolve()) or unit_dir == cv_dir.resolve():
-        raise CliError(EXIT_INTEGRITY, "A unit directory lies outside the run's cv directory.")
-    if unit_dir.exists():
-        shutil.rmtree(unit_dir)
-
-
-def _write_failure(spec: Any, exc: TrainingDivergedError) -> None:
-    unit_dir = Path(spec.unit_dir)
-    unit_dir.mkdir(parents=True, exist_ok=True)
-    record = {"status": "diverged", "stage": exc.stage, "unit": {"repeat": spec.repeat, "fold": spec.fold}}
-    (unit_dir / "failure.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-
-
-def _check_no_test_ids(specs: list[Any], inputs: CVInputs) -> None:
-    """D-03(c) before anything trains: no unit may carry a held-out slide id in any role (exit 4)."""
-    test = set(inputs.test_ids)
-    bad = sorted({(s.repeat, s.fold) for s in specs if test & {*s.train_ids, *s.inner_val_ids, *s.outer_val_ids}})
-    if bad:
-        message = f"{len(bad)} CV unit(s) carry a held-out test slide id; the test set is locked."
-        raise CliError(
-            EXIT_TEST_REFUSED, message,
-            {"error": "test_access_refused", "reason_code": "test_id_in_training_sets", "message": message},
-        )
-
-
-def _preflight_features(ctx: Any, inputs: CVInputs) -> None:
-    """Resolve every DEVELOPMENT slide at its pinned extraction before the lease or any training (exit 6)."""
-    _, missing, _ = resolve_bags(
-        ctx.processed_dir, ctx.dataset, list(inputs.dev_ids), list(ctx.selectors),
-        extraction_ids=ctx.extraction_ids,
-    )
-    if missing:
-        raise MissingFeaturesError(len(missing), {"dev": missing})
-
-
-def _aggregate_oof(run_dir: Path, specs: list[Any], inputs: CVInputs) -> list[dict[str, Any]]:
-    """Rebuild ``cv/oof_predictions.jsonl`` from the per-unit ``oof.jsonl`` files (sorted by repeat, fold, slide)."""
-    rows: list[dict[str, Any]] = []
-    for spec in specs:
-        path = Path(spec.unit_dir) / "oof.jsonl"
-        if path.is_file():
-            rows.extend(_read_jsonl(path))
-    rows.sort(key=lambda r: (r["repeat"], r["fold"], r["slide_id"]))
-    dev = set(inputs.dev_ids)
-    n_folds = inputs.split.config.n_folds
-    by_repeat: dict[int, list[dict[str, Any]]] = {}
-    for row in rows:
-        by_repeat.setdefault(row["repeat"], []).append(row)
-    for repeat, repeat_rows in by_repeat.items():
-        slides = [r["slide_id"] for r in repeat_rows]
-        if len(set(slides)) != len(slides):
-            raise CliError(EXIT_INTEGRITY, f"repeat {repeat}: a development slide has more than one OOF row.")
-        if not set(slides) <= dev:
-            raise CliError(EXIT_INTEGRITY, f"repeat {repeat}: OOF rows outside the development set.")
-        if len({r["fold"] for r in repeat_rows}) == n_folds and set(slides) != dev:
-            raise CliError(EXIT_INTEGRITY, f"repeat {repeat}: the OOF rows do not cover every development slide once.")
-    _write_jsonl_atomic(run_dir / "cv" / "oof_predictions.jsonl", rows)
-    return rows
 
 
 # --------------------------------------------------------------------------- pilot G (D-12, D-18)
@@ -326,42 +223,6 @@ def _pilot_projection(
     }
 
 
-def _open_session(ctx: Any, lease_cfg: tuple[str, float, str | None, float]) -> Any:
-    """The ONE GPU session of an invocation (lease, Ollama unload, VRAM headroom); units never acquire (D-16)."""
-    mode, wait_s, ollama_host, min_free_gib = lease_cfg
-    return gpu_session(
-        device=ctx.training_config.device,
-        mode=mode,
-        holder_kind="cli",
-        holder_id=f"run_cv:{os.getpid()}",
-        purpose="cv_training",
-        wait_s=wait_s,
-        ollama_host=ollama_host,
-        min_free_bytes=int(min_free_gib * 1024**3),
-    )
-
-
-def _lease_block(lease_summary: Mapping[str, Any], hold_s: float) -> dict[str, Any]:
-    return {
-        "mode": "per_invocation" if lease_summary["required"] else "not_required",
-        "lease_mode": lease_summary["mode"],
-        "wait_s": lease_summary["waited_s"],
-        "hold_s": round(hold_s, 3),
-        "unload": lease_summary["unload"],
-        "headroom": lease_summary["headroom"],
-    }
-
-
-def _lock_block(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "task_id": before["task_id"],
-        "test_set_sha256": before["test_set_sha256"],
-        "lock_file_rel": before["lock_file_rel"],
-        "access_count_before": before["access_count"],
-        "access_count_after": after["access_count"],
-    }
-
-
 def _create_run_dir(run_id: str, inputs: CVInputs) -> Path:
     """A fresh run directory under the runs dir holding the byte copies of the config and the protocol."""
     run_dir = resolve_run_dir(run_id, must_exist=False)
@@ -372,39 +233,6 @@ def _create_run_dir(run_id: str, inputs: CVInputs) -> Path:
     (run_dir / "config.yaml").write_bytes(inputs.cfg_bytes)
     (run_dir / "eval_protocol.yaml").write_bytes(inputs.protocol_bytes)
     return run_dir
-
-
-def _final_scan(run_dir: Path, inputs: CVInputs) -> None:
-    """Scan the finished run directory for test ids / TCGA identifiers (exit 4); scan only (CR-01).
-
-    The lock-count comparison is decided by the caller BEFORE the manifest is written. A clean scan records
-    ``test_ids_absent``; a dirty one rewrites the status to ``refused_test_ids`` so the run can never load as complete.
-    """
-    scan = scan_run_dir(
-        run_dir, test_slide_ids=inputs.test_ids, test_patient_keys=inputs.test_patient_keys, check_test_ids=True
-    )
-    if scan["clean"]:
-        update_run_manifest(run_dir, test_ids_absent=True)
-        return
-    update_run_manifest(run_dir, test_ids_absent=False, status="refused_test_ids")
-    message = "The run directory holds test ids or TCGA identifiers."
-    raise CliError(
-        EXIT_TEST_REFUSED, message,
-        {"error": "test_ids_in_run_dir", "n_test_id_hits": len(scan["test_id_hits"]),
-         "n_identifier_hits": len(scan["identifier_hits"]), "message": message},
-    )
-
-
-def _lock_changed(lock_before: Mapping[str, Any], lock_after: Mapping[str, Any]) -> bool:
-    return lock_after["access_count"] != lock_before["access_count"]
-
-
-def _raise_lock_changed() -> None:
-    message = "The held-out test lock count changed during the run."
-    raise CliError(
-        EXIT_TEST_REFUSED, message,
-        {"error": "test_access_refused", "reason_code": "test_lock_changed", "message": message},
-    )
 
 
 def _pilot_g(
