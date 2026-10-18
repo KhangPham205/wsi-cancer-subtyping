@@ -74,8 +74,8 @@ def _module_exists(module: str) -> bool:
 
 @pytest.mark.parametrize("module", TORCH_FREE_MODULES)
 def test_torch_free_modules_import_without_torch_or_timm(module: str) -> None:
-    if not _module_exists(module):
-        pytest.skip(f"{module} does not exist yet")
+    # a renamed or deleted module must fail the guard, never silently skip it (WR-08)
+    assert _module_exists(module), f"{module} is listed as torch-free but does not exist: update TORCH_FREE_MODULES"
     code = (
         _BLOCKER
         + f"importlib.import_module({module!r})\n"
