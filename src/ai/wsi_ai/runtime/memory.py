@@ -24,7 +24,9 @@ extractor's ``process_peak_rss_bytes`` is main-process only and misses worker me
 
 Off Linux every measurement is ``None`` and no thread is started.  Pids that vanish between being
 listed and being read (``FileNotFoundError``, ``ProcessLookupError``, ``PermissionError``) are
-skipped silently.
+skipped silently; when *no* pid of a sample could be read (a kernel without ``smaps_rollup``, a
+restricted ``/proc``) the RSS / PSS value stays ``None``, so the D-43 rule fails closed instead of
+treating a missing measurement as ``0``.
 """
 
 from __future__ import annotations
@@ -105,14 +107,17 @@ def _descendants(root: int) -> list[int]:
     return found
 
 
-def _sum_kib(reader: Callable[[int], int], pids: list[int]) -> int:
+def _sum_kib(reader: Callable[[int], int], pids: list[int]) -> int | None:
+    """The summed value over the pids that could be read; ``None`` when none could (never a fake ``0``)."""
     total = 0
+    seen = False
     for pid in pids:
         try:
             total += reader(pid)
+            seen = True
         except _VANISHED:
             continue
-    return total
+    return total if seen else None
 
 
 def _mib(kib: float | None) -> float | None:
@@ -167,8 +172,10 @@ class ProcessTreeMemorySampler:
                 value = None
             gpu = None if value is None else int(value)
         with self._lock:
-            self._rss_peak_kib = rss if self._rss_peak_kib is None else max(self._rss_peak_kib, rss)
-            self._pss_peak_kib = pss if self._pss_peak_kib is None else max(self._pss_peak_kib, pss)
+            if rss is not None:
+                self._rss_peak_kib = rss if self._rss_peak_kib is None else max(self._rss_peak_kib, rss)
+            if pss is not None:
+                self._pss_peak_kib = pss if self._pss_peak_kib is None else max(self._pss_peak_kib, pss)
             if available is not None:
                 self._available_min_kib = (
                     available if self._available_min_kib is None else min(self._available_min_kib, available)

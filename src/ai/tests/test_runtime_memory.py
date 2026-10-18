@@ -125,7 +125,9 @@ def test_vanished_pid_is_skipped(monkeypatch):
         monkeypatch.setattr(memory, "_pss_kib", lambda pid, exc=exc: (_ for _ in ()).throw(exc(pid)))
         with ProcessTreeMemorySampler(interval_s=0.01) as other:
             pass
-        assert other.summary()["process_tree_peak_pss_mib"] == 0.0
+        # WR-03: nothing readable is "not measured" (None), never a fake 0.0 that would pass the D-43 memory limits
+        assert other.summary()["process_tree_peak_pss_mib"] is None
+        assert other.summary()["process_tree_peak_rss_mib"] > 0  # RSS was still readable
 
     # a negative swap delta is reported as negative
     values = iter([5000, 3000])
@@ -133,6 +135,17 @@ def test_vanished_pid_is_skipped(monkeypatch):
     with ProcessTreeMemorySampler(interval_s=10) as swap:
         pass
     assert swap.summary()["swap_used_delta_mib"] < 0
+
+
+def test_sum_kib_is_none_when_no_pid_could_be_read():
+    """WR-03: an all-unreadable tree is 'not measured', so the D-43 memory rule fails closed (cohort_parameters)."""
+    def unreadable(pid: int) -> int:
+        raise FileNotFoundError(pid)
+
+    assert memory._sum_kib(unreadable, [1, 2, 3]) is None
+    assert memory._sum_kib(unreadable, []) is None
+    assert memory._sum_kib(lambda pid: 0, [1]) == 0  # a genuinely read zero (a kernel thread) is still a measurement
+    assert memory._sum_kib(lambda pid: 5 if pid == 2 else (_ for _ in ()).throw(PermissionError(pid)), [1, 2]) == 5
 
 
 def test_memory_module_imports_without_torch():
