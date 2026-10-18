@@ -138,28 +138,24 @@ L1 short-circuit applied and the auditor was not spawned.
 ## Recommended Follow-Ups (non-blocking)
 
 These are code-review findings (`08-REVIEW.md`, 2026-10-18) next to registered threats. At ASVS L1 none of them
-removes a planned mitigation, so none changes a status above.
+removed a planned mitigation, so none changed a status above. All Critical and Warning findings were fixed on
+2026-10-18 by `/gsd-code-review 08 --fix` (`08-REVIEW-FIX.md`, commits `29eadf3..ea42c10`).
 
-- **Review CR-01, next to T-08-48 and T-08-15:** `honesty_level()` (`benchmark_feature_extraction.py:1183-1192`)
-  checks only the weight pins, not the slide or the device. `--multi` with real weights on an ad hoc or synthetic slide,
-  or with `--device cpu`, is labelled REAL-VERIFIED with role `cmu1`, and the default `--output` overwrites the
-  committed CMU-1 file. The two committed benchmark JSONs are real and unchanged. The user confirmed a CR-01
-  disposition at UAT test 2 (2026-10-18). Fix with `honesty_level(..., slide_is_real, device_is_cuda)` before Phase 9
-  or Phase 16 reruns `--multi`. If a false honesty claim counts as high severity, register it as a new threat first.
-- **Review WR-05, next to T-08-07 and T-08-27:** all writers are finalised before any publish, but `publish()` is a
-  sequence of renames, so an error between two publishes can leave a subset of caches visible. Each cache is
-  individually valid and is reused on rerun. The docstring and AGENTS.md overstate this as "all-or-nothing".
-- **Review WR-02, next to T-08-63 and T-08-11:** `--verify-only` without `--split-file` writes `cv_split_sha256: null`
-  into the coverage registry that Phase 9 reads. Require `--split-file` with `--verify-only`.
-- **Review WR-08, next to T-08-34 and T-08-25:** the import-guard test skips a renamed or deleted module instead of
-  failing, so the guard can weaken silently.
-- **Review IN-08, next to T-08-18:** the offline guarantee depends on import order if `huggingface_hub` is already
-  imported. Set `huggingface_hub.constants.HF_HUB_OFFLINE = True` explicitly.
-- Smaller residuals that change no status: WR-03 (memory sampler reports `0.0` instead of `None` when `/proc` is
-  unreadable, so the D-43 rule fails open to 4 workers), WR-04 (`DeviceUnavailableError` exits 1 with a traceback in
-  `prepare_features`; next to T-08-32), WR-07 (UI enables Predict for multi-encoder models that the API refuses with
-  422; T-08-26 holds on the server), IN-05 (legacy `encoder_id` field has no pattern; next to T-08-21), IN-09 (legacy
-  benchmark path writes a slide file name into the git-ignored `perf_results/`).
+- **Fixed — review CR-01, next to T-08-48 and T-08-15 (`29eadf3`):** `honesty_level()` now also requires a real slide
+  (the pinned CMU-1 reference by `compute_slide_id`, or an `--auto-select` pick) and a CUDA device. Any other `--multi`
+  slide gets role `adhoc_slide` and is refused (exit 2) if its `--output` is in `experiments/benchmarks`. The two
+  committed benchmark JSONs are real and unchanged. Residual: the CMU-1 check is path-based, like every slide id; the
+  next genuine CMU-1 CUDA run should confirm the REAL-VERIFIED label.
+- **Fixed — review WR-05, next to T-08-07 and T-08-27 (`8c62fcb`):** the docstring and AGENTS.md now say all caches
+  are finalised before any is published, and an error between publishes can leave a subset of individually valid
+  caches that are reused on rerun. No rollback was added.
+- **Fixed — review WR-02, next to T-08-63 and T-08-11 (`c73c0f1`):** `--verify-only` requires `--split-file` (exit 2).
+- **Fixed — review WR-08, next to T-08-34 and T-08-25 (`ea42c10`):** a missing listed module now fails the guard test.
+- **Fixed:** WR-03 (`5d1347d`, sampler reports `None`, rule fails closed to 2 workers), WR-04 (`0bc5787`, structured
+  exit 2), WR-07 (`8f52fca`, Predict disabled for multi-encoder models), WR-01 (`eb81a9d`), WR-06 (`f41babc`).
+- **Open (Info, non-blocking):** IN-08, next to T-08-18 (the offline guarantee depends on import order if
+  `huggingface_hub` is already imported); IN-05, next to T-08-21 (legacy `encoder_id` field has no pattern); IN-09
+  (legacy benchmark path writes a slide file name into the git-ignored `perf_results/`).
 
 ---
 
