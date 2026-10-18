@@ -187,3 +187,102 @@ def make_docx(spec: Mapping[str, Any]) -> bytes:
             info.external_attr = 0
             archive.writestr(info, members[name])
     return buffer.getvalue()
+
+
+#: Fixed trailer document ID: no timestamps exist anywhere, so builds repeat (D-42).
+_PDF_FIXED_ID = "00112233445566778899AABBCCDDEEFF"
+
+
+def _pdf_escape(text: str) -> str:
+    """Escape a line for a PDF literal string (backslash, parentheses)."""
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf_encode_line(line: str, where: str) -> bytes:
+    """Encode one line for a WinAnsi (Helvetica) content stream.
+
+    The generator accepts the Windows-1252 range (which covers the synthetic
+    prefix's em dash as byte ``0x97``); anything else is a spec authoring
+    error, never silently replaced.
+    """
+    try:
+        return _pdf_escape(line).encode("cp1252")
+    except (UnicodeEncodeError, ValueError):
+        raise ValueError(f"{where} is not WinAnsi-encodable") from None
+
+
+def make_minimal_pdf(spec: Mapping[str, Any]) -> bytes:
+    """Build a deterministic multi-page PDF from a text spec (D-42).
+
+    Objects are hand-written: Helvetica (``/WinAnsiEncoding``), one content
+    stream per page, ``spec["header"]`` repeated on every page and an automatic
+    ``"Page N"`` footer.  The trailer carries a fixed ``/ID`` and no
+    timestamps, and xref offsets are computed, so two calls return identical
+    bytes.  ``spec["pages"]`` is a list of ``{"lines": [...]}`` mappings.
+    """
+    if not isinstance(spec, Mapping):
+        raise ValueError("pdf spec must be a mapping")
+    header = spec.get("header", "")
+    pages = spec.get("pages", [])
+    if not isinstance(header, str):
+        raise ValueError("pdf spec header must be a string")
+    if not isinstance(pages, list) or not all(
+        isinstance(page, Mapping) for page in pages
+    ):
+        raise ValueError("pdf spec pages must be a list of mappings")
+    page_lines: list[list[str]] = []
+    for number, page in enumerate(pages, start=1):
+        lines = page.get("lines", [])
+        if not isinstance(lines, list) or not all(
+            isinstance(line, str) for line in lines
+        ):
+            raise ValueError(f"pages/{number} lines must be a list of strings")
+        page_lines.append([header, *lines, f"Page {number}"])
+
+    objects: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>"]
+    kids = " ".join(
+        f"{number} 0 R" for number in range(4, 4 + 2 * len(page_lines), 2)
+    )
+    objects.append(
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(page_lines)} >>".encode("ascii")
+    )
+    objects.append(
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+        b" /Encoding /WinAnsiEncoding >>"
+    )
+    for index, lines in enumerate(page_lines):
+        content = [b"BT /F1 12 Tf 72 720 Td 14 TL"]
+        for position, line in enumerate(lines):
+            if position:
+                content.append(b"T*")
+            content.append(
+                b"(" + _pdf_encode_line(line, f"pages/{index + 1}") + b") Tj"
+            )
+        content.append(b"ET")
+        stream = b"\n".join(content)
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+            f" /Resources << /Font << /F1 3 0 R >> >>"
+            f" /Contents {len(objects) + 2} 0 R >>".encode("ascii")
+        )
+        objects.append(
+            b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream"
+        )
+
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, body in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(f"{number} 0 obj\n".encode("ascii") + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    out.write(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        out.write(f"{offset:010d} 00000 n \n".encode("ascii"))
+    out.write(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R"
+        f" /ID [<{_PDF_FIXED_ID}> <{_PDF_FIXED_ID}>] >>"
+        f"\nstartxref\n{xref}\n%%EOF".encode("ascii")
+    )
+    return out.getvalue()
