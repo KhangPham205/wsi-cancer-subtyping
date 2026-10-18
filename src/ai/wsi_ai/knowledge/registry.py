@@ -18,6 +18,20 @@ D-10 completions recorded here:
   guard G4 uses it to prove every ``firstparty/*.md`` is referenced.
 * ``identifiers`` is the :class:`Identifiers` model; ``api.terms`` items are
   :class:`ApiTerm`.
+
+D-12 completions (the rule text leaves these open):
+
+* V3: an ``efetch`` source needs ``identifiers.pmcid`` (V12 checks the pin id against it).
+* V9: an invalid ``heading_rules`` item (not exactly one of ``pattern`` | ``exact``, or a
+  pattern that does not compile) is ``format_options_missing``;
+  ``default_applicable_labels`` outside the file labels is ``section_rule_invalid``.
+* V10: ``review.record`` must be ``reviews/<source_id>.md`` (an optional ``knowledge/``
+  prefix is accepted); anything else is ``review_record_mismatch``.
+* V11 also covers ``non_commercial_use.confirmed_by``.
+* V12: a pin's ``method`` equals the entry's ``acquisition``, ``raw_file`` is a bare
+  basename and ``pinned_at`` is UTC like ``retrieved_at``; a lock that fails its schema is
+  ``lock_invalid``; a missing lock file means no pins.  Pins are cross-checked only when
+  every entry id passes V1, since a broken id cannot be matched to its pin.
 """
 
 from __future__ import annotations
