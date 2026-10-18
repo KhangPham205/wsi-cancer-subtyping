@@ -1,0 +1,49 @@
+---
+source_id: nhs_lung_cancer_symptoms
+licence_id: OGL-UK-3.0
+licence_verified_at: "2026-09-28"
+ai_tdm_clause: "No AI or TDM reservation found in the NHS terms; OGL v3.0 permits reuse with attribution (checked 2026-09-28)."
+images_excluded: true
+third_party_tables: []
+dosage_scan_count: null
+intents:
+  - urgent-symptoms
+second_approval_required: true
+drafted_by: claude-assisted
+---
+
+# Review: nhs_lung_cancer_symptoms
+
+NHS page Symptoms of lung cancer (about 570 words). Page reviewed 2026-08-20,
+next review 2029-08-20. Language en, audience patient, jurisdiction GB. This
+is the only verified open source with explicit urgent-symptom routing.
+
+## Licence evidence
+
+Licence `OGL-UK-3.0`, verified 2026-09-28. The licence states:
+
+> You are free to copy, publish, distribute and transmit the Information, and to adapt it, provided you acknowledge the source of the Information.
+
+URL: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+
+The registry entry carries the adapted-attribution wording and
+`as_at_required: true`; displayed excerpts show the retrieved-at date. The
+entry is `display_allowed: false` (grounding-only, R-12): the UK numbers
+999/111 must never be surfaced as advice, and the safety template supplies the
+locale number instead.
+
+## Section rationale
+
+The whole short page is in scope (symptoms plus the urgent/immediate-action
+passages). No exclusions beyond the default dropped block types.
+
+## Jurisdiction notes
+
+GB source. The 999/111 numbers are handled by the grounding-only policy above
+(R4). The supervisor signs the second approval for the OGL licence.
+
+## Checks
+
+- Images and figures excluded.
+- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
+- HTML selectors stay unset until the dry run confirms them.
