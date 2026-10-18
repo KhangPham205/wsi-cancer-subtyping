@@ -8,12 +8,18 @@ is medical guidance and nothing is ever reported as corpus statistics (R-23).
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import json
 import re
 import shutil
 from pathlib import Path
 
+import pytest
+import yaml
+
 from wsi_ai.knowledge import registry
+from wsi_ai.knowledge.testing import synthetic as synthetic_mod
 from wsi_ai.knowledge.testing.synthetic import SYNTHETIC_CORPUS_DIR, SYNTHETIC_TEXT_PREFIX
 from wsi_ai.runtime import paths as paths_mod
 
@@ -141,3 +147,96 @@ def test_no_real_excerpt() -> None:
             assert sentence not in synthetic_blob, f"{review.name}: {sentence[:60]}…"
             checked += 1
     assert checked > 0, "no quoted sentences found in real reviews"
+
+
+# --- Task 2: prepare_synthetic_knowledge (TDD) ---
+
+
+def _sources_main(*argv: str) -> int:
+    from wsi_ai.knowledge import sources as sources_cli
+
+    return sources_cli.main(list(argv))
+
+
+def test_prepare_pins_all_and_verifies(tmp_path: Path) -> None:
+    """Prepare pins six repo pins; validate and verify exit 0 on the built tree."""
+    from wsi_ai.knowledge.testing.synthetic import prepare_synthetic_knowledge
+
+    prepared = prepare_synthetic_knowledge(tmp_path / "kb")
+    lock = yaml.safe_load((prepared.knowledge_dir / "sources.lock.yaml").read_text(encoding="utf-8"))
+    assert sorted(lock["pins"]) == sorted(SYNTHETIC_IDS)
+    for source_id, pin in lock["pins"].items():
+        assert pin["method"] == "repo", source_id
+        assert pin["retrieved_at"] == "2026-01-01T00:00:00Z", source_id
+        assert pin["pinned_by"] == "synthetic-fixture", source_id
+        raw = prepared.raw_root / source_id / pin["source_version"] / pin["raw_file"]
+        assert raw.is_file(), source_id
+    assert (
+        _sources_main("validate", "--allow-fixtures", "--knowledge-dir", str(prepared.knowledge_dir))
+        == 0
+    )
+    assert (
+        _sources_main(
+            "verify",
+            "--knowledge-dir",
+            str(prepared.knowledge_dir),
+            "--raw-dir",
+            str(prepared.raw_root),
+            "--allow-fixtures",
+        )
+        == 0
+    )
+
+
+def _raw_shas(raw_root: Path) -> dict[str, str]:
+    return {
+        path.relative_to(raw_root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(raw_root.rglob("*"))
+        if path.is_file() and not path.name.startswith(".")
+    }
+
+
+def test_prepare_reproducible_across_roots(tmp_path: Path) -> None:
+    """Two roots produce byte-identical locks and identical raw bytes."""
+    from wsi_ai.knowledge.testing.synthetic import prepare_synthetic_knowledge
+
+    first = prepare_synthetic_knowledge(tmp_path / "first")
+    second = prepare_synthetic_knowledge(tmp_path / "second")
+    assert (first.knowledge_dir / "sources.lock.yaml").read_bytes() == (
+        second.knowledge_dir / "sources.lock.yaml"
+    ).read_bytes()
+    assert _raw_shas(first.raw_root) == _raw_shas(second.raw_root)
+
+
+def test_prepare_refuses_production_roots(tmp_path: Path) -> None:
+    """An out_root inside data/ or equal to a production default is refused."""
+    from wsi_ai.knowledge.errors import ConfigError
+    from wsi_ai.knowledge.testing.synthetic import prepare_synthetic_knowledge
+
+    assert (tmp_path / "kb").parent != paths_mod.data_root()
+    for bad_root in (
+        paths_mod.data_root() / "synthetic_probe",
+        paths_mod.data_root(),
+        paths_mod.knowledge_dir(),
+        paths_mod.knowledge_data_dir(),
+        paths_mod.rag_indexes_dir(),
+    ):
+        with pytest.raises(ConfigError) as excinfo:
+            prepare_synthetic_knowledge(bad_root)
+        assert excinfo.value.reason == "unsafe_path", bad_root
+    assert not (paths_mod.data_root() / "synthetic_probe").exists()
+
+
+def test_prepare_only_imports_pin_file() -> None:
+    """The AST of testing/synthetic.py takes nothing but pin_file from fetch."""
+    target = Path(synthetic_mod.__file__)
+    tree = ast.parse(target.read_bytes(), filename=str(target))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "wsi_ai.knowledge.fetch":
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "wsi_ai.knowledge.fetch":
+                    names.add("*module*")
+    assert names == {"pin_file"}
