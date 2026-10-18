@@ -1,0 +1,207 @@
+"""Attention 1.1 reader and artifact verifier (09-06, D-17): torch-free, strict, hand-written fixtures.
+
+Every artifact here is built by hand in ``tmp_path`` (no model, no encoder), so the reader and verifier are
+exercised exactly as the API process and ``experiments/verify_inference.py`` use them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+from wsi_ai.inference.results import (
+    ATTENTION_SCHEMA_VERSION,
+    ATTN_ATTENTION,
+    ATTN_CHANNEL_GATE_MEAN,
+    ATTN_CLASS_CONTRIBUTION,
+    ATTN_LOGITS,
+    INFERENCE_ATTENTION,
+    INFERENCE_PIPELINE_VERSION,
+    INFERENCE_RESULT,
+    inference_dir,
+    load_attention_arrays,
+    verify_inference_artifacts,
+)
+
+AI_ROOT = Path(__file__).resolve().parents[1]
+SLIDE_ID = "slide_0123456789abcdef"
+INFERENCE_ID = "inf_0123456789abcdef"
+CLASS_NAMES = ["LUAD", "LUSC"]
+N_PATCHES = 6
+
+
+def write_artifacts(
+    processed_dir: Path,
+    *,
+    slide_id: str = SLIDE_ID,
+    inference_id: str = INFERENCE_ID,
+    n: int = N_PATCHES,
+    schema_version: str | None = ATTENTION_SCHEMA_VERSION,
+    with_contribution: bool = True,
+    with_result: bool = True,
+    residual_cell: float = 0.0,
+) -> dict[str, np.ndarray]:
+    """A valid schema-1.1 pair: contributions whose column sums equal the logits, softmax-like attention."""
+    rng = np.random.default_rng(7)
+    attention = rng.random(n).astype(np.float64)
+    attention /= attention.sum()
+    contribution = rng.normal(size=(n, len(CLASS_NAMES)))
+    logits = contribution.sum(axis=0)
+    contribution = contribution.astype(np.float32)
+    logits = logits.astype(np.float32)
+    contribution[0, 0] += np.float32(residual_cell)  # corrupt one cell on request
+
+    directory = inference_dir(processed_dir, slide_id, inference_id)
+    directory.mkdir(parents=True)
+    with h5py.File(directory / INFERENCE_ATTENTION, "w") as f:
+        f.create_dataset(ATTN_ATTENTION, data=attention.astype(np.float32))
+        if with_contribution:
+            f.create_dataset(ATTN_CLASS_CONTRIBUTION, data=contribution)
+        f.create_dataset(ATTN_LOGITS, data=logits)
+        f.attrs["inference_id"] = inference_id
+        f.attrs["pipeline_version"] = INFERENCE_PIPELINE_VERSION
+        f.attrs["class_names"] = json.dumps(CLASS_NAMES)
+        if schema_version is not None:
+            f.attrs["schema_version"] = schema_version
+    if with_result:
+        result = {
+            "inference_id": inference_id,
+            "status": "completed",
+            "slide_id": slide_id,
+            "class_names": CLASS_NAMES,
+            "class_logits": {name: float(logits[i]) for i, name in enumerate(CLASS_NAMES)},
+            "has_class_contribution": with_contribution,
+            "patch_count": n,
+            "pipeline_version": INFERENCE_PIPELINE_VERSION,
+        }
+        (directory / INFERENCE_RESULT).write_text(json.dumps(result))
+    return {"attention": attention, "contribution": contribution, "logits": logits}
+
+
+def test_attention_reader_torch_free(tmp_path):
+    """The reader runs in an interpreter where torch cannot be imported, and torch is never in sys.modules."""
+    write_artifacts(tmp_path)
+    code = (
+        "import sys, importlib.abc\n"
+        "class Block(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.split('.')[0] in ('torch', 'torchvision', 'timm'):\n"
+        "            raise ImportError('blocked heavy import: ' + name)\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "from pathlib import Path\n"
+        "from wsi_ai.inference.results import load_attention_arrays, verify_inference_artifacts\n"
+        f"data = load_attention_arrays(Path({str(tmp_path)!r}), {SLIDE_ID!r}, {INFERENCE_ID!r})\n"
+        "assert data is not None and data['attrs']['schema_version'] == '1.1'\n"
+        "assert data['class_contribution'].shape == (6, 2)\n"
+        f"report = verify_inference_artifacts(Path({str(tmp_path)!r}), {SLIDE_ID!r}, {INFERENCE_ID!r})\n"
+        "assert report['ok'], report['problems']\n"
+        "assert 'torch' not in sys.modules\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+    env["PYTHONPATH"] = str(AI_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=False, timeout=120)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_attention_reader_returns_arrays_and_decoded_attrs(tmp_path):
+    truth = write_artifacts(tmp_path)
+    data = load_attention_arrays(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert data is not None
+    assert np.array_equal(data[ATTN_CLASS_CONTRIBUTION], truth["contribution"])
+    assert np.array_equal(data[ATTN_LOGITS], truth["logits"])
+    assert data["attrs"]["schema_version"] == "1.1"
+    assert json.loads(data["attrs"]["class_names"]) == CLASS_NAMES
+    only = load_attention_arrays(tmp_path, SLIDE_ID, INFERENCE_ID, datasets=[ATTN_LOGITS, ATTN_CHANNEL_GATE_MEAN])
+    assert set(only) == {ATTN_LOGITS, "attrs"}  # a dataset the file lacks is simply absent
+
+
+def test_verify_inference_artifacts_detects_bad_residual(tmp_path):
+    write_artifacts(tmp_path, residual_cell=0.01)
+    report = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID, expected_patch_count=N_PATCHES)
+    assert report["ok"] is False
+    assert report["contribution_residual_max"] == pytest.approx(0.01, abs=1e-5)
+    assert any("column sums differ from the logits" in p for p in report["problems"])
+
+
+def test_verify_inference_artifacts_ok_and_missing(tmp_path):
+    write_artifacts(tmp_path)
+    report = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID, expected_patch_count=N_PATCHES)
+    assert report["ok"] is True and report["problems"] == []
+    assert report["rows"] == N_PATCHES and report["schema_version"] == "1.1"
+    assert report["attention_sum"] == pytest.approx(1.0, abs=1e-6)
+    assert report["has_class_contribution"] is True and report["logits_match_result"] is True
+    assert report["contribution_residual_max"] <= 1e-5
+    assert set(report) == {
+        "pipeline_version", "schema_version", "rows", "attention_sum", "has_class_contribution",
+        "contribution_residual_max", "logits_match_result", "ok", "problems",
+    }
+
+    unknown = "inf_fedcba9876543210"
+    assert load_attention_arrays(tmp_path, SLIDE_ID, unknown) is None
+    missing = verify_inference_artifacts(tmp_path, SLIDE_ID, unknown)
+    assert missing["ok"] is False
+    assert any("attention.h5 is missing" in p for p in missing["problems"])
+    assert any("result.json is missing" in p for p in missing["problems"])
+
+    for bad_id in ("../../etc/passwd", "inf_XYZ", "inf_0123456789abcdef/../x", ""):
+        assert load_attention_arrays(tmp_path, SLIDE_ID, bad_id) is None
+        assert verify_inference_artifacts(tmp_path, SLIDE_ID, bad_id)["ok"] is False
+    for bad_slide in ("..", "a/b", "", "../" + SLIDE_ID):
+        assert load_attention_arrays(tmp_path, bad_slide, INFERENCE_ID) is None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "needle"),
+    [
+        ({"schema_version": "1.0"}, "schema_version"),
+        ({"schema_version": None}, "schema_version"),
+        ({"with_result": False}, "result.json is missing"),
+    ],
+)
+def test_verify_inference_artifacts_flags_schema_and_missing_result(tmp_path, kwargs, needle):
+    write_artifacts(tmp_path, **kwargs)
+    report = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert report["ok"] is False and any(needle in p for p in report["problems"])
+
+
+def test_verify_inference_artifacts_flags_row_count_attention_sum_and_logits(tmp_path):
+    write_artifacts(tmp_path)
+    wrong_rows = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID, expected_patch_count=N_PATCHES + 1)
+    assert wrong_rows["ok"] is False and any("expected 7" in p for p in wrong_rows["problems"])
+
+    path = inference_dir(tmp_path, SLIDE_ID, INFERENCE_ID) / INFERENCE_ATTENTION
+    with h5py.File(path, "r+") as f:
+        f[ATTN_ATTENTION][0] += 0.5  # attention no longer sums to 1
+        f[ATTN_LOGITS][0] += 0.25  # logits no longer match result.json (nor the contribution sums)
+    report = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID, expected_patch_count=N_PATCHES)
+    assert report["ok"] is False
+    assert report["logits_match_result"] is False
+    assert any("attention sums to" in p for p in report["problems"])
+    assert any("logits differ from result.json" in p for p in report["problems"])
+
+
+def test_verify_inference_artifacts_without_contribution_is_consistent_only_when_result_agrees(tmp_path):
+    """A model without contributions is legitimate when result.json says so, and a defect when it does not."""
+    write_artifacts(tmp_path, with_contribution=False)
+    report = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert report["ok"] is True
+    assert report["has_class_contribution"] is False and report["contribution_residual_max"] is None
+
+    result_path = inference_dir(tmp_path, SLIDE_ID, INFERENCE_ID) / INFERENCE_RESULT
+    result = json.loads(result_path.read_text())
+    result["has_class_contribution"] = True
+    result_path.write_text(json.dumps(result))
+    disagree = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert disagree["ok"] is False and any("disagrees" in p for p in disagree["problems"])
+
+
+def test_pipeline_version_constant_unchanged_in_this_plan():
+    """09-02 owns the single bump; until then results carry 1.0.0 and Phase 14 refuses them (R-47)."""
+    assert INFERENCE_PIPELINE_VERSION == "1.0.0"

@@ -194,6 +194,23 @@ class TestCalibratedConfidence:
         )
 
     @requires_real_encoder
+    def test_calibrated_probabilities_use_checkpoint_temperature(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        save_synthetic(models, manifest, calibration=_temperature_calibration(2.0))
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        names = result["class_names"]
+        logits = np.array([result["class_logits"][n] for n in names])
+        raw = np.array([result["class_probabilities"][n] for n in names])
+        cal = np.array([result["calibrated_class_probabilities"][n] for n in names])
+        assert np.allclose(cal, _softmax(logits / 2.0), atol=1e-9)
+        assert np.allclose(raw, _softmax(logits), atol=1e-6)  # class_probabilities stays the raw softmax
+        assert int(cal.argmax()) == int(raw.argmax())
+        assert model_confidence(result) == (result["calibrated_class_probabilities"][result["predicted_class"]], True)
+        stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
+        assert "calibrated" not in _keys_at_any_depth(stored)
+        assert stored["class_logits"] == result["class_logits"]  # raw (pre-temperature) logits are stored
+
+    @requires_real_encoder
     def test_no_calibration_keys_without_temperature(self, manifest, slide_path, processed_dir, tmp_path):
         models = tmp_path / "models"
         save_synthetic(models, manifest)
@@ -322,6 +339,23 @@ class TestPipeline:
             assert f["logits"].shape == (2,)
             assert f.attrs["schema_version"] == "1.1" and f.attrs["pipeline_version"] == INFERENCE_PIPELINE_VERSION
             assert json.loads(f.attrs["class_names"]) == result["class_names"]
+
+    def test_single_encoder_result_backward_compatible(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        contract = save_synthetic(models, manifest)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert result["encoder_ids"] == [result["encoder_id"]]
+        assert result["feature_cache_ids"] == [result["feature_cache_id"]]
+        assert result["bag_feature_key"] == result["feature_cache_id"]
+        assert result["feature_cache_hits"] == [result["feature_cache_hit"]]
+        assert result["feature_cache_hit"] == all(result["feature_cache_hits"])
+        assert result["inference_id"] == compute_inference_id(
+            result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
+        )
+        assert result["model_fusion"] is None  # single-encoder ABMIL carries no fusion
+        assert "calibrated" not in _keys_at_any_depth(result)
+        again = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert again["feature_cache_hits"] == [result["feature_cache_hit"]]  # stored result is reused as stored
 
     def test_features_reused_across_models(self, manifest, slide_path, processed_dir, tmp_path):
         models = tmp_path / "models"
