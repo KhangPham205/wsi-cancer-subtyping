@@ -317,6 +317,37 @@ def test_site_confounder_baseline_raises_when_a_site_leaks():
         confounder_baselines([leaky], metadata, labels, factors=("site_id",))
 
 
+def test_confounder_baselines_keyword():
+    """09-15 (DR-04): a patient-grouped fold set (sites shared between val and train) has a non-0.5 site baseline.
+
+    By default it is a site leak and raises; with ``require_site_preserved=False`` the baseline is reported with
+    ``per_fold_site_auc_ok`` still computed (False) and ``site_preserved_required`` False.
+    """
+    labels = {sid(0): 1, sid(1): 1, sid(2): 0, sid(3): 0, sid(4): 1, sid(5): 0}
+    sites = {sid(0): "A", sid(1): "A", sid(2): "B", sid(3): "B", sid(4): "A", sid(5): "B"}
+    metadata = {k: {"site_id": v} for k, v in sites.items()}
+    patient_grouped = CVFold(repeat=0, fold=0, unit_seed=1, fold_source="assigned",
+                             train=(sid(0), sid(2)), inner_val=(sid(1), sid(3)), val=(sid(4), sid(5)))
+    with pytest.raises(ValueError, match="site baseline is not 0.5"):
+        confounder_baselines([patient_grouped], metadata, labels, factors=("site_id",))
+    with pytest.raises(ValueError, match="site baseline is not 0.5"):
+        confounder_baselines([patient_grouped], metadata, labels, factors=("site_id",), require_site_preserved=True)
+
+    result = confounder_baselines(
+        [patient_grouped], metadata, labels, factors=("site_id",), require_site_preserved=False
+    )
+    assert result["per_fold_site_auc_ok"] is False
+    assert result["site_preserved_required"] is False
+    (row,) = result["factors"]["site_id"]["per_fold"]
+    assert row["auc"] is not None and row["auc"] != 0.5  # the site-only baseline is reported, not hidden
+    assert "auc" in result["factors"]["site_id"]["pooled"]["rep_0"]
+
+    # the default result records that the site-preserved assertion applied
+    labels2, sites2, metadata2 = _confounder_world(aligned=False)
+    default = confounder_baselines(_site_folds(labels2, sites2), metadata2, labels2)
+    assert default["site_preserved_required"] is True and default["per_fold_site_auc_ok"] is True
+
+
 def test_confounder_baseline_flags_planted_confounder():
     labels, sites, metadata = _confounder_world(aligned=True)
     result = confounder_baselines(_site_folds(labels, sites), metadata, labels)
