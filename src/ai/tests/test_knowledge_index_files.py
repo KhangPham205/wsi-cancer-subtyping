@@ -8,14 +8,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from wsi_ai.knowledge.canonical import sha256_hex
 from wsi_ai.knowledge.errors import IndexUnavailableError
 from wsi_ai.knowledge.ids import INDEX_ID_PATTERN, compute_chunk_id, compute_doc_id
 from wsi_ai.knowledge.index_files import (
     ACTIVE_FILE,
     CHUNKS_FILE,
-    INDEX_ID_PATTERN as REEXPORTED_INDEX_ID_PATTERN,
     MANIFEST_FILE,
     SOURCES_FILE,
     VECTORS_FILE,
@@ -30,6 +28,9 @@ from wsi_ai.knowledge.index_files import (
     read_chunk,
     read_index_manifest,
     read_sources_snapshot,
+)
+from wsi_ai.knowledge.index_files import (
+    INDEX_ID_PATTERN as REEXPORTED_INDEX_ID_PATTERN,
 )
 
 SOURCE_ID = "synthetic_html_guideline_a"
@@ -288,7 +289,7 @@ def test_list_indexes_completed_newest_first(tmp_path: Path) -> None:
     _write_index(tmp_path, new_id, created_at="2026-03-01T00:00:00Z")
     _write_index(tmp_path, "idx_" + "c" * 16, status="verifying")
     (tmp_path / (".tmp-idx_" + "d" * 16 + "-abcd1234")).mkdir()
-    (tmp_path / ".lock-idx_" + "e" * 16).write_text("", encoding="utf-8")
+    (tmp_path / (".lock-idx_" + "e" * 16)).write_text("", encoding="utf-8")
     found = list_indexes(tmp_path)
     assert [manifest.index_id for manifest in found] == [new_id, old_id]
     assert list_indexes(tmp_path / "absent") == []

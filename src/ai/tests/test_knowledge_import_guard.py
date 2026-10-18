@@ -11,7 +11,7 @@ import pytest
 
 AI_ROOT = Path(__file__).resolve().parents[1]
 
-#: 11-21 appends `index_files` and 11-18 appends `payload`; Task 3 ships these seven.
+#: 11-21 appends `index_files`; 11-18 appended `payload`.
 API_SAFE_MODULES = [
     "wsi_ai.text.normalize",
     "wsi_ai.knowledge.errors",
@@ -21,6 +21,7 @@ API_SAFE_MODULES = [
     "wsi_ai.knowledge.registry",
     "wsi_ai.knowledge.glossary",
     "wsi_ai.knowledge.payload",
+    "wsi_ai.knowledge.index_files",
 ]
 
 FORBIDDEN = ("torch", "numpy", "httpx", "qdrant_client", "networkx", "bs4", "lxml", "pypdf")
@@ -46,4 +47,4 @@ def test_api_safe_modules_light(module: str) -> None:
 
 
 def test_api_safe_module_list_length():
-    assert len(API_SAFE_MODULES) == 8
+    assert len(API_SAFE_MODULES) == 9
