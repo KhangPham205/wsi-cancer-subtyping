@@ -466,3 +466,138 @@ def test_html_profiles_parametrised(profile: str, body: str) -> None:
     assert len(headings) == 1
     assert headings[0].section_path == (headings[0].text,)
     assert any(block.block_type == "paragraph" for block in parsed.blocks)
+
+
+# ------------------------------------------------------------------ Task 3: JATS normaliser (RED)
+
+JATS_SOURCE_SHA = "ef" * 32
+CC_BY_40 = "https://creativecommons.org/licenses/by/4.0/"
+CC_BY_NC_40 = "https://creativecommons.org/licenses/by-nc/4.0/"
+
+
+def _jats_module():  # type: ignore[no-untyped-def]
+    try:
+        from wsi_ai.knowledge.normalizers import jats as module
+    except ImportError:
+        return None
+    return module
+
+
+def _article_bytes() -> bytes:
+    return (
+        SYNTHETIC_CORPUS_DIR / "raw_specs" / "synthetic_jats_review_b" / "article.xml"
+    ).read_bytes()
+
+
+def _jats_entry(*, licence_url: str | None = CC_BY_40) -> SourceEntry:
+    return SourceEntry(
+        source_id="synthetic_jats_review_b",
+        status="proposed",
+        format="jats_xml",
+        acquisition="efetch",
+        licence=Licence(id="CC-BY-4.0", url=licence_url),  # type: ignore[arg-type]
+        default_applicable_labels=LABELS,
+        sections=tuple(
+            SectionRule(path=tuple(path), topic="overview")
+            for path in (
+                ("1. Background",),
+                ("1. Background", "1.1 Size bands"),
+                ("2. Adenocarcinoma vs. squamous",),
+            )
+        ),
+    )
+
+
+def _normalize_jats(
+    raw: bytes,
+    entry: SourceEntry,
+    *,
+    source_sha: str = JATS_SOURCE_SHA,
+) -> NormalizedDoc:
+    module = _jats_module()
+    assert module is not None, "jats normaliser missing"
+    parsed = module.parse_jats(raw, entry)
+    usage = RuleUsage()
+    kept: list = []
+    for block in parsed.blocks:
+        decision = decide(entry, list(block.section_path))
+        usage.record(decision)
+        if decision.kind == "exclude":
+            continue
+        assert decision.topic is not None
+        kept.append((block, decision.topic, list(decision.applicable_labels or ())))
+    finish(entry, usage)
+    return assemble_doc(
+        source_id=entry.source_id,
+        source_version="v1",
+        source_sha256=source_sha,
+        format="jats_xml",
+        profile=None,
+        rules_fingerprint="00" * 32,
+        language="en",
+        title="Synthetic review",
+        kept=kept,
+        stats=dict(parsed.stats),
+    )
+
+
+def test_jats_label_title_heading() -> None:
+    module = _jats_module()
+    assert module is not None, "jats normaliser missing"
+    parsed = module.parse_jats(_article_bytes(), _jats_entry())
+    by_text = {block.text: block for block in parsed.blocks}
+    assert by_text["2. Adenocarcinoma vs. squamous"].section_path == (
+        "2. Adenocarcinoma vs. squamous",
+    )
+    assert by_text["1.1 Size bands"].section_path == (
+        "1. Background",
+        "1.1 Size bands",
+    )
+
+
+def test_jats_drops_fig_xref_back() -> None:
+    module = _jats_module()
+    assert module is not None, "jats normaliser missing"
+    parsed = module.parse_jats(_article_bytes(), _jats_entry())
+    text = "\n\n".join(block.text for block in parsed.blocks)
+    assert "A synthetic figure." not in text
+    assert "Synthetic Author A" not in text
+    assert "[1]" not in text and "[2]" not in text
+    assert "Feature: Band A; Finding: finding A" in text
+    assert "A synthetic table." not in text
+    assert parsed.dropped.get("fig", 0) >= 1
+    assert parsed.dropped.get("back", 0) >= 1
+
+
+def test_jats_license_mismatch_fails() -> None:
+    module = _jats_module()
+    assert module is not None, "jats normaliser missing"
+    with pytest.raises(NormalizationError) as exc_info:
+        module.parse_jats(_article_bytes(), _jats_entry(licence_url=CC_BY_NC_40))
+    assert exc_info.value.reason == "licence_mismatch"
+    ali_only = (
+        b'<article xmlns:ali="http://www.niso.org/schemas/ali/1.0/">'
+        b"<front><article-meta><permissions>"
+        b"<ali:license_ref>https://creativecommons.org/licenses/by/4.0/</ali:license_ref>"
+        b"</permissions></article-meta></front>"
+        b"<body><sec><title>Only</title><p>Body words.</p></sec></body>"
+        b"</article>"
+    )
+    parsed = module.parse_jats(ali_only, _jats_entry())
+    assert any(block.text == "Body words." for block in parsed.blocks)
+    extra_cc = _article_bytes().replace(
+        b"<ali:license_ref>https://creativecommons.org/licenses/by/4.0/</ali:license_ref>",
+        b"<ali:license_ref>https://creativecommons.org/licenses/by/4.0/</ali:license_ref>"
+        b"<ali:license_ref>https://creativecommons.org/licenses/by-nc/4.0/</ali:license_ref>",
+    )
+    with pytest.raises(NormalizationError) as exc_info:
+        module.parse_jats(extra_cc, _jats_entry())
+    assert exc_info.value.reason == "licence_mismatch"
+
+
+def test_jats_synthetic_spec_end_to_end() -> None:
+    doc = _normalize_jats(_article_bytes(), _jats_entry())
+    assert doc.full_text.startswith(SYNTHETIC_TEXT_PREFIX)
+    assert [block.ordinal for block in doc.blocks] == list(range(len(doc.blocks)))
+    for block in doc.blocks:
+        assert doc.full_text[block.char_start : block.char_end] == block.text
