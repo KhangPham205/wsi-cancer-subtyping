@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-27-PLAN.md
-last_updated: "2026-10-18T20:20:38.987Z"
+stopped_at: Completed 11-15-PLAN.md
+last_updated: "2026-10-18T20:33:06.476Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 1a0d84dcab36242ef49d2cb97e3576dea9fded82
+state_head: 6d7bef828d34064809be3958f162f34057bde663
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 61
+  completed_plans: 62
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 19 of 32
+Plan: 20 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -117,6 +117,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-14 | 15min | 2 tasks | 7 files |
 | Phase 11-knowledge-base-corpus-kg P21 | 9min | 3 tasks | 5 files |
 | Phase 11-knowledge-base-corpus-kg P27 | 8min | 2 tasks | 3 files |
+| Phase 11-knowledge-base-corpus-kg P15 | 10min | 2 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -241,6 +242,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: 11-21: content_fingerprint hashes raw strings as UTF-8 with no NFC normalisation; utf8 test pins determinism only
 - [Phase 11-knowledge-base-corpus-kg]: 11-21: IndexManifest nested structures are dict[str, Any] under a forbid-extra top level; schema_version tags defaulted
 - [Phase 11]: 11-27: fixed fetch _check_final_host to allow efetch/api service hosts (Rule 1 bug); 14 real sources pinned, verify exit 0; KB-02 stays open for 11-28
+- [Phase 11]: Pin-time loads tolerate missing pins (allow_missing_pins): the first pin of an active entry was unwritable
+- [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
+- [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
 
 ### Pending Todos
 
@@ -279,9 +283,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-27-PLAN.md
+**Stopped at:** Completed 11-15-PLAN.md
 
-Last session: 2026-10-18T20:20:38.845Z
+Last session: 2026-10-18T20:33:06.324Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
