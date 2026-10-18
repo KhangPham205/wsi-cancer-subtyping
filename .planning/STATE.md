@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-19-PLAN.md
-last_updated: "2026-10-18T19:46:49.609Z"
+stopped_at: Completed 11-14-PLAN.md
+last_updated: "2026-10-18T20:03:37.158Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 04ddea06885c7fd475a73b6461e237c94a248ad8
+state_head: 26a8b4d565ad6e6752c9028909c4a26bdd19720e
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 58
+  completed_plans: 59
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 16 of 32
+Plan: 17 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -114,6 +114,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-13 | 13 min | 3 tasks | 7 files |
 | Phase 11 P11-18 | 16min | 3 tasks | 5 files |
 | Phase 11 P19 | 12min | 3 tasks | 8 files |
+| Phase 11 P11-14 | 15min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -233,6 +234,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-18: chunk topic is first block topic, labels sorted union; spans trim boundary whitespace; token estimates via Fraction(str(factor))
 - [Phase 11]: 11-19: KgIssue subclasses RegistryIssue (ref aliases source_id) so validate_kg_tree output renders through the sources validate hook with no sources.py edit
 - [Phase 11]: 11-19: task-label gate allows only tcga_nsclc_luad_lusc (labels == registry labels) on production registries, plus synthetic_task on fixture registries; ncit_version format-checked only (q2-evs)
+- [Phase 11]: 11-14: shared match_heading_rule in normalizers/model.py (cleaned exact equality, re.search patterns, first rule wins) for both style-less formats
+- [Phase 11]: 11-14: repeated-line removal needs count>=2 on >=2 pages; hyphen-ending lines join spaceless when de-hyphenation does not apply; PDF generator encodes cp1252
 
 ### Pending Todos
 
@@ -271,9 +274,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-19-PLAN.md
+**Stopped at:** Completed 11-14-PLAN.md
 
-Last session: 2026-10-18T19:46:49.447Z
+Last session: 2026-10-18T20:03:37.003Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
