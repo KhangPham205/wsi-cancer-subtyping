@@ -42,7 +42,13 @@ SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")
 CHECKPOINT_JSON = "checkpoint.json"
 WEIGHTS_FILE = "model_weights.pt"
 MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
-SUPPORTED_ARCHITECTURES = ("abmil",)
+DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
+SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE)
+
+# AGDPF-WSI dual-path model (Phase 9, D-05): plain constants so the API process can validate
+# a dual-path contract without importing torch (the model lives in ``wsi_ai.models.dual_path``).
+DUAL_PATH_BRANCH_ROLES = ("cnn", "transformer")
+DUAL_PATH_FUSIONS = ("concat", "concat_channel_attention", "concat_residual_mlp", "late_channel_attention")
 
 # Contract 1.1 (D-17, D-18): an ordered ``encoders`` list replaces the single ``encoder``
 # (which stays as a mirror of ``encoders[0]`` for the Phase 3 readers), plus an optional

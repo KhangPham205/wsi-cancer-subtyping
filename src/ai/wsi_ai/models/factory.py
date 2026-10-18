@@ -22,6 +22,7 @@ from wsi_ai.models.checkpoint import CheckpointError
 # architecture name -> (model class target, config class target), each "module:Class".
 ARCHITECTURES: dict[str, tuple[str, str]] = {
     "abmil": ("wsi_ai.models.abmil:ABMIL", "wsi_ai.models.abmil:ABMILConfig"),
+    "dual_path_abmil": ("wsi_ai.models.dual_path:DualPathABMIL", "wsi_ai.models.dual_path:DualPathABMILConfig"),
 }
 
 
