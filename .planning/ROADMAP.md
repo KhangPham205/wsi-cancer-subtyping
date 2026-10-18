@@ -447,7 +447,7 @@ estimates; the test set stays locked until Phase 16)
 
   4. The site-effect sensitivity analysis (institution-grouped vs patient-grouped CV for V0/V4) is
      reported.
-**Plans**: 5/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 6/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-8 — the most-cited identities are kept: 09-01 = the `dual_path_abmil` model; 09-02 = the single
 `INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 bump + the D-44 fixture, merged only after the whole multi-encoder inference
 path; 09-03 = registered V1–V5, deployed V4 and `refit/frozen_set.json`. 09-23..09-26 and 09-03 are real-data plans
@@ -460,7 +460,7 @@ Plans (wave in brackets):
 - [x] 09-12-PLAN.md [1] — Phase 7 CLIs accept nested `variants/<V>` runs; `analyze_cv --skip-probes`; two-encoder probe features from the coverage registry (FUS-03, FUS-04)
 - [x] 09-13-PLAN.md [1] — `freeze_cv_split.py --grouping patient --purpose sensitivity` through `build_frozen_split` (XR-02) (FUS-05)
 - [x] 09-14-PLAN.md [1] — promote the run_cv unit-loop helpers into `cv_common` (FUS-03)
-- [ ] 09-04-PLAN.md [2] — torch-free dual-path contract validation, factory round-trip, cross-branch tests (FUS-01)
+- [x] 09-04-PLAN.md [2] — torch-free dual-path contract validation, factory round-trip, cross-branch tests (FUS-01)
 - [ ] 09-05-PLAN.md [2] — "signal only in branch 2" and LayerNorm-invariance learning tests (FUS-01)
 - [ ] 09-06-PLAN.md [2] — attention.h5 1.1 / result.json 1.1 keys on the single-part path, torch-free reader + verifier, `verify_inference.py` (FUS-02)
 - [ ] 09-15-PLAN.md [2] — split-role pre-registration and site-baseline keyword for the patient-grouped sensitivity runs (FUS-05)
@@ -835,7 +835,7 @@ Plans:
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
-| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 5/28 | In Progress|  |
+| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 6/28 | In Progress|  |
 | 10. Explainability & screening output UI | v1.0 | 0/32 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
