@@ -389,3 +389,83 @@ def test_html_end_to_end_offsets() -> None:
     for block in doc.blocks:
         assert doc.full_text[block.char_start : block.char_end] == block.text
     assert doc.full_text == "\n\n".join(block.text for block in doc.blocks)
+
+
+# ------------------------------------------------------------------ Task 2: HTML profiles, drops, tables (RED)
+
+
+def test_html_profile_drops_figures_refs_nav() -> None:
+    parsed = html_mod.parse_html(_page_bytes(), _html_entry())
+    for key in ("figure", "image", "caption", "navigation", "reference_list"):
+        assert parsed.dropped.get(key, 0) >= 1, (key, parsed.dropped)
+    text = "\n\n".join(block.text for block in parsed.blocks)
+    assert "Figure 1" not in text
+    assert "Enlarge" not in text
+    assert "Synthetic Author A" not in text
+    assert "On this page" not in text
+
+
+def test_html_table_rows_header_value() -> None:
+    parsed = html_mod.parse_html(_page_bytes(), _html_entry())
+    tables = [block for block in parsed.blocks if block.block_type == "table"]
+    assert len(tables) == 2
+    first_rows = tables[0].text.split("\n")
+    second_rows = tables[1].text.split("\n")
+    assert len(first_rows) == 12
+    assert len(second_rows) == 3
+    assert first_rows[0] == "Feature: Band 01; Finding: finding 01"
+    assert "Feature: Band 13; Finding: finding 13" in second_rows
+    assert all(row.startswith("Feature:") for row in first_rows + second_rows)
+    assert "Table 1" not in "\n\n".join(block.text for block in parsed.blocks)
+
+
+def test_html_main_selector_override_and_drop_selectors() -> None:
+    raw = (
+        b"<html><body>"
+        b'<div class="content"><h2>Kept</h2><p>Kept body.</p>'
+        b'<div class="ad">Ad body.</div></div>'
+        b"<p>Outside body.</p>"
+        b"</body></html>"
+    )
+    entry = SourceEntry(
+        source_id="synthetic_html_override",
+        status="proposed",
+        format="html",
+        acquisition="repo",
+        licence=Licence(id="MIT"),
+        default_applicable_labels=LABELS,
+        sections=(SectionRule(path=("Kept",), topic="overview"),),
+        html=HtmlOptions(
+            profile="generic",
+            main_selector="div.content",
+            drop_selectors=(".ad",),
+        ),
+    )
+    parsed = html_mod.parse_html(raw, entry)
+    text = "\n\n".join(block.text for block in parsed.blocks)
+    assert "Kept body." in text
+    assert "Ad body." not in text
+    assert "Outside body." not in text
+
+
+@pytest.mark.parametrize(
+    ("profile", "body"),
+    [
+        ("cancer_gov", "<main><h2>Signs</h2><p>Cancer body.</p></main>"),
+        ("cdc_gov", "<main><h2>Signs</h2><p>CDC body.</p></main>"),
+        ("nhs_uk", "<main><h2>Signs</h2><p>NHS body.</p></main>"),
+        (
+            "ncbi_bookshelf",
+            '<div class="document"><h2>Chapter</h2><p>Bookshelf body.</p></div>',
+        ),
+        ("generic", "<article><h2>Note</h2><p>Generic body.</p></article>"),
+    ],
+)
+def test_html_profiles_parametrised(profile: str, body: str) -> None:
+    raw = f"<html><body>{body}</body></html>".encode("utf-8")
+    entry = _html_entry(profile=profile)
+    parsed = html_mod.parse_html(raw, entry)
+    headings = [block for block in parsed.blocks if block.block_type == "heading"]
+    assert len(headings) == 1
+    assert headings[0].section_path == (headings[0].text,)
+    assert any(block.block_type == "paragraph" for block in parsed.blocks)
