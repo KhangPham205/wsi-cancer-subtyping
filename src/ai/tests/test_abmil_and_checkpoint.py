@@ -118,6 +118,17 @@ class TestABMIL:
         with pytest.raises(ValueError):
             ABMILConfig(in_dim=8, num_classes=1)
 
+    def test_abmil_state_dict_keys_unchanged(self):
+        """The instance-encoder hook must not rename V0 weights (registered checkpoints, Phase 16 binding)."""
+        keys = set(ABMIL(CFG).state_dict())
+        assert keys == {
+            "instance_encoder.0.weight", "instance_encoder.0.bias",
+            "attention_v.weight", "attention_v.bias",
+            "attention_u.weight", "attention_u.bias",
+            "attention_w.weight", "attention_w.bias",
+            "classifier.weight", "classifier.bias",
+        }
+
 
 # --------------------------------------------------------------------------- checkpoint
 class TestCheckpoint:
