@@ -15,6 +15,13 @@ Pipeline
 * :func:`alias_key` folds, then joins hyphen/space variants of short numbered
   markers (``TTF-1 = TTF 1 = TTF1``) without merging distinct markers
   (``p40 ≠ p400``, ``EGFR/ALK/ROS1`` stays three names).
+* :func:`stripped_alias_key` / :func:`alias_keys` add a diacritic-free key for
+  multi-syllable Vietnamese aliases (the D-08 collision category c).
+
+Vietnamese tone placement: :func:`canonical_vi_tones` rewrites the old style
+(``hoá``, ``thuỷ``, ``khoẻ``) to the new style (``hóa``, ``thủy``, ``khỏe``).
+This is the same direction as Phase 12 D-10 and Phase 13 D-32; the three must
+never disagree, or a query and an alias stop matching.
 
 Design notes
 ------------
@@ -27,6 +34,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import NamedTuple
 
 TEXTNORM_VERSION = "textnorm-1.0.0"
 
@@ -179,3 +187,46 @@ def alias_key(s: str) -> str:
         else:
             joined.append(token)
     return " ".join(joined)
+
+
+# --------------------------------------------------------------------------- VI stripped keys
+def strip_vi_diacritics(s: str) -> str:
+    """NFD, drop combining marks (category Mn), ``đ → d``, ``Đ → D``, NFC (``Đường`` → ``Duong``)."""
+    decomposed = unicodedata.normalize("NFD", s)
+    bare = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return unicodedata.normalize("NFC", bare.replace("đ", "d").replace("Đ", "D"))
+
+
+def syllable_count(s: str) -> int:
+    """Number of space-separated tokens of :func:`clean_text` that contain a letter."""
+    return sum(1 for token in clean_text(s).split(" ") if any(ch.isalpha() for ch in token))
+
+
+def stripped_alias_key(s: str) -> str | None:
+    """``strip_vi_diacritics(alias_key(s))`` for an input of ≥ 2 syllables, else None.
+
+    A single stripped syllable is too ambiguous to key on (``hóa``, ``hòa`` and ``họa`` all
+    strip to ``hoa``), so it never takes part in the D-08 collision check.
+    """
+    if syllable_count(s) < 2:
+        return None
+    return strip_vi_diacritics(alias_key(s))
+
+
+class AliasKeys(NamedTuple):
+    """The keys of one alias: ``exact`` always, ``stripped`` only for Vietnamese."""
+
+    exact: str
+    stripped: str | None
+
+
+#: The alias languages; anything else is a caller bug and raises (a typo such as ``"VI"`` must
+#: not silently drop the stripped key from the collision check).
+ALIAS_LANGUAGES = ("en", "vi")
+
+
+def alias_keys(s: str, lang: str) -> AliasKeys:
+    """``AliasKeys(alias_key(s), stripped_alias_key(s) if lang == "vi" else None)``."""
+    if lang not in ALIAS_LANGUAGES:
+        raise ValueError(f"unknown alias language {lang!r}; expected one of {ALIAS_LANGUAGES}")
+    return AliasKeys(exact=alias_key(s), stripped=stripped_alias_key(s) if lang == "vi" else None)
