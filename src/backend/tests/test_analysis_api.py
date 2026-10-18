@@ -259,11 +259,11 @@ def write_trained_model_dir(models_dir: Path, *, model_id: str = TRAINED_MODEL_I
             bias={"site_probe": {"auc": 0.7}, "scanner_probe": {"auc": 0.6}, "confounder_baselines": {},
                   "flags": []},
             cv_manifest={"run_id": _CARD_CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False},
-                         "test_access_count": 0},
+                         "test_access_count": 0, "honesty_level": "TRAINED-ON-REAL"},
             refit_manifest={"run_id": "20260905T000000Z_refit-v0_89abcdef",
                             "git": {"commit": "1234567", "dirty": False}, "software": {"python": "3.12.0"},
                             "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
-                            "variant": "V0", "test_access_count": 0},
+                            "variant": "V0", "test_access_count": 0, "honesty_level": "TRAINED-ON-REAL"},
             task=_card_task(), contract_sha256="b" * 64,
         )
         (directory / "model_card.json").write_text(json.dumps(card))

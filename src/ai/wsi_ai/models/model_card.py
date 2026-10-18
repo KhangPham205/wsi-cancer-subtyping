@@ -289,6 +289,19 @@ def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _run_honesty_levels(cv_manifest: Mapping[str, Any], refit_manifest: Mapping[str, Any]) -> dict[str, str | None]:
+    """The honesty level each run manifest records (``None`` when it records none), as ``{cv, refit}`` (CR-01)."""
+    levels: dict[str, str | None] = {}
+    for name, manifest in (("cv", cv_manifest), ("refit", refit_manifest)):
+        level = _mapping(manifest).get("honesty_level")
+        levels[name] = level if isinstance(level, str) else None
+    return levels
+
+
+def _runs_are_trained(levels: Mapping[str, Any]) -> bool:
+    return levels.get("cv") == HONESTY_TRAINED and levels.get("refit") == HONESTY_TRAINED
+
+
 def _test_access_problems(manifests: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Why a run manifest cannot back a "not yet evaluated" card (CR-01, D-03(f)); empty = no access recorded."""
     problems: list[str] = []
@@ -427,6 +440,11 @@ def build_model_card(
     if temperature_block.get("transfer_note") is not None:
         card_calibration["transfer_note"] = temperature_block["transfer_note"]
     card_calibration["note"] = " ".join(part for part in (card_calibration.get("note"), BRIER_NOTE) if part)
+    # 07-REVIEW CR-01: the card is only TRAINED-ON-REAL when both runs were; a run that records no level counts as not.
+    run_levels = _run_honesty_levels(cv_manifest, refit_manifest)
+    honesty, honesty_note = (
+        (HONESTY_TRAINED, HONESTY_NOTE) if _runs_are_trained(run_levels) else (HONESTY_SYNTHETIC, SYNTHETIC_HONESTY_NOTE)
+    )
     lr_selection = _mapping(cv.get("lr_selection"))
     git = _mapping(refit_manifest.get("git"))
     v11 = ablation is not None or deployment is not None or _is_dual_path(contract)
@@ -474,8 +492,8 @@ def build_model_card(
         "confidence_bands": None,
         "bias_checks": copy.deepcopy(dict(bias)),
         "shortcut_review": {"triggered": True, "note": shortcut_note} if shortcut_note else None,
-        "honesty_level": HONESTY_TRAINED,
-        "honesty_note": HONESTY_NOTE,
+        "honesty_level": honesty,
+        "honesty_note": honesty_note,
         "limitations": _limitations(contract, encoders),
         "provenance": {
             "git_commit": git.get("commit"),
@@ -486,6 +504,7 @@ def build_model_card(
             "refit_run_id": refit_manifest.get("run_id"),
             "task_config_sha256": _mapping(refit_manifest.get("config")).get("sha256"),
             "run_manifest_sha256": _manifest_sha256(refit_manifest),
+            "run_honesty_levels": run_levels,
         },
     }
     if v11:
@@ -551,13 +570,24 @@ def validate_model_card(card: Any, *, contract: CheckpointContract | None = None
     honesty = card.get("honesty_level")
     if honesty not in _VALID_HONESTY:
         errors.append(f"honesty_level must be one of {list(_VALID_HONESTY)}.")
+    run_levels, run_level_errors = _recorded_run_levels(card)
+    errors.extend(run_level_errors)
+    if honesty == HONESTY_TRAINED and run_levels is not None and not _runs_are_trained(run_levels):
+        errors.append(
+            f"honesty_level {HONESTY_TRAINED} requires provenance.run_honesty_levels to record {HONESTY_TRAINED} "
+            "for both the cv and the refit run (07-REVIEW CR-01)."
+        )
+    if honesty == HONESTY_TRAINED and run_levels is None and schema == MODEL_CARD_SCHEMA_1_1:
+        errors.append(f"a {MODEL_CARD_SCHEMA_1_1} {HONESTY_TRAINED} card requires provenance.run_honesty_levels.")
     if contract is not None:
         if contract.is_synthetic and honesty != HONESTY_SYNTHETIC:
             errors.append(f"a synthetic checkpoint requires honesty_level {HONESTY_SYNTHETIC}.")
-        if not contract.is_synthetic and honesty == HONESTY_SYNTHETIC:
-            errors.append("a trained checkpoint cannot carry a SYNTHETIC-TESTED card.")
-    trained = honesty == HONESTY_TRAINED
-    if trained:
+        # A trained-provenance checkpoint may carry a synthetic card only when its recorded runs are not trained;
+        # a card that records no runs (a Phase 7 V0 card) keeps the blanket refusal.
+        runs_synthetic = run_levels is not None and not _runs_are_trained(run_levels)
+        if not contract.is_synthetic and honesty == HONESTY_SYNTHETIC and not runs_synthetic:
+            errors.append("a trained checkpoint cannot carry a SYNTHETIC-TESTED card unless its recorded runs are synthetic.")
+    if honesty == HONESTY_TRAINED or (contract is not None and not contract.is_synthetic):
         errors.extend(_trained_requirements(card, contract))
 
     model = _mapping(card.get("model"))
@@ -584,6 +614,18 @@ def validate_model_card(card: Any, *, contract: CheckpointContract | None = None
     if not (isinstance(limitations, list) and limitations and all(isinstance(x, str) for x in limitations)):
         errors.append("limitations must be a non-empty list of strings.")
     return errors
+
+
+def _recorded_run_levels(card: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    """``(levels, errors)`` of ``provenance.run_honesty_levels``; ``levels`` is ``None`` when the card records none."""
+    raw = _mapping(card.get("provenance")).get("run_honesty_levels")
+    if raw is None:
+        return None, []
+    if not isinstance(raw, dict) or set(raw) != {"cv", "refit"} or not all(
+        value is None or value in _VALID_HONESTY for value in raw.values()
+    ):
+        return None, [f"provenance.run_honesty_levels must map cv and refit to one of {list(_VALID_HONESTY)} or null."]
+    return raw, []
 
 
 def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
