@@ -22,6 +22,7 @@ from wsi_ai.models.checkpoint import (
     save_checkpoint,
     software_versions,
 )
+from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig
 from wsi_ai.models.model_registry import (
     MODEL_UNAVAILABLE_MESSAGE,
     ModelNotFoundError,
@@ -274,3 +275,72 @@ class TestRegistry:
     def test_read_contract_requires_file(self, tmp_path):
         with pytest.raises(CheckpointError):
             read_contract(tmp_path)
+
+
+# --------------------------------------------------------------------------- dual-path contract (Phase 9, FUS-01)
+DUAL_CFG = DualPathABMILConfig(
+    in_dim=32, num_classes=3, hidden_dim=16, attention_dim=8, branch_dims=(16, 16), align_dim=8
+)
+
+
+def dual_encoder_entry(role: str, suffix: str) -> dict:
+    return {
+        "role": role,
+        "encoder_id": f"enc_{suffix}",
+        "encoder_version": "0.0.1",
+        "encoder_weights_sha256": f"synthetic-weights-{suffix}",
+        "preprocessing_fingerprint": f"fp-{suffix}",
+        "embedding_dim": 16,
+        "license": None,
+    }
+
+
+def make_dual_contract(**kw) -> CheckpointContract:
+    """A V4 (concat + channel attention) dual-path contract: cnn then transformer, 16 + 16 = 32."""
+    encoders = kw.pop("encoders", [dual_encoder_entry("cnn", "cnn"), dual_encoder_entry("transformer", "tr")])
+    legacy = kw.pop(
+        "encoder",
+        {k: encoders[0][k] for k in ("encoder_id", "encoder_version", "encoder_weights_sha256",
+                                       "preprocessing_fingerprint")},
+    )
+    base = {
+        "architecture": "dual_path_abmil",
+        "model_config": DUAL_CFG.to_dict(),
+        "embedding_dim": 32,
+        "encoders": encoders,
+        "encoder": legacy,
+        "format_version": "1.1",
+    }
+    base.update(kw)
+    return make_contract(**base)
+
+
+class TestDualPathContract:
+    def test_dual_path_contract_validates(self):
+        contract = make_dual_contract()
+        assert contract.validate() == []
+        summary = contract.summary()
+        assert summary["fusion"] == "concat_channel_attention"
+        assert summary["encoder_ids"] == ["enc_cnn", "enc_tr"]
+        assert summary["architecture"] == "dual_path_abmil"
+
+    def test_abmil_summary_fusion_is_none_and_keeps_existing_keys(self):
+        summary = make_contract().summary()
+        assert summary["fusion"] is None
+        for key in ("model_id", "model_version", "format_version", "architecture", "task_id", "task_name",
+                    "class_names", "num_classes", "embedding_dim", "encoder_id", "encoder_version",
+                    "encoder_ids", "calibrated", "patch_extraction", "provenance", "selection_metric",
+                    "created_at"):
+            assert key in summary
+
+    def test_dual_path_checkpoint_roundtrip_via_factory(self, tmp_path):
+        torch.manual_seed(7)
+        model = DualPathABMIL(DUAL_CFG).eval()
+        save_checkpoint(tmp_path / "m", make_dual_contract(), model)
+        contract, loaded = load_checkpoint(tmp_path / "m", allow_synthetic=True)
+        assert isinstance(loaded, DualPathABMIL)
+        assert [e["role"] for e in contract.encoders] == ["cnn", "transformer"]
+        assert not loaded.training
+        bag = torch.randn(25, 32)
+        with torch.no_grad():
+            assert torch.allclose(model(bag).logits, loaded(bag).logits, atol=1e-6)
