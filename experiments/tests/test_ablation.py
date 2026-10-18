@@ -1,5 +1,6 @@
 """The Table-5 ablation CLI of Phase 9: config, materialisation, preflight and dry-run plan (09-18), then the cv stage,
-``--estimate`` and ``--resume`` (09-19).
+``--estimate`` and ``--resume`` (09-19), ``--stage analyze`` and ``stats_compare`` (09-20) and ``--stage sensitivity`` with
+its descriptive ``site_effect.json`` (09-21).
 
 The synthetic cohort is the three-encoder sited world of ``site_cohort_fixtures.run_ablation_world``: 36 development
 patients over 6 sites (+ 2 held-out sites), three synthetic caches per slide (resnet 12-d, ConvNeXtV2 8-d, Swin 8-d) on one
@@ -1681,3 +1682,114 @@ def test_analyze_stage_refuses_missing_resume_and_incomplete_runs(world, capsys)
         code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "analyze", *extra], capsys)
         assert code == 2 and not out.strip() and stderr_json(err)["error"] in ("config_invalid", "run_dir_outside_runs"), extra
     assert not [p for p in world.tmp.iterdir() if "_ablation_" in p.name]
+
+
+# ============================================================== --stage sensitivity and site_effect.json (09-21)
+SENS_LABEL = "descriptive sensitivity analysis; partitions differ; no paired test"
+SENS_ARGS = ["--device", "cpu", "--n-boot", "100", "--probe-permutations", "10"]
+
+
+def sens_copy(analyzed_run, name: str) -> Path:
+    """A private copy of the analysed cv run (a direct child of the runs dir) a sensitivity test may train into."""
+    target = analyzed_run.tmp / name
+    shutil.copytree(analyzed_run.run_dir, target)
+    return target
+
+
+@pytest.fixture(scope="module")
+def sensitivity_stage_run(analyzed_run):
+    """ONE full ``--stage sensitivity`` run (V0 + V4 x 6 units, CPU) on a copy of the analysed run, shared read-only."""
+    tmp = analyzed_run.tmp
+    run_dir = sens_copy(analyzed_run, "sensitivity_run")
+    with pytest.MonkeyPatch.context() as mp:
+        point_env(mp, tmp)
+        spy = UnitSpy(run_ablation.run_cv_unit)
+        mp.setattr(run_ablation, "run_cv_unit", spy)
+        code, out, err = run_quiet([
+            "--config", analyzed_run.world.ablation_cfg_path, "--stage", "sensitivity", "--resume", run_dir.name, *SENS_ARGS,
+        ])
+    return SimpleNamespace(world=analyzed_run.world, tmp=tmp, code=code, out=out, err=err, run_dir=run_dir, spy=spy)
+
+
+@pytest.fixture
+def sens_run(sensitivity_stage_run, monkeypatch):
+    point_env(monkeypatch, sensitivity_stage_run.tmp)
+    return sensitivity_stage_run
+
+
+def test_sensitivity_site_effect_written(sens_run):
+    """Tracer: --stage sensitivity trains V0 and V4 on the patient-grouped split, analyses both and writes site_effect.json."""
+    run = sens_run
+    assert run.code == 0, run.err[-3000:]
+    summary = json.loads(run.out)  # stdout is ONE json object
+    assert summary["stage"] == "sensitivity" and summary["device"] == "cpu" and summary["honesty_level"] == "SYNTHETIC-TESTED"
+    assert (summary["n_units"], summary["n_completed"], summary["n_failed"], summary["n_resumed_skipped"]) == (12, 12, 0, 0)
+    assert summary["test_ids_absent"] is True and set(summary["variants"]) == {"V0", "V4"}
+    assert len(run.spy.specs) == 12  # every unit went through the shared run_cv_unit, once
+
+    primary_sha, patient_sha = sha(run.world.out), sha(run.world.patient_out)
+    for variant in ("V0", "V4"):
+        directory = run.run_dir / "sensitivity" / variant
+        manifest = read_json(directory / "run_manifest.json")
+        assert manifest["kind"] == "cv_v0" and manifest["status"] == "completed" and manifest["variant"] == variant
+        assert manifest["units"]["total"] == 6 and len(manifest["units"]["completed"]) == 6 and not manifest["units"]["failed"]
+        assert manifest["test_ids_absent"] is True and manifest["test_access_count"] == 0
+        assert manifest["inputs"]["cv_split"]["sha256"] == patient_sha and manifest["ablation"]["scheme"] == "sensitivity"
+        assert manifest["config"]["sha256"] == sha(directory / "config.yaml")
+        config = yaml.safe_load((directory / "config.yaml").read_text(encoding="utf-8"))
+        assert config["cv"] == {
+            "split_file": config["cv"]["split_file"], "split_sha256": patient_sha, "role": "sensitivity",
+            "primary_split_sha256": primary_sha,
+        }
+        assert config["model_id_prefix"] == f"tcga_nsclc_ablation_sens_{variant.lower()}" and "refit_model_id" not in config
+        assert len(list((directory / "cv").glob("fold_*_rep_*/report.json"))) == 6
+        # analysed through the Phase 7 path: the site baseline is reported (not refused) and V0/V4 carry the probes
+        assert (directory / "cv" / "summary.json").is_file() and (directory / "bias" / "confounder_baselines.json").is_file()
+        assert (directory / "bias" / "site_probe.json").is_file() and (directory / "bias" / "scanner_probe.json").is_file()
+    assert not (run.run_dir / "sensitivity" / "V1").exists()
+
+    doc = read_json(run.run_dir / "sensitivity" / "site_effect.json")
+    assert doc["schema"] == "site-effect/1.0" and doc["label"] == SENS_LABEL
+    assert doc["split_sha256s"] == {"site_preserved": primary_sha, "patient_grouped": patient_sha}
+    assert set(doc["variants"]) == {"V0", "V4"} and doc["overrides"] == {}
+    for variant, block in doc["variants"].items():
+        site = read_json(run.run_dir / "variants" / variant / "cv" / "summary.json")
+        patient = read_json(run.run_dir / "sensitivity" / variant / "cv" / "summary.json")
+        for scheme, source in (("site_preserved", site), ("patient_grouped", patient)):
+            effect = block[scheme]
+            assert effect["unit_auroc_mean"] == source["metrics"]["roc_auc"]["mean"]
+            assert effect["unit_auroc_sd"] == source["metrics"]["roc_auc"]["sd"]
+            assert effect["n_units"] == 6 and effect["n_repeats"] == 2
+            assert set(effect["pooled_oof"]) == {"rep_0", "rep_1"}
+            for key, pooled in effect["pooled_oof"].items():
+                assert pooled["auroc"] == source["pooled_oof"][key]["roc_auc"]["value"]
+                assert pooled["ci95"] == source["pooled_oof"][key]["roc_auc"]["ci95"] and len(pooled["ci95"]) == 2
+            assert effect["bootstrap"] == {
+                "cluster_key": "patient_key", "stratified_by_label": True, "method": "percentile", "n_boot": 100, "seed": 1337,
+            }
+        want = block["patient_grouped"]["unit_auroc_mean"] - block["site_preserved"]["unit_auroc_mean"]
+        assert block["gap"]["unit_mean"] == pytest.approx(want, abs=1e-12)
+        assert set(block["gap"]["pooled"]) == {"rep_0", "rep_1"}
+        for key, gap in block["gap"]["pooled"].items():
+            assert gap == pytest.approx(
+                block["patient_grouped"]["pooled_oof"][key]["auroc"] - block["site_preserved"]["pooled_oof"][key]["auroc"], abs=1e-12
+            )
+        assert block["interpretation_code"] == run_ablation.classify_gap(block["gap"]["unit_mean"])
+    assert summary["site_effect"] == {
+        v: {"gap_unit_mean": b["gap"]["unit_mean"], "interpretation_code": b["interpretation_code"]}
+        for v, b in doc["variants"].items()
+    }
+
+    # the descriptive file has no test statistic anywhere
+    assert "p_value" not in json.dumps(doc) and "p_holm" not in json.dumps(doc) and "p-value" not in json.dumps(doc)
+
+    # the shared lock: both splits resolve to ONE key, read at 0 before and after, never created
+    top = read_json(run.run_dir / "run_manifest.json")
+    block = top["sensitivity"]
+    assert block["status"] == "completed" and block["test_lock"]["access_count_before"] == 0 == block["test_lock"]["access_count_after"]
+    assert block["test_lock"]["test_set_sha256"] == top["test_lock"]["test_set_sha256"]
+    assert block["test_lock"]["lock_file_rel"] == top["test_lock"]["lock_file_rel"]
+    assert top["status"] == "completed" and top["analysis"]["stage"] == "analyze"  # the cv-stage record is untouched
+    assert top["test_ids_absent"] is True and top["variants"] and top["overrides"] == {"device": "cpu"}
+    assert block["site_effect"]["file"] == "sensitivity/site_effect.json"
+    assert not list(eval_locks_dir().rglob("*.json"))

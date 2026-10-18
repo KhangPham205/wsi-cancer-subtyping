@@ -2,9 +2,9 @@
 
 This module holds the config loader, the per-variant materialisation onto the Phase 7 loaders, the D-02 preflight
 checklist with the shared exit and reason codes, the dry-run unit plan and (09-19) the ``--stage cv`` unit loop, the
-``--estimate`` budget measurement and ``--resume``, and (09-20) the ``--stage analyze`` per-variant analysis. Every real
-stage runs the preflight first; the remaining stages (``sensitivity``, ``refit``, ``freeze``, ``all``) are added by plans
-09-21..09-22 and exit 2 until then.
+``--estimate`` budget measurement and ``--resume``, (09-20) the ``--stage analyze`` per-variant analysis and (09-21) the
+``--stage sensitivity`` patient-grouped FUS-05 stage. Every real stage runs the preflight first; the remaining stages
+(``refit``, ``freeze``, ``all``) are added by plan 09-22 and exit 2 until then.
 The preflight and the dry-run never train, open CUDA or read a held-out slide; ``--estimate`` and ``--stage cv`` train
 through the one shared runner (:func:`wsi_ai.training.runner.run_cv_unit`, never a second loop) and read dev slides only.
 
@@ -60,6 +60,15 @@ reads them back.
 ``variants/<V>`` (probes only for the protocol's ``baseline_variant`` and ``deployed_variant``, ``--skip-probes`` for the
 rest), writes ``stats/v0_reproducibility.json`` (the re-run V0 against the Phase 7 reference run per (repeat, fold) unit;
 a flag, not a gate) and then calls ``stats_compare`` (``stats/comparisons.json``, ``stats/table5.json``, ``REPORT.md``).
+
+``--stage sensitivity --resume <RUN>`` (D-39, D-40, 09-21; FUS-05) needs an analysed ``--stage cv`` run. It trains the
+protocol's ``cv.sensitivity.variants`` (V0 and V4) on the patient-grouped split with the identical recipe through the SAME
+unit loop as ``--stage cv`` (:func:`_run_units`, ``scheme="sensitivity"``: one GPU session per invocation, the same lease rule, the
+same resume and manifests) into ``sensitivity/<V>/`` (the layout of ``variants/<V>``; the run-level ``sensitivity_repeats``
+override of D-40 limits it to repeat 0), analyses each of them through the Phase 7 ``analyze_cv`` path and writes the
+descriptive ``sensitivity/site_effect.json`` (:func:`write_site_effect`): per variant and scheme the unit AUROC mean and SD and
+the pooled-OOF AUROC per repeat with patient-cluster bootstrap CIs, the gap patient-grouped minus site-preserved and an
+interpretation code. The two partitions differ, so it is a descriptive comparison: no paired test, no p-value.
 """
 
 from __future__ import annotations
@@ -71,6 +80,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import sys
@@ -168,6 +178,14 @@ DUAL_PATH_KEYS = ("input_norm", "align_dim", "align_activation", "align_dropout"
 VARIANT_KEYS = frozenset({"source", "table_row", "architecture", "branches", "fusion", "refit_model_id", "enabled"})
 SENSITIVITY_VARIANTS_KEY = "variants"
 SCHEMES = ("primary", "sensitivity")
+SCHEME_DIRS = {"primary": "variants", "sensitivity": "sensitivity"}  # run-directory child holding each scheme's variants
+SITE_EFFECT_SCHEMA = "site-effect/1.0"
+SITE_EFFECT_FILE = "site_effect.json"  # below sensitivity/
+SITE_EFFECT_LABEL = "descriptive sensitivity analysis; partitions differ; no paired test"
+SITE_EFFECT_THRESHOLD = 0.02  # |gap| up to this is "no_material_gap" (D-39); the 1e-12 float guard is _FLAG_EPS
+SITE_EFFECT_CODES = (
+    "no_material_gap", "patient_grouped_higher", "patient_grouped_lower", "undefined",
+)
 _REQUIRED_TOP_KEYS = (
     "task_config", "data_dir", "processed_dir", "output_dir", "encoder_weights_dir", "training_defaults",
     "cohort_extractions", "cv", "eval_protocol", "eval_protocol_sha256", "shared_hparams", "shared_hparams_sha256",
@@ -919,16 +937,20 @@ def preflight(abl_cfg: dict[str, Any], cfg_path: Path | str, *, stage: str | Non
 
 # --------------------------------------------------------------------------- unit plan (D-29)
 def unit_plan(
-    abl_cfg: dict[str, Any], inputs: cv_common.CVInputs, variants: list[str], *, scheme: str = "primary"
+    abl_cfg: dict[str, Any], inputs: cv_common.CVInputs, variants: list[str], *, scheme: str = "primary",
+    repeats: int | None = None,
 ) -> list[dict[str, Any]]:
     """The CV units of ``variants`` in repeat -> fold -> variant order (D-29): a partial run still yields paired units.
 
     Every variant of one ``(repeat, fold)`` carries the same seed ``base + 100 * repeat + fold`` (read from the split and
-    asserted, D-28) and the same slide lists, so only the model differs. Nothing is trained or written.
+    asserted, D-28) and the same slide lists, so only the model differs. ``repeats`` (the D-40 ``sensitivity_repeats``
+    override) keeps only the units of the first ``repeats`` repeats. Nothing is trained or written.
     """
     base = inputs.split.config.seed
     units: list[dict[str, Any]] = []
     for fold in inputs.split.folds:
+        if repeats is not None and fold.repeat >= repeats:
+            continue
         want = unit_seed(fold.repeat, fold.fold, base=base)
         if fold.unit_seed != want:
             raise _fail(EXIT_INTEGRITY, "split_config_mismatch", "A fold's unit seed differs from seed + 100 * repeat + fold.")
@@ -1079,10 +1101,11 @@ class _VariantRun:
     specs_by_key: dict[tuple[int, int], Any]
     unit_sha: str  # the config sha ``unit_complete`` compares; only an imported V0 differs from inputs.config_sha256
     imported: set[tuple[int, int]] = dataclasses.field(default_factory=set)
+    scheme: str = "primary"
 
-    @property
-    def directory_name(self) -> str:
-        return self.variant
+    def directory(self, run_dir: Path) -> Path:
+        """``<run>/variants/<V>`` (primary) or ``<run>/sensitivity/<V>`` (the patient-grouped scheme)."""
+        return run_dir / SCHEME_DIRS[self.scheme] / self.variant
 
 
 def _with_device(ctx: Any, device: str) -> Any:
@@ -1099,17 +1122,27 @@ def _assert_equal_training_blocks(blocks: dict[str, Any]) -> None:
 
 def _build_variants(
     abl_cfg: dict[str, Any], cfg_path: Path, pf: SimpleNamespace, *, device: str, variants: list[str], run_dir: Path,
-    run_id: str, lr: float,
+    run_id: str, lr: float, scheme: str = "primary", repeats: int | None = None,
 ) -> tuple[Any, dict[str, _VariantRun]]:
     """``(base context, {variant: _VariantRun})`` of ``variants`` (D-25): the base context comes from V0's inputs, every
     variant replaces only its branch set, overrides and the ``variant`` / ``ablation`` / ``config_sha256`` cfg keys.
 
-    ``branch_dims`` come from the pinned caches (``runner.selector_dims``), never from a config. Nothing trains here.
+    ``scheme`` ``sensitivity`` builds the patient-grouped contexts (the inputs are ``pf.sensitivity``, the variants live under
+    ``sensitivity/<V>``, ``repeats`` keeps the first repeats only) from the very same recipe: the D-30 byte-equality of the
+    ``training`` blocks is asserted over the primary AND the sensitivity configs. ``branch_dims`` come from the pinned
+    caches (``runner.selector_dims``), never from a config. Nothing trains here.
     """
-    base_inputs = pf.inputs
+    base_inputs = pf.inputs if scheme == "primary" else pf.sensitivity
     base = cv_common.build_cv_context(base_inputs, base_inputs.cfg, learning_rate=lr)
-    cfgs = {v: materialise_variant_config(abl_cfg, v, device=device) for v in enabled_variants(abl_cfg)}
-    _assert_equal_training_blocks({v: cfg["training"] for v, cfg in cfgs.items()})
+    cfgs = {v: materialise_variant_config(abl_cfg, v, device=device, scheme=scheme) for v in (
+        enabled_variants(abl_cfg) if scheme == "primary" else sensitivity_variants(abl_cfg)
+    )}
+    blocks = {v: cfg["training"] for v, cfg in cfgs.items()}
+    if scheme != "primary":
+        blocks.update({
+            f"primary:{v}": materialise_variant_config(abl_cfg, v, device=device)["training"] for v in cfgs
+        })
+    _assert_equal_training_blocks(blocks)
     sid0 = base_inputs.dev_ids[0]
     deployed = pf.protocol["deployed_variant"]
     built: dict[str, _VariantRun] = {}
@@ -1146,12 +1179,12 @@ def _build_variants(
             cfg_updates={"variant": variant, "config_sha256": inputs.config_sha256, "ablation": ablation},
         )
         specs = cv_common.unit_specs(
-            inputs.split, repeats=None, folds=None, lr=lr, prefix=cfg["model_id_prefix"],
-            base_dir=run_dir / "variants" / variant / "cv", variant=variant,
+            inputs.split, repeats=None if repeats is None else range(repeats), folds=None, lr=lr,
+            prefix=cfg["model_id_prefix"], base_dir=run_dir / SCHEME_DIRS[scheme] / variant / "cv", variant=variant,
         )
         built[variant] = _VariantRun(
             variant=variant, cfg=cfg, inputs=inputs, ctx=ctx, specs=specs,
-            specs_by_key={(s.repeat, s.fold): s for s in specs}, unit_sha=inputs.config_sha256,
+            specs_by_key={(s.repeat, s.fold): s for s in specs}, unit_sha=inputs.config_sha256, scheme=scheme,
         )
     return base, built
 
@@ -1206,20 +1239,21 @@ def _check_pins(vr: _VariantRun) -> None:
 
 
 def _write_variant_files(run_dir: Path, vruns: dict[str, _VariantRun], protocol_bytes: bytes) -> None:
-    """``variants/<V>/config.yaml`` (the materialised bytes) and the protocol copy; then D-30 on the written files."""
-    for variant, vr in vruns.items():
-        directory = run_dir / "variants" / variant
+    """``<V>/config.yaml`` (the materialised bytes) and the protocol copy of each variant directory; then D-30 on the
+    written files."""
+    for vr in vruns.values():
+        directory = vr.directory(run_dir)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "config.yaml").write_bytes(vr.inputs.cfg_bytes)
         (directory / "eval_protocol.yaml").write_bytes(protocol_bytes)
     _assert_equal_training_blocks({
-        v: yaml.safe_load((run_dir / "variants" / v / "config.yaml").read_bytes())["training"] for v in vruns
+        v: yaml.safe_load((vr.directory(run_dir) / "config.yaml").read_bytes())["training"] for v, vr in vruns.items()
     })
 
 
 def _train_one(vr: _VariantRun, spec: Any, ctx: Any, run_dir: Path) -> tuple[str, Any]:
     """Reset, train and persist ONE unit through ``run_cv_unit``: ``("done", result)`` or ``("diverged", error)``."""
-    cv_common.reset_unit_dir(spec, run_dir / "variants" / vr.variant / "cv")
+    cv_common.reset_unit_dir(spec, vr.directory(run_dir) / "cv")
     try:
         result = run_cv_unit(spec, ctx, log=_unit_log)
     except TrainingDivergedError as exc:  # record the unit and go on (07-16 WR-02 decision)
@@ -1400,10 +1434,147 @@ def _validate_lease(lease_cfg: tuple[str, float, str | None, float], device: str
 def _finish_checks(run_dir: Path, vruns: dict[str, _VariantRun], pf: SimpleNamespace, scanned: list[str], lock_changed: bool) -> None:
     """The run-end scans (variants first, then the whole run directory) and the lock-count verdict (exit 4)."""
     for variant in scanned:
-        cv_common.final_scan(run_dir / "variants" / variant, vruns[variant].inputs)
+        cv_common.final_scan(vruns[variant].directory(run_dir), vruns[variant].inputs)
     cv_common.final_scan(run_dir, pf.inputs)
     if lock_changed:
         cv_common.raise_lock_changed()
+
+
+# --------------------------------------------------------------------------- the unit loop of both schemes (D-28, D-29, D-30)
+@dataclasses.dataclass
+class _UnitsOutcome:
+    """What one pass of :func:`_run_units` leaves behind for its stage to write into the top-level manifest."""
+
+    vruns: dict[str, _VariantRun]
+    plan: list[dict[str, Any]]
+    track: dict[str, dict[str, list[dict[str, Any]]]]
+    variants_info: dict[str, Any]
+    lease_blk: dict[str, Any]
+    lock_blk: dict[str, Any]
+    lock_before: dict[str, Any]
+    changed: bool
+
+    @property
+    def n_failed(self) -> int:
+        return sum(len(t["failed"]) for t in self.track.values())
+
+    @property
+    def n_completed(self) -> int:
+        return sum(len(t["completed"]) for t in self.track.values())
+
+    @property
+    def n_resumed(self) -> int:
+        return sum(len(t["resumed"]) for t in self.track.values())
+
+    @property
+    def status(self) -> str:
+        return "refused_test_lock" if self.changed else ("units_failed" if self.n_failed else "completed")
+
+
+def _run_units(
+    scheme: str, abl_cfg: dict[str, Any], cfg_path: Path, pf: SimpleNamespace, run_dir: Path, *, run_id: str, device: str,
+    lease_cfg: tuple[str, float, str | None, float], lr: float, selected: list[str], known_info: dict[str, Any],
+    deviations: list[dict[str, Any]], v0_import: bool = False, fresh_copies: tuple[bytes, bytes] | None = None,
+    repeats: int | None = None,
+) -> _UnitsOutcome:
+    """The ONE unit loop of the ablation, shared by ``--stage cv`` (``scheme="primary"``, ``variants/<V>``) and ``--stage
+    sensitivity`` (``scheme="sensitivity"``, ``sensitivity/<V>``): the same recipe, contexts, lease rule, resume and manifests.
+
+    Every pre-lease check (pairing, test ids, pins, the lock count) runs first; only then is the run directory created
+    (``fresh_copies`` = the config and protocol bytes of a fresh run, ``None`` for a resumed directory), the variant files
+    written and the units trained, repeat -> fold -> variant, inside one GPU session. A diverged unit is recorded and the
+    loop goes on. ``known_info`` holds the per-variant records of earlier invocations; ``deviations`` collects the
+    ``v0_source: import`` records (primary only). ``repeats`` keeps only the first repeats (the D-40 override).
+    """
+    inputs = pf.inputs if scheme == "primary" else pf.sensitivity
+    with cv_common.runtime_errors():
+        base, vruns = _build_variants(
+            abl_cfg, cfg_path, pf, device=device, variants=selected, run_dir=run_dir, run_id=run_id, lr=lr,
+            scheme=scheme, repeats=repeats,
+        )
+    plan = unit_plan(abl_cfg, inputs, selected, scheme=scheme, repeats=repeats)
+    _check_pairing(vruns, plan, lr)
+    cv_common.check_no_test_ids([s for vr in vruns.values() for s in vr.specs], inputs)  # D-03(c): before any bag
+    for vr in vruns.values():
+        _check_pins(vr)  # exit 6 before the lease and before a run directory exists
+    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
+
+    if fresh_copies is not None:  # a resumed directory exists and its config and protocol copies were verified already
+        _create_run_dir(run_dir, *fresh_copies)
+    _write_variant_files(run_dir, vruns, inputs.protocol_bytes)
+    if v0_import and "V0" in vruns:
+        deviations += _prepare_v0_import(abl_cfg, cfg_path, pf, vruns["V0"], run_dir, lr, device)
+
+    track: dict[str, dict[str, list[dict[str, Any]]]] = {v: {"completed": [], "failed": [], "resumed": []} for v in vruns}
+    started = time.monotonic()
+    purpose = "ablation_cv" if scheme == "primary" else "ablation_sensitivity"
+    with cv_common.runtime_errors(), _open_session(base, lease_cfg, purpose) as session:
+        unit_ctxs = {v: dataclasses.replace(vr.ctx, lease=session.lease) for v, vr in vruns.items()}
+        for index, unit in enumerate(plan, 1):
+            variant = unit["variant"]
+            vr = vruns[variant]
+            spec = vr.specs_by_key[(unit["repeat"], unit["fold"])]
+            entry = {"repeat": spec.repeat, "fold": spec.fold}
+            if (spec.repeat, spec.fold) in vr.imported:
+                track[variant]["completed"].append({**entry, "source": "imported"})
+            elif cv_common.unit_complete(spec, vr.unit_sha):
+                track[variant]["resumed"].append(entry)
+                track[variant]["completed"].append(entry)
+            else:
+                outcome, detail = _train_one(vr, spec, unit_ctxs[variant], run_dir)
+                if outcome == "done":
+                    track[variant]["completed"].append(entry)
+                else:
+                    track[variant]["failed"].append({**entry, "status": "diverged", "stage": detail.stage})
+            if session.lease is not None:
+                session.lease.update_holder(progress={"done": index, "total": len(plan)})
+        lease_summary = session.summary()
+        hold_s = time.monotonic() - started
+
+    if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
+        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", "The frozen split file changed during the run.")
+    lock_after = cv_common.read_lock(inputs)
+    changed = cv_common.lock_changed(lock_before, lock_after)  # decided BEFORE a completed manifest exists (CR-01)
+    lease_blk = cv_common.lease_block(lease_summary, hold_s)
+    lock_blk = cv_common.lock_block(lock_before, lock_after)
+
+    variants_info: dict[str, Any] = dict(known_info)
+    for variant, vr in vruns.items():
+        t = track[variant]
+        done = {(u["repeat"], u["fold"]) for u in t["completed"]}
+        done_specs = [sp for sp in vr.specs if (sp.repeat, sp.fold) in done]
+        directory = vr.directory(run_dir)
+        cv_common.aggregate_oof(directory, done_specs, vr.inputs)
+        reports = [json.loads((Path(sp.unit_dir) / "report.json").read_text(encoding="utf-8")) for sp in done_specs]
+        status = "refused_test_lock" if changed else ("units_failed" if t["failed"] else "completed")
+        ablation = {"run_id": run_id, "variant": variant, "table5_row": abl_cfg["variants"][variant].get("table_row")}
+        if scheme == "sensitivity":
+            ablation["scheme"] = scheme
+        cv_common.write_cv_manifest(
+            directory, run_id=f"{run_id}__{'sens_' if scheme == 'sensitivity' else ''}{variant.lower()}",
+            inputs=vr.inputs, lease=lease_blk, lock=lock_blk,
+            units_completed=t["completed"], units_failed=t["failed"], n_units_total=len(vr.specs),
+            units_resumed=t["resumed"], reports=reports, learning_rate=lr, status=status,
+            extra={"ablation": ablation},
+        )
+        variants_info[variant] = {
+            "status": status, "n_units_total": len(vr.specs), "n_completed": len(t["completed"]),
+            "n_failed": len(t["failed"]), "n_resumed": len(t["resumed"]),
+            "n_imported": len(vr.imported),
+        }
+    return _UnitsOutcome(
+        vruns=vruns, plan=plan, track=track, variants_info=variants_info, lease_blk=lease_blk, lock_blk=lock_blk,
+        lock_before=lock_before, changed=changed,
+    )
+
+
+def _diverged_error(n_failed: int) -> CliError:
+    message = f"{n_failed} CV unit(s) diverged; the run continued and recorded them."
+    return CliError(
+        EXIT_ITEMS_FAILED, message,
+        {"error": "training_diverged", "reason": "training_diverged", "n_failed": n_failed, "message": message,
+         "exit_code": EXIT_ITEMS_FAILED},
+    )
 
 
 # --------------------------------------------------------------------------- --stage cv (D-28, D-29, D-30)
@@ -1440,111 +1611,43 @@ def run_cv_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.N
         })
     overrides = {**overrides, "device": device}
 
-    with cv_common.runtime_errors():
-        base, vruns = _build_variants(
-            abl_cfg, cfg_path, pf, device=device, variants=selected, run_dir=run_dir, run_id=run_id, lr=lr
-        )
-    plan = unit_plan(abl_cfg, inputs, selected)
-    _check_pairing(vruns, plan, lr)
-    cv_common.check_no_test_ids([s for vr in vruns.values() for s in vr.specs], inputs)  # D-03(c): before any bag
-    for vr in vruns.values():
-        _check_pins(vr)  # exit 6 before the lease and before a run directory exists
-    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
-
-    if not resuming:  # a resumed directory exists and its config and protocol copies were verified above
-        _create_run_dir(run_dir, cfg_bytes, inputs.protocol_bytes)
-    _write_variant_files(run_dir, vruns, inputs.protocol_bytes)
-    if overrides.get("v0_source") == "import" and "V0" in vruns:
-        deviations += _prepare_v0_import(abl_cfg, cfg_path, pf, vruns["V0"], run_dir, lr, device)
-
-    track: dict[str, dict[str, list[dict[str, Any]]]] = {v: {"completed": [], "failed": [], "resumed": []} for v in vruns}
-    started = time.monotonic()
-    with cv_common.runtime_errors(), _open_session(base, lease_cfg, "ablation_cv") as session:
-        unit_ctxs = {v: dataclasses.replace(vr.ctx, lease=session.lease) for v, vr in vruns.items()}
-        for index, unit in enumerate(plan, 1):
-            variant = unit["variant"]
-            vr = vruns[variant]
-            spec = vr.specs_by_key[(unit["repeat"], unit["fold"])]
-            entry = {"repeat": spec.repeat, "fold": spec.fold}
-            if (spec.repeat, spec.fold) in vr.imported:
-                track[variant]["completed"].append({**entry, "source": "imported"})
-            elif cv_common.unit_complete(spec, vr.unit_sha):
-                track[variant]["resumed"].append(entry)
-                track[variant]["completed"].append(entry)
-            else:
-                outcome, detail = _train_one(vr, spec, unit_ctxs[variant], run_dir)
-                if outcome == "done":
-                    track[variant]["completed"].append(entry)
-                else:
-                    track[variant]["failed"].append({**entry, "status": "diverged", "stage": detail.stage})
-            if session.lease is not None:
-                session.lease.update_holder(progress={"done": index, "total": len(plan)})
-        lease_summary = session.summary()
-        hold_s = time.monotonic() - started
-
-    if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
-        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", "The frozen split file changed during the run.")
-    lock_after = cv_common.read_lock(inputs)
-    changed = cv_common.lock_changed(lock_before, lock_after)  # decided BEFORE a completed manifest exists (CR-01)
-    lease_blk = cv_common.lease_block(lease_summary, hold_s)
-    lock_blk = cv_common.lock_block(lock_before, lock_after)
-
-    variants_info: dict[str, Any] = dict((prior or {}).get("variants") or {})
-    for variant, vr in vruns.items():
-        t = track[variant]
-        done = {(u["repeat"], u["fold"]) for u in t["completed"]}
-        done_specs = [sp for sp in vr.specs if (sp.repeat, sp.fold) in done]
-        directory = run_dir / "variants" / variant
-        cv_common.aggregate_oof(directory, done_specs, vr.inputs)
-        reports = [json.loads((Path(sp.unit_dir) / "report.json").read_text(encoding="utf-8")) for sp in done_specs]
-        status = "refused_test_lock" if changed else ("units_failed" if t["failed"] else "completed")
-        cv_common.write_cv_manifest(
-            directory, run_id=f"{run_id}__{variant.lower()}", inputs=vr.inputs, lease=lease_blk, lock=lock_blk,
-            units_completed=t["completed"], units_failed=t["failed"], n_units_total=len(vr.inputs.split.folds),
-            units_resumed=t["resumed"], reports=reports, learning_rate=lr, status=status,
-            extra={"ablation": {"run_id": run_id, "variant": variant, "table5_row": abl_cfg["variants"][variant].get("table_row")}},
-        )
-        variants_info[variant] = {
-            "status": status, "n_units_total": len(vr.inputs.split.folds), "n_completed": len(t["completed"]),
-            "n_failed": len(t["failed"]), "n_resumed": len(t["resumed"]),
-            "n_imported": len(vr.imported),
-        }
-    n_failed = sum(len(t["failed"]) for t in track.values())
-    n_completed = sum(len(t["completed"]) for t in track.values())
-    n_resumed = sum(len(t["resumed"]) for t in track.values())
-    top_status = "refused_test_lock" if changed else ("units_failed" if n_failed else "completed")
+    done = _run_units(
+        "primary", abl_cfg, cfg_path, pf, run_dir, run_id=run_id, device=device, lease_cfg=lease_cfg, lr=lr,
+        selected=selected, known_info=dict((prior or {}).get("variants") or {}), deviations=deviations,
+        v0_import=overrides.get("v0_source") == "import",
+        fresh_copies=None if resuming else (cfg_bytes, inputs.protocol_bytes),
+    )
+    top_status = done.status
     _write_top_manifest(
         run_dir, run_id, cfg_path, cfg_sha256, pf, checklist, prior, status=top_status, overrides=overrides,
-        deviations=_merge_deviations(prior, deviations), lease_blk=lease_blk, lock_blk=lock_blk,
+        deviations=_merge_deviations(prior, deviations), lease_blk=done.lease_blk, lock_blk=done.lock_blk,
         extra={
             "stage": "cv",
-            "variants": variants_info,
-            "units": {"planned": len(plan), "completed": n_completed, "failed": n_failed, "resumed": n_resumed},
+            "variants": done.variants_info,
+            "units": {
+                "planned": len(done.plan), "completed": done.n_completed, "failed": done.n_failed,
+                "resumed": done.n_resumed,
+            },
         },
     )
-    _finish_checks(run_dir, vruns, pf, list(vruns), changed)
+    _finish_checks(run_dir, done.vruns, pf, list(done.vruns), done.changed)
     print(json.dumps({
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),
         "honesty_level": inputs.honesty_level,
         "stage": "cv",
         "device": device,
-        "variants": {v: variants_info[v] for v in vruns},
-        "n_units": len(plan),
-        "n_completed": n_completed,
-        "n_resumed_skipped": n_resumed,
-        "n_failed": n_failed,
+        "variants": {v: done.variants_info[v] for v in done.vruns},
+        "n_units": len(done.plan),
+        "n_completed": done.n_completed,
+        "n_resumed_skipped": done.n_resumed,
+        "n_failed": done.n_failed,
         "overrides": overrides,
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
-    if n_failed:
-        message = f"{n_failed} CV unit(s) diverged; the run continued and recorded them."
-        raise CliError(
-            EXIT_ITEMS_FAILED, message,
-            {"error": "training_diverged", "reason": "training_diverged", "n_failed": n_failed, "message": message,
-             "exit_code": EXIT_ITEMS_FAILED},
-        )
+    if done.n_failed:
+        raise _diverged_error(done.n_failed)
     return EXIT_OK
 
 
@@ -1568,6 +1671,28 @@ def _call_cli(main_fn: Any, argv: list[str]) -> dict[str, Any]:
         return json.loads(out.getvalue())
     except ValueError:
         return {}
+
+
+def _analysis_n_boot(args: argparse.Namespace, protocol: dict[str, Any]) -> int:
+    """The bootstrap size of an analysis: ``--n-boot`` (synthetic speed-ups), else the protocol's ``bootstrap.B``."""
+    try:
+        return int(args.n_boot) if args.n_boot is not None else int(protocol["bootstrap"]["B"])
+    except (KeyError, TypeError, ValueError):
+        return analyze_cv.DEFAULT_N_BOOT
+
+
+def _analyze_directory(directory: Path, args: argparse.Namespace, *, n_boot: int, probes: bool) -> dict[str, Any]:
+    """The Phase 7 ``analyze_cv`` code path in process for ONE variant directory (``variants/<V>`` or ``sensitivity/<V>``).
+
+    ``probes`` false adds ``--skip-probes``. The one helper behind both ``--stage analyze`` and ``--stage sensitivity``.
+    """
+    argv = ["--run", str(directory), "--n-boot", str(n_boot), "--probe-permutations", str(args.probe_permutations)]
+    if not probes:
+        argv.append("--skip-probes")
+    if args.qc_csv is not None:
+        argv += ["--qc-csv", str(args.qc_csv)]
+    done = _call_cli(analyze_cv.main, argv)
+    return {"probes": "ran" if probes else "skipped", "n_files": len(done.get("files", []))}
 
 
 def _v0_unit_aucs(cv_dir: Path, folds: Any, class_names: list[str]) -> dict[tuple[int, int], float | None]:
@@ -1648,24 +1773,14 @@ def run_analyze_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argpa
 
     protocol = pf.protocol
     probe_variants = {protocol["baseline_variant"], protocol["deployed_variant"]}
-    try:
-        n_boot = int(args.n_boot) if args.n_boot is not None else int(protocol["bootstrap"]["B"])
-    except (KeyError, TypeError, ValueError):
-        n_boot = analyze_cv.DEFAULT_N_BOOT
+    n_boot = _analysis_n_boot(args, protocol)
     variants = enabled_variants(abl_cfg)
     analysed: dict[str, Any] = {}
     for variant in variants:
         directory = run_dir / "variants" / variant
         if not directory.is_dir():
             raise _fail(EXIT_CONFIG, "incomplete_run", f"The variant directory of {variant} is missing; finish --stage cv first.")
-        skip = variant not in probe_variants
-        argv = ["--run", str(directory), "--n-boot", str(n_boot), "--probe-permutations", str(args.probe_permutations)]
-        if skip:
-            argv.append("--skip-probes")
-        if args.qc_csv is not None:
-            argv += ["--qc-csv", str(args.qc_csv)]
-        done = _call_cli(analyze_cv.main, argv)
-        analysed[variant] = {"probes": "skipped" if skip else "ran", "n_files": len(done.get("files", []))}
+        analysed[variant] = _analyze_directory(directory, args, n_boot=n_boot, probes=variant in probe_variants)
         _unit_log(f"analyzed {variant} (probes {analysed[variant]['probes']})")
 
     reproducibility = _write_v0_reproducibility(run_dir, abl_cfg, cfg_path, pf, overrides)
@@ -1695,6 +1810,276 @@ def run_analyze_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argpa
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------- --stage sensitivity (D-39, D-40; FUS-05)
+def classify_gap(gap: float | None, threshold: float = SITE_EFFECT_THRESHOLD) -> str:
+    """The ``interpretation_code`` of a gap (patient-grouped minus site-preserved AUROC), D-39.
+
+    ``|gap| <= threshold`` is ``no_material_gap`` (a 1e-12 float guard keeps ``0.82 - 0.80``, which is
+    ``0.020000000000000018``, on the inside), a larger positive gap ``patient_grouped_higher``, a larger negative one
+    ``patient_grouped_lower``, a missing or non-finite one ``undefined``. A descriptive code, never a test result.
+    """
+    if gap is None or isinstance(gap, bool) or not isinstance(gap, (int, float)) or not math.isfinite(gap):
+        return "undefined"
+    if abs(gap) <= threshold + _FLAG_EPS:
+        return "no_material_gap"
+    return "patient_grouped_higher" if gap > 0 else "patient_grouped_lower"
+
+
+def _read_summary(directory: Path) -> dict[str, Any]:
+    path = directory / "cv" / "summary.json"
+    try:
+        summary = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run", f"{directory.parent.name}/{directory.name} has no readable cv/summary.json; analyse it first."
+        ) from None
+    if not isinstance(summary, dict):
+        raise _fail(EXIT_CONFIG, "incomplete_run", f"{directory.parent.name}/{directory.name}/cv/summary.json is not an object.")
+    return summary
+
+
+def _repeat_index(key: str) -> int:
+    return int(key.rsplit("_", 1)[-1])
+
+
+def _scheme_effect(directory: Path) -> dict[str, Any]:
+    """One scheme of one variant for ``site_effect.json``, read from its ``cv/summary.json`` and ``run_manifest.json`` only.
+
+    The unit AUROC mean and SD come from ``metrics.roc_auc``; the pooled-OOF AUROC of each repeat with its patient-cluster
+    bootstrap CI (``cluster_key`` ``patient_key``, B and seed as ``analyze_cv`` recorded them) from ``pooled_oof``. A missing
+    field means the variant was not analysed completely (exit 2), it is never filled in with a guess.
+    """
+    summary = _read_summary(directory)
+    try:
+        manifest = load_run_manifest(directory)
+    except RunManifestError:
+        raise _fail(EXIT_CONFIG, "incomplete_run", f"{directory.name} has no readable run_manifest.json.") from None
+    where = f"{directory.parent.name}/{directory.name}"
+    try:
+        roc = summary["metrics"]["roc_auc"]
+        pooled_raw = summary["pooled_oof"]
+        pooled: dict[str, Any] = {}
+        for key in sorted(pooled_raw, key=_repeat_index):
+            block = pooled_raw[key]["roc_auc"]
+            pooled[key] = {
+                "auroc": block["value"], "ci95": block["ci95"], "n_clusters": block["n_clusters"],
+                "n_samples": block["n_samples"], "undefined_resamples": block["undefined_resamples"],
+            }
+        values = roc["unit_values"]
+        effect = {
+            "n_units": len(values), "n_units_defined": sum(1 for v in values if v is not None), "n_repeats": len(pooled),
+            "unit_auroc_mean": roc["mean"], "unit_auroc_sd": roc["sd"], "pooled_oof": pooled,
+        }
+    except (KeyError, TypeError, ValueError):
+        raise _fail(EXIT_CONFIG, "incomplete_run", f"{where}/cv/summary.json lacks the AUROC fields; analyse it again.") from None
+    analysis = manifest.get("analysis") if isinstance(manifest.get("analysis"), dict) else {}
+    effect["bootstrap"] = {
+        "cluster_key": "patient_key", "stratified_by_label": True, "method": "percentile",
+        "n_boot": analysis.get("n_boot"), "seed": analysis.get("bootstrap_seed"),
+    }
+    sha = ((manifest.get("inputs") or {}).get("cv_split") or {}).get("sha256")
+    if not _is_sha(sha):
+        raise _fail(EXIT_CONFIG, "incomplete_run", f"{where} records no split sha.")
+    return {**effect, "_split_sha256": sha}
+
+
+def _difference(a: Any, b: Any) -> float | None:
+    """``a - b`` for two finite numbers, else ``None``."""
+    finite = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
+    return float(a) - float(b) if finite(a) and finite(b) else None
+
+
+def write_site_effect(
+    run_dir: Path, protocol: dict[str, Any], *, variants: list[str] | None = None
+) -> dict[str, Any]:
+    """``sensitivity/site_effect.json``: the descriptive comparison of site-preserved and patient-grouped CV (D-39, FUS-05).
+
+    Reads ONLY the per-variant ``cv/summary.json`` (and ``run_manifest.json``) of ``variants/<V>`` (site-preserved) and
+    ``sensitivity/<V>`` (patient-grouped) for the protocol's ``cv.sensitivity.variants``. Per variant ``gap`` is
+    patient-grouped minus site-preserved, as the unit-mean AUROC gap and as the pooled-OOF AUROC gap of every repeat both
+    schemes have; ``interpretation_code`` classifies the unit-mean gap with :func:`classify_gap`. The two partitions differ, so
+    the file carries the fixed label and no test statistic or p-value. Both schemes' split shas must equal the ones the run
+    manifest pins (exit 3). The D-40 ``sensitivity_repeats`` override is recorded when it was applied.
+    """
+    run_dir = Path(run_dir)
+    cv_block = protocol.get("cv") if isinstance(protocol.get("cv"), dict) else {}
+    overlay = cv_block.get("sensitivity") if isinstance(cv_block.get("sensitivity"), dict) else {}
+    names = list(variants if variants is not None else overlay.get("variants") or [])
+    if not names:
+        raise _fail(EXIT_CONFIG, "config_invalid", "The protocol names no cv.sensitivity.variants.")
+    try:
+        manifest = load_run_manifest(run_dir)
+    except RunManifestError:
+        raise _fail(EXIT_CONFIG, "incomplete_run", "The run has no readable run_manifest.json.") from None
+    pinned = manifest.get("inputs") if isinstance(manifest.get("inputs"), dict) else {}
+    expected = {
+        "site_preserved": (pinned.get("cv_split") or {}).get("sha256"),
+        "patient_grouped": (pinned.get("patient_split") or {}).get("sha256"),
+    }
+    blocks: dict[str, Any] = {}
+    shas: dict[str, set[str]] = {"site_preserved": set(), "patient_grouped": set()}
+    for variant in names:
+        schemes = {
+            "site_preserved": _scheme_effect(run_dir / SCHEME_DIRS["primary"] / variant),
+            "patient_grouped": _scheme_effect(run_dir / SCHEME_DIRS["sensitivity"] / variant),
+        }
+        for name, effect in schemes.items():
+            shas[name].add(effect.pop("_split_sha256"))
+        site, patient = schemes["site_preserved"], schemes["patient_grouped"]
+        pooled = {
+            key: _difference(patient["pooled_oof"][key]["auroc"], site["pooled_oof"][key]["auroc"])
+            for key in patient["pooled_oof"] if key in site["pooled_oof"]
+        }
+        unit_gap = _difference(patient["unit_auroc_mean"], site["unit_auroc_mean"])
+        blocks[variant] = {
+            "site_preserved": site,
+            "patient_grouped": patient,
+            "gap": {"unit_mean": unit_gap, "pooled": pooled},
+            "interpretation_code": classify_gap(unit_gap),
+        }
+    for name, found in shas.items():
+        if len(found) != 1 or expected[name] not in found:
+            raise _fail(
+                EXIT_INTEGRITY, "split_sha_mismatch",
+                f"The {name} variant runs were not all trained on the split the run manifest pins.",
+            )
+    overrides = manifest.get("overrides") if isinstance(manifest.get("overrides"), dict) else {}
+    boot = protocol.get("bootstrap") if isinstance(protocol.get("bootstrap"), dict) else {}
+    payload = {
+        "schema": SITE_EFFECT_SCHEMA,
+        "label": SITE_EFFECT_LABEL,
+        "split_sha256s": expected,
+        "gap_definition": "patient_grouped minus site_preserved",
+        "interpretation_rule": {
+            "basis": "gap.unit_mean", "threshold": SITE_EFFECT_THRESHOLD, "float_guard": _FLAG_EPS,
+            "codes": list(SITE_EFFECT_CODES),
+        },
+        "protocol_bootstrap_B": boot.get("B"),
+        "overrides": {"sensitivity_repeats": overrides["sensitivity_repeats"]} if "sensitivity_repeats" in overrides else {},
+        "variants": blocks,
+    }
+    _write_json_atomic(run_dir / SCHEME_DIRS["sensitivity"] / SITE_EFFECT_FILE, payload)
+    return payload
+
+
+def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.Namespace, run_dir: Path) -> int:
+    """FUS-05: train and analyse the protocol's sensitivity variants on the patient-grouped split, then write ``site_effect.json``.
+
+    Needs ``--resume <RUN>`` of an analysed ``--stage cv`` run (the site-preserved side of the comparison is read from
+    ``variants/<V>/cv/summary.json``). The preflight runs first, so the patient split, the primary sha, the protocol's
+    ``cv.sensitivity.variants`` (exit 3) and the shared held-out lock (count 0, exit 4) are re-verified. The units go through
+    the same loop as ``--stage cv`` (:func:`_run_units`), honouring the D-40 ``sensitivity_repeats`` override recorded in the
+    run manifest. Each ``sensitivity/<V>`` is then analysed through ``analyze_cv`` (probes for the protocol's baseline and
+    deployed variants) and the lock count is re-read at the end. Nothing here ever reads a held-out slide.
+    """
+    cfg_path = Path(cfg_path).resolve()
+    if args.resume is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--stage sensitivity needs --resume <RUN> of an analysed --stage cv run.")
+    if args.variants is not None:
+        raise _fail(
+            EXIT_CONFIG, "config_invalid",
+            "--stage sensitivity trains the protocol's sensitivity variants; it takes no --variants.",
+        )
+    prior = _load_prior_manifest(run_dir)
+    if prior is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--resume: the run has no run_manifest.json; run --stage cv first.")
+    overrides = _read_overrides(prior)
+    device = args.device or overrides.get("device") or "cpu"
+    cfg_bytes = cfg_path.read_bytes()
+    checklist, pf = _run_preflight(abl_cfg, cfg_path, stage="sensitivity", device=device)
+    inputs, sens, protocol = pf.inputs, pf.sensitivity, pf.protocol
+    lease_cfg = cv_common.lease_settings(args, abl_cfg)
+    _validate_lease(lease_cfg, device)
+    _check_resume_copies(run_dir, cfg_bytes, inputs.protocol_bytes)
+    if prior.get("status") != "completed":
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run",
+            f"The ablation run is not complete (manifest status {prior.get('status')!r}); finish --stage cv first.",
+        )
+    selected = sensitivity_variants(abl_cfg)
+    for variant in selected:
+        if not (run_dir / SCHEME_DIRS["primary"] / variant / "cv" / "summary.json").is_file():
+            raise _fail(
+                EXIT_CONFIG, "incomplete_run",
+                f"variants/{variant} is not analysed; run --stage analyze before --stage sensitivity.",
+            )
+    asked = overrides.get("sensitivity_repeats")
+    repeats = asked if asked is not None and asked < sens.split.config.n_repeats else None  # D-40, re-applied on resume
+    lr = cv_common.protocol_learning_rate(inputs)
+
+    done = _run_units(
+        "sensitivity", abl_cfg, cfg_path, pf, run_dir, run_id=run_dir.name, device=device, lease_cfg=lease_cfg, lr=lr,
+        selected=selected, known_info=dict((prior.get("sensitivity") or {}).get("variants") or {}), deviations=[],
+        repeats=repeats,
+    )
+    block: dict[str, Any] = {
+        "status": done.status,
+        "variants": done.variants_info,
+        "units": {
+            "planned": len(done.plan), "completed": done.n_completed, "failed": done.n_failed, "resumed": done.n_resumed,
+        },
+        "repeats": repeats if repeats is not None else sens.split.config.n_repeats,
+        "sensitivity_repeats_override": asked,
+        "split_sha256": sens.split_sha256,
+        "primary_split_sha256": inputs.split_sha256,
+        "lease": _lease_extra(done.lease_blk),
+        "test_lock": dict(done.lock_blk),
+    }
+    update_run_manifest(
+        run_dir, sensitivity=block, **({"status": "refused_test_lock"} if done.changed else {})
+    )
+    _finish_checks(run_dir, done.vruns, pf, list(done.vruns), done.changed)  # scans; exit 4 when the lock count moved
+
+    analysed: dict[str, Any] = {}
+    effect: dict[str, Any] = {}
+    n_boot = _analysis_n_boot(args, protocol)
+    if not done.n_failed:
+        probe_variants = {protocol["baseline_variant"], protocol["deployed_variant"]}
+        for variant in selected:
+            analysed[variant] = _analyze_directory(
+                done.vruns[variant].directory(run_dir), args, n_boot=n_boot, probes=variant in probe_variants
+            )
+            _unit_log(f"analyzed sensitivity/{variant} (probes {analysed[variant]['probes']})")
+        site_effect = write_site_effect(run_dir, protocol, variants=selected)
+        effect = {
+            v: {"gap_unit_mean": b["gap"]["unit_mean"], "interpretation_code": b["interpretation_code"]}
+            for v, b in site_effect["variants"].items()
+        }
+        lock_changed_after = cv_common.lock_changed(done.lock_before, cv_common.read_lock(inputs))
+        cv_common.final_scan(run_dir, inputs)  # test ids / identifiers anywhere in the run directory -> exit 4
+        update_run_manifest(
+            run_dir,
+            sensitivity={
+                **block, "analysis": {"n_boot": n_boot, "variants": analysed},
+                "site_effect": {"file": f"{SCHEME_DIRS['sensitivity']}/{SITE_EFFECT_FILE}", "variants": effect},
+            },
+            **({"status": "refused_test_lock"} if lock_changed_after else {}),
+        )
+        if lock_changed_after:
+            cv_common.raise_lock_changed()
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "stage": "sensitivity",
+        "device": device,
+        "variants": {v: done.variants_info[v] for v in done.vruns},
+        "n_units": len(done.plan),
+        "n_completed": done.n_completed,
+        "n_resumed_skipped": done.n_resumed,
+        "n_failed": done.n_failed,
+        "sensitivity_repeats": block["repeats"],
+        "overrides": overrides,
+        "analysis": analysed,
+        "site_effect": effect,
+        "test_ids_absent": True,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    if done.n_failed:
+        raise _diverged_error(done.n_failed)
     return EXIT_OK
 
 
@@ -1905,7 +2290,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--stage", choices=STAGES, default=None,
-        help="stage to run or to preflight (cv, analyze: this build; sensitivity..all: plans 09-21..09-22)",
+        help="stage to run or to preflight (cv, analyze, sensitivity: this build; refit, freeze, all: plan 09-22)",
     )
     ap.add_argument("--variants", default=None, help="comma list of variants (default: every enabled variant)")
     ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="a run id or a direct child path of the runs dir")
@@ -1919,7 +2304,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lease-wait-s", type=float, default=None, help="seconds to wait for the GPU lease (default 1800)")
     ap.add_argument("--ollama-host", default=None)
     ap.add_argument("--min-free-vram-gib", type=float, default=None)
-    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv with the acquisition columns (--stage analyze)")
+    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv with the acquisition columns (--stage analyze, sensitivity)")
     # speed-ups for synthetic tests; the defaults are the pre-registered values (n_boot = protocol bootstrap.B, D-20/D-24)
     ap.add_argument("--n-boot", default=None, type=int, help=argparse.SUPPRESS)
     ap.add_argument("--probe-permutations", default=analyze_cv.DEFAULT_PROBE_PERMUTATIONS, type=int, help=argparse.SUPPRESS)
@@ -1955,8 +2340,12 @@ def _run(args: argparse.Namespace) -> int:
         if args.resume is None:
             raise _fail(EXIT_CONFIG, "config_invalid", "--stage analyze needs --resume <RUN> of a completed --stage cv run.")
         return run_analyze_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
+    if args.stage == "sensitivity":
+        if args.resume is None:
+            raise _fail(EXIT_CONFIG, "config_invalid", "--stage sensitivity needs --resume <RUN> of an analysed --stage cv run.")
+        return run_sensitivity_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
     if args.stage is not None:
-        raise _fail(EXIT_CONFIG, "config_invalid", f"--stage {args.stage} is not available in this build (plans 09-21..09-22).")
+        raise _fail(EXIT_CONFIG, "config_invalid", f"--stage {args.stage} is not available in this build (plan 09-22).")
     raise _fail(EXIT_CONFIG, "config_invalid", "Choose --preflight, --dry-run, --estimate or --stage.")
 
 
