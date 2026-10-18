@@ -14,11 +14,11 @@ provides:
 affects: [11-10, 11-13, 11-14]
 
 actuals:
-  tokens: 2100
+  tokens: 1650
   tasks: 2
   commits: 2
 plan_head_before: a4b2a186c7159ebdd66bd7ad15f2ab990ca8e0d1
-plan_head_after: pending-task2-commit
+plan_head_after: b6883a08a9ef6b0cdc2fc7cc7b8f620403e4efe0
 
 tech-stack:
   added: [beautifulsoup4 4.15.0, lxml 6.1.3, pypdf 6.21.1 (+ soupsieve 3.0.3 transitive dep) in src/backend/.venv only, git-ignored]
@@ -99,7 +99,7 @@ status: complete
 ## Task Commits
 
 1. **Task 1: Check the three PyPI identities against the audit and record the approval reference** - `05ccd43` (docs)
-2. **Task 2: Install the approved rag-build extra and record the versions** - pending (this SUMMARY update)
+2. **Task 2: Install the approved rag-build extra and record the versions** - `b6883a0` (docs)
 
 ## Files Created/Modified
 
@@ -132,3 +132,9 @@ None - no external service configuration required.
 *Completed: 2026-10-18*
 
 ## Self-Check: PASSED
+
+- FOUND: `.planning/phases/11-knowledge-base-corpus-kg/11-08-SUMMARY.md`
+- FOUND: `05ccd43` and `b6883a0` (both ancestors of HEAD)
+- Measured from ledger: `git rev-list --count a4b2a18..HEAD` = 2 (matches frontmatter `commits: 2`)
+- Task 1 `<verify>` (three PyPI name/version lines) → exit 0; acceptance table above all "matches audit"
+- Task 2 `<verify>` (prints `4.15.0 6.1.3 6.21.1`) → exit 0; suite exit 0 (1543 passed, 14 pre-existing skips)
