@@ -23,10 +23,19 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from wsi_ai.knowledge import errors, registry
 from wsi_ai.knowledge import fetch as fetch_mod
 from wsi_ai.knowledge._fsio import ensure_within
-from wsi_ai.knowledge.errors import ConfigError, RawIntegrityError, RegistryError, RegistryIssue
+from wsi_ai.knowledge.errors import (
+    ConfigError,
+    FetchError,
+    KnowledgeError,
+    RawIntegrityError,
+    RegistryError,
+    RegistryIssue,
+)
 from wsi_ai.knowledge.settings import KnowledgeSettings, resolve_dir_flag
 
 COMMAND = "sources validate"
@@ -48,7 +57,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The ``sources`` parser: ``validate``, ``list``, ``pin`` and ``verify``."""
+    """The ``sources`` parser: ``validate``, ``list``, ``fetch``, ``pin`` and ``verify``."""
     parser = _Parser(
         prog="python -m wsi_ai.knowledge.sources",
         description=__doc__,
@@ -142,6 +151,29 @@ def build_parser() -> argparse.ArgumentParser:
         "--original-file",
         default=None,
         help="pre-conversion file for --manual, hashed into original_sha256",
+    )
+
+    fetch = sub.add_parser("fetch", help="stage http/efetch/api sources (network)")
+    fetch.add_argument(
+        "--knowledge-dir",
+        default=None,
+        help="knowledge directory; relative resolves against the repo root, never the CWD (D-05)",
+    )
+    fetch.add_argument(
+        "--allow-fixtures",
+        action="store_true",
+        help="allow fixture sources in the tree (R-32)",
+    )
+    fetch_source = fetch.add_mutually_exclusive_group(required=True)
+    fetch_source.add_argument(
+        "--source-id",
+        default=None,
+        help="fetch one source_id",
+    )
+    fetch_source.add_argument(
+        "--all-auto",
+        action="store_true",
+        help="fetch every http/efetch/api source",
     )
 
     verify = sub.add_parser("verify", help="re-hash pinned raw files against the lock")
@@ -479,13 +511,159 @@ def _cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     return extra
 
 
+def _jats_licence_url(staged: fetch_mod.StagedFetch) -> str | None:
+    """The first licence URL of a staged JATS file, else None (best effort).
+
+    ``_jats`` imports lxml lazily, but the ``rag-build`` extra may still be
+    missing on a curator machine; any failure falls back to the registry URL.
+    """
+    try:
+        from wsi_ai.knowledge import _jats
+
+        body = (staged.staging_dir / staged.file_name).read_bytes()
+        urls = _jats.jats_licence_urls(_jats.parse_jats_article(body))
+    except Exception:  # noqa: BLE001 - enrichment only; the staged bytes stand
+        return None
+    return urls[0] if urls else None
+
+
+def _bot_check(acquisition: str | None, ok: bool, reason: str | None) -> str:
+    """The Q5 bot-check result for a fetch row (11-01 row Q5 = ``q5-keep``).
+
+    ``pass`` means the HTML marker/title checks ran in ``fetch_http``;
+    ``efetch``/``api`` have their own acceptance (JATS licence, bundle shape),
+    so the bot check does not apply to them.
+    """
+    if ok:
+        return "pass" if acquisition == "http" else "not_applicable"
+    if reason == "unexpected_content":
+        return "fail"
+    return "not_checked"
+
+
+def _fetch_row(
+    entry: registry.SourceEntry,
+    staged: fetch_mod.StagedFetch | None,
+    *,
+    error: dict[str, Any] | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """One per-source fetch summary row (D-17 ``fetch`` output)."""
+    licence_url = entry.licence.url
+    if staged is not None and entry.acquisition == "efetch":
+        licence_url = _jats_licence_url(staged) or licence_url
+    return {
+        "source_id": entry.source_id,
+        "ok": staged is not None,
+        "staging_ts": staged.ts if staged is not None else None,
+        "sha256": staged.sha256 if staged is not None else None,
+        "bytes": staged.bytes if staged is not None else None,
+        "licence_url": licence_url,
+        "licence_quote": entry.licence.verified_quote,
+        "headers": dict(staged.fetch_json.get("headers") or {}) if staged is not None else None,
+        "bot_check": _bot_check(entry.acquisition, staged is not None, reason),
+        "error": error,
+    }
+
+
+#: A recorded per-source failure mapped back to an exception (highest exit wins).
+_ERROR_BY_CODE: dict[str, type[KnowledgeError]] = {
+    "fetch_failed": FetchError,
+    "config_invalid": ConfigError,
+}
+
+
+def _outcome_error(outcome: fetch_mod.FetchOutcome) -> Exception:
+    """The exception for a failed :class:`FetchOutcome`."""
+    cls = _ERROR_BY_CODE.get(outcome.error_code or "")
+    if cls is not None and (outcome.reason is None or outcome.reason in cls.REASONS):
+        return cls(f"source {outcome.source_id} failed to fetch", reason=outcome.reason)
+    return RuntimeError(f"source {outcome.source_id} failed to fetch")
+
+
+def _cmd_fetch(
+    args: argparse.Namespace, *, _transport: httpx.BaseTransport | None = None
+) -> dict[str, Any]:
+    """Stage sources over the network (the only online ``sources`` command).
+
+    ``fetch --source-id X`` stages one source (a failure propagates with its own
+    exit code); ``fetch --all-auto`` stages every ``http``/``efetch``/``api``
+    source, still stages the rest when one fails, and exits with the highest
+    failure code (4 for :class:`FetchError`) while listing every outcome.
+    """
+    settings = KnowledgeSettings.from_env()
+    if args.knowledge_dir is not None:
+        knowledge_dir = resolve_dir_flag(args.knowledge_dir)
+    else:
+        knowledge_dir = settings.knowledge_dir
+    allow_fixtures = bool(args.allow_fixtures)
+    loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    single = args.source_id is not None
+    if single:
+        entry = loaded.get(args.source_id)
+        if entry is None:
+            raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{args.source_id}")])
+        if entry.status == "excluded":
+            raise ConfigError("entry is excluded", reason="invalid_value")
+    fetcher = fetch_mod.Fetcher(settings, transport=_transport)
+    try:
+        if single:
+            assert entry is not None  # narrowed above; keeps the flow explicit
+            rows = [_fetch_row(entry, fetcher.fetch_source(entry))]
+        else:
+            outcomes = fetch_mod.fetch_all_auto(loaded, fetcher=fetcher)
+            by_id = {item.source_id: item for item in loaded.entries}
+            rows = []
+            for outcome in outcomes:
+                if outcome.ok and outcome.staged is not None:
+                    rows.append(_fetch_row(by_id[outcome.source_id], outcome.staged))
+                else:
+                    rows.append(
+                        _fetch_row(
+                            by_id[outcome.source_id],
+                            None,
+                            error={"code": outcome.error_code, "reason": outcome.reason},
+                            reason=outcome.reason,
+                        )
+                    )
+    finally:
+        fetcher.close()
+    extra: dict[str, Any] = {
+        "paths": {
+            "knowledge_dir": knowledge_dir,
+            "knowledge_data_dir": settings.knowledge_data_dir,
+        },
+        "sources": rows,
+        "staged": sum(1 for row in rows if row["ok"]),
+        "failed": sum(1 for row in rows if not row["ok"]),
+    }
+    if any(not row["ok"] for row in rows):
+        assert not single  # single-source failures propagate with their own code
+        worst = max(
+            (_outcome_error(outcome) for outcome in outcomes if not outcome.ok),
+            key=errors.exit_code_for,
+        )
+        worst.payload_extra = extra  # type: ignore[attr-defined]
+        raise worst
+    return extra
+
+
 _COMMANDS = {"validate": _cmd_validate, "list": _cmd_list, "pin": _cmd_pin, "verify": _cmd_verify}
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point: parse *argv* and run the sub-command through ``errors.run_cli``."""
+def main(
+    argv: Sequence[str] | None = None, *, _transport: httpx.BaseTransport | None = None
+) -> int:
+    """Entry point: parse *argv* and run the sub-command through ``errors.run_cli``.
+
+    ``_transport`` is a test seam for the ``fetch`` sub-command only (an httpx
+    transport such as ``MockTransport``); it is never read from the environment,
+    so offline tests stay offline.
+    """
     args = build_parser().parse_args(argv)
     command = f"sources {args.command}"
+    if args.command == "fetch":
+        return errors.run_cli(command, lambda: _cmd_fetch(args, _transport=_transport))
     return errors.run_cli(command, lambda: _COMMANDS[args.command](args))
 
 

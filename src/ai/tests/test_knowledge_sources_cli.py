@@ -45,6 +45,28 @@ def _copy_valid_tree(dest: Path) -> Path:
     return target
 
 
+def _add_efetch_alt_url(tree: Path) -> None:
+    """Give the copied tree's efetch entry an eutils ``alt_url``.
+
+    ``fetch`` refuses a final host outside the entry's ``url``/``alt_urls``
+    hosts (D-18); the shared fixture entry names only the article page, so the
+    test copy gains the E-utilities endpoint the fetcher actually calls.  Real
+    registry entries carry their fetch endpoints the same way.
+    """
+    sources_yaml = tree / "sources.yaml"
+    text = sources_yaml.read_text(encoding="utf-8")
+    marker = '    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/"\n'
+    assert marker in text
+    sources_yaml.write_text(
+        text.replace(
+            marker,
+            marker + '    alt_urls: ["https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"]\n',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+
 def _one_json(proc: subprocess.CompletedProcess[str]) -> dict:
     lines = proc.stdout.strip().splitlines()
     assert len(lines) == 1, f"expected one stdout JSON object, got {len(lines)} lines: {proc.stdout[-2000:]}"
@@ -209,6 +231,7 @@ def _row(payload: dict, source_id: str) -> dict:
 
 def test_fetch_cli_source_id_and_all_auto(tmp_path, monkeypatch, capsys) -> None:
     tree = _copy_valid_tree(tmp_path)
+    _add_efetch_alt_url(tree)
     monkeypatch.setenv("WSI_KNOWLEDGE_DATA_DIR", str(tmp_path / "data"))
     transport = httpx.MockTransport(_fetch_route)
 
@@ -247,6 +270,7 @@ def test_fetch_cli_source_id_and_all_auto(tmp_path, monkeypatch, capsys) -> None
 
 def test_fetch_cli_partial_failure_exit_4(tmp_path, monkeypatch, capsys) -> None:
     tree = _copy_valid_tree(tmp_path)
+    _add_efetch_alt_url(tree)
     monkeypatch.setenv("WSI_KNOWLEDGE_DATA_DIR", str(tmp_path / "data"))
 
     def route(request: httpx.Request) -> httpx.Response:
