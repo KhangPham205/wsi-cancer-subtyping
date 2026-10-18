@@ -28,6 +28,8 @@ D-06 completions (reasons and exit codes the D-06 table leaves open):
 * :class:`~wsi_ai.runtime.gpu_lease.GpuBusyError` prints code ``gpu_busy`` and exits 4
   (11-01 row Q3 = ``q3-exit4``; Phase 5 CLIs keep exit 5, so scripts match on
   ``error_code``, never on the number).
+* :class:`~wsi_ai.runtime.filelock.LockBusyError` prints code ``lock_busy`` and
+  exits 4 (11-11 D-19 edge: concurrent pins serialize on ``raw_root/.lock-pin``).
 
 Exit codes: 0 ok; 2 usage, validation or refusal; 3 integrity, build or verify
 failure; 4 runtime unavailable or busy; 5 internal error.
@@ -43,6 +45,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
 
+from wsi_ai.runtime.filelock import LockBusyError
 from wsi_ai.runtime.gpu_lease import GpuBusyError
 from wsi_ai.runtime.paths import PathConfigError, resolved_paths_summary
 
@@ -61,6 +64,7 @@ GPU_BUSY_EXIT_CODE = EXIT_UNAVAILABLE if GPU_BUSY_DECISION == "q3-exit4" else EX
 
 INTERNAL_ERROR_CODE = "internal_error"
 GPU_BUSY_CODE = "gpu_busy"
+LOCK_BUSY_CODE = "lock_busy"
 PATH_RELATIVE_REASON = "path_relative"
 
 
@@ -259,6 +263,8 @@ def exit_code_for(exc: BaseException) -> int:
         return EXIT_USAGE
     if isinstance(exc, GpuBusyError):
         return GPU_BUSY_EXIT_CODE
+    if isinstance(exc, LockBusyError):
+        return EXIT_UNAVAILABLE
     if isinstance(exc, KnowledgeError):
         return exc.exit_code
     return EXIT_INTERNAL
@@ -272,6 +278,8 @@ def error_payload(exc: BaseException) -> dict[str, Any]:
         return {"code": ConfigError.error_code, "reason": PATH_RELATIVE_REASON, "message": str(exc)}
     if isinstance(exc, GpuBusyError):
         return {"code": GPU_BUSY_CODE, "reason": exc.reason, "message": str(exc)}
+    if isinstance(exc, LockBusyError):
+        return {"code": LOCK_BUSY_CODE, "reason": LOCK_BUSY_CODE, "message": str(exc)}
     return {
         "code": INTERNAL_ERROR_CODE,
         "reason": None,

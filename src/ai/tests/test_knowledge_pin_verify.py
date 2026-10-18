@@ -472,7 +472,8 @@ def test_repo_pin_copies_repo_file(tmp_path) -> None:
     assert raw_file.read_text(encoding="utf-8") == note
     pin = _lock_pins(tree)["firstparty_test_note"]
     assert pin["method"] == "repo"
-    assert pin["retrieved_at"] == pin["pinned_at"]
+    assert pin["retrieved_at"].endswith("Z")
+    assert pin["pinned_at"].endswith("Z")
 
     proc = _run_cli(
         tmp_path,

@@ -65,6 +65,7 @@ from wsi_ai.knowledge.errors import (
 )
 from wsi_ai.knowledge.registry import LockFile, Pin, Registry, SourceEntry
 from wsi_ai.knowledge.settings import KnowledgeSettings
+from wsi_ai.runtime.filelock import FileLock
 
 logger = logging.getLogger(__name__)
 
@@ -642,6 +643,13 @@ _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 #: UTC timestamps (``retrieved_at``/``pinned_at``); mirrors the V12 format rule.
 _UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$")
 
+#: Concurrent pins serialize on this file under the raw root (D-19 edge: wait
+#: at most 60 s, then ``LockBusyError`` → ``lock_busy``, exit 4).  A module
+#: constant (not a parameter) so the must_haves ``pin_file`` signature is exact;
+#: tests patch it to 0 for the busy path.
+_PIN_LOCK_NAME = ".lock-pin"
+_PIN_LOCK_TIMEOUT_S = 60.0
+
 
 def _utcnow() -> datetime:
     """Now in UTC (an indirection so tests can pin time without subprocesses)."""
@@ -696,12 +704,7 @@ def _resolve_payload(
     file: Path | str | None,
     staged_fetch: StagedFetch | None,
 ) -> tuple[Path, StagedFetch | None]:
-    """The payload path for a pin: staging moves, manual/repo copies (Task 2).
-
-    The Task 1 tracer supports the staging path only; manual and repo pins land
-    in Task 2, which also adds the V12 host rules, the pin lock and the stale
-    ``.tmp-*`` cleanup.
-    """
+    """The payload path for a pin: staging moves into place, manual/repo copies."""
     if staged_fetch is not None:
         if file is None:
             payload = staged_fetch.staging_dir / staged_fetch.file_name
@@ -710,11 +713,138 @@ def _resolve_payload(
         if method != staged_fetch.fetch_json.get("method"):
             raise ConfigError("pin method does not match the staged fetch", reason="invalid_value")
         return payload, staged_fetch
-    if method in ("manual", "repo"):
-        raise ConfigError("manual and repo pins arrive in Task 2", reason="invalid_value")
     if file is None:
         raise ConfigError("pin needs a file or a staged fetch", reason="invalid_value")
     return Path(file), None
+
+
+def _clean_stale_tmp(raw_root: Path) -> None:
+    """Remove interrupted ``.tmp-*`` publish dirs anywhere under the raw root.
+
+    A pin publishes its version dir by renaming a complete ``.tmp-<8hex>`` dir;
+    a crash before the rename leaves a ``.tmp-*`` dir that ``verify`` ignores and
+    the next pin (for any source) removes here.  Only directories are removed and
+    symlinks are never followed.
+    """
+    if not raw_root.is_dir():
+        return
+    for candidate in sorted(raw_root.rglob(".tmp-*")):
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        try:
+            candidate.relative_to(raw_root)
+        except ValueError:  # pragma: no cover - rglob stays under the root
+            continue
+        shutil.rmtree(candidate, ignore_errors=True)
+
+
+def _pin_entry(loaded: Registry, source_id: str) -> SourceEntry:
+    """The pinnable entry: unknown and excluded sources are refused (V12)."""
+    entry = loaded.get(source_id)
+    if entry is None:
+        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{source_id}")])
+    if entry.status == "excluded":
+        raise RegistryError([RegistryIssue("lock_invalid", source_id, f"/pins/{source_id}")])
+    if entry.source_version is None:
+        raise ConfigError("entry has no source_version", reason="invalid_value")
+    return entry
+
+
+def _build_pin(
+    *,
+    source_id: str,
+    entry: SourceEntry,
+    method: str,
+    file: Path | str | None,
+    staged_fetch: StagedFetch | None,
+    pinned_by: str,
+    retrieved_at: str,
+    acquired_by: str | None,
+    acquired_from_url: str | None,
+    original_file: Path | str | None,
+    pinned_iso: str,
+) -> tuple[Pin, Path, StagedFetch | None, dict[str, Any]]:
+    """Read-only pin construction: payload bytes, fetch record and the new Pin.
+
+    Reads files but writes nothing, so every refusal (bad method, unreadable
+    file, V12 host rule) changes nothing on disk.  Returns the Pin, the payload
+    path, the staged fetch (if any) and the fetch record for the raw
+    ``fetch.json``.
+    """
+    payload_path, staged = _resolve_payload(method, file, staged_fetch)
+    try:
+        payload_bytes = payload_path.read_bytes()
+    except OSError:
+        raise ConfigError("pin file not readable", reason="invalid_value") from None
+    digest = sha256_hex(payload_bytes)
+    original_sha: str | None = None
+    if original_file is not None:
+        try:
+            original_sha = sha256_hex(Path(original_file).read_bytes())
+        except OSError:
+            raise ConfigError("original file not readable", reason="invalid_value") from None
+    if staged is not None:
+        record = staged.fetch_json
+        if digest != staged.sha256 or digest != record.get("sha256"):
+            raise ConfigError(
+                "staged payload does not match its fetch record", reason="invalid_value"
+            )
+        url = record.get("url")
+        final_url = record.get("final_url")
+        headers = record.get("headers") or {}
+        raw_name = staged.file_name
+        fetch_record = dict(record)
+        retrieved_iso = _retrieved_at_iso(method, str(record.get("retrieved_at")))
+        http_last_modified = headers.get("last_modified")
+        etag = headers.get("etag")
+        content_type = headers.get("content_type")
+    else:
+        raw_name = payload_path.name
+        url = acquired_from_url if method == "manual" else None
+        final_url = None
+        http_last_modified = None
+        etag = None
+        content_type = None
+        retrieved_iso = _retrieved_at_iso(method, retrieved_at)
+        fetch_record = {
+            "source_id": source_id,
+            "method": method,
+            "url": url,
+            "final_url": final_url,
+            "http_status": None,
+            "headers": {"etag": None, "last_modified": None, "content_type": None},
+            "retrieved_at": retrieved_iso,
+            "sha256": digest,
+            "bytes": len(payload_bytes),
+            "tool_version": TOOL_VERSION,
+            "acquired_by": acquired_by,
+            "pinned_by": pinned_by,
+            "pinned_at": pinned_iso,
+            "original_sha256": original_sha,
+        }
+
+    pin = Pin(
+        source_version=entry.source_version,
+        method=method,  # type: ignore[arg-type] - membership in ACQUISITIONS checked by the caller
+        url=url,
+        final_url=final_url,
+        acquired_from_url=acquired_from_url,
+        raw_file=raw_name,
+        sha256=digest,
+        bytes=len(payload_bytes),
+        retrieved_at=retrieved_iso,
+        http_last_modified=http_last_modified,
+        etag=etag,
+        content_type=content_type,
+        acquired_by=acquired_by,
+        pinned_by=pinned_by,
+        pinned_at=pinned_iso,
+        original_sha256=original_sha,
+    )
+    pin_issues = registry_mod._check_pin(source_id, pin, entry)
+    if pin_issues:
+        raise RegistryError(pin_issues)
+    return pin, payload_path, staged, fetch_record
 
 
 def pin_file(
@@ -741,101 +871,99 @@ def pin_file(
     current pin per source (D-11, D-19, D-37).  ``pinned_at`` defaults to now in
     UTC and is injectable so synthetic pins are byte-reproducible.
 
+    A manual pin needs ``acquired_by`` and a ``YYYY-MM-DD`` ``retrieved_at``
+    (stored as ``<date>T00:00:00Z``); ``original_file`` (the curator's ``.doc``
+    before conversion) is hashed into ``original_sha256``.  A repo pin copies the
+    given file (the CLI resolves ``--from-repo`` to the entry's ``repo_file`` for
+    first-party entries only).  The V12 host rules run on the new pin before
+    anything is written; concurrent pins serialize on ``raw_root/.lock-pin``.
+
     An existing version directory holding different bytes raises
     :class:`~wsi_ai.knowledge.errors.RawIntegrityError` (``raw_version_conflict``)
     and changes nothing; the same bytes are an idempotent no-op that still
-    rewrites an identical lock (Task 2 refines the same-bytes path; the tracer
-    refuses any existing version directory).
+    rewrites an identical lock (byte-equal before/after).
     """
-    _ = (acquired_by, acquired_from_url, original_file)
     knowledge_path = Path(knowledge_dir)
     raw_path = Path(raw_root)
     if not raw_path.is_absolute():
         raise ConfigError("raw root must be absolute", reason="unsafe_path")
+    if method not in registry_mod.ACQUISITIONS:
+        raise ConfigError("unknown pin method", reason="invalid_value")
+    pinned_iso = _pinned_at_iso(pinned_at)
+
+    def build(loaded: Registry) -> tuple[Pin, Path, StagedFetch | None, dict[str, Any]]:
+        entry = _pin_entry(loaded, source_id)
+        return _build_pin(
+            source_id=source_id,
+            entry=entry,
+            method=method,
+            file=file,
+            staged_fetch=staged_fetch,
+            pinned_by=pinned_by,
+            retrieved_at=retrieved_at,
+            acquired_by=acquired_by,
+            acquired_from_url=acquired_from_url,
+            original_file=original_file,
+            pinned_iso=pinned_iso,
+        )
+
+    # Phase A -- read-only validation.  Every refusal below happens before the
+    # pin lock is touched, so a refusal writes nothing, not even the raw root.
     loaded = registry_mod.load_registry(knowledge_path, allow_fixtures=allow_fixtures)
-    entry = loaded.get(source_id)
-    if entry is None:
-        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{source_id}")])
-    if entry.status == "excluded":
-        raise RegistryError([RegistryIssue("lock_invalid", source_id, f"/pins/{source_id}")])
-    if entry.source_version is None:
-        raise ConfigError("entry has no source_version", reason="invalid_value")
+    build(loaded)
 
-    payload_path, staged = _resolve_payload(method, file, staged_fetch)
-    payload_bytes = payload_path.read_bytes()
-    digest = sha256_hex(payload_bytes)
-    if staged is not None:
-        record = staged.fetch_json
-        if digest != staged.sha256 or digest != record.get("sha256"):
-            raise ConfigError(
-                "staged payload does not match its fetch record", reason="invalid_value"
-            )
-        url = record.get("url")
-        final_url = record.get("final_url")
-        headers = record.get("headers") or {}
-        raw_name = staged.file_name
-        fetch_record: dict[str, Any] = dict(record)
-        retrieved_iso = _retrieved_at_iso(method, str(record.get("retrieved_at")))
-        http_last_modified = headers.get("last_modified")
-        etag = headers.get("etag")
-        content_type = headers.get("content_type")
-    else:  # pragma: no cover - manual/repo paths arrive in Task 2
-        raise ConfigError("manual and repo pins arrive in Task 2", reason="invalid_value")
-
-    version_dir = ensure_within(raw_path, raw_path / source_id / entry.source_version)
-    existing = version_dir / raw_name
-    if version_dir.is_dir() or existing.exists():
-        raise RawIntegrityError(
-            "raw version exists with different bytes (raw_version_conflict)",
-            reason="raw_version_conflict",
-        )
-
-    tmp_dir = ensure_within(raw_path, version_dir.parent / f".tmp-{secrets.token_hex(4)}")
-    tmp_dir.mkdir(parents=True, exist_ok=False)
+    # Phase B -- serialized mutation.  The lock is reloaded under the pin lock:
+    # trusting the phase-A read would let two concurrent pins read the same
+    # pins and overwrite each other (lost update).
+    guard = FileLock(raw_path / _PIN_LOCK_NAME)
+    guard.acquire(timeout_s=_PIN_LOCK_TIMEOUT_S)
     try:
-        if staged is not None:
-            shutil.move(str(payload_path), tmp_dir / raw_name)
-            staged_record = staged.staging_dir / "fetch.json"
-            if staged_record.is_file():
-                shutil.move(str(staged_record), tmp_dir / "fetch.json")
-            else:  # pragma: no cover - Fetcher.stage always writes fetch.json
+        fresh = registry_mod.load_registry(knowledge_path, allow_fixtures=allow_fixtures)
+        fresh_entry = _pin_entry(fresh, source_id)
+        assert fresh_entry.source_version is not None  # checked by _pin_entry
+        pin, payload_path, staged, fetch_record = build(fresh)
+        _clean_stale_tmp(raw_path)
+        version_dir = ensure_within(raw_path, raw_path / source_id / fresh_entry.source_version)
+        existing = version_dir / pin.raw_file
+        if existing.is_file() and sha256_hex(existing.read_bytes()) == pin.sha256:
+            existing_pin = fresh.lock.pins.get(source_id)
+            if existing_pin is not None and existing_pin.sha256 == pin.sha256:
+                _write_lock(knowledge_path, fresh.lock)
+                return existing_pin
+        if version_dir.is_dir() or existing.exists():
+            raise RawIntegrityError(
+                "raw version exists with different bytes (raw_version_conflict)",
+                reason="raw_version_conflict",
+            )
+
+        tmp_dir = ensure_within(raw_path, version_dir.parent / f".tmp-{secrets.token_hex(4)}")
+        tmp_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            if staged is not None:
+                shutil.move(str(payload_path), tmp_dir / pin.raw_file)
+                staged_record = staged.staging_dir / "fetch.json"
+                if staged_record.is_file():
+                    shutil.move(str(staged_record), tmp_dir / "fetch.json")
+                else:  # pragma: no cover - Fetcher.stage always writes fetch.json
+                    atomic_write_bytes(tmp_dir / "fetch.json", canonical_json_line(fetch_record))
+                try:
+                    staged.staging_dir.rmdir()
+                except OSError:
+                    pass
+            else:
+                shutil.copy2(payload_path, tmp_dir / pin.raw_file)
                 atomic_write_bytes(tmp_dir / "fetch.json", canonical_json_line(fetch_record))
-            try:
-                staged.staging_dir.rmdir()
-            except OSError:
-                pass
-        else:  # pragma: no cover - manual/repo paths arrive in Task 2
-            shutil.copy2(payload_path, tmp_dir / raw_name)
-            atomic_write_bytes(tmp_dir / "fetch.json", canonical_json_line(fetch_record))
-        os.rename(tmp_dir, version_dir)
-    except BaseException:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise
+            os.rename(tmp_dir, version_dir)
+        except BaseException:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
 
-    if method != entry.acquisition:
-        raise RegistryError(
-            [RegistryIssue("lock_invalid", source_id, f"/pins/{source_id}/method")]
-        )
-
-    pin = Pin(
-        source_version=entry.source_version,
-        method=method,
-        url=url,
-        final_url=final_url,
-        raw_file=raw_name,
-        sha256=digest,
-        bytes=len(payload_bytes),
-        retrieved_at=retrieved_iso,
-        http_last_modified=http_last_modified,
-        etag=etag,
-        content_type=content_type,
-        pinned_by=pinned_by,
-        pinned_at=_pinned_at_iso(pinned_at),
-    )
-    lock = loaded.lock.model_copy(deep=True)
-    lock.pins[source_id] = pin
-    _write_lock(knowledge_path, lock)
-    return pin
+        lock = fresh.lock.model_copy(deep=True)
+        lock.pins[source_id] = pin
+        _write_lock(knowledge_path, lock)
+        return pin
+    finally:
+        guard.release()
 
 
 def verify_pins(

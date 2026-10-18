@@ -99,13 +99,49 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="allow fixture sources in the tree (R-32)",
     )
-    # One mutex option today; Task 2 adds --manual and --from-repo beside it.
+    # Pin source: exactly one of staging promotion, a manual file, or a repo file.
     pin_source = pin.add_mutually_exclusive_group(required=True)
     pin_source.add_argument(
         "--from-staging",
         metavar="TS",
         default=None,
         help="staging timestamp (staging/<source_id>/<TS>/) to promote",
+    )
+    pin_source.add_argument(
+        "--manual",
+        action="store_true",
+        help="pin a curator file (needs --file, --acquired-by, --retrieved-at)",
+    )
+    pin_source.add_argument(
+        "--from-repo",
+        action="store_true",
+        help="pin the entry's repo_file (first-party entries only)",
+    )
+    pin.add_argument(
+        "--file",
+        default=None,
+        help="curator file for --manual; the only CWD-relative flag, printed absolute",
+    )
+    pin.add_argument(
+        "--acquired-by",
+        default=None,
+        help="curator name for --manual (recorded in the lock)",
+    )
+    pin.add_argument(
+        "--retrieved-at",
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="acquisition date for --manual (stored as <date>T00:00:00Z)",
+    )
+    pin.add_argument(
+        "--acquired-from-url",
+        default=None,
+        help="source URL for --manual (VN aggregator hosts are refused)",
+    )
+    pin.add_argument(
+        "--original-file",
+        default=None,
+        help="pre-conversion file for --manual, hashed into original_sha256",
     )
 
     verify = sub.add_parser("verify", help="re-hash pinned raw files against the lock")
@@ -307,6 +343,21 @@ def _read_staged_fetch(
     )
 
 
+def _call_pin_file(*args: Any, **kwargs: Any) -> Any:
+    """Call :func:`fetch.pin_file`, attaching lock issues to the CLI payload.
+
+    A V12 refusal carries ``lock_invalid``/``lock_host_mismatch`` issues; like
+    ``validate`` (11-05), the pin command reports them structurally instead of
+    hiding them in the message.
+    """
+    try:
+        return fetch_mod.pin_file(*args, **kwargs)
+    except RegistryError as exc:
+        if getattr(exc, "payload_extra", None) is None:
+            exc.payload_extra = {"issues": _issue_dicts(exc.issues)}  # type: ignore[attr-defined]
+        raise
+
+
 def _cmd_pin(args: argparse.Namespace) -> dict[str, Any]:
     settings = KnowledgeSettings.from_env()
     if args.knowledge_dir is not None:
@@ -315,10 +366,19 @@ def _cmd_pin(args: argparse.Namespace) -> dict[str, Any]:
         knowledge_dir = settings.knowledge_dir
     raw_root = settings.knowledge_data_dir / "raw"
     allow_fixtures = bool(args.allow_fixtures)
+    if not args.manual and any(
+        getattr(args, name) is not None
+        for name in ("file", "acquired_by", "retrieved_at", "acquired_from_url", "original_file")
+    ):
+        raise ConfigError(
+            "pin --file/--acquired-by/--retrieved-at/--acquired-from-url/--original-file need --manual",
+            reason="invalid_value",
+        )
+    paths: dict[str, Path] = {"knowledge_dir": knowledge_dir, "raw_dir": raw_root}
     if args.from_staging is not None:
         staged = _read_staged_fetch(settings.knowledge_data_dir, args.source_id, args.from_staging)
         record = staged.fetch_json
-        pin = fetch_mod.pin_file(
+        pin = _call_pin_file(
             knowledge_dir,
             args.source_id,
             staged.staging_dir / staged.file_name,
@@ -329,13 +389,61 @@ def _cmd_pin(args: argparse.Namespace) -> dict[str, Any]:
             staged_fetch=staged,
             allow_fixtures=allow_fixtures,
         )
-        paths: dict[str, Path] = {
-            "knowledge_dir": knowledge_dir,
-            "raw_dir": raw_root,
-            "staging_dir": staged.staging_dir,
-        }
-    else:  # pragma: no cover - Task 2 adds --manual and --from-repo
-        raise ConfigError("pin needs --from-staging", reason="invalid_value")
+        paths["staging_dir"] = staged.staging_dir
+    elif args.manual:
+        for name in ("file", "acquired_by", "retrieved_at"):
+            if getattr(args, name) is None:
+                raise ConfigError(f"pin --manual needs --{name.replace('_', '-')}", reason="invalid_value")
+        # Only --file is CWD-relative (D-17); --original-file resolves like a dir
+        # flag against the repo root, so exactly one flag depends on the CWD.
+        user_file = Path(args.file).expanduser()
+        if not user_file.is_absolute():
+            user_file = Path.cwd() / user_file
+        original = (
+            resolve_dir_flag(args.original_file) if args.original_file is not None else None
+        )
+        pin = _call_pin_file(
+            knowledge_dir,
+            args.source_id,
+            user_file,
+            method="manual",
+            pinned_by=args.pinned_by,
+            retrieved_at=args.retrieved_at,
+            raw_root=raw_root,
+            acquired_by=args.acquired_by,
+            acquired_from_url=args.acquired_from_url,
+            original_file=original,
+            allow_fixtures=allow_fixtures,
+        )
+        paths["file"] = user_file
+    elif args.from_repo:
+        loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+        entry = loaded.get(args.source_id)
+        if entry is None:
+            raise RegistryError(
+                [RegistryIssue("lock_invalid", None, f"/pins/{args.source_id}")]
+            )
+        if not entry.first_party or entry.repo_file is None:
+            raise ConfigError(
+                "pin --from-repo is for first-party repo_file entries only",
+                reason="invalid_value",
+            )
+        repo_file = ensure_within(knowledge_dir, knowledge_dir / entry.repo_file)
+        # Same-package time helper: the repo pin's retrieved_at is the pin moment.
+        retrieved_iso = fetch_mod._pinned_at_iso(None)
+        pin = _call_pin_file(
+            knowledge_dir,
+            args.source_id,
+            repo_file,
+            method="repo",
+            pinned_by=args.pinned_by,
+            retrieved_at=retrieved_iso,
+            raw_root=raw_root,
+            allow_fixtures=allow_fixtures,
+        )
+        paths["file"] = repo_file
+    else:  # pragma: no cover - argparse requires one mutex option
+        raise ConfigError("pin needs a source option", reason="invalid_value")
     return {
         "paths": paths,
         "source_id": args.source_id,
