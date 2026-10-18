@@ -16,7 +16,7 @@ import h5py
 import numpy as np
 import pytest
 import torch
-from conftest import REAL_ENCODER_WEIGHTS_DIR, requires_real_encoder
+from conftest import REAL_ENCODER_WEIGHTS_DIR, make_tiny_encoder, requires_real_encoder
 from test_worker import Synthetic
 from wsi_ai.features.encoder import EncoderUnavailableError
 from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID, encoder_availability, get_encoder_spec
@@ -312,6 +312,27 @@ class DualEnv:
         save_checkpoint(self.models / model_id, contract, DualPathABMIL(cfg))
         return contract
 
+    def save_single(self, model_id="synthetic_v0"):
+        """A one-part V0 ABMIL checkpoint (contract 1.0) on the first synthetic encoder."""
+        part = self.parts()[0]
+        cfg = ABMILConfig(in_dim=part["embedding_dim"], num_classes=2)
+        contract = CheckpointContract(
+            model_id=model_id, model_version="0.0.0-synthetic", architecture="abmil",
+            model_config=cfg.to_dict(), embedding_dim=part["embedding_dim"],
+            task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+                  "label_mapping": {"synthetic_a": 0, "synthetic_b": 1}, "num_classes": 2,
+                  "prediction_unit": "slide"},
+            encoder={k: part[k] for k in (
+                "encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
+            patch_extraction=patch_signature(self.manifest.extraction_config),
+            feature_algorithm={"name": FEATURE_ALGORITHM, "version": FEATURE_ALGORITHM_VERSION},
+            training={"note": "randomly initialized synthetic fixture; not trained"},
+            software=software_versions(), provenance=PROVENANCE_SYNTHETIC,
+        )
+        torch.manual_seed(0)
+        save_checkpoint(self.models / model_id, contract, ABMIL(cfg))
+        return contract
+
     def request(self, model_id="synthetic_dual"):
         return request_for(
             self.manifest, self.slide_path, self.processed_dir, self.models,
@@ -377,6 +398,212 @@ class TestMultiEncoderPipeline:
         again = dual.run()
         assert again["reused_existing_result"] is True and again["inference_id"] == result["inference_id"]
         assert dual.calls == [list(dual.IDS)]
+
+    def test_only_missing_parts_extracted(self, dual, manifest):
+        dual.save()
+        dual.precache(dual.IDS[0])
+        first = dual.run()
+        assert dual.calls == [[dual.IDS[1]]]  # one pass, only the missing part
+        assert dual.syn.loaded == [dual.IDS[1]]
+        assert first["feature_cache_hits"] == [True, False] and first["feature_cache_hit"] is False
+        assert first["encoder_ids"] == list(dual.IDS)
+
+        again = dual.run()
+        assert again["reused_existing_result"] is True and again["inference_id"] == first["inference_id"]
+        assert again["feature_cache_hits"] == [True, False]  # the stored result is reused as stored
+        assert dual.calls == [[dual.IDS[1]]] and dual.syn.loaded == [dual.IDS[1]]
+
+    def test_parts_from_different_extractions_rejected(self, dual, manifest, processed_dir):
+        """T-09-16: caches of different extractions are refused (incompatible_model), never concatenated."""
+        import copy
+
+        from wsi_ai.features.feature_store import FeatureCacheEntry
+        from wsi_ai.workers.analysis_worker import classify_error
+
+        dual.save()
+        dual.precache(*dual.IDS)
+        real = pipeline.find_feature_cache
+
+        def foreign_part_one(directory, identity, **kw):
+            entry = real(directory, identity, **kw)
+            if entry is None or identity.encoder_id != dual.IDS[1]:
+                return entry
+            tampered = copy.deepcopy(entry.manifest)
+            tampered["identity"]["extraction_id"] = "ext_" + "0" * 16
+            return FeatureCacheEntry(feature_id=entry.feature_id, directory=entry.directory, manifest=tampered)
+
+        dual.monkeypatch.setattr(pipeline, "find_feature_cache", foreign_part_one)
+        with pytest.raises(IncompatibleCheckpointError, match="extraction_id") as excinfo:
+            dual.run()
+        assert classify_error(excinfo.value)[0] == "incompatible_model"
+        assert dual.calls == []
+        assert not inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent.exists()
+
+    def test_parts_with_unequal_row_counts_rejected(self, dual, manifest, processed_dir):
+        """T-09-16: the row counts of the loaded parts must equal the patch table before concatenation."""
+        from wsi_ai.features.feature_store import FeatureCacheEntry
+
+        class ShortEntry(FeatureCacheEntry):
+            def load_embeddings(self):
+                return super().load_embeddings()[:-1]
+
+        dual.save()
+        dual.precache(*dual.IDS)
+        real = pipeline.find_feature_cache
+
+        def short_part_one(directory, identity, **kw):
+            entry = real(directory, identity, **kw)
+            if entry is None or identity.encoder_id != dual.IDS[1]:
+                return entry
+            return ShortEntry(feature_id=entry.feature_id, directory=entry.directory, manifest=entry.manifest)
+
+        dual.monkeypatch.setattr(pipeline, "find_feature_cache", short_part_one)
+        with pytest.raises(IncompatibleCheckpointError, match="row count"):
+            dual.run()
+        assert not inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent.exists()
+
+    def test_dual_path_prediction_skips_single_part_check(self, dual, manifest):
+        from wsi_ai.inference import predictor as predictor_module
+        from wsi_ai.models import checkpoint as checkpoint_module
+
+        contract = dual.save()
+        forbidden: list[str] = []
+        for owner, name in ((checkpoint_module, "check_feature_compatibility"), (MILPredictor, "validate_features")):
+            dual.monkeypatch.setattr(owner, name, lambda *a, _n=name, **k: forbidden.append(_n))
+        seen: list[list[dict]] = []
+        real = predictor_module.check_features_compatibility
+
+        def record(contract_arg, manifests):
+            seen.append(list(manifests))
+            return real(contract_arg, manifests)
+
+        dual.monkeypatch.setattr(predictor_module, "check_features_compatibility", record)
+        dual.run()
+        assert forbidden == []
+        assert len(seen) == 1 and len(seen[0]) == 2  # one call over all part manifests
+        # part k is checked against encoders[k]: manifests arrive in contract order
+        assert [m["identity"]["encoder_id"] for m in seen[0]] == [p["encoder_id"] for p in contract.encoders]
+        assert [m["embedding_dim"] for m in seen[0]] == [p["embedding_dim"] for p in contract.encoders]
+
+    def test_failing_part_is_named(self, dual, manifest):
+        """T-09-17 / T-09-20: weights sha, availability and licence are checked per part before any load."""
+        from wsi_ai.features.encoder_specs import encoder_weights_path
+
+        parts = dual.parts()
+        parts[1] = {**parts[1], "encoder_weights_sha256": "0" * 64}
+        dual.save(parts=parts)
+        with pytest.raises(IncompatibleCheckpointError, match=r"^part 1 \(transformer\): Installed encoder weights"):
+            dual.run()
+
+        dual.save()
+        spec, _ = dual.syn.encoders[dual.IDS[1]]
+        encoder_weights_path(spec, dual.syn.weights_dir).unlink()
+        with pytest.raises(EncoderUnavailableError, match=r"^part 1 \(transformer\): "):
+            dual.run()
+        assert dual.calls == [] and dual.syn.loaded == []
+
+    def test_multi_part_with_legacy_pil_spec_is_encoder_unavailable(
+        self, monkeypatch, tmp_path, manifest, slide_path, processed_dir
+    ):
+        from wsi_ai.features.encoder import UnsupportedPreprocessingError
+        from wsi_ai.features.feature_store import list_feature_caches
+        from wsi_ai.workers.analysis_worker import classify_error
+
+        pil = make_tiny_encoder(resize_to=64, resize_backend=None).spec.preprocessing
+        env = DualEnv(monkeypatch, tmp_path, manifest, slide_path, processed_dir, syn_enc_b={"preprocessing": pil})
+        env.save()
+        with pytest.raises(UnsupportedPreprocessingError, match=r"part 1 \(transformer\)") as excinfo:
+            env.run()
+        assert isinstance(excinfo.value, EncoderUnavailableError)
+        assert classify_error(excinfo.value)[0] == "encoder_unavailable"
+        assert env.calls == [] and env.syn.loaded == []  # refused before any encoder load or patch read
+        assert list_feature_caches(processed_dir, manifest.slide_id) == []
+
+    def test_gate_dataset_only_for_channel_attention(self, dual, manifest, processed_dir):
+        dual.save()
+        dual.save(model_id="synthetic_concat", fusion="concat")
+        gated = dual.run()
+        plain = dual.run(model_id="synthetic_concat")
+        assert plain["feature_cache_hits"] == [True, True]  # the caches are shared across models
+        assert plain["model_fusion"] == "concat" and gated["model_fusion"] == "concat_channel_attention"
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, gated["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert "channel_gate_mean" in f
+            assert json.loads(f["channel_gate_mean"].attrs["branch_roles"]) == list(dual.ROLES)
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, plain["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert "channel_gate_mean" not in f
+            assert "class_contribution" in f and "logits" in f
+        assert verify_inference_artifacts(
+            processed_dir, manifest.slide_id, plain["inference_id"], expected_patch_count=manifest.patch_count
+        )["ok"] is True
+
+    def test_interrupted_write_leaves_no_partial_result(self, dual, manifest, processed_dir):
+        """T-09-19: a write that dies midway leaves neither the result directory nor a temporary one."""
+        dual.save()
+        dual.precache(*dual.IDS)  # the failure must hit the result write, not the feature-cache writers
+        listing = inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent
+        real = h5py.Group.create_dataset
+        count = {"n": 0}
+
+        def dies_on_third(self, *args, **kwargs):
+            count["n"] += 1
+            if count["n"] == 3:
+                raise OSError("simulated write failure")
+            return real(self, *args, **kwargs)
+
+        with dual.monkeypatch.context() as patched:
+            patched.setattr(h5py.Group, "create_dataset", dies_on_third)
+            with pytest.raises(OSError, match="simulated write failure"):
+                dual.run()
+        assert count["n"] == 3 and dual.calls == []  # died on the third dataset of attention.h5
+        assert not listing.exists() or list(listing.iterdir()) == []  # no inf_* dir, no .inf_*.tmp-* dir
+
+        result = dual.run()  # the retry succeeds and publishes exactly one result
+        assert [p.name for p in listing.iterdir()] == [result["inference_id"]]
+        again = dual.run()
+        assert again["reused_existing_result"] is True and again["inference_id"] == result["inference_id"]
+        assert [p.name for p in listing.iterdir()] == [result["inference_id"]]
+
+    def test_single_part_contract_uses_multi_part_path(self, dual, manifest):
+        """Invariant: a one-part V0 contract runs the same per-part loop and keeps the one-part inference id."""
+        from wsi_ai.features.feature_store import FeatureCacheIdentity
+
+        contract = dual.save_single()
+        dual.precache(dual.IDS[0])  # a cache hit, so only the pipeline's own per-part loop builds an identity
+        builds: list[str] = []
+        real = FeatureCacheIdentity.build
+
+        def spy(*args, **kwargs):
+            builds.append(kwargs["encoder_id"])
+            return real(*args, **kwargs)
+
+        dual.monkeypatch.setattr(FeatureCacheIdentity, "build", staticmethod(spy))
+        result = dual.run(model_id="synthetic_v0")
+        assert builds == [dual.IDS[0]]  # the per-part loop ran exactly once
+        assert dual.calls == [] and result["feature_cache_hits"] == [True]
+        assert result["encoder_ids"] == [dual.IDS[0]] and len(result["feature_cache_ids"]) == 1
+        assert result["bag_feature_key"] == result["feature_cache_id"]
+        assert result["inference_id"] == compute_inference_id(
+            result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
+        )
+        assert result["model_fusion"] is None and result["has_class_contribution"] is True
+        with h5py.File(inference_dir(dual.processed_dir, manifest.slide_id, result["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert "channel_gate_mean" not in f
+
+    def test_single_part_cache_miss_keeps_extract_features(self, dual, manifest):
+        """A one-part contract never takes the multi-encoder pass; its missing cache comes from extract_features."""
+        dual.save_single()
+        single_calls: list[str] = []
+        real = pipeline.extract_features
+
+        def spy(**kwargs):
+            single_calls.append(kwargs["encoder"].encoder_id)
+            return real(**kwargs)
+
+        dual.monkeypatch.setattr(pipeline, "extract_features", spy)
+        result = dual.run(model_id="synthetic_v0")
+        assert single_calls == [dual.IDS[0]] and dual.calls == []
+        assert result["feature_cache_hits"] == [False] and result["feature_cache_hit"] is False
+        assert result["runtime"]["feature_extraction"] is not None
 
 
 @requires_real_encoder
