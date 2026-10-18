@@ -6,6 +6,7 @@ exercised exactly as the API process and ``experiments/verify_inference.py`` use
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -26,10 +27,13 @@ from wsi_ai.inference.results import (
     INFERENCE_RESULT,
     inference_dir,
     load_attention_arrays,
+    load_inference_result,
     verify_inference_artifacts,
 )
+from wsi_ai.privacy import scan_public_payload
 
 AI_ROOT = Path(__file__).resolve().parents[1]
+PIPELINE_CASES_FILE = AI_ROOT / "tests" / "fixtures" / "inference_pipeline_versions.json"
 SLIDE_ID = "slide_0123456789abcdef"
 INFERENCE_ID = "inf_0123456789abcdef"
 CLASS_NAMES = ["LUAD", "LUSC"]
@@ -208,3 +212,55 @@ def test_verify_inference_artifacts_without_contribution_is_consistent_only_when
 def test_pipeline_version_constant_unchanged_in_this_plan():
     """09-02 owns the single bump; until then results carry 1.0.0 and Phase 14 refuses them (R-47)."""
     assert INFERENCE_PIPELINE_VERSION == "1.0.0"
+
+
+# --------------------------------------------------------------------------- 09-02: R-47 pipeline-version fixture
+FIXTURE_SLIDE_ID = "slide_00000000000009a1"
+FIXTURE_FEATURE_ID = "feat_00000000000009a1"
+FIXTURE_WEIGHTS_SHA = "9" * 64
+REAL_MODEL_ID = "fixture_v0_abmil_real_v1"
+SYNTHETIC_MODEL_ID = "fixture_v0_abmil_synthetic_v1"
+# Ids recorded under pipeline 1.0.0 BEFORE the bump (pre-bump commit); these literals never change.
+GOLDEN_REAL_ID_1_0_0 = "inf_4c389af20c047990"
+GOLDEN_SYNTHETIC_ID_1_0_0 = "inf_3209372899d8f8e9"
+ALLOWED_PHASE14 = {"409 inference_pipeline_stale", "persist", "persist_watermarked"}
+
+
+def versioned_inference_id(feature_id: str, model_id: str, weights_sha256: str, pipeline_version: str) -> str:
+    """The id rule written out with an explicit version, so a 1.0.0 id can be recomputed after the constant moves."""
+    raw = f"{feature_id}|{model_id}|{weights_sha256}|{pipeline_version}"
+    return "inf_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def load_pipeline_cases() -> dict:
+    return json.loads(PIPELINE_CASES_FILE.read_text(encoding="utf-8"))
+
+
+def test_pipeline_version_fixture_cases(tmp_path):
+    document = load_pipeline_cases()
+    assert document["schema"] == "inference-pipeline-cases/1.0"
+    cases = {case["case_id"]: case for case in document["cases"]}
+    assert [case["case_id"] for case in document["cases"]] == ["real_stale_1_0_0", "synthetic_1_0_0"]
+
+    stale, synthetic = cases["real_stale_1_0_0"], cases["synthetic_1_0_0"]
+    assert stale["inference_id"] == GOLDEN_REAL_ID_1_0_0
+    assert synthetic["inference_id"] == GOLDEN_SYNTHETIC_ID_1_0_0
+    assert GOLDEN_REAL_ID_1_0_0 == versioned_inference_id(FIXTURE_FEATURE_ID, REAL_MODEL_ID, FIXTURE_WEIGHTS_SHA, "1.0.0")
+    assert GOLDEN_SYNTHETIC_ID_1_0_0 == versioned_inference_id(
+        FIXTURE_FEATURE_ID, SYNTHETIC_MODEL_ID, FIXTURE_WEIGHTS_SHA, "1.0.0"
+    )
+    assert stale["result"]["pipeline_version"] == "1.0.0" and stale["result"]["model_provenance"] == "trained_on_labeled_data"
+    assert synthetic["result"]["pipeline_version"] == "1.0.0"
+    assert synthetic["result"]["model_provenance"] == "synthetic_test_fixture"
+    assert stale["expected_phase14"] == "409 inference_pipeline_stale"
+    assert synthetic["expected_phase14"] == "persist_watermarked"
+
+    assert scan_public_payload(document, forbid_internal_ids=False) == []
+    for case in document["cases"]:
+        assert set(case) == {"case_id", "slide_id", "inference_id", "result", "expected_phase14"}
+        assert case["slide_id"] == FIXTURE_SLIDE_ID and case["expected_phase14"] in ALLOWED_PHASE14
+        assert case["result"]["inference_id"] == case["inference_id"] and case["result"]["slide_id"] == case["slide_id"]
+        directory = inference_dir(tmp_path, case["slide_id"], case["inference_id"])
+        directory.mkdir(parents=True)
+        (directory / INFERENCE_RESULT).write_text(json.dumps(case["result"]), encoding="utf-8")
+        assert load_inference_result(tmp_path, case["slide_id"], case["inference_id"]) == case["result"]

@@ -843,3 +843,19 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
     proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
                           cwd=Path(__file__).resolve().parents[1], timeout=120)
     assert proc.returncode == 0 and "OK" in proc.stdout, proc.stderr[-2000:]
+
+
+# --------------------------------------------------------------------------- pipeline-version fixture (09-02, R-47)
+def test_pipeline_version_fixture_cases_validate_in_backend():
+    """Every committed hand-off case (stored 1.0.0 and current 1.1.0 shapes) still validates as InferenceResult."""
+    import json
+
+    from app.schemas.analysis import InferenceResult
+
+    path = REPO_ROOT / "src" / "ai" / "tests" / "fixtures" / "inference_pipeline_versions.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["schema"] == "inference-pipeline-cases/1.0" and document["cases"]
+    for case in document["cases"]:
+        parsed = InferenceResult.model_validate(case["result"])
+        assert parsed.inference_id == case["inference_id"] and parsed.slide_id == case["slide_id"]
+        assert parsed.pipeline_version == case["result"]["pipeline_version"]
