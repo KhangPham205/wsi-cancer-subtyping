@@ -19,9 +19,9 @@ affects: [11-03, 11-08, 11-09, 11-10, 11-19, 11-21, 11-28, 11-29, 11-30, 11-31, 
 actuals:
   tokens: 2100
   tasks: 1
-  commits: 0
+  commits: 1
 plan_head_before: 3bbcc92ce680570b21c0cadeca377cea739f795f
-plan_head_after: 3bbcc92ce680570b21c0cadeca377cea739f795f
+plan_head_after: 17875867703282b966fba4c4ea101c0230067743
 
 # Tech tracking
 tech-stack:
@@ -118,7 +118,9 @@ these decisions is asked again.
 
 ## Task Commits
 
-1. **Task 1: Write the Phase 11 decision table** — this SUMMARY is the task's only output; see the plan metadata commit below
+1. **Task 1: Write the Phase 11 decision table** - `1787586` (docs) — this SUMMARY is the task's only output
+
+**Plan metadata:** STATE/ROADMAP commit `docs(11-01): complete phase-11 decision record plan`
 
 ## Files Created/Modified
 
@@ -149,3 +151,10 @@ None - no external service configuration required.
 ---
 *Phase: 11-knowledge-base-corpus-kg*
 *Completed: 2026-10-18*
+
+## Self-Check: PASSED
+
+- FOUND: `.planning/phases/11-knowledge-base-corpus-kg/11-01-SUMMARY.md`
+- FOUND: commit `1787586` (ancestor of HEAD)
+- Task 1 `<verify>` regex: 12 distinct row ids → exit 0
+- Acceptance: Q3 row has `q3-exit4`, Q1 row has `q1-fulltext`, Q-D row has `qd-pending-en-only` — all PASS
