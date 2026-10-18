@@ -45,7 +45,9 @@ def _timeout(environ: Mapping[str, str], var: str, default: float) -> float:
     try:
         value = float(raw)
     except ValueError:
-        raise ConfigError(f"{var} must be a positive number of seconds.", reason="invalid_value") from None
+        raise ConfigError(
+            f"{var} must be a positive number of seconds.", reason="invalid_value"
+        ) from None
     if not math.isfinite(value) or value <= 0:
         raise ConfigError(f"{var} must be a positive number of seconds.", reason="invalid_value")
     return value
@@ -91,7 +93,9 @@ class KnowledgeSettings:
                 f"{OLLAMA_HOST_ENV} must be an http(s) loopback URL.", reason="non_loopback_host"
             ) from None
 
-        captured = {SYNTHETIC_CORPUS_ENV: env[SYNTHETIC_CORPUS_ENV]} if SYNTHETIC_CORPUS_ENV in env else {}
+        captured = (
+            {SYNTHETIC_CORPUS_ENV: env[SYNTHETIC_CORPUS_ENV]} if SYNTHETIC_CORPUS_ENV in env else {}
+        )
         return cls(
             knowledge_dir=paths.knowledge_dir(env),
             knowledge_data_dir=paths.knowledge_data_dir(env),

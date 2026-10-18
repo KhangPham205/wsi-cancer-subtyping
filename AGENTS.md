@@ -79,7 +79,11 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 - **Paths come from `WSI_*` (absolute only) or the repo root (`wsi_ai.runtime.paths`);
   never CWD-relative.** Probe: `python -m wsi_ai.runtime.paths --json`.
 - **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
-  CUDA init); `gpu_busy` (exit 5), never a silent CPU fallback.
+  CUDA init); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
+  `gpu_busy`, the knowledge and retrieval CLIs (Phases 11/12) exit 4 for `gpu_busy` /
+  `gpu_lease_unavailable` / `llm_unavailable` and 5 for internal errors — so scripts
+  must match on `error_code: "gpu_busy"`, never on the number; never a silent CPU
+  fallback (user decision 2026-10-17, 11-01 row Q3).
 
 ## Development commands (verified)
 
