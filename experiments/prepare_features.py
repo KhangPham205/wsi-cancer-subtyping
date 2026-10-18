@@ -84,7 +84,7 @@ from wsi_ai.imaging.tissue_detection import (
 )
 from wsi_ai.privacy import PrivacyLeakError
 from wsi_ai.runtime import paths as runtime_paths
-from wsi_ai.runtime.device import resolve_device
+from wsi_ai.runtime.device import DeviceUnavailableError, resolve_device
 from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError, read_holder
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
@@ -1138,7 +1138,10 @@ def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[
         min_free_bytes=int(args.min_free_vram_gib * 1024**3),
     ) as session:
         hold_start = time.perf_counter()
-        device = resolve_device(args.device)
+        try:
+            device = resolve_device(args.device)
+        except DeviceUnavailableError as exc:  # a structured exit 2, not a traceback with the "a slide failed" status
+            raise CliError(EXIT_CONFIG, "device_unavailable", str(exc)) from None
         if device.fallback_reason:
             if not args.allow_cpu:  # never a silent CPU fallback (D-06, T-07-32)
                 raise CliError(

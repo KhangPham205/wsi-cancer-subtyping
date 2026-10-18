@@ -23,7 +23,7 @@ from fixtures.committed_artifact_shapes import PHASE7_PILOT
 from wsi_ai.datasets import cohort_batch
 from wsi_ai.evaluation.cv_analysis import scan_run_dir
 from wsi_ai.privacy import PrivacyLeakError, artifact_ref
-from wsi_ai.runtime.device import ResolvedDevice
+from wsi_ai.runtime.device import DeviceUnavailableError, ResolvedDevice
 from wsi_ai.runtime.paths import assert_no_absolute_paths
 from wsi_ai.slide_identity import compute_slide_id
 from wsi_ai.tasks.labels import PATIENT_KEY_PATTERN
@@ -370,6 +370,46 @@ def test_lease_and_unload_precede_device_resolution(tmp_path, monkeypatch, capsy
         prepare_features.main(base_args(world, "--device", "cuda", "--gpu-lease", "on"))
     assert calls == ["acquire", "unload", "headroom", "resolve_device", "load_encoder", "release"]
     capsys.readouterr()
+
+
+def test_unavailable_device_is_a_structured_config_error(tmp_path, monkeypatch, capsys):
+    """WR-04: ``DeviceUnavailableError`` from ``resolve_device`` exits 2 with one stderr JSON object, no traceback."""
+    import wsi_ai.runtime.gpu_session as gpu_session_module
+
+    class FakeLease:
+        waited_s = 0.0
+
+        def __init__(self, *_a, **_k) -> None:
+            pass
+
+        def acquire(self, _wait_s, on_wait=None) -> None:
+            pass
+
+        def update_holder(self, **_k) -> None:
+            pass
+
+        def release(self) -> None:
+            pass
+
+    def unavailable(preference="auto"):
+        raise DeviceUnavailableError(f"requested device {preference!r} is not available")
+
+    monkeypatch.setattr(gpu_session_module, "GpuLease", FakeLease)
+    monkeypatch.setattr(gpu_session_module, "unload_ollama_models",
+                        lambda _host=None: SimpleNamespace(reachable=False, loaded_before=(), unloaded=(), foreign=()))
+    monkeypatch.setattr(gpu_session_module, "check_cuda_headroom",
+                        lambda min_free, device_index=0: SimpleNamespace(measured=False, free_bytes=None,
+                                                                         required_bytes=min_free))
+    monkeypatch.setattr(gpu_session_module, "release_cuda_memory", lambda: None)
+    monkeypatch.setattr(prepare_features, "resolve_device", unavailable)
+
+    world = make_world(tmp_path, two_slides())
+    code = prepare_features.main(base_args(world, "--device", "cuda", "--gpu-lease", "on"))
+    captured = capsys.readouterr()
+    lines = [line for line in captured.err.strip().splitlines() if line.strip()]
+    payload = json.loads(lines[-1])
+    assert code == 2 and payload["error"] == "device_unavailable" and payload["exit_code"] == 2
+    assert "Traceback" not in captured.err
 
 
 def test_paths_independent_of_cwd_and_preflight_lock_path(tmp_path):
