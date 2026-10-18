@@ -771,3 +771,114 @@ def test_docx_synthetic_spec_end_to_end() -> None:
     assert [block.ordinal for block in doc.blocks] == list(range(len(doc.blocks)))
     for block in doc.blocks:
         assert doc.full_text[block.char_start : block.char_end] == block.text
+
+
+# ------------------------------------------------------------------ Task 2: PDF normaliser (11-14, RED)
+
+
+def _pdf_module():  # type: ignore[no-untyped-def]
+    try:
+        from wsi_ai.knowledge.normalizers import pdf as module
+    except ImportError:
+        return None
+    return module
+
+
+def _pdf_entry() -> SourceEntry:
+    return SourceEntry(
+        source_id="synthetic_pdf_note_d",
+        status="proposed",
+        format="pdf",
+        acquisition="manual",
+        licence=Licence(id="MIT"),
+        default_applicable_labels=LABELS,
+        sections=tuple(
+            SectionRule(path=tuple(path), topic="overview")
+            for path in (
+                ("_preamble",),
+                ("Background",),
+                ("Findings",),
+                ("Assessment",),
+            )
+        ),
+        heading_rules=(
+            HeadingRule(level=1, exact=("Background", "Findings", "Assessment")),
+        ),
+    )
+
+
+def _pdf_raw() -> bytes:
+    from wsi_ai.knowledge.testing.synthetic import make_minimal_pdf
+
+    return make_minimal_pdf(load_raw_spec("synthetic_pdf_note_d"))
+
+
+def _normalize_pdf(raw: bytes, entry: SourceEntry) -> NormalizedDoc:
+    module = _pdf_module()
+    assert module is not None, "pdf normaliser missing"
+    parsed = module.parse_pdf(raw, entry)
+    usage = RuleUsage()
+    kept: list = []
+    for block in parsed.blocks:
+        decision = decide(entry, list(block.section_path))
+        usage.record(decision)
+        if decision.kind == "exclude":
+            continue
+        assert decision.topic is not None
+        kept.append((block, decision.topic, list(decision.applicable_labels or ())))
+    finish(entry, usage)
+    return assemble_doc(
+        source_id=entry.source_id,
+        source_version="v1",
+        source_sha256="9a" * 32,
+        format="pdf",
+        profile=None,
+        rules_fingerprint="00" * 32,
+        language="en",
+        title="Synthetic note",
+        kept=kept,
+        stats=dict(parsed.stats),
+    )
+
+
+def test_pdf_headers_footers_removed_and_heading_rules() -> None:
+    doc = _normalize_pdf(_pdf_raw(), _pdf_entry())
+    assert doc.full_text.startswith(SYNTHETIC_TEXT_PREFIX)
+    assert "Synthetic Note" not in doc.full_text
+    assert "Page 1" not in doc.full_text
+    assert "Page 2" not in doc.full_text
+    assert "Page 3" not in doc.full_text
+    headings = [block.text for block in doc.blocks if block.block_type == "heading"]
+    assert headings == ["Background", "Findings", "Assessment"]
+    assert [block.ordinal for block in doc.blocks] == list(range(len(doc.blocks)))
+    for block in doc.blocks:
+        assert doc.full_text[block.char_start : block.char_end] == block.text
+
+
+def test_pdf_dehyphenation_lowercase_only() -> None:
+    doc = _normalize_pdf(_pdf_raw(), _pdf_entry())
+    assert "treatment" in doc.full_text
+    assert "treat-" not in doc.full_text
+    assert "PD-L1" in doc.full_text
+    assert "Ki-67" in doc.full_text
+
+
+def test_pdf_generator_deterministic() -> None:
+    from wsi_ai.knowledge.testing.synthetic import make_minimal_pdf
+
+    first = make_minimal_pdf(load_raw_spec("synthetic_pdf_note_d"))
+    assert make_minimal_pdf(load_raw_spec("synthetic_pdf_note_d")) == first
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(first))
+    assert len(reader.pages) == 3
+    assert all((page.extract_text() or "").strip() for page in reader.pages)
+
+
+def test_pdf_parser_version_recorded() -> None:
+    import pypdf
+
+    module = _pdf_module()
+    assert module is not None, "pdf normaliser missing"
+    parsed = module.parse_pdf(_pdf_raw(), _pdf_entry())
+    assert parsed.stats.get("pypdf") == pypdf.__version__
