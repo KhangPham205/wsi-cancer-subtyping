@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai.knowledge import errors, registry
-from wsi_ai.knowledge.errors import RegistryError
+from wsi_ai.knowledge.errors import RegistryError, RegistryIssue
 from wsi_ai.knowledge.settings import KnowledgeSettings, resolve_dir_flag
 
 COMMAND = "sources validate"
@@ -66,9 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _issue_dicts(issues: Sequence[registry.RegistryIssue]) -> list[dict[str, Any]]:
+def _issue_dicts(issues: Sequence[RegistryIssue]) -> list[dict[str, Any]]:
     return [
         {"code": i.code, "source_id": i.source_id, "detail": i.detail} for i in issues
+    ]
+
+
+def _guard_dicts(issues: Sequence[Any]) -> list[dict[str, Any]]:
+    return [
+        {"code": i.code, "relpath": i.relpath, "key_path": i.key_path, "length": i.length}
+        for i in issues
     ]
 
 
@@ -81,6 +88,66 @@ def _counts_for(knowledge_dir: Path, *, allow_fixtures: bool) -> dict[str, int]:
     return dict(sorted(Counter(e.status for e in loaded.entries).items()))
 
 
+def _firstparty_files_for(knowledge_dir: Path, *, allow_fixtures: bool) -> frozenset[str]:
+    """The ``repo_file`` values of first-party entries; empty when unloadable."""
+    try:
+        loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    except RegistryError:
+        return frozenset()
+    return frozenset(
+        e.repo_file for e in loaded.entries if e.first_party and e.repo_file
+    )
+
+
+def _glossary_summary(
+    knowledge_dir: Path,
+) -> tuple[Any, list[RegistryIssue]]:
+    """The ``glossary`` summary field and its issues (``"absent"`` when missing)."""
+    from wsi_ai.knowledge import glossary as glossary_mod
+
+    target = knowledge_dir / "glossary" / "nsclc_terms.en-vi.yaml"
+    if not target.is_file():
+        return "absent", []
+    try:
+        glossary_mod.load_glossary_file(target)
+    except RegistryError as exc:
+        return _issue_dicts(exc.issues), list(exc.issues)
+    return "ok", []
+
+
+def _kg_summary(
+    knowledge_dir: Path, *, allow_fixtures: bool
+) -> tuple[Any, list[RegistryIssue]]:
+    """The ``kg`` summary field via a lazy ``wsi_ai.knowledge.kg`` lookup (D-17).
+
+    Returns ``"not_available"`` when the module is absent or exposes no
+    ``validate_kg_tree`` (11-19 adds KG validation without editing this module).
+    """
+    import importlib
+    import importlib.util
+
+    if importlib.util.find_spec("wsi_ai.knowledge.kg") is None:
+        return "not_available", []
+    try:
+        module = importlib.import_module("wsi_ai.knowledge.kg")
+    except ImportError:
+        return "not_available", []
+    validate = getattr(module, "validate_kg_tree", None)
+    if validate is None:
+        return "not_available", []
+    try:
+        loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    except RegistryError:
+        return "not_available", []
+    try:
+        kg_issues = list(validate(knowledge_dir, loaded))
+    except RegistryError as exc:
+        return _issue_dicts(exc.issues), list(exc.issues)
+    if kg_issues:
+        return _issue_dicts(kg_issues), list(kg_issues)
+    return "ok", []
+
+
 def _cmd_validate(args: argparse.Namespace) -> dict[str, Any]:
     if args.knowledge_dir is not None:
         knowledge_dir = resolve_dir_flag(args.knowledge_dir)
@@ -88,16 +155,23 @@ def _cmd_validate(args: argparse.Namespace) -> dict[str, Any]:
         knowledge_dir = KnowledgeSettings.from_env().knowledge_dir
     allow_fixtures = bool(args.allow_fixtures)
     issues = registry.validate_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    from wsi_ai.knowledge import guards as guards_mod
+
+    guard_issues = guards_mod.scan_knowledge_tree(
+        knowledge_dir,
+        firstparty_files=_firstparty_files_for(knowledge_dir, allow_fixtures=allow_fixtures),
+    )
+    glossary_summary, glossary_issues = _glossary_summary(knowledge_dir)
+    kg_summary, kg_issues = _kg_summary(knowledge_dir, allow_fixtures=allow_fixtures)
     extra: dict[str, Any] = {
         "paths": {"knowledge_dir": knowledge_dir},
         "issues": _issue_dicts(issues),
-        # Task 2 fills these; placeholders keep the D-17 summary shape stable.
-        "guard_issues": [],
-        "glossary": "absent",
-        "kg": "not_available",
+        "guard_issues": _guard_dicts(guard_issues),
+        "glossary": glossary_summary,
+        "kg": kg_summary,
         "counts": _counts_for(knowledge_dir, allow_fixtures=allow_fixtures),
     }
-    if issues:
+    if issues or guard_issues or glossary_issues or kg_issues:
         exc = RegistryError(issues)
         exc.payload_extra = extra  # type: ignore[attr-defined]
         raise exc
