@@ -188,3 +188,11 @@ None - no external service configuration required. (WSI_NCBI_TOOL/WSI_NCBI_EMAIL
 ---
 *Phase: 11-knowledge-base-corpus-kg*
 *Completed: 2026-10-18*
+
+## Self-Check: PASSED
+
+- FOUND: `.planning/phases/11-knowledge-base-corpus-kg/11-27-SUMMARY.md` on disk.
+- FOUND: commits `ae296a1`, `1a0d84d` (ancestors of HEAD).
+- Task 1 acceptance: `sources validate` exit 0, `data/knowledge/staging` exists, `git status --porcelain data/` empty.
+- Task 2 acceptance: `grep -c "^    sha256:" knowledge/sources.lock.yaml` prints 14; SUMMARY lists 14 pinned + 8 manual hand-off ids, 0 refused.
+- Plan `<verification>`: `sources verify` exit 0; `sources validate` exit 0.
