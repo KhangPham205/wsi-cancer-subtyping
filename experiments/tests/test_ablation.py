@@ -584,8 +584,8 @@ def test_ablation_dry_run_plan(world, capsys):
 
 
 def test_later_stages_are_not_available_yet(world, capsys):
-    """09-21..09-22 add sensitivity/refit/freeze/all; until then they exit 2 and create nothing (cv: 09-19, analyze: 09-20;
-    analyze without --resume is refused too)."""
+    """09-22 adds refit/freeze/all; until then they exit 2 and create nothing (cv: 09-19, analyze: 09-20, sensitivity: 09-21;
+    analyze and sensitivity without --resume are refused too)."""
     for args in (
         ["--stage", "analyze"], ["--stage", "sensitivity"], ["--stage", "refit"], ["--stage", "freeze"],
         ["--stage", "all"], ["--estimate", "--stage", "cv"], ["--estimate", "--variants", "V4"], [],
@@ -1569,16 +1569,35 @@ def test_report_synthetic_banner_and_no_paper_comparison(an_run):
 
 
 def site_effect_fixture() -> dict:
+    """A ``site-effect/1.0`` document in the layout ``run_ablation.write_site_effect`` writes (09-21)."""
+
+    def scheme(mean: float, sd: float, repeats: tuple[float, ...]) -> dict:
+        return {
+            "n_units": 3 * len(repeats), "n_units_defined": 3 * len(repeats), "n_repeats": len(repeats),
+            "unit_auroc_mean": mean, "unit_auroc_sd": sd,
+            "pooled_oof": {
+                f"rep_{r}": {
+                    "auroc": v, "ci95": [v - 0.05, v + 0.05], "n_clusters": 36, "n_samples": 36, "undefined_resamples": 0,
+                }
+                for r, v in enumerate(repeats)
+            },
+            "bootstrap": {"cluster_key": "patient_key", "stratified_by_label": True, "method": "percentile", "n_boot": 100, "seed": 1337},
+        }
+
     block = {
         "interpretation_code": "no_material_gap",
-        "gap": {"unit_mean": 0.012, "pooled": {"rep_0": 0.015}},
-        "site_preserved": {"unit_auroc_mean": 0.70, "unit_auroc_sd": 0.05},
-        "patient_grouped": {"unit_auroc_mean": 0.712, "unit_auroc_sd": 0.04},
+        "gap": {"unit_mean": 0.012, "pooled": {"rep_0": 0.015, "rep_1": 0.011}},
+        "site_preserved": scheme(0.70, 0.05, (0.71, 0.70)),
+        "patient_grouped": scheme(0.712, 0.04, (0.725, 0.711)),
     }
     return {
         "schema": "site-effect/1.0",
-        "label": "descriptive sensitivity analysis; partitions differ; no paired test",
+        "label": SENS_LABEL,
         "split_sha256s": {"site_preserved": "a" * 64, "patient_grouped": "b" * 64},
+        "gap_definition": "patient_grouped minus site_preserved",
+        "interpretation_rule": {"basis": "gap.unit_mean", "threshold": 0.02, "float_guard": 1e-12, "codes": []},
+        "protocol_bootstrap_B": 10000,
+        "overrides": {},
         "variants": {"V0": block, "V4": block},
     }
 
@@ -1793,3 +1812,252 @@ def test_sensitivity_site_effect_written(sens_run):
     assert top["test_ids_absent"] is True and top["variants"] and top["overrides"] == {"device": "cpu"}
     assert block["site_effect"]["file"] == "sensitivity/site_effect.json"
     assert not list(eval_locks_dir().rglob("*.json"))
+
+
+# ------------------------------------------------------------------ Task 2: refusals, boundaries, repeats, report
+def test_sensitivity_variants_must_equal_protocol(an_run, capsys, monkeypatch):
+    """T-09-81: the config's sensitivity variants must equal the protocol's cv.sensitivity.variants (exit 3), before any unit."""
+    protocol = yaml.safe_load((an_run.run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))
+    assert protocol["cv"]["sensitivity"]["variants"] == ["V0", "V4"]
+    spy = spy_units(monkeypatch)
+    for index, variants in enumerate((["V0", "V3"], ["V0"], ["V4", "V0"])):
+        run_dir = sens_copy(an_run, f"sens_variants_{index}")
+        cfg = edit_config(
+            an_run.world, f"sens_variants_{index}.yaml",
+            lambda data, v=variants: data["sensitivity"]["patient_grouped"].update({"variants": v}),
+        )
+        code, out, err = run_main(["--config", cfg, "--stage", "sensitivity", "--resume", run_dir.name, *SENS_ARGS], capsys)
+        payload = stderr_json(err)
+        assert code == 3 and not out.strip(), (variants, err[-1500:])
+        assert payload["error"] == payload["reason"] == "sensitivity_variants_mismatch", variants
+        assert not spy.specs and not (run_dir / "sensitivity").exists(), variants
+
+
+def test_sensitivity_uses_same_test_lock_key(sens_run, an_run, capsys, monkeypatch):
+    """T-09-79 / D-42: both splits resolve to ONE held-out lock key (count 0 before and after); a count of 1 exits 4 first."""
+    world = sens_run.world
+    primary, patient = (json.loads(path.read_text()) for path in (world.out, world.patient_out))
+    assert primary["test"]["slide_ids_sha256"] == patient["test"]["slide_ids_sha256"]
+    key = TestLock.from_cv_split_dict(primary).path
+    assert key == TestLock.from_cv_split_dict(patient).path and key.name == f"{primary['test']['slide_ids_sha256']}.json"
+    top = read_json(sens_run.run_dir / "run_manifest.json")
+    for variant in ("V0", "V4"):
+        primary_manifest = read_json(sens_run.run_dir / "variants" / variant / "run_manifest.json")
+        manifest = read_json(sens_run.run_dir / "sensitivity" / variant / "run_manifest.json")
+        for field in ("test_set_sha256", "lock_file_rel", "task_id"):
+            assert manifest["test_lock"][field] == primary_manifest["test_lock"][field] == top["test_lock"][field], field
+        assert manifest["test_lock"]["lock_file_rel"].endswith(f"{primary['test']['slide_ids_sha256']}.json")
+        assert manifest["test_lock"]["access_count_before"] == 0 == manifest["test_lock"]["access_count_after"]
+        assert manifest["test_access"]["test_access_count"] == 0 and manifest["test_ids_absent"] is True
+    assert not key.exists()  # the lock was only read, never created
+
+    # a lock count of 1 on the shared key: refused (exit 4) before any unit trains and before a sensitivity directory exists
+    spy = spy_units(monkeypatch)
+    run_dir = sens_copy(an_run, "sens_locked")
+    lock = planted_lock(world, patient)
+    try:
+        code, out, err = run_main(
+            ["--config", world.ablation_cfg_path, "--stage", "sensitivity", "--resume", run_dir.name, *SENS_ARGS], capsys
+        )
+    finally:
+        lock.path.unlink(missing_ok=True)
+    assert code == 4 and not out.strip() and stderr_json(err)["reason"] == "test_lock_count_nonzero", err[-1500:]
+    assert not spy.specs and not (run_dir / "sensitivity").exists()
+
+
+def test_site_effect_interpretation_boundaries(sens_run):
+    """D-39: |gap| = 0.02 is no_material_gap (with a 1e-12 float guard); anything beyond it is higher / lower."""
+    classify = run_ablation.classify_gap
+    assert classify(0.02) == classify(-0.02) == classify(0.0) == "no_material_gap"
+    assert classify(0.82 - 0.80) == classify(0.80 - 0.82) == "no_material_gap"  # 0.020000000000000018 is not "> 0.02"
+    assert classify(0.0200001) == "patient_grouped_higher" and classify(0.5) == "patient_grouped_higher"
+    assert classify(-0.0200001) == "patient_grouped_lower" and classify(-0.5) == "patient_grouped_lower"
+    assert classify(None) == classify(float("nan")) == classify(float("inf")) == "undefined"
+    assert set(run_ablation.SITE_EFFECT_CODES) == {"no_material_gap", "patient_grouped_higher", "patient_grouped_lower", "undefined"}
+
+    # through the file: summaries doctored to sit exactly on and just beyond the boundary
+    run_dir = sens_run.tmp / "boundary_copy"
+    shutil.copytree(sens_run.run_dir, run_dir)
+
+    def set_mean(scheme_dir: str, variant: str, mean) -> None:
+        path = run_dir / scheme_dir / variant / "cv" / "summary.json"
+        doc = read_json(path)
+        doc["metrics"]["roc_auc"]["mean"] = mean
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+    protocol = yaml.safe_load((run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))
+    for site, patient, want in (
+        (0.80, 0.82, ("no_material_gap", "no_material_gap")),
+        (0.80, 0.8200001, ("no_material_gap", "patient_grouped_higher")),
+        (0.80, 0.7799999, ("no_material_gap", "patient_grouped_lower")),
+        (None, 0.80, ("no_material_gap", "undefined")),
+    ):
+        set_mean("variants", "V0", 0.70)
+        set_mean("sensitivity", "V0", 0.72)  # V0 stays on the boundary
+        set_mean("variants", "V4", site)
+        set_mean("sensitivity", "V4", patient)
+        doc = run_ablation.write_site_effect(run_dir, protocol)
+        assert (doc["variants"]["V0"]["interpretation_code"], doc["variants"]["V4"]["interpretation_code"]) == want, (site, patient)
+        assert read_json(run_dir / "sensitivity" / "site_effect.json") == doc
+        gap = doc["variants"]["V4"]["gap"]["unit_mean"]
+        assert gap == (None if site is None else pytest.approx(patient - site, abs=1e-12))
+
+    # a summary of a split the run manifest does not pin is refused (exit 3), the file is not rewritten
+    manifest_path = run_dir / "sensitivity" / "V0" / "run_manifest.json"
+    manifest = read_json(manifest_path)
+    manifest["inputs"]["cv_split"]["sha256"] = "0" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    before = (run_dir / "sensitivity" / "site_effect.json").read_bytes()
+    with pytest.raises(run_ablation.CliError) as raised:
+        run_ablation.write_site_effect(run_dir, protocol)
+    assert raised.value.code == 3 and raised.value.payload["error"] == "split_sha_mismatch"
+    assert (run_dir / "sensitivity" / "site_effect.json").read_bytes() == before
+
+
+def test_sensitivity_repeats_override(an_run, capsys, monkeypatch):
+    """D-40: with the run-level override sensitivity_repeats 1 only repeat-0 units train; site_effect.json records it."""
+    run_dir = sens_copy(an_run, "sens_repeats_copy")
+    manifest_path = run_dir / "run_manifest.json"
+    manifest = read_json(manifest_path)
+    manifest["overrides"] = {**manifest["overrides"], "sensitivity_repeats": 1}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    spy = spy_units(monkeypatch)
+    args = ["--config", an_run.world.ablation_cfg_path, "--stage", "sensitivity", "--resume", run_dir.name, *SENS_ARGS]
+    code, out, err = run_main(args, capsys)
+    assert code == 0, err[-3000:]
+    summary = json.loads(out)
+    assert (summary["n_units"], summary["n_completed"], summary["sensitivity_repeats"]) == (6, 6, 1)
+    assert sorted((s.variant, s.repeat, s.fold) for s, _ in spy.specs) == [(v, 0, k) for v in ("V0", "V4") for k in range(3)]
+    for variant in ("V0", "V4"):
+        manifest = read_json(run_dir / "sensitivity" / variant / "run_manifest.json")
+        assert manifest["status"] == "completed" and manifest["units"]["total"] == 3 and len(manifest["units"]["completed"]) == 3
+        assert {u["repeat"] for u in manifest["units"]["completed"]} == {0}
+        assert sorted(p.name for p in (run_dir / "sensitivity" / variant / "cv").glob("fold_*_rep_*")) == [
+            f"fold_{k}_rep_0" for k in range(3)
+        ]
+
+    doc = read_json(run_dir / "sensitivity" / "site_effect.json")
+    assert doc["overrides"] == {"sensitivity_repeats": 1}
+    for block in doc["variants"].values():
+        assert (block["patient_grouped"]["n_units"], block["patient_grouped"]["n_repeats"]) == (3, 1)
+        assert (block["site_preserved"]["n_units"], block["site_preserved"]["n_repeats"]) == (6, 2)
+        assert set(block["patient_grouped"]["pooled_oof"]) == {"rep_0"} and set(block["gap"]["pooled"]) == {"rep_0"}
+    top = read_json(manifest_path)["sensitivity"]
+    assert top["sensitivity_repeats_override"] == 1 and top["repeats"] == 1 and top["units"]["planned"] == 6
+    assert top["status"] == "completed"
+    text = report_text(run_dir)
+    assert "sensitivity_repeats = 1" in text and "only the first 1 repeat(s)" in text  # the report states the override
+
+    # --resume re-applies it and skips what is done: nothing trains twice, nothing more than repeat 0 appears
+    spy.specs.clear()
+    code, out, err = run_main(args, capsys)
+    assert code == 0 and not spy.specs and json.loads(out)["n_resumed_skipped"] == 6, err[-2000:]
+    assert read_json(run_dir / "sensitivity" / "site_effect.json") == doc
+    assert not list((run_dir / "sensitivity").glob("*/cv/fold_*_rep_1"))
+
+
+def sensitivity_section(text: str) -> str:
+    """The sensitivity section of a REPORT.md (from its heading to the next ``## `` heading)."""
+    head = "## Site-effect sensitivity (patient-grouped folds)"
+    assert head in text
+    body = text.split(head, 1)[1]
+    return head + body.split("\n## ", 1)[0]
+
+
+def test_report_sensitivity_section_descriptive_label(sens_run, an_run):
+    """D-34, T-09-80: REPORT.md renders the sensitivity section from site_effect.json: descriptive label, no p-value."""
+    from wsi_ai.evaluation.wording import BANNED_PHRASES, DESCRIPTIVE_PREFIX
+
+    run_dir = sens_run.run_dir
+    text = report_text(run_dir)
+    section = sensitivity_section(text)
+    doc = read_json(run_dir / "sensitivity" / "site_effect.json")
+    assert doc["label"] in section and "No p-value is reported" in section
+    assert section.count("p-value") == 1  # only that sentence
+    lowered = section.lower()
+    for word in ("better", "worse", "significan", "p =", "p<", "p <", "t-test", "welch", "holm", *BANNED_PHRASES):
+        assert word not in lowered, word
+    assert DESCRIPTIVE_PREFIX in section and "says nothing about generalisation" in section
+    for variant, block in doc["variants"].items():
+        assert f"\n{variant}:\n" in section
+        assert f"interpretation code {block['interpretation_code']}" in section
+        assert f"unit mean {block['gap']['unit_mean']:+.3f}" in section
+        for scheme in ("site_preserved", "patient_grouped"):
+            assert f"{block[scheme]['unit_auroc_mean']:.3f}" in section and f"{block[scheme]['unit_auroc_sd']:.3f}" in section
+    assert "rep_0" in section and "rep_1" in section and "[" in section  # pooled AUROC per repeat with its CI
+    assert text.splitlines()[0] == "SYNTHETIC FIXTURE — pipeline check only, not performance"  # the banner still leads
+
+    # a pure function of the JSON documents: re-rendering them gives the report byte for byte
+    manifest = read_json(run_dir / "run_manifest.json")
+    plan = stats_compare._protocol_plan(yaml.safe_load((run_dir / "eval_protocol.yaml").read_text(encoding="utf-8")))
+    extras = stats_compare._load_extras(run_dir, VARIANT_IDS, manifest, plan)
+    assert extras["site_effect"] == doc
+    rendered = stats_compare.render_report(
+        read_json(run_dir / "stats" / "comparisons.json"), read_json(run_dir / "stats" / "table5.json"), extras
+    )
+    assert rendered == text
+
+    # every interpretation code reads descriptively; an unknown schema renders no numbers at all
+    for code in ("no_material_gap", "patient_grouped_higher", "patient_grouped_lower", "undefined"):
+        fixture = site_effect_fixture()
+        fixture["variants"]["V0"]["interpretation_code"] = code
+        lines = "\n".join(stats_compare._sensitivity_lines(fixture))
+        assert f"interpretation code {code}" in lines and DESCRIPTIVE_PREFIX in lines
+        assert [p for p in BANNED_PHRASES if p in lines.lower()] == [] and "better" not in lines.lower()
+    other = site_effect_fixture()
+    other["schema"] = "site-effect/9.9"
+    lines = "\n".join(stats_compare._sensitivity_lines(other))
+    assert "0.712" not in lines and "another schema" in lines and SENS_LABEL in lines
+
+    # a run analysed but not yet sensitivity-analysed has no such section
+    assert "Site-effect sensitivity" not in report_text(an_run.run_dir)
+
+
+def test_sensitivity_stage_refuses_unusable_runs(cv_run, an_run, capsys, monkeypatch):
+    """Without --resume, with --variants, on an unanalysed or never-trained run: exit 2, nothing trains, nothing is created."""
+    spy = spy_units(monkeypatch)
+    cfg = an_run.world.ablation_cfg_path
+    code, out, err = run_main(["--config", cfg, "--stage", "sensitivity"], capsys)
+    assert code == 2 and not out.strip() and stderr_json(err)["error"] == "config_invalid"
+    code, out, err = run_main(["--config", cfg, "--stage", "sensitivity", "--resume", an_run.run_dir.name, "--variants", "V0"], capsys)
+    assert code == 2 and not out.strip() and stderr_json(err)["error"] == "config_invalid"
+
+    unanalysed = an_run.tmp / "sens_unanalysed"  # a completed cv run whose variants were never analysed
+    shutil.copytree(cv_run.run_dir, unanalysed)
+    code, out, err = run_main(["--config", cfg, "--stage", "sensitivity", "--resume", unanalysed.name, *SENS_ARGS], capsys)
+    assert code == 2 and not out.strip() and stderr_json(err)["error"] == "incomplete_run", err[-1500:]
+    assert not (unanalysed / "sensitivity").exists() and not spy.specs
+
+    estimated = an_run.tmp / "sens_incomplete"  # a manifest that is not 'completed' (the cv stage did not finish)
+    shutil.copytree(an_run.run_dir, estimated)
+    manifest = read_json(estimated / "run_manifest.json")
+    manifest["status"] = "units_failed"
+    (estimated / "run_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    code, out, err = run_main(["--config", cfg, "--stage", "sensitivity", "--resume", estimated.name, *SENS_ARGS], capsys)
+    assert code == 2 and stderr_json(err)["error"] == "incomplete_run" and not (estimated / "sensitivity").exists()
+    assert not spy.specs
+
+
+def test_sensitivity_diverged_unit_is_recorded_and_blocks_the_site_effect(an_run, capsys, monkeypatch):
+    """A diverging sensitivity unit exits 1 like the cv stage: recorded, the rest trains, no site_effect.json is written."""
+    run_dir = sens_copy(an_run, "sens_diverged_copy")
+    real = run_ablation.run_cv_unit
+
+    def diverging(spec, ctx, **kwargs):
+        if (spec.variant, spec.repeat, spec.fold) == ("V4", 0, 1):
+            raise run_ablation.TrainingDivergedError("training")
+        return real(spec, ctx, **kwargs)
+
+    monkeypatch.setattr(run_ablation, "run_cv_unit", diverging)
+    code, out, err = run_main(
+        ["--config", an_run.world.ablation_cfg_path, "--stage", "sensitivity", "--resume", run_dir.name, *SENS_ARGS], capsys
+    )
+    assert code == 1 and stderr_json(err)["reason"] == "training_diverged", err[-1500:]
+    summary = json.loads(out)
+    assert summary["n_units"] == 12 and summary["n_failed"] == 1 and summary["n_completed"] == 11 and summary["analysis"] == {}
+    assert not (run_dir / "sensitivity" / "site_effect.json").exists()
+    block = read_json(run_dir / "run_manifest.json")["sensitivity"]
+    assert block["status"] == "units_failed" and block["variants"]["V4"]["n_failed"] == 1
+    assert read_json(run_dir / "run_manifest.json")["status"] == "completed"  # the cv-stage record stays usable
+    assert read_json(run_dir / "sensitivity" / "V4" / "run_manifest.json")["status"] == "units_failed"
+    assert read_json(run_dir / "sensitivity" / "V0" / "run_manifest.json")["status"] == "completed"
