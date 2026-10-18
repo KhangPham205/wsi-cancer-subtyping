@@ -742,3 +742,244 @@ def test_ablation_cv_stage_trains_all_variants(cv_run):
     assert contract["model_config"]["fusion"] == "concat_channel_attention"
     v0 = read_json(run.run_dir / "variants" / "V0" / "cv" / "fold_0_rep_0" / "checkpoint" / "tcga_nsclc_ablation_v0__r0f0" / "checkpoint.json")
     assert v0["architecture"] == "abmil" and len(v0["encoders"]) == 1 and v0["training"]["ablation"]["deployed_by_protocol"] is False
+
+
+# ================================================================== --estimate, run-level overrides, V0 import (Task 2)
+@pytest.fixture
+def distinct_run_ids(monkeypatch):
+    """Run ids carry a minute stamp, so two fresh runs of one test would collide; give every call its own minute."""
+    from datetime import UTC, datetime, timedelta
+
+    real, counter = run_ablation.make_run_id, iter(range(10_000))
+
+    def make(kind, config_sha256, **kwargs):
+        stamp = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=next(counter))
+        return real(kind, config_sha256, now=stamp, **kwargs)
+
+    monkeypatch.setattr(run_ablation, "make_run_id", make)
+
+
+def spy_units(monkeypatch, *, unit_seconds: float | None = None) -> UnitSpy:
+    spy = UnitSpy(run_ablation.run_cv_unit, unit_seconds=unit_seconds)
+    monkeypatch.setattr(run_ablation, "run_cv_unit", spy)
+    return spy
+
+
+def new_run_dir(world) -> Path:
+    (run_dir,) = ablation_run_dirs(world.tmp)
+    return run_dir
+
+
+def test_ablation_dry_run_and_estimate_plan(world, capsys, monkeypatch, distinct_run_ids):
+    # --dry-run is the 09-18 plan: it still prints 6 variants x 6 units and writes nothing
+    before = snapshot(world.tmp)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--dry-run"], capsys)
+    assert code == 0, err
+    assert json.loads(out)["n_units"] == 36 and snapshot(world.tmp) == before
+
+    spy = spy_units(monkeypatch)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--estimate", "--device", "cpu"], capsys)
+    assert code == 0, err[-3000:]
+    summary = json.loads(out)  # stdout is ONE json object
+    assert summary["stage"] == "estimate" and summary["estimate"]["device"] == "cpu"
+    run_dir = new_run_dir(world)
+    estimate = read_json(run_dir / "estimate.json")
+    assert estimate["schema"] == "ablation-estimate/1.0" and estimate["device"] == "cpu"
+    assert estimate["cuda_epoch_s"] is None and estimate["cpu_epoch_s"] > 0 and estimate["unit_seconds"] > 0
+    # 6 variants x 6 CV units + 2 sensitivity variants x 6 units + 5 dual-path refits (125 = 90 + 30 + 5 on the real split)
+    assert estimate["units"] == {"cv": 36, "sensitivity": 12, "refit": 5} and estimate["units_total"] == 53
+    assert estimate["projected_hours"] == pytest.approx(53 * estimate["unit_seconds"] / 3600.0)
+    assert estimate["result"] == "within_budget" and estimate["overrides"] == {}
+    assert estimate["projected_hours"] < estimate["max_projected_hours"] == 36
+
+    # one device probe (a throw-away 3-epoch run, never kept) and ONE real unit: V4 repeat 0 fold 0
+    assert len(spy.specs) == 2
+    probe_spec, real_spec = spy.specs[0][0], spy.specs[1][0]
+    assert "estimate_probe" in str(probe_spec.unit_dir) and not (run_dir / "estimate_probe").exists()
+    assert (real_spec.variant, real_spec.repeat, real_spec.fold) == ("V4", 0, 0)
+    kept = run_dir / "variants" / "V4" / "cv" / "fold_0_rep_0"
+    assert kept.is_dir() and (kept / "report.json").is_file() and (kept / "oof.jsonl").is_file()
+    assert (kept / "checkpoint" / "tcga_nsclc_ablation_v4__r0f0" / "checkpoint.json").is_file()
+    manifest = read_json(run_dir / "run_manifest.json")
+    assert manifest["status"] == "estimated" and manifest["overrides"]["device"] == "cpu" and manifest["test_ids_absent"] is True
+    assert manifest["overrides"]["cpu_epoch_s"] == estimate["cpu_epoch_s"] and manifest["overrides"]["cuda_epoch_s"] is None
+
+    # --stage cv --resume of the estimate run reads the device back and skips the kept unit
+    kept_bytes = (kept / "report.json").read_bytes()
+    spy.specs.clear()
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--resume", run_dir.name, "--variants", "V4"], capsys)
+    assert code == 0, err[-3000:]
+    resumed = json.loads(out)
+    assert resumed["device"] == "cpu" and resumed["n_units"] == 6 and resumed["n_resumed_skipped"] == 1
+    assert sorted((s.repeat, s.fold) for s, _ in spy.specs) == [(0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+    assert (kept / "report.json").read_bytes() == kept_bytes
+    assert read_json(run_dir / "variants" / "V4" / "run_manifest.json")["units"]["resumed"] == [{"repeat": 0, "fold": 0}]
+
+
+def test_ablation_estimate_decides_device_once(world, capsys, monkeypatch, distinct_run_ids):
+    """cpu wins at <= 1.5 x the cuda epoch time; cuda wins above; without a usable cuda it is cpu with cuda_epoch_s null."""
+    from wsi_ai.runtime import gpu_session as gpu_session_module
+
+    cuda_calls = []
+    times = {"cpu": 3.0, "cuda": 2.0}
+    real = run_ablation.run_cv_unit
+
+    def timed(spec, ctx, **kwargs):
+        device = ctx.training_config.device
+        cuda_calls.append(device)
+        result = real(spec, _as_cpu(ctx), **kwargs)  # no GPU here: every unit really trains on the CPU
+        result.epoch_seconds = times[device]
+        return result
+
+    def _as_cpu(ctx):
+        import dataclasses
+
+        return dataclasses.replace(ctx, training_config=dataclasses.replace(ctx.training_config, device="cpu"))
+
+    monkeypatch.setattr(run_ablation, "run_cv_unit", timed)
+    monkeypatch.setattr(run_ablation, "_cuda_available", lambda: True)
+    monkeypatch.setattr(gpu_session_module, "release_cuda_memory", lambda: None)
+    monkeypatch.setattr(
+        gpu_session_module, "check_cuda_headroom",
+        lambda min_free, device_index=0: SimpleNamespace(measured=False, free_bytes=None, required_bytes=min_free),
+    )
+    lease_on = ["--gpu-lease", "on"]
+    # 3.0 <= 1.5 * 2.0 -> cpu (the lease is held for the whole invocation because the cuda probe needed it)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--estimate", *lease_on], capsys)
+    assert code == 0, err[-3000:]
+    first = read_json(new_run_dir(world) / "estimate.json")
+    assert (first["device"], first["cpu_epoch_s"], first["cuda_epoch_s"]) == ("cpu", 3.0, 2.0)
+    assert cuda_calls == ["cpu", "cuda", "cpu"]  # cpu probe, cuda probe, the real unit on the decided device
+    manifest = read_json(new_run_dir(world) / "run_manifest.json")
+    assert manifest["lease"]["mode"] == "per_invocation" and manifest["overrides"]["device"] == "cpu"
+
+    # 4.0 > 1.5 * 2.0 -> cuda
+    times["cpu"] = 4.0
+    cuda_calls.clear()
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--estimate", *lease_on], capsys)
+    assert code == 0, err[-3000:]
+    second = [read_json(d / "estimate.json") for d in ablation_run_dirs(world.tmp)][-1]
+    assert (second["device"], second["cpu_epoch_s"], second["cuda_epoch_s"]) == ("cuda", 4.0, 2.0)
+    assert cuda_calls == ["cpu", "cuda", "cuda"]
+
+    # a config with the lease disabled never touches cuda: cpu, cuda_epoch_s null
+    cuda_calls.clear()
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--estimate"], capsys)
+    assert code == 0, err[-3000:]
+    third = [read_json(d / "estimate.json") for d in ablation_run_dirs(world.tmp)][-1]
+    assert third["device"] == "cpu" and third["cuda_epoch_s"] is None and cuda_calls == ["cpu", "cpu"]
+
+
+def over_budget_estimate(world, capsys, monkeypatch, *, unit_seconds: float):
+    """``--estimate`` with the measured unit time forced to ``unit_seconds``; returns ``(code, out, err)``."""
+    spy_units(monkeypatch, unit_seconds=unit_seconds)
+    return run_main(["--config", world.ablation_cfg_path, "--estimate", "--device", "cpu"], capsys)
+
+
+def test_ablation_overrides_not_in_config_sha(world, capsys, monkeypatch, distinct_run_ids):
+    # 3000 s per unit: 53 units = 44.2 h > 36 h -> the D-40 reductions apply; 41 units = 34.2 h <= 72 h -> the run goes on
+    code, out, err = over_budget_estimate(world, capsys, monkeypatch, unit_seconds=3000.0)
+    assert code == 0, err[-3000:]
+    run_dir = new_run_dir(world)
+    estimate = read_json(run_dir / "estimate.json")
+    assert estimate["result"] == "overrides_applied" and estimate["units_total"] == 53
+    assert estimate["overrides"] == {"v0_source": "import", "sensitivity_repeats": 1}
+    assert estimate["units_total_after_overrides"] == 41 and estimate["projected_hours"] == pytest.approx(53 * 3000 / 3600)
+    manifest = read_json(run_dir / "run_manifest.json")
+    assert manifest["overrides"]["v0_source"] == "import" and manifest["overrides"]["sensitivity_repeats"] == 1
+    assert manifest["overrides"]["device"] == "cpu"
+    reductions = [d for d in manifest["deviations"] if d["kind"] == "budget_override"]
+    assert {(d["override"], d["value"]) for d in reductions} == {("v0_source", "import"), ("sensitivity_repeats", 1)}
+
+    # the overrides are run-level only: the config sha, the run id and every variant config are unchanged
+    abl_sha = sha(world.ablation_cfg_path)
+    assert manifest["config"]["sha256"] == abl_sha and run_dir.name.endswith(f"_ablation_{abl_sha[:8]}")
+    assert (run_dir / "config.yaml").read_bytes() == world.ablation_cfg_path.read_bytes()
+    abl = run_ablation.load_ablation_config(world.ablation_cfg_path)
+    for device in ("cpu", "cuda"):
+        expected = run_ablation.variant_bytes(run_ablation.materialise_variant_config(abl, "V4", device=device))
+        assert (run_dir / "variants" / "V4" / "config.yaml").read_bytes() == expected
+    text = (run_dir / "variants" / "V4" / "config.yaml").read_text() + (run_dir / "config.yaml").read_text()
+    assert "v0_source" not in text and "sensitivity_repeats" not in text and "cpu_epoch_s" not in text
+
+    # a later --resume re-applies them from run_manifest: V0 is imported (no V0 unit trains) and the overrides persist
+    spy = spy_units(monkeypatch)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--resume", run_dir.name, "--variants", "V0"], capsys)
+    assert code == 0, err[-3000:]
+    resumed = json.loads(out)
+    assert resumed["overrides"]["v0_source"] == "import" and resumed["variants"]["V0"]["n_imported"] == 6 and not spy.specs
+    after = read_json(run_dir / "run_manifest.json")
+    assert after["overrides"] == manifest["overrides"] and after["config"]["sha256"] == abl_sha
+    assert {d["kind"] for d in after["deviations"]} >= {"budget_override", "v0_source_import"}
+    assert run_dir.name == manifest["run_id"] == after["run_id"]
+
+
+def test_ablation_estimate_above_72_hours_stops(world, capsys, monkeypatch, distinct_run_ids):
+    spy = spy_units(monkeypatch, unit_seconds=1_000_000.0)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--estimate", "--device", "cpu"], capsys)
+    assert code == 2 and not out.strip(), err[-2000:]
+    payload = stderr_json(err)
+    assert payload["error"] == payload["reason"] == "budget_exceeded" and payload["exit_code"] == 2
+    assert payload["projected_hours"] > 72 and payload["hard_stop_hours"] == 72
+    assert len(spy.specs) == 2  # the device probe and the one real estimate unit; no further unit
+    run_dir = new_run_dir(world)
+    assert read_json(run_dir / "estimate.json")["result"] == "budget_exceeded"
+    manifest = read_json(run_dir / "run_manifest.json")
+    assert manifest["status"] == "budget_exceeded" and manifest["overrides"]["v0_source"] == "import"
+    assert len(list((run_dir / "variants").rglob("report.json"))) == 1
+
+
+def reference_report_paths(world):
+    return sorted((world.cv_run_dir / "cv").glob("fold_*_rep_*/report.json"))
+
+
+def test_ablation_v0_import_override_copies_units(world, capsys, monkeypatch, distinct_run_ids):
+    code, out, err = over_budget_estimate(world, capsys, monkeypatch, unit_seconds=3000.0)
+    assert code == 0, err[-3000:]
+    run_dir = new_run_dir(world)
+    spy = spy_units(monkeypatch)
+    resume = ["--config", world.ablation_cfg_path, "--stage", "cv", "--resume", run_dir.name, "--variants", "V0"]
+
+    # a reference unit whose training block differs from this run's V0: exit 3, nothing is copied, nothing trains
+    victim = reference_report_paths(world)[0]
+    original = victim.read_text()
+    report = json.loads(original)
+    report["training_config"]["epochs"] = 99
+    victim.write_text(json.dumps(report))
+    code, out, err = run_main(resume, capsys)
+    assert code == 3 and not out.strip() and stderr_json(err)["error"] == "reference_run_mismatch", err[-2000:]
+    assert not spy.specs and not list((run_dir / "variants" / "V0" / "cv").glob("fold_*"))
+
+    # a reference trained on another device is imported and the difference is recorded in deviations[]
+    report = json.loads(original)
+    report["device"]["device"] = "cuda:0"
+    victim.write_text(json.dumps(report))
+    code, out, err = run_main(resume, capsys)
+    assert code == 0, err[-3000:]
+    assert not spy.specs
+    manifest = read_json(run_dir / "run_manifest.json")
+    kinds = {d["kind"]: d for d in manifest["deviations"]}
+    assert kinds["v0_source_import"]["reference_run"] == world.cv_run_dir.name and kinds["v0_source_import"]["n_units"] == 6
+    assert kinds["v0_import_device_difference"]["reference_devices"] == ["cpu", "cuda"]
+    assert kinds["v0_import_device_difference"]["ablation_device"] == "cpu"
+
+    # the Phase 7 V0 units were copied byte-for-byte under their reference model ids
+    for ref_report in reference_report_paths(world):
+        unit = ref_report.parent
+        copied = run_dir / "variants" / "V0" / "cv" / unit.name
+        assert (copied / "report.json").read_bytes() == ref_report.read_bytes()
+        assert (copied / "oof.jsonl").read_bytes() == (unit / "oof.jsonl").read_bytes()
+        _, fold, _, repeat = unit.name.split("_")  # fold_{k}_rep_{r}
+        ref_id = f"synthetic_v0_abmil__r{repeat}f{fold}"
+        assert [p.name for p in (unit / "checkpoint").iterdir()] == [ref_id]
+        assert [p.name for p in (copied / "checkpoint").iterdir()] == [ref_id]
+    v0 = read_json(run_dir / "variants" / "V0" / "run_manifest.json")
+    assert v0["status"] == "completed" and v0["units"]["total"] == 6 and len(v0["units"]["completed"]) == 6
+    assert {u["source"] for u in v0["units"]["completed"]} == {"imported"} and not v0["units"]["resumed"]
+
+    # the imported V0 is a valid Phase 7 CV run for the analysis, and a second resume skips (never recopies) it
+    assert analyze_cv.main(["--run", str(run_dir / "variants" / "V0"), "--n-boot", "100", "--probe-permutations", "10"]) == 0
+    capsys.readouterr()  # drop the analysis summary from the captured stdout
+    code, out, err = run_main(resume, capsys)
+    assert code == 0, err[-3000:]
+    assert not spy.specs and json.loads(out)["variants"]["V0"]["n_imported"] == 6
