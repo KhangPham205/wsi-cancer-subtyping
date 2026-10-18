@@ -1,16 +1,18 @@
 """Table-5 ablation of the AGDPF-WSI fusion model on the frozen site-preserved CV split (FUS-03; D-02, D-26..D-30, D-45).
 
-This first slice holds the config loader, the per-variant materialisation onto the Phase 7 loaders, the D-02
-preflight checklist with the shared exit and reason codes, and the dry-run unit plan. Every real stage runs the
-preflight first; the stages themselves (``cv``, ``analyze``, ``sensitivity``, ``refit``, ``freeze``, ``all``) and
-``--estimate`` are added by plans 09-19..09-22 and exit 2 until then. Nothing here trains, opens CUDA or reads a
-held-out slide.
+This module holds the config loader, the per-variant materialisation onto the Phase 7 loaders, the D-02 preflight
+checklist with the shared exit and reason codes, the dry-run unit plan and (09-19) the ``--stage cv`` unit loop, the
+``--estimate`` budget measurement and ``--resume``. Every real stage runs the preflight first; the remaining stages
+(``analyze``, ``sensitivity``, ``refit``, ``freeze``, ``all``) are added by plans 09-20..09-22 and exit 2 until then.
+The preflight and the dry-run never train, open CUDA or read a held-out slide; ``--estimate`` and ``--stage cv`` train
+through the one shared runner (:func:`wsi_ai.training.runner.run_cv_unit`, never a second loop) and read dev slides only.
 
 Run::
 
     python experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --preflight
     python experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --dry-run
-    python experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --preflight --stage refit
+    python experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --estimate
+    python experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage cv --resume <RUN>
 
 The ablation config (schema ``ablation-config/1.0``, ``run_kind: ablation``) is NOT a CV config. Each variant is
 materialised into a ``run_kind: cv`` dict (:func:`materialise_variant_config`) whose ``model`` block equals the
@@ -26,18 +28,32 @@ the first failing item with one JSON line on stderr ``{error, reason, message}``
 exit  reason codes (D-45; Phase 7 paths keep their own strings under the same exit numbers)
 ====  ==============================================================================================================
 0     PASS
-2     ``config_invalid``, ``protocol_uncommitted``, ``run_dir_outside_runs`` (also ``encoder_unavailable``,
-      ``training_recipe_mismatch``)
+1     a CV unit diverged (``training_diverged``; the run continues and records it)
+2     ``config_invalid``, ``protocol_uncommitted``, ``run_dir_outside_runs``, ``budget_exceeded`` (also
+      ``encoder_unavailable``, ``training_recipe_mismatch``)
 3     ``split_sha_mismatch``, ``split_config_mismatch``, ``test_set_sha_mismatch``, ``pin_sha_mismatch``,
       ``protocol_sha_mismatch``, ``amendment_failed``, ``legacy_lock_key`` (also ``reference_run_mismatch``,
-      ``sensitivity_variants_mismatch``)
-4     ``test_lock_count_nonzero``
-5     ``gpu_busy`` (stages, 09-19)
+      ``sensitivity_variants_mismatch``, ``resume_mismatch``, ``run_dir_exists``, ``training_block_mismatch``)
+4     ``test_lock_count_nonzero`` (also a test id found in a run file, or a lock count that changed during a run)
+5     ``gpu_busy`` (lease or headroom failure; never a CPU fallback)
 6     ``missing_features``, ``misaligned_features``
 ====  ==============================================================================================================
 
 The held-out lock is read ONLY under its test-set key (``test_set_sha256``, D-42): a lock file named after the
 split-file sha is a legacy key and exits 3 without its count ever being read.
+
+``--stage cv`` (D-28/D-29) trains every (variant, repeat, fold) unit in repeat -> fold -> variant order inside ONE GPU
+session per invocation (units never acquire the lease), writes the run directory below and ends every invocation with a
+top-level ``run_manifest.json`` (DR-10)::
+
+    experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/
+        config.yaml  eval_protocol.yaml  run_manifest.json  [estimate.json]
+        variants/<V>/config.yaml  eval_protocol.yaml  run_manifest.json  cv/{fold_{k}_rep_{r}/…, oof_predictions.jsonl}
+
+Each ``variants/<V>`` is a Phase 7 ``cv_v0`` run (``analyze_cv.py`` / refit / registration accept it). The run-level
+overrides (the device and the D-40 budget reductions ``v0_source: import`` and ``sensitivity_repeats: 1``) live in the
+manifest's ``overrides`` extra and in ``deviations``; they never enter the config sha or the run id, and ``--resume``
+reads them back.
 """
 
 from __future__ import annotations
@@ -47,7 +63,11 @@ import copy
 import dataclasses
 import hashlib
 import json
+import os
+import shutil
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -57,13 +77,14 @@ import yaml
 from cv_common import (
     EXIT_CONFIG,
     EXIT_INTEGRITY,
+    EXIT_ITEMS_FAILED,
     EXIT_MISSING_FEATURES,
     EXIT_OK,
     EXIT_TEST_REFUSED,
     CliError,
 )
 from wsi_ai.datasets.cohort_batch import COHORT_FEATURES_FILE, load_cohort_features
-from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest
+from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, make_run_id, write_run_manifest
 from wsi_ai.features.encoder_specs import (
     UnknownEncoderError,
     encoder_availability,
@@ -81,21 +102,42 @@ from wsi_ai.models.checkpoint import (
     cross_part_problems,
     load_checkpoint,
 )
+from wsi_ai.privacy import PrivacyLeakError, assert_public_payload_clean
+from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError
+from wsi_ai.runtime.gpu_session import _torch_cuda_available, validate_lease_mode
 from wsi_ai.runtime.paths import (
     PathConfigError,
     RunDirError,
     experiments_runs_dir,
+    gpu_lock_path,
     models_dir,
     processed_dir,
+    relative_to_repo,
     resolve_run_dir,
     resolved_paths_summary,
     splits_dir,
 )
-from wsi_ai.training.runner import unit_seed
+from wsi_ai.training.bag_dataset import resolve_bags
+from wsi_ai.training.runner import (
+    TrainingDivergedError,
+    run_cv_unit,
+    selector_dims,
+    unit_seed,
+    variant_context,
+)
 
 ABLATION_SCHEMA = "ablation-config/1.0"
 PREFLIGHT_SCHEMA = "ablation-preflight/1.0"
 DRY_RUN_SCHEMA = "ablation-dry-run/1.0"
+ESTIMATE_SCHEMA = "ablation-estimate/1.0"
+RUN_KIND = "ablation"
+ESTIMATE_FILE = "estimate.json"
+ESTIMATE_VARIANT = "V4"  # the upper bound costs every unit as the deployed dual-path variant (D-40)
+PROBE_EPOCHS = 3  # epochs of the device probes (D-29)
+CPU_PREFERENCE_RATIO = 1.5  # cpu wins when its epoch time is <= 1.5 x the cuda epoch time (D-29)
+HARD_STOP_HOURS = 72.0  # a projection above this, after the D-40 reductions, stops for the user's decision
+OVERRIDE_KEYS = frozenset({"device", "cpu_epoch_s", "cuda_epoch_s", "v0_source", "sensitivity_repeats"})
+V0_SOURCES = ("rerun", "import")
 VARIANT_IDS = ("V0", "V1", "V2", "V3", "V4", "V5", "V6")
 STAGES = ("cv", "analyze", "sensitivity", "refit", "freeze", "all")
 STAGES_NEEDING_PIPELINE_1_1 = ("refit", "freeze", "all")  # all = cv -> analyze -> sensitivity -> refit (D-28)
@@ -895,6 +937,770 @@ def _select_variants(text: str | None, allowed: list[str]) -> list[str]:
     return [v for v in allowed if v in wanted]
 
 
+# --------------------------------------------------------------------------- run layout, overrides, manifests (09-19)
+def _unit_log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _cuda_available() -> bool:
+    """Whether CUDA could be used (``torch.cuda.is_available`` through the gpu_session helper; no CUDA context)."""
+    return _torch_cuda_available()
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    """Registry privacy profile first (no identifier, no path), then one atomic strict-JSON write."""
+    try:
+        assert_public_payload_clean(payload)
+    except PrivacyLeakError as exc:
+        message = f"{path.name} would carry an identifier or a path."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "identifier_in_output", "file": path.name, "n_findings": len(exc.findings), "message": message},
+        ) from None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _load_prior_manifest(run_dir: Path) -> dict[str, Any] | None:
+    """The manifest of an earlier invocation of ``run_dir`` (``None`` before the first one finished)."""
+    if not (run_dir / "run_manifest.json").exists():
+        return None
+    try:
+        manifest = load_run_manifest(run_dir)
+    except RunManifestError:
+        raise _fail(EXIT_INTEGRITY, "resume_mismatch", "--resume: the run manifest is unreadable.") from None
+    if manifest.get("kind") != RUN_KIND:
+        raise _fail(EXIT_INTEGRITY, "resume_mismatch", f"--resume: the run directory is not an {RUN_KIND} run.")
+    return manifest
+
+
+def _read_overrides(prior: dict[str, Any] | None) -> dict[str, Any]:
+    """The run-level overrides recorded by an earlier invocation (device, timings, D-40 reductions); ``{}`` for a new run."""
+    raw = prior.get("overrides") if prior else None
+    if raw is None:
+        return {}
+    bad = not isinstance(raw, dict) or bool(set(raw) - OVERRIDE_KEYS)
+    if not bad:
+        bad = (
+            raw.get("device", "cpu") not in ("cpu", "cuda")
+            or raw.get("v0_source", "rerun") not in V0_SOURCES
+            or (
+                "sensitivity_repeats" in raw
+                and (
+                    isinstance(raw["sensitivity_repeats"], bool)
+                    or not isinstance(raw["sensitivity_repeats"], int)
+                    or raw["sensitivity_repeats"] < 1
+                )
+            )
+        )
+    if bad:
+        raise _fail(EXIT_INTEGRITY, "resume_mismatch", "--resume: the overrides recorded in run_manifest are not valid.")
+    return dict(raw)
+
+
+def _merge_deviations(prior: dict[str, Any] | None, new: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged = list(prior.get("deviations") or []) if prior else []
+    merged += [d for d in new if d not in merged]
+    return merged
+
+
+def _run_target(cfg_sha256: str, args: argparse.Namespace) -> tuple[Path, str, bool]:
+    """``(run_dir, run_id, resuming)``: the resume directory, or a fresh ``<stamp>_ablation_<config-sha8>`` (not created)."""
+    if args.resume is not None:
+        run_dir = resolve_run_dir(args.resume)  # a run id or a direct child of the runs dir, else exit 2
+        return run_dir, run_dir.name, True
+    run_id = make_run_id(RUN_KIND, cfg_sha256)
+    return resolve_run_dir(run_id, must_exist=False), run_id, False
+
+
+def _check_resume_copies(run_dir: Path, cfg_bytes: bytes, protocol_bytes: bytes) -> None:
+    """T-09-71: a run directory is resumed only by the config and the protocol it was created from (exit 3)."""
+    try:
+        same_config = (run_dir / "config.yaml").read_bytes() == cfg_bytes
+        same_protocol = (run_dir / "eval_protocol.yaml").read_bytes() == protocol_bytes
+    except OSError:
+        same_config = same_protocol = False
+    if not same_config:
+        raise _fail(EXIT_INTEGRITY, "resume_mismatch", "--resume: the run directory was created from another ablation config.")
+    if not same_protocol:
+        raise _fail(EXIT_INTEGRITY, "resume_mismatch", "--resume: the protocol changed since the run directory was created.")
+
+
+def _create_run_dir(run_dir: Path, cfg_bytes: bytes, protocol_bytes: bytes) -> None:
+    """A fresh run directory holding the byte copies of the config and the protocol (the split files are never copied)."""
+    if run_dir.exists():
+        raise _fail(EXIT_INTEGRITY, "run_dir_exists", "The run directory already exists; refusing to overwrite it.")
+    experiments_runs_dir().mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(exist_ok=False)
+    (run_dir / "config.yaml").write_bytes(cfg_bytes)
+    (run_dir / "eval_protocol.yaml").write_bytes(protocol_bytes)
+
+
+# --------------------------------------------------------------------------- variant contexts (D-25, D-29, D-30)
+@dataclasses.dataclass
+class _VariantRun:
+    """One variant of a run: its loaded inputs, its context (D-25), its units and the sha its units must carry."""
+
+    variant: str
+    cfg: dict[str, Any]
+    inputs: cv_common.CVInputs
+    ctx: Any  # CVContext
+    specs: list[Any]
+    specs_by_key: dict[tuple[int, int], Any]
+    unit_sha: str  # the config sha ``unit_complete`` compares; only an imported V0 differs from inputs.config_sha256
+    imported: set[tuple[int, int]] = dataclasses.field(default_factory=set)
+
+    @property
+    def directory_name(self) -> str:
+        return self.variant
+
+
+def _with_device(ctx: Any, device: str) -> Any:
+    """``ctx`` with another training device (a run-level override; the config sha is unaffected)."""
+    return dataclasses.replace(ctx, training_config=dataclasses.replace(ctx.training_config, device=device))
+
+
+def _assert_equal_training_blocks(blocks: dict[str, Any]) -> None:
+    """D-30: the ``training`` block of every variant is byte-equal."""
+    dumped = {yaml.safe_dump(block, sort_keys=True) for block in blocks.values()}
+    if len(dumped) != 1:
+        raise _fail(EXIT_INTEGRITY, "training_block_mismatch", "The variants' training blocks are not byte-equal (D-30).")
+
+
+def _build_variants(
+    abl_cfg: dict[str, Any], cfg_path: Path, pf: SimpleNamespace, *, device: str, variants: list[str], run_dir: Path,
+    run_id: str, lr: float,
+) -> tuple[Any, dict[str, _VariantRun]]:
+    """``(base context, {variant: _VariantRun})`` of ``variants`` (D-25): the base context comes from V0's inputs, every
+    variant replaces only its branch set, overrides and the ``variant`` / ``ablation`` / ``config_sha256`` cfg keys.
+
+    ``branch_dims`` come from the pinned caches (``runner.selector_dims``), never from a config. Nothing trains here.
+    """
+    base_inputs = pf.inputs
+    base = cv_common.build_cv_context(base_inputs, base_inputs.cfg, learning_rate=lr)
+    cfgs = {v: materialise_variant_config(abl_cfg, v, device=device) for v in enabled_variants(abl_cfg)}
+    _assert_equal_training_blocks({v: cfg["training"] for v, cfg in cfgs.items()})
+    sid0 = base_inputs.dev_ids[0]
+    deployed = pf.protocol["deployed_variant"]
+    built: dict[str, _VariantRun] = {}
+    for variant in variants:
+        cfg = cfgs[variant]
+        if variant == "V0":
+            inputs = base_inputs
+        else:
+            try:
+                inputs = cv_common.load_cv_inputs(cfg, cfg_path, cfg_bytes=variant_bytes(cfg))
+            except CliError as exc:
+                raise _reason_for_inputs(exc) from None
+        selectors, roles = cv_common.build_selectors(inputs)
+        overrides = dict(base.model_overrides)
+        if cfg["architecture"] == "dual_path_abmil":
+            dims = selector_dims(processed_dir(), selectors, sid0, inputs.pins[sid0])
+            overrides.update(cfg["dual_path"])
+            overrides["branch_dims"] = list(dims)
+        ablation = {
+            "variant_id": variant,
+            "table5_row": abl_cfg["variants"][variant].get("table_row"),
+            "ablation_run_id": run_id,
+            "eval_protocol_sha256": inputs.protocol_sha256,
+            "cv_split_sha256": inputs.split_sha256,
+            "test_set_sha256": inputs.split.test_set_sha256,
+            "deployed_by_protocol": variant == deployed,
+        }
+        ctx = variant_context(
+            base,
+            architecture=cfg["architecture"],
+            selectors=selectors,
+            encoder_roles=roles,
+            model_overrides=overrides,
+            cfg_updates={"variant": variant, "config_sha256": inputs.config_sha256, "ablation": ablation},
+        )
+        specs = cv_common.unit_specs(
+            inputs.split, repeats=None, folds=None, lr=lr, prefix=cfg["model_id_prefix"],
+            base_dir=run_dir / "variants" / variant / "cv", variant=variant,
+        )
+        built[variant] = _VariantRun(
+            variant=variant, cfg=cfg, inputs=inputs, ctx=ctx, specs=specs,
+            specs_by_key={(s.repeat, s.fold): s for s in specs}, unit_sha=inputs.config_sha256,
+        )
+    return base, built
+
+
+def _check_pairing(vruns: dict[str, _VariantRun], plan: list[dict[str, Any]], lr: float) -> None:
+    """D-29/D-30, T-09-73: for every (repeat, fold) all variants carry the same seed, learning rate and slide lists, the same
+    split and held-out set, and resolve the same pinned extraction per slide."""
+    first = next(iter(vruns.values()))
+    for vr in vruns.values():
+        same = (
+            vr.inputs.split_sha256 == first.inputs.split_sha256
+            and vr.inputs.split.test_set_sha256 == first.inputs.split.test_set_sha256
+            and vr.inputs.dev_ids == first.inputs.dev_ids
+            and vr.inputs.test_ids == first.inputs.test_ids
+        )
+        if not same:
+            raise _fail(EXIT_INTEGRITY, "split_config_mismatch", "The variants do not share one split and development set.")
+        if vr.inputs.pins != first.inputs.pins:
+            raise _fail(
+                EXIT_MISSING_FEATURES, "misaligned_features", "The variants resolve different extraction ids for a slide."
+            )
+    groups: dict[tuple[int, int], list[Any]] = {}
+    for unit in plan:
+        spec = vruns[unit["variant"]].specs_by_key[(unit["repeat"], unit["fold"])]
+        groups.setdefault((unit["repeat"], unit["fold"]), []).append(spec)
+    for (repeat, fold), specs in groups.items():
+        key = lambda s: (s.seed, s.learning_rate, tuple(s.train_ids), tuple(s.inner_val_ids), tuple(s.outer_val_ids))  # noqa: E731
+        if len({key(s) for s in specs}) != 1 or specs[0].learning_rate != float(lr):
+            raise _fail(
+                EXIT_INTEGRITY, "split_config_mismatch",
+                f"The variants of unit (repeat {repeat}, fold {fold}) differ in seed, learning rate or slide lists.",
+            )
+        if specs[0].seed != unit_seed(repeat, fold, base=first.inputs.split.config.seed):
+            raise _fail(EXIT_INTEGRITY, "split_config_mismatch", "A unit seed differs from seed + 100 * repeat + fold.")
+
+
+def _check_pins(vr: _VariantRun) -> None:
+    """Every development slide resolves at its pinned extraction in every variant (exit 6), before the lease."""
+    with cv_common.runtime_errors():
+        cv_common.preflight_features(vr.ctx, vr.inputs)  # a missing cache: exit 6 missing_features
+    bags, _, _ = resolve_bags(
+        processed_dir(), vr.inputs.dataset, list(vr.inputs.dev_ids), list(vr.ctx.selectors),
+        extraction_ids=vr.ctx.extraction_ids,
+    )
+    wrong = [b.slide_id for b in bags if b.extraction_id != vr.inputs.pins.get(b.slide_id)]
+    if wrong:
+        raise _fail(
+            EXIT_MISSING_FEATURES, "misaligned_features",
+            f"{len(wrong)} development slide(s) resolve another extraction than their pin in {vr.variant}.",
+            n_misaligned=len(wrong),
+        )
+
+
+def _write_variant_files(run_dir: Path, vruns: dict[str, _VariantRun], protocol_bytes: bytes) -> None:
+    """``variants/<V>/config.yaml`` (the materialised bytes) and the protocol copy; then D-30 on the written files."""
+    for variant, vr in vruns.items():
+        directory = run_dir / "variants" / variant
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "config.yaml").write_bytes(vr.inputs.cfg_bytes)
+        (directory / "eval_protocol.yaml").write_bytes(protocol_bytes)
+    _assert_equal_training_blocks({
+        v: yaml.safe_load((run_dir / "variants" / v / "config.yaml").read_bytes())["training"] for v in vruns
+    })
+
+
+def _train_one(vr: _VariantRun, spec: Any, ctx: Any, run_dir: Path) -> tuple[str, Any]:
+    """Reset, train and persist ONE unit through ``run_cv_unit``: ``("done", result)`` or ``("diverged", error)``."""
+    cv_common.reset_unit_dir(spec, run_dir / "variants" / vr.variant / "cv")
+    try:
+        result = run_cv_unit(spec, ctx, log=_unit_log)
+    except TrainingDivergedError as exc:  # record the unit and go on (07-16 WR-02 decision)
+        cv_common.write_unit_failure(spec, exc)
+        return "diverged", exc
+    cv_common.write_jsonl_atomic(Path(spec.unit_dir) / "oof.jsonl", result.oof_rows)
+    return "done", result
+
+
+# --------------------------------------------------------------------------- V0 import override (D-29, D-40)
+def _block_sha(block: Any) -> str:
+    return hashlib.sha256(json.dumps(block, sort_keys=True, allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def _training_recipe(training: dict[str, Any]) -> dict[str, Any]:
+    """A unit's effective training config without the per-unit seed and the run-level device (both may differ)."""
+    return {k: v for k, v in training.items() if k not in ("seed", "device")}
+
+
+def _device_family(device: Any) -> str:
+    return str(device).split(":")[0]
+
+
+def _prepare_v0_import(
+    abl_cfg: dict[str, Any], cfg_path: Path, pf: SimpleNamespace, vr: _VariantRun, run_dir: Path, lr: float, device: str
+) -> list[dict[str, Any]]:
+    """Copy the Phase 7 V0 units into ``variants/V0`` after checking split, protocol chain and training block (exit 3).
+
+    The reference run was already preflighted (D-02(d)); this re-checks the unit reports it is about to hand over: every
+    report must carry the reference config sha, the planned seed and a training-config block whose sha equals the
+    ablation V0's effective one (seed and device excluded). The copied units keep their reference model ids, so the
+    specs of the imported V0 are rewritten and ``vr.unit_sha`` becomes the reference config sha (resume then skips them).
+    Returns the ``deviations[]`` entries (the import itself, and a device difference when there is one).
+    """
+    inputs = pf.inputs
+    try:
+        ref_dir = resolve_run_dir(str(_resolve(cfg_path, abl_cfg["reference_runs"]["v0_cv"])))
+        manifest = load_run_manifest(ref_dir)
+    except (RunDirError, RunManifestError, PathConfigError):
+        raise _fail(EXIT_CONFIG, "config_invalid", "reference_runs.v0_cv is not usable for the V0 import.") from None
+
+    def mismatch(what: str) -> CliError:
+        return _fail(EXIT_INTEGRITY, "reference_run_mismatch", f"The V0 import is refused: {what} differs from the reference run.")
+
+    run_inputs = manifest.get("inputs") if isinstance(manifest.get("inputs"), dict) else {}
+    if (run_inputs.get("cv_split") or {}).get("sha256") != inputs.split_sha256:
+        raise mismatch("the split sha")
+    if (run_inputs.get("eval_protocol") or {}).get("sha256") != _v2_protocol_sha(pf.protocol, inputs.protocol_sha256):
+        raise mismatch("the protocol chain")
+    if manifest.get("learning_rate") != lr:
+        raise mismatch("the learning rate")
+    models = {
+        (m.get("repeat"), m.get("fold")): m.get("model_id")
+        for m in manifest.get("models") or [] if isinstance(m, dict) and m.get("role") == "cv_unit"
+    }
+    if set(models) != set(vr.specs_by_key) or any(not isinstance(v, str) for v in models.values()):
+        raise mismatch("the unit set")
+    ref_sha = (manifest.get("config") or {}).get("sha256")
+    ours = _training_recipe(dataclasses.asdict(vr.ctx.training_config))
+    ours_sha = _block_sha(ours)
+    devices: set[str] = set()
+    for repeat, fold in sorted(models):
+        try:
+            report = json.loads((ref_dir / "cv" / f"fold_{fold}_rep_{repeat}" / "report.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise mismatch("a unit report") from None
+        spec = vr.specs_by_key[(repeat, fold)]
+        if (report.get("config_sha256") != ref_sha) or (report.get("unit") or {}).get("seed") != spec.seed:
+            raise mismatch("a unit's config sha or seed")
+        if _block_sha(_training_recipe(report.get("training_config") or {})) != ours_sha:
+            raise mismatch("the training block")
+        devices.add(_device_family((report.get("device") or {}).get("device")))
+    deviations: list[dict[str, Any]] = [{
+        "kind": "v0_source_import", "decision": "D-40", "reference_run": ref_dir.name, "n_units": len(models),
+        "message": "V0 CV units were copied from the Phase 7 reference run instead of being retrained.",
+    }]
+    if devices != {_device_family(device)}:
+        deviations.append({
+            "kind": "v0_import_device_difference", "decision": "D-29", "reference_devices": sorted(devices),
+            "ablation_device": _device_family(device),
+            "message": "The imported V0 units were trained on another device than this run's.",
+        })
+    cv_dir = run_dir / "variants" / "V0" / "cv"
+    imported: dict[tuple[int, int], Any] = {}
+    for (repeat, fold), model_id in models.items():
+        spec = dataclasses.replace(vr.specs_by_key[(repeat, fold)], model_id=model_id)
+        imported[(repeat, fold)] = spec
+        if not cv_common.unit_complete(spec, ref_sha):
+            cv_common.reset_unit_dir(spec, cv_dir)
+            shutil.copytree(ref_dir / "cv" / f"fold_{fold}_rep_{repeat}", Path(spec.unit_dir))
+    vr.specs_by_key.update(imported)
+    vr.specs = [imported.get((s.repeat, s.fold), s) for s in vr.specs]
+    vr.unit_sha = ref_sha
+    vr.imported = set(imported)
+    return deviations
+
+
+# --------------------------------------------------------------------------- top-level manifest (DR-10)
+def _lease_extra(block: dict[str, Any]) -> dict[str, Any]:
+    """D-29 ``run_manifest.lease``: ``{mode: per_invocation, wait_s, hold_s}`` or ``{mode: not_required}``."""
+    if block["mode"] == "per_invocation":
+        return {"mode": "per_invocation", "wait_s": block["wait_s"], "hold_s": block["hold_s"]}
+    return {"mode": "not_required"}
+
+
+def _write_top_manifest(
+    run_dir: Path, run_id: str, cfg_path: Path, cfg_sha256: str, pf: SimpleNamespace, checklist: dict[str, Any],
+    prior: dict[str, Any] | None, *, status: str, overrides: dict[str, Any], deviations: list[dict[str, Any]],
+    lease_blk: dict[str, Any], lock_blk: dict[str, Any], extra: dict[str, Any],
+) -> None:
+    """The top-level ``run_manifest.json``, written at the END of every invocation (DR-10): the core keys cannot change
+    afterwards, so the mutable state (``overrides``, ``deviations``) is rewritten here and read back by ``--resume``."""
+    inputs = pf.inputs
+    dataset_meta = inputs.task.extra.get("dataset") or {}
+    encoders = next((i["detail"] for i in checklist["items"] if i["id"] == "f"), [])
+    started = (prior or {}).get("run_started_at") or (prior or {}).get("created_at") or _now_iso()
+    write_run_manifest(
+        run_dir,
+        run_id=run_id,
+        kind=RUN_KIND,
+        honesty_level=inputs.honesty_level,
+        config_path=cfg_path,
+        config_sha256=cfg_sha256,
+        data={
+            "task_id": inputs.task.task_id,
+            "dataset_sha256": inputs.dataset.sha256,
+            "label_csv_sha256": dataset_meta.get("label_csv_sha256"),
+            "cohort_id": dataset_meta.get("cohort_id"),
+            "source": "cohort",
+        },
+        split={
+            "kind": "cv",
+            "path": relative_to_repo(inputs.split_path),
+            "sha256": inputs.split_sha256,
+            "test_set_sha256": inputs.split.test_set_sha256,
+        },
+        models=[],
+        encoders=encoders,
+        seeds={"cv": inputs.split.config.seed, "unit_seed_rule": "seed+100*repeat+fold"},
+        gpu_lease=lease_blk,
+        test_access={
+            "status": "locked",
+            "test_access_count": int(lock_blk["access_count_after"]),
+            "test_set_sha256": lock_blk["test_set_sha256"],
+        },
+        deviations=deviations,
+        status=status,
+        extra={
+            "inputs": {
+                "cv_split": {"path": relative_to_repo(inputs.split_path), "sha256": inputs.split_sha256},
+                "cohort_extractions": {"path": relative_to_repo(inputs.registry_path), "sha256": inputs.registry_sha256},
+                "patient_split": {"path": relative_to_repo(pf.sensitivity.split_path), "sha256": pf.sensitivity.split_sha256},
+                "eval_protocol": {"sha256": inputs.protocol_sha256, "protocol_version": pf.protocol.get("protocol_version")},
+                "shared_hparams": {"path": relative_to_repo(inputs.shared_path), "sha256": inputs.shared_sha256},
+            },
+            "overrides": overrides,
+            "lease": _lease_extra(lease_blk),
+            "v0_reference": checklist["v0_reference"],
+            "test_lock": dict(lock_blk),
+            "run_started_at": started,
+            **extra,
+        },
+    )
+
+
+def _open_session(base: Any, lease_cfg: tuple[str, float, str | None, float], purpose: str) -> Any:
+    """The ONE GPU session of an invocation (acquire -> Ollama unload -> headroom -> CUDA); units never acquire (D-29)."""
+    return cv_common.open_gpu_session(base, lease_cfg, holder_id=f"run_ablation:{os.getpid()}", purpose=purpose)
+
+
+def _validate_lease(lease_cfg: tuple[str, float, str | None, float], device: str) -> None:
+    try:
+        validate_lease_mode(lease_cfg[0], device)
+    except GpuLeaseConfigError as exc:
+        raise _fail(EXIT_CONFIG, "config_invalid", str(exc)) from None
+
+
+def _finish_checks(run_dir: Path, vruns: dict[str, _VariantRun], pf: SimpleNamespace, scanned: list[str], lock_changed: bool) -> None:
+    """The run-end scans (variants first, then the whole run directory) and the lock-count verdict (exit 4)."""
+    for variant in scanned:
+        cv_common.final_scan(run_dir / "variants" / variant, vruns[variant].inputs)
+    cv_common.final_scan(run_dir, pf.inputs)
+    if lock_changed:
+        cv_common.raise_lock_changed()
+
+
+# --------------------------------------------------------------------------- --stage cv (D-28, D-29, D-30)
+def run_cv_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.Namespace, run_dir: Path) -> int:
+    """Train every selected (variant, repeat, fold) unit, repeat -> fold -> variant, through ``run_cv_unit`` (D-29).
+
+    ``run_dir`` is the target directory: the ``--resume`` directory, or a fresh ``<stamp>_ablation_<config-sha8>`` that
+    is created only after the preflight and every pre-lease check passed. One GPU session per invocation (units never
+    acquire the lease; a lease or headroom failure exits 5 and never falls back to the CPU). A diverged unit is recorded
+    and the loop continues; the invocation then exits 1 after writing everything it can.
+    """
+    cfg_path = Path(cfg_path).resolve()
+    cfg_bytes = cfg_path.read_bytes()
+    cfg_sha256 = hashlib.sha256(cfg_bytes).hexdigest()
+    resuming = args.resume is not None
+    run_id = run_dir.name
+    prior = _load_prior_manifest(run_dir) if resuming else None
+    overrides = _read_overrides(prior)
+    device = args.device or overrides.get("device") or "cpu"
+
+    checklist, pf = _run_preflight(abl_cfg, cfg_path, stage="cv", device=device)
+    inputs = pf.inputs
+    lease_cfg = cv_common.lease_settings(args, abl_cfg)
+    _validate_lease(lease_cfg, device)
+    if resuming:
+        _check_resume_copies(run_dir, cfg_bytes, inputs.protocol_bytes)
+    selected = _select_variants(args.variants, enabled_variants(abl_cfg))
+    lr = cv_common.protocol_learning_rate(inputs)
+    deviations: list[dict[str, Any]] = []
+    if overrides.get("device") not in (None, device):
+        deviations.append({
+            "kind": "device_override_changed", "decision": "D-29", "from": overrides["device"], "to": device,
+            "message": "The training device of a resumed run differs from the one recorded earlier.",
+        })
+    overrides = {**overrides, "device": device}
+
+    with cv_common.runtime_errors():
+        base, vruns = _build_variants(
+            abl_cfg, cfg_path, pf, device=device, variants=selected, run_dir=run_dir, run_id=run_id, lr=lr
+        )
+    plan = unit_plan(abl_cfg, inputs, selected)
+    _check_pairing(vruns, plan, lr)
+    cv_common.check_no_test_ids([s for vr in vruns.values() for s in vr.specs], inputs)  # D-03(c): before any bag
+    for vr in vruns.values():
+        _check_pins(vr)  # exit 6 before the lease and before a run directory exists
+    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
+
+    if not resuming:  # a resumed directory exists and its config and protocol copies were verified above
+        _create_run_dir(run_dir, cfg_bytes, inputs.protocol_bytes)
+    _write_variant_files(run_dir, vruns, inputs.protocol_bytes)
+    if overrides.get("v0_source") == "import" and "V0" in vruns:
+        deviations += _prepare_v0_import(abl_cfg, cfg_path, pf, vruns["V0"], run_dir, lr, device)
+
+    track: dict[str, dict[str, list[dict[str, Any]]]] = {v: {"completed": [], "failed": [], "resumed": []} for v in vruns}
+    started = time.monotonic()
+    with cv_common.runtime_errors(), _open_session(base, lease_cfg, "ablation_cv") as session:
+        unit_ctxs = {v: dataclasses.replace(vr.ctx, lease=session.lease) for v, vr in vruns.items()}
+        for index, unit in enumerate(plan, 1):
+            variant = unit["variant"]
+            vr = vruns[variant]
+            spec = vr.specs_by_key[(unit["repeat"], unit["fold"])]
+            entry = {"repeat": spec.repeat, "fold": spec.fold}
+            if (spec.repeat, spec.fold) in vr.imported:
+                track[variant]["completed"].append({**entry, "source": "imported"})
+            elif cv_common.unit_complete(spec, vr.unit_sha):
+                track[variant]["resumed"].append(entry)
+                track[variant]["completed"].append(entry)
+            else:
+                outcome, detail = _train_one(vr, spec, unit_ctxs[variant], run_dir)
+                if outcome == "done":
+                    track[variant]["completed"].append(entry)
+                else:
+                    track[variant]["failed"].append({**entry, "status": "diverged", "stage": detail.stage})
+            if session.lease is not None:
+                session.lease.update_holder(progress={"done": index, "total": len(plan)})
+        lease_summary = session.summary()
+        hold_s = time.monotonic() - started
+
+    if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
+        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", "The frozen split file changed during the run.")
+    lock_after = cv_common.read_lock(inputs)
+    changed = cv_common.lock_changed(lock_before, lock_after)  # decided BEFORE a completed manifest exists (CR-01)
+    lease_blk = cv_common.lease_block(lease_summary, hold_s)
+    lock_blk = cv_common.lock_block(lock_before, lock_after)
+
+    variants_info: dict[str, Any] = dict((prior or {}).get("variants") or {})
+    for variant, vr in vruns.items():
+        t = track[variant]
+        done = {(u["repeat"], u["fold"]) for u in t["completed"]}
+        done_specs = [sp for sp in vr.specs if (sp.repeat, sp.fold) in done]
+        directory = run_dir / "variants" / variant
+        cv_common.aggregate_oof(directory, done_specs, vr.inputs)
+        reports = [json.loads((Path(sp.unit_dir) / "report.json").read_text(encoding="utf-8")) for sp in done_specs]
+        status = "refused_test_lock" if changed else ("units_failed" if t["failed"] else "completed")
+        cv_common.write_cv_manifest(
+            directory, run_id=f"{run_id}__{variant.lower()}", inputs=vr.inputs, lease=lease_blk, lock=lock_blk,
+            units_completed=t["completed"], units_failed=t["failed"], n_units_total=len(vr.inputs.split.folds),
+            units_resumed=t["resumed"], reports=reports, learning_rate=lr, status=status,
+            extra={"ablation": {"run_id": run_id, "variant": variant, "table5_row": abl_cfg["variants"][variant].get("table_row")}},
+        )
+        variants_info[variant] = {
+            "status": status, "n_units_total": len(vr.inputs.split.folds), "n_completed": len(t["completed"]),
+            "n_failed": len(t["failed"]), "n_resumed": len(t["resumed"]),
+            "n_imported": len(vr.imported),
+        }
+    n_failed = sum(len(t["failed"]) for t in track.values())
+    n_completed = sum(len(t["completed"]) for t in track.values())
+    n_resumed = sum(len(t["resumed"]) for t in track.values())
+    top_status = "refused_test_lock" if changed else ("units_failed" if n_failed else "completed")
+    _write_top_manifest(
+        run_dir, run_id, cfg_path, cfg_sha256, pf, checklist, prior, status=top_status, overrides=overrides,
+        deviations=_merge_deviations(prior, deviations), lease_blk=lease_blk, lock_blk=lock_blk,
+        extra={
+            "stage": "cv",
+            "variants": variants_info,
+            "units": {"planned": len(plan), "completed": n_completed, "failed": n_failed, "resumed": n_resumed},
+        },
+    )
+    _finish_checks(run_dir, vruns, pf, list(vruns), changed)
+    print(json.dumps({
+        "run_id": run_id,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "stage": "cv",
+        "device": device,
+        "variants": {v: variants_info[v] for v in vruns},
+        "n_units": len(plan),
+        "n_completed": n_completed,
+        "n_resumed_skipped": n_resumed,
+        "n_failed": n_failed,
+        "overrides": overrides,
+        "test_ids_absent": True,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    if n_failed:
+        message = f"{n_failed} CV unit(s) diverged; the run continued and recorded them."
+        raise CliError(
+            EXIT_ITEMS_FAILED, message,
+            {"error": "training_diverged", "reason": "training_diverged", "n_failed": n_failed, "message": message,
+             "exit_code": EXIT_ITEMS_FAILED},
+        )
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------- --estimate (D-29, D-40)
+def _unit_counts(abl_cfg: dict[str, Any], pf: SimpleNamespace) -> dict[str, Any]:
+    """The units of the whole ablation as planned: CV units of every variant, sensitivity units, one refit per
+    dual-path variant (V0 is the registered Phase 7 model and is not refit)."""
+    cv = unit_plan(abl_cfg, pf.inputs, enabled_variants(abl_cfg))
+    sens = unit_plan(abl_cfg, pf.sensitivity, sensitivity_variants(abl_cfg), scheme="sensitivity")
+    return {
+        "cv": len(cv),
+        "v0_cv": sum(1 for u in cv if u["variant"] == "V0"),
+        "sensitivity": len(sens),
+        "sensitivity_repeat_0": sum(1 for u in sens if u["repeat"] < 1),
+        "refit": len([v for v in enabled_variants(abl_cfg) if v != "V0"]),
+    }
+
+
+def _probe_epoch_seconds(vr: _VariantRun, spec: Any, ctx: Any, probe_dir: Path) -> float:
+    """Median epoch seconds of a throw-away PROBE_EPOCHS-epoch run of ``spec`` through ``run_cv_unit`` (D-29)."""
+    config = ctx.training_config
+    probe_ctx = dataclasses.replace(
+        ctx, training_config=dataclasses.replace(config, epochs=min(PROBE_EPOCHS, config.epochs))
+    )
+    probe_spec = dataclasses.replace(spec, unit_dir=probe_dir)
+    try:
+        result = run_cv_unit(probe_spec, probe_ctx, log=_unit_log)
+    except TrainingDivergedError:
+        raise _fail(EXIT_ITEMS_FAILED, "training_diverged", "The device probe diverged; no estimate was made.") from None
+    if result.epoch_seconds is not None:
+        return float(result.epoch_seconds)
+    return float(result.unit_seconds) / max(1, len(result.report.get("history") or [1]))
+
+
+def run_estimate(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.Namespace, run_dir: Path) -> int:
+    """``--estimate``: decide the device once, train V4 r0f0 as a real kept unit and project the whole ablation (D-29, D-40).
+
+    The device is cpu when its 3-epoch epoch time is <= 1.5 x the cuda one (cuda unavailable, or its lease disabled by
+    the config: cpu with ``cuda_epoch_s`` null); ``--device`` skips the decision and measures that device only. The unit
+    is kept under ``variants/V4``, so ``--stage cv --resume`` of this run skips it. A projection above
+    ``budget.max_projected_hours`` records the D-40 run-level overrides (never a config edit); one that still exceeds
+    72 h stops with exit 2 ``budget_exceeded``. Everything is written to ``estimate.json`` and the run manifest.
+    """
+    cfg_path = Path(cfg_path).resolve()
+    cfg_bytes = cfg_path.read_bytes()
+    cfg_sha256 = hashlib.sha256(cfg_bytes).hexdigest()
+    run_id = run_dir.name
+    if ESTIMATE_VARIANT not in enabled_variants(abl_cfg):
+        raise _fail(EXIT_CONFIG, "config_invalid", f"--estimate costs every unit as {ESTIMATE_VARIANT}, which is not enabled.")
+    explicit = args.device
+    checklist, pf = _run_preflight(abl_cfg, cfg_path, stage="cv", device=explicit or "cpu")
+    inputs = pf.inputs
+    lease_cfg = cv_common.lease_settings(args, abl_cfg)
+    lr = cv_common.protocol_learning_rate(inputs)
+    probe_cuda = explicit != "cpu" and lease_cfg[0] != "off" and (explicit == "cuda" or _cuda_available())
+    session_device = "cuda" if probe_cuda else (explicit or "cpu")
+    _validate_lease(lease_cfg, session_device)
+
+    with cv_common.runtime_errors():
+        base, vruns = _build_variants(
+            abl_cfg, cfg_path, pf, device=explicit or "cpu", variants=[ESTIMATE_VARIANT], run_dir=run_dir,
+            run_id=run_id, lr=lr,
+        )
+    plan = unit_plan(abl_cfg, inputs, [ESTIMATE_VARIANT])
+    _check_pairing(vruns, plan, lr)
+    vr = vruns[ESTIMATE_VARIANT]
+    cv_common.check_no_test_ids(vr.specs, inputs)
+    _check_pins(vr)
+    lock_before = cv_common.lock_status(inputs)
+    counts = _unit_counts(abl_cfg, pf)
+    spec = vr.specs_by_key[(0, 0)]
+
+    _create_run_dir(run_dir, cfg_bytes, inputs.protocol_bytes)
+    _write_variant_files(run_dir, vruns, inputs.protocol_bytes)
+    probe_root = run_dir / "estimate_probe"
+    cpu_epoch_s: float | None = None
+    cuda_epoch_s: float | None = None
+    started = time.monotonic()
+    try:
+        with cv_common.runtime_errors(), _open_session(_with_device(base, session_device), lease_cfg, "ablation_estimate") as session:
+            lease = session.lease
+            if explicit != "cuda":
+                cpu_epoch_s = _probe_epoch_seconds(
+                    vr, spec, dataclasses.replace(_with_device(vr.ctx, "cpu"), lease=lease), probe_root / "cpu"
+                )
+            if probe_cuda:
+                cuda_epoch_s = _probe_epoch_seconds(
+                    vr, spec, dataclasses.replace(_with_device(vr.ctx, "cuda"), lease=lease), probe_root / "cuda"
+                )
+            if explicit is not None:
+                device = explicit
+            else:
+                device = "cpu" if cuda_epoch_s is None or cpu_epoch_s <= CPU_PREFERENCE_RATIO * cuda_epoch_s else "cuda"
+            if device == "cuda" and not probe_cuda:
+                raise _fail(EXIT_CONFIG, "config_invalid", "The decided device needs the GPU lease, which is disabled.")
+            outcome, detail = _train_one(vr, spec, dataclasses.replace(_with_device(vr.ctx, device), lease=lease), run_dir)
+            lease_summary = session.summary()
+            hold_s = time.monotonic() - started
+    finally:
+        shutil.rmtree(probe_root, ignore_errors=True)
+    if outcome != "done":
+        raise _fail(
+            EXIT_ITEMS_FAILED, "training_diverged", f"The estimate unit ({ESTIMATE_VARIANT} repeat 0 fold 0) diverged.",
+            stage=detail.stage,
+        )
+
+    unit_seconds = float(detail.unit_seconds)
+    budget = float(abl_cfg["budget"]["max_projected_hours"])
+    units_total = counts["cv"] + counts["sensitivity"] + counts["refit"]
+    projected = units_total * unit_seconds / 3600.0
+    overrides: dict[str, Any] = {"device": device, "cpu_epoch_s": cpu_epoch_s, "cuda_epoch_s": cuda_epoch_s}
+    deviations: list[dict[str, Any]] = []
+    units_after, hours_after, result = units_total, projected, "within_budget"
+    if projected > budget:
+        overrides.update({"v0_source": "import", "sensitivity_repeats": 1})
+        units_after = (
+            units_total - counts["v0_cv"] - (counts["sensitivity"] - counts["sensitivity_repeat_0"])
+        )
+        hours_after = units_after * unit_seconds / 3600.0
+        result = "overrides_applied"
+        for name, value in (("v0_source", "import"), ("sensitivity_repeats", 1)):
+            deviations.append({
+                "kind": "budget_override", "decision": "D-40", "override": name, "value": value,
+                "projected_hours": round(projected, 6), "max_projected_hours": budget,
+                "message": f"The projection exceeds the budget; {name} is a run-level override, not a config edit.",
+            })
+    exceeded = hours_after > HARD_STOP_HOURS
+    if exceeded:
+        result = "budget_exceeded"
+    estimate = {
+        "schema": ESTIMATE_SCHEMA,
+        "device": device,
+        "cpu_epoch_s": cpu_epoch_s,
+        "cuda_epoch_s": cuda_epoch_s,
+        "unit_seconds": unit_seconds,
+        "units_total": units_total,
+        "projected_hours": projected,
+        "units": {k: counts[k] for k in ("cv", "sensitivity", "refit")},
+        "max_projected_hours": budget,
+        "hard_stop_hours": HARD_STOP_HOURS,
+        "result": result,
+        "overrides": {k: v for k, v in overrides.items() if k in ("v0_source", "sensitivity_repeats")},
+        "units_total_after_overrides": units_after,
+        "projected_hours_after_overrides": hours_after,
+        "basis": f"{ESTIMATE_VARIANT} repeat 0 fold 0 kept as a real unit; every unit is costed as {ESTIMATE_VARIANT}",
+    }
+    _write_json_atomic(run_dir / ESTIMATE_FILE, estimate)
+
+    lock_after = cv_common.read_lock(inputs)
+    changed = cv_common.lock_changed(lock_before, lock_after)
+    lease_blk = cv_common.lease_block(lease_summary, hold_s)
+    status = "refused_test_lock" if changed else ("budget_exceeded" if exceeded else "estimated")
+    _write_top_manifest(
+        run_dir, run_id, cfg_path, cfg_sha256, pf, checklist, None, status=status, overrides=overrides,
+        deviations=deviations, lease_blk=lease_blk, lock_blk=cv_common.lock_block(lock_before, lock_after),
+        extra={"stage": "estimate", "estimate": {k: estimate[k] for k in ("device", "unit_seconds", "units_total", "projected_hours", "result")}},
+    )
+    _finish_checks(run_dir, vruns, pf, [], changed)
+    if exceeded:
+        message = (
+            f"The projection stays above {HARD_STOP_HOURS:g} h after the D-40 reductions; "
+            "the user decides before any further unit."
+        )
+        raise _fail(
+            EXIT_CONFIG, "budget_exceeded", message, projected_hours=round(hours_after, 3), hard_stop_hours=HARD_STOP_HOURS
+        )
+    print(json.dumps({
+        "run_id": run_id,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "stage": "estimate",
+        "estimate": estimate,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- CLI
 def _dry_run(abl_cfg: dict[str, Any], args: argparse.Namespace, cfg_path: Path) -> dict[str, Any]:
     checklist, ctx = _run_preflight(abl_cfg, cfg_path, stage=args.stage, device=args.device or "cpu")
@@ -922,13 +1728,26 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True, type=Path, help="the tracked ablation-config/1.0 file")
     ap.add_argument("--preflight", action="store_true", help="print the D-02 PASS/FAIL checklist; never trains or opens CUDA")
-    ap.add_argument("--estimate", action="store_true", help="device and runtime estimate (plan 09-19; not available yet)")
-    ap.add_argument("--stage", choices=STAGES, default=None, help="stage to run or to preflight (stages: plans 09-19..09-22)")
+    ap.add_argument(
+        "--estimate", action="store_true",
+        help="decide the device once, train V4 r0f0 as a real kept unit and project the hours (D-29, D-40)",
+    )
+    ap.add_argument(
+        "--stage", choices=STAGES, default=None,
+        help="stage to run or to preflight (cv: this build; analyze..all: plans 09-20..09-22)",
+    )
     ap.add_argument("--variants", default=None, help="comma list of variants (default: every enabled variant)")
     ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="a run id or a direct child path of the runs dir")
     ap.add_argument("--dry-run", action="store_true", help="preflight, then print the unit plan without training")
-    ap.add_argument("--lease-wait-s", type=float, default=1800.0, help="seconds to wait for the GPU lease (stages)")
-    ap.add_argument("--device", choices=("cpu", "cuda"), default=None, help="run-level device override")
+    ap.add_argument(
+        "--device", choices=("cpu", "cuda"), default=None,
+        help="run-level device override (default: the device --estimate recorded for the resumed run, else cpu)",
+    )
+    # None = "not given on the command line", so the config's ``lease:`` block can apply (cv_common.lease_settings)
+    ap.add_argument("--gpu-lease", choices=("auto", "on", "off"), default=None)
+    ap.add_argument("--lease-wait-s", type=float, default=None, help="seconds to wait for the GPU lease (default 1800)")
+    ap.add_argument("--ollama-host", default=None)
+    ap.add_argument("--min-free-vram-gib", type=float, default=None)
     return ap
 
 
@@ -944,9 +1763,21 @@ def _run(args: argparse.Namespace) -> int:
     if args.dry_run:
         print(json.dumps(_dry_run(abl_cfg, args, cfg_path), indent=2))
         return EXIT_OK
-    if args.stage is not None or args.estimate:
-        what = "--estimate" if args.estimate else f"--stage {args.stage}"
-        raise _fail(EXIT_CONFIG, "config_invalid", f"{what} is not available in this build (plans 09-19..09-22).")
+    if args.estimate and args.stage is not None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "Choose --estimate or --stage, not both.")
+    if args.estimate:
+        if args.resume is not None or args.variants is not None:
+            raise _fail(
+                EXIT_CONFIG, "config_invalid",
+                f"--estimate starts a fresh run and always measures {ESTIMATE_VARIANT}; it takes no --resume or --variants.",
+            )
+        run_dir, _, _ = _run_target(_sha256(cfg_path), args)
+        return run_estimate(abl_cfg, cfg_path, args, run_dir)
+    if args.stage == "cv":
+        run_dir, _, _ = _run_target(_sha256(cfg_path), args)
+        return run_cv_stage(abl_cfg, cfg_path, args, run_dir)
+    if args.stage is not None:
+        raise _fail(EXIT_CONFIG, "config_invalid", f"--stage {args.stage} is not available in this build (plans 09-20..09-22).")
     raise _fail(EXIT_CONFIG, "config_invalid", "Choose --preflight, --dry-run, --estimate or --stage.")
 
 

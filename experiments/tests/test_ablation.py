@@ -1,4 +1,5 @@
-"""The Table-5 ablation CLI of Phase 9, first slice (09-18): config, materialisation, preflight and dry-run plan.
+"""The Table-5 ablation CLI of Phase 9: config, materialisation, preflight and dry-run plan (09-18), then the cv stage,
+``--estimate`` and ``--resume`` (09-19).
 
 The synthetic cohort is the three-encoder sited world of ``site_cohort_fixtures.run_ablation_world``: 36 development
 patients over 6 sites (+ 2 held-out sites), three synthetic caches per slide (resnet 12-d, ConvNeXtV2 8-d, Swin 8-d) on one
@@ -8,13 +9,16 @@ extraction, 3 folds x 2 repeats, 3 epochs, CPU. Nothing here is a performance cl
 from __future__ import annotations
 
 import ast
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -33,6 +37,7 @@ from wsi_ai.inference import results as inference_results
 from wsi_ai.runtime.paths import eval_locks_dir, experiments_runs_dir
 from wsi_ai.tasks.splits import load_cv_split
 
+import analyze_cv
 import cv_common
 import run_ablation
 
@@ -576,10 +581,14 @@ def test_ablation_dry_run_plan(world, capsys):
     assert snapshot(world.tmp) == before
 
 
-def test_stages_and_estimate_are_not_available_yet(world, capsys):
-    for args in (["--stage", "cv"], ["--stage", "all"], ["--estimate"], []):
+def test_later_stages_are_not_available_yet(world, capsys):
+    """09-20..09-22 add analyze/sensitivity/refit/freeze/all; until then they exit 2 and create nothing (cv: 09-19)."""
+    for args in (
+        ["--stage", "analyze"], ["--stage", "sensitivity"], ["--stage", "refit"], ["--stage", "freeze"],
+        ["--stage", "all"], ["--estimate", "--stage", "cv"], ["--estimate", "--variants", "V4"], [],
+    ):
         code, out, err = run_main(["--config", world.ablation_cfg_path, *args], capsys)
-        assert code == 2 and not out.strip() and stderr_json(err)["error"] == "config_invalid"
+        assert code == 2 and not out.strip() and stderr_json(err)["error"] == "config_invalid", args
     assert not [p for p in world.tmp.iterdir() if "_ablation_" in p.name]  # no run directory was created
 
 
@@ -608,3 +617,128 @@ def test_no_legacy_cvconfig_fields_or_second_runner():
     forbidden = [m for m in imports if m.split(".")[0] in {"train_mil", "run_cv", "torch"} or ".train_mil" in m]
     assert forbidden == [], f"run_ablation.py must reuse cv_common and the shared runner, found {forbidden}"
     assert "cv_common" in imports and "wsi_ai.training.runner.unit_seed" in imports
+
+
+# ===================================================================================== the cv stage (09-19, Task 1)
+def point_env(mp, tmp: Path) -> None:
+    """The ``_isolate_wsi_env`` fixture of ``experiments/conftest.py`` for a module-scoped world living under ``tmp``."""
+    mp.setenv("WSI_OLLAMA_HOST", "http://127.0.0.1:9")
+    mp.setenv("WSI_JOBS_DIR", str(tmp / "jobs"))
+    mp.setenv("WSI_EVAL_LOCKS_DIR", str(tmp / "eval_locks"))
+    mp.setenv("WSI_SPLITS_DIR", str(tmp / "splits"))
+    mp.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(tmp))
+    mp.setenv("WSI_PROCESSED_DIR", str(tmp / "processed"))
+    mp.setenv("WSI_MODELS_DIR", str(tmp / "models"))
+
+
+def run_quiet(argv) -> tuple[int, str, str]:
+    """``run_ablation.main`` in-process with captured stdout/stderr (usable from module-scoped fixtures)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = run_ablation.main([str(a) for a in argv])
+    return code, out.getvalue(), err.getvalue()
+
+
+def ablation_run_dirs(root: Path) -> list[Path]:
+    return sorted(p for p in root.iterdir() if p.is_dir() and "_ablation_" in p.name)
+
+
+class UnitSpy:
+    """A counting stand-in for ``run_ablation.run_cv_unit`` that records every spec and delegates to the real runner."""
+
+    def __init__(self, real, *, unit_seconds: float | None = None):
+        self.real, self.specs, self.unit_seconds = real, [], unit_seconds
+
+    def __call__(self, spec, ctx, **kwargs):
+        self.specs.append((spec, ctx))
+        result = self.real(spec, ctx, **kwargs)
+        if self.unit_seconds is not None:
+            result.unit_seconds = self.unit_seconds
+        return result
+
+
+@pytest.fixture(scope="module")
+def cv_stage_run(tmp_path_factory):
+    """ONE full ``--stage cv`` run (6 variants x 6 units, CPU) shared by the read-only tests of this section."""
+    tmp = tmp_path_factory.mktemp("ablation_cv_stage")
+    with pytest.MonkeyPatch.context() as mp:
+        point_env(mp, tmp)
+        world = run_ablation_world(tmp)
+        spy = UnitSpy(run_ablation.run_cv_unit)
+        mp.setattr(run_ablation, "run_cv_unit", spy)
+        code, out, err = run_quiet(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cpu"])
+    (run_dir,) = ablation_run_dirs(tmp)
+    return SimpleNamespace(world=world, tmp=tmp, code=code, out=out, err=err, run_dir=run_dir, spy=spy)
+
+
+@pytest.fixture
+def cv_run(cv_stage_run, monkeypatch):
+    """The shared run with the WSI_* directories pointed back at its world (the autouse fixture set the test's own)."""
+    point_env(monkeypatch, cv_stage_run.tmp)
+    return cv_stage_run
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def test_ablation_cv_stage_trains_all_variants(cv_run):
+    run = cv_run
+    assert run.code == 0, run.err[-3000:]
+    summary = json.loads(run.out)  # stdout is ONE json object
+    assert summary["stage"] == "cv" and summary["device"] == "cpu" and summary["honesty_level"] == "SYNTHETIC-TESTED"
+    assert (summary["n_units"], summary["n_completed"], summary["n_failed"], summary["n_resumed_skipped"]) == (36, 36, 0, 0)
+    assert summary["test_ids_absent"] is True and set(summary["variants"]) == set(VARIANT_IDS)
+    assert len(run.spy.specs) == 36  # every unit went through run_cv_unit, once
+
+    # the run layout: the byte copies of the config and the protocol, never a split file
+    abl_sha = sha(run.world.ablation_cfg_path)
+    assert run.run_dir.name.endswith(f"_ablation_{abl_sha[:8]}")
+    assert (run.run_dir / "config.yaml").read_bytes() == run.world.ablation_cfg_path.read_bytes()
+    assert (run.run_dir / "eval_protocol.yaml").read_bytes() == run.world.protocol_path.read_bytes()
+    assert not [p for p in run.run_dir.rglob("*") if p.name.startswith("cv_split") or p.name == "cohort_extractions.json"]
+
+    top = read_json(run.run_dir / "run_manifest.json")
+    assert top["kind"] == "ablation" and top["status"] == "completed" and top["config"]["sha256"] == abl_sha
+    assert top["test_ids_absent"] is True and top["lease"] == {"mode": "not_required"}
+    assert top["gpu_lease"]["mode"] == "not_required"
+    assert top["overrides"] == {"device": "cpu"} and top["deviations"] == []
+    assert top["test_lock"]["access_count_before"] == 0 == top["test_lock"]["access_count_after"]
+    assert top["test_lock"]["test_set_sha256"] == json.loads(run.world.out.read_text())["test"]["slide_ids_sha256"]
+    assert top["v0_reference"]["model_id"] == run.world.v0_model_id
+    inputs = top["inputs"]
+    assert inputs["cv_split"]["sha256"] == sha(run.world.out) and inputs["patient_split"]["sha256"] == sha(run.world.patient_out)
+    assert inputs["cohort_extractions"]["sha256"] == run.world.registry_sha
+    assert inputs["shared_hparams"]["sha256"] == sha(run.world.shared_path) and inputs["eval_protocol"]["sha256"]
+
+    for variant in VARIANT_IDS:
+        directory = run.run_dir / "variants" / variant
+        manifest = read_json(directory / "run_manifest.json")
+        assert manifest["kind"] == "cv_v0" and manifest["status"] == "completed" and manifest["variant"] == variant
+        assert manifest["units"]["total"] == 6 and len(manifest["units"]["completed"]) == 6 and not manifest["units"]["failed"]
+        assert manifest["test_ids_absent"] is True and manifest["test_access_count"] == 0
+        assert manifest["config"]["sha256"] == sha(directory / "config.yaml")
+        assert (directory / "cv" / "oof_predictions.jsonl").is_file()
+        assert len(list((directory / "cv").glob("fold_*_rep_*/report.json"))) == 6
+
+    # each variants/<V> is a Phase 7 CV run: analyze_cv accepts it and load_completed_cv_run then succeeds
+    v4 = run.run_dir / "variants" / "V4"
+    code = analyze_cv.main(["--run", str(v4), "--n-boot", "100", "--probe-permutations", "10"])
+    assert code == 0
+    completed = cv_common.load_completed_cv_run(v4)
+    assert completed.manifest["variant"] == "V4" and completed.summary
+
+    # V4 unit contracts: two encoders (cnn + transformer branches) and the D-16 ablation block
+    unit = v4 / "cv" / "fold_0_rep_0" / "checkpoint" / "tcga_nsclc_ablation_v4__r0f0"
+    contract = read_json(unit / "checkpoint.json")
+    assert contract["architecture"] == "dual_path_abmil" and len(contract["encoders"]) == 2
+    assert [e["encoder_id"] for e in contract["encoders"]] == [CNN, SWIN]
+    ablation = contract["training"]["ablation"]
+    assert ablation == {
+        "variant_id": "V4", "table5_row": "dual + channel attention (deployed)", "ablation_run_id": run.run_dir.name,
+        "eval_protocol_sha256": sha(run.world.protocol_path), "cv_split_sha256": sha(run.world.out),
+        "test_set_sha256": top["test_lock"]["test_set_sha256"], "deployed_by_protocol": True,
+    }
+    assert contract["model_config"]["fusion"] == "concat_channel_attention"
+    v0 = read_json(run.run_dir / "variants" / "V0" / "cv" / "fold_0_rep_0" / "checkpoint" / "tcga_nsclc_ablation_v0__r0f0" / "checkpoint.json")
+    assert v0["architecture"] == "abmil" and len(v0["encoders"]) == 1 and v0["training"]["ablation"]["deployed_by_protocol"] is False
