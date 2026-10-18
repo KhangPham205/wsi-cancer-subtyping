@@ -3,7 +3,7 @@
 This module holds the config loader, the per-variant materialisation onto the Phase 7 loaders, the D-02 preflight
 checklist with the shared exit and reason codes, the dry-run unit plan and (09-19) the ``--stage cv`` unit loop, the
 ``--estimate`` budget measurement and ``--resume``, (09-20) the ``--stage analyze`` per-variant analysis and (09-21) the
-``--stage sensitivity`` patient-grouped FUS-05 stage, and (09-22) the ``--stage refit`` stage of FUS-04.
+``--stage sensitivity`` patient-grouped FUS-05 stage, and (09-22) the ``--stage refit`` / ``--stage freeze`` stages of FUS-04.
 Every real stage runs the preflight first; ``--stage all`` is a preflight-only stage (run the stages one at a time: the
 registrations between refit and freeze are the user's).
 The preflight and the dry-run never train, open CUDA or read a held-out slide; ``--estimate`` and ``--stage cv`` train
@@ -81,7 +81,13 @@ final ones and the temperature is ``variants/<V>/calibration/temperature.json``.
 session of the invocation (the held lease is handed to every refit). A refused chance-level guard exits 9 ``refit_uninformative``:
 that run directory stays as evidence and the stage STOPS before the next variant (a designed stop: nothing is retried, relaxed or
 re-tuned; a rule change needs protocol v4 and a DECISIONS entry). ``--dry-run`` prints E, the sorted best epochs and the guard
-thresholds per variant and takes no lease. ``--stage refit`` needs INFERENCE_PIPELINE_VERSION 1.1.0.
+thresholds per variant and takes no lease. ``--stage refit`` and ``--stage freeze`` need INFERENCE_PIPELINE_VERSION 1.1.0.
+
+``--stage freeze --resume <RUN>`` (D-36, 09-22) runs only AFTER the user-approved registrations (D-38). It checks that every V1-V5
+registry entry holds the refit checkpoint (full ``weights_sha256``) and that V0 equals ``run_manifest.v0_reference`` (exit 3
+``frozen_set_mismatch``), re-reads the held-out lock under ``test_set_sha256`` (count != 0: exit 4) and writes
+``refit/frozen_set.json`` (``refit-set/1.0``) plus ``.sha256``: registry and run references only, sorted keys, a pure function of
+its inputs. It is the set of registered checkpoints Phase 16 evaluates.
 """
 
 from __future__ import annotations
@@ -134,6 +140,7 @@ from wsi_ai.features.encoder_specs import (
 from wsi_ai.features.feature_store import list_feature_caches
 from wsi_ai.inference import results as inference_results
 from wsi_ai.models.checkpoint import (
+    CHECKPOINT_JSON,
     DUAL_PATH_BRANCH_ROLES,
     DUAL_PATH_FUSIONS,
     MODEL_ID_PATTERN,
@@ -142,7 +149,9 @@ from wsi_ai.models.checkpoint import (
     CheckpointError,
     cross_part_problems,
     load_checkpoint,
+    read_contract,
 )
+from wsi_ai.models.model_card import load_model_card
 from wsi_ai.privacy import PrivacyLeakError, assert_public_payload_clean
 from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError
 from wsi_ai.runtime.gpu_session import _torch_cuda_available, validate_lease_mode
@@ -196,6 +205,8 @@ SCHEME_DIRS = {"primary": "variants", "sensitivity": "sensitivity"}  # run-direc
 REFIT_DIR = "refit"  # run-directory child holding refit/<V> and the frozen set
 REFIT_MODEL_VERSION = "1.0.0"  # every ablation member is registered as v1.0.0 (D-26 ids end in _v1)
 REFIT_PREVIEW_SCHEMA = "ablation-refit-preview/1.0"
+FROZEN_SET_SCHEMA = "refit-set/1.0"  # D-36: the Phase 16 input
+FROZEN_SET_FILE = "frozen_set.json"
 SITE_EFFECT_SCHEMA = "site-effect/1.0"
 SITE_EFFECT_FILE = "site_effect.json"  # below sensitivity/
 SITE_EFFECT_LABEL = "descriptive sensitivity analysis; partitions differ; no paired test"
@@ -226,6 +237,11 @@ def _fail(code: int, reason: str, message: str, **extra: Any) -> CliError:
 
 def _is_sha(value: Any) -> bool:
     return isinstance(value, str) and len(value) == 64 and set(value) <= _SHA_CHARS
+
+
+def _is_zero_count(value: Any) -> bool:
+    """True only for the integer 0 (a bool, a float or a missing value is not a verified zero)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value == 0
 
 
 def _sha256(path: Path) -> str:
@@ -2306,6 +2322,205 @@ def run_refit_stage(
 
 
 
+# --------------------------------------------------------------------------- --stage freeze (D-36, R-29; FUS-04)
+def _mismatch(message: str) -> CliError:
+    return _fail(EXIT_INTEGRITY, "frozen_set_mismatch", message)
+
+
+def _registered(model_id: str, expected_sha: str, what: str, *, card: bool) -> dict[str, Any]:
+    """The registry entry of ``model_id``: a readable contract whose FULL ``weights_sha256`` equals ``expected_sha``
+    (and, for a member registered in Phase 9, a valid ``model_card.json``); else exit 3 ``frozen_set_mismatch``."""
+    entry = models_dir() / model_id
+    try:
+        contract = read_contract(entry)
+        contract_bytes = (entry / CHECKPOINT_JSON).read_bytes()
+    except (CheckpointError, OSError):
+        raise _mismatch(f"{what}: no registered checkpoint {model_id!r} in the model registry.") from None
+    if contract.model_id != model_id:
+        raise _mismatch(f"{what}: the registry entry {model_id!r} holds another model id.")
+    if not _is_sha(contract.weights_sha256) or contract.weights_sha256 != expected_sha:
+        raise _mismatch(f"{what}: the registered weights_sha256 of {model_id!r} differs from the expected checkpoint's.")
+    if card and load_model_card(entry) is None:
+        raise _mismatch(f"{what}: {model_id!r} is in the registry without a valid model card (not registered by register_model.py).")
+    calibration = contract.calibration if isinstance(contract.calibration, dict) else {}
+    return {
+        "model_id": model_id,
+        "weights_sha256": contract.weights_sha256,
+        "contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+        "temperature": calibration.get("temperature"),
+        "checkpoint_ref": f"registry:{model_id}",
+    }
+
+
+def _refit_checkpoint_facts(
+    variant: str, refit_dir: Path, model_id: str, run_dir: Path, inputs: cv_common.CVInputs
+) -> tuple[str, str]:
+    """``(weights_sha256 of the refit checkpoint, manifest created_at)`` after checking that the refit run is the completed,
+    clean, guard-passed refit of ``variant`` made under THIS protocol and ablation run (exit 2 incomplete, 3 mismatch)."""
+    manifest = _refit_completed(refit_dir)
+    if manifest is None:
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run",
+            f"refit/{variant} has no completed refit run; run --stage refit (and register it) before --stage freeze.",
+        )
+    if manifest.get("test_ids_absent") is not True:
+        raise _mismatch(f"refit/{variant} was not verified free of test ids.")
+    if not _is_zero_count(manifest.get("test_access_count")):
+        raise _fail(EXIT_TEST_REFUSED, "test_lock_count_nonzero", f"refit/{variant} recorded a held-out test access.")
+    recorded = (manifest.get("inputs") or {}).get("eval_protocol") if isinstance(manifest.get("inputs"), dict) else None
+    if not isinstance(recorded, dict) or recorded.get("sha256") != inputs.protocol_sha256:
+        raise _mismatch(f"refit/{variant} was made under another evaluation protocol file.")
+    member = _refit_member(manifest)
+    if member["model_id"] != model_id or not _is_sha(member["weights_sha256"]):
+        raise _mismatch(f"refit/{variant} does not list the checkpoint {model_id!r}.")
+    try:
+        contract = read_contract(refit_dir / "checkpoint" / model_id)
+    except (CheckpointError, OSError):
+        raise _mismatch(f"refit/{variant}: the refit checkpoint cannot be read.") from None
+    if contract.weights_sha256 != member["weights_sha256"]:
+        raise _mismatch(f"refit/{variant}: the checkpoint on disk differs from the one its manifest lists.")
+    block = contract.training.get("ablation") if isinstance(contract.training, dict) else None
+    block = block if isinstance(block, dict) else {}
+    expected = {
+        "variant_id": variant, "ablation_run_id": run_dir.name, "eval_protocol_sha256": inputs.protocol_sha256,
+        "test_set_sha256": inputs.split.test_set_sha256,
+    }
+    wrong = sorted(k for k, v in expected.items() if block.get(k) != v)
+    if wrong:
+        raise _mismatch(f"refit/{variant}: the checkpoint's training.ablation differs from this run in {', '.join(wrong)}.")
+    return member["weights_sha256"], str(manifest.get("created_at"))
+
+
+def frozen_set_bytes(document: dict[str, Any]) -> bytes:
+    """The canonical bytes of a frozen set: sorted keys, indent 2, a trailing newline (same inputs, same bytes)."""
+    return (json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _write_atomic_bytes(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_frozen_set(directory: Path, document: dict[str, Any]) -> tuple[str, bool]:
+    """Write ``frozen_set.json`` and ``frozen_set.json.sha256`` into ``directory``; ``(sha256, written)``.
+
+    The registry privacy profile runs first (no identifier, no path). An existing frozen set is never replaced by different
+    bytes (exit 3 ``frozen_set_mismatch``); identical bytes are an idempotent no-op.
+    """
+    try:
+        assert_public_payload_clean(document)
+    except PrivacyLeakError as exc:
+        message = f"{FROZEN_SET_FILE} would carry an identifier or a path."
+        raise CliError(
+            EXIT_TEST_REFUSED, message,
+            {"error": "identifier_in_output", "file": FROZEN_SET_FILE, "n_findings": len(exc.findings), "message": message},
+        ) from None
+    data = frozen_set_bytes(document)
+    digest = hashlib.sha256(data).hexdigest()
+    path, sidecar = directory / FROZEN_SET_FILE, directory / f"{FROZEN_SET_FILE}.sha256"
+    line = f"{digest}  {FROZEN_SET_FILE}\n".encode("ascii")
+    if path.exists() and path.read_bytes() != data:
+        raise _mismatch("A frozen set already exists with other contents; it is never overwritten.")
+    if sidecar.exists() and sidecar.read_bytes() != line:
+        raise _mismatch("The frozen set's sha256 sidecar does not match its contents.")
+    directory.mkdir(parents=True, exist_ok=True)
+    written = not path.exists()
+    if written:
+        _write_atomic_bytes(path, data)
+    if not sidecar.exists():
+        _write_atomic_bytes(sidecar, line)
+    return digest, written
+
+
+def run_freeze_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.Namespace, run_dir: Path) -> int:
+    """FUS-04 / R-29: write ``refit/frozen_set.json`` (``refit-set/1.0``), the set of registered checkpoints Phase 16 tests.
+
+    Run it only AFTER the user-approved registrations (D-38). It checks, exit 3 ``frozen_set_mismatch`` otherwise, that every
+    V1-V5 registry entry exists with a ``checkpoint.json`` ``weights_sha256`` equal (all 64 hex) to its refit checkpoint's and
+    that the V0 entry equals ``run_manifest.v0_reference``; it re-reads the held-out lock under the ``test_set_sha256`` key
+    and exits 4 when the count is not 0. The deployed variant comes from the pre-registered protocol, never from results.
+    The file carries registry and run references only (no absolute path) and is a pure function of its inputs, so a rewrite
+    gives identical bytes; ``created_at`` is the newest refit-run manifest timestamp, not the wall clock.
+    """
+    cfg_path = Path(cfg_path).resolve()
+    if args.variants is not None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--stage freeze freezes the whole set; it takes no --variants.")
+    prior = _load_prior_manifest(run_dir)
+    if prior is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--resume: the run has no run_manifest.json; run --stage cv first.")
+    overrides = _read_overrides(prior)
+    device = args.device or overrides.get("device") or "cpu"
+    _, pf = _run_preflight(abl_cfg, cfg_path, stage="freeze", device=device)  # (h) lock count 0 (exit 4), (i) pipeline 1.1.0
+    inputs, protocol = pf.inputs, pf.protocol
+    _check_resume_copies(run_dir, cfg_path.read_bytes(), inputs.protocol_bytes)
+    if prior.get("status") != "completed":
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run",
+            f"The ablation run is not complete (manifest status {prior.get('status')!r}); finish --stage cv first.",
+        )
+    lock_before = cv_common.lock_status(inputs)  # the lock under test_set_sha256: legacy key -> 3, a non-zero count -> 4
+    reference = prior.get("v0_reference")
+    if not isinstance(reference, dict) or not _is_sha(reference.get("weights_sha256")) or not reference.get("model_id"):
+        raise _fail(EXIT_CONFIG, "incomplete_run", "The run manifest has no v0_reference; run --stage cv first.")
+
+    v0 = _registered(reference["model_id"], reference["weights_sha256"], "V0", card=False)
+    members: dict[str, Any] = {"V0": {**v0, "source": "registered_phase7"}}
+    created: list[str] = []
+    for variant in _refit_set(abl_cfg):
+        model_id = abl_cfg["variants"][variant]["refit_model_id"]
+        weights, stamp = _refit_checkpoint_facts(variant, run_dir / REFIT_DIR / variant, model_id, run_dir, inputs)
+        created.append(stamp)
+        members[variant] = {
+            **_registered(model_id, weights, variant, card=True),
+            "source": "registered_phase9", "refit_run_ref": f"run:{REFIT_DIR}/{variant}",
+        }
+    deployed = protocol["deployed_variant"]
+    if deployed not in members:
+        raise _mismatch("The protocol's deployed_variant is not a member of the refit set.")
+    document = {
+        "schema": FROZEN_SET_SCHEMA,
+        "task_id": inputs.task.task_id,
+        "cv_split_sha256": inputs.split_sha256,
+        "test_set_sha256": inputs.split.test_set_sha256,
+        "eval_protocol_sha256": inputs.protocol_sha256,
+        "ablation_run_id": run_dir.name,
+        "created_at": max(created) if created else str(prior.get("created_at")),
+        "deployed_variant": deployed,
+        "deployed_model_id": members[deployed]["model_id"],
+        "frozen": True,
+        "variants": members,
+    }
+    cv_common.final_scan(run_dir, inputs)  # test ids / identifiers anywhere in the run directory -> exit 4, before the set exists
+    digest, written = write_frozen_set(run_dir / REFIT_DIR, document)
+    changed = cv_common.lock_changed(lock_before, cv_common.read_lock(inputs))
+    update_run_manifest(run_dir, freeze={
+        "file": f"{REFIT_DIR}/{FROZEN_SET_FILE}", "sha256": digest, "deployed_variant": deployed,
+        "n_members": len(members), "test_set_sha256": inputs.split.test_set_sha256,
+    })
+    if changed:
+        cv_common.raise_lock_changed()
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "stage": "freeze",
+        "frozen_set": f"{REFIT_DIR}/{FROZEN_SET_FILE}",
+        "sha256": digest,
+        "written": written,
+        "deployed_variant": deployed,
+        "deployed_model_id": document["deployed_model_id"],
+        "test_set_sha256": inputs.split.test_set_sha256,
+        "members": {v: m["model_id"] for v, m in members.items()},
+        "test_ids_absent": True,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- --estimate (D-29, D-40)
 def _unit_counts(abl_cfg: dict[str, Any], pf: SimpleNamespace) -> dict[str, Any]:
     """The units of the whole ablation as planned: CV units of every variant, sensitivity units, one refit per
@@ -2513,7 +2728,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--stage", choices=STAGES, default=None,
-        help="stage to run or to preflight (cv, analyze, sensitivity, refit; freeze: plan 09-22 task 2; all: preflight only)",
+        help="stage to run or to preflight (cv, analyze, sensitivity, refit, freeze; 'all' is preflight only)",
     )
     ap.add_argument("--variants", default=None, help="comma list of variants (default: every enabled variant)")
     ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="a run id or a direct child path of the runs dir")
@@ -2575,6 +2790,10 @@ def _run(args: argparse.Namespace) -> int:
         if args.resume is None:
             raise _fail(EXIT_CONFIG, "config_invalid", "--stage refit needs --resume <RUN> of an analysed --stage cv run.")
         return run_refit_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
+    if args.stage == "freeze":
+        if args.resume is None:
+            raise _fail(EXIT_CONFIG, "config_invalid", "--stage freeze needs --resume <RUN> of a refit and registered ablation run.")
+        return run_freeze_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
     if args.stage is not None:
         raise _fail(
             EXIT_CONFIG, "config_invalid",

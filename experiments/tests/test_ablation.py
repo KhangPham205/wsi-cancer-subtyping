@@ -2400,11 +2400,21 @@ def test_frozen_set_bytes_stable(reg_run, capsys):
     assert path.read_bytes() != first  # untouched by the refused run
 
 
-def test_freeze_stage_refusals(reg_run, an_run, capsys):
-    """--variants and a missing --resume exit 2; a run whose refit set is missing exits 2 incomplete_run; nothing is written."""
+def test_freeze_stage_refusals(reg_run, capsys):
+    """--variants and a missing --resume exit 2 and write nothing."""
     run = reg_run
     code, out, err = run_main(freeze_args(run, "--variants", "V1"), capsys)
-    assert code == 2 and stderr_json(err)["error"] == "config_invalid"
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid" and not out.strip()
     code, out, err = run_main(["--config", run.world.ablation_cfg_path, "--stage", "freeze"], capsys)
-    assert code == 2 and stderr_json(err)["error"] == "config_invalid"
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid" and not out.strip()
     assert not list((run.run_dir / "refit").glob("frozen_set*"))
+
+
+def test_freeze_needs_the_refit_runs(an_run, capsys):
+    """An analysed run that was never refit cannot be frozen: exit 2 incomplete_run, nothing is written."""
+    code, out, err = run_main(
+        ["--config", an_run.world.ablation_cfg_path, "--stage", "freeze", "--resume", an_run.run_dir.name, "--device", "cpu"], capsys
+    )
+    payload = stderr_json(err)
+    assert code == 2 and payload["reason"] == "incomplete_run" and "refit/V1" in payload["message"] and not out.strip()
+    assert not (an_run.run_dir / "refit").exists()
