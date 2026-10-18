@@ -1297,3 +1297,236 @@ def test_ablation_analyze_stage_writes_stats_and_report(an_run):
     assert [c["id"] for c in comparisons["comparisons"]] == ["H1", "H2", "H3", "X1", "X2"]
     assert (run.run_dir / "REPORT.md").is_file()
     assert read_json(run.run_dir / "run_manifest.json")["test_ids_absent"] is True
+
+
+def stats_copy(an_run, name: str) -> Path:
+    """A private copy of the analysed run (a direct child of the runs dir) that a test may edit freely."""
+    target = an_run.tmp / name
+    shutil.copytree(an_run.run_dir, target)
+    return target
+
+
+def run_stats(run_dir: Path, *flags: str) -> tuple[int, str, str]:
+    """``stats_compare.main`` in process with captured stdout / stderr."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = stats_compare.main(["--run-dir", str(run_dir), *flags])
+    return code, out.getvalue(), err.getvalue()
+
+
+def comparison(doc: dict, cid: str) -> dict:
+    (entry,) = [c for c in doc["comparisons"] if c["id"] == cid]
+    return entry
+
+
+def unit_auroc_values(run_dir: Path, variant: str) -> list[float]:
+    """The unit AUROCs of a variant as the Phase 7 analysis recorded them (sorted (repeat, fold) order)."""
+    return read_json(run_dir / "variants" / variant / "cv" / "summary.json")["metrics"]["roc_auc"]["unit_values"]
+
+
+def holm_by_hand(raw: list[float]) -> list[float]:
+    """Textbook Holm step-down: sort ascending, multiply by (m - rank), enforce monotonicity, cap at 1."""
+    order = sorted(range(len(raw)), key=lambda i: raw[i])
+    adjusted, running = [0.0] * len(raw), 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (len(raw) - rank) * raw[i]))
+        adjusted[i] = running
+    return adjusted
+
+
+D32_TOP_LEVEL = {
+    "run_id", "protocol_sha256", "cv_split_sha256", "honesty_level", "estimate_label", "test_access_count", "alpha", "J",
+    "n_ratio", "h2_comparator", "complete", "comparisons", "detectable_delta_note",
+}
+D32_COMPARISON = {
+    "id", "family", "a", "b", "metric", "J", "mean_delta", "sd_delta", "ci95", "t", "df", "p_raw", "p_holm", "d_z", "wins",
+    "ties", "losses", "conclusion_code", "wording", "co_reported", "paper_style",
+}
+
+
+def test_stats_compare_required_fields_and_holm(an_run):
+    """Every D-32 field is present, Holm only raises p, the statistics follow the corrected formulas and the labels hold."""
+    from scipy import stats as scipy_stats
+
+    doc = read_json(an_run.run_dir / "stats" / "comparisons.json")
+    assert D32_TOP_LEVEL <= set(doc) and doc["schema"] == "ablation-comparisons/1.0"
+    assert doc["run_id"] == an_run.run_dir.name and doc["complete"] is True and doc["test_access_count"] == 0
+    assert doc["protocol_sha256"] == sha(an_run.run_dir / "eval_protocol.yaml")
+    assert doc["cv_split_sha256"] == sha(an_run.world.out) and doc["alpha"] == 0.05 and doc["J"] == 6
+    assert doc["estimate_label"] is None  # a synthetic run is never a model-selection estimate
+    assert set(doc["h2_comparator"]) == {"variant", "rule"} and doc["h2_comparator"]["variant"] in ("V1", "V2")
+    assert "observed" in doc["detectable_delta_note"]  # the observed H1 corrected-CI half-width
+
+    entries = doc["comparisons"]
+    assert [c["id"] for c in entries] == ["H1", "H2", "H3", "X1", "X2"]
+    for c in entries:
+        assert D32_COMPARISON <= set(c), c["id"]
+        assert set(c["co_reported"]) == {"balanced_accuracy", "accuracy", "brier"}
+        ps = c["paper_style"]
+        assert ps["repeat"] == 0 and ps["label"] == stats_compare.stats.PAPER_STYLE_LABEL
+        assert {"welch_t", "welch_p", "holm_p", "cohen_d"} <= set(ps)
+    assert [(c["a"], c["b"]) for c in entries[:3]] == [("V4", "V3"), ("V3", doc["h2_comparator"]["variant"]), ("V4", "V0")]
+    assert [(c["a"], c["b"]) for c in entries[3:]] == [("V1", "V2"), ("V5", "V4")]
+
+    confirmatory = entries[:3]
+    assert all(c["family"] == "confirmatory" for c in confirmatory)
+    for c in confirmatory:
+        assert c["p_raw"] is not None and c["p_holm"] >= c["p_raw"]
+    assert [c["p_holm"] for c in confirmatory] == pytest.approx(holm_by_hand([c["p_raw"] for c in confirmatory]))
+    assert [c["paper_style"]["holm_p"] for c in confirmatory] == pytest.approx(
+        holm_by_hand([c["paper_style"]["welch_p"] for c in confirmatory])
+    )
+    for c in entries[3:]:  # descriptive: never worded better or worse, outside the Holm family
+        assert c["family"] == "descriptive" and c["conclusion_code"] == "descriptive" and c["p_holm"] is None
+        assert c["wording"].startswith("Descriptive only")
+
+    # the statistics follow t = mean / sqrt((1/J + n_te/n_tr) s^2), df = J - 1 on the Phase 7 unit values
+    h1 = comparison(doc, "H1")
+    diffs = np.array(unit_auroc_values(an_run.run_dir, "V4")) - np.array(unit_auroc_values(an_run.run_dir, "V3"))
+    se = np.sqrt((1 / len(diffs) + doc["n_ratio"]) * diffs.var(ddof=1))
+    assert h1["mean_delta"] == pytest.approx(diffs.mean()) and h1["t"] == pytest.approx(diffs.mean() / se)
+    assert h1["df"] == len(diffs) - 1 and h1["p_raw"] == pytest.approx(2 * scipy_stats.t.sf(abs(h1["t"]), h1["df"]))
+    half = scipy_stats.t.ppf(0.975, len(diffs) - 1) * se
+    assert h1["ci95"] == pytest.approx([diffs.mean() - half, diffs.mean() + half])
+    assert h1["sd_delta"] == pytest.approx(diffs.std(ddof=1)) and h1["d_z"] == pytest.approx(diffs.mean() / diffs.std(ddof=1))
+    assert (h1["wins"], h1["ties"], h1["losses"]) == (int((diffs > 0).sum()), int((diffs == 0).sum()), int((diffs < 0).sum()))
+    assert h1["J"] == 6 and "(R-24)" in comparison(doc, "H3")["wording"]
+
+    # a TRAINED-ON-REAL manifest (fixture variant) carries the D-01 label
+    trained = stats_copy(an_run, "trained_manifest_copy")
+    manifest_path = trained / "run_manifest.json"
+    manifest = read_json(manifest_path)
+    manifest["honesty_level"] = "TRAINED-ON-REAL"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    code, _, err = run_stats(trained)
+    assert code == 0, err
+    label = read_json(trained / "stats" / "comparisons.json")["estimate_label"]
+    assert label == stats_compare.cv_analysis.MODEL_SELECTION_LABEL and "model-selection estimate" in label
+
+
+def test_stats_compare_tie_tolerance_from_protocol(an_run):
+    """Ties use the protocol's tie tolerance (0.0 in v3); a zero-variance difference is undefined with its reason."""
+    protocol = yaml.safe_load((an_run.run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))
+    assert protocol["stats"]["tie_tolerance"] == 0.0
+    plan = stats_compare._protocol_plan(protocol)
+    assert plan["tie_tolerance"] == 0.0
+    plan_wide = stats_compare._protocol_plan({**protocol, "stats": {"tie_tolerance": 0.01}})
+    assert plan_wide["tie_tolerance"] == 0.01  # read from the protocol, never a constant of this module
+    units = {
+        "a": {(0, 0): {"roc_auc": 0.800}, (0, 1): {"roc_auc": 0.700}, (1, 0): {"roc_auc": 0.900}},
+        "b": {(0, 0): {"roc_auc": 0.805}, (0, 1): {"roc_auc": 0.700}, (1, 0): {"roc_auc": 0.700}},
+    }
+    for variant in units:
+        for unit in units[variant].values():
+            unit.update({"balanced_accuracy": 0.5, "accuracy": 0.5, "brier": 0.25})
+    strict = stats_compare._compare("H1", "confirmatory", "a", "b", units, 0.25, 0.0)
+    wide = stats_compare._compare("H1", "confirmatory", "a", "b", units, 0.25, 0.01)
+    assert (strict["wins"], strict["ties"], strict["losses"]) == (1, 1, 1)
+    assert (wide["wins"], wide["ties"], wide["losses"]) == (1, 2, 0)
+
+    # two variants with identical unit AUROCs on the real run: every unit ties, t and p are null with a reason
+    run_dir = stats_copy(an_run, "tie_copy")
+    shutil.rmtree(run_dir / "variants" / "V4" / "cv")
+    shutil.copytree(run_dir / "variants" / "V3" / "cv", run_dir / "variants" / "V4" / "cv")
+    code, _, err = run_stats(run_dir)
+    assert code == 0, err
+    h1 = comparison(read_json(run_dir / "stats" / "comparisons.json"), "H1")
+    assert (h1["wins"], h1["ties"], h1["losses"]) == (0, 6, 0) and h1["mean_delta"] == 0.0
+    assert h1["sd_delta"] == 0.0 and h1["t"] is None and h1["p_raw"] is None and h1["p_holm"] is None
+    assert "zero variance" in h1["reason"] and h1["conclusion_code"] == "undefined" and h1["wording"].startswith("Undefined")
+    assert h1["d_z"] is None
+
+
+def test_h2_tie_uses_v1_labelled_fallback(an_run):
+    """H2 compares V3 with the higher-mean of V1/V2; an exact tie uses V1 and says so (edge probe FUS-04 adjacency)."""
+    doc = read_json(an_run.run_dir / "stats" / "comparisons.json")
+    m1, m2 = (float(np.mean(unit_auroc_values(an_run.run_dir, v))) for v in ("V1", "V2"))
+    assert m1 != m2
+    expected = "V1" if m1 > m2 else "V2"
+    assert doc["h2_comparator"]["variant"] == expected and comparison(doc, "H2")["b"] == expected
+    assert "tie" not in doc["h2_comparator"]["rule"] and "higher mean" in doc["h2_comparator"]["rule"]
+
+    tied = stats_copy(an_run, "h2_tie_copy")
+    shutil.rmtree(tied / "variants" / "V2" / "cv")
+    shutil.copytree(tied / "variants" / "V1" / "cv", tied / "variants" / "V2" / "cv")
+    code, _, err = run_stats(tied)
+    assert code == 0, err
+    tdoc = read_json(tied / "stats" / "comparisons.json")
+    assert tdoc["h2_comparator"]["variant"] == "V1" and "tie" in tdoc["h2_comparator"]["rule"]
+    assert comparison(tdoc, "H2")["b"] == "V1"
+    # the descriptive X1 (V1 vs V2) of the tied run is an exact zero difference
+    assert comparison(tdoc, "X1")["mean_delta"] == 0.0
+
+
+def test_stats_compare_partial_exit_2_or_allow_partial(an_run):
+    """A missing unit exits 2 and writes nothing; --allow-partial writes complete false and a PARTIAL banner."""
+    run_dir = stats_copy(an_run, "partial_copy")
+    oof = run_dir / "variants" / "V3" / "cv" / "oof_predictions.jsonl"
+    rows = [json.loads(line) for line in oof.read_text(encoding="utf-8").splitlines() if line.strip()]
+    kept = [r for r in rows if (r["repeat"], r["fold"]) != (1, 2)]
+    assert len(kept) < len(rows)
+    oof.write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
+    before = {name: (run_dir / name).read_bytes() for name in ("stats/comparisons.json", "stats/table5.json", "REPORT.md")}
+
+    code, out, err = run_stats(run_dir, "--render-report")
+    assert code == 2 and not out.strip()
+    payload = stderr_json(err)
+    assert payload["error"] == "incomplete_run" and any(p.startswith("V3: 5 of 6 units") for p in payload["problems"])
+    assert {name: (run_dir / name).read_bytes() for name in before} == before
+
+    code, out, err = run_stats(run_dir, "--render-report", "--allow-partial")
+    assert code == 0, err
+    assert json.loads(out)["complete"] is False
+    doc = read_json(run_dir / "stats" / "comparisons.json")
+    assert doc["complete"] is False and doc["problems"]
+    assert comparison(doc, "H1")["J"] == 5 and comparison(doc, "H3")["J"] == 6  # pairs only on shared (repeat, fold) keys
+    table5 = read_json(run_dir / "stats" / "table5.json")
+    assert table5["complete"] is False and table5["banner"].startswith("PARTIAL")
+    assert (run_dir / "REPORT.md").read_text(encoding="utf-8").splitlines()[0].startswith("PARTIAL")
+
+
+def test_stats_compare_auroc_crosscheck_mismatch_exit_3(an_run):
+    """An edited unit report.json no longer matches the AUROC recomputed from the OOF rows (T-09-75)."""
+    run_dir = stats_copy(an_run, "tamper_copy")
+    report_path = run_dir / "variants" / "V4" / "cv" / "fold_1_rep_0" / "report.json"
+    report = read_json(report_path)
+    report["metrics"]["outer_val"]["per_class"][1]["auroc"] += 0.01
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    before = (run_dir / "stats" / "comparisons.json").read_bytes()
+
+    code, out, err = run_stats(run_dir, "--render-report")
+    assert code == 3 and not out.strip()
+    payload = stderr_json(err)
+    assert payload["error"] == "auroc_crosscheck_mismatch" and "V4" in payload["message"]
+    assert (run_dir / "stats" / "comparisons.json").read_bytes() == before
+
+    # a change below the 1e-9 tolerance is float noise, not tampering
+    report["metrics"]["outer_val"]["per_class"][1]["auroc"] -= 0.01 - 1e-12
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    code, _, err = run_stats(run_dir)
+    assert code == 0, err
+
+
+def test_stats_compare_pairs_on_repeat_fold_keys(an_run):
+    """Units are paired on their (repeat, fold) key, never on the row order of the OOF files."""
+    import random
+
+    reference = stats_copy(an_run, "order_reference_copy")
+    shuffled = stats_copy(an_run, "order_shuffled_copy")
+    for variant in ("V0", "V3", "V4"):
+        oof = shuffled / "variants" / variant / "cv" / "oof_predictions.jsonl"
+        lines = [line for line in oof.read_text(encoding="utf-8").splitlines() if line.strip()]
+        random.Random(7).shuffle(lines)
+        assert lines != oof.read_text(encoding="utf-8").splitlines()
+        oof.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for run_dir in (reference, shuffled):
+        code, _, err = run_stats(run_dir)
+        assert code == 0, err
+
+    def body(run_dir: Path, name: str) -> dict:
+        doc = read_json(run_dir / "stats" / name)
+        doc.pop("run_id")
+        return doc
+
+    for name in ("comparisons.json", "table5.json"):
+        assert body(shuffled, name) == body(reference, name), name
