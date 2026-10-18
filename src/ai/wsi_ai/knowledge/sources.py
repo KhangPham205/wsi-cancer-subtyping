@@ -183,6 +183,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="knowledge directory; relative resolves against the repo root, never the CWD (D-05)",
     )
     verify.add_argument(
+        "--allow-fixtures",
+        action="store_true",
+        help="allow fixture sources in the tree (R-32)",
+    )
+    verify.add_argument(
         "--raw-dir",
         action="append",
         default=None,
@@ -493,7 +498,12 @@ def _cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         raw_dirs = [resolve_dir_flag(value) for value in args.raw_dir]
     else:
         raw_dirs = [settings.knowledge_data_dir / "raw"]
-    checks = fetch_mod.verify_pins(knowledge_dir, raw_dirs, source_id=args.source_id)
+    checks = fetch_mod.verify_pins(
+        knowledge_dir,
+        raw_dirs,
+        source_id=args.source_id,
+        allow_fixtures=bool(args.allow_fixtures),
+    )
     extra: dict[str, Any] = {
         "paths": {"knowledge_dir": knowledge_dir, "raw_dir": raw_dirs[0]},
         "raw_dirs": [str(path) for path in raw_dirs],

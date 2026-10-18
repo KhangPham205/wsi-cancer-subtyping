@@ -920,7 +920,10 @@ def pin_file(
 
     # Phase A -- read-only validation.  Every refusal below happens before the
     # pin lock is touched, so a refusal writes nothing, not even the raw root.
-    loaded = registry_mod.load_registry(knowledge_path, allow_fixtures=allow_fixtures)
+    # Missing pins are tolerated: the pin being written creates one (11-15).
+    loaded = registry_mod.load_registry(
+        knowledge_path, allow_fixtures=allow_fixtures, allow_missing_pins=True
+    )
     build(loaded)
 
     # Phase B -- serialized mutation.  The lock is reloaded under the pin lock:
@@ -929,7 +932,9 @@ def pin_file(
     guard = FileLock(raw_path / _PIN_LOCK_NAME)
     guard.acquire(timeout_s=_PIN_LOCK_TIMEOUT_S)
     try:
-        fresh = registry_mod.load_registry(knowledge_path, allow_fixtures=allow_fixtures)
+        fresh = registry_mod.load_registry(
+            knowledge_path, allow_fixtures=allow_fixtures, allow_missing_pins=True
+        )
         fresh_entry = _pin_entry(fresh, source_id)
         assert fresh_entry.source_version is not None  # checked by _pin_entry
         pin, payload_path, staged, fetch_record = build(fresh)
@@ -982,6 +987,7 @@ def verify_pins(
     raw_dirs: list[Path | str],
     *,
     source_id: str | None = None,
+    allow_fixtures: bool = False,
 ) -> list[PinCheck]:
     """Re-hash every pinned raw file against the lock, read-only and offline (R-51).
 
@@ -995,7 +1001,7 @@ def verify_pins(
     """
     knowledge_path = Path(knowledge_dir)
     roots = [Path(candidate) for candidate in raw_dirs]
-    loaded = registry_mod.load_registry(knowledge_path)
+    loaded = registry_mod.load_registry(knowledge_path, allow_fixtures=allow_fixtures)
     if source_id is not None and source_id not in loaded.lock.pins:
         raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{source_id}")])
     checks: list[PinCheck] = []

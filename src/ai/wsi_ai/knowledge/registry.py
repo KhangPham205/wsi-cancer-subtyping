@@ -935,9 +935,19 @@ def _check_review_record(i: int, entry: SourceEntry, knowledge_dir: Path) -> lis
 
 
 def _check_active(
-    i: int, entry: SourceEntry, knowledge_dir: Path, lock: LockFile | None
+    i: int,
+    entry: SourceEntry,
+    knowledge_dir: Path,
+    lock: LockFile | None,
+    *,
+    allow_missing_pins: bool = False,
 ) -> list[RegistryIssue]:
-    """V10: approval, review record, matching pin, verified licence, second approval."""
+    """V10: approval, review record, matching pin, verified licence, second approval.
+
+    *allow_missing_pins* skips only the ``pin_missing`` finding: pinning creates
+    the pin, so the first pin of an active entry can never be written when the
+    pin-time load requires it (11-15).  ``validate`` never sets it.
+    """
     sid = entry.source_id
     base = f"/sources/{i}"
     issues: list[RegistryIssue] = []
@@ -954,7 +964,8 @@ def _check_active(
     if lock is not None:
         pin = lock.pins.get(sid)
         if pin is None:
-            issues.append(_issue("pin_missing", sid, f"/pins/{sid}"))
+            if not allow_missing_pins:
+                issues.append(_issue("pin_missing", sid, f"/pins/{sid}"))
         elif pin.source_version != entry.source_version:
             issues.append(_issue("pin_version_mismatch", sid, f"/pins/{sid}/source_version"))
     if entry.licence.verified_at is None:
@@ -973,7 +984,12 @@ def _is_utc_timestamp(value: str) -> bool:
 
 
 def _check_pin(sid: str, pin: Pin, entry: SourceEntry) -> list[RegistryIssue]:
-    """V12 for one pin of a non-excluded source."""
+    """V12 for one pin of a non-excluded source.
+
+    A ``repo`` pin on a fixture source is the packaged-corpus provenance
+    (11-15): the bytes are generated from specs shipped in the repo, so no
+    URL/host rule applies.  Any other method mismatch is ``lock_invalid``.
+    """
     base = f"/pins/{sid}"
     invalid: list[str] = []
     mismatch: list[str] = []
@@ -987,7 +1003,9 @@ def _check_pin(sid: str, pin: Pin, entry: SourceEntry) -> list[RegistryIssue]:
     raw = pin.raw_file
     if not raw or raw.startswith(".") or "/" in raw or "\\" in raw:
         invalid.append("raw_file")
-    if pin.method != entry.acquisition:
+    if pin.method != entry.acquisition and not (
+        pin.method == "repo" and is_fixture_source(entry.source_id, entry.flags)
+    ):
         invalid.append("method")
     if pin.method == "manual":
         if pin.acquired_by is None:
@@ -1184,7 +1202,7 @@ def _parse(
 
 
 def _validate(
-    knowledge_dir: Path, allow_fixtures: bool
+    knowledge_dir: Path, allow_fixtures: bool, allow_missing_pins: bool = False
 ) -> tuple[RegistryFile | None, LockFile | None, list[RegistryIssue]]:
     registry_file, lock, issues = _parse(knowledge_dir)
     if registry_file is None:
@@ -1213,7 +1231,7 @@ def _validate(
         issues.extend(_check_format(i, entry))
         if entry.status == "active":
             issues.extend(_check_active_scope(i, entry, registry_file))
-            issues.extend(_check_active(i, entry, knowledge_dir, lock))
+            issues.extend(_check_active(i, entry, knowledge_dir, lock, allow_missing_pins=allow_missing_pins))
     if lock is not None and not bad:
         # Pins are cross-checked only when every entry id is usable (V1 clean).
         issues.extend(_check_lock(lock, {e.source_id: e for e in entries}))
@@ -1256,16 +1274,22 @@ def load_review_record(path: Path | str) -> ReviewRecord:
 
 
 def validate_registry(
-    knowledge_dir: Path | str, *, allow_fixtures: bool = False
+    knowledge_dir: Path | str, *, allow_fixtures: bool = False, allow_missing_pins: bool = False
 ) -> list[RegistryIssue]:
-    """Every D-12 finding for the tree at *knowledge_dir*, sorted; ``[]`` when valid."""
-    return _validate(Path(knowledge_dir), allow_fixtures)[2]
+    """Every D-12 finding for the tree at *knowledge_dir*, sorted; ``[]`` when valid.
+
+    *allow_missing_pins* is a pin-time tolerance (the pin being written creates
+    the missing pin); ``validate`` callers leave it ``False``.
+    """
+    return _validate(Path(knowledge_dir), allow_fixtures, allow_missing_pins)[2]
 
 
-def load_registry(knowledge_dir: Path | str, *, allow_fixtures: bool = False) -> Registry:
+def load_registry(
+    knowledge_dir: Path | str, *, allow_fixtures: bool = False, allow_missing_pins: bool = False
+) -> Registry:
     """Validate and load the registry; raises :class:`RegistryError` on any issue."""
     root = Path(knowledge_dir)
-    registry_file, lock, issues = _validate(root, allow_fixtures)
+    registry_file, lock, issues = _validate(root, allow_fixtures, allow_missing_pins)
     if issues or registry_file is None or lock is None:
         raise RegistryError(issues)
     entries = []
