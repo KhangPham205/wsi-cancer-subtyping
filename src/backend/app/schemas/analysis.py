@@ -210,6 +210,8 @@ class InferenceStatusResponse(BaseModel):
     slide_id: str
     model_id: str
     feature_id: str
+    # Ordered per-part feature ids (D-23); ``feature_id`` stays the part-0 mirror for 1.0 clients.
+    feature_ids: list[str] = Field(default_factory=list)
     status: ProcessingStatus
     result: InferenceResult | None = None
     job: JobInfo | None = None

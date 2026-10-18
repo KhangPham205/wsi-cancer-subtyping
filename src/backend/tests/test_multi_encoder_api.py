@@ -305,17 +305,113 @@ def test_models_expose_encoder_ids(synthetic_models_client, settings):
     assert by_id["one_part"]["encoder_ids"] == ["synth_a"]  # a 1.0 contract falls back to [encoder_id]
 
 
-def test_predict_refuses_multi_encoder_model(synthetic_models_client, settings):
-    c = synthetic_models_client
+def write_dual_model(models_dir: Path, model_id: str, parts: list[dict], *, fusion: str = "concat_channel_attention",
+                     created_at: str | None = None) -> None:
+    """Randomly initialised dual-path ABMIL over ``parts`` (a SYNTHETIC fixture, never a result)."""
+    import torch
+    from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
+    from wsi_ai.models.checkpoint import CheckpointContract, save_checkpoint, software_versions
+    from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig
+
+    dims = tuple(p["embedding_dim"] for p in parts)
+    cfg = DualPathABMILConfig(
+        in_dim=sum(dims), num_classes=2, hidden_dim=16, attention_dim=8, branch_roles=("cnn", "transformer")[: len(dims)],
+        branch_dims=dims, align_dim=8, fusion=fusion,
+    )
+    identity_keys = ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")
+    contract = CheckpointContract(
+        model_id=model_id, model_version="0.0.0-synthetic", architecture="dual_path_abmil",
+        model_config=cfg.to_dict(), embedding_dim=sum(dims), format_version="1.1", encoders=parts,
+        task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+              "label_mapping": {"synthetic_a": 0, "synthetic_b": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        encoder={k: parts[0][k] for k in identity_keys},
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": FEATURE_ALGORITHM, "version": FEATURE_ALGORITHM_VERSION},
+        training={"note": "randomly initialized synthetic fixture"}, software=software_versions(),
+        provenance="synthetic_test_fixture", created_at=created_at,
+    )
+    torch.manual_seed(0)
+    save_checkpoint(models_dir / model_id, contract, DualPathABMIL(cfg))
+
+
+def installed_parts(client, encoder_ids: tuple[str, ...] = ("synth_a", "synth_b")) -> list[dict]:
+    """Contract parts whose weights checksum and preprocessing match the installed synthetic encoders."""
+    service = client.app.state.analysis_service
+    parts = []
+    for role, encoder_id in zip(("cnn", "transformer"), encoder_ids, strict=False):
+        spec, weights_sha = service._encoder(encoder_id)
+        parts.append({
+            "role": role, "encoder_id": encoder_id, "encoder_version": spec.encoder_version,
+            "encoder_weights_sha256": weights_sha, "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
+            "embedding_dim": spec.embedding_dim, "license": None,
+        })
+    return parts
+
+
+def _saved_extraction(c) -> tuple[str, str]:
     sid = c.get("/api/slides").json()[0]["slide_id"]
     ext = c.post(
         f"/api/slides/{sid}/patches/extract",
         json={"extraction": {"resolution_mode": "native_level", "native_level": 0}, "roi": ROI_16},
     ).json()["extraction_id"]
-    write_model(settings.resolved_models_dir, "two_part", [model_part("part0", 16, "a"), model_part("part1", 8, "b")])
-    resp = c.post(f"/api/slides/{sid}/predict", json={"extraction_id": ext, "model_id": "two_part"})
-    assert resp.status_code == 422, resp.text
-    error = resp.json()["error"]
-    assert error["code"] == "incompatible_model"
-    assert error["detail"] == "Multi-encoder inference is not available in this version."
-    assert c.app.state.job_service.list_jobs(sid) == []  # refused before any job row exists
+    return sid, ext
+
+
+def _predict(c, sid, ext, model_id):
+    return c.post(f"/api/slides/{sid}/predict", json={"extraction_id": ext, "model_id": model_id})
+
+
+def test_predict_multi_encoder_model_submits_one_job(synthetic_models_client, synth_encoders, settings):
+    """Tracer (09-08): a dual-path model is predicted through the API as ONE job keyed by the composite id."""
+    from wsi_ai.inference.results import bag_feature_key, compute_inference_id
+
+    c = synthetic_models_client
+    sid, ext = _saved_extraction(c)
+    a, b, *_ = synth_encoders
+    ids = [write_cache(c, sid, ext, a), write_cache(c, sid, ext, b)]
+    write_dual_model(settings.resolved_models_dir, "two_part", installed_parts(c))
+    contract = c.app.state.analysis_service.model_registry.load_contract("two_part")
+
+    resp = _predict(c, sid, ext, "two_part")
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["feature_ids"] == ids and body["feature_id"] == ids[0]
+    assert body["inference_id"] == compute_inference_id(bag_feature_key(ids), "two_part", contract.weights_sha256 or "")
+    jobs = c.app.state.job_service.list_jobs(sid)
+    assert len(jobs) == 1 and jobs[0].job_id == body["job"]["job_id"]
+    spec = job_spec(c, jobs[0].job_id)
+    assert spec["feature_ids"] == ids and spec["feature_id"] == ids[0]  # contract order, part-0 mirror
+    assert dedup_key(c, jobs[0].job_id) == body["inference_id"]
+    assert "slide_path" not in str(body) and str(settings.resolved_models_dir) not in str(body)
+
+    # the same request again maps onto the same job (dedup by inference id), still one job
+    assert _predict(c, sid, ext, "two_part").json()["job"]["job_id"] == jobs[0].job_id
+    assert len(c.app.state.job_service.list_jobs(sid)) == 1
+
+    # the status endpoint reports the same ordered list while the job is pending
+    got = c.get(f"/api/inference/{body['inference_id']}").json()
+    assert got["status"] == "queued" and got["feature_ids"] == ids and got["feature_id"] == ids[0]
+
+
+def test_predict_single_encoder_model_id_unchanged(synthetic_models_client, synth_encoders, settings):
+    """A one-part model computes the pre-09-08 id (the part id itself) and a spec with ``feature_ids == [feature_id]``."""
+    from wsi_ai.inference.results import compute_inference_id
+
+    c = synthetic_models_client
+    sid, ext = _saved_extraction(c)
+    (part,) = installed_parts(c, ("synth_a",))
+    write_model(settings.resolved_models_dir, "one_part", [part], format_version="1.0")
+    contract = c.app.state.analysis_service.model_registry.load_contract("one_part")
+    service = c.app.state.analysis_service
+    _, _, manifest = service._ready_manifest(sid, ext)
+    spec_a, sha_a = service._encoder("synth_a")
+    feature_id = service._identity(manifest, spec_a, sha_a).feature_id()
+
+    resp = _predict(c, sid, ext, "one_part")
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["inference_id"] == compute_inference_id(feature_id, "one_part", contract.weights_sha256 or "")
+    assert body["feature_id"] == feature_id and body["feature_ids"] == [feature_id]
+    spec = job_spec(c, body["job"]["job_id"])
+    assert spec["feature_id"] == feature_id and spec["feature_ids"] == [feature_id]

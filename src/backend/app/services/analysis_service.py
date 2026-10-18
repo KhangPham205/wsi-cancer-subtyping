@@ -39,6 +39,7 @@ from wsi_ai.imaging.patch_manifest import (
 )
 from wsi_ai.inference.results import (
     INFERENCE_ID_PATTERN,
+    bag_feature_key,
     compute_inference_id,
     format_confidence_percent,
     list_inference_results,
@@ -337,28 +338,51 @@ class AnalysisService:
         except CheckpointError as exc:
             raise ModelUnavailableError(f"Model '{req.model_id}' has an invalid checkpoint: {exc}") from exc
 
-        # D-33: the pipeline would silently use part 0 of a multi-encoder contract; refuse before any job exists.
-        if len(contract.encoders or []) >= 2:
-            raise IncompatibleModelError("Multi-encoder inference is not available in this version.")
-
         problems = check_patch_compatibility(contract, manifest.extraction_config)
         if problems:
             raise IncompatibleModelError(
                 f"Model '{contract.model_id}' was trained on differently defined patches: " + "; ".join(problems)
             )
-        spec, weights_sha = self._encoder(contract.encoder["encoder_id"])
-        if weights_sha != contract.encoder.get("encoder_weights_sha256"):
-            raise IncompatibleModelError("Installed encoder weights differ from the weights the model was trained with.")
-        if spec.preprocessing.fingerprint() != contract.encoder.get("preprocessing_fingerprint"):
-            raise IncompatibleModelError("Encoder preprocessing differs from the preprocessing the model was trained with.")
 
-        feature_id = self._identity(manifest, spec, weights_sha).feature_id()
-        inference_id = compute_inference_id(feature_id, contract.model_id, contract.weights_sha256 or "")
-        base = dict(inference_id=inference_id, slide_id=slide_id, model_id=contract.model_id, feature_id=feature_id)
+        # D-23: the bag is every part of ``contract.encoders`` in contract order (a 1.0 contract is one part).
+        # Each part is checked like the single-encoder case and gets its own feature id; the inference id is
+        # computed from the composite key exactly as the pipeline does, so one id names one result.
+        parts = list(contract.encoders or [])
+        multi = len(parts) >= 2
+        feature_ids: list[str] = []
+        for k, part in enumerate(parts):
+            prefix = f"part {k} ({part.get('role')}): " if multi else ""
+            try:
+                spec, weights_sha = self._encoder(part["encoder_id"])
+            except EncoderUnavailableError as exc:
+                if not multi:
+                    raise
+                raise EncoderUnavailableError(prefix + str(exc)) from exc
+            if weights_sha != part.get("encoder_weights_sha256"):
+                raise IncompatibleModelError(
+                    prefix + "Installed encoder weights differ from the weights the model was trained with."
+                )
+            if spec.preprocessing.fingerprint() != part.get("preprocessing_fingerprint"):
+                raise IncompatibleModelError(
+                    prefix + "Encoder preprocessing differs from the preprocessing the model was trained with."
+                )
+            feature_ids.append(self._identity(manifest, spec, weights_sha).feature_id())
+        try:
+            bag_key = bag_feature_key(feature_ids)
+        except ValueError as exc:
+            raise IncompatibleModelError(f"Model '{contract.model_id}' has an invalid encoder list: {exc}") from exc
+        inference_id = compute_inference_id(bag_key, contract.model_id, contract.weights_sha256 or "")
+        base = dict(
+            inference_id=inference_id, slide_id=slide_id, model_id=contract.model_id,
+            feature_id=feature_ids[0], feature_ids=feature_ids,
+        )
 
         existing = load_inference_result(self.processed_dir, slide_id, inference_id)
         if existing is not None:
-            return InferenceStatusResponse(**base, status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(existing)))
+            return InferenceStatusResponse(
+                **{**base, "feature_ids": _result_feature_ids(existing) or feature_ids},
+                status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(existing)),
+            )
 
         job, _ = self.jobs.submit(JOB_INFERENCE, slide_id, inference_id, {
             "slide_id": slide_id,
@@ -371,7 +395,8 @@ class AnalysisService:
             "processed_dir": str(self.processed_dir),
             "extraction": self._extraction_settings(req),
             "allow_synthetic_models": self.settings.allow_synthetic_models,
-            "feature_id": feature_id,
+            "feature_id": feature_ids[0],
+            "feature_ids": feature_ids,
         })
         return InferenceStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
 
@@ -385,15 +410,18 @@ class AnalysisService:
             if result is not None:
                 return InferenceStatusResponse(
                     inference_id=inference_id, slide_id=sid, model_id=result["model_id"],
-                    feature_id=result["feature_cache_id"], status=ProcessingStatus.COMPLETED,
-                    result=InferenceResult(**_result_fields(result)),
+                    feature_id=result["feature_cache_id"], feature_ids=_result_feature_ids(result),
+                    status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(result)),
                     job=_job_info(job) if job is not None else None,
                 )
         if job is None:
             raise InferenceNotFoundError(f"Inference '{inference_id}' not found.")
+        feature_id = job.spec.get("feature_id", "")
+        listed = job.spec.get("feature_ids")
+        pending_ids = [str(f) for f in listed] if isinstance(listed, list) and listed else ([feature_id] if feature_id else [])
         return InferenceStatusResponse(
             inference_id=inference_id, slide_id=job.slide_id, model_id=job.spec["model_id"],
-            feature_id=job.spec.get("feature_id", ""), status=ProcessingStatus(job.status), job=_job_info(job),
+            feature_id=feature_id, feature_ids=pending_ids, status=ProcessingStatus(job.status), job=_job_info(job),
         )
 
     def _slide_dirs(self) -> list[str]:
@@ -441,6 +469,15 @@ def _job_encoder_id(spec: dict[str, Any], feature_id: str) -> str:
         if index < len(encoder_ids):
             return encoder_ids[index]
     return spec["encoder_id"]
+
+
+def _result_feature_ids(result: dict[str, Any]) -> list[str]:
+    """Feature ids of a stored result in contract order: the 1.1 list, else the 1.0 single id (D-23)."""
+    listed = result.get("feature_cache_ids")
+    if isinstance(listed, list) and listed:
+        return [str(f) for f in listed]
+    single = result.get("feature_cache_id")
+    return [single] if single else []
 
 
 def _feature_info(meta: dict[str, Any]) -> FeatureCacheInfo:

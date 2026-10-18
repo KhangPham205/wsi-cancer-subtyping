@@ -198,9 +198,14 @@ def run_inference_job(spec: dict[str, Any], progress) -> dict[str, Any]:
         allow_synthetic_models=bool(spec.get("allow_synthetic_models", False)),
     )
     result = run_slide_inference(request, progress)
+    # The job spec's ``feature_ids`` is informational: the pipeline recomputes every part itself (D-22). The
+    # dedup key stays the inference id; a stored 1.0 result has no list keys, so they fall back to part 0.
     return {
         "inference_id": result["inference_id"],
         "feature_cache_id": result["feature_cache_id"],
+        "feature_cache_ids": list(result.get("feature_cache_ids") or [result["feature_cache_id"]]),
+        "encoder_ids": list(result.get("encoder_ids") or [result["encoder_id"]]),
+        "has_class_contribution": bool(result.get("has_class_contribution", False)),
         "predicted_class": result["predicted_class"],
         "model_id": result["model_id"],
         "reused_existing_result": bool(result.get("reused_existing_result", False)),

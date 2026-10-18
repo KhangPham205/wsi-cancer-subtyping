@@ -341,6 +341,57 @@ def test_worker_all_hit_loads_nothing(synthetic, manifest, slide_path, processed
     assert events == [("cache_hit", manifest.patch_count, manifest.patch_count)]
 
 
+def _inference_spec(env, model_id, **extra):
+    from wsi_ai.slide_identity import slide_file_version as version
+
+    spec = {
+        "slide_id": env.manifest.slide_id,
+        "slide_path": str(env.slide_path),
+        "expected_slide_version": version(env.slide_path),
+        "extraction_dir": str(env.manifest.directory),
+        "model_id": model_id,
+        "models_dir": str(env.models),
+        "encoder_weights_dir": str(env.syn.weights_dir),
+        "processed_dir": str(env.processed_dir),
+        "extraction": {"batch_size": 8, "num_workers": 0, "device": "cpu", "precision": "auto"},
+        "allow_synthetic_models": True,
+    }
+    spec.update(extra)
+    return spec
+
+
+INFERENCE_JOB_KEYS = [
+    "inference_id", "feature_cache_id", "feature_cache_ids", "encoder_ids", "has_class_contribution",
+    "predicted_class", "model_id", "reused_existing_result",
+]
+
+
+def test_inference_job_returns_feature_cache_ids(monkeypatch, tmp_path, manifest, slide_path, processed_dir):
+    """09-08 tracer: the job result reports every part (D-22); a V0 job reports exactly its one part."""
+    from test_inference import DualEnv
+
+    env = DualEnv(monkeypatch, tmp_path, manifest, slide_path, processed_dir)
+    env.save_single("synthetic_v0")
+    env.save("synthetic_dual")
+
+    single = analysis_worker.run_inference_job(_inference_spec(env, "synthetic_v0"), lambda *a: None)
+    assert list(single) == INFERENCE_JOB_KEYS
+    assert single["feature_cache_ids"] == [single["feature_cache_id"]]
+    assert single["encoder_ids"] == [env.IDS[0]] and single["has_class_contribution"] is True
+    assert single["reused_existing_result"] is False
+
+    # the informational job-spec ``feature_ids`` never changes the dedup key (inference id)
+    ids = single["feature_cache_ids"]
+    again = analysis_worker.run_inference_job(_inference_spec(env, "synthetic_v0", feature_ids=ids), lambda *a: None)
+    assert again["inference_id"] == single["inference_id"] and again["reused_existing_result"] is True
+
+    dual = analysis_worker.run_inference_job(_inference_spec(env, "synthetic_dual"), lambda *a: None)
+    assert list(dual) == INFERENCE_JOB_KEYS
+    assert dual["encoder_ids"] == list(env.IDS) and len(dual["feature_cache_ids"]) == 2
+    assert dual["feature_cache_id"] == dual["feature_cache_ids"][0] and dual["feature_cache_ids"][0] == ids[0]
+    assert dual["inference_id"] != single["inference_id"]
+
+
 def test_worker_refuses_timm_encoder_on_cpu_fallback(synthetic, manifest, slide_path, processed_dir, monkeypatch):
     from wsi_ai.runtime.device import DeviceUnavailableError
 
