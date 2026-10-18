@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-15-PLAN.md
-last_updated: "2026-10-18T06:02:10.863Z"
+stopped_at: Completed 09-07-PLAN.md
+last_updated: "2026-10-18T06:34:16.858Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 71b7d124050d79972e3d5564690f1d3e62360bba
+state_head: ac420db57a2bd60e774d57a35aee121722c1cd1b
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 102
+  completed_plans: 103
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 10 of 28
+Plan: 11 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -161,6 +161,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P05 | 9 min | 2 tasks | 1 files |
 | Phase 09 P06 | 24 min | 3 tasks | 7 files |
 | Phase 09 P15 | 29 min | 2 tasks | 6 files |
+| Phase 09 P07 | 14 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -319,6 +320,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-06: INFERENCE_PIPELINE_VERSION stays 1.0.0 (single bump is 09-02); attention.h5 1.1 artifacts written before it carry pipeline_version 1.0.0 and are refused by Phase 14 (R-47) — Conservative direction; one bump only
 - [Phase 09]: 09-06: load_attention_arrays in inference/results.py is the single attention.h5 reader; Phase 10 load_attention must wrap it — D-17 one reader, never two
 - [Phase 09]: 09-15: cv.role sensitivity is a cv-mode-only role guarded by the split's own extra.purpose, the primary split sha and the current protocol sha; analyze_cv relaxes the site-baseline assertion only from the loaded split's extra.purpose, never from config — A config cannot relax the primary site-leak refusal (T-09-50); run_cv reproducibility reads amendments[0] so v3 CV runs work and skips the pilot comparison for patient-grouped folds
+- [Phase 09]: 09-07: run_slide_inference loops over contract.encoders for every contract (1.0 is one part); a row-count check after validate_parts guards the concatenation; runtime.feature_extraction is the first computed part's pass runtime — D-19; the one-part path keeps its ids and messages byte-identical, and misaligned parts are refused as incompatible_model before any artifact is written
 
 ### Pending Todos
 
@@ -367,9 +369,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-15-PLAN.md
+**Stopped at:** Completed 09-07-PLAN.md
 
-Last session: 2026-10-18T06:02:10.649Z
+Last session: 2026-10-18T06:34:16.637Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
