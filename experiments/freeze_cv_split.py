@@ -19,14 +19,27 @@ Verify (rebuilds the split with the same single call and compares the bytes with
 Relative arguments resolve against the repository root, never the working directory. ``--out`` defaults to
 ``<splits dir>/<task_id>/cv_split_v1.json`` and must stay inside the splits directory.
 
-Exit codes (shared D-05 table): 0 ok, 2 configuration (task, protocol, paths, protocol drift from R-41),
-3 integrity (sha mismatch, split quality, existing file, verify difference), 4 the label-free run-dir scan
+Patient-grouped sensitivity split (Phase 9, FUS-05, D-39): the same single Phase 5 call with the protocol's
+``cv.sensitivity`` overlay, written next to the primary split as ``cv_split_patient_v1.json``::
+
+    python experiments/freeze_cv_split.py ... --grouping patient --purpose sensitivity \\
+        --primary-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
+
+The primary split is loaded through Phase 5 with its ``.sha256`` sidecar verified; the sensitivity split must
+equal the primary's configuration with only ``grouping``, ``test_strategy`` and ``fold_columns`` replaced and
+must hold the primary's held-out set (same ``test.slide_ids_sha256``, hence the same TestLock key). Its run
+manifest is ``tcga_nsclc_cv_split_patient_v1``; ``--verify`` takes the same flags.
+
+Exit codes (shared D-05 table): 0 ok, 2 configuration (task, protocol, paths, protocol drift from R-41,
+inconsistent --grouping / --purpose / --primary-split), 3 integrity (sha mismatch, split quality, existing file,
+verify difference, primary_split_mismatch, split_config_drift, test_set_mismatch), 4 the label-free run-dir scan
 found an identifier. Errors are one JSON object on stderr; stdout is one JSON summary (counts and shas only).
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import sys
@@ -72,6 +85,9 @@ EXIT_SCAN = 4
 SPLIT_NAME = "cv_split_v1.json"
 RUN_ID = "tcga_nsclc_cv_split_v1"
 RUN_KIND = "freeze_split"
+SENSITIVITY_SPLIT_NAME = "cv_split_patient_v1.json"
+SENSITIVITY_RUN_ID = "tcga_nsclc_cv_split_patient_v1"
+SENSITIVITY_PURPOSE = "sensitivity"
 
 
 class CliError(Exception):
@@ -119,7 +135,44 @@ def _load_registry(path: Path) -> tuple[dict[str, Any], str]:
     return registry, sha
 
 
+def _check_mode(args: argparse.Namespace) -> bool:
+    """True for the patient-grouped sensitivity mode; exit 2 for any inconsistent flag combination (D-39)."""
+    sensitivity = args.grouping == "patient"
+    if sensitivity:
+        if args.purpose != SENSITIVITY_PURPOSE:
+            raise CliError(EXIT_CONFIG, "config", "--grouping patient requires --purpose sensitivity")
+        if args.primary_split is None:
+            raise CliError(EXIT_CONFIG, "config", "--grouping patient requires --primary-split")
+    elif args.purpose != "primary" or args.primary_split is not None:
+        raise CliError(
+            EXIT_CONFIG, "config", "--purpose sensitivity and --primary-split are only valid with --grouping patient"
+        )
+    return sensitivity
+
+
+def _load_primary(path: Path, dataset: Any) -> tuple[Any, str]:
+    """The primary split through Phase 5 with its sidecar verified (T-09-44); returns ``(split, file sha256)``."""
+    if not path.is_file():
+        raise CliError(EXIT_CONFIG, "config", "the --primary-split file does not exist")
+    sha = _sha256_file(path)
+    stated = _sidecar_sha(path)
+    if stated is None:
+        raise CliError(EXIT_INTEGRITY, "primary_split_mismatch", "the primary split has no .sha256 sidecar")
+    if stated != sha:
+        raise CliError(EXIT_INTEGRITY, "primary_split_mismatch", "the primary split differs from its .sha256 sidecar")
+    try:
+        primary = load_cv_split(path, dataset)
+    except CVSplitError as exc:
+        raise CliError(EXIT_INTEGRITY, "primary_split_mismatch", f"the primary split cannot be loaded: {exc}") from None
+    if primary.extra.get("purpose") == SENSITIVITY_PURPOSE or primary.config.grouping != "site":
+        raise CliError(EXIT_INTEGRITY, "primary_split_mismatch", "--primary-split is not a primary (site-grouped) split")
+    return primary, sha
+
+
 def _load_inputs(args: argparse.Namespace) -> SimpleNamespace:
+    sensitivity = _check_mode(args)
+    split_name = SENSITIVITY_SPLIT_NAME if sensitivity else SPLIT_NAME
+    run_id = SENSITIVITY_RUN_ID if sensitivity else RUN_ID
     try:
         task_path = _resolve(args.task_config)
         protocol_path = _resolve(args.protocol)
@@ -143,15 +196,22 @@ def _load_inputs(args: argparse.Namespace) -> SimpleNamespace:
     except ProtocolError as exc:
         raise CliError(EXIT_CONFIG, "config", "; ".join(exc.problems)) from None
     try:
-        config = frozen_split_config(protocol, task)
+        config = frozen_split_config(protocol, task, sensitivity=sensitivity)
     except FrozenSplitConfigError as exc:
         raise CliError(EXIT_CONFIG, "protocol_drift", str(exc)) from None
     registry, registry_sha = _load_registry(registry_path)
+    primary, primary_sha = None, None
+    if sensitivity:
+        try:
+            primary_path = _resolve(args.primary_split)
+        except PathConfigError as exc:
+            raise CliError(EXIT_CONFIG, "config", str(exc)) from None
+        primary, primary_sha = _load_primary(primary_path, dataset)
     try:
         splits_root = splits_dir().resolve()
-        out = _resolve(args.out) if args.out is not None else splits_root / task.task_id / SPLIT_NAME
+        out = _resolve(args.out) if args.out is not None else splits_root / task.task_id / split_name
         out = out.resolve()
-        run_dir = assert_run_dir_allowed(experiments_runs_dir() / RUN_ID)
+        run_dir = assert_run_dir_allowed(experiments_runs_dir() / run_id)
     except PathConfigError as exc:
         raise CliError(EXIT_CONFIG, "config", str(exc)) from None
     if out == splits_root or not out.is_relative_to(splits_root):
@@ -159,13 +219,17 @@ def _load_inputs(args: argparse.Namespace) -> SimpleNamespace:
     return SimpleNamespace(
         task=task, dataset=dataset, protocol=protocol, protocol_sha=protocol_sha, config=config,
         registry=registry, registry_sha=registry_sha, out=out, run_dir=run_dir,
+        sensitivity=sensitivity, run_id=run_id, primary=primary, primary_sha=primary_sha,
+        extra_fields=(
+            {"purpose": SENSITIVITY_PURPOSE, "primary_split_sha256": primary_sha} if sensitivity else None
+        ),
     )
 
 
 def _summary(inputs: SimpleNamespace, mode: str, split_sha: str, split: Any) -> dict[str, Any]:
     dataset = inputs.dataset
     held_out = len(split.test)
-    return {
+    summary = {
         "mode": mode,
         "task_id": inputs.task.task_id,
         "honesty_level": _honesty(inputs.task),
@@ -182,6 +246,9 @@ def _summary(inputs: SimpleNamespace, mode: str, split_sha: str, split: Any) -> 
         "split_path": relative_to_repo(inputs.out),
         "resolved_paths": resolved_paths_summary(out=inputs.out, run_dir=inputs.run_dir),
     }
+    if inputs.sensitivity:
+        summary.update(grouping="patient", purpose=SENSITIVITY_PURPOSE, primary_split_sha256=inputs.primary_sha)
+    return summary
 
 
 def _honesty(task: Any) -> str:
@@ -193,6 +260,22 @@ def _remove_written(out: Path) -> None:
     out.with_name(out.name + ".sha256").unlink(missing_ok=True)
 
 
+def _assert_sensitivity_matches_primary(split: Any, primary: Any) -> None:
+    """The sensitivity split is the primary's configuration with exactly three fields replaced, on the same test set."""
+    want = dataclasses.replace(primary.config, grouping="patient", test_strategy="predefined", fold_columns=None)
+    if split.config != want:
+        raise CliError(
+            EXIT_INTEGRITY, "split_config_drift",
+            "the sensitivity configuration is not the primary configuration with only grouping, test_strategy and "
+            "fold_columns replaced",
+        )
+    if split.test_set_sha256 != primary.test_set_sha256:
+        raise CliError(
+            EXIT_INTEGRITY, "test_set_mismatch",
+            "the sensitivity split's held-out set differs from the primary split's (test.slide_ids_sha256)",
+        )
+
+
 def _freeze(inputs: SimpleNamespace) -> int:
     out, sidecar = inputs.out, inputs.out.with_name(inputs.out.name + ".sha256")
     if out.exists() or sidecar.exists():
@@ -202,7 +285,10 @@ def _freeze(inputs: SimpleNamespace) -> int:
         split, extra = build_frozen_split(
             inputs.dataset, inputs.protocol, inputs.registry,
             protocol_sha256=inputs.protocol_sha, extractions_sha256=inputs.registry_sha,
+            sensitivity=inputs.sensitivity, extra_fields=inputs.extra_fields,
         )
+        if inputs.sensitivity:
+            _assert_sensitivity_matches_primary(split, inputs.primary)  # BEFORE anything is written
         try:
             split_sha = write_cv_split(out, split, inputs.dataset, extra=extra)
         except FileExistsError:
@@ -219,7 +305,7 @@ def _freeze(inputs: SimpleNamespace) -> int:
     try:
         write_run_manifest(
             inputs.run_dir,
-            run_id=RUN_ID,
+            run_id=inputs.run_id,
             kind=RUN_KIND,
             honesty_level=_honesty(task),
             data={
@@ -240,6 +326,11 @@ def _freeze(inputs: SimpleNamespace) -> int:
                     "eval_protocol_sha256": inputs.protocol_sha,
                     "cohort_extractions_sha256": inputs.registry_sha,
                     "repeat_index_base": extra["repeat_index_base"],
+                    **(
+                        {"purpose": SENSITIVITY_PURPOSE, "primary_split_sha256": inputs.primary_sha}
+                        if inputs.sensitivity
+                        else {}
+                    ),
                 }
             },
         )
@@ -263,10 +354,13 @@ def _verify(inputs: SimpleNamespace) -> int:
         same = verify_frozen_split(
             out, inputs.dataset, inputs.protocol, inputs.registry,
             protocol_sha256=inputs.protocol_sha, extractions_sha256=inputs.registry_sha,
+            sensitivity=inputs.sensitivity, extra_fields=inputs.extra_fields,
         )
         loaded = load_cv_split(out, inputs.dataset)
     except (CVSplitError, FrozenSplitIntegrityError) as exc:
         raise CliError(EXIT_INTEGRITY, "integrity", str(exc)) from None
+    if inputs.sensitivity:
+        _assert_sensitivity_matches_primary(loaded, inputs.primary)
     if not same:
         raise CliError(EXIT_INTEGRITY, "verify_failed", "the split file differs from the bytes a fresh freeze writes")
     split_sha = _sha256_file(out)
@@ -287,7 +381,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task-config", required=True, type=Path)
     ap.add_argument("--protocol", required=True, type=Path)
     ap.add_argument("--extractions", required=True, type=Path)
-    ap.add_argument("--out", default=None, type=Path, help="default: <splits dir>/<task_id>/cv_split_v1.json")
+    ap.add_argument(
+        "--out", default=None, type=Path,
+        help="default: <splits dir>/<task_id>/cv_split_v1.json (cv_split_patient_v1.json for --grouping patient)",
+    )
+    ap.add_argument(
+        "--grouping", choices=("site", "patient"), default="site",
+        help="site: the primary split (default); patient: the sensitivity split (needs --purpose sensitivity)",
+    )
+    ap.add_argument("--purpose", choices=("primary", SENSITIVITY_PURPOSE), default="primary")
+    ap.add_argument(
+        "--primary-split", default=None, type=Path,
+        help="the frozen primary split the sensitivity split inherits its held-out set from (sidecar verified)",
+    )
     ap.add_argument("--verify", action="store_true", help="rebuild and byte-compare instead of writing")
     args = ap.parse_args(argv)
     try:

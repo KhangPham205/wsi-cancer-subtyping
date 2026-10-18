@@ -185,13 +185,20 @@ def build_frozen_split(
     protocol_sha256: str,
     extractions_sha256: str,
     sensitivity: bool = False,
+    extra_fields: Mapping[str, Any] | None = None,
 ) -> tuple[CrossValidationSplit, dict[str, Any]]:
     """The frozen split and its ``extra`` object, from exactly one Phase 5 call (D-13).
 
     ``full_dataset`` is the whole labeled dataset including the ``split == test`` rows. ``protocol_sha256`` is
     the sha256 of the protocol FILE bytes and ``extractions_sha256`` that of the registry file, both computed
     by the caller. ``sensitivity=True`` is the Phase 9 hook: the patient-grouped configuration, same call.
+    ``extra_fields`` (Phase 9, DR-05) are additive keys merged into ``extra`` after the Phase 7 keys; a key
+    that already exists raises :class:`FrozenSplitConfigError`. With ``None`` the result is as before.
     """
+    if extra_fields is not None:
+        taken = sorted(str(key) for key in extra_fields if key in EXTRA_KEYS)
+        if taken:
+            raise FrozenSplitConfigError(f"extra_fields may not replace the frozen extra key(s) {taken}")
     config = frozen_split_config(protocol, full_dataset.task, sensitivity=sensitivity)
     pins = _check_inputs(
         full_dataset, protocol, extractions, protocol_sha256=protocol_sha256, extractions_sha256=extractions_sha256
@@ -205,6 +212,8 @@ def build_frozen_split(
         "repeat_index_base": REPEAT_INDEX_BASE,
         "extraction_ids": {slide_id: pins[slide_id] for slide_id in sorted(pins)},
     }
+    if extra_fields:
+        extra.update(extra_fields)
     return split, extra
 
 
@@ -330,13 +339,15 @@ def verify_frozen_split(
     protocol_sha256: str,
     extractions_sha256: str,
     sensitivity: bool = False,
+    extra_fields: Mapping[str, Any] | None = None,
 ) -> bool:
     """True iff ``path`` holds exactly the bytes a fresh freeze of these inputs would write.
 
     The file is loaded through Phase 5 (:class:`~wsi_ai.tasks.splits.CVSplitError` if it is not a valid split of
     this dataset), re-asserted with :func:`assert_frozen_split` (raises on a violated rule), rebuilt with
     :func:`build_frozen_split` and compared byte for byte with Phase 5's canonical bytes. A structurally valid
-    file with any other byte difference returns False.
+    file with any other byte difference returns False. ``extra_fields`` must be the ones the freeze was written
+    with (:func:`build_frozen_split`).
     """
     target = Path(path)
     config = frozen_split_config(protocol, full_dataset.task, sensitivity=sensitivity)
@@ -349,5 +360,6 @@ def verify_frozen_split(
         protocol_sha256=protocol_sha256,
         extractions_sha256=extractions_sha256,
         sensitivity=sensitivity,
+        extra_fields=extra_fields,
     )
     return cv_split_canonical_bytes(rebuilt, full_dataset, extra=extra) == target.read_bytes()
