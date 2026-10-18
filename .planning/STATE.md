@@ -13,7 +13,7 @@ state_head: fb9d25d452179d523318084ca422d9fa933d8004
 progress:
   total_phases: 15
   completed_phases: 4
-  total_plans: 141
+  total_plans: 173
   completed_plans: 93
   percent: 27
 ---
@@ -38,6 +38,7 @@ Last activity: 2026-10-17 — Completed 08-18 (exit checks, ENC-01..05 traceabil
 Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 9 planned 2026-10-17: 28 PLAN.md files in 14 waves (09-01..09-28), ready to execute after Phase 8. Its real-data plans (09-23..09-26, 09-03) run in the main checkout and are gated on `cohort_features_v1.json` N/N.
+Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
 Progress: [████████████████████] 75/75 executable plans ([███░░░░░░░] 27%); 4/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06, Phase 07) — phases 08–18 have no executable plans yet
 

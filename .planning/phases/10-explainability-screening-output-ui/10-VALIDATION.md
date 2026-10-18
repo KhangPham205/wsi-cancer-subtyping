@@ -48,26 +48,30 @@ honestly when data is absent.
 
 ## Per-Task Verification Map
 
-Task IDs are assigned by the planner; this table is seeded per requirement and is completed when plans exist.
+Plan IDs follow the 32-plan split (ROADMAP Phase 10). "10-01/10-02/10-03" are the closures of the backend, frontend
+and phase families; the task IDs below are `<plan>-T<n>`.
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | 10-01 | TBD | XAI-01 | — | N/A | unit | ai: `pytest tests/test_visualization_heatmap.py -q` (grid, normalise, concentration, PNG, overview; real-slide grid aligned) | ❌ W0 | ⬜ pending |
-| TBD | 10-01 | TBD | XAI-01 | — | ETag/304 only after the fresh check; 409 on stale; 404 hides synthetic; privacy scan on every public payload | API | backend: `pytest tests/test_explainability_api.py -q` | ❌ W0 | ⬜ pending |
-| TBD | 10-03 | TBD | XAI-01 (R) | — | No TCGA identifiers in committed output | real | `pytest tests/test_phase10_real_heatmap.py -rs` (real top-1 cell colour; summary grid equals manifest) | ❌ W0 | ⬜ pending |
-| TBD | 10-01 | TBD | XAI-02 | — | 404 for out-of-range patch index; manifest-backed read only | API | backend: `pytest tests/test_explainability_api.py -k patch_image -q` (after app restart; MAE < 3 vs `read_patch` → LANCZOS 128 → JPEG q85) | ❌ W0 | ⬜ pending |
-| TBD | 10-02 | TBD | XAI-03 | — | N/A | unit/component | frontend: `npx vitest run src/features/wsi-viewer` (pure layer math; `drawImage` sub-rect; caption; hover; focus; no `clearOverlays`) | ❌ W0 | ⬜ pending |
-| TBD | 10-03 | TBD | XAI-03 | — | N/A | E2E | frontend: `npx playwright test --project seeded` (toggle/opacity/threshold/hover/gallery-pan/tissue coexistence on a real canvas) | ❌ W0 | ⬜ pending |
-| TBD | 10-03 | TBD | XAI-03 / SC2 | — | N/A | perf | `heatmap-perf.spec.ts` (30k-cell frame p95 < 16 ms) + `python experiments/benchmarks/heatmap_overhead.py` (tile p95 ≤ 1.10 × 11.4 ms idle baseline) | ❌ W0 | ⬜ pending |
-| TBD | 10-01 | TBD | XAI-04 | — | Model card projection tolerant of the real V0 card shape; forbidden terms only negated | API | backend: `pytest tests/test_screening_api.py -q` (projection incl. real-card shape; scope text from safety texts; calibration via `model_confidence`) | ❌ W0 | ⬜ pending |
-| TBD | 10-02 / 10-03 | TBD | XAI-04 / SC3 | — | Every unavailable state is honest (no fabricated values) | unit/component + E2E | frontend: `npx vitest run src/features/screening`; `screening.spec.ts`, `screening-clean.spec.ts` (every D-36 state-matrix row + precedence) | ❌ W0 | ⬜ pending |
-| TBD | 10-02 | TBD | XAI-05 / SC4 | — | VI strings carry UNVERIFIED markers until reviewed | unit | frontend: `npx vitest run src/i18n` (key parity, NFC, fixture-driven `formatPercent`, `<html lang>`) | ❌ W0 | ⬜ pending |
-| TBD | 10-01 | TBD | XAI-05 | — | Safety texts served from one backend source; torch-free | unit + API | ai: `pytest tests/test_safety_texts_v0.py -q`; backend: `pytest tests/test_safety_texts_api.py -q` (12 keys, parity, forbidden terms only negated) | ❌ W0 | ⬜ pending |
-| TBD | 10-03 | TBD | XAI-06 | — | Library imports no test-lock module | unit | ai: `pytest tests/test_attention_checks.py -q` (Spearman, randomisation cascade, deletion vs random, stability, no lock import) | ❌ W0 | ⬜ pending |
-| TBD | 10-03 | TBD | XAI-06 / R-49 | — | CLI refuses `--split test` (exit 4) without acquiring a grant; blank split fails closed; dev = {train, val}; privacy scan | CLI | experiments: `pytest tests/test_attention_checks_cli.py -q` (incl. `test_cli_refuses_test_split_without_grant`, `test_attention_library_split_agnostic_no_lock_import`) | ❌ W0 | ⬜ pending |
-| TBD | 10-02 | TBD | R-44 | — | N/A | vitest | frontend: `npx vitest run src/i18n -t "shared confidence fixture"` (13 shared rows incl. ICU traps, EN + VI, `RangeError`) | ❌ W0 | ⬜ pending |
-| TBD | 10-03 | TBD | R-43 | — | Committed benchmark JSON contains no identifiers and uses a registered schema | pytest | experiments: `pytest tests/test_benchmark_json_hygiene.py -q` | ✅ extend | ⬜ pending |
-| TBD | all | TBD | Invariants | — | API process stays torch-free | grep + pytest | CONTEXT exit-checklist greps (single `INFERENCE_PIPELINE_VERSION = ` hit; no `clearOverlays`; `style: "percent"` only in `format.ts`; no About-data copy); backend: `pytest tests/test_analysis_api.py -k does_not_import_torch -q` | ✅ extend | ⬜ pending |
+| 10-04-T1..T3 | 10-04 | 1 | XAI-01 | T-10-04-01/03 | Misaligned/colliding grids raise; library torch-free (gate modules too) | unit | ai: `pytest tests/test_visualization_heatmap.py -q` | ❌ W0 (10-04 creates) | ⬜ pending |
+| 10-09-T1..T3 | 10-09 | 2 | XAI-01, XAI-02 | T-10-09-01..03 | One attention reader; fixture labelled synthetic; real-shaped card identifier-free | unit | ai: `pytest tests/test_synthetic_fixture.py tests/test_visualization_heatmap.py -q` | ❌ W0 (10-09 creates) | ⬜ pending |
+| 10-14-T1..T2 | 10-14 | 3 | XAI-01 | T-10-14-01..05 | Fresh-check order; hidden synthetic 404 before 409; extraction_id revalidated; bounded caches | API/unit | backend: `pytest tests/test_fresh_inference.py -q` | ❌ W0 (10-14 creates) | ⬜ pending |
+| 10-17-T1..T3 | 10-17 | 4 | XAI-01, XAI-04 | T-10-17-01..05 | ETag/304 only after the fresh check; 409 on stale; 404 hides synthetic; deterministic ordering | API | backend: `pytest tests/test_explainability_api.py -q` | ❌ W0 (10-17 creates) | ⬜ pending |
+| 10-20-T1..T2 | 10-20 | 5 | XAI-01, XAI-02 | T-10-20-01..04 | 404 for out-of-range patch index; manifest-backed read after restart (MAE < 3); stale 409 on all 5 routes | API | backend: `pytest tests/test_explainability_api.py -q -k "patch_image or overview or stale"` | ❌ W0 | ⬜ pending |
+| 10-26-T1 | 10-26 | 8 | XAI-01/02/04 (R) | T-10-26-02/03/05 | No identifiers; dev split only; real data copied to tmp | real | backend: `pytest tests/test_phase10_real_heatmap.py -q -rs` (passed, not skipped) | ❌ W0 (10-26 creates) | ⬜ pending |
+| 10-08-T1..T2, 10-13-T1..T2, 10-16-T1..T2 | 10-08/10-13/10-16 | 2/3/4 | XAI-03 | T-10-13-01/02, T-10-16-01..03 | Caption whenever heatmap set; no clear-all overlays; culling + DPR | unit/component | frontend: `npx vitest run src/features/wsi-viewer` | ❌ W0 | ⬜ pending |
+| 10-31-T1..T3 | 10-31 | 11 | XAI-03, XAI-04, XAI-05 | T-10-31-01/02 | Toggle/opacity/threshold/hover/gallery-pan/tissue coexistence; every D-36 row; EN↔VI | E2E | frontend: `npx vite build && npx playwright test --project seeded screening.spec.ts` | ❌ W0 (10-31 creates) | ⬜ pending |
+| 10-30-T1..T2 | 10-30 | 12 | XAI-03 / SC2 | T-10-30-01..03 | Measurements alone in their wave; JSON identifier-free | perf | `npx playwright test --project seeded heatmap-perf.spec.ts`; `python experiments/benchmarks/heatmap_overhead.py --manifest ...`; hygiene test | ❌ W0 | ⬜ pending |
+| 10-21-T1..T3, 10-23-T1..T2 | 10-21/10-23 | 5/6 | XAI-04 | T-10-21-01..04, T-10-23-01..04 | Card projection tolerant of the real V0 shape; scope from safety texts; calibration only via model_confidence; no bands without thresholds | API | backend: `pytest tests/test_screening_api.py tests/test_about_data_api.py -q` | ❌ W0 | ⬜ pending |
+| 10-18-T1..T3, 10-22-T1..T2, 10-24/10-25, 10-02-T1..T2, 10-28-T2 | 10-18/10-22/10-24/10-25/10-02/10-28 | 4-9 | XAI-04 / SC3 | T-10-18-01, T-10-22-01..03, T-10-02-01/02 | Every unavailable state is honest (no fabricated values); forbidden terms only negated/allowlisted | unit/component + E2E | frontend: `npx vitest run src/features/screening`; `npx playwright test --project clean` | ❌ W0 | ⬜ pending |
+| 10-07-T1..T3, 10-12-T1..T2, 10-15-T1..T3 | 10-07/10-12/10-15 | 1-3 | XAI-05 / SC4 | T-10-07-01..03, T-10-12-01, T-10-15-02 | VI strings carry UNVERIFIED markers; one percent formatter; stale-language responses discarded | unit | frontend: `npx vitest run src/i18n` | ❌ W0 | ⬜ pending |
+| 10-27-T1..T2, 10-29-T1..T2 | 10-27/10-29 | 9/10 | XAI-05 | T-10-27-01/02, T-10-29-01/02 | Byte-identical EN; existing tests unchanged | unit | frontend: `npx vitest run` | ✅ extend | ⬜ pending |
+| 10-05-T1..T2, 10-10-T1..T2 | 10-05/10-10 | 1/2 | XAI-05 | T-10-05-01..03, T-10-10-01..04 | Safety texts from one backend source; safe_load; torch-free | unit + API | ai: `pytest tests/test_safety_texts_v0.py -q`; backend: `pytest tests/test_safety_texts_api.py -q` | ❌ W0 | ⬜ pending |
+| 10-06-T1..T2 | 10-06 | 1 | XAI-06 | T-10-06-01..03 | Library imports no held-out lock module; split-agnostic | unit | ai: `pytest tests/test_attention_checks.py -q` | ❌ W0 (10-06 creates) | ⬜ pending |
+| 10-11-T1..T2 | 10-11 | 2 | XAI-06 / R-49 | T-10-11-01..05 | `--split test` exit 4 without a grant; blank split fails closed; dev = {train, val}; privacy scan | CLI | experiments: `pytest tests/test_attention_checks_cli.py -q` | ❌ W0 (10-11 creates) | ⬜ pending |
+| 10-07-T1 | 10-07 | 1 | R-44 | T-10-07-03 | Shared fixture, trap rows, RangeError | vitest | frontend: `npx vitest run src/i18n -t "shared confidence fixture"` | ❌ W0 | ⬜ pending |
+| 10-26-T2, 10-30-T2 | 10-26/10-30 | 8/12 | R-43 | T-10-26-01, T-10-30-01 | Committed benchmark JSON identifier-free with registered schemas | pytest | experiments: `pytest tests/test_benchmark_json_hygiene.py -q` | ✅ extend | ⬜ pending |
+| 10-01-T3, 10-03-T2 | 10-01/10-03 | 7/13 | Invariants | T-10-01-01/02 | API process torch-free; privacy scan over all payloads; exit greps | grep + pytest | backend: `pytest tests/test_analysis_api.py -k does_not_import_torch -q`; the 10-03 Task 2 verify block | ✅ extend | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -75,10 +79,10 @@ Task IDs are assigned by the planner; this table is seeded per requirement and i
 
 ## Wave 0 Requirements
 
-- [ ] `src/ai/tests/` `write_synthetic_inference` fixture (D-50) — nearly every new test depends on it; schedule first in 10-01
-- [ ] `src/frontend/src/test/setup.ts` — shims for `ResizeObserver`, a canvas 2D context stub that records `drawImage`, `Image.prototype.decode`, `matchMedia` (jsdom lacks them; not in CONTEXT's file list — research F9)
-- [ ] A real-card-shaped fixture model card (strings copied from the registered V0 card: `class_display_names` with `vi_review`, `n_slides: null`, dict `n_patients`, `label_source`, `task_name`, `calibration.qualification`) for `test_screening_api.py`, `ScreeningOutput.test.tsx`, `ModelCard.test.tsx` (research F3/F4)
-- [ ] `experiments/tests/test_benchmark_json_hygiene.py` — register `heatmap-overhead/1.0` and `heatmap-frame-time/1.0` or omit `schema` in the JSON (research F5)
+- [ ] `src/ai/tests/` `write_synthetic_inference` fixture (D-50) — nearly every new test depends on it; created by 10-09 (wave 2), before every API test plan
+- [ ] `src/frontend/src/test/setup.ts` — shims for `ResizeObserver`, a canvas 2D context stub that records `drawImage`, `Image.prototype.decode`, `matchMedia` (jsdom lacks them; research F9) — created by 10-08 (wave 2)
+- [ ] A real-card-shaped fixture model card (strings copied from the registered V0 card: `class_display_names` with `vi_review`, `n_slides: null`, dict `n_patients`, `label_source`, `task_name`, `calibration.qualification`) for `test_screening_api.py`, `ScreeningOutput.test.tsx`, `ModelCard.test.tsx` (research F3/F4) — `src/ai/tests/fixtures/model_card_v0_shape.json` from 10-09; the frontend view fixture in 10-22/10-24
+- [ ] `experiments/tests/test_benchmark_json_hygiene.py` — register `heatmap-overhead/1.0` and `heatmap-frame-time/1.0` (research F5) — registered by 10-26 before 10-30 writes the files
 - [ ] No test-framework installs needed (`@types/node` stays absent: use a relative JSON import for the shared fixture and `loadEnv` from `vite` — research F1)
 
 ---
@@ -87,9 +91,9 @@ Task IDs are assigned by the planner; this table is seeded per requirement and i
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| Heatmap visually aligns with tissue on a real TCGA prediction; gallery click pans to the tile | XAI-03 / SC1 | Visual judgement on a real slide; the in-sample V0 inference is plumbing evidence only (research F7) | Open the registered V0 inference in the viewer, toggle/fade/threshold the heatmap, hover a cell, click a gallery tile; capture cropped, barcode-free UAT screenshots |
+| Heatmap visually aligns with tissue on a real TCGA prediction; gallery click pans to the tile | XAI-03 / SC1 | Visual judgement on a real slide; the in-sample V0 inference is plumbing evidence only (research F7) | Open the registered V0 inference in the viewer, toggle/fade/threshold the heatmap, hover a cell, click a gallery tile; capture cropped, barcode-free UAT screenshots (10-03 Task 1 captures them automatically; Task 3 is the human review) |
 | VI wording quality | XAI-05 / SC4 | Requires a Vietnamese reviewer; strings stay marked UNVERIFIED until reviewed | Switch EN ↔ VI; confirm chrome changes, `<html lang>` changes, UNVERIFIED markers present |
-| DPR 2 frame-time gate on this machine | SC2 | Research proxy measured heatmap-off p95 25–30 ms at DPR 2 (environment-limited); D-53 forbids the executor from relaxing the gate | User decides at plan approval whether DPR 2 stays a hard gate or becomes informational with DPR 1 as the gate |
+| DPR 2 frame-time gate on this machine | SC2 | Research proxy measured heatmap-off p95 25–30 ms at DPR 2 (environment-limited); D-53 forbids the executor from relaxing the gate | User decides at plan approval, or at the 10-30 Task 3 decision checkpoint after measuring, whether DPR 2 stays a hard gate or becomes informational with DPR 1 as the gate |
 
 ---
 

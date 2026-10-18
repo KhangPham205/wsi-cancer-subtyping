@@ -511,13 +511,55 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 3 plans
+**Plans**: 32 plans (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
+implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
+10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
+10-11, 10-26..10-32. XR-18 ownership: safety-texts backend = 10-05 + 10-10 (logical 10-01); i18n core = 10-07, 10-12,
+10-15 (logical 10-02); the 10-03 family only migrates existing strings (10-27, 10-29). Cross-phase gates are plan
+preconditions: 05-02/06-01/07-03 code gate at 10-04, 05-04 at 10-06, the 07-03 real gate at 10-26 and 10-03.
+10-26, 10-30 and 10-03 run in the main checkout; 10-02, 10-30 and 10-03 have user checkpoints)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 10-01: `wsi_ai.visualization.heatmap` + torch-free endpoints (summary, png, cells, overview, manifest-backed patch image) + screening/model-card endpoints + safety-texts v0 backend + About data + extended import guard
-- [ ] 10-02: WSIViewer heatmap layer (canvas `drawImage`, keyed overlays, culling/DPR, hover, R-19 caption) + right-column tabs + ScreeningOutput / ModelCard / HeatmapControls / TopPatchGallery + frontend i18n core (`useSafetyTexts`)
-- [ ] 10-03: i18n migration of existing chrome + attention sanity-check library/CLI (no held-out access, R-49) + perf/E2E tests + real verification
+- [ ] 10-04-PLAN.md [1] — torch-free `wsi_ai.visualization` core (grid, LUTs, normalisation, concentration, PNG, legend, overview) + 06-01/07-03 code-gate record (XAI-01)
+- [ ] 10-05-PLAN.md [1] — safety texts v0 YAML + `load_safety_texts` loader, forbidden-term and VI-UNVERIFIED tests (XAI-05)
+- [ ] 10-06-PLAN.md [1] — attention-check library: Spearman, randomisation cascade, deletion vs random (cluster bootstrap), stability; split-agnostic, no lock import (XAI-06)
+- [ ] 10-07-PLAN.md [1] — i18n runtime: `formatPercent` on the shared fixture (R-44), provider/`<html lang>`, full new-component catalogue (XAI-05)
+- [ ] 10-08-PLAN.md [2] — pure `heatmapLayer.ts` geometry + jsdom shims (XAI-03)
+- [ ] 10-09-PLAN.md [2] — single `attention.h5` reader + torch-free synthetic inference fixture + real-V0-shaped card fixture (XAI-01, XAI-02)
+- [ ] 10-10-PLAN.md [2] — `GET /api/assistant/safety-texts` (startup-loaded, st1 ETag) (XAI-05)
+- [ ] 10-11-PLAN.md [2] — `experiments/attention_checks.py` dev-only CLI (`--split test` exit 4, no grant path) (XAI-06)
+- [ ] 10-12-PLAN.md [2] — language toggle, VI review notice, UNVERIFIED marker, `screening.css` tokens (XAI-05)
+- [ ] 10-13-PLAN.md [3] — WSIViewer redraw/DPR/keyed-overlay/culling refactor + D-53 frame-time hook (XAI-03)
+- [ ] 10-14-PLAN.md [3] — `require_fresh_inference`, five error classes, `WSI_EXPLAIN_CACHE_BYTES`, thread-safe caches (XAI-01)
+- [ ] 10-15-PLAN.md [3] — typed API client for every Phase 10 route + `useSafetyTexts` + backend term lists in vitest (XAI-04, XAI-05)
+- [ ] 10-16-PLAN.md [4] — WSIViewer heatmap layer: sub-rect `drawImage`, HUD caption, outlines, focus, hover (XAI-03)
+- [ ] 10-17-PLAN.md [4] — attention summary, `heatmap.png`, `attention/cells` routes (fresh-first, hm1 ETag, route gzip) (XAI-01, XAI-04)
+- [ ] 10-18-PLAN.md [4] — `deriveScreeningState` (every D-36 row) + data hooks + `useHeatmap` (XAI-04, XAI-03)
+- [ ] 10-19-PLAN.md [5] — right-column tabs, AnalysisPanel `onSelectionChange`, header toggle, viewer.spec tab click (XAI-04, XAI-05)
+- [ ] 10-20-PLAN.md [5] — manifest-backed patch image (survives restart) + overview thumbnails (XAI-01, XAI-02)
+- [ ] 10-21-PLAN.md [5] — model-card projection endpoint + About data (XAI-04)
+- [ ] 10-22-PLAN.md [5] — ScreeningOutput (every D-36 row, forbidden-term rule) + fixtures + base styles (XAI-04)
+- [ ] 10-23-PLAN.md [6] — `GET /api/inference/{id}/screening` (`model_confidence`, safety-text scope, sc1 ETag) (XAI-04)
+- [ ] 10-24-PLAN.md [6] — ModelCard + AboutData components (XAI-04)
+- [ ] 10-01-PLAN.md [7] — backend closure: `seed_e2e_fixture.py`, extended import guard, cross-route privacy scan, suites (XAI-01, XAI-02, XAI-04, XAI-05)
+- [ ] 10-25-PLAN.md [7] — HeatmapControls, TopPatchGallery (least-attended row), OverviewThumbs (XAI-03, XAI-04, XAI-02)
+- [ ] 10-02-PLAN.md [8] — frontend closure: ScreeningTab composition + App/viewer wiring + seeded visual check (XAI-03, XAI-04, XAI-05)
+- [ ] 10-26-PLAN.md [8] — REAL: `test_phase10_real_heatmap.py` on the V0 dev-slide inference + tile-latency benchmark script (XAI-01..04)
+- [ ] 10-27-PLAN.md [9] — i18n migration: header, status bar, slide browser, metadata panel, neutral title (XAI-05)
+- [ ] 10-28-PLAN.md [9] — two-backend Playwright harness (clean/seeded), `loadEnv` proxy, screening-clean.spec (XAI-04)
+- [ ] 10-29-PLAN.md [10] — i18n migration: ProcessingPanel, AnalysisPanel (`formatPercent`), viewer HUD (XAI-05)
+- [ ] 10-31-PLAN.md [11] — screening.spec: every D-36 row, heatmap interactions, captions, EN↔VI (XAI-03, XAI-04, XAI-05)
+- [ ] 10-32-PLAN.md [11] — docs + three ADRs (XAI-01..06)
+- [ ] 10-30-PLAN.md [12] — REAL: frame-time (DPR 1/2) and tile-latency measurements alone in their wave + criterion-2 decision (XAI-03)
+- [ ] 10-03-PLAN.md [13] — REAL: UAT screenshots on the V0 dev slide, exit checklist, counts (XAI-01..06)
+
+Consumer plan-ID map: "10-01" in Phases 13-16 (safety-texts v0 loader and route, `require_fresh_inference`,
+`StaleInferenceError`, screening/card/heatmap endpoints, `compose_overview`, `ModelCardView`, seeder) = 10-01 merged;
+"10-02" (Screening tab host, `assistantSlot`, i18n core with `useLang`/`useSafetyTexts`, `format.ts`, ModelCard
+component) = 10-02 merged; "10-03" (string migration, two-backend Playwright harness, the XAI-06 attention library
+for Phase 16) = 10-03 merged. Phase 16 may treat 10-06 (library) as the earliest point the attention library exists.
 
 ### Phase 11: Knowledge base, corpus & KG
 
@@ -794,7 +836,7 @@ Plans:
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | In Progress|  |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
-| 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
+| 10. Explainability & screening output UI | v1.0 | 0/32 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |

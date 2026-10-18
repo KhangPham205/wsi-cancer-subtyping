@@ -59,7 +59,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 ## Implementation Decisions
 
 ### A. Scope, honesty and invariants
-- **D-01 Honesty labels.** These outputs record `honesty_level` and are never described as performance:
+- **D-01: Honesty labels.** These outputs record `honesty_level` and are never described as performance:
   - seeded fixtures: checkpoint provenance `synthetic_test_fixture`, model card `SYNTHETIC-TESTED`;
   - the E2E and frame-time JSON (`SYNTHETIC-TESTED`);
   - the tile-latency benchmark, labelled per entry (D-54):
@@ -67,28 +67,28 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - `dense` entries are `SYNTHETIC-TESTED`.
 
   R-level claims need the Phase 7 V0 real prediction (D-55). R-23.
-- **D-02 No artifact-format changes.**
+- **D-02: No artifact-format changes.**
   - Phase 10 never edits `INFERENCE_PIPELINE_VERSION` (`results.py:25`), the `result.json` writer or the `attention.h5` writer (`pipeline.py:195-217`).
   - It reads v1.1 datasets only when they are present (R-08; 09-CONTEXT D-12/D-14).
   - It creates no Phase 7 symbol (D-19); `model_confidence()` and `format_confidence_percent` are consumed readers.
   - An exit grep asserts a single `INFERENCE_PIPELINE_VERSION = ` hit.
-- **D-03 Superseded proposals.** CODEBASE-INTEGRATION §2.7/§2.8 proposed:
+- **D-03: Superseded proposals.** CODEBASE-INTEGRATION §2.7/§2.8 proposed:
   - `overlay.png`, `top-patches` and `/slides/{id}/patch-extractions/{ext}/patches/{row}.jpeg`;
   - drawing the heatmap as an OSD `addOverlay` `<img>`.
 
   These are replaced by the R-19 / REPORT-UI §2.4 design used below (canvas `drawImage`, since `clearOverlays` wipes DOM overlays). SUMMARY R-19 wins.
 
 ### B. Torch-free heatmap library (`src/ai/wsi_ai/visualization/`)
-- **D-04 Layout and import rule.**
+- **D-04: Layout and import rule.**
   - Files: `__init__.py`, `colormaps.py` and `heatmap.py`.
   - Allowed imports: stdlib, numpy, h5py, Pillow, and cv2 (for the LUT only; already a core `wsi-ai` dependency). Never torch, timm or scipy.
   - `HEATMAP_RENDERER_VERSION = "heatmap-1.0.0"`.
   - Test `test_visualization_import_is_torch_free` runs in a subprocess.
-- **D-05 Types** (frozen dataclasses):
+- **D-05: Types** (frozen dataclasses):
   - `HeatmapGrid(origin_x, origin_y, cell_w, cell_h, cols, rows, level0_width, level0_height, footprint_w, footprint_h)` with the property `overlap = cell_w < footprint_w or cell_h < footprint_h` and `to_dict()`.
   - `AttentionData(attention f32[N], x_level0, y_level0, width_level0, height_level0 i64[N], class_contribution f32[N,C] | None, logits f32[C] | None, class_names list[str] | None, pipeline_version str | None)`.
   - `class HeatmapError(ValueError)` has `.reason` ∈ {`attention_missing`, `attention_invalid`, `manifest_missing`, `manifest_mismatch`, `grid_misaligned`, `no_class_contribution`}.
-- **D-06 Functions** (all pure except the I/O helpers):
+- **D-06: Functions** (all pure except the I/O helpers):
   - `load_attention(path) -> AttentionData`. It reads the v1.0 datasets (`pipeline.py:204-212`). If present, it also reads `class_contribution` (attr `class_names` as a JSON list), `logits` and the file attr `pipeline_version`. It asserts `patch_index == arange(N)`, finite values, and a sum of 1 ± 1e-3.
     - **One `attention.h5` reader** (09 "one reader, never two"). If Phase 9's `load_attention_arrays` (09-02) already exists when 10-01 runs, `load_attention` wraps it and opens no HDF5 file itself; otherwise `load_attention` is the single reader and 09-02 extends it. `grep -rn "h5py.File" src/ai/wsi_ai` shows no second `attention.h5` reader.
   - `grid_from_manifest(manifest) -> HeatmapGrid`:
@@ -118,14 +118,14 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - scale `s = thumb_w/level0_w`;
     - the NEAREST-resized cell image is pasted at `origin·s`;
     - an optional watermark text is drawn in red.
-- **D-07 Colour maps and contribution normalisation.**
+- **D-07: Colour maps and contribution normalisation.**
   - `VIRIDIS_RGB` = `cv2.applyColorMap(arange(256)[:,None], cv2.COLORMAP_VIRIDIS)`, BGR converted to RGB. A test checks the endpoints (68,1,84) and (253,231,37) within ±2. That OpenCV's viridis equals the matplotlib/CC0 data is UNVERIFIED.
   - `PUOR_RGB` is linearly interpolated from the ColorBrewer PuOr-11 stops `#7f3b08 #b35806 #e08214 #fdb863 #fee0b6 #f7f7f7 #d8daeb #b2abd2 #8073ac #542788 #2d004b`. These hex values and the CVD safety are UNVERIFIED; the executor checks them against colorbrewer2.org and records the result in the SUMMARY.
   - Never use jet or rainbow (REPORT-UI U2).
   - Contribution layers always use a symmetric-linear scale: `0.5 + 0.5·v/max|v|`. The request `norm` is ignored and echoed as `symmetric_linear`.
 
 ### C. Backend endpoints (all torch-free, served by the API process)
-- **D-08 Freshness check (shared with Phase 14).** `AnalysisService.require_fresh_inference(inference_id) -> FreshInference(slide_id, record, result: dict, inference_dir, manifest_dir)`. The steps run in this order:
+- **D-08: Freshness check (shared with Phase 14).** `AnalysisService.require_fresh_inference(inference_id) -> FreshInference(slide_id, record, result: dict, inference_dir, manifest_dir)`. The steps run in this order:
   1. Validate `INFERENCE_ID_PATTERN`; otherwise 404 `inference_not_found`.
   2. Find the slide from `jobs.latest(inference_id)`, else by scanning `_slide_dirs()` (the `get_inference` logic at `analysis_service.py:313-337`). The inference→slide map is cached in memory.
   3. Load the result with `load_inference_result`; none → 404.
@@ -136,7 +136,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 
   Phase 14 D-28 (staleness step) calls this method.
   - Phase 10's routes are reads, not persistence, so they are **not** subject to the R-47 pipeline-version gate: a result with an older `pipeline_version` still renders (the screening payload echoes `pipeline_version`, D-21). Phase 14 and Phase 15 apply the R-47 gate (409 `inference_pipeline_stale`) **after** this check, reading `FreshInference.result["pipeline_version"]`; Phase 10 adds no pipeline check of its own.
-- **D-09 New `WsiError` classes** (`app/errors.py`, pattern `:23-31`):
+- **D-09: New `WsiError` classes** (`app/errors.py`, pattern `:23-31`):
 
   | Class | Code | HTTP |
   |---|---|---|
@@ -147,12 +147,12 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   | `InvalidModelCardError` | `model_card_invalid` | 409 |
 
   Existing codes are reused: `inference_not_found`, `slide_not_found`, `model_unavailable`, `patch_not_found`. Literal/range query validation keeps FastAPI's default 422 body, as the existing `test_request_validation` expects.
-- **D-10 Services.**
+- **D-10: Services.**
   - `app/services/explainability_service.py::ExplainabilityService(settings, analysis_service, manager, cache)` provides `summary`, `heatmap_png`, `cells`, `overview` and `patch_image`.
   - `app/services/screening_service.py::ScreeningService(settings, analysis_service, safety_texts)` provides `screening`, `model_card` and `about_data`. `safety_texts` is the same object as `app.state.safety_texts` (D-46).
   - `app/services/render_cache.py::ByteLRU(max_bytes)` is thread-safe (`threading.Lock`), keyed by `(inference_id, kind, params, HEATMAP_RENDERER_VERSION)`. Next to it sit an `AttentionData`/manifest LRU (8 entries) and a thumbnail LRU keyed by `(slide_id, slide_version, max_size)`.
   - Everything is wired in the lifespan (`main.py:61-72`) plus `deps.py`. The routers `explainability`, `screening` and `assistant` (safety texts) are included next to `:92-96`. **10-01 is the only Phase 10 plan that edits `main.py`, `deps.py` and `config.py`.**
-- **D-11 Routes** (`app/api/routes/explainability.py`, `screening.py`, `assistant.py`; opaque IDs only):
+- **D-11: Routes** (`app/api/routes/explainability.py`, `screening.py`, `assistant.py`; opaque IDs only):
 
   | Route | Query | 200 |
   |---|---|---|
@@ -171,7 +171,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - a heatmap-only failure gives 409 `heatmap_unavailable`;
   - `contribution:<unknown class>` gives 422 `invalid_heatmap_params`;
   - `patch_index ≥ N` gives 404 `patch_not_found`.
-- **D-12 Caching headers.**
+- **D-12: Caching headers.**
   - The `hm1` ETag is used only by routes whose output is a pure function of the immutable inference artifacts. `result.json` and `attention.h5` are immutable per `inference_id`; the slide file is covered by D-08. These routes are `attention/summary`, `heatmap.png`, `attention/cells`, `overview.jpg` and `patches/{i}/image`, with ETag = `"hm1-" + sha256(inference_id|route|sorted params|renderer version)[:16]`.
   - The JSON routes with mutable inputs hash those inputs:
     - `screening`: `"sc1-" + sha256(inference_id|lang|card_sha256 or "none"|texts_sha256|schema_version)[:16]`;
@@ -183,7 +183,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - Images use `Cache-Control: private, max-age=3600`; JSON uses `private, no-cache`, so the browser always revalidates.
   - `cells` is gzip-compressed inside the route (`gzip.compress(level 6)`, `Content-Encoding: gzip`, `Vary: Accept-Encoding`) when the client accepts gzip. There is **no** global `GZipMiddleware`, so JPEG tiles pay no CPU and tile p95 is protected.
   - Budget: `WSI_EXPLAIN_CACHE_BYTES` (D-17).
-- **D-13 `attention-summary/1`** (grid values below are CMU-1's, verified 2026-09-29 from its manifest):
+- **D-13: `attention-summary/1`** (grid values below are CMU-1's, verified 2026-09-29 from its manifest):
   ```json
   {"schema_version":"attention-summary/1","inference_id":"inf_…","slide_id":"slide_…","pipeline_version":"1.0.0",
    "patch_count":4524,"grid":{"origin_x":2560,"origin_y":1024,"cell_w":256,"cell_h":256,"cols":164,"rows":118,
@@ -203,18 +203,18 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - The arrays are in manifest-row order, so the index is the `patch_index`.
   - `value` is the attention (or the signed contribution) rounded to 6 significant digits.
   - The gzipped size at 30k is UNVERIFIED and is measured in D-54.
-- **D-15 Overview.**
+- **D-15: Overview.**
   - The thumbnail is read with `read_thumbnail(osr, max_size)` (`tissue_detection.py:287`) under `manager.lease(slide_id)` + `entry.lock`, the same pattern as `tissue_service.py:86-93`, and it is cached (D-10).
   - `variant=heatmap` composites via `compose_overview`, with α = 0.5.
   - A synthetic result gets the watermark `SYNTHETIC TEST FIXTURE`.
   - The first cold read holds the slide lock, so tiles of that slide queue behind it. This is measured in D-54.
-- **D-16 Patch image (fixes F4).**
+- **D-16: Patch image (fixes F4).**
   - The manifest is loaded with `load_patch_manifest(manifest_dir)` and cached per `(extraction_id, slide_version)`.
   - The patch is read with `read_patch(osr, manifest.patch_record(i), manifest.read_config())` (`patch_extraction.py:263-299`, `patch_manifest.py:255-289`) under lease + lock. This replaces the minimal `_get_config_for_patch` (`patch_service.py:278-283`).
   - `size=128` downsizes with LANCZOS.
   - The existing in-memory `/preview/{patch_id}` route (`patches.py:94-125`) is left unchanged.
-- **D-17 Setting.** `explain_cache_bytes: int = 67_108_864` (`WSI_EXPLAIN_CACHE_BYTES`) in the AI block (`config.py:51-68`). There are no other new settings. The user adds it to `.env.example` (deny rule).
-- **D-18 Import guard.** `test_api_process_does_not_import_torch` (`test_analysis_api.py:178-196`) is extended **in 10-01**, the plan that creates every route it calls:
+- **D-17: Setting.** `explain_cache_bytes: int = 67_108_864` (`WSI_EXPLAIN_CACHE_BYTES`) in the AI block (`config.py:51-68`). There are no other new settings. The user adds it to `.env.example` (deny rule).
+- **D-18: Import guard.** `test_api_process_does_not_import_torch` (`test_analysis_api.py:178-196`) is extended **in 10-01**, the plan that creates every route it calls:
   - it seeds a synthetic inference with the D-50 fixture writer (`allow_synthetic_models=True`);
   - it GETs every D-11 route, including `/api/assistant/safety-texts?lang=vi` (D-46) and `/api/about/data` (D-57), and asserts 200 for each;
   - it asserts that none of `torch`, `timm`, `qdrant_client`, `weasyprint` or `transformers` is in `sys.modules`.
@@ -222,7 +222,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   10-02 and 10-03 add no backend route. Phase 14 (14-03) extends the same test and keeps these GETs.
 
 ### D. Screening and model card
-- **D-19 Model-card, confidence and formatter ownership (hard dependency on 07-03; XR-17).** Phase 10 consumes three Phase 7 (07-03) contracts and creates **none** of them.
+- **D-19: Model-card, confidence and formatter ownership (hard dependency on 07-03; XR-17).** Phase 10 consumes three Phase 7 (07-03) contracts and creates **none** of them.
   - `src/ai/wsi_ai/models/model_card.py` (07-CONTEXT D-30):
     - `load_model_card(model_dir) -> dict | None` returns None for a missing card *and* for an invalid one;
     - `validate_model_card(card) -> list[str]`;
@@ -232,7 +232,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - `wsi_ai.inference.results.format_confidence_percent(value, lang)` and its shared case file `src/ai/tests/fixtures/confidence_format_cases.json` (R-44). The backend does not format confidence for Phase 10's JSON (numbers stay numeric, R-44); the file is the oracle for the TS twin `formatPercent` (D-43).
   - **The earlier create-if-absent branch is withdrawn.** 10-01 starts only after 07-03's code tasks have committed these symbols (the code gate in §plan_breakdown). If one is missing when 10-01 starts, 10-01 is blocked and says so; it never writes a stand-in, so 07-03 simply creates them.
   - No other Phase 10 code re-implements any of these helpers.
-- **D-20 `GET /api/models/{model_id}/card` → `model-card-view/1`.** An explicit pydantic projection (`app/schemas/explainability.py::ModelCardView`) that ignores unknown keys. The raw file is never served (07-CONTEXT D-33). Fields:
+- **D-20: `GET /api/models/{model_id}/card` → `model-card-view/1`.** An explicit pydantic projection (`app/schemas/explainability.py::ModelCardView`) that ignores unknown keys. The raw file is never served (07-CONTEXT D-33). Fields:
   - `model_id`, `model_version`, `created_at`, `weights_sha256_prefix` (12 chars), `variant`;
   - `architecture{name, description}`;
   - `encoders[{encoder_id, encoder_version, license, category, note}]`;
@@ -270,7 +270,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - `calibration.method` uses Phase 7's key value `"temperature"` (07 D-29/D-32, 09 D-10). The code never branches on that value (D-22).
   - The card summary carries `calibration_method` (a card fact), never a derived `calibrated` flag (R-30).
   - `scope_text` is never null. The safety texts are packaged data, and a load failure at startup is a startup error.
-- **D-22 Confidence rules** (REPORT-UI §3.2; R-30).
+- **D-22: Confidence rules** (REPORT-UI §3.2; R-30).
   - `(value, calibrated) = model_confidence(result)` is the **only** calibration test. No Phase 10 code reads a `calibrated` key or branches on `calibration.method`'s value.
   - When `calibrated`:
     - `confidence` = `calibrated_class_probabilities`, `raw_probabilities` = `class_probabilities`, `predicted_confidence` = `value`;
@@ -278,7 +278,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - Otherwise `confidence` = raw softmax, tagged uncalibrated, and `raw_probabilities` is null.
   - `band` is always null unless the card has `calibration.confidence_bands: [{label: low|moderate|high, min}]`. Phase 7 cards define none, so there are **no bands in v1**; thresholds are never invented.
   - The wording is "model confidence"; the words severity, stage, risk, certainty and "probability of disease" appear only inside the negated safety texts.
-- **D-23 Sources and precedence** (R-21: one backend source, so the Screening tab, the Insight and the PDF cannot drift).
+- **D-23: Sources and precedence** (R-21: one backend source, so the Screening tab, the Insight and the PDF cannot drift).
   - **Scope text.**
     - The primary source is `tasks.<task_id>.scope[lang]` from the served safety texts, when that key exists (Phase 13 v1, once Phase 14 switches the source). The fallback is v0 `scope_note[lang]` with `{class_list}` = the class display names joined by the language's conjunction ("A and B" / "A và B"; the VI conjunction is UNVERIFIED).
     - `task_id` comes from `result["task_id"]` (`pipeline.py:162`).
@@ -294,7 +294,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - ScreeningService reads texts through `app.state.safety_texts`, the object behind the safety-texts route. When Phase 14 switches that source to v1, both move together.
 
 ### E. Viewer heatmap layer (`WSIViewer.tsx` + `heatmapLayer.ts`)
-- **D-24 New props** (all optional, so existing callers and tests are unchanged):
+- **D-24: New props** (all optional, so existing callers and tests are unchanged):
   ```ts
   heatmap?: { image: CanvasImageSource; grid: HeatmapGrid; opacity: number; caption: string; synthetic?: boolean } | null;
   highlights?: Array<{ rank: number; x: number; y: number; w: number; h: number; focused?: boolean }>;
@@ -302,36 +302,36 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   heatmapTooltip?: (level0: { x: number; y: number }) => string | null;
   ```
   `caption` is required whenever `heatmap` is set, so `tsc` enforces R-19 at the call site. Its text is the safety text `heatmap_caption`.
-- **D-25 Redraw wiring (fixes verified defects).**
+- **D-25: Redraw wiring (fixes verified defects).**
   - The draw function is held in `drawRef.current` and refreshed on every render, so the init effect no longer calls the first-render closure (`WSIViewer.tsx:92-103` captures the `redrawOverlay` of `:301`).
   - Redraw happens synchronously on OSD `update-viewport` (raised after each world draw, `openseadragon.js:11428`) and on `resize` (`:21029`). The `zoom`/`pan` handlers only update the HUD, throttled with rAF.
   - All conversions pass `current = true`: `pixelFromPoint(p, true)` and `getBounds(true)`. The OSD 4.1.1 default is the *target* location (`openseadragon.js:21222-21226`), which today misplaces overlays during animations (`WSIViewer.tsx:320-321`).
-- **D-26 Keyed DOM overlays.**
+- **D-26: Keyed DOM overlays.**
   - `overlaysRef: Map<"tissue", HTMLElement>`.
   - `viewer.clearOverlays()` (`:157`) is removed; the tissue effect removes only its own element.
   - The exit grep covers **production sources only**: `grep -rn clearOverlays src/frontend/src --exclude='*.test.ts' --exclude='*.test.tsx'` must return zero hits. The OSD mock in `WSIViewer.test.tsx` legitimately defines a `clearOverlays` spy, and the behavioural check is `expect(clearOverlaysSpy).not.toHaveBeenCalled()`.
   - The heatmap, patch grid, outlines and ROI are canvas layers.
-- **D-27 Canvas sizing.**
+- **D-27: Canvas sizing.**
   - `ResizeObserver` on the container (falling back to window `resize` in jsdom) sets `canvas.width = round(cssW·dpr)` and the same for height, then `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)`.
   - The canvas is no longer resized every frame (`:310-311`). Each frame calls `clearRect` only.
-- **D-28 Draw order, heatmap draw and HUD caption.**
+- **D-28: Draw order, heatmap draw and HUD caption.**
   - Order: heatmap → Phase 2 patch grid → top-k outlines (rank labels) → ROI (REPORT-UI §2.5).
   - Heatmap: `visible = tiled.viewportToImageRectangle(viewport.getBounds(true))` → `visibleCellRect(grid, visible)` → `{sx, sy, sw, sh}` in cell units, clamped. The destination is `imgToContainer(origin + s·cell)`. Then `imageSmoothingEnabled = false`, `globalAlpha = opacity` and `drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh)`.
   - The heatmap is skipped (with a HUD note) when `getRotation() !== 0`, or when `img.naturalWidth/Height ≠ cols/rows` (with a `console.warn`).
   - A synthetic heatmap shows the HUD badge `data-testid="heatmap-synthetic-watermark"`.
   - **R-19 caption.** Whenever `heatmap` is non-null, the HUD (`wsi-hud`, `WSIViewer.tsx:387`) shows `<span data-testid="heatmap-caption">{heatmap.caption}</span>`. This includes the case where the Screening tab is hidden: panels stay mounted and `enabled` persists (D-33, D-39), so the heatmap can stay on the slide while Processing or AI Analysis is shown.
-- **D-29 Patch-grid culling.**
+- **D-29: Patch-grid culling.**
   - Each frame converts the visible rect to level-0 once and filters the patches by 4 comparisons in level-0 space; only visible rects are converted to screen space.
   - `MAX_RENDER` (`:343`) becomes 4000 drawn rects. Hitting it shows a HUD hint `viewer-grid-dense-hint` ("zoom in to see all patches") instead of silently stopping.
-- **D-30 Hover.**
+- **D-30: Hover.**
   - In navigate mode, `pointermove` is throttled with rAF: pixel → image coordinates → `heatmapTooltip(level0)`.
   - The result renders in `<div class="wsi-viewer__tooltip" data-testid="heatmap-tooltip">` next to the pointer, with no `aria-live`. The gallery and stats are the accessible alternative.
   - The lookup is O(1) through `buildCellLookup`.
   - A tooltip appears only for drawn cells (inside `top_pct`). It shows rank and attention (criterion 1).
-- **D-31 Focus and highlights.**
+- **D-31: Focus and highlights.**
   - When `focusRegion.nonce` changes: `viewport.fitBounds(tiled.imageToViewportRectangle(expandRect(r, 4, slideSize)))`.
   - The focused highlight is drawn with a 3 px accent stroke plus a dashed outer ring; the others use a 1.5 px stroke with a rank label.
-- **D-32 `heatmapLayer.ts`** (pure and unit-tested, with no canvas):
+- **D-32: `heatmapLayer.ts`** (pure and unit-tested, with no canvas):
   - `visibleCellRect(grid, rect) -> {sx, sy, sw, sh} | null`;
   - `cellAt(grid, x, y) -> number | null` (the far edge is exclusive);
   - `cellToLevel0(grid, cell)`;
@@ -341,18 +341,18 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - `formatHover(...)`.
 
 ### F. Right column, Screening tab and state matrix
-- **D-33 Tabs.**
+- **D-33: Tabs.**
   - `src/frontend/src/components/Tabs.tsx` follows the WAI-ARIA tabs pattern (`role=tablist/tab/tabpanel`, `aria-selected`, `aria-controls`, arrow/Home/End keys, roving `tabIndex`).
   - Tab ids: `processing` (ProcessingPanel + MetadataPanel), `analysis` (AnalysisPanel) and `screening`. The default is `processing`, persisted in `localStorage["wsi.rightTab"]` inside try/catch.
   - **All panels stay mounted.** Inactive panels get the `hidden` attribute, so AnalysisPanel polling and selections survive tab switches.
   - Test ids: `right-tab-<id>` and `right-panel-<id>`.
   - `.app__right` changes from 340 px (`global.css:132-138`) to `flex: 0 0 auto; width: 380px; min-width: 380px; max-width: 50vw; resize: horizontal; overflow: auto`, using flexbox (ADR-8). A fixed `flex-basis` would override the inline width that CSS `resize` sets. `screening.spec.ts` asserts that setting an inline `width` changes the rendered width (`getBoundingClientRect`).
   - `viewer.spec.ts:65-71` gains a click on the "AI Analysis" tab before its assertions; no other change.
-- **D-34 Selection lifting.**
+- **D-34: Selection lifting.**
   - `AnalysisPanel` gains an optional `onSelectionChange?: (s: AnalysisSelection) => void`, called from an effect keyed on `[slideId, status, extraction_id, model_id, result?.inference_id, activeInferenceJob?.job_id, loadError]`.
   - Type: `AnalysisSelection {slideId, status, loadError, extraction, model, result, activeInferenceJob, featureCacheReady}`, where `extraction`, `model` and `result` are the values derived at `AnalysisPanel.tsx:78-102`.
   - `App` stores the selection. The Screening tab reuses AnalysisPanel's single polling loop, so nothing is fetched twice.
-- **D-35 ScreeningTab composition** (`src/frontend/src/features/screening/ScreeningTab.tsx`), in order:
+- **D-35: ScreeningTab composition** (`src/frontend/src/features/screening/ScreeningTab.tsx`), in order:
   1. `screening-banner` (`role="note"`, safety text `banner`, always rendered);
   2. `screening-synthetic-banner` (red; first when synthetic);
   3. `ScreeningOutput`, which ends with the result `disclaimer` line (`lang="en"`, since it comes from the artifact);
@@ -364,7 +364,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   9. `assistantSlot?: ReactNode`, rendered inside `data-testid="screening-assistant-slot"` only when given.
 
   Phase 14's `AssistantStatusPanel` (14 D-39) and Phase 15's `AssistantSection` (15 D-11) mount in that slot; there is no separate "AI Insight" tab.
-- **D-36 Honest state matrix.**
+- **D-36: Honest state matrix.**
   - `screeningState.ts::deriveScreeningState({selection, screening, screeningError, summaryError, card, cardError, texts, textsError}) -> ScreeningView`.
   - `ScreeningView = {state, synthetic, heatmap: "shown"|"hidden"|"unavailable", cardStatus: "ok"|"missing"|"invalid"|"loading", reasonKey}`.
   - **Precedence** (the first match wins; a `screeningState.test.ts` case pins the order):
@@ -400,7 +400,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   | LLM offline, index missing, queued LLM job, generation failed | assistant rows | unchanged (independent of `assistantSlot`) | unchanged | the Insight/Q&A/PDF columns belong to Phase 15 UI-04 |
 
   For `nocard.tif` and `badcard.tif`, the spec selects that slide's model in the AI Analysis tab before opening Screening.
-- **D-37 Content rules.**
+- **D-37: Content rules.**
   - The wording is "Model-predicted subtype", never "diagnosis", "detected" or "disease" (P9).
   - The class list is always shown once a model is known, from `ModelInfo.class_names` or the screening response. The scope uses `scope_text`, or `scope_note` before an inference exists (D-23).
   - The confidence label is the safety text `confidence_label` ("Model confidence (not severity or stage)"). Bars reuse `.analysis-probs`. The tag follows D-22, and raw softmax values go in `<details>` when calibrated. No `%` is rendered without an inference.
@@ -415,7 +415,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
       - It also holds the escaped exact pipeline `DISCLAIMER` (`pipeline.py:55-58`, "…Not a clinical diagnosis; attention values are not validated explanations.").
       - `test_safety_texts_v0.py::test_allowed_data_terms_include_pipeline_disclaimer` reads the constant from `pipeline.py` via `ast` (torch-free) and asserts equality.
       - The fixtures use a Phase-7-shaped card with 07 D-30 wording: the scope statement, the dataset text and the limitations list.
-- **D-38 ModelCard.**
+- **D-38: ModelCard.**
   - It renders the D-20 fields:
     - the SHA prefix only; a test asserts that no 64-hex string appears;
     - the honesty badge with a one-line meaning;
@@ -427,7 +427,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - `task.scope_statement[lang]` is shown only here, labelled "Model card statement". It is never the Screening scope (D-23).
   - Everything is rendered from the card; the protocol wording is never hard-coded.
   - Evaluated test metrics (Phase 16) are rendered generically: every numeric entry with a `ci95`.
-- **D-39 HeatmapControls.**
+- **D-39: HeatmapControls.**
   - Controls:
     - toggle `heatmap-toggle` (`role="switch"`, default **off**);
     - layer select (`attention` plus `contribution:<cls>` only when `has_class_contribution`);
@@ -442,7 +442,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - It resets `enabled` and `layer` when the inference changes.
     - `enabled` persists across tab switches; the viewer HUD caption (D-28) covers the hidden-tab case.
     - It decodes the PNG (`img.decode()`) and loads cells only while enabled.
-- **D-40 TopPatchGallery and OverviewThumbs.**
+- **D-40: TopPatchGallery and OverviewThumbs.**
   - Gallery:
     - 8 tiles in a 2×4 grid, `<img loading="lazy">` from D-16 with `size=128` and alt "Patch rank {r} of {N}";
     - each tile shows rank, `rank_pct` and level-0 coordinates, and has a "Show in viewer" button that sets `focusRegion`;
@@ -452,7 +452,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - OverviewThumbs: `overview.jpg`, variants original and heatmap, `max_size=512`. Directly under the heatmap variant is `<p data-testid="overview-heatmap-caption">` with the safety text `heatmap_caption` (R-19).
 
 ### G. i18n and safety texts v0
-- **D-41 Files and API.** `src/frontend/src/i18n/`:
+- **D-41: Files and API.** `src/frontend/src/i18n/`:
   - `en.ts` (`export const en = {...} as const; export type MessageKey = keyof typeof en`);
   - `vi.ts` (`export const vi = {...} satisfies Record<MessageKey, string>`, so a missing or extra key fails `tsc`);
   - `I18nProvider.tsx` (`useT(): (key: MessageKey, vars?: Record<string, string | number>) => string` with `{name}` interpolation, and `useLang(): [Lang, (l: Lang) => void]`);
@@ -462,11 +462,11 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - The language is persisted in `localStorage["wsi.lang"]`, default `en`. An effect sets `document.documentElement.lang`, replacing the static `lang="en"` of `index.html:2` at runtime.
   - Keys are flat and dotted, with namespaces `app.*`, `tabs.*`, `lang.*`, `viewer.*`, `processing.*`, `slides.*`, `metadata.*`, `status.*`, `analysis.*`, `screening.*`, `heatmap.*`, `gallery.*`, `modelcard.*`, `about.*` and `error.<code>`. Phase 14 adds `assistant.status.*`; Phase 15 adds `assistant.*`, `evidence.*`, `qa.*` and `report.ui.*`.
   - 10-02 creates the core and the keys of the new components. 10-03 adds the keys of the existing components (D-42).
-- **D-42 Migration** (10-03).
+- **D-42: Migration** (10-03).
   - Every visible string in App, StatusBar, SlideBrowser, MetadataPanel, ProcessingPanel, AnalysisPanel and the WSIViewer HUD goes through `t()`. The new components use `t()` from 10-02 on.
   - The EN values are byte-identical to today's strings, so the 16 existing vitest tests and the `viewer.spec.ts` assertions keep passing.
   - Strings added later by Phases 8 and 9 follow the same rule (DEV_GUIDE).
-- **D-43 `format.ts`** (one confidence display contract, R-44; XR-11).
+- **D-43: `format.ts`** (one confidence display contract, R-44; XR-11).
   - `formatPercent(v, lang, digits = 1)` stays `Intl`-based: `new Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US", {style: "percent", minimumFractionDigits: digits, maximumFractionDigits: digits}).format(Number(v.toFixed(digits + 2)))`.
   - **Semantics, identical to Phase 7's `wsi_ai.inference.results.format_confidence_percent` (07 D-37, 07-03):** take the exact binary value of the IEEE-754 double (the number parsed from JSON), multiply by 100 exactly, and round to 0.1 half-up (Python: `Decimal(value) * 100` quantised to `0.1` with `ROUND_HALF_UP`; never `Decimal(str(value))`, never float `value * 100`). EN renders `87.4%` and VI `87,4%`, always one decimal, with no space or NBSP before `%`, and `-0` renders `0.0%`. The domain is finite probabilities in [0, 1]: anything else throws `RangeError`, mirroring the Python `ValueError`. Confidence always uses `digits = 1`, the only value the fixture covers.
   - **Why the `toFixed` pre-quantisation.** `Number.prototype.toFixed` rounds the exact binary value and, on an exact tie, picks the larger candidate (ECMA-262), which equals `ROUND_HALF_UP` for v ≥ 0; it also maps `-0` to `"0.000"`. ICU instead rounds the *shortest round-trip* decimal of the double, so a bare `Intl` call breaks the contract. Measured 2026-09-29 (Node 24.18, ICU 78.3): bare `Intl` gives 0.6785 → `67.9%`, 0.8755 → `87.6%`, 0.1235 → `12.4%` and -0 → `-0.0%`, where the exact-binary rule gives `67.8%`, `87.5%`, `12.3%` and `0.0%`. Phase 7 found the same result independently (07 D-37 "measured conflict") and put trap rows in the fixture. With the pre-quantisation, `Intl` only renders the separator and sign (its own `halfExpand` is a no-op on a 3-decimal value). All 13 rows of the 07 D-37 table, including the traps 0.0015, 0.6785, 0.8755 and -0.0, pass in EN and VI. A scratch comparison of 50,014 further values (10,000 computed 0.1 % ties, 20,000 float32-derived and 20,000 random doubles) gave 0 mismatches. R-44's remark that the exact-binary rule "equals ICU `halfExpand`" therefore holds only after this pre-quantisation.
@@ -476,7 +476,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - `formatPercent matches the shared confidence fixture`: reads `src/ai/tests/fixtures/confidence_format_cases.json` (schema `confidence-format-cases/1.0`; Phase 7 07-03 owns it together with the Python formatter) with `node:fs`, resolved from the repo root, never copied into `src/frontend`, and asserts every case in EN and VI. The file must contain at least 0.874, 0, 1, 0.8745, 0.9995, 0.00049 and 0.05 (R-44), plus the ICU trap rows 0.0015, 0.6785, 0.8755 and -0.0 (07 D-37). A missing file fails the test instead of skipping it.
     - `formatPercent does not use raw Intl rounding`: 0.6785 → `67.8%`/`67,8%` and 0.1235 → `12.3%`/`12,3%` (bare `Intl` gives 67.9 %/12.4 %). This guards the pre-quantisation even if a fixture row is removed.
     - `formatPercent rejects non-finite and out-of-range values` (`NaN`, `Infinity`, -0.01, 1.01 → `RangeError`).
-- **D-44 VI review markers.**
+- **D-44: VI review markers.**
   - `review.ts` exports `VI_REVIEW = {status: "UNVERIFIED", reviewer: null, reviewed_at: null, en_sha256: null}`. Phase 15 UI-05 replaces it with a hash-bound record.
   - When `lang === "vi"` and the status is not `REVIEWED`, `LanguageReviewNotice` (`lang-review-notice`) is shown under the header.
   - `<UnverifiedMark/>` (`unverified-marker`, text "UNVERIFIED", with a title) follows every backend safety text listed in `unverified_keys` and every VI class name with `class_display_unverified`.
@@ -485,7 +485,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - no empty values;
     - all values NFC;
     - no VI value identical to EN outside the allowlist `{LUAD, LUSC, ABMIL, ID, PNG, EN, VI, …}`.
-- **D-45 Safety texts v0** (`src/ai/wsi_ai/generation/texts/safety_texts.v0.yaml` + `src/ai/wsi_ai/generation/safety_texts.py`; `generation/__init__.py` stays import-light). **Created in 10-01**, because ScreeningService (D-23) and the import guard (D-18) need them.
+- **D-45: Safety texts v0** (`src/ai/wsi_ai/generation/texts/safety_texts.v0.yaml` + `src/ai/wsi_ai/generation/safety_texts.py`; `generation/__init__.py` stays import-light). **Created in 10-01**, because ScreeningService (D-23) and the import guard (D-18) need them.
   - Schema `safety-texts/0`, `texts_version: "texts-0.1.0"`, `review: {vi: UNVERIFIED, reviewer: null, reviewed_at: null}`, `texts.<key>.{en, vi}`, `allowed_negations.{en, vi}: [str]`, `allowed_data_terms.{en, vi}: [regex]` (D-37).
   - Loader: `load_safety_texts(version: str = "v0") -> SafetyTexts` with `.get(key, lang, **vars)` (strict: a missing variable raises), `.as_dict(lang)`, `.keys()`, `.version`, `.sha256` (16 hex of the file bytes), `.review_status(lang)` and `.unverified_keys(lang)`. These are Phase 13 D-42's method names; Phase 14 calls `load_safety_texts("v1")`.
   - **Key names use Phase 13's v1 dotted spelling**, so v0 → v1 needs no key rename.
@@ -511,7 +511,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     | `synthetic_watermark` | "SYNTHETIC TEST FIXTURE — outputs are meaningless." |
 
     Every VI value is drafted by the executor and marked UNVERIFIED (Q-F). The REPORT-UI VI drafts are reused where they exist. Every fixed text must pass the D-37 authored-text check once its `allowed_negations` are removed.
-- **D-46 Endpoint.** `GET /api/assistant/safety-texts?lang=en|vi`.
+- **D-46: Endpoint.** `GET /api/assistant/safety-texts?lang=en|vi`.
   - Backend (10-01): new `src/backend/app/api/routes/assistant.py` and `src/backend/app/schemas/assistant.py::SafetyTextsResponse` (`extra="forbid"`). Phase 14 (14-02) *extends* both files; its file list changes from "create" to "create or extend".
   - Response: `{schema_version: "safety-texts/0", version: "texts-0.1.0", sha256, lang, texts: {key: str}, unverified_keys: [str], review: {status, reviewer, reviewed_at}}`, with `Cache-Control: private, no-cache` and an ETag (D-12).
   - The texts are loaded once at startup into `app.state.safety_texts`, shared with ScreeningService (D-23).
@@ -520,7 +520,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - Phase 15 reuses this hook rather than creating `features/assistant/useSafetyTexts.ts`, reconciled through its D-01 seam.
 
 ### H. Attention sanity checks (XAI-06; EVALUATION §3.9)
-- **D-47 Placement** (one implementation).
+- **D-47: Placement** (one implementation).
   - `src/ai/wsi_ai/evaluation/attention_checks.py` (torch-free numerics):
     - `spearman(a, b) -> tuple[float | None, str | None]` (None + reason when an input is constant). It reuses a rank correlation from `wsi_ai.evaluation.stats` if 05-04 exposes one; otherwise it is a local average-rank Pearson (no scipy);
     - `summarize_randomization(per_slide) -> dict`;
@@ -531,7 +531,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - `attention_for_bag(model, bag, chunk)`;
     - `deletion_probe(model, bag, attention, target_index, qs = (1, 5, 10, 20), n_random = 20, seed = 1337) -> DeletionRecord`.
   - **The library is split-agnostic and holds no lock** (R-49). It takes models, bags and arrays, never slide lists or label CSVs, and imports no test-lock API. The only split guard lives in the CLI (D-48). Phase 16 computes held-out attention by calling these functions under its **own** frozen evaluation subject and access count (16 D-22..D-26). The cascade stage names and `summarize_deletion` (B, `patient_key` clusters) are the contract Phase 16 consumes; where Phase 16 needs a missing semantic, it extends this module (16-02), never a copy.
-- **D-48 CLI `experiments/attention_checks.py`.**
+- **D-48: CLI `experiments/attention_checks.py`.**
   - Flags: `--models-dir DIR --model-id ID`, `--processed-dir DIR`, `--inference-id inf_…` (repeatable) or `--inference-list FILE`, `--checks randomization,deletion,stability`, `--fold-checkpoint DIR` (repeatable; Phase 7 `cv/fold_{k}_rep_{r}/checkpoint/…`), `--label-csv PATH`, `--split dev`, `--device cpu|cuda` (default cpu), `--gpu-lease on|off` (default on), `--allow-synthetic`, `--out-root DIR`.
   - **Paths (R-25).**
     - Defaults come from `wsi_ai.runtime.paths`: `WSI_*` directories and `experiments_runs_dir()` for `--out-root`.
@@ -548,7 +548,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
       - a dev run whose inference list contains a slide whose patient is `split == "test"` in the label CSV also exits 4, fail-closed, before any bag is loaded and without writing a run directory;
       - the CLI imports and calls **no** Phase 5 test-lock or grant API, so it can never create, extend or count a held-out access. No phase runs it on the test split; Phase 16 uses the D-47 library instead.
   - Exit codes follow the R-41 / 07 D-05 table: 2 config, 3 integrity, 4 test access refused, 5 `gpu_busy` (lease held elsewhere under `--device cuda`), 6 missing or misaligned features (the Phase 5 compatibility check).
-- **D-49 Output.**
+- **D-49: Output.**
   - Location: `experiments/runs/<UTC-stamp>_attention-checks_<sha8>/{attention_checks.json, run_manifest.json}` (Phase 5 writer).
   - Schema `attention-checks/1`: `{honesty_level, model_id, n_slides, split, split_check: "label_csv|not_performed", randomization: {cascade: [{stage, median_rho, iqr, per_slide}], differs_heuristic: median_rho < 0.5}, deletion: {qs, n_random, per_q: [{q, mean_drop_top, mean_drop_random, mean_diff, ci95, ci_method, B}]}, stability: {models, pairwise_median_rho, per_slide}, caveat}`.
   - `per_slide` entries are keyed by `patient_key` (`wsi_ai.tasks.labels.patient_key`, R-27) and `inference_id`. They never contain a TCGA barcode, a GDC UUID or a slide file name. A CLI test runs `scan_public_payload` over the JSON (R-28).
@@ -556,7 +556,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - The drop is measured in the predicted class's raw softmax probability.
 
 ### I. Fixtures, E2E and performance
-- **D-50 Synthetic fixture.** `src/ai/wsi_ai/inference/synthetic_fixture.py::write_synthetic_inference(*, slide_path, data_dir, processed_dir, models_dir, output_size = 128, stride = None, model_id = "synthetic_fixture_abmil", class_names = ("LUAD", "LUSC"), task_id = "synthetic_fixture_task", peak_cell = None, with_class_contribution = True, calibrated = False, card: Literal["valid", "missing", "invalid"] = "valid", write_attention = True, seed = 1337) -> SyntheticInferenceFixture(slide_id, extraction_id, model_id, inference_id, patch_count, peak_patch_index, low_patch_index, grid)`. Torch-free. It writes:
+- **D-50: Synthetic fixture.** `src/ai/wsi_ai/inference/synthetic_fixture.py::write_synthetic_inference(*, slide_path, data_dir, processed_dir, models_dir, output_size = 128, stride = None, model_id = "synthetic_fixture_abmil", class_names = ("LUAD", "LUSC"), task_id = "synthetic_fixture_task", peak_cell = None, with_class_contribution = True, calibrated = False, card: Literal["valid", "missing", "invalid"] = "valid", write_attention = True, seed = 1337) -> SyntheticInferenceFixture(slide_id, extraction_id, model_id, inference_id, patch_count, peak_patch_index, low_patch_index, grid)`. Torch-free. It writes:
   - the manifest, following the `conftest.py:48-90` pattern;
   - `checkpoint.json` (format 1.1, 05-02) plus a placeholder `model_weights.pt` (`read_contract` never reads weights, `checkpoint.py:220-232`), provenance `synthetic_test_fixture`;
   - the card:
@@ -567,7 +567,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - `attention.h5` with a Gaussian peak (σ = 1.5 cells, floor 1e-4, sum 1), and optionally `class_contribution`/`logits` with rows summing to logits.
 
   `write_synthetic_inference_for_manifest(manifest_dir, …)` reuses an existing manifest (CMU-1 benchmark). The ai tests' `build_manifest` switches to this helper only if that is trivial; otherwise it is left alone.
-- **D-51 Seed CLI** `src/backend/scripts/seed_e2e_fixture.py`.
+- **D-51: Seed CLI** `src/backend/scripts/seed_e2e_fixture.py`.
   - Invocation: `--data-dir D --processed-dir P --models-dir M --out FIXTURE_JSON`, or the shorthand `--root DIR`, which maps to `DIR/raw`, `DIR/processed`, `DIR/models` and `DIR/fixture.json`. Phase 15 D-64 uses `--root` and extends this seeder; there is one implementation. Relative paths resolve against `repo_root()` (R-25).
   - It creates these slides with `make_synthetic_wsi.py`:
 
@@ -584,7 +584,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
   - It writes the fixture JSON `{slides: {name: {slide_id, extraction_id, inference_id, model_id, peak_patch_index, low_patch_index, patch_count}}}`.
   - **Accepted Phase 15 extension (15 D-05h).** 15-03 adds `--only NAME` (repeatable; seeds only the named slides) and a top-level `processed_dir` field in the fixture JSON. Phase 10's specs read only `slides.*`, so both additions are backward compatible; there is still one seeder.
   - If the extraction config rejects output 32 or stride 23, the executor picks the nearest accepted values, ≥ 30k patches with overlap, and records them.
-- **D-52 Playwright harness** (10-03).
+- **D-52: Playwright harness** (10-03).
   - Before 10-03, the pre-existing single-project config applies (`playwright.config.ts`: one `baseURL` 4173, no projects). 10-02 therefore runs `npx playwright test` without `--project`.
   - `vite.config.ts:13,22` targets become `process.env.WSI_API_PROXY_TARGET ?? "http://localhost:8000"`.
   - `global.setup.ts` keeps backend A on :8000 with preview on :4173, unchanged. It adds backend B on :8001 with a second `vite preview` on :4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`). Backend B has:
@@ -593,7 +593,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - the D-51 seed data.
   - It sets `process.env.WSI_E2E_FIXTURE_JSON` for the specs. That the variable propagates to workers is UNVERIFIED; the fallback is a fixed path under `test-results/`.
   - `playwright.config.ts` defines the projects `clean` (baseURL 4173, `viewer.spec.ts`, `screening-clean.spec.ts`) and `seeded` (baseURL 4174, `screening.spec.ts`, `heatmap-perf.spec.ts`), with `workers: 1`. `--project` flags are valid only from this task on.
-- **D-53 Frame-time metric** (XAI-03; success criterion 2 measures real per-frame main-thread work).
+- **D-53: Frame-time metric** (XAI-03; success criterion 2 measures real per-frame main-thread work).
   - When `window.__WSI_PERF__` exists (installed by `page.addInitScript`), `WSIViewer` records these per OSD frame:
     - **`frame_main_ms`**, the gated value, runs from `t0` to `t1`:
       - `t0` is taken by a perf-mode-only wrapper around `viewer.viewport.update`, installed on `open`. OSD's `updateOnce` calls `viewport.update()` first, before `world.update()` and before raising `viewport-change` (`openseadragon.js:11325-11339`);
@@ -609,7 +609,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - The executor may retry with GPU-enabled Chromium flags (UNVERIFIED on this machine) and asks the user before any change to the criterion.
   - Informational: rAF-interval p95 and long-animation-frame counts. rAF deltas are always ≈ 16.7 ms at 60 Hz, so they are not a gate.
   - The spec writes `test-results/heatmap-perf.json`. The executor copies it to `experiments/benchmarks/heatmap_frame_time.json` with a hardware snapshot and `honesty_level: "SYNTHETIC-TESTED"`.
-- **D-54 Tile-latency gate.** `experiments/benchmarks/heatmap_overhead.py`:
+- **D-54: Tile-latency gate.** `experiments/benchmarks/heatmap_overhead.py`:
   - flags `--data-dir` (default `paths.data_root()`, R-42), `--manifest data/processed/slide_f1b85e66658ec8c9/ext_8517d0cebf0b6e74`, `--tiles 100`, `--output experiments/benchmarks/heatmap_overhead.json`. Relative paths resolve against `repo_root()`, never the CWD (R-25);
   - reuses `sample_tiles` from `viewer_responsiveness.py:30`, running in-process with TestClient as Phase 3 did;
   - seeds synthetic attention over a copy of the CMU-1 manifest, plus the `dense` fixture;
@@ -625,7 +625,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - the SUMMARY then states "tile p95 ratio met; absolute comparison with 11.4 ms not comparable on this run". It never states "unchanged vs 11.4 ms".
 
 ### J. Real verification, docs and ADRs
-- **D-55 Real verification (R).**
+- **D-55: Real verification (R).**
   - `src/backend/tests/test_phase10_real_heatmap.py` is skipped (with a reason) unless the configured `data/` holds a registered `trained_on_labeled_data` model and one completed real inference **on a development-split slide**.
     - The slide qualifies if its patient is `split == "dev"` in the label CSV (looked up in memory, R-27) or if it is the Phase 7 D-04 app-verification slide.
     - Test-split inferences are never used. If only those exist, the test skips.
@@ -647,7 +647,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
 
     Screenshots are cropped to the viewer and the right panel: no slide list, no file names. Phase 7 treats `TCGA-` in the UI as a defect. Each screenshot is checked for barcodes before commit.
   - After Phase 9, repeat on V4 with a `contribution:*` layer and record the result as an addendum to 10-VERIFICATION.
-- **D-56 Docs and ADRs.**
+- **D-56: Docs and ADRs.**
   - Update `docs/ARCHITECTURE.md`: API table (including safety texts and About data), `wsi_ai.visualization`, `wsi_ai.generation` (texts only), frontend `i18n/`, `screening/`, tabs.
   - Update `docs/DEV_GUIDE.md`: `WSI_EXPLAIN_CACHE_BYTES`, the two-backend Playwright setup, the seed script, i18n rules, UNVERIFIED VI, the heatmap-caption rule.
   - Update `docs/TODO.md`, and `AGENTS.md` (test counts, repo map).
@@ -655,7 +655,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - (a) "Server-rendered 1 px/cell heatmap PNG drawn into the overlay canvas; keyed DOM overlays; update-viewport/current=true redraw";
     - (b) "Backend-owned safety texts v0 + in-house typed i18n; scope text from the safety texts, not the card; VI UNVERIFIED until reviewed";
     - (c) "Attention sanity-check protocol and 'association, not localisation' wording on every heatmap surface; no confidence bands without card thresholds".
-- **D-57 About data (R-39).**
+- **D-57: About data (R-39).**
   - `GET /api/about/data` (served by the `screening` router; `AboutDataResponse` in `schemas/explainability.py`, `extra="forbid"`) → `{schema_version: "about-data/1", acknowledgement, gdc_citation}`.
     - The values are `TCGA_ACKNOWLEDGEMENT` and `GDC_CITATION`, imported from `wsi_ai.datasets.tcga_nsclc` (Phase 6 06-01, stdlib-only, 06 D-51). They are never copied.
     - `Cache-Control: private, no-cache`.
@@ -665,7 +665,7 @@ Phases 13, 14, 15 and 16 consume the outputs of this phase.
     - `AboutData.test.tsx` renders the fetched strings;
     - a production-source grep `grep -rnE "cancer.gov/tcga|NEJMp1607591" src/frontend/src --exclude='*.test.ts' --exclude='*.test.tsx'` returns 0, so there is no hard-coded copy.
   - Phase 15's PDF renders the same constants (R-39).
-- **D-58 Test isolation, privacy scanning and CLI paths** (R-40, R-28, R-25).
+- **D-58: Test isolation, privacy scanning and CLI paths** (R-40, R-28, R-25).
   - **Settings.** Every Phase 10 backend test builds `Settings` through an isolated builder: `conftest.py::settings`, `test_analysis_api.py::ai_settings`, or Phase 14's shared R-40 builder once it exists.
     - **Every** data directory is in tmp: data, processed, models, encoders (tmp, never `REAL_WEIGHTS`, because Phase 10 tests need no weights) and jobs. Phase 14's assistant/audit/indexes/knowledge directories are added once they exist.
     - The only exception is D-55.
