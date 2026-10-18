@@ -628,3 +628,109 @@ def test_run_cv_unit_training_config_unchanged(tmp_path):
     assert config["restore_best"] is True
     assert config["lr_scheduler"]["type"] == "reduce_on_plateau"
     assert config["early_stopping_patience"] == 3
+
+
+# --------------------------------------------------------------------------- #
+# 09-11: default-closed test-id guard (07-REVIEW WR-02) and training.ablation in refit contracts (DR-06)
+# --------------------------------------------------------------------------- #
+ABLATION_BLOCK = {"variant": "V4", "fusion": "concat_channel_attention", "branches": ["cnn", "transformer"]}
+
+
+def test_locked_guard_refuses_empty_test_ids(tmp_path, monkeypatch):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    ctx = _cv_ctx(task, ds, processed, test_ids=frozenset(), test_policy="locked")
+    calls = _no_training(monkeypatch)
+    spec = _spec(ids, tmp_path)
+    with pytest.raises(ValueError, match="test_ids"):
+        run_cv_unit(spec, ctx)
+    assert calls == [] and not spec.unit_dir.exists()  # refused before any training or write
+
+
+def test_unknown_test_policy_refused(tmp_path, monkeypatch):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    ctx = _cv_ctx(task, ds, processed, test_policy="lock")
+    calls = _no_training(monkeypatch)
+    with pytest.raises(ValueError, match="test_policy"):
+        run_cv_unit(_spec(ids, tmp_path), ctx)
+    assert calls == []
+
+
+@pytest.mark.parametrize("failure", [OSError("unreadable"), ValueError("corrupt lock")])
+def test_guard_unreadable_lock_reports_minus_one(tmp_path, monkeypatch, failure):
+    from wsi_ai.evaluation.test_lock import TestAccessRefused, TestLock
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+
+    def unreadable(self):
+        raise failure
+
+    monkeypatch.setattr(TestLock, "access_count", unreadable)
+    ctx = _cv_ctx(task, ds, processed, test_ids=frozenset({ids[0]}), test_policy="locked")
+    calls = _no_training(monkeypatch)
+    with pytest.raises(TestAccessRefused) as exc:
+        run_cv_unit(_spec(ids, tmp_path), ctx)  # ids[0] is a training id
+    assert exc.value.access_count == -1 and exc.value.reason_code == "test_id_in_training_sets"
+    assert calls == []
+
+
+def test_refit_refuses_an_unguarded_locked_context(tmp_path, monkeypatch):
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    ctx = _cv_ctx(task, ds, processed, test_ids=frozenset())
+    calls = _no_training(monkeypatch)
+    with pytest.raises(ValueError, match="test_ids"):
+        run_refit(
+            ctx, _refit_split(ids), model_id="refit_v0", learning_rate=1e-3, calibration=REFIT_CALIBRATION,
+            out_dir=tmp_path / "x", training_cv=REFIT_TRAINING_CV, **_refit_rule_kwargs(),
+        )
+    assert calls == [] and not (tmp_path / "x").exists()
+
+
+def _refit(tmp_path, monkeypatch, cfg_extra):
+    from wsi_ai.training.runner import run_refit
+
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    cfg = {"cv_provenance": dict(PROVENANCE), "config_sha256": SHA_A, "variant": "V0", **cfg_extra}
+    ctx = _cv_ctx(task, ds, processed, cfg=cfg)
+    spy = _Spy(runner.run_training)
+    monkeypatch.setattr(runner, "run_training", spy)
+    output = run_refit(
+        ctx, _refit_split(ids), model_id="refit_v0", learning_rate=2e-3, seed=1337, calibration=REFIT_CALIBRATION,
+        out_dir=tmp_path / "refit_run", training_cv=REFIT_TRAINING_CV, log=lambda s: None, **_refit_rule_kwargs(),
+    )
+    return ctx, spy.calls[0], output
+
+
+def test_refit_contract_carries_training_ablation(tmp_path, monkeypatch):
+    from wsi_ai.models.checkpoint import read_contract
+
+    block = json.loads(json.dumps(ABLATION_BLOCK))
+    ctx, call, output = _refit(tmp_path, monkeypatch, {"ablation": block})
+    contract = read_contract(output.checkpoint_dir)
+    assert contract.training["ablation"] == ABLATION_BLOCK
+    assert call["training_meta"]["ablation"] == ABLATION_BLOCK
+    assert call["training_meta"]["ablation"] is not ctx.cfg["ablation"]  # a deep copy, not the context's object
+    assert set(call["training_meta"]) == {"cv", "refit", "ablation"}
+
+
+def test_refit_without_ablation_unchanged(tmp_path, monkeypatch):
+    from wsi_ai.models.checkpoint import read_contract
+
+    _, call, output = _refit(tmp_path, monkeypatch, {})
+    contract = read_contract(output.checkpoint_dir)
+    assert "ablation" not in contract.training and set(call["training_meta"]) == {"cv", "refit"}
+    assert {"dataset", "selection_metric", "best_epoch", "best_value", "stopped_early", "config",
+            "class_weights", "val_metrics", "cv", "refit"} <= set(contract.training)
+    assert contract.training["cv"] == REFIT_TRAINING_CV
+
+
+def test_cv_unit_ablation_is_a_copy(tmp_path, monkeypatch):
+    task, ds, processed, ids = _two_site_world(tmp_path)
+    cfg = {"cv_provenance": dict(PROVENANCE), "config_sha256": SHA_A, "variant": "V0", "ablation": dict(ABLATION_BLOCK)}
+    ctx = _cv_ctx(task, ds, processed, cfg=cfg)
+    spy = _Spy(runner.run_training)
+    monkeypatch.setattr(runner, "run_training", spy)
+    run_cv_unit(_spec(ids, tmp_path), ctx)
+    meta = spy.calls[0]["training_meta"]
+    assert meta["ablation"] == ABLATION_BLOCK and meta["ablation"] is not ctx.cfg["ablation"]
