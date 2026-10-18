@@ -1,4 +1,4 @@
-"""API-safe import guard: the seven modules stay light (D-01)."""
+"""API-safe import guard: the eight modules stay light (D-01)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ API_SAFE_MODULES = [
     "wsi_ai.knowledge.ids",
     "wsi_ai.knowledge.registry",
     "wsi_ai.knowledge.glossary",
+    "wsi_ai.knowledge.payload",
 ]
 
 FORBIDDEN = ("torch", "numpy", "httpx", "qdrant_client", "networkx", "bs4", "lxml", "pypdf")
@@ -45,4 +46,4 @@ def test_api_safe_modules_light(module: str) -> None:
 
 
 def test_api_safe_module_list_length():
-    assert len(API_SAFE_MODULES) == 7
+    assert len(API_SAFE_MODULES) == 8
