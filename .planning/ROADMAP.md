@@ -463,7 +463,7 @@ Plans:
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 6/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
+**Plans**: 7/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
@@ -473,7 +473,7 @@ Plans:
 - [x] 11-06-PLAN.md [2] — layer-2 dosage drop (EN/VI) and instruction-like quarantine rules
 - [x] 11-04-PLAN.md [3] — `sources/1.0` registry models, V1–V15 rules, lock file, review records, fixture policy (R-32)
 - [x] 11-08-PLAN.md [3] — PyPI legitimacy check, then install the approved `rag-build` extra
-- [ ] 11-05-PLAN.md [4] — tree guards G1–G4, glossary model, `sources validate|list`, import guard
+- [x] 11-05-PLAN.md [4] — tree guards G1–G4, glossary model, `sources validate|list`, import guard
 - [ ] 11-07-PLAN.md [4] — embedders: digest-pinned bge-m3 (ADR-30) + fake embedder
 - [ ] 11-10-PLAN.md [4] — fetchers (http, efetch, NCI glossary API), XXE-safe JATS, `unexpected_content` bot-page refusal
 - [ ] 11-12-PLAN.md [4] — `NormalizedDoc` model, section rules, markdown + glossary-JSON normalisers
@@ -736,7 +736,7 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
-| 11. Knowledge base, corpus & KG | v1.0 | 6/32 | In Progress | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 7/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |

@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-08-PLAN.md
-last_updated: "2026-10-18T17:12:10.507Z"
+stopped_at: Completed 11-05-PLAN.md
+last_updated: "2026-10-18T17:27:39.528Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: b6883a08a9ef6b0cdc2fc7cc7b8f620403e4efe0
+state_head: cbfb7f4d64579ce10ef870c2444525019041aa5c
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 49
+  completed_plans: 50
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 7 of 32
+Plan: 8 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -105,6 +105,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P06 | 10 min | 2 tasks | 3 files |
 | Phase 11 P04 | 14 min | 3 tasks | 9 files |
 | Phase 11-knowledge-base-corpus-kg P08 | 17 min | 2 tasks | 1 files |
+| Phase 11 P11-05 | 13 min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -200,6 +201,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-04: SourceEntry.repo_file added as D-10 completion (first-party file path, non-null iff first-party)
 - [Phase 11]: 11-04: D-12 completions — efetch needs pmcid; review.record must be reviews/<id>.md; pin.method equals acquisition; lock schema failures are lock_invalid; missing lock means no pins; V12 runs only when V1 is clean
 - [Phase 11]: 11-04: citation templates require a strftime spec on {retrieved_at}; Registry.get returns None, snapshot_entry raises RegistryError(pin_missing) for unpinned sources
+- [Phase 11]: 11-05: errors.run_cli merges payload_extra so validate failures print structured issues with exit 2
+- [Phase 11]: 11-05: G4 flags only existing firstparty files; KG hook reports not_available without the kg module
 
 ### Pending Todos
 
@@ -238,9 +241,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-08-PLAN.md
+**Stopped at:** Completed 11-05-PLAN.md
 
-Last session: 2026-10-18T17:12:10.178Z
+Last session: 2026-10-18T17:27:39.344Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
