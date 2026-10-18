@@ -17,6 +17,7 @@ stdlib, pydantic and the Phase 11 foundation only.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from datetime import datetime
 from fractions import Fraction
@@ -135,45 +136,278 @@ def _run_text(doc: NormalizedDoc, start: int, end: int) -> str:
     return doc.full_text[doc.blocks[start].char_start : doc.blocks[end - 1].char_end]
 
 
-def _span_kwargs(
+#: Terminal-punctuation runs that may end a sentence (D-26 rule 4).
+_SENT_END_RE = re.compile(r"[.!?…]+")
+#: Non-whitespace runs, used to cut hard splits at word boundaries.
+_WORD_RE = re.compile(r"\S+")
+
+
+def _split_sentences(text: str) -> list[tuple[int, int]]:
+    """Partition *text* into exact contiguous sentence spans (D-26 rule 4).
+
+    A boundary needs terminal punctuation followed by whitespace or the end
+    of the string.  The abbreviation guard (``ABBREVIATIONS``, one- or
+    two-token, case-sensitive) and the decimal guard (digit ``.`` digit) keep
+    mid-sentence punctuation inside its sentence.
+    """
+    boundaries = [0]
+    for match in _SENT_END_RE.finditer(text):
+        start, end = match.span()
+        if (
+            match.group() == "."
+            and start > 0
+            and end < len(text)
+            and text[start - 1].isdigit()
+            and text[end].isdigit()
+        ):
+            continue
+        tokens = text[:end].split()
+        if tokens and (
+            tokens[-1] in ABBREVIATIONS
+            or (len(tokens) >= 2 and tokens[-2] + " " + tokens[-1] in ABBREVIATIONS)
+        ):
+            continue
+        if end < len(text) and not text[end].isspace():
+            continue
+        pos = end
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos > boundaries[-1]:
+            boundaries.append(pos)
+    boundaries.append(len(text))
+    return [
+        (boundaries[i], boundaries[i + 1])
+        for i in range(len(boundaries) - 1)
+        if boundaries[i] < boundaries[i + 1]
+    ]
+
+
+def _split_oversize(
+    text: str, start: int, end: int, *, language: str, config: ChunkerConfig
+) -> list[tuple[int, int]]:
+    """Split an over-max span at ``;`` then ``,`` then word boundaries (rule 4).
+
+    Clause and word pieces stay contiguous and exact; every returned piece is
+    non-empty.  Callers flag chunks built from these pieces ``hard_split``.
+    """
+    if estimate_tokens(text[start:end], language, config) <= config.max:
+        return [(start, end)]
+    inner = text[start:end]
+    for separator in (";", ","):
+        if separator not in inner:
+            continue
+        pieces: list[tuple[int, int]] = []
+        piece_start = start
+        for offset, char in enumerate(inner):
+            if char == separator:
+                if piece_start < start + offset + 1:
+                    pieces.append((piece_start, start + offset + 1))
+                piece_start = start + offset + 1
+        if piece_start < end:
+            pieces.append((piece_start, end))
+        out: list[tuple[int, int]] = []
+        for piece in pieces:
+            out.extend(
+                _split_oversize(text, piece[0], piece[1], language=language, config=config)
+            )
+        return [piece for piece in out if piece[0] < piece[1]]
+    words = [(match.start() + start, match.end() + start) for match in _WORD_RE.finditer(inner)]
+    out = []
+    piece_start = start
+    index = 0
+    while index < len(words):
+        last_fit: int | None = None
+        while (
+            index < len(words)
+            and estimate_tokens(text[piece_start : words[index][1]], language, config)
+            <= config.max
+        ):
+            last_fit = index
+            index += 1
+        if last_fit is None:
+            # Unreachable for word-count estimates (one word is ~one token),
+            # but fail closed rather than looping forever.
+            last_fit = index
+            index += 1
+        out.append((piece_start, words[last_fit][1]))
+        piece_start = words[last_fit][1]
+    return out
+
+
+def _pack_pieces(
+    text: str,
+    pieces: list[tuple[int, int, bool]],
+    *,
+    language: str,
+    config: ChunkerConfig,
+) -> list[tuple[int, int, bool]]:
+    """Greedily pack atomic spans toward the target (rules 3 and 5).
+
+    Every piece estimates within max on entry.  A piece joins the open chunk
+    while the result stays within target; otherwise the chunk closes once it
+    reaches min, grows while it stays within max, or — below min with no room
+    left — closes undersized.  A below-min tail merges into the previous
+    chunk when the result stays within max.
+    """
+    groups: list[list[tuple[int, int, bool]]] = []
+    current: list[tuple[int, int, bool]] = []
+    current_est = 0
+    for start, end, hard in pieces:
+        if not current:
+            current = [(start, end, hard)]
+            current_est = estimate_tokens(text[start:end], language, config)
+            continue
+        candidate = estimate_tokens(text[current[0][0] : end], language, config)
+        if candidate <= config.target:
+            current.append((start, end, hard))
+            current_est = candidate
+        elif current_est >= config.min:
+            groups.append(current)
+            current = [(start, end, hard)]
+            current_est = estimate_tokens(text[start:end], language, config)
+        elif candidate <= config.max:
+            current.append((start, end, hard))
+            current_est = candidate
+        else:
+            groups.append(current)
+            current = [(start, end, hard)]
+            current_est = estimate_tokens(text[start:end], language, config)
+    if current:
+        groups.append(current)
+    if len(groups) >= 2:
+        tail = groups[-1]
+        tail_est = estimate_tokens(text[tail[0][0] : tail[-1][1]], language, config)
+        if tail_est < config.min:
+            merged_est = estimate_tokens(
+                text[groups[-2][0][0] : tail[-1][1]], language, config
+            )
+            if merged_est <= config.max:
+                groups[-2].extend(tail)
+                groups.pop()
+    return [
+        (group[0][0], group[-1][1], any(hard for _, _, hard in group))
+        for group in groups
+    ]
+
+
+def _make_span(
     doc: NormalizedDoc,
     start: int,
     end: int,
     *,
     config: ChunkerConfig,
     hard_split: bool = False,
-) -> dict:
-    """Shared :class:`ChunkSpan` fields for blocks ``[start, end)`` (one run)."""
-    first = doc.blocks[start]
+    term: bool = False,
+) -> ChunkSpan:
+    """Build one span, deriving metadata from its covering blocks.
+
+    Boundary whitespace is trimmed (the span stays exact: text is always
+    ``full_text[start:end]``), so sentence and word pieces never leave a
+    chunk starting or ending mid-gap.
+    """
+    full = doc.full_text
+    while end > start and full[end - 1].isspace():
+        end -= 1
+    while start < end and full[start].isspace():
+        start += 1
+    first_index = next(
+        index
+        for index, block in enumerate(doc.blocks)
+        if block.char_start <= start < block.char_end
+    )
+    last_index = next(
+        index
+        for index, block in enumerate(doc.blocks)
+        if block.char_start < end <= block.char_end
+    )
+    covered = doc.blocks[first_index : last_index + 1]
     block_types: list[str] = []
-    for block in doc.blocks[start:end]:
+    for block in covered:
         if block.block_type not in block_types:
             block_types.append(block.block_type)
     labels: set[str] = set()
-    for block in doc.blocks[start:end]:
+    for block in covered:
         labels.update(block.applicable_labels)
-    text = _run_text(doc, start, end)
-    return {
-        "char_start": first.char_start,
-        "char_end": doc.blocks[end - 1].char_end,
-        "section_path": list(first.section_path),
-        "merged_sections": [],
-        "block_types": block_types,
-        "topic": first.topic,
-        "applicable_labels": sorted(labels),
-        "undersized": estimate_tokens(text, doc.language, config) < config.min,
-        "hard_split": hard_split,
-    }
+    undersized = (
+        estimate_tokens(doc.full_text[start:end], doc.language, config) < config.min
+    )
+    return ChunkSpan(
+        char_start=start,
+        char_end=end,
+        section_path=list(covered[0].section_path),
+        merged_sections=[],
+        block_types=block_types,
+        topic=covered[0].topic,
+        applicable_labels=sorted(labels),
+        undersized=undersized and not term,
+        hard_split=hard_split,
+    )
+
+
+def _pack_segment(
+    doc: NormalizedDoc, start: int, end: int, *, config: ChunkerConfig
+) -> list[ChunkSpan]:
+    """Pack blocks ``[start, end)`` (paragraphs/list items) into spans."""
+    language = doc.language
+    full = doc.full_text
+    if estimate_tokens(_run_text(doc, start, end), language, config) <= config.max:
+        first, last = doc.blocks[start], doc.blocks[end - 1]
+        return [_make_span(doc, first.char_start, last.char_end, config=config)]
+    pieces: list[tuple[int, int, bool]] = []
+    for ordinal in range(start, end):
+        block = doc.blocks[ordinal]
+        for rel_start, rel_end in _split_sentences(block.text):
+            span = (block.char_start + rel_start, block.char_start + rel_end)
+            if estimate_tokens(full[span[0] : span[1]], language, config) > config.max:
+                pieces.extend(
+                    (piece_start, piece_end, True)
+                    for piece_start, piece_end in _split_oversize(
+                        full, span[0], span[1], language=language, config=config
+                    )
+                )
+            else:
+                pieces.append((span[0], span[1], False))
+    return [
+        _make_span(doc, piece_start, piece_end, config=config, hard_split=hard)
+        for piece_start, piece_end, hard in _pack_pieces(
+            full, pieces, language=language, config=config
+        )
+    ]
+
+
+def _standalone_chunk(
+    doc: NormalizedDoc, ordinal: int, *, config: ChunkerConfig
+) -> ChunkSpan:
+    """One term/table block is its own chunk (rule 2); terms skip min."""
+    block = doc.blocks[ordinal]
+    if estimate_tokens(block.text, doc.language, config) > config.max:
+        # A table past max still never exceeds it: sentence-pack the block.
+        (span,) = _pack_segment(doc, ordinal, ordinal + 1, config=config)
+        return span
+    return _make_span(
+        doc, block.char_start, block.char_end, config=config, term=(block.block_type == "term")
+    )
+
+
+def _pack_run(doc: NormalizedDoc, start: int, end: int, *, config: ChunkerConfig) -> list[ChunkSpan]:
+    """Pack one section run, keeping term/table blocks standalone (rule 2)."""
+    out: list[ChunkSpan] = []
+    segment_start = start
+    index = start
+    while index < end:
+        if doc.blocks[index].block_type in ("term", "table"):
+            if segment_start < index:
+                out.extend(_pack_segment(doc, segment_start, index, config=config))
+            out.append(_standalone_chunk(doc, index, config=config))
+            segment_start = index + 1
+        index += 1
+    if segment_start < end:
+        out.extend(_pack_segment(doc, segment_start, end, config=config))
+    return out
 
 
 def chunk_document(doc: NormalizedDoc, *, config: ChunkerConfig | None = None) -> list[ChunkSpan]:
-    """Pack *doc* into ordered chunk spans (D-26 rules 1-7).
-
-    Task 1 implements rule 1 (section runs) and the ``<= max`` case: a run
-    that fits is one chunk.  An over-long run is split one chunk per block;
-    Tasks 2-3 refine that fallback into rules 2-7 (packing, sentence splits,
-    tail merge, overlap, short-sibling merge).
-    """
+    """Pack *doc* into ordered chunk spans (D-26 rules 1-5; 6-7 in Task 3)."""
     cfg = config if config is not None else ChunkerConfig()
     spans: list[ChunkSpan] = []
     index = 0
@@ -189,11 +423,7 @@ def chunk_document(doc: NormalizedDoc, *, config: ChunkerConfig | None = None) -
             and doc.blocks[end].section_path == path
         ):
             end += 1
-        if estimate_tokens(_run_text(doc, index, end), doc.language, cfg) <= cfg.max:
-            spans.append(ChunkSpan(**_span_kwargs(doc, index, end, config=cfg)))
-        else:
-            for single in range(index, end):
-                spans.append(ChunkSpan(**_span_kwargs(doc, single, single + 1, config=cfg)))
+        spans.extend(_pack_run(doc, index, end, config=cfg))
         index = end
     return spans
 

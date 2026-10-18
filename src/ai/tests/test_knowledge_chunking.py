@@ -188,10 +188,14 @@ def test_sentence_split_abbreviation_guard() -> None:
         "Cells stain Dr. TTF-1 positive",
         "Cells stain St. TTF-1 positive",
     ]
-    sentences = [
-        middle + " here today now daily always never often quite very well end."
-        for middle in middles
-    ]
+    padding = "here today now daily always never often quite very well end."
+    sentences = []
+    for middle in middles:
+        words = (middle + " " + padding).split()
+        # "et al." spends two words; drop one pad word so every sentence is 16 words.
+        if len(words) > 16:
+            words = words[:15] + words[16:]  # drop one pad word ("well")
+        sentences.append(" ".join(words))
     sentences.append(
         "Tumour measures 3.5 cm across here today now daily always never often "
         "quite very well end."
@@ -223,7 +227,7 @@ def test_hard_split_flag() -> None:
     for span in spans:
         text = doc.full_text[span.char_start : span.char_end]
         assert estimate_tokens(text, "en", config) <= config.max
-    assert "".join(
+    assert " ".join(
         doc.full_text[span.char_start : span.char_end] for span in spans
     ).split() == doc.blocks[1].text.split()
 
@@ -276,18 +280,29 @@ def test_boundary_min_exact() -> None:
     head = [(("Guide", "A"), "heading", "Alpha")]
 
     # A final chunk of exactly 120 tokens is not undersized.
-    lead, exact_tail = _sentence(_words_for_est(250)), _sentence(_words_for_est(120))
+    lead, exact_tail = _sentence(_words_for_est(309)), _sentence(_words_for_est(120))
     exact_doc = _doc(head + [(("Guide", "A"), "paragraph", " ".join([lead, exact_tail]))])
     exact_spans = chunking_mod.chunk_document(exact_doc)
     assert len(exact_spans) == 2
     assert exact_spans[1].undersized is False
+    assert (
+        exact_doc.full_text[exact_spans[1].char_start : exact_spans[1].char_end]
+        == exact_tail
+    )
 
     # 119 merges into the previous chunk when the result is within max.
+    first, second = _sentence(_words_for_est(309)), _sentence(_words_for_est(250))
     short_tail = _sentence(_words_for_est(119))
-    merged_doc = _doc(head + [(("Guide", "A"), "paragraph", " ".join([lead, short_tail]))])
+    merged_doc = _doc(
+        head + [(("Guide", "A"), "paragraph", " ".join([first, second, short_tail]))]
+    )
     merged_spans = chunking_mod.chunk_document(merged_doc)
-    assert len(merged_spans) == 1
-    assert merged_spans[0].undersized is False
+    assert len(merged_spans) == 2
+    assert (
+        merged_doc.full_text[merged_spans[1].char_start : merged_spans[1].char_end]
+        == second + " " + short_tail
+    )
+    assert merged_spans[1].undersized is False
 
     # Merging past max stays flagged undersized instead.
     big = _sentence(_words_for_est(400))
