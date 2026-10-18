@@ -31,7 +31,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, get_args
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -63,9 +63,7 @@ _HTTPS_URL_PATTERN = r"^https://[^\s/]+(?:/\S*)?$"
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SOURCE_ID_RE = re.compile(SOURCE_ID_PATTERN)
 
-Status = Literal[
-    "proposed", "approved", "pending_acquisition", "active", "revoked", "excluded"
-]
+Status = Literal["proposed", "approved", "pending_acquisition", "active", "revoked", "excluded"]
 Format = Literal["html", "jats_xml", "json_api", "pdf", "docx", "markdown"]
 Acquisition = Literal["http", "efetch", "api", "manual", "repo"]
 Language = Literal["en", "vi"]
@@ -209,6 +207,21 @@ LICENCE_ATTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
 #: CC BY classes: ``adapted_attribution`` is required when ``display_translation`` is truthy.
 CC_BY_LICENCES: tuple[str, ...] = ("CC-BY-4.0", "CC-BY-NC-4.0", "CC-BY-NC-ND-4.0")
 
+#: V10: licences that need the supervisor's second approval (besides manual acquisition).
+SECOND_APPROVAL_LICENCES: tuple[str, ...] = (
+    "CC-BY-NC-ND-4.0",
+    "OGL-UK-3.0",
+    "LicenseRef-VN-IPL-Art15",
+)
+
+#: V12 host rules.
+EFETCH_HOST = "eutils.ncbi.nlm.nih.gov"
+API_HOST = "webapis.cancer.gov"
+VN_AGGREGATOR_HOSTS: tuple[str, ...] = ("luatvietnam.vn", "thuvienphapluat.vn", "hieuluat.vn")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_UTC_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$")
+_FRONT_MATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.DOTALL | re.MULTILINE)
+
 _PERMISSION_RANK: dict[bool | str, int] = {False: 0, "notice_required": 1, True: 2}
 CITATION_PLACEHOLDERS: tuple[str, ...] = (
     "url",
@@ -326,9 +339,7 @@ class HeadingRule(_Model):
 
 class ApiTerm(_Model):
     term: Line
-    term_id: (
-        Annotated[StrictStr, Field(min_length=1, max_length=40)] | StrictInt | None
-    ) = None
+    term_id: Annotated[StrictStr, Field(min_length=1, max_length=40)] | StrictInt | None = None
     topic: StrictStr
     applicable_labels: tuple[Label, ...] | None = None
 
@@ -431,18 +442,12 @@ class _SourceCore(_Model):
     acquisition: Acquisition | None = None
     language: Language | None = None
     audience: Audience | None = None
-    jurisdiction: Annotated[StrictStr, Field(pattern=JURISDICTION_PATTERN)] | None = (
-        None
-    )
+    jurisdiction: Annotated[StrictStr, Field(pattern=JURISDICTION_PATTERN)] | None = None
     publication_year: Annotated[StrictInt, Field(ge=1900, le=2100)] | None = None
-    source_version: (
-        Annotated[StrictStr, Field(pattern=SOURCE_VERSION_PATTERN)] | None
-    ) = None
+    source_version: Annotated[StrictStr, Field(pattern=SOURCE_VERSION_PATTERN)] | None = None
     evidence_type: EvidenceType | None = None
     evidence_level: Line | None = None
-    guideline_context: (
-        Annotated[StrictStr, Field(min_length=1, max_length=80)] | None
-    ) = None
+    guideline_context: Annotated[StrictStr, Field(min_length=1, max_length=80)] | None = None
     classification_edition: Name | None = None
     licence: Licence
     display_allowed: StrictBool | None = None
@@ -501,14 +506,10 @@ class Registry:
     file: RegistryFile
     lock: LockFile
     entries: tuple[SourceEntry, ...]
-    _by_id: Mapping[str, SourceEntry] = field(
-        repr=False, compare=False, default_factory=dict
-    )
+    _by_id: Mapping[str, SourceEntry] = field(repr=False, compare=False, default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "_by_id", MappingProxyType({e.source_id: e for e in self.entries})
-        )
+        object.__setattr__(self, "_by_id", MappingProxyType({e.source_id: e for e in self.entries}))
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -522,6 +523,20 @@ class Registry:
 
     def pin(self, source_id: str) -> Pin | None:
         return self.lock.pins.get(source_id)
+
+    def snapshot_entry(self, source_id: str) -> SnapshotEntry:
+        """The ``sources.json`` row for *source_id* (D-36); ``KeyError`` for an unknown id.
+
+        Raises :class:`RegistryError` with ``pin_missing`` for an unpinned source.
+        """
+        entry = self._by_id[source_id]
+        pin = self.pin(source_id)
+        if pin is None:
+            raise RegistryError([RegistryIssue("pin_missing", source_id, "")])
+        core = {name: getattr(entry, name) for name in _SourceCore.model_fields}
+        return SnapshotEntry(
+            **core, source_sha256=pin.sha256, retrieved_at=pin.retrieved_at, fetch=pin
+        )
 
 
 # --------------------------------------------------------------------------- helpers
@@ -582,11 +597,7 @@ def _load_lock(knowledge_dir: Path) -> tuple[LockFile | None, list[RegistryIssue
         found = []
         for err in exc.errors():
             loc = err["loc"]
-            sid = (
-                loc[1]
-                if len(loc) > 1 and loc[0] == "pins" and isinstance(loc[1], str)
-                else None
-            )
+            sid = loc[1] if len(loc) > 1 and loc[0] == "pins" and isinstance(loc[1], str) else None
             found.append(_issue("lock_invalid", sid, f"{LOCK_FILE}:{_pointer(loc)}"))
         return None, found
 
@@ -647,16 +658,12 @@ def _check_content(i: int, entry: SourceEntry) -> list[RegistryIssue]:
         issues.append(_issue("field_missing", sid, f"{base}/licence/permissions"))
     if entry.attribution is not None and entry.attribution.citation is None:
         issues.append(_issue("field_missing", sid, f"{base}/attribution/citation"))
-    if entry.acquisition == "efetch" and (
-        entry.identifiers is None or not entry.identifiers.pmcid
-    ):
+    if entry.acquisition == "efetch" and (entry.identifiers is None or not entry.identifiers.pmcid):
         issues.append(_issue("field_missing", sid, f"{base}/identifiers/pmcid"))
     return issues
 
 
-def _check_fixture(
-    i: int, entry: SourceEntry, allow_fixtures: bool
-) -> list[RegistryIssue]:
+def _check_fixture(i: int, entry: SourceEntry, allow_fixtures: bool) -> list[RegistryIssue]:
     """V2: a fixture prefix iff ``flags.synthetic``; fixtures only with *allow_fixtures*."""
     sid = entry.source_id
     prefixed = sid.casefold().startswith(FIXTURE_SOURCE_PREFIXES)
@@ -681,9 +688,7 @@ def _check_approvers(i: int, entry: SourceEntry) -> list[RegistryIssue]:
         return []
     issues = []
     if _is_ai_name(review.approved_by):
-        issues.append(
-            _issue("ai_approver", entry.source_id, f"/sources/{i}/review/approved_by")
-        )
+        issues.append(_issue("ai_approver", entry.source_id, f"/sources/{i}/review/approved_by"))
     second = review.second_approval
     if second is not None and _is_ai_name(second.approved_by):
         issues.append(
@@ -698,9 +703,7 @@ def _check_approvers(i: int, entry: SourceEntry) -> list[RegistryIssue]:
 
 def _check_hosts(i: int, entry: SourceEntry) -> list[RegistryIssue]:
     """V4: no URL of a non-excluded source is on the denylist."""
-    urls = [("url", entry.url)] + [
-        (f"alt_urls/{n}", u) for n, u in enumerate(entry.alt_urls)
-    ]
+    urls = [("url", entry.url)] + [(f"alt_urls/{n}", u) for n, u in enumerate(entry.alt_urls)]
     return [
         _issue("denylisted_host", entry.source_id, f"/sources/{i}/{name}")
         for name, url in urls
@@ -743,15 +746,9 @@ def _check_licence(i: int, entry: SourceEntry) -> list[RegistryIssue]:
     for name in dict.fromkeys(required):
         value = getattr(attribution, name)
         if value is None or value is False:
-            issues.append(
-                _issue("attribution_required", sid, f"{base}/attribution/{name}")
-            )
-    if attribution.citation is not None and not citation_template_valid(
-        attribution.citation
-    ):
-        issues.append(
-            _issue("citation_template_invalid", sid, f"{base}/attribution/citation")
-        )
+            issues.append(_issue("attribution_required", sid, f"{base}/attribution/{name}"))
+    if attribution.citation is not None and not citation_template_valid(attribution.citation):
+        issues.append(_issue("citation_template_invalid", sid, f"{base}/attribution/citation"))
     return issues
 
 
@@ -799,9 +796,7 @@ def _check_first_party(i: int, entry: SourceEntry) -> list[RegistryIssue]:
             if value != expected
         ]
     if entry.url is None and not entry.first_party:
-        issues.append(
-            _issue("first_party_inconsistent", entry.source_id, f"/sources/{i}/url")
-        )
+        issues.append(_issue("first_party_inconsistent", entry.source_id, f"/sources/{i}/url"))
     return issues
 
 
@@ -820,6 +815,217 @@ def _check_active_scope(
     if entry.jurisdiction == "VN" and not _url_host(entry.url).endswith(".gov.vn"):
         issues.append(_issue("vn_host_not_gov", entry.source_id, f"/sources/{i}/url"))
     return issues
+
+
+def _matcher_count(rule: SectionRule | ExcludedSectionRule) -> int:
+    return sum(value is not None for value in (rule.path, rule.match_prefix, rule.match))
+
+
+def _labels_ok(labels: tuple[str, ...] | None, allowed: tuple[str, ...]) -> bool:
+    return labels is None or (len(labels) > 0 and set(labels) <= set(allowed))
+
+
+def _check_sections(i: int, entry: SourceEntry, labels: tuple[str, ...]) -> list[RegistryIssue]:
+    """V9 section rules: one matcher each, valid topics, reasons and labels, non-empty include."""
+    sid = entry.source_id
+    base = f"/sources/{i}"
+    bad: list[str] = []
+    if not _labels_ok(entry.default_applicable_labels, labels):
+        bad.append(f"{base}/default_applicable_labels")
+    if entry.sections is not None and not entry.sections:
+        bad.append(f"{base}/sections")
+    rules: list[tuple[str, SectionRule | ExcludedSectionRule]] = [
+        (f"{base}/sections/{n}", rule) for n, rule in enumerate(entry.sections or ())
+    ] + [(f"{base}/excluded_sections/{n}", rule) for n, rule in enumerate(entry.excluded_sections)]
+    for pointer, rule in rules:
+        if _matcher_count(rule) != 1 or rule.path == ():
+            bad.append(pointer)
+        elif rule.self_only and rule.path is None:
+            bad.append(f"{pointer}/self_only")
+        if isinstance(rule, SectionRule):
+            if rule.topic not in SECTION_TOPICS:
+                bad.append(f"{pointer}/topic")
+            if not _labels_ok(rule.applicable_labels, labels):
+                bad.append(f"{pointer}/applicable_labels")
+        elif rule.reason not in EXCLUDE_REASONS:
+            bad.append(f"{pointer}/reason")
+    if entry.api is not None:
+        for n, term in enumerate(entry.api.terms):
+            if term.topic not in SECTION_TOPICS:
+                bad.append(f"{base}/api/terms/{n}/topic")
+            if not _labels_ok(term.applicable_labels, labels):
+                bad.append(f"{base}/api/terms/{n}/applicable_labels")
+    return [_issue("section_rule_invalid", sid, pointer) for pointer in bad]
+
+
+def _check_format(i: int, entry: SourceEntry) -> list[RegistryIssue]:
+    """V9 format options: ``html`` for html, ``heading_rules`` for pdf/docx, ``api.terms``."""
+    sid = entry.source_id
+    base = f"/sources/{i}"
+    if entry.format == "html" and entry.html is None:
+        return [_issue("format_options_missing", sid, f"{base}/html")]
+    if entry.format in ("pdf", "docx"):
+        if not entry.heading_rules:
+            return [_issue("format_options_missing", sid, f"{base}/heading_rules")]
+        issues = []
+        for n, rule in enumerate(entry.heading_rules):
+            if (rule.pattern is None) == (rule.exact is None) or rule.exact == ():
+                issues.append(_issue("format_options_missing", sid, f"{base}/heading_rules/{n}"))
+            elif rule.pattern is not None:
+                try:
+                    re.compile(rule.pattern)
+                except re.error:
+                    issues.append(
+                        _issue("format_options_missing", sid, f"{base}/heading_rules/{n}/pattern")
+                    )
+        return issues
+    if entry.format == "json_api" and (entry.api is None or not entry.api.terms):
+        return [_issue("format_options_missing", sid, f"{base}/api/terms")]
+    return []
+
+
+def _second_approval_required(entry: SourceEntry) -> bool:
+    return entry.acquisition == "manual" or entry.licence.id in SECOND_APPROVAL_LICENCES
+
+
+def _check_review_record(i: int, entry: SourceEntry, knowledge_dir: Path) -> list[RegistryIssue]:
+    sid = entry.source_id
+    base = f"/sources/{i}/review/record"
+    record = entry.review.record if entry.review is not None else None
+    if record is None:
+        return [_issue("review_missing", sid, base)]
+    expected = f"reviews/{sid}.md"
+    if record.removeprefix("knowledge/") != expected:
+        return [_issue("review_record_mismatch", sid, base)]
+    path = knowledge_dir / expected
+    if not path.is_file():
+        return [_issue("review_missing", sid, base)]
+    try:
+        front = load_review_record(path)
+    except RegistryError as exc:
+        return [issue._replace(source_id=sid) for issue in exc.issues]
+    mismatched = [
+        name
+        for name, ok in (
+            ("source_id", front.source_id == sid),
+            ("licence_id", front.licence_id == entry.licence.id),
+            (
+                "licence_verified_at",
+                entry.licence.verified_at is None
+                or front.licence_verified_at == entry.licence.verified_at,
+            ),
+        )
+        if not ok
+    ]
+    return [_issue("review_record_mismatch", sid, f"{expected}:{name}") for name in mismatched]
+
+
+def _check_active(
+    i: int, entry: SourceEntry, knowledge_dir: Path, lock: LockFile | None
+) -> list[RegistryIssue]:
+    """V10: approval, review record, matching pin, verified licence, second approval."""
+    sid = entry.source_id
+    base = f"/sources/{i}"
+    issues: list[RegistryIssue] = []
+    review = entry.review
+    if review is None:
+        issues.append(_issue("review_missing", sid, f"{base}/review"))
+    else:
+        for name in ("approved_by", "approved_at"):
+            if getattr(review, name) is None:
+                issues.append(_issue("review_missing", sid, f"{base}/review/{name}"))
+        issues.extend(_check_review_record(i, entry, knowledge_dir))
+        if _second_approval_required(entry) and review.second_approval is None:
+            issues.append(_issue("second_approval_missing", sid, f"{base}/review/second_approval"))
+    if lock is not None:
+        pin = lock.pins.get(sid)
+        if pin is None:
+            issues.append(_issue("pin_missing", sid, f"/pins/{sid}"))
+        elif pin.source_version != entry.source_version:
+            issues.append(_issue("pin_version_mismatch", sid, f"/pins/{sid}/source_version"))
+    if entry.licence.verified_at is None:
+        issues.append(_issue("licence_unverified", sid, f"{base}/licence/verified_at"))
+    return issues
+
+
+def _is_utc_timestamp(value: str) -> bool:
+    if _UTC_TIMESTAMP.fullmatch(value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _check_pin(sid: str, pin: Pin, entry: SourceEntry) -> list[RegistryIssue]:
+    """V12 for one pin of a non-excluded source."""
+    base = f"/pins/{sid}"
+    invalid: list[str] = []
+    mismatch: list[str] = []
+    for name in ("sha256", "original_sha256"):
+        value = getattr(pin, name)
+        if value is not None and _SHA256_HEX.fullmatch(value) is None:
+            invalid.append(name)
+    for name in ("retrieved_at", "pinned_at"):
+        if not _is_utc_timestamp(getattr(pin, name)):
+            invalid.append(name)
+    raw = pin.raw_file
+    if not raw or raw.startswith(".") or "/" in raw or "\\" in raw:
+        invalid.append("raw_file")
+    if pin.method != entry.acquisition:
+        invalid.append("method")
+    if pin.method == "manual":
+        if pin.acquired_by is None:
+            invalid.append("acquired_by")
+        source_host = _url_host(pin.acquired_from_url)
+        if any(_host_is(source_host, host) for host in VN_AGGREGATOR_HOSTS):
+            mismatch.append("acquired_from_url")
+    elif pin.method in ("http", "efetch", "api"):
+        if pin.url is None:
+            invalid.append("url")
+        elif pin.method == "http":
+            allowed = {_url_host(u) for u in (entry.url, *entry.alt_urls) if u}
+            for name in ("url", "final_url"):
+                value = getattr(pin, name)
+                if value is not None and _url_host(value) not in allowed:
+                    mismatch.append(name)
+        elif pin.method == "efetch":
+            pmcid = entry.identifiers.pmcid if entry.identifiers is not None else None
+            digits = pmcid.upper().removeprefix("PMC") if pmcid else None
+            ids = parse_qs(urlsplit(pin.url).query).get("id", [])
+            if _url_host(pin.url) != EFETCH_HOST or ids != [digits]:
+                mismatch.append("url")
+        elif _url_host(pin.url) != API_HOST:
+            mismatch.append("url")
+    return [_issue("lock_invalid", sid, f"{base}/{name}") for name in invalid] + [
+        _issue("lock_host_mismatch", sid, f"{base}/{name}") for name in mismatch
+    ]
+
+
+def _check_lock(lock: LockFile, entries: Mapping[str, SourceEntry]) -> list[RegistryIssue]:
+    """V12: every pin names a known, non-excluded source and passes :func:`_check_pin`."""
+    issues: list[RegistryIssue] = []
+    for sid, pin in sorted(lock.pins.items()):
+        entry = entries.get(sid)
+        if entry is None or entry.status == "excluded":
+            issues.append(_issue("lock_invalid", sid if entry else None, f"/pins/{sid}"))
+            continue
+        issues.extend(_check_pin(sid, pin, entry))
+    return issues
+
+
+def _check_changelog(knowledge_dir: Path, corpus_version: str) -> list[RegistryIssue]:
+    """V14: ``CHANGELOG.md`` has a ``## <corpus_version>`` heading."""
+    path = knowledge_dir / CHANGELOG_FILE
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    heading = re.compile(rf"^##[ \t]+{re.escape(corpus_version)}[ \t]*$", re.MULTILINE)
+    if heading.search(text) is None:
+        return [_issue("changelog_version_missing", None, CHANGELOG_FILE)]
+    return []
 
 
 # --------------------------------------------------------------------------- public helpers
@@ -944,9 +1150,7 @@ def _parse(
     issues = [
         _issue(
             "fetch_block_in_registry",
-            _raw_source_id(data, loc[1])
-            if len(loc) > 2 and loc[0] == "sources"
-            else None,
+            _raw_source_id(data, loc[1]) if len(loc) > 2 and loc[0] == "sources" else None,
             _pointer(loc),
         )
         for loc in found
@@ -958,11 +1162,7 @@ def _parse(
     except ValidationError as exc:
         for err in exc.errors():
             loc = err["loc"]
-            sid = (
-                _raw_source_id(data, loc[1])
-                if len(loc) > 1 and loc[0] == "sources"
-                else None
-            )
+            sid = _raw_source_id(data, loc[1]) if len(loc) > 1 and loc[0] == "sources" else None
             issues.append(_issue("schema_invalid", sid, _pointer(loc)))
         return None, None, issues
     lock, lock_issues = _load_lock(knowledge_dir)
@@ -995,9 +1195,50 @@ def _validate(
         issues.extend(_check_licence(i, entry))
         issues.extend(_check_display(i, entry))
         issues.extend(_check_first_party(i, entry))
+        issues.extend(_check_sections(i, entry, registry_file.labels))
+        issues.extend(_check_format(i, entry))
         if entry.status == "active":
             issues.extend(_check_active_scope(i, entry, registry_file))
+            issues.extend(_check_active(i, entry, knowledge_dir, lock))
+    if lock is not None and not bad:
+        # Pins are cross-checked only when every entry id is usable (V1 clean).
+        issues.extend(_check_lock(lock, {e.source_id: e for e in entries}))
+    issues.extend(_check_changelog(knowledge_dir, registry_file.corpus_version))
     return registry_file, lock, _sort(issues)
+
+
+def load_review_record(path: Path | str) -> ReviewRecord:
+    """The D-15 front matter of one review record (between ``---`` lines); the body is ignored.
+
+    Raises :class:`RegistryError` with ``review_missing`` for a missing file and
+    ``review_record_mismatch`` for absent, unparsable or invalid front matter.
+    """
+    target = Path(path)
+    label = f"reviews/{target.name}"
+    try:
+        text = target.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise RegistryError([_issue("review_missing", None, label)]) from None
+    except (OSError, UnicodeDecodeError):
+        raise RegistryError([_issue("review_record_mismatch", None, label)]) from None
+    match = _FRONT_MATTER.match(text)
+    if match is None:
+        raise RegistryError([_issue("review_record_mismatch", None, f"{label}:front_matter")])
+    try:
+        data = load_strict(match.group(1), origin=label)
+    except RegistryError as exc:
+        raise RegistryError(
+            [_issue("review_record_mismatch", None, i.detail) for i in exc.issues]
+        ) from None
+    try:
+        return ReviewRecord.model_validate(data)
+    except ValidationError as exc:
+        raise RegistryError(
+            [
+                _issue("review_record_mismatch", None, f"{label}:{_pointer(err['loc'])}")
+                for err in exc.errors()
+            ]
+        ) from None
 
 
 def validate_registry(
@@ -1007,9 +1248,7 @@ def validate_registry(
     return _validate(Path(knowledge_dir), allow_fixtures)[2]
 
 
-def load_registry(
-    knowledge_dir: Path | str, *, allow_fixtures: bool = False
-) -> Registry:
+def load_registry(knowledge_dir: Path | str, *, allow_fixtures: bool = False) -> Registry:
     """Validate and load the registry; raises :class:`RegistryError` on any issue."""
     root = Path(knowledge_dir)
     registry_file, lock, issues = _validate(root, allow_fixtures)
@@ -1020,6 +1259,4 @@ def load_registry(
         merged = entry.model_copy()
         merged._pin = lock.pins.get(entry.source_id)
         entries.append(merged)
-    return Registry(
-        knowledge_dir=root, file=registry_file, lock=lock, entries=tuple(entries)
-    )
+    return Registry(knowledge_dir=root, file=registry_file, lock=lock, entries=tuple(entries))

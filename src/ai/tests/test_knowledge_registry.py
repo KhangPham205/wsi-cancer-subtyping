@@ -16,7 +16,6 @@ from typing import Any
 
 import pytest
 import yaml
-
 from wsi_ai.knowledge import registry
 from wsi_ai.knowledge._yaml import load_strict
 from wsi_ai.knowledge.errors import RegistryError
@@ -51,13 +50,13 @@ class Tree:
         _, front, body = text.split("---\n", 2)
         return load_strict(front, origin="review"), body
 
-    def set_review(self, source_id: str, **fields: Any) -> None:
-        if not (self.root / "reviews" / f"{source_id}.md").is_file():
+    def set_review(self, sid: str, /, **fields: Any) -> None:
+        if not (self.root / "reviews" / f"{sid}.md").is_file():
             return
-        front, body = self.review(source_id)
+        front, body = self.review(sid)
         front.update(fields)
         dumped = yaml.safe_dump(front, sort_keys=False, allow_unicode=True)
-        (self.root / "reviews" / f"{source_id}.md").write_text(
+        (self.root / "reviews" / f"{sid}.md").write_text(
             f"---\n{dumped}---\n{body}", encoding="utf-8"
         )
 
@@ -242,17 +241,13 @@ def _vn_host(t: Tree) -> None:
 
 
 RULE_CASES: list[Any] = [
-    pytest.param(
-        "fixture_flag_mismatch", _flag_mismatch_flag, id="fixture_flag_mismatch"
-    ),
+    pytest.param("fixture_flag_mismatch", _flag_mismatch_flag, id="fixture_flag_mismatch"),
     pytest.param(
         "fixture_flag_mismatch",
         _flag_mismatch_prefix,
         id="fixture_flag_mismatch/prefix",
     ),
-    pytest.param(
-        "fixture_in_production", _fixture_in_production, id="fixture_in_production"
-    ),
+    pytest.param("fixture_in_production", _fixture_in_production, id="fixture_in_production"),
     pytest.param(
         "denylisted_host",
         _denylisted("https://www.nccn.org/guidelines"),
@@ -337,9 +332,7 @@ RULE_CASES: list[Any] = [
 RULE_CASES += [
     pytest.param("duplicate_source_id", _duplicate_id, id="duplicate_source_id"),
     pytest.param("invalid_source_id", _invalid_id, id="invalid_source_id"),
-    pytest.param(
-        "legacy_fixture_spelling", _legacy_fixture, id="legacy_fixture_spelling"
-    ),
+    pytest.param("legacy_fixture_spelling", _legacy_fixture, id="legacy_fixture_spelling"),
     pytest.param("exclusion_missing", _exclusion_missing, id="exclusion_missing"),
     pytest.param("field_missing", _field_missing, id="field_missing"),
     pytest.param(
@@ -350,9 +343,7 @@ RULE_CASES += [
     pytest.param("fetch_block_in_registry", _fetch_block, id="fetch_block_in_registry"),
     pytest.param("schema_invalid", _schema_invalid, id="schema_invalid"),
     pytest.param("yaml_invalid", _yaml_invalid, id="yaml_invalid"),
-    pytest.param(
-        "registry_file_missing", _registry_missing, id="registry_file_missing"
-    ),
+    pytest.param("registry_file_missing", _registry_missing, id="registry_file_missing"),
     pytest.param("empty_registry", _empty_registry, id="empty_registry"),
 ]
 
@@ -476,9 +467,7 @@ def _api_pin_host(t: Tree) -> None:
 
 
 def _changelog_heading(t: Tree) -> None:
-    (t.root / "CHANGELOG.md").write_text(
-        "# Changelog\n\n## 2026.09.0\n", encoding="utf-8"
-    )
+    (t.root / "CHANGELOG.md").write_text("# Changelog\n\n## 2026.09.0\n", encoding="utf-8")
 
 
 def _changelog_missing(t: Tree) -> None:
@@ -487,15 +476,9 @@ def _changelog_missing(t: Tree) -> None:
 
 RULE_CASES += [
     pytest.param("section_rule_invalid", _two_matchers, id="section_rule_invalid"),
-    pytest.param(
-        "section_rule_invalid", _unknown_topic, id="section_rule_invalid/topic"
-    ),
-    pytest.param(
-        "section_rule_invalid", _labels_outside, id="section_rule_invalid/labels"
-    ),
-    pytest.param(
-        "section_rule_invalid", _empty_include, id="section_rule_invalid/empty"
-    ),
+    pytest.param("section_rule_invalid", _unknown_topic, id="section_rule_invalid/topic"),
+    pytest.param("section_rule_invalid", _labels_outside, id="section_rule_invalid/labels"),
+    pytest.param("section_rule_invalid", _empty_include, id="section_rule_invalid/empty"),
     pytest.param(
         "section_rule_invalid",
         _self_only_without_path,
@@ -511,9 +494,7 @@ RULE_CASES += [
         _excluded_reason_unknown,
         id="section_rule_invalid/reason",
     ),
-    pytest.param(
-        "section_rule_invalid", _no_matcher, id="section_rule_invalid/no_matcher"
-    ),
+    pytest.param("section_rule_invalid", _no_matcher, id="section_rule_invalid/no_matcher"),
     pytest.param("format_options_missing", _html_missing, id="format_options_missing"),
     pytest.param(
         "format_options_missing",
@@ -526,18 +507,10 @@ RULE_CASES += [
         id="format_options_missing/json_api",
     ),
     pytest.param("review_missing", _delete_review, id="review_missing"),
-    pytest.param(
-        "review_missing", _approved_at_missing, id="review_missing/approved_at"
-    ),
-    pytest.param(
-        "review_record_mismatch", _review_date_mismatch, id="review_record_mismatch"
-    ),
-    pytest.param(
-        "review_record_mismatch", _review_id_mismatch, id="review_record_mismatch/id"
-    ),
-    pytest.param(
-        "review_record_mismatch", _review_record_path, id="review_record_mismatch/path"
-    ),
+    pytest.param("review_missing", _approved_at_missing, id="review_missing/approved_at"),
+    pytest.param("review_record_mismatch", _review_date_mismatch, id="review_record_mismatch"),
+    pytest.param("review_record_mismatch", _review_id_mismatch, id="review_record_mismatch/id"),
+    pytest.param("review_record_mismatch", _review_record_path, id="review_record_mismatch/path"),
     pytest.param("pin_missing", _pin_missing, id="pin_missing"),
     pytest.param("pin_version_mismatch", _pin_version, id="pin_version_mismatch"),
     pytest.param("licence_unverified", _licence_unverified, id="licence_unverified"),
@@ -609,14 +582,10 @@ RULE_CASES += [
     pytest.param("lock_host_mismatch", _api_pin_host, id="lock_host_mismatch/api"),
     pytest.param(
         "lock_host_mismatch",
-        _pin_field(
-            "test_cdc_manual", "acquired_from_url", "https://luatvietnam.vn/x.html"
-        ),
+        _pin_field("test_cdc_manual", "acquired_from_url", "https://luatvietnam.vn/x.html"),
         id="lock_host_mismatch/manual",
     ),
-    pytest.param(
-        "changelog_version_missing", _changelog_heading, id="changelog_version_missing"
-    ),
+    pytest.param("changelog_version_missing", _changelog_heading, id="changelog_version_missing"),
     pytest.param(
         "changelog_version_missing",
         _changelog_missing,
@@ -725,10 +694,7 @@ def test_licence_class_max_table() -> None:
     assert table["CC-BY-NC-ND-4.0"]["display_translation"] is False
     for licence_id in ("CC-BY-NC-4.0", "CC-BY-NC-ND-4.0", "LicenseRef-VN-IPL-Art15"):
         assert table[licence_id]["commercial"] is False
-    assert (
-        table["LicenseRef-NCI-free-of-copyright"]["display_translation"]
-        == "notice_required"
-    )
+    assert table["LicenseRef-NCI-free-of-copyright"]["display_translation"] == "notice_required"
     assert all(v is False for v in table["LicenseRef-proprietary"].values())
     assert all(v is True for v in table["CC-BY-4.0"].values())
     required = registry.LICENCE_ATTRIBUTION_REQUIRED
@@ -757,9 +723,7 @@ def test_mit_only_for_first_party_and_fixture_licence_only_for_fixtures(
     tree.entry("test_excluded_source")["status"] = "proposed"
     tree.write()
     assert "proprietary_not_excluded" in _codes(tree.root)
-    tree.entry("test_pmc_article")["licence"]["id"] = (
-        "LicenseRef-synthetic-test-fixture"
-    )
+    tree.entry("test_pmc_article")["licence"]["id"] = "LicenseRef-synthetic-test-fixture"
     tree.set_review("test_pmc_article", licence_id="LicenseRef-synthetic-test-fixture")
     tree.sources["sources"] = [tree.entry("test_pmc_article")]
     tree.lock["pins"] = {"test_pmc_article": tree.pin("test_pmc_article")}
@@ -782,9 +746,7 @@ def test_mit_only_for_first_party_and_fixture_licence_only_for_fixtures(
         ("nci_synthetic_x", {}, False),
     ],
 )
-def test_is_fixture_source_prefixes_and_flags(
-    source_id: str, flags: Any, expected: bool
-) -> None:
+def test_is_fixture_source_prefixes_and_flags(source_id: str, flags: Any, expected: bool) -> None:
     if flags == "SourceFlags":
         flags = registry.SourceFlags(synthetic=True)
     assert registry.FIXTURE_SOURCE_PREFIXES == ("synthetic_", "evalfixture_")
@@ -803,9 +765,7 @@ def test_is_fixture_source_prefixes_and_flags(
         ({}, False),
     ],
 )
-def test_synthetic_switch_only_env_value_1(
-    environ: dict[str, str], expected: bool
-) -> None:
+def test_synthetic_switch_only_env_value_1(environ: dict[str, str], expected: bool) -> None:
     assert registry.synthetic_corpus_allowed(environ) is expected
 
 
@@ -851,9 +811,7 @@ def test_review_subdirs_ignored(tree: Tree) -> None:
         "---\nnot: [a, valid, record\n---\nbody\n", encoding="utf-8"
     )
     (tree.root / "reviews" / "language").mkdir()
-    (tree.root / "reviews" / "language" / "y.yaml").write_text(
-        "terms: {", encoding="utf-8"
-    )
+    (tree.root / "reviews" / "language" / "y.yaml").write_text("terms: {", encoding="utf-8")
     assert registry.validate_registry(tree.root) == []
 
 
