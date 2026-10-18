@@ -115,7 +115,8 @@ def test_real_ablation_config_is_pinned_and_materialises():
     assert cfg["provenance"] == "trained_on_labeled_data" and cfg["test_policy"] == "locked"
     assert cfg["variants"]["V6"] == {"enabled": False} and "learning_rate" not in cfg["training"] and "device" not in cfg["training"]
     assert cfg["sensitivity"]["patient_grouped"]["variants"] == ["V0", "V4"]
-    assert cfg["sensitivity"]["patient_grouped"]["split_sha256"] is None  # filled by 09-23
+    # pinned by 09-23 (frozen patient-grouped sensitivity split, cv_split_patient_v1.json)
+    assert cfg["sensitivity"]["patient_grouped"]["split_sha256"] == "8e5c5a44071757fa54f77d2c893adf1fdf676570664ecef7dc33b65d891b7020"
     assert cfg["cv"]["split_sha256"] == "f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5"
     assert cfg["reference_runs"]["v0_cv"] == "../runs/20261015-2325_cv_v0_1d848a6d"
     assert cfg["v0_reference"]["model_id"] == "tcga_nsclc_v0_abmil_resnet50trunc_v1" and cfg["budget"]["max_projected_hours"] == 36
