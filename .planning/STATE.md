@@ -6,13 +6,13 @@ current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
 stopped_at: Phase 06 complete, ready to plan Phase 07
-last_updated: "2026-10-18T07:05:30.868Z"
-last_activity: 2026-10-15
-last_activity_desc: Phase 06 complete, transitioned to Phase 07
-state_head: 6a6317c247ea9cb042dc7988b1899495bd107945
+last_updated: "2026-10-18T07:06:21.108Z"
+last_activity: 2026-10-18
+last_activity_desc: Phase 11 execution started
+state_head: 560933ecceb8a5d89b6181bb7f34633cd6da3ce5
 progress:
   total_phases: 15
-  completed_phases: 3
+  completed_phases: 6
   total_plans: 75
   completed_plans: 43
   percent: 40
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-10-15)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 07 — Baseline MIL on real data (first real checkpoint)
+**Current focus:** Phase 11 — knowledge-base-corpus-kg
 
 ## Current Position
 
-Phase: 11 (knowledge-base-corpus-kg) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-10-15 — Phase 06 complete, transitioned to Phase 07
+Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
+Plan: 1 of 32
+Status: Executing Phase 11
+Last activity: 2026-10-18 — Phase 11 execution started
 
 Planning inventory: 43 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22). Phases 4–6 executed and verified (Phase 6: verification passed, UAT 1/1, security verified on 2026-10-15). Real-data plans 06-16, 06-18, 06-21 and 06-22 must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
