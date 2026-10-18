@@ -17,6 +17,7 @@ import pytest
 from wsi_ai.knowledge.errors import NormalizationError
 from wsi_ai.knowledge.ids import compute_doc_id
 from wsi_ai.knowledge.normalizers import markdown as markdown_mod
+from wsi_ai.knowledge.normalizers import model as model_mod
 from wsi_ai.knowledge.normalizers.model import (
     NORMALIZER_VERSION,
     NormalizedDoc,
@@ -25,7 +26,7 @@ from wsi_ai.knowledge.normalizers.model import (
     write_normalized_doc,
 )
 from wsi_ai.knowledge.normalizers.sections import RuleUsage, decide, finish
-from wsi_ai.knowledge.registry import Licence, SectionRule, SourceEntry
+from wsi_ai.knowledge.registry import ApiOptions, ApiTerm, Licence, SectionRule, SourceEntry
 from wsi_ai.text.normalize import TEXTNORM_VERSION
 
 SOURCE_SHA = "ab" * 32
@@ -140,3 +141,125 @@ def test_doc_id_and_versions() -> None:
     assert doc.normalizer_version == "norm-1.0.0"
     assert NORMALIZER_VERSION == "norm-1.0.0"
     assert doc.textnorm_version == TEXTNORM_VERSION
+
+
+# ------------------------------------------------------------------ Task 3: glossary, preamble, empty documents
+
+
+def _glossary_module():
+    try:
+        from wsi_ai.knowledge.normalizers import glossary_json as module
+    except ImportError:
+        return None
+    return module
+
+
+def _glossary_entry() -> SourceEntry:
+    return SourceEntry(
+        source_id="nci_dictionary_terms",
+        status="proposed",
+        format="json_api",
+        acquisition="api",
+        licence=Licence(id="LicenseRef-NCI-free-of-copyright"),
+        default_applicable_labels=LABELS,
+        api=ApiOptions(
+            base_url="https://webapis.cancer.gov/glossary/v1",
+            dictionary="Cancer.gov",
+            audience="Patient",
+            language="en",
+            terms=(
+                ApiTerm(term="Adenocarcinoma", topic="histopathology"),
+                ApiTerm(term="Biopsy", topic="staging_workup"),
+                ApiTerm(term="Carcinoma", topic="terminology"),
+            ),
+        ),
+    )
+
+
+def _glossary_bundle(*names: str) -> bytes:
+    return json.dumps(
+        {
+            "schema": "nci-glossary-bundle/1.0",
+            "dictionary": "Cancer.gov",
+            "audience": "Patient",
+            "language": "en",
+            "terms": [
+                {
+                    "term_id": f"C{index}",
+                    "term_name": name,
+                    "definition_text": f"Definition of {name}.",
+                    "api_url": f"https://webapis.cancer.gov/glossary/v1/Terms/C{index}",
+                }
+                for index, name in enumerate(names)
+            ],
+        }
+    ).encode("utf-8")
+
+
+def test_preamble_section_constant() -> None:
+    assert getattr(model_mod, "PREAMBLE_SECTION", None) == "_preamble"
+
+
+def test_glossary_one_block_per_term() -> None:
+    module = _glossary_module()
+    assert module is not None, "glossary_json normaliser missing"
+    entry = _glossary_entry()
+    parsed = module.parse_glossary_bundle(
+        _glossary_bundle("Adenocarcinoma", "Biopsy", "Carcinoma"), entry
+    )
+    assert len(parsed.blocks) == 3
+    assert parsed.stats == {}
+    first = parsed.blocks[0]
+    assert first.block_type == "term"
+    assert first.section_path == ("NCI Dictionary of Cancer Terms", "Adenocarcinoma")
+    assert first.text == "Adenocarcinoma: Definition of Adenocarcinoma."
+    overrides = module.term_overrides(entry)
+    assert overrides["Adenocarcinoma"] == ("histopathology", ("LUAD", "LUSC"))
+    with pytest.raises(NormalizationError) as exc_info:
+        module.parse_glossary_bundle(_glossary_bundle("UnknownTerm"), entry)
+    assert exc_info.value.reason == "unknown_heading"
+
+
+def test_glossary_bundle_schema_checked() -> None:
+    module = _glossary_module()
+    assert module is not None, "glossary_json normaliser missing"
+    raw = json.dumps({"schema": "other-bundle/9.9", "terms": []}).encode("utf-8")
+    with pytest.raises(NormalizationError) as exc_info:
+        module.parse_glossary_bundle(raw, _glossary_entry())
+    assert exc_info.value.reason == "unsupported_format"
+
+
+def test_empty_document_rejected() -> None:
+    with pytest.raises(NormalizationError) as exc_info:
+        _normalize(b"# Only A Heading\n", _entry([["Only A Heading"]]))
+    assert exc_info.value.reason == "empty_document"
+    module = _glossary_module()
+    assert module is not None, "glossary_json normaliser missing"
+    entry = _glossary_entry()
+    parsed = module.parse_glossary_bundle(_glossary_bundle(), entry)
+    assert parsed.blocks == []
+    with pytest.raises(NormalizationError) as exc_info:
+        assemble_doc(
+            source_id=entry.source_id,
+            source_version="v1",
+            source_sha256=SOURCE_SHA,
+            format="json_api",
+            profile=None,
+            rules_fingerprint="00" * 32,
+            language="en",
+            title="Empty",
+            kept=[],
+            stats={},
+        )
+    assert exc_info.value.reason == "empty_document"
+
+
+def test_preamble_path_must_be_ruled() -> None:
+    raw = b"Leading words before any heading.\n\n# Overview\n\nBody text here.\n"
+    parsed = markdown_mod.parse_markdown(raw)
+    assert parsed.blocks[0].section_path == ("_preamble",)
+    with pytest.raises(NormalizationError) as exc_info:
+        _normalize(raw, _entry([["Overview"]]))
+    assert exc_info.value.reason == "unknown_heading"
+    ruled = _normalize(raw, _entry([["Overview"], ["_preamble"]]))
+    assert ruled.blocks[0].section_path == ["_preamble"]
