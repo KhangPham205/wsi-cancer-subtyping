@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-09-PLAN.md
-last_updated: "2026-10-18T18:31:50.666Z"
+stopped_at: Completed 11-11-PLAN.md
+last_updated: "2026-10-18T18:58:23.359Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 600110b016cd7cf2b5dbd42a78726dcd0069a06d
+state_head: e3578c38c2650039b1ed2a2411a36c06485a9578
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 54
+  completed_plans: 55
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 12 of 32
+Plan: 13 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -110,6 +110,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-10 | 15 min | 3 tasks | 10 files |
 | Phase 11 P11-12 | 11 min | 3 tasks | 7 files |
 | Phase 11 P09 | 12 min | 3 tasks | 32 files |
+| Phase 11-knowledge-base-corpus-kg P11 | 23 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -218,6 +219,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-12: term_overrides keys are clean_text names so bundle lookup compares cleaned forms on both sides
 - [Phase 11]: 11-09: BYT registry URL stays the luatvietnam page with replace-on-acquisition note (no verified .gov.vn host exists); dictionary entry carries the 31 API-verified terms, not approx 50
 - [Phase 11]: 11-09: all 22 live entries drafted proposed/pending_acquisition with zero approval fields until the student instructs (D-15)
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: whole pin read-modify-write runs under raw_root/.lock-pin with the registry reloaded inside (fixes lost update)
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: pin validates fully before touching the lock, so V12 refusals write nothing
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: only pin --file is CWD-relative; --original-file resolves at the repo root
 
 ### Pending Todos
 
@@ -256,9 +260,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-09-PLAN.md
+**Stopped at:** Completed 11-11-PLAN.md
 
-Last session: 2026-10-18T18:31:50.523Z
+Last session: 2026-10-18T18:58:23.206Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
