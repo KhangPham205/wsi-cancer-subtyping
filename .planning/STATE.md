@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-11-PLAN.md
-last_updated: "2026-10-18T06:59:15.859Z"
+stopped_at: Completed 09-16-PLAN.md
+last_updated: "2026-10-18T07:27:10.982Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 172ff2cf055c113e9c2296b7442f532174db9401
+state_head: d4f98c24e382ab879c8256af4e7d09531aa561fe
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 104
+  completed_plans: 105
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 12 of 28
+Plan: 13 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -163,6 +163,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P15 | 29 min | 2 tasks | 6 files |
 | Phase 09 P07 | 14 min | 2 tasks | 2 files |
 | Phase 09 P11 | 25 min | 3 tasks | 3 files |
+| Phase 09 P16 | 26 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -323,6 +324,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-15: cv.role sensitivity is a cv-mode-only role guarded by the split's own extra.purpose, the primary split sha and the current protocol sha; analyze_cv relaxes the site-baseline assertion only from the loaded split's extra.purpose, never from config — A config cannot relax the primary site-leak refusal (T-09-50); run_cv reproducibility reads amendments[0] so v3 CV runs work and skips the pilot comparison for patient-grouped folds
 - [Phase 09]: 09-07: run_slide_inference loops over contract.encoders for every contract (1.0 is one part); a row-count check after validate_parts guards the concatenation; runtime.feature_extraction is the first computed part's pass runtime — D-19; the one-part path keeps its ids and messages byte-identical, and misaligned parts are refused as incompatible_model before any artifact is written
 - [Phase 09]: 09-11: variant_context refuses an unlocked or id-less base; branch_dims come from selector_dims (cache manifests), never from config — D-25/XR-03: one shared runner, only overrides differ; WR-02 guard is default-closed
+- [Phase 09]: 09-16: model-card/1.1 rules are keyed on schema == model-card/1.1 exactly; dual-path contracts refuse a 1.0 card and encoders are re-derived from the contract on validation — Keeps 1.0 and future 1.2 cards readable while making licence notice and encoder-count rules unbypassable for dual-path models
+- [Phase 09]: 09-16 CR-01: card honesty is derived from the CV and refit run manifests (TRAINED-ON-REAL only when both record it); provenance.run_honesty_levels is recorded; a V0 card with no recorded levels stays valid — A synthetic-cohort registration can never read TRAINED-ON-REAL; the registered V0 card is untouched
 
 ### Pending Todos
 
@@ -351,7 +354,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 7] RESOLVED 2026-10-15 at 07-05: 06-REVIEW.md WR-02/03 (scanner fail-open), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) closed with tests; still restart the backend so the slide registry sees the final cohort and the new log line; 07-20 updates the runbook for the changed download.py stdout keys.
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
 - [Phase 7] RESOLVED 2026-10-17: the 07-22 halt (V0 refit early-stopped at best epoch 2, inner-val ROC-AUC 0.531, not registered) was closed by protocol v3 (ADR-38, c5627c6) and the 07-32 registration; 07-23 closed BAS-04.
-- [Phase 9] 07-REVIEW CR-01 (non-blocking): `--allow-synthetic` can write a TRAINED-ON-REAL card for a SYNTHETIC-TESTED run; fix before Phase 9 registers more models.
+- [Phase 9] RESOLVED 2026-10-18 (09-16): 07-REVIEW CR-01 fixed in model_card.py; card honesty follows the CV and refit run manifests, so `--allow-synthetic` can no longer write a TRAINED-ON-REAL card for SYNTHETIC-TESTED runs.
 - [Phase 16] 07-REVIEW WR-01 (non-blocking): registration does not re-read the live held-out test lock; fix before Phase 16.
 - [Phase 7 follow-up] 07-REVIEW WR-03 (non-blocking): `git_dirty` is true on the V0 card (tracked `.planning/milestone.lock`; CV and refit at different commits).
 - [Phase 10] 07-REVIEW WR-04 (non-blocking): API/UI omit the refit and temperature-transfer qualifiers that are on the model card; fix before Phase 10 or any demo.
@@ -371,9 +374,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-11-PLAN.md
+**Stopped at:** Completed 09-16-PLAN.md
 
-Last session: 2026-10-18T06:59:15.639Z
+Last session: 2026-10-18T07:27:10.781Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
