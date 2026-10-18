@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-07-PLAN.md
-last_updated: "2026-10-18T06:34:16.858Z"
+stopped_at: Completed 09-11-PLAN.md
+last_updated: "2026-10-18T06:59:15.859Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: ac420db57a2bd60e774d57a35aee121722c1cd1b
+state_head: 172ff2cf055c113e9c2296b7442f532174db9401
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 103
+  completed_plans: 104
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 11 of 28
+Plan: 12 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -162,6 +162,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P06 | 24 min | 3 tasks | 7 files |
 | Phase 09 P15 | 29 min | 2 tasks | 6 files |
 | Phase 09 P07 | 14 min | 2 tasks | 2 files |
+| Phase 09 P11 | 25 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -321,6 +322,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-06: load_attention_arrays in inference/results.py is the single attention.h5 reader; Phase 10 load_attention must wrap it — D-17 one reader, never two
 - [Phase 09]: 09-15: cv.role sensitivity is a cv-mode-only role guarded by the split's own extra.purpose, the primary split sha and the current protocol sha; analyze_cv relaxes the site-baseline assertion only from the loaded split's extra.purpose, never from config — A config cannot relax the primary site-leak refusal (T-09-50); run_cv reproducibility reads amendments[0] so v3 CV runs work and skips the pilot comparison for patient-grouped folds
 - [Phase 09]: 09-07: run_slide_inference loops over contract.encoders for every contract (1.0 is one part); a row-count check after validate_parts guards the concatenation; runtime.feature_extraction is the first computed part's pass runtime — D-19; the one-part path keeps its ids and messages byte-identical, and misaligned parts are refused as incompatible_model before any artifact is written
+- [Phase 09]: 09-11: variant_context refuses an unlocked or id-less base; branch_dims come from selector_dims (cache manifests), never from config — D-25/XR-03: one shared runner, only overrides differ; WR-02 guard is default-closed
 
 ### Pending Todos
 
@@ -369,9 +371,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-07-PLAN.md
+**Stopped at:** Completed 09-11-PLAN.md
 
-Last session: 2026-10-18T06:34:16.637Z
+Last session: 2026-10-18T06:59:15.639Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
