@@ -12,12 +12,16 @@ Helpers
 ``write_frozen_protocol``  a frozen ``eval-protocol/1.0`` built from the committed template fixture.
 ``write_registry``         a ``cohort-extractions/1.0`` pin file through the production writer.
 ``build_freeze_inputs``    task + dataset + frozen protocol + registry in one namespace.
-``run_cv_world``           the 8-site D-17 cohort with pinned resnet-style caches for the ``run_cv`` suites.
+``run_cv_world``           the 8-site D-17 cohort with pinned resnet-style caches for the ``run_cv`` suites
+                           (``encoders=`` writes one cache per slide and encoder, 09-18).
 ``make_v2_protocol``       the pilot-G amendment of a frozen world (07-13): fake pilot run dir, v2 protocol, shared hparams.
 ``make_v3_protocol``       the refit-rule amendment of a v2 world (07-27): v3 protocol through ``record_refit_rule``.
 ``synthetic_refit_block``  the canonical ``cv.refit`` block with another guard (SYNTHETIC fixtures only);
                            ``PERMISSIVE_GUARD`` disables every check, ``IMPOSSIBLE_GUARD`` no refit can pass.
 ``write_v0_config``        a SYNTHETIC-TESTED V0 CV config (cpu, lease off, few epochs) for ``experiments/run_cv.py``.
+``run_ablation_world``     the three-encoder sited world of Phase 9 (09-18): frozen primary and patient splits, a v3
+                           protocol, a synthetic V0 reference CV run and registered V0, the ``cohort-features/1.0``
+                           registry and a synthetic ``ablation.yaml`` for ``experiments/run_ablation.py``.
 
 Tests that use a registry or caches pass ``tmp_path``: the autouse isolation fixture points
 ``WSI_SPLITS_DIR`` at ``tmp_path/"splits"`` and ``WSI_PROCESSED_DIR`` at ``tmp_path/"processed"``, which is
@@ -337,6 +341,8 @@ def run_cv_world(
     n_folds: int = 3,
     epochs: int = 4,
     synthetic: bool = True,
+    encoders: Sequence[tuple[str, int]] = ((ENCODER_ID, 16),),
+    protocol_tweak: Any = None,
 ) -> SimpleNamespace:
     """The D-17 test cohort: ``n_sites`` sites x (3 LUAD + 3 LUSC patients, one slide each).
 
@@ -348,6 +354,12 @@ def run_cv_world(
     that takes the newest cache. The registry is ``tmp/splits/<task_id>/cohort_extractions_v1.json``.
     The frozen protocol uses the reduced D-13 shape (``n_folds`` x 2 repeats) and ``epochs`` is carried for
     the training configs of later plans.
+
+    ``encoders`` (09-18) is ``((encoder_id, embedding_dim), ...)``: every slide gets one cache per encoder on its
+    pinned extraction (same patch rows, one ``feature_id`` per encoder). The registry keeps pinning the FIRST
+    encoder's feature id and only that encoder has decoy caches, so the default (one resnet encoder) is
+    byte-identical to the earlier fixture. ``world.features_by_encoder`` maps ``encoder_id -> {slide_id: feature_id}``.
+    ``protocol_tweak(data)`` edits the frozen protocol dict after the reduced-shape tweak.
     """
     import numpy as np
     from test_training_runner import (  # lazy: pulls torch-dependent test helpers
@@ -362,6 +374,9 @@ def run_cv_world(
     processed = tmp / "processed"
     rng = np.random.default_rng(0)
     decoys: dict[str, dict[str, str]] = {}
+    encoders = tuple((str(enc), int(dim)) for enc, dim in encoders)
+    first_encoder, first_dim = encoders[0]
+    extra_encoder_features: dict[str, dict[str, str]] = {enc: {} for enc, _ in encoders[1:]}
 
     def make_features(dataset: LabeledDataset, pins: Mapping[str, str]) -> dict[str, str]:
         features: dict[str, str] = {}
@@ -371,7 +386,7 @@ def run_cv_world(
             sid = sample.slide_id
             n = 12 + int(rng.integers(0, 8))
             features[sid] = write_cache(
-                processed, sid, sample.label_index, rng, encoder_id=ENCODER_ID, dim=16, n=n,
+                processed, sid, sample.label_index, rng, encoder_id=first_encoder, dim=first_dim, n=n,
                 extraction_id=pins[sid], fingerprint=PATCH_FINGERPRINT,
             )
             if sid in decoy_ids:
@@ -379,21 +394,29 @@ def run_cv_world(
                 decoys[sid] = {
                     "extraction_id": other,
                     "feature_id": write_cache(
-                        processed, sid, sample.label_index, rng, encoder_id=ENCODER_ID, dim=16, n=n,
+                        processed, sid, sample.label_index, rng, encoder_id=first_encoder, dim=first_dim, n=n,
                         extraction_id=other, fingerprint=PATCH_FINGERPRINT, created_at=T_NEW,
                     ),
                 }
+            for enc, dim in encoders[1:]:  # after the decoy so the first encoder's random stream is unchanged
+                extra_encoder_features[enc][sid] = write_cache(
+                    processed, sid, sample.label_index, rng, encoder_id=enc, dim=dim, n=n,
+                    extraction_id=pins[sid], fingerprint=PATCH_FINGERPRINT,
+                )
         return features
 
     inputs = build_freeze_inputs(
-        tmp, rows, synthetic=synthetic, reduced=True, tweak=_reduced_tweak(n_folds), make_features=make_features
+        tmp, rows, synthetic=synthetic, reduced=True, tweak=_reduced_tweak(n_folds, protocol_tweak),
+        make_features=make_features,
     )
     dataset = inputs.dataset
     features = {s["slide_id"]: s["feature_id"] for s in inputs.registry["slides"]}
     inputs.processed = processed
     inputs.features = features
     inputs.decoys = decoys
-    inputs.encoder_id = ENCODER_ID
+    inputs.encoders = encoders
+    inputs.features_by_encoder = {first_encoder: features, **extra_encoder_features}
+    inputs.encoder_id = first_encoder
     inputs.patch_fingerprint = PATCH_FINGERPRINT
     inputs.epochs = epochs
     inputs.n_folds = n_folds
@@ -402,9 +425,11 @@ def run_cv_world(
     return inputs
 
 
-def _reduced_tweak(n_folds: int):
+def _reduced_tweak(n_folds: int, then: Any = None):
     def tweak(data: dict[str, Any]) -> None:
         data["cv"]["n_folds"] = n_folds
+        if then is not None:
+            then(data)
 
     return tweak
 
@@ -551,3 +576,198 @@ def write_v0_config(
     path = world.tmp / name
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     return path
+
+
+# --------------------------------------------------------------------------- the Phase 9 ablation world (09-18)
+#: ``(encoder_id, embedding_dim)`` of the three branch encoders of Table 5 (resnet = V0 baseline, cnn, transformer).
+ABLATION_ENCODERS: tuple[tuple[str, int], ...] = (
+    ("resnet50_trunc_imagenet", 12), ("convnextv2_tiny_in22k_imagenet", 8), ("swin_tiny_in22k_imagenet", 8),
+)
+ABLATION_ENCODER_ROLES: dict[str, str] = {
+    "resnet": "resnet50_trunc_imagenet", "cnn": "convnextv2_tiny_in22k_imagenet",
+    "transformer": "swin_tiny_in22k_imagenet",
+}
+#: The D-26 variant table exactly as ``experiments/configs/ablation_table5.yaml`` carries it (a test pins the equality).
+ABLATION_VARIANTS: dict[str, dict[str, Any]] = {
+    "V0": {"source": "rerun", "table_row": "baseline", "architecture": "abmil", "branches": ["resnet"], "fusion": None,
+           "refit_model_id": "tcga_nsclc_v0_abmil_resnet50trunc_v1"},
+    "V1": {"table_row": "single CNN", "architecture": "dual_path_abmil", "branches": ["cnn"], "fusion": "concat",
+           "refit_model_id": "tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1"},
+    "V2": {"table_row": "single transformer", "architecture": "dual_path_abmil", "branches": ["transformer"],
+           "fusion": "concat", "refit_model_id": "tcga_nsclc_v2_dual_path_abmil_swint_v1"},
+    "V3": {"table_row": "dual concat", "architecture": "dual_path_abmil", "branches": ["cnn", "transformer"],
+           "fusion": "concat", "refit_model_id": "tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1"},
+    "V4": {"table_row": "dual + channel attention (deployed)", "architecture": "dual_path_abmil",
+           "branches": ["cnn", "transformer"], "fusion": "concat_channel_attention",
+           "refit_model_id": "tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1"},
+    "V5": {"table_row": "parameter-matched control", "architecture": "dual_path_abmil",
+           "branches": ["cnn", "transformer"], "fusion": "concat_residual_mlp",
+           "refit_model_id": "tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1"},
+    "V6": {"enabled": False},
+}
+PATIENT_SPLIT_NAME = "cv_split_patient_v1.json"
+SYNTHETIC_V0_MODEL_ID = "synthetic_v0_abmil_v1"
+
+
+def write_ablation_config(
+    world: SimpleNamespace, *, name: str = "ablation.yaml", tweak: Any = None, **overrides: Any
+) -> Path:
+    """Write a SYNTHETIC-TESTED ``ablation-config/1.0`` file next to the files of ``world``; return its path.
+
+    Every file reference is relative to the YAML (the world's tmp dir) except the training defaults, which is the
+    committed file. The shas pin the CURRENT bytes of the protocol, shared hparams, primary and patient splits.
+    ``overrides`` replace top-level keys, ``tweak(cfg)`` edits the dict last.
+    """
+    rel = lambda path: Path(path).resolve().relative_to(world.tmp.resolve()).as_posix()
+    sha = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    cfg: dict[str, Any] = {
+        "schema": "ablation-config/1.0",
+        "run_kind": "ablation",
+        "task_config": rel(world.task_path),
+        "data_dir": "raw",
+        "processed_dir": "processed",
+        "output_dir": ".",
+        "encoder_weights_dir": "encoders",
+        "training_defaults": str(TRAIN_DEFAULTS),
+        "cohort_extractions": rel(world.registry_path),
+        "cv": {"split_file": rel(world.out), "split_sha256": sha(world.out)},
+        "eval_protocol": rel(world.protocol_path),
+        "eval_protocol_sha256": sha(world.protocol_path),
+        "shared_hparams": rel(world.shared_path),
+        "shared_hparams_sha256": sha(world.shared_path),
+        "provenance": "synthetic_test_fixture",
+        "test_policy": "locked",
+        "missing_features": "error",
+        "patch_extraction": dict(PATCH_EXTRACTION),
+        "training": {"epochs": int(world.epochs), "max_instances_train": 32},
+        "model_common": {"hidden_dim": 8, "attention_dim": 4, "dropout": 0.35, "gated": True},
+        "dual_path_common": {
+            "input_norm": "layernorm", "align_dim": 4, "align_activation": "gelu", "align_dropout": 0.35,
+            "ca_reduction": 2, "ca_gate": "sigmoid",
+        },
+        "encoders": dict(ABLATION_ENCODER_ROLES),
+        "variants": json.loads(json.dumps(ABLATION_VARIANTS)),
+        "sensitivity": {
+            "patient_grouped": {
+                "variants": ["V0", "V4"],
+                "split_file": rel(world.patient_out),
+                "split_sha256": sha(world.patient_out) if world.patient_out.is_file() else None,
+            }
+        },
+        "reference_runs": {"v0_cv": rel(world.cv_run_dir)},
+        "v0_reference": {"model_id": SYNTHETIC_V0_MODEL_ID},
+        "budget": {"max_projected_hours": 36},
+        "lease": {"enabled": False, "wait_s": 1800},
+    }
+    cfg.update(overrides)
+    if tweak is not None:
+        tweak(cfg)
+    path = world.tmp / name
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def run_ablation_world(
+    tmp: Path | str, *, deployed_variant: str = "V4", epochs: int = 3
+) -> SimpleNamespace:
+    """The Phase 9 test cohort (09-18): ``run_cv_world`` with three encoders, everything a preflight reads.
+
+    36 development patients over 6 sites (+ 2 held-out sites), 3 folds x 2 repeats, three synthetic caches per
+    slide (resnet 12-d, ConvNeXtV2 8-d, Swin 8-d) on one extraction, CPU, ``synthetic_test_fixture``. The steps, in
+    the order a real run needs them: freeze the primary split, amend the protocol to v2, run one synthetic V0 CV
+    run with ``run_cv.py`` (the reference run), amend to v3 with :func:`synthetic_refit_block`, freeze the
+    patient-grouped sensitivity split (09-13 flags) under that v3 protocol, write the ``cohort-features/1.0``
+    registry + sidecar, save a synthetic V0 checkpoint as the registered V0 and write ``ablation.yaml``.
+    ``deployed_variant`` edits the template protocol before the freeze. The autouse isolation fixture of the
+    calling suite must be active (the world lives under ``WSI_*`` tmp directories).
+    """
+    import contextlib
+    import dataclasses
+    import io
+
+    from wsi_ai.datasets.cohort_batch import (
+        COHORT_FEATURES_FILE,
+        COHORT_FEATURES_SCHEMA,
+        write_cohort_features,
+    )
+    from wsi_ai.models.checkpoint import load_checkpoint, save_checkpoint
+    from wsi_ai.runtime.paths import models_dir, splits_dir
+
+    tmp = Path(tmp)
+
+    def set_deployed(data: dict[str, Any]) -> None:
+        data["deployed_variant"] = deployed_variant
+
+    world = run_cv_world(
+        tmp, epochs=epochs, encoders=ABLATION_ENCODERS, protocol_tweak=set_deployed
+    )
+    done = run_freeze_cli(world)
+    assert done.returncode == 0, done.stderr
+    world.v2 = make_v2_protocol(world)
+    world.shared_path = world.v2.shared_path
+    world.v0_cfg_path = write_v0_config(world, world.v2)
+
+    experiments_dir = str(_REPO_ROOT / "experiments")
+    if experiments_dir not in sys.path:
+        sys.path.insert(0, experiments_dir)
+    import run_cv  # lazy: experiments/ is only importable from the experiments suite
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = run_cv.main(["--config", str(world.v0_cfg_path), "--n-boot", "100", "--probe-permutations", "10"])
+    assert code == 0, err.getvalue()[-3000:]
+    from wsi_ai.runtime.paths import experiments_runs_dir
+
+    (world.cv_run_dir,) = sorted(p for p in experiments_runs_dir().iterdir() if p.is_dir() and "_cv_v0_" in p.name)
+    world.v3 = make_v3_protocol(world, world.cv_run_dir, refit_block=synthetic_refit_block())
+
+    patient = run_freeze_cli(
+        world, "--grouping", "patient", "--purpose", "sensitivity", "--primary-split", str(world.out)
+    )
+    assert patient.returncode == 0, patient.stderr
+    world.patient_out = world.out.with_name(PATIENT_SPLIT_NAME)
+
+    primary_sha = hashlib.sha256(world.out.read_bytes()).hexdigest()
+    slides = []
+    for row in world.registry["slides"]:
+        sid = row["slide_id"]
+        slides.append({
+            "slide_id": sid,
+            "partition": row["partition"],
+            "extraction_id": row["extraction_id"],
+            "patch_count": row["patch_count"],
+            "feature_ids": {enc: world.features_by_encoder[enc][sid] for enc, _ in world.encoders},
+            "status": "ok",
+            "error_code": None,
+        })
+    world.cohort_features = {
+        "schema": COHORT_FEATURES_SCHEMA,
+        "task_id": world.task_id,
+        "dataset_sha256": world.dataset.sha256,
+        "cohort_extractions_sha256": world.registry_sha,
+        "cv_split_sha256": primary_sha,
+        "created_at": "2026-01-01T00:00:00Z",
+        "encoders": [
+            {"encoder_id": enc, "encoder_version": "0.0.1", "weights_sha256": f"weights-{enc}",
+             "preprocessing_fingerprint": f"fp-{enc}", "embedding_dim": dim, "license_id": None}
+            for enc, dim in world.encoders
+        ],
+        "slides": slides,
+        "summary": {
+            "n_slides": len(slides), "n_ok": len(slides), "n_failed": 0,
+            "bytes_by_encoder": {enc: 0 for enc, _ in world.encoders},
+        },
+    }
+    world.cohort_features_path = splits_dir() / world.task_id / COHORT_FEATURES_FILE
+    write_cohort_features(world.cohort_features, world.cohort_features_path)
+
+    unit_checkpoint = world.cv_run_dir / "cv" / "fold_0_rep_0" / "checkpoint" / "synthetic_v0_abmil__r0f0"
+    contract, model = load_checkpoint(unit_checkpoint, allow_synthetic=True)
+    world.v0_model_id = SYNTHETIC_V0_MODEL_ID
+    world.v0_checkpoint_dir = models_dir() / SYNTHETIC_V0_MODEL_ID
+    save_checkpoint(
+        world.v0_checkpoint_dir, dataclasses.replace(contract, model_id=SYNTHETIC_V0_MODEL_ID, weights_sha256=None), model
+    )
+    world.deployed_variant = deployed_variant
+    world.ablation_cfg_path = write_ablation_config(world)
+    return world

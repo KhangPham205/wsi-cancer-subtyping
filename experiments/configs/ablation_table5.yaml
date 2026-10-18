@@ -1,0 +1,103 @@
+# Table-5 ablation of the AGDPF-WSI fusion model on TCGA-NSCLC (Phase 9 D-26, D-27; the schema is named by the `schema` key).
+#
+# File references below are relative to THIS file (the train_mil.py convention); they are anchored to the
+# repository, never to the working directory. The processed-feature, split, run, GPU-lock and held-out-lock
+# directories come from wsi_ai.runtime.paths (the WSI_* variables apply); processed_dir and output_dir here must
+# resolve to those same directories, run_ablation.py refuses a run otherwise (exit 2). Probe:
+# python -m wsi_ai.runtime.paths --json
+#
+# Pre-registration: this file, the frozen evaluation protocol and the shared-hparams file are pinned by sha256
+# and must be committed and clean before any trained run (--preflight, exit 2 protocol_uncommitted otherwise).
+# eval_protocol_sha256 is the sha of the FROZEN v3 file (the 2026-10 amendment chain v1 -> v2 -> v3); the
+# shared-hparams file keeps naming the v2 sha that recorded the learning rate (07-25).
+# The learning rate has no entry in this file: it comes ONLY from the protocol (shared_hparams.learning_rate,
+# pilot G). The `training` block below is the 07 D-14 recipe and must equal train_paper_defaults.yaml and the
+# Phase 7 V0 run (every key except the learning rate and the device). The device is a run-level override.
+# The held-out test set is locked (07 D-03): no stage reads, trains on or evaluates it.
+# sensitivity.patient_grouped.split_sha256 stays null until plan 09-23 freezes the patient-grouped split and
+# fills it; a trained run needs it pinned (exit 2 otherwise).
+#
+# Exit codes (07 D-05, Phase 9 D-45): 0 ok, 2 usage/config/protocol/preflight (config_invalid,
+# protocol_uncommitted, run_dir_outside_runs), 3 integrity (split_sha_mismatch, split_config_mismatch,
+# test_set_sha_mismatch, pin_sha_mismatch, protocol_sha_mismatch, amendment_failed), 4 test access refused
+# (test_lock_count_nonzero), 5 gpu_busy, 6 missing_features / misaligned_features.
+schema: ablation-config/1.0
+run_kind: ablation
+
+task_config: tcga_nsclc_luad_lusc.yaml
+data_dir: ../../data/raw
+processed_dir: ../../data/processed
+output_dir: ../runs
+encoder_weights_dir: ../../data/models/encoders   # pins the exact weights (SHA-256) of every branch encoder
+training_defaults: train_paper_defaults.yaml
+cohort_extractions: ../../data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json
+
+cv:
+  split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
+  split_sha256: f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5   # the Phase 7 primary split (07-02)
+
+eval_protocol: eval_protocol.yaml
+eval_protocol_sha256: bc8594450a82f727339fe51c6ee2e53008e8b1edbb8d11b5f616f279e4e4ea17   # frozen v3 (ADR-38, c5627c6)
+shared_hparams: tcga_nsclc_shared_hparams.yaml     # derived by the pilot-G amendment; consistency check only
+shared_hparams_sha256: 7bdecfde18c54e13fa7c0f0f8967a3ccbf2f1af8f4949519c9002ea04a0df2f0
+
+provenance: trained_on_labeled_data
+test_policy: locked
+missing_features: error                            # enforced: skipping a slide would break the pairing
+
+patch_extraction:                                  # 07 D-10
+  resolution_mode: target_mpp
+  output_width: 256
+  output_height: 256
+  target_mpp_x: 0.5
+  target_mpp_y: 0.5
+  native_level: null
+
+training:                                          # 07 D-14; no learning_rate (protocol) and no device (run-level override)
+  seed: 1337
+  epochs: 100
+  weight_decay: 5.0e-4
+  lr_scheduler: {type: reduce_on_plateau, factor: 0.5, patience: 2, min_lr: 1.0e-6}
+  selection_metric: val_loss
+  early_stopping_patience: 5
+  class_weighting: inverse_frequency
+  max_instances_train: 8192
+  grad_accum_bags: 1
+  deterministic: true
+
+model_common: {hidden_dim: 256, attention_dim: 128, dropout: 0.35, gated: true}   # == train_paper_defaults.yaml model
+dual_path_common: {input_norm: layernorm, align_dim: 256, align_activation: gelu, align_dropout: 0.35, ca_reduction: 16, ca_gate: sigmoid}
+
+encoders:                                          # branch role -> registered encoder id
+  resnet: resnet50_trunc_imagenet
+  cnn: convnextv2_tiny_in22k_imagenet
+  transformer: swin_tiny_in22k_imagenet
+
+# Only the branch set and the fusion vary between variants (D-26); V6 late fusion is disabled (D-10).
+variants:
+  V0: {source: rerun, table_row: baseline, architecture: abmil, branches: [resnet], fusion: null, refit_model_id: tcga_nsclc_v0_abmil_resnet50trunc_v1}
+  V1: {table_row: single CNN, architecture: dual_path_abmil, branches: [cnn], fusion: concat, refit_model_id: tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1}
+  V2: {table_row: single transformer, architecture: dual_path_abmil, branches: [transformer], fusion: concat, refit_model_id: tcga_nsclc_v2_dual_path_abmil_swint_v1}
+  V3: {table_row: dual concat, architecture: dual_path_abmil, branches: [cnn, transformer], fusion: concat, refit_model_id: tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1}
+  V4: {table_row: dual + channel attention (deployed), architecture: dual_path_abmil, branches: [cnn, transformer], fusion: concat_channel_attention, refit_model_id: tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1}
+  V5: {table_row: parameter-matched control, architecture: dual_path_abmil, branches: [cnn, transformer], fusion: concat_residual_mlp, refit_model_id: tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1}
+  V6: {enabled: false}
+
+sensitivity:
+  patient_grouped:
+    variants: [V0, V4]                             # must equal the protocol's cv.sensitivity.variants (exit 3)
+    split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_patient_v1.json
+    split_sha256: null                             # filled by 09-23 after the patient-grouped freeze, committed before preflight
+
+reference_runs:
+  v0_cv: ../runs/20261015-2325_cv_v0_1d848a6d      # the Phase 7 V0 CV run: same split, protocol-v2 recipe and lr
+
+v0_reference:
+  model_id: tcga_nsclc_v0_abmil_resnet50trunc_v1   # the registered V0 (referenced, never refit here)
+
+budget:
+  max_projected_hours: 36                          # D-10, D-27
+
+lease:
+  enabled: auto                                    # auto | true | false (false only with device: cpu)
+  wait_s: 1800
