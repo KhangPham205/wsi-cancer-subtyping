@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-15-PLAN.md
-last_updated: "2026-10-18T20:33:06.476Z"
+stopped_at: Completed 11-16-PLAN.md
+last_updated: "2026-10-18T20:47:32.901Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 6d7bef828d34064809be3958f162f34057bde663
+state_head: 5a87711456267e16237fa3b105ce69c334b90dd7
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 62
+  completed_plans: 63
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 20 of 32
+Plan: 21 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -118,6 +118,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11-knowledge-base-corpus-kg P21 | 9min | 3 tasks | 5 files |
 | Phase 11-knowledge-base-corpus-kg P27 | 8min | 2 tasks | 3 files |
 | Phase 11-knowledge-base-corpus-kg P15 | 10min | 2 tasks | 16 files |
+| Phase 11-knowledge-base-corpus-kg P11-16 | 12min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -245,6 +246,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: Pin-time loads tolerate missing pins (allow_missing_pins): the first pin of an active entry was unwritable
 - [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
 - [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
+- [Phase 11-knowledge-base-corpus-kg]: 11-16: screening precedence — a section-excluded block that also hits layer-2 screening is recorded with the block reason, keeping dose/injection drops visible
 
 ### Pending Todos
 
@@ -283,9 +285,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-15-PLAN.md
+**Stopped at:** Completed 11-16-PLAN.md
 
-Last session: 2026-10-18T20:33:06.324Z
+Last session: 2026-10-18T20:47:32.737Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

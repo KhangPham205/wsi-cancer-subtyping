@@ -463,7 +463,7 @@ Plans:
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 19/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
+**Plans**: 20/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
@@ -487,7 +487,7 @@ Plans:
 - [x] 11-27-PLAN.md [6] — REAL: fetch + pin the automatable sources
 - [x] 11-15-PLAN.md [7] — synthetic corpus registry + prepare/auto-pin helper
 - [ ] 11-28-PLAN.md [7] — REAL (human): browser downloads + pins, supervisor approvals record
-- [ ] 11-16-PLAN.md [8] — screened normalise run, `exclusions.json`, `normalize` CLI
+- [x] 11-16-PLAN.md [8] — screened normalise run, `exclusions.json`, `normalize` CLI
 - [ ] 11-17-PLAN.md [9] — `sources check` and `sources diff`
 - [ ] 11-20-PLAN.md [9] — KG compile → `kg.json`, synthetic KG, `kg validate|find-quote`
 - [ ] 11-22-PLAN.md [10] — post-build audits + corpus report (KB-06)
@@ -736,7 +736,7 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
-| 11. Knowledge base, corpus & KG | v1.0 | 19/32 | In Progress | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 20/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
