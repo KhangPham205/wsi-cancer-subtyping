@@ -2,8 +2,9 @@
 
 This module holds the config loader, the per-variant materialisation onto the Phase 7 loaders, the D-02 preflight
 checklist with the shared exit and reason codes, the dry-run unit plan and (09-19) the ``--stage cv`` unit loop, the
-``--estimate`` budget measurement and ``--resume``. Every real stage runs the preflight first; the remaining stages
-(``analyze``, ``sensitivity``, ``refit``, ``freeze``, ``all``) are added by plans 09-20..09-22 and exit 2 until then.
+``--estimate`` budget measurement and ``--resume``, and (09-20) the ``--stage analyze`` per-variant analysis. Every real
+stage runs the preflight first; the remaining stages (``sensitivity``, ``refit``, ``freeze``, ``all``) are added by plans
+09-21..09-22 and exit 2 until then.
 The preflight and the dry-run never train, open CUDA or read a held-out slide; ``--estimate`` and ``--stage cv`` train
 through the one shared runner (:func:`wsi_ai.training.runner.run_cv_unit`, never a second loop) and read dev slides only.
 
@@ -54,14 +55,21 @@ Each ``variants/<V>`` is a Phase 7 ``cv_v0`` run (``analyze_cv.py`` / refit / re
 overrides (the device and the D-40 budget reductions ``v0_source: import`` and ``sensitivity_repeats: 1``) live in the
 manifest's ``overrides`` extra and in ``deviations``; they never enter the config sha or the run id, and ``--resume``
 reads them back.
+
+``--stage analyze --resume <RUN>`` (D-31, 09-20) runs the Phase 7 ``analyze_cv`` code path in process for every
+``variants/<V>`` (probes only for the protocol's ``baseline_variant`` and ``deployed_variant``, ``--skip-probes`` for the
+rest), writes ``stats/v0_reproducibility.json`` (the re-run V0 against the Phase 7 reference run per (repeat, fold) unit;
+a flag, not a gate) and then calls ``stats_compare`` (``stats/comparisons.json``, ``stats/table5.json``, ``REPORT.md``).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -72,7 +80,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import analyze_cv
 import cv_common
+import stats_compare
 import yaml
 from cv_common import (
     EXIT_CONFIG,
@@ -84,7 +94,14 @@ from cv_common import (
     CliError,
 )
 from wsi_ai.datasets.cohort_batch import COHORT_FEATURES_FILE, load_cohort_features
-from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, make_run_id, write_run_manifest
+from wsi_ai.evaluation.cv_analysis import unit_metrics
+from wsi_ai.evaluation.run_manifest import (
+    RunManifestError,
+    load_run_manifest,
+    make_run_id,
+    update_run_manifest,
+    write_run_manifest,
+)
 from wsi_ai.features.encoder_specs import (
     UnknownEncoderError,
     encoder_availability,
@@ -132,6 +149,10 @@ DRY_RUN_SCHEMA = "ablation-dry-run/1.0"
 ESTIMATE_SCHEMA = "ablation-estimate/1.0"
 RUN_KIND = "ablation"
 ESTIMATE_FILE = "estimate.json"
+V0_REPRODUCIBILITY_SCHEMA = "ablation-v0-reproducibility/1.0"
+V0_REPRODUCIBILITY_FILE = "v0_reproducibility.json"  # below stats/
+V0_REPRODUCIBILITY_THRESHOLD = 0.02  # flag (not gate) when a unit's V0 AUROC moved by more than this (D-30)
+_FLAG_EPS = 1e-12  # float guard: |delta| = 0.02 (0.82 - 0.80 is 0.020000000000000018) is not "> 0.02"
 ESTIMATE_VARIANT = "V4"  # the upper bound costs every unit as the deployed dual-path variant (D-40)
 PROBE_EPOCHS = 3  # epochs of the device probes (D-29)
 CPU_PREFERENCE_RATIO = 1.5  # cpu wins when its epoch time is <= 1.5 x the cuda epoch time (D-29)
@@ -1527,6 +1548,156 @@ def run_cv_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.N
     return EXIT_OK
 
 
+# --------------------------------------------------------------------------- --stage analyze (D-30, D-31)
+def _call_cli(main_fn: Any, argv: list[str]) -> dict[str, Any]:
+    """``main_fn(argv)`` in process with its stdout / stderr captured; a non-zero code is propagated as a CliError.
+
+    The stdout of a successful call is its one JSON object (parsed and returned).
+    """
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main_fn(argv)
+    if code != EXIT_OK:
+        lines = err.getvalue().strip().splitlines()
+        try:
+            payload = json.loads(lines[-1])
+        except (IndexError, ValueError):
+            payload = {"error": "analysis_failed", "message": "an analysis step failed", "exit_code": code}
+        raise CliError(code, str(payload.get("message", "an analysis step failed")), payload)
+    try:
+        return json.loads(out.getvalue())
+    except ValueError:
+        return {}
+
+
+def _v0_unit_aucs(cv_dir: Path, folds: Any, class_names: list[str]) -> dict[tuple[int, int], float | None]:
+    aucs: dict[tuple[int, int], float | None] = {}
+    for fold in folds:
+        path = cv_dir / f"fold_{fold.fold}_rep_{fold.repeat}" / "oof.jsonl"
+        if path.is_file():
+            aucs[(fold.repeat, fold.fold)] = unit_metrics(cv_common.read_jsonl(path), class_names)["roc_auc"]
+    return aucs
+
+
+def _write_v0_reproducibility(
+    run_dir: Path, abl_cfg: dict[str, Any], cfg_path: Path, pf: SimpleNamespace, overrides: dict[str, Any]
+) -> dict[str, Any]:
+    """``stats/v0_reproducibility.json``: the re-run V0 against the Phase 7 reference run, per (repeat, fold) unit (D-30).
+
+    The pairing and the flag follow ``run_cv.reproducibility_payload`` (the same 0.02 threshold with the 1e-12 float
+    guard; a flag, not a gate; EVALUATION §8 eng. 8). A unit with an undefined AUROC on either side is listed, not compared.
+    """
+    try:
+        ref_dir = resolve_run_dir(str(_resolve(cfg_path, abl_cfg["reference_runs"]["v0_cv"])))
+    except (RunDirError, PathConfigError):
+        raise _fail(EXIT_CONFIG, "config_invalid", "reference_runs.v0_cv is not usable for the reproducibility check.") from None
+    class_names = list(pf.inputs.task.class_names)
+    folds = list(pf.inputs.split.folds)
+    ours = _v0_unit_aucs(run_dir / "variants" / "V0" / "cv", folds, class_names)
+    reference = _v0_unit_aucs(ref_dir / "cv", folds, class_names)
+    units = []
+    for key in sorted(set(ours) | set(reference)):
+        a, b = ours.get(key), reference.get(key)
+        delta = abs(a - b) if a is not None and b is not None else None
+        units.append({"repeat": key[0], "fold": key[1], "ablation_auc": a, "reference_auc": b, "abs_delta": delta})
+    deltas = [u["abs_delta"] for u in units if u["abs_delta"] is not None]
+    max_delta = max(deltas) if deltas else None
+    payload = {
+        "schema": V0_REPRODUCIBILITY_SCHEMA,
+        "reference_run_id": ref_dir.name,
+        "v0_source": overrides.get("v0_source", "rerun"),
+        "comparable": max_delta is not None,
+        "units": units,
+        "n_compared": len(deltas),
+        "max_abs_delta": max_delta,
+        "threshold": V0_REPRODUCIBILITY_THRESHOLD,
+        "flagged": max_delta is not None and max_delta > V0_REPRODUCIBILITY_THRESHOLD + _FLAG_EPS,
+        "note": "flag, not a gate (EVALUATION \u00a78 eng. 8)",
+    }
+    _write_json_atomic(run_dir / "stats" / V0_REPRODUCIBILITY_FILE, payload)
+    return payload
+
+
+def run_analyze_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.Namespace, run_dir: Path) -> int:
+    """Analyse every ``variants/<V>`` through ``analyze_cv`` and then aggregate with ``stats_compare`` (D-31).
+
+    Needs ``--resume <RUN>`` of a completed ``--stage cv`` run. The preflight runs first (protocol, split and lock are
+    re-verified; the run directory is resumed only by the config and protocol it was created from). The probes (the most
+    expensive part) run only for the protocol's ``baseline_variant`` and ``deployed_variant``; every other variant is
+    analysed with ``--skip-probes``. A failing step stops the stage with that step's exit code. Nothing trains here.
+    """
+    cfg_path = Path(cfg_path).resolve()
+    if args.resume is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--stage analyze needs --resume <RUN> of a completed --stage cv run.")
+    if args.variants is not None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--stage analyze analyses every enabled variant; it takes no --variants.")
+    prior = _load_prior_manifest(run_dir)
+    if prior is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--resume: the run has no run_manifest.json; run --stage cv first.")
+    overrides = _read_overrides(prior)
+    device = args.device or overrides.get("device") or "cpu"
+    checklist, pf = _run_preflight(abl_cfg, cfg_path, stage="analyze", device=device)
+    inputs = pf.inputs
+    _check_resume_copies(run_dir, cfg_path.read_bytes(), inputs.protocol_bytes)
+    if prior.get("status") != "completed":
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run",
+            f"The ablation run is not complete (manifest status {prior.get('status')!r}); finish --stage cv first.",
+        )
+    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
+
+    protocol = pf.protocol
+    probe_variants = {protocol["baseline_variant"], protocol["deployed_variant"]}
+    try:
+        n_boot = int(args.n_boot) if args.n_boot is not None else int(protocol["bootstrap"]["B"])
+    except (KeyError, TypeError, ValueError):
+        n_boot = analyze_cv.DEFAULT_N_BOOT
+    variants = enabled_variants(abl_cfg)
+    analysed: dict[str, Any] = {}
+    for variant in variants:
+        directory = run_dir / "variants" / variant
+        if not directory.is_dir():
+            raise _fail(EXIT_CONFIG, "incomplete_run", f"The variant directory of {variant} is missing; finish --stage cv first.")
+        skip = variant not in probe_variants
+        argv = ["--run", str(directory), "--n-boot", str(n_boot), "--probe-permutations", str(args.probe_permutations)]
+        if skip:
+            argv.append("--skip-probes")
+        if args.qc_csv is not None:
+            argv += ["--qc-csv", str(args.qc_csv)]
+        done = _call_cli(analyze_cv.main, argv)
+        analysed[variant] = {"probes": "skipped" if skip else "ran", "n_files": len(done.get("files", []))}
+        _unit_log(f"analyzed {variant} (probes {analysed[variant]['probes']})")
+
+    reproducibility = _write_v0_reproducibility(run_dir, abl_cfg, cfg_path, pf, overrides)
+    compared = _call_cli(stats_compare.main, ["--run-dir", str(run_dir), "--render-report"])
+
+    lock_after = cv_common.read_lock(inputs)
+    changed = cv_common.lock_changed(lock_before, lock_after)
+    cv_common.final_scan(run_dir, inputs)  # test ids / identifiers anywhere in the run directory -> exit 4
+    update_run_manifest(
+        run_dir,
+        analysis={"stage": "analyze", "n_boot": n_boot, "probe_permutations": int(args.probe_permutations), "variants": analysed},
+    )
+    if changed:
+        cv_common.raise_lock_changed()
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "stage": "analyze",
+        "variants": analysed,
+        "n_boot": n_boot,
+        "v0_reproducibility": {
+            "max_abs_delta": reproducibility["max_abs_delta"], "flagged": reproducibility["flagged"],
+            "v0_source": reproducibility["v0_source"],
+        },
+        "stats_compare": compared,
+        "test_ids_absent": True,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- --estimate (D-29, D-40)
 def _unit_counts(abl_cfg: dict[str, Any], pf: SimpleNamespace) -> dict[str, Any]:
     """The units of the whole ablation as planned: CV units of every variant, sensitivity units, one refit per
@@ -1734,7 +1905,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--stage", choices=STAGES, default=None,
-        help="stage to run or to preflight (cv: this build; analyze..all: plans 09-20..09-22)",
+        help="stage to run or to preflight (cv, analyze: this build; sensitivity..all: plans 09-21..09-22)",
     )
     ap.add_argument("--variants", default=None, help="comma list of variants (default: every enabled variant)")
     ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="a run id or a direct child path of the runs dir")
@@ -1748,6 +1919,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lease-wait-s", type=float, default=None, help="seconds to wait for the GPU lease (default 1800)")
     ap.add_argument("--ollama-host", default=None)
     ap.add_argument("--min-free-vram-gib", type=float, default=None)
+    ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv with the acquisition columns (--stage analyze)")
+    # speed-ups for synthetic tests; the defaults are the pre-registered values (n_boot = protocol bootstrap.B, D-20/D-24)
+    ap.add_argument("--n-boot", default=None, type=int, help=argparse.SUPPRESS)
+    ap.add_argument("--probe-permutations", default=analyze_cv.DEFAULT_PROBE_PERMUTATIONS, type=int, help=argparse.SUPPRESS)
     return ap
 
 
@@ -1776,8 +1951,12 @@ def _run(args: argparse.Namespace) -> int:
     if args.stage == "cv":
         run_dir, _, _ = _run_target(_sha256(cfg_path), args)
         return run_cv_stage(abl_cfg, cfg_path, args, run_dir)
+    if args.stage == "analyze":
+        if args.resume is None:
+            raise _fail(EXIT_CONFIG, "config_invalid", "--stage analyze needs --resume <RUN> of a completed --stage cv run.")
+        return run_analyze_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
     if args.stage is not None:
-        raise _fail(EXIT_CONFIG, "config_invalid", f"--stage {args.stage} is not available in this build (plans 09-20..09-22).")
+        raise _fail(EXIT_CONFIG, "config_invalid", f"--stage {args.stage} is not available in this build (plans 09-21..09-22).")
     raise _fail(EXIT_CONFIG, "config_invalid", "Choose --preflight, --dry-run, --estimate or --stage.")
 
 

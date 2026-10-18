@@ -583,7 +583,8 @@ def test_ablation_dry_run_plan(world, capsys):
 
 
 def test_later_stages_are_not_available_yet(world, capsys):
-    """09-20..09-22 add analyze/sensitivity/refit/freeze/all; until then they exit 2 and create nothing (cv: 09-19)."""
+    """09-21..09-22 add sensitivity/refit/freeze/all; until then they exit 2 and create nothing (cv: 09-19, analyze: 09-20;
+    analyze without --resume is refused too)."""
     for args in (
         ["--stage", "analyze"], ["--stage", "sensitivity"], ["--stage", "refit"], ["--stage", "freeze"],
         ["--stage", "all"], ["--estimate", "--stage", "cv"], ["--estimate", "--variants", "V4"], [],
@@ -609,7 +610,7 @@ def imported_modules(path: Path) -> set[str]:
 def test_no_legacy_cvconfig_fields_or_second_runner():
     """XR-02/XR-03: Phase 9 sources use no non-existent CVConfig field and never grow a second training runner."""
     sources = [REPO / "experiments" / "run_ablation.py", REPO / "experiments" / "freeze_cv_split.py"]
-    sources += [p for p in (REPO / "experiments" / "stats_compare.py",) if p.is_file()]  # added by plan 09-20
+    sources += [REPO / "experiments" / "stats_compare.py"]  # added by plan 09-20
     legacy = re.compile(r"\binner_fraction\b|\bfold_column\s*=|(?<![A-Za-z0-9_])strategy\s*=")
     for source in sources:
         hits = legacy.findall(source.read_text(encoding="utf-8"))
@@ -1254,3 +1255,45 @@ def test_ablation_refuses_unpaired_variants_and_unpinned_features(world, capsys,
     payload = stderr_json(err)
     assert code == 6 and payload["error"] == payload["reason"] == "misaligned_features", err[-2000:]
     assert not ablation_run_dirs(world.tmp) and not spy.specs and world.dev_ids[0] not in err
+
+
+# ====================================================================== --stage analyze and stats_compare (09-20)
+import stats_compare  # noqa: E402  (experiments/ is on sys.path for this suite)
+
+
+@pytest.fixture(scope="module")
+def analyzed_run(cv_stage_run):
+    """A copy of the shared cv run, analysed ONCE by ``--stage analyze`` (the shared run itself stays untouched)."""
+    tmp = cv_stage_run.tmp
+    run_dir = tmp / "analysed_run"
+    shutil.copytree(cv_stage_run.run_dir, run_dir)
+    with pytest.MonkeyPatch.context() as mp:
+        point_env(mp, tmp)
+        code, out, err = run_quiet([
+            "--config", cv_stage_run.world.ablation_cfg_path, "--stage", "analyze", "--resume", run_dir.name,
+            "--device", "cpu", "--n-boot", "100", "--probe-permutations", "10",
+        ])
+    return SimpleNamespace(world=cv_stage_run.world, tmp=tmp, code=code, out=out, err=err, run_dir=run_dir)
+
+
+@pytest.fixture
+def an_run(analyzed_run, monkeypatch):
+    point_env(monkeypatch, analyzed_run.tmp)
+    return analyzed_run
+
+
+def test_ablation_analyze_stage_writes_stats_and_report(an_run):
+    """Tracer: --stage analyze analyses every variant, writes the three stats files and a REPORT.md generated from them."""
+    run = an_run
+    assert run.code == 0, run.err[-3000:]
+    summary = json.loads(run.out)
+    assert summary["stage"] == "analyze" and summary["test_ids_absent"] is True
+    assert summary["stats_compare"]["complete"] is True
+    stats_dir = run.run_dir / "stats"
+    for name in ("comparisons.json", "table5.json", "v0_reproducibility.json"):
+        assert (stats_dir / name).is_file(), name
+    comparisons = read_json(stats_dir / "comparisons.json")
+    assert comparisons["schema"] == "ablation-comparisons/1.0" and comparisons["complete"] is True
+    assert [c["id"] for c in comparisons["comparisons"]] == ["H1", "H2", "H3", "X1", "X2"]
+    assert (run.run_dir / "REPORT.md").is_file()
+    assert read_json(run.run_dir / "run_manifest.json")["test_ids_absent"] is True
