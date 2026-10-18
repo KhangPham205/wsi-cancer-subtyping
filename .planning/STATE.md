@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-21-PLAN.md
-last_updated: "2026-10-18T13:06:03.326Z"
+stopped_at: Completed 09-22-PLAN.md
+last_updated: "2026-10-18T14:02:33.347Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: c379cc91acfbada440ca0943d697d6e5198c99de
+state_head: a2e3dab1fb87ea4f93368870c0c6237e810df2d4
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 113
+  completed_plans: 114
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 21 of 28
+Plan: 22 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -172,6 +172,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P02 | 59 min | 3 tasks | 7 files |
 | Phase 09 P20 | 37 min | 3 tasks | 3 files |
 | Phase 09 P21 | 30 min | 2 tasks | 3 files |
+| Phase 09 P22 | 52 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -348,6 +349,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-20: comparisons.json estimate_label is the model-selection label for TRAINED-ON-REAL and the D-01 banner for synthetic runs (never null); complete means every enabled variant has every unit and its analysis files; the run protocol sha is read from run_manifest.inputs.eval_protocol — register_model (09-17) refuses a comparisons file without a non-empty label, which would block the 09-22 synthetic registration path; the eval_protocol core key always names the repository's live protocol file
 - [Phase 09]: 09-21: site_effect interpretation_code classifies the unit-mean gap (patient_grouped minus site_preserved); basis recorded in the file — D-39 leaves the basis open; the unit mean is the protocol's primary-metric basis, pooled gaps per repeat are reported beside it
 - [Phase 09]: 09-21: --stage sensitivity needs --resume of an analysed cv run, takes no --variants, re-renders REPORT.md and adds a sensitivity block to the run manifest (update, not rewrite) — the site-preserved side is read from variants/<V>/cv/summary.json; a full manifest rewrite would drop the analysis record
+- [Phase 09]: 09-22: refit_from_cv_run is the one refit core (Q1 option a); the stage hands it a variant_context hook and the held lease; V1-V5 only, one session, pre-lease checks, exit 9 stops the stage — Phase 7 CLI behaviour unchanged (47 tests); no second refit implementation; a refused guard is a designed stop with evidence kept
+- [Phase 09]: 09-22: frozen_set.json created_at is the newest refit manifest timestamp, --stage all stays preflight-only, freeze needs a valid model card for V1-V5 — D-36 byte-stable rewrite; registrations between refit and freeze are the user's; registered means written by register_model.py
 
 ### Pending Todos
 
@@ -396,9 +399,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-21-PLAN.md
+**Stopped at:** Completed 09-22-PLAN.md
 
-Last session: 2026-10-18T13:06:03.092Z
+Last session: 2026-10-18T14:02:33.104Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
