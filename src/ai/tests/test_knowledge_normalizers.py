@@ -409,13 +409,10 @@ def test_html_table_rows_header_value() -> None:
     parsed = html_mod.parse_html(_page_bytes(), _html_entry())
     tables = [block for block in parsed.blocks if block.block_type == "table"]
     assert len(tables) == 2
-    first_rows = tables[0].text.split("\n")
-    second_rows = tables[1].text.split("\n")
-    assert len(first_rows) == 12
-    assert len(second_rows) == 3
-    assert first_rows[0] == "Feature: Band 01; Finding: finding 01"
-    assert "Feature: Band 13; Finding: finding 13" in second_rows
-    assert all(row.startswith("Feature:") for row in first_rows + second_rows)
+    assert tables[0].text.count("Feature:") == 12
+    assert tables[1].text.count("Feature:") == 3
+    assert tables[0].text.startswith("Feature: Band 01; Finding: finding 01")
+    assert "Feature: Band 13; Finding: finding 13" in tables[1].text
     assert "Table 1" not in "\n\n".join(block.text for block in parsed.blocks)
 
 

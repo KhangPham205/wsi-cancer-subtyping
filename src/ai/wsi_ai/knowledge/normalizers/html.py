@@ -1,18 +1,27 @@
-"""Profile-driven HTML normaliser: main selection, h2-h4 paths, lists (KB-03, D-22).
+"""Profile-driven HTML normaliser: main selection, drops, tables (KB-03, D-22).
 
 ``parse_html(raw, entry)`` walks the selected main element in document order,
 tracking ``h2``/``h3``/``h4`` into a path stack (``h1`` is the page title, never
 a path level; text before the first ``h2`` uses ``PREAMBLE_SECTION``).  It emits
-heading/paragraph/list_item blocks through
-:func:`~wsi_ai.text.normalize.clean_text`, removes the D-22 citation markers,
-unwraps anchors (link text kept, hrefs dropped) and silently drops the profile
-structural elements (``nav``, ``header``, ``footer``, ``aside``, ``script``,
-``style``, ``noscript``, ``form``).
+heading/paragraph/list_item/table blocks through
+:func:`~wsi_ai.text.normalize.clean_text`, removes the D-22 citation markers
+and unwraps anchors (link text kept, hrefs dropped).
 
-Figure/table/reference counting lands in Task 2 (``render_table_rows`` and the
-``dropped`` block-type counts); here those elements contribute no blocks.
+Excluded element types are classified and counted in ``ParseResult.dropped``
+(feeding ``exclusions.json``): ``figure`` (``figure``/``picture`` containers),
+``image`` (``img``), ``caption`` (``figcaption``, caption-class elements,
+table ``caption`` and "Enlarge" links), ``navigation`` (``nav``,
+``role="navigation"``, "On this page"/"In this section"/toc containers) and
+``reference_list`` (lists under a References/Bibliography heading or carrying a
+reference/citation class).  The profile structural drops (``header``,
+``footer``, ``aside``, ``script``, ``style``, ``noscript``, ``form``) are
+removed silently after the counted pass.  Tables render row by row with the
+first header row as keys, split into blocks of :data:`TABLE_MAX_ROWS` data rows
+by the pure helper :func:`render_table_rows`.
+
 Per-source selectors stay UNVERIFIED until the 11-29 dry run on the pinned
-file.
+file; the nav/reference heuristics above are the same kind of first
+approximation and are tuned there too.
 
 bs4/lxml are imported lazily inside :func:`parse_html` only, never at module
 top level, so the API process never pays for them (D-01).
@@ -52,6 +61,9 @@ PROFILE_DEFAULTS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
+#: Max data rows per table block (D-22).
+TABLE_MAX_ROWS = 12
+
 #: Bracketed citation markers: ``[1]``, ``[2, 3]``, ``[4-6]`` / ``[4–6]`` (D-22).
 _CITATION_RE = re.compile(r"\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]")
 #: ``[Level of evidence …]`` markers (D-22).
@@ -67,10 +79,37 @@ _INLINE = frozenset(
 )
 _HEADING_LEVEL = {"h2": 2, "h3": 3, "h4": 4}
 
+#: Headings that mark a reference list (matched case-insensitively, D-22).
+_REFERENCE_HEADINGS = frozenset(
+    {"references", "reference", "bibliography", "citations", "citation"}
+)
+#: "Enlarge" figure links: the whole anchor is dropped and counted as caption.
+_ENLARGE_RE = re.compile(r"^enlarge\b", re.IGNORECASE)
+
 
 def _remove_markers(text: str) -> str:
     """Strip the D-22 citation and level-of-evidence markers from *text*."""
     return _LEVEL_OF_EVIDENCE_RE.sub("", _CITATION_RE.sub("", text))
+
+
+def render_table_rows(header: list[str], rows: list[list[str]]) -> list[str]:
+    """Render data rows as ``Header: value; …`` texts of ≤ ``TABLE_MAX_ROWS`` rows.
+
+    Pure helper shared with the JATS normaliser (which imports this module but
+    only calls this function, so no bs4 import happens there).  Each row maps
+    the header keys to its cells and rows join with ``"; "`` (``clean_text``
+    collapses newlines, so one block is a single line); the header repeats in
+    every block.
+    """
+    rendered: list[str] = []
+    for start in range(0, len(rows), TABLE_MAX_ROWS):
+        rendered.append(
+            "; ".join(
+                "; ".join(f"{name}: {value}" for name, value in zip(header, row))
+                for row in rows[start : start + TABLE_MAX_ROWS]
+            )
+        )
+    return rendered
 
 
 def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
@@ -98,8 +137,17 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
     if entry.html is not None:
         drop_selectors.extend(entry.html.drop_selectors)
     soup = BeautifulSoup(text, "lxml")
+    # Group selectors try each alternative in order, so a page `<main>` wins
+    # over its `<body>` ancestor (a single select_one would return the body).
+    main = None
     try:
-        main = soup.select_one(main_selector)
+        for part in main_selector.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            main = soup.select_one(part)
+            if main is not None:
+                break
     except Exception:
         raise NormalizationError(
             "parse_error", reason="parse_error", detail="bad_main_selector"
@@ -108,6 +156,81 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
         raise NormalizationError(
             "parse_error", reason="parse_error", detail="main_selector_no_match"
         )
+    # h1 is the page title (the registry carries it), never a path level.
+    for element in main.find_all("h1"):
+        element.decompose()
+    dropped: dict[str, int] = {}
+
+    def count(key: str, amount: int = 1) -> None:
+        dropped[key] = dropped.get(key, 0) + amount
+
+    def classes(element: object) -> str:
+        return " ".join(element.get("class", [])).lower()  # type: ignore[union-attr]
+
+    # Counted drops first (each counted once, then decomposed).
+    for element in main.find_all("a"):
+        if _ENLARGE_RE.search(clean_text(element.get_text(" "))):
+            count("caption")
+            element.decompose()
+    for element in main.find_all(["figcaption", "caption"]):
+        count("caption")
+        element.decompose()
+    for element in main.find_all(
+        lambda tag: tag.name not in ("figcaption", "caption")
+        and "caption" in classes(tag)
+    ):
+        count("caption")
+        element.decompose()
+    for element in main.find_all("img"):
+        count("image")
+        element.decompose()
+    for element in main.find_all(["figure", "picture"]):
+        count("figure")
+        element.decompose()
+    for element in main.find_all(
+        lambda tag: tag.name == "nav"
+        or tag.get("role") == "navigation"
+        or any(
+            needle in classes(tag)
+            for needle in ("on-this-page", "in-this-section", "toc", "table-of-contents")
+        )
+        or (tag.get("aria-label", "") or "").strip().lower()
+        in ("on this page", "in this section", "contents")
+    ):
+        count("navigation")
+        element.decompose()
+    reference_lists: list[object] = []
+    for element in main.find_all(["ol", "ul"]):
+        cls = classes(element)
+        ident = f"{element.get('id', '')} {element.get('role', '')}".lower()
+        if (
+            "reference" in cls
+            or "citation" in cls
+            or "bibliography" in cls
+            or "reference" in ident
+            or "citation" in ident
+            or "bibliography" in ident
+            or "doc-bibliography" in ident
+        ):
+            reference_lists.append(element)
+            continue
+        for sibling in element.previous_siblings:
+            if isinstance(sibling, str):
+                continue
+            if getattr(sibling, "name", None) in ("h2", "h3", "h4"):
+                if clean_text(sibling.get_text(" ")).lower() in _REFERENCE_HEADINGS:
+                    reference_lists.append(element)
+                break
+            if getattr(sibling, "name", None) in ("ol", "ul"):
+                break
+    for element in reference_lists:
+        count("reference_list")
+        element.decompose()  # type: ignore[union-attr]
+    # Anchors unwrap: link text is kept, hrefs never reach full_text.
+    for element in main.find_all("a"):
+        element.unwrap()
+    # Silent structural drops run AFTER the counted pass, so a profile selector
+    # like "nav" only removes what the navigation counter already classified.
     try:
         for selector in drop_selectors:
             for element in main.select(selector):
@@ -116,12 +239,6 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
         raise NormalizationError(
             "parse_error", reason="parse_error", detail="bad_drop_selector"
         ) from None
-    # h1 is the page title (the registry carries it), never a path level.
-    for element in main.find_all("h1"):
-        element.decompose()
-    # Anchors unwrap: link text is kept, hrefs never reach full_text.
-    for element in main.find_all("a"):
-        element.unwrap()
 
     blocks: list[RawBlock] = []
     stack: list[str] = []
@@ -144,6 +261,25 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
             emit("list_item", li_text(item))
             for sub in item.find_all(["ul", "ol"], recursive=False):  # type: ignore[union-attr]
                 walk_list(sub)
+
+    def walk_table(table: object) -> None:
+        for caption in table.find_all("caption"):  # type: ignore[union-attr]
+            count("caption")
+            caption.decompose()
+        header: list[str] = []
+        rows: list[list[str]] = []
+        for row in table.find_all("tr"):  # type: ignore[union-attr]
+            heads = [clean_text(cell.get_text(" ")) for cell in row.find_all("th")]
+            cells = [clean_text(cell.get_text(" ")) for cell in row.find_all("td")]
+            if heads and not header:
+                header = [cell for cell in heads if cell]
+                continue
+            values = [cell for cell in (cells or heads) if cell]
+            if values:
+                rows.append(values)
+        if header and rows:
+            for text in render_table_rows(header, rows):
+                emit("table", text)
 
     def walk(parent: object) -> None:
         pending: list[str] = []
@@ -176,8 +312,11 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
             elif name in ("ul", "ol"):
                 flush()
                 walk_list(node)
-            elif name in ("table", "figure", "picture"):
-                # Task 2 renders tables and counts figure/table/reference drops.
+            elif name == "table":
+                flush()
+                walk_table(node)
+            elif name in ("figure", "picture"):
+                # Counted and decomposed in the pre-pass; nothing to walk.
                 flush()
                 continue
             elif name in _INLINE:
@@ -190,4 +329,4 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
         flush()
 
     walk(main)
-    return ParseResult(blocks=blocks, dropped={}, stats={"parser": "bs4+lxml"})
+    return ParseResult(blocks=blocks, dropped=dropped, stats={"parser": "bs4+lxml"})
