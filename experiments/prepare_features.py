@@ -25,7 +25,7 @@ Example (any directory)::
 
 Phase 8 (the cohort run, ENC-05): ``--encoder-id`` is repeatable (every encoder loads once inside the single GPU
 session and each slide is read once for all of them); ``--extractions-in`` pins the Phase 7 grid read-only (nothing is ever
-written to a manifest directory); ``--split-file`` records the frozen split; ``--verify-only`` is a separate, torch-free
+written to a manifest directory); ``--split-file`` records the frozen split; ``--verify-only`` (which requires ``--split-file``) is a separate, torch-free
 command that takes no GPU lease and proves N/N feature coverage into ``--features-out``.
 
 Exit codes (shared D-05 / D-50 table): 0 ok (``--verify-only``: N/N), 1 at least one slide failed, 2 usage / config / missing
@@ -352,6 +352,9 @@ def _validate_phase8_flags(args: argparse.Namespace) -> None:
             raise CliError(EXIT_CONFIG, "config", "--verify-only needs --features-out (it has no default)")
         if args.extractions_in is None:
             raise CliError(EXIT_CONFIG, "config", "--verify-only needs --extractions-in (the pinned slide list)")
+        if args.split_file is None:
+            raise CliError(EXIT_CONFIG, "config", "--verify-only needs --split-file: the coverage registry binds the "
+                           "frozen split (cv_split_sha256), it is never written unbound")
         if args.gpu_lease == "on":
             raise CliError(EXIT_CONFIG, "config", "--verify-only is not a GPU consumer: --gpu-lease on is refused")
         if (args.pilot is not None or args.worker_trial_of is not None or args.benchmark_out is not None

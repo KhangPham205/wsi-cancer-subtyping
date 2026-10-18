@@ -150,13 +150,25 @@ def manifest_tree(world: dict) -> dict[str, list[str]]:
     return tree
 
 
+def _frozen_split(world: dict) -> Path:
+    """A real frozen ``cv-split/1.0`` of the world's dataset (written once per world; 1 repeat x 2 folds)."""
+    path = world["tmp"] / "splits" / "synthetic_prep" / "cv_split_for_verify.json"
+    if not path.exists():
+        task = load_task_config(world["task"])
+        dataset = load_labeled_dataset(task.dataset_manifest, task, data_dir=None, require_files=False)
+        config = CVConfig(n_folds=2, n_repeats=1, grouping="patient", test_strategy="predefined",
+                          on_missing_class="warn")  # three tiny slides: a class may be absent from a fold
+        write_cv_split(path, make_cv_split(dataset, config), dataset)
+    return path
+
+
 def verify_args(world: dict, synthetic: Synthetic, registry: Path, features_out: Path, *ids: str, report: Path | None = None) -> list[str]:
-    """The documented 5b command shape: no patch flags, no --gpu-lease/--device/--num-workers."""
+    """The documented 5b command shape: no patch flags, no --gpu-lease/--device/--num-workers (``--split-file`` is required)."""
     args = [
         "--task-config", str(world["task"]), "--data-dir", str(world["raw"]),
         "--processed-dir", str(world["processed"]), "--weights-dir", str(synthetic.weights_dir),
         *encoder_flags(*ids), "--partition", "all", "--extractions-in", str(registry),
-        "--verify-only", "--features-out", str(features_out),
+        "--verify-only", "--features-out", str(features_out), "--split-file", str(_frozen_split(world)),
     ]
     if report is not None:
         args += ["--report", str(report)]
@@ -223,6 +235,19 @@ def test_prepare_features_multi_then_verify_only_ok(tmp_path, monkeypatch, capsy
     # ---- --gpu-lease on together with --verify-only is a usage error
     code, _, err = run_main(capsys, [*verify_args(world, synthetic, registry, features_out, *ids), "--gpu-lease", "on"])
     assert code == 2 and json.loads(err.strip().splitlines()[-1])["error"] == "config"
+
+
+def test_verify_only_without_split_file_is_a_config_error(tmp_path, monkeypatch, capsys, synthetic):
+    """WR-02: the coverage registry is never written without the frozen-split binding (cv_split_sha256)."""
+    world = make_world(tmp_path, cohort_specs())
+    registry = phase7_run(world, synthetic, capsys)
+    features_out = tmp_path / "splits" / "synthetic_prep" / "cohort_features_v1.json"
+    args = verify_args(world, synthetic, registry, features_out, DEFAULT_ENCODER_ID)
+    at = args.index("--split-file")
+    code, out, err = run_main(capsys, args[:at] + args[at + 2:])
+    payload = last_error(err)
+    assert code == 2 and out == "" and payload["error"] == "config" and "--split-file" in payload["message"]
+    assert not features_out.exists()
 
 
 def test_verify_only_subprocess_never_imports_torch(tmp_path, capsys, synthetic):
