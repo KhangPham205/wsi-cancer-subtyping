@@ -120,6 +120,52 @@ def test_mean_pooled_features_reads_pinned_cache(tmp_path):
     assert (features_root(processed, slide) / pinned / FEATURE_MANIFEST).is_file()
 
 
+def test_mean_pooled_features_concatenates_parts(tmp_path):
+    """09-12 (DR-08): a sequence of ids pools each part and concatenates the means in the given order."""
+    from wsi_ai.features.feature_store import open_feature_cache
+
+    rng = np.random.default_rng(3)
+    processed = tmp_path / "processed"
+    ids: dict[str, list[str]] = {}
+    expected: dict[str, np.ndarray] = {}
+    for i in (1, 2):
+        slide = sid(i)
+        cnn = write_cache(processed, slide, 0, rng, encoder_id="enc_cnn", dim=4, n=20 + i)
+        transformer = write_cache(processed, slide, 1, rng, encoder_id="enc_tr", dim=3, n=25 + i)
+        ids[slide] = [cnn, transformer]
+        parts = [
+            open_feature_cache(features_root(processed, slide) / fid).load_embeddings().astype(np.float64).mean(0)
+            for fid in (cnn, transformer)
+        ]
+        expected[slide] = np.concatenate(parts)
+    slide_ids, matrix = mean_pooled_features(processed, ids)
+    assert slide_ids == [sid(1), sid(2)]
+    assert matrix.dtype == np.float64 and matrix.shape == (2, 7)
+    for row, slide in zip(matrix, slide_ids):
+        np.testing.assert_allclose(row, expected[slide])
+    reversed_ids = {slide: list(reversed(fids)) for slide, fids in ids.items()}
+    _, flipped = mean_pooled_features(processed, reversed_ids)
+    assert flipped.shape == (2, 7) and not np.allclose(flipped, matrix)  # the order is the caller's order
+    np.testing.assert_allclose(flipped[0], np.concatenate([expected[sid(1)][4:], expected[sid(1)][:4]]))
+
+
+def test_mean_pooled_single_id_unchanged(tmp_path):
+    """A string id (and a one-element sequence) gives the single-cache result of the Phase 7 call."""
+    from wsi_ai.features.feature_store import open_feature_cache
+
+    rng = np.random.default_rng(4)
+    processed = tmp_path / "processed"
+    fids = {sid(i): write_cache(processed, sid(i), i, rng, encoder_id="enc_a", dim=5, n=20) for i in range(3)}
+    slide_ids, matrix = mean_pooled_features(processed, fids)
+    assert slide_ids == sorted(fids) and matrix.shape == (3, 5)
+    for row, slide in zip(matrix, slide_ids):
+        expected = open_feature_cache(features_root(processed, slide) / fids[slide]).load_embeddings()
+        np.testing.assert_array_equal(row, expected.astype(np.float64).mean(axis=0))
+    _, as_lists = mean_pooled_features(processed, {slide: [fid] for slide, fid in fids.items()})
+    np.testing.assert_array_equal(as_lists, matrix)
+    assert mean_pooled_features(processed, {}) [0] == []
+
+
 def _cohort(tmp_path, n_sites: int, per_site: int, *, planted: bool, seed: int = 0, dim: int = 6):
     """Caches for ``n_sites * per_site`` slides, one patient per slide."""
     rng = np.random.default_rng(seed)

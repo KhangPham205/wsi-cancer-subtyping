@@ -1001,3 +1001,46 @@ def test_classify_failure_new_codes():
         assert code not in cb.REPLACEABLE_CODES
     with pytest.raises(ValueError):
         cb.route_failure("not_a_code")
+
+
+# --------------------------------------------------------------------------- 09-12: load_cohort_features (D-39)
+def _registry_file(tmp_path, *, name: str = "cohort_features_v1.json"):
+    path = tmp_path / "splits" / TASK_ID / name
+    return path, cb.write_cohort_features(copy.deepcopy(PHASE8_COHORT_FEATURES), path)
+
+
+def test_cohort_features_file_name():
+    assert cb.COHORT_FEATURES_FILE == "cohort_features_v1.json"
+
+
+def test_load_cohort_features_checks_schema_and_sidecar(tmp_path):
+    path, sha = _registry_file(tmp_path)
+    registry, loaded_sha = cb.load_cohort_features(path)
+    assert loaded_sha == sha == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert registry["schema"] == cb.COHORT_FEATURES_SCHEMA
+    assert [s["slide_id"] for s in registry["slides"]] == [s["slide_id"] for s in PHASE8_COHORT_FEATURES["slides"]]
+
+    sidecar = path.with_name(path.name + ".sha256")
+    sidecar.write_text(f"{'0' * 64}  {path.name}\n", encoding="ascii")  # sidecar mismatch
+    with pytest.raises(ValueError, match="sidecar"):
+        cb.load_cohort_features(path)
+    sidecar.unlink()  # a missing sidecar is never trusted
+    with pytest.raises(ValueError, match="sidecar"):
+        cb.load_cohort_features(path)
+
+    wrong, _ = _registry_file(tmp_path, name="wrong_schema.json")
+    payload = json.loads(wrong.read_bytes())
+    payload["schema"] = "cohort-extractions/1.0"
+    data = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("ascii")
+    wrong.write_bytes(data)
+    wrong.with_name(wrong.name + ".sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {wrong.name}\n")
+    with pytest.raises(ValueError, match="schema"):
+        cb.load_cohort_features(wrong)
+
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_bytes(b"{not json")
+    bad_json.with_name("bad.json.sha256").write_text(f"{hashlib.sha256(b'{not json').hexdigest()}  bad.json\n")
+    with pytest.raises(ValueError):
+        cb.load_cohort_features(bad_json)
+    with pytest.raises(FileNotFoundError):
+        cb.load_cohort_features(tmp_path / "no_such_file.json")

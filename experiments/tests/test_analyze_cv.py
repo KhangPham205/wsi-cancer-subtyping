@@ -273,3 +273,99 @@ def test_analyze_without_skip_probes_unchanged(tmp_path, capsys):
     }
     report = (run_dir / "REPORT.md").read_text(encoding="utf-8")
     assert "Site probe:" in report and "probes were not run" not in report
+
+
+# ---------------------------------------------------------------- 09-12 Task 3: two-encoder probe ids (DR-08)
+def _slide(n: int) -> str:
+    return f"slide_{n:016x}"
+
+
+def _two_encoder_inputs(extractions_sha: str = "ab" * 32):
+    """A minimal CVInputs stand-in for ``_feature_ids``: two dev slides and one held-out slide."""
+    from types import SimpleNamespace
+
+    cfg = {"features": {"encoders": [
+        {"role": "cnn", "encoder_id": "enc_cnn"}, {"role": "transformer", "encoder_id": "enc_tr"},
+    ]}}
+    return SimpleNamespace(
+        cfg=cfg, task=SimpleNamespace(task_id="synthetic_task"), registry_sha256=extractions_sha,
+        dev_ids=[_slide(1), _slide(2)], pins={_slide(1): f"ext_{1:016x}", _slide(2): f"ext_{2:016x}"},
+    )
+
+
+def _coverage_registry(extractions_sha: str = "ab" * 32, *, dev_status: str = "ok", dev_extraction: int | None = None):
+    def encoder(encoder_id: str) -> dict:
+        return {"encoder_id": encoder_id, "encoder_version": "1", "weights_sha256": "cd" * 32,
+                "preprocessing_fingerprint": "ef" * 32, "embedding_dim": 4}
+
+    def ok_row(n: int, partition: str, status: str = "ok", extraction: int | None = None) -> dict:
+        return {
+            "slide_id": _slide(n), "partition": partition, "extraction_id": f"ext_{(extraction or n):016x}",
+            "patch_count": 10, "feature_ids": {"enc_cnn": f"feat_{n:016x}", "enc_tr": f"feat_{n + 100:016x}"},
+            "status": status, "error_code": None if status == "ok" else "missing_features",
+        }
+
+    return {
+        "schema": "cohort-features/1.0", "task_id": "synthetic_task", "dataset_sha256": "11" * 32,
+        "cohort_extractions_sha256": extractions_sha, "cv_split_sha256": "22" * 32,
+        "created_at": "2030-01-01T00:00:00Z",
+        "encoders": [encoder("enc_cnn"), encoder("enc_tr")],
+        "slides": [
+            ok_row(1, "dev"), ok_row(2, "dev", dev_status, dev_extraction),
+            # a held-out row that would break any reader that touched it: nothing in it is usable
+            {"slide_id": _slide(9), "partition": "test", "extraction_id": None, "patch_count": None,
+             "feature_ids": None, "status": "missing", "error_code": "missing_features"},
+        ],
+        "summary": {"n_slides": 3, "n_ok": 2, "n_failed": 1, "bytes_by_encoder": {"enc_cnn": 1, "enc_tr": 1}},
+    }
+
+
+def _write_coverage(registry: dict, task_id: str = "synthetic_task") -> Path:
+    from wsi_ai.datasets import cohort_batch
+    from wsi_ai.runtime.paths import splits_dir
+
+    path = splits_dir() / task_id / "cohort_features_v1.json"
+    cohort_batch.write_cohort_features(registry, path)
+    return path
+
+
+def test_multi_encoder_probe_ids_from_registry(tmp_path):
+    import pytest
+
+    inputs = _two_encoder_inputs()
+    path = _write_coverage(_coverage_registry())
+    ids = analyze_cv._feature_ids(inputs)
+    assert ids == {
+        _slide(1): [f"feat_{1:016x}", f"feat_{101:016x}"],
+        _slide(2): [f"feat_{2:016x}", f"feat_{102:016x}"],
+    }  # development slides only, in the encoder order of the config; the held-out row is never used
+
+    # the registry must be the one the run was pinned against (T-09-41)
+    with pytest.raises(analyze_cv.CliError) as caught:
+        analyze_cv._feature_ids(_two_encoder_inputs("99" * 32))
+    assert caught.value.code == 3
+
+    # an edited registry no longer matches its sidecar
+    path.write_text(path.read_text(encoding="ascii").replace("synthetic_task", "synthetic_taxk"), encoding="ascii")
+    with pytest.raises(analyze_cv.CliError) as caught:
+        analyze_cv._feature_ids(inputs)
+    assert caught.value.code == 3
+
+    # a development slide that is not ok on both encoders exits 6 missing_features
+    _write_coverage(_coverage_registry(dev_status="missing"))
+    with pytest.raises(analyze_cv.CliError) as caught:
+        analyze_cv._feature_ids(inputs)
+    assert caught.value.code == 6 and caught.value.stderr_payload()["error"] == "missing_features"
+
+    # ... and so does a row extracted from another extraction than the run's pin
+    _write_coverage(_coverage_registry(dev_extraction=7))
+    with pytest.raises(analyze_cv.CliError) as caught:
+        analyze_cv._feature_ids(inputs)
+    assert caught.value.code == 6
+
+    # no registry file: a usage error naming the missing step, never a guessed id
+    (path.parent / "cohort_features_v1.json").unlink()
+    (path.parent / "cohort_features_v1.json.sha256").unlink()
+    with pytest.raises(analyze_cv.CliError) as caught:
+        analyze_cv._feature_ids(inputs)
+    assert caught.value.code == 2
