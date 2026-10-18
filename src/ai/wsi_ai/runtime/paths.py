@@ -23,6 +23,13 @@ pointer, never the offending value.
 ``python -m wsi_ai.runtime.paths --json`` prints the resolved paths for every
 helper plus ``gpu_lock`` and exits 2 (message only, no traceback) when a
 ``WSI_*`` value is relative.
+
+Phase 11 knowledge directories (11 D-05): :func:`knowledge_dir`,
+:func:`knowledge_data_dir` and :func:`rag_indexes_dir` take an optional
+``environ`` mapping (``None`` means ``os.environ``). The mapping governs only
+``WSI_KNOWLEDGE_DIR``, ``WSI_KNOWLEDGE_DATA_DIR`` and ``WSI_INDEXES_DIR``; the
+defaults still go through :func:`repo_root`, which keeps reading
+``os.environ`` (``WSI_REPO_ROOT``).
 """
 
 from __future__ import annotations
@@ -32,7 +39,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 GPU_LOCK_FILENAME = "gpu.lock"
@@ -48,7 +55,10 @@ _DIR_ENV_VARS = (
     "WSI_ENCODER_WEIGHTS_DIR",
     "WSI_EVAL_LOCKS_DIR",
     "WSI_EXPERIMENTS_RUNS_DIR",
+    "WSI_INDEXES_DIR",
     "WSI_JOBS_DIR",
+    "WSI_KNOWLEDGE_DATA_DIR",
+    "WSI_KNOWLEDGE_DIR",
     "WSI_MODELS_DIR",
     "WSI_PROCESSED_DIR",
     "WSI_SPLITS_DIR",
@@ -70,9 +80,12 @@ class PathLeakError(ValueError):
 
 
 # ----------------------------------------------------------------- env policy
-def _env_dir(var: str, default: Callable[[], Path]) -> Path:
-    """The single resolver: unset/empty -> default, else expanduser() and absolute."""
-    value = os.environ.get(var)
+def _env_dir(var: str, default: Callable[[], Path], environ: Mapping[str, str] | None = None) -> Path:
+    """The single resolver: unset/empty -> default, else expanduser() and absolute.
+
+    *environ* (default ``os.environ``) is the mapping *var* is read from.
+    """
+    value = (os.environ if environ is None else environ).get(var)
     if value is None or value == "":
         return default()
     try:
@@ -174,6 +187,21 @@ def experiments_configs_dir() -> Path:
 
 def eval_protocol_path() -> Path:
     return experiments_configs_dir() / "eval_protocol.yaml"
+
+
+def knowledge_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """Curated knowledge registry: ``$WSI_KNOWLEDGE_DIR`` or ``<repo>/knowledge`` (11 D-05)."""
+    return _env_dir("WSI_KNOWLEDGE_DIR", lambda: repo_root() / "knowledge", environ)
+
+
+def knowledge_data_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """Knowledge store: ``$WSI_KNOWLEDGE_DATA_DIR`` or ``<repo>/data/knowledge`` (11 D-05)."""
+    return _env_dir("WSI_KNOWLEDGE_DATA_DIR", lambda: data_root() / "knowledge", environ)
+
+
+def rag_indexes_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """Published RAG indexes: ``$WSI_INDEXES_DIR`` or ``<repo>/data/indexes/rag`` (11 D-05)."""
+    return _env_dir("WSI_INDEXES_DIR", lambda: data_root() / "indexes" / "rag", environ)
 
 
 # ----------------------------------------------------------------- run dirs
@@ -337,6 +365,9 @@ def main(argv: list[str] | None = None) -> int:
             experiments_dir=experiments_dir(),
             experiments_configs_dir=experiments_configs_dir(),
             eval_protocol_path=eval_protocol_path(),
+            knowledge_dir=knowledge_dir(),
+            knowledge_data_dir=knowledge_data_dir(),
+            rag_indexes_dir=rag_indexes_dir(),
             gpu_lock=gpu_lock_path(),
         )
     except PathConfigError as exc:

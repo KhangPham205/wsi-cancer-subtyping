@@ -26,6 +26,9 @@ ENV_HELPERS = [
     ("WSI_EVAL_LOCKS_DIR", paths.eval_locks_dir),
     ("WSI_SPLITS_DIR", paths.splits_dir),
     ("WSI_EXPERIMENTS_RUNS_DIR", paths.experiments_runs_dir),
+    ("WSI_KNOWLEDGE_DIR", paths.knowledge_dir),
+    ("WSI_KNOWLEDGE_DATA_DIR", paths.knowledge_data_dir),
+    ("WSI_INDEXES_DIR", paths.rag_indexes_dir),
 ]
 ALL_DIR_VARS = [var for var, _ in ENV_HELPERS] + ["WSI_REPO_ROOT"]
 
