@@ -1,4 +1,4 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders and the Phase 9 inference 1.1 path
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders and the Phase 9 dual-path model, inference 1.1 path and ablation
 
 > Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
 > state were added on 2026-10-12, the Phase 7 modules, CLIs and artifacts on 2026-10-16
@@ -6,7 +6,9 @@
 > API additions and artifacts on 2026-10-17 (sections "Phase 8 read-once multi-encoder extraction",
 > "Phase 8: dual-path encoders", API contracts and On-disk artifacts), the Phase 9 multi-part prediction
 > flow and the `attention.h5` 1.1 / `result.json` 1.1.0 artifacts on 2026-10-18 (sections "Phase 9 multi-part
-> prediction" and "Phase 9 inference artifacts"). Rationale: `docs/DECISIONS.md`.
+> prediction" and "Phase 9 inference artifacts"), and the dual-path model, the ablation CLIs and their on-disk layout on
+> 2026-10-18 (section "Phase 9: the dual-path model and the ablation"). Rationale: `docs/DECISIONS.md`
+> (ADR-40 to ADR-42).
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -76,24 +78,26 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `features/extractor.py` | yes | Bounded DataLoader extraction, autocast, OOM policy, runtime metadata; `extract_features_multi` reads each patch once for N encoders (Phase 8) |
 | `features/multi_encoder_benchmark.py` | no | Phase 8 benchmark artefacts: id sidecar, committed role-label JSON writer and privacy checks, dual-config and memory rules, cohort parameters (Phase 8) |
 | `features/feature_store.py` | no | Feature identity, incremental locked writer (`finalize` then `publish`), validated reader, `feature_job_key` for composite jobs |
-| `models/abmil.py` | yes | Gated-attention ABMIL, exact chunked pooling |
-| `models/checkpoint.py` | lazy | Checkpoint contract, compatibility checks, safe save/load |
+| `models/abmil.py` | yes | Gated-attention ABMIL, exact chunked pooling; Phase 9: the `_build_instance_encoder` hook (default unchanged), exact per-patch class contributions and instance statistics |
+| `models/dual_path.py` | yes | Phase 9: `DualPathABMILConfig`, `BranchAligner`, `ChannelAttentionFusion`, `ResidualMLPFusion`, `DualPathInstanceEncoder`, `DualPathABMIL` (V1 to V5 in one class; V6 refused), `count_parameters`; imported only lazily by the factory (ADR-41) |
+| `models/checkpoint.py` | lazy | Checkpoint contract, compatibility checks, safe save/load; Phase 9: the torch-free dual-path constants and `_validate_dual_path` |
 | `models/model_registry.py` | lazy | Trusted registry listing/loading by `model_id` |
 | `models/factory.py` | lazy | Architecture registry, `build_model` (ADR-32) |
 | `tasks/*` | no | `TaskConfig`, labeled CSV validation, leakage-free splits |
 | `tasks/splits.py` | no | Single splits plus repeated site/patient CV: `CVConfig`, `make_cv_split`, `SITE_CV_5X3`, `cv-split/1.0` reader/writer (ADR-33) |
 | `training/*` | yes | Bag datasets from caches (multi-part bags), training with validation selection |
-| `training/runner.py` | yes | `run_training` seam under `experiments/train_mil.py` (ADR-32, ADR-34); Phase 7: `CVContext`, `run_cv_unit`, `run_refit`, `TrainingDivergedError`, the `calibration` argument (ADR-36, ADR-37) |
+| `training/runner.py` | yes | `run_training` seam under `experiments/train_mil.py` (ADR-32, ADR-34); Phase 7: `CVContext`, `run_cv_unit`, `run_refit`, `TrainingDivergedError`, the `calibration` argument (ADR-36, ADR-37); Phase 9: `variant_context` (per-variant context from one base, no second runner), `selector_dims` (branch dimensions from the pinned caches), `training.ablation` merged into the contract (ADR-42) |
 | `datasets/cohort_batch.py` | no | Batch-prepare decisions: pilot selection, the eleven failure codes and redaction, worker-trial rule, committed pilot benchmark, `check_prepare_report`, `write_cohort_extractions` (Phase 7) |
 | `tasks/cv_freeze.py` | no | Build, assert and verify the frozen `cv_split_v1.json` with per-slide extraction pins (Phase 7, ADR-36) |
 | `evaluation/cv_analysis.py` | no | Out-of-fold loading, corrected-CI summary, pooled bootstrap, pooled and cross-fitted temperature, `scan_run_dir`, `render_report_md` (Phase 7) |
 | `evaluation/refit_rule.py` | no (stdlib only) | The protocol v3 refit rule and its chance-level guard, shared by `refit_model.py`, `register_model.py` and the Phase 9 refits: `refit_epochs` (E, the lower median of the CV units' best epochs), `refit_training_overrides` (E epochs, constant shared learning rate, no early stopping, final weights), `evaluate_refit_guard`, `canonical_refit_block` (Phase 7, ADR-38) |
 | `evaluation/bias.py` | no | Acquisition metadata, site and scanner probes, confounder-only baselines, strata (Phase 7) |
-| `models/model_card.py` | no | `model-card/1.0`: build, validate, load bound to the weights sha (Phase 7, ADR-37) |
+| `models/model_card.py` | no | `model-card/1.0`: build, validate, load bound to the weights sha (Phase 7, ADR-37); Phase 9: `model-card/1.1` with encoder licences, `ablation` and `deployment` blocks, honesty derived from the CV and refit run manifests (ADR-41) |
 | `evaluation/metrics.py` | no | Accuracy, macro-F1, balanced accuracy, confusion matrix, per-class P/R/F1/AUROC |
 | `evaluation/calibration.py` | no | ECE, reliability bins and temperature scaling |
 | `evaluation/uncertainty.py` | no | Wilson interval and the patient-cluster stratified bootstrap |
 | `evaluation/stats.py` | no | The single implementation of intervals and paired tests (R-36) |
+| `evaluation/wording.py` | no | Phase 9: `comparison_wording` (codes `better`, `worse`, `no_detectable_difference`, `descriptive`, `undefined`), the banned phrases and `detectable_delta_statement`; reused by Phase 16 (ADR-42) |
 | `evaluation/protocol.py` | no | `eval-protocol/1.0` loader and validator, fails closed on a template; Phase 7: `write_frozen_v1`, `check_training_defaults`, `check_amendment`, `select_learning_rate`, `record_pilot_g`, `check_shared_hparams` |
 | `evaluation/run_manifest.py` | no | `run-manifest/1.0` writer and snapshots, five honesty levels |
 | `evaluation/test_lock.py` | no | Content-keyed held-out test lock and `status` CLI (ADR-33) |
@@ -271,11 +275,14 @@ scan; `run_manifest` scrubs absolute paths out of the recorded command.
 | CLI | Reads | Writes | Notes |
 |-----|-------|--------|-------|
 | `prepare_features.py` | task config, label CSV, `slides_qc.csv`, slides | `prepare-report/1.0`, feature caches, run manifest; with `--pilot` the committed `bench-tcga-prepare/1.0`; with `--extractions-out` `cohort_extractions_v1.json` | `--preflight`, `--worker-trial-of`; one `gpu_session`; a coded row per slide; exit 1 if a slide failed |
-| `freeze_cv_split.py` | protocol, extraction registry | `cv_split_v1.json` + `.sha256`, `freeze_split` run manifest | writes once (exit 3 on overwrite), `--verify` byte-compares |
+| `freeze_cv_split.py` | protocol, extraction registry | `cv_split_v1.json` + `.sha256`, `freeze_split` run manifest | writes once (exit 3 on overwrite), `--verify` byte-compares; Phase 9: `--grouping patient --purpose sensitivity --primary-split <primary>` writes `cv_split_patient_v1.json` |
 | `run_cv.py` | frozen split, pinned features, protocol, V0 config | `--pilot-g`: `pilot_g.json`; `--record-pilot-g`: protocol v2 + shared-hparams file; `--record-refit-rule <CV run>`: protocol v3 (the refit rule and guard, one amendment; the CV run is only read); default: a `cv_v0` run | `--preflight`, `--check-protocol`, `--resume`; one lease per invocation; a complete run calls `analyze_cv` in process |
 | `analyze_cv.py` | a complete CV run, `slides_qc.csv` | `cv/summary.json`, `calibration/`, `bias/`, `REPORT.md` | idempotent, CPU only |
 | `refit_model.py` | a complete CV run, protocol v3 | `refit_v0` run: `report.json`, `run_manifest.json`, calibrated checkpoint 1.1 | one `gpu_session(purpose="refit")`; refused (exit 2) under a protocol without the v3 rule; trains E epochs, keeps the final weights, then the chance-level guard judges them: exit 9 (`refit_uninformative`, manifest status `refused_uninformative`) keeps the run as evidence and it is never registrable; manifest status is `finalizing` until the lock comparison, the guard and the scan pass, then `completed` (or `refused_test_lock` / `refused_test_ids`, exit 4) |
-| `register_model.py` | checkpoint, CV run, refit run | the registry entry with `model_card.json` | `--dry-run` runs every check and prints the card as JSON without writing; exit 7 invalid card or inputs, or an unregistrable refit (no recomputable guard pass, pre-v3 rule, a recorded held-out access, a temperature at its bound), exit 8 shortcut review |
+| `register_model.py` | checkpoint, CV run, refit run | the registry entry with `model_card.json` | `--dry-run` runs every check and prints the card as JSON without writing; exit 7 invalid card or inputs, or an unregistrable refit (no recomputable guard pass, pre-v3 rule, a recorded held-out access, a temperature at its bound), exit 8 shortcut review; Phase 9: `--ablation-run RUN` reads `stats/comparisons.json` into the `model-card/1.1` ablation block, `--deployed` is accepted only for the protocol's `deployed_variant` (exit 2 otherwise, exit 3 on a protocol sha mismatch), nested run references are accepted |
+| `run_ablation.py` | tracked `ablation_table5.yaml`, frozen protocol v3, the primary split (and the patient split), the three pinned feature caches, the registered V0 | an ablation run directory (below), `refit/frozen_set.json` | `--preflight`, `--dry-run`, `--estimate`, `--stage cv`, `analyze`, `sensitivity`, `refit`, `freeze`; `--stage all` is preflight only; one GPU lease per invocation; exit 9 `refit_uninformative` is a designed stop |
+| `stats_compare.py` | an analysed ablation run | `stats/comparisons.json`, `stats/table5.json`, with `--render-report` `REPORT.md` | only aggregates and delegates to `wsi_ai.evaluation.stats` and `wording`; `--allow-partial` writes `complete: false` and a PARTIAL banner |
+| `verify_inference.py` | one stored inference | one JSON verification report on stdout | `--inference-id`, optional `--processed-dir` and `--slide-id`; exit 0 ok, 1 failed, not found or ambiguous, 2 invalid id or path |
 
 **Data flow of the V0 chain:**
 
@@ -330,6 +337,106 @@ without one): `variant`, `honesty_level`, `held_out_test_status` (`not_yet_evalu
 card is never served. `InferenceResult` gains `calibration` and `calibrated_class_probabilities` and passes legacy
 results through as `null`. The API process still never imports PyTorch (tested).
 
+## Phase 9: the dual-path model and the ablation
+
+The dual-path fusion model (`dual_path_abmil`, ADR-41) and the pre-registered Table-5 ablation over six variants (ADR-42) are
+implemented and tested on clearly synthetic fixtures. Nothing in this section is a result: a real run records its own
+numbers in its run directory, and every cross-validation figure is a model-selection estimate on the development set (the
+held-out test set stays locked until Phase 16). The commands in order are the runbook in `experiments/README.md`.
+
+### The dual-path model
+
+```
+bag [N, d_cnn + d_transformer]  (contract encoder order == branch_roles order, split by branch_dims)
+ per patch, per branch b:  u_b = Dropout(GELU(Linear_b(LayerNorm_b(x_b))))                 768 -> 256
+ u = concat(u_b)                                                                             512 for two branches
+ fusion:  concat                    v = u                                                    V1, V2 (one branch), V3
+          concat_channel_attention  g = sigmoid(W2 ReLU(W1 u)),  v = u * g   (r = 16)        V4
+          concat_residual_mlp       v = u + W2 ReLU(W1 u)                                    V5, parameter-matched to V4
+ h_i = Dropout(ReLU(Linear(v)))                                                              512 -> 256
+ gated attention (256 -> 128) -> z = sum a_i h_i -> logits = Linear(z)
+```
+
+| Variant | Table-5 row | Branches (role: encoder) | Fusion | Parameters |
+|---------|-------------|--------------------------|--------|-----------:|
+| V0 | baseline (`abmil`) | resnet50_trunc_imagenet | none | 328,835 |
+| V1 | single CNN | cnn: convnextv2_tiny_in22k_imagenet | concat | 330,627 |
+| V2 | single transformer | transformer: swin_tiny_in22k_imagenet | concat | 330,627 |
+| V3 | dual, concatenation only | cnn + transformer | concat | 594,563 |
+| V4 | dual + channel attention | cnn + transformer | concat_channel_attention (r = 16) | 627,875 |
+| V5 | parameter-matched control | cnn + transformer | concat_residual_mlp (r = 16) | 627,875 |
+
+V6 (late channel attention) is accepted by the contract validator's enum but refused at build time, and V7 is not implemented; both
+are optional in FUS-01. The fusion sits inside the ABMIL instance encoder, so the chunked two-pass pooling, the exact class
+contributions and the per-branch channel-gate statistics are inherited from `ABMIL` rather than re-implemented. The default
+instance encoder is unchanged, so V0's state-dict keys and every 1.0 checkpoint load as before. Checkpoint format 1.1 with this
+architecture lists one `encoders[]` entry per branch in role order (with licence), a `model_config` that carries `fusion`,
+`fusion_scope`, `branch_roles` and `branch_dims`, and a `training.ablation` block; `GET /api/models` shows `fusion`. A
+dual-path contract validates without importing torch.
+
+Training runs only through the Phase 5 runner: `runner.variant_context(base, ...)` derives one context per variant from one base
+context (architecture, selectors, encoder roles, model overrides; `in_dim` and `num_classes` are never configured and the branch
+dimensions come from `runner.selector_dims` on the pinned caches), and `run_cv_unit` and `run_refit` each make exactly one
+`run_training` call. Only ConvNeXtV2-T (CC-BY-NC-4.0) and Swin-T (MIT) branches exist, so V1, V3, V4 and V5 carry the
+non-commercial restriction.
+
+### The ablation commands and what each one writes
+
+```
+freeze_cv_split.py --grouping patient --purpose sensitivity --primary-split <primary>
+                                → cv_split_patient_v1.json (+ .sha256); its sha is pinned in ablation_table5.yaml and committed BEFORE preflight
+run_ablation.py --preflight     → one JSON checklist (D-02 items a to j): protocol, split and split config, shared hparams, training recipe, the
+                                  three feature caches on the pinned extraction for every development slide, encoder availability, the registered V0,
+                                  the test-lock count (read under test_set_sha256), pipeline 1.1.0 (refit, freeze), the patient split
+run_ablation.py --estimate      → device decision (one V4 unit timed on cpu and cuda), V4 r0f0 kept as a real unit, estimate.json, run_manifest.overrides
+run_ablation.py --stage cv      → variants/V0..V5/ (15 units each: repeat, fold, variant order), run_manifest.json
+run_ablation.py --stage analyze → analyze_cv per variant (probes only for V0 and V4), stats/v0_reproducibility.json, then stats_compare:
+                                  stats/comparisons.json, stats/table5.json, REPORT.md
+run_ablation.py --stage sensitivity → sensitivity/V0 and sensitivity/V4 on the patient split, sensitivity/site_effect.json, REPORT.md section
+run_ablation.py --stage refit   → refit/V1..V5/ (protocol-v3 rule per variant; exit 9 stops the stage, evidence kept)
+register_model.py --ablation-run <run> [--deployed]   (one explicit user step per variant)
+run_ablation.py --stage freeze  → refit/frozen_set.json (+ .sha256), after the registrations
+verify_inference.py             → a stored inference of a registered variant, checked against its artifacts
+```
+
+Exit codes (the shared table in `docs/DEV_GUIDE.md`, one JSON line `{error, reason, message}` on stderr): 2 `config_invalid`,
+`protocol_uncommitted`, `run_dir_outside_runs`, `budget_exceeded`; 3 `split_sha_mismatch`, `split_config_mismatch`,
+`test_set_sha_mismatch`, `pin_sha_mismatch`, `protocol_sha_mismatch`, `amendment_failed`, `legacy_lock_key`, `frozen_set_mismatch`;
+4 `test_lock_count_nonzero` (or a test id found in a run file); 5 `gpu_busy`; 6 `missing_features`, `misaligned_features`; 9
+`refit_uninformative`; 1 a diverged unit (the run continues and records it).
+
+### Ablation run layout
+
+```
+experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/                 git-ignored
+  config.yaml  eval_protocol.yaml  run_manifest.json  [estimate.json]    run_manifest: inputs{cv_split, cohort_extractions, patient_split,
+                                                                         eval_protocol, shared_hparams: path + sha256}, overrides, deviations[],
+                                                                         lease, v0_reference, test_lock, test_ids_absent; split files are never copied
+  variants/<V>/                      V0..V5; the Phase 7 CV run layout, accepted unchanged by analyze_cv, refit and register_model
+    config.yaml  eval_protocol.yaml  run_manifest.json
+    cv/{fold_{k}_rep_{r}/{report.json, checkpoint/}, oof_predictions.jsonl, summary.json}
+    calibration/{temperature.json, oof_reliability.json}   bias/{strata.json[, site_probe.json, scanner_probe.json]}
+  stats/{comparisons.json, table5.json, v0_reproducibility.json}
+  sensitivity/<V>/                   V0 and V4, the same layout as variants/<V>
+  sensitivity/site_effect.json
+  refit/<V>/{run_manifest.json, report.json, checkpoint/<model_id>/}     V1..V5
+  refit/frozen_set.json, refit/frozen_set.json.sha256
+  REPORT.md                          generated from the JSON files only
+```
+
+| File | Schema | Content |
+|------|--------|---------|
+| `stats/comparisons.json` | `ablation-comparisons/1.0` | `run_id`, `protocol_sha256`, `cv_split_sha256`, `honesty_level`, `estimate_label`, `test_access_count`, `alpha`, `J`, `n_ratio`, `tie_tolerance`, `h2_comparator`, `detectable_delta_note`, `complete`, and `comparisons[]` for H1 to H3 (confirmatory) and X1, X2 (descriptive): paired mean delta, SD, corrected 95 % CI, t, df, raw and Holm p, `d_z`, wins/ties/losses, `conclusion_code`, `wording`, co-reported metrics and the labelled `paper_style` block |
+| `stats/table5.json` | `ablation-table5/1.0` | one row per variant (architecture, encoders, licences, fusion, parameter count, mean, SD and corrected CI of five metrics, pooled out-of-fold ROC-AUC per repeat, temperature, median best epoch, median unit seconds), `complete`, a PARTIAL banner when incomplete, and the paper reference labelled not comparable |
+| `sensitivity/site_effect.json` | `site-effect/1.0` | per variant and scheme (`site_preserved`, `patient_grouped`): unit ROC-AUC mean and SD, pooled out-of-fold ROC-AUC per repeat with patient-cluster bootstrap CI; `gap` = patient-grouped minus site-preserved (unit mean and pooled); `interpretation_code`; both split shas; the label "descriptive sensitivity analysis; partitions differ; no paired test". No p-value |
+| `refit/frozen_set.json` | `refit-set/1.0` | `task_id`, `cv_split_sha256` (provenance), `test_set_sha256` (the lock key), `eval_protocol_sha256`, `ablation_run_id`, `created_at` (the newest refit manifest, not the wall clock), `deployed_variant`, `deployed_model_id`, `frozen: true` and `variants`: per V0..V5 `model_id`, `weights_sha256`, `contract_sha256`, `temperature`, `source` (`registered_phase7` for V0, `registered_phase9` for V1 to V5), `checkpoint_ref: registry:<model_id>` and, for V1 to V5, `refit_run_ref: run:refit/<V>`. No absolute path; a pure function of its inputs |
+| `cv_split_patient_v1.json` | `cv-split/1.0` | the patient-grouped sensitivity split (15 folds, one refit split, the same held-out set as the primary), `extra.purpose = sensitivity`, `primary_split_sha256`, `cohort_extractions_sha256`, `extraction_ids`; slides by `slide_id`, patients only as `patient_key`; lives next to `cv_split_v1.json` under `data/splits/<task_id>/` |
+
+The frozen set is the Phase 16 input and every member is a registered checkpoint. `deployed_variant` is read from the frozen protocol
+(`deployed_variant`), never from a result. The held-out lock stays keyed by `test_set_sha256`; the freeze re-reads its count (exit 4
+when not 0). A model-card summary reaches the API as before, so a registered ablation member appears in `GET /api/models` with
+`deployed` true only for the pre-registered variant.
+
 ## API contracts
 
 All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
@@ -365,6 +472,8 @@ data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker log
 data/jobs/gpu.lock, gpu.lock.json                         GPU lease (flock) and holder sidecar
 data/eval_locks/<task_id>/<test_set_sha256>.json          held-out test lock (+ .lock while written)
 data/splits/                                              cv_split.json files and cohort registries (git-ignored); Phase 7: <task_id>/cohort_extractions_v1.json, cv_split_v1.json
+data/splits/<task_id>/cv_split_patient_v1.json (+ .sha256)   Phase 9 patient-grouped sensitivity split (git-ignored; same held-out set and lock key as cv_split_v1.json)
+experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/   Phase 9 ablation run (layout in "Phase 9: the dual-path model and the ablation"; git-ignored)
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
 experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo-relative paths only)
 experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access

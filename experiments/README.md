@@ -9,8 +9,11 @@ encoder, or model code here.
 > clearly synthetic fixtures (`tests/`), which proves the software works but says nothing about classification
 > performance. The real cohort is TCGA-NSCLC (LUAD vs LUSC, 150 patients, downloaded and QC-complete, see
 > [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md)). The real V0 cross-validation, the refit and the
-> registration are run by the "TCGA-NSCLC V0 runbook" below. A cross-validation figure is a model-selection estimate
-> on the development set, never a test result: the held-out test set stays locked until Phase 16.
+> registration are run by the "TCGA-NSCLC V0 runbook" below. The Phase 9 Table-5 ablation of the dual-path fusion model
+> (`run_ablation.py`, `stats_compare.py`) is likewise implemented and tested on synthetic fixtures; its real sequence is the
+> "Phase 9 Table-5 ablation" runbook below, which describes a pre-registered design and contains no result. A
+> cross-validation figure is a model-selection estimate on the development set, never a test result: the held-out test set
+> stays locked until Phase 16.
 
 ## Layout
 
@@ -19,17 +22,21 @@ encoder, or model code here.
 | `configs/task_template.yaml` | Template task contract (placeholders only) |
 | `configs/train_abmil.yaml` | ABMIL training configuration (documents every optional key) |
 | `configs/train_paper_defaults.yaml` | Paper-default training recipe merged by `training_defaults` |
-| `configs/eval_protocol.yaml` | Pre-registered evaluation protocol: frozen v1 in Phase 7 (`status: frozen`); the pilot-G amendment (v2) is the only permitted change; hashed into every run manifest |
+| `configs/eval_protocol.yaml` | Pre-registered evaluation protocol, frozen (`status: frozen`): v1 in Phase 7, v2 recorded the pilot-G learning rate, v3 the refit rule and chance-level guard (ADR-38); any further change needs `protocol_version` 4 and a DECISIONS entry; hashed into every run manifest |
 | `configs/tcga_nsclc_v0_cv.yaml` | V0 cross-validation config (the split file and its sha pin, the training recipe; no learning rate) |
 | `configs/tcga_nsclc_shared_hparams.yaml` | Written by `run_cv.py --record-pilot-g`: the shared learning rate derived from protocol v2 |
+| `configs/ablation_table5.yaml` | Phase 9 ablation config (`ablation-config/1.0`): the sha pins of the protocol, shared hparams and splits, the variant table V0 to V6 (V6 disabled), the patient-split slot, the reference V0 run and the budget; tracked, and committed and clean before any trained run |
 | `datasets/tcga_nsclc/` | TCGA-NSCLC cohort CLIs: `build_selection.py` (freeze, frame, draw, verify), `probe_headers.py`, `download.py` (fetch, status, prune), `qc_slides.py` (run, add-failure, finalize); runbook: [`docs/dataset-tcga-nsclc.md`](../docs/dataset-tcga-nsclc.md) |
 | `prepare_features.py` | Batch preparation (Phase 7): Phase 2 manifests + Phase 3 feature caches for every labeled slide, a coded report row per slide, `--preflight`, `--pilot`, `--worker-trial-of`, `--extractions-out`; Phase 8 adds repeatable `--encoder-id`, `--extractions-in`, `--split-file`, `--verify-only` / `--features-out`, `--min-free-gb` (see [Phase 8 multi-encoder features](#phase-8-multi-encoder-features)) |
-| `freeze_cv_split.py` | Freeze the site-preserved 5x3 CV split once (`cv_split_v1.json`), `--verify` byte comparison |
+| `freeze_cv_split.py` | Freeze the site-preserved 5x3 CV split once (`cv_split_v1.json`), `--verify` byte comparison; Phase 9: `--grouping patient --purpose sensitivity --primary-split` freezes the patient-grouped sensitivity split (`cv_split_patient_v1.json`) |
 | `run_cv.py` | V0 cross-validation, pilot G (`--pilot-g`, `--record-pilot-g`), the protocol v3 refit rule (`--record-refit-rule`), `--preflight`, `--check-protocol`, `--resume` |
 | `analyze_cv.py` | Idempotent CPU-only analysis of a completed CV run (summary, calibration, bias files, `REPORT.md`) |
 | `refit_model.py` | Refit V0 on the whole development set under the protocol v3 rule (fixed E epochs, final weights, chance-level guard; exit 9 when the guard refuses) and write the calibrated checkpoint |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
-| `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card; `--dry-run` runs every check and prints the card without writing anything |
+| `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card; `--dry-run` runs every check and prints the card without writing anything; Phase 9: `--ablation-run` and `--deployed` write the `model-card/1.1` ablation and deployment blocks |
+| `run_ablation.py` | Phase 9 Table-5 ablation: `--preflight`, `--dry-run`, `--estimate`, `--stage cv`, `analyze`, `sensitivity`, `refit`, `freeze` (`--stage all` is preflight only), `--resume`; see [Phase 9 Table-5 ablation](#phase-9-table-5-ablation) |
+| `stats_compare.py` | Phase 9: aggregates an analysed ablation run into `stats/comparisons.json` and `stats/table5.json`, `--render-report` writes `REPORT.md` from the JSON only, `--allow-partial` |
+| `verify_inference.py` | Phase 9: re-reads one stored inference (`result.json` 1.1.0 and `attention.h5` 1.1) and prints a verification report; exit 0 ok, 1 failed or not found, 2 invalid id or path |
 | `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, the Phase 8 multi-encoder benchmark (`benchmark_feature_extraction.py --multi` / `--auto-select 40x`; commands in `docs/DEV_GUIDE.md` section Benchmarks) and the RUN-01 live check (`gpu_lease_live_check.py`) |
 | `benchmarks/*.json` | Spike results (`spike-result/1.0`) and the real 10-slide preparation measurement (`tcga_resnet_pilot.json`, `bench-tcga-prepare/1.0`, role labels `pilot_01` to `pilot_10` only), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
 | `spikes/` | Phase 4 feasibility spikes and the torch-free `spikelib.py` (see `spikes/README.md`) |
@@ -356,6 +363,168 @@ skipped silently). Test-institution features are extracted label-free: nothing i
 | 4 | **Phase 7's existing identifier-leak paths keep exit 4 unchanged** (`run_dir_scan`, `benchmark_leak`, `report_leak`, `extractions_leak`); no Phase 8 addition uses 4 | never |
 | 5 | `gpu_busy`: lease timeout, Ollama unload failure or too little free VRAM; no encoder loaded, no CPU fallback | `gpu_busy`, same rule |
 | 6 | missing or misaligned features: `--verify-only` with `n_ok < n_slides` (the registry is still written) | missing features: the registry row's manifest directory or ResNet-50 cache is absent |
+
+## Phase 9 Table-5 ablation
+
+Phase 9 compares six variants of the dual-path fusion model on the frozen site-preserved cross-validation split: V0 (ABMIL on
+ResNet-50 features, the Phase 7 baseline), V1 (ConvNeXtV2-T only), V2 (Swin-T only), V3 (both, concatenation), V4 (both, channel
+attention) and V5 (both, residual MLP, a parameter-matched control). The model is ADR-41, the protocol ADR-42, the stored
+inference artifacts ADR-40; the model and the artifact tables are in `docs/ARCHITECTURE.md`. The encoders are ImageNet-pretrained,
+not pathology foundation models, and the ConvNeXtV2 weights are CC-BY-NC-4.0: non-commercial use only, which propagates to V1, V3, V4
+and V5.
+
+This section is a runbook for a **pre-registered design**: the variants, the folds, the learning rate, the hypotheses, the
+statistics, the wording and the deployed variant (V4, named in the frozen protocol before any variant was trained) are fixed in
+`configs/eval_protocol.yaml` and `configs/ablation_table5.yaml`. It states no outcome. What a real run finds lives in that run's
+`REPORT.md`, and it is a model-selection estimate on the development set (site-preserved 5x3 CV), never a test result, and never
+a statement about which variant is better beyond the small-sample wording the report generates.
+
+Ground rules (same as the V0 runbook, plus these):
+
+- **Main checkout only for every real stage.** The data under `data/` is git-ignored and absent from a worktree. A trained
+  preflight also requires `eval_protocol.yaml`, `tcga_nsclc_shared_hparams.yaml` and `ablation_table5.yaml` to be tracked and clean
+  (exit 2 `protocol_uncommitted` otherwise; there is no bypass flag). Synthetic fixture runs skip that check and record
+  `skipped_synthetic`.
+- **One GPU job at a time.** `--estimate` and every `--stage` invocation take the machine-wide lease once and hold it for the
+  whole invocation (`gpu_busy` is exit 5, never a CPU fallback). Run no test suite, build or other GPU consumer meanwhile.
+- **Held-out test set: locked.** No stage reads, trains on or evaluates the 30 test-institution slides. Every stage reads the lock
+  count under its content key (`test_set_sha256`) before and after and refuses a non-zero count (exit 4); a lock file named after
+  the split-file sha is the legacy key and exits 3. A run directory is scanned at the end for test ids, barcodes and GDC ids.
+- **Development-slide rule.** Every check in the app (prediction, `verify_inference.py`, the real V4 test) uses a **development**
+  slide, never a test-institution slide; CMU-1 is optional and only for mechanics. There are no predictions on test-institution
+  slides until Phase 16.
+- **Honest labels.** Real runs record `TRAINED-ON-REAL` and the label "model-selection estimate (site-preserved 5x3 CV on the
+  development set)". Synthetic runs record `SYNTHETIC-TESTED`; their report starts with a banner saying so, carries no paper
+  comparison and is never called an estimate.
+- **Order matters.** Fill the patient split's sha into `ablation_table5.yaml` and commit it **before** the preflight, so the config
+  sha, the run id and `--resume` never change afterwards. Device and budget reductions are run-level overrides recorded in the
+  run manifest, never config edits.
+
+Preconditions: Phase 8 coverage is N of N on the development set (`cohort_features_v1.json`), the three encoders are `available`
+with the ConvNeXtV2 licence accepted (`python -m wsi_ai.features.weights status --dest data/models/encoders`), protocol v3 is
+frozen and committed, the Phase 7 V0 is registered, and `INFERENCE_PIPELINE_VERSION` is `1.1.0` (required by `--stage refit` and
+`--stage freeze`).
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"; cd "$REPO"
+RUN="<run id printed by --estimate>"   # a direct child of experiments/runs/
+
+# 0. The held-out lock count must read 0 (read-only); repeat it after the last stage.
+"$PY" -m wsi_ai.evaluation.test_lock status --cv-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
+
+# 1. Freeze the patient-grouped sensitivity split (same data, same held-out set), then verify the bytes (exit 0).
+"$PY" experiments/freeze_cv_split.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --protocol experiments/configs/eval_protocol.yaml \
+  --extractions data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --grouping patient --purpose sensitivity \
+  --primary-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+  --out data/splits/tcga_nsclc_luad_lusc/cv_split_patient_v1.json
+"$PY" experiments/freeze_cv_split.py --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --protocol experiments/configs/eval_protocol.yaml \
+  --extractions data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --grouping patient --purpose sensitivity \
+  --primary-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+  --out data/splits/tcga_nsclc_luad_lusc/cv_split_patient_v1.json --verify
+#    then put the sha256 from cv_split_patient_v1.json.sha256 into sensitivity.patient_grouped.split_sha256 of
+#    experiments/configs/ablation_table5.yaml and COMMIT the file
+
+# 2. Preflight (D-02 items a to j; prints one JSON checklist, never trains), then the unit plan without training.
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --preflight
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --dry-run
+
+# 3. Estimate: decides the training device once (V4 timed on cpu and cuda), trains V4 repeat 0 fold 0 as a real kept unit and
+#    projects the hours. Above budget.max_projected_hours (36) it records v0_source import and one sensitivity repeat as run-level
+#    overrides; above 72 h it stops (exit 2, budget_exceeded) and asks for a decision.
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --estimate
+
+# 4. The cross-validation units, resumable (repeat, fold, variant order).
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage cv --resume "experiments/runs/$RUN"
+
+# 5. Analysis and statistics, then the descriptive patient-grouped sensitivity stage. --stage analyze already renders REPORT.md;
+#    the stats_compare call re-renders it from the JSON (idempotent).
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage analyze --resume "experiments/runs/$RUN"
+"$PY" experiments/stats_compare.py --run-dir "experiments/runs/$RUN" --render-report
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage sensitivity --resume "experiments/runs/$RUN"
+
+# 6. Refit V1 to V5. Preview E per variant first (takes no lease); exit 9 is a designed stop, see below.
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage refit --dry-run --resume "experiments/runs/$RUN"
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage refit --resume "experiments/runs/$RUN"
+
+# 7. Register each refit (user-approved, one-way). V4 only gets --deployed; V1 to V3 and V5 become ablation members.
+#    The registered ids are in the table below; --dry-run on any of them prints the exact card and writes nothing.
+declare -A ID=(
+  [V1]=tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1
+  [V2]=tcga_nsclc_v2_dual_path_abmil_swint_v1
+  [V3]=tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1
+  [V4]=tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1
+  [V5]=tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1
+)
+for V in V1 V2 V3 V4 V5; do
+  EXTRA=(); [ "$V" = V4 ] && EXTRA=(--deployed)
+  "$PY" experiments/register_model.py --checkpoint "experiments/runs/$RUN/refit/$V/checkpoint/${ID[$V]}" \
+    --models-dir data/models/checkpoints --cv-run "experiments/runs/$RUN/variants/$V" \
+    --refit-run "experiments/runs/$RUN/refit/$V" --ablation-run "experiments/runs/$RUN" "${EXTRA[@]}"
+done
+
+# 8. Freeze the refit set of registered checkpoints (the Phase 16 input); only after step 7.
+"$PY" experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --stage freeze --resume "experiments/runs/$RUN"
+
+# 9. App check on one development slide, then the skip-guarded real test (it skips until a V4 is registered).
+"$PY" experiments/verify_inference.py --processed-dir data/processed --inference-id <inf id>
+( cd src/backend && .venv/bin/python -m pytest tests/test_phase9_real_tcga.py -rs )
+```
+
+Restart the backend after registering so its registry lists the new models; `GET /api/models` then shows all registered members,
+with `deployed` true only for the pre-registered variant.
+
+| Variant | Registered model id | Card `deployment.status` |
+|---------|---------------------|--------------------------|
+| V0 | `tcga_nsclc_v0_abmil_resnet50trunc_v1` (Phase 7; never refit) | not part of this registration |
+| V1 | `tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1` | `ablation_member` |
+| V2 | `tcga_nsclc_v2_dual_path_abmil_swint_v1` | `ablation_member` |
+| V3 | `tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1` | `ablation_member` |
+| V4 | `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1` | `deployed` (selected by `eval_protocol.deployed_variant`) |
+| V5 | `tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1` | `ablation_member` |
+
+**Stages.** `--stage cv` trains every (variant, repeat, fold) unit through the one shared runner and writes `variants/<V>/`.
+`--stage analyze --resume` needs a completed cv run and analyses every variant (site and scanner probes only for V0 and V4), then
+writes `stats/` and `REPORT.md`. `--stage sensitivity --resume` trains V0 and V4 on the patient-grouped split and writes
+`sensitivity/site_effect.json`. `--stage refit --resume` refits V1 to V5 under the protocol-v3 rule (E epochs, the lower median of
+that variant's CV best epochs; the shared learning rate; the final weights; then the chance-level guard). `--stage freeze --resume`
+writes `refit/frozen_set.json`. `--stage all` is preflight only: registration between refit and freeze is the user's step. The run
+layout and the file schemas are in `docs/ARCHITECTURE.md`, section "Phase 9: the dual-path model and the ablation".
+
+**`stats_compare.py`** only aggregates and delegates to `wsi_ai.evaluation.stats` and the wording module. It tests H1 (V4 against
+V3), H2 (V3 against the better of V1 and V2) and H3 (V4 against V0) with the corrected repeated-CV t-test over the 15 paired units and
+Holm's correction, reports V1 against V2 and V5 against V4 descriptively, and prints the paper's Welch/Holm/Cohen's d procedure
+only as a separate column labelled "anti-conservative; assumptions violated; comparability only". Its wording is `better` or
+`worse` only for a significant Holm-adjusted comparison whose interval excludes 0, otherwise "No detectable difference at this
+sample size". It exits 2 on incomplete units unless `--allow-partial` is given.
+
+**Exit codes** (the shared table in `docs/DEV_GUIDE.md`; stderr carries one JSON line `{error, reason, message}`):
+
+| Code | `run_ablation.py` reasons |
+|------|---------------------------|
+| 0 | ok |
+| 1 | a CV unit diverged (`training_diverged`; the run continues and records it) |
+| 2 | `config_invalid`, `protocol_uncommitted`, `run_dir_outside_runs`, `budget_exceeded`, `encoder_unavailable`, `training_recipe_mismatch`, `incomplete_run`; a refit that would start at a temperature bound |
+| 3 | `split_sha_mismatch`, `split_config_mismatch`, `test_set_sha_mismatch`, `pin_sha_mismatch`, `protocol_sha_mismatch`, `amendment_failed`, `legacy_lock_key`, `reference_run_mismatch`, `sensitivity_variants_mismatch`, `resume_mismatch`, `run_dir_exists`, `training_block_mismatch`, `frozen_set_mismatch` |
+| 4 | `test_lock_count_nonzero`, a test id or identifier found in a run file, or a lock count that changed during a stage |
+| 5 | `gpu_busy`: lease timeout, Ollama unload failure or too little free VRAM; no CPU fallback |
+| 6 | `missing_features`, `misaligned_features` (a development slide without a cache on its pinned extraction, or parts that disagree) |
+| 9 | `refit_uninformative`: the pre-registered chance-level guard refused a refit |
+
+**Exit 9 is a designed stop, not a failure to retry.** The refused run directory stays as evidence, is never registrable, and the
+stage stops before the next variant. Nothing is retried, relaxed or retuned; a rule change needs protocol v4 and its own decision
+(ADR-38, ADR-42). `register_model.py` keeps its exit codes 0, 2, 3, 7 and 8; `--deployed` adds none (a variant other than the
+protocol's deployed variant is 2, a protocol sha mismatch is 3). `verify_inference.py` exits 0 ok, 1 failed, not found or ambiguous,
+2 invalid id or path. A gap in development features goes back to Phase 8 (re-extract on the pinned extraction); a slide is never
+skipped, because skipping breaks the pairing.
+
+Outputs of a run (all under `experiments/runs/`, git-ignored): `config.yaml`, `eval_protocol.yaml`, `run_manifest.json`,
+`estimate.json`, `variants/<V>/`, `stats/`, `sensitivity/`, `refit/` (including `frozen_set.json` and its sha256 sidecar) and
+`REPORT.md`; the patient split lives under `data/splits/<task_id>/` (git-ignored). Only `ablation_table5.yaml` (with the filled
+patient-split sha) is committed.
 
 ## `train_mil.py` configuration keys and flags (Phase 5)
 
