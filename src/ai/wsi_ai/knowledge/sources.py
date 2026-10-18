@@ -44,7 +44,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The ``sources`` parser: ``validate`` (``list`` arrives in Task 3)."""
+    """The ``sources`` parser: ``validate`` and ``list``."""
     parser = _Parser(
         prog="python -m wsi_ai.knowledge.sources",
         description=__doc__,
@@ -59,6 +59,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="knowledge directory; relative resolves against the repo root, never the CWD (D-05)",
     )
     validate.add_argument(
+        "--allow-fixtures",
+        action="store_true",
+        help="allow fixture sources in the tree (R-32)",
+    )
+
+    listing = sub.add_parser("list", help="list registry sources sorted by source_id")
+    listing.add_argument(
+        "--knowledge-dir",
+        default=None,
+        help="knowledge directory; relative resolves against the repo root, never the CWD (D-05)",
+    )
+    listing.add_argument(
+        "--status",
+        default=None,
+        choices=list(registry.STATUSES),
+        help="only sources with this status",
+    )
+    listing.add_argument(
         "--allow-fixtures",
         action="store_true",
         help="allow fixture sources in the tree (R-32)",
@@ -178,7 +196,31 @@ def _cmd_validate(args: argparse.Namespace) -> dict[str, Any]:
     return extra
 
 
-_COMMANDS = {"validate": _cmd_validate}
+def _cmd_list(args: argparse.Namespace) -> dict[str, Any]:
+    if args.knowledge_dir is not None:
+        knowledge_dir = resolve_dir_flag(args.knowledge_dir)
+    else:
+        knowledge_dir = KnowledgeSettings.from_env().knowledge_dir
+    allow_fixtures = bool(args.allow_fixtures)
+    loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    entries = []
+    for entry in sorted(loaded.entries, key=lambda e: e.source_id):
+        if args.status is not None and entry.status != args.status:
+            continue
+        entries.append(
+            {
+                "source_id": entry.source_id,
+                "status": entry.status,
+                "format": entry.format,
+                "acquisition": entry.acquisition,
+                "licence_id": entry.licence.id,
+                "language": entry.language,
+            }
+        )
+    return {"paths": {"knowledge_dir": knowledge_dir}, "entries": entries}
+
+
+_COMMANDS = {"validate": _cmd_validate, "list": _cmd_list}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
