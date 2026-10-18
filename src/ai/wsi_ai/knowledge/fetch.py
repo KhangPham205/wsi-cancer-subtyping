@@ -25,7 +25,8 @@ Safety properties
 * The operator's NCBI tool/email/API key travel only as request parameters and
   never appear in ``fetch.json``, in staged file names or in any log line.
 * This module is imported only by ``sources`` and ``cli`` (AST-enforced in
-  11-11); it must never be imported by app code.
+  11-11, which also allows ``knowledge/testing/synthetic.py`` to use
+  ``pin_file``); it must never be imported by app code.
 
 Timeouts come from ``KnowledgeSettings.http_timeout_s``.  stdlib plus httpx;
 bs4/lxml are imported lazily inside the functions that need them.
@@ -35,22 +36,34 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import secrets
+import shutil
 import subprocess
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import httpx
+import yaml
 
 from wsi_ai.knowledge import _jats
+from wsi_ai.knowledge import registry as registry_mod
 from wsi_ai.knowledge._fsio import atomic_write_bytes, ensure_within
 from wsi_ai.knowledge.canonical import canonical_json_line, sha256_hex
-from wsi_ai.knowledge.errors import ConfigError, FetchError, KnowledgeError
-from wsi_ai.knowledge.registry import Registry, SourceEntry
+from wsi_ai.knowledge.errors import (
+    ConfigError,
+    FetchError,
+    KnowledgeError,
+    RawIntegrityError,
+    RegistryError,
+    RegistryIssue,
+)
+from wsi_ai.knowledge.registry import LockFile, Pin, Registry, SourceEntry
 from wsi_ai.knowledge.settings import KnowledgeSettings
 
 logger = logging.getLogger(__name__)
@@ -608,3 +621,262 @@ def fetch_all_auto(
         else:
             outcomes.append(FetchOutcome(entry.source_id, True, staged, None, None))
     return outcomes
+
+
+# ------------------------------------------------------------------ pin + verify
+
+
+class PinCheck(NamedTuple):
+    """One row of :func:`verify_pins`: the re-hash outcome for a pinned raw file."""
+
+    source_id: str
+    ok: bool
+    reason: str | None
+    expected_sha256: str | None
+    actual_sha256: str | None
+
+
+#: ``YYYY-MM-DD`` for manual ``--retrieved-at`` (stored as ``<date>T00:00:00Z``).
+_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
+#: UTC timestamps (``retrieved_at``/``pinned_at``); mirrors the V12 format rule.
+_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$")
+
+
+def _utcnow() -> datetime:
+    """Now in UTC (an indirection so tests can pin time without subprocesses)."""
+    return datetime.now(UTC)
+
+
+def _pinned_at_iso(pinned_at: datetime | None) -> str:
+    """*pinned_at* (or now) as ``YYYY-MM-DDTHH:MM:SSZ``; naive means UTC."""
+    moment = pinned_at if pinned_at is not None else _utcnow()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _retrieved_at_iso(method: str, retrieved_at: str) -> str:
+    """Validate *retrieved_at*: ``YYYY-MM-DD`` for manual pins, UTC ISO otherwise."""
+    if method == "manual":
+        match = _DATE_RE.fullmatch(retrieved_at)
+        if match is None:
+            raise ConfigError("retrieved_at must be YYYY-MM-DD", reason="invalid_value")
+        try:
+            date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            raise ConfigError("retrieved_at must be YYYY-MM-DD", reason="invalid_value") from None
+        return f"{retrieved_at}T00:00:00Z"
+    if _UTC_RE.fullmatch(retrieved_at) is None:
+        raise ConfigError("retrieved_at must be a UTC timestamp", reason="invalid_value")
+    try:
+        datetime.fromisoformat(retrieved_at)
+    except ValueError:
+        raise ConfigError("retrieved_at must be a UTC timestamp", reason="invalid_value") from None
+    return retrieved_at
+
+
+def _write_lock(knowledge_dir: Path | str, lockfile: LockFile) -> Path:
+    """Rewrite ``sources.lock.yaml`` atomically with keys sorted (D-11, D-19).
+
+    One current pin per source: callers replace the dict entry, this writer only
+    serialises.  Dumping with ``sort_keys=True`` makes a rewrite of an unchanged
+    lock byte-identical, so the idempotent pin path is observable.
+    """
+    path = Path(knowledge_dir) / "sources.lock.yaml"
+    payload = yaml.safe_dump(
+        lockfile.model_dump(), sort_keys=True, allow_unicode=True
+    ).encode("utf-8")
+    atomic_write_bytes(path, payload)
+    return path
+
+
+def _resolve_payload(
+    method: str,
+    file: Path | str | None,
+    staged_fetch: StagedFetch | None,
+) -> tuple[Path, StagedFetch | None]:
+    """The payload path for a pin: staging moves, manual/repo copies (Task 2).
+
+    The Task 1 tracer supports the staging path only; manual and repo pins land
+    in Task 2, which also adds the V12 host rules, the pin lock and the stale
+    ``.tmp-*`` cleanup.
+    """
+    if staged_fetch is not None:
+        if file is None:
+            payload = staged_fetch.staging_dir / staged_fetch.file_name
+        else:
+            payload = Path(file)
+        if method != staged_fetch.fetch_json.get("method"):
+            raise ConfigError("pin method does not match the staged fetch", reason="invalid_value")
+        return payload, staged_fetch
+    if method in ("manual", "repo"):
+        raise ConfigError("manual and repo pins arrive in Task 2", reason="invalid_value")
+    if file is None:
+        raise ConfigError("pin needs a file or a staged fetch", reason="invalid_value")
+    return Path(file), None
+
+
+def pin_file(
+    knowledge_dir: Path | str,
+    source_id: str,
+    file: Path | str | None,
+    *,
+    method: str,
+    pinned_by: str,
+    retrieved_at: str,
+    raw_root: Path | str,
+    acquired_by: str | None = None,
+    acquired_from_url: str | None = None,
+    original_file: Path | str | None = None,
+    staged_fetch: StagedFetch | None = None,
+    allow_fixtures: bool = False,
+    pinned_at: datetime | None = None,
+) -> Pin:
+    """Promote one payload file into an immutable raw version and rewrite the lock.
+
+    The file lands at ``raw_root/<source_id>/<source_version>/<raw_file basename>``
+    (moved for staging, copied for manual/repo), ``fetch.json`` beside it, then
+    ``sources.lock.yaml`` is rewritten atomically with keys sorted and exactly one
+    current pin per source (D-11, D-19, D-37).  ``pinned_at`` defaults to now in
+    UTC and is injectable so synthetic pins are byte-reproducible.
+
+    An existing version directory holding different bytes raises
+    :class:`~wsi_ai.knowledge.errors.RawIntegrityError` (``raw_version_conflict``)
+    and changes nothing; the same bytes are an idempotent no-op that still
+    rewrites an identical lock (Task 2 refines the same-bytes path; the tracer
+    refuses any existing version directory).
+    """
+    _ = (acquired_by, acquired_from_url, original_file)
+    knowledge_path = Path(knowledge_dir)
+    raw_path = Path(raw_root)
+    if not raw_path.is_absolute():
+        raise ConfigError("raw root must be absolute", reason="unsafe_path")
+    loaded = registry_mod.load_registry(knowledge_path, allow_fixtures=allow_fixtures)
+    entry = loaded.get(source_id)
+    if entry is None:
+        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{source_id}")])
+    if entry.status == "excluded":
+        raise RegistryError([RegistryIssue("lock_invalid", source_id, f"/pins/{source_id}")])
+    if entry.source_version is None:
+        raise ConfigError("entry has no source_version", reason="invalid_value")
+
+    payload_path, staged = _resolve_payload(method, file, staged_fetch)
+    payload_bytes = payload_path.read_bytes()
+    digest = sha256_hex(payload_bytes)
+    if staged is not None:
+        record = staged.fetch_json
+        if digest != staged.sha256 or digest != record.get("sha256"):
+            raise ConfigError(
+                "staged payload does not match its fetch record", reason="invalid_value"
+            )
+        url = record.get("url")
+        final_url = record.get("final_url")
+        headers = record.get("headers") or {}
+        raw_name = staged.file_name
+        fetch_record: dict[str, Any] = dict(record)
+        retrieved_iso = _retrieved_at_iso(method, str(record.get("retrieved_at")))
+        http_last_modified = headers.get("last_modified")
+        etag = headers.get("etag")
+        content_type = headers.get("content_type")
+    else:  # pragma: no cover - manual/repo paths arrive in Task 2
+        raise ConfigError("manual and repo pins arrive in Task 2", reason="invalid_value")
+
+    version_dir = ensure_within(raw_path, raw_path / source_id / entry.source_version)
+    existing = version_dir / raw_name
+    if version_dir.is_dir() or existing.exists():
+        raise RawIntegrityError(
+            "raw version exists with different bytes (raw_version_conflict)",
+            reason="raw_version_conflict",
+        )
+
+    tmp_dir = ensure_within(raw_path, version_dir.parent / f".tmp-{secrets.token_hex(4)}")
+    tmp_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        if staged is not None:
+            shutil.move(str(payload_path), tmp_dir / raw_name)
+            staged_record = staged.staging_dir / "fetch.json"
+            if staged_record.is_file():
+                shutil.move(str(staged_record), tmp_dir / "fetch.json")
+            else:  # pragma: no cover - Fetcher.stage always writes fetch.json
+                atomic_write_bytes(tmp_dir / "fetch.json", canonical_json_line(fetch_record))
+            try:
+                staged.staging_dir.rmdir()
+            except OSError:
+                pass
+        else:  # pragma: no cover - manual/repo paths arrive in Task 2
+            shutil.copy2(payload_path, tmp_dir / raw_name)
+            atomic_write_bytes(tmp_dir / "fetch.json", canonical_json_line(fetch_record))
+        os.rename(tmp_dir, version_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+
+    if method != entry.acquisition:
+        raise RegistryError(
+            [RegistryIssue("lock_invalid", source_id, f"/pins/{source_id}/method")]
+        )
+
+    pin = Pin(
+        source_version=entry.source_version,
+        method=method,
+        url=url,
+        final_url=final_url,
+        raw_file=raw_name,
+        sha256=digest,
+        bytes=len(payload_bytes),
+        retrieved_at=retrieved_iso,
+        http_last_modified=http_last_modified,
+        etag=etag,
+        content_type=content_type,
+        pinned_by=pinned_by,
+        pinned_at=_pinned_at_iso(pinned_at),
+    )
+    lock = loaded.lock.model_copy(deep=True)
+    lock.pins[source_id] = pin
+    _write_lock(knowledge_path, lock)
+    return pin
+
+
+def verify_pins(
+    knowledge_dir: Path | str,
+    raw_dirs: list[Path | str],
+    *,
+    source_id: str | None = None,
+) -> list[PinCheck]:
+    """Re-hash every pinned raw file against the lock, read-only and offline (R-51).
+
+    Each ``raw_dirs`` entry is an absolute raw root; the first root holding
+    ``<source_id>/<source_version>/<raw_file>`` wins (default: the knowledge data
+    dir's ``raw``).  Raw files are opened with ``open(path, "rb")`` only: no
+    directory is created, nothing is written and no network call is made, so this
+    works on a read-only mount.  Returns one :class:`PinCheck` per pin
+    (``raw_missing`` / ``raw_sha_mismatch`` for failures); the CLI raises for the
+    first failing pin while reporting all checks.
+    """
+    knowledge_path = Path(knowledge_dir)
+    roots = [Path(candidate) for candidate in raw_dirs]
+    loaded = registry_mod.load_registry(knowledge_path)
+    if source_id is not None and source_id not in loaded.lock.pins:
+        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{source_id}")])
+    checks: list[PinCheck] = []
+    for sid in sorted(loaded.lock.pins):
+        if source_id is not None and sid != source_id:
+            continue
+        pin = loaded.lock.pins[sid]
+        target: Path | None = None
+        for root in roots:
+            candidate = ensure_within(root, root / sid / pin.source_version / pin.raw_file)
+            if candidate.is_file():
+                target = candidate
+                break
+        if target is None:
+            checks.append(PinCheck(sid, False, "raw_missing", pin.sha256, None))
+            continue
+        with open(target, "rb") as handle:
+            actual = sha256_hex(handle.read())
+        if actual != pin.sha256:
+            checks.append(PinCheck(sid, False, "raw_sha_mismatch", pin.sha256, actual))
+        else:
+            checks.append(PinCheck(sid, True, None, pin.sha256, actual))
+    return checks
