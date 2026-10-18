@@ -1,0 +1,56 @@
+# Alias-collision fixture (a): exact key shared in one language (D-08).
+#
+# Node A carries EN "PD-L1", node B carries EN "PDL1"; both fold to the exact
+# key "pdl1". Minimal valid KG otherwise: LUAD/LUSC Subtype nodes with task
+# labels, one reviewed active edge per marker backed by a quotable source.
+# Fails validate_kg (and compile_kg in 11-20) with alias_collision.
+kg_schema_version: "1.0"
+kg_id: test_corpus
+kg_label: Alias collision fixture (per-language)
+ncit_version: "26.08e"
+vi_review:
+  status: STUDENT_REVIEWED
+  reviewer: Test Curator
+  reviewed_at: "2026-10-02"
+nodes:
+  - id: subtype:luad
+    type: Subtype
+    name: {en: Lung adenocarcinoma, vi: Ung thư biểu mô tuyến phổi}
+    aliases: {en: [], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUAD}
+  - id: subtype:lusc
+    type: Subtype
+    name: {en: Lung squamous cell carcinoma, vi: Ung thư biểu mô vảy phổi}
+    aliases: {en: [], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUSC}
+  - id: marker:pdl1_a
+    type: IHCMarker
+    name: {en: Programmed death-ligand 1, vi: Chất chỉ điểm miễn dịch A}
+    aliases: {en: [PD-L1], vi: []}
+  - id: marker:pdl1_b
+    type: IHCMarker
+    name: {en: Programmed death ligand 1 protein, vi: Chất chỉ điểm miễn dịch B}
+    aliases: {en: [PDL1], vi: []}
+edges:
+  - id: e:luad.marker_positive.pdl1_a
+    source: subtype:luad
+    relation: marker_positive
+    target: marker:pdl1_a
+    evidence:
+      - source_id: test_nci_page
+        quote: Adenocarcinoma of the lung shows glandular patterns and mucin production in tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:lusc.marker_positive.pdl1_b
+    source: subtype:lusc
+    relation: marker_positive
+    target: marker:pdl1_b
+    evidence:
+      - source_id: test_nci_page
+        quote: Adenocarcinoma of the lung shows glandular patterns and mucin production in tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-01"
+    status: active

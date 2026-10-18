@@ -1,0 +1,55 @@
+# Alias-collision fixture (b): exact key shared across languages (D-08).
+#
+# Node A carries EN "napsin a", node B carries VI "Napsin A"; both fold to the
+# exact key "napsin a". Minimal valid KG otherwise (see per_language.kg.yaml).
+# Fails validate_kg (and compile_kg in 11-20) with alias_collision.
+kg_schema_version: "1.0"
+kg_id: test_corpus
+kg_label: Alias collision fixture (cross-language)
+ncit_version: "26.08e"
+vi_review:
+  status: STUDENT_REVIEWED
+  reviewer: Test Curator
+  reviewed_at: "2026-10-02"
+nodes:
+  - id: subtype:luad
+    type: Subtype
+    name: {en: Lung adenocarcinoma, vi: Ung thư biểu mô tuyến phổi}
+    aliases: {en: [], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUAD}
+  - id: subtype:lusc
+    type: Subtype
+    name: {en: Lung squamous cell carcinoma, vi: Ung thư biểu mô vảy phổi}
+    aliases: {en: [], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUSC}
+  - id: marker:napsin_a
+    type: IHCMarker
+    name: {en: Napsin-A protein, vi: Protein Napsin-A}
+    aliases: {en: [napsin a], vi: []}
+  - id: marker:napsin_b
+    type: IHCMarker
+    name: {en: Supplemental napsin marker, vi: Dấu ấn bổ sung Napsin}
+    aliases: {en: [], vi: [Napsin A]}
+edges:
+  - id: e:luad.marker_positive.napsin_a
+    source: subtype:luad
+    relation: marker_positive
+    target: marker:napsin_a
+    evidence:
+      - source_id: test_nci_page
+        quote: Adenocarcinoma of the lung shows glandular patterns and mucin production in tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:lusc.marker_positive.napsin_b
+    source: subtype:lusc
+    relation: marker_positive
+    target: marker:napsin_b
+    evidence:
+      - source_id: test_nci_page
+        quote: Adenocarcinoma of the lung shows glandular patterns and mucin production in tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-01"
+    status: active
