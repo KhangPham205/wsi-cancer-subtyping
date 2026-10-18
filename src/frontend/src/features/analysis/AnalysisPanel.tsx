@@ -45,6 +45,11 @@ export const PHASE7_UI_STRINGS = {
   noModelCard: "No model card: performance not documented",
 } as const;
 
+/** Strings Phase 9 adds to the panel (D-24); English only, free of severity / diagnosis / detection wording. */
+export const PHASE9_UI_STRINGS = {
+  qualifiersSummary: "About these numbers",
+} as const;
+
 /**
  * Phase 3 AI Analysis workspace.
  *
@@ -459,6 +464,37 @@ function ProbabilityList({
  * instead of throwing (WR-08).
  */
 function ModelCardLine({ model }: { model: ModelInfo }) {
+  return (
+    <>
+      <ModelCardSummary model={model} />
+      <ModelQualifiers model={model} />
+    </>
+  );
+}
+
+/**
+ * The card's refit and calibration qualifiers, verbatim and as plain text nodes only (07-REVIEW WR-04, T-09-27).
+ * Renders nothing when the card carries neither, so no empty element appears.
+ */
+function ModelQualifiers({ model }: { model: ModelInfo }) {
+  const notes = [
+    { key: "refit", text: model.refit_note },
+    { key: "calibration", text: model.calibration_note },
+  ].filter((n): n is { key: string; text: string } => typeof n.text === "string" && n.text.length > 0);
+  if (notes.length === 0) return null;
+  return (
+    <details className="analysis-details" data-testid="analysis-model-qualifiers">
+      <summary>{PHASE9_UI_STRINGS.qualifiersSummary}</summary>
+      {notes.map((n) => (
+        <p key={n.key} className="muted" data-testid={`analysis-model-${n.key}-note`}>
+          {n.text}
+        </p>
+      ))}
+    </details>
+  );
+}
+
+function ModelCardSummary({ model }: { model: ModelInfo }) {
   if (!model.honesty_level) {
     return (
       <p className="processing-stat muted" data-testid="analysis-model-card-line">

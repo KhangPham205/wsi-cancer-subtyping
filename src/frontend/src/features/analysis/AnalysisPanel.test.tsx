@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AnalysisPanel, PHASE7_UI_STRINGS } from "./AnalysisPanel";
+import { AnalysisPanel, PHASE7_UI_STRINGS, PHASE9_UI_STRINGS } from "./AnalysisPanel";
 import { modelConfidence } from "../../services/api";
 import type { AnalysisStatusResponse, InferenceResult, JobInfo, ModelInfo } from "../../services/api";
 
@@ -499,5 +499,39 @@ describe("AnalysisPanel", () => {
     expect(view).toHaveTextContent(encoder.encoder_id);
     expect(view.textContent).not.toContain("undefined");
     expect(screen.getByTestId("analysis-pipeline-version")).toHaveTextContent("Pipeline 1.0.0");
+  });
+
+  it("an explicit model selection overrides the deployed default", async () => {
+    mockFetch(() => status({ encoders: [encoder, swinEncoder], models: [v0Model, v4Model] }));
+    const { rerender } = render(<AnalysisPanel slideId="slide_a" />);
+    const select = (await screen.findByTestId("analysis-model-select")) as HTMLSelectElement;
+    expect(select.value).toBe("v4_model");
+    fireEvent.change(select, { target: { value: "v0_model" } });
+    expect((screen.getByTestId("analysis-model-select") as HTMLSelectElement).value).toBe("v0_model");
+    rerender(<AnalysisPanel slideId="slide_a" refreshKey={0} />);
+    expect((screen.getByTestId("analysis-model-select") as HTMLSelectElement).value).toBe("v0_model");
+  });
+
+  it("renders the card qualifiers", async () => {
+    const REFIT = "Refit on all 150 slides with a fixed epoch count; no held-out data was used.";
+    const CALIB = "Temperature fitted on out-of-fold logits of the CV folds.";
+    mockFetch(() =>
+      predictionStatus(makeResult(), {
+        honesty_level: "TRAINED-ON-REAL", refit_note: REFIT, calibration_note: CALIB,
+        cv_estimate: { metric: "roc_auc", mean: 0.9, ci95: [0.85, 0.95], label: "model-selection estimate" },
+      }),
+    );
+    const { unmount } = render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-model-refit-note")).toHaveTextContent(REFIT);
+    expect(screen.getByTestId("analysis-model-calibration-note")).toHaveTextContent(CALIB);
+    expect(screen.getByTestId("analysis-model-qualifiers")).toHaveTextContent(PHASE9_UI_STRINGS.qualifiersSummary);
+    // the CV estimate keeps its Phase 7 wording next to the qualifiers
+    expect(screen.getByTestId("analysis-model-card-line")).toHaveTextContent("model-selection estimate");
+    unmount();
+
+    mockFetch(() => predictionStatus(makeResult(), { honesty_level: "TRAINED-ON-REAL" }));
+    render(<AnalysisPanel slideId="slide_a" />);
+    await screen.findByTestId("analysis-model-card-line");
+    expect(screen.queryByTestId("analysis-model-qualifiers")).not.toBeInTheDocument();
   });
 });
