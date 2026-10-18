@@ -16,6 +16,7 @@ import pytest
 
 from wsi_ai.knowledge.errors import NormalizationError
 from wsi_ai.knowledge.ids import compute_doc_id
+from wsi_ai.knowledge.normalizers import html as html_mod
 from wsi_ai.knowledge.normalizers import markdown as markdown_mod
 from wsi_ai.knowledge.normalizers import model as model_mod
 from wsi_ai.knowledge.normalizers.model import (
@@ -29,9 +30,15 @@ from wsi_ai.knowledge.normalizers.sections import RuleUsage, decide, finish
 from wsi_ai.knowledge.registry import (
     ApiOptions,
     ApiTerm,
+    ExcludedSectionRule,
+    HtmlOptions,
     Licence,
     SectionRule,
     SourceEntry,
+)
+from wsi_ai.knowledge.testing.synthetic import (
+    SYNTHETIC_CORPUS_DIR,
+    SYNTHETIC_TEXT_PREFIX,
 )
 from wsi_ai.text.normalize import TEXTNORM_VERSION
 
@@ -269,3 +276,116 @@ def test_preamble_path_must_be_ruled() -> None:
     assert exc_info.value.reason == "unknown_heading"
     ruled = _normalize(raw, _entry([["Overview"], ["_preamble"]]))
     assert ruled.blocks[0].section_path == ["_preamble"]
+
+
+# ------------------------------------------------------------------ Task 1: HTML tracer (generic profile)
+
+HTML_SOURCE_SHA = "cd" * 32
+
+
+def _page_bytes() -> bytes:
+    return (
+        SYNTHETIC_CORPUS_DIR / "raw_specs" / "synthetic_html_guideline_a" / "page.html"
+    ).read_bytes()
+
+
+def _html_entry(
+    *,
+    profile: str = "generic",
+    main_selector: str | None = None,
+    drop_selectors: Sequence[str] = (),
+) -> SourceEntry:
+    return SourceEntry(
+        source_id="synthetic_html_guideline_a",
+        status="proposed",
+        format="html",
+        acquisition="repo",
+        licence=Licence(id="MIT"),
+        default_applicable_labels=LABELS,
+        sections=tuple(
+            SectionRule(path=(name,), topic="overview")
+            for name in ("_preamble", "Overview", "Symptoms", "Diagnosis")
+        ),
+        excluded_sections=(
+            ExcludedSectionRule(path=("Treatment",), reason="dosage"),
+            ExcludedSectionRule(path=("References",), reason="references"),
+        ),
+        html=HtmlOptions(
+            profile=profile,  # type: ignore[arg-type]
+            main_selector=main_selector,
+            drop_selectors=tuple(drop_selectors),
+        ),
+    )
+
+
+def _normalize_html(
+    raw: bytes,
+    entry: SourceEntry,
+    *,
+    source_sha: str = HTML_SOURCE_SHA,
+) -> NormalizedDoc:
+    parsed = html_mod.parse_html(raw, entry)
+    usage = RuleUsage()
+    kept: list = []
+    for block in parsed.blocks:
+        decision = decide(entry, list(block.section_path))
+        usage.record(decision)
+        if decision.kind == "exclude":
+            continue
+        assert decision.topic is not None
+        kept.append((block, decision.topic, list(decision.applicable_labels or ())))
+    finish(entry, usage)
+    return assemble_doc(
+        source_id=entry.source_id,
+        source_version="v1",
+        source_sha256=source_sha,
+        format="html",
+        profile="generic",
+        rules_fingerprint="00" * 32,
+        language="en",
+        title="Synthetic Lung Nodule Guideline",
+        kept=kept,
+        stats=dict(parsed.stats),
+    )
+
+
+def test_html_generic_paths_and_list_items() -> None:
+    parsed = html_mod.parse_html(_page_bytes(), _html_entry())
+    by_text = {block.text: block for block in parsed.blocks}
+    assert by_text["Overview"].section_path == ("Overview",)
+    assert by_text["Common signs"].section_path == ("Symptoms", "Common signs")
+    assert by_text["Cough details"].section_path == (
+        "Symptoms",
+        "Common signs",
+        "Cough details",
+    )
+    assert all("Synthetic Lung Nodule Guideline" not in block.text for block in parsed.blocks)
+    assert all(
+        "Synthetic Lung Nodule Guideline" not in part
+        for block in parsed.blocks
+        for part in block.section_path
+    )
+    items = {
+        block.text for block in parsed.blocks if block.block_type == "list_item"
+    }
+    assert {"First synthetic sign.", "Second synthetic sign."} <= items
+
+
+def test_html_citation_markers_removed() -> None:
+    parsed = html_mod.parse_html(_page_bytes(), _html_entry())
+    text = "\n\n".join(block.text for block in parsed.blocks)
+    assert "[1]" not in text
+    assert "[2, 3]" not in text
+    assert "[4–6]" not in text
+    assert "[Level of evidence A1]" not in text
+    assert "example guideline text" in text
+    assert "https://example.com" not in text
+
+
+def test_html_end_to_end_offsets() -> None:
+    doc = _normalize_html(_page_bytes(), _html_entry())
+    assert doc.full_text.startswith(SYNTHETIC_TEXT_PREFIX)
+    assert [block.ordinal for block in doc.blocks] == list(range(len(doc.blocks)))
+    for block in doc.blocks:
+        assert doc.full_text[block.char_start : block.char_end] == block.text
+    assert doc.full_text == "\n\n".join(block.text for block in doc.blocks)
