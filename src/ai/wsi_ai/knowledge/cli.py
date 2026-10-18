@@ -1,7 +1,7 @@
-"""Knowledge umbrella CLI (KB-01, KB-02).
+"""Knowledge umbrella CLI (KB-01, KB-02, KB-03).
 
 Never runs at app start or at request time: it groups the curator/CI tools
-(``sources`` today; ``normalize``, ``kg`` and ``index`` arrive in later plans)
+(``sources`` and ``normalize`` today; ``kg`` and ``index`` arrive in later plans)
 behind one entry point. Each group delegates to its own module's ``main`` — one
 implementation, so ``python -m wsi_ai.knowledge.cli sources validate …`` prints
 the same JSON as ``python -m wsi_ai.knowledge.sources validate …``.
@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from wsi_ai.knowledge import sources
+from wsi_ai.knowledge.normalizers import run as normalize_run
 
 
 class _Parser(argparse.ArgumentParser):
@@ -37,7 +38,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The umbrella parser: the ``sources`` group (later ``normalize``, ``kg``, ``index``)."""
+    """The umbrella parser: the ``sources`` and ``normalize`` groups."""
     parser = _Parser(
         prog="python -m wsi_ai.knowledge.cli",
         description=__doc__,
@@ -50,14 +51,20 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="arguments for wsi_ai.knowledge.sources",
     )
+    nrm = sub.add_parser("normalize", help="normalise pinned raw sources (verify, parse, screen)")
+    normalize_run.add_normalize_flags(nrm)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point: delegate the ``sources`` group to :func:`sources.main`."""
+    """Entry point: delegate each group to its module's ``main``."""
     args = build_parser().parse_args(argv)
     if args.group == "sources":
         return sources.main(args.sources_args)
+    if args.group == "normalize":
+        from wsi_ai.knowledge.errors import run_cli as _run_cli
+
+        return _run_cli("normalize", lambda: normalize_run.normalize_from_namespace(args))
     raise AssertionError("unreachable")  # pragma: no cover
 
 
