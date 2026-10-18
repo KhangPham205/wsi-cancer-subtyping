@@ -4,17 +4,27 @@ A three-paragraph section under max becomes one ``ChunkSpan`` and one
 self-verifying ``ChunkPayload`` whose text, hashes and chunk id recompute;
 the dosage flag, first-party consistency, fixture-synthetic rule and the
 payload/registry vocabulary pins hold.
+
+Task 3 adds citation/locator rendering (including merged sections), ordered
+dup_index, cross-process determinism and the schema-projection snapshot.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
+from test_knowledge_chunking import _doc, _sentence, _words_for_est
 from wsi_ai.knowledge import chunking as chunking_mod
 from wsi_ai.knowledge import payload as payload_mod
 from wsi_ai.knowledge import registry as registry_mod
-from wsi_ai.knowledge.canonical import sha256_hex
+from wsi_ai.knowledge.canonical import canonical_json_bytes, sha256_hex
 from wsi_ai.knowledge.ids import compute_chunk_id, compute_doc_id
 from wsi_ai.knowledge.normalizers.model import RawBlock, assemble_doc
 from wsi_ai.knowledge.payload import (
@@ -23,6 +33,7 @@ from wsi_ai.knowledge.payload import (
     ChunkPayload,
     Citation,
     PayloadLicence,
+    schema_projection,
 )
 from wsi_ai.knowledge.registry import (
     Attribution,
@@ -33,6 +44,8 @@ from wsi_ai.knowledge.registry import (
     SnapshotEntry,
     SourceFlags,
 )
+
+AI_ROOT = Path(__file__).resolve().parents[1]
 
 SOURCE_SHA = "ab" * 32
 LABELS = ("LUAD", "LUSC")
@@ -345,3 +358,166 @@ def test_single_run_one_chunk_end_to_end() -> None:
     assert payload.flags.first_party is False
     assert payload.flags.synthetic is False
     assert payload.flags.contains_dosage is False
+
+
+# ------------------------------------------------------- Task 3: payload finish
+
+
+def _merged_doc():
+    return _doc(
+        [
+            (("G", "X"), "heading", "X"),
+            (("G", "X"), "paragraph", _sentence(_words_for_est(50))),
+            (("G", "Y"), "heading", "Y"),
+            (("G", "Y"), "paragraph", _sentence(_words_for_est(200))),
+        ]
+    )
+
+
+def test_citation_and_locator() -> None:
+    doc = _merged_doc()
+    spans = chunking_mod.chunk_document(doc)
+    assert len(spans) == 1
+    assert spans[0].merged_sections == ["X", "Y"]
+    (payload,) = chunking_mod.build_payloads(
+        doc,
+        spans,
+        snapshot=_snapshot(),
+        registry_file=_registry(),
+        document_template=DOCUMENT_TEMPLATE,
+    )
+    assert payload.section == "X; Y"
+    assert payload.citation.locator == "G > X; Y"
+    assert (
+        payload.citation.text
+        == "G > X; Y (v1). https://example.org/guide. Retrieved 2026-03-04."
+    )
+    assert payload.guideline_context == "Test guideline — G"
+    assert payload.embed_text_sha256 == sha256_hex(
+        f"Test Guide — G > X; Y\n\n{payload.text}".encode("utf-8")
+    )
+
+
+def test_dup_index_order() -> None:
+    para = _sentence(_words_for_est(368))
+    doc = _doc(
+        [
+            (("Guide", "A"), "heading", "Alpha"),
+            (("Guide", "A"), "paragraph", para),
+            (("Guide", "A"), "paragraph", para),
+        ]
+    )
+    spans = chunking_mod.chunk_document(doc)
+    assert len(spans) == 2
+    first, second = chunking_mod.build_payloads(
+        doc,
+        spans,
+        snapshot=_snapshot(),
+        registry_file=_registry(),
+        document_template=DOCUMENT_TEMPLATE,
+    )
+    assert first.text == second.text
+    assert (first.dup_index, second.dup_index) == (1, 2)
+    assert first.chunk_id == compute_chunk_id(
+        "guide_src", ["Guide", "A"], first.text, 1
+    )
+    assert second.chunk_id == compute_chunk_id(
+        "guide_src", ["Guide", "A"], second.text, 2
+    )
+    assert first.chunk_id != second.chunk_id
+
+
+def test_snapshot_flags_flow_into_payload() -> None:
+    doc = _merged_doc()
+    spans = chunking_mod.chunk_document(doc)
+    fixture = _snapshot(
+        source_id="synthetic_demo",
+        flags=SourceFlags(synthetic=True),
+        evidence_type="evidence_summary",
+    )
+    (payload,) = chunking_mod.build_payloads(
+        doc,
+        spans,
+        snapshot=fixture,
+        registry_file=_registry(),
+        document_template=DOCUMENT_TEMPLATE,
+    )
+    assert payload.flags.synthetic is True
+    assert payload.flags.first_party is False
+
+    first_party = _snapshot(
+        source_id="firstparty_explainer",
+        url=None,
+        acquisition="repo",
+        evidence_type="project_statement",
+        first_party=True,
+    )
+    (own,) = chunking_mod.build_payloads(
+        doc,
+        spans,
+        snapshot=first_party,
+        registry_file=_registry(),
+        document_template=DOCUMENT_TEMPLATE,
+    )
+    assert own.flags.first_party is True
+    assert own.url is None
+
+
+def test_deterministic_across_processes(tmp_path: Path) -> None:
+    rows = [
+        (("G", "A"), "heading", "A"),
+        (("G", "A"), "paragraph", _sentence(60)),
+        (("G", "A", "A1"), "heading", "A1"),
+        (("G", "A", "A1"), "paragraph", _sentence(_words_for_est(300))),
+        (("G", "A", "A1"), "table", " ".join(f"cell-{i}" for i in range(30))),
+        (("G", "A", "A1"), "term", "p40 positive"),
+        (("G", "B"), "heading", "B"),
+        (("G", "B"), "paragraph", _sentence(_words_for_est(50))),
+    ]
+    doc = _doc(rows)
+    spans = chunking_mod.chunk_document(doc)
+    expected = sha256_hex(
+        canonical_json_bytes([span.model_dump(mode="json") for span in spans])
+    )
+    rows_path = tmp_path / "rows.json"
+    rows_path.write_text(json.dumps(rows), encoding="utf-8")
+    script = (
+        "import json, sys; "
+        "sys.path.insert(0, %r); "
+        "from test_knowledge_chunking import _doc; "
+        "from wsi_ai.knowledge import chunking as chunking_mod; "
+        "from wsi_ai.knowledge.canonical import canonical_json_bytes, sha256_hex; "
+        "rows = json.load(open(sys.argv[1], encoding='utf-8')); "
+        "doc = _doc([(tuple(p), b, t) for p, b, t in rows]); "
+        "spans = chunking_mod.chunk_document(doc); "
+        "sys.stdout.write(sha256_hex(canonical_json_bytes("
+        "[s.model_dump(mode='json') for s in spans])))"
+    ) % str(Path(__file__).resolve().parent)
+    for seed in ("0", "1", "2"):
+        env = {
+            key: value for key, value in os.environ.items() if not key.startswith("WSI_")
+        }
+        env["PYTHONPATH"] = str(AI_ROOT) + (
+            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+        )
+        env["PYTHONHASHSEED"] = seed
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(rows_path)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr[-2000:]
+        assert result.stdout == expected
+
+
+GOLDEN_SCHEMA_PROJECTION: dict = {"fields": {}, "required": []}
+
+
+def test_json_schema_snapshot() -> None:
+    projection = schema_projection(ChunkPayload)
+    # A projection, never raw model_json_schema(): only names, types,
+    # required and enum/const values survive a pydantic upgrade.
+    assert set(projection) == {"fields", "required"}
+    assert projection == GOLDEN_SCHEMA_PROJECTION

@@ -81,6 +81,14 @@ def _runs(doc):
     return runs
 
 
+def _run_end(doc, span) -> int:
+    """End offset of the section run containing *span*."""
+    for start, end in _runs(doc):
+        if start <= span.char_start and span.char_end <= end:
+            return end
+    raise AssertionError("chunk outside every section run")
+
+
 # ------------------------------------------------------------------- packing
 
 
@@ -142,16 +150,27 @@ def test_max_never_exceeded() -> None:
     config = ChunkerConfig()
     spans = chunking_mod.chunk_document(doc, config=config)
     assert spans
-    previous_end: int | None = None
+    previous = None
+    previous_run_end = 0
     for span in spans:
         text = doc.full_text[span.char_start : span.char_end]
         assert text
         assert 0 <= span.char_start < span.char_end
         assert estimate_tokens(text, doc.language, config) <= config.max
-        if previous_end is not None and not span.merged_sections:
-            assert span.char_start >= previous_end
-        if not span.merged_sections:
-            previous_end = span.char_end
+        if span.merged_sections:
+            previous = None
+            continue
+        run_end = _run_end(doc, span)
+        if previous is not None:
+            if run_end == previous_run_end:
+                assert previous.char_start <= span.char_start
+                if span.char_start < previous.char_end:
+                    overlap = doc.full_text[span.char_start : previous.char_end]
+                    assert estimate_tokens(overlap, doc.language, config) <= 80
+            else:
+                assert span.char_start >= previous_run_end
+        previous = span
+        previous_run_end = run_end
 
 
 def test_tables_and_terms_standalone() -> None:
@@ -315,3 +334,152 @@ def test_boundary_min_exact() -> None:
 def test_token_estimate_exact() -> None:
     assert estimate_tokens(" ".join(["word"] * 20), "en") == 27
     assert estimate_tokens(" ".join(["word"] * 10), "vi") == 16
+
+
+# ------------------------------------------------- Task 3: overlap and merge
+
+
+def _one_sentence_blocks(section: str, counts: list[int]) -> list:
+    rows = [(("Guide", section), "heading", section)]
+    for index, words in enumerate(counts):
+        rows.append(
+            (
+                ("Guide", section),
+                "paragraph",
+                f"S{index:02d} " + "alpha " * (words - 2) + "end.",
+            )
+        )
+    return rows
+
+
+def test_overlap_bounds_same_section_only() -> None:
+    rows = _one_sentence_blocks("A", [26] * 16)
+    rows += [(("Guide", "B"), "heading", "Beta")]
+    rows.append(
+        (("Guide", "B"), "paragraph", _sentence(_words_for_est(200)))
+    )
+    doc = _doc(rows)
+    config = ChunkerConfig()
+    spans = chunking_mod.chunk_document(doc, config=config)
+    assert len(spans) == 3
+    first, second, third = spans
+    # The second chunk overlaps exactly the last sentence of the first.
+    assert second.char_start == doc.blocks[7].char_start
+    assert doc.full_text[second.char_start : second.char_end].startswith("S07")
+    overlap_est = estimate_tokens(
+        doc.full_text[second.char_start : first.char_end], "vi", config
+    )
+    assert overlap_est <= config.overlap_max_tokens
+    assert overlap_est <= config.overlap_max_frac * estimate_tokens(
+        doc.full_text[first.char_start : first.char_end], "vi", config
+    )
+    assert (
+        estimate_tokens(
+            doc.full_text[second.char_start : second.char_end], "vi", config
+        )
+        <= config.max
+    )
+    # No overlap reaches across the run boundary.
+    assert third.char_start == doc.blocks[18].char_start
+    assert first.char_start == doc.blocks[1].char_start
+
+
+def _sibling_doc(x_words: int, y_words: int):
+    return _doc(
+        [
+            (("G", "X"), "heading", "X"),
+            (("G", "X"), "paragraph", _sentence(x_words)),
+            (("G", "Y"), "heading", "Y"),
+            (("G", "Y"), "paragraph", _sentence(y_words)),
+        ]
+    )
+
+
+def test_short_sibling_merge_parent_path() -> None:
+    rows = [
+        (("G", "X"), "heading", "X"),
+        (("G", "X"), "paragraph", _sentence(_words_for_est(50))),
+        (("G", "Y"), "heading", "Y"),
+        (("G", "Y"), "paragraph", _sentence(_words_for_est(200))),
+        (("G", "Y"), "paragraph", _sentence(_words_for_est(200))),
+        (("G", "Y"), "paragraph", _sentence(_words_for_est(200))),
+    ]
+    doc = _doc(rows)
+    spans = chunking_mod.chunk_document(doc)
+    assert len(spans) == 3
+    merged = spans[0]
+    assert merged.section_path == ["G"]
+    assert merged.merged_sections == ["X", "Y"]
+    assert "\n\nY\n\n" in doc.full_text[merged.char_start : merged.char_end]
+    assert [span.merged_sections for span in spans[1:]] == [[], []]
+
+
+def test_root_level_short_stays_undersized() -> None:
+    doc = _doc(
+        [
+            (("Solo",), "heading", "Solo"),
+            (("Solo",), "paragraph", _sentence(_words_for_est(50))),
+        ]
+    )
+    (span,) = chunking_mod.chunk_document(doc)
+    assert span.merged_sections == []
+    assert span.undersized is True
+
+
+def test_sibling_merge_exact_max() -> None:
+    x_words = _words_for_est(50)
+    # 31 + 1 + 230 words estimate exactly 420 in vi.
+    exact = _sibling_doc(x_words, 230)
+    exact_spans = chunking_mod.chunk_document(exact)
+    assert len(exact_spans) == 1
+    assert (
+        estimate_tokens(
+            exact.full_text[
+                exact_spans[0].char_start : exact_spans[0].char_end
+            ],
+            "vi",
+        )
+        == 420
+    )
+    assert exact_spans[0].section_path == ["G"]
+    assert exact_spans[0].merged_sections == ["X", "Y"]
+
+    over = _sibling_doc(x_words, 231)
+    over_spans = chunking_mod.chunk_document(over)
+    assert len(over_spans) == 2
+    assert over_spans[0].undersized is True
+    assert [span.merged_sections for span in over_spans] == [[], []]
+
+
+def test_text_equals_full_text_span() -> None:
+    nested = _doc(
+        [
+            (("G", "A"), "heading", "A"),
+            (("G", "A"), "paragraph", _sentence(60)),
+            (("G", "A", "A1"), "heading", "A1"),
+            (("G", "A", "A1"), "paragraph", _sentence(300)),
+            (("G", "A", "A1"), "table", " ".join(f"cell-{i}" for i in range(30))),
+            (("G", "A", "A1"), "term", "p40 positive"),
+            (("G", "B"), "heading", "B"),
+            (("G", "B"), "paragraph", _sentence(30)),
+        ]
+    )
+    short_first = _sibling_doc(_words_for_est(50), _words_for_est(200))
+    for doc in (nested, short_first):
+        spans = chunking_mod.chunk_document(doc)
+        assert spans
+        for span in spans:
+            text = doc.full_text[span.char_start : span.char_end]
+            assert text
+            assert 0 <= span.char_start < span.char_end <= len(doc.full_text)
+
+
+def test_single_block_doc_one_chunk() -> None:
+    doc = _doc([(("Guide", "A"), "paragraph", _sentence(_words_for_est(50)))])
+    (span,) = chunking_mod.chunk_document(doc)
+    assert doc.full_text[span.char_start : span.char_end] == doc.blocks[0].text
+    assert span.undersized is True
+
+    term = _doc([(("Guide", "A"), "term", "TTF-1 positive")])
+    (term_span,) = chunking_mod.chunk_document(term)
+    assert term_span.undersized is False
