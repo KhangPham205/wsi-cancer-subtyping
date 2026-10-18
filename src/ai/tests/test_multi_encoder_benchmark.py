@@ -344,6 +344,16 @@ def test_cohort_parameters_ignores_non_dual_and_unrelated_configs() -> None:
     assert meb.cohort_parameters(payload)["num_workers"] == 4
 
 
+@pytest.mark.parametrize("compression", ["JPEG", "J2K"])
+def test_cohort_parameters_refuses_two_dual_configs_at_one_worker_count(compression: str) -> None:
+    # WR-01: two batch sizes give two dual configs at the same worker count; the rule must not silently read the first
+    payload = _tcga(_wait(0.11, 0.11))
+    configs = payload["configs"] if compression == "JPEG" else payload["j2k"]["configs"]
+    configs.append(copy.deepcopy(_dual(payload, compression, 2)))
+    with pytest.raises(ValueError, match="exactly one"):
+        meb.cohort_parameters(payload)
+
+
 def _projection(jpeg_patches: int, jpeg_rate: float, j2k_patches: int, j2k_rate: float) -> dict:
     payload = _tcga(
         {

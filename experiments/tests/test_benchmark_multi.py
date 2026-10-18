@@ -1040,6 +1040,8 @@ def test_benchmark_cli_guards(cohort, capsys, monkeypatch):
         "no_slide_mode": ["--multi", "--device", "cpu", "--gpu-lease", "off", "--output", str(cohort.output)],
         "workers_2_and_4_required": [*without("--num-workers-list"), "--num-workers-list", "2"],
         "workers_2_and_4_required_only_4": [*without("--num-workers-list"), "--num-workers-list", "0,4"],
+        # WR-01: the D-43 rule reads one dual config per worker count, so one batch size only
+        "single_batch_size_required": [*without("--batch-sizes"), "--batch-sizes", "16,32"],
         # missing inputs / dual encoders / foreign flags / thermal interval
         "auto_select_inputs": without("--qc-csv"),
         "dual_encoders_required": [*without("--encoder-id"), "--encoder-id", RESNET],

@@ -719,6 +719,9 @@ def _validated_options(args: argparse.Namespace) -> SimpleNamespace:
         if not set(RULE_WORKERS) <= set(workers_list):
             raise BenchmarkExit(EXIT_USAGE, "usage", "--auto-select needs --num-workers-list 2,4 (the D-43 worker rule "
                                 "compares the dual config at both)", reason="workers_2_and_4_required")
+        if len(batch_sizes) != 1:
+            raise BenchmarkExit(EXIT_USAGE, "usage", "--auto-select needs exactly one --batch-sizes value (the D-43 "
+                                "rule reads one dual config per worker count)", reason="single_batch_size_required")
         if args.expect_feature_id:
             raise BenchmarkExit(EXIT_USAGE, "usage", "--expect-feature-id does not apply to --auto-select: the "
                                 "expected resnet id is the registry row's feature_id",

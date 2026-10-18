@@ -278,17 +278,26 @@ def _number(value: object) -> float | None:
 
 
 def _dual_config(configs: object, num_workers: int, where: str) -> Mapping:
+    """The one dual-encoder config at *num_workers*; zero or several (e.g. two batch sizes) raise ``ValueError``."""
+    matches: list[Mapping] = []
     if isinstance(configs, Sequence) and not isinstance(configs, (str, bytes)):
-        for config in configs:
-            if (
-                isinstance(config, Mapping)
-                and config.get("num_workers") == num_workers
-                and isinstance(config.get("encoders"), Sequence)
-                and frozenset(config["encoders"]) == DUAL_ENCODERS
-                and len(config["encoders"]) == len(DUAL_ENCODERS)
-            ):
-                return config
-    raise ValueError(f"no dual-encoder config at {num_workers} workers in {where}")
+        matches = [
+            config
+            for config in configs
+            if isinstance(config, Mapping)
+            and config.get("num_workers") == num_workers
+            and isinstance(config.get("encoders"), Sequence)
+            and frozenset(config["encoders"]) == DUAL_ENCODERS
+            and len(config["encoders"]) == len(DUAL_ENCODERS)
+        ]
+    if not matches:
+        raise ValueError(f"no dual-encoder config at {num_workers} workers in {where}")
+    if len(matches) > 1:
+        raise ValueError(
+            f"{len(matches)} dual-encoder configs at {num_workers} workers in {where}: "
+            "the D-43 rule needs exactly one (measure a single batch size)"
+        )
+    return matches[0]
 
 
 def _memory_ok_w4(config: Mapping) -> bool:
@@ -311,8 +320,9 @@ def _memory_ok_w4(config: Mapping) -> bool:
 def cohort_parameters(tcga_payload: Mapping[str, Any]) -> dict:
     """The D-43 overnight worker rule and multi-night split for a committed TCGA benchmark payload.
 
-    ``--num-workers 4`` only if some dual config at 2 workers has ``read_wait_share`` > 0.10 (exactly
-    0.10 does not count) AND every dual config at 4 workers (the JPEG slide and the J2K block) keeps
+    ``--num-workers 4`` only if the dual config at 2 workers has ``read_wait_share`` > 0.10 (exactly
+    0.10 does not count; the JPEG slide and the J2K block each hold exactly one dual config per worker
+    count, a second batch size is refused) AND the dual config at 4 workers (the JPEG slide and the J2K block) keeps
     ``system_mem_available_min_mib >= 1024``, ``process_tree_peak_pss_mib <= 3584`` and
     ``swap_used_delta_mib <= 0`` (F-05 reading); a missing value fails closed to 2 workers.
     ``projected_hours_dual`` sums ``patches / dual rate / 3600`` over the compressions (dual rate at
