@@ -1,0 +1,62 @@
+schema_version: "sources/1.0"
+corpus_id: nsclc_luad_lusc
+corpus_version: "2026.10.0"
+labels: [LUAD, LUSC]
+non_commercial_use: null
+sources:
+  - source_id: nci_pdq_nsclc_treatment_hp
+    status: proposed
+    title: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Health Professional Version"
+    publisher: "National Cancer Institute (PDQ® Adult Treatment Editorial Board)"
+    url: "https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq"
+    identifiers: {pmid: "26389304", nbk: "NBK65865"}
+    format: html
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: US
+    publication_year: 2025
+    source_version: "2025-05-15"
+    evidence_type: evidence_summary
+    evidence_level: "PDQ levels of evidence where stated"
+    guideline_context: "NCI PDQ NSCLC (HP)"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "PDQ® Adult Treatment Editorial Board. PDQ Non-Small Cell Lung Cancer Treatment. Bethesda, MD: National Cancer Institute. Updated 05/15/2025. Available at: https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq. Accessed {retrieved_at:%m/%d/%Y}. [PMID: 26389304]"
+      credit_line: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Health Professional Version was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Pathogenesis"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Risk Factors"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Clinical Presentation"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Diagnosis"], topic: care_pathway}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Squamous cell carcinoma"], topic: histopathology, applicable_labels: [LUSC]}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Adenocarcinoma"], topic: histopathology, applicable_labels: [LUAD]}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Molecular Features"], topic: molecular_testing}
+      - {path: ["Stage Information for NSCLC", "General Staging Evaluation"], topic: staging_workup}
+    excluded_sections:
+      - {path: ["Stage Information for NSCLC", "AJCC Stage Groupings and TNM Definitions"], reason: third_party_copyright}
+      - {path: ["Stage Information for NSCLC", "The Revised International System for Staging Lung Cancer"], reason: off_topic}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Prognostic Factors"], reason: prognosis}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Screening"], reason: off_topic}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Incidence and Mortality"], reason: off_topic}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Anatomy"], reason: off_topic}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Large cell carcinoma"], reason: off_label}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Neuroendocrine tumors"], reason: off_label}
+      - {match_prefix: "Cellular and Molecular Classification of NSCLC > Tumor Types > Carcinomas with pleomorphic", reason: off_label}
+      - {path: ["Treatment Option Overview for NSCLC"], reason: treatment_regimen}
+      - {match_prefix: "Treatment of ", reason: dosage}
+      - {match: "Current Clinical Trials", reason: off_topic}
+      - {path: ["Latest Updates to This Summary (05/15/2025)"], reason: boilerplate}
+      - {path: ["About This PDQ Summary"], reason: boilerplate}
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_pdq_nsclc_treatment_hp.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
