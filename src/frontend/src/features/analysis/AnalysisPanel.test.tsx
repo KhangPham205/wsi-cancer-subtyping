@@ -450,4 +450,54 @@ describe("AnalysisPanel", () => {
     expect(screen.getByTestId("analysis-model-card-line").textContent).not.toMatch(FORBIDDEN_WORDING);
     expect(screen.queryByTestId("analysis-held-out-status")).not.toBeInTheDocument();
   });
+
+  // Phase 9 (D-24): deployed default, multi-encoder result line, pipeline version.
+  const DUAL_IDS = ["resnet50_trunc_imagenet", "swin_tiny_in22k_imagenet"];
+  const swinEncoder = { ...encoder, encoder_id: DUAL_IDS[1], display_name: "Swin-T" };
+  const cacheFor = (encoder_id: string, feature_id: string) => ({
+    feature_id, extraction_id: extraction.extraction_id, patch_count: 40, embedding_dim: 1024,
+    encoder_id, encoder_version: "1.0.0",
+  });
+  const v0Model: ModelInfo = {
+    model_id: "v0_model", status: "available", class_names: ["alpha", "beta"], task_name: "Task X",
+    encoder_id: DUAL_IDS[0], provenance: "trained_on_labeled_data", deployed: false,
+  };
+  const v4Model: ModelInfo = {
+    model_id: "v4_model", status: "available", class_names: ["alpha", "beta"], task_name: "Task X",
+    encoder_ids: DUAL_IDS, provenance: "trained_on_labeled_data", deployed: true, fusion: "dual_path",
+  };
+
+  it("selects the deployed model by default", async () => {
+    mockFetch(() => status({ encoders: [encoder, swinEncoder], models: [v0Model, v4Model] }));
+    render(<AnalysisPanel slideId="slide_a" />);
+    const select = (await screen.findByTestId("analysis-model-select")) as HTMLSelectElement;
+    expect(select.value).toBe("v4_model");
+  });
+
+  it("shows all encoder ids for a multi-encoder result", async () => {
+    mockFetch(() =>
+      status({
+        encoders: [encoder, swinEncoder],
+        models: [v4Model],
+        feature_caches: [cacheFor(DUAL_IDS[0], "feat_a"), cacheFor(DUAL_IDS[1], "feat_b")],
+        inference_results: [
+          makeResult({ model_id: "v4_model", encoder_ids: DUAL_IDS, pipeline_version: "1.1.0",
+                       feature_cache_ids: ["feat_a", "feat_b"] }),
+        ],
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    const view = await screen.findByTestId("analysis-prediction");
+    expect(view).toHaveTextContent(DUAL_IDS.join(" + "));
+    expect(screen.getByTestId("analysis-pipeline-version")).toHaveTextContent("Pipeline 1.1.0");
+  });
+
+  it("still renders the single encoder line for a 1.0.0 result without encoder_ids", async () => {
+    mockFetch(() => predictionStatus(makeResult()));
+    render(<AnalysisPanel slideId="slide_a" />);
+    const view = await screen.findByTestId("analysis-prediction");
+    expect(view).toHaveTextContent(encoder.encoder_id);
+    expect(view.textContent).not.toContain("undefined");
+    expect(screen.getByTestId("analysis-pipeline-version")).toHaveTextContent("Pipeline 1.0.0");
+  });
 });

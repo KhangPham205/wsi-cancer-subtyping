@@ -110,7 +110,12 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
     [status],
   );
   const invalidModels = (status?.models ?? []).filter((m) => m.status === "invalid");
-  const selectedModel = availableModels.find((m) => m.model_id === modelId) ?? availableModels[0] ?? null;
+  // D-24: an explicit user selection wins, then the deployed model (the default, not a claim of "best"), then the first.
+  const selectedModel =
+    availableModels.find((m) => m.model_id === modelId) ??
+    availableModels.find((m) => m.deployed) ??
+    availableModels[0] ??
+    null;
 
   // D-35: the encoders the selected model needs, never "whichever encoder is listed first".
   const requiredEncoderIds: string[] = useMemo(() => {
@@ -544,7 +549,8 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
         <dd>{result.model_provenance}</dd>
         <dt>Encoder</dt>
         <dd>
-          {result.encoder_id} {result.encoder_category ? `· ${result.encoder_category}` : ""}
+          {result.encoder_ids && result.encoder_ids.length > 1 ? result.encoder_ids.join(" + ") : result.encoder_id}{" "}
+          {result.encoder_category ? `· ${result.encoder_category}` : ""}
         </dd>
         <dt>Patches</dt>
         <dd>{result.patch_count}</dd>
@@ -557,6 +563,9 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
           <code>{result.feature_cache_id}</code> {result.feature_cache_hit ? "(cached)" : "(extracted)"}
         </dd>
       </dl>
+      <p className="muted analysis-pipeline" data-testid="analysis-pipeline-version">
+        Pipeline {result.pipeline_version}
+      </p>
       {model?.scope_statement && (
         <p className="muted analysis-scope" data-testid="analysis-scope-statement">
           {model.scope_statement}

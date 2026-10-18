@@ -311,6 +311,12 @@ export interface ModelInfo {
   cv_estimate?: { metric: string; mean: number | null; ci95: [number | null, number | null] | null; label: string } | null;
   calibration_method?: string | null;
   scope_statement?: string | null;
+  // Phase 9 (D-23/D-24): fusion from the checkpoint summary, the deployed flag and the card's verbatim qualifiers.
+  // All optional so a Phase 8 backend keeps working. refit_note / calibration_note are rendered as plain text only.
+  fusion?: string | null;
+  deployed?: boolean;
+  refit_note?: string | null;
+  calibration_note?: string | null;
 }
 
 export interface JobInfo {
@@ -392,6 +398,17 @@ export interface InferenceResult {
   // verbatim and never formats a number itself. null/absent => the panel shows "n/a".
   class_probabilities_display?: Record<string, string> | null;
   calibrated_class_probabilities_display?: Record<string, string> | null;
+  // Phase 9 result schema 1.1 (D-23/D-24): one entry per contract part, in contract order. All optional so a stored
+  // 1.0.0 result still type-checks; no calibrated-ness field here (R-30: modelConfidence() decides that).
+  encoder_ids?: string[];
+  feature_cache_ids?: string[];
+  feature_cache_hits?: boolean[];
+  bag_feature_key?: string | null;
+  model_fusion?: string | null;
+  class_logits?: Record<string, number> | null;
+  has_class_contribution?: boolean;
+  class_contribution_residual_max?: number | null;
+  attention_schema_version?: string | null;
 }
 
 /**
@@ -412,6 +429,8 @@ export interface InferenceStatusResponse {
   slide_id: string;
   model_id: string;
   feature_id: string;
+  // Phase 9 (D-24): every feature cache id of a multi-encoder prediction (empty/absent for one encoder).
+  feature_ids?: string[];
   status: ProcessingStatus;
   result?: InferenceResult | null;
   job?: JobInfo | null;
