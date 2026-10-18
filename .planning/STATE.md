@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-06-PLAN.md
-last_updated: "2026-10-18T05:31:16.526Z"
+stopped_at: Completed 09-15-PLAN.md
+last_updated: "2026-10-18T06:02:10.863Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 224c700ea40840f39c0e4d5b9ad1f1351e44e211
+state_head: 71b7d124050d79972e3d5564690f1d3e62360bba
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 101
+  completed_plans: 102
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 9 of 28
+Plan: 10 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -160,6 +160,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P04 | 17 min | 2 tasks | 2 files |
 | Phase 09 P05 | 9 min | 2 tasks | 1 files |
 | Phase 09 P06 | 24 min | 3 tasks | 7 files |
+| Phase 09 P15 | 29 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -317,6 +318,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-04: legacy encoder==encoders[0] mirror rule stays single-sourced in _validate_v11; no cross-part rule added (cross_part_problems already covers D-15)
 - [Phase 09]: 09-06: INFERENCE_PIPELINE_VERSION stays 1.0.0 (single bump is 09-02); attention.h5 1.1 artifacts written before it carry pipeline_version 1.0.0 and are refused by Phase 14 (R-47) — Conservative direction; one bump only
 - [Phase 09]: 09-06: load_attention_arrays in inference/results.py is the single attention.h5 reader; Phase 10 load_attention must wrap it — D-17 one reader, never two
+- [Phase 09]: 09-15: cv.role sensitivity is a cv-mode-only role guarded by the split's own extra.purpose, the primary split sha and the current protocol sha; analyze_cv relaxes the site-baseline assertion only from the loaded split's extra.purpose, never from config — A config cannot relax the primary site-leak refusal (T-09-50); run_cv reproducibility reads amendments[0] so v3 CV runs work and skips the pilot comparison for patient-grouped folds
 
 ### Pending Todos
 
@@ -365,9 +367,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-06-PLAN.md
+**Stopped at:** Completed 09-15-PLAN.md
 
-Last session: 2026-10-18T05:31:16.309Z
+Last session: 2026-10-18T06:02:10.649Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
