@@ -1,4 +1,4 @@
-"""Model card ``model-card/1.0``: build, validate and safely load (D-30, R-29, R-30; no PyTorch import).
+"""Model card ``model-card/1.0`` and ``/1.1``: build, validate and safely load (D-30, D-37, R-29, R-30; no PyTorch import).
 
 A model card is the public, human-readable description of one registered checkpoint. It sits next to
 ``checkpoint.json`` as ``model_card.json`` and is bound to that checkpoint by ``weights_sha256``: a card
@@ -14,7 +14,10 @@ Honesty rules enforced here (R-29, REPORT-UI 3.2):
 * the whole card passes ``wsi_ai.privacy.scan_public_payload`` with ``forbid_internal_ids=True``; URLs and
   DOIs are allowed only in the acknowledgement, attribution and GDC citation fields.
 
-The module is forward-compatible: unknown keys (``model-card/1.1`` and ``/1.2`` add some) are ignored.
+``model-card/1.1`` (Phase 9, D-37) is the dual-path card: it adds the encoder licences, the licence notice, the
+ablation and deployment blocks and the fusion name; it is emitted when an ablation or deployment block is given or
+the architecture is ``dual_path_abmil``, and the Phase 7 1.0 card is otherwise unchanged. The validator accepts 1.0 and
+1.1 and ignores unknown keys, so later schema versions (1.2 adds the held-out block) stay readable.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from wsi_ai.models.checkpoint import (
 )
 
 MODEL_CARD_SCHEMA = "model-card/1.0"
+MODEL_CARD_SCHEMA_1_1 = "model-card/1.1"
 MODEL_CARD_FILE = "model_card.json"
 HELD_OUT_NOT_EVALUATED = "Held-out test: not yet evaluated"
 HELD_OUT_NOT_EVALUATED_STATUS = "not_yet_evaluated"
@@ -58,6 +62,16 @@ SYNTHETIC_HONESTY_NOTE = "Synthetic test fixture with random weights; its output
 #: The documented V0 example of :func:`describe_architecture`; the card text itself is always derived from the contract.
 ARCHITECTURE_DESCRIPTION = "resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head"
 IMAGENET_ENCODER_NOTE = "ImageNet-pretrained, not a pathology foundation model"
+#: Required on a 1.1 card whenever an encoder's weights need licence acceptance (the ConvNeXtV2 CC-BY-NC-4.0 weights).
+LICENSE_NOTICE_NC = "Non-commercial use only (ConvNeXtV2 weights CC-BY-NC-4.0)"
+#: The only ``deployment.selected_by`` value of a deployed card: the variant comes from the pre-registered protocol.
+DEPLOYED_SELECTED_BY = "eval_protocol.deployed_variant"
+DEPLOYMENT_DEPLOYED = "deployed"
+DEPLOYMENT_ABLATION_MEMBER = "ablation_member"
+_DEPLOYMENT_STATUSES = (DEPLOYMENT_DEPLOYED, DEPLOYMENT_ABLATION_MEMBER)
+DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
+#: Starts the limitation sentence that qualifies a final-epoch refit (see ``_limitations`` and ``card_refit_note``).
+REFIT_LIMITATION_PREFIX = "The registered model was refit for a fixed "
 BRIER_NOTE = (
     "Brier score: mean over slides of the summed squared class-probability error, halved for two classes "
     "(range 0 to 1), the convention of evaluation.metrics.brier_score."
@@ -105,35 +119,38 @@ def _manifest_sha256(manifest: Mapping[str, Any]) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
-def _encoders_block(contract: CheckpointContract) -> list[dict[str, Any]]:
+def _encoders_block(contract: CheckpointContract, *, v11: bool = False) -> list[dict[str, Any]]:
+    """The card's ``encoders[]``; ``v11`` adds ``license_id`` and ``license_requires_acceptance`` (1.0 output is unchanged)."""
     from wsi_ai.features.encoder_specs import ENCODER_SPECS
 
     out: list[dict[str, Any]] = []
     for entry in contract.encoders or []:
         spec = ENCODER_SPECS.get(entry.get("encoder_id"))
-        out.append(
-            {
-                "role": entry.get("role"),
-                "encoder_id": entry.get("encoder_id"),
-                "encoder_version": entry.get("encoder_version"),
-                "display_name": spec.display_name if spec is not None else entry.get("encoder_id"),
-                "license": spec.license if spec is not None else entry.get("license"),
-                "category": spec.category if spec is not None else None,
-                "note": IMAGENET_ENCODER_NOTE if spec is not None and spec.pretraining_domain == "natural_images" else None,
-            }
-        )
+        item: dict[str, Any] = {
+            "role": entry.get("role"),
+            "encoder_id": entry.get("encoder_id"),
+            "encoder_version": entry.get("encoder_version"),
+            "display_name": spec.display_name if spec is not None else entry.get("encoder_id"),
+            "license": spec.license if spec is not None else entry.get("license"),
+        }
+        if v11:
+            item["license_id"] = spec.license_id if spec is not None else None
+            item["license_requires_acceptance"] = bool(spec.license_requires_acceptance) if spec is not None else False
+        item["category"] = spec.category if spec is not None else None
+        item["note"] = IMAGENET_ENCODER_NOTE if spec is not None and spec.pretraining_domain == "natural_images" else None
+        out.append(item)
     return out
 
 
-def describe_architecture(contract: CheckpointContract) -> str:
-    """One line describing the checkpoint's encoders and head, derived from the contract (WR-06, D-30).
+#: encoder id -> (short name, pretraining tag) for the two dual-path encoders; any other id is described by its id alone.
+_DUAL_PATH_ENCODER_LABELS = {
+    "convnextv2_tiny_in22k_imagenet": ("ConvNeXtV2-T", "ImageNet-22k→1k"),
+    "swin_tiny_in22k_imagenet": ("Swin-T", "ImageNet-22k→1k"),
+}
 
-    For V0: ``resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head``.
-    """
-    encoders = " + ".join(str(entry.get("encoder_id")) for entry in contract.encoders or [])
-    if contract.architecture != "abmil":
-        return f"{encoders} (frozen) → {contract.architecture}"
-    config = _mapping(contract.model_config)
+
+def _abmil_head(config: Mapping[str, Any]) -> str:
+    """``gated ABMIL (256/128, dropout 0.35)``: only values the contract records are described (07-27)."""
     gated = "gated " if config.get("gated") else ""
     # Only values the contract records are described; a missing one is omitted, never defaulted or printed as None.
     hidden, attention, dropout = (config.get(key) for key in ("hidden_dim", "attention_dim", "dropout"))
@@ -148,7 +165,52 @@ def describe_architecture(contract: CheckpointContract) -> str:
         numeric = isinstance(dropout, (int, float)) and not isinstance(dropout, bool)
         details.append(f"dropout {dropout:g}" if numeric else f"dropout {dropout}")
     shape = f" ({', '.join(details)})" if details else ""
-    return f"{encoders} (frozen) → {gated}ABMIL{shape} → linear head"
+    return f"{gated}ABMIL{shape}"
+
+
+def _describe_dual_path(contract: CheckpointContract) -> str:
+    """The dual-path line, derived only from ``model_config`` and the encoder ids (D-37, R-29)."""
+    config = _mapping(contract.model_config)
+    names: list[str] = []
+    tags: list[str] = []
+    for entry in contract.encoders or []:
+        encoder_id = entry.get("encoder_id")
+        label = _DUAL_PATH_ENCODER_LABELS.get(encoder_id)
+        names.append(label[0] if label is not None else str(encoder_id))
+        if label is not None and label[1] not in tags:
+            tags.append(label[1])
+    frozen = ", ".join(["frozen", *tags])
+    roles = config.get("branch_roles")
+    branches = len(roles) if isinstance(roles, (list, tuple)) else len(names)
+    align = config.get("align_dim")
+    norm = "LN/" if config.get("input_norm") == "layernorm" else ""
+    stage = f"per-patch {norm}align" + (f" {align}" if align is not None else "")
+    fusion, reduction = config.get("fusion"), config.get("ca_reduction")
+    ratio = f" (r={reduction})" if reduction is not None else ""
+    suffix = ""
+    if branches >= 2:
+        suffix = {
+            "concat": " + concatenation",
+            "concat_channel_attention": f" + SE channel attention{ratio}",
+            "concat_residual_mlp": f" + residual MLP{ratio}",
+            "late_channel_attention": f" + late SE channel attention{ratio}",
+        }.get(fusion, "")
+    return f"{' + '.join(names)} ({frozen}) → {stage}{suffix} → {_abmil_head(config)} → linear head"
+
+
+def describe_architecture(contract: CheckpointContract) -> str:
+    """One line describing the checkpoint's encoders and head, derived from the contract (WR-06, D-30, D-37).
+
+    For V0: ``resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head``.
+    For the dual-path V4: ``ConvNeXtV2-T + Swin-T (frozen, ImageNet-22k→1k) → per-patch LN/align 256 + SE channel
+    attention (r=16) → gated ABMIL (256/128, dropout 0.35) → linear head``.
+    """
+    if contract.architecture == DUAL_PATH_ARCHITECTURE:
+        return _describe_dual_path(contract)
+    encoders = " + ".join(str(entry.get("encoder_id")) for entry in contract.encoders or [])
+    if contract.architecture != "abmil":
+        return f"{encoders} (frozen) → {contract.architecture}"
+    return f"{encoders} (frozen) → {_abmil_head(_mapping(contract.model_config))} → linear head"
 
 
 def _is_variant(value: Any) -> bool:
@@ -165,7 +227,7 @@ def _limitations(contract: CheckpointContract, encoders: list[dict[str, Any]]) -
         if not _is_count(epochs) or epochs < 1:
             raise ValueError("Invalid model card: training.refit.epochs must be a positive integer for final_epoch weights.")
         refit_item = (
-            f"The registered model was refit for a fixed {epochs} epochs on the whole development set and keeps "
+            f"{REFIT_LIMITATION_PREFIX}{epochs} epochs on the whole development set and keeps "
             "its final weights (protocol v3); the cross-validation estimate comes from early-stopped fold models, "
             "so it describes the training procedure, not this exact model."
         )
@@ -180,11 +242,16 @@ def _limitations(contract: CheckpointContract, encoders: list[dict[str, Any]]) -
 
 
 def _model_block(
-    contract: CheckpointContract, contract_sha256: str, created_at: str | None, variant: str | None
+    contract: CheckpointContract,
+    contract_sha256: str,
+    created_at: str | None,
+    variant: str | None,
+    *,
+    v11: bool = False,
 ) -> dict[str, Any]:
     if not (isinstance(contract.weights_sha256, str) and _SHA256_HEX.fullmatch(contract.weights_sha256)):
         raise ValueError("The contract has no weights_sha256; save the checkpoint before building its card.")
-    return {
+    block = {
         "model_id": contract.model_id,
         "model_version": contract.model_version,
         "created_at": created_at or _utc_now(),
@@ -195,6 +262,27 @@ def _model_block(
         "architecture": contract.architecture,
         "architecture_description": describe_architecture(contract),
     }
+    if v11:
+        block["fusion"] = _contract_fusion(contract)
+    return block
+
+
+def _contract_fusion(contract: CheckpointContract) -> str | None:
+    """The fusion name of a dual-path contract (``None`` for the single-encoder ABMIL)."""
+    if contract.architecture != DUAL_PATH_ARCHITECTURE:
+        return None
+    fusion = _mapping(contract.model_config).get("fusion")
+    return fusion if isinstance(fusion, str) else None
+
+
+def _is_dual_path(contract: CheckpointContract | None) -> bool:
+    return contract is not None and contract.architecture == DUAL_PATH_ARCHITECTURE
+
+
+def _license_notice_required(encoders: Any) -> bool:
+    return isinstance(encoders, list) and any(
+        isinstance(entry, dict) and entry.get("license_requires_acceptance") is True for entry in encoders
+    )
 
 
 def _is_count(value: Any) -> bool:
@@ -291,12 +379,17 @@ def build_model_card(
     shortcut_note: str | None = None,
     contract_sha256: str,
     created_at: str | None = None,
+    ablation: Mapping[str, Any] | None = None,
+    deployment: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the D-30 card of a trained checkpoint and validate it before returning.
 
     ``contract_sha256`` is the sha256 of the registered ``checkpoint.json`` bytes (supplied by
     ``register_model.py``); ``created_at`` defaults to now (UTC). Raises ``ValueError`` when the contract is
     not a trained, cross-validated, calibrated refit checkpoint or when the card fails validation.
+
+    The schema is ``model-card/1.1`` when ``ablation`` or ``deployment`` is given or the architecture is
+    ``dual_path_abmil`` (D-37); otherwise the Phase 7 ``model-card/1.0`` card is produced unchanged.
     """
     if contract.is_synthetic:
         raise ValueError("build_model_card is for trained checkpoints; use build_synthetic_card for fixtures.")
@@ -336,11 +429,12 @@ def build_model_card(
     card_calibration["note"] = " ".join(part for part in (card_calibration.get("note"), BRIER_NOTE) if part)
     lr_selection = _mapping(cv.get("lr_selection"))
     git = _mapping(refit_manifest.get("git"))
-    encoders = _encoders_block(contract)
+    v11 = ablation is not None or deployment is not None or _is_dual_path(contract)
+    encoders = _encoders_block(contract, v11=v11)
 
     card: dict[str, Any] = {
-        "schema": MODEL_CARD_SCHEMA,
-        "model": _model_block(contract, contract_sha256, created_at, variant),
+        "schema": MODEL_CARD_SCHEMA_1_1 if v11 else MODEL_CARD_SCHEMA,
+        "model": _model_block(contract, contract_sha256, created_at, variant, v11=v11),
         "encoders": encoders,
         "task": {
             "task_id": contract.task.get("task_id"),
@@ -394,6 +488,11 @@ def build_model_card(
             "run_manifest_sha256": _manifest_sha256(refit_manifest),
         },
     }
+    if v11:
+        if _license_notice_required(encoders):
+            card["license_notice"] = LICENSE_NOTICE_NC
+        card["ablation"] = copy.deepcopy(dict(ablation)) if ablation is not None else None
+        card["deployment"] = copy.deepcopy(dict(deployment)) if deployment is not None else None
     errors = validate_model_card(card, contract=contract)
     if errors:
         raise ValueError("Invalid model card: " + "; ".join(errors))
@@ -404,10 +503,12 @@ def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) 
     """The minimal SYNTHETIC-TESTED card ``register_model.py --allow-synthetic`` writes (D-31)."""
     if not contract.is_synthetic:
         raise ValueError("build_synthetic_card is for synthetic test fixtures only.")
+    v11 = _is_dual_path(contract)
+    encoders = _encoders_block(contract, v11=v11)
     card: dict[str, Any] = {
-        "schema": MODEL_CARD_SCHEMA,
-        "model": _model_block(contract, contract_sha256, None, None),
-        "encoders": _encoders_block(contract),
+        "schema": MODEL_CARD_SCHEMA_1_1 if v11 else MODEL_CARD_SCHEMA,
+        "model": _model_block(contract, contract_sha256, None, None, v11=v11),
+        "encoders": encoders,
         "task": {
             "task_id": contract.task.get("task_id"),
             "task_name": contract.task.get("task_name"),
@@ -424,6 +525,8 @@ def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) 
         "honesty_note": SYNTHETIC_HONESTY_NOTE,
         "limitations": list(SYNTHETIC_LIMITATIONS),
     }
+    if v11 and _license_notice_required(encoders):
+        card["license_notice"] = LICENSE_NOTICE_NC
     errors = validate_model_card(card, contract=contract)
     if errors:
         raise ValueError("Invalid model card: " + "; ".join(errors))

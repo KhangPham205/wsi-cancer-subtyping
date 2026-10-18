@@ -1,4 +1,4 @@
-"""Model card ``model-card/1.0``: build, validate, load (D-30, R-29).
+"""Model card ``model-card/1.0`` and ``/1.1``: build, validate, load (D-30, D-37, R-29).
 
 Only synthetic contracts and synthetic dataset summaries are used.
 """
@@ -7,22 +7,31 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from test_abmil_and_checkpoint import make_contract
-
+from test_abmil_and_checkpoint import make_contract, make_dual_contract
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.models import model_card as model_card_module
 from wsi_ai.models.abmil import ABMILConfig
-from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+from wsi_ai.models.checkpoint import (
+    PROVENANCE_TRAINED,
+    CheckpointContract,
+    save_checkpoint,
+)
+from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig
 from wsi_ai.models.model_card import (
+    DEPLOYED_SELECTED_BY,
     HELD_OUT_NOT_EVALUATED,
+    LICENSE_NOTICE_NC,
     LIMITATIONS,
     MODEL_CARD_SCHEMA,
+    MODEL_CARD_SCHEMA_1_1,
     SCOPE_STATEMENT_EN,
     URL_FIELDS,
     build_model_card,
@@ -89,7 +98,10 @@ TEMPERATURE = {
     "transfer_note": "T is fitted on cross-validation logits and applied to the refit model.",
 }
 BIAS = {"site_probe": {"auc": 0.7}, "scanner_probe": {"auc": 0.6}, "confounder_baselines": {}, "flags": []}
-CV_MANIFEST = {"run_id": CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False}, "test_access_count": 0}
+CV_MANIFEST = {
+    "run_id": CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False}, "test_access_count": 0,
+    "honesty_level": "TRAINED-ON-REAL",
+}
 REFIT_MANIFEST = {
     "run_id": "20260905T000000Z_refit-v0_89abcdef",
     "git": {"commit": "1234567", "dirty": False},
@@ -97,6 +109,7 @@ REFIT_MANIFEST = {
     "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
     "variant": "V0",
     "test_access_count": 0,
+    "honesty_level": "TRAINED-ON-REAL",
 }
 
 
@@ -475,6 +488,136 @@ def test_refit_rule_limitation(monkeypatch):
     assert pathology["encoders"][0]["note"] is None
     assert not any("ImageNet" in text for text in pathology["limitations"])
     assert len(pathology["limitations"]) == len(LIMITATIONS) - 1
+
+
+# --------------------------------------------------------------------------- dual-path card 1.1 (D-37)
+CONVNEXT = "convnextv2_tiny_in22k_imagenet"
+SWIN = "swin_tiny_in22k_imagenet"
+V4_DESCRIPTION = (
+    "ConvNeXtV2-T + Swin-T (frozen, ImageNet-22k→1k) → per-patch LN/align 256 + SE channel attention (r=16) → "
+    "gated ABMIL (256/128, dropout 0.35) → linear head"
+)
+#: variant -> (branches as (role, encoder id), fusion): V1/V2 are single-branch, V3-V5 two-branch.
+VARIANTS = {
+    "V1": ([("cnn", CONVNEXT)], "concat"),
+    "V2": ([("transformer", SWIN)], "concat"),
+    "V3": ([("cnn", CONVNEXT), ("transformer", SWIN)], "concat"),
+    "V4": ([("cnn", CONVNEXT), ("transformer", SWIN)], "concat_channel_attention"),
+    "V5": ([("cnn", CONVNEXT), ("transformer", SWIN)], "concat_residual_mlp"),
+}
+EVAL_PROTOCOL_SHA = "f" * 64
+ABLATION = {
+    "run_id": "20260920T000000Z_ablation_01234567",
+    "estimate_label": "model-selection estimate",
+    "hypotheses": [
+        {
+            "id": hypothesis, "comparison": f"V4 vs {baseline}", "mean_delta": 0.012, "ci95": [-0.04, 0.06],
+            "p_holm": 0.41, "conclusion_code": "inconclusive",
+            "wording": f"The difference between V4 and {baseline} is within what this sample size cannot resolve.",
+        }
+        for hypothesis, baseline in (("H1", "V0"), ("H2", "V3"), ("H3", "V5"))
+    ],
+    "detectable_delta_note": "With 150 slides only large AUROC differences are detectable.",
+}
+DEPLOYMENT = {
+    "status": "deployed", "variant_id": "V4", "selected_by": DEPLOYED_SELECTED_BY,
+    "eval_protocol_sha256": EVAL_PROTOCOL_SHA,
+}
+
+
+def real_encoder_entry(role: str, encoder_id: str) -> dict:
+    spec = ENCODER_SPECS[encoder_id]
+    return {
+        "role": role, "encoder_id": encoder_id, "encoder_version": spec.encoder_version,
+        "encoder_weights_sha256": "c" * 64, "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
+        "embedding_dim": spec.embedding_dim, "license": spec.license,
+    }
+
+
+def dual_config(variant: str) -> DualPathABMILConfig:
+    branches, fusion = VARIANTS[variant]
+    return DualPathABMILConfig(
+        in_dim=768 * len(branches), num_classes=2, branch_roles=tuple(role for role, _ in branches),
+        branch_dims=(768,) * len(branches), fusion=fusion,
+    )
+
+
+def dual_trained_contract(variant: str = "V4", **overrides) -> CheckpointContract:
+    """A trained-provenance synthetic dual-path contract with the real encoder ids and V-variant dims."""
+    branches, _ = VARIANTS[variant]
+    config = dual_config(variant)
+    base = dict(
+        model_id=f"tcga_nsclc_{variant.lower()}_dual_path_v1",
+        model_version="1.0.0",
+        model_config=config.to_dict(),
+        embedding_dim=config.in_dim,
+        encoders=[real_encoder_entry(role, encoder_id) for role, encoder_id in branches],
+        task={
+            "task_id": tcga_nsclc.TASK_ID,
+            "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+            "label_mapping": {"LUAD": 0, "LUSC": 1},
+            "num_classes": 2,
+            "prediction_unit": "slide",
+        },
+        training={
+            "cv": copy.deepcopy(CV),
+            "refit": {**REFIT, "weights": "final_epoch", "epochs": 39},
+            "ablation": {"variant": variant, "run_id": ABLATION["run_id"]},
+        },
+        calibration=copy.deepcopy(CALIBRATION),
+        weights_sha256=WEIGHTS_SHA,
+        provenance=PROVENANCE_TRAINED,
+    )
+    base.update(overrides)
+    contract = make_dual_contract(**base)
+    assert contract.validate() == [], contract.validate()
+    return contract
+
+
+def build_dual(contract: CheckpointContract, variant: str | None = None, **overrides) -> dict:
+    variant = variant or contract.model_id.split("_")[2].upper()
+    kwargs = {
+        "cv_summary": CV_SUMMARY, "calibration": TEMPERATURE, "bias": BIAS, "cv_manifest": CV_MANIFEST,
+        "refit_manifest": {**copy.deepcopy(REFIT_MANIFEST), "variant": variant}, "task": trained_task(),
+        "contract_sha256": CONTRACT_SHA,
+    }
+    kwargs.update(overrides)
+    return build_model_card(contract, **kwargs)
+
+
+def test_v4_card_1_1_builds_validates_and_loads(tmp_path):
+    """Tracer (FUS-04): a deployed V4 card with licences, ablation wording and the exact architecture line loads."""
+    contract = dual_trained_contract("V4")
+    models = tmp_path / "models"
+    contract = save_checkpoint(models / contract.model_id, contract, DualPathABMIL(dual_config("V4")))
+    checkpoint_bytes = (models / contract.model_id / "checkpoint.json").read_bytes()
+    card = build_dual(
+        contract, "V4", contract_sha256=hashlib.sha256(checkpoint_bytes).hexdigest(),
+        ablation=copy.deepcopy(ABLATION), deployment=copy.deepcopy(DEPLOYMENT),
+    )
+
+    assert card["schema"] == MODEL_CARD_SCHEMA_1_1 == "model-card/1.1"
+    assert card["model"]["architecture"] == "dual_path_abmil" and card["model"]["fusion"] == "concat_channel_attention"
+    assert card["model"]["architecture_description"] == V4_DESCRIPTION
+    assert card["model"]["weights_sha256"] == contract.weights_sha256
+    assert card["model"]["weights_sha256_prefix"] == contract.weights_sha256[:12]
+    assert [e["role"] for e in card["encoders"]] == ["cnn", "transformer"]
+    assert [e["encoder_id"] for e in card["encoders"]] == [CONVNEXT, SWIN]
+    assert [e["license_requires_acceptance"] for e in card["encoders"]] == [True, False]
+    assert [e["license_id"] for e in card["encoders"]] == ["cc-by-nc-4.0", "mit"]
+    assert all(e["note"] == "ImageNet-pretrained, not a pathology foundation model" for e in card["encoders"])
+    assert card["license_notice"] == LICENSE_NOTICE_NC == "Non-commercial use only (ConvNeXtV2 weights CC-BY-NC-4.0)"
+    assert card["ablation"] == ABLATION and card["deployment"] == DEPLOYMENT
+    assert card["held_out_test"] == {
+        "status": "not_yet_evaluated", "text": HELD_OUT_NOT_EVALUATED, "test_access_count": 0,
+    }
+    assert card["honesty_level"] == "TRAINED-ON-REAL"
+    assert validate_model_card(card, contract=contract) == []
+
+    # Pitfall 12: the card is written next to the checkpoint and the safe loader accepts it
+    directory = models / contract.model_id
+    (directory / "model_card.json").write_text(json.dumps(card))
+    assert load_model_card(directory) == card
 
 
 # --------------------------------------------------------------------------- privacy
