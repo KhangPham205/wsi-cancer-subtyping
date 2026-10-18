@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-09-PLAN.md
-last_updated: "2026-10-18T09:42:27.260Z"
+stopped_at: Completed 09-19-PLAN.md
+last_updated: "2026-10-18T10:22:41.786Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 77dbbb92f31d1afadde555b26d317f7906e844e1
+state_head: 80e66e4559bdf52d1a8ec56f55c606e33c40350d
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 109
+  completed_plans: 110
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 17 of 28
+Plan: 18 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -168,6 +168,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P17 | 28min | 3 tasks | 3 files |
 | Phase 09 P18 | 31 min | 3 tasks | 4 files |
 | Phase 09 P09 | 8 min | 2 tasks | 3 files |
+| Phase 09 P19 | 39 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -337,6 +338,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-18: preflight coverage reads the registry and the on-disk caches (missing_features vs misaligned_features, exit 6, counts only); an absent cohort_features_v1.json is exit 2, an unusable one exit 3; --stage all needs pipeline 1.1.0; extra reasons legacy_lock_key, encoder_unavailable, training_recipe_mismatch, reference_run_mismatch, sensitivity_variants_mismatch keep the D-45 exit numbers — D-02/D-45; analyze_cv precedent (09-12); the lock is read only under test_set_sha256 (DR-15)
 - [Phase 09]: 09-09: AnalysisPanel default model is explicit selection, then deployed, then first; deployed is only the default, never labelled best/validated — D-24, T-09-28
 - [Phase 09]: 09-09: Phase 8 multi-encoder guard lifted in AnalysisPanel; encodersReady still gates prediction per required encoder — 09-08 API accepts dual-path prediction; deployed V4 is the default
+- [Phase 09]: 09-19: the 72 h hard stop is evaluated after the D-40 reductions (v0_source import, sensitivity_repeats 1); estimate.json and a budget_exceeded manifest are written before exit 2
+- [Phase 09]: 09-19: ablation device is --device, else the device a resumed run recorded (estimate), else cpu; the estimate probes cuda only when cuda is available and the config lease is not off
+- [Phase 09]: 09-19: an imported V0 keeps its Phase 7 model ids and the reference config sha as its unit sha, so resume never recopies it; unit reports are checked for config sha, seed and training-block sha
 
 ### Pending Todos
 
@@ -385,9 +389,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-09-PLAN.md
+**Stopped at:** Completed 09-19-PLAN.md
 
-Last session: 2026-10-18T09:42:27.049Z
+Last session: 2026-10-18T10:22:33.010Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 

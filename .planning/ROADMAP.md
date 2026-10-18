@@ -447,7 +447,7 @@ estimates; the test set stays locked until Phase 16)
 
   4. The site-effect sensitivity analysis (institution-grouped vs patient-grouped CV for V0/V4) is
      reported.
-**Plans**: 16/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 17/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-8 — the most-cited identities are kept: 09-01 = the `dual_path_abmil` model; 09-02 = the single
 `INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 bump + the D-44 fixture, merged only after the whole multi-encoder inference
 path; 09-03 = registered V1–V5, deployed V4 and `refit/frozen_set.json`. 09-23..09-26 and 09-03 are real-data plans
@@ -471,7 +471,7 @@ Plans (wave in brackets):
 - [x] 09-17-PLAN.md [4] — `register_model.py --ablation-run --deployed` + 07-REVIEW WR-01/WR-05 (FUS-04)
 - [x] 09-18-PLAN.md [4] — `ablation_table5.yaml`, `run_ablation.py` preflight (D-02 a–j, D-45 codes, XR-01/XR-02 tests), dry-run (FUS-03)
 - [x] 09-09-PLAN.md [5] — AnalysisPanel: deployed default, all encoder ids, pipeline line, card qualifiers (FUS-02, FUS-04)
-- [ ] 09-19-PLAN.md [5] — `--stage cv` (one lease per invocation, resume, XR-12) and `--estimate` with D-40 overrides (FUS-03)
+- [x] 09-19-PLAN.md [5] — `--stage cv` (one lease per invocation, resume, XR-12) and `--estimate` with D-40 overrides (FUS-03)
 - [ ] 09-02-PLAN.md [6] — the single pipeline-version bump + D-44 three-case fixture + skip-guarded real V4 test (FUS-02)
 - [ ] 09-20-PLAN.md [6] — `--stage analyze` + `stats_compare.py` (H1–H3 corrected t + Holm, paper-style column) + REPORT.md (FUS-03)
 - [ ] 09-21-PLAN.md [7] — `--stage sensitivity` + `site_effect.json` (FUS-05)
@@ -835,7 +835,7 @@ Plans:
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
-| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 16/28 | In Progress|  |
+| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 17/28 | In Progress|  |
 | 10. Explainability & screening output UI | v1.0 | 0/32 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
