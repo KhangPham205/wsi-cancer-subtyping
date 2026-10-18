@@ -22,13 +22,16 @@ D-10 completions recorded here:
 
 from __future__ import annotations
 
+import os
 import re
+import string
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, get_args
+from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -134,6 +137,85 @@ DEFAULT_EXCLUDED_BLOCK_TYPES: tuple[str, ...] = (
 )
 
 PROPRIETARY_LICENCE = "LicenseRef-proprietary"
+FIRST_PARTY_LICENCE = "MIT"
+FIXTURE_LICENCE = "LicenseRef-synthetic-test-fixture"
+FIRST_PARTY_PREFIX = "firstparty_"
+FIRST_PARTY_PUBLISHER = "This project"
+
+#: R-32 / D-13: the fixture id prefixes and the one environment switch.
+FIXTURE_SOURCE_PREFIXES = ("synthetic_", "evalfixture_")
+SYNTHETIC_CORPUS_ENV = "WSI_ALLOW_SYNTHETIC_CORPUS"
+
+#: V4: host-suffix denylist, plus host + path-prefix pairs.
+DENYLISTED_HOSTS: tuple[str, ...] = (
+    "nccn.org",
+    "esmo.org",
+    "annalsofoncology.org",
+    "iarc.who.int",
+    "tumourclassification.iarc.who.int",
+    "cancer.org",
+    "cancerresearchuk.org",
+)
+DENYLISTED_PATH_PREFIXES: tuple[tuple[str, str], ...] = (("medlineplus.gov", "/ency/"),)
+
+#: V11: casefolded approver names that are never a human approval.
+AI_APPROVER_DENYLIST = frozenset(
+    {"claude", "claude-assisted", "ai", "assistant", "executor", "gpt", "llm"}
+)
+
+_T: bool = True
+_F: bool = False
+_NOTICE: Literal["notice_required"] = "notice_required"
+
+
+def _row(
+    **overrides: bool | Literal["notice_required"],
+) -> dict[str, bool | Literal["notice_required"]]:
+    row: dict[str, bool | Literal["notice_required"]] = {
+        "store": _T,
+        "index": _T,
+        "display_excerpt": _T,
+        "display_translation": _T,
+        "ground_llm": _T,
+        "quote_in_repo": _T,
+        "commercial": _T,
+    }
+    row.update(overrides)
+    return row
+
+
+#: V5: the most each licence class permits (CORPUS §2; D-12 V5).
+LICENCE_CLASS_MAX: dict[str, dict[str, bool | Literal["notice_required"]]] = {
+    "LicenseRef-NCI-free-of-copyright": _row(display_translation=_NOTICE),
+    "LicenseRef-CDC-public-domain": _row(display_translation=_F),
+    "CC-BY-4.0": _row(),
+    "CC-BY-NC-4.0": _row(commercial=_F),
+    "CC-BY-NC-ND-4.0": _row(display_translation=_F, commercial=_F),
+    "OGL-UK-3.0": _row(),
+    "LicenseRef-VN-IPL-Art15": _row(commercial=_F),
+    "LicenseRef-proprietary": {key: _F for key in _row()},
+    "MIT": _row(),
+    "LicenseRef-synthetic-test-fixture": _row(),
+}
+
+#: V5: attribution parts each licence class requires (``as_at_required`` must be true).
+LICENCE_ATTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
+    licence_id: () for licence_id in get_args(LicenceId)
+} | {
+    "LicenseRef-NCI-free-of-copyright": ("credit_line", "translation_notice"),
+    "LicenseRef-CDC-public-domain": ("no_endorsement",),
+    "OGL-UK-3.0": ("as_at_required", "adapted_attribution"),
+}
+#: CC BY classes: ``adapted_attribution`` is required when ``display_translation`` is truthy.
+CC_BY_LICENCES: tuple[str, ...] = ("CC-BY-4.0", "CC-BY-NC-4.0", "CC-BY-NC-ND-4.0")
+
+_PERMISSION_RANK: dict[bool | str, int] = {False: 0, "notice_required": 1, True: 2}
+CITATION_PLACEHOLDERS: tuple[str, ...] = (
+    "url",
+    "retrieved_at",
+    "section",
+    "source_version",
+)
 #: Content fields every non-excluded entry needs (V3); ``url`` is V8's.
 _CONTENT_FIELDS: tuple[str, ...] = (
     "title",
@@ -572,6 +654,279 @@ def _check_content(i: int, entry: SourceEntry) -> list[RegistryIssue]:
     return issues
 
 
+def _check_fixture(
+    i: int, entry: SourceEntry, allow_fixtures: bool
+) -> list[RegistryIssue]:
+    """V2: a fixture prefix iff ``flags.synthetic``; fixtures only with *allow_fixtures*."""
+    sid = entry.source_id
+    prefixed = sid.casefold().startswith(FIXTURE_SOURCE_PREFIXES)
+    if prefixed != entry.flags.synthetic:
+        return [_issue("fixture_flag_mismatch", sid, f"/sources/{i}/flags/synthetic")]
+    if prefixed and not allow_fixtures:
+        return [_issue("fixture_in_production", sid, f"/sources/{i}/source_id")]
+    return []
+
+
+def _is_ai_name(name: str | None) -> bool:
+    if name is None:
+        return False
+    folded = re.sub(r"[\s_]+", "-", name.strip().casefold())
+    return folded in AI_APPROVER_DENYLIST
+
+
+def _check_approvers(i: int, entry: SourceEntry) -> list[RegistryIssue]:
+    """V11: neither approval may name an AI or agent."""
+    review = entry.review
+    if review is None:
+        return []
+    issues = []
+    if _is_ai_name(review.approved_by):
+        issues.append(
+            _issue("ai_approver", entry.source_id, f"/sources/{i}/review/approved_by")
+        )
+    second = review.second_approval
+    if second is not None and _is_ai_name(second.approved_by):
+        issues.append(
+            _issue(
+                "ai_approver",
+                entry.source_id,
+                f"/sources/{i}/review/second_approval/approved_by",
+            )
+        )
+    return issues
+
+
+def _check_hosts(i: int, entry: SourceEntry) -> list[RegistryIssue]:
+    """V4: no URL of a non-excluded source is on the denylist."""
+    urls = [("url", entry.url)] + [
+        (f"alt_urls/{n}", u) for n, u in enumerate(entry.alt_urls)
+    ]
+    return [
+        _issue("denylisted_host", entry.source_id, f"/sources/{i}/{name}")
+        for name, url in urls
+        if url is not None and is_denylisted_url(url)
+    ]
+
+
+def _check_licence(i: int, entry: SourceEntry) -> list[RegistryIssue]:
+    """V5: permissions within the class maximum, required attribution, citation template."""
+    sid = entry.source_id
+    base = f"/sources/{i}"
+    licence_id = entry.licence.id
+    issues: list[RegistryIssue] = []
+    if licence_id == FIRST_PARTY_LICENCE and not entry.first_party:
+        issues.append(_issue("permission_exceeds_licence", sid, f"{base}/licence/id"))
+    if licence_id == FIXTURE_LICENCE and not is_fixture_source(sid, entry.flags):
+        issues.append(_issue("permission_exceeds_licence", sid, f"{base}/licence/id"))
+    permissions = entry.licence.permissions
+    if permissions is not None:
+        ceiling = LICENCE_CLASS_MAX[licence_id]
+        for key, value in permissions.model_dump().items():
+            if _PERMISSION_RANK[value] > _PERMISSION_RANK[ceiling[key]]:
+                issues.append(
+                    _issue(
+                        "permission_exceeds_licence",
+                        sid,
+                        f"{base}/licence/permissions/{key}",
+                    )
+                )
+    attribution = entry.attribution
+    if attribution is None:
+        return issues
+    required = list(LICENCE_ATTRIBUTION_REQUIRED[licence_id])
+    if (
+        licence_id in CC_BY_LICENCES
+        and permissions is not None
+        and permissions.display_translation is not False
+    ):
+        required.append("adapted_attribution")
+    for name in dict.fromkeys(required):
+        value = getattr(attribution, name)
+        if value is None or value is False:
+            issues.append(
+                _issue("attribution_required", sid, f"{base}/attribution/{name}")
+            )
+    if attribution.citation is not None and not citation_template_valid(
+        attribution.citation
+    ):
+        issues.append(
+            _issue("citation_template_invalid", sid, f"{base}/attribution/citation")
+        )
+    return issues
+
+
+def _check_display(i: int, entry: SourceEntry) -> list[RegistryIssue]:
+    """V7: ``display_allowed`` agrees with ``display_excerpt`` and carries a reason when false."""
+    permissions = entry.licence.permissions
+    if entry.display_allowed is True and (
+        permissions is None or permissions.display_excerpt is False
+    ):
+        return [
+            _issue(
+                "display_policy_invalid",
+                entry.source_id,
+                f"/sources/{i}/display_allowed",
+            )
+        ]
+    if entry.display_allowed is False and entry.display_policy_reason is None:
+        return [
+            _issue(
+                "display_policy_invalid",
+                entry.source_id,
+                f"/sources/{i}/display_policy_reason",
+            )
+        ]
+    return []
+
+
+def _check_first_party(i: int, entry: SourceEntry) -> list[RegistryIssue]:
+    """V8: the seven first-party markers agree; only first-party sources have no URL."""
+    markers = {
+        "first_party": entry.first_party,
+        "source_id": entry.source_id.startswith(FIRST_PARTY_PREFIX),
+        "publisher": entry.publisher == FIRST_PARTY_PUBLISHER,
+        "licence/id": entry.licence.id == FIRST_PARTY_LICENCE,
+        "evidence_type": entry.evidence_type == "project_statement",
+        "acquisition": entry.acquisition == "repo",
+        "repo_file": entry.repo_file is not None,
+    }
+    issues = []
+    if len(set(markers.values())) > 1:
+        expected = entry.first_party
+        issues = [
+            _issue("first_party_inconsistent", entry.source_id, f"/sources/{i}/{name}")
+            for name, value in markers.items()
+            if value != expected
+        ]
+    if entry.url is None and not entry.first_party:
+        issues.append(
+            _issue("first_party_inconsistent", entry.source_id, f"/sources/{i}/url")
+        )
+    return issues
+
+
+def _check_active_scope(
+    i: int, entry: SourceEntry, registry_file: RegistryFile
+) -> list[RegistryIssue]:
+    """V6 (Q-C non-commercial confirmation) and V13 (VN sources on a .gov.vn host)."""
+    issues = []
+    permissions = entry.licence.permissions
+    if (
+        permissions is not None
+        and permissions.commercial is False
+        and registry_file.non_commercial_use is None
+    ):
+        issues.append(_issue("q_c_unconfirmed", entry.source_id, "/non_commercial_use"))
+    if entry.jurisdiction == "VN" and not _url_host(entry.url).endswith(".gov.vn"):
+        issues.append(_issue("vn_host_not_gov", entry.source_id, f"/sources/{i}/url"))
+    return issues
+
+
+# --------------------------------------------------------------------------- public helpers
+
+
+def _url_host(url: str | None) -> str:
+    if not url:
+        return ""
+    try:
+        return (urlsplit(url).hostname or "").casefold()
+    except ValueError:
+        return ""
+
+
+def _host_is(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def is_denylisted_url(url: str) -> bool:
+    """True when *url*'s host (or host + path prefix) is on the V4 denylist."""
+    host = _url_host(url)
+    if any(_host_is(host, domain) for domain in DENYLISTED_HOSTS):
+        return True
+    path = urlsplit(url).path
+    return any(
+        _host_is(host, domain) and path.startswith(prefix)
+        for domain, prefix in DENYLISTED_PATH_PREFIXES
+    )
+
+
+def _flags_synthetic(flags: Any) -> bool:
+    if flags is None:
+        return False
+    if isinstance(flags, Mapping):
+        if "synthetic" in flags:
+            return bool(flags["synthetic"])
+        return _flags_synthetic(flags.get("flags"))
+    value = getattr(flags, "synthetic", None)
+    if value is not None:
+        return bool(value)
+    return _flags_synthetic(getattr(flags, "flags", None))
+
+
+def is_fixture_source(source_id: str, flags: Any = None) -> bool:
+    """True for a casefolded fixture prefix or a truthy ``synthetic`` flag (D-13).
+
+    *flags* is a mapping or :class:`SourceFlags` (item level), or an object or mapping
+    that carries one under ``flags`` (metadata level).
+    """
+    if source_id.casefold().startswith(FIXTURE_SOURCE_PREFIXES):
+        return True
+    return _flags_synthetic(flags)
+
+
+def synthetic_corpus_allowed(environ: Mapping[str, str] | None = None) -> bool:
+    """The only synthetic-corpus switch: ``WSI_ALLOW_SYNTHETIC_CORPUS`` equal to ``"1"``."""
+    env = os.environ if environ is None else environ
+    return env.get(SYNTHETIC_CORPUS_ENV) == "1"
+
+
+_CITATION_PROBE = {
+    "url": "https://example.org/a",
+    "retrieved_at": datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+    "section": "A > B",
+    "source_version": "v1",
+}
+
+
+def citation_template_valid(template: str) -> bool:
+    """The V5 dummy render: only the D-10 placeholders, ``retrieved_at`` with a strftime spec."""
+    try:
+        parts = list(string.Formatter().parse(template))
+    except ValueError:
+        return False
+    for _, name, spec, conversion in parts:
+        if name is None:
+            continue
+        if name not in CITATION_PLACEHOLDERS or conversion is not None:
+            return False
+        if (name == "retrieved_at") != bool(spec) or (spec and "%" not in spec):
+            return False
+    try:
+        template.format(**_CITATION_PROBE)
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+        return False
+    return True
+
+
+def render_citation(
+    template: str,
+    *,
+    url: str | None,
+    retrieved_at: datetime,
+    section: str,
+    source_version: str,
+) -> str:
+    """Render a validated citation template (D-29); a null URL renders as an empty string."""
+    if not citation_template_valid(template):
+        raise ValueError("invalid citation template")
+    return template.format(
+        url=url or "",
+        retrieved_at=retrieved_at,
+        section=section,
+        source_version=source_version,
+    )
+
+
 # --------------------------------------------------------------------------- public API
 
 
@@ -623,10 +978,25 @@ def _validate(
     entries = registry_file.sources
     id_issues, bad = _check_ids(entries)
     issues.extend(id_issues)
+    if registry_file.non_commercial_use is not None and _is_ai_name(
+        registry_file.non_commercial_use.confirmed_by
+    ):
+        issues.append(_issue("ai_approver", None, "/non_commercial_use/confirmed_by"))
     for i, entry in enumerate(entries):
         if i in bad:
             continue
-        issues.extend(_check_content(i, entry))
+        issues.extend(_check_fixture(i, entry, allow_fixtures))
+        issues.extend(_check_approvers(i, entry))
+        content = _check_content(i, entry)
+        issues.extend(content)
+        if entry.status == "excluded" or entry.licence.id == PROPRIETARY_LICENCE:
+            continue
+        issues.extend(_check_hosts(i, entry))
+        issues.extend(_check_licence(i, entry))
+        issues.extend(_check_display(i, entry))
+        issues.extend(_check_first_party(i, entry))
+        if entry.status == "active":
+            issues.extend(_check_active_scope(i, entry, registry_file))
     return registry_file, lock, _sort(issues)
 
 
