@@ -280,6 +280,36 @@ def test_sensitivity_hook_uses_patient_config_same_test_hash(tmp_path, spy):
     _assert(world, patient)
 
 
+def test_build_frozen_split_extra_fields_merged_and_conflicts_refused(world):
+    plain, plain_extra = _build(world)
+    none_split, none_extra = build_frozen_split(
+        world.dataset, world.protocol, world.registry,
+        protocol_sha256=world.protocol_sha, extractions_sha256=world.registry_sha, extra_fields=None,
+    )
+    assert none_extra == plain_extra and set(none_extra) == set(EXTRA_KEYS)
+    assert cv_split_canonical_bytes(none_split, world.dataset, extra=none_extra) == cv_split_canonical_bytes(
+        plain, world.dataset, extra=plain_extra
+    )  # None changes no byte (DR-05)
+
+    fields = {"purpose": "sensitivity", "primary_split_sha256": "ab" * 32}
+    kwargs = {"protocol_sha256": world.protocol_sha, "extractions_sha256": world.registry_sha}
+    split, extra = build_frozen_split(world.dataset, world.protocol, world.registry, extra_fields=fields, **kwargs)
+    assert set(extra) == set(EXTRA_KEYS) | set(fields)  # merged next to the Phase 7 keys
+    assert {k: extra[k] for k in EXTRA_KEYS} == plain_extra and extra["purpose"] == "sensitivity"
+    assert fields == {"purpose": "sensitivity", "primary_split_sha256": "ab" * 32}  # the caller's mapping is not touched
+
+    for taken in EXTRA_KEYS:  # an existing key is refused, whatever its value
+        with pytest.raises(FrozenSplitConfigError):
+            build_frozen_split(world.dataset, world.protocol, world.registry, extra_fields={taken: "x"}, **kwargs)
+
+    # verify takes the same fields: bytes written with them verify only with them
+    write_cv_split(world.out, split, world.dataset, extra=extra)
+    assert verify_frozen_split(
+        world.out, world.dataset, world.protocol, world.registry, extra_fields=fields, **kwargs
+    ) is True
+    assert verify_frozen_split(world.out, world.dataset, world.protocol, world.registry, **kwargs) is False
+
+
 def test_build_refuses_inputs_of_another_cohort(world):
     other = copy.deepcopy(world.registry)
     other["dataset_sha256"] = "00" * 32
