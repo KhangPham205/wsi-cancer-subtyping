@@ -373,3 +373,64 @@ def test_non_loopback_host_rejected() -> None:
     assert exc_info.value.reason == "non_loopback_host"
     assert exc_info.value.error_code == "config_invalid"
     assert "10.0.0.5" not in str(exc_info.value)
+
+
+# ------------------------------------------------------------------ Task 3: builder
+GOLDEN_FINGERPRINTS = {
+    BGE_KEY: "d04b25a9e68154640157940384e5c92ce808420a2284ea14388f26fb63240dc6",
+    FAKE_KEY: "69a6d525ced229d19123b93269be70679a5bdcd682c104369db5a9bac9119114",
+}
+"""Pinned ``spec_fingerprint()`` values, measured 2026-10-18.
+
+Golden-literal rule: never edit a literal except in the commit that deliberately
+changes the spec fields — a fingerprint change re-keys every stored index that
+records the embedder spec.
+"""
+
+
+def test_make_embedder_cpu_gpu_options() -> None:
+    cpu = make_embedder(BGE_KEY, host=HOST, timeout_s=5.0, device="cpu")
+    assert isinstance(cpu, OllamaEmbedder)
+    assert cpu._options == {"num_gpu": 0}
+    assert cpu._keep_alive == "2m"
+    gpu = make_embedder(BGE_KEY, host=HOST, timeout_s=5.0, device="gpu")
+    assert isinstance(gpu, OllamaEmbedder)
+    assert gpu._options is None
+    assert gpu._keep_alive == "2m"
+    with pytest.raises(ConfigError) as exc_info:
+        make_embedder(BGE_KEY, host=HOST, timeout_s=5.0, device="cuda")
+    assert exc_info.value.reason == "invalid_value"
+    with pytest.raises(ConfigError) as exc_info:
+        make_embedder("ollama:missing:1b", host=HOST, timeout_s=5.0)
+    assert exc_info.value.reason == "invalid_value"
+    assert str(sorted(EMBEDDER_SPECS)) in str(exc_info.value)
+
+
+def test_spec_fingerprint_stable() -> None:
+    for key, golden in GOLDEN_FINGERPRINTS.items():
+        assert EMBEDDER_SPECS[key].spec_fingerprint() == golden
+    assert set(GOLDEN_FINGERPRINTS) == set(EMBEDDER_SPECS)
+
+
+def test_specs_open_for_challenger(monkeypatch: pytest.MonkeyPatch) -> None:
+    challenger = EmbedderSpec(
+        key="ollama:challenger:1b",
+        provider="fake",
+        model="challenger-1b",
+        digest="1" * 64,
+        dim=256,
+        max_tokens=512,
+        document_template="{text}",
+        query_template="{query}",
+        licence="MIT",
+    )
+    extended = dict(EMBEDDER_SPECS)
+    extended[challenger.key] = challenger
+    monkeypatch.setattr(
+        "wsi_ai.knowledge.embedders.EMBEDDER_SPECS", extended
+    )
+    built = make_embedder(
+        challenger.key, host=None, timeout_s=5.0, environ=SYNTHETIC_ENV
+    )
+    assert isinstance(built, FakeHashEmbedder)
+    assert built.spec.key == challenger.key

@@ -8,6 +8,10 @@ This module never pulls models.  The Ollama client only ever requests
 the path allowlist is checked before any request is built, so there is no way
 to reach a pull, chat or generate endpoint through it.  Pulling
 a model is always a user action.  Error texts never carry the server URL.
+
+``make_embedder(device="gpu")`` only changes Ollama's model placement:
+SPK-02 measured no speed gain for bge-m3 on the reference host, so ``cpu``
+stays the default.
 """
 
 from __future__ import annotations
@@ -487,7 +491,16 @@ def make_embedder(
     placement.  ``keep_alive`` is ``"2m"`` during a build; the final call of a
     build passes ``"0"``.  Unknown keys raise ``ConfigError("invalid_value")``
     listing the registered keys.
+
+    ``device`` only changes Ollama's model placement: SPK-02 measured no speed
+    gain for bge-m3 on the reference host with ``--device gpu`` (11-RESEARCH
+    Pitfall 16), so ``cpu`` is the default.
     """
+    if device not in ("cpu", "gpu"):
+        raise ConfigError(
+            f"Unknown device {device!r}; expected 'cpu' or 'gpu'.",
+            reason="invalid_value",
+        )
     try:
         spec = EMBEDDER_SPECS[key]
     except KeyError:
