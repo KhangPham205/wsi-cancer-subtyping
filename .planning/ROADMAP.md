@@ -463,13 +463,13 @@ Plans:
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 2/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
+**Plans**: 3/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
 - [x] 11-01-PLAN.md [1] — record the 2026-10-17 user decisions and planner decisions (Q-C, Q-D, U-3, U-4, exit codes, Q1/Q2/Q4, KG shortfall)
 - [x] 11-02-PLAN.md [1] — shared EN/VI `wsi_ai/text/normalize.py` + alias keys, canonical JSON, chunk/doc ids (R-31)
-- [ ] 11-03-PLAN.md [2] — errors/exit codes, settings, `paths.py` extension (R-42), strict YAML, `ollama` marker, parity row, AGENTS.md exit-code amendment
+- [x] 11-03-PLAN.md [2] — errors/exit codes, settings, `paths.py` extension (R-42), strict YAML, `ollama` marker, parity row, AGENTS.md exit-code amendment
 - [ ] 11-06-PLAN.md [2] — layer-2 dosage drop (EN/VI) and instruction-like quarantine rules
 - [ ] 11-04-PLAN.md [3] — `sources/1.0` registry models, V1–V15 rules, lock file, review records, fixture policy (R-32)
 - [ ] 11-08-PLAN.md [3] — PyPI legitimacy check, then install the approved `rag-build` extra
@@ -736,7 +736,7 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
-| 11. Knowledge base, corpus & KG | v1.0 | 2/32 | In Progress | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 3/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |

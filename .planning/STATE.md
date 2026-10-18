@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-02-PLAN.md
-last_updated: "2026-10-18T11:43:44.174Z"
+stopped_at: Completed 11-03-PLAN.md
+last_updated: "2026-10-18T11:58:51.222Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: d3d7cacfe093740a723e4e5b8fa1f44534d297aa
+state_head: dec3f7144711e4f0037cf927707e2be5a262e953
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 45
+  completed_plans: 46
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 3 of 32
+Plan: 4 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -101,6 +101,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 06 P22 | 42 min | 3 tasks | 5 files |
 | Phase 11 P01 | 4 min | 1 tasks | 1 files |
 | Phase 11 P02 | 4h 33m (incl. interruption) | 3 tasks | 9 files |
+| Phase 11 P03 | 13 min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -189,6 +190,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-02: canonical_json_bytes has no trailing newline (unlike Phase 6); files/JSONL use canonical_json_line
 - [Phase 11]: 11-02: alias_keys raises on a language other than en/vi so the stripped VI key cannot be dropped silently
 - [Phase 11]: 11-02: golden chunk ids pinned (chk_e608bb916ffa795d); invisible/bidi characters in source are written as \u escapes
+- [Phase 11]: Knowledge CLIs: GpuBusyError -> code gpu_busy, exit 4 (11-01 Q3); FetchError unexpected_content (Q4); AGENTS.md documents per-family exit tables
+- [Phase 11]: KnowledgeSettings passes DEFAULT_OLLAMA_HOST explicitly so from_env(mapping) never reads os.environ for the host
+- [Phase 11]: _fsio.ensure_within refuses relative targets and any '..' below the root (stricter than cohort_io)
 
 ### Pending Todos
 
@@ -227,9 +231,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-02-PLAN.md
+**Stopped at:** Completed 11-03-PLAN.md
 
-Last session: 2026-10-18T11:43:43.953Z
+Last session: 2026-10-18T11:58:50.909Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
