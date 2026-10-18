@@ -224,6 +224,33 @@ describe("AnalysisPanel", () => {
     expect(screen.queryByTestId("analysis-extract-features")).not.toBeInTheDocument();
   });
 
+  it("disables prediction and says why for a model that needs more than one encoder", async () => {
+    const ids = ["resnet50_trunc_imagenet", "swin_tiny_in22k_imagenet"];
+    const swin = { ...encoder, encoder_id: ids[1], display_name: "Swin-T" };
+    const cache = (encoder_id: string, feature_id: string) => ({
+      feature_id, extraction_id: extraction.extraction_id, patch_count: 40, embedding_dim: 1024,
+      encoder_id, encoder_version: "1.0.0",
+    });
+    const models = [{ model_id: "dual_model", status: "available" as const, class_names: ["alpha", "beta"], encoder_ids: ids }];
+    mockFetch(() =>
+      status({ encoders: [encoder, swin], models, feature_caches: [cache(ids[0], "feat_a"), cache(ids[1], "feat_b")] }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    // every encoder is available and every cache exists, yet the API would refuse this model
+    expect(await screen.findByTestId("analysis-features-ready")).toBeInTheDocument();
+    expect(screen.getByTestId("analysis-multi-encoder-unavailable")).toHaveTextContent(
+      "Multi-encoder inference is not available in this version.",
+    );
+    expect(screen.getByTestId("analysis-predict")).toBeDisabled();
+  });
+
+  it("keeps prediction enabled for a single-encoder model with its cache", async () => {
+    mockFetch(() => predictionStatus(makeResult({ status: "completed" })));
+    render(<AnalysisPanel slideId="slide_a" />);
+    expect(await screen.findByTestId("analysis-predict")).toBeEnabled();
+    expect(screen.queryByTestId("analysis-multi-encoder-unavailable")).not.toBeInTheDocument();
+  });
+
   it("disables extraction when encoder weights are missing", async () => {
     mockFetch(() =>
       status({ encoders: [{ ...encoder, available: false, unavailable_reason: "Encoder weights are not installed." }] }),
