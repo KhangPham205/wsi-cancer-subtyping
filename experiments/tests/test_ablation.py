@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import copy
+import dataclasses
 import hashlib
 import io
 import json
@@ -983,3 +984,273 @@ def test_ablation_v0_import_override_copies_units(world, capsys, monkeypatch, di
     code, out, err = run_main(resume, capsys)
     assert code == 0, err[-3000:]
     assert not spy.specs and json.loads(out)["variants"]["V0"]["n_imported"] == 6
+
+
+# ============================================ identical folds, test isolation, resume and gpu_busy (Task 3)
+TCGA_BARCODE = re.compile(rb"TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}")
+GDC_UUID = re.compile(rb"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def test_ablation_all_variants_identical_folds_and_seeds(cv_run):
+    run = cv_run
+    assert run.code == 0, run.err[-3000:]
+    split = load_cv_split(run.world.out, run.world.dataset)
+    protocol_lr = yaml.safe_load(run.world.protocol_path.read_text())["shared_hparams"]["learning_rate"]
+    test_set_sha = json.loads(run.world.out.read_text())["test"]["slide_ids_sha256"]
+    assert len(split.folds) == 6
+    for fold in split.folds:
+        r, k = fold.repeat, fold.fold
+        reports, contracts = {}, {}
+        for variant in VARIANT_IDS:
+            unit = run.run_dir / "variants" / variant / "cv" / f"fold_{k}_rep_{r}"
+            reports[variant] = read_json(unit / "report.json")
+            contracts[variant] = read_json(unit / "checkpoint" / f"tcga_nsclc_ablation_{variant.lower()}__r{r}f{k}" / "checkpoint.json")
+        assert {rep["unit"]["seed"] for rep in reports.values()} == {1337 + 100 * r + k} == {fold.unit_seed}
+        assert {rep["unit"]["lr"] for rep in reports.values()} == {protocol_lr}
+        assert {rep["unit"]["variant"] for rep in reports.values()} == set(VARIANT_IDS)
+        cv_blocks = {v: c["training"]["cv"] for v, c in contracts.items()}
+        assert {b["cv_split_sha256"] for b in cv_blocks.values()} == {sha(run.world.out)}
+        assert {b["test_set_sha256"] for b in cv_blocks.values()} == {test_set_sha}
+        assert {b["unit_seed"] for b in cv_blocks.values()} == {fold.unit_seed}
+        assert {(b["repeat"], b["fold"]) for b in cv_blocks.values()} == {(r, k)}
+        # the same recipe in every unit (D-30): the effective training config differs by nothing but the seed it records
+        assert len({json.dumps(rep["training_config"], sort_keys=True) for rep in reports.values()}) == 1
+        # the held-out OOF slides of one (r, k) are the same for every variant: that is what pairs the units
+        val = {v: sorted(row["slide_id"] for row in cv_common.read_jsonl(run.run_dir / "variants" / v / "cv" / f"fold_{k}_rep_{r}" / "oof.jsonl")) for v in VARIANT_IDS}
+        assert all(ids == sorted(fold.val) for ids in val.values())
+
+    # the specs the runner received: identical train / inner / val slide lists per (r, k), straight from the frozen split
+    by_unit: dict[tuple[int, int], list] = {}
+    for spec, ctx in run.spy.specs:
+        by_unit.setdefault((spec.repeat, spec.fold), []).append((spec, ctx))
+        assert ctx.test_policy == "locked" and ctx.test_ids  # a variant never trains through an unguarded context
+    assert len(by_unit) == 6
+    for (r, k), items in by_unit.items():
+        fold = split.fold(r, k)
+        assert [spec.variant for spec, _ in items] == VARIANT_IDS  # repeat -> fold -> variant
+        for spec, ctx in items:
+            assert (list(spec.train_ids), list(spec.inner_val_ids), list(spec.outer_val_ids)) == (
+                list(fold.train), list(fold.inner_val), list(fold.val)
+            )
+            assert spec.seed == fold.unit_seed and spec.learning_rate == protocol_lr
+            assert ctx.test_ids == frozenset(split.test) and ctx.cfg["cv_provenance"]["cv_split_sha256"] == sha(run.world.out)
+    order = [(spec.repeat, spec.fold, VARIANT_IDS.index(spec.variant)) for spec, _ in run.spy.specs]
+    assert order == sorted(order)
+
+
+def run_files(root: Path):
+    return [p for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts]
+
+
+def test_ablation_never_touches_test_slides(cv_run):
+    run = cv_run
+    assert run.code == 0, run.err[-3000:]
+    split = load_cv_split(run.world.out, run.world.dataset)
+    by_id = run.world.dataset.by_slide_id()
+    test_ids = sorted(split.test)
+    test_keys = sorted({run.world.dataset.patient_key(by_id[s]) for s in test_ids})
+    assert test_ids and test_keys
+    needles = [t.encode() for t in (*test_ids, *test_keys)]
+    files = run_files(run.run_dir)
+    assert len(files) > 100
+    for path in files:
+        data = path.read_bytes()
+        hits = [n for n in needles if n in data] + TCGA_BARCODE.findall(data) + GDC_UUID.findall(data)
+        assert not hits, f"{path.relative_to(run.run_dir)} carries a test id, a TCGA barcode or a GDC UUID"
+
+    # no unit was ever given a held-out slide, and the lock was only read (count 0 before and after, nothing created)
+    for spec, _ in run.spy.specs:
+        assert not set(test_ids) & {*spec.train_ids, *spec.inner_val_ids, *spec.outer_val_ids}
+    top = read_json(run.run_dir / "run_manifest.json")
+    assert top["test_lock"]["access_count_before"] == top["test_lock"]["access_count_after"] == 0
+    assert top["test_access_count"] == 0 and top["test_access"]["status"] == "locked" and top["test_ids_absent"] is True
+    assert TestLock.from_cv_split_dict(json.loads(run.world.out.read_text())).access_count() == 0
+    assert not list(eval_locks_dir().rglob("*"))
+    for variant in VARIANT_IDS:
+        manifest = read_json(run.run_dir / "variants" / variant / "run_manifest.json")
+        assert manifest["test_lock"]["access_count_after"] == 0 and manifest["test_ids_absent"] is True
+
+    # the OOF rows identify patients by patient_key only, and only development slides appear
+    dev = set(run.world.dev_ids)
+    for variant in VARIANT_IDS:
+        rows = cv_common.read_jsonl(run.run_dir / "variants" / variant / "cv" / "oof_predictions.jsonl")
+        assert len(rows) == 2 * len(dev)  # every development slide once per repeat
+        assert all("patient_key" in row and "patient_id" not in row for row in rows)
+        assert {row["slide_id"] for row in rows} == dev
+
+
+def test_ablation_run_end_scan_refuses_a_leaked_test_id(world, capsys):
+    """T-09-69: a test slide id found in the run directory at the end of an invocation exits 4 and the run never loads as complete."""
+    cfg = world.ablation_cfg_path
+    code, out, err = run_main(["--config", cfg, "--stage", "cv", "--device", "cpu", "--variants", "V0"], capsys)
+    assert code == 0, err[-3000:]
+    run_dir = new_run_dir(world)
+    leak = sorted(load_cv_split(world.out, world.dataset).test)[0]
+    (run_dir / "notes.txt").write_text(f"left behind: {leak}\n")
+    code, out, err = run_main(["--config", cfg, "--stage", "cv", "--device", "cpu", "--variants", "V0", "--resume", run_dir.name], capsys)
+    assert code == 4 and stderr_json(err)["error"] == "test_ids_in_run_dir" and leak not in err
+    assert read_json(run_dir / "run_manifest.json")["status"] == "refused_test_ids"
+    assert read_json(run_dir / "run_manifest.json")["test_ids_absent"] is False
+
+
+def test_ablation_lock_count_change_during_a_run_exits_4(world, capsys, monkeypatch):
+    """D-03/D-42: a held-out lock count other than 0 after the run exits 4 and the manifests read refused_test_lock."""
+    doc = json.loads(world.out.read_text())
+    real = run_ablation.run_cv_unit
+
+    def touching(spec, ctx, **kwargs):  # something else reads the held-out set while the run is going
+        result = real(spec, ctx, **kwargs)
+        if not list(eval_locks_dir().rglob("*.json")):
+            planted_lock(world, doc)
+        return result
+
+    monkeypatch.setattr(run_ablation, "run_cv_unit", touching)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cpu", "--variants", "V0"], capsys)
+    assert code == 4 and stderr_json(err)["reason_code"] == "test_lock_changed", err[-2000:]
+    run_dir = new_run_dir(world)
+    top = read_json(run_dir / "run_manifest.json")
+    assert top["status"] == "refused_test_lock" and top["test_lock"]["access_count_before"] == 0
+    assert top["test_lock"]["access_count_after"] == 1
+    assert read_json(run_dir / "variants" / "V0" / "run_manifest.json")["status"] == "refused_test_lock"
+
+
+def test_ablation_resume_skips_completed_units(world, capsys, monkeypatch):
+    cfg = world.ablation_cfg_path
+    code, out, err = run_main(["--config", cfg, "--stage", "cv", "--device", "cpu", "--variants", "V3"], capsys)
+    assert code == 0, err[-3000:]
+    run_dir = new_run_dir(world)
+    units = {p.parent.name: p.read_bytes() for p in (run_dir / "variants" / "V3" / "cv").glob("fold_*_rep_*/report.json")}
+    assert len(units) == 6
+    resume = ["--config", cfg, "--stage", "cv", "--device", "cpu", "--variants", "V3", "--resume", run_dir.name]
+
+    # nothing missing: nothing trains
+    spy = spy_units(monkeypatch)
+    code, out, err = run_main(resume, capsys)
+    assert code == 0 and not spy.specs and json.loads(out)["n_resumed_skipped"] == 6
+
+    # one deleted V3 unit is retrained, the other five reports are byte-unchanged
+    shutil.rmtree(run_dir / "variants" / "V3" / "cv" / "fold_1_rep_0")
+    code, out, err = run_main(resume, capsys)
+    assert code == 0, err[-3000:]
+    assert [(s.variant, s.repeat, s.fold) for s, _ in spy.specs] == [("V3", 0, 1)]
+    after = {p.parent.name: p.read_bytes() for p in (run_dir / "variants" / "V3" / "cv").glob("fold_*_rep_*/report.json")}
+    assert set(after) == set(units)
+    assert {n for n in units if after[n] == units[n]} == set(units) - {"fold_1_rep_0"}
+    manifest = read_json(run_dir / "variants" / "V3" / "run_manifest.json")
+    assert manifest["status"] == "completed" and len(manifest["units"]["completed"]) == 6 and len(manifest["units"]["resumed"]) == 5
+
+    # T-09-71: a unit whose report was made by another variant config is never reused
+    path = run_dir / "variants" / "V3" / "cv" / "fold_2_rep_1" / "report.json"
+    tampered = json.loads(path.read_text())
+    tampered["config_sha256"] = "0" * 64
+    path.write_text(json.dumps(tampered))
+    spy.specs.clear()
+    code, out, err = run_main(resume, capsys)
+    assert code == 0, err[-3000:]
+    assert [(s.repeat, s.fold) for s, _ in spy.specs] == [(1, 2)]
+    assert read_json(path)["config_sha256"] == sha(run_dir / "variants" / "V3" / "config.yaml")
+
+    # a run directory is resumed only by the config and the protocol it was created from (exit 3)
+    original = (run_dir / "config.yaml").read_bytes()
+    (run_dir / "config.yaml").write_bytes(original + b"# edited\n")
+    spy.specs.clear()
+    code, out, err = run_main(resume, capsys)
+    assert code == 3 and stderr_json(err)["error"] == "resume_mismatch" and not spy.specs
+    (run_dir / "config.yaml").write_bytes(original)
+    (run_dir / "eval_protocol.yaml").write_bytes((run_dir / "eval_protocol.yaml").read_bytes() + b"# edited\n")
+    code, out, err = run_main(resume, capsys)
+    assert code == 3 and stderr_json(err)["error"] == "resume_mismatch" and not spy.specs
+
+
+def hold_gpu_lease(lock: Path) -> subprocess.Popen:
+    """A helper PROCESS that holds the GPU lease (the Phase 5 test pattern); the caller kills it."""
+    import os
+    import sys
+    import textwrap
+
+    import wsi_ai
+
+    code = textwrap.dedent(
+        """
+        import sys, time
+        from pathlib import Path
+        from wsi_ai.runtime.gpu_lease import GpuLease
+        lease = GpuLease(Path(sys.argv[1]), holder_kind="job", holder_id="helper", purpose="helper-job")
+        lease.acquire()
+        print("ready", flush=True)
+        time.sleep(60)
+        """
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(wsi_ai.__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]))
+    child = subprocess.Popen([sys.executable, "-c", code, str(lock)], env=env, stdout=subprocess.PIPE, text=True)
+    assert child.stdout.readline().strip() == "ready"
+    return child
+
+
+def test_ablation_gpu_busy_exit_5_no_cpu_fallback(world, capsys, monkeypatch):
+    """XR-12: a busy GPU is exit 5 {gpu_busy}; the stage never trains on the CPU instead."""
+    import torch
+    from wsi_ai.runtime import gpu_session as gpu_session_module
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+    from wsi_ai.runtime.paths import gpu_lock_path
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)  # the lease is required for cuda; no CUDA is ever touched
+    monkeypatch.setattr(gpu_session_module, "release_cuda_memory", lambda: None)
+    spy = spy_units(monkeypatch)
+    argv = ["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cuda", "--gpu-lease", "on", "--lease-wait-s", "0.3"]
+
+    holder = hold_gpu_lease(gpu_lock_path())
+    try:
+        code, out, err = run_main(argv, capsys)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert code == 5 and not out.strip(), err[-2000:]
+    payload = stderr_json(err)
+    assert payload["error"] == "gpu_busy" and payload["reason"] == "lease_timeout" and payload["message"]
+    (failed_run,) = ablation_run_dirs(world.tmp)  # (the world's own Phase 7 reference run is not an ablation run)
+    assert not spy.specs and not list(failed_run.rglob("report.json")) and not list(failed_run.rglob("oof.jsonl"))
+    assert "Training" not in out and "Training" not in err  # nothing trained, on any device
+    assert not list((failed_run / "variants").rglob("fold_*")) and not (failed_run / "run_manifest.json").exists()
+
+    # a headroom failure is the same exit; with the lease free the stub raises before any CUDA call
+    def no_headroom(min_free, device_index=0):
+        raise GpuBusyError("not enough free VRAM", reason="insufficient_vram", free_bytes=0, required_bytes=min_free)
+
+    monkeypatch.setattr(gpu_session_module, "check_cuda_headroom", no_headroom)
+    code, out, err = run_main([*argv, "--resume", failed_run.name], capsys)
+    assert code == 5 and stderr_json(err)["error"] == "gpu_busy" and stderr_json(err)["reason"] == "insufficient_vram"
+    assert not spy.specs and not list(failed_run.rglob("report.json"))
+
+    # a lease disabled by the config can never carry cuda (exit 2, not a CPU fallback)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cuda", "--resume", failed_run.name], capsys)
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid" and not spy.specs
+
+
+def test_ablation_refuses_unpaired_variants_and_unpinned_features(world, capsys, monkeypatch):
+    """T-09-73: variants on different folds, or resolving another extraction than the pin, are refused before any lease."""
+    real_specs, real_bags = cv_common.unit_specs, run_ablation.resolve_bags
+    spy = spy_units(monkeypatch)
+
+    def skewed(split, **kwargs):
+        specs = real_specs(split, **kwargs)
+        if kwargs["variant"] == "V3":  # one variant sees its inner-validation slides in another order
+            specs = [dataclasses.replace(s, inner_val_ids=tuple(reversed(s.inner_val_ids))) for s in specs]
+        return specs
+
+    monkeypatch.setattr(cv_common, "unit_specs", skewed)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cpu"], capsys)
+    assert code == 3 and not out.strip() and stderr_json(err)["error"] == "split_config_mismatch", err[-2000:]
+    assert not ablation_run_dirs(world.tmp) and not spy.specs  # refused before a run directory exists
+    monkeypatch.setattr(cv_common, "unit_specs", real_specs)
+
+    def other_extraction(*args, **kwargs):
+        bags, missing, notes = real_bags(*args, **kwargs)
+        return [dataclasses.replace(bags[0], extraction_id="ext_" + "e" * 16), *bags[1:]], missing, notes
+
+    monkeypatch.setattr(run_ablation, "resolve_bags", other_extraction)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cpu"], capsys)
+    payload = stderr_json(err)
+    assert code == 6 and payload["error"] == payload["reason"] == "misaligned_features", err[-2000:]
+    assert not ablation_run_dirs(world.tmp) and not spy.specs and world.dev_ids[0] not in err
