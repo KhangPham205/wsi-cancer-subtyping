@@ -23,9 +23,6 @@ interface AnalysisPanelProps {
 
 const POLL_MS = 1000;
 
-/** Same wording as the API's IncompatibleModelError for a multi-encoder model (until Phase 9 lifts the guard). */
-const MULTI_ENCODER_UNAVAILABLE_MESSAGE = "Multi-encoder inference is not available in this version.";
-
 /**
  * Strings Phase 7 adds to the panel (D-34). Exported so the wording test checks exactly what is rendered:
  * none may claim severity, diagnosis or detection; "(not severity)" is the only allowed occurrence.
@@ -151,8 +148,6 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
 
   const extractionReady = selectedExtraction?.status === "ready";
   const encodersReady = requiredEncoders.length > 0 && requiredEncoders.every((e) => e?.available === true);
-  // The API refuses prediction with a multi-encoder model (IncompatibleModelError) until Phase 9 lifts the guard.
-  const multiEncoderModel = selectedModel !== null && requiredEncoderIds.length > 1;
 
   const handleExtractFeatures = useCallback(async () => {
     if (!slideId || !selectedExtraction || requiredEncoderIds.length === 0) return;
@@ -324,18 +319,13 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
                   </p>
                 )}
                 {selectedModel && <ModelCardLine model={selectedModel} />}
-                {multiEncoderModel && (
-                  <p className="error" data-testid="analysis-multi-encoder-unavailable">
-                    {MULTI_ENCODER_UNAVAILABLE_MESSAGE}
-                  </p>
-                )}
                 {activeInferenceJob ? (
                   <JobProgress job={activeInferenceJob} label="Inference running" testId="analysis-inference-running" />
                 ) : (
                   <button
                     className="processing-btn"
                     onClick={handlePredict}
-                    disabled={submitting || !extractionReady || !encodersReady || !selectedModel || multiEncoderModel}
+                    disabled={submitting || !extractionReady || !encodersReady || !selectedModel}
                     data-testid="analysis-predict"
                   >
                     {result ? "Re-run prediction" : "Run prediction"}
