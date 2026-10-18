@@ -2,51 +2,51 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 08
-current_phase_name: Dual-path encoders & cohort features
-status: executing
-stopped_at: Completed 08-18-PLAN.md
-last_updated: "2026-10-17T17:41:53.842Z"
-last_activity: 2026-10-17
-last_activity_desc: Phase 08 execution started
-state_head: fb9d25d452179d523318084ca422d9fa933d8004
+current_phase: 09
+current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
+status: planning
+stopped_at: Phase 08 complete, Phase 09 planned and ready to execute
+last_updated: "2026-10-18T02:33:03.752Z"
+last_activity: 2026-10-18
+last_activity_desc: Phase 08 complete, transitioned to Phase 09
+state_head: fc681ed4e4fd605dcb7d98c53fe94ce6272332bd
 progress:
   total_phases: 15
-  completed_phases: 4
-  total_plans: 173
+  completed_phases: 5
+  total_plans: 153
   completed_plans: 93
-  percent: 27
+  percent: 33
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-17)
+See: .planning/PROJECT.md (updated 2026-10-18)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 08 — Dual-path encoders & cohort features
+**Current focus:** Phase 09 — AGDPF-WSI fusion model & Table-5 ablation
 
 ## Current Position
 
-Phase: 08 (Dual-path encoders & cohort features) — EXECUTING
-Plan: 18 of 18
-Status: All 18 Phase 08 plans executed (08-18 complete); ready for phase verification
-Last activity: 2026-10-17 — Completed 08-18 (exit checks, ENC-01..05 traceability, licence note)
+Phase: 09 — AGDPF-WSI fusion model & Table-5 ablation
+Plan: 0 of 28 (planned 2026-10-17, 14 waves)
+Status: Ready to execute
+Last activity: 2026-10-18 — Phase 08 complete, transitioned to Phase 09
 
-Planning inventory: 75 executable PLAN.md files on disk (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32). Phases 4–7 executed and verified (Phase 7: 07-VERIFICATION.md passed 3/3 on 2026-10-17; V0 registered, held-out test not yet evaluated). Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: Phases 4–8 executed and verified (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32, Phase 8: 18 plans). Phase 8: 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05), UAT 2/2, 08-SECURITY.md 71/71 threats closed, 08-REVIEW Critical + Warning fixed (08-REVIEW-FIX.md). Phase 7 V0 registered, held-out test not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
-Phase 9 planned 2026-10-17: 28 PLAN.md files in 14 waves (09-01..09-28), ready to execute after Phase 8. Its real-data plans (09-23..09-26, 09-03) run in the main checkout and are gated on `cohort_features_v1.json` N/N.
+Phase 9 planned 2026-10-17: 28 PLAN.md files in 14 waves (09-01..09-28), ready to execute now that Phase 8 is complete. Its real-data plans (09-23..09-26, 09-03) run in the main checkout and are gated on `cohort_features_v1.json` N/N.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [████████████████████] 75/75 executable plans ([███░░░░░░░] 27%); 4/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06, Phase 07) — phases 08–18 have no executable plans yet
+Progress: 93 plans executed across 5/15 v1.0 phases complete (Phase 04, 05, 06, 07, 08) — Phase 9 (28 plans) and Phase 10 (32 plans) are planned; phases 11–18 have no executable plans yet
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 75 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32)
+- Total plans completed: 93 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32, Phase 08: 18)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -58,6 +58,7 @@ Progress: [████████████████████] 75/75 e
 | 05 | 17 | - | - |
 | 06 | 22 | - | - |
 | 07 | 32 | - | - |
+| 08 | 18 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -333,6 +334,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 7 follow-up] 07-REVIEW WR-03 (non-blocking): `git_dirty` is true on the V0 card (tracked `.planning/milestone.lock`; CV and refit at different commits).
 - [Phase 10] 07-REVIEW WR-04 (non-blocking): API/UI omit the refit and temperature-transfer qualifiers that are on the model card; fix before Phase 10 or any demo.
 - [Phase 7] RESOLVED 2026-10-17: Phase 07 security gate — 07-SECURITY.md verified (123/123 threats closed, threats_open 0, ASVS 1; 2 accepted low risks; review CR-01/WR-01/WR-03/WR-05 recorded as non-blocking follow-ups).
+- [Phase 8] RESOLVED 2026-10-18: Phase 08 verified — UAT 2/2 (consent checkpoints confirmed; CR-01 disposition decided), 08-SECURITY.md 71/71 threats closed (threats_open 0), 08-REVIEW CR-01 and WR-01..08 fixed (29eadf3..ea42c10).
+- [Phase 9/16] After the CR-01 fix, the next real CMU-1 CUDA `--multi` run must still be labelled REAL-VERIFIED with role `cmu1` (unit-tested only; slide at `<raw root>/CMU-1.svs`).
+- [Phase 8 follow-up] 08-REVIEW Info findings open (IN-01..09; IN-08 offline-HF import order). Test counts in AGENTS.md / docs/TODO.md not yet updated for the fix tests (ai 1589 + 1 skip, experiments 478, vitest 30 on the reference host).
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
 
 ## Deferred Items
@@ -345,9 +349,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 08-18-PLAN.md
+**Stopped at:** Phase 08 complete, Phase 09 planned and ready to execute
 
-Last session: 2026-10-17T17:41:53.673Z
+Last session: 2026-10-18T02:40:00Z
+Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

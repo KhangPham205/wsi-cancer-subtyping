@@ -72,6 +72,14 @@ The tool supports screening and education; it does not diagnose.
   "held-out test: not yet evaluated" (access count 0); real prediction shown in the AnalysisPanel
   (user-confirmed); ADR-36..38 (BAS-01 R, BAS-02 I·S·R, BAS-03 L, BAS-04 L·R) — Phase 7 (REAL-VERIFIED;
   the held-out test stays pending until Phase 16, so no held-out performance claim)
+- ✓ Dual-path encoders with read-once cohort extraction: ConvNeXtV2-T and Swin-T (IN-22k, timm, 768-d,
+  sha256-pinned safetensors, offline loading, CC-BY-NC licence accepted explicitly and bound to the file
+  sha) next to the ResNet-50 baseline; GPU 224 preprocessing, composite multi-encoder jobs and API with
+  `encoder_ids`, licence-gated weights CLI; cohort features for 150 of 150 slides (3.08 h, 0 failed,
+  label-free, test lock untouched); CMU-1 and 40x TCGA benchmarks on the RTX 3050 (triple path 123.36
+  patches/s on `cmu1`); ADR-39 (ENC-01..05) — Phase 8 (REAL-VERIFIED; no classification or
+  feature-quality claim). The 08-REVIEW Critical and Warning findings were fixed on 2026-10-18
+  (08-REVIEW-FIX.md)
 
 ### Active
 
@@ -98,7 +106,10 @@ The tool supports screening and education; it does not diagnose.
   V0 card (tracked `.planning/milestone.lock`, CV and refit at different commits); WR-04 API/UI omit the
   refit and temperature-transfer qualifiers that are on the card (before Phase 10 or any demo) (emerged
   in Phase 7)
-- [ ] AGDPF-style dual-path encoders (ConvNeXtV2 + Swin) with read-once cohort extraction (ENC)
+- [ ] Close the Phase 8 review Info findings (non-blocking, 08-REVIEW.md IN-01..09): IN-08 offline
+  Hugging Face guarantee depends on import order, IN-05 legacy `encoder_id` unvalidated, IN-09 legacy
+  benchmark writes a slide file name into `perf_results/`; confirm REAL-VERIFIED on the next real CMU-1
+  CUDA `--multi` run after the CR-01 fix (emerged in Phase 8)
 - [ ] Dual-path channel-attention fusion MIL and a Table-5 ablation with correct statistics (FUS)
 - [ ] Attention heatmap, top-k patches and a screening-output panel with a model card (XAI)
 - [ ] Allowlisted corpus, registry, evidence-quoted knowledge graph and immutable RAG index (KB, KG)
@@ -207,6 +218,7 @@ The tool supports screening and education; it does not diagnose.
 | ADR-36: Site-preserved 5×3 CV runner (one frozen `cv_split_v1.json`, per-slide pinned extractions, locked test policy), in-place protocol freeze in `eval_protocol.yaml`, V0 lr chosen by pilot G and recorded as amendment v2 (lr 1e-4 by the tie rule) | Leakage-safe, pre-registered V0 estimate that later phases cannot bypass; the refit V0 is the Phase 16 V0 member | ✓ Accepted — Phase 7; real V0 CV ROC-AUC 0.739 [0.624, 0.855], model-selection estimate, test access 0 |
 | ADR-37: Pooled-OOF temperature in checkpoint 1.1, optional calibrated `result.json` fields read through `model_confidence()` (no pipeline-version bump), one-decimal display rule, `model-card/1.0` bound to the weights sha | One calibrated-ness rule for every consumer; a card that cannot describe another checkpoint | ✓ Accepted — Phase 7; T = 1.205 fitted on 360 pooled OOF predictions; calibration did not improve Brier/ECE/NLL and the card says so |
 | ADR-38: Protocol v3 refit rule — fixed E epochs (E = 39, lower median of the CV best epochs), constant lr, final weights (`restore_best` XR-03 exception), chance-level guard before registration | The v2 refit early-stopped at best epoch 2 (inner-val ROC-AUC 0.531) and was never registered; thresholds were chosen after reading those metrics and fixed before the v3 refit; any further change needs protocol v4 | ✓ Accepted — Phase 7; v3 refit passed the guard, V0 registered (07-32) |
+| ADR-39: Dual-path frozen encoders — IN-22k ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction, finalize-all-before-publish | Phase 9 fuses two 768-d embeddings on one shared patch grid for the whole cohort on a 4 GiB GPU, offline, without re-keying the ResNet-50 caches | ✓ Accepted — Phase 8; cohort 150/150 in 3.08 h; benchmarks REAL-VERIFIED |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -224,4 +236,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-17 after Phase 7 (Baseline MIL on real data — first real checkpoint)*
+*Last updated: 2026-10-18 after Phase 8 (Dual-path encoders & cohort features)*
