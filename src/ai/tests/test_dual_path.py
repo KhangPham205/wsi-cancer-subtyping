@@ -156,3 +156,99 @@ def test_config_dict_roundtrip():
     again = DualPathABMILConfig.from_dict(restored)
     assert again == cfg
     assert isinstance(again.branch_roles, tuple) and isinstance(again.branch_dims, tuple)
+
+
+# --------------------------------------------------------------------------- exact chunking, stats (D-08, D-11)
+def _tiny(fusion: str, *, roles=("cnn", "transformer"), dims=(16, 16), seed: int = 0) -> DualPathABMIL:
+    torch.manual_seed(seed)
+    cfg = DualPathABMILConfig(
+        in_dim=sum(dims), num_classes=2, hidden_dim=16, attention_dim=8, align_dim=8, ca_reduction=4,
+        branch_roles=roles, branch_dims=dims, fusion=fusion,
+    )
+    return DualPathABMIL(cfg).eval()
+
+
+@pytest.mark.parametrize("fusion", ["concat", "concat_channel_attention", "concat_residual_mlp"])
+def test_chunked_equals_unchunked(fusion):
+    model = _tiny(fusion)
+    bag = _bag(1000, 32, seed=3)
+    with torch.no_grad():
+        full = model(bag, return_contributions=True, return_instance_stats=True)
+        chunked = model(bag, instance_chunk_size=128, return_contributions=True, return_instance_stats=True)
+    assert torch.allclose(full.logits, chunked.logits, atol=1e-5)
+    assert torch.allclose(full.attention, chunked.attention, atol=1e-5)
+    assert torch.allclose(full.class_contribution, chunked.class_contribution, atol=1e-5)
+    assert full.instance_stats.keys() == chunked.instance_stats.keys()
+    if fusion == "concat_channel_attention":
+        assert chunked.instance_stats["channel_gate_mean"].shape == (1000, 2)
+        assert torch.allclose(
+            full.instance_stats["channel_gate_mean"], chunked.instance_stats["channel_gate_mean"], atol=1e-5,
+        )
+    else:
+        assert chunked.instance_stats == {}
+
+
+@pytest.mark.parametrize("name", ["abmil", "dual_path_v1", "dual_path_v4"])
+def test_class_contribution_sums_to_logits(name):
+    torch.manual_seed(2)
+    if name == "abmil":
+        model = ABMIL(ABMILConfig(in_dim=32, num_classes=2, hidden_dim=16, attention_dim=8)).eval()
+    elif name == "dual_path_v1":
+        model = _tiny("concat", roles=("cnn",), dims=(32,), seed=2)
+    else:
+        model = _tiny("concat_channel_attention", seed=2)
+    bag = _bag(700, 32, seed=2)
+    with torch.no_grad():
+        for chunk in (None, 100):
+            out = model(bag, instance_chunk_size=chunk, return_contributions=True)
+            assert out.class_contribution.shape == (700, 2)
+            assert torch.allclose(out.class_contribution.sum(0), out.logits, atol=1e-5)
+
+
+def test_channel_gates_only_for_channel_attention():
+    bag = _bag(60, 32, seed=4)
+    with torch.no_grad():
+        for model in (
+            _tiny("concat", roles=("cnn",), dims=(32,)),  # V1
+            _tiny("concat"),  # V3
+            _tiny("concat_residual_mlp"),  # V5
+        ):
+            assert model(bag, return_instance_stats=True).instance_stats == {}
+        v4 = _tiny("concat_channel_attention")
+        gates = v4(bag, return_instance_stats=True).instance_stats["channel_gate_mean"]
+        assert gates.shape == (60, 2)
+        assert bool(((gates > 0) & (gates < 1)).all())
+        assert v4(bag, return_instance_stats=False).instance_stats == {}
+        assert v4(bag).instance_stats == {}
+
+
+def test_split_branches_follows_contract_order():
+    model = _tiny("concat", dims=(10, 6))
+    bag = _bag(5, 16, seed=5)
+    blocks = model.instance_encoder.split_branches(bag)
+    assert model.instance_encoder.branch_roles == ("cnn", "transformer")
+    assert torch.equal(blocks[0], bag[:, :10]) and torch.equal(blocks[1], bag[:, 10:])
+
+    model = _tiny("concat_channel_attention", dims=(16, 16))
+    bag = _bag(40, 32, seed=6)
+    swapped = torch.cat([bag[:, 16:], bag[:, :16]], dim=1)
+    with torch.no_grad():
+        assert not torch.allclose(model(bag).logits, model(swapped).logits, atol=1e-6)
+
+
+def test_chunked_refused_in_train_mode():
+    model = _tiny("concat_channel_attention").train()
+    with pytest.raises(RuntimeError, match="eval mode"):
+        model(_bag(10, 32), instance_chunk_size=4)
+
+
+def test_channel_gate_mean_is_per_branch_block_mean():
+    fusion = _tiny("concat_channel_attention").instance_encoder.fusion
+    u = _bag(9, 16, seed=7)  # B = 2 branches x align_dim 8
+    stats: dict[str, torch.Tensor] = {}
+    with torch.no_grad():
+        gate = torch.sigmoid(fusion.fc2(torch.relu(fusion.fc1(u))))
+        fused = fusion(u, stats)
+    assert torch.allclose(fused, u * gate)
+    expected = torch.stack([gate[:, :8].mean(1), gate[:, 8:].mean(1)], dim=1)
+    assert torch.allclose(stats["channel_gate_mean"], expected, atol=1e-6)
