@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-06-PLAN.md
-last_updated: "2026-10-18T12:11:43.370Z"
+stopped_at: Completed 11-04-PLAN.md
+last_updated: "2026-10-18T12:35:04.484Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 27e3f6218669d9a089f96edcd496694958d54a83
+state_head: 8faa77bae46b1f0316efb344896eafa01be6752f
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 47
+  completed_plans: 48
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 5 of 32
+Plan: 6 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -103,6 +103,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P02 | 4h 33m (incl. interruption) | 3 tasks | 9 files |
 | Phase 11 P03 | 13 min | 3 tasks | 14 files |
 | Phase 11 P06 | 10 min | 2 tasks | 3 files |
+| Phase 11 P04 | 14 min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -195,6 +196,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: KnowledgeSettings passes DEFAULT_OLLAMA_HOST explicitly so from_env(mapping) never reads os.environ for the host
 - [Phase 11]: _fsio.ensure_within refuses relative targets and any '..' below the root (stricter than cohort_io)
 - [Phase 11]: 11-06: scan_dosage tries all dose patterns before the drug-list rule; DRUG_LEXICON has 45 names (nab-paclitaxel one hit); D-24 whitelist kept case-sensitive
+- [Phase 11]: 11-04: SourceEntry.repo_file added as D-10 completion (first-party file path, non-null iff first-party)
+- [Phase 11]: 11-04: D-12 completions — efetch needs pmcid; review.record must be reviews/<id>.md; pin.method equals acquisition; lock schema failures are lock_invalid; missing lock means no pins; V12 runs only when V1 is clean
+- [Phase 11]: 11-04: citation templates require a strftime spec on {retrieved_at}; Registry.get returns None, snapshot_entry raises RegistryError(pin_missing) for unpinned sources
 
 ### Pending Todos
 
@@ -233,9 +237,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-06-PLAN.md
+**Stopped at:** Completed 11-04-PLAN.md
 
-Last session: 2026-10-18T12:11:43.055Z
+Last session: 2026-10-18T12:35:04.343Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
