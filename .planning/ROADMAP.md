@@ -466,7 +466,6 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-
 - [ ] 11-01: `knowledge/` registry (`sources.yaml`, reviews, glossary, firstparty) + pydantic
   validator + CI guards
 
