@@ -1,10 +1,12 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline and the Phase 8 dual-path encoders
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders and the Phase 9 inference 1.1 path
 
 > Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
 > state were added on 2026-10-12, the Phase 7 modules, CLIs and artifacts on 2026-10-16
 > (section "Phase 7: baseline MIL on real data"), the Phase 8 encoders, multi-encoder extraction,
 > API additions and artifacts on 2026-10-17 (sections "Phase 8 read-once multi-encoder extraction",
-> "Phase 8: dual-path encoders", API contracts and On-disk artifacts). Rationale: `docs/DECISIONS.md`.
+> "Phase 8: dual-path encoders", API contracts and On-disk artifacts), the Phase 9 multi-part prediction
+> flow and the `attention.h5` 1.1 / `result.json` 1.1.0 artifacts on 2026-10-18 (sections "Phase 9 multi-part
+> prediction" and "Phase 9 inference artifacts"). Rationale: `docs/DECISIONS.md`.
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -95,8 +97,8 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `evaluation/protocol.py` | no | `eval-protocol/1.0` loader and validator, fails closed on a template; Phase 7: `write_frozen_v1`, `check_training_defaults`, `check_amendment`, `select_learning_rate`, `record_pilot_g`, `check_shared_hparams` |
 | `evaluation/run_manifest.py` | no | `run-manifest/1.0` writer and snapshots, five honesty levels |
 | `evaluation/test_lock.py` | no | Content-keyed held-out test lock and `status` CLI (ADR-33) |
-| `inference/results.py` | no | `inference_id`, result storage/lookup; Phase 7: `model_confidence`, `format_confidence_percent` |
-| `inference/predictor.py`, `pipeline.py` | yes | Full-bag prediction; end-to-end slide inference |
+| `inference/results.py` | no | `inference_id`, result storage/lookup; Phase 7: `model_confidence`, `format_confidence_percent`; Phase 9: `INFERENCE_PIPELINE_VERSION` 1.1.0, `bag_feature_key`, the attention 1.1 constants, `load_attention_arrays` (the only `attention.h5` reader), `verify_inference_artifacts` (ADR-40) |
+| `inference/predictor.py`, `pipeline.py` | yes | Full-bag prediction; end-to-end slide inference. Phase 9: per-part loop over `contract.encoders`, `validate_parts`, exact class contributions and gate statistics on `Prediction`, the 1.1 artifact writer (ADR-40) |
 | `runtime/device.py` | yes | auto/cpu/cuda policy, precision, OOM detection, post-init VRAM headroom check |
 | `runtime/paths.py` | no | Repo-rooted paths and the absolute-only `WSI_*` policy; `--json` probe (ADR-34) |
 | `runtime/filelock.py` | no | `FileLock` (flock with O_EXCL fallback) and `pid_alive` |
@@ -144,6 +146,42 @@ POST /api/slides/{id}/predict {extraction_id, model_id}
 Worker: run_slide_inference → cache hit or extract → MILPredictor (full bag, chunked)
  → data/processed/<slide_id>/inference/<inference_id>/{result.json, attention.h5}
 ```
+
+### Phase 9 multi-part prediction
+
+A checkpoint contract lists one encoder (format 1.0, and every Phase 7 V0) or several (format 1.1, `dual_path_abmil`). Both go through
+the same per-part path; the Phase 3 flow above is its one-part case. Decision: ADR-40.
+
+```
+POST /api/slides/{id}/predict {extraction_id, model_id}
+ → AnalysisService: registry contract → for each part k of contract.encoders (a 1.0 contract is one part):
+     installed weights sha256 and preprocessing fingerprint against encoders[k] (409 encoder_unavailable / 422 incompatible_model,
+     message prefixed "part k (role): " only when there are two or more parts) → feature_id_k (torch-free)
+ → bag_feature_key(feature_ids) → inference_id    (one part: the feature id itself; several: ids joined by "+", contract order)
+ → stored result? 200 completed : ONE inference job, dedup_key = inference_id, spec.feature_ids informational, feature_id = part 0
+Worker: run_slide_inference
+ → per part: spec, availability and licence, weights sha, fingerprint, cache lookup
+ → missing parts only: one extract_features_multi pass (a one-part contract keeps extract_features)
+     (a multi-part contract with a legacy PIL-resize spec: encoder_unavailable before any encoder load or patch read)
+ → validate_parts over all part manifests: one slide version, extraction id, manifest fingerprint, patch count;
+     each part checked against its own contract entry (never the legacy single `encoder`)
+ → bag = np.concatenate(parts, axis=1) in contract order (row counts asserted equal to the manifest)
+ → MILPredictor.predict(return_contributions=True, return_instance_stats=True): full bag, exact chunked pooling
+ → Phase 7 calibrated fields from contract.calibration → atomic write of result.json 1.1.0 + attention.h5 1.1
+```
+
+- **Dual-path model.** `DualPathABMIL` fuses the two parts per patch inside the ABMIL instance encoder, so chunked inference
+  stays exact (see "Phase 9: the dual-path model and the ablation").
+- **What stays one-part.** A one-part contract keeps `extract_features` on a cache miss (which itself delegates to the Phase 8
+  read-once path for an encoder that resizes on the GPU), its `bag_feature_key` equals its `feature_cache_id`, and its
+  inference id differs from the pre-Phase-9 id only through the version bump.
+- **Model list and UI.** `GET /api/models` entries gain `fusion`, `deployed`, `refit_note` and `calibration_note`; `deployed` is
+  true only for a model whose valid model card says `deployment.status == "deployed"` (newest `created_at` wins among
+  several claims). The AnalysisPanel selects the deployed model by default, an explicit selection always wins, a multi-part
+  result shows its encoder ids joined by " + " and a `Pipeline {version}` line, and the card qualifiers sit in a collapsed
+  "About these numbers" element. No `best` or `validated` wording is added.
+- **No new route, error code or `WSI_*` setting.** The API process still never imports PyTorch or timm (tested with a dual-path
+  contract and a 1.1.0 result).
 
 ### Phase 8 read-once multi-encoder extraction
 
@@ -304,13 +342,13 @@ All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
 | POST | `/slides/{id}/patches/preview`, `/slides/{id}/patches/extract` | Phase 2 |
 | GET | `/slides/{id}/patches/{extraction_id}/preview/{patch_id}` | Phase 2, JPEG |
 | GET | `/encoders` | Encoder specs + weight availability; Phase 8 adds `library`, `license_id`, `license_url`, `license_requires_acceptance`, `license_accepted`, `weights_size_bytes` |
-| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden); Phase 7 adds the model-card summary fields (below); Phase 8 adds `ModelInfo.encoder_ids` (the checkpoint's encoder list, `[encoder_id]` for single-encoder models) |
+| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden); Phase 7 adds the model-card summary fields (below); Phase 8 adds `ModelInfo.encoder_ids` (the checkpoint's encoder list, `[encoder_id]` for single-encoder models); Phase 9 adds `fusion`, `deployed`, `refit_note` and `calibration_note` (all optional; empty without a valid card) |
 | GET | `/slides/{id}/analysis-status` | Aggregate for the AI panel |
 | GET | `/slides/{id}/patch-extractions` | Saved manifests (`ready`/`stale`/`empty`) |
 | GET | `/slides/{id}/features`, `/slides/{id}/features/{feature_id}` | Caches / status; the status response carries `feature_ids`, `encoder_ids` and `caches` (request order) next to the part-0 `feature_id`, `encoder_id`, `cache`; a part of a composite job is also found by its own `feature_id` |
 | POST | `/slides/{id}/features/extract` | 200 cached · 202 queued/running. Phase 8: body takes `encoder_ids` (1 to 4, unique ids), mutually exclusive with `encoder_id` (both set: 422); unknown id 422 `unknown_encoder`; unavailable (weights missing or licence not accepted) 409 `encoder_unavailable`; one job for the missing parts under a composite dedup key |
-| POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model`. Phase 8 guard: a model whose contract lists more than one encoder is refused with 422 `incompatible_model` ("Multi-encoder inference is not available in this version.") before any job exists, until Phase 9 lands multi-encoder inference |
-| GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result |
+| POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model`. Phase 9: a multi-encoder (dual-path) model is accepted and submits one `inference` job; the Phase 8 refusal is gone. A missing branch weight is 409 `encoder_unavailable` and a checksum or fingerprint mismatch 422 `incompatible_model`, both naming `part k (role)` and creating no job |
+| GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result; Phase 9: the result carries the nine optional 1.1.0 fields, the status response carries `feature_ids`, and a stored 1.0.0 result still validates |
 
 ## On-disk artifacts (outside `src/`)
 
@@ -319,7 +357,7 @@ data/processed/<slide_id>/
   <extraction_id>/patches.h5, patch_manifest.json        Phase 2 manifest
   features/<feature_id>/features.h5, feature_manifest.json  Phase 3 cache
   features/.tmp-* , .lock-*                               in-progress (never read as cache)
-  inference/<inference_id>/result.json, attention.h5      Phase 3 results
+  inference/<inference_id>/result.json, attention.h5      Phase 3 results; Phase 9: result.json 1.1.0 and attention.h5 1.1 (below)
 data/models/encoders/<encoder_id>/<weights file>          installed encoder weights
 data/models/encoders/<encoder_id>/LICENSE_ACCEPTED.json   license-acceptance/1.0, bound to the weights sha256 (git-ignored; only for licences that need acceptance)
 data/models/checkpoints/<model_id>/checkpoint.json, model_weights.pt   trusted registry
@@ -344,6 +382,41 @@ data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json
 data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
 ```
+
+Phase 9 inference artifacts (ADR-40). Both files are written atomically into one temporary directory that is renamed into
+place, so an interrupted write leaves no inference directory. `INFERENCE_PIPELINE_VERSION` is `1.1.0`; nothing deletes or
+rewrites an older result, and `load_inference_result` does not check the version.
+
+`attention.h5` 1.1 (`wsi_ai.inference.results.load_attention_arrays` is the only reader):
+
+| Name | Kind | Shape / value | Notes |
+|------|------|---------------|-------|
+| `attention` | dataset | `[N]` float32 | Softmax attention weights of the ABMIL model; sum to 1 |
+| `patch_index`, `x_level0`, `y_level0`, `width_level0`, `height_level0` | datasets | `[N]` | Patch table of the manifest, level-0 pixels (unchanged since Phase 3) |
+| `class_contribution` | dataset | `[N, C]` float32 | `a_i * (W_c h_i + b_c)`; each column sums to the stored logit. Attrs `definition`, `logit_space` = `raw (pre-temperature)`, `note` (association, not localisation, not a clinical explanation). Written when the model supports it |
+| `logits` | dataset | `[C]` float32 | Raw logits, before temperature |
+| `channel_gate_mean` | dataset | `[N, B]` float32 | Only for `concat_channel_attention`: mean channel gate per branch block. Attrs `branch_roles` (JSON), `note` = channel-gate summary, not importance; association only |
+| file attrs | attrs | | `inference_id`, `note`, `schema_version` = `1.1`, `pipeline_version`, `class_names` (JSON) |
+
+`result.json` 1.1.0 (new keys next to the Phase 3 and Phase 7 keys; every one is optional for a reader, a stored 1.0.0 result
+has none of them):
+
+| Key | Meaning |
+|-----|---------|
+| `encoder_ids`, `feature_cache_ids`, `feature_cache_hits` | One entry per contract part, in contract order. The legacy `encoder_id`, `encoder_version`, `encoder_category` and `feature_cache_id` are part 0, and `feature_cache_hit` is true only when every part hit |
+| `bag_feature_key` | The id for one part, the ids joined by `+` in contract order for several; the first input of `inference_id` |
+| `model_fusion` | The model's fusion name, or null for a model without one |
+| `class_logits` | Raw logits by class name |
+| `has_class_contribution`, `class_contribution_residual_max` | Whether `class_contribution` was written, and the float64 maximum absolute difference between the column sums and the logits (null without contributions) |
+| `attention_schema_version` | `1.1` |
+| `pipeline_version` | `1.1.0` |
+
+`class_probabilities` stays the raw softmax. `calibration` and `calibrated_class_probabilities` keep their Phase 7 meaning,
+and there is no `calibrated` key: `model_confidence(result)` decides. `runtime.feature_extraction` is null when every part was a
+cache hit, otherwise the runtime block of the pass that computed the missing parts.
+
+`python experiments/verify_inference.py --inference-id <id> [--processed-dir DIR] [--slide-id <id>]` re-reads one stored inference
+with the single reader and prints the verification report (exit 0 ok, 1 failed, not found or ambiguous, 2 invalid id or path).
 
 Phase 8 state notes:
 

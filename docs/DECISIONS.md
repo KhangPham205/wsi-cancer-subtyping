@@ -1598,6 +1598,107 @@ cohort grows beyond what one overnight run covers, or an fp16 parity measurement
 
 ---
 
+## ADR-40: Inference pipeline 1.1.0: composite bag key, class contributions, stored logits — the single pipeline-version bump of v1.0
+
+**Status:** Accepted (Phase 9; implements FUS-02; ADR-25 stays reserved for Phase 14; the model is ADR-41, the ablation
+protocol ADR-42)
+
+**Context:** The dual-path model (ADR-41) reads one bag made of two feature parts per patch, one per frozen encoder. Until
+Phase 9 two guards refused such a checkpoint: Phase 5 in `run_slide_inference` and Phase 8 in the API's predict
+route. An `inference_id` is a hash that includes `INFERENCE_PIPELINE_VERSION`, so changing the constant orphans every stored
+id, and Phases 13 and 14 will persist insights, answers and reports that cite an `inference_id`. Everything those phases
+and the Phase 10 visualization need from a result therefore has to exist before any of them persist anything, and the
+constant has to move exactly once (R-08, R-47). What a reader needs is the list of parts, the logits, and a per-patch
+class-specific decomposition of the logits: the ABMIL attention weights alone say how much a patch counts, not for which
+class. Nothing in this decision evaluates a model; it fixes what a stored result contains and how its id is formed.
+
+**Decision:**
+
+- **Composite bag key (CTR-03).** `bag_feature_key(feature_ids)` returns the single id itself for one part and the ids
+  joined by `+` in the checkpoint contract's encoder order for several. The order is never sorted, because part order is
+  part of what a concatenated bag means. Empty input, a duplicate or a malformed id raise `ValueError`.
+  `inference_id = compute_inference_id(bag_feature_key(ids), model_id, weights_sha256)`. For one part the key is the
+  feature id, so the only thing that changes a single-encoder id is the version bump below.
+- **One per-part path for every contract.** `run_slide_inference` loops over `contract.encoders` (a 1.0 checkpoint is one
+  part) with the per-part checks (spec, availability and licence, weights sha and preprocessing fingerprint against that
+  part's own contract entry) and a per-part cache lookup. The missing parts, and only those, are extracted by one
+  `extract_features_multi` pass (a one-part contract keeps `extract_features` on a cache miss). `validate_parts` then checks all part manifests once: one slide version, extraction id,
+  manifest fingerprint and patch count, each part against its own entry, never against the legacy single `encoder`. The loaded
+  arrays must also have the manifest's row count, and the bag is the contract-order concatenation. A multi-part contract
+  whose missing part has a legacy PIL-resize spec fails as `encoder_unavailable` before any encoder is loaded or any patch
+  read. No error code, route or `WSI_*` setting is added: `encoder_unavailable` and `incompatible_model` carry the per-part
+  refusals, with a `part k (role): ` prefix only when there are two or more parts. Both guards are gone (pipeline, then API).
+- **The single bump.** `INFERENCE_PIPELINE_VERSION` goes from `1.0.0` to `1.1.0`. The assignment is one line under
+  `src/ai/wsi_ai` and one commit introduced it (checked with `git log -S`); that commit also moved the golden-id pins, the
+  stored-version assertion and the fixture below, and an earlier commit recorded the pre-bump ids so the 1.0.0 ids stay
+  recomputable through an explicit-version helper. `--stage refit` and `--stage freeze` of `run_ablation.py` refuse to start
+  under any other value. v1.0 makes no second change to the constant (Phase 10 only reads results).
+- **`attention.h5` schema 1.1.** The datasets `attention`, `patch_index`, `x_level0`, `y_level0`, `width_level0` and
+  `height_level0` are unchanged. New: `class_contribution` `[N, C]` float32 with attrs `definition`
+  (`a_i*(W_c h_i + b_c); column sums equal the logits`), `logit_space` (`raw (pre-temperature)`) and a `note`; `logits`
+  `[C]` float32; and `channel_gate_mean` `[N, B]` float32, only for `concat_channel_attention`, with attrs `branch_roles`
+  (JSON) and the note `channel-gate summary, not importance; association only`. File attrs: `schema_version` `1.1`,
+  `pipeline_version`, `class_names` (JSON), plus the existing `inference_id` and `note`.
+- **Exact class contributions, stored with the logits.** For patch i and class c the contribution is
+  `a_i * (W_c h_i + b_c)`. Because the attention weights sum to 1 and the head is linear including its bias, each column of
+  `class_contribution` sums to the stored raw logit exactly (float32 tolerance 1e-5 in the unit tests); the float64 maximum
+  residual is written to `result.json` and the verifier fails a stored file above 1e-3. The wording is fixed in the file
+  itself: an association with the model output, not localisation and not a clinical explanation.
+- **`result.json` 1.1.0.** New keys: `encoder_ids`, `feature_cache_ids`, `feature_cache_hits` (contract order),
+  `bag_feature_key`, `model_fusion`, `class_logits` (raw, by class name), `has_class_contribution`,
+  `class_contribution_residual_max` and `attention_schema_version`. The legacy keys `encoder_id`, `encoder_version`,
+  `encoder_category` and `feature_cache_id` describe part 0 and `feature_cache_hit` is true only when every part hit.
+  `class_probabilities` stays the raw softmax, and the Phase 7 `calibration` and `calibrated_class_probabilities` keep their
+  meaning. **No `calibrated` key is added:** `model_confidence(result)` stays the only place that decides whether a result is
+  calibrated.
+- **One torch-free reader and one verifier.** `load_attention_arrays` in `wsi_ai/inference/results.py` is the only code that
+  opens `attention.h5`; Phase 10's `load_attention` must wrap it rather than read the file again. It returns None for an
+  invalid inference id, an unsafe slide id or a missing file. `verify_inference_artifacts` returns a nine-key report
+  (attention sum within 1e-4 of 1, row count, schema and pipeline version, residual, stored logits equal to the result's
+  within 1e-5, agreement of `has_class_contribution`), and `experiments/verify_inference.py` prints it as one JSON object
+  (exit 0 ok, 1 a failed check, not found or ambiguous, 2 an invalid id or path).
+- **Hand-off fixture for Phase 14 (R-47).** `src/ai/tests/fixtures/inference_pipeline_versions.json` (schema
+  `inference-pipeline-cases/1.0`) holds three cases with fixed synthetic ids: `real_stale_1_0_0` (trained provenance, version
+  1.0.0, the pre-bump id; expected Phase 14 outcome `409 inference_pipeline_stale`), `real_current_1_1_0` (same inputs after
+  the bump; persisted) and `synthetic_1_0_0` (exempt in test mode and watermarked). It passes the privacy scan and each case
+  loads through `load_inference_result` and validates against the backend `InferenceResult`.
+- **API and worker (additive).** `InferenceResult` gains the nine optional fields with empty defaults, so a stored 1.0.0
+  result still validates. `ModelInfo` gains `fusion`, `deployed` (true only for a model whose valid card says
+  `deployment.status == "deployed"`; with several claims the newest `created_at` wins, then the greater `model_id`),
+  `refit_note` and `calibration_note`. The status response carries `feature_ids`. Predict submits exactly one `inference` job
+  whose dedup key stays the `inference_id`; the job spec's `feature_ids` is informational and `feature_id` stays part 0. The
+  API process still imports neither torch nor timm (tested with a dual-path contract and a 1.1.0 result).
+
+**Consequences:**
+
+- Every inference id written before the bump is orphaned but stays readable: `load_inference_result` does not check the
+  version and nothing is deleted. A re-predict computes the new id, cache-hits the features and repeats only the MIL pass.
+- Phase 14 refuses to persist an insight, answer or report whose cited `result.json` has a `pipeline_version` other than the
+  current constant, with `409 inference_pipeline_stale`, and asks for a re-run; synthetic fixtures in test mode are exempt.
+  Phase 14 owns that enforcement and consumes the fixture above.
+- Real persistence of trained-model outputs must not start before this bump has merged; it has.
+- Contributions are an association with the model output. They explain nothing clinically and make no localisation claim,
+  and the channel-gate summary is not a feature importance.
+- A model whose architecture cannot produce an exact decomposition (`supports_class_contribution` false) simply stores a
+  result without `class_contribution`, with `has_class_contribution` false.
+
+**Alternatives considered:**
+
+- *Versioning per artifact (only `schema_version` on `attention.h5`, no change to the pipeline version):* rejected. The id
+  of a result that lacks the new keys would equal the id of one that has them, so Phase 14 could not tell them apart by id.
+- *A second bump in Phase 10 for the visualization keys:* rejected. Phase 10 only reads; every key it needs is written here,
+  so the constant moves once.
+- *A `calibrated` boolean in `result.json`:* rejected (R-30); a flag stored next to the probabilities can disagree with them.
+- *A second `attention.h5` reader in the visualization package:* rejected; two readers drift.
+- *Sorting the part ids in the composite key:* rejected; swapping the two parts would then give the same id for a different
+  bag layout.
+
+**Revisit if:** a result field becomes required (that is a pipeline-version bump and a migration), Phase 10 or Phase 14 needs
+a key that is not stored (a second bump and its own ADR), a third feature part is added to a contract, or the contribution
+tolerance of 1e-3 is exceeded on a real slide.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
