@@ -51,6 +51,7 @@ from wsi_ai.models.model_registry import (
     ModelNotFoundError,
     ModelRegistry,
 )
+from wsi_ai.models import model_card
 from wsi_ai.models.model_card import MODEL_CARD_FILE, load_model_card
 from wsi_ai.workers.analysis_worker import JOB_FEATURE_EXTRACTION, JOB_INFERENCE
 from wsi_ai.workers.job_store import JOB_ID_PATTERN, JobRecord
@@ -131,9 +132,12 @@ class AnalysisService:
 
     def list_models(self) -> list[ModelInfo]:
         out = []
-        for entry in self.model_registry.list_models():
+        entries = self.model_registry.list_models()
+        cards = {e.model_id: self._card_summary(e.model_id) for e in entries if e.status == "available"}
+        deployed_id = _newest_deployed_claim(entries, cards)
+        for entry in entries:
             s = entry.summary or {}
-            card = self._card_summary(entry.model_id) if entry.status == "available" else {}
+            card = {**cards.get(entry.model_id, {}), "deployed": entry.model_id == deployed_id}
             out.append(ModelInfo(
                 model_id=entry.model_id,
                 status=entry.status,
@@ -145,6 +149,7 @@ class AnalysisService:
                 class_names=s.get("class_names", []),
                 encoder_id=s.get("encoder_id"),
                 encoder_ids=list(s.get("encoder_ids") or ([s["encoder_id"]] if s.get("encoder_id") else [])),
+                fusion=s.get("fusion"),
                 patch_extraction=s.get("patch_extraction"),
                 provenance=s.get("provenance"),
                 created_at=s.get("created_at"),
@@ -502,6 +507,18 @@ def _mtime_ns(path: Path) -> int | None:
         return None
 
 
+def _newest_deployed_claim(entries: list[Any], cards: dict[str, dict[str, Any]]) -> str | None:
+    """The one model id allowed to read ``deployed`` (D-23): among available models whose validated card claims
+    ``deployment.status == "deployed"``, the newest ``created_at`` (ties: the greater model id, so the answer is
+    stable). ``None`` when no valid card claims it."""
+    claims = [
+        ((e.summary or {}).get("created_at") or "", e.model_id)
+        for e in entries
+        if e.status == "available" and cards.get(e.model_id, {}).get("deployed")
+    ]
+    return max(claims)[1] if claims else None
+
+
 def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     """ModelInfo card fields from a validated model card (``None`` card -> no fields)."""
     if card is None:
@@ -520,6 +537,10 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
         "cv_estimate": {k: cv.get(k) for k in ("metric", "mean", "ci95", "label")} if cv else None,
         "calibration_method": section("calibration").get("method"),
         "scope_statement": scope.get("en") if isinstance(scope, dict) else None,
+        # A claim only: list_models lets a single model keep it. Read from the validated card, never free text.
+        "deployed": section("deployment").get("status") == model_card.DEPLOYMENT_DEPLOYED,
+        "refit_note": model_card.card_refit_note(card),
+        "calibration_note": model_card.card_calibration_note(card),
     }
 
 

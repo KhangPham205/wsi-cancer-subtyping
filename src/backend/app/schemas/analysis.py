@@ -89,6 +89,11 @@ class ModelInfo(BaseModel):
     cv_estimate: dict[str, Any] | None = None  # {metric, mean, ci95, label}
     calibration_method: str | None = None
     scope_statement: str | None = None
+    # Phase 9 (D-23): fusion from the checkpoint summary, the deployed flag and the card's verbatim qualifiers.
+    fusion: str | None = None
+    deployed: bool = False
+    refit_note: str | None = None  # 07-REVIEW WR-04: the refit limitation sentence of the validated card
+    calibration_note: str | None = None  # 07-REVIEW WR-04: calibration.qualification of the validated card
 
 
 class JobInfo(BaseModel):
@@ -198,6 +203,17 @@ class InferenceResult(BaseModel):
     calibrated_class_probabilities_display: dict[str, str] | None = None
     patch_count: int
     attention_available: bool
+    # Result schema 1.1 (D-23): one entry per contract part, in contract order. All optional so a stored 1.0.0
+    # result still validates. No calibrated-ness field is added here (R-30: model_confidence decides that).
+    encoder_ids: list[str] = Field(default_factory=list)
+    feature_cache_ids: list[str] = Field(default_factory=list)
+    feature_cache_hits: list[bool] = Field(default_factory=list)
+    bag_feature_key: str | None = None
+    model_fusion: str | None = None
+    class_logits: dict[str, float] | None = None
+    has_class_contribution: bool = False
+    class_contribution_residual_max: float | None = None
+    attention_schema_version: str | None = None
     device: dict[str, Any]
     runtime: dict[str, Any]
     pipeline_version: str

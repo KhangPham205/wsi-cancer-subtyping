@@ -479,41 +479,6 @@ def test_models_card_read_is_cached_by_mtime(client, settings, monkeypatch):
     assert len(calls) == 3, "touching checkpoint.json must trigger a re-read"
 
 
-def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
-    """The FastAPI process stays free of PyTorch; heavy work lives in workers."""
-    script = textwrap.dedent(f"""
-        import sys
-        from fastapi.testclient import TestClient
-        from app.core.config import Settings
-        from app.main import create_app
-        s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
-                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False)
-        with TestClient(create_app(s)) as c:
-            sid = c.get("/api/slides").json()[0]["slide_id"]
-            for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
-                assert c.get(url).status_code == 200, url
-            # Multi-encoder extraction (D-34): any 2xx/4xx answer is fine, the point is the import set.
-            roi = {{"x": 0, "y": 0, "width": 1024, "height": 1024}}
-            saved = c.post(f"/api/slides/{{sid}}/patches/extract", json={{
-                "extraction": {{"resolution_mode": "native_level", "native_level": 0}}, "roi": roi}})
-            assert saved.status_code == 200, saved.text
-            posted = c.post(f"/api/slides/{{sid}}/features/extract", json={{
-                "extraction_id": saved.json()["extraction_id"],
-                "encoder_ids": ["resnet50_trunc_imagenet", "swin_tiny_in22k_imagenet"]}})
-            assert posted.status_code < 500, posted.text
-        assert "torch" not in sys.modules, "torch was imported by the API process"
-        assert "torchvision" not in sys.modules, "torchvision was imported by the API process"
-        assert "timm" not in sys.modules, "timm was imported by the API process"
-        assert "safetensors.torch" not in sys.modules, "safetensors.torch was imported by the API process"
-        assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
-        assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
-        print("OK")
-    """)
-    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
-                          cwd=Path(__file__).resolve().parents[1], timeout=120)
-    assert proc.returncode == 0 and "OK" in proc.stdout, proc.stderr[-2000:]
-
-
 # --------------------------------------------------------------------------- end to end
 @requires_weights
 class TestEndToEnd:
@@ -818,3 +783,63 @@ def test_invalid_dual_path_contract_listed_as_invalid(client, settings):
     assert entry["model_id"] == "tcga_bad_roles" and entry["status"] == "invalid"
     assert entry["reason"] and "role" in entry["reason"]
     assert entry["deployed"] is False and entry["fusion"] is None and entry["refit_note"] is None
+
+
+def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
+    """The FastAPI process stays free of PyTorch; heavy work lives in workers.
+
+    09-08 (T-09-23): the subprocess also lists a synthetic dual-path contract with its validated card and reads a
+    seeded 1.1.0-shaped result, so the new model/result fields cannot pull torch or timm in.
+    """
+    import json
+
+    write_dual_trained_model_dir(tmp_path / "m", model_id="tcga_v4_dual", created_at="2026-10-01T00:00:00Z")
+    payload = json.dumps(result_payload(
+        "slide_placeholder", "inf_" + "d" * 16, model_id="tcga_v4_dual", model_architecture="dual_path_abmil",
+        feature_cache_id=V11_RESULT_KEYS["feature_cache_ids"][0], pipeline_version="1.1.0", **V11_RESULT_KEYS))
+    script = textwrap.dedent(f"""
+        import json, sys
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from app.core.config import Settings
+        from app.main import create_app
+        s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
+                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False)
+        with TestClient(create_app(s)) as c:
+            sid = c.get("/api/slides").json()[0]["slide_id"]
+            for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
+                assert c.get(url).status_code == 200, url
+            # A synthetic dual-path contract and its card are listed (no torch/timm needed to read them).
+            models = {{m["model_id"]: m for m in c.get("/api/models").json()}}
+            dual = models["tcga_v4_dual"]
+            assert dual["status"] == "available" and dual["fusion"] == "concat_channel_attention", dual
+            assert dual["deployed"] is True and dual["variant"] == "V4" and dual["refit_note"], dual
+            # A seeded 1.1.0-shaped result is read back with its per-part fields.
+            result = json.loads({payload!r})
+            result["slide_id"] = sid
+            directory = Path(r"{tmp_path / 'p'}") / sid / "inference" / result["inference_id"]
+            directory.mkdir(parents=True)
+            (directory / "result.json").write_text(json.dumps(result))
+            got = c.get("/api/inference/" + result["inference_id"]).json()
+            assert got["status"] == "completed" and len(got["feature_ids"]) == 2, got
+            assert got["result"]["model_fusion"] == "concat_channel_attention", got
+            # Multi-encoder extraction (D-34): any 2xx/4xx answer is fine, the point is the import set.
+            roi = {{"x": 0, "y": 0, "width": 1024, "height": 1024}}
+            saved = c.post(f"/api/slides/{{sid}}/patches/extract", json={{
+                "extraction": {{"resolution_mode": "native_level", "native_level": 0}}, "roi": roi}})
+            assert saved.status_code == 200, saved.text
+            posted = c.post(f"/api/slides/{{sid}}/features/extract", json={{
+                "extraction_id": saved.json()["extraction_id"],
+                "encoder_ids": ["resnet50_trunc_imagenet", "swin_tiny_in22k_imagenet"]}})
+            assert posted.status_code < 500, posted.text
+        assert "torch" not in sys.modules, "torch was imported by the API process"
+        assert "torchvision" not in sys.modules, "torchvision was imported by the API process"
+        assert "timm" not in sys.modules, "timm was imported by the API process"
+        assert "safetensors.torch" not in sys.modules, "safetensors.torch was imported by the API process"
+        assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
+        assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
+        print("OK")
+    """)
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          cwd=Path(__file__).resolve().parents[1], timeout=120)
+    assert proc.returncode == 0 and "OK" in proc.stdout, proc.stderr[-2000:]
