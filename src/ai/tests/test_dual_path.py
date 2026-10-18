@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -13,7 +14,7 @@ from wsi_ai.models.abmil import ABMIL, ABMILConfig
 from wsi_ai.models.checkpoint import CheckpointError
 from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig, count_parameters
 from wsi_ai.models.factory import build_model
-from wsi_ai.training.trainer import TrainingConfig, train_mil
+from wsi_ai.training.trainer import TrainingConfig, bag_loss, evaluate_bags, train_mil
 
 TINY = {
     "in_dim": 32, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8,
@@ -265,7 +266,7 @@ BRANCH_DIM = 16
 N_TRAIN, N_VAL = 80, 40
 TIME_BUDGET_S = 20.0
 CLASS_NAMES = ["neg", "pos"]
-EPOCHS = 30
+EPOCHS = 16
 LEARNING_RATE = 5e-3
 
 
@@ -332,21 +333,107 @@ def _train_cfg() -> TrainingConfig:
     )
 
 
-def _fit(model_cfg: dict, train_ds, val_ds):
+@contextlib.contextmanager
+def _within_budget():
+    """Each learning-behaviour test asserts its own wall time (T-09-10)."""
     start = time.perf_counter()
-    result = train_mil(model_cfg, train_ds, val_ds, _train_cfg(), CLASS_NAMES, log=lambda _: None,
-                       architecture="dual_path_abmil")
+    yield
     elapsed = time.perf_counter() - start
-    return result, elapsed
+    assert elapsed <= TIME_BUDGET_S, f"test took {elapsed:.1f} s > {TIME_BUDGET_S:.0f} s"
+
+
+def _fit(model_cfg: dict, bags: np.ndarray, labels: np.ndarray, val_bags: np.ndarray, val_labels: np.ndarray, *,
+         columns: slice | None = None):
+    return train_mil(
+        model_cfg,
+        InMemoryBagDataset(bags, labels, columns=columns),
+        InMemoryBagDataset(val_bags, val_labels, columns=columns),
+        _train_cfg(), CLASS_NAMES, log=lambda _: None, architecture="dual_path_abmil",
+    )
+
+
+def _accuracy(model: torch.nn.Module, bags: np.ndarray, labels: np.ndarray) -> float:
+    metrics, _, _ = evaluate_bags(model, InMemoryBagDataset(bags, labels), torch.device("cpu"), CLASS_NAMES)
+    return float(metrics["accuracy"])
+
+
+def _fixture(seed: int, **kw) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    train_bags, train_y = make_branch_signal_bags(np.random.default_rng(seed), N_TRAIN, **kw)
+    val_bags, val_y = make_branch_signal_bags(np.random.default_rng(seed + 1), N_VAL, **kw)
+    return train_bags, train_y, val_bags, val_y
+
+
+def _permute_branch(bags: np.ndarray, branch: int, perm: np.ndarray) -> np.ndarray:
+    """Give every bag the branch block of bag ``perm[i]``; the other branch stays in place."""
+    block = slice(branch * BRANCH_DIM, (branch + 1) * BRANCH_DIM)
+    out = bags.copy()
+    out[:, :, block] = bags[perm][:, :, block]
+    return out
 
 
 def test_v4_learns_branch_two_signal_tracer():
     """Tracer: one seeded V4 run through the shared trainer learns a signal that exists only in branch 2."""
-    train_bags, train_y = make_branch_signal_bags(np.random.default_rng(11), N_TRAIN)
-    val_bags, val_y = make_branch_signal_bags(np.random.default_rng(12), N_VAL)
-    result, elapsed = _fit(
-        _dual_cfg(), InMemoryBagDataset(train_bags, train_y), InMemoryBagDataset(val_bags, val_y),
-    )
-    assert result.model.architecture == "dual_path_abmil"
-    assert result.val_metrics["accuracy"] >= 0.9
-    assert elapsed <= TIME_BUDGET_S
+    with _within_budget():
+        train_bags, train_y, val_bags, val_y = _fixture(11)
+        result = _fit(_dual_cfg(), train_bags, train_y, val_bags, val_y)
+        assert result.model.architecture == "dual_path_abmil"
+        assert result.val_metrics["accuracy"] >= 0.9
+
+
+def test_signal_only_in_branch_two_is_learned():
+    """FUS-01 / SC1: the decision follows the branch that carries the signal (V4, V3), not the noise branch (V1)."""
+    with _within_budget():
+        train_bags, train_y, val_bags, val_y = _fixture(11)
+        v4 = _fit(_dual_cfg(), train_bags, train_y, val_bags, val_y)
+        v3 = _fit(_dual_cfg(fusion="concat"), train_bags, train_y, val_bags, val_y)
+        # V1 sees branch 1 (columns 0-15) only, which is pure noise.
+        v1 = _fit(_dual_cfg(fusion="concat", dims=(BRANCH_DIM,)), train_bags, train_y, val_bags, val_y,
+                  columns=slice(0, BRANCH_DIM))
+        assert v4.val_metrics["accuracy"] >= 0.9
+        assert v3.val_metrics["accuracy"] >= 0.9
+        assert v1.val_metrics["accuracy"] <= 0.7
+
+        perm = np.random.default_rng(99).permutation(N_VAL)
+        assert not np.array_equal(perm, np.arange(N_VAL))
+        assert _accuracy(v4.model, _permute_branch(val_bags, 1, perm), val_y) <= 0.7  # signal branch scrambled
+        assert _accuracy(v4.model, _permute_branch(val_bags, 0, perm), val_y) >= 0.85  # noise branch scrambled
+
+
+def test_constant_shift_signal_is_invisible_under_layernorm():
+    """Pins RESEARCH Pitfall 1: LN_b removes a shift added to all 16 dims; input_norm 'none' is the control."""
+    with _within_budget():
+        train_bags, train_y, val_bags, val_y = _fixture(21, shift_dims=tuple(range(BRANCH_DIM)))
+        with_ln = _fit(_dual_cfg(input_norm="layernorm"), train_bags, train_y, val_bags, val_y)
+        without_ln = _fit(_dual_cfg(input_norm="none"), train_bags, train_y, val_bags, val_y)
+        assert with_ln.val_metrics["accuracy"] <= 0.7
+        assert without_ln.val_metrics["accuracy"] >= 0.9  # positive control: the fixture is learnable
+
+
+def test_gradients_reach_both_branches():
+    with _within_budget():
+        torch.manual_seed(0)
+        model = build_model("dual_path_abmil", _dual_cfg()).train()
+        train_bags, train_y, _, _ = _fixture(31)
+        positive = int(np.flatnonzero(train_y == 1)[0])
+        bag = torch.from_numpy(train_bags[positive])
+        loss = bag_loss(model(bag).logits, 1, None)
+        model.zero_grad(set_to_none=True)
+        loss.backward()
+        for index in (0, 1):
+            grad = model.instance_encoder.aligners[index].proj.weight.grad
+            assert grad is not None and bool((grad != 0).any()), f"no gradient on aligners.{index}.proj.weight"
+
+
+def test_eval_deterministic():
+    with _within_budget():
+        torch.manual_seed(0)
+        model = build_model("dual_path_abmil", _dual_cfg()).eval()
+        train_bags, _, _, _ = _fixture(41)
+        bag = torch.from_numpy(train_bags[1])
+        with torch.no_grad():
+            first = model(bag, return_contributions=True, return_instance_stats=True)
+            second = model(bag, return_contributions=True, return_instance_stats=True)
+        assert torch.equal(first.logits, second.logits)
+        assert torch.equal(first.attention, second.attention)
+        assert torch.equal(first.class_contribution, second.class_contribution)
+        assert torch.equal(first.instance_stats["channel_gate_mean"], second.instance_stats["channel_gate_mean"])
