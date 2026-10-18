@@ -33,6 +33,7 @@ bs4/lxml are imported lazily inside the functions that need them.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import subprocess
@@ -41,15 +42,16 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import httpx
 
 from wsi_ai.knowledge import _jats
 from wsi_ai.knowledge._fsio import atomic_write_bytes, ensure_within
 from wsi_ai.knowledge.canonical import canonical_json_line, sha256_hex
-from wsi_ai.knowledge.errors import ConfigError, FetchError
-from wsi_ai.knowledge.registry import SourceEntry
+from wsi_ai.knowledge.errors import ConfigError, FetchError, KnowledgeError
+from wsi_ai.knowledge.registry import Registry, SourceEntry
+from wsi_ai.knowledge.settings import KnowledgeSettings
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,9 @@ GLOSSARY_BASE = "https://webapis.cancer.gov/glossary/v1"
 GLOSSARY_BACKOFF_S = (1.0, 2.0, 4.0, 8.0, 16.0)
 EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 TOOL_VERSION = "fetch-1.0.0"
+
+#: Schema marker of the staged NCI glossary bundle.
+GLOSSARY_SCHEMA = "nci-glossary-bundle/1.0"
 
 #: Minimum seconds between two requests on one channel (D-18 rate limits).
 _SPACING_S = {"http": 1.0, "efetch": 0.34, "api": 0.5}
@@ -87,6 +92,23 @@ _PROFILE_MARKERS = {
 }
 
 _PMCID_RE = re.compile(r"PMC\d+", re.IGNORECASE)
+
+#: Request parameters that carry the operator's NCBI credentials; stripped from
+#: every recorded URL so they never reach ``fetch.json``.
+_CREDENTIAL_PARAMS = frozenset({"tool", "email", "api_key"})
+
+
+def _scrub_credentials(final_url: str) -> str:
+    """*final_url* without the NCBI credential parameters (request-only values)."""
+    parts = urlsplit(final_url)
+    if not parts.query:
+        return final_url
+    kept = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in _CREDENTIAL_PARAMS
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
 
 
 class StagedFetch(NamedTuple):
@@ -358,7 +380,7 @@ class Fetcher:
             "source_id": entry.source_id,
             "method": method,
             "url": url,
-            "final_url": final_url,
+            "final_url": _scrub_credentials(final_url),
             "http_status": status,
             "headers": {
                 "etag": headers.get("etag"),
@@ -452,3 +474,137 @@ class Fetcher:
             headers=fetched.headers,
             file_name=f"PMC{digits}.xml",
         )
+
+    # -- glossary api
+
+    def _glossary_json(self, fetched: _Fetched, what: str) -> Any:
+        try:
+            return json.loads(fetched.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise FetchError(
+                f"glossary {what} is not JSON", reason="http_status"
+            ) from None
+
+    def fetch_glossary(self, entry: SourceEntry) -> StagedFetch:
+        """Fetch one ``api`` entry (NCI glossary terms) as a canonical bundle.
+
+        Each ``api.terms`` item is searched with ``matchType=Begins``, picked by
+        exact name and fetched by id; the bundle keeps ``definition.text`` only
+        and sorts by ``term_id``.  No exact match raises
+        ``FetchError("http_status")`` with detail ``term_not_found:<term>``.
+        """
+        api = entry.api
+        if api is None or not api.terms:
+            raise ConfigError("entry has no glossary terms", reason="invalid_value")
+        terms: list[dict[str, str]] = []
+        search_url: str | None = None
+        final_url = ""
+        status = 0
+        headers: httpx.Headers = httpx.Headers()
+        for item in api.terms:
+            search = (
+                f"{GLOSSARY_BASE}/Terms/search/{api.dictionary}/{api.audience}/"
+                f"{api.language}/{quote(item.term)}?matchType=Begins&size=10"
+            )
+            found = self._get("api", search, backoff=GLOSSARY_BACKOFF_S, tries=5)
+            if search_url is None:
+                search_url = search
+            self._check_final_host(entry, found.url)
+            payload = self._glossary_json(found, "search response")
+            results = payload.get("results", payload) if isinstance(payload, dict) else payload
+            if not isinstance(results, list):
+                raise FetchError("glossary search is not a list", reason="http_status")
+            pick = next((r for r in results if r.get("termName") == item.term), None)
+            if pick is None:
+                raise FetchError(
+                    "glossary term not found", reason="http_status",
+                    detail=f"term_not_found:{item.term}",
+                )
+            detail_url = (
+                f"{GLOSSARY_BASE}/Terms/{api.dictionary}/{api.audience}/"
+                f"{api.language}/{quote(str(pick.get('termId')))}"
+            )
+            detail = self._get("api", detail_url, backoff=GLOSSARY_BACKOFF_S, tries=5)
+            self._check_final_host(entry, detail.url)
+            record = self._glossary_json(detail, "term response")
+            if not isinstance(record, dict):
+                raise FetchError("glossary term is not an object", reason="http_status")
+            definition = record.get("definition", {})
+            terms.append(
+                {
+                    "term_id": str(pick.get("termId")),
+                    "term_name": str(pick.get("termName")),
+                    "definition_text": str(definition.get("text", "")),
+                    "api_url": detail.url,
+                }
+            )
+            final_url = detail.url
+            status = detail.status
+            headers = detail.headers
+        terms.sort(key=lambda term: term["term_id"])
+        bundle = {
+            "schema": GLOSSARY_SCHEMA,
+            "dictionary": api.dictionary,
+            "audience": api.audience,
+            "language": api.language,
+            "terms": terms,
+        }
+        assert search_url is not None  # api.terms is non-empty, so the loop ran
+        return self.stage(
+            entry,
+            "api",
+            canonical_json_line(bundle),
+            url=search_url,
+            final_url=final_url,
+            status=status,
+            headers=headers,
+            file_name="terms.json",
+        )
+
+    # -- dispatch
+
+    def fetch_source(self, entry: SourceEntry) -> StagedFetch:
+        """Fetch one entry by its acquisition; manual/repo entries are refused."""
+        if entry.acquisition == "http":
+            return self.fetch_http(entry)
+        if entry.acquisition == "efetch":
+            return self.fetch_efetch(entry)
+        if entry.acquisition == "api":
+            return self.fetch_glossary(entry)
+        raise ConfigError(
+            "entry is not automatically fetchable",
+            reason="invalid_value",
+            detail="not_auto_fetchable",
+        )
+
+
+#: Acquisitions :func:`fetch_all_auto` stages; manual and repo need a curator.
+_AUTO_ACQUISITIONS = ("http", "efetch", "api")
+
+
+def fetch_all_auto(
+    registry: Registry, *, fetcher: Fetcher | None = None
+) -> list[FetchOutcome]:
+    """Stage every non-excluded ``http``/``efetch``/``api`` entry of *registry*.
+
+    One outcome per staged source; a failure is recorded on its row (error code
+    and reason) without stopping the others.  Without *fetcher* the settings
+    come from the environment.
+    """
+    own = fetcher if fetcher is not None else Fetcher(KnowledgeSettings.from_env())
+    outcomes: list[FetchOutcome] = []
+    for entry in registry.entries:
+        if entry.status == "excluded" or entry.acquisition not in _AUTO_ACQUISITIONS:
+            continue
+        try:
+            staged = own.fetch_source(entry)
+        except KnowledgeError as exc:
+            outcomes.append(
+                FetchOutcome(entry.source_id, False, None, exc.error_code, exc.reason)
+            )
+        except Exception:  # noqa: BLE001 - one bad source never stops the batch
+            logger.error("fetch failed: source error", exc_info=True)
+            outcomes.append(FetchOutcome(entry.source_id, False, None, "internal_error", None))
+        else:
+            outcomes.append(FetchOutcome(entry.source_id, True, staged, None, None))
+    return outcomes

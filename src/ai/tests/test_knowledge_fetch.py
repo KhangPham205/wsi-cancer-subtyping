@@ -19,7 +19,18 @@ from wsi_ai.knowledge import _jats
 from wsi_ai.knowledge import fetch as fetch_mod
 from wsi_ai.knowledge.errors import ConfigError, FetchError
 from wsi_ai.knowledge.fetch import EFETCH_URL, USER_AGENT, Fetcher, ensure_gitignored
-from wsi_ai.knowledge.registry import HtmlOptions, Identifiers, Licence, SourceEntry
+from wsi_ai.knowledge.registry import (
+    ApiOptions,
+    ApiTerm,
+    Exclusion,
+    HtmlOptions,
+    Identifiers,
+    Licence,
+    LockFile,
+    Registry,
+    RegistryFile,
+    SourceEntry,
+)
 from wsi_ai.knowledge.settings import KnowledgeSettings
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "knowledge" / "recorded"
@@ -464,3 +475,266 @@ def test_missing_marker_refused(tmp_path) -> None:
     with pytest.raises(FetchError) as excinfo:
         _fetcher(settings, handler).fetch_http(_entry(html=HtmlOptions(profile="cancer_gov")))
     assert excinfo.value.reason == "unexpected_content"
+
+
+# ------------------------------------------------------------------ Task 3: glossary api
+
+
+def _api_entry(**overrides) -> SourceEntry:
+    kwargs: dict = {
+        "source_id": "gloss_example",
+        "status": "active",
+        "url": "https://webapis.cancer.gov/glossary/v1/Terms/search/Cancer.gov/Patient/English/Adenocarcinoma?matchType=Begins&size=10",
+        "format": "json_api",
+        "acquisition": "api",
+        "api": ApiOptions(
+            base_url="https://webapis.cancer.gov/glossary/v1",
+            dictionary="Cancer.gov",
+            audience="Patient",
+            language="English",
+            terms=(ApiTerm(term="Adenocarcinoma", topic="terminology"),),
+        ),
+        "licence": Licence(id="LicenseRef-NCI-free-of-copyright"),
+    }
+    kwargs.update(overrides)
+    return SourceEntry(**kwargs)
+
+
+def _glossary_handler(
+    requests: list[httpx.Request], *, fail_searches: int = 0
+) -> Callable[[httpx.Request], httpx.Response]:
+    search_body = (FIXTURES / "glossary_search.json").read_bytes()
+    results = json.loads(search_body)["results"]
+    attempts = itertools.count()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        path = request.url.path
+        if "/Terms/search/" in path:
+            if next(attempts) < fail_searches:
+                return httpx.Response(429, content=b"slow down")
+            return httpx.Response(
+                200, headers={"content-type": "application/json"}, content=search_body
+            )
+        if "/Terms/" in path:
+            term_id = path.rsplit("/", 1)[-1]
+            pick = next(r for r in results if str(r["termId"]) == term_id)
+            detail = {
+                "termId": pick["termId"],
+                "termName": pick["termName"],
+                "definition": {
+                    "html": "<p>rich text dropped.</p>",
+                    "text": f"SYNTHETIC TEST TEXT — definition of {pick['termName']}.",
+                },
+                "pronunciation": {"key": "k", "audio": "https://example.invalid/a.mp3"},
+                "media": [{"url": "https://example.invalid/m.jpg"}],
+            }
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(detail).encode("utf-8"),
+            )
+        raise AssertionError(f"unexpected glossary path: {path}")  # pragma: no cover
+
+    return handler
+
+
+def _two_term_entry() -> SourceEntry:
+    return _api_entry(
+        api=ApiOptions(
+            base_url="https://webapis.cancer.gov/glossary/v1",
+            dictionary="Cancer.gov",
+            audience="Patient",
+            language="English",
+            terms=(
+                ApiTerm(term="Adenocarcinoma", term_id=10, topic="terminology"),
+                ApiTerm(term="Adenocarcinoma in situ", term_id=2, topic="terminology"),
+            ),
+        )
+    )
+
+
+def test_glossary_api_backoff_and_bundle_sorted(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+    clock = itertools.count(0.0, 10.0).__next__
+    fetcher = _fetcher(
+        settings, _glossary_handler(requests, fail_searches=2), sleeps=sleeps, clock=clock
+    )
+    staged = fetcher.fetch_glossary(_two_term_entry())
+    assert sleeps == [1.0, 2.0]
+    assert staged.file_name == "terms.json"
+    bundle = json.loads((staged.staging_dir / "terms.json").read_bytes())
+    assert bundle["schema"] == "nci-glossary-bundle/1.0"
+    assert bundle["dictionary"] == "Cancer.gov"
+    assert [term["term_id"] for term in bundle["terms"]] == ["10", "2"]
+    assert bundle["terms"][0] == {
+        "term_id": "10",
+        "term_name": "Adenocarcinoma",
+        "definition_text": "SYNTHETIC TEST TEXT — definition of Adenocarcinoma.",
+        "api_url": "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/English/10",
+    }
+    assert set(bundle["terms"][1]) == {"term_id", "term_name", "definition_text", "api_url"}
+    raw = (staged.staging_dir / "terms.json").read_bytes()
+    assert raw.endswith(b"\n") and json.loads(raw) == bundle
+    assert staged.fetch_json["method"] == "api"
+
+
+def test_glossary_exact_name_pick(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    _fetcher(settings, _glossary_handler(requests)).fetch_glossary(_api_entry())
+    detail_urls = [str(r.url) for r in requests if "/Terms/search/" not in r.url.path]
+    assert detail_urls == [
+        "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/English/10"
+    ]
+
+
+def test_glossary_no_exact_match_rejected(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    entry = _api_entry(
+        api=ApiOptions(
+            base_url="https://webapis.cancer.gov/glossary/v1",
+            dictionary="Cancer.gov",
+            audience="Patient",
+            language="English",
+            terms=(ApiTerm(term="Missing term", topic="terminology"),),
+        )
+    )
+    with pytest.raises(FetchError) as excinfo:
+        _fetcher(settings, _glossary_handler(requests)).fetch_glossary(entry)
+    assert excinfo.value.reason == "http_status"
+    assert excinfo.value.detail == "term_not_found:Missing term"
+
+
+def test_glossary_rate_spacing(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+    _fetcher(settings, _glossary_handler(requests), sleeps=sleeps).fetch_glossary(
+        _api_entry()
+    )
+    assert sleeps == [0.5]
+    assert len(requests) == 2
+
+
+def test_ncbi_email_never_persisted(tmp_path, caplog) -> None:
+    tool, email, key = "kb-test-tool", "curator@example.test", "secret-key-123"
+    settings = _settings(tmp_path, ncbi_tool=tool, ncbi_email=email, ncbi_api_key=key)
+    requests: list[httpx.Request] = []
+    with caplog.at_level("INFO", logger="wsi_ai.knowledge.fetch"):
+        staged = _fetcher(
+            settings, _efetch_handler(_efetch_fixture("efetch_ali_only.xml"), requests)
+        ).fetch_efetch(_efetch_entry())
+    params = requests[0].url.params
+    assert params["tool"] == tool and params["email"] == email and params["api_key"] == key
+    record_text = (staged.staging_dir / "fetch.json").read_text(encoding="utf-8")
+    assert tool not in record_text and email not in record_text and key not in record_text
+    assert tool not in staged.fetch_json["url"]
+    assert all(
+        tool not in p.name and email not in p.name and key not in p.name
+        for p in staged.staging_dir.iterdir()
+    )
+    assert "pmc_example" in str(staged.staging_dir)
+    assert tool not in caplog.text and email not in caplog.text and key not in caplog.text
+
+
+def test_fetch_source_dispatch_and_skip_manual(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    page_requests: list[httpx.Request] = []
+
+    def page_handler(request: httpx.Request) -> httpx.Response:
+        page_requests.append(request)
+        return httpx.Response(
+            200, headers={"content-type": "text/html"}, content=_page()
+        )
+
+    assert (
+        _fetcher(settings, page_handler)
+        .fetch_source(_entry())
+        .fetch_json["method"]
+        == "http"
+    )
+
+    efetch_requests: list[httpx.Request] = []
+    assert (
+        _fetcher(settings, _efetch_handler(_efetch_fixture("efetch_ali_only.xml"), efetch_requests))
+        .fetch_source(_efetch_entry())
+        .fetch_json["method"]
+        == "efetch"
+    )
+
+    api_requests: list[httpx.Request] = []
+    assert (
+        _fetcher(settings, _glossary_handler(api_requests))
+        .fetch_source(_api_entry())
+        .fetch_json["method"]
+        == "api"
+    )
+
+    noop: Callable[[httpx.Request], httpx.Response] = lambda request: httpx.Response(200)
+    for acquisition in ("manual", "repo"):
+        with pytest.raises(ConfigError) as excinfo:
+            _fetcher(settings, noop).fetch_source(_entry(acquisition=acquisition))
+        assert excinfo.value.reason == "invalid_value"
+        assert excinfo.value.detail == "not_auto_fetchable"
+
+
+def test_fetch_all_auto_selects_auto_sources(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host or "")
+        if request.url.host == "eutils.ncbi.nlm.nih.gov":
+            return httpx.Response(503, content=b"down")
+        if request.url.host == "www.cancer.gov":
+            return httpx.Response(
+                200, headers={"content-type": "text/html"}, content=_page()
+            )
+        return _glossary_handler([])(request)
+
+    fetcher = Fetcher(
+        settings,
+        transport=httpx.MockTransport(handler),
+        sleep=lambda s: None,
+        clock=itertools.count(0.0, 10.0).__next__,
+        now=lambda: NOW,
+    )
+    registry = Registry(
+        knowledge_dir=tmp_path / "knowledge",
+        file=RegistryFile(
+            schema_version="sources/1.0",
+            corpus_id="test_corpus",
+            corpus_version="2026.10.0",
+            labels=("lung",),
+            sources=(),
+        ),
+        lock=LockFile(),
+        entries=(
+            _entry(source_id="http_ok"),
+            _efetch_entry(source_id="efetch_down"),
+            _api_entry(source_id="api_ok"),
+            _entry(source_id="manual_one", acquisition="manual", url=None),
+            _entry(
+                source_id="excluded_one",
+                status="excluded",
+                exclusion=Exclusion(
+                    reason="off topic for this test",
+                    evidence_url="https://example.org/evidence",
+                    checked_at="2026-10-18",
+                ),
+            ),
+        ),
+    )
+    outcomes = fetch_mod.fetch_all_auto(registry, fetcher=fetcher)
+    by_id = {outcome.source_id: outcome for outcome in outcomes}
+    assert sorted(by_id) == ["api_ok", "efetch_down", "http_ok"]
+    assert by_id["http_ok"].ok and by_id["http_ok"].staged is not None
+    assert by_id["api_ok"].ok and by_id["api_ok"].staged is not None
+    assert by_id["efetch_down"].ok is False
+    assert by_id["efetch_down"].staged is None
+    assert by_id["efetch_down"].error_code == "fetch_failed"
+    assert by_id["efetch_down"].reason == "http_status"
