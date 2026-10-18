@@ -177,3 +177,7 @@ None. No external service configuration is required.
 ---
 *Phase: 11-knowledge-base-corpus-kg*
 *Completed: 2026-10-18*
+
+## Self-Check: PASSED
+
+All 8 created files exist. Commits 7765980, 7924848, 2a4acad, 6eb8ae3, 4dadc43 and c116c54 are ancestors of HEAD. `check evaluation-scope --plan 11-02 --commits-only` resolves with ≥ 1 commit.

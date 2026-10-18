@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-01-PLAN.md
-last_updated: "2026-10-18T07:08:56.632Z"
+stopped_at: Completed 11-02-PLAN.md
+last_updated: "2026-10-18T11:43:44.174Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 17875867703282b966fba4c4ea101c0230067743
+state_head: d3d7cacfe093740a723e4e5b8fa1f44534d297aa
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 44
+  completed_plans: 45
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 2 of 32
+Plan: 3 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -100,6 +100,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 06 P21 | 8h 55m wall (about 25 min executor work) | 3 tasks | 1 files |
 | Phase 06 P22 | 42 min | 3 tasks | 5 files |
 | Phase 11 P01 | 4 min | 1 tasks | 1 files |
+| Phase 11 P02 | 4h 33m (incl. interruption) | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -185,6 +186,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: Q2=q2-evs: ncit_version = EVS-returned version at 11-30 curation; kg.py checks format only
 - [Phase 11]: Q4=q4-unexpected: FetchError('unexpected_content'), exit 4, for bot/challenge pages
 - [Phase 11]: KGS=kgs-no-padding: <80 quote-backed edges reported as shortfall, never padded; KG-02 stays Partial
+- [Phase 11]: 11-02: canonical_json_bytes has no trailing newline (unlike Phase 6); files/JSONL use canonical_json_line
+- [Phase 11]: 11-02: alias_keys raises on a language other than en/vi so the stripped VI key cannot be dropped silently
+- [Phase 11]: 11-02: golden chunk ids pinned (chk_e608bb916ffa795d); invisible/bidi characters in source are written as \u escapes
 
 ### Pending Todos
 
@@ -223,9 +227,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-01-PLAN.md
+**Stopped at:** Completed 11-02-PLAN.md
 
-Last session: 2026-10-18T07:08:56.474Z
+Last session: 2026-10-18T11:43:43.953Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
