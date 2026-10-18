@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-10-18T11:58:51.222Z"
+stopped_at: Completed 11-06-PLAN.md
+last_updated: "2026-10-18T12:11:43.370Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: dec3f7144711e4f0037cf927707e2be5a262e953
+state_head: 27e3f6218669d9a089f96edcd496694958d54a83
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 46
+  completed_plans: 47
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 4 of 32
+Plan: 5 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -102,6 +102,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P01 | 4 min | 1 tasks | 1 files |
 | Phase 11 P02 | 4h 33m (incl. interruption) | 3 tasks | 9 files |
 | Phase 11 P03 | 13 min | 3 tasks | 14 files |
+| Phase 11 P06 | 10 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -193,6 +194,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: Knowledge CLIs: GpuBusyError -> code gpu_busy, exit 4 (11-01 Q3); FetchError unexpected_content (Q4); AGENTS.md documents per-family exit tables
 - [Phase 11]: KnowledgeSettings passes DEFAULT_OLLAMA_HOST explicitly so from_env(mapping) never reads os.environ for the host
 - [Phase 11]: _fsio.ensure_within refuses relative targets and any '..' below the root (stricter than cohort_io)
+- [Phase 11]: 11-06: scan_dosage tries all dose patterns before the drug-list rule; DRUG_LEXICON has 45 names (nab-paclitaxel one hit); D-24 whitelist kept case-sensitive
 
 ### Pending Todos
 
@@ -231,9 +233,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-03-PLAN.md
+**Stopped at:** Completed 11-06-PLAN.md
 
-Last session: 2026-10-18T11:58:50.909Z
+Last session: 2026-10-18T12:11:43.055Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
