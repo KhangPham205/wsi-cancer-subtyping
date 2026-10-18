@@ -41,7 +41,9 @@ from wsi_ai.runtime.paths import assert_run_dir_allowed, experiments_runs_dir, r
 
 BENCHMARK_SCHEMA = "phase8_multi_encoder_benchmark/1.0"
 IDS_SIDECAR_SCHEMA = "phase8-benchmark-ids/1.0"
-SLIDE_ROLES = ("cmu1", "tcga_40x_bench_a")
+#: ``adhoc_slide``: a ``--multi`` run of any slide other than the pinned CMU-1 reference (never REAL-VERIFIED).
+ADHOC_ROLE = "adhoc_slide"
+SLIDE_ROLES = ("cmu1", ADHOC_ROLE, "tcga_40x_bench_a")
 J2K_ROLE = "tcga_j2k_bench_b"
 SIDECAR_DIRNAME = "phase8_benchmarks"
 
@@ -176,7 +178,7 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
 
 def _sidecar_roles(slide_role: str, sidecars: Mapping[str, Mapping]) -> list[str]:
     roles = list(sidecars)
-    allowed = [slide_role] if slide_role == "cmu1" else [slide_role, J2K_ROLE]
+    allowed = [slide_role, J2K_ROLE] if slide_role == "tcga_40x_bench_a" else [slide_role]
     if roles != allowed[: len(roles)] or not roles or roles[0] != slide_role:
         raise BenchmarkArtifactError(
             "invalid_payload",

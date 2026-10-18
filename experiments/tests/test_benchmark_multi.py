@@ -81,14 +81,22 @@ def _load_script(name: str = "benchmark_feature_extraction_multi_under_test"):
     return module
 
 
-def tiny_loader(shared):
-    """A ``load_encoder`` replacement: a tiny torch-backend encoder under the requested catalogue id."""
+def tiny_loader(shared, *, catalogue_pins: bool = False):
+    """A ``load_encoder`` replacement: a tiny torch-backend encoder under the requested catalogue id.
+
+    ``catalogue_pins`` gives each encoder a weights sha256 that starts with its catalogue pin (the "real weights" look).
+    """
     loaded: list[str] = []
 
     def load(config, device="auto"):
         loaded.append(config.encoder_id)
+        extra = {}
+        if catalogue_pins:
+            from wsi_ai.features.encoder_specs import get_encoder_spec
+
+            extra["weights_sha256"] = get_encoder_spec(config.encoder_id).weights_sha256_prefix + "ff"
         return shared.make_tiny_encoder(
-            "cpu", DIMS[config.encoder_id], encoder_id=config.encoder_id, resize_to=64, resize_backend="torch",
+            "cpu", DIMS[config.encoder_id], encoder_id=config.encoder_id, resize_to=64, resize_backend="torch", **extra,
         )
 
     load.loaded = loaded
@@ -101,9 +109,11 @@ def world(tmp_path, monkeypatch):
     shared = _shared_conftest()
     data = tmp_path / "raw"
     data.mkdir()
-    slide = shared.make_textured_tiff(data / "bench_sample.tif")
-    manifest = shared.build_manifest(slide, data, tmp_path / "manifests")
+    # a synthetic stand-in at the pinned CMU-1 location of the raw root: the benchmark recognises it by its slide id
+    monkeypatch.setenv("WSI_DATA_DIR", str(data))
     bench = _load_script()
+    slide = shared.make_textured_tiff(data / bench.CMU1_RELATIVE_PATH)
+    manifest = shared.build_manifest(slide, data, tmp_path / "manifests")
     loader = tiny_loader(shared)
     monkeypatch.setattr(bench, "load_encoder", loader)
     return SimpleNamespace(
@@ -159,7 +169,7 @@ def test_benchmark_committed_json_role_labels_and_sidecar_ref(world, capsys, mon
     assert not re.search(r"(slide|ext|feat|inf|job|pat)_[0-9a-f]{16}", text)
     assert "TCGA-" not in text and ".svs" not in text and ".tif" not in text
     assert not re.search(r"(?<![\w.])/[\w.\-]+/[\w.\-]", text)  # no absolute path shape
-    assert str(world.tmp) not in text and "bench_sample" not in text and "data/" not in text
+    assert str(world.tmp) not in text and "CMU-1" not in text and "data/" not in text
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text)  # no UUID
     assert "patient_key" not in text
     assert committed["inputs"][0] == artifact_ref("phase8_bench_ids_cmu1", hashlib.sha256(sidecar_bytes).hexdigest())
@@ -179,7 +189,7 @@ def test_benchmark_committed_json_role_labels_and_sidecar_ref(world, capsys, mon
     summary = json.loads(out.strip().splitlines()[-1])
     assert summary["slide_id"] == world.manifest.slide_id
     assert summary["resolved_paths"]["output"] == str(world.output.resolve())
-    assert "bench_sample" not in out and "bench_sample" not in err
+    assert "CMU-1" not in out and "CMU-1" not in err
 
     # an id injected into the committed payload makes the writer exit 3 and write neither file
     world.output.unlink()
@@ -356,11 +366,85 @@ def test_benchmark_honesty_level_needs_catalogue_pins_and_available_weights(worl
     pins = {eid: get_encoder_spec(eid).weights_sha256_prefix for eid in CATALOGUE}
     real = [encoder(eid, pins[eid] + "ff") for eid in CATALOGUE]  # sha256 starts with the catalogue pin
     monkeypatch.setattr(bench, "encoder_availability", lambda spec, weights_dir: {"available": True})
-    assert bench.honesty_level(real, world.tmp) == "REAL-VERIFIED"
+    on_real_cuda = {"slide_is_real": True, "device_is_cuda": True}
+    assert bench.honesty_level(real, world.tmp, **on_real_cuda) == "REAL-VERIFIED"
     synthetic = [encoder(RESNET, "synthetic-test-weights"), *real[1:]]  # one synthetic encoder taints the run
-    assert bench.honesty_level(synthetic, world.tmp) == "SYNTHETIC-TESTED"
+    assert bench.honesty_level(synthetic, world.tmp, **on_real_cuda) == "SYNTHETIC-TESTED"
+    # CR-01: real weights alone are not enough, the slide must be real and the device CUDA
+    assert bench.honesty_level(real, world.tmp, slide_is_real=False, device_is_cuda=True) == "SYNTHETIC-TESTED"
+    assert bench.honesty_level(real, world.tmp, slide_is_real=True, device_is_cuda=False) == "SYNTHETIC-TESTED"
     monkeypatch.setattr(bench, "encoder_availability", lambda spec, weights_dir: {"available": False})
-    assert bench.honesty_level(real, world.tmp) == "SYNTHETIC-TESTED"  # pin matches but the weights are not installed
+    assert bench.honesty_level(real, world.tmp, **on_real_cuda) == "SYNTHETIC-TESTED"  # pin matches, weights not installed
+
+
+def _adhoc_world(world):
+    """A second synthetic slide that is NOT the CMU-1 reference (other name in the raw root) with its manifest."""
+    slide = world.shared.make_textured_tiff(world.tmp / "raw" / "other_slide.tif", seed=1)
+    manifest = world.shared.build_manifest(slide, world.tmp / "raw", world.tmp / "manifests_adhoc")
+    manifest_dir = world.tmp / "manifests_adhoc" / manifest.slide_id / manifest.extraction_id
+    return slide, manifest, manifest_dir
+
+
+def _real_weights_look(world, monkeypatch):
+    """Encoders whose sha256 matches the catalogue pins, with the weights reported installed."""
+    loader = tiny_loader(world.shared, catalogue_pins=True)
+    monkeypatch.setattr(world.bench, "load_encoder", loader)
+    monkeypatch.setattr(world.bench, "encoder_availability", lambda spec, weights_dir: {"available": True})
+
+
+def test_benchmark_recognises_only_the_pinned_cmu1_reference(world, tmp_path, monkeypatch):
+    bench = world.bench
+    assert bench.is_cmu1_reference(world.slide)
+    other, _, _ = _adhoc_world(world)
+    assert not bench.is_cmu1_reference(other)
+    (tmp_path / "elsewhere").mkdir()
+    outside = world.shared.make_textured_tiff(tmp_path / "elsewhere" / bench.CMU1_RELATIVE_PATH)
+    assert not bench.is_cmu1_reference(outside)  # same file name, but not at the raw-root-relative CMU-1 location
+    monkeypatch.setenv("WSI_DATA_DIR", "relative/raw")  # a refused data root never makes a slide "real"
+    assert not bench.is_cmu1_reference(world.slide)
+
+
+def test_benchmark_real_weights_on_a_non_cmu1_slide_is_synthetic_and_not_written_to_benchmarks(world, capsys, monkeypatch):
+    """CR-01: an arbitrary slide with real-looking weights is never REAL-VERIFIED, role cmu1 or a committed-file write."""
+    _real_weights_look(world, monkeypatch)
+    other, _, other_manifest_dir = _adhoc_world(world)
+    committed = EXPERIMENTS / "benchmarks" / "phase8_multi_encoder_cmu1.json"
+    before = committed.read_bytes() if committed.exists() else None
+    adhoc_args = [("--slide", str(other)), ("--manifest", str(other_manifest_dir))]
+
+    # explicit scratch output: written, but labelled SYNTHETIC-TESTED with the ad hoc role (never cmu1)
+    args = multi_args(world)
+    for flag, value in adhoc_args:
+        args[args.index(flag) + 1] = value
+    code = world.bench.main(args)
+    captured = capsys.readouterr()
+    assert code == 0, captured.err[-2000:]
+    payload = json.loads(world.output.read_text(encoding="utf-8"))
+    assert payload["honesty_level"] == "SYNTHETIC-TESTED" and payload["slide_role"] == "adhoc_slide"
+    assert (world.tmp / "phase8_benchmarks" / "phase8_bench_ids_adhoc_slide.json").is_file()
+    assert not world.sidecar.exists()  # no cmu1 sidecar for a slide that is not CMU-1
+
+    # default --output (the committed CMU-1 evidence file) is refused before any measurement
+    default_args = [a for i, a in enumerate(args) if a != "--output" and args[i - 1] != "--output"]
+    code = world.bench.main(default_args)
+    err = capsys.readouterr().err
+    payload = last_error(err)
+    assert code == 2 and payload["error"] == "config" and payload["reason"] == "unrecognised_slide_output"
+    assert (committed.read_bytes() if committed.exists() else None) == before  # the committed file is untouched
+    # an explicit --output inside experiments/benchmarks is refused the same way
+    code = world.bench.main([*default_args, "--output", str(EXPERIMENTS / "benchmarks" / "adhoc_probe.json")])
+    assert code == 2 and last_error(capsys.readouterr().err)["reason"] == "unrecognised_slide_output"
+    assert not (EXPERIMENTS / "benchmarks" / "adhoc_probe.json").exists()
+
+
+def test_benchmark_real_weights_on_cpu_are_synthetic_even_for_the_cmu1_slide(world, capsys, monkeypatch):
+    """CR-01: ``--device cpu`` with pin-matching installed weights on the CMU-1 reference is SYNTHETIC-TESTED."""
+    _real_weights_look(world, monkeypatch)
+    code, _, err = run(world, capsys)
+    assert code == 0, err[-2000:]
+    payload = json.loads(world.output.read_text(encoding="utf-8"))
+    assert payload["slide_role"] == "cmu1" and payload["honesty_level"] == "SYNTHETIC-TESTED"
+    assert world.bench.load_encoder.loaded == list(CATALOGUE)  # the pin-matching encoders really were the ones loaded
 
 
 # --------------------------------------------------------------------------- task 3: guards, exit table, CWD-independent lock

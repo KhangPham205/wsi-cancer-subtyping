@@ -12,7 +12,9 @@ Two modes:
       latency only, the output is not a prediction)
 
 * **--multi** (Phase 8, 08 D-40/D-41): the read-once multi-encoder benchmark of one explicit slide
-  (the CMU-1 file or any ad hoc slide).  The slide is read once per pass and every requested encoder
+  (the CMU-1 file, or any ad hoc slide, which is
+  always labelled SYNTHETIC-TESTED, role ``adhoc_slide`` and needs an explicit ``--output`` outside
+  ``experiments/benchmarks``; so is any CPU run).  The slide is read once per pass and every requested encoder
   consumes the same raw uint8 batches through the production path (``extract_features_multi``).
   Measured: raw read throughput per worker count, each single encoder, the dual pair and the full set per
   batch size / worker count, a cold multi extraction plus its cache-hit time, precision parity (fp32 vs
@@ -109,6 +111,7 @@ from wsi_ai.features.feature_store import (
     find_feature_cache,
 )
 from wsi_ai.features.multi_encoder_benchmark import (
+    ADHOC_ROLE,
     BENCHMARK_SCHEMA,
     COMPRESSIONS,
     DUAL_ENCODERS,
@@ -147,7 +150,7 @@ from wsi_ai.runtime.paths import (
     resolved_paths_summary,
 )
 from wsi_ai.runtime.paths import processed_dir as default_processed_dir
-from wsi_ai.slide_identity import slide_file_version
+from wsi_ai.slide_identity import compute_slide_id, slide_file_version
 from wsi_ai.tasks.labels import LabelValidationError, load_labeled_dataset
 from wsi_ai.tasks.splits import CVSplitError, load_cv_split
 from wsi_ai.tasks.task_config import TaskConfigError, load_task_config
@@ -161,6 +164,9 @@ EXIT_MISSING_FEATURES = 6
 LEGACY_OUTPUT = repo_root() / "perf_results" / "phase3_feature_extraction.json"
 MULTI_DEFAULT_OUTPUT_NAME = "phase8_multi_encoder_cmu1.json"
 CMU1_ROLE = "cmu1"
+#: Path of the pinned CMU-1 reference slide relative to the raw data root; its ``compute_slide_id`` is the identity
+#: that makes a ``--multi`` slide the CMU-1 reference (the opaque id itself is never written into a committed file).
+CMU1_RELATIVE_PATH = "CMU-1.svs"
 TCGA_ROLE = "tcga_40x_bench_a"
 TCGA_DEFAULT_OUTPUT_NAME = "phase8_multi_encoder_tcga40x.json"
 #: The D-43 worker rule compares the dual config at these two worker counts (both are required in TCGA mode).
@@ -636,7 +642,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--cpu-subset", type=int, default=128)
     ap.add_argument("--output", type=Path, default=LEGACY_OUTPUT,
                     help="legacy: perf_results/phase3_feature_extraction.json; --multi: "
-                         "experiments/benchmarks/phase8_multi_encoder_cmu1.json; --auto-select: "
+                         "experiments/benchmarks/phase8_multi_encoder_cmu1.json (the CMU-1 reference only; any other "
+                         "slide needs an explicit --output elsewhere); --auto-select: "
                          f"experiments/benchmarks/{TCGA_DEFAULT_OUTPUT_NAME}")
     ap.add_argument("--skip-full", action="store_true", help="skip the full cold extraction (legacy mode)")
     ap.add_argument("--device", default="auto",
@@ -740,10 +747,31 @@ def _validated_options(args: argparse.Namespace) -> SimpleNamespace:
     )
 
 
+def is_cmu1_reference(slide: Path) -> bool:
+    """True iff *slide* is the pinned CMU-1 reference: ``compute_slide_id`` of its raw-root-relative path equals CMU-1's."""
+    try:
+        relative = slide.resolve().relative_to(raw_data_dir().resolve())
+    except (ValueError, OSError, PathConfigError):
+        return False
+    return compute_slide_id(relative) == compute_slide_id(CMU1_RELATIVE_PATH)
+
+
 def _prepare_multi(args: argparse.Namespace) -> SimpleNamespace:
-    """Validate the ``--multi`` arguments, resolve paths and load the manifest (torch-free, before any GPU use)."""
+    """Validate the ``--multi`` arguments, resolve paths and load the manifest (torch-free, before any GPU use).
+
+    Only the pinned CMU-1 reference slide gets role ``cmu1`` and can become ``REAL-VERIFIED``; any other slide is an
+    ``adhoc_slide`` run that may not be written into (or default its ``--output`` to) ``experiments/benchmarks``.
+    """
     options = _validated_options(args)
     slide = _resolve(args.slide)
+    slide_is_real = is_cmu1_reference(slide)
+    committed_dir = (repo_root() / "experiments" / "benchmarks").resolve()
+    if not slide_is_real and options.output.resolve().is_relative_to(committed_dir):
+        raise BenchmarkExit(
+            EXIT_USAGE, "config", "this --slide is not the pinned CMU-1 reference: give an explicit --output outside "
+            "experiments/benchmarks (the committed evidence files are written only by the reference runs)",
+            reason="unrecognised_slide_output",
+        )
     manifest_dir = _resolve(args.manifest)
     if not slide.is_file():
         raise BenchmarkExit(EXIT_USAGE, "precondition_missing", "the --slide file does not exist")
@@ -753,7 +781,8 @@ def _prepare_multi(args: argparse.Namespace) -> SimpleNamespace:
         raise BenchmarkExit(EXIT_USAGE, "precondition_missing", "the --manifest directory is not a readable "
                             "Phase 2 extraction") from None
     return SimpleNamespace(
-        **vars(options), slide=slide, manifest=manifest, slide_facts=slide_block(slide), role=CMU1_ROLE,
+        **vars(options), slide=slide, manifest=manifest, slide_facts=slide_block(slide),
+        role=CMU1_ROLE if slide_is_real else ADHOC_ROLE, slide_is_real=slide_is_real,
     )
 
 
@@ -956,7 +985,7 @@ def _prepare_auto(args: argparse.Namespace) -> SimpleNamespace:
     )
     return SimpleNamespace(
         **vars(options), slide=jpeg.slide, manifest=jpeg.manifest, slide_facts=jpeg.slide_facts, role=TCGA_ROLE,
-        selection=jpeg.selection,
+        selection=jpeg.selection, slide_is_real=True,  # an --auto-select cohort pick is a real slide
     )
 
 
@@ -1180,8 +1209,14 @@ def measure_precision_parity(plan: SimpleNamespace, encoder: Any, *, rows: int, 
     }
 
 
-def honesty_level(encoders: list[Any], weights_dir: Path) -> str:
-    """``REAL-VERIFIED`` only for catalogue encoders whose weights sha256 matches the pin; else ``SYNTHETIC-TESTED``."""
+def honesty_level(encoders: list[Any], weights_dir: Path, *, slide_is_real: bool, device_is_cuda: bool) -> str:
+    """``REAL-VERIFIED`` only for a real slide on CUDA with catalogue encoders whose weights sha256 matches the pin.
+
+    A slide other than the CMU-1 reference / an ``--auto-select`` pick, or a CPU run, is ``SYNTHETIC-TESTED`` whatever
+    the weights are (the committed numbers are CUDA measurements of real slides; nothing else may carry the label).
+    """
+    if not (slide_is_real and device_is_cuda):
+        return "SYNTHETIC-TESTED"
     for encoder in encoders:
         spec = get_encoder_spec(encoder.encoder_id)
         pin = spec.weights_sha256_prefix
@@ -1294,7 +1329,8 @@ def measure_multi(plan: SimpleNamespace, args: argparse.Namespace, session: Any)
         "idle": idle, "host": host, "read_throughput": read_rows, "configs": configs,
         "full_extraction": full_extraction, "resnet_parity": resnet_parity, "parity_ids": parity_ids,
         "precision_parity": precision_parity, "feature_ids": feature_ids,
-        "honesty": honesty_level(encoders, plan.weights_dir),
+        "honesty": honesty_level(encoders, plan.weights_dir, slide_is_real=plan.slide_is_real,
+                                 device_is_cuda=bool(resolved.is_cuda)),
         "j2k": None, "j2k_feature_ids": None, "thermal": None,
     }
     if plan.auto is not None:
