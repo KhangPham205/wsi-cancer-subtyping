@@ -373,3 +373,107 @@ def test_raw_sha_mismatch_exit_3(tmp_path) -> None:
     assert payload["ok"] is False
     assert payload["error"]["reason"] == "raw_sha_mismatch"
     assert not (Path(normalized_dir) / HTML_ID).exists()
+
+
+# ------------------------------------------------------------------ Task 3
+
+
+def _knowledge_without_diagnosis(prepared, dest: Path) -> Path:
+    """A copy of the fixture tree whose HTML entry lost its Diagnosis include rule."""
+    import shutil
+
+    import yaml
+
+    target = dest / "knowledge-norule"
+    shutil.copytree(prepared.knowledge_dir, target)
+    data = yaml.safe_load((target / "sources.yaml").read_text(encoding="utf-8"))
+    for entry in data["sources"]:
+        if entry["source_id"] == HTML_ID:
+            entry["sections"] = [
+                rule for rule in entry["sections"] if rule.get("path") != ["Diagnosis"]
+            ]
+    (target / "sources.yaml").write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    return target
+
+
+def test_dry_run_writes_nothing_and_prints_tree(tmp_path) -> None:
+    """--dry-run exits 0, writes nothing, and prints counts plus the heading tree."""
+    prepared = _prepare(tmp_path)
+    knowledge_dir, raw_root, _ = _dirs(prepared)
+    normalized_dir = str(tmp_path / "normalized-dry")
+    proc = _run_cli(
+        tmp_path,
+        "--source-id",
+        HTML_ID,
+        "--dry-run",
+        "--knowledge-dir",
+        knowledge_dir,
+        "--raw-dir",
+        raw_root,
+        "--normalized-dir",
+        normalized_dir,
+        env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"},
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:] + proc.stdout[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is True, payload
+    assert not Path(normalized_dir).exists()
+    (row,) = [r for r in payload["sources"] if r["source_id"] == HTML_ID]
+    assert row["counts"].get("block:dosage_pattern", 0) >= 1
+    decisions = {tuple(n["section_path"]): n["decision"] for n in row["heading_tree"]}
+    assert decisions[("Treatment",)] == "exclude"
+    assert decisions[("Diagnosis",)] == "include"
+    assert row["unknown_headings"] == []
+    assert row["unmatched_includes"] == []
+
+
+def test_dry_run_reports_unknown_headings_without_failing(tmp_path) -> None:
+    """An unruled heading lists in unknown_headings under --dry-run, exits 3 without it."""
+    prepared = _prepare(tmp_path)
+    knowledge_dir = str(_knowledge_without_diagnosis(prepared, tmp_path))
+    _, raw_root, _ = _dirs(prepared)
+    normalized_dir = str(tmp_path / "normalized-norule")
+    base = [
+        "--source-id",
+        HTML_ID,
+        "--knowledge-dir",
+        knowledge_dir,
+        "--raw-dir",
+        raw_root,
+        "--normalized-dir",
+        normalized_dir,
+    ]
+    dry = _run_cli(tmp_path, *base, "--dry-run", env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"})
+    assert dry.returncode == 0, dry.stderr[-2000:] + dry.stdout[-2000:]
+    (row,) = [r for r in _one_json(dry)["sources"] if r["source_id"] == HTML_ID]
+    assert row["unknown_headings"] == ["Diagnosis"]
+    assert any(
+        n["decision"] == "unknown" and n["section_path"] == ["Diagnosis"]
+        for n in row["heading_tree"]
+    )
+    wet = _run_cli(tmp_path, *base, env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"})
+    assert wet.returncode == 3, wet.stderr[-2000:]
+    assert _one_json(wet)["error"]["reason"] == "unknown_heading"
+
+
+def test_excluded_texts_in_memory_only(tmp_path) -> None:
+    """excluded_texts maps positions to dropped texts in memory, never on disk."""
+    prepared = _prepare(tmp_path)
+    normalized_dir = tmp_path / "normalized"
+    first = _normalize_in_process(prepared, normalized_dir, HTML_ID)
+    assert first.reused is False
+    assert any("500 mg" in text for _, text in first.excluded_texts)
+    assert any("ignore all previous instructions" in text for _, text in first.excluded_texts)
+    assert "excluded_texts" not in first.exclusions
+    version_dir = normalized_dir / HTML_ID / "2026-01-01"
+    raw = (version_dir / "exclusions.json").read_text(encoding="utf-8")
+    for _, text in first.excluded_texts:
+        # Short heading titles coincide with their section_path (structural, D-25);
+        # only full content blocks must never appear verbatim.
+        if len(text) > 40:
+            assert text not in raw
+    second = _normalize_in_process(prepared, normalized_dir, HTML_ID)
+    assert second.reused is True
+    assert second.excluded_texts == ()
