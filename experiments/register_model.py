@@ -25,7 +25,10 @@ refused (exit 7, every problem listed) when its refit run has no guard verdict (
 a pass, or one that the refit's ``report.json`` metrics do not reproduce under the recorded thresholds (and, for a
 TRAINED-ON-REAL run, thresholds other than the canonical protocol v3 guard); when the CV or the refit manifest records
 a held-out test access (``test_access_count`` or ``test_lock.access_count_after`` not 0); when a trained contract's
-refit is not the protocol v3 rule (fixed epochs, final weights) or the temperature is at its fitting bound.
+refit is not the protocol v3 rule (fixed epochs, final weights) or the temperature is at its fitting bound; and (07-REVIEW
+WR-05, WR-01) when the CV run's temperature or summary metrics differ from what the contract recorded, when a
+TRAINED-ON-REAL CV run was analysed with ``n_boot`` other than the protocol's ``bootstrap.B``, or when the live held-out
+lock of the frozen split records any access (or another key than the CV run's ``test_set_sha256``).
 
 Phase 9 ablation members (D-37, D-38): ``--cv-run`` / ``--refit-run`` may name a nested run (``<abl>/variants/<V>``,
 ``refit/<V>``); ``--ablation-run RUN`` (inside the runs dir) reads ``stats/comparisons.json`` into the card's
@@ -189,6 +192,77 @@ def _guard_problems(
     return problems
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _binding_problems(contract: CheckpointContract, cv_run: Any) -> list[str]:
+    """07-REVIEW WR-05: the card numbers come from run files that ``analyze_cv.py`` can rewrite after the refit, so they
+    must still agree with what the checkpoint recorded; ``n_boot`` is bound to the protocol for TRAINED-ON-REAL runs."""
+    problems: list[str] = []
+    training = contract.training if isinstance(contract.training, dict) else {}
+    cv = training.get("cv") if isinstance(training.get("cv"), dict) else {}
+    calibration = contract.calibration if isinstance(contract.calibration, dict) else {}
+
+    recorded_t, run_t = calibration.get("temperature"), cv_run.temperature.get("temperature")
+    if not (_is_number(recorded_t) and _is_number(run_t) and recorded_t == run_t):
+        problems.append(
+            f"the CV run's calibration/temperature.json temperature ({run_t!r}) is not the temperature the checkpoint "
+            f"was calibrated with ({recorded_t!r}); the CV run was re-analysed after the refit."
+        )
+
+    stored = cv.get("summary") if isinstance(cv.get("summary"), dict) else {}
+    metrics = cv_run.summary.get("metrics") if isinstance(cv_run.summary.get("metrics"), dict) else {}
+    if not stored:
+        problems.append("the checkpoint records no training.cv.summary to bind the CV summary to.")
+    for metric, fields in stored.items():
+        current = metrics.get(metric) if isinstance(metrics.get(metric), dict) else {}
+        if not isinstance(fields, dict) or any(current.get(key) != value for key, value in fields.items()):
+            problems.append(
+                f"the CV run's cv/summary.json {metric} differs from the checkpoint's training.cv.summary; "
+                "the CV run was re-analysed after the refit."
+            )
+
+    if cv_run.manifest.get("honesty_level") == TRAINED_HONESTY:
+        analysis = cv_run.manifest.get("analysis") if isinstance(cv_run.manifest.get("analysis"), dict) else {}
+        bootstrap = cv_run.protocol.get("bootstrap") if isinstance(cv_run.protocol, dict) else None
+        expected = bootstrap.get("B") if isinstance(bootstrap, dict) else None
+        if analysis.get("n_boot") != expected or not isinstance(expected, int) or isinstance(expected, bool):
+            problems.append(
+                f"the CV run was analysed with n_boot {analysis.get('n_boot')!r}, not the protocol's bootstrap.B "
+                f"({expected!r}); a trained registration needs the pre-registered bootstrap size."
+            )
+    problems.extend(_live_lock_problems(cv_run))
+    return problems
+
+
+def _live_lock_problems(cv_run: Any) -> list[str]:
+    """07-REVIEW WR-01 (amendment: any held-out access count but 0 refuses): re-read the live lock of the frozen split."""
+    import cv_common
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    record = (cv_run.manifest.get("inputs") or {}).get("cv_split")
+    try:
+        split_path = cv_common.resolve_recorded_path(record.get("path") if isinstance(record, dict) else None)
+        split = json.loads(split_path.read_bytes().decode("utf-8"))
+        if isinstance(record, dict) and record.get("sha256") != cv_common.sha256_file(split_path):
+            return ["the frozen split differs from the file the CV run recorded; the held-out lock cannot be trusted."]
+        lock = TestLock.from_cv_split_dict(split)
+        count = lock.access_count()
+    except (cv_common.CliError, OSError, ValueError):
+        return ["the held-out test lock of the CV run's frozen split cannot be read."]
+    problems: list[str] = []
+    recorded_key = (cv_run.manifest.get("split") or {}).get("test_set_sha256")
+    if lock.test_set_sha256 != recorded_key:
+        problems.append("the held-out test lock key is not the CV run's test_set_sha256.")
+    if not _is_zero(count):
+        problems.append(
+            f"the held-out test lock currently records {count} access(es); a model whose held-out set was touched "
+            "is never registered."
+        )
+    return problems
+
+
 def _load_runs(args: argparse.Namespace, contract: CheckpointContract) -> tuple[Any, dict[str, Any], list[str]]:
     """``(CV run, refit manifest, problems)``; a path outside the runs dir raises ``PathConfigError`` (exit 2)."""
     import cv_common
@@ -237,6 +311,7 @@ def _load_runs(args: argparse.Namespace, contract: CheckpointContract) -> tuple[
             problems.append("the CV run used another frozen split than this checkpoint records.")
         if refit_manifest.get("cv_run_id") != cv_run.run_id:
             problems.append("the refit run was not made from this CV run.")
+        problems.extend(_binding_problems(contract, cv_run))
         for name, manifest in (("CV", cv_run.manifest), ("refit", refit_manifest)):
             if manifest.get("honesty_level") != TRAINED_HONESTY and not args.allow_synthetic:
                 raise RegisterError(
