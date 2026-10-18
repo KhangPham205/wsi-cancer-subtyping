@@ -140,12 +140,12 @@ def test_validate_reports_guard_and_glossary_issues(tmp_path):
     assert payload["guard_issues"][0]["code"] == "forbidden_file_type"
 
 
-def test_validate_kg_hook_not_available(tmp_path):
+def test_validate_kg_hook_ok_without_kg_dir(tmp_path):
     tree = _copy_valid_tree(tmp_path)
     proc = _run_cli(tmp_path, "validate", "--knowledge-dir", str(tree))
     assert proc.returncode == 0, proc.stderr[-2000:]
     payload = _one_json(proc)
-    assert payload["kg"] == "not_available"
+    assert payload["kg"] == "ok"
 
 
 def test_list_sorted_and_status_filter(tmp_path):

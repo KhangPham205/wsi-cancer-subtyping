@@ -555,7 +555,7 @@ def test_proposed_edges_rejected_unless_allowed(registry):
     assert validate_kg(graph, registry, allow_proposed=True) == []
 
 
-def test_ncit_version_check(registry):
+def test_ncit_version_rule(registry):
     for version in ("26.08e", "25.12a"):
         data = base_kg_dict()
         data["ncit_version"] = version
@@ -580,4 +580,77 @@ def test_ambiguous_ok_field_rejected():
         if "ambiguous_ok" in path.read_text(encoding="utf-8")
     ]
     assert hits == []
+
+
+# --------------------------------------------------------------------------- Task 3
+
+COLLISION_FIXTURES = (
+    Path(__file__).parent / "fixtures" / "knowledge" / "alias_collisions"
+)
+
+
+def _collision_codes(name: str, registry) -> set[str]:
+    graph = load_kg_file(COLLISION_FIXTURES / name)
+    return _codes(validate_kg(graph, registry))
+
+
+def test_alias_collision_per_language(registry):
+    assert _collision_codes("per_language.kg.yaml", registry) == {"alias_collision"}
+
+
+def test_alias_collision_cross_language(registry):
+    assert _collision_codes("cross_language.kg.yaml", registry) == {"alias_collision"}
+
+
+def test_alias_collision_stripped_key(registry):
+    assert _collision_codes("stripped_key.kg.yaml", registry) == {"alias_collision"}
+
+
+def test_redundant_alias_warning_only(registry):
+    data = base_kg_dict()
+    data["nodes"][0]["aliases"] = {"en": ["PD-L1", "PDL1"], "vi": []}
+    graph = KnowledgeGraphFile.model_validate(data)
+    assert validate_kg(graph, registry) == []
+    _, warnings = kg.alias_collisions(graph.nodes)
+    assert [warning.code for warning in warnings] == ["redundant_alias"]
+
+
+def test_node_alias_keys():
+    node = KnowledgeGraphFile.model_validate(base_kg_dict()).nodes[0]
+    assert kg.node_alias_keys(node) == {
+        "en": ["adenocarcinoma of lung", "lung adenocarcinoma"],
+        "vi": ["ung thư biểu mô tuyến phổi"],
+        "vi_stripped": ["ung thu bieu mo tuyen phoi"],
+    }
+
+
+def test_sources_validate_reports_kg_issues(tmp_path: Path, capsys):
+    import json
+
+    from wsi_ai.knowledge import sources as sources_mod
+
+    root = tmp_path / "knowledge"
+    shutil.copytree(VALID_TREE, root)
+    (root / "kg").mkdir()
+    shutil.copy(
+        COLLISION_FIXTURES / "per_language.kg.yaml", root / "kg" / "x.kg.yaml"
+    )
+    code = sources_mod.main(["validate", "--knowledge-dir", str(root)])
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert code == 2
+    assert len(lines) == 1
+    payload = json.loads(lines[0])
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "registry_invalid"
+    assert isinstance(payload["kg"], list)
+    assert "alias_collision" in {issue["code"] for issue in payload["kg"]}
+    (root / "kg" / "x.kg.yaml").unlink()
+    (root / "kg" / "ok.kg.yaml").write_text(
+        yaml.safe_dump(base_kg_dict(), sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    code = sources_mod.main(["validate", "--knowledge-dir", str(root)])
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert code == 0, lines
+    assert json.loads(lines[0])["kg"] == "ok"
 
