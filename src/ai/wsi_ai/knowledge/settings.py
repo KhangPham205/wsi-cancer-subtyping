@@ -58,6 +58,20 @@ def _optional(environ: Mapping[str, str], var: str) -> str | None:
     return value if value else None
 
 
+def resolve_dir_flag(value: str | os.PathLike[str]) -> Path:
+    """Resolve a CLI directory flag against the repository root (D-05 CLI-argument rule).
+
+    ``'~'`` is expanded, an absolute value is kept as given, and a relative value is
+    joined to :func:`wsi_ai.runtime.paths.repo_root` — never to the CWD — so the CLI
+    runs identically from any working directory.  This is deliberately distinct from
+    env values (``WSI_*``), where a relative value is refused with ``PathConfigError``.
+    """
+    expanded = Path(value).expanduser()
+    if expanded.is_absolute():
+        return expanded
+    return paths.repo_root() / expanded
+
+
 @dataclass(frozen=True)
 class KnowledgeSettings:
     knowledge_dir: Path

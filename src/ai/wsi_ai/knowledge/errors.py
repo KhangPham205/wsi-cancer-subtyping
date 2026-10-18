@@ -291,6 +291,11 @@ def run_cli(
     plus the keys of the mapping *body* returns.  A ``paths`` key in that mapping is
     merged with *paths*; every path is printed absolute.  Logs go to stderr only; an
     internal error's message names only the exception type.
+
+    When the raised exception carries a ``payload_extra`` mapping attribute (11-05:
+    validation commands that raise ``RegistryError`` but must still report structured
+    ``issues``/``guard_issues``/``counts``), that mapping is merged into the payload
+    the same way a returned mapping is (including its ``paths`` entry).
     """
     known_paths: dict[str, Path] = dict(paths or {})
     extra: dict[str, Any] = {}
@@ -304,6 +309,10 @@ def run_cli(
     except Exception as exc:  # noqa: BLE001 - every failure becomes one JSON object
         code = exit_code_for(exc)
         error = error_payload(exc)
+        payload_extra = getattr(exc, "payload_extra", None)
+        if isinstance(payload_extra, Mapping):
+            extra = dict(payload_extra)
+            known_paths.update(extra.pop("paths", None) or {})
         if error["code"] == INTERNAL_ERROR_CODE:
             logger.error("%s: internal error", command, exc_info=True)
     payload: dict[str, Any] = {

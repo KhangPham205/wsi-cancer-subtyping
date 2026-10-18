@@ -1,0 +1,102 @@
+"""Task 1 tracer: `sources validate` runs CWD-independently with the D-06 JSON contract."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+AI_ROOT = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[3]
+VALID_TREE = AI_ROOT / "tests" / "fixtures" / "knowledge" / "registries" / "valid"
+
+
+def _env(**extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+    env["PYTHONPATH"] = str(AI_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env.update(extra)
+    return env
+
+
+def _run_cli(cwd: Path, *argv: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    env = _env(**(env_extra or {}))
+    return subprocess.run(
+        [sys.executable, "-m", "wsi_ai.knowledge.sources", *argv],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def _copy_valid_tree(dest: Path) -> Path:
+    target = dest / "knowledge"
+    shutil.copytree(VALID_TREE, target)
+    return target
+
+
+def _one_json(proc: subprocess.CompletedProcess[str]) -> dict:
+    lines = proc.stdout.strip().splitlines()
+    assert len(lines) == 1, f"expected one stdout JSON object, got {len(lines)} lines: {proc.stdout[-2000:]}"
+    return json.loads(lines[0])
+
+
+def test_validate_fixture_tree_exit_0(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    proc = _run_cli(tmp_path, "validate", "--knowledge-dir", str(tree))
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is True
+    assert payload["command"] == "sources validate"
+    assert payload["error"] is None
+    assert Path(payload["paths"]["knowledge_dir"]).is_absolute()
+
+
+def test_validate_invalid_tree_exit_2(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    sources_yaml = tree / "sources.yaml"
+    text = sources_yaml.read_text(encoding="utf-8")
+    # Duplicate the first source entry by appending a copy with the same source_id.
+    marker = "\n  - source_id: test_nci_page"
+    assert marker in text
+    first_block_end = text.index("\n  - source_id: test_pmc_article")
+    first_block = text[text.index(marker) : first_block_end]
+    sources_yaml.write_text(text + first_block, encoding="utf-8")
+    proc = _run_cli(tmp_path, "validate", "--knowledge-dir", str(tree))
+    assert proc.returncode == 2, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "registry_invalid"
+    codes = [i["code"] for i in payload["issues"]]
+    assert "duplicate_source_id" in codes
+
+
+def test_relative_dir_flags_resolve_against_repo_root(tmp_path):
+    rel = "src/ai/tests/fixtures/knowledge/registries/valid"
+    proc = _run_cli(tmp_path, "validate", "--knowledge-dir", rel)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is True
+    printed = payload["paths"]["knowledge_dir"]
+    assert printed.startswith(str(REPO)), printed
+    assert not printed.startswith(str(tmp_path)), printed
+
+
+def test_relative_env_exit_2_path_relative(tmp_path):
+    proc = _run_cli(tmp_path, "validate", env_extra={"WSI_KNOWLEDGE_DIR": "rel"})
+    assert proc.returncode == 2, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is False
+    assert payload["error"]["reason"] == "path_relative"
+
+
+def test_usage_error_exit_2_json(tmp_path):
+    proc = _run_cli(tmp_path, "frobnicate")
+    assert proc.returncode == 2, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "usage"
