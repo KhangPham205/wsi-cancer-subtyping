@@ -188,6 +188,45 @@ def test_redirect_within_registry_hosts_allowed(tmp_path) -> None:
     assert staged.fetch_json["final_url"] == "https://www.cancer.gov/alt"
 
 
+def test_efetch_service_host_allowed_with_article_page_url(tmp_path) -> None:
+    """11-27: a real-style efetch entry (url = article page) fetches from eutils."""
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    entry = _efetch_entry(url="https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/")
+    staged = _fetcher(
+        settings, _efetch_handler(_efetch_fixture("efetch_ali_only.xml"), requests)
+    ).fetch_efetch(entry)
+    assert staged.fetch_json["method"] == "efetch"
+    assert staged.file_name == "PMC1234567.xml"
+
+
+def test_efetch_redirect_off_service_host_refused(tmp_path) -> None:
+    """11-27: the service-host allowance must not bless arbitrary hosts."""
+    settings = _settings(tmp_path)
+    entry = _efetch_entry(url="https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "eutils.ncbi.nlm.nih.gov" in str(request.url):
+            return httpx.Response(302, headers={"location": "https://other.example/x.xml"})
+        return httpx.Response(
+            200, headers={"content-type": "text/xml"}, content=b"<article/>"
+        )
+
+    with pytest.raises(FetchError) as excinfo:
+        _fetcher(settings, handler).fetch_efetch(entry)
+    assert excinfo.value.reason == "redirect_host"
+
+
+def test_glossary_service_host_allowed_with_dictionary_page_url(tmp_path) -> None:
+    """11-27: a real-style api entry (url = dictionary page) fetches from webapis."""
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    entry = _api_entry(url="https://www.cancer.gov/publications/dictionaries/cancer-terms")
+    staged = _fetcher(settings, _glossary_handler(requests)).fetch_glossary(entry)
+    assert staged.fetch_json["method"] == "api"
+    assert staged.file_name == "terms.json"
+
+
 def test_retry_backoff_then_success(tmp_path) -> None:
     settings = _settings(tmp_path)
     sleeps: list[float] = []

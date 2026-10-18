@@ -324,10 +324,21 @@ class Fetcher:
             return ""
 
     def _check_final_host(self, entry: SourceEntry, final_url: str) -> None:
-        """Refuse a fetch whose final host left the entry's registry hosts."""
+        """Refuse a fetch whose final host left the entry's registry hosts.
+
+        ``efetch`` requests always go to the E-utilities host and glossary
+        ``api`` requests always go to the webapis host, while the registry
+        ``url`` holds the human-readable article/dictionary page — so those
+        service hosts are allowed for their own acquisition (11-27: without
+        this every real efetch/api fetch fails ``redirect_host``).
+        """
         allowed = {
             self._final_host(url) for url in (entry.url, *entry.alt_urls) if url is not None
         }
+        if entry.acquisition == "efetch":
+            allowed.add(self._final_host(EFETCH_URL))
+        elif entry.acquisition == "api":
+            allowed.add(self._final_host(GLOSSARY_BASE))
         if self._final_host(final_url) not in allowed:
             raise FetchError("redirect left the registry hosts", reason="redirect_host")
 
