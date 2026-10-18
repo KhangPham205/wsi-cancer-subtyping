@@ -594,6 +594,21 @@ def test_report_md_shortcut_section_strictly_above_095():
     assert "## Shortcut review required" in synthetic and "model-selection estimate" not in synthetic
 
 
+def test_report_md_states_skipped_probes():
+    """09-12: null probe entries (analyze_cv --skip-probes) are stated as not run, never read as a clean probe."""
+    summary, temperature, bias = _report_inputs()
+    bias["site_probe"] = bias["scanner_probe"] = None
+    summary["metrics"]["roc_auc"]["mean"] = 0.97  # the shortcut section also reads the probes
+    text = render_report_md(
+        summary, temperature, bias, {"analysis": REPORT_ANALYSIS, "test_access_count": 0},
+        honesty_level="TRAINED-ON-REAL",
+    )
+    assert "The site and scanner probes were not run for this variant." in text
+    assert "Probes: not run for this variant." in text
+    assert "Site probe:" not in text and "Scanner probe:" not in text
+    assert "Confounder-only baselines" in text and "Stratum mag_class" in text
+
+
 def test_report_md_has_no_paths_or_ids():
     for honesty in ("TRAINED-ON-REAL", "SYNTHETIC-TESTED"):
         text = _report(honesty, mean_auc=0.97, lr_selection={"chosen_lr": 1e-4})

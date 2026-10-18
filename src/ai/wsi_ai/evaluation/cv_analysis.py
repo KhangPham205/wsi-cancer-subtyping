@@ -830,9 +830,12 @@ def _bias_lines(bias: Mapping[str, Any] | None) -> list[str]:
     lines = ["## Bias checks", ""]
     if bias is None:
         return lines + ["Bias checks were not computed for this report.", ""]
-    site, scanner = bias["site_probe"], bias["scanner_probe"]
-    lines += [_probe_line("Site probe", site), "", f"Interpretation: {site['interpretation']}", ""]
-    lines += [_probe_line("Scanner probe", scanner), ""]
+    site, scanner = bias.get("site_probe"), bias.get("scanner_probe")
+    if site is None or scanner is None:  # analyze_cv --skip-probes: absence is stated, never read as a clean probe
+        lines += ["The site and scanner probes were not run for this variant.", ""]
+    else:
+        lines += [_probe_line("Site probe", site), "", f"Interpretation: {site['interpretation']}", ""]
+        lines += [_probe_line("Scanner probe", scanner), ""]
     baselines = bias["confounder_baselines"]
     repeats = sorted({rep for f in baselines["factors"].values() for rep in f["pooled"]})
     rows = []
@@ -882,9 +885,14 @@ def _shortcut_lines(summary: Mapping[str, Any], bias: Mapping[str, Any] | None, 
             ])
         lines += [f"{title} x class (development slides; accuracy and ROC-AUC from repeat 0):", ""]
         lines += _table([title, *class_names, "n scored", "Accuracy", "ROC-AUC"], rows)
-    site, scanner = bias["site_probe"], bias["scanner_probe"]
+    site, scanner = bias.get("site_probe"), bias.get("scanner_probe")
+    probes = (
+        "Probes: not run for this variant."
+        if site is None or scanner is None
+        else "Probes: " + _probe_line("site", site) + " " + _probe_line("scanner", scanner)
+    )
     lines += [
-        "Probes: " + _probe_line("site", site) + " " + _probe_line("scanner", scanner),
+        probes,
         "",
         "Strata: see the bias section above for every stratum with Wilson intervals.",
         "",

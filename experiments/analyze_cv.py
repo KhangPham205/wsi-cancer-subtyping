@@ -11,6 +11,9 @@ JSON file, so a rerun is byte-identical)::
     cv/summary.json  calibration/{temperature.json, oof_reliability.json}
     bias/{site_probe.json, scanner_probe.json, confounder_baselines.json, strata.json}  REPORT.md
 
+``--skip-probes`` writes no probe file (and removes one left by an earlier analysis) and records
+``run_manifest.analysis.probes = "skipped"``.
+
 The CLI never initialises CUDA and never opens a held-out slide: it reads the run's out-of-fold rows, the label
 table, the frozen split and registry (their shas are re-checked against ``run_manifest.inputs``) and, for the bias
 checks, the pinned feature caches of the DEVELOPMENT slides. Every JSON it writes passes the registry privacy
@@ -306,25 +309,28 @@ def compute_bias(
     patient_keys = {sid: inputs.dataset.patient_key(by_id[sid]) for sid in inputs.dev_ids}
     labels = {sid: int(by_id[sid].label_index) for sid in inputs.dev_ids}
 
-    t0 = time.monotonic()
-    try:
-        slide_ids, matrix = mean_pooled_features(processed_dir(), _feature_ids(inputs))
-    except FeatureCacheError:
-        raise CliError(
-            EXIT_MISSING_FEATURES, "A pinned feature cache of a development slide cannot be opened.",
-            {"error": "missing_features", "message": "a pinned development feature cache cannot be opened"},
-        ) from None
-    features = {sid: matrix[i] for i, sid in enumerate(slide_ids)}
-    timings["mean_pool_s"] = round(time.monotonic() - t0, 3)
-
-    probe_kw = {"n_permutations": int(args.probe_permutations)}
     out: dict[str, Any] = {}
-    for name, fn in (("site_probe", site_probe), ("scanner_probe", scanner_probe)):
+    if getattr(args, "skip_probes", False):  # D-31: the probes cost the most and only V0/V4 need them
+        out["site_probe"] = out["scanner_probe"] = None
+    else:
         t0 = time.monotonic()
-        raw = fn(metadata, features, patient_keys, **probe_kw)
-        out[name] = _drop_timing(raw, [])
-        timings[f"{name}_s"] = round(time.monotonic() - t0, 3)
-    out["site_probe"]["n_sites"] = out["site_probe"]["n_levels"]
+        try:
+            slide_ids, matrix = mean_pooled_features(processed_dir(), _feature_ids(inputs))
+        except FeatureCacheError:
+            raise CliError(
+                EXIT_MISSING_FEATURES, "A pinned feature cache of a development slide cannot be opened.",
+                {"error": "missing_features", "message": "a pinned development feature cache cannot be opened"},
+            ) from None
+        features = {sid: matrix[i] for i, sid in enumerate(slide_ids)}
+        timings["mean_pool_s"] = round(time.monotonic() - t0, 3)
+
+        probe_kw = {"n_permutations": int(args.probe_permutations)}
+        for name, fn in (("site_probe", site_probe), ("scanner_probe", scanner_probe)):
+            t0 = time.monotonic()
+            raw = fn(metadata, features, patient_keys, **probe_kw)
+            out[name] = _drop_timing(raw, [])
+            timings[f"{name}_s"] = round(time.monotonic() - t0, 3)
+        out["site_probe"]["n_sites"] = out["site_probe"]["n_levels"]
 
     try:
         baselines = confounder_baselines(inputs.split.folds, metadata, labels)
@@ -387,6 +393,7 @@ def _run(args: argparse.Namespace) -> int:
     except ValueError as exc:
         raise CliError(EXIT_CONFIG, f"The temperature cannot be fitted: {exc}") from None
 
+    skip_probes = bool(getattr(args, "skip_probes", False))
     bias = compute_bias(args, inputs, oof, class_names, timings)  # everything is computed before anything is written
 
     written: list[Path] = []
@@ -399,6 +406,9 @@ def _run(args: argparse.Namespace) -> int:
         (run_dir / "bias" / "confounder_baselines.json", bias["confounder_baselines"]),
         (run_dir / "bias" / "strata.json", bias["strata"]),
     ):
+        if payload is None:  # a skipped probe: no file, and no stale file of an earlier analysis (T-09-43)
+            path.unlink(missing_ok=True)
+            continue
         _write_json(path, payload)
         written.append(path)
 
@@ -407,6 +417,8 @@ def _run(args: argparse.Namespace) -> int:
         "bootstrap_seed": 1337,
         "probe_permutations": int(args.probe_permutations),
     }
+    if skip_probes:  # only a skip is recorded; a full analysis keeps the Phase 7 block byte-identical
+        analysis["probes"] = "skipped"
     report = _checked_report(
         render_report_md(
             summary, temperature, bias, {**manifest, "analysis": analysis}, honesty_level=honesty,
@@ -449,6 +461,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--run", required=True, help="run id or run directory of a completed CV run")
     ap.add_argument("--qc-csv", default=None, type=Path, help="slides_qc.csv with the acquisition columns")
     ap.add_argument("--summary-md", default=None, type=Path, help="also write REPORT.md to this path")
+    ap.add_argument(
+        "--skip-probes", action="store_true",
+        help="do not compute the site and scanner probes (strata and confounder baselines are still written)",
+    )
     # speed-ups for synthetic tests; the defaults are the pre-registered values (D-20, D-24) and the chosen
     # values are recorded inside the JSON (n_boot of the bootstrap, n_permutations of the probes)
     ap.add_argument("--n-boot", default=DEFAULT_N_BOOT, type=int, help=argparse.SUPPRESS)
