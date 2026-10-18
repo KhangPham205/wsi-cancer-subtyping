@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
+import numpy as np
 import pytest
 import torch
 from wsi_ai.models.abmil import ABMIL, ABMILConfig
 from wsi_ai.models.checkpoint import CheckpointError
 from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig, count_parameters
 from wsi_ai.models.factory import build_model
+from wsi_ai.training.trainer import TrainingConfig, train_mil
 
 TINY = {
     "in_dim": 32, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8,
@@ -252,3 +255,98 @@ def test_channel_gate_mean_is_per_branch_block_mean():
     assert torch.allclose(fused, u * gate)
     expected = torch.stack([gate[:, :8].mean(1), gate[:, 8:].mean(1)], dim=1)
     assert torch.allclose(stats["channel_gate_mean"], expected, atol=1e-6)
+
+
+# --------------------------------------------------------------------------- learning behaviour (FUS-01, SC1)
+# Synthetic-fixture accuracies below are test thresholds only (09-05 prohibition, T-09-09): they are never
+# reported or reused as model performance outside this suite.
+BAG_SIZE = 64
+BRANCH_DIM = 16
+N_TRAIN, N_VAL = 80, 40
+TIME_BUDGET_S = 20.0
+CLASS_NAMES = ["neg", "pos"]
+EPOCHS = 30
+LEARNING_RATE = 5e-3
+
+
+def make_branch_signal_bags(
+    rng: np.random.Generator,
+    n_bags: int,
+    *,
+    shift_dims: tuple[int, ...] = (0, 1, 2, 3),
+    shift: float = 2.0,
+    signal_fraction: float = 0.10,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Balanced bags ``[n_bags, 64, 32]``: branch 1 (cols 0-15) pure N(0,1) noise, branch 2 (cols 16-31) N(0,1).
+
+    Positive bags add ``shift`` to branch-2 columns ``16 + d`` (``d`` in ``shift_dims``) on
+    ``round(signal_fraction * 64)`` of their instances. Equal bag sizes let branches be swapped between bags.
+    Labels alternate (``i % 2``), so the class balance is exact.
+    """
+    bags = rng.standard_normal((n_bags, BAG_SIZE, 2 * BRANCH_DIM)).astype(np.float32)
+    labels = (np.arange(n_bags) % 2).astype(np.int64)
+    n_signal = round(signal_fraction * BAG_SIZE)
+    for i in np.flatnonzero(labels == 1):
+        rows = rng.choice(BAG_SIZE, size=n_signal, replace=False)
+        for d in shift_dims:
+            bags[i, rows, BRANCH_DIM + d] += shift
+    return bags, labels
+
+
+class InMemoryBagDataset:
+    """The ``train_mil`` dataset protocol (``set_epoch``, ``__len__``, ``labels``, ``__getitem__``) over arrays."""
+
+    def __init__(self, bags: np.ndarray, labels: np.ndarray, *, columns: slice | None = None) -> None:
+        self._bags = bags if columns is None else bags[:, :, columns]
+        self._labels = [int(v) for v in labels]
+        self.epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        return len(self._labels)
+
+    def labels(self) -> list[int]:
+        return list(self._labels)
+
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, int, str]:
+        return torch.from_numpy(np.ascontiguousarray(self._bags[i], dtype=np.float32)), self._labels[i], f"bag{i}"
+
+
+def _dual_cfg(*, input_norm: str = "layernorm", fusion: str = "concat_channel_attention",
+              dims: tuple[int, ...] = (BRANCH_DIM, BRANCH_DIM)) -> dict:
+    roles = ("cnn", "transformer")[: len(dims)]
+    return DualPathABMILConfig(
+        in_dim=sum(dims), num_classes=2, hidden_dim=16, attention_dim=8, align_dim=8, ca_reduction=2,
+        branch_roles=roles, branch_dims=dims, fusion=fusion, input_norm=input_norm,
+    ).to_dict()
+
+
+def _train_cfg() -> TrainingConfig:
+    # restore_best=False reports the final epoch, so no best-of-N-epochs selection on the 40 val bags
+    # inflates the chance-level controls.
+    return TrainingConfig(
+        seed=3, epochs=EPOCHS, learning_rate=LEARNING_RATE, weight_decay=0.0, early_stopping_patience=EPOCHS,
+        device="cpu", deterministic=True, restore_best=False,
+    )
+
+
+def _fit(model_cfg: dict, train_ds, val_ds):
+    start = time.perf_counter()
+    result = train_mil(model_cfg, train_ds, val_ds, _train_cfg(), CLASS_NAMES, log=lambda _: None,
+                       architecture="dual_path_abmil")
+    elapsed = time.perf_counter() - start
+    return result, elapsed
+
+
+def test_v4_learns_branch_two_signal_tracer():
+    """Tracer: one seeded V4 run through the shared trainer learns a signal that exists only in branch 2."""
+    train_bags, train_y = make_branch_signal_bags(np.random.default_rng(11), N_TRAIN)
+    val_bags, val_y = make_branch_signal_bags(np.random.default_rng(12), N_VAL)
+    result, elapsed = _fit(
+        _dual_cfg(), InMemoryBagDataset(train_bags, train_y), InMemoryBagDataset(val_bags, val_y),
+    )
+    assert result.model.architecture == "dual_path_abmil"
+    assert result.val_metrics["accuracy"] >= 0.9
+    assert elapsed <= TIME_BUDGET_S
