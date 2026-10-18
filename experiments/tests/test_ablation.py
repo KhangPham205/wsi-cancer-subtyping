@@ -7,9 +7,11 @@ extraction, 3 folds x 2 repeats, 3 epochs, CPU. Nothing here is a performance cl
 
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -29,6 +31,7 @@ from wsi_ai.evaluation.test_lock import TestLock
 from wsi_ai.features.feature_store import features_root
 from wsi_ai.inference import results as inference_results
 from wsi_ai.runtime.paths import eval_locks_dir, experiments_runs_dir
+from wsi_ai.tasks.splits import load_cv_split
 
 import cv_common
 import run_ablation
@@ -422,3 +425,186 @@ def test_preflight_paths_stay_inside_the_runs_dir(world, capsys):
     cfg = edit_config(world, "ref_outside.yaml", lambda c: c["reference_runs"].update(v0_cv="../escaped_run"))
     code, payload = refused(world, capsys, config=cfg)
     assert code == 2 and payload["error"] == "run_dir_outside_runs"
+
+
+# ------------------------------------------------- materialisation guards, dry-run plan, source guard (Task 3)
+D26_REFIT_IDS = {
+    "V0": "tcga_nsclc_v0_abmil_resnet50trunc_v1",
+    "V1": "tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1",
+    "V2": "tcga_nsclc_v2_dual_path_abmil_swint_v1",
+    "V3": "tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1",
+    "V4": "tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1",
+    "V5": "tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1",
+}
+D26_FUSION = {
+    "V1": "concat", "V2": "concat", "V3": "concat", "V4": "concat_channel_attention", "V5": "concat_residual_mlp",
+}
+CNN, SWIN, RESNET = "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet", "resnet50_trunc_imagenet"
+VARIANT_IDS = ["V0", "V1", "V2", "V3", "V4", "V5"]
+
+
+def test_ablation_materialised_variant_configs(world, tmp_path, capsys):
+    abl = run_ablation.load_ablation_config(world.ablation_cfg_path)
+    assert run_ablation.enabled_variants(abl) == VARIANT_IDS
+    cfgs = {v: run_ablation.materialise_variant_config(abl, v, device="cpu") for v in VARIANT_IDS}
+    for v, cfg in cfgs.items():
+        assert cfg["run_kind"] == "cv" and cfg["variant"] == v and cfg["test_policy"] == "locked"
+        assert cfg["provenance"] == "synthetic_test_fixture" and cfg["missing_features"] == "error"
+        assert cfg["model"] == abl["model_common"]  # DR-01: the recipe block, never the dual-path knobs
+        assert cfg["training"] == {**abl["training"], "device": "cpu"} and "learning_rate" not in cfg["training"]
+        assert cfg["refit_model_id"] == D26_REFIT_IDS[v] and cfg["model_id_prefix"] == f"tcga_nsclc_ablation_{v.lower()}"
+        assert cfg["cv"] == {"split_file": abl["cv"]["split_file"], "split_sha256": abl["cv"]["split_sha256"]}
+        # every variant file loads through the Phase 7 loader that analyze_cv and refit use
+        path = tmp_path / f"variant_{v}.yaml"
+        path.write_bytes(run_ablation.variant_bytes(cfg))
+        loaded = cv_common.load_cv_config(path)
+        assert loaded["variant"] == v and loaded["architecture"] == cfg["architecture"]
+
+    # D-30: the training block is byte-equal across variants, and so is everything but branches and fusion
+    assert len({yaml.safe_dump(c["training"], sort_keys=True) for c in cfgs.values()}) == 1
+    assert len({yaml.safe_dump(c["cv"], sort_keys=True) for c in cfgs.values()}) == 1
+    varying = {"variant", "architecture", "model_id_prefix", "refit_model_id", "features", "dual_path"}
+    for v in VARIANT_IDS[1:]:
+        assert {k for k in cfgs[v] if cfgs[v].get(k) != cfgs["V0"].get(k)} <= varying
+
+    # V0 keeps the legacy single-encoder form; V1/V2 one branch, V3-V5 two in role order
+    assert cfgs["V0"]["architecture"] == "abmil" and "dual_path" not in cfgs["V0"]
+    assert cfgs["V0"]["features"]["encoder_id"] == RESNET and "encoders" not in cfgs["V0"]["features"]
+    roles = {v: [e["role"] for e in cfgs[v]["features"]["encoders"]] for v in VARIANT_IDS[1:]}
+    assert roles == {"V1": ["cnn"], "V2": ["transformer"], "V3": ["cnn", "transformer"], "V4": ["cnn", "transformer"],
+                     "V5": ["cnn", "transformer"]}
+    assert [e["encoder_id"] for e in cfgs["V1"]["features"]["encoders"]] == [CNN]
+    assert [e["encoder_id"] for e in cfgs["V2"]["features"]["encoders"]] == [SWIN]
+    assert [e["encoder_id"] for e in cfgs["V4"]["features"]["encoders"]] == [CNN, SWIN]
+    for v in VARIANT_IDS[1:]:
+        dual = cfgs[v]["dual_path"]
+        assert cfgs[v]["architecture"] == "dual_path_abmil" and dual["fusion"] == D26_FUSION[v]
+        assert dual["branch_roles"] == roles[v] and dual["fusion_scope"] == "instance"  # 09-11: an explicit scope
+        assert {k: dual[k] for k in abl["dual_path_common"]} == abl["dual_path_common"]
+        assert not {"in_dim", "num_classes", "branch_dims"} & set(dual)  # derived from the pinned caches, never configured
+        assert not {"in_dim", "num_classes", "branch_dims", "fusion"} & set(cfgs[v]["model"])
+
+    # the device is a run-level override: it never changes the bytes (config sha, run id)
+    assert run_ablation.variant_bytes(cfgs["V4"]) == run_ablation.variant_bytes(
+        run_ablation.materialise_variant_config(abl, "V4", device="cuda")
+    )
+
+    # V6 is not materialised; a sensitivity scheme holds only the sensitivity variants on the patient split
+    for call in (
+        lambda: run_ablation.materialise_variant_config(abl, "V6", device="cpu"),
+        lambda: run_ablation.materialise_variant_config(abl, "V3", device="cpu", scheme="sensitivity"),
+        lambda: run_ablation.materialise_variant_config(abl, "V0", device="cpu", scheme="other"),
+    ):
+        with pytest.raises(cv_common.CliError) as err:
+            call()
+        assert err.value.code == 2
+    sens = run_ablation.materialise_variant_config(abl, "V4", device="cpu", scheme="sensitivity")
+    grouped = abl["sensitivity"]["patient_grouped"]
+    assert sens["cv"] == {"split_file": grouped["split_file"], "split_sha256": grouped["split_sha256"],
+                          "role": "sensitivity", "primary_split_sha256": abl["cv"]["split_sha256"]}
+    assert sens["model_id_prefix"] == "tcga_nsclc_ablation_sens_v4" and "refit_model_id" not in sens
+    assert sens["dual_path"] == cfgs["V4"]["dual_path"] and sens["training"] == cfgs["V4"]["training"]
+
+    # sensitivity variants other than the protocol's cv.sensitivity.variants exit 3
+    protocol = yaml.safe_load(world.protocol_path.read_text())
+    run_ablation.check_sensitivity_variants(abl, protocol)
+    other = copy.deepcopy(abl)
+    other["sensitivity"]["patient_grouped"]["variants"] = ["V0", "V3"]
+    with pytest.raises(cv_common.CliError) as err:
+        run_ablation.check_sensitivity_variants(other, protocol)
+    assert err.value.code == 3 and err.value.payload["error"] == "sensitivity_variants_mismatch"
+
+    # through the loaders: one shared split, pin set and test ids; the variant contexts differ only in the branch set
+    cfg_path = world.ablation_cfg_path
+    inputs = {
+        v: cv_common.load_cv_inputs(cfgs[v], cfg_path, cfg_bytes=run_ablation.variant_bytes(cfgs[v])) for v in VARIANT_IDS
+    }
+    lr = cv_common.protocol_learning_rate(inputs["V0"])
+    contexts = {v: cv_common.build_cv_context(inputs[v], cfgs[v], learning_rate=lr) for v in VARIANT_IDS}
+    assert len({i.split_sha256 for i in inputs.values()}) == 1 and len({tuple(i.dev_ids) for i in inputs.values()}) == 1
+    assert len({tuple(sorted(i.pins.items())) for i in inputs.values()}) == 1
+    assert len({i.config_sha256 for i in inputs.values()}) == len(VARIANT_IDS)  # each variant has its own config sha
+    assert len({c.training_config for c in contexts.values()}) == 1
+    assert len({c.test_ids for c in contexts.values()}) == 1 and all(c.test_policy == "locked" for c in contexts.values())
+    assert {v: len(c.selectors) for v, c in contexts.items()} == {"V0": 1, "V1": 1, "V2": 1, "V3": 2, "V4": 2, "V5": 2}
+    assert contexts["V3"].encoder_roles == ("cnn", "transformer") and contexts["V0"].encoder_roles == ("primary",)
+
+
+def snapshot(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if "__pycache__" not in p.parts)
+
+
+def test_ablation_dry_run_plan(world, capsys):
+    before = snapshot(world.tmp)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--dry-run"], capsys)
+    assert code == 0, err
+    plan = json.loads(out)  # stdout is ONE json object
+    assert plan["schema"] == "ablation-dry-run/1.0" and plan["preflight"] == "PASS" and plan["order"] == "repeat > fold > variant"
+    units = plan["units"]
+    assert plan["n_units"] == len(units) == 6 * 6  # 6 variants x (3 folds x 2 repeats)
+    assert {u["scheme"] for u in units} == {"primary"}
+
+    # repeat -> fold -> variant order, the same seed 1337 + 100 r + k for every variant of one (r, k)
+    keys = [(u["repeat"], u["fold"], VARIANT_IDS.index(u["variant"])) for u in units]
+    assert keys == sorted(keys) and len(set(keys)) == len(keys)
+    split = load_cv_split(world.out, world.dataset)
+    for u in units:
+        fold = split.fold(u["repeat"], u["fold"])
+        assert u["seed"] == 1337 + 100 * u["repeat"] + u["fold"] == fold.unit_seed
+        assert (u["n_train"], u["n_inner"], u["n_val"]) == (len(fold.train), len(fold.inner_val), len(fold.val))
+        assert u["model_id"] == f"tcga_nsclc_ablation_{u['variant'].lower()}__r{u['repeat']}f{u['fold']}"
+    for repeat, fold in {(u["repeat"], u["fold"]) for u in units}:
+        group = [u for u in units if (u["repeat"], u["fold"]) == (repeat, fold)]
+        assert [u["variant"] for u in group] == VARIANT_IDS and len({u["seed"] for u in group}) == 1
+        assert len({(u["n_train"], u["n_inner"], u["n_val"]) for u in group}) == 1
+    assert all(Path(p).is_absolute() for p in plan["resolved_paths"].values())
+    assert snapshot(world.tmp) == before  # nothing was written under the runs dir (or anywhere else)
+    assert not list(eval_locks_dir().rglob("*"))
+
+    # --variants filters, --stage sensitivity plans the patient split with its two variants
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--dry-run", "--variants", "V4,V0"], capsys)
+    assert code == 0, err
+    assert [u["variant"] for u in json.loads(out)["units"][:2]] == ["V0", "V4"] and json.loads(out)["n_units"] == 12
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--dry-run", "--stage", "sensitivity"], capsys)
+    assert code == 0, err
+    sens = json.loads(out)
+    assert sens["n_units"] == 2 * 6 and {u["scheme"] for u in sens["units"]} == {"sensitivity"}
+    assert {u["variant"] for u in sens["units"]} == {"V0", "V4"}
+    assert all(u["model_id"].startswith("tcga_nsclc_ablation_sens_") for u in sens["units"])
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--dry-run", "--variants", "V6"], capsys)
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid" and not out.strip()
+    assert snapshot(world.tmp) == before
+
+
+def test_stages_and_estimate_are_not_available_yet(world, capsys):
+    for args in (["--stage", "cv"], ["--stage", "all"], ["--estimate"], []):
+        code, out, err = run_main(["--config", world.ablation_cfg_path, *args], capsys)
+        assert code == 2 and not out.strip() and stderr_json(err)["error"] == "config_invalid"
+    assert not [p for p in world.tmp.iterdir() if "_ablation_" in p.name]  # no run directory was created
+
+
+def imported_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            names.add(module)
+            names.update(f"{module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def test_no_legacy_cvconfig_fields_or_second_runner():
+    """XR-02/XR-03: Phase 9 sources use no non-existent CVConfig field and never grow a second training runner."""
+    sources = [REPO / "experiments" / "run_ablation.py", REPO / "experiments" / "freeze_cv_split.py"]
+    sources += [p for p in (REPO / "experiments" / "stats_compare.py",) if p.is_file()]  # added by plan 09-20
+    legacy = re.compile(r"\binner_fraction\b|\bfold_column\s*=|(?<![A-Za-z0-9_])strategy\s*=")
+    for source in sources:
+        hits = legacy.findall(source.read_text(encoding="utf-8"))
+        assert hits == [], f"{source.name} uses a non-existent CVConfig field: {hits}"
+    imports = imported_modules(REPO / "experiments" / "run_ablation.py")
+    forbidden = [m for m in imports if m.split(".")[0] in {"train_mil", "run_cv", "torch"} or ".train_mil" in m]
+    assert forbidden == [], f"run_ablation.py must reuse cv_common and the shared runner, found {forbidden}"
+    assert "cv_common" in imports and "wsi_ai.training.runner.unit_seed" in imports
