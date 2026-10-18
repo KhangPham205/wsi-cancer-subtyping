@@ -55,8 +55,45 @@ class DualPathABMILConfig(ABMILConfig):
         object.__setattr__(self, "branch_roles", tuple(self.branch_roles))
         object.__setattr__(self, "branch_dims", tuple(self.branch_dims))
         super().__post_init__()
-        if self.in_dim != sum(self.branch_dims):
-            raise ValueError(f"in_dim {self.in_dim} must equal sum(branch_dims) {sum(self.branch_dims)}.")
+        roles, dims = self.branch_roles, self.branch_dims
+        if len(set(roles)) != len(roles):
+            raise ValueError(f"branch_roles must be unique, got {roles}.")
+        unknown = [role for role in roles if role not in DUAL_PATH_BRANCH_ROLES]
+        if unknown:
+            raise ValueError(f"branch_roles {unknown} not in {DUAL_PATH_BRANCH_ROLES}.")
+        if len(roles) != len(dims) or len(roles) not in (1, 2):
+            raise ValueError(
+                f"branch_roles and branch_dims must have the same length 1 or 2, got {len(roles)} and {len(dims)}."
+            )
+        if any(d < 1 for d in dims):
+            raise ValueError(f"branch_dims must be positive, got {dims}.")
+        if self.in_dim != sum(dims):
+            raise ValueError(f"in_dim {self.in_dim} must equal sum(branch_dims) {sum(dims)}.")
+        if self.fusion not in DUAL_PATH_FUSIONS:
+            raise ValueError(f"fusion '{self.fusion}' not in {DUAL_PATH_FUSIONS}.")
+        if len(roles) == 1 and self.fusion != "concat":
+            raise ValueError(f"fusion must be 'concat' with a single branch, got '{self.fusion}'.")
+        expected_scope = "bag" if self.fusion == "late_channel_attention" else "instance"
+        if self.fusion_scope != expected_scope:
+            raise ValueError(
+                f"fusion_scope must be '{expected_scope}' for fusion '{self.fusion}', got '{self.fusion_scope}'."
+            )
+        if self.align_dim < 1 or self.ca_reduction < 1:
+            raise ValueError("align_dim and ca_reduction must be positive.")
+        if self.fusion in ("concat_channel_attention", "concat_residual_mlp") and (
+            (self.align_dim * len(roles)) % self.ca_reduction != 0
+        ):
+            raise ValueError(
+                f"ca_reduction {self.ca_reduction} must divide align_dim * branches {self.align_dim * len(roles)}."
+            )
+        if not 0.0 <= self.align_dropout < 1.0:
+            raise ValueError("align_dropout must be in [0, 1).")
+        if self.input_norm not in ("layernorm", "none"):
+            raise ValueError(f"input_norm must be 'layernorm' or 'none', got '{self.input_norm}'.")
+        if self.align_activation != "gelu":
+            raise ValueError(f"align_activation must be 'gelu' in v1.0, got '{self.align_activation}'.")
+        if self.ca_gate != "sigmoid":
+            raise ValueError(f"ca_gate must be 'sigmoid' in v1.0, got '{self.ca_gate}'.")
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -151,6 +188,12 @@ class DualPathInstanceEncoder(nn.Module):
 class DualPathABMIL(ABMIL):
     architecture = DUAL_PATH_ARCHITECTURE
     supports_class_contribution = True
+
+    def __init__(self, config: ABMILConfig) -> None:
+        # V6 is accepted by the config enum (R-07) but not built in v1.0 (D-10); refuse before any module exists.
+        if getattr(config, "fusion", None) == "late_channel_attention":
+            raise CheckpointError("fusion 'late_channel_attention' (V6) is not implemented in v1.0")
+        super().__init__(config)
 
     def _build_instance_encoder(self, config: ABMILConfig) -> nn.Module:
         assert isinstance(config, DualPathABMILConfig)

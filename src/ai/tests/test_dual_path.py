@@ -7,7 +7,6 @@ import re
 
 import pytest
 import torch
-
 from wsi_ai.models.abmil import ABMIL, ABMILConfig
 from wsi_ai.models.checkpoint import CheckpointError
 from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig, count_parameters
