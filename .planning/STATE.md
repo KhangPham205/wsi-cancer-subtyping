@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-20-PLAN.md
-last_updated: "2026-10-18T12:15:27.217Z"
+stopped_at: Completed 09-21-PLAN.md
+last_updated: "2026-10-18T13:06:03.326Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: b3868bdaa709129355c3b563f5a7abad6fcdb743
+state_head: c379cc91acfbada440ca0943d697d6e5198c99de
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 112
+  completed_plans: 113
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 20 of 28
+Plan: 21 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -171,6 +171,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P19 | 39 min | 3 tasks | 2 files |
 | Phase 09 P02 | 59 min | 3 tasks | 7 files |
 | Phase 09 P20 | 37 min | 3 tasks | 3 files |
+| Phase 09 P21 | 30 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -345,6 +346,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-19: an imported V0 keeps its Phase 7 model ids and the reference config sha as its unit sha, so resume never recopies it; unit reports are checked for config sha, seed and training-block sha
 - [Phase 09]: 09-02: INFERENCE_PIPELINE_VERSION bumped 1.0.0 -> 1.1.0 once (commit acd4954); R-47 fixture inference_pipeline_versions.json (stale/current/synthetic) committed; Phase 5 pin id inf_ec4db68eb1718257 -> inf_0709addf0dadecc1 — D-17/R-08 single bump; Phase 14 gates persistence with 409 inference_pipeline_stale
 - [Phase 09]: 09-20: comparisons.json estimate_label is the model-selection label for TRAINED-ON-REAL and the D-01 banner for synthetic runs (never null); complete means every enabled variant has every unit and its analysis files; the run protocol sha is read from run_manifest.inputs.eval_protocol — register_model (09-17) refuses a comparisons file without a non-empty label, which would block the 09-22 synthetic registration path; the eval_protocol core key always names the repository's live protocol file
+- [Phase 09]: 09-21: site_effect interpretation_code classifies the unit-mean gap (patient_grouped minus site_preserved); basis recorded in the file — D-39 leaves the basis open; the unit mean is the protocol's primary-metric basis, pooled gaps per repeat are reported beside it
+- [Phase 09]: 09-21: --stage sensitivity needs --resume of an analysed cv run, takes no --variants, re-renders REPORT.md and adds a sensitivity block to the run manifest (update, not rewrite) — the site-preserved side is read from variants/<V>/cv/summary.json; a full manifest rewrite would drop the analysis record
 
 ### Pending Todos
 
@@ -393,9 +396,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-20-PLAN.md
+**Stopped at:** Completed 09-21-PLAN.md
 
-Last session: 2026-10-18T12:15:26.984Z
+Last session: 2026-10-18T13:06:03.092Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
