@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from wsi_ai.knowledge.settings import KnowledgeSettings
 from wsi_ai.runtime import paths
 from wsi_ai.runtime.paths import PathConfigError
 
@@ -30,8 +31,8 @@ REPO = Path(__file__).resolve().parents[3]
 AI_ROOT = REPO / "src" / "ai"
 BACKEND_ROOT = REPO / "src" / "backend"
 
-# Phase 11 appends a KnowledgeSettings row and Phase 12 a RetrievalSettings row here.
-PATH_CONSUMERS = ("backend_settings", "cli_probe", "worker_lock_rule")
+# Phase 11 appended the KnowledgeSettings row; Phase 12 appends a RetrievalSettings row here.
+PATH_CONSUMERS = ("backend_settings", "cli_probe", "worker_lock_rule", "knowledge_settings")
 VALUE_KINDS = ("unset", "absolute", "relative")
 CWDS = ("backend_launch_cwd", "tmp_outside_repo")
 
@@ -66,6 +67,13 @@ EXPECTED: dict[tuple[str, str, str], tuple[str, str]] = {
     ("worker_lock_rule", "absolute", "tmp_outside_repo"): ACCEPT_TMP,
     ("worker_lock_rule", "relative", "backend_launch_cwd"): REFUSED,
     ("worker_lock_rule", "relative", "tmp_outside_repo"): REFUSED,
+    # 11-03 (R-42): the three knowledge variables follow the same policy as cli_probe.
+    ("knowledge_settings", "unset", "backend_launch_cwd"): ACCEPT_REPO,
+    ("knowledge_settings", "unset", "tmp_outside_repo"): ACCEPT_REPO,
+    ("knowledge_settings", "absolute", "backend_launch_cwd"): ACCEPT_TMP,
+    ("knowledge_settings", "absolute", "tmp_outside_repo"): ACCEPT_TMP,
+    ("knowledge_settings", "relative", "backend_launch_cwd"): REFUSED,
+    ("knowledge_settings", "relative", "tmp_outside_repo"): REFUSED,
 }
 
 # SF-4: per value kind, the only gpu.lock any accepted cell may acquire.
@@ -149,10 +157,40 @@ def _cell_worker_lock_rule(value: str, cwd: Path, base: Path) -> Outcome:
     return _worker_outcome(jobs / "jobs.sqlite3")
 
 
+KNOWLEDGE_VARS = {
+    "WSI_KNOWLEDGE_DIR": "knowledge",
+    "WSI_KNOWLEDGE_DATA_DIR": "knowledge_data",
+    "WSI_INDEXES_DIR": "indexes_rag",
+}
+
+
+def _cell_knowledge_settings(value: str, cwd: Path, base: Path) -> Outcome:
+    """KnowledgeSettings with the three knowledge variables set to the same value kind.
+
+    ``_apply_value`` has already set ``WSI_JOBS_DIR``; an accepted cell reports the
+    ``gpu.lock`` its builds would take. Settings-vs-helper equality is tested in
+    ``src/ai/tests/test_knowledge_settings_paths.py``.
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        for var, name in KNOWLEDGE_VARS.items():
+            if value == "unset":
+                mp.delenv(var, raising=False)
+            elif value == "absolute":
+                mp.setenv(var, str(base / name))
+            else:
+                mp.setenv(var, f"rel/{name}")
+        try:
+            KnowledgeSettings.from_env()
+        except PathConfigError:
+            return REFUSED
+        return ("accepted", paths.gpu_lock_path())
+
+
 CELL_FUNCTIONS = {
     "backend_settings": _cell_backend_settings,
     "cli_probe": _cell_cli_probe,
     "worker_lock_rule": _cell_worker_lock_rule,
+    "knowledge_settings": _cell_knowledge_settings,
 }
 
 
