@@ -425,6 +425,15 @@ def epochs_from_cv_run(cv_run: CompletedCVRun, rule: Mapping[str, Any]) -> tuple
     }
 
 
+def check_temperature_not_at_bound(cv_run: CompletedCVRun) -> None:
+    """The pooled temperature of the CV run must have converged inside its bounds (exit 2 otherwise, WR-02)."""
+    if cv_run.temperature.get("at_bound") is not False:
+        raise CliError(
+            EXIT_CONFIG,
+            "The CV run's pooled temperature is at its fitting bound; the pre-registered calibration cannot be applied.",
+        )
+
+
 def refit_from_cv_run(
     cfg: Mapping[str, Any],
     cfg_path: Path | str,
@@ -481,11 +490,7 @@ def refit_from_cv_run(
     refit_rule_record = {
         "protocol_version": facts["protocol_version"], **rule, "epochs": epochs, "epochs_source": epochs_source,
     }
-    if cv_run.temperature.get("at_bound") is not False:  # WR-02: an unconverged pooled T is not shipped (before the lease)
-        raise CliError(
-            EXIT_CONFIG,
-            "The CV run's pooled temperature is at its fitting bound; the pre-registered calibration cannot be applied.",
-        )
+    check_temperature_not_at_bound(cv_run)  # WR-02: an unconverged pooled T is not shipped (before the lease)
     run_dir, run_id = _choose_run_dir(run_dir, run_id, inputs)
     lr = cv_common.protocol_learning_rate(inputs)
     pilot_run_id = check_cv_run_matches(inputs, cv_run, lr)

@@ -2196,9 +2196,17 @@ def _refit_preview(
         preview[variant] = {
             "E": epochs, "best_epochs_sorted": source["best_epochs_sorted"], "n_units": source["n_units"],
             "statistic": source["statistic"], "guard": facts["refit_rule"]["guard"],
-            "model_id": vr.cfg["refit_model_id"],
+            "model_id": vr.cfg["refit_model_id"], "temperature_at_bound": cv_run.temperature.get("at_bound"),
         }
     return preview
+
+
+def _refit_prechecks(vruns: dict[str, _VariantRun], run_dir: Path, cfg_path: Path, todo: list[str]) -> None:
+    """Every refusal a refit would raise BEFORE its lease, for every variant still to refit, so that no GPU session is taken
+    for a stage that is bound to stop (exit 2/3/4): the CV run, the pre-registered rule and E, and the temperature bound."""
+    _refit_preview({v: vruns[v] for v in todo}, run_dir, cfg_path)
+    for variant in todo:
+        refit_model.check_temperature_not_at_bound(cv_common.load_completed_cv_run(vruns[variant].directory(run_dir)))
 
 
 def run_refit_stage(
@@ -2263,9 +2271,15 @@ def run_refit_stage(
     results: dict[str, Any] = dict(known)
     started = time.monotonic()
     refit_root = run_dir / REFIT_DIR
+    current: str | None = None
     try:
+        todo = [v for v in selected if _refit_completed(refit_root / v) is None]
+        for current in todo:  # ``current`` names the variant a refusal belongs to
+            _refit_prechecks(vruns, run_dir, cfg_path, [current])
+        current = None
         with cv_common.runtime_errors(), _open_session(base, lease_cfg, "ablation_refit") as session:
             for variant in selected:
+                current = variant
                 vr = vruns[variant]
                 refit_dir = refit_root / variant
                 earlier = _refit_completed(refit_dir)
@@ -2287,13 +2301,14 @@ def run_refit_stage(
             lease_summary = session.summary()
             hold_s = time.monotonic() - started
     except CliError as exc:  # a designed stop (exit 9) or a failure: record where the stage stopped, then propagate
-        payload = exc.payload if isinstance(exc.payload, dict) else {}
-        stopped_at = next((v for v in selected if v not in results), None)
+        payload = dict(exc.payload) if isinstance(exc.payload, dict) else exc.stderr_payload()
+        payload.setdefault("reason", payload.get("error", "refit_failed"))  # the D-45 {error, reason, message} shape
+        stopped_at = current or next((v for v in selected if v not in results), None)
         update_run_manifest(run_dir, refit={
-            "status": "stopped", "stopped_at": stopped_at, "exit_code": exc.code, "reason": payload.get("error"),
+            "status": "stopped", "stopped_at": stopped_at, "exit_code": exc.code, "reason": payload["reason"],
             "variants": results,
         })
-        raise
+        raise CliError(exc.code, str(exc), payload) from None
 
     block = {
         "status": "completed" if all(v in results for v in _refit_set(abl_cfg)) else "partial",

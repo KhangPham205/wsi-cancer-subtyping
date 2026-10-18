@@ -2066,11 +2066,10 @@ def test_sensitivity_diverged_unit_is_recorded_and_blocks_the_site_effect(an_run
 
 
 # ============================================================== --stage refit and --stage freeze (09-22)
-import refit_model  # noqa: E402
-import register_model  # noqa: E402
-from wsi_ai.evaluation.refit_rule import refit_epochs  # noqa: E402
-from wsi_ai.models.checkpoint import read_contract  # noqa: E402
-from wsi_ai.runtime.paths import models_dir  # noqa: E402
+import refit_model
+import register_model
+from wsi_ai.evaluation.refit_rule import refit_epochs
+from wsi_ai.runtime.paths import models_dir
 
 REFIT_ARGS = ["--device", "cpu"]
 SET_SCHEMA = "refit-set/1.0"
@@ -2106,18 +2105,15 @@ def best_epochs_of(run_dir: Path, variant: str) -> list[int]:
     return cv_common.cv_best_epochs(cv_common.load_completed_cv_run(run_dir / "variants" / variant))
 
 
-def test_refit_stage_v4_through_shared_core(an_run, capsys):
+def test_refit_stage_v4_through_shared_core(an_run, capsys, monkeypatch):
     """Tracer: --stage refit trains V4 through refit_model.refit_from_cv_run with its own variant context: a contract 1.1 with
     two encoders, the calibration of variants/V4, training.ablation of V4 and E = the lower median of V4's CV best epochs."""
     run_dir = refit_copy(an_run, "refit_tracer")
     unbound_temperature(run_dir, "V4")
     spy = []
     real = refit_model.run_refit
-    import pytest as _pytest  # noqa: PLC0415  (keeps the monkeypatch local to this test)
-
-    with _pytest.MonkeyPatch.context() as mp:
-        mp.setattr(refit_model, "run_refit", lambda *a, **k: (spy.append((a, k)), real(*a, **k))[1])
-        code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
+    monkeypatch.setattr(refit_model, "run_refit", lambda *a, **k: (spy.append((a, k)), real(*a, **k))[1])
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
     assert code == 0, err[-3000:]
     summary = json.loads(out)  # stdout is ONE json object
     assert summary["stage"] == "refit" and summary["honesty_level"] == "SYNTHETIC-TESTED" and summary["test_ids_absent"] is True
@@ -2418,3 +2414,115 @@ def test_freeze_needs_the_refit_runs(an_run, capsys):
     payload = stderr_json(err)
     assert code == 2 and payload["reason"] == "incomplete_run" and "refit/V1" in payload["message"] and not out.strip()
     assert not (an_run.run_dir / "refit").exists()
+
+
+# ------------------------------------------------------------------ Task 3: refit stage refusals and the E preview
+def forbid_gpu_and_training(monkeypatch) -> list:
+    """Fail the test if a GPU session is opened or a refit trains; returns the (empty) list of calls."""
+    calls: list = []
+
+    def boom(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("no lease and no training may happen here")
+
+    monkeypatch.setattr(run_ablation, "_open_session", boom)
+    monkeypatch.setattr(refit_model, "_open_session", boom)
+    monkeypatch.setattr(refit_model, "run_refit", boom)
+    return calls
+
+
+def test_refit_stage_refuses_v0(an_run, capsys, monkeypatch):
+    """V0 is never refit (R-29): --variants V0 (alone or listed) exits 2, no lease is taken and nothing is created."""
+    calls = forbid_gpu_and_training(monkeypatch)
+    run_dir = refit_copy(an_run, "refit_v0_refused")
+    for variants in ("V0", "V0,V4"):
+        code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", variants), capsys)
+        payload = stderr_json(err)
+        assert code == 2 and payload["error"] == "config_invalid" and "V0" in payload["message"] and not out.strip(), variants
+    assert not (run_dir / "refit").exists() and not calls
+
+
+def test_refit_stage_refuses_pipeline_1_0_0(an_run, capsys, monkeypatch):
+    """D-02(i): the refit stage needs INFERENCE_PIPELINE_VERSION 1.1.0; a 1.0.0 build exits 2 before any lease."""
+    monkeypatch.setattr(inference_results, "INFERENCE_PIPELINE_VERSION", "1.0.0")
+    calls = forbid_gpu_and_training(monkeypatch)
+    run_dir = refit_copy(an_run, "refit_pipeline_refused")
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
+    payload = stderr_json(err)
+    assert code == 2 and payload["error"] == "config_invalid" and "1.1.0" in payload["message"] and not out.strip()
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4", "--dry-run"), capsys)
+    assert code == 2 and "1.1.0" in stderr_json(err)["message"]
+    assert not (run_dir / "refit").exists() and not calls
+
+
+def test_refit_stage_refuses_an_at_bound_temperature(an_run, capsys, monkeypatch):
+    """The synthetic V4 pooled temperature really is at its fitting bound: the pre-registered calibration is not applied, so
+    the stage exits 2 before any lease or refit directory, and records where it stopped."""
+    calls = forbid_gpu_and_training(monkeypatch)
+    run_dir = refit_copy(an_run, "refit_at_bound")
+    assert read_json(run_dir / "variants" / "V4" / "calibration" / "temperature.json")["at_bound"] is True
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
+    assert code == 2 and "fitting bound" in stderr_json(err)["message"] and not out.strip()
+    assert not (run_dir / "refit" / "V4").exists() and not calls
+    block = read_json(run_dir / "run_manifest.json")["refit"]
+    assert block["status"] == "stopped" and block["stopped_at"] == "V4" and block["exit_code"] == 2
+
+
+def test_refit_guard_refusal_stops_stage_exit_9(an_run, capsys, monkeypatch):
+    """A refused chance-level guard exits 9 refit_uninformative: the first variant's run dir is kept as evidence, it is not
+    registrable and no later variant is refit (a designed stop; no retry, no threshold change)."""
+    from site_cohort_fixtures import IMPOSSIBLE_GUARD
+
+    run_dir = refit_copy(an_run, "refit_guard_refused")
+    unbound_temperature(run_dir, *REFIT_SET)
+    real = refit_model.evaluate_refit_guard
+    monkeypatch.setattr(
+        refit_model, "evaluate_refit_guard", lambda train, inner, guard, **kw: real(train, inner, IMPOSSIBLE_GUARD, **kw)
+    )
+    code, out, err = run_main(refit_args(an_run.world, run_dir), capsys)  # every variant: stops at the first
+    payload = stderr_json(err)
+    assert code == 9 and payload["error"] == payload["reason"] == "refit_uninformative" and payload["failed_checks"], err[-1500:]
+    assert not out.strip()  # a designed stop prints no success summary
+    assert sorted(p.name for p in (run_dir / "refit").iterdir()) == ["V1"]  # V2-V5 were never started
+    manifest = read_json(run_dir / "refit" / "V1" / "run_manifest.json")
+    assert manifest["status"] == "refused_uninformative" and manifest["refit_guard"]["passed"] is False
+    assert (run_dir / "refit" / "V1" / "checkpoint" / ABLATION_VARIANTS["V1"]["refit_model_id"] / "checkpoint.json").is_file()
+    top = read_json(run_dir / "run_manifest.json")["refit"]
+    assert top["status"] == "stopped" and top["stopped_at"] == "V1" and top["exit_code"] == 9 and top["reason"] == "refit_uninformative"
+    assert top["variants"] == {}
+
+    # the kept evidence is not registrable (exit 7) and a rerun never overwrites it (exit 3)
+    trained = trained_copy(run_dir / "refit" / "V1" / "checkpoint" / ABLATION_VARIANTS["V1"]["refit_model_id"], an_run.tmp / "trained_guard_v1")
+    code, _, err = run_quiet_register(register_args(run_dir, "V1", trained, an_run.tmp / "guard_models"))
+    assert code == 7 and not (an_run.tmp / "guard_models").exists(), err
+    monkeypatch.setattr(refit_model, "evaluate_refit_guard", real)
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V1"), capsys)
+    assert code == 3 and "refusing to overwrite" in stderr_json(err)["message"]
+    assert read_json(run_dir / "refit" / "V1" / "run_manifest.json")["status"] == "refused_uninformative"
+
+
+def test_refit_dry_run_prints_e_preview(an_run, capsys, monkeypatch):
+    """--stage refit --dry-run prints E, the sorted best epochs and the guard thresholds for V1-V5 and takes no lease."""
+    calls = forbid_gpu_and_training(monkeypatch)
+    manifest_before = (an_run.run_dir / "run_manifest.json").read_bytes()
+    code, out, err = run_main(refit_args(an_run.world, an_run.run_dir, "--dry-run"), capsys)
+    assert code == 0, err[-2000:]
+    preview = json.loads(out)  # stdout is ONE json object
+    assert preview["schema"] == "ablation-refit-preview/1.0" and preview["dry_run"] is True and preview["stage"] == "refit"
+    assert list(preview["variants"]) == REFIT_SET
+    guard = yaml.safe_load((an_run.run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))["cv"]["refit"]["guard"]
+    for variant, entry in preview["variants"].items():
+        epochs = best_epochs_of(an_run.run_dir, variant)
+        assert entry["best_epochs_sorted"] == sorted(epochs) and entry["E"] == refit_epochs(epochs)
+        assert entry["n_units"] == 6 and entry["statistic"] == "lower_median" and entry["guard"] == guard
+        assert entry["model_id"] == ABLATION_VARIANTS[variant]["refit_model_id"]
+        assert entry["temperature_at_bound"] is read_json(an_run.run_dir / "variants" / variant / "calibration" / "temperature.json")["at_bound"]
+    assert not calls and not (an_run.run_dir / "refit").exists()
+    assert (an_run.run_dir / "run_manifest.json").read_bytes() == manifest_before  # nothing was written
+
+    code, out, err = run_main(refit_args(an_run.world, an_run.run_dir, "--dry-run", "--variants", "V4,V2"), capsys)
+    assert code == 0 and list(json.loads(out)["variants"]) == ["V2", "V4"]
+    code, out, err = run_main(
+        ["--config", an_run.world.ablation_cfg_path, "--stage", "refit", "--dry-run"], capsys
+    )
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid"  # the preview reads a CV run: --resume is needed
