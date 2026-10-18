@@ -133,12 +133,21 @@ def refitted_world(tmp_path, capsys):
     return world, run_dir, run_dir / "checkpoint" / "synthetic_v0_abmil_v1"
 
 
-def set_cv_auc(world, mean: float) -> None:
-    """Doctor ``cv/summary.json`` so the CV ROC-AUC mean is exactly ``mean`` (shortcut-rule tests only)."""
+def set_cv_auc(world, mean: float, contract_dir: Path | None = None) -> None:
+    """Doctor ``cv/summary.json`` so the CV ROC-AUC mean is exactly ``mean`` (shortcut-rule tests only).
+
+    ``contract_dir`` is a checkpoint copy whose ``training.cv.summary`` is doctored to match: registration binds the
+    two (07-REVIEW WR-05), so a test of the shortcut rule keeps them consistent; leave it ``None`` to make them differ.
+    """
     path = world.cv_dir / "cv" / "summary.json"
     summary = json.loads(path.read_text(encoding="utf-8"))
     summary["metrics"]["roc_auc"]["mean"] = mean
     path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if contract_dir is not None:
+        _edit_json(
+            contract_dir / "checkpoint.json",
+            lambda c: c["training"]["cv"]["summary"]["roc_auc"].__setitem__("mean", mean),
+        )
 
 
 # --------------------------------------------------------------------------- refit (Task 1)
@@ -303,7 +312,7 @@ def test_register_shortcut_review_required(tmp_path, capsys):
     runs = ("--cv-run", world.cv_dir, "--refit-run", run_dir, "--allow-synthetic")
     registry = tmp_path / "registry"
 
-    set_cv_auc(world, 0.9501)  # strictly above 0.95
+    set_cv_auc(world, 0.9501, trained)  # strictly above 0.95
     code, _, err = run_register(capsys, "--checkpoint", trained, "--models-dir", registry, *runs)
     assert code == 8 and "shortcut" in err.lower()
     assert not registry.exists() or not list(registry.iterdir())
@@ -317,7 +326,7 @@ def test_register_shortcut_review_required(tmp_path, capsys):
     assert card["shortcut_review"] == {"triggered": True, "note": note}
     assert card["cv_estimate"]["mean"] == 0.9501
 
-    set_cv_auc(world, 0.95)  # exactly 0.95 needs no note
+    set_cv_auc(world, 0.95, trained)  # exactly 0.95 needs no note
     other = tmp_path / "other_registry"
     code, _, err = run_register(capsys, "--checkpoint", trained, "--models-dir", other, *runs)
     assert code == 0, err
@@ -1153,3 +1162,73 @@ def test_register_skipped_probe_run_accepted(tmp_path, capsys):
     assert other_world.bias is not None and other_world.bias["site_probe"] is None
     (world.cv_dir / "bias" / "confounder_baselines.json").unlink()
     assert cv_common.load_completed_cv_run(world.cv_dir).bias is None
+
+
+# --------------------------------------------------------------------------- WR-05 / WR-01 bindings (09-17 Task 3)
+def test_register_refuses_temperature_mismatch(tmp_path, capsys):
+    """07-REVIEW WR-05: the card's calibration must come from the temperature the checkpoint was refit with."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    _edit_json(
+        world.cv_dir / "calibration" / "temperature.json", lambda t: t.__setitem__("temperature", t["temperature"] * 1.5)
+    )
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "temperature" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_refuses_summary_mismatch(tmp_path, capsys):
+    """07-REVIEW WR-05: cv/summary.json (re-analysed after the refit) must agree with the contract's training.cv.summary."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    set_cv_auc(world, 0.5123)  # the CV summary only: the contract still records the value of the refit
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "summary" in err and "roc_auc" in err
+    assert _registry_untouched(registry)
+
+
+def test_register_refuses_reduced_bootstrap_for_trained(tmp_path, capsys):
+    """07-REVIEW WR-05: a TRAINED-ON-REAL run analysed with n_boot below the protocol's bootstrap.B is not registrable."""
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    assert _manifest(world.cv_dir)["analysis"]["n_boot"] == 100  # SMALL, against the protocol's B of 10000
+    for path in (world.cv_dir / "run_manifest.json", run_dir / "run_manifest.json"):
+        _edit_json(path, lambda m: m.__setitem__("honesty_level", "TRAINED-ON-REAL"))
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 7, err
+    assert "n_boot" in err and "10000" in err
+    assert _registry_untouched(registry)
+
+    # with the protocol's B recorded the n_boot refusal goes away (the canonical-guard refusal of a synthetic refit stays)
+    _edit_json(world.cv_dir / "run_manifest.json", lambda m: m["analysis"].__setitem__("n_boot", 10000))
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path / "again")
+    assert code == 7, err
+    assert "n_boot" not in err and "canonical" in err
+
+
+def test_register_refuses_live_lock_nonzero(tmp_path, capsys):
+    """07-REVIEW WR-01: the live held-out lock is re-read at registration; any access count but 0 refuses (exit 7)."""
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    lock = TestLock.from_cv_split_dict(json.loads(world.out.read_text(encoding="utf-8")))
+    assert lock.test_set_sha256 == _manifest(world.cv_dir)["split"]["test_set_sha256"]
+    assert lock.access_count() == 0
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path)
+    assert code == 0, err  # the untouched lock does not block a registration
+
+    lock.path.parent.mkdir(parents=True, exist_ok=True)
+    lock.path.write_text(
+        json.dumps({"schema": "test-lock/1.0", "access_count": 1, "accesses": [], "refusals": []}), encoding="utf-8"
+    )
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path / "touched")
+    assert code == 7, err
+    assert "held-out test lock" in err and "1 access" in err
+    assert _registry_untouched(registry)
+
+    # a lock key that is not the CV run's test_set_sha256 is refused as well
+    lock.path.unlink()
+    _edit_json(world.cv_dir / "run_manifest.json", lambda m: m["split"].__setitem__("test_set_sha256", "f" * 64))
+    code, _, err, registry = _register_trained(capsys, world, run_dir, checkpoint_dir, tmp_path / "other_key")
+    assert code == 7, err
+    assert "held-out test lock" in err and "test_set_sha256" in err
+    assert _registry_untouched(registry)
