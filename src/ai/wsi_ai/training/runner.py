@@ -595,18 +595,33 @@ def _refuse_locked_test_ids(spec: CVUnitSpec, ctx: CVContext) -> None:
     _refuse_locked_ids(ctx, (*spec.train_ids, *spec.inner_val_ids, *spec.outer_val_ids))
 
 
+TEST_POLICIES = ("locked", "evaluate")
+
+
 def _refuse_locked_ids(ctx: CVContext, ids: Sequence[str]) -> None:
-    """The D-03(c) guard over any collection of slide ids (CV units and the refit share it)."""
-    if ctx.test_policy != "locked" or not ctx.test_ids:
+    """The D-03(c) guard over any collection of slide ids (CV units and the refit share it).
+
+    Default-closed (07-REVIEW WR-02): an unknown ``test_policy`` and a ``"locked"`` context without
+    ``test_ids`` are ``ValueError`` (an empty set would silently disable the guard); only an explicit
+    ``"evaluate"`` skips it. A lock that cannot be read reports ``access_count`` -1 inside the
+    ``TestAccessRefused`` instead of escaping as a configuration error.
+    """
+    if ctx.test_policy not in TEST_POLICIES:
+        raise ValueError(f"unknown test_policy {ctx.test_policy!r}; expected one of {list(TEST_POLICIES)}.")
+    if ctx.test_policy == "evaluate":
         return
-    used = set(ids)
-    if used.isdisjoint(ctx.test_ids):
+    if not ctx.test_ids:
+        raise ValueError("test_policy 'locked' needs ctx.test_ids (an empty set would disable the guard).")
+    if set(ids).isdisjoint(ctx.test_ids):
         return
-    lock = TestLock(ctx.task.task_id, test_set_sha256(sorted(ctx.test_ids)))
+    try:
+        count = TestLock(ctx.task.task_id, test_set_sha256(sorted(ctx.test_ids))).access_count()
+    except (OSError, ValueError):
+        count = -1
     raise TestAccessRefused(
         "a test slide id is in a CV unit's training or evaluation sets",
         reason_code="test_id_in_training_sets",
-        access_count=lock.access_count(),
+        access_count=count,
     )
 
 
@@ -643,7 +658,7 @@ def run_cv_unit(spec: CVUnitSpec, ctx: CVContext, *, log: Callable[[str], None] 
     cv_meta = {"repeat": spec.repeat, "fold": spec.fold, "unit_seed": spec.seed, **provenance}
     training_meta: dict[str, Any] = {"cv": cv_meta}
     if ctx.cfg.get("ablation"):
-        training_meta["ablation"] = ctx.cfg["ablation"]
+        training_meta["ablation"] = copy.deepcopy(dict(ctx.cfg["ablation"]))
     output = run_training(
         ctx,
         train_ids=spec.train_ids,
@@ -764,6 +779,25 @@ def run_refit(
     _require_caller_lease(ctx)
     refit_ctx = dataclasses.replace(ctx, training_config=dataclasses.replace(ctx.training_config, **overrides))
     epochs = int(refit_epochs)
+    training_meta: dict[str, Any] = {
+        "cv": dict(training_cv),
+        "refit": {
+            "train_n": len(train),
+            "inner_val_n": len(inner_val),
+            "seed": int(seed),
+            "rule": refit_rule["rule"],
+            "epochs": epochs,
+            "epochs_from": refit_rule["epochs_from"],
+            "median": refit_rule["median"],
+            "weights": refit_rule["weights"],
+            "lr_scheduler": refit_rule["lr_scheduler"],
+            "early_stopping": refit_rule["early_stopping"],
+            "inner_val_role": refit_rule["inner_val_role"],
+            "epochs_source": copy.deepcopy(dict(epochs_source)),
+        },
+    }
+    if ctx.cfg.get("ablation"):  # DR-06: V1-V5 refit contracts carry the D-16 ablation block, like run_cv_unit
+        training_meta["ablation"] = copy.deepcopy(dict(ctx.cfg["ablation"]))
     output = run_training(
         refit_ctx,
         train_ids=train,
@@ -773,23 +807,7 @@ def run_refit(
         model_id=model_id,
         seed=seed,
         learning_rate=learning_rate,
-        training_meta={
-            "cv": dict(training_cv),
-            "refit": {
-                "train_n": len(train),
-                "inner_val_n": len(inner_val),
-                "seed": int(seed),
-                "rule": refit_rule["rule"],
-                "epochs": epochs,
-                "epochs_from": refit_rule["epochs_from"],
-                "median": refit_rule["median"],
-                "weights": refit_rule["weights"],
-                "lr_scheduler": refit_rule["lr_scheduler"],
-                "early_stopping": refit_rule["early_stopping"],
-                "inner_val_role": refit_rule["inner_val_role"],
-                "epochs_source": copy.deepcopy(dict(epochs_source)),
-            },
-        },
+        training_meta=training_meta,
         calibration=calibration,
         log=log,
     )
