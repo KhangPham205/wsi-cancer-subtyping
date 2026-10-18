@@ -266,7 +266,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   enforce the section include and exclude lists, `unknown_heading_policy: fail`, and the removal of
   figures, references and navigation. They apply the three-layer dosage drop (section, block regex
   EN/VI, index assertion) and write `exclusions.json` with counts.
-- [ ] **KB-04** (I,S): The sectioned chunker (target 320, max 420, min 120 estimated tokens; overlap
+- [x] **KB-04** (I,S): The sectioned chunker (target 320, max 420, min 120 estimated tokens; overlap
   only inside a section; tables as separate chunks; dictionary one-term exemption) produces stable
   `chk_` IDs and the `chunk-payload/1.0` schema: paper fields (source_id, publication_year,
   section, guideline_context, doc_id/citation), licence/attribution, topic, evidence_type and
@@ -499,11 +499,13 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 ## v2 Requirements (deferred; tracked, not in this roadmap)
 
 ### Data management and usability (former Phase 6)
+
 - **DMU-01**: Browser-based resumable SVS upload.
 - **DMU-02**: Slide/dataset management UI (registration, labels, metadata).
 - **DMU-03**: Persistent processing/prediction/report history across datasets.
 
 ### Model and evidence extensions
+
 - **V2-01**: A pathology foundation encoder (e.g. UNI2-h / Virchow2) after user licence acceptance,
   added as a new `EncoderSpec` with no contract change.
 - **V2-02**: An external test on CPTAC-LUAD / CPTAC-LSCC (TCIA licence to be verified).

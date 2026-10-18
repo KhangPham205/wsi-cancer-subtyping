@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-13-PLAN.md
-last_updated: "2026-10-18T19:13:20.106Z"
+stopped_at: Completed 11-18-PLAN.md
+last_updated: "2026-10-18T19:31:54.992Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: cffb8abbd632f219992bfe67d116553c5c1d6a8e
+state_head: cf58f5c151494b8805afc9c808660eb5037a9d12
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 56
+  completed_plans: 57
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 14 of 32
+Plan: 15 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -112,6 +112,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P09 | 12 min | 3 tasks | 32 files |
 | Phase 11-knowledge-base-corpus-kg P11 | 23 min | 3 tasks | 6 files |
 | Phase 11 P11-13 | 13 min | 3 tasks | 7 files |
+| Phase 11 P11-18 | 16min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -227,6 +228,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-13: table rows join with '; ' because clean_text collapses newlines
 - [Phase 11]: 11-13: JATS licence check fail-closed (missing/differing/extra-CC licence raises licence_mismatch)
 - [Phase 11]: 11-13: FetchError not_jats converts to NormalizationError parse_error at the normaliser boundary
+- [Phase 11]: 11-18: term/table standalone chunks never merge and never take overlap (rule 2 unconditional over rules 6-7)
+- [Phase 11]: 11-18: chunk topic is first block topic, labels sorted union; spans trim boundary whitespace; token estimates via Fraction(str(factor))
 
 ### Pending Todos
 
@@ -265,9 +268,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-13-PLAN.md
+**Stopped at:** Completed 11-18-PLAN.md
 
-Last session: 2026-10-18T19:13:19.939Z
+Last session: 2026-10-18T19:31:54.851Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
