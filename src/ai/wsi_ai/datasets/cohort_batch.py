@@ -43,6 +43,8 @@ from wsi_ai.runtime.paths import assert_no_absolute_paths
 PREPARE_REPORT_SCHEMA = "prepare-report/1.0"
 COHORT_EXTRACTIONS_SCHEMA = "cohort-extractions/1.0"
 COHORT_FEATURES_SCHEMA = "cohort-features/1.0"
+#: File name of the coverage registry under ``splits_dir()/<task_id>/`` (08 D-39).
+COHORT_FEATURES_FILE = "cohort_features_v1.json"
 #: Per-slide coverage status of the cohort-features registry (D-39).
 VERIFY_STATUSES = ("ok", "missing", "misaligned")
 PILOT_BENCHMARK_SCHEMA = "bench-tcga-prepare/1.0"
@@ -994,6 +996,32 @@ def write_cohort_features(registry: Mapping[str, Any], out: Path | str) -> str:
     _atomic_write(target, data)
     _atomic_write(target.with_name(target.name + ".sha256"), f"{sha}  {target.name}\n".encode("ascii"))
     return sha
+
+
+def load_cohort_features(path: Path | str) -> tuple[dict[str, Any], str]:
+    """Read the coverage registry and return ``(registry, sha256 of the file bytes)``.
+
+    The ``"<sha>  <name>"`` sidecar written by :func:`write_cohort_features` must exist and name the sha of
+    the bytes read, and the schema must be ``COHORT_FEATURES_SCHEMA``; anything else raises ``ValueError``
+    (a missing registry raises ``FileNotFoundError``). Torch-free: JSON and hashlib only.
+    """
+    target = Path(path)
+    data = target.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    sidecar = target.with_name(target.name + ".sha256")
+    try:
+        recorded = sidecar.read_text(encoding="ascii").split()
+    except (OSError, UnicodeDecodeError):
+        raise ValueError("the cohort features registry has no readable .sha256 sidecar") from None
+    if not recorded or recorded[0] != sha:
+        raise ValueError("the cohort features registry differs from its .sha256 sidecar")
+    try:
+        registry = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("the cohort features registry is not valid JSON") from None
+    if not isinstance(registry, dict) or registry.get("schema") != COHORT_FEATURES_SCHEMA:
+        raise ValueError(f"registry schema must be {COHORT_FEATURES_SCHEMA!r}")
+    return registry, sha
 
 
 def build_feature_failures(registry: Mapping[str, Any]) -> list[dict[str, Any]]:

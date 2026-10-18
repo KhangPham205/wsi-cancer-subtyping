@@ -145,21 +145,29 @@ def load_acquisition_metadata(dataset: Any, qc_csv: Path | None = None) -> dict[
 # D-24 features: mean-pooled pinned cache
 # --------------------------------------------------------------------------- #
 def mean_pooled_features(
-    processed_dir: Path, feature_ids: Mapping[str, str]
+    processed_dir: Path, feature_ids: Mapping[str, str | Sequence[str]]
 ) -> tuple[list[str], np.ndarray]:
-    """Mean-pool each slide's pinned cache: ``(sorted slide_ids, float64 [n_slides, d])``.
+    """Mean-pool each slide's pinned cache(s): ``(sorted slide_ids, float64 [n_slides, d])``.
 
-    ``feature_ids`` maps ``slide_id`` to the pinned ``feature_id``; only that cache is read (C-14), one
-    slide at a time, through ``feature_store.open_feature_cache`` and ``load_embeddings``.
+    ``feature_ids`` maps ``slide_id`` to the pinned ``feature_id`` (one cache) or to an ordered sequence of
+    ``feature_id`` (Phase 9, one cache per encoder): each part is mean-pooled on its own and the parts are
+    concatenated in the given order. Only the named caches are read (C-14), one slide at a time, through
+    ``feature_store.open_feature_cache`` and ``load_embeddings``; a single id gives the single-cache result.
     """
     from wsi_ai.features.feature_store import features_root, open_feature_cache
 
     slide_ids = sorted(feature_ids)
     rows: list[np.ndarray] = []
     for sid in slide_ids:
-        entry = open_feature_cache(features_root(Path(processed_dir), sid) / feature_ids[sid])
-        embeddings = entry.load_embeddings()
-        rows.append(embeddings.astype(np.float64).mean(axis=0))
+        spec = feature_ids[sid]
+        parts_ids = [spec] if isinstance(spec, str) else list(spec)
+        if not parts_ids:
+            raise ValueError("a slide needs at least one feature id to pool")
+        parts = []
+        for fid in parts_ids:
+            entry = open_feature_cache(features_root(Path(processed_dir), sid) / fid)
+            parts.append(entry.load_embeddings().astype(np.float64).mean(axis=0))
+        rows.append(parts[0] if len(parts) == 1 else np.concatenate(parts))
     if not rows:
         return [], np.zeros((0, 0), dtype=np.float64)
     return slide_ids, np.vstack(rows)

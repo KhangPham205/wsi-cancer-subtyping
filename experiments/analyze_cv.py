@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from wsi_ai.datasets.cohort_batch import COHORT_FEATURES_FILE, load_cohort_features
 from wsi_ai.evaluation.bias import (
     MISSING_LEVEL,
     confounder_baselines,
@@ -60,7 +61,7 @@ from wsi_ai.evaluation.cv_analysis import (
 from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, update_run_manifest
 from wsi_ai.privacy import PATIENT_KEY, PrivacyLeakError, assert_public_payload_clean, scan_public_payload
 from wsi_ai.features.feature_store import FeatureCacheError
-from wsi_ai.runtime.paths import PathConfigError, processed_dir, raw_data_dir, relative_to_repo
+from wsi_ai.runtime.paths import PathConfigError, processed_dir, raw_data_dir, relative_to_repo, splits_dir
 
 import cv_common
 from cv_common import (
@@ -279,8 +280,16 @@ def _acquisition_metadata(args: argparse.Namespace, inputs: CVInputs) -> dict[st
     return {sid: entry for sid, entry in metadata.items() if sid in dev}  # the held-out slides are never used
 
 
-def _feature_ids(inputs: CVInputs) -> dict[str, str]:
-    """The pinned ``feature_id`` of every development slide, from the verified registry."""
+def _feature_ids(inputs: CVInputs) -> dict[str, Any]:
+    """The pinned ``feature_id`` of every development slide: one id, or one id per encoder (two or more encoders).
+
+    A single-encoder run reads the verified extraction registry. A run whose config lists two or more encoders
+    (a Phase 9 dual-path variant) reads the Phase 8 coverage registry instead and returns, per development slide,
+    the ids in encoder order (DR-08); no id is hard-coded.
+    """
+    entries, _ = cv_common.encoder_entries(inputs.cfg.get("features"))
+    if len(entries) >= 2:
+        return _multi_encoder_feature_ids(inputs, [str(e["encoder_id"]) for e in entries])
     dev = set(inputs.dev_ids)
     pinned = {
         str(entry["slide_id"]): str(entry["feature_id"])
@@ -294,6 +303,53 @@ def _feature_ids(inputs: CVInputs) -> dict[str, str]:
              "message": "development slides without a pinned feature id"},
         )
     return pinned
+
+
+def _multi_encoder_feature_ids(inputs: CVInputs, encoder_ids: list[str]) -> dict[str, list[str]]:
+    """``{slide_id: [feature_id per encoder]}`` for the development slides, from ``cohort_features_v1.json``.
+
+    The registry is verified (schema and sidecar), must have been built against this run's extraction registry
+    (exit 3), and every development slide must be ``ok`` on the extraction the run pinned (exit 6). Rows of
+    held-out slides are skipped on their ``slide_id`` and never inspected further (T-09-42).
+    """
+    path = splits_dir() / inputs.task.task_id / COHORT_FEATURES_FILE
+    try:
+        registry, _ = load_cohort_features(path)
+    except FileNotFoundError:
+        raise CliError(
+            EXIT_CONFIG, "The cohort coverage registry does not exist; run prepare_features.py --verify-only first.",
+        ) from None
+    except (OSError, ValueError) as exc:
+        raise CliError(EXIT_INTEGRITY, f"The cohort coverage registry is not usable: {exc}") from None
+    if registry.get("cohort_extractions_sha256") != inputs.registry_sha256:
+        raise CliError(EXIT_INTEGRITY, "The coverage registry was built against another extraction registry.")
+    slides = registry.get("slides")
+    if not isinstance(slides, list):
+        raise CliError(EXIT_INTEGRITY, "The cohort coverage registry has no slide rows.")
+    dev = set(inputs.dev_ids)
+    rows = {entry["slide_id"]: entry for entry in slides if isinstance(entry, dict) and entry.get("slide_id") in dev}
+    result: dict[str, list[str]] = {}
+    for sid in inputs.dev_ids:
+        row = rows.get(sid)
+        ids = row.get("feature_ids") if row is not None else None
+        if (
+            row is None
+            or row.get("status") != "ok"
+            or row.get("extraction_id") != inputs.pins.get(sid)
+            or not isinstance(ids, dict)
+            or any(not ids.get(encoder_id) for encoder_id in encoder_ids)
+        ):
+            n_missing = sum(
+                1 for s in inputs.dev_ids
+                if rows.get(s) is None or rows[s].get("status") != "ok" or rows[s].get("extraction_id") != inputs.pins.get(s)
+            ) or 1
+            raise CliError(
+                EXIT_MISSING_FEATURES, "A development slide is not ok on every encoder of its pinned extraction.",
+                {"error": "missing_features", "n_missing": n_missing,
+                 "message": "development slides not ok on their pinned extraction in the coverage registry"},
+            )
+        result[sid] = [str(ids[encoder_id]) for encoder_id in encoder_ids]
+    return result
 
 
 def compute_bias(
