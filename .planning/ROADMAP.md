@@ -447,7 +447,7 @@ estimates; the test set stays locked until Phase 16)
 
   4. The site-effect sensitivity analysis (institution-grouped vs patient-grouped CV for V0/V4) is
      reported.
-**Plans**: 12/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 13/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-8 — the most-cited identities are kept: 09-01 = the `dual_path_abmil` model; 09-02 = the single
 `INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 bump + the D-44 fixture, merged only after the whole multi-encoder inference
 path; 09-03 = registered V1–V5, deployed V4 and `refit/frozen_set.json`. 09-23..09-26 and 09-03 are real-data plans
@@ -467,7 +467,7 @@ Plans (wave in brackets):
 - [x] 09-07-PLAN.md [3] — multi-part `run_slide_inference` (pipeline guard removed, missing parts only, composite id) (FUS-02)
 - [x] 09-11-PLAN.md [3] — `variant_context` over the one Phase 5 runner (XR-03), default-closed test-id guard, `training.ablation` in refits (FUS-03, FUS-04)
 - [x] 09-16-PLAN.md [3] — model-card/1.1 (encoders, licences, ablation, deployment) + 07-REVIEW CR-01 (FUS-04)
-- [ ] 09-08-PLAN.md [4] — worker + backend: one job per dual-path predict, API guard removed, `fusion`/`deployed`/card qualifiers (FUS-02, FUS-04)
+- [x] 09-08-PLAN.md [4] — worker + backend: one job per dual-path predict, API guard removed, `fusion`/`deployed`/card qualifiers (FUS-02, FUS-04)
 - [ ] 09-17-PLAN.md [4] — `register_model.py --ablation-run --deployed` + 07-REVIEW WR-01/WR-05 (FUS-04)
 - [ ] 09-18-PLAN.md [4] — `ablation_table5.yaml`, `run_ablation.py` preflight (D-02 a–j, D-45 codes, XR-01/XR-02 tests), dry-run (FUS-03)
 - [ ] 09-09-PLAN.md [5] — AnalysisPanel: deployed default, all encoder ids, pipeline line, card qualifiers (FUS-02, FUS-04)
@@ -835,7 +835,7 @@ Plans:
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
-| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 12/28 | In Progress|  |
+| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 13/28 | In Progress|  |
 | 10. Explainability & screening output UI | v1.0 | 0/32 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
