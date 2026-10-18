@@ -7,22 +7,33 @@ under ``testing/corpus/raw_specs/<source_id>/`` — never under the corpus's
 under git-ignored ``data/``; this corpus is project-authored.
 
 Grown in 11-14, 11-15 and 11-23 (builders, PDF/DOCX generators, failure
-matrix); this plan ships only the directory pointer and the prefix.
+matrix); this plan ships only the directory pointer and the prefix, plus
+:func:`prepare_synthetic_knowledge`, which materialises a pinned synthetic
+knowledge tree in a tmp root through the same :func:`pin_file` code the
+operator uses.
 
-stdlib only.
+stdlib only, except the single :func:`pin_file` import from
+:mod:`wsi_ai.knowledge.fetch` (the AST import boundary allows exactly that).
 """
 
 from __future__ import annotations
 
 import io
+import os
 import re
+import shutil
 import zipfile
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as _xml_escape
 
 from wsi_ai.knowledge._yaml import load_strict
+from wsi_ai.knowledge.errors import ConfigError
+from wsi_ai.knowledge.fetch import pin_file
+from wsi_ai.runtime import paths as paths_mod
 
 #: Package-data directory of the synthetic corpus specs.
 SYNTHETIC_CORPUS_DIR = Path(__file__).parent / "corpus"
@@ -286,3 +297,129 @@ def make_minimal_pdf(spec: Mapping[str, Any]) -> bytes:
         f"\nstartxref\n{xref}\n%%EOF".encode("ascii")
     )
     return out.getvalue()
+
+
+#: Who/what pinned the synthetic raws (fixed, so locks are byte-reproducible).
+_SYNTHETIC_PINNED_BY = "synthetic-fixture"
+
+#: The fixed acquisition moment of every synthetic pin (D-42).
+_SYNTHETIC_RETRIEVED_AT = "2026-01-01T00:00:00Z"
+
+#: The fixed pin moment of every synthetic pin (naive means UTC, like pin_file).
+_SYNTHETIC_PINNED_AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+#: Raw file name per synthetic source: text specs are copied, PDF/DOCX generated.
+_SYNTHETIC_RAW_FILES = {
+    "synthetic_html_guideline_a": "page.html",
+    "synthetic_jats_review_b": "article.xml",
+    "synthetic_glossary_c": "terms.json",
+    "synthetic_md_f": "note.md",
+    "synthetic_pdf_note_d": "note.pdf",
+    "synthetic_docx_vi_e": "note.docx",
+}
+
+
+@dataclass(frozen=True)
+class SyntheticKnowledge:
+    """A materialised synthetic knowledge tree (D-42).
+
+    ``knowledge_dir`` holds the copied fixture registry, ``knowledge_data_dir``
+    the ``raw/`` roots below it, and ``raw_root`` the pinned raws
+    (``raw/<source_id>/<source_version>/<raw_file>``).
+    """
+
+    knowledge_dir: Path
+    knowledge_data_dir: Path
+    raw_root: Path
+
+
+def _refuse_production_root(root: Path) -> None:
+    """Refuse an *out_root* inside the real data tree or on a production dir (T-11-44)."""
+    data_root = Path(os.path.normpath(str(paths_mod.data_root())))
+    if root == data_root or data_root in root.parents:
+        raise ConfigError(
+            "synthetic out_root must not be inside the data tree", reason="unsafe_path"
+        )
+    for default in (
+        paths_mod.knowledge_dir(),
+        paths_mod.knowledge_data_dir(),
+        paths_mod.rag_indexes_dir(),
+    ):
+        if root == Path(os.path.normpath(str(default))):
+            raise ConfigError(
+                "synthetic out_root must not be a production directory",
+                reason="unsafe_path",
+            )
+
+
+def _materialise_raw(source_id: str, specs_dir: Path, inputs_dir: Path) -> Path:
+    """Write one synthetic raw into ``inputs/<source_id>/`` and return its path."""
+    try:
+        raw_name = _SYNTHETIC_RAW_FILES[source_id]
+    except KeyError:
+        raise ConfigError(
+            f"no synthetic raw for {source_id!r}", reason="invalid_value"
+        ) from None
+    target_dir = inputs_dir / source_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / raw_name
+    if source_id == "synthetic_pdf_note_d":
+        target.write_bytes(make_minimal_pdf(load_raw_spec(source_id)))
+    elif source_id == "synthetic_docx_vi_e":
+        target.write_bytes(make_docx(load_raw_spec(source_id)))
+    else:
+        shutil.copyfile(specs_dir / source_id / raw_name, target)
+    return target
+
+
+def prepare_synthetic_knowledge(
+    out_root: Path | str, *, corpus_dir: Path = SYNTHETIC_CORPUS_DIR
+) -> SyntheticKnowledge:
+    """Materialise a pinned synthetic knowledge tree under *out_root* (D-42).
+
+    Copies ``corpus_dir/"knowledge"`` to ``out_root/"knowledge"``, writes every
+    raw into ``out_root/"inputs"/<source_id>/<file>`` (copied HTML/XML/JSON/MD,
+    generated PDF/DOCX) and pins each in ``source_id`` order through
+    :func:`~wsi_ai.knowledge.fetch.pin_file` — the same code as ``sources pin``
+    — with ``method="repo"``, a fixed retrieved/pinned moment and
+    ``allow_fixtures=True``.  Fixed moments and deterministic generators make
+    two runs byte-identical.  An *out_root* inside the real ``data/`` tree or
+    equal to a production default directory raises
+    :class:`~wsi_ai.knowledge.errors.ConfigError` (``unsafe_path``) before
+    anything is written, so synthetic fixtures can never land in the
+    production store (T-11-44).
+    """
+    root = Path(out_root).expanduser()
+    if not root.is_absolute():
+        root = paths_mod.repo_root() / root
+    root = Path(os.path.normpath(str(root)))
+    _refuse_production_root(root)
+    corpus = Path(corpus_dir)
+    knowledge_dir = root / "knowledge"
+    knowledge_data_dir = root / "knowledge_data"
+    raw_root = knowledge_data_dir / "raw"
+    inputs_dir = root / "inputs"
+    shutil.copytree(corpus / "knowledge", knowledge_dir)
+    raw_root.mkdir(parents=True, exist_ok=True)
+    specs_dir = corpus / "raw_specs"
+    payloads = {
+        source_id: _materialise_raw(source_id, specs_dir, inputs_dir)
+        for source_id in sorted(_SYNTHETIC_RAW_FILES)
+    }
+    for source_id, payload in payloads.items():
+        pin_file(
+            knowledge_dir,
+            source_id,
+            payload,
+            method="repo",
+            pinned_by=_SYNTHETIC_PINNED_BY,
+            retrieved_at=_SYNTHETIC_RETRIEVED_AT,
+            raw_root=raw_root,
+            allow_fixtures=True,
+            pinned_at=_SYNTHETIC_PINNED_AT,
+        )
+    return SyntheticKnowledge(
+        knowledge_dir=knowledge_dir,
+        knowledge_data_dir=knowledge_data_dir,
+        raw_root=raw_root,
+    )
