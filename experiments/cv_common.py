@@ -690,11 +690,26 @@ def verify_training_defaults(protocol: Mapping[str, Any], defaults_path: Path) -
         raise CliError(EXIT_INTEGRITY if mismatch else EXIT_CONFIG, "; ".join(problems))
 
 
+SPLIT_ROLES = ("primary", "sensitivity")
+SENSITIVITY_PURPOSE = "sensitivity"  # the ``extra.purpose`` ``freeze_cv_split.py --purpose sensitivity`` writes (09-13)
+
+
 def verify_cv_mapping(
-    protocol: Mapping[str, Any], *, real: bool, split_config: CVConfig | None = None
+    protocol: Mapping[str, Any],
+    *,
+    real: bool,
+    split_config: CVConfig | None = None,
+    split_role: str = "primary",
 ) -> CVConfig:
     """The protocol ``cv`` block must map onto a ``CVConfig`` (real cohorts: onto ``SITE_CV_5X3`` and the patient
-    sensitivity overlay onto ``PATIENT_SENSITIVITY_CV_5X3``) and equal the frozen split's config (exit 3)."""
+    sensitivity overlay onto ``PATIENT_SENSITIVITY_CV_5X3``) and equal the frozen split's config (exit 3).
+
+    ``split_role`` ``"primary"`` (default, unchanged) compares the split config with the site-grouped mapping;
+    ``"sensitivity"`` compares it with the ``cv.sensitivity`` overlay (``from_protocol_cv(..., sensitivity=True)``,
+    real cohorts: ``PATIENT_SENSITIVITY_CV_5X3``) and returns that configuration (DR-04, D-43).
+    """
+    if split_role not in SPLIT_ROLES:
+        raise CliError(EXIT_CONFIG, f"cv.role must be one of {list(SPLIT_ROLES)}.")
     try:
         config = CVConfig.from_protocol_cv(protocol["cv"])
         sensitivity = CVConfig.from_protocol_cv(protocol["cv"], sensitivity=True)
@@ -702,6 +717,12 @@ def verify_cv_mapping(
         raise CliError(EXIT_CONFIG, "The protocol cv block does not map onto a CVConfig.") from None
     if real and (config != SITE_CV_5X3 or sensitivity != PATIENT_SENSITIVITY_CV_5X3):
         raise CliError(EXIT_CONFIG, "The protocol cv block drifted from SITE_CV_5X3 for a real cohort.")
+    if split_role == "sensitivity":
+        if split_config is not None and sensitivity != split_config:
+            raise CliError(
+                EXIT_INTEGRITY, "The protocol cv.sensitivity overlay differs from the config of the frozen split."
+            )
+        return sensitivity
     if split_config is not None and config != split_config:
         raise CliError(EXIT_INTEGRITY, "The protocol cv block differs from the config of the frozen split.")
     return config
@@ -825,6 +846,14 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
     ``refit_model.py``'s (07-28): this check returns ``refit_rule`` (the v3 block, ``None`` under v2) for it.
     Real cohorts additionally need the paper recipe unchanged and the protocol, the config (and, for cv/refit,
     the shared-hparams file) tracked by git and clean; synthetic runs skip only the git checks and the recipe check.
+
+    Split role (09-15, DR-04, D-39): ``cfg["cv"]["role"]`` is ``primary`` (default) or ``sensitivity``. A split
+    frozen with ``extra.purpose == "sensitivity"`` can never stand in for the primary (exit 3). Role
+    ``sensitivity`` is a ``cv`` mode only (``refit`` / ``pilot_g`` exit 2), needs ``cv.primary_split_sha256`` and a
+    split whose own ``extra`` names that primary sha and the CURRENT protocol file sha (exit 3); the amendment chain
+    is then verified against the PRIMARY split sha and the shared held-out set, and ``cv.sensitivity`` is the
+    mapping compared with the split config. Every other check is unchanged.
+
     Returns the facts a preflight prints.
     """
     if mode not in ("pilot_g", "cv", "refit"):
@@ -835,6 +864,30 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         raise CliError(EXIT_INTEGRITY, "The protocol was frozen for another task.")
     shared = protocol.get("shared_hparams") if isinstance(protocol.get("shared_hparams"), Mapping) else {}
     extra = inputs.split_mapping.get("extra") if isinstance(inputs.split_mapping.get("extra"), dict) else {}
+    cv_block = cfg.get("cv") if isinstance(cfg.get("cv"), Mapping) else {}
+    role = cv_block.get("role", "primary")
+    if role not in SPLIT_ROLES:
+        raise CliError(EXIT_CONFIG, f"cv.role must be one of {list(SPLIT_ROLES)}.")
+    primary_split_sha: str | None = None
+    if role == "primary":
+        if extra.get("purpose") == SENSITIVITY_PURPOSE:
+            raise CliError(
+                EXIT_INTEGRITY, "The frozen split is a sensitivity split; it cannot be used under cv.role primary."
+            )
+    else:
+        if mode != "cv":
+            raise CliError(EXIT_CONFIG, f"cv.role sensitivity is refused for a {mode} run; it is a cv-mode role only.")
+        primary_split_sha = cv_block.get("primary_split_sha256")
+        if not isinstance(primary_split_sha, str) or not primary_split_sha:
+            raise CliError(EXIT_CONFIG, "cv.role sensitivity needs cv.primary_split_sha256 in the config.")
+        if extra.get("purpose") != SENSITIVITY_PURPOSE:
+            raise CliError(EXIT_INTEGRITY, "cv.role sensitivity needs a split frozen with purpose sensitivity.")
+        if extra.get("primary_split_sha256") != primary_split_sha:
+            raise CliError(
+                EXIT_INTEGRITY, "The sensitivity split was frozen from another primary split than cv.primary_split_sha256."
+            )
+        if extra.get("eval_protocol_sha256") != inputs.protocol_sha256:
+            raise CliError(EXIT_INTEGRITY, "The sensitivity split was not built under this protocol file.")
     refit_rule: dict[str, Any] | None = None
     if mode == "pilot_g":
         if version != 1 or protocol["amendments"]:
@@ -853,9 +906,11 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
                 f"A {mode} run needs the amended protocol v2 or v3 (found version {version}); run pilot G first.",
             )
         record = verify_amendment(
-            protocol, split_sha256=inputs.split_sha256, test_set_sha256=inputs.split.test_set_sha256
+            protocol,
+            split_sha256=inputs.split_sha256 if role == "primary" else primary_split_sha,
+            test_set_sha256=inputs.split.test_set_sha256,
         )
-        if extra.get("eval_protocol_sha256") != record.get("from_sha256"):
+        if role == "primary" and extra.get("eval_protocol_sha256") != record.get("from_sha256"):
             raise CliError(EXIT_INTEGRITY, "The frozen split was not built under the protocol the amendment started from.")
         verify_training_defaults(protocol, inputs.defaults_path)
         if not inputs.shared_path.is_file():
@@ -864,7 +919,7 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         if problems:
             raise CliError(EXIT_INTEGRITY, "shared hparams: " + "; ".join(problems))
         refit_rule = verify_refit_block(protocol, real=inputs.real)
-    verify_cv_mapping(protocol, real=inputs.real, split_config=inputs.split.config)
+    verify_cv_mapping(protocol, real=inputs.real, split_config=inputs.split.config, split_role=role)
     if inputs.real:
         diverged = recipe_problems(inputs)
         if diverged:

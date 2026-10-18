@@ -528,6 +528,7 @@ def confounder_baselines(
     factors: Sequence[str] = DEFAULT_CONFOUNDERS,
     positive_index: int = 1,
     flag_threshold: float = 0.60,
+    require_site_preserved: bool = True,
 ) -> dict[str, Any]:
     """Class prediction from one acquisition factor alone, on each unit's outer split (D-25).
 
@@ -538,6 +539,12 @@ def confounder_baselines(
     sites are unseen, so every score of a fold equals that fold's prior and the per-fold AUC must be
     exactly 0.5 (or undefined when the fold lacks a class); anything else means a site leak and
     raises ``ValueError``. The pooled site AUC is reported, not asserted.
+
+    ``require_site_preserved=False`` (09-15, DR-04) is for a split that is NOT site-grouped by design (the
+    patient-grouped sensitivity split, whose validation folds share sites with their training folds): the site
+    baseline is then a real, reported confounder estimate and a non-0.5 per-fold site AUC never raises.
+    ``per_fold_site_auc_ok`` is still computed and returned, and ``site_preserved_required`` records which
+    assertion applied. The default keeps the site-leak refusal for every primary run.
     """
     per_factor: dict[str, Any] = {}
     flags: list[str] = []
@@ -588,8 +595,9 @@ def confounder_baselines(
         "factors": per_factor,
         "flags": flags,
         "per_fold_site_auc_ok": site_ok,
+        "site_preserved_required": bool(require_site_preserved),
     }
-    if site_ok is False:
+    if site_ok is False and require_site_preserved:
         raise ValueError("site baseline is not 0.5 in a site-preserved fold")
     return result
 

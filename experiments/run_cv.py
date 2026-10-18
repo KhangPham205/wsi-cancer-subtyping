@@ -590,13 +590,20 @@ def _write_reproducibility(
 ) -> dict[str, Any]:
     """Compare repeat 0 of this run with the pilot of the protocol's amendment and write ``cv/reproducibility.json``."""
     protocol = cv_common.load_frozen_protocol(inputs.protocol_path)
-    pilot_run_id = str(protocol["amendments"][-1]["pilot_run_id"])
+    pilot_run_id = str(protocol["amendments"][0]["pilot_run_id"])  # amendments[0] is the pilot-G record in v2 and v3
     class_names = list(inputs.task.class_names)
     cv_aucs: dict[int, Any] = {}
     for spec in specs:
         if spec.repeat == 0:  # the repeat the pilot ran (lr_selection.repeat, D-18)
             cv_aucs[spec.fold] = unit_metrics(_read_jsonl(Path(spec.unit_dir) / "oof.jsonl"), class_names)["roc_auc"]
-    payload = reproducibility_payload(pilot_run_id, cv_aucs, _pilot_fold_aucs(pilot_run_id, learning_rate))
+    split_extra = inputs.split_mapping.get("extra")
+    sensitivity = isinstance(split_extra, dict) and split_extra.get("purpose") == cv_common.SENSITIVITY_PURPOSE
+    # the pilot ran on the site-grouped folds; a patient-grouped sensitivity split has other folds, so its fold
+    # AUCs are not comparable with the pilot's and nothing is flagged (09-15)
+    pilot_aucs = None if sensitivity else _pilot_fold_aucs(pilot_run_id, learning_rate)
+    payload = reproducibility_payload(pilot_run_id, cv_aucs, pilot_aucs)
+    if sensitivity:
+        payload["skipped_reason"] = "patient-grouped sensitivity split: its folds differ from the pilot's site-grouped folds"
     _write_json_atomic(run_dir / "cv" / "reproducibility.json", payload)
     return payload
 

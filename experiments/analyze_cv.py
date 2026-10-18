@@ -388,8 +388,12 @@ def compute_bias(
             timings[f"{name}_s"] = round(time.monotonic() - t0, 3)
         out["site_probe"]["n_sites"] = out["site_probe"]["n_levels"]
 
+    # a split frozen with purpose sensitivity (patient-grouped, 09-13) is not site-preserved by design: its
+    # site-only baseline is reported (site_preserved_required false); every other split keeps the leak refusal
+    split_extra = inputs.split_mapping.get("extra")
+    site_preserved = not (isinstance(split_extra, dict) and split_extra.get("purpose") == cv_common.SENSITIVITY_PURPOSE)
     try:
-        baselines = confounder_baselines(inputs.split.folds, metadata, labels)
+        baselines = confounder_baselines(inputs.split.folds, metadata, labels, require_site_preserved=site_preserved)
     except ValueError:
         raise CliError(
             EXIT_INTEGRITY, "A site-only baseline is not 0.5 in a site-preserved fold (a site leak).",
