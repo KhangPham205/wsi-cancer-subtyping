@@ -463,18 +463,42 @@ Plans:
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 4 plans
+**Plans**: 0/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
-- [ ] 11-01: `knowledge/` registry (`sources.yaml`, reviews, glossary, firstparty) + pydantic
-  validator + CI guards
 
-- [ ] 11-02: Fetch/pin/check/diff CLI + normalisers (HTML, JATS, glossary JSON, PDF/DOC) + section
-  rules + dosage drop
-
-- [ ] 11-03: Sectioned chunker + payload schema + KG schema/compile + curated KG v1
-- [ ] 11-04: Embedders (Ollama bge-m3, fake) + index store (identity, atomic publish, verify,
-  activate, prune) + audits + real build
+- [ ] 11-01-PLAN.md [1] — record the 2026-10-17 user decisions and planner decisions (Q-C, Q-D, U-3, U-4, exit codes, Q1/Q2/Q4, KG shortfall)
+- [ ] 11-02-PLAN.md [1] — shared EN/VI `wsi_ai/text/normalize.py` + alias keys, canonical JSON, chunk/doc ids (R-31)
+- [ ] 11-03-PLAN.md [2] — errors/exit codes, settings, `paths.py` extension (R-42), strict YAML, `ollama` marker, parity row, AGENTS.md exit-code amendment
+- [ ] 11-06-PLAN.md [2] — layer-2 dosage drop (EN/VI) and instruction-like quarantine rules
+- [ ] 11-04-PLAN.md [3] — `sources/1.0` registry models, V1–V15 rules, lock file, review records, fixture policy (R-32)
+- [ ] 11-08-PLAN.md [3] — PyPI legitimacy check, then install the approved `rag-build` extra
+- [ ] 11-05-PLAN.md [4] — tree guards G1–G4, glossary model, `sources validate|list`, import guard
+- [ ] 11-07-PLAN.md [4] — embedders: digest-pinned bge-m3 (ADR-30) + fake embedder
+- [ ] 11-10-PLAN.md [4] — fetchers (http, efetch, NCI glossary API), XXE-safe JATS, `unexpected_content` bot-page refusal
+- [ ] 11-12-PLAN.md [4] — `NormalizedDoc` model, section rules, markdown + glossary-JSON normalisers
+- [ ] 11-09-PLAN.md [5] — curated `knowledge/` content: 20 + 2 + 14 entries, 22 review records, glossary
+- [ ] 11-11-PLAN.md [5] — pin + read-only offline verify; `sources fetch|pin|verify`
+- [ ] 11-13-PLAN.md [5] — HTML + JATS normalisers; synthetic corpus start
+- [ ] 11-18-PLAN.md [5] — `chunk-payload/1.0` schema + sectioned chunker (KB-04)
+- [ ] 11-19-PLAN.md [5] — quote resolver + KG schema/validation, three alias-collision fixtures
+- [ ] 11-14-PLAN.md [6] — PDF + DOCX normalisers with generated fixtures
+- [ ] 11-21-PLAN.md [6] — two-level index identity (incl. per-source full_text sha), index readers
+- [ ] 11-27-PLAN.md [6] — REAL: fetch + pin the automatable sources
+- [ ] 11-15-PLAN.md [7] — synthetic corpus registry + prepare/auto-pin helper
+- [ ] 11-28-PLAN.md [7] — REAL (human): browser downloads + pins, supervisor approvals record
+- [ ] 11-16-PLAN.md [8] — screened normalise run, `exclusions.json`, `normalize` CLI
+- [ ] 11-17-PLAN.md [9] — `sources check` and `sources diff`
+- [ ] 11-20-PLAN.md [9] — KG compile → `kg.json`, synthetic KG, `kg validate|find-quote`
+- [ ] 11-22-PLAN.md [10] — post-build audits + corpus report (KB-06)
+- [ ] 11-29-PLAN.md [10] — REAL (human): normalise loop, student approvals, sources → active
+- [ ] 11-23-PLAN.md [11] — index builder, private staged validator, no-overwrite publish under lock, public verify
+- [ ] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
+- [ ] 11-24-PLAN.md [12] — `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix
+- [ ] 11-25-PLAN.md [13] — GPU lease, vector reuse, crash/kill safety, offline read-only rebuild
+- [ ] 11-26-PLAN.md [14] — activate/prune, `index` CLI with `search` stub, version pins, live Ollama tests
+- [ ] 11-31-PLAN.md [15] — REAL (human approve Ollama): build, verify, activate, report, rebuild proofs
+- [ ] 11-32-PLAN.md [16] — docs, five ADRs, TODO honesty levels, Vietnamese phase report
 
 ### Phase 12: GraphRAG retrieval
 
