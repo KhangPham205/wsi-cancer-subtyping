@@ -8,7 +8,9 @@ offsets, and the document round-trips through the atomic store with its
 
 from __future__ import annotations
 
+import io
 import json
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -31,6 +33,7 @@ from wsi_ai.knowledge.registry import (
     ApiOptions,
     ApiTerm,
     ExcludedSectionRule,
+    HeadingRule,
     HtmlOptions,
     Licence,
     SectionRule,
@@ -39,6 +42,8 @@ from wsi_ai.knowledge.registry import (
 from wsi_ai.knowledge.testing.synthetic import (
     SYNTHETIC_CORPUS_DIR,
     SYNTHETIC_TEXT_PREFIX,
+    load_raw_spec,
+    make_docx,
 )
 from wsi_ai.text.normalize import TEXTNORM_VERSION
 
@@ -599,6 +604,170 @@ def test_jats_license_mismatch_fails() -> None:
 def test_jats_synthetic_spec_end_to_end() -> None:
     doc = _normalize_jats(_article_bytes(), _jats_entry())
     assert doc.full_text.startswith(SYNTHETIC_TEXT_PREFIX)
+    assert [block.ordinal for block in doc.blocks] == list(range(len(doc.blocks)))
+    for block in doc.blocks:
+        assert doc.full_text[block.char_start : block.char_end] == block.text
+
+
+# ------------------------------------------------------------------ Task 1: DOCX tracer (11-14)
+
+
+def _docx_module():  # type: ignore[no-untyped-def]
+    try:
+        from wsi_ai.knowledge.normalizers import docx as module
+    except ImportError:
+        return None
+    return module
+
+
+DOCX_H1 = SYNTHETIC_TEXT_PREFIX + ": Tổng quan"
+
+
+def _docx_entry(
+    *,
+    heading_rules: Sequence[HeadingRule] = (HeadingRule(level=2, exact=("Kết luận",)),),
+) -> SourceEntry:
+    return SourceEntry(
+        source_id="synthetic_docx_vi_e",
+        status="proposed",
+        format="docx",
+        acquisition="manual",
+        licence=Licence(id="MIT"),
+        default_applicable_labels=LABELS,
+        sections=tuple(
+            SectionRule(path=tuple(path), topic="overview")
+            for path in (
+                (DOCX_H1,),
+                (DOCX_H1, "Chẩn đoán"),
+                (DOCX_H1, "Kết luận"),
+            )
+        ),
+        heading_rules=tuple(heading_rules),
+    )
+
+
+def _docx_raw() -> bytes:
+    module = _docx_module()
+    assert module is not None, "docx normaliser missing"
+    return make_docx(load_raw_spec("synthetic_docx_vi_e"))
+
+
+def _normalize_docx(raw: bytes, entry: SourceEntry) -> NormalizedDoc:
+    module = _docx_module()
+    assert module is not None, "docx normaliser missing"
+    parsed = module.parse_docx(raw, entry)
+    usage = RuleUsage()
+    kept: list = []
+    for block in parsed.blocks:
+        decision = decide(entry, list(block.section_path))
+        usage.record(decision)
+        if decision.kind == "exclude":
+            continue
+        assert decision.topic is not None
+        kept.append((block, decision.topic, list(decision.applicable_labels or ())))
+    finish(entry, usage)
+    return assemble_doc(
+        source_id=entry.source_id,
+        source_version="v1",
+        source_sha256="e5" * 32,
+        format="docx",
+        profile=None,
+        rules_fingerprint="00" * 32,
+        language="vi",
+        title="Tài liệu tổng hợp",
+        kept=kept,
+        stats=dict(parsed.stats),
+    )
+
+
+def test_docx_heading_styles_vi_nfc() -> None:
+    module = _docx_module()
+    assert module is not None, "docx normaliser missing"
+    parsed = module.parse_docx(_docx_raw(), _docx_entry())
+    by_text = {block.text: block for block in parsed.blocks}
+    assert by_text[DOCX_H1].block_type == "heading"
+    assert by_text[DOCX_H1].section_path == (DOCX_H1,)
+    assert by_text["Chẩn đoán"].block_type == "heading"
+    assert by_text["Chẩn đoán"].section_path == (DOCX_H1, "Chẩn đoán")
+    text = "\n\n".join(block.text for block in parsed.blocks)
+    assert "hoá" in text and "hoá" not in text
+    assert "miễn dịch" in text
+    assert "\u200b" not in text
+    assert all(
+        block.text == unicodedata.normalize("NFC", block.text) for block in parsed.blocks
+    )
+
+
+def test_docx_generator_deterministic() -> None:
+    import zipfile
+
+    spec = load_raw_spec("synthetic_docx_vi_e")
+    assert spec["source_id"] == "synthetic_docx_vi_e"
+    assert spec["language"] == "vi"
+    first = make_docx(spec)
+    assert make_docx(spec) == first
+    assert make_docx(load_raw_spec("synthetic_docx_vi_e")) == first
+    with zipfile.ZipFile(io.BytesIO(first)) as archive:
+        assert archive.namelist() == sorted(archive.namelist())
+        for info in archive.infolist():
+            assert info.date_time == (1980, 1, 1, 0, 0, 0)
+
+
+def test_docx_heading_rules_fallback() -> None:
+    module = _docx_module()
+    assert module is not None, "docx normaliser missing"
+    parsed = module.parse_docx(_docx_raw(), _docx_entry())
+    fallback = next(
+        block for block in parsed.blocks if block.text == "Kết luận"
+    )
+    assert fallback.block_type == "heading"
+    assert fallback.section_path == (DOCX_H1, "Kết luận")
+    items = [block.text for block in parsed.blocks if block.block_type == "list_item"]
+    assert items == ["Bước chuẩn bị mẫu.", "Ghi nhận kết quả."]
+    tables = [block for block in parsed.blocks if block.block_type == "table"]
+    assert len(tables) == 1
+    assert tables[0].text.startswith("Tiêu chí: Kích thước; Mô tả: nhỏ")
+
+
+def test_docx_member_too_large_refused() -> None:
+    import struct
+
+    module = _docx_module()
+    assert module is not None, "docx normaliser missing"
+    name = b"word/document.xml"
+    data = b"<w:document/>"
+    local = (
+        struct.pack(
+            "<IHHHHHIIIHH", 0x04034B50, 20, 0, 0, 0, 0, 0, len(data), len(data),
+            len(name), 0,
+        )
+        + name
+        + data
+    )
+    central = struct.pack(
+        "<IHHHHHHIIIHHHHHII", 0x02014B50, 0, 20, 0, 0, 0, 0, 0, len(data),
+        60 * 1024 * 1024, len(name), 0, 0, 0, 0, 0, 0,
+    ) + name
+    tail = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 1, 1, len(central), len(local), 0)
+    with pytest.raises(NormalizationError) as exc_info:
+        module.parse_docx(local + central + tail, _docx_entry())
+    assert exc_info.value.reason == "parse_error"
+
+
+def test_legacy_doc_unsupported() -> None:
+    module = _docx_module()
+    assert module is not None, "docx normaliser missing"
+    raw = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + b"\x00" * 64
+    with pytest.raises(NormalizationError) as exc_info:
+        module.parse_docx(raw, _docx_entry())
+    assert exc_info.value.reason == "unsupported_format"
+    assert exc_info.value.detail == "legacy_doc_convert_to_docx"
+
+
+def test_docx_synthetic_spec_end_to_end() -> None:
+    doc = _normalize_docx(_docx_raw(), _docx_entry())
+    assert doc.full_text.startswith(SYNTHETIC_TEXT_PREFIX)
+    assert "liều 500 mg" in doc.full_text
     assert [block.ordinal for block in doc.blocks] == list(range(len(doc.blocks)))
     for block in doc.blocks:
         assert doc.full_text[block.char_start : block.char_end] == block.text

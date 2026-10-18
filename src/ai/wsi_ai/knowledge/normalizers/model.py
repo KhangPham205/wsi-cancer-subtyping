@@ -21,9 +21,10 @@ stdlib, pydantic and the Phase 11 foundation only; API-safe.  Heavy parsers
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -32,6 +33,9 @@ from wsi_ai.knowledge.canonical import canonical_json_line, sha256_hex
 from wsi_ai.knowledge.errors import NormalizationError
 from wsi_ai.knowledge.ids import compute_doc_id
 from wsi_ai.text.normalize import TEXTNORM_VERSION, clean_text
+
+if TYPE_CHECKING:
+    from wsi_ai.knowledge.registry import SourceEntry
 
 #: This normaliser generation (D-21); part of the reuse key and the rules fingerprint.
 NORMALIZER_VERSION = "norm-1.0.0"
@@ -74,6 +78,27 @@ class ParseResult(NamedTuple):
     blocks: list[RawBlock]
     dropped: dict[str, int]
     stats: dict[str, str]
+
+
+def match_heading_rule(text: str, entry: SourceEntry) -> int | None:
+    """The level of the first ``heading_rules`` item matching *text*, if any.
+
+    Both sides compare after :func:`~wsi_ai.text.normalize.clean_text`
+    (case-sensitive): an ``exact`` item matches when one of its cleaned entries
+    equals the cleaned text, a ``pattern`` item when ``re.search`` finds it in
+    the cleaned text.  Rules apply in registry order; the PDF and DOCX
+    normalisers (which carry no style information beyond DOCX ``Heading1–4``)
+    use this for every heading decision (D-22).
+    """
+    cleaned = clean_text(text)
+    for rule in entry.heading_rules or ():
+        if rule.exact is not None:
+            if any(cleaned == clean_text(candidate) for candidate in rule.exact):
+                return rule.level
+        elif rule.pattern is not None:
+            if re.search(rule.pattern, cleaned):
+                return rule.level
+    return None
 
 
 class _Model(BaseModel):
