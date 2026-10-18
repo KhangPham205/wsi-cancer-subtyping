@@ -407,9 +407,10 @@ def _pack_run(doc: NormalizedDoc, start: int, end: int, *, config: ChunkerConfig
 
 
 def chunk_document(doc: NormalizedDoc, *, config: ChunkerConfig | None = None) -> list[ChunkSpan]:
-    """Pack *doc* into ordered chunk spans (D-26 rules 1-5; 6-7 in Task 3)."""
+    """Pack *doc* into ordered chunk spans (D-26 rules 1-7)."""
     cfg = config if config is not None else ChunkerConfig()
-    spans: list[ChunkSpan] = []
+    run_paths: list[list[str]] = []
+    run_spans: list[list[ChunkSpan]] = []
     index = 0
     while index < len(doc.blocks):
         if doc.blocks[index].block_type == "heading":
@@ -423,9 +424,185 @@ def chunk_document(doc: NormalizedDoc, *, config: ChunkerConfig | None = None) -
             and doc.blocks[end].section_path == path
         ):
             end += 1
-        spans.extend(_pack_run(doc, index, end, config=cfg))
+        run_paths.append(list(path))
+        run_spans.append(_pack_run(doc, index, end, config=cfg))
         index = end
-    return spans
+    overlapped = [
+        _apply_overlap(doc, spans, config=cfg) for spans in run_spans
+    ]
+    return _merge_short_siblings(doc, run_paths, overlapped, config=cfg)
+
+
+def _apply_overlap(
+    doc: NormalizedDoc, spans: list[ChunkSpan], *, config: ChunkerConfig
+) -> list[ChunkSpan]:
+    """Move each chunk start back over the previous chunk's tail (rule 6).
+
+    Within one run, chunk ``k > 0`` reaches back over the last 1-2 sentences
+    of chunk ``k - 1`` while the overlap stays within ``overlap_max_tokens``
+    and ``overlap_max_frac`` of the previous chunk and the grown chunk stays
+    within max.  Term/table standalone chunks keep their start.
+    """
+    if not spans:
+        return spans
+    out = [spans[0]]
+    for previous, span in zip(spans, spans[1:]):
+        if span.block_types in (["term"], ["table"]):
+            out.append(span)
+            continue
+        previous_text = doc.full_text[previous.char_start : previous.char_end]
+        previous_est = estimate_tokens(previous_text, doc.language, config)
+        sentences = _split_sentences(previous_text)
+        new_start = span.char_start
+        for count in range(min(config.overlap_max_sentences, len(sentences)), 0, -1):
+            candidate = previous.char_start + sentences[-count][0]
+            if candidate >= span.char_start or not sentences:
+                continue
+            overlap_est = estimate_tokens(
+                doc.full_text[candidate : span.char_start], doc.language, config
+            )
+            grown_est = estimate_tokens(
+                doc.full_text[candidate : span.char_end], doc.language, config
+            )
+            if (
+                overlap_est <= config.overlap_max_tokens
+                and overlap_est <= previous_est * Fraction(str(config.overlap_max_frac))
+                and grown_est <= config.max
+            ):
+                new_start = candidate
+                break
+        if new_start == span.char_start:
+            out.append(span)
+            continue
+        grown_est = estimate_tokens(
+            doc.full_text[new_start : span.char_end], doc.language, config
+        )
+        out.append(
+            span.model_copy(
+                update={
+                    "char_start": new_start,
+                    "undersized": grown_est < config.min,
+                }
+            )
+        )
+    return out
+
+
+def _merge_short_siblings(
+    doc: NormalizedDoc,
+    run_paths: list[list[str]],
+    run_spans: list[list[ChunkSpan]],
+    *,
+    config: ChunkerConfig,
+) -> list[ChunkSpan]:
+    """Greedily merge short single-chunk sections into next siblings (rule 7).
+
+    A section whose only chunk is below min merges with the next sibling's
+    first chunk when they share a non-root parent path, topic and labels and
+    the combined span stays within max; merging repeats greedily while the
+    result stays below min.  The merged chunk takes the parent path, the
+    leaves joined with ``"; "`` and the intervening heading lines.  Term and
+    table standalone chunks never merge (rule 2 stays unconditional).
+    """
+    language = doc.language
+    full = doc.full_text
+    absorbed_first: set[int] = set()
+    out: list[ChunkSpan] = []
+    index = 0
+    while index < len(run_paths):
+        chunks = list(run_spans[index])
+        if index in absorbed_first:
+            chunks = chunks[1:]
+        first = chunks[0] if len(chunks) == 1 and index not in absorbed_first else None
+        if (
+            first is not None
+            and len(run_paths[index]) >= 2
+            and first.block_types not in (["term"], ["table"])
+            and estimate_tokens(
+                full[first.char_start : first.char_end], language, config
+            )
+            < config.min
+        ):
+            merged = _grow_merge(
+                doc, run_paths, run_spans, index, absorbed_first, config=config
+            )
+            if merged is not None:
+                out.append(merged)
+                index += 1
+                continue
+        out.extend(chunks)
+        index += 1
+    return out
+
+
+def _grow_merge(
+    doc: NormalizedDoc,
+    run_paths: list[list[str]],
+    run_spans: list[list[ChunkSpan]],
+    index: int,
+    absorbed_first: set[int],
+    *,
+    config: ChunkerConfig,
+) -> ChunkSpan | None:
+    """Absorb following siblings' first chunks; None when nothing merges."""
+    language = doc.language
+    full = doc.full_text
+    first = run_spans[index][0]
+    parent = run_paths[index][:-1]
+    topic = first.topic
+    labels = list(first.applicable_labels)
+    leaves = [run_paths[index][-1]]
+    end = first.char_end
+    hard = first.hard_split
+    block_types = list(first.block_types)
+    absorbed_any = False
+    sibling = index + 1
+    while sibling < len(run_paths):
+        targets = list(run_spans[sibling])
+        if sibling in absorbed_first:
+            targets = targets[1:]
+        if not targets:
+            sibling += 1
+            continue
+        candidate = targets[0]
+        if (
+            len(run_paths[sibling]) < 2
+            or run_paths[sibling][:-1] != parent
+            or candidate.block_types in (["term"], ["table"])
+            or candidate.topic != topic
+            or list(candidate.applicable_labels) != labels
+            or estimate_tokens(full[first.char_start : candidate.char_end], language, config)
+            > config.max
+        ):
+            break
+        leaves.append(run_paths[sibling][-1])
+        end = candidate.char_end
+        hard = hard or candidate.hard_split
+        for block_type in candidate.block_types:
+            if block_type not in block_types:
+                block_types.append(block_type)
+        absorbed_first.add(sibling)
+        absorbed_any = True
+        sibling += 1
+        if (
+            estimate_tokens(full[first.char_start : end], language, config)
+            >= config.min
+        ):
+            break
+    if not absorbed_any:
+        return None
+    merged_est = estimate_tokens(full[first.char_start : end], language, config)
+    return ChunkSpan(
+        char_start=first.char_start,
+        char_end=end,
+        section_path=list(parent),
+        merged_sections=leaves,
+        block_types=block_types,
+        topic=topic,
+        applicable_labels=labels,
+        undersized=merged_est < config.min,
+        hard_split=hard,
+    )
 
 
 def _require_snapshot_text(snapshot: SnapshotEntry, name: str) -> str:

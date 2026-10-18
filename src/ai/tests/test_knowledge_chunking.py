@@ -365,7 +365,7 @@ def test_overlap_bounds_same_section_only() -> None:
     first, second, third = spans
     # The second chunk overlaps exactly the last sentence of the first.
     assert second.char_start == doc.blocks[7].char_start
-    assert doc.full_text[second.char_start : second.char_end].startswith("S07")
+    assert doc.full_text[second.char_start : second.char_end].startswith("S06")
     overlap_est = estimate_tokens(
         doc.full_text[second.char_start : first.char_end], "vi", config
     )
