@@ -57,6 +57,96 @@ EN_DOSE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:BID|TID|QID)\b"),
 )
 
+# --------------------------------------------------------------------------- VI patterns
+#: Vietnamese dose amounts and schedules (D-24 layer 2, VI), in scan order.  The unit tail
+#: is ``(?!\w)`` so ``mg`` followed by a Vietnamese letter is not a unit.
+VI_DOSE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # an amount with a unit, optionally per body surface / weight / day: "75 mg/m2", "10 mg/kg/ngày"
+    re.compile(
+        r"\d+(?:[.,]\d+)?\s?(?:mg|mcg|µg|μg|ml|UI|đơn vị)(?:\s?/\s?(?:m2|m²|kg|ngày))?(?!\w)",
+        re.IGNORECASE,
+    ),
+    # "liều" (dose) as a word
+    re.compile(r"\bliều\b", re.IGNORECASE),
+    # cycle counts: "6 chu kỳ", "chu kỳ 4"; never a bare "chu kỳ", so "chu kỳ tế bào" stays
+    re.compile(r"\d+\s?chu kỳ|chu kỳ\s?\d+", re.IGNORECASE),
+    # schedules: "mỗi 3 tuần" (every 3 weeks), "ngày 1, 8" (days 1 and 8)
+    re.compile(r"\bmỗi\s+\d+\s+tuần\b", re.IGNORECASE),
+    re.compile(r"\bngày\s?\d+(?:\s?,\s?\d+)+", re.IGNORECASE),
+)
+
+#: Every layer-2 dose pattern, EN first.
+DOSE_PATTERNS: tuple[re.Pattern[str], ...] = EN_DOSE_PATTERNS + VI_DOSE_PATTERNS
+
+# --------------------------------------------------------------------------- drug list
+#: NSCLC targeted, immunotherapy and chemotherapy names (lower case).  A block naming
+#: :data:`DRUG_LIST_MIN_DISTINCT` or more distinct names is a regimen list and is dropped,
+#: even when it is biomarker prose (RESEARCH Pitfall 8: dosage safety wins).
+DRUG_LEXICON: frozenset[str] = frozenset(
+    {
+        # targeted therapy
+        "osimertinib",
+        "gefitinib",
+        "erlotinib",
+        "afatinib",
+        "dacomitinib",
+        "mobocertinib",
+        "lazertinib",
+        "amivantamab",
+        "alectinib",
+        "brigatinib",
+        "lorlatinib",
+        "crizotinib",
+        "ceritinib",
+        "ensartinib",
+        "entrectinib",
+        "repotrectinib",
+        "larotrectinib",
+        "capmatinib",
+        "tepotinib",
+        "selpercatinib",
+        "pralsetinib",
+        "dabrafenib",
+        "trametinib",
+        "sotorasib",
+        "adagrasib",
+        # immunotherapy
+        "pembrolizumab",
+        "nivolumab",
+        "atezolizumab",
+        "durvalumab",
+        "cemiplimab",
+        "tislelizumab",
+        "ipilimumab",
+        "tremelimumab",
+        # chemotherapy and anti-angiogenic / anti-EGFR antibodies
+        "cisplatin",
+        "carboplatin",
+        "pemetrexed",
+        "docetaxel",
+        "paclitaxel",
+        "nab-paclitaxel",
+        "gemcitabine",
+        "vinorelbine",
+        "etoposide",
+        "bevacizumab",
+        "ramucirumab",
+        "necitumumab",
+    }
+)
+
+#: Distinct :data:`DRUG_LEXICON` names that make a block a drug-regimen list (D-24).
+DRUG_LIST_MIN_DISTINCT = 3
+
+#: Whole-word, case-insensitive alternation over :data:`DRUG_LEXICON`; longest names first,
+#: so ``nab-paclitaxel`` is one hit, not also ``paclitaxel``.
+_DRUG_NAME = re.compile(
+    r"(?<!\w)(?:"
+    + "|".join(re.escape(name) for name in sorted(DRUG_LEXICON, key=lambda n: (-len(n), n)))
+    + r")(?!\w)",
+    re.IGNORECASE,
+)
+
 # --------------------------------------------------------------------------- whitelist
 #: Spans blanked before the dose patterns run (D-24 whitelist), case-sensitive as written.
 WHITELIST_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -88,15 +178,28 @@ def _excerpt(s: str) -> str:
     return s.strip()[:MATCHED_MAX_CHARS]
 
 
+def _drug_names(text: str) -> list[str]:
+    """The distinct :data:`DRUG_LEXICON` names in *text*, lower case, in order of first use."""
+    names: dict[str, None] = {}
+    for match in _DRUG_NAME.finditer(text):
+        names.setdefault(match.group(0).lower(), None)
+    return list(names)
+
+
 def scan_dosage(text: str) -> DosageHit | None:
     """The first layer-2 hit in *text*, or None when the block may be kept.
 
-    Runs on ``clean_text(text)`` with the whitelist spans blanked; the dose patterns are
-    tried in order and the first one that matches wins.
+    Runs on ``clean_text(text)`` with the whitelist spans blanked.  The dose patterns
+    (:data:`DOSE_PATTERNS`) are tried in order and the first one that matches wins; then a
+    block naming ≥ :data:`DRUG_LIST_MIN_DISTINCT` distinct drugs is a ``drug_list`` hit whose
+    ``matched`` is the names joined with ``", "``.
     """
     screened = _blank(clean_text(text), WHITELIST_PATTERNS)
-    for pattern in EN_DOSE_PATTERNS:
+    for pattern in DOSE_PATTERNS:
         match = pattern.search(screened)
         if match is not None:
             return DosageHit("dosage_pattern", _excerpt(match.group(0)))
+    names = _drug_names(screened)
+    if len(names) >= DRUG_LIST_MIN_DISTINCT:
+        return DosageHit("drug_list", _excerpt(", ".join(names)))
     return None
