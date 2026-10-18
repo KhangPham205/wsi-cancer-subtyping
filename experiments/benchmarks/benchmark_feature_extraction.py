@@ -279,14 +279,16 @@ def gpu_idle_snapshot() -> dict[str, int | None]:
 
 
 def gpu_memory_used_mib() -> int | None:
-    """``nvidia-smi memory.used`` of the first GPU in MiB (the D-49 sampler's ``gpu_probe``); ``None`` on failure."""
+    """Used memory of the CUDA device in MiB for the D-49 sampler's ``gpu_probe``; ``None`` on failure.
+
+    ``torch.cuda.mem_get_info()`` (as ``prepare_features._gpu_probe``): an in-process driver call, so the sampler
+    thread spawns no ``nvidia-smi`` process every 0.5 s inside the timed region (WR-06). It reads the whole device,
+    like ``nvidia-smi memory.used``, so ``gpu_used_peak_mib`` keeps its meaning.
+    """
     try:
-        proc = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5, check=False,
-        )
-        return int(float(proc.stdout.strip().splitlines()[0].strip()))
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        free, total = torch.cuda.mem_get_info()
+        return int((total - free) // (1024 * 1024))
+    except Exception:  # noqa: BLE001 - a missing or broken driver is "not measured", never a crash of the measurement
         return None
 
 

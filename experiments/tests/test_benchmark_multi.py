@@ -903,6 +903,24 @@ def test_thermal_loop_with_the_real_clock_and_a_short_run():
     assert len(only["samples"]) == 1  # a run shorter than half an interval still records its single window
 
 
+def test_gpu_memory_probe_spawns_no_process(monkeypatch):
+    """WR-06: the sampler's GPU probe is an in-process ``torch.cuda.mem_get_info`` call, never an ``nvidia-smi`` spawn."""
+    bench = _load_script()
+
+    def no_spawn(*_a, **_k):
+        raise AssertionError("the GPU probe must not spawn a process")
+
+    monkeypatch.setattr(bench.subprocess, "run", no_spawn)
+    monkeypatch.setattr(bench.torch.cuda, "mem_get_info", lambda: (3 * 2**30, 8 * 2**30))
+    assert bench.gpu_memory_used_mib() == 5 * 1024
+
+    def broken():
+        raise RuntimeError("no CUDA driver")
+
+    monkeypatch.setattr(bench.torch.cuda, "mem_get_info", broken)
+    assert bench.gpu_memory_used_mib() is None
+
+
 def test_drop_page_cache_advises_dontneed(tmp_path, monkeypatch):
     bench = _load_script()
     target = tmp_path / "slide_stand_in.bin"
