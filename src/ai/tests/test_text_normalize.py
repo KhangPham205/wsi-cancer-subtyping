@@ -27,7 +27,7 @@ def test_alias_key_ttf1_pd_l1_subset(raw: str) -> None:
     assert alias_key("PD-L1") == alias_key("PDL1") == "pdl1"
 
 
-@pytest.mark.parametrize("char", ["​", "‮", "⁦", "﻿", "­", "\u0085", "\u0001"])
+@pytest.mark.parametrize("char", ["\u200b", "\u202e", "\u2066", "\ufeff", "\u00ad", "\u0085", "\u0001"])
 def test_strip_invisible_bidi_controls(char: str) -> None:
     assert normalize.strip_invisible(f"PD{char}L1") == "PDL1"
     assert normalize.strip_invisible("a\nb\tc\rd") == "a b c d"
@@ -39,8 +39,8 @@ def test_unify_hyphens_keeps_em_dash() -> None:
 
 
 def test_clean_text_preserves_case() -> None:
-    assert clean_text("  PD‑L1​  TPS ") == "PD-L1 TPS"
-    assert clean_text("a 　b") == "a b"
+    assert clean_text("  PD‑L1\u200b  TPS ") == "PD-L1 TPS"
+    assert clean_text("a\u00a0\u3000b") == "a b"
 
 
 def test_module_is_stdlib_only() -> None:

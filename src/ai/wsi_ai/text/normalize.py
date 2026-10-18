@@ -43,7 +43,7 @@ TEXTNORM_VERSION = "textnorm-1.0.0"
 #: (``\n``, ``\t`` and ``\r`` are handled first by :data:`_LINE_CONTROLS`).  DEL (U+007F)
 #: is a control character too and is removed with them.
 _INVISIBLE = re.compile(
-    "[​-‏‪-‮⁠-⁤⁦-⁩﻿­"
+    "[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad"
     "\u0000-\u001f\u007f-\u009f]"
 )
 
@@ -52,7 +52,7 @@ _LINE_CONTROLS = re.compile("[\n\t\r]")
 
 #: Hyphen-like dashes mapped to ``-``: hyphen, non-breaking hyphen, figure dash, en dash,
 #: minus sign.  The em dash (U+2014) is punctuation, not a hyphen, and is kept.
-_HYPHENS = re.compile("[‐‑‒–−]")
+_HYPHENS = re.compile("[\u2010\u2011\u2012\u2013\u2212]")
 
 #: Any run of Unicode whitespace (``str.isspace`` semantics, including NBSP and U+3000).
 _WS_RUN = re.compile(r"\s+")
@@ -71,11 +71,11 @@ _DIGIT = re.compile(r"[0-9]")
 
 # --------------------------------------------------------------------------- VI tone table
 _TONE_MARKS = (
-    "́",  # acute
-    "̀",  # grave
-    "̉",  # hook above
-    "̃",  # tilde
-    "̣",  # dot below
+    "\u0301",  # acute
+    "\u0300",  # grave
+    "\u0309",  # hook above
+    "\u0303",  # tilde
+    "\u0323",  # dot below
 )
 _TONE_PAIRS = ("oa", "oe", "uy")
 
