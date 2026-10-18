@@ -72,7 +72,7 @@ def test_doc_id_matches_corpus_formula() -> None:
     assert DOC_ID_PATTERN.match(expected)
 
 
-@pytest.mark.parametrize("sha", ["A" * 64, "a" * 63, "a" * 65, "g" * 64, ""])
+@pytest.mark.parametrize("sha", ["A" * 64, "a" * 63, "a" * 65, "g" * 64, "a" * 64 + "\n", ""])
 def test_doc_id_requires_lowercase_hex_sha(sha: str) -> None:
     with pytest.raises(ValueError):
         compute_doc_id(GOLDEN_SOURCE, sha)
