@@ -500,6 +500,7 @@ def _jats_entry(*, licence_url: str | None = CC_BY_40) -> SourceEntry:
         sections=tuple(
             SectionRule(path=tuple(path), topic="overview")
             for path in (
+                ("_preamble",),
                 ("1. Background",),
                 ("1. Background", "1.1 Size bands"),
                 ("2. Adenocarcinoma vs. squamous",),
