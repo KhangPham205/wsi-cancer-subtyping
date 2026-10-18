@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-10-PLAN.md
-last_updated: "2026-10-18T18:06:43.793Z"
+stopped_at: Completed 11-12-PLAN.md
+last_updated: "2026-10-18T18:18:35.292Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: db8856ed5cc72c18695206fc3f6f09c77a99d947
+state_head: a3bbf3bafba1233ef34e778a2c157e30e7462606
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 52
+  completed_plans: 53
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 10 of 32
+Plan: 11 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -108,6 +108,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-05 | 13 min | 3 tasks | 10 files |
 | Phase 11 P11-07 | 22 min | 3 tasks | 2 files |
 | Phase 11 P11-10 | 15 min | 3 tasks | 10 files |
+| Phase 11 P11-12 | 11 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -210,6 +211,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-07: non-allowlisted internal paths raise ConfigError invalid_value before any transport call; error messages are static strings without the host URL
 - [Phase 11]: 11-07: spec_fingerprint golden literals pinned (bge-m3 d04b25a9, fake 69a6d525); golden-literal rule — edit only in the commit that deliberately changes spec fields
 - [Phase 11]: 11-10: TOOL_VERSION fetch-1.0.0; staged names page.html/PMC<digits>.xml/terms.json; credential scrub in stage() choke point
+- [Phase 11]: 11-12: SectionDecision.rule_index scoped to its own list (sections vs excluded_sections); kind disambiguates, RuleUsage tracks both sets
+- [Phase 11]: 11-12: match depth = path length / prefix component count / components to first-occurrence end; all comparisons on clean_text, case-sensitive
+- [Phase 11]: 11-12: NormalizationError sites use message == reason with machine-only detail (unknown_heading detail is the joined path)
+- [Phase 11]: 11-12: term_overrides keys are clean_text names so bundle lookup compares cleaned forms on both sides
 
 ### Pending Todos
 
@@ -248,9 +253,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-10-PLAN.md
+**Stopped at:** Completed 11-12-PLAN.md
 
-Last session: 2026-10-18T18:06:43.547Z
+Last session: 2026-10-18T18:18:35.131Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
