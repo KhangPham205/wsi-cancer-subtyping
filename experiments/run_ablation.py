@@ -68,7 +68,9 @@ same resume and manifests) into ``sensitivity/<V>/`` (the layout of ``variants/<
 override of D-40 limits it to repeat 0), analyses each of them through the Phase 7 ``analyze_cv`` path and writes the
 descriptive ``sensitivity/site_effect.json`` (:func:`write_site_effect`): per variant and scheme the unit AUROC mean and SD and
 the pooled-OOF AUROC per repeat with patient-cluster bootstrap CIs, the gap patient-grouped minus site-preserved and an
-interpretation code. The two partitions differ, so it is a descriptive comparison: no paired test, no p-value.
+interpretation code. The two partitions differ, so it is a descriptive comparison: no paired test, no p-value. The stage
+then re-renders ``REPORT.md`` through ``stats_compare``, which adds the sensitivity section from that JSON alone. The run
+manifest keeps its cv-stage record; the stage adds a ``sensitivity`` block (status, units, lease, lock, analysis).
 """
 
 from __future__ import annotations
@@ -1821,7 +1823,7 @@ def classify_gap(gap: float | None, threshold: float = SITE_EFFECT_THRESHOLD) ->
     ``0.020000000000000018``, on the inside), a larger positive gap ``patient_grouped_higher``, a larger negative one
     ``patient_grouped_lower``, a missing or non-finite one ``undefined``. A descriptive code, never a test result.
     """
-    if gap is None or isinstance(gap, bool) or not isinstance(gap, (int, float)) or not math.isfinite(gap):
+    if not _is_finite_number(gap):
         return "undefined"
     if abs(gap) <= threshold + _FLAG_EPS:
         return "no_material_gap"
@@ -1886,10 +1888,13 @@ def _scheme_effect(directory: Path) -> dict[str, Any]:
     return {**effect, "_split_sha256": sha}
 
 
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _difference(a: Any, b: Any) -> float | None:
     """``a - b`` for two finite numbers, else ``None``."""
-    finite = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
-    return float(a) - float(b) if finite(a) and finite(b) else None
+    return float(a) - float(b) if _is_finite_number(a) and _is_finite_number(b) else None
 
 
 def write_site_effect(
@@ -1973,7 +1978,9 @@ def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: a
     ``cv.sensitivity.variants`` (exit 3) and the shared held-out lock (count 0, exit 4) are re-verified. The units go through
     the same loop as ``--stage cv`` (:func:`_run_units`), honouring the D-40 ``sensitivity_repeats`` override recorded in the
     run manifest. Each ``sensitivity/<V>`` is then analysed through ``analyze_cv`` (probes for the protocol's baseline and
-    deployed variants) and the lock count is re-read at the end. Nothing here ever reads a held-out slide.
+    deployed variants), ``site_effect.json`` is written, ``REPORT.md`` is re-rendered with its section and the lock count is
+    re-read at the end. A diverged unit exits 1 like the cv stage (recorded, no analysis, no ``site_effect.json``). The
+    run manifest's own status stays that of the cv stage unless the lock count moved. Nothing here ever reads a held-out slide.
     """
     cfg_path = Path(cfg_path).resolve()
     if args.resume is None:
@@ -1989,7 +1996,7 @@ def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: a
     overrides = _read_overrides(prior)
     device = args.device or overrides.get("device") or "cpu"
     cfg_bytes = cfg_path.read_bytes()
-    checklist, pf = _run_preflight(abl_cfg, cfg_path, stage="sensitivity", device=device)
+    _, pf = _run_preflight(abl_cfg, cfg_path, stage="sensitivity", device=device)
     inputs, sens, protocol = pf.inputs, pf.sensitivity, pf.protocol
     lease_cfg = cv_common.lease_settings(args, abl_cfg)
     _validate_lease(lease_cfg, device)
@@ -2035,6 +2042,7 @@ def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: a
 
     analysed: dict[str, Any] = {}
     effect: dict[str, Any] = {}
+    compared: dict[str, Any] = {}
     n_boot = _analysis_n_boot(args, protocol)
     if not done.n_failed:
         probe_variants = {protocol["baseline_variant"], protocol["deployed_variant"]}
@@ -2044,6 +2052,7 @@ def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: a
             )
             _unit_log(f"analyzed sensitivity/{variant} (probes {analysed[variant]['probes']})")
         site_effect = write_site_effect(run_dir, protocol, variants=selected)
+        compared = _call_cli(stats_compare.main, ["--run-dir", str(run_dir), "--render-report"])  # adds the REPORT section
         effect = {
             v: {"gap_unit_mean": b["gap"]["unit_mean"], "interpretation_code": b["interpretation_code"]}
             for v, b in site_effect["variants"].items()
@@ -2075,6 +2084,7 @@ def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: a
         "overrides": overrides,
         "analysis": analysed,
         "site_effect": effect,
+        "stats_compare": compared,
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))

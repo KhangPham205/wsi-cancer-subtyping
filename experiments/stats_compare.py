@@ -568,31 +568,87 @@ def _load_extras(run_dir: Path, variants: Sequence[str], manifest: Mapping[str, 
 
 
 # --------------------------------------------------------------------------- REPORT.md
-def _flatten(prefix: str, value: Any, out: list[tuple[str, str]]) -> None:
-    if isinstance(value, Mapping):
-        for key in sorted(value):
-            if "sha" in str(key):
-                continue
-            _flatten(f"{prefix}.{key}" if prefix else str(key), value[key], out)
-    elif isinstance(value, (list, tuple)):
-        if value and all(_finite(v) is not None for v in value):
-            out.append((prefix, ", ".join(_num(v) for v in value)))
-    elif _finite(value) is not None:
-        out.append((prefix, _num(value)))
-    elif isinstance(value, str):
-        out.append((prefix, value))
+SITE_EFFECT_SCHEMA = "site-effect/1.0"  # written by run_ablation.py --stage sensitivity (09-21); this module only reads it
+#: What each ``interpretation_code`` of ``sensitivity/site_effect.json`` says in the report. Descriptive wording only (09-10
+#: wording module): the two partitions differ, so there is no test, no p-value and no better / worse claim.
+_SENSITIVITY_SENTENCES = {
+    "no_material_gap": "the unit-mean AUROC of the two partitions is within {threshold} of each other",
+    "patient_grouped_higher": "the unit-mean AUROC under patient-grouped folds is higher than under site-preserved folds by more than {threshold}",
+    "patient_grouped_lower": "the unit-mean AUROC under patient-grouped folds is lower than under site-preserved folds by more than {threshold}",
+    "undefined": "the unit-mean AUROC gap is undefined because an AUROC is missing",
+}
+
+
+def _signed(value: Any, digits: int = 3) -> str:
+    number = _finite(value)
+    return "undefined" if number is None else f"{number:+.{digits}f}"
+
+
+def _pooled_cell(pooled: Any) -> str:
+    """``rep_0 0.712 [0.601, 0.809]; rep_1 ...`` of one scheme's pooled-OOF AUROC with its patient-cluster bootstrap CIs."""
+    if not isinstance(pooled, Mapping) or not pooled:
+        return "not available"
+    keys = sorted(pooled, key=lambda k: (len(str(k)), str(k)))
+    return "; ".join(
+        f"{k} {_num((pooled[k] or {}).get('auroc'))} {_interval((pooled[k] or {}).get('ci95'))}" for k in keys
+    )
 
 
 def _sensitivity_lines(site_effect: Mapping[str, Any]) -> list[str]:
+    """The sensitivity section, rendered from ``sensitivity/site_effect.json`` (schema ``site-effect/1.0``) alone.
+
+    Per variant a table with the two schemes (unit AUROC mean and SD, the number of units, the pooled-OOF AUROC per repeat
+    with its 95 % patient-cluster bootstrap CI), the gap patient-grouped minus site-preserved and the descriptive reading of
+    its ``interpretation_code``. Descriptive only: the file's own label is printed, no p-value and no better / worse claim
+    appear, because the two partitions differ.
+    """
     lines = ["## Site-effect sensitivity (patient-grouped folds)", ""]
     label = site_effect.get("label")
     lines += [f"{label}." if isinstance(label, str) and not label.endswith(".") else str(label or ""), ""]
     lines += ["No p-value is reported: the two partitions differ and the comparison is descriptive.", ""]
+    if site_effect.get("schema") != SITE_EFFECT_SCHEMA:
+        return lines + [f"sensitivity/site_effect.json has another schema than {SITE_EFFECT_SCHEMA}; its numbers are not rendered.", ""]
+    rule = site_effect.get("interpretation_rule") if isinstance(site_effect.get("interpretation_rule"), Mapping) else {}
+    threshold = _num(rule.get("threshold", 0.02), 2)
+    override = (site_effect.get("overrides") or {}).get("sensitivity_repeats")
+    if override is not None:
+        lines += [
+            (
+                f"Run-level override (D-40): sensitivity_repeats = {override}; the patient-grouped side holds only the first "
+                f"{override} repeat(s) of units, the site-preserved side all of its units."
+            ),
+            "",
+        ]
     for variant, block in sorted((site_effect.get("variants") or {}).items()):
-        flat: list[tuple[str, str]] = []
-        _flatten("", block, flat)
+        if not isinstance(block, Mapping):
+            continue
+        rows = []
+        for key, name in (("site_preserved", "site-preserved"), ("patient_grouped", "patient-grouped")):
+            side = block.get(key) if isinstance(block.get(key), Mapping) else {}
+            rows.append([
+                name, str(side.get("n_units", "not available")), _num(side.get("unit_auroc_mean")),
+                _num(side.get("unit_auroc_sd")), _pooled_cell(side.get("pooled_oof")),
+            ])
+        gap = block.get("gap") if isinstance(block.get("gap"), Mapping) else {}
+        pooled = gap.get("pooled") if isinstance(gap.get("pooled"), Mapping) else {}
+        pooled_text = "; ".join(f"{k} {_signed(pooled[k])}" for k in sorted(pooled, key=lambda k: (len(str(k)), str(k))))
+        code = str(block.get("interpretation_code"))
+        sentence = _SENSITIVITY_SENTENCES.get(code, _SENSITIVITY_SENTENCES["undefined"]).format(threshold=threshold)
         lines += [f"{variant}:", ""]
-        lines += _table(["Quantity", "Value"], [[k, v] for k, v in flat])
+        lines += _table(
+            ["Scheme", "Units", "Unit AUROC mean", "SD", "Pooled OOF AUROC per repeat [95 % patient-cluster bootstrap CI]"], rows
+        )
+        lines += [
+            f"Gap (patient-grouped minus site-preserved): unit mean {_signed(gap.get('unit_mean'))}"
+            + (f"; pooled {pooled_text}" if pooled_text else "")
+            + f"; interpretation code {code}.",
+            "",
+            (
+                f"{wording.DESCRIPTIVE_PREFIX}{sentence}. The partitions differ, so this is a description and not a test, "
+                "and it says nothing about generalisation to another institution."
+            ),
+            "",
+        ]
     return lines
 
 
