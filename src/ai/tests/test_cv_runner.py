@@ -45,12 +45,14 @@ PATIENT_KEY = re.compile(r"^pat_[0-9a-f]{16}$")
 SHA_A, SHA_B, SHA_C = "a" * 64, "b" * 64, "c" * 64
 PROVENANCE = {"cv_split_sha256": SHA_A, "test_set_sha256": SHA_B, "eval_protocol_sha256": SHA_C}
 OVERRIDES = {"hidden_dim": 8, "attention_dim": 4}
+HELD_OUT_ID = "synthetic_heldout_slide"  # a held-out id outside every unit role (the guard is default-closed)
 
 
 def _cv_ctx(task, dataset, processed, **kw) -> CVContext:
     kw.setdefault("training_config", quick_cfg())
     kw.setdefault("provenance", PROVENANCE_SYNTHETIC)
     kw.setdefault("model_overrides", dict(OVERRIDES))
+    kw.setdefault("test_ids", frozenset({HELD_OUT_ID}))
     kw.setdefault("cfg", {"cv_provenance": dict(PROVENANCE), "config_sha256": SHA_A, "variant": "V0"})
     return CVContext(
         task=task, dataset=dataset, processed_dir=processed, selectors=(selector("enc_a"),), **kw

@@ -40,7 +40,7 @@ from wsi_ai.evaluation.metrics import NonFiniteProbabilitiesError
 from wsi_ai.evaluation.refit_rule import RefitRuleError, refit_training_overrides, validate_refit_block
 from wsi_ai.evaluation.test_lock import TestAccessRefused, TestLock
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
-from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION
+from wsi_ai.features.feature_store import FEATURE_ALGORITHM, FEATURE_ALGORITHM_VERSION, list_feature_caches
 from wsi_ai.models.checkpoint import (
     ENCODER_IDENTITY_KEYS,
     PROVENANCE_TRAINED,
@@ -50,6 +50,7 @@ from wsi_ai.models.checkpoint import (
     save_checkpoint,
     software_versions,
 )
+from wsi_ai.models.factory import supported_architectures
 from wsi_ai.privacy import assert_public_payload_clean
 from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError, lease_required
 from wsi_ai.tasks.labels import LabeledDataset
@@ -435,6 +436,85 @@ class CVContext(TrainingContext):
     @property
     def model_config(self) -> Mapping[str, Any]:
         return self.model_overrides
+
+
+# --------------------------------------------------------------------------- #
+# Phase 9 variants (D-25, XR-03): the one shared runner, only the overrides differ
+# --------------------------------------------------------------------------- #
+VARIANT_CFG_KEYS = frozenset({"variant", "ablation", "config_sha256"})
+_DERIVED_MODEL_KEYS = ("in_dim", "num_classes")
+
+
+def variant_context(
+    base: CVContext,
+    *,
+    architecture: str,
+    selectors: Sequence[FeatureSelector],
+    encoder_roles: Sequence[str],
+    model_overrides: Mapping[str, Any],
+    cfg_updates: Mapping[str, Any],
+) -> CVContext:
+    """A per-variant :class:`CVContext`: ``base`` with only the variant's own fields replaced (D-25, XR-03).
+
+    The result goes through the same :func:`run_cv_unit` / :func:`run_refit` / :func:`run_training` as the
+    Phase 7 V0 context; it differs from ``base`` in ``architecture``, ``selectors``, ``encoder_roles``,
+    ``model_overrides`` and the ``cfg`` keys ``variant``, ``ablation`` and ``config_sha256`` only. Refused
+    with ``ValueError`` (before anything is built): a ``base`` whose ``test_policy`` is not ``"locked"`` or
+    whose ``test_ids`` are empty (a variant must never train through an unguarded context, 07-REVIEW WR-02);
+    an architecture outside :func:`~wsi_ai.models.factory.supported_architectures`; ``model_overrides`` that
+    carry ``in_dim`` or ``num_classes`` (the runner derives them from the pinned caches and the task, never
+    from a config); ``cfg_updates`` keys other than ``variant``, ``ablation`` and ``config_sha256``; and
+    ``encoder_roles`` whose length differs from ``selectors``.
+    """
+    if base.test_policy != "locked" or not base.test_ids:
+        raise ValueError("variant_context needs a base context with test_policy 'locked' and non-empty test_ids.")
+    if architecture not in supported_architectures():
+        raise ValueError(f"architecture {architecture!r} is not one of {list(supported_architectures())}.")
+    derived = sorted(k for k in _DERIVED_MODEL_KEYS if k in model_overrides)
+    if derived:
+        raise ValueError(f"model_overrides must not carry {derived}: they are derived from the caches and the task.")
+    unknown = sorted(set(cfg_updates) - VARIANT_CFG_KEYS)
+    if unknown:
+        raise ValueError(f"cfg_updates keys {unknown} not allowed; allowed: {sorted(VARIANT_CFG_KEYS)}.")
+    selector_tuple, roles = tuple(selectors), tuple(encoder_roles)
+    if not selector_tuple or len(roles) != len(selector_tuple):
+        raise ValueError("encoder_roles must have one entry per selector (and at least one selector).")
+    cfg = {**dict(base.cfg), **copy.deepcopy(dict(cfg_updates))}
+    return dataclasses.replace(
+        base,
+        architecture=architecture,
+        selectors=selector_tuple,
+        encoder_roles=roles,
+        model_overrides=MappingProxyType(dict(model_overrides)),
+        cfg=MappingProxyType(cfg),
+    )
+
+
+def selector_dims(
+    processed_dir: Path, selectors: Sequence[FeatureSelector], slide_id: str, extraction_id: str
+) -> tuple[int, ...]:
+    """Each selector's ``embedding_dim`` from its cache manifest on the pinned extraction (D-25).
+
+    Torch-free and light: only the feature-cache manifests are read, no embeddings are loaded. The newest
+    matching cache of ``extraction_id`` is used per selector, in selector order, so ``branch_dims`` always
+    come from the pinned caches and never from a config. A selector with no matching cache raises
+    :class:`MissingFeaturesError` (a count only, no slide id in the message).
+    """
+    listed = [
+        m for m in list_feature_caches(processed_dir, slide_id)
+        if m.get("identity", {}).get("extraction_id") == extraction_id
+    ]
+    dims: list[int] = []
+    missing: list[str] = []
+    for k, sel in enumerate(selectors):
+        match = next((m for m in listed if sel.matches(m)), None)  # newest first
+        if match is None:
+            missing.append(f"part{k}")
+        else:
+            dims.append(int(match["embedding_dim"]))
+    if missing:
+        raise MissingFeaturesError(len(missing), {"selector_dims": missing})
+    return tuple(dims)
 
 
 @dataclass(frozen=True)
