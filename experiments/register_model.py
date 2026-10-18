@@ -3,7 +3,7 @@
 The backend only loads checkpoints from its configured registry directory (``WSI_MODELS_DIR``, default
 ``data/models/checkpoints``). This script is the deliberate step that puts one there: it validates the contract and
 the weights checksum, refuses synthetic test fixtures, never overwrites an existing model (bump
-``model_id``/``model_version`` instead) and writes ``model_card.json`` (``model-card/1.0``) next to
+``model_id``/``model_version`` instead) and writes ``model_card.json`` (``model-card/1.0``, or ``/1.1`` for an ablation member) next to
 ``checkpoint.json``. The card is built from the CV run and the refit run that produced the checkpoint, validated
 against its contract, written into the temporary copy BEFORE the atomic rename, and bound to the checkpoint by
 ``weights_sha256`` (R-29): the registered V0 is exactly the checkpoint Phase 16 will test. ``checkpoint.json`` is
@@ -26,6 +26,13 @@ a pass, or one that the refit's ``report.json`` metrics do not reproduce under t
 TRAINED-ON-REAL run, thresholds other than the canonical protocol v3 guard); when the CV or the refit manifest records
 a held-out test access (``test_access_count`` or ``test_lock.access_count_after`` not 0); when a trained contract's
 refit is not the protocol v3 rule (fixed epochs, final weights) or the temperature is at its fitting bound.
+
+Phase 9 ablation members (D-37, D-38): ``--cv-run`` / ``--refit-run`` may name a nested run (``<abl>/variants/<V>``,
+``refit/<V>``); ``--ablation-run RUN`` (inside the runs dir) reads ``stats/comparisons.json`` into the card's
+``ablation`` block and gives the card ``deployment.status = ablation_member`` (a ``model-card/1.1`` card);
+``--deployed`` marks the member the PRE-REGISTERED protocol names (``eval_protocol.deployed_variant``), never one the
+results favour: another variant exits 2, a protocol file whose sha differs from the one recorded in the checkpoint's
+``training.ablation`` and in ``comparisons.json`` exits 3. Neither flag adds an exit code.
 
 ``--dry-run`` runs every check, builds and validates the card and prints ``{dry_run, model_id,
 weights_sha256_prefix, target_exists, card}`` as JSON on stdout; it writes nothing (no registry directory, no
@@ -64,6 +71,9 @@ from wsi_ai.models.checkpoint import (
     read_contract,
 )
 from wsi_ai.models.model_card import (
+    DEPLOYED_SELECTED_BY,
+    DEPLOYMENT_ABLATION_MEMBER,
+    DEPLOYMENT_DEPLOYED,
     MODEL_CARD_FILE,
     build_model_card,
     build_synthetic_card,
@@ -81,6 +91,8 @@ EXIT_SHORTCUT = 8
 SHORTCUT_AUC = 0.95  # a CV mean ROC-AUC strictly above this needs a written review note (D-22)
 TRAINED_HONESTY = "TRAINED-ON-REAL"
 PROTOCOL_V3 = 3  # the refit rule version a registrable checkpoint was made under (ADR-38)
+COMPARISONS_SCHEMA = "ablation-comparisons/1.0"  # stats/comparisons.json of an ablation run (09-20, D-32)
+HYPOTHESIS_IDS = ("H1", "H2", "H3")  # the confirmatory family of D-32; X1/X2 are descriptive and never enter the card
 
 
 class RegisterError(Exception):
@@ -182,7 +194,7 @@ def _load_runs(args: argparse.Namespace, contract: CheckpointContract) -> tuple[
     import cv_common
     from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest
 
-    cv_dir = cv_common.resolve_run_dir(args.cv_run)
+    cv_dir = cv_common.resolve_run_ref(args.cv_run)  # DR-03: a nested <abl>/variants/<V> is a run too
     refit_dir = cv_common.resolve_run_ref(args.refit_run)
     try:
         cv_run = cv_common.load_completed_cv_run(cv_dir)
@@ -235,8 +247,154 @@ def _load_runs(args: argparse.Namespace, contract: CheckpointContract) -> tuple[
     return cv_run, refit_manifest, problems
 
 
+def _cv_protocol(contract: CheckpointContract, cv_run: Any) -> tuple[dict[str, Any], str]:
+    """``(frozen protocol mapping, sha256 of the file)`` of the protocol the CV run's config names (the live frozen file,
+    resolved against the config's recorded original location like ``analyze_cv.py`` does)."""
+    import cv_common
+
+    recorded = cv_run.manifest.get("config") if isinstance(cv_run.manifest.get("config"), dict) else {}
+    try:
+        cfg = cv_common.load_cv_config(cv_run.run_dir / "config.yaml")
+        path = cv_common.resolve_ref(cv_common.resolve_recorded_path(recorded.get("path")), cfg["eval_protocol"])
+        protocol = cv_common.load_frozen_protocol(path)
+        return protocol, cv_common.sha256_file(path)
+    except (cv_common.CliError, OSError) as exc:
+        raise _refuse(contract, [f"the frozen protocol of the CV run is not usable: {exc}"]) from None
+
+
+def _hypothesis(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": entry.get("id"),
+        "comparison": f"{entry.get('a')} vs {entry.get('b')}",
+        "mean_delta": entry.get("mean_delta"),
+        "ci95": entry.get("ci95"),
+        "p_holm": entry.get("p_holm"),
+        "conclusion_code": entry.get("conclusion_code"),
+        "wording": entry.get("wording"),
+    }
+
+
+def _ablation_block(
+    contract: CheckpointContract, doc: dict[str, Any], run_name: str, *, trained_real: bool
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """The card's ``ablation`` block (D-37) from a ``comparisons.json`` mapping, and the problems with it."""
+    problems: list[str] = []
+    if doc.get("schema", COMPARISONS_SCHEMA) != COMPARISONS_SCHEMA:
+        problems.append(f"stats/comparisons.json is not a {COMPARISONS_SCHEMA} file.")
+    if doc.get("run_id") != run_name:
+        problems.append("stats/comparisons.json names another run than the ablation run directory.")
+    if trained_real and doc.get("complete") is not True:
+        problems.append("stats/comparisons.json is not complete (complete is not true); a trained registration needs the full ablation.")
+    count = doc.get("test_access_count")
+    if count is not None and not _is_zero(count):
+        problems.append(f"stats/comparisons.json records a held-out test access (test_access_count {count!r}).")
+    entries = doc.get("comparisons") if isinstance(doc.get("comparisons"), list) else []
+    by_id = {e.get("id"): e for e in entries if isinstance(e, dict)}
+    hypotheses = []
+    for hid in HYPOTHESIS_IDS:
+        if hid not in by_id:
+            problems.append(f"stats/comparisons.json has no {hid} comparison.")
+        else:
+            hypotheses.append(_hypothesis(by_id[hid]))
+    label = doc.get("estimate_label")
+    if not (isinstance(label, str) and label.strip()):
+        problems.append("stats/comparisons.json has no estimate_label.")
+    note = doc.get("detectable_delta_note")
+    if not (isinstance(note, str) and note.strip()):
+        from wsi_ai.evaluation.wording import detectable_delta_statement
+
+        refit = contract.training.get("refit") if isinstance(contract.training.get("refit"), dict) else {}
+        try:
+            note = detectable_delta_statement(int(refit.get("train_n")) + int(refit.get("inner_val_n")))
+        except (TypeError, ValueError):
+            problems.append("stats/comparisons.json has no detectable_delta_note and the contract has no development-set size.")
+            note = None
+    if problems:
+        return None, problems
+    return {
+        "run_id": run_name,
+        "estimate_label": label,
+        "hypotheses": hypotheses,
+        "detectable_delta_note": note,
+    }, []
+
+
+def _ablation_problems(
+    args: argparse.Namespace, contract: CheckpointContract, cv_run: Any
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, list[str]]:
+    """``(ablation block, deployment block, problems)`` for ``--ablation-run`` / ``--deployed`` (D-37, D-38).
+
+    ``(None, None, [])`` when neither flag is given. ``--deployed`` for any variant but the frozen protocol's
+    ``deployed_variant`` raises exit 2, a protocol file whose sha differs from the one recorded in
+    ``training.ablation`` or in ``comparisons.json`` raises exit 3; everything else is an exit-7 problem. The deployed
+    variant is read from the pre-registered protocol, never from the results (T-09-58).
+    """
+    import cv_common
+
+    if args.ablation_run is None and not args.deployed:
+        return None, None, []
+    training = contract.training if isinstance(contract.training, dict) else {}
+    block = training.get("ablation") if isinstance(training.get("ablation"), dict) else {}
+    variant, recorded_sha = block.get("variant_id"), block.get("eval_protocol_sha256")
+    if not (isinstance(variant, str) and variant) or not (isinstance(recorded_sha, str) and recorded_sha):
+        return None, None, [(
+            "the checkpoint contract has no training.ablation block (variant_id, eval_protocol_sha256); "
+            "only an ablation member can be registered with --ablation-run or --deployed."
+        )]
+    protocol, protocol_sha = _cv_protocol(contract, cv_run)
+    if args.deployed and variant != protocol.get("deployed_variant"):
+        raise RegisterError(
+            EXIT_SYNTHETIC,
+            f"Refusing to register '{contract.model_id}' as deployed: variant {variant} is not the protocol's "
+            f"pre-registered deployed_variant ({protocol.get('deployed_variant')}).",
+        )
+    if protocol_sha != recorded_sha:
+        raise RegisterError(
+            EXIT_EXISTS,
+            f"Refusing to register '{contract.model_id}': the protocol file differs from the sha recorded in the "
+            "checkpoint's training.ablation (it was edited after the run).",
+        )
+
+    ablation = None
+    if args.ablation_run is not None:
+        abl_dir = cv_common.resolve_run_ref(args.ablation_run)
+        try:
+            doc = cv_common.read_json_file(abl_dir / "stats" / "comparisons.json", "stats/comparisons.json")
+        except cv_common.CliError as exc:
+            return None, None, [f"the ablation run is not usable: {exc}"]
+        if doc.get("protocol_sha256") != protocol_sha:
+            raise RegisterError(
+                EXIT_EXISTS,
+                f"Refusing to register '{contract.model_id}': stats/comparisons.json was made under another protocol "
+                "file (protocol_sha256 differs).",
+            )
+        trained_real = cv_run.manifest.get("honesty_level") == TRAINED_HONESTY
+        ablation, problems = _ablation_block(contract, doc, abl_dir.name, trained_real=trained_real)
+        if problems:
+            return None, None, problems
+        run_id = block.get("ablation_run_id")
+        if run_id is not None and run_id != abl_dir.name:
+            return None, None, ["the checkpoint's training.ablation names another ablation run than --ablation-run."]
+
+    if args.deployed:
+        deployment = {
+            "status": DEPLOYMENT_DEPLOYED, "variant_id": variant, "selected_by": DEPLOYED_SELECTED_BY,
+            "eval_protocol_sha256": protocol_sha,
+        }
+    else:
+        deployment = {"status": DEPLOYMENT_ABLATION_MEMBER, "variant_id": variant, "eval_protocol_sha256": protocol_sha}
+    return ablation, deployment, []
+
+
 def _build_card(
-    contract: CheckpointContract, contract_sha256: str, cv_run: Any, refit_manifest: dict[str, Any], note: str | None
+    contract: CheckpointContract,
+    contract_sha256: str,
+    cv_run: Any,
+    refit_manifest: dict[str, Any],
+    note: str | None,
+    *,
+    ablation: dict[str, Any] | None = None,
+    deployment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     import cv_common
 
@@ -257,6 +415,8 @@ def _build_card(
             task=task,
             shortcut_note=note,
             contract_sha256=contract_sha256,
+            ablation=ablation,
+            deployment=deployment,
         )
     except PrivacyLeakError as exc:
         raise _refuse(contract, [f"the card would carry an identifier or a path ({len(exc.findings)} finding(s))."]) from None
@@ -287,6 +447,8 @@ def _run(args: argparse.Namespace) -> int:
     missing = _missing_runs(args)
     if not contract.is_synthetic and missing:
         problems.append(f"a trained checkpoint needs both runs; missing: {', '.join(missing)}.")
+    if contract.is_synthetic and (args.ablation_run is not None or args.deployed):
+        problems.append("--ablation-run and --deployed describe a trained ablation member; a synthetic fixture has none.")
     if problems:
         raise _refuse(contract, problems)
 
@@ -297,6 +459,15 @@ def _run(args: argparse.Namespace) -> int:
             raise _refuse(contract, run_problems)
     elif args.cv_run is not None or args.refit_run is not None:
         raise _refuse(contract, [f"a run was given without its pair; missing: {', '.join(missing)}."])
+
+    ablation = deployment = None
+    deployed_variant = None
+    if cv_run is not None:
+        ablation, deployment, ablation_problems = _ablation_problems(args, contract, cv_run)
+        if ablation_problems:
+            raise _refuse(contract, ablation_problems)
+        if args.deployed:  # the protocol's variant, read again so the validator checks the card against the protocol
+            deployed_variant = _cv_protocol(contract, cv_run)[0].get("deployed_variant")
 
     # Full load verifies the SHA-256 and that the weights match the architecture.
     try:
@@ -316,8 +487,10 @@ def _run(args: argparse.Namespace) -> int:
         except ValueError as exc:
             raise _refuse(contract, [str(exc)]) from None
     else:
-        card = _build_card(contract, contract_sha256, cv_run, refit_manifest, note)
-    errors = validate_model_card(card, contract=contract)
+        card = _build_card(
+            contract, contract_sha256, cv_run, refit_manifest, note, ablation=ablation, deployment=deployment
+        )
+    errors = validate_model_card(card, contract=contract, deployed_variant=deployed_variant)
     if errors:
         raise _refuse(contract, errors)
 
@@ -367,6 +540,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--allow-synthetic", action="store_true", help="tests only")
     ap.add_argument("--cv-run", default=None, metavar="RUN", help="the completed cv_v0 run of the checkpoint (inside the runs dir)")
     ap.add_argument("--refit-run", default=None, metavar="RUN", help="the refit run that produced the checkpoint (inside the runs dir)")
+    ap.add_argument(
+        "--ablation-run", default=None, metavar="RUN",
+        help="the Phase 9 ablation run (inside the runs dir) whose stats/comparisons.json goes into the card",
+    )
+    ap.add_argument(
+        "--deployed", action="store_true",
+        help="mark the member as the deployed model; only the variant the frozen protocol names (deployed_variant) is accepted",
+    )
     ap.add_argument(
         "--dry-run", action="store_true",
         help="run every check, then print the card that would be written as JSON and write nothing",

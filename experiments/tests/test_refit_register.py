@@ -905,3 +905,107 @@ def test_register_a_failed_copy_leaves_no_temporary_directory(tmp_path, capsys, 
     )
     assert code == 7, err
     assert _registry_untouched(registry)
+
+
+# --------------------------------------------------------------------------- ablation members (09-17)
+ABLATION_RUN_ID = "20990101-0000_ablation_00000000"
+VARIANT = "V0"  # the synthetic world's variant: the protocol fixture below makes it the pre-registered deployed one
+
+
+def _set_deployed_variant(world, variant: str) -> str:
+    """Rewrite the live protocol's ``deployed_variant`` (the world's variant is V0) and return the file's new sha."""
+    path = world.protocol_path
+    text = path.read_text(encoding="utf-8")
+    edited = re.sub(r"(?m)^deployed_variant: .*$", f"deployed_variant: {variant}", text)
+    assert edited != text or f"deployed_variant: {variant}" in text
+    path.write_text(edited, encoding="utf-8")
+    return sha256(path)
+
+
+def _write_comparisons(runs_root: Path, protocol_sha: str, *, complete: bool = True, name: str = ABLATION_RUN_ID) -> Path:
+    """A minimal hand-written ``stats/comparisons.json`` (09-20 writes the real one) with H1-H3 and X1."""
+    def entry(cid: str, a: str, b: str, family: str) -> dict:
+        return {
+            "id": cid, "family": family, "a": a, "b": b, "metric": "roc_auc", "J": 6, "mean_delta": 0.011,
+            "ci95": [-0.03, 0.052], "p_raw": 0.4, "p_holm": 0.8,
+            "conclusion_code": "no_detectable_difference" if family == "confirmatory" else "descriptive",
+            "wording": f"No detectable difference at this sample size between {a} and {b}."
+            if family == "confirmatory" else f"Descriptive only: {a} against {b}.",
+        }
+
+    doc = {
+        "schema": "ablation-comparisons/1.0", "run_id": name, "protocol_sha256": protocol_sha,
+        "cv_split_sha256": "0" * 64, "honesty_level": "SYNTHETIC-TESTED", "estimate_label": "synthetic fixture",
+        "test_access_count": 0, "alpha": 0.05, "J": 6, "complete": complete,
+        "comparisons": [
+            entry("H1", "V4", "V3", "confirmatory"), entry("H2", "V3", "V1", "confirmatory"),
+            entry("H3", "V4", "V0", "confirmatory"), entry("X1", "V1", "V2", "descriptive"),
+        ],
+    }
+    path = runs_root / name / "stats" / "comparisons.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def ablation_world(tmp_path, capsys, *, deployed_variant: str = VARIANT):
+    """A refit whose CV run is nested under an ablation run, with the pre-registered deployed variant fixed.
+
+    Returns ``(world, refit run dir, trained-provenance checkpoint copy with a training.ablation block, ablation
+    run dir, protocol sha)``. ``world.cv_dir`` is the NESTED copy ``<runs>/<abl>/variants/V0``.
+    """
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    protocol_sha = _set_deployed_variant(world, deployed_variant)
+    abl_dir = experiments_runs_dir() / ABLATION_RUN_ID
+    nested = abl_dir / "variants" / VARIANT
+    nested.parent.mkdir(parents=True)
+    shutil.copytree(world.cv_dir, nested)
+    world.cv_dir = nested
+    _write_comparisons(experiments_runs_dir(), protocol_sha)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+
+    def add_ablation(contract: dict) -> None:
+        cv = contract["training"]["cv"]
+        contract["training"]["ablation"] = {
+            "variant_id": VARIANT, "table5_row": "synthetic row", "ablation_run_id": ABLATION_RUN_ID,
+            "eval_protocol_sha256": protocol_sha, "cv_split_sha256": cv["cv_split_sha256"],
+            "test_set_sha256": cv["test_set_sha256"], "deployed_by_protocol": deployed_variant == VARIANT,
+        }
+
+    _edit_json(trained / "checkpoint.json", add_ablation)
+    return world, run_dir, trained, abl_dir, protocol_sha
+
+
+def test_register_nested_cv_run_with_ablation_and_deployed(tmp_path, capsys):
+    """Tracer (09-17): a nested CV run, --ablation-run and --deployed give a loadable model-card/1.1 card."""
+    from wsi_ai.models.checkpoint import read_contract
+    from wsi_ai.models.model_card import (
+        DEPLOYED_SELECTED_BY,
+        load_model_card,
+        validate_model_card,
+    )
+
+    world, run_dir, trained, abl_dir, protocol_sha = ablation_world(tmp_path, capsys)
+    assert world.cv_dir.parent.name == "variants"  # the CV run is nested (DR-03)
+    registry = tmp_path / "registry"
+    code, _, err = run_register(
+        capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir, "--refit-run", run_dir,
+        "--ablation-run", abl_dir, "--deployed", "--allow-synthetic",
+    )
+    assert code == 0, err
+    registered = registry / "synthetic_v0_abmil_v1"
+    card = load_model_card(registered)
+    assert card is not None  # RESEARCH Pitfall 12: an invalid card would make this None
+    assert card["schema"] == "model-card/1.1"
+    assert card["deployment"] == {
+        "status": "deployed", "variant_id": VARIANT, "selected_by": DEPLOYED_SELECTED_BY,
+        "eval_protocol_sha256": protocol_sha,
+    }
+    ablation = card["ablation"]
+    assert ablation["run_id"] == ABLATION_RUN_ID and ablation["estimate_label"] == "synthetic fixture"
+    assert [h["id"] for h in ablation["hypotheses"]] == ["H1", "H2", "H3"]  # X1 (descriptive) is not a hypothesis
+    assert ablation["hypotheses"][0]["comparison"] == "V4 vs V3" and ablation["hypotheses"][0]["p_holm"] == 0.8
+    assert ablation["detectable_delta_note"]
+    assert validate_model_card(
+        card, contract=read_contract(registered), deployed_variant=VARIANT
+    ) == []

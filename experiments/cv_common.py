@@ -1189,6 +1189,7 @@ class CompletedCVRun:
     summary: dict[str, Any]
     temperature: dict[str, Any]
     bias: dict[str, Any] | None  # {site_probe, scanner_probe, confounder_baselines, flags}; None when a file is missing
+    # (a run analysed with --skip-probes, recorded as analysis.probes == "skipped", has null probe entries instead)
     protocol: dict[str, Any] | None  # the run's byte copy of the evaluation protocol, parsed
     protocol_sha256: str | None
 
@@ -1246,10 +1247,15 @@ def load_completed_cv_run(run_dir: Path) -> CompletedCVRun:
     temperature = read_json_file(
         run_dir / "calibration" / "temperature.json", "calibration/temperature.json (run analyze_cv.py first)"
     )
+    analysis = manifest.get("analysis")
+    probes_skipped = isinstance(analysis, Mapping) and analysis.get("probes") == "skipped"  # 09-12: only a skip is recorded
     bias: dict[str, Any] | None = {}
     for name in ("site_probe", "scanner_probe", "confounder_baselines"):
         path = run_dir / "bias" / f"{name}.json"
         if not path.is_file():
+            if probes_skipped and name != "confounder_baselines":
+                bias[name] = None  # a recorded --skip-probes analysis: the probe entries are null, the baselines stay required
+                continue
             bias = None
             break
         bias[name] = read_json_file(path, f"bias/{name}.json")
