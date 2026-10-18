@@ -41,6 +41,14 @@ NORMALIZED_DOC_SCHEMA = "normalized-doc/1.0"
 #: Block types a parser may emit (D-21).
 BLOCK_TYPES: tuple[str, ...] = ("heading", "paragraph", "list_item", "table", "term")
 
+#: Section path of text before the first heading (D-22, D-28).
+#:
+#: Markdown before the first heading has no heading to name it, but every block
+#: needs a non-empty ``section_path``.  Curators rule ``"_preamble"`` like any
+#: heading: an include keeps the leading text, an exclude drops it, and no rule
+#: fails with ``unknown_heading``.
+PREAMBLE_SECTION = "_preamble"
+
 BlockType = Literal["heading", "paragraph", "list_item", "table", "term"]
 
 #: Separator between blocks in :attr:`NormalizedDoc.full_text`.

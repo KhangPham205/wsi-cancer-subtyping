@@ -26,7 +26,13 @@ from wsi_ai.knowledge.normalizers.model import (
     write_normalized_doc,
 )
 from wsi_ai.knowledge.normalizers.sections import RuleUsage, decide, finish
-from wsi_ai.knowledge.registry import ApiOptions, ApiTerm, Licence, SectionRule, SourceEntry
+from wsi_ai.knowledge.registry import (
+    ApiOptions,
+    ApiTerm,
+    Licence,
+    SectionRule,
+    SourceEntry,
+)
 from wsi_ai.text.normalize import TEXTNORM_VERSION
 
 SOURCE_SHA = "ab" * 32

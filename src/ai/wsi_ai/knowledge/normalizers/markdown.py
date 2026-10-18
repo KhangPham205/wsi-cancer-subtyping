@@ -3,8 +3,8 @@
 ``#``-``####`` headings build the ``section_path`` (levels 1-4), paragraphs
 become ``paragraph`` blocks and ``-`` / ``*`` / ``1.`` lines become ``list_item``
 blocks.  The G4 first-party marker line is dropped, never a block.  Text before
-the first heading carries the ``_preamble`` path (Task 3 promotes the literal to
-``model.PREAMBLE_SECTION`` and rules it like any heading).  Every emitted string
+the first heading carries the ``PREAMBLE_SECTION`` path, which curators rule
+like any heading (see its docstring).  Every emitted string
 is :func:`~wsi_ai.text.normalize.clean_text`; empty rows are skipped.
 
 stdlib only.
@@ -15,14 +15,11 @@ from __future__ import annotations
 import re
 
 from wsi_ai.knowledge.errors import NormalizationError
-from wsi_ai.knowledge.normalizers.model import ParseResult, RawBlock
+from wsi_ai.knowledge.normalizers.model import PREAMBLE_SECTION, ParseResult, RawBlock
 from wsi_ai.text.normalize import clean_text
 
 #: G4 first line of every project-authored first-party file (guards.py); dropped here.
 FIRSTPARTY_MARKER = "<!-- first-party: project-authored (MIT) -->"
-
-#: Section path of text before the first heading (Task 3: ``model.PREAMBLE_SECTION``).
-_PREAMBLE = "_preamble"
 
 _HEADING = re.compile(r"^(#{1,4})\s+(.*?)\s*$")
 _LIST_BULLET = re.compile(r"^[-*]\s+(.*)$")
@@ -41,7 +38,7 @@ def parse_markdown(raw: bytes) -> ParseResult:
     stack: list[str] = []
 
     def path() -> tuple[str, ...]:
-        return tuple(stack) if stack else (_PREAMBLE,)
+        return tuple(stack) if stack else (PREAMBLE_SECTION,)
 
     def emit(block_type: str, content: str) -> None:
         cleaned = clean_text(content)
