@@ -10,11 +10,13 @@ from __future__ import annotations
 import copy
 import shutil
 from collections.abc import Callable
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+
 from wsi_ai.knowledge import registry
 from wsi_ai.knowledge._yaml import load_strict
 from wsi_ai.knowledge.errors import RegistryError
@@ -355,6 +357,274 @@ RULE_CASES += [
 ]
 
 
+def _nci(t: Tree) -> dict[str, Any]:
+    return t.entry("test_nci_page")
+
+
+def _two_matchers(t: Tree) -> None:
+    _nci(t)["sections"][0]["match"] = "Overview"
+
+
+def _unknown_topic(t: Tree) -> None:
+    _nci(t)["sections"][0]["topic"] = "prognosis"
+
+
+def _labels_outside(t: Tree) -> None:
+    _nci(t)["sections"][2]["applicable_labels"] = ["SCLC"]
+
+
+def _empty_include(t: Tree) -> None:
+    _nci(t)["sections"] = []
+
+
+def _self_only_without_path(t: Tree) -> None:
+    _nci(t)["sections"][2]["self_only"] = True
+
+
+def _default_labels_outside(t: Tree) -> None:
+    _nci(t)["default_applicable_labels"] = ["LUAD", "MESO"]
+
+
+def _excluded_reason_unknown(t: Tree) -> None:
+    _nci(t)["excluded_sections"][0]["reason"] = "too_long"
+
+
+def _no_matcher(t: Tree) -> None:
+    _nci(t)["excluded_sections"][1] = {"reason": "off_topic"}
+
+
+def _html_missing(t: Tree) -> None:
+    del _nci(t)["html"]
+
+
+def _pdf_without_heading_rules(t: Tree) -> None:
+    _nci(t)["format"] = "pdf"
+
+
+def _json_api_without_terms(t: Tree) -> None:
+    _nci(t)["format"] = "json_api"
+
+
+def _delete_review(t: Tree) -> None:
+    (t.root / "reviews" / "test_nci_page.md").unlink()
+
+
+def _approved_at_missing(t: Tree) -> None:
+    del _nci(t)["review"]["approved_at"]
+
+
+def _review_date_mismatch(t: Tree) -> None:
+    t.set_review("test_nci_page", licence_verified_at="2026-01-01")
+
+
+def _review_id_mismatch(t: Tree) -> None:
+    t.set_review("test_nci_page", source_id="test_pmc_article")
+
+
+def _review_record_path(t: Tree) -> None:
+    _nci(t)["review"]["record"] = "reviews/approvals/test_nci_page.md"
+
+
+def _pin_missing(t: Tree) -> None:
+    del t.lock["pins"]["test_nci_page"]
+
+
+def _pin_version(t: Tree) -> None:
+    t.pin("test_nci_page")["source_version"] = "2025-06-01"
+
+
+def _licence_unverified(t: Tree) -> None:
+    del _nci(t)["licence"]["verified_at"]
+
+
+def _second_approval_missing(t: Tree) -> None:
+    del t.entry("test_cdc_manual")["review"]["second_approval"]
+
+
+def _pin_field(source_id: str, key: str, value: Any) -> Callable[[Tree], None]:
+    def mutate(t: Tree) -> None:
+        if value is None:
+            del t.pin(source_id)[key]
+        else:
+            t.pin(source_id)[key] = value
+
+    return mutate
+
+
+def _pin_for_excluded(t: Tree) -> None:
+    t.lock["pins"]["test_excluded_source"] = copy.deepcopy(t.pin("test_nci_page"))
+
+
+def _pin_for_unknown(t: Tree) -> None:
+    t.lock["pins"]["unknown_source"] = copy.deepcopy(t.pin("test_nci_page"))
+
+
+def _api_pin_host(t: Tree) -> None:
+    entry = _nci(t)
+    entry["acquisition"] = "api"
+    entry["format"] = "json_api"
+    del entry["html"]
+    entry["api"] = {
+        "base_url": "https://webapis.cancer.gov/glossary/v1/",
+        "dictionary": "Cancer.gov",
+        "audience": "Patient",
+        "language": "en",
+        "terms": [{"term": "biopsy", "topic": "terminology"}],
+    }
+    t.pin("test_nci_page")["method"] = "api"
+    t.pin("test_nci_page").pop("final_url")
+
+
+def _changelog_heading(t: Tree) -> None:
+    (t.root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## 2026.09.0\n", encoding="utf-8"
+    )
+
+
+def _changelog_missing(t: Tree) -> None:
+    (t.root / "CHANGELOG.md").unlink()
+
+
+RULE_CASES += [
+    pytest.param("section_rule_invalid", _two_matchers, id="section_rule_invalid"),
+    pytest.param(
+        "section_rule_invalid", _unknown_topic, id="section_rule_invalid/topic"
+    ),
+    pytest.param(
+        "section_rule_invalid", _labels_outside, id="section_rule_invalid/labels"
+    ),
+    pytest.param(
+        "section_rule_invalid", _empty_include, id="section_rule_invalid/empty"
+    ),
+    pytest.param(
+        "section_rule_invalid",
+        _self_only_without_path,
+        id="section_rule_invalid/self_only",
+    ),
+    pytest.param(
+        "section_rule_invalid",
+        _default_labels_outside,
+        id="section_rule_invalid/default_labels",
+    ),
+    pytest.param(
+        "section_rule_invalid",
+        _excluded_reason_unknown,
+        id="section_rule_invalid/reason",
+    ),
+    pytest.param(
+        "section_rule_invalid", _no_matcher, id="section_rule_invalid/no_matcher"
+    ),
+    pytest.param("format_options_missing", _html_missing, id="format_options_missing"),
+    pytest.param(
+        "format_options_missing",
+        _pdf_without_heading_rules,
+        id="format_options_missing/pdf",
+    ),
+    pytest.param(
+        "format_options_missing",
+        _json_api_without_terms,
+        id="format_options_missing/json_api",
+    ),
+    pytest.param("review_missing", _delete_review, id="review_missing"),
+    pytest.param(
+        "review_missing", _approved_at_missing, id="review_missing/approved_at"
+    ),
+    pytest.param(
+        "review_record_mismatch", _review_date_mismatch, id="review_record_mismatch"
+    ),
+    pytest.param(
+        "review_record_mismatch", _review_id_mismatch, id="review_record_mismatch/id"
+    ),
+    pytest.param(
+        "review_record_mismatch", _review_record_path, id="review_record_mismatch/path"
+    ),
+    pytest.param("pin_missing", _pin_missing, id="pin_missing"),
+    pytest.param("pin_version_mismatch", _pin_version, id="pin_version_mismatch"),
+    pytest.param("licence_unverified", _licence_unverified, id="licence_unverified"),
+    pytest.param(
+        "second_approval_missing",
+        _second_approval_missing,
+        id="second_approval_missing",
+    ),
+    pytest.param(
+        "lock_invalid",
+        _pin_field("test_nci_page", "sha256", "1" * 63),
+        id="lock_invalid",
+    ),
+    pytest.param(
+        "lock_invalid",
+        _pin_field("test_nci_page", "retrieved_at", "2026-10-03T15:00:00+07:00"),
+        id="lock_invalid/utc",
+    ),
+    pytest.param(
+        "lock_invalid",
+        _pin_field("test_cdc_manual", "acquired_by", None),
+        id="lock_invalid/acquired_by",
+    ),
+    pytest.param("lock_invalid", _pin_for_excluded, id="lock_invalid/excluded"),
+    pytest.param("lock_invalid", _pin_for_unknown, id="lock_invalid/unknown"),
+    pytest.param(
+        "lock_invalid",
+        _pin_field("test_nci_page", "method", "manual"),
+        id="lock_invalid/method",
+    ),
+    pytest.param(
+        "lock_invalid",
+        _pin_field("test_nci_page", "raw_file", "../x.html"),
+        id="lock_invalid/raw",
+    ),
+    pytest.param(
+        "lock_invalid",
+        _pin_field("test_nci_page", "bytes", "big"),
+        id="lock_invalid/schema",
+    ),
+    pytest.param(
+        "lock_host_mismatch",
+        _pin_field("test_nci_page", "url", "https://www.example.org/test"),
+        id="lock_host_mismatch",
+    ),
+    pytest.param(
+        "lock_host_mismatch",
+        _pin_field("test_nci_page", "final_url", "https://www.example.org/test"),
+        id="lock_host_mismatch/final_url",
+    ),
+    pytest.param(
+        "lock_host_mismatch",
+        _pin_field(
+            "test_pmc_article",
+            "url",
+            "https://www.ncbi.nlm.nih.gov/efetch.fcgi?db=pmc&id=1234567&retmode=xml",
+        ),
+        id="lock_host_mismatch/efetch_host",
+    ),
+    pytest.param(
+        "lock_host_mismatch",
+        _pin_field(
+            "test_pmc_article",
+            "url",
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=7654321",
+        ),
+        id="lock_host_mismatch/efetch_id",
+    ),
+    pytest.param("lock_host_mismatch", _api_pin_host, id="lock_host_mismatch/api"),
+    pytest.param(
+        "lock_host_mismatch",
+        _pin_field(
+            "test_cdc_manual", "acquired_from_url", "https://luatvietnam.vn/x.html"
+        ),
+        id="lock_host_mismatch/manual",
+    ),
+    pytest.param(
+        "changelog_version_missing", _changelog_heading, id="changelog_version_missing"
+    ),
+    pytest.param(
+        "changelog_version_missing",
+        _changelog_missing,
+        id="changelog_version_missing/file",
+    ),
+]
+
+
 @pytest.mark.parametrize(("code", "mutate"), RULE_CASES)
 def test_rule(tree: Tree, code: str, mutate: Callable[[Tree], None]) -> None:
     mutate(tree)
@@ -552,3 +822,115 @@ def test_fixture_helpers_have_no_bypass_parameter() -> None:
     for func in (registry.synthetic_corpus_allowed, registry.is_fixture_source):
         params = inspect.signature(func).parameters
         assert set(params) <= {"environ", "source_id", "flags"}
+
+
+# --------------------------------------------------------------------------- reviews, lock, snapshot
+
+ALL_CODES = {
+    "duplicate_source_id", "invalid_source_id", "legacy_fixture_spelling",
+    "fixture_flag_mismatch", "fixture_in_production", "exclusion_missing", "field_missing",
+    "proprietary_not_excluded", "denylisted_host", "permission_exceeds_licence",
+    "attribution_required", "citation_template_invalid", "q_c_unconfirmed",
+    "display_policy_invalid", "first_party_inconsistent", "section_rule_invalid",
+    "format_options_missing", "review_missing", "review_record_mismatch", "pin_missing",
+    "pin_version_mismatch", "licence_unverified", "second_approval_missing", "ai_approver",
+    "lock_invalid", "lock_host_mismatch", "vn_host_not_gov", "changelog_version_missing",
+    "fetch_block_in_registry", "schema_invalid", "yaml_invalid", "registry_file_missing",
+    "empty_registry",
+}  # fmt: skip
+
+
+def test_every_issue_code_has_a_rule_case() -> None:
+    assert len(ALL_CODES) == 33
+    assert {case.values[0] for case in RULE_CASES} == ALL_CODES
+
+
+def test_review_subdirs_ignored(tree: Tree) -> None:
+    (tree.root / "reviews" / "approvals").mkdir(exist_ok=True)
+    (tree.root / "reviews" / "approvals" / "x.md").write_text(
+        "---\nnot: [a, valid, record\n---\nbody\n", encoding="utf-8"
+    )
+    (tree.root / "reviews" / "language").mkdir()
+    (tree.root / "reviews" / "language" / "y.yaml").write_text(
+        "terms: {", encoding="utf-8"
+    )
+    assert registry.validate_registry(tree.root) == []
+
+
+def test_load_review_record_front_matter_only() -> None:
+    record = registry.load_review_record(VALID_TREE / "reviews" / "test_cdc_manual.md")
+    assert record.source_id == "test_cdc_manual"
+    assert record.licence_id == "LicenseRef-CDC-public-domain"
+    assert record.licence_verified_at == "2026-09-28"
+    assert record.second_approval_required is True
+    assert record.dosage_scan_count == 0
+
+
+def test_load_review_record_rejects_missing_front_matter(tmp_path: Path) -> None:
+    path = tmp_path / "x.md"
+    path.write_text("no front matter\n", encoding="utf-8")
+    with pytest.raises(RegistryError) as excinfo:
+        registry.load_review_record(path)
+    assert [i.code for i in excinfo.value.issues] == ["review_record_mismatch"]
+
+
+def test_snapshot_entry_fields_cover_phase13_resolver() -> None:
+    reg = registry.load_registry(VALID_TREE)
+    snap = reg.snapshot_entry("test_nci_page")
+    pin = reg.pin("test_nci_page")
+    assert isinstance(snap, registry.SnapshotEntry)
+    assert snap.title == "Test NCI patient page"
+    assert snap.publisher == "National Cancer Institute"
+    assert snap.url == "https://www.cancer.gov/test/nsclc-patient-page"
+    assert snap.language == "en"
+    assert snap.jurisdiction == "US"
+    assert snap.licence.id == "LicenseRef-NCI-free-of-copyright"
+    assert snap.licence.url == "https://www.cancer.gov/policies/copyright-reuse"
+    assert snap.licence.permissions.display_excerpt is True
+    assert snap.licence.permissions.display_translation == "notice_required"
+    assert "{retrieved_at:%m/%d/%Y}" in snap.attribution.citation
+    assert snap.attribution.credit_line and snap.attribution.translation_notice
+    assert snap.attribution.no_endorsement is None
+    assert snap.attribution.as_at_required is False
+    assert snap.retrieved_at == pin.retrieved_at
+    assert snap.source_sha256 == pin.sha256
+    assert snap.fetch == pin
+    cdc = reg.snapshot_entry("test_cdc_manual")
+    assert cdc.attribution.no_endorsement
+    omitted = {
+        "sections", "excluded_sections", "excluded_block_types", "unknown_heading_policy",
+        "html", "heading_rules", "api", "review", "refetch", "notes",
+    }  # fmt: skip
+    assert omitted.isdisjoint(registry.SnapshotEntry.model_fields)
+    assert set(registry.SnapshotEntry.model_fields) == (
+        set(registry.SourceEntry.model_fields) - omitted
+        | {"source_sha256", "retrieved_at", "fetch"}
+    )
+    dumped = snap.model_dump(mode="json")
+    assert registry.SnapshotEntry.model_validate(dumped) == snap
+
+
+def test_snapshot_entry_requires_pin(tree: Tree) -> None:
+    tree.entry("test_pmc_article")["status"] = "proposed"
+    del tree.lock["pins"]["test_pmc_article"]
+    tree.write()
+    reg = registry.load_registry(tree.root)
+    for source_id in ("test_pmc_article", "test_excluded_source"):
+        with pytest.raises(RegistryError) as excinfo:
+            reg.snapshot_entry(source_id)
+        assert [i.code for i in excinfo.value.issues] == ["pin_missing"]
+    with pytest.raises(KeyError):
+        reg.snapshot_entry("no_such_source")
+
+
+def test_render_citation_uses_placeholders() -> None:
+    from datetime import datetime
+
+    text = registry.render_citation(
+        "X. {url}. Accessed {retrieved_at:%m/%d/%Y}. {section} ({source_version})",
+        url="https://example.org/a",
+        retrieved_at=datetime(2026, 10, 3, tzinfo=UTC),
+        section="A > B",
+        source_version="v1",
+    )
+    assert text == "X. https://example.org/a. Accessed 10/03/2026. A > B (v1)"
