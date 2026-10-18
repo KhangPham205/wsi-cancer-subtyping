@@ -4,17 +4,17 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
-status: planning
-stopped_at: Phase 08 complete, Phase 09 planned and ready to execute
-last_updated: "2026-10-18T02:33:03.752Z"
+status: executing
+stopped_at: Completed 09-01-PLAN.md
+last_updated: "2026-10-18T03:09:25.340Z"
 last_activity: 2026-10-18
-last_activity_desc: Phase 08 complete, transitioned to Phase 09
-state_head: fc681ed4e4fd605dcb7d98c53fe94ce6272332bd
+last_activity_desc: Phase 09 execution started
+state_head: ebfb25dd32b2d066451e7bd3c04603e4eca8ef82
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 93
+  completed_plans: 94
   percent: 33
 ---
 
@@ -30,17 +30,17 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 09 — AGDPF-WSI fusion model & Table-5 ablation
-Plan: 0 of 28 (planned 2026-10-17, 14 waves)
+Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
+Plan: 2 of 28
 Status: Ready to execute
-Last activity: 2026-10-18 — Phase 08 complete, transitioned to Phase 09
+Last activity: 2026-10-18 — Phase 09 execution started
 
 Planning inventory: Phases 4–8 executed and verified (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32, Phase 8: 18 plans). Phase 8: 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05), UAT 2/2, 08-SECURITY.md 71/71 threats closed, 08-REVIEW Critical + Warning fixed (08-REVIEW-FIX.md). Phase 7 V0 registered, held-out test not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 9 planned 2026-10-17: 28 PLAN.md files in 14 waves (09-01..09-28), ready to execute now that Phase 8 is complete. Its real-data plans (09-23..09-26, 09-03) run in the main checkout and are gated on `cohort_features_v1.json` N/N.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: 93 plans executed across 5/15 v1.0 phases complete (Phase 04, 05, 06, 07, 08) — Phase 9 (28 plans) and Phase 10 (32 plans) are planned; phases 11–18 have no executable plans yet
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
@@ -152,6 +152,7 @@ Progress: 93 plans executed across 5/15 v1.0 phases complete (Phase 04, 05, 06, 
 | Phase 08 P03 | 3h 15m | 3 tasks | 1 files |
 | Phase 08 P17 | 14 min | 2 tasks | 4 files |
 | Phase 08 P18 | 30 min | 3 tasks | 7 files |
+| Phase 09 P01 | 26min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -301,6 +302,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: ADR-39 recorded for the Phase 8 dual-path encoder decision (number re-checked at write time; ADR-25 untouched, ADR-40 unused) — Plan 08-17 D-45; the file ended at ADR-38 and no conditional precision or Nano ADR was triggered
 - [Phase 08]: 08-18: ENC-01, ENC-02, ENC-04 recorded Complete at I,S,R, ENC-03 at I,S and ENC-05 at R, each verified against committed files and plan SUMMARYs before ticking — Honesty prohibition: levels derived from committed evidence only; the 08-02 app run is supporting evidence for ENC-03 but does not raise it above I,S
 - [Phase 08]: 08-18: benchmark tests no longer call monkeypatch.undo() (scoped MonkeyPatch instead); the real git-ignored id sidecars overwritten by a full suite run were restored byte-identically (sha256 equals the committed inputs[] refs) — undo() dropped the experiments isolation env so test sidecars landed in experiments/runs/phase8_benchmarks; evidence refs must stay verifiable after any suite run
+- [Phase 09]: 09-01: ABMIL instance-encoder hook defaults to the original Sequential so V0 keys and checkpoints are unchanged; V6 late_channel_attention accepted by the config enum but refused by DualPathABMIL with a stable CheckpointError (D-10)
 
 ### Pending Todos
 
@@ -349,9 +351,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 08 complete, Phase 09 planned and ready to execute
+**Stopped at:** Completed 09-01-PLAN.md
 
-Last session: 2026-10-18T02:40:00Z
+Last session: 2026-10-18T03:09:25.133Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
