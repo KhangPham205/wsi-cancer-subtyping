@@ -620,6 +620,82 @@ def test_v4_card_1_1_builds_validates_and_loads(tmp_path):
     assert load_model_card(directory) == card
 
 
+# --------------------------------------------------------------------------- CR-01: honesty follows the runs
+SYNTHETIC_RUN = {"honesty_level": "SYNTHETIC-TESTED"}
+
+
+def synthetic_run_card(**overrides) -> tuple[CheckpointContract, dict]:
+    """A trained-provenance contract whose CV and refit runs were SYNTHETIC-TESTED (a synthetic-cohort registration)."""
+    contract = trained_contract()
+    kwargs = {
+        "cv_summary": CV_SUMMARY, "calibration": TEMPERATURE, "bias": BIAS, "task": trained_task(),
+        "cv_manifest": {**copy.deepcopy(CV_MANIFEST), **SYNTHETIC_RUN},
+        "refit_manifest": {**copy.deepcopy(REFIT_MANIFEST), **SYNTHETIC_RUN}, "contract_sha256": CONTRACT_SHA,
+    }
+    kwargs.update(overrides)
+    return contract, build_model_card(contract, **kwargs)
+
+
+def test_card_honesty_follows_runs():
+    # (07-REVIEW CR-01) synthetic runs can never produce a TRAINED-ON-REAL card
+    contract, card = synthetic_run_card()
+    assert card["honesty_level"] == "SYNTHETIC-TESTED"
+    assert card["honesty_note"] == model_card_module.SYNTHETIC_HONESTY_NOTE
+    assert card["provenance"]["run_honesty_levels"] == {"cv": "SYNTHETIC-TESTED", "refit": "SYNTHETIC-TESTED"}
+    assert validate_model_card(card, contract=contract) == []
+
+    # one synthetic run is enough to make the card synthetic, in either position
+    _, mixed = synthetic_run_card(cv_manifest=copy.deepcopy(CV_MANIFEST))
+    assert mixed["honesty_level"] == "SYNTHETIC-TESTED"
+    assert mixed["provenance"]["run_honesty_levels"] == {"cv": "TRAINED-ON-REAL", "refit": "SYNTHETIC-TESTED"}
+    _, other = synthetic_run_card(refit_manifest={**copy.deepcopy(REFIT_MANIFEST)})
+    assert other["honesty_level"] == "SYNTHETIC-TESTED"
+    assert other["provenance"]["run_honesty_levels"] == {"cv": "SYNTHETIC-TESTED", "refit": "TRAINED-ON-REAL"}
+
+    # a run manifest that records no level is never read as TRAINED-ON-REAL
+    unlabeled = {k: v for k, v in CV_MANIFEST.items() if k != "honesty_level"}
+    _, silent = synthetic_run_card(cv_manifest=unlabeled, refit_manifest=copy.deepcopy(REFIT_MANIFEST))
+    assert silent["honesty_level"] == "SYNTHETIC-TESTED"
+    assert silent["provenance"]["run_honesty_levels"] == {"cv": None, "refit": "TRAINED-ON-REAL"}
+
+    # both runs TRAINED-ON-REAL -> TRAINED-ON-REAL with the CV model-selection note
+    _, trained = build_trained()
+    assert trained["honesty_level"] == "TRAINED-ON-REAL"
+    assert trained["honesty_note"] == "CV model-selection estimate; held-out test not yet evaluated"
+    assert trained["provenance"]["run_honesty_levels"] == {"cv": "TRAINED-ON-REAL", "refit": "TRAINED-ON-REAL"}
+
+
+def test_validate_refuses_trained_card_for_synthetic_runs(tmp_path):
+    contract, card = synthetic_run_card()
+    forged = copy.deepcopy(card)
+    forged["honesty_level"] = "TRAINED-ON-REAL"
+    errors = validate_model_card(forged, contract=contract)
+    assert any("TRAINED-ON-REAL" in e and "run_honesty_levels" in e for e in errors), errors
+    assert load_model_card(write_model_dir(tmp_path / "forged", contract, forged)) is None
+    for levels in ({"cv": "TRAINED-ON-REAL", "refit": "SYNTHETIC-TESTED"}, {"cv": None, "refit": "TRAINED-ON-REAL"}):
+        partial = copy.deepcopy(forged)
+        partial["provenance"]["run_honesty_levels"] = levels
+        assert any("run_honesty_levels" in e for e in validate_model_card(partial, contract=contract)), levels
+    # editing the recorded levels to look trained does not help once the card is honest about them
+    assert validate_model_card(card, contract=contract) == []
+
+
+def test_trained_contract_synthetic_runs_card_is_valid(tmp_path):
+    contract, card = synthetic_run_card()
+    assert contract.provenance == PROVENANCE_TRAINED and not contract.is_synthetic
+    assert validate_model_card(card, contract=contract) == []
+    assert load_model_card(write_model_dir(tmp_path / "synthetic_runs", contract, card)) == card
+    # the blanket refusal remains for a card whose recorded runs are trained, or that records no runs (V0 cards)
+    _, trained = build_trained()
+    claimed = {**copy.deepcopy(trained), "honesty_level": "SYNTHETIC-TESTED"}
+    assert any("SYNTHETIC-TESTED" in e for e in validate_model_card(claimed, contract=contract))
+    legacy = copy.deepcopy(trained)
+    del legacy["provenance"]["run_honesty_levels"]
+    assert validate_model_card(legacy, contract=contract) == []  # a Phase 7 V0 card has no recorded run levels
+    legacy["honesty_level"] = "SYNTHETIC-TESTED"
+    assert any("SYNTHETIC-TESTED" in e for e in validate_model_card(legacy, contract=contract))
+
+
 # --------------------------------------------------------------------------- privacy
 @pytest.mark.parametrize(
     "leak",

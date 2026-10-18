@@ -249,6 +249,10 @@ def test_refit_register_synthetic_writes_card(tmp_path, capsys):
     contract = read_contract(registered)
     assert validate_model_card(card, contract=contract) == [] and load_model_card(registered) == card
     assert card["schema"] == "model-card/1.0"
+    # 07-REVIEW CR-01: the cohort and both runs are SYNTHETIC-TESTED, so the card can never read TRAINED-ON-REAL
+    assert card["honesty_level"] == "SYNTHETIC-TESTED"
+    assert card["honesty_note"] == "Synthetic test fixture with random weights; its outputs carry no diagnostic meaning."
+    assert card["provenance"]["run_honesty_levels"] == {"cv": "SYNTHETIC-TESTED", "refit": "SYNTHETIC-TESTED"}
     assert card["model"]["weights_sha256"] == contract.weights_sha256 == sha256(registered / "model_weights.pt")
     assert card["model"]["contract_sha256"] == sha256(registered / "checkpoint.json")
     assert card["held_out_test"] == {
