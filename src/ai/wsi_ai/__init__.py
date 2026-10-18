@@ -12,6 +12,8 @@ Independent of FastAPI, React, or any HTTP layer. Subpackages:
 * ``workers``    background job store + worker process
 * ``datasets``   Phase 6 TCGA-NSCLC cohort tooling, torch-free
 * ``privacy``    public-payload leak scanner, stdlib only
+* ``text``       Phase 11 shared EN/VI text normalisation, stdlib only
+* ``knowledge``  Phase 11 knowledge registry, corpus, KG and RAG index, torch-free
 
 Imported by ``src/backend/`` (API/orchestration) and ``experiments/``
 (training/evaluation) so both use one implementation. Importing this package
