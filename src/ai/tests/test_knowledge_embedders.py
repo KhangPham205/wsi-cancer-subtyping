@@ -12,16 +12,23 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import httpx
+
 from wsi_ai.knowledge.embedders import (
     EMBEDDER_SPECS,
     FAKE_EMBEDDER_DIGEST,
     EmbedderSpec,
     EmbedResult,
     FakeHashEmbedder,
+    OllamaEmbedder,
     fake_hash_vector,
     make_embedder,
 )
-from wsi_ai.knowledge.errors import IndexIncompatibleError
+from wsi_ai.knowledge.errors import (
+    ConfigError,
+    EmbedderUnavailableError,
+    IndexIncompatibleError,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 RUNTIME_JSON = REPO / "experiments" / "benchmarks" / "embedder_runtime.json"
@@ -114,3 +121,255 @@ def test_fake_verify_requires_switch() -> None:
     built = make_embedder(FAKE_KEY, host=None, timeout_s=5.0, environ=SYNTHETIC_ENV)
     assert isinstance(built, FakeHashEmbedder)
     assert built.verify().reachable is True
+
+
+# ------------------------------------------------------------------ Task 2: Ollama
+HOST = "http://127.0.0.1:11434"
+UNIT_VEC = (np.full(1024, 1.0 / 32.0)).tolist()
+
+
+def _tags_response(digest: str, *, name: str = "bge-m3:567m") -> httpx.Response:
+    return httpx.Response(
+        200, json={"models": [{"name": name, "model": name, "digest": digest}]}
+    )
+
+
+def _embed_response(
+    vectors: list[list[float]], *, count: int | None = 7
+) -> httpx.Response:
+    payload: dict = {"embeddings": vectors}
+    if count is not None:
+        payload["prompt_eval_count"] = count
+    return httpx.Response(200, json=payload)
+
+
+class _Recorder:
+    """An httpx transport handler that logs every request before answering."""
+
+    def __init__(self, handler) -> None:
+        self.requests: list[httpx.Request] = []
+        self._handler = handler
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self._handler(request)
+
+
+def _ollama(responder, **kwargs) -> tuple[OllamaEmbedder, _Recorder]:
+    recorder = _Recorder(responder)
+    embedder = OllamaEmbedder(
+        EMBEDDER_SPECS[BGE_KEY],
+        host=HOST,
+        timeout_s=5.0,
+        transport=httpx.MockTransport(recorder),
+        **kwargs,
+    )
+    return embedder, recorder
+
+
+def _request_bodies(recorder: _Recorder) -> list[dict]:
+    return [json.loads(request.content.decode("utf-8")) for request in recorder.requests]
+
+
+def test_embed_body_truncate_false_and_options() -> None:
+    def responder(request: httpx.Request) -> httpx.Response:
+        return _embed_response([UNIT_VEC], count=11)
+
+    embedder, recorder = _ollama(
+        responder, options={"num_gpu": 0}, keep_alive="2m"
+    )
+    result = embedder.embed_documents(["alpha", "beta"], final_keep_alive=0)
+    assert len(recorder.requests) == 2
+    assert all(request.url.path == "/api/embed" for request in recorder.requests)
+    bodies = _request_bodies(recorder)
+    assert bodies[0]["model"] == "bge-m3:567m"
+    assert bodies[0]["input"] == ["alpha"]
+    assert bodies[0]["truncate"] is False
+    assert bodies[0]["options"] == {"num_gpu": 0}
+    assert bodies[0]["keep_alive"] == "2m"
+    assert bodies[1]["keep_alive"] == 0
+    assert result.vectors.shape == (2, 1024)
+    assert result.vectors.dtype == np.dtype("<f4")
+
+    plain, plain_recorder = _ollama(responder)
+    plain.embed_documents(["alpha"])
+    plain_body = _request_bodies(plain_recorder)[0]
+    assert "options" not in plain_body
+    assert "keep_alive" not in plain_body
+
+
+def test_verify_digest_prefix_stripped() -> None:
+    embedder, recorder = _ollama(
+        lambda request: _tags_response("sha256:" + FULL_DIGEST)
+    )
+    status = embedder.verify()
+    assert status == status  # frozen dataclass value
+    assert status.reachable is True
+    assert status.model == "bge-m3:567m"
+    assert status.digest == FULL_DIGEST
+    assert recorder.requests[0].url.path == "/api/tags"
+    assert recorder.requests[0].method == "GET"
+
+    # Matching by the "model" field alone also verifies.
+    by_model, _ = _ollama(
+        lambda request: httpx.Response(
+            200, json={"models": [{"model": "bge-m3:567m", "digest": FULL_DIGEST}]}
+        )
+    )
+    assert by_model.verify().reachable is True
+
+
+def test_digest_mismatch_and_missing() -> None:
+    mismatch, _ = _ollama(lambda request: _tags_response("0" * 64))
+    with pytest.raises(IndexIncompatibleError) as exc_info:
+        mismatch.verify()
+    assert exc_info.value.reason == "embedder_mismatch"
+    assert exc_info.value.error_code == "index_incompatible"
+
+    missing, _ = _ollama(lambda request: httpx.Response(200, json={"models": []}))
+    with pytest.raises(IndexIncompatibleError) as exc_info:
+        missing.verify()
+    assert exc_info.value.reason == "embedder_missing"
+
+
+def test_unreachable_llm_unavailable() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    embedder, _ = _ollama(refuse)
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        embedder.verify()
+    assert exc_info.value.reason == "unreachable"
+    assert exc_info.value.error_code == "llm_unavailable"
+    assert "127.0.0.1" not in str(exc_info.value)
+
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out")
+
+    slow, _ = _ollama(stall)
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        slow.embed_documents(["alpha"])
+    assert exc_info.value.reason == "timeout"
+    assert "127.0.0.1" not in str(exc_info.value)
+
+
+def test_http_error_status() -> None:
+    failing, _ = _ollama(lambda request: httpx.Response(500, json={"error": "boom"}))
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        failing.verify()
+    assert exc_info.value.reason == "http_error"
+
+
+def test_queries_single_request() -> None:
+    embedder, recorder = _ollama(
+        lambda request: _embed_response([UNIT_VEC] * 3, count=5)
+    )
+    vectors = embedder.embed_queries(["q1", "q2", "q3"])
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.path == "/api/embed"
+    body = _request_bodies(recorder)[0]
+    assert body["input"] == ["q1", "q2", "q3"]
+    assert vectors.shape == (3, 1024)
+    assert vectors.dtype == np.dtype("<f4")
+
+
+def test_bad_dim_nonfinite_norm_rejected() -> None:
+    short, _ = _ollama(lambda request: _embed_response([[0.5] * 1023], count=1))
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        short.embed_documents(["alpha"])
+    assert exc_info.value.reason == "bad_response"
+
+    bad_vec = UNIT_VEC[:]
+    bad_vec[0] = "NaN"  # raw JSON token; httpx refuses to *encode* NaN, so hand-build it
+    nan_payload = (
+        '{"embeddings": [['
+        + ", ".join("NaN" if value == "NaN" else repr(value) for value in bad_vec)
+        + "]], \"prompt_eval_count\": 1}"
+    )
+    nan_case, _ = _ollama(
+        lambda request: httpx.Response(200, content=nan_payload.encode("utf-8"))
+    )
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        nan_case.embed_documents(["alpha"])
+    assert exc_info.value.reason == "bad_response"
+
+    flat = (np.full(1024, 0.9 / 32.0)).tolist()  # norm 0.9, outside 1 ± 1e-3
+    skew, _ = _ollama(lambda request: _embed_response([flat], count=1))
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        skew.embed_documents(["alpha"])
+    assert exc_info.value.reason == "bad_response"
+
+    wrong_count, _ = _ollama(
+        lambda request: _embed_response([UNIT_VEC, UNIT_VEC], count=2)
+    )
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        wrong_count.embed_documents(["alpha"])
+    assert exc_info.value.reason == "bad_response"
+
+
+def test_input_too_long_400() -> None:
+    def overflow(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400, json={"error": "the input length exceeds the context length"}
+        )
+
+    embedder, _ = _ollama(overflow)
+    with pytest.raises(EmbedderUnavailableError) as exc_info:
+        embedder.embed_documents(["alpha" * 100000])
+    assert exc_info.value.reason == "input_too_long"
+
+
+def test_batch_size_1_token_counts() -> None:
+    counts = iter([10, 20, 30])
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        return _embed_response([UNIT_VEC], count=next(counts))
+
+    embedder, recorder = _ollama(responder)
+    result = embedder.embed_documents(["a", "b", "c"])
+    assert len(recorder.requests) == 3
+    assert result.token_counts == (10, 20, 30)
+    assert len(result.raw_norms or ()) == 3
+
+    batched, batched_recorder = _ollama(
+        lambda request: _embed_response(
+            [UNIT_VEC] * len(json.loads(request.content.decode("utf-8"))["input"]),
+            count=99,
+        ),
+        batch_size=2,
+    )
+    batched_result = batched.embed_documents(["a", "b", "c"])
+    assert len(batched_recorder.requests) == 2
+    assert batched_result.token_counts is None
+    assert batched_result.vectors.shape == (3, 1024)
+
+
+def test_never_calls_pull_chat_generate() -> None:
+    def responder(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return _tags_response(FULL_DIGEST)
+        return _embed_response([UNIT_VEC], count=4)
+
+    embedder, recorder = _ollama(responder)
+    embedder.verify()
+    embedder.embed_documents(["alpha"])
+    embedder.embed_queries(["beta"])
+    assert {request.url.path for request in recorder.requests} == {
+        "/api/tags",
+        "/api/embed",
+    }
+
+    def explode(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("transport must not be reached")
+
+    guarded, _ = _ollama(explode)
+    with pytest.raises(ConfigError):
+        guarded._request("GET", "/api/pull")
+
+
+def test_non_loopback_host_rejected() -> None:
+    with pytest.raises(ConfigError) as exc_info:
+        OllamaEmbedder(EMBEDDER_SPECS[BGE_KEY], host="http://10.0.0.5:11434")
+    assert exc_info.value.reason == "non_loopback_host"
+    assert exc_info.value.error_code == "config_invalid"
+    assert "10.0.0.5" not in str(exc_info.value)

@@ -6,7 +6,7 @@ this module is NOT API-safe and Phase 14 must never import it into FastAPI.
 This module never pulls models.  The Ollama client only ever requests
 ``GET /api/tags`` (verify) and ``POST /api/embed`` (embed) on a loopback host;
 the path allowlist is checked before any request is built, so there is no way
-to reach ``/api/pull``, ``/api/chat`` or ``/api/generate`` through it.  Pulling
+to reach a pull, chat or generate endpoint through it.  Pulling
 a model is always a user action.  Error texts never carry the server URL.
 """
 
@@ -221,6 +221,255 @@ def _normalise_digest(digest: str | None) -> str | None:
     if text.startswith("sha256:"):
         text = text[len("sha256:") :]
     return text
+
+
+#: The only Ollama paths this module may request.  Checked before any
+#: request is built, so a pull, chat or generate endpoint is unreachable.
+_ALLOWED_PATHS = frozenset({"/api/tags", "/api/embed"})
+
+#: Substring of the Ollama 400 body when the input exceeds the context length
+#: with ``truncate: false``.
+_CONTEXT_LENGTH_MARKER = "exceeds the context length"
+
+#: Tolerance of the raw response-vector L2 norm around 1 (bge-m3 is normalised).
+_NORM_TOLERANCE = 1e-3
+
+
+class OllamaEmbedder:
+    """Digest-pinned Ollama embedder (loopback only, allowlisted paths).
+
+    ``verify()`` uses a 1 s connect / 5 s read timeout on ``GET /api/tags``.
+    ``embed_documents`` loops in ``batch_size`` chunks over ``POST /api/embed``
+    with ``truncate: false``; every chunk carries ``keep_alive`` (the instance
+    value, except the last request uses ``final_keep_alive`` when given, sent
+    as int 0 for an unload).  Bad answers fail closed with
+    :class:`EmbedderUnavailableError`.
+    """
+
+    def __init__(
+        self,
+        spec: EmbedderSpec,
+        *,
+        host: str | None,
+        timeout_s: float = 120,
+        options: dict[str, Any] | None = None,
+        keep_alive: int | str | None = None,
+        batch_size: int = 1,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        try:
+            self._host = resolve_ollama_host(host)
+        except GpuLeaseConfigError as exc:
+            raise ConfigError(str(exc), reason="non_loopback_host") from None
+        self.spec = spec
+        self._timeout_s = timeout_s
+        self._options = dict(options) if options is not None else None
+        self._keep_alive = keep_alive
+        self._batch_size = batch_size
+        self._transport = transport
+
+    # ------------------------------------------------------------------ request core
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+    ) -> httpx.Response:
+        """The only place a request is built: allowlist check first, then send."""
+        if path not in _ALLOWED_PATHS:
+            raise ConfigError(
+                f"path is not allowlisted: {path!r}", reason="invalid_value"
+            )
+        try:
+            with httpx.Client(
+                timeout=self._timeout_s if timeout is None else timeout,
+                transport=self._transport,
+            ) as client:
+                return client.request(
+                    method, self._host + path, json=None if body is None else dict(body)
+                )
+        except httpx.TimeoutException as exc:
+            raise EmbedderUnavailableError(
+                "the embedder did not answer in time", reason="timeout"
+            ) from exc
+        except httpx.TransportError as exc:
+            raise EmbedderUnavailableError(
+                "the embedder is unreachable", reason="unreachable"
+            ) from exc
+
+    def verify(self) -> EmbedderStatus:
+        """Match the spec model by ``name`` or ``model`` in ``/api/tags``.
+
+        A ``sha256:`` digest prefix is stripped before comparing.  Raises
+        ``IndexIncompatibleError("embedder_missing")`` when the model is absent
+        and ``"embedder_mismatch"`` on a digest difference.
+        """
+        response = self._request(
+            "GET", "/api/tags", timeout=httpx.Timeout(5.0, connect=1.0)
+        )
+        if response.status_code >= 400:
+            raise EmbedderUnavailableError(
+                "the embedder answered with an error", reason="http_error"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            ) from exc
+        models = payload.get("models", []) if isinstance(payload, dict) else []
+        for entry in models:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("name") != self.spec.model and entry.get("model") != self.spec.model:
+                continue
+            digest = _normalise_digest(entry.get("digest")) or ""
+            if digest != self.spec.digest:
+                raise IndexIncompatibleError(
+                    "the embedder serves a different model build",
+                    reason="embedder_mismatch",
+                )
+            return EmbedderStatus(
+                model=self.spec.model, digest=self.spec.digest, reachable=True
+            )
+        raise IndexIncompatibleError(
+            "the pinned embedder model is not served", reason="embedder_missing"
+        )
+
+    # ------------------------------------------------------------------ embed
+    def _embed_body(
+        self, inputs: Sequence[str], keep_alive: int | str | None
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "model": self.spec.model,
+            "input": list(inputs),
+            "truncate": False,
+        }
+        if self._options is not None:
+            body["options"] = dict(self._options)
+        if keep_alive is not None:
+            body["keep_alive"] = keep_alive
+        return body
+
+    def _checked_vectors(
+        self, response: httpx.Response, expected_n: int
+    ) -> tuple[np.ndarray, Any, tuple[float, ...]]:
+        """Fail-closed parse of one ``/api/embed`` response.
+
+        Returns the re-normalised ``float32`` C-order ``[n, dim]`` array, the
+        raw ``prompt_eval_count`` value and the pre-normalisation L2 norms.
+        HTTP 400 carrying the context-length marker maps to ``input_too_long``;
+        every other bad answer maps to ``bad_response`` (or ``http_error`` for
+        non-400 statuses).
+        """
+        if response.status_code == 400:
+            try:
+                error_text = str(response.json().get("error", ""))
+            except ValueError:
+                error_text = response.text
+            if _CONTEXT_LENGTH_MARKER in error_text:
+                raise EmbedderUnavailableError(
+                    "the input is too long for the embedder", reason="input_too_long"
+                )
+            raise EmbedderUnavailableError(
+                "the embedder answered with an error", reason="http_error"
+            )
+        if response.status_code >= 400:
+            raise EmbedderUnavailableError(
+                "the embedder answered with an error", reason="http_error"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            ) from exc
+        embeddings = payload.get("embeddings") if isinstance(payload, dict) else None
+        if not isinstance(embeddings, list) or len(embeddings) != expected_n:
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            )
+        try:
+            raw = np.asarray(embeddings, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            ) from exc
+        if raw.shape != (expected_n, self.spec.dim):
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            )
+        if not np.all(np.isfinite(raw)):
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            )
+        norms = np.linalg.norm(raw, axis=1)
+        if np.any(np.abs(norms - 1.0) > _NORM_TOLERANCE):
+            raise EmbedderUnavailableError(
+                "the embedder answered with a bad response", reason="bad_response"
+            )
+        vectors = np.ascontiguousarray((raw / norms[:, None]).astype("<f4"), dtype="<f4")
+        count = payload.get("prompt_eval_count") if isinstance(payload, dict) else None
+        return vectors, count, tuple(float(value) for value in norms)
+
+    def embed_documents(
+        self, texts: Sequence[str], *, final_keep_alive: int | str | None = None
+    ) -> EmbedResult:
+        """Embed document strings in ``batch_size`` chunks.
+
+        ``token_counts`` come from ``prompt_eval_count`` only when
+        ``batch_size == 1`` (one request per text); otherwise they are None.
+        """
+        pending = list(texts)
+        if not pending:
+            return EmbedResult(
+                vectors=np.zeros((0, self.spec.dim), dtype="<f4"),
+                token_counts=(),
+                raw_norms=(),
+            )
+        size = max(1, self._batch_size)
+        chunks = [pending[i : i + size] for i in range(0, len(pending), size)]
+        parts: list[np.ndarray] = []
+        token_counts: list[int] = []
+        raw_norms: list[float] = []
+        for position, chunk in enumerate(chunks):
+            last = position == len(chunks) - 1
+            if last and final_keep_alive is not None:
+                keep_alive = final_keep_alive
+            else:
+                keep_alive = self._keep_alive
+            response = self._request(
+                "POST", "/api/embed", self._embed_body(chunk, keep_alive)
+            )
+            vectors, count, norms = self._checked_vectors(response, len(chunk))
+            parts.append(vectors)
+            raw_norms.extend(norms)
+            if size == 1:
+                if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                    raise EmbedderUnavailableError(
+                        "the embedder answered with a bad response",
+                        reason="bad_response",
+                    )
+                token_counts.append(count)
+        return EmbedResult(
+            vectors=np.ascontiguousarray(np.vstack(parts), dtype="<f4"),
+            token_counts=tuple(token_counts) if size == 1 else None,
+            raw_norms=tuple(raw_norms),
+        )
+
+    def embed_queries(self, texts: Sequence[str]) -> np.ndarray:
+        """Format ``spec.query_template`` and embed in exactly one request."""
+        pending = list(texts)
+        if not pending:
+            return np.zeros((0, self.spec.dim), dtype="<f4")
+        formatted = [self.spec.query_template.format(query=text) for text in pending]
+        response = self._request(
+            "POST", "/api/embed", self._embed_body(formatted, self._keep_alive)
+        )
+        vectors, _, _ = self._checked_vectors(response, len(formatted))
+        return vectors
 
 
 def make_embedder(
