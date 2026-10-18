@@ -832,7 +832,7 @@ def test_card_1_0_still_valid(tmp_path):
 
 
 def test_card_note_helpers():
-    contract, card = dual_card("V4")  # refit weights final_epoch, epochs 39
+    _, card = dual_card("V4")  # refit weights final_epoch, epochs 39
     refit_note = model_card_module.card_refit_note(card)
     assert refit_note is not None and refit_note.startswith(model_card_module.REFIT_LIMITATION_PREFIX)
     assert "fixed 39 epochs" in refit_note and refit_note in card["limitations"]

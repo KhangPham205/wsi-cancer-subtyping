@@ -553,8 +553,15 @@ def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) 
 
 
 # --------------------------------------------------------------------------- validation
-def validate_model_card(card: Any, *, contract: CheckpointContract | None = None) -> list[str]:
-    """Every problem with ``card`` (empty list = valid); unknown keys are ignored (forward-compatible)."""
+def validate_model_card(
+    card: Any, *, contract: CheckpointContract | None = None, deployed_variant: str | None = None
+) -> list[str]:
+    """Every problem with ``card`` (empty list = valid); unknown keys are ignored (forward-compatible).
+
+    ``deployed_variant`` is the variant the pre-registered protocol names (``eval_protocol.deployed_variant``): when
+    given, a ``deployed`` card must be of exactly that variant. The 1.1 rules (licence notice, encoder count,
+    ablation, deployment) apply to ``model-card/1.1`` cards only. Errors accumulate; nothing here raises.
+    """
     if not isinstance(card, dict):
         return ["card must be a mapping."]
     errors: list[str] = []
@@ -609,10 +616,126 @@ def validate_model_card(card: Any, *, contract: CheckpointContract | None = None
         if model.get("architecture_description") != describe_architecture(contract):
             errors.append("model.architecture_description does not match the description derived from the checkpoint.")
 
+    if schema == MODEL_CARD_SCHEMA_1_1:
+        errors.extend(_v11_errors(card, contract, deployed_variant))
+    elif _is_dual_path(contract):
+        errors.append(f"a dual-path checkpoint requires a {MODEL_CARD_SCHEMA_1_1} card (licences and encoder count).")
+
     errors.extend(_held_out_errors(card.get("held_out_test")))
     limitations = card.get("limitations")
     if not (isinstance(limitations, list) and limitations and all(isinstance(x, str) for x in limitations)):
         errors.append("limitations must be a non-empty list of strings.")
+    return errors
+
+
+# Branches per ablation variant, used when a dual-path card is checked without its contract.
+_VARIANT_BRANCHES = {"V1": 1, "V2": 1, "V3": 2, "V4": 2, "V5": 2}
+
+
+def _non_empty_str(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _expected_branch_count(card: Mapping[str, Any], contract: CheckpointContract | None) -> int | None:
+    if contract is not None:
+        roles = _mapping(contract.model_config).get("branch_roles")
+        if isinstance(roles, (list, tuple)):
+            return len(roles)
+    return _VARIANT_BRANCHES.get(_mapping(card.get("model")).get("variant"))
+
+
+def _v11_encoder_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    encoders = card.get("encoders")
+    errors: list[str] = []
+    entries = encoders if isinstance(encoders, list) else []
+    if not isinstance(encoders, list) or not all(isinstance(entry, dict) for entry in entries):
+        return ["encoders must be a list of mappings."]
+    for i, entry in enumerate(entries):
+        if not isinstance(entry.get("license_requires_acceptance"), bool):
+            errors.append(f"encoders[{i}].license_requires_acceptance must be a boolean.")
+        if not _non_empty_str(entry.get("license")):
+            errors.append(f"encoders[{i}].license must be a non-empty string.")
+    derived = _encoders_block(contract, v11=True) if contract is not None else None
+    notice_needed = _license_notice_required(entries) or _license_notice_required(derived)
+    if notice_needed and card.get("license_notice") != LICENSE_NOTICE_NC:
+        errors.append(f"license_notice must be {LICENSE_NOTICE_NC!r} while an encoder requires licence acceptance.")
+    if derived is not None and entries != derived:
+        errors.append("encoders do not match the encoders derived from the checkpoint contract.")
+    if _mapping(card.get("model")).get("architecture") == DUAL_PATH_ARCHITECTURE or _is_dual_path(contract):
+        expected = _expected_branch_count(card, contract)
+        if expected is None and not entries:
+            errors.append("a dual-path card needs at least one encoder entry, got 0.")
+        elif expected is not None and len(entries) != expected:
+            errors.append(
+                f"a dual-path card of this variant needs {expected} encoder entries "
+                f"({'one per branch; V3-V5 list both encoders' if expected > 1 else 'exactly 1 for V1/V2'}), "
+                f"got {len(entries)}."
+            )
+    return errors
+
+
+def _ablation_errors(ablation: Any) -> list[str]:
+    if ablation is None:
+        return []
+    if not isinstance(ablation, dict):
+        return ["ablation must be a mapping or null."]
+    errors: list[str] = []
+    if not _non_empty_str(ablation.get("run_id")):
+        errors.append("ablation.run_id must be a non-empty string.")
+    hypotheses = ablation.get("hypotheses")
+    if not isinstance(hypotheses, list):
+        errors.append("ablation.hypotheses must be a list.")
+    else:
+        for i, hypothesis in enumerate(hypotheses):
+            if not (
+                isinstance(hypothesis, dict) and _non_empty_str(hypothesis.get("id")) and _non_empty_str(hypothesis.get("wording"))
+            ):
+                errors.append(f"ablation.hypotheses[{i}] needs a non-empty id and wording.")
+    return errors
+
+
+def _deployment_errors(
+    card: Mapping[str, Any], deployment: Any, deployed_variant: str | None
+) -> list[str]:
+    if deployment is None:
+        return []
+    if not isinstance(deployment, dict):
+        return ["deployment must be a mapping or null."]
+    errors: list[str] = []
+    status, variant_id = deployment.get("status"), deployment.get("variant_id")
+    if status not in _DEPLOYMENT_STATUSES:
+        errors.append(f"deployment.status must be one of {list(_DEPLOYMENT_STATUSES)}.")
+    if not _is_variant(variant_id):
+        errors.append("deployment.variant_id must match ^V[0-9]+$.")
+    else:
+        card_variant = _mapping(card.get("model")).get("variant")
+        if card_variant is not None and card_variant != variant_id:
+            errors.append("deployment.variant_id does not equal model.variant.")
+    sha = deployment.get("eval_protocol_sha256")
+    if not (isinstance(sha, str) and _SHA256_HEX.fullmatch(sha)):
+        errors.append("deployment.eval_protocol_sha256 must be a 64-character lower-case hex digest.")
+    if status == DEPLOYMENT_DEPLOYED:
+        if deployment.get("selected_by") != DEPLOYED_SELECTED_BY:
+            errors.append(f"deployment.selected_by must be {DEPLOYED_SELECTED_BY!r} for a deployed model.")
+        if deployed_variant is not None and variant_id != deployed_variant:
+            errors.append("deployment.variant_id does not equal the protocol's deployed_variant.")
+    elif status == DEPLOYMENT_ABLATION_MEMBER:
+        if "selected_by" in deployment:
+            errors.append("deployment.selected_by is only for a deployed model.")
+        if not _non_empty_str(_mapping(card.get("ablation")).get("run_id")):
+            errors.append("an ablation_member card requires ablation.run_id.")
+    return errors
+
+
+def _v11_errors(
+    card: Mapping[str, Any], contract: CheckpointContract | None, deployed_variant: str | None
+) -> list[str]:
+    """The ``model-card/1.1`` rules of D-37: licences, encoder count, ablation, deployment and fusion."""
+    errors = _v11_encoder_errors(card, contract)
+    errors.extend(_ablation_errors(card.get("ablation")))
+    errors.extend(_deployment_errors(card, card.get("deployment"), deployed_variant))
+    if contract is not None and _mapping(card.get("model")).get("fusion") != _contract_fusion(contract):
+        errors.append("model.fusion does not equal the checkpoint's fusion.")
     return errors
 
 
@@ -666,6 +789,22 @@ def _held_out_errors(held_out: Any) -> list[str]:
     if status == HELD_OUT_NOT_EVALUATED_STATUS and held_out.get("text") != HELD_OUT_NOT_EVALUATED:
         errors.append(f"held_out_test.text must be {HELD_OUT_NOT_EVALUATED!r} while not evaluated.")
     return errors
+
+
+# --------------------------------------------------------------------------- note helpers (07-REVIEW WR-04)
+def card_refit_note(card: Mapping[str, Any]) -> str | None:
+    """The limitation sentence that qualifies a fixed-epoch refit (starts with ``REFIT_LIMITATION_PREFIX``), or ``None``."""
+    limitations = card.get("limitations") if isinstance(card, Mapping) else None
+    if not isinstance(limitations, list):
+        return None
+    return next((item for item in limitations if isinstance(item, str) and item.startswith(REFIT_LIMITATION_PREFIX)), None)
+
+
+def card_calibration_note(card: Mapping[str, Any]) -> str | None:
+    """``calibration.qualification`` of a validated card, or ``None`` (a synthetic card has no calibration)."""
+    calibration = card.get("calibration") if isinstance(card, Mapping) else None
+    qualification = _mapping(calibration).get("qualification")
+    return qualification if isinstance(qualification, str) and qualification else None
 
 
 # --------------------------------------------------------------------------- loading
