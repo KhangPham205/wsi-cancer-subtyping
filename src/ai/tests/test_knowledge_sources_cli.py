@@ -100,3 +100,21 @@ def test_usage_error_exit_2_json(tmp_path):
     payload = _one_json(proc)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "usage"
+
+
+def test_validate_reports_guard_and_glossary_issues(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    (tree / "evil.pdf").write_bytes(b"%PDF-1.4 fake")
+    proc = _run_cli(tmp_path, "validate", "--knowledge-dir", str(tree))
+    assert proc.returncode == 2, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is False
+    assert payload["guard_issues"][0]["code"] == "forbidden_file_type"
+
+
+def test_validate_kg_hook_not_available(tmp_path):
+    tree = _copy_valid_tree(tmp_path)
+    proc = _run_cli(tmp_path, "validate", "--knowledge-dir", str(tree))
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["kg"] == "not_available"
