@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-10-PLAN.md
-last_updated: "2026-10-18T03:16:39.544Z"
+stopped_at: Completed 09-12-PLAN.md
+last_updated: "2026-10-18T03:35:38.267Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 1d5c9a4d3c9c9c1e6a403d9a6d5acd5db3da9fdb
+state_head: 105743ff85a5d362d8995d47e7aa8aed61bedcd7
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 95
+  completed_plans: 96
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 3 of 28
+Plan: 4 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -154,6 +154,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 08 P18 | 30 min | 3 tasks | 7 files |
 | Phase 09 P01 | 26min | 3 tasks | 6 files |
 | Phase 09 P10 | 25 min | 2 tasks | 2 files |
+| Phase 09 P12 | 17 min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -305,6 +306,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 08]: 08-18: benchmark tests no longer call monkeypatch.undo() (scoped MonkeyPatch instead); the real git-ignored id sidecars overwritten by a full suite run were restored byte-identically (sha256 equals the committed inputs[] refs) — undo() dropped the experiments isolation env so test sidecars landed in experiments/runs/phase8_benchmarks; evidence refs must stay verifiable after any suite run
 - [Phase 09]: 09-01: ABMIL instance-encoder hook defaults to the original Sequential so V0 keys and checkpoints are unchanged; V6 late_channel_attention accepted by the config enum but refused by DualPathABMIL with a stable CheckpointError (D-10)
 - [Phase 09]: 09-10: wording.py words better/worse only for confirmatory + p_adj<alpha + CI excluding 0 (delta must lie in its CI, else undefined); descriptive family always code descriptive; detectable_delta_statement is a-priori-labelled unless an observed CI half-width is passed — D-33, DR-14, Pitfall 8 small-n honesty
+- [Phase 09]: 09-12: analysis.probes is recorded only for a skip ('skipped'); --skip-probes removes stale probe files; multi-encoder probe ids come from cohort_features_v1.json (missing registry exit 2, sha/sidecar/schema exit 3, dev slide not ok on its pin exit 6) — Keeps the Phase 7 manifest analysis block byte-identical for full analyses and keeps the run directory consistent with the manifest (T-09-41..43)
 
 ### Pending Todos
 
@@ -353,9 +355,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-10-PLAN.md
+**Stopped at:** Completed 09-12-PLAN.md
 
-Last session: 2026-10-18T03:16:39.311Z
+Last session: 2026-10-18T03:35:38.059Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
