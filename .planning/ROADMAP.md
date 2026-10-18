@@ -447,7 +447,7 @@ estimates; the test set stays locked until Phase 16)
 
   4. The site-effect sensitivity analysis (institution-grouped vs patient-grouped CV for V0/V4) is
      reported.
-**Plans**: 21/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 22/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-8 — the most-cited identities are kept: 09-01 = the `dual_path_abmil` model; 09-02 = the single
 `INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 bump + the D-44 fixture, merged only after the whole multi-encoder inference
 path; 09-03 = registered V1–V5, deployed V4 and `refit/frozen_set.json`. 09-23..09-26 and 09-03 are real-data plans
@@ -477,7 +477,7 @@ Plans (wave in brackets):
 - [x] 09-21-PLAN.md [7] — `--stage sensitivity` + `site_effect.json` (FUS-05)
 - [x] 09-22-PLAN.md [8] — `--stage refit` (V1–V5, protocol v3) via the factored refit core + `--stage freeze` (FUS-04)
 - [ ] 09-23-PLAN.md [9] — REAL: protocol/compute approval, patient split freeze + sha commit, preflight, `--estimate` (FUS-03, FUS-05)
-- [ ] 09-27-PLAN.md [9] — ADRs (a)–(c), ARCHITECTURE, experiments README (FUS-01..05)
+- [x] 09-27-PLAN.md [9] — ADRs (a)–(c), ARCHITECTURE, experiments README (FUS-01..05)
 - [ ] 09-24-PLAN.md [10] — REAL: overnight `--stage cv`, `--stage analyze`, rendered Table-5 report (FUS-03)
 - [ ] 09-25-PLAN.md [11] — REAL: `--stage sensitivity` and `--stage refit` V1–V5 after the E preview (FUS-04, FUS-05)
 - [ ] 09-03-PLAN.md [12] — REAL: user-approved registration of V1–V5 (V4 deployed) + `--stage freeze` (FUS-04)
@@ -835,7 +835,7 @@ Plans:
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
-| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 21/28 | In Progress|  |
+| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 22/28 | In Progress|  |
 | 10. Explainability & screening output UI | v1.0 | 0/32 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
