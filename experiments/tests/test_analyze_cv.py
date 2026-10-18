@@ -224,3 +224,52 @@ def test_analyze_refuses_run_outside_runs_dir(tmp_path, capsys):
     code, _, err = analyze(["--run", str(elsewhere), "--qc-csv", write_qc_csv(world), *SMALL], capsys)
     assert code == 2, err[-2000:]
     assert json.loads(err.strip().splitlines()[-1])["error"] == "config"
+
+
+# ---------------------------------------------------------------- 09-12 Task 2: --skip-probes (D-31)
+def test_analyze_skip_probes_writes_strata_only(tmp_path, capsys):
+    """``--skip-probes`` computes no probe, keeps strata and confounder baselines and records the skip (T-09-43)."""
+    world, run_dir = completed_run(tmp_path, capsys)
+    qc = write_qc_csv(world)
+    assert analyze(["--run", run_dir.name, "--qc-csv", qc, *SMALL], capsys)[0] == 0
+    assert (run_dir / "bias" / "site_probe.json").is_file()  # a full analysis left probe files behind
+
+    code, out, err = analyze(["--run", run_dir.name, "--qc-csv", qc, "--skip-probes", *SMALL], capsys)
+    assert code == 0, err[-3000:]
+    bias_dir = run_dir / "bias"
+    # the run directory must agree with the manifest: a stale probe file of the earlier analysis is removed
+    assert sorted(p.name for p in bias_dir.glob("*.json")) == ["confounder_baselines.json", "strata.json"]
+    assert "site_probe_s" not in json.loads(out)["timings_s"]
+    assert not any("probe" in name for name in json.loads(out)["files"])
+
+    manifest = read_json(run_dir / "run_manifest.json")
+    assert manifest["analysis"]["probes"] == "skipped"
+    assert manifest["analysis"]["n_boot"] == 100
+    report = (run_dir / "REPORT.md").read_text(encoding="utf-8")
+    assert "probes were not run for this variant" in report
+    assert "Site probe:" not in report and "Scanner probe:" not in report
+    assert "Stratum site_id" in report  # the strata are still reported
+
+
+def test_analyze_without_skip_probes_unchanged(tmp_path, capsys):
+    """Without the flag the file set, the summary keys and the manifest analysis block are the Phase 7 ones."""
+    world, run_dir = completed_run(tmp_path, capsys)
+    qc = write_qc_csv(world)
+    assert analyze(["--run", run_dir.name, "--qc-csv", qc, "--skip-probes", *SMALL], capsys)[0] == 0
+    code, out, err = analyze(["--run", run_dir.name, "--qc-csv", qc, *SMALL], capsys)  # the flag is per invocation
+    assert code == 0, err[-3000:]
+    assert sorted(p.name for p in (run_dir / "bias").glob("*.json")) == [
+        "confounder_baselines.json", "scanner_probe.json", "site_probe.json", "strata.json",
+    ]
+    assert sorted(json.loads(out)["files"]) == sorted(
+        p.relative_to(run_dir).as_posix() for p in written_files(run_dir)
+    )
+    assert {
+        "variant", "label", "n_patients", "n_slides", "class_counts", "n_institutions", "metrics", "pooled_oof",
+        "best_epoch_distribution", "stopped_early_count", "epoch_seconds", "test_access_count",
+    } <= set(read_json(run_dir / "cv" / "summary.json"))
+    assert read_json(run_dir / "run_manifest.json")["analysis"] == {
+        "n_boot": 100, "bootstrap_seed": 1337, "probe_permutations": 10,
+    }
+    report = (run_dir / "REPORT.md").read_text(encoding="utf-8")
+    assert "Site probe:" in report and "probes were not run" not in report
