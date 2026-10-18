@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,8 @@ from wsi_ai.inference.results import (
     INFERENCE_ATTENTION,
     INFERENCE_PIPELINE_VERSION,
     INFERENCE_RESULT,
+    bag_feature_key,
+    compute_inference_id,
     inference_dir,
     load_attention_arrays,
     load_inference_result,
@@ -209,11 +212,6 @@ def test_verify_inference_artifacts_without_contribution_is_consistent_only_when
     assert disagree["ok"] is False and any("disagrees" in p for p in disagree["problems"])
 
 
-def test_pipeline_version_constant_unchanged_in_this_plan():
-    """09-02 owns the single bump; until then results carry 1.0.0 and Phase 14 refuses them (R-47)."""
-    assert INFERENCE_PIPELINE_VERSION == "1.0.0"
-
-
 # --------------------------------------------------------------------------- 09-02: R-47 pipeline-version fixture
 FIXTURE_SLIDE_ID = "slide_00000000000009a1"
 FIXTURE_FEATURE_ID = "feat_00000000000009a1"
@@ -223,6 +221,12 @@ SYNTHETIC_MODEL_ID = "fixture_v0_abmil_synthetic_v1"
 # Ids recorded under pipeline 1.0.0 BEFORE the bump (pre-bump commit); these literals never change.
 GOLDEN_REAL_ID_1_0_0 = "inf_4c389af20c047990"
 GOLDEN_SYNTHETIC_ID_1_0_0 = "inf_3209372899d8f8e9"
+# The same real-provenance inputs under the final 1.1.0 pipeline (recorded in the bump commit).
+GOLDEN_REAL_ID_1_1_0 = "inf_afcad0712fcb422b"
+D21_KEYS = (
+    "encoder_ids", "feature_cache_ids", "feature_cache_hits", "bag_feature_key", "model_fusion", "class_logits",
+    "has_class_contribution", "class_contribution_residual_max", "attention_schema_version",
+)
 ALLOWED_PHASE14 = {"409 inference_pipeline_stale", "persist", "persist_watermarked"}
 
 
@@ -240,19 +244,35 @@ def test_pipeline_version_fixture_cases(tmp_path):
     document = load_pipeline_cases()
     assert document["schema"] == "inference-pipeline-cases/1.0"
     cases = {case["case_id"]: case for case in document["cases"]}
-    assert [case["case_id"] for case in document["cases"]] == ["real_stale_1_0_0", "synthetic_1_0_0"]
+    order = ["real_stale_1_0_0", "real_current_1_1_0", "synthetic_1_0_0"]
+    assert [case["case_id"] for case in document["cases"]] == order
 
-    stale, synthetic = cases["real_stale_1_0_0"], cases["synthetic_1_0_0"]
+    stale, current, synthetic = (cases[name] for name in order)
     assert stale["inference_id"] == GOLDEN_REAL_ID_1_0_0
+    assert current["inference_id"] == GOLDEN_REAL_ID_1_1_0
     assert synthetic["inference_id"] == GOLDEN_SYNTHETIC_ID_1_0_0
     assert GOLDEN_REAL_ID_1_0_0 == versioned_inference_id(FIXTURE_FEATURE_ID, REAL_MODEL_ID, FIXTURE_WEIGHTS_SHA, "1.0.0")
     assert GOLDEN_SYNTHETIC_ID_1_0_0 == versioned_inference_id(
         FIXTURE_FEATURE_ID, SYNTHETIC_MODEL_ID, FIXTURE_WEIGHTS_SHA, "1.0.0"
     )
+    # the stale case keeps its 1.0.0 id; the current case is the id compute_inference_id produces NOW
+    assert stale["inference_id"] != current["inference_id"]
+    assert current["inference_id"] == compute_inference_id(
+        bag_feature_key([FIXTURE_FEATURE_ID]), REAL_MODEL_ID, FIXTURE_WEIGHTS_SHA
+    )
     assert stale["result"]["pipeline_version"] == "1.0.0" and stale["result"]["model_provenance"] == "trained_on_labeled_data"
+    assert not set(D21_KEYS) & set(stale["result"])  # a stored 1.0.0 result has no 1.1 keys
     assert synthetic["result"]["pipeline_version"] == "1.0.0"
     assert synthetic["result"]["model_provenance"] == "synthetic_test_fixture"
+    result = current["result"]
+    assert result["pipeline_version"] == INFERENCE_PIPELINE_VERSION == "1.1.0"
+    assert result["model_provenance"] == "trained_on_labeled_data"
+    assert set(D21_KEYS) <= set(result)
+    assert result["model_fusion"] is None and result["has_class_contribution"] is True
+    assert result["attention_schema_version"] == ATTENTION_SCHEMA_VERSION
+    assert result["bag_feature_key"] == FIXTURE_FEATURE_ID and result["feature_cache_ids"] == [FIXTURE_FEATURE_ID]
     assert stale["expected_phase14"] == "409 inference_pipeline_stale"
+    assert current["expected_phase14"] == "persist"
     assert synthetic["expected_phase14"] == "persist_watermarked"
 
     assert scan_public_payload(document, forbid_internal_ids=False) == []
@@ -264,3 +284,28 @@ def test_pipeline_version_fixture_cases(tmp_path):
         directory.mkdir(parents=True)
         (directory / INFERENCE_RESULT).write_text(json.dumps(case["result"]), encoding="utf-8")
         assert load_inference_result(tmp_path, case["slide_id"], case["inference_id"]) == case["result"]
+
+
+def test_pipeline_version_is_final_1_1_0():
+    """The v1.0 pipeline version is 1.1.0 and is assigned in exactly one place (D-17, R-08)."""
+    assert INFERENCE_PIPELINE_VERSION == "1.1.0"
+    assignment = re.compile(r"^\s*INFERENCE_PIPELINE_VERSION\s*(?::[^=]+)?=(?!=)", re.MULTILINE)
+    hits = [
+        path.relative_to(AI_ROOT).as_posix()
+        for path in sorted((AI_ROOT / "wsi_ai").rglob("*.py"))
+        if assignment.search(path.read_text(encoding="utf-8"))
+    ]
+    assert hits == ["wsi_ai/inference/results.py"]
+
+
+def test_inference_id_golden():
+    """A fixed literal for fixed inputs: any change to the id rule or the version re-keys every stored result."""
+    key = bag_feature_key([FIXTURE_FEATURE_ID])
+    assert compute_inference_id(key, REAL_MODEL_ID, FIXTURE_WEIGHTS_SHA) == "inf_afcad0712fcb422b"
+    assert compute_inference_id(key, SYNTHETIC_MODEL_ID, FIXTURE_WEIGHTS_SHA) == versioned_inference_id(
+        FIXTURE_FEATURE_ID, SYNTHETIC_MODEL_ID, FIXTURE_WEIGHTS_SHA, "1.1.0"
+    )
+    # the Phase 5 pin inputs: inf_ec4db68eb1718257 under 1.0.0, inf_0709addf0dadecc1 under 1.1.0
+    cmu1 = bag_feature_key(["feat_4f087f39734f8c14"])
+    assert compute_inference_id(cmu1, "pin_abmil_v1", "0" * 64) == "inf_0709addf0dadecc1"
+    assert versioned_inference_id("feat_4f087f39734f8c14", "pin_abmil_v1", "0" * 64, "1.0.0") == "inf_ec4db68eb1718257"

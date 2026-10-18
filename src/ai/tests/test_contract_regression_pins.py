@@ -6,8 +6,8 @@ feature cache, a preprocessing fingerprint or an inference result: a re-key
 would orphan the user's cached features and stored predictions.
 
 Never edit a literal except in the commit that deliberately bumps the matching
-version. Phase 9 updates the inference-id literal in its single, deliberate
-pipeline-version bump; nothing else may touch these values.
+version. Phase 9 updated the inference-id literal in its single, deliberate
+pipeline-version bump (09-02); nothing else may touch these values.
 
 These tests are SYNTHETIC-safe: the literal-identity pins need no slide, no
 GPU and no torch. Only ``test_cmu1_feature_id_real_cache`` reads real data,
@@ -34,7 +34,9 @@ RESNET_FINGERPRINT = "527fffca099d25b1"
 CMU1_SLIDE_ID = "slide_f1b85e66658ec8c9"
 CMU1_EXTRACTION_ID = "ext_8517d0cebf0b6e74"
 CMU1_FEATURE_ID = "feat_4f087f39734f8c14"
-CMU1_INFERENCE_ID = "inf_ec4db68eb1718257"
+# Phase 9 bumped INFERENCE_PIPELINE_VERSION 1.0.0 -> 1.1.0 once (09-02, D-17); the id of the same inputs changed.
+CMU1_INFERENCE_ID_V1_0_0 = "inf_ec4db68eb1718257"  # history: the id under pipeline 1.0.0, kept for documentation
+CMU1_INFERENCE_ID = "inf_0709addf0dadecc1"
 
 # The literal CMU-1 identity (05-CONTEXT D-26). Do not "fix" any value here.
 CMU1_IDENTITY = {
@@ -146,9 +148,13 @@ def test_bag_feature_key_contract_order_and_validation():
             bag_feature_key(bad)
 
 
-def test_versions_not_bumped():
+def test_versions_pinned():
     assert FEATURE_ALGORITHM_VERSION == "1.0.0"
-    assert INFERENCE_PIPELINE_VERSION == "1.0.0"
+    assert INFERENCE_PIPELINE_VERSION == "1.1.0"
+    # the same inputs re-key exactly because the version is part of the id (D-17)
+    key = bag_feature_key([CMU1_FEATURE_ID])
+    assert compute_inference_id(key, "pin_abmil_v1", "0" * 64) == CMU1_INFERENCE_ID
+    assert CMU1_INFERENCE_ID != CMU1_INFERENCE_ID_V1_0_0
 
 
 def test_identity_dataclass_fields_pinned():

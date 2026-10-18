@@ -191,7 +191,7 @@ class TestCalibratedConfidence:
 
         stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
         assert "calibrated" not in _keys_at_any_depth(stored)
-        assert INFERENCE_PIPELINE_VERSION == "1.0.0" and stored["pipeline_version"] == "1.0.0"
+        assert INFERENCE_PIPELINE_VERSION == "1.1.0" and stored["pipeline_version"] == "1.1.0"
         assert result["inference_id"] == compute_inference_id(
             result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
         )

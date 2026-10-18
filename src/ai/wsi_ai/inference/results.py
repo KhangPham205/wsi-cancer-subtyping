@@ -28,7 +28,7 @@ INFERENCE_DIRNAME = "inference"
 INFERENCE_RESULT = "result.json"
 INFERENCE_ATTENTION = "attention.h5"
 INFERENCE_ID_PATTERN = re.compile(r"^inf_[0-9a-f]{16}$")
-INFERENCE_PIPELINE_VERSION = "1.0.0"
+INFERENCE_PIPELINE_VERSION = "1.1.0"
 
 # attention.h5 schema 1.1 (09 D-17): dataset names, written by the pipeline and read back by the one reader below.
 ATTENTION_SCHEMA_VERSION = "1.1"
