@@ -34,6 +34,7 @@ bs4/lxml are imported lazily inside the functions that need them.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -44,6 +45,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from wsi_ai.knowledge import _jats
 from wsi_ai.knowledge._fsio import atomic_write_bytes, ensure_within
 from wsi_ai.knowledge.canonical import canonical_json_line, sha256_hex
 from wsi_ai.knowledge.errors import ConfigError, FetchError
@@ -64,6 +66,27 @@ _SPACING_S = {"http": 1.0, "efetch": 0.34, "api": 0.5}
 
 #: Default staged file name per acquisition method.
 _FILE_NAME = {"http": "page.html", "efetch": "article.xml", "api": "terms.json"}
+
+#: Title fragments of bot walls and challenge pages (RESEARCH Pitfall 4: these
+#: answer HTTP 200, so the status and content type alone cannot refuse them).
+_CHALLENGE_TITLE_PATTERNS = (
+    "Checking your browser",
+    "Access Denied",
+    "Just a moment",
+    "reCAPTCHA",
+)
+
+#: Fallback main-content selector per HTML profile; an entry's explicit
+#: ``main_selector`` wins over its profile default.
+_PROFILE_MARKERS = {
+    "cancer_gov": "main",
+    "cdc_gov": "main",
+    "nhs_uk": "main",
+    "ncbi_bookshelf": "div.document",
+    "generic": "main, article, h1",
+}
+
+_PMCID_RE = re.compile(r"PMC\d+", re.IGNORECASE)
 
 
 class StagedFetch(NamedTuple):
@@ -97,9 +120,10 @@ class _Fetched(NamedTuple):
     body: bytes
 
 
-def _nearest_existing(target: Path) -> Path:
+def _nearest_existing_dir(target: Path) -> Path:
+    """The nearest existing directory at or above *target* (a file is never returned)."""
     anchor = Path(target)
-    while not anchor.exists():
+    while not anchor.is_dir():
         parent = anchor.parent
         if parent == anchor:
             break
@@ -117,7 +141,7 @@ def ensure_gitignored(target: Path | str) -> None:
     Messages name the condition, never the path.
     """
     path = Path(target)
-    anchor = _nearest_existing(path)
+    anchor = _nearest_existing_dir(path)
     try:
         probe = subprocess.run(
             ["git", "rev-parse", "--is-inside-work-tree"],
@@ -271,6 +295,34 @@ class Fetcher:
         if self._final_host(final_url) not in allowed:
             raise FetchError("redirect left the registry hosts", reason="redirect_host")
 
+    # -- content expectations (bs4 imported lazily; the http path calls this
+    # before staging so a bot wall never becomes a pin)
+
+    @staticmethod
+    def _expected_selector(entry: SourceEntry) -> str:
+        html = entry.html
+        if html is not None and html.main_selector:
+            return html.main_selector
+        profile = html.profile if html is not None else "generic"
+        return _PROFILE_MARKERS[profile]
+
+    def check_expected_content(self, entry: SourceEntry, body: bytes) -> None:
+        """Refuse a bot wall or a page missing its main-content marker.
+
+        A challenge ``<title>`` raises first (bot walls answer 200 with a valid
+        content type); then the profile's marker — the entry's explicit
+        ``main_selector`` or the profile default — must match, else
+        ``FetchError("unexpected_content")`` (11-01 row Q4 = ``q4-unexpected``).
+        """
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(body, "lxml")
+        title = soup.title.string if soup.title is not None and soup.title.string else ""
+        if any(pattern in title for pattern in _CHALLENGE_TITLE_PATTERNS):
+            raise FetchError("bot wall or challenge page", reason="unexpected_content")
+        if soup.select_one(self._expected_selector(entry)) is None:
+            raise FetchError("expected content marker missing", reason="unexpected_content")
+
     # -- staging
 
     def stage(
@@ -346,6 +398,7 @@ class Fetcher:
         content_type = fetched.headers.get("content-type", "").split(";")[0].strip().lower()
         if content_type != "text/html":
             raise FetchError("unexpected content type", reason="content_type")
+        self.check_expected_content(entry, fetched.body)
         return self.stage(
             entry,
             "http",
@@ -354,4 +407,48 @@ class Fetcher:
             final_url=fetched.url,
             status=fetched.status,
             headers=fetched.headers,
+        )
+
+    # -- efetch
+
+    def fetch_efetch(self, entry: SourceEntry) -> StagedFetch:
+        """Fetch one ``efetch`` entry (a PMC JATS article) into staging.
+
+        The request carries the NCBI ``tool``/``email``/``api_key`` only as
+        parameters; the recorded URL is the bare ``db=pmc&id=<digits>&retmode=xml``
+        form, so the operator's credentials never reach ``fetch.json``.  The
+        response is accepted only as genuine JATS for the requested PMCID with a
+        ``<body>`` and at least one licence URL.
+        """
+        identifiers = entry.identifiers
+        pmcid = identifiers.pmcid if identifiers is not None else None
+        if pmcid is None or _PMCID_RE.fullmatch(pmcid) is None:
+            raise ConfigError("entry has no PMC id", reason="invalid_value")
+        digits = pmcid.upper().removeprefix("PMC")
+        params = {"db": "pmc", "id": digits, "retmode": "xml"}
+        if self._settings.ncbi_tool:
+            params["tool"] = self._settings.ncbi_tool
+        if self._settings.ncbi_email:
+            params["email"] = self._settings.ncbi_email
+        if self._settings.ncbi_api_key:
+            params["api_key"] = self._settings.ncbi_api_key
+        fetched = self._get("efetch", EFETCH_URL, params=params)
+        self._check_final_host(entry, fetched.url)
+        article = _jats.parse_jats_article(fetched.body)
+        if f"PMC{digits}" not in _jats.jats_pmcids(article):
+            raise FetchError("response is not the requested article", reason="not_jats")
+        if article.find("body") is None:
+            raise FetchError("response has no article body", reason="not_jats")
+        if not _jats.jats_licence_urls(article):
+            raise FetchError("response carries no licence", reason="licence_missing")
+        recorded = f"{EFETCH_URL}?db=pmc&id={digits}&retmode=xml"
+        return self.stage(
+            entry,
+            "efetch",
+            fetched.body,
+            url=recorded,
+            final_url=fetched.url,
+            status=fetched.status,
+            headers=fetched.headers,
+            file_name=f"PMC{digits}.xml",
         )

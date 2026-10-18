@@ -15,10 +15,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from wsi_ai.knowledge import _jats
 from wsi_ai.knowledge import fetch as fetch_mod
 from wsi_ai.knowledge.errors import ConfigError, FetchError
-from wsi_ai.knowledge.fetch import USER_AGENT, Fetcher, ensure_gitignored
-from wsi_ai.knowledge.registry import Licence, SourceEntry
+from wsi_ai.knowledge.fetch import EFETCH_URL, USER_AGENT, Fetcher, ensure_gitignored
+from wsi_ai.knowledge.registry import HtmlOptions, Identifiers, Licence, SourceEntry
 from wsi_ai.knowledge.settings import KnowledgeSettings
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "knowledge" / "recorded"
@@ -264,3 +265,202 @@ def test_fetch_http_without_url_is_config_error(tmp_path) -> None:
     with pytest.raises(ConfigError) as excinfo:
         _fetcher(settings, handler).fetch_http(_entry(url=None))
     assert excinfo.value.reason == "invalid_value"
+
+
+# ------------------------------------------------------------------ Task 2: efetch + JATS
+
+
+def _efetch_entry(**overrides) -> SourceEntry:
+    kwargs: dict = {
+        "source_id": "pmc_example",
+        "status": "active",
+        "url": EFETCH_URL,
+        "format": "jats_xml",
+        "acquisition": "efetch",
+        "identifiers": Identifiers(pmcid="PMC1234567"),
+        "licence": Licence(id="CC-BY-4.0"),
+    }
+    kwargs.update(overrides)
+    return SourceEntry(**kwargs)
+
+
+def _efetch_fixture(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
+
+
+def _efetch_handler(
+    body: bytes, requests: list[httpx.Request], *, status: int = 200
+) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            status, headers={"content-type": "text/xml; charset=utf-8"}, content=body
+        )
+
+    return handler
+
+
+def test_efetch_params_rate_and_jats_checks(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+    fetcher = _fetcher(
+        settings,
+        _efetch_handler(_efetch_fixture("efetch_ali_only.xml"), requests),
+        sleeps=sleeps,
+    )
+    entry = _efetch_entry()
+    for _ in range(3):
+        staged = fetcher.fetch_efetch(entry)
+    assert staged.file_name == "PMC1234567.xml"
+    assert (staged.staging_dir / "PMC1234567.xml").read_bytes() == _efetch_fixture(
+        "efetch_ali_only.xml"
+    )
+    params = requests[0].url.params
+    assert params["db"] == "pmc" and params["id"] == "1234567" and params["retmode"] == "xml"
+    assert all(requests[n].url.params["id"] == "1234567" for n in range(3))
+    assert sleeps == [0.34, 0.34]
+    assert all(s >= 0.34 for s in sleeps)
+    assert staged.fetch_json["url"] == f"{EFETCH_URL}?db=pmc&id=1234567&retmode=xml"
+
+
+def test_efetch_ali_only_licence_accepted(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    staged = _fetcher(
+        settings, _efetch_handler(_efetch_fixture("efetch_ali_only.xml"), requests)
+    ).fetch_efetch(_efetch_entry())
+    assert staged.fetch_json["method"] == "efetch"
+    assert staged.fetch_json["headers"]["content_type"] == "text/xml; charset=utf-8"
+
+
+def test_efetch_xlink_licence_accepted(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    staged = _fetcher(
+        settings, _efetch_handler(_efetch_fixture("efetch_xlink_license.xml"), requests)
+    ).fetch_efetch(_efetch_entry())
+    assert (staged.staging_dir / "PMC1234567.xml").is_file()
+
+
+def test_efetch_missing_license_rejected(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    with pytest.raises(FetchError) as excinfo:
+        _fetcher(
+            settings, _efetch_handler(_efetch_fixture("efetch_no_license.xml"), requests)
+        ).fetch_efetch(_efetch_entry())
+    assert excinfo.value.reason == "licence_missing"
+    assert not (settings.knowledge_data_dir / "staging").exists()
+
+
+def test_efetch_wrong_pmcid_or_no_body_not_jats(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    fetcher = _fetcher(
+        settings, _efetch_handler(_efetch_fixture("efetch_ali_only.xml"), requests)
+    )
+    with pytest.raises(FetchError) as excinfo:
+        fetcher.fetch_efetch(_efetch_entry(identifiers=Identifiers(pmcid="PMC9999999")))
+    assert excinfo.value.reason == "not_jats"
+
+    no_body = (
+        b"<article><front><article-meta>"
+        b'<article-id pub-id-type="pmcid">PMC1234567</article-id>'
+        b"</article-meta></front></article>"
+    )
+    requests.clear()
+    fetcher_nobody = _fetcher(settings, _efetch_handler(no_body, requests))
+    with pytest.raises(FetchError) as excinfo:
+        fetcher_nobody.fetch_efetch(_efetch_entry())
+    assert excinfo.value.reason == "not_jats"
+
+    requests.clear()
+    fetcher_garbage = _fetcher(settings, _efetch_handler(b"<html>not xml", requests))
+    with pytest.raises(FetchError) as excinfo:
+        fetcher_garbage.fetch_efetch(_efetch_entry())
+    assert excinfo.value.reason == "not_jats"
+
+
+def test_xxe_external_entity_not_resolved(tmp_path) -> None:
+    from lxml import etree
+
+    settings = _settings(tmp_path)
+    requests: list[httpx.Request] = []
+    hostile = (
+        b'<?xml version="1.0"?>'
+        b'<!DOCTYPE article SYSTEM "http://example.invalid/x.dtd" '
+        b'[<!ENTITY e SYSTEM "file:///etc/hostname">]>'
+        b"<article><front><article-meta>"
+        b'<article-id pub-id-type="pmcid">PMC1234567</article-id>'
+        b'<permissions><license xmlns:ali="http://www.niso.org/schemas/ali/1.0/">'
+        b"<ali:license_ref>https://creativecommons.org/licenses/by/4.0/</ali:license_ref>"
+        b"</license></permissions></article-meta></front>"
+        b"<body><p>&e;</p></body></article>"
+    )
+    article = _jats.parse_jats_article(hostile)
+    serialised = etree.tostring(article, encoding="unicode")
+    assert "&amp;e;" in serialised or "&e;" in serialised
+    try:
+        hostname = Path("/etc/hostname").read_text(encoding="utf-8").strip()
+    except OSError:
+        hostname = ""
+    if hostname:
+        assert hostname not in serialised
+    staged = _fetcher(settings, _efetch_handler(hostile, requests)).fetch_efetch(
+        _efetch_entry()
+    )
+    assert (staged.staging_dir / "PMC1234567.xml").is_file()
+    assert len(requests) == 1  # no transport request beyond the efetch call itself
+
+
+def test_jats_licence_urls_normalised() -> None:
+    from lxml import etree
+
+    article = etree.fromstring(
+        b"<article>"
+        b'<permissions xmlns:ali="http://www.niso.org/schemas/ali/1.0/" '
+        b'xmlns:xlink="http://www.w3.org/1999/xlink">'
+        b"<license><ali:license_ref>http://creativecommons.org/licenses/by/4.0/</ali:license_ref>"
+        b'<ali:license_ref>https://creativecommons.org/licenses/by-nc/4.0</ali:license_ref>'
+        b"</license>"
+        b'<license xlink:href="http://creativecommons.org/licenses/by/4.0/">x</license>'
+        b"</permissions></article>"
+    )
+    assert _jats.jats_licence_urls(article) == [
+        "https://creativecommons.org/licenses/by-nc/4.0",
+        "https://creativecommons.org/licenses/by/4.0",
+    ]
+    assert _jats.jats_pmcids(article) == []
+
+
+def test_challenge_page_refused(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    body = (FIXTURES / "challenge_page.html").read_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/html; charset=utf-8"}, content=body
+        )
+
+    entry = _entry(html=HtmlOptions(profile="ncbi_bookshelf"))
+    with pytest.raises(FetchError) as excinfo:
+        _fetcher(settings, handler).fetch_http(entry)
+    assert excinfo.value.reason == "unexpected_content"
+    assert not (settings.knowledge_data_dir / "staging").exists()
+
+
+def test_missing_marker_refused(tmp_path) -> None:
+    settings = _settings(tmp_path)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            content=b"<html><head><title>Benign page</title></head>"
+            b"<body><div>No main landmark here.</div></body></html>",
+        )
+
+    with pytest.raises(FetchError) as excinfo:
+        _fetcher(settings, handler).fetch_http(_entry(html=HtmlOptions(profile="cancer_gov")))
+    assert excinfo.value.reason == "unexpected_content"
