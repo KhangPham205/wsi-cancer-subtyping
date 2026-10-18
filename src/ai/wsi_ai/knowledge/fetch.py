@@ -1,0 +1,357 @@
+"""Acquisition fetchers for KB-02: http, PMC efetch (JATS) and the NCI glossary API (D-18).
+
+Safety properties
+-----------------
+* Every request carries an academic, non-commercial ``User-Agent`` (the exact
+  value is pinned in ``USER_AGENT`` below) and follows redirects
+  (``follow_redirects=True``).  The redirect policy differs from Phase 6's GDC
+  client on purpose: registry hosts move between www/non-www and http/https,
+  so redirects are followed and then the final URL's host must equal the entry
+  ``url``/``alt_urls`` host (``efetch``: the E-utilities host; glossary API:
+  the webapis host), else ``FetchError("redirect_host")``.
+* Response bodies stream through a 10 MB decoded-byte cap
+  (``FetchError("too_large")``), so a decompression bomb never lands in memory.
+* 429/5xx/timeouts retry after 1, 2, 4 s (glossary API: 1, 2, 4, 8, 16 s, max
+  5 tries) through the injected *sleep*; per-host spacing (http 1.0 s, efetch
+  0.34 s, api 0.5 s) uses the injected *clock*.
+* ``efetch`` responses are accepted only as genuine JATS with a licence
+  (``wsi_ai.knowledge._jats`` with an XXE-safe parser, shared with the
+  normaliser in 11-14).
+* HTML missing its expected marker, or titled like a bot wall, is refused
+  before staging (``FetchError("unexpected_content")``).
+* Staging writes go only under ignored ``data/knowledge/staging``:
+  ``ensure_gitignored`` fails closed before any write, and every path goes
+  through ``ensure_within`` + ``atomic_write_bytes``.
+* The operator's NCBI tool/email/API key travel only as request parameters and
+  never appear in ``fetch.json``, in staged file names or in any log line.
+* This module is imported only by ``sources`` and ``cli`` (AST-enforced in
+  11-11); it must never be imported by app code.
+
+Timeouts come from ``KnowledgeSettings.http_timeout_s``.  stdlib plus httpx;
+bs4/lxml are imported lazily inside the functions that need them.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, NamedTuple
+from urllib.parse import urlsplit
+
+import httpx
+
+from wsi_ai.knowledge._fsio import atomic_write_bytes, ensure_within
+from wsi_ai.knowledge.canonical import canonical_json_line, sha256_hex
+from wsi_ai.knowledge.errors import ConfigError, FetchError
+from wsi_ai.knowledge.registry import SourceEntry
+
+logger = logging.getLogger(__name__)
+
+USER_AGENT = "wsi-cancer-subtyping-kb/1.0 (academic, non-commercial)"
+MAX_BYTES = 10 * 2**20
+HTTP_BACKOFF_S = (1.0, 2.0, 4.0)
+GLOSSARY_BASE = "https://webapis.cancer.gov/glossary/v1"
+GLOSSARY_BACKOFF_S = (1.0, 2.0, 4.0, 8.0, 16.0)
+EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+TOOL_VERSION = "fetch-1.0.0"
+
+#: Minimum seconds between two requests on one channel (D-18 rate limits).
+_SPACING_S = {"http": 1.0, "efetch": 0.34, "api": 0.5}
+
+#: Default staged file name per acquisition method.
+_FILE_NAME = {"http": "page.html", "efetch": "article.xml", "api": "terms.json"}
+
+
+class StagedFetch(NamedTuple):
+    """One staged fetch: the directory, the file and its ``fetch.json`` record."""
+
+    source_id: str
+    ts: str
+    staging_dir: Path
+    file_name: str
+    sha256: str
+    bytes: int
+    fetch_json: dict[str, Any]
+
+
+class FetchOutcome(NamedTuple):
+    """One row of :func:`fetch_all_auto`: success or a recorded per-source failure."""
+
+    source_id: str
+    ok: bool
+    staged: StagedFetch | None
+    error_code: str | None
+    reason: str | None
+
+
+class _Fetched(NamedTuple):
+    """One accepted HTTP response: status, headers, final URL and capped body."""
+
+    status: int
+    headers: httpx.Headers
+    url: str
+    body: bytes
+
+
+def _nearest_existing(target: Path) -> Path:
+    anchor = Path(target)
+    while not anchor.exists():
+        parent = anchor.parent
+        if parent == anchor:
+            break
+        anchor = parent
+    return anchor
+
+
+def ensure_gitignored(target: Path | str) -> None:
+    """Refuse *target* unless git ignores it (the D-18 runtime guard).
+
+    Skipped when the target is not inside a git work tree.  A target that is
+    tracked (``check-ignore`` exit 1) raises ``FetchError("data_not_gitignored")``;
+    any other git failure (including a missing git executable) also fails closed,
+    so copyrighted third-party text can never be staged where git would track it.
+    Messages name the condition, never the path.
+    """
+    path = Path(target)
+    anchor = _nearest_existing(path)
+    try:
+        probe = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=anchor,
+            capture_output=True,
+            text=True,
+        )
+        if probe.returncode != 0 or probe.stdout.strip() != "true":
+            return
+        proc = subprocess.run(
+            ["git", "check-ignore", "-q", str(path)],
+            cwd=anchor,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        raise FetchError(
+            "could not verify the target is git-ignored", reason="data_not_gitignored"
+        ) from None
+    if proc.returncode == 0:
+        return
+    if proc.returncode == 1:
+        raise FetchError("target is not git-ignored", reason="data_not_gitignored")
+    raise FetchError(
+        "could not verify the target is git-ignored", reason="data_not_gitignored"
+    )
+
+
+class Fetcher:
+    """The three automated fetchers with injected transport, clock and sleep.
+
+    *transport* lets tests inject an ``httpx.MockTransport``; *sleep* and *clock*
+    make retries instant and spacing observable; *now* pins the staging timestamp.
+    """
+
+    def __init__(
+        self,
+        settings: Any,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._settings = settings
+        self._sleep = sleep
+        self._clock = clock
+        self._now = now if now is not None else (lambda: datetime.now(UTC))
+        self._last: dict[str, float] = {}
+        timeout = float(settings.http_timeout_s)
+        self._client = httpx.Client(
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
+            timeout=httpx.Timeout(timeout, connect=min(30.0, timeout)),
+            follow_redirects=True,
+            transport=transport,
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> Fetcher:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    # -- pacing and transport
+
+    def _pace(self, channel: str) -> None:
+        """Sleep through the injected *sleep* until the channel spacing has passed."""
+        spacing = _SPACING_S[channel]
+        moment = self._clock()
+        previous = self._last.get(channel)
+        if previous is not None:
+            wait = spacing - (moment - previous)
+            if wait > 0:
+                self._sleep(wait)
+                moment = self._clock()
+        self._last[channel] = moment
+
+    @staticmethod
+    def _read_capped(response: httpx.Response) -> bytes:
+        """Read the streamed body, refusing past ``MAX_BYTES`` decoded bytes."""
+        total = 0
+        chunks: list[bytes] = []
+        for chunk in response.iter_bytes():
+            total += len(chunk)
+            if total > MAX_BYTES:
+                raise FetchError("response exceeds the size cap", reason="too_large")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    def _get(
+        self,
+        channel: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        backoff: tuple[float, ...] = HTTP_BACKOFF_S,
+        tries: int | None = None,
+    ) -> _Fetched:
+        """One logical GET: paced, retried on 429/5xx/timeout, streamed under the cap.
+
+        ``TimeoutException`` becomes ``FetchError("timeout")``, any other transport
+        failure ``FetchError("unreachable")``, a final non-2xx
+        ``FetchError("http_status")``.  Only ``429`` and ``5xx`` are retried.
+        """
+        attempts = len(backoff) + 1 if tries is None else tries
+        for attempt in range(attempts):
+            self._pace(channel)
+            try:
+                with self._client.stream("GET", url, params=params) as response:
+                    if response.status_code == 429 or response.status_code >= 500:
+                        pending: str | None = f"HTTP {response.status_code}"
+                    elif not response.is_success:
+                        raise FetchError("request failed", reason="http_status")
+                    else:
+                        return _Fetched(
+                            response.status_code,
+                            response.headers,
+                            str(response.url),
+                            self._read_capped(response),
+                        )
+            except httpx.TimeoutException:
+                pending = "timeout"
+            except httpx.TransportError:
+                pending = "unreachable"
+            if attempt >= attempts - 1:
+                if pending == "timeout":
+                    raise FetchError("request timed out", reason="timeout") from None
+                if pending == "unreachable":
+                    raise FetchError("host unreachable", reason="unreachable") from None
+                raise FetchError("request failed", reason="http_status") from None
+            self._sleep(backoff[min(attempt, len(backoff) - 1)])
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    # -- checks
+
+    @staticmethod
+    def _final_host(final_url: str) -> str:
+        try:
+            return (urlsplit(final_url).hostname or "").casefold()
+        except ValueError:
+            return ""
+
+    def _check_final_host(self, entry: SourceEntry, final_url: str) -> None:
+        """Refuse a fetch whose final host left the entry's registry hosts."""
+        allowed = {
+            self._final_host(url) for url in (entry.url, *entry.alt_urls) if url is not None
+        }
+        if self._final_host(final_url) not in allowed:
+            raise FetchError("redirect left the registry hosts", reason="redirect_host")
+
+    # -- staging
+
+    def stage(
+        self,
+        entry: SourceEntry,
+        method: str,
+        body: bytes,
+        *,
+        url: str,
+        final_url: str,
+        status: int,
+        headers: httpx.Headers,
+        file_name: str | None = None,
+    ) -> StagedFetch:
+        """Write *body* plus its ``fetch.json`` record into ignored staging.
+
+        The directory is ``staging/<source_id>/<UTC ts>/``; the guard runs before
+        any write, and both files land atomically.  ``fetch.json`` carries the
+        D-18 keys; the NCBI credentials travel only as request parameters and are
+        never recorded here.
+        """
+        moment = self._now()
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        moment = moment.astimezone(UTC)
+        stamp = moment.strftime("%Y-%m-%dT%H%M%SZ")
+        retrieved = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+        root: Path = self._settings.knowledge_data_dir / "staging"
+        directory = ensure_within(root, root / entry.source_id / stamp)
+        name = file_name or _FILE_NAME[method]
+        digest = sha256_hex(body)
+        record: dict[str, Any] = {
+            "source_id": entry.source_id,
+            "method": method,
+            "url": url,
+            "final_url": final_url,
+            "http_status": status,
+            "headers": {
+                "etag": headers.get("etag"),
+                "last_modified": headers.get("last-modified"),
+                "content_type": headers.get("content-type"),
+            },
+            "retrieved_at": retrieved,
+            "sha256": digest,
+            "bytes": len(body),
+            "tool_version": TOOL_VERSION,
+        }
+        content_path = directory / name
+        record_path = directory / "fetch.json"
+        ensure_gitignored(content_path)
+        ensure_gitignored(record_path)
+        atomic_write_bytes(content_path, body)
+        atomic_write_bytes(record_path, canonical_json_line(record))
+        logger.info("staged fetch: method=%s status=%d bytes=%d", method, status, len(body))
+        return StagedFetch(
+            source_id=entry.source_id,
+            ts=stamp,
+            staging_dir=directory,
+            file_name=name,
+            sha256=digest,
+            bytes=len(body),
+            fetch_json=record,
+        )
+
+    # -- http
+
+    def fetch_http(self, entry: SourceEntry) -> StagedFetch:
+        """Fetch one ``http`` entry (expects ``text/html``) into staging."""
+        if entry.url is None:
+            raise ConfigError("entry has no url", reason="invalid_value")
+        fetched = self._get("http", entry.url)
+        self._check_final_host(entry, fetched.url)
+        content_type = fetched.headers.get("content-type", "").split(";")[0].strip().lower()
+        if content_type != "text/html":
+            raise FetchError("unexpected content type", reason="content_type")
+        return self.stage(
+            entry,
+            "http",
+            fetched.body,
+            url=entry.url,
+            final_url=fetched.url,
+            status=fetched.status,
+            headers=fetched.headers,
+        )
