@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import pickle
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 import torch
@@ -16,6 +19,7 @@ from wsi_ai.models.checkpoint import (
     CheckpointContract,
     CheckpointError,
     check_feature_compatibility,
+    check_features_compatibility,
     check_patch_compatibility,
     load_checkpoint,
     read_contract,
@@ -344,3 +348,167 @@ class TestDualPathContract:
         bag = torch.randn(25, 32)
         with torch.no_grad():
             assert torch.allclose(model(bag).logits, loaded(bag).logits, atol=1e-6)
+
+
+DUAL_REJECTIONS = {
+    # case id -> (mutation of make_dual_contract kwargs, substring the message must carry)
+    "role_order": (
+        lambda: {"encoders": [dual_encoder_entry("transformer", "tr"), dual_encoder_entry("cnn", "cnn")]},
+        "branch_roles",
+    ),
+    "dim_sum": (lambda: {"embedding_dim": 33}, "branch_dims sum to 32"),
+    "encoder_dim": (
+        lambda: {"encoders": [dual_encoder_entry("cnn", "cnn"), {**dual_encoder_entry("transformer", "tr"),
+                                                                  "embedding_dim": 8}]},
+        "encoders[1].embedding_dim",
+    ),
+    "fusion": (lambda: {"model_config": {**DUAL_CFG.to_dict(), "fusion": "bogus"}}, "model_config.fusion"),
+    "legacy_encoder_mismatch": (
+        lambda: {"encoder": {**dual_encoder_entry("cnn", "cnn"), "encoder_id": "someone_else"}},
+        "encoder.encoder_id does not match encoders[0].encoder_id",
+    ),
+    "format_1_0": (lambda: {"format_version": "1.0"}, "requires checkpoint format_version '1.1'"),
+}
+
+
+class TestDualPathRejections:
+    @pytest.mark.parametrize("case", list(DUAL_REJECTIONS))
+    def test_dual_path_contract_rejected(self, tmp_path, case):
+        mutate, needle = DUAL_REJECTIONS[case]
+        contract = make_dual_contract(**mutate())
+        errors = contract.validate()
+        assert errors, case
+        assert any(needle in e for e in errors), (case, errors)
+        # An edited checkpoint.json is refused by read_contract before any weights are read.
+        (tmp_path / "m").mkdir()
+        (tmp_path / "m" / CHECKPOINT_JSON).write_text(json.dumps(contract.to_dict()))
+        with pytest.raises(CheckpointError, match="Invalid checkpoint contract"):
+            read_contract(tmp_path / "m")
+
+    @pytest.mark.parametrize(
+        ("config_change", "needle"),
+        [
+            ({"fusion_scope": "bag"}, "fusion_scope must be 'instance'"),
+            ({"fusion": "late_channel_attention", "fusion_scope": "instance"}, "fusion_scope must be 'bag'"),
+            ({"fusion": "concat_residual_mlp", "ca_reduction": 5}, "ca_reduction 5 must divide"),
+            ({"branch_roles": ["cnn", "cnn"]}, "must be unique"),
+            ({"branch_roles": ["cnn", "mystery"]}, "not in"),
+        ],
+    )
+    def test_dual_path_fusion_scope_and_role_rules(self, config_change, needle):
+        contract = make_dual_contract(model_config={**DUAL_CFG.to_dict(), **config_change})
+        assert any(needle in e for e in contract.validate()), contract.validate()
+
+    def test_single_branch_requires_concat(self):
+        cfg = {**DUAL_CFG.to_dict(), "branch_roles": ["cnn"], "branch_dims": [32], "in_dim": 32}
+        single = {**dual_encoder_entry("cnn", "cnn"), "embedding_dim": 32}
+        contract = make_dual_contract(model_config=cfg, encoders=[single])
+        assert any("must be 'concat' with a single branch" in e for e in contract.validate())
+        assert make_dual_contract(model_config={**cfg, "fusion": "concat"}, encoders=[single]).validate() == []
+
+    @pytest.mark.parametrize(
+        "config_change",
+        [{"branch_roles": "cnn"}, {"branch_dims": None}, {"branch_dims": ["a", "b"]}, {"align_dim": "x"},
+         {"align_dim": 0}, {"fusion": None}, {"in_dim": "y"}],
+    )
+    def test_malformed_dual_path_values_become_errors_not_exceptions(self, config_change):
+        contract = make_dual_contract(model_config={**DUAL_CFG.to_dict(), **config_change})
+        assert contract.validate()
+
+    def test_legacy_encoder_mirror_has_a_single_source_message(self):
+        # The mirror rule lives in _validate_v11 only; the dual-path rule set adds no second copy of it.
+        contract = make_dual_contract(encoder={**dual_encoder_entry("cnn", "cnn"), "preprocessing_fingerprint": "zz"})
+        mirror = [e for e in contract.validate() if "does not match encoders[0]" in e]
+        assert mirror == ["encoder.preprocessing_fingerprint does not match encoders[0].preprocessing_fingerprint."]
+
+
+def dual_part_manifest(k: int, **identity_overrides) -> dict:
+    entry = dual_encoder_entry(("cnn", "transformer")[k], ("cnn", "tr")[k])
+    identity = {
+        "encoder_id": entry["encoder_id"],
+        "encoder_version": entry["encoder_version"],
+        "encoder_weights_sha256": entry["encoder_weights_sha256"],
+        "preprocessing_fingerprint": entry["preprocessing_fingerprint"],
+        "feature_algorithm": "frozen_encoder_patch_features",
+        "feature_algorithm_version": "1.0.0",
+        "slide_id": "slide_x",
+        "slide_version": "v1",
+        "extraction_id": "ext_a",
+        "manifest_fingerprint": "mf1",
+    }
+    identity.update(identity_overrides)
+    return {
+        "identity": identity,
+        "embedding_dim": 16,
+        "patch_count": 100,
+        "source_patch_manifest": {"extraction_config": dict(PATCH)},
+    }
+
+
+class TestCrossBranchCompatibility:
+    def test_matching_parts_are_compatible(self):
+        parts = [dual_part_manifest(0), dual_part_manifest(1)]
+        assert check_features_compatibility(make_dual_contract(), parts) == []
+
+    def test_cross_branch_parts_from_different_extractions_rejected(self):
+        parts = [dual_part_manifest(0, extraction_id="ext_a"), dual_part_manifest(1, extraction_id="ext_b")]
+        problems = check_features_compatibility(make_dual_contract(), parts)
+        assert any("extraction_id: parts disagree" in p for p in problems), problems
+
+    def test_cross_branch_patch_count_mismatch_rejected(self):
+        parts = [dual_part_manifest(0), {**dual_part_manifest(1), "patch_count": 99}]
+        problems = check_features_compatibility(make_dual_contract(), parts)
+        assert any("patch_count: parts disagree" in p for p in problems), problems
+
+    @pytest.mark.parametrize("key", ["slide_id", "slide_version", "manifest_fingerprint"])
+    def test_cross_branch_other_identity_keys_rejected(self, key):
+        parts = [dual_part_manifest(0), dual_part_manifest(1, **{key: "different"})]
+        assert any(f"{key}: parts disagree" in p for p in check_features_compatibility(make_dual_contract(), parts))
+
+    def test_dual_path_parts_checked_against_own_encoder_entry(self):
+        contract = make_dual_contract()
+        # Two well-formed 16-d parts against the 32-d contract: each part is checked against its own
+        # encoders[k] entry (16), never against the legacy embedding_dim (32).
+        assert not any("embedding_dim" in p for p in check_features_compatibility(
+            contract, [dual_part_manifest(0), dual_part_manifest(1)]))
+        # A part whose identity names the other encoder is refused with the part prefix.
+        swapped = dual_part_manifest(1, encoder_id="enc_cnn")
+        problems = check_features_compatibility(contract, [dual_part_manifest(0), swapped])
+        assert any(p.startswith("part 1 (transformer): encoder_id") for p in problems), problems
+        # A wrong per-part width is reported against that part's entry, not the contract total.
+        narrow = {**dual_part_manifest(0), "embedding_dim": 32}
+        problems = check_features_compatibility(contract, [narrow, dual_part_manifest(1)])
+        assert any(p.startswith("part 0 (cnn): embedding_dim: model expects 16") for p in problems), problems
+
+    def test_part_count_mismatch_is_reported_alone(self):
+        problems = check_features_compatibility(make_dual_contract(), [dual_part_manifest(0)])
+        assert problems == ["feature parts: model expects 2 part(s), got 1"]
+
+
+class TestDualPathTorchFree:
+    def test_dual_path_validation_is_torch_free(self, tmp_path):
+        """Listing a dual-path registry entry validates it from JSON alone and never imports torch (ADR-17)."""
+        entry = tmp_path / "models" / "synthetic_model"
+        entry.mkdir(parents=True)
+        contract = make_dual_contract()
+        contract.weights_sha256 = "0" * 64  # listing never reads weights
+        (entry / CHECKPOINT_JSON).write_text(json.dumps(contract.to_dict()))
+        code = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "import wsi_ai.models.checkpoint, wsi_ai.models.model_registry as reg\n"
+            "models = reg.ModelRegistry(Path(sys.argv[1]), allow_synthetic=True).list_models()\n"
+            "print(json.dumps({'status': [m.status for m in models],\n"
+            "                  'fusion': [(m.summary or {}).get('fusion') for m in models],\n"
+            "                  'torch': 'torch' in sys.modules}))\n"
+        )
+        env = {k: v for k, v in __import__("os").environ.items() if not k.startswith("WSI_")}
+        ai_root = str(Path(__file__).resolve().parents[1])
+        env["PYTHONPATH"] = ai_root + (__import__("os").pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        done = subprocess.run(
+            [sys.executable, "-c", code, str(tmp_path / "models")],
+            capture_output=True, text=True, check=False, env=env,
+        )
+        assert done.returncode == 0, done.stderr
+        result = json.loads(done.stdout.strip().splitlines()[-1])
+        assert result == {"status": ["available"], "fusion": ["concat_channel_attention"], "torch": False}
