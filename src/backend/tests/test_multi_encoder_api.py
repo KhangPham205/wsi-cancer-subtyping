@@ -415,3 +415,59 @@ def test_predict_single_encoder_model_id_unchanged(synthetic_models_client, synt
     assert body["feature_id"] == feature_id and body["feature_ids"] == [feature_id]
     spec = job_spec(c, body["job"]["job_id"])
     assert spec["feature_id"] == feature_id and spec["feature_ids"] == [feature_id]
+
+
+def test_predict_dual_path_reuses_completed_result(synthetic_models_client, synth_encoders, settings):
+    """A stored result under the composite id is returned as-is: 200, no new job, same ordered feature ids."""
+    from tests.test_analysis_api import seed_result
+    from wsi_ai.inference.results import bag_feature_key, compute_inference_id
+
+    c = synthetic_models_client
+    sid, ext = _saved_extraction(c)
+    a, b, *_ = synth_encoders
+    ids = [write_cache(c, sid, ext, a), write_cache(c, sid, ext, b)]
+    write_dual_model(settings.resolved_models_dir, "two_part", installed_parts(c))
+    contract = c.app.state.analysis_service.model_registry.load_contract("two_part")
+    inference_id = compute_inference_id(bag_feature_key(ids), "two_part", contract.weights_sha256 or "")
+    seed_result(
+        settings, sid, inference_id, model_id="two_part", model_architecture="dual_path_abmil",
+        feature_cache_id=ids[0], feature_cache_ids=ids, encoder_ids=[a, b], feature_cache_hits=[True, True],
+    )
+
+    resp = _predict(c, sid, ext, "two_part")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "completed" and body["job"] is None
+    assert body["inference_id"] == inference_id and body["result"]["inference_id"] == inference_id
+    assert body["feature_ids"] == ids and body["feature_id"] == ids[0]
+    assert c.app.state.job_service.list_jobs(sid) == []
+
+
+def test_predict_dual_path_missing_branch_weights_is_encoder_unavailable(
+    synthetic_models_client, synth_encoders, settings
+):
+    c = synthetic_models_client
+    sid, ext = _saved_extraction(c)
+    write_dual_model(settings.resolved_models_dir, "two_part", installed_parts(c))
+    (settings.resolved_encoder_weights_dir / "synth_b" / "synth_b.bin").unlink()  # the second branch's weights go missing
+
+    resp = _predict(c, sid, ext, "two_part")
+    assert resp.status_code == 409, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "encoder_unavailable"
+    assert "synth_b" in error["detail"] and "part 1 (transformer)" in error["detail"]
+    assert str(settings.resolved_encoder_weights_dir) not in error["detail"]  # no path reaches the client
+    assert c.app.state.job_service.list_jobs(sid) == []
+
+
+def test_predict_dual_path_checksum_mismatch_names_the_part(synthetic_models_client, synth_encoders, settings):
+    c = synthetic_models_client
+    sid, ext = _saved_extraction(c)
+    parts = installed_parts(c)
+    parts[1]["encoder_weights_sha256"] = "0" * 64
+    write_dual_model(settings.resolved_models_dir, "two_part", parts)
+    resp = _predict(c, sid, ext, "two_part")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "incompatible_model"
+    assert resp.json()["error"]["detail"].startswith("part 1 (transformer): ")
+    assert c.app.state.job_service.list_jobs(sid) == []

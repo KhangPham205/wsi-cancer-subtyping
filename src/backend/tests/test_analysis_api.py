@@ -316,6 +316,34 @@ def test_models_without_card_have_null_card_fields(client, settings):
     assert entry["status"] == "available" and all(entry[name] is None for name in CARD_FIELDS)
 
 
+def result_payload(slide_id: str, inference_id: str, **overrides) -> dict:
+    """A completed 1.0.0-shaped result.json body (SYNTHETIC numbers; plumbing only). ``overrides`` add or replace keys."""
+    payload = {
+        "inference_id": inference_id,
+        "status": "completed", "slide_id": slide_id, "slide_version": "v", "extraction_id": "ext_" + "0" * 16,
+        "task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC", "model_id": TRAINED_MODEL_ID,
+        "model_version": "1.0.0", "model_architecture": "abmil", "model_provenance": "trained_on_labeled_data",
+        "encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0", "feature_cache_id": "feat_" + "0" * 16,
+        "feature_cache_hit": True, "class_names": ["LUAD", "LUSC"], "predicted_class": "LUAD", "predicted_index": 0,
+        "class_probabilities": {"LUAD": 0.9, "LUSC": 0.1}, "patch_count": 16, "attention_available": True,
+        "device": {"device": "cpu"}, "runtime": {}, "pipeline_version": "1.0.0", "disclaimer": "x",
+        "created_at": "2026-10-15T00:00:00Z",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def seed_result(settings, slide_id: str, inference_id: str, **overrides) -> dict:
+    """Write ``result_payload`` under the processed dir the way the pipeline would and return it."""
+    import json
+
+    payload = result_payload(slide_id, inference_id, **overrides)
+    directory = settings.processed_dir / slide_id / "inference" / inference_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "result.json").write_text(json.dumps(payload))
+    return payload
+
+
 def test_inference_result_passes_calibration_fields_without_calibrated_key(client, settings, slide_id):
     import json
 
@@ -570,3 +598,37 @@ class TestEndToEnd:
             r = c.post(f"/api/slides/{sid}/predict", json={"extraction_id": ext, "model_id": "m224"})
             assert r.status_code == 422 and r.json()["error"]["code"] == "incompatible_model"
             assert c.get(f"/api/slides/{sid}/analysis-status").json()["active_jobs"] == []
+
+
+# --------------------------------------------------------------------------- feature_ids on GET (09-08, D-23)
+def test_get_inference_fills_feature_ids(client, settings, slide_id):
+    two = ["feat_" + "a" * 16, "feat_" + "b" * 16]
+    new_id, old_id = "inf_" + "6" * 16, "inf_" + "7" * 16
+    seed_result(settings, slide_id, new_id, feature_cache_id=two[0], feature_cache_ids=two,
+                encoder_ids=["enc_a", "enc_b"], feature_cache_hits=[True, False], pipeline_version="1.0.0")
+    seed_result(settings, slide_id, old_id, feature_cache_id="feat_" + "c" * 16)  # a stored 1.0.0 result
+
+    new = client.get(f"/api/inference/{new_id}").json()
+    assert new["status"] == "completed" and new["feature_ids"] == two and new["feature_id"] == two[0]
+    old = client.get(f"/api/inference/{old_id}").json()
+    assert old["status"] == "completed" and old["feature_ids"] == ["feat_" + "c" * 16]
+    assert old["feature_id"] == "feat_" + "c" * 16
+
+
+def test_status_carries_feature_ids_for_pending_dual_path_job(client, slide_id):
+    from wsi_ai.workers.analysis_worker import JOB_INFERENCE
+
+    two = ["feat_" + "a" * 16, "feat_" + "b" * 16]
+    inference_id = "inf_" + "8" * 16
+    spec = {"model_id": "two_part", "feature_id": two[0], "feature_ids": two}
+    legacy_id = "inf_" + "9" * 16
+    legacy_spec = {"model_id": "one_part", "feature_id": two[1]}  # a job queued before 09-08 has no list
+    jobs = client.app.state.job_service
+    jobs.submit(JOB_INFERENCE, slide_id, inference_id, spec)
+    jobs.submit(JOB_INFERENCE, slide_id, legacy_id, legacy_spec)
+
+    pending = client.get(f"/api/inference/{inference_id}").json()
+    assert pending["status"] == "queued" and pending["result"] is None
+    assert pending["feature_ids"] == two and pending["feature_id"] == two[0]
+    legacy = client.get(f"/api/inference/{legacy_id}").json()
+    assert legacy["feature_ids"] == [two[1]] and legacy["feature_id"] == two[1]
