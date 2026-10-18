@@ -15,10 +15,13 @@ import pytest
 from test_cv_runner import HELD_OUT_ID, PROVENANCE, SHA_A, SHA_B, _cv_ctx, _spec, _Spy
 from test_training_runner import build_world, quick_cfg, selector
 
+from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.models.checkpoint import read_contract
 from wsi_ai.training import runner
+from wsi_ai.training.bag_dataset import FeatureBagDataset
 from wsi_ai.training.runner import (
     CVContext,
+    MissingFeaturesError,
     run_cv_unit,
     selector_dims,
     variant_context,
@@ -135,3 +138,122 @@ def test_variant_context_returns_replaced_frozen_context(tmp_path):
         v4.model_overrides["hidden_dim"] = 1  # type: ignore[index]
     with pytest.raises(dataclasses.FrozenInstanceError):
         v4.architecture = "abmil"  # type: ignore[misc]
+
+
+def _run_v4_unit(tmp_path, task, ds, processed, ids, pins, **kw):
+    base = _v0_ctx(task, ds, processed, pins)
+    v4 = _v4_ctx(base, processed, ids[0], **kw)
+    return run_cv_unit(_spec(ids, tmp_path, model_id="v4__r1f2", unit_dir=tmp_path / "unit"), v4)
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: dims from the caches, roles and licences, shared subsampling, only-overrides-differ
+# --------------------------------------------------------------------------- #
+def test_runner_dual_path_dims_from_caches(tmp_path, capsys):
+    task, ds, processed, ids, pins = _world(tmp_path)
+    v4_selectors = (selector(CNN), selector(TRANSFORMER))
+    assert selector_dims(processed, v4_selectors, ids[0], EXT_A) == (8, 8)
+    assert selector_dims(processed, (selector(CNN_V0),), ids[0], EXT_A) == (12,)
+    assert selector_dims(processed, (selector(TRANSFORMER), selector(CNN_V0)), ids[3], EXT_A) == (8, 12)  # order kept
+    # a part that is absent on the pinned extraction is refused, with a count only
+    with pytest.raises(MissingFeaturesError) as missing:
+        selector_dims(processed, v4_selectors, ids[0], "ext_" + "f" * 16)
+    assert missing.value.n_missing == 2 and ids[0] not in str(missing.value)
+    with pytest.raises(MissingFeaturesError):
+        selector_dims(processed, (selector("enc_not_cached"),), ids[0], EXT_A)
+
+    # branch_dims that disagree with the caches fail in the model config before any epoch runs
+    capsys.readouterr()
+    unit_dir = tmp_path / "unit"
+    with pytest.raises(ValueError, match="in_dim"):
+        _run_v4_unit(tmp_path, task, ds, processed, ids, pins, model_overrides=_v4_overrides((8, 9)))
+    assert "epoch" not in capsys.readouterr().out and not unit_dir.exists()
+
+
+def test_runner_contract_roles_and_licences(tmp_path):
+    task, ds, processed, ids, pins = _world(tmp_path)
+    result = _run_v4_unit(tmp_path, task, ds, processed, ids, pins)
+    contract = read_contract(result.checkpoint_dir)
+    assert [e["role"] for e in contract.encoders] == ["cnn", "transformer"]
+    assert [e["encoder_id"] for e in contract.encoders] == [CNN, TRANSFORMER]
+    assert [e["embedding_dim"] for e in contract.encoders] == [8, 8]
+    # licences come from the encoder specs (the non-commercial restriction propagates), never hard-coded
+    assert [e["license"] for e in contract.encoders] == [ENCODER_SPECS[CNN].license, ENCODER_SPECS[TRANSFORMER].license]
+    licenses = [e["license"].lower() for e in contract.encoders]  # the descriptive string of the spec
+    assert "cc-by-nc-4.0" in licenses[0] and "non-commercial" in licenses[0]
+    assert licenses[1].startswith("mit")
+    assert contract.encoder["encoder_id"] == CNN  # the legacy mirror is encoders[0]
+    assert contract.embedding_dim == 16 and contract.validate() == []
+
+
+def test_variants_share_instance_subsample(tmp_path, monkeypatch):
+    task, ds, processed, ids, pins = _world(tmp_path)
+    seen: dict[str, dict[tuple[int, str], bytes]] = {}
+    current = {"variant": None}
+    real_getitem = FeatureBagDataset.__getitem__
+
+    def recording(self, i):
+        emb, label, slide_id = real_getitem(self, i)
+        if self.training:
+            seen.setdefault(current["variant"], {})[(self.epoch, slide_id)] = emb.numpy().tobytes()
+        return emb, label, slide_id
+
+    monkeypatch.setattr(FeatureBagDataset, "__getitem__", recording)
+    base = _v0_ctx(task, ds, processed, pins)
+    assert base.training_config.max_instances_train == 32  # smaller than some bags below
+    dims = selector_dims(processed, (selector(CNN), selector(TRANSFORMER)), ids[0], EXT_A)
+    v3_overrides = {**_v4_overrides(dims), "fusion": "concat"}
+    for name, overrides in (("V3", v3_overrides), ("V4", _v4_overrides(dims))):
+        current["variant"] = name
+        ctx = _v4_ctx(base, processed, ids[0], model_overrides=overrides,
+                      cfg_updates={"variant": name, "ablation": {"variant": name}})
+        run_cv_unit(_spec(ids, tmp_path / name, model_id=f"{name}__r1f2", unit_dir=tmp_path / name / "unit"), ctx)
+
+    common = set(seen["V3"]) & set(seen["V4"])
+    assert {epoch for epoch, _ in common} >= {1}  # at least the first epoch of every training bag
+    assert all(seen["V3"][key] == seen["V4"][key] for key in common)  # identical kept rows per (seed, epoch, bag)
+    sizes = {len(seen["V4"][key]) // (4 * 16) for key in seen["V4"]}
+    assert 32 in sizes and len(sizes) > 1  # the cap really subsampled some bags and spared the smaller ones
+
+
+def test_variant_contexts_differ_only_in_overrides(tmp_path):
+    task, ds, processed, ids, pins = _world(tmp_path)
+    base = _v0_ctx(task, ds, processed, pins)
+    v4 = _v4_ctx(base, processed, ids[0])
+    changed = {
+        f.name for f in dataclasses.fields(CVContext) if getattr(base, f.name) != getattr(v4, f.name)
+    }
+    assert changed == {"architecture", "selectors", "encoder_roles", "model_overrides", "cfg"}
+    cfg_changed = {k for k in {*base.cfg, *v4.cfg} if base.cfg.get(k) != v4.cfg.get(k)}
+    assert cfg_changed == {"variant", "ablation", "config_sha256"}
+    assert v4.cfg["cv_provenance"] == base.cfg["cv_provenance"]  # the pre-registered provenance is inherited
+    assert (v4.training_config, v4.task, v4.dataset, v4.test_ids, v4.extraction_ids) == (
+        base.training_config, base.task, base.dataset, base.test_ids, base.extraction_ids
+    )
+
+    kwargs = {
+        "architecture": "dual_path_abmil",
+        "selectors": (selector(CNN), selector(TRANSFORMER)),
+        "encoder_roles": ("cnn", "transformer"),
+        "model_overrides": _v4_overrides((8, 8)),
+        "cfg_updates": {"variant": "V4"},
+    }
+    for bad in (
+        {"model_overrides": {**_v4_overrides((8, 8)), "in_dim": 16}},
+        {"model_overrides": {**_v4_overrides((8, 8)), "num_classes": 2}},
+        {"architecture": "mystery_net"},
+        {"cfg_updates": {"variant": "V4", "cv_provenance": {}}},
+        {"cfg_updates": {"test_ids": []}},
+        {"encoder_roles": ("cnn",)},
+        {"selectors": ()},
+    ):
+        with pytest.raises(ValueError):
+            variant_context(base, **{**kwargs, **bad})
+    unguarded = (
+        dataclasses.replace(base, test_ids=frozenset()),
+        dataclasses.replace(base, test_policy="evaluate"),
+        dataclasses.replace(base, test_policy="lock"),
+    )
+    for ctx in unguarded:
+        with pytest.raises(ValueError, match="locked"):
+            variant_context(ctx, **kwargs)
