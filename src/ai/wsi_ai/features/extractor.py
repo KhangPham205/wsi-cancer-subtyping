@@ -270,8 +270,10 @@ def extract_features_multi(
 
     One raw uint8 ``DataLoader`` feeds every encoder: each batch is copied to the device once, preprocessed
     once per distinct preprocessing fingerprint, then encoded by each encoder with its own precision and its
-    own OOM split. All caches are finalized before any is published, and any failure aborts every writer, so
-    a pass either publishes every missing cache or none. Outcomes are returned in ``encoders`` order.
+    own OOM split. All caches are finalized before any is published, and any failure before the first publish
+    aborts every writer, so a read, encode or finalize error publishes nothing. The publishes themselves are
+    successive renames, not one atomic step: an error or crash between two of them can leave a subset of the
+    caches, each individually valid and reused (cache hit) on the rerun. Outcomes are returned in ``encoders`` order.
     """
     encoders = list(encoders)
     if not encoders:

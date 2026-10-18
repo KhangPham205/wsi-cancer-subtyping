@@ -83,8 +83,9 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   every checkpoint trained on its features**. `timm` and `safetensors` are in the `[ml]` extra only,
   imported lazily inside worker processes (the API stays torch- and timm-free). Several caches of one
   extraction are produced by `extract_features_multi` (one patch read, one cache per encoder,
-  all-or-nothing publish); the API takes `encoder_ids` (legacy `encoder_id` still accepted) and
-  refuses multi-encoder prediction until Phase 9.
+  every cache is finalised before any is published; an error between publishes can leave a subset,
+  each individually valid and reused on rerun); the API takes `encoder_ids` (legacy `encoder_id` still
+  accepted) and refuses multi-encoder prediction until Phase 9.
 - **Models:** only from the trusted registry (`WSI_MODELS_DIR`), `weights_only` loading,
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
