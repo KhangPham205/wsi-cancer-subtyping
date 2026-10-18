@@ -619,6 +619,11 @@ def test_no_legacy_cvconfig_fields_or_second_runner():
     forbidden = [m for m in imports if m.split(".")[0] in {"train_mil", "run_cv", "torch"} or ".train_mil" in m]
     assert forbidden == [], f"run_ablation.py must reuse cv_common and the shared runner, found {forbidden}"
     assert "cv_common" in imports and "wsi_ai.training.runner.unit_seed" in imports
+    # stats_compare.py only aggregates (R-36): no trainer, no second statistics implementation (scipy is wsi_ai.evaluation's)
+    stats_imports = imported_modules(REPO / "experiments" / "stats_compare.py")
+    own_stats = [m for m in stats_imports if m.split(".")[0] in {"train_mil", "run_cv", "torch", "scipy", "sklearn"}]
+    assert own_stats == [], f"stats_compare.py must delegate to wsi_ai.evaluation, found {own_stats}"
+    assert {"wsi_ai.evaluation.stats", "wsi_ai.evaluation.wording", "wsi_ai.evaluation.cv_analysis"} <= stats_imports
 
 
 # ===================================================================================== the cv stage (09-19, Task 1)
@@ -1530,3 +1535,140 @@ def test_stats_compare_pairs_on_repeat_fold_keys(an_run):
 
     for name in ("comparisons.json", "table5.json"):
         assert body(shuffled, name) == body(reference, name), name
+
+
+# ============================================================================= REPORT.md and the probes (09-20, Task 3)
+def report_text(run_dir: Path) -> str:
+    return (run_dir / "REPORT.md").read_text(encoding="utf-8")
+
+
+def test_report_synthetic_banner_and_no_paper_comparison(an_run):
+    """T-09-76: a synthetic run starts with the D-01 banner, has no paper table and no model-selection wording."""
+    text = report_text(an_run.run_dir)
+    assert text.splitlines()[0] == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+    assert text.splitlines()[0] == stats_compare.cv_analysis.SYNTHETIC_BANNER == stats_compare.SYNTHETIC_BANNER
+    lowered = text.lower()
+    assert "model-selection estimate" not in lowered
+    assert "not comparable" not in lowered and "96.85" not in text and "paper reference" not in lowered
+    assert "test accessed 0 times" in text
+    # the JSON agrees: no estimate label, the banner recorded instead
+    doc = read_json(an_run.run_dir / "stats" / "comparisons.json")
+    assert doc["estimate_label"] is None and doc["synthetic_banner"] == text.splitlines()[0]
+    # the labelled paper-style column is still outside the family and never called the primary test
+    assert "anti-conservative" in text and "not the primary test" in text
+
+
+def site_effect_fixture() -> dict:
+    block = {
+        "interpretation_code": "no_material_gap",
+        "gap": {"unit_mean": 0.012, "pooled": {"rep_0": 0.015}},
+        "site_preserved": {"unit_auroc_mean": 0.70, "unit_auroc_sd": 0.05},
+        "patient_grouped": {"unit_auroc_mean": 0.712, "unit_auroc_sd": 0.04},
+    }
+    return {
+        "schema": "site-effect/1.0",
+        "label": "descriptive sensitivity analysis; partitions differ; no paired test",
+        "split_sha256s": {"site_preserved": "a" * 64, "patient_grouped": "b" * 64},
+        "variants": {"V0": block, "V4": block},
+    }
+
+
+def test_report_trained_labels_and_sections(an_run):
+    """A TRAINED-ON-REAL manifest gets the model-selection label and every D-34 section, from the JSON only."""
+    run_dir = stats_copy(an_run, "trained_report_copy")
+    manifest_path = run_dir / "run_manifest.json"
+    manifest = read_json(manifest_path)
+    manifest["honesty_level"] = "TRAINED-ON-REAL"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (run_dir / "sensitivity").mkdir()
+    (run_dir / "sensitivity" / "site_effect.json").write_text(json.dumps(site_effect_fixture()), encoding="utf-8")
+    code, _, err = run_stats(run_dir, "--render-report")
+    assert code == 0, err
+    text = report_text(run_dir)
+    doc, table5 = read_json(run_dir / "stats" / "comparisons.json"), read_json(run_dir / "stats" / "table5.json")
+
+    assert not text.startswith("SYNTHETIC") and "SYNTHETIC FIXTURE" not in text
+    assert "model-selection estimate" in text
+    assert "Table 5 (cross-validation)" in text and all(f"| {v} |" in text for v in VARIANT_IDS)
+    for hid in ("H1", "H2", "H3"):  # H1-H3 with the wording stored in the JSON
+        assert comparison(doc, hid)["wording"] in text
+    assert "Paper-style column (comparability only)" in text and stats_compare.stats.PAPER_STYLE_LABEL in text
+    assert "CT, 4 classes — not comparable" in text and "96.85" in text  # the paper reference, labelled
+    assert "V0 reproducibility check" in text and "flag, not a gate" in text
+    assert "## Calibration" in text and "cross-fitted" in text
+    assert "## Site-effect sensitivity" in text and site_effect_fixture()["label"] in text and "No p-value is reported" in text
+    assert "## Detectable difference" in text and doc["detectable_delta_note"] in text and "half-width" in text
+    licence_line = next(line for line in text.splitlines() if line.startswith("Variants whose encoders carry CC-BY-NC"))
+    assert licence_line.endswith("V1, V3, V4, V5.")
+    for ident in ("P1", "P2", "P3", "P4", "P5", "P6"):
+        assert f"- {ident}: " in text
+    assert text.count("- R-24: ") == 4
+    limits = text.split("## Limitations")[1]
+    assert "noisy best-epoch rule" in limits and "WR-11" in limits and "not a clinical screening population" in limits
+    assert "Held-out test accessed 0 times." in text and "test accessed 0 times" in text
+    assert "Shortcut review required" not in text  # no variant mean AUROC above 0.95
+
+    # the shortcut section appears exactly when a variant's mean CV AUROC is above the protocol trigger
+    hot = copy.deepcopy(table5)
+    hot["rows"][4]["roc_auc"]["mean"] = 0.97
+    extras = stats_compare._load_extras(
+        run_dir, VARIANT_IDS, read_json(run_dir / "run_manifest.json"),
+        stats_compare._protocol_plan(yaml.safe_load((run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))),
+    )
+    hot_text = stats_compare.render_report(doc, hot, extras)
+    assert "## Shortcut review required" in hot_text and "V4 is above 0.95" in hot_text.replace("The mean CV ROC-AUC of ", "")
+    assert "## Shortcut review required" not in stats_compare.render_report(doc, table5, extras)
+
+    # the report is generated from the JSON documents alone: it is a pure function of them
+    assert stats_compare.render_report(doc, table5, extras) == text
+
+
+def test_report_text_has_no_banned_phrases(an_run):
+    """No generated report text contains a phrase of wording.BANNED_PHRASES (T-09-74)."""
+    from wsi_ai.evaluation.wording import BANNED_PHRASES
+
+    texts = [report_text(an_run.run_dir), (an_run.run_dir / "stats" / "comparisons.json").read_text(encoding="utf-8")]
+    trained = stats_copy(an_run, "banned_phrase_copy")
+    manifest_path = trained / "run_manifest.json"
+    manifest = read_json(manifest_path)
+    manifest["honesty_level"] = "TRAINED-ON-REAL"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert run_stats(trained, "--render-report")[0] == 0
+    texts.append(report_text(trained))
+    for text in texts:
+        lowered = text.lower()
+        assert [p for p in BANNED_PHRASES if p in lowered] == []
+    # better / worse never appear for a result that is not confirmatory, Holm-significant and CI-excluding-zero
+    doc = read_json(an_run.run_dir / "stats" / "comparisons.json")
+    for c in doc["comparisons"]:
+        if c["conclusion_code"] in ("better", "worse"):
+            assert c["family"] == "confirmatory" and c["p_holm"] < doc["alpha"] and (c["ci95"][0] > 0 or c["ci95"][1] < 0)
+
+
+def test_ablation_analyze_stage_probes_only_v0_v4(an_run):
+    """D-31: the site and scanner probes exist for the protocol's baseline and deployed variants only."""
+    protocol = yaml.safe_load((an_run.run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))
+    assert (protocol["baseline_variant"], protocol["deployed_variant"]) == ("V0", "V4")
+    for variant in VARIANT_IDS:
+        directory = an_run.run_dir / "variants" / variant
+        probed = variant in ("V0", "V4")
+        assert (directory / "bias" / "site_probe.json").is_file() is probed, variant
+        assert (directory / "bias" / "scanner_probe.json").is_file() is probed, variant
+        assert (directory / "bias" / "confounder_baselines.json").is_file() and (directory / "cv" / "summary.json").is_file()
+        analysis = read_json(directory / "run_manifest.json")["analysis"]
+        assert ("probes" not in analysis) is probed, variant  # only a skip is recorded
+        assert analysis.get("probes", "ran") == ("ran" if probed else "skipped")
+    summary = json.loads(an_run.out)
+    assert {v: info["probes"] for v, info in summary["variants"].items()} == {
+        v: ("ran" if v in ("V0", "V4") else "skipped") for v in VARIANT_IDS
+    }
+    top = read_json(an_run.run_dir / "run_manifest.json")
+    assert top["analysis"]["stage"] == "analyze" and top["analysis"]["n_boot"] == 100 and top["test_ids_absent"] is True
+
+
+def test_analyze_stage_refuses_missing_resume_and_incomplete_runs(world, capsys):
+    """--stage analyze needs a completed cv run; without --resume (or with --variants) it exits 2 and creates nothing."""
+    for extra in ([], ["--resume", "no_such_run"], ["--variants", "V4"]):
+        code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "analyze", *extra], capsys)
+        assert code == 2 and not out.strip() and stderr_json(err)["error"] in ("config_invalid", "run_dir_outside_runs"), extra
+    assert not [p for p in world.tmp.iterdir() if "_ablation_" in p.name]

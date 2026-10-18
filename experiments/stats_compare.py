@@ -92,7 +92,7 @@ DEVIATIONS = (
              "stated in the H3 wording)."),
     ("R-24", "One bag per optimiser step, and paired corrected statistics instead of the paper's Welch tests."),
 )
-#: Mandatory limitations (EVALUATION §8 honest-reporting item 5, 07-REVIEW WR-11), rendered with every report.
+#: Mandatory limitations (EVALUATION §8 honest-reporting item 5, 07-REVIEW WR-11), rendered with every report; ``{j}`` is J.
 LIMITATIONS = (
     "TCGA-NSCLC is a research cohort, not a clinical screening population.",
     "Only FFPE diagnostic slides are used.",
@@ -100,14 +100,21 @@ LIMITATIONS = (
     "There is no external test set.",
     "Site and scanner effects may remain in the features; the patient-grouped sensitivity analysis is descriptive only.",
     "Attention weights are an association with the prediction, not an explanation of it.",
-    "The trainer keeps the noisy best-epoch rule on purpose (a strict improvement test with patience 5; 07-REVIEW WR-11): "
-    "on the initial loss plateau tiny fluctuations pick the best epoch, so the stopping epoch of a unit is noisy.",
-    "The learning rate was chosen on V0 repeat 0 and shared by every variant, so V0 is slightly favoured.",
+    (
+        "The trainer keeps the noisy best-epoch rule on purpose (a strict improvement test with patience 5; "
+        "07-REVIEW WR-11): on the initial loss plateau tiny fluctuations pick the best epoch, so the stopping epoch of "
+        "a unit is noisy."
+    ),
+    "The learning rate was chosen on V0 repeat 0 and shared by every variant; it was not re-tuned for V1-V5.",
     "The temperature comes from the CV fold models and is applied to a refit model as an approximation.",
-    "The 15 cross-validation units are not independent; the corrected repeated-CV t-test accounts for that only "
-    "approximately.",
-    "V1, V3, V4 and V5 use ConvNeXtV2 features (CC-BY-NC-4.0): the non-commercial restriction propagates to every "
-    "checkpoint trained on them.",
+    (
+        "The {j} cross-validation units are not independent; the corrected repeated-CV t-test accounts for that only "
+        "approximately."
+    ),
+    (
+        "V1, V3, V4 and V5 use ConvNeXtV2 features (CC-BY-NC-4.0): the non-commercial restriction propagates to every "
+        "checkpoint trained on them."
+    ),
 )
 
 
@@ -695,7 +702,8 @@ def render_report(comparisons: Mapping[str, Any], table5: Mapping[str, Any], ext
     lines += ["## Co-reported metrics (descriptive only)", ""]
     co_rows = []
     for c in items:
-        for metric, block in c["co_reported"].items():
+        for metric in CO_REPORTED:  # a fixed order: the JSON file is written with sorted keys
+            block = c["co_reported"][metric]
             delta = block.get("mean_delta")
             co_rows.append([c["id"], f"{c['a']} vs {c['b']}", metric, f"{delta:+.3f}" if _finite(delta) is not None else "undefined", _interval(block.get("ci95"))])
     lines += _table(["ID", "Comparison", "Metric", "Mean Δ", "Corrected 95 % CI"], co_rows)
@@ -774,7 +782,7 @@ def render_report(comparisons: Mapping[str, Any], table5: Mapping[str, Any], ext
         ]
 
     lines += ["## Limitations", ""]
-    lines += [f"- {text}" for text in LIMITATIONS]
+    lines += [f"- {text.format(j=comparisons['J'])}" for text in LIMITATIONS]
     if trained:
         lines += ["- CV scores are model-selection estimates; only the once-evaluated test set gives a held-out estimate."]
     lines += [""]
