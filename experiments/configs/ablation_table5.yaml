@@ -87,7 +87,7 @@ sensitivity:
   patient_grouped:
     variants: [V0, V4]                             # must equal the protocol's cv.sensitivity.variants (exit 3)
     split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_patient_v1.json
-    split_sha256: null                             # filled by 09-23 after the patient-grouped freeze, committed before preflight
+    split_sha256: 8e5c5a44071757fa54f77d2c893adf1fdf676570664ecef7dc33b65d891b7020  # patient-grouped freeze (09-23), committed before preflight
 
 reference_runs:
   v0_cv: ../runs/20261015-2325_cv_v0_1d848a6d      # the Phase 7 V0 CV run: same split, protocol-v2 recipe and lr
