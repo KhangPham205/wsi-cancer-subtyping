@@ -1,6 +1,8 @@
 """Refit V0 on the whole development set and save it as a calibrated contract 1.1 (BAS-04; D-28, D-29).
 
-Thin CLI over :func:`wsi_ai.training.runner.run_refit`: ONE Phase 5 ``run_training`` call on the frozen refit
+Thin CLI over :func:`refit_from_cv_run` (09-22), the one refit implementation that ``run_ablation.py --stage refit`` also calls
+for V1-V5 (it passes the variant's context hook and the invocation's held lease), which wraps
+:func:`wsi_ai.training.runner.run_refit`: ONE Phase 5 ``run_training`` call on the frozen refit
 split (``split.refit.train``; ``split.refit.inner_val`` is monitored and guarded, it selects nothing) inside ONE
 GPU session (lease, Ollama unload, VRAM headroom, then CUDA). The CLI builds no split of its own. It is generic
 by config, so Phase 9 reuses it for V1-V5.
@@ -57,7 +59,7 @@ import os
 import shutil
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -191,15 +193,21 @@ def _runtime_errors() -> Iterator[None]:
 RECIPE_KEYS = (
     "run_kind", "variant", "architecture", "provenance", "test_policy", "task_config", "eval_protocol",
     "training_defaults", "shared_hparams", "cohort_extractions", "cv", "features", "missing_features", "model",
-    "training",
+    "training", "dual_path",
 )
 
 
-def check_cv_run_config(cfg: Mapping[str, Any], cv_run: CompletedCVRun) -> None:
+def check_cv_run_config(
+    cfg: Mapping[str, Any], cv_run: CompletedCVRun, recipe_cfg: Mapping[str, Any] | None = None
+) -> None:
     """The refit config must equal the CV run's byte copy of its config on :data:`RECIPE_KEYS` (exit 3 naming them).
 
     The CV run directory holds ``config.yaml``, the config the CV run executed. An unreadable copy exits 2.
+    ``dual_path`` (09-22) is part of the recipe: a key that is absent on both sides (V0, the legacy configs) is equal.
+    ``recipe_cfg`` replaces ``cfg`` in the comparison: Phase 9 passes the canonical bytes of the materialised variant,
+    which leave out the run-level ``training.device`` exactly like the CV run's copy does (D-29).
     """
+    cfg = cfg if recipe_cfg is None else recipe_cfg
     try:
         recorded = yaml.safe_load((cv_run.run_dir / "config.yaml").read_bytes())
     except (OSError, yaml.YAMLError):
@@ -346,9 +354,14 @@ def _open_session(device: str, lease_cfg: tuple[str, float, str | None, float]) 
     )
 
 
-def _lease_block(summary: Mapping[str, Any], hold_s: float) -> dict[str, Any]:
+def _lease_block(summary: Mapping[str, Any], hold_s: float, *, held: bool = False) -> dict[str, Any]:
+    """The manifest's ``gpu_lease`` block; ``held`` = the caller (``run_ablation --stage refit``) owns the session."""
+    if not summary["required"]:
+        mode = "not_required"
+    else:
+        mode = "held_by_caller" if held else "per_invocation"
     return {
-        "mode": "per_invocation" if summary["required"] else "not_required",
+        "mode": mode,
         "lease_mode": summary["mode"],
         "wait_s": summary["waited_s"],
         "hold_s": round(hold_s, 3),
@@ -367,11 +380,11 @@ def _lock_block(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str
     }
 
 
-def _choose_run_dir(args: argparse.Namespace, inputs: CVInputs) -> tuple[Path, str]:
-    """``(run dir, run id)``: an explicit ``--run-dir`` must lie inside the runs dir (exit 2), an existing one exits 3."""
-    run_id = make_run_id(REFIT_MANIFEST_KIND, inputs.config_sha256)
-    if args.run_dir is not None:
-        run_dir = assert_run_dir_allowed(cv_common.resolve_arg_path(args.run_dir))
+def _choose_run_dir(run_dir: Path | None, run_id: str | None, inputs: CVInputs) -> tuple[Path, str]:
+    """``(run dir, run id)``: an explicit run dir must lie inside the runs dir (exit 2), an existing one exits 3."""
+    run_id = run_id or make_run_id(REFIT_MANIFEST_KIND, inputs.config_sha256)
+    if run_dir is not None:
+        run_dir = assert_run_dir_allowed(cv_common.resolve_arg_path(run_dir))
     else:
         run_dir = resolve_run_dir(run_id, must_exist=False)
     if run_dir.exists():
@@ -396,19 +409,65 @@ def _remove_created(run_dir: Path) -> None:
         shutil.rmtree(target, ignore_errors=True)
 
 
-def _run(args: argparse.Namespace) -> int:
-    cfg_path = cv_common.resolve_arg_path(args.config)
-    cfg = cv_common.load_cv_config(cfg_path)
-    lease_mode, lease_wait_s, ollama_host, min_free_gib = cv_common.lease_settings(args, cfg)
+def epochs_from_cv_run(cv_run: CompletedCVRun, rule: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """``(E, epochs_source)`` of the pre-registered refit rule: E = the lower median of THIS CV run's best epochs.
+
+    Shared by the refit and by ``run_ablation --stage refit --dry-run`` (the E preview), so the preview can never
+    differ from what the refit trains. A degenerate list raises ``RefitRuleError`` (a ``ValueError``).
+    """
+    best_epochs = cv_common.cv_best_epochs(cv_run)  # this variant's own CV units (GAP-1)
+    epochs = refit_epochs(best_epochs)  # the lower median
+    return epochs, {
+        "cv_run_id": cv_run.run_id,
+        "n_units": len(best_epochs),
+        "statistic": "lower_median",
+        "best_epochs_sorted": sorted(best_epochs),
+    }
+
+
+def refit_from_cv_run(
+    cfg: Mapping[str, Any],
+    cfg_path: Path | str,
+    cv_run_dir: Path,
+    *,
+    model_id: str | None,
+    model_version: str | None,
+    lease_cfg: tuple[str, float, str | None, float],
+    run_dir: Path | None = None,
+    run_id: str | None = None,
+    cfg_bytes: bytes | None = None,
+    context_hook: Callable[[Any], Any] | None = None,
+    held_lease: Any = None,
+    session_held: bool = False,
+    log: Callable[[str], None] = _log,
+) -> dict[str, Any]:
+    """The refit core (Phase 7 D-28/D-29, protocol v3): refit the variant of ``cv_run_dir`` and return the printed summary.
+
+    One implementation for the ``refit_model.py`` CLI and for ``run_ablation.py --stage refit`` (09-22, Open Question 1
+    option a). ``cfg`` is the config (a loaded CV config, or a materialised ablation variant) and ``cfg_path`` the file
+    its references resolve against; ``cfg_bytes`` replaces the bytes read from it (the sha and the run directory's
+    ``config.yaml``) and is also what the recipe check compares against the CV run's copy. ``context_hook(ctx)`` is applied
+    right after the context is built (and its ``model_version`` set): Phase 9 turns it into the variant's context with
+    ``runner.variant_context`` (dual-path overrides and the ``ablation`` provenance). ``held_lease`` / ``session_held``:
+    the caller already holds the invocation's GPU session (``held_lease`` is its lease, ``None`` when none is required),
+    so no second one is opened (one lease per invocation, D-29); the default opens the ONE session of this refit.
+    ``run_dir`` / ``run_id`` default to ``<runs>/<stamp>_refit_v0_<config sha8>``. ``model_version`` falls back to
+    ``cfg["model_version"]``, then 1.0.0. Raises :class:`CliError` with the D-05 exit codes of the module docstring; it prints
+    nothing to stdout.
+    """
+    cfg_path = Path(cfg_path)
+    held = held_lease is not None or session_held
+    lease_mode, lease_wait_s, ollama_host, min_free_gib = lease_cfg
     try:
         validate_lease_mode(lease_mode, str(cfg["training"].get("device", "auto")))
     except GpuLeaseConfigError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
 
-    cv_dir = cv_common.resolve_run_ref(args.cv_run)  # a run id or a path inside the runs dir, else exit 2
-    cv_run = cv_common.load_completed_cv_run(cv_dir)
-    check_cv_run_config(cfg, cv_run)  # WR-05: the refit recipe is the CV run's recipe (exit 3)
-    inputs = cv_common.load_cv_inputs(cfg, cfg_path)
+    cv_run = cv_common.load_completed_cv_run(cv_run_dir)
+    check_cv_run_config(
+        cfg, cv_run, None if cfg_bytes is None else yaml.safe_load(cfg_bytes)
+    )  # WR-05: the refit recipe is the CV run's recipe (exit 3)
+    inputs = cv_common.load_cv_inputs(cfg, cfg_path, cfg_bytes=cfg_bytes)
     facts = cv_common.check_preregistration("refit", inputs, cfg, cfg_path)  # D-12: chain, shas, git-clean (real)
     rule = facts["refit_rule"]
     if rule is None:
@@ -417,15 +476,8 @@ def _run(args: argparse.Namespace) -> int:
             "A refit needs protocol v3 (the pre-registered refit rule, ADR-38); "
             "record it with run_cv.py --record-refit-rule and commit it first.",
         )
-    best_epochs = cv_common.cv_best_epochs(cv_run)  # this variant's own CV units (GAP-1)
     with _runtime_errors():
-        epochs = refit_epochs(best_epochs)  # the lower median; RefitRuleError is a ValueError -> exit 2
-    epochs_source = {
-        "cv_run_id": cv_run.run_id,
-        "n_units": len(best_epochs),
-        "statistic": "lower_median",
-        "best_epochs_sorted": sorted(best_epochs),
-    }
+        epochs, epochs_source = epochs_from_cv_run(cv_run, rule)  # RefitRuleError is a ValueError -> exit 2
     refit_rule_record = {
         "protocol_version": facts["protocol_version"], **rule, "epochs": epochs, "epochs_source": epochs_source,
     }
@@ -434,19 +486,21 @@ def _run(args: argparse.Namespace) -> int:
             EXIT_CONFIG,
             "The CV run's pooled temperature is at its fitting bound; the pre-registered calibration cannot be applied.",
         )
-    run_dir, run_id = _choose_run_dir(args, inputs)
+    run_dir, run_id = _choose_run_dir(run_dir, run_id, inputs)
     lr = cv_common.protocol_learning_rate(inputs)
     pilot_run_id = check_cv_run_matches(inputs, cv_run, lr)
     calibration = build_calibration_block(cv_run.temperature, cv_run.run_id)
     training_cv = build_training_cv_block(inputs, cv_run, lr, pilot_run_id)
 
-    model_id = args.model_id or cfg.get("refit_model_id")
+    model_id = model_id or cfg.get("refit_model_id")
     if not isinstance(model_id, str) or not model_id:
         raise CliError(EXIT_CONFIG, "No model id: pass --model-id or set refit_model_id in the config.")
     lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
     ctx = cv_common.build_cv_context(inputs, cfg, learning_rate=lr)
-    model_version = args.model_version or cfg.get("model_version") or DEFAULT_MODEL_VERSION
+    model_version = model_version or cfg.get("model_version") or DEFAULT_MODEL_VERSION
     ctx = dataclasses.replace(ctx, model_version=str(model_version))
+    if context_hook is not None:
+        ctx = context_hook(ctx)  # 09 D-25: the variant's own architecture, selectors, overrides and ablation block
     with _runtime_errors():
         _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
 
@@ -454,20 +508,28 @@ def _run(args: argparse.Namespace) -> int:
     started = time.monotonic()
     created = False
     try:
-        with _runtime_errors(), _open_session(
-            ctx.training_config.device, (lease_mode, lease_wait_s, ollama_host, min_free_gib)
-        ) as session:
+        session_cm = (
+            contextlib.nullcontext(None) if held
+            else _open_session(ctx.training_config.device, (lease_mode, lease_wait_s, ollama_host, min_free_gib))
+        )
+        with _runtime_errors(), session_cm as session:
             run_dir.parent.mkdir(parents=True, exist_ok=True)
             run_dir.mkdir(exist_ok=False)
             created = True
             (run_dir / "config.yaml").write_bytes(inputs.cfg_bytes)
-            refit_ctx = dataclasses.replace(ctx, lease=session.lease)
+            refit_ctx = dataclasses.replace(ctx, lease=held_lease if held else session.lease)
             output = run_refit(
                 refit_ctx, inputs.split, model_id=model_id, learning_rate=lr, seed=seed,
-                calibration=calibration, out_dir=run_dir, training_cv=training_cv, log=_log,
+                calibration=calibration, out_dir=run_dir, training_cv=training_cv, log=log,
                 refit_rule=rule, refit_epochs=epochs, epochs_source=epochs_source,
             )
-            lease_summary = session.summary()
+            if session is not None:
+                lease_summary = session.summary()
+            else:  # the caller's session: only the lease is known here
+                lease_summary = {
+                    "required": held_lease is not None, "mode": lease_mode,
+                    "waited_s": float(getattr(held_lease, "waited_s", 0.0) or 0.0), "unload": None, "headroom": None,
+                }
             hold_s = time.monotonic() - started
         if cv_common.sha256_file(inputs.split_path) != inputs.split_sha256:
             raise CliError(EXIT_INTEGRITY, "The frozen split file changed during the run.")
@@ -543,7 +605,7 @@ def _run(args: argparse.Namespace) -> int:
             }],
             encoders=list(contract.encoders or []),
             seeds={"refit": seed},
-            gpu_lease=_lease_block(lease_summary, hold_s),
+            gpu_lease=_lease_block(lease_summary, hold_s, held=held),
             test_access={
                 "status": "locked",
                 "test_access_count": int(lock_after["access_count"]),
@@ -601,7 +663,7 @@ def _run(args: argparse.Namespace) -> int:
             _remove_created(run_dir)
         raise
 
-    print(json.dumps({
+    return {
         "run_id": run_id,
         "run_dir": relative_to_repo(run_dir),
         "honesty_level": inputs.honesty_level,
@@ -618,7 +680,24 @@ def _run(args: argparse.Namespace) -> int:
         "kept_epoch": output.best_epoch,
         "test_ids_absent": True,
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
-    }, indent=2))
+    }
+
+
+def _run(args: argparse.Namespace) -> int:
+    """The CLI: parse the config and the lease, resolve the CV run, call :func:`refit_from_cv_run`, print its summary."""
+    cfg_path = cv_common.resolve_arg_path(args.config)
+    cfg = cv_common.load_cv_config(cfg_path)
+    lease_cfg = cv_common.lease_settings(args, cfg)
+    try:
+        validate_lease_mode(lease_cfg[0], str(cfg["training"].get("device", "auto")))
+    except GpuLeaseConfigError as exc:
+        raise CliError(EXIT_CONFIG, str(exc)) from None
+    cv_dir = cv_common.resolve_run_ref(args.cv_run)  # a run id or a path inside the runs dir, else exit 2
+    summary = refit_from_cv_run(
+        cfg, cfg_path, cv_dir, model_id=args.model_id, model_version=args.model_version, lease_cfg=lease_cfg,
+        run_dir=args.run_dir, run_id=None, log=_log,
+    )
+    print(json.dumps(summary, indent=2))
     return EXIT_OK
 
 

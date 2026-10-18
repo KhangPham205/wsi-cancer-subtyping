@@ -3,8 +3,9 @@
 This module holds the config loader, the per-variant materialisation onto the Phase 7 loaders, the D-02 preflight
 checklist with the shared exit and reason codes, the dry-run unit plan and (09-19) the ``--stage cv`` unit loop, the
 ``--estimate`` budget measurement and ``--resume``, (09-20) the ``--stage analyze`` per-variant analysis and (09-21) the
-``--stage sensitivity`` patient-grouped FUS-05 stage. Every real stage runs the preflight first; the remaining stages
-(``refit``, ``freeze``, ``all``) are added by plan 09-22 and exit 2 until then.
+``--stage sensitivity`` patient-grouped FUS-05 stage, and (09-22) the ``--stage refit`` stage of FUS-04.
+Every real stage runs the preflight first; ``--stage all`` is a preflight-only stage (run the stages one at a time: the
+registrations between refit and freeze are the user's).
 The preflight and the dry-run never train, open CUDA or read a held-out slide; ``--estimate`` and ``--stage cv`` train
 through the one shared runner (:func:`wsi_ai.training.runner.run_cv_unit`, never a second loop) and read dev slides only.
 
@@ -71,6 +72,16 @@ the pooled-OOF AUROC per repeat with patient-cluster bootstrap CIs, the gap pati
 interpretation code. The two partitions differ, so it is a descriptive comparison: no paired test, no p-value. The stage
 then re-renders ``REPORT.md`` through ``stats_compare``, which adds the sensitivity section from that JSON alone. The run
 manifest keeps its cv-stage record; the stage adds a ``sensitivity`` block (status, units, lease, lock, analysis).
+
+``--stage refit --resume <RUN>`` (D-35, 09-22; FUS-04) refits V1-V5 (never V0: R-29, ADR-36) under the pre-registered
+protocol-v3 rule through :func:`refit_model.refit_from_cv_run`, the one refit implementation of the Phase 7 CLI: E is the lower
+median of THAT variant's CV best epochs, the learning rate is the shared one, there is no early stopping, the weights are the
+final ones and the temperature is ``variants/<V>/calibration/temperature.json``. Each variant runs with its own variant context
+(``runner.variant_context``: branches, dual-path overrides, ``training.ablation`` provenance) into ``refit/<V>/`` inside ONE GPU
+session of the invocation (the held lease is handed to every refit). A refused chance-level guard exits 9 ``refit_uninformative``:
+that run directory stays as evidence and the stage STOPS before the next variant (a designed stop: nothing is retried, relaxed or
+re-tuned; a rule change needs protocol v4 and a DECISIONS entry). ``--dry-run`` prints E, the sorted best epochs and the guard
+thresholds per variant and takes no lease. ``--stage refit`` needs INFERENCE_PIPELINE_VERSION 1.1.0.
 """
 
 from __future__ import annotations
@@ -94,6 +105,7 @@ from typing import Any
 
 import analyze_cv
 import cv_common
+import refit_model
 import stats_compare
 import yaml
 from cv_common import (
@@ -181,6 +193,9 @@ VARIANT_KEYS = frozenset({"source", "table_row", "architecture", "branches", "fu
 SENSITIVITY_VARIANTS_KEY = "variants"
 SCHEMES = ("primary", "sensitivity")
 SCHEME_DIRS = {"primary": "variants", "sensitivity": "sensitivity"}  # run-directory child holding each scheme's variants
+REFIT_DIR = "refit"  # run-directory child holding refit/<V> and the frozen set
+REFIT_MODEL_VERSION = "1.0.0"  # every ablation member is registered as v1.0.0 (D-26 ids end in _v1)
+REFIT_PREVIEW_SCHEMA = "ablation-refit-preview/1.0"
 SITE_EFFECT_SCHEMA = "site-effect/1.0"
 SITE_EFFECT_FILE = "site_effect.json"  # below sensitivity/
 SITE_EFFECT_LABEL = "descriptive sensitivity analysis; partitions differ; no paired test"
@@ -2093,6 +2108,204 @@ def run_sensitivity_stage(abl_cfg: dict[str, Any], cfg_path: Path | str, args: a
     return EXIT_OK
 
 
+# --------------------------------------------------------------------------- --stage refit (D-35, protocol v3; FUS-04)
+def _refit_selection(text: str | None, abl_cfg: dict[str, Any]) -> list[str]:
+    """The variants a refit stage covers: ``--variants`` or every enabled variant but V0; V0 is never refit (R-29, ADR-36)."""
+    wanted = [part.strip() for part in (text or "").split(",") if part.strip()]
+    if "V0" in wanted:
+        raise _fail(
+            EXIT_CONFIG, "config_invalid",
+            "V0 is never refit (R-29): the registered Phase 7 model is the V0 of the frozen set; --variants must name V1-V5.",
+        )
+    return _select_variants(text, [v for v in enabled_variants(abl_cfg) if v != "V0"])
+
+
+def _refit_set(abl_cfg: dict[str, Any]) -> list[str]:
+    """The variants a complete refit set holds: every enabled variant but V0."""
+    return [v for v in enabled_variants(abl_cfg) if v != "V0"]
+
+
+def _refit_context_hook(vr: _VariantRun) -> Any:
+    """The ``context_hook`` of ``refit_from_cv_run``: ``runner.variant_context`` with this variant's own architecture,
+    selectors, dual-path overrides and ``ablation`` provenance (the very context its CV units trained with, D-25)."""
+    updates = {key: vr.ctx.cfg[key] for key in ("variant", "config_sha256", "ablation")}
+
+    def hook(ctx: Any) -> Any:
+        return variant_context(
+            ctx, architecture=vr.ctx.architecture, selectors=vr.ctx.selectors, encoder_roles=vr.ctx.encoder_roles,
+            model_overrides=vr.ctx.model_overrides, cfg_updates=updates,
+        )
+
+    return hook
+
+
+def _refit_completed(refit_dir: Path) -> dict[str, Any] | None:
+    """The manifest of a refit run that completed (guard passed, scan clean), else ``None``."""
+    if not (refit_dir / "run_manifest.json").is_file():
+        return None
+    try:
+        manifest = load_run_manifest(refit_dir)
+    except RunManifestError:
+        return None
+    done = manifest.get("kind") == refit_model.REFIT_MANIFEST_KIND and manifest.get("status") == "completed"
+    return manifest if done else None
+
+
+def _refit_member(manifest: dict[str, Any]) -> dict[str, Any]:
+    """The manifest's one refit model plus the pre-registered epoch count, as recorded in the ablation manifest."""
+    models = [m for m in manifest.get("models") or [] if isinstance(m, dict) and m.get("role") == "refit"]
+    rule = manifest.get("refit_rule") if isinstance(manifest.get("refit_rule"), dict) else {}
+    return {
+        "model_id": models[0].get("model_id") if models else None,
+        "weights_sha256": models[0].get("weights_sha256") if models else None,
+        "epochs": rule.get("epochs"),
+    }
+
+
+def _refit_preview(
+    variants: dict[str, _VariantRun], run_dir: Path, cfg_path: Path
+) -> dict[str, Any]:
+    """``{variant: {E, best_epochs_sorted, n_units, statistic, guard}}`` from the CV runs and the protocol; no lease,
+    no CUDA, nothing written (Open Question 2, Pitfall 7): the E and the guard are visible before the GPU is taken."""
+    preview: dict[str, Any] = {}
+    for variant, vr in variants.items():
+        cv_run = cv_common.load_completed_cv_run(vr.directory(run_dir))
+        facts = cv_common.check_preregistration("refit", vr.inputs, vr.cfg, cfg_path)
+        if facts["refit_rule"] is None:
+            raise _fail(EXIT_CONFIG, "config_invalid", "A refit needs protocol v3 (the pre-registered refit rule, ADR-38).")
+        try:
+            epochs, source = refit_model.epochs_from_cv_run(cv_run, facts["refit_rule"])
+        except ValueError as exc:
+            raise _fail(EXIT_CONFIG, "config_invalid", str(exc)) from None
+        preview[variant] = {
+            "E": epochs, "best_epochs_sorted": source["best_epochs_sorted"], "n_units": source["n_units"],
+            "statistic": source["statistic"], "guard": facts["refit_rule"]["guard"],
+            "model_id": vr.cfg["refit_model_id"],
+        }
+    return preview
+
+
+def run_refit_stage(
+    abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.Namespace, run_dir: Path, *, preview: bool = False
+) -> int:
+    """FUS-04: refit V1-V5 under the pre-registered protocol-v3 rule through the ONE refit implementation (D-35).
+
+    Needs ``--resume <RUN>`` of an analysed ``--stage cv`` run. Each variant goes through
+    :func:`refit_model.refit_from_cv_run` with its own variant context (the shared runner, so the dual-path overrides and
+    ``training.ablation`` provenance are exactly those of its CV units), the cv directory ``variants/<V>``, the D-26 model id
+    and the run directory ``refit/<V>``, all inside ONE GPU session of the invocation. E is the lower median of THAT
+    variant's CV best epochs, the learning rate is the shared one, there is no early stopping, the weights are the final
+    ones and the temperature is ``variants/<V>/calibration/temperature.json``. V0 is never refit (``--variants V0`` exits 2).
+
+    A refused guard exits 9 ``refit_uninformative``: that run directory stays as evidence and the stage STOPS before the next
+    variant (a designed stop; nothing is retried, relaxed or re-tuned, a rule change needs protocol v4). A variant whose
+    refit completed earlier is not refit again. ``preview=True`` (``--dry-run``) prints E, the sorted best epochs and the
+    guard thresholds per variant and takes no lease.
+    """
+    cfg_path = Path(cfg_path).resolve()
+    selected = _refit_selection(args.variants, abl_cfg)
+    prior = _load_prior_manifest(run_dir)
+    if prior is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "--resume: the run has no run_manifest.json; run --stage cv first.")
+    overrides = _read_overrides(prior)
+    device = args.device or overrides.get("device") or "cpu"
+    _, pf = _run_preflight(abl_cfg, cfg_path, stage="refit", device=device)  # (i): INFERENCE_PIPELINE_VERSION 1.1.0
+    inputs = pf.inputs
+    lease_cfg = cv_common.lease_settings(args, abl_cfg)
+    _validate_lease(lease_cfg, device)
+    _check_resume_copies(run_dir, cfg_path.read_bytes(), inputs.protocol_bytes)
+    if prior.get("status") != "completed":
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run",
+            f"The ablation run is not complete (manifest status {prior.get('status')!r}); finish --stage cv first.",
+        )
+    for variant in selected:
+        directory = run_dir / SCHEME_DIRS["primary"] / variant
+        if not (directory / "cv" / "summary.json").is_file() or not (directory / "calibration" / "temperature.json").is_file():
+            raise _fail(
+                EXIT_CONFIG, "incomplete_run",
+                f"variants/{variant} is not analysed; run --stage analyze before --stage refit.",
+            )
+    lr = cv_common.protocol_learning_rate(inputs)
+    with cv_common.runtime_errors():
+        base, vruns = _build_variants(
+            abl_cfg, cfg_path, pf, device=device, variants=selected, run_dir=run_dir, run_id=run_dir.name, lr=lr
+        )
+    if preview:
+        shown = _refit_preview(vruns, run_dir, cfg_path)
+        print(json.dumps({
+            "schema": REFIT_PREVIEW_SCHEMA, "stage": "refit", "dry_run": True, "honesty_level": inputs.honesty_level,
+            "rule": "protocol v3: E = lower median of the variant's CV best epochs, constant lr, no early stopping, final weights",
+            "variants": shown,
+        }, indent=2))
+        return EXIT_OK
+    for vr in vruns.values():
+        _check_pins(vr)  # exit 6 before the lease and before any refit directory exists
+    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
+
+    known = dict((prior.get("refit") or {}).get("variants") or {})
+    results: dict[str, Any] = dict(known)
+    started = time.monotonic()
+    refit_root = run_dir / REFIT_DIR
+    try:
+        with cv_common.runtime_errors(), _open_session(base, lease_cfg, "ablation_refit") as session:
+            for variant in selected:
+                vr = vruns[variant]
+                refit_dir = refit_root / variant
+                earlier = _refit_completed(refit_dir)
+                if earlier is not None:
+                    results[variant] = {"status": "resumed", "run": f"{REFIT_DIR}/{variant}", **_refit_member(earlier)}
+                    continue
+                summary = refit_model.refit_from_cv_run(
+                    vr.cfg, cfg_path, vr.directory(run_dir), model_id=vr.cfg["refit_model_id"],
+                    model_version=REFIT_MODEL_VERSION, lease_cfg=lease_cfg, run_dir=refit_dir,
+                    run_id=f"{run_dir.name}__refit_{variant}", cfg_bytes=variant_bytes(vr.cfg),
+                    context_hook=_refit_context_hook(vr), held_lease=session.lease, session_held=True, log=_unit_log,
+                )
+                results[variant] = {
+                    "status": "completed", "run": f"{REFIT_DIR}/{variant}", "model_id": summary["model_id"],
+                    "weights_sha256": summary["weights_sha256"], "epochs": summary["refit_epochs"],
+                }
+                if session.lease is not None:
+                    session.lease.update_holder(progress={"done": len(results), "total": len(selected)})
+            lease_summary = session.summary()
+            hold_s = time.monotonic() - started
+    except CliError as exc:  # a designed stop (exit 9) or a failure: record where the stage stopped, then propagate
+        payload = exc.payload if isinstance(exc.payload, dict) else {}
+        stopped_at = next((v for v in selected if v not in results), None)
+        update_run_manifest(run_dir, refit={
+            "status": "stopped", "stopped_at": stopped_at, "exit_code": exc.code, "reason": payload.get("error"),
+            "variants": results,
+        })
+        raise
+
+    block = {
+        "status": "completed" if all(v in results for v in _refit_set(abl_cfg)) else "partial",
+        "variants": results,
+        "lease": _lease_extra(cv_common.lease_block(lease_summary, hold_s)),
+        "model_version": REFIT_MODEL_VERSION,
+    }
+    update_run_manifest(run_dir, refit=block)
+    lock_after = cv_common.read_lock(inputs)
+    changed = cv_common.lock_changed(lock_before, lock_after)
+    cv_common.final_scan(run_dir, inputs)  # test ids / identifiers anywhere in the run directory -> exit 4
+    if changed:
+        cv_common.raise_lock_changed()
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "honesty_level": inputs.honesty_level,
+        "stage": "refit",
+        "device": device,
+        "variants": {v: results[v] for v in selected},
+        "status": block["status"],
+        "test_ids_absent": True,
+        "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
+    }, indent=2))
+    return EXIT_OK
+
+
+
 # --------------------------------------------------------------------------- --estimate (D-29, D-40)
 def _unit_counts(abl_cfg: dict[str, Any], pf: SimpleNamespace) -> dict[str, Any]:
     """The units of the whole ablation as planned: CV units of every variant, sensitivity units, one refit per
@@ -2300,7 +2513,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--stage", choices=STAGES, default=None,
-        help="stage to run or to preflight (cv, analyze, sensitivity: this build; refit, freeze, all: plan 09-22)",
+        help="stage to run or to preflight (cv, analyze, sensitivity, refit; freeze: plan 09-22 task 2; all: preflight only)",
     )
     ap.add_argument("--variants", default=None, help="comma list of variants (default: every enabled variant)")
     ap.add_argument("--resume", default=None, metavar="RUN_DIR", help="a run id or a direct child path of the runs dir")
@@ -2330,6 +2543,10 @@ def _run(args: argparse.Namespace) -> int:
         checklist = preflight(abl_cfg, cfg_path, stage=args.stage, device=args.device or "cpu")
         print(json.dumps(checklist, indent=2))
         return EXIT_OK
+    if args.dry_run and args.stage == "refit":  # the E preview needs the CV runs it reads the best epochs from
+        if args.resume is None:
+            raise _fail(EXIT_CONFIG, "config_invalid", "--stage refit --dry-run needs --resume <RUN> of an analysed --stage cv run.")
+        return run_refit_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume), preview=True)
     if args.dry_run:
         print(json.dumps(_dry_run(abl_cfg, args, cfg_path), indent=2))
         return EXIT_OK
@@ -2354,8 +2571,16 @@ def _run(args: argparse.Namespace) -> int:
         if args.resume is None:
             raise _fail(EXIT_CONFIG, "config_invalid", "--stage sensitivity needs --resume <RUN> of an analysed --stage cv run.")
         return run_sensitivity_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
+    if args.stage == "refit":
+        if args.resume is None:
+            raise _fail(EXIT_CONFIG, "config_invalid", "--stage refit needs --resume <RUN> of an analysed --stage cv run.")
+        return run_refit_stage(abl_cfg, cfg_path, args, resolve_run_dir(args.resume))
     if args.stage is not None:
-        raise _fail(EXIT_CONFIG, "config_invalid", f"--stage {args.stage} is not available in this build (plan 09-22).")
+        raise _fail(
+            EXIT_CONFIG, "config_invalid",
+            f"--stage {args.stage} is not available: run the stages one at a time (cv, analyze, sensitivity, refit, and freeze "
+            "after the user-approved registrations).",
+        )
     raise _fail(EXIT_CONFIG, "config_invalid", "Choose --preflight, --dry-run, --estimate or --stage.")
 
 

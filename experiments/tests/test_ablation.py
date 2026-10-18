@@ -1,6 +1,7 @@
 """The Table-5 ablation CLI of Phase 9: config, materialisation, preflight and dry-run plan (09-18), then the cv stage,
 ``--estimate`` and ``--resume`` (09-19), ``--stage analyze`` and ``stats_compare`` (09-20) and ``--stage sensitivity`` with
-its descriptive ``site_effect.json`` (09-21).
+its descriptive ``site_effect.json`` (09-21), and ``--stage refit`` / ``--stage freeze`` with the frozen set of registered
+checkpoints (09-22).
 
 The synthetic cohort is the three-encoder sited world of ``site_cohort_fixtures.run_ablation_world``: 36 development
 patients over 6 sites (+ 2 held-out sites), three synthetic caches per slide (resnet 12-d, ConvNeXtV2 8-d, Swin 8-d) on one
@@ -584,8 +585,9 @@ def test_ablation_dry_run_plan(world, capsys):
 
 
 def test_later_stages_are_not_available_yet(world, capsys):
-    """09-22 adds refit/freeze/all; until then they exit 2 and create nothing (cv: 09-19, analyze: 09-20, sensitivity: 09-21;
-    analyze and sensitivity without --resume are refused too)."""
+    """Without --resume (and, for ``all``, always) the later stages exit 2 and create nothing (cv: 09-19, analyze: 09-20,
+    sensitivity: 09-21, refit and freeze: 09-22; ``all`` stays a preflight-only stage: the registrations sit between refit
+    and freeze and are the user's)."""
     for args in (
         ["--stage", "analyze"], ["--stage", "sensitivity"], ["--stage", "refit"], ["--stage", "freeze"],
         ["--stage", "all"], ["--estimate", "--stage", "cv"], ["--estimate", "--variants", "V4"], [],
@@ -2061,3 +2063,96 @@ def test_sensitivity_diverged_unit_is_recorded_and_blocks_the_site_effect(an_run
     assert read_json(run_dir / "run_manifest.json")["status"] == "completed"  # the cv-stage record stays usable
     assert read_json(run_dir / "sensitivity" / "V4" / "run_manifest.json")["status"] == "units_failed"
     assert read_json(run_dir / "sensitivity" / "V0" / "run_manifest.json")["status"] == "completed"
+
+
+# ============================================================== --stage refit and --stage freeze (09-22)
+import refit_model  # noqa: E402
+import register_model  # noqa: E402
+from wsi_ai.evaluation.refit_rule import refit_epochs  # noqa: E402
+from wsi_ai.models.checkpoint import read_contract  # noqa: E402
+from wsi_ai.runtime.paths import models_dir  # noqa: E402
+
+REFIT_ARGS = ["--device", "cpu"]
+SET_SCHEMA = "refit-set/1.0"
+
+
+def refit_copy(analyzed_run, name: str) -> Path:
+    """A private copy of the analysed cv run (a direct child of the runs dir) a refit test may refit into."""
+    target = analyzed_run.tmp / name
+    shutil.copytree(analyzed_run.run_dir, target)
+    return target
+
+
+def refit_args(world, run_dir: Path, *extra) -> list:
+    return ["--config", world.ablation_cfg_path, "--stage", "refit", "--resume", run_dir.name, *REFIT_ARGS, *extra]
+
+
+def unbound_temperature(run_dir: Path, *variants: str, value: float = 1.25) -> None:
+    """Doctor ``variants/<V>/calibration/temperature.json`` of a COPY so the pooled T is not at its fitting bound.
+
+    The 3-epoch synthetic OOF logits carry no signal, so the real pooled fit of V0-V4 runs into its upper bound (T = e^3) and
+    the pre-registered refit refuses it (tested on its own below). A plumbing test of the refit and freeze stages needs a
+    usable T, exactly as the Phase 7 refit tests doctor ``cv/summary.json``; the refit copies this value into its contract
+    and registration re-binds the two, so everything downstream stays consistent.
+    """
+    for variant in variants:
+        path = run_dir / "variants" / variant / "calibration" / "temperature.json"
+        doc = read_json(path)
+        doc["temperature"], doc["at_bound"] = value, False
+        path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def best_epochs_of(run_dir: Path, variant: str) -> list[int]:
+    return cv_common.cv_best_epochs(cv_common.load_completed_cv_run(run_dir / "variants" / variant))
+
+
+def test_refit_stage_v4_through_shared_core(an_run, capsys):
+    """Tracer: --stage refit trains V4 through refit_model.refit_from_cv_run with its own variant context: a contract 1.1 with
+    two encoders, the calibration of variants/V4, training.ablation of V4 and E = the lower median of V4's CV best epochs."""
+    run_dir = refit_copy(an_run, "refit_tracer")
+    unbound_temperature(run_dir, "V4")
+    spy = []
+    real = refit_model.run_refit
+    import pytest as _pytest  # noqa: PLC0415  (keeps the monkeypatch local to this test)
+
+    with _pytest.MonkeyPatch.context() as mp:
+        mp.setattr(refit_model, "run_refit", lambda *a, **k: (spy.append((a, k)), real(*a, **k))[1])
+        code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
+    assert code == 0, err[-3000:]
+    summary = json.loads(out)  # stdout is ONE json object
+    assert summary["stage"] == "refit" and summary["honesty_level"] == "SYNTHETIC-TESTED" and summary["test_ids_absent"] is True
+    model_id = ABLATION_VARIANTS["V4"]["refit_model_id"]
+    assert set(summary["variants"]) == {"V4"} and summary["variants"]["V4"]["model_id"] == model_id
+    assert len(spy) == 1  # the one shared refit core ran once, through the shared runner entry point
+
+    refit_dir = run_dir / "refit" / "V4"
+    manifest = read_json(refit_dir / "run_manifest.json")
+    assert manifest["kind"] == "refit_v0" and manifest["status"] == "completed" and manifest["variant"] == "V4"
+    assert manifest["test_ids_absent"] is True and manifest["test_access_count"] == 0
+    assert manifest["run_id"] == f"{run_dir.name}__refit_V4"
+    assert manifest["gpu_lease"]["mode"] == "not_required"
+    contract = read_json(refit_dir / "checkpoint" / model_id / "checkpoint.json")
+    assert contract["architecture"] == "dual_path_abmil"
+    assert len(contract["encoders"]) == 2  # V4: ConvNeXtV2 and Swin
+    temperature = read_json(run_dir / "variants" / "V4" / "calibration" / "temperature.json")
+    assert contract["calibration"]["temperature"] == temperature["temperature"] == 1.25
+    cv_run_id = read_json(run_dir / "variants" / "V4" / "run_manifest.json")["run_id"]
+    assert contract["calibration"]["source_run_id"] == cv_run_id == manifest["cv_run_id"]
+    assert contract["training"]["cv"]["cv_run_id"] == cv_run_id
+    ablation = contract["training"]["ablation"]
+    assert ablation["variant_id"] == "V4" and ablation["ablation_run_id"] == run_dir.name
+    assert ablation["eval_protocol_sha256"] == sha(run_dir / "eval_protocol.yaml") and ablation["deployed_by_protocol"] is True
+    epochs = refit_epochs(best_epochs_of(run_dir, "V4"))
+    assert contract["training"]["refit"]["epochs"] == epochs == summary["variants"]["V4"]["epochs"]
+    assert contract["training"]["refit"]["epochs_source"]["best_epochs_sorted"] == sorted(best_epochs_of(run_dir, "V4"))
+    report = read_json(refit_dir / "report.json")
+    assert report["refit_guard"]["passed"] is True and report["stopped_early"] is False and len(report["history"]) == epochs
+
+    top = read_json(run_dir / "run_manifest.json")
+    assert top["refit"]["status"] == "partial" and top["refit"]["variants"]["V4"]["status"] == "completed"
+    assert top["status"] == "completed" and top["analysis"]["stage"] == "analyze"  # the earlier records are untouched
+
+    # a variant that completed is not refit again
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
+    assert code == 0, err[-2000:]
+    assert json.loads(out)["variants"]["V4"]["status"] == "resumed"
