@@ -696,6 +696,160 @@ def test_trained_contract_synthetic_runs_card_is_valid(tmp_path):
     assert any("SYNTHETIC-TESTED" in e for e in validate_model_card(legacy, contract=contract))
 
 
+# --------------------------------------------------------------------------- 1.1 rules: licences, deployment, counts
+def dual_card(variant: str = "V4", **overrides) -> tuple[CheckpointContract, dict]:
+    contract = dual_trained_contract(variant)
+    return contract, build_dual(contract, variant, **overrides)
+
+
+def test_dual_path_card_lists_encoders_and_license_notice():
+    contract, card = dual_card("V4")
+    assert [(e["role"], e["encoder_id"]) for e in card["encoders"]] == [("cnn", CONVNEXT), ("transformer", SWIN)]
+    for entry in card["encoders"]:
+        assert set(entry) == {
+            "role", "encoder_id", "encoder_version", "display_name", "license", "license_id",
+            "license_requires_acceptance", "category", "note",
+        }
+        assert entry["license"] and entry["note"] == "ImageNet-pretrained, not a pathology foundation model"
+    assert card["license_notice"] == LICENSE_NOTICE_NC
+    assert validate_model_card(card, contract=contract) == []
+
+    # an acceptance-gated encoder (V1) needs the notice too; V2 (Swin, MIT) is the only variant that does not
+    v1_contract, v1 = dual_card("V1")
+    assert v1["license_notice"] == LICENSE_NOTICE_NC and len(v1["encoders"]) == 1
+    v2_contract, v2 = dual_card("V2")
+    assert [e["encoder_id"] for e in v2["encoders"]] == [SWIN] and v2["encoders"][0]["license_id"] == "mit"
+    assert "license_notice" not in v2
+    assert validate_model_card(v2, contract=v2_contract) == []
+    assert validate_model_card(v1, contract=v1_contract) == []
+
+    # removing or rewording the notice of a CC-BY-NC card is refused; so is hiding the acceptance flag
+    missing = copy.deepcopy(card)
+    del missing["license_notice"]
+    assert any("license_notice" in e for e in validate_model_card(missing, contract=contract))
+    assert any("license_notice" in e for e in validate_model_card(missing))  # even without the contract
+    reworded = {**copy.deepcopy(card), "license_notice": "Free to use."}
+    assert any("license_notice" in e for e in validate_model_card(reworded, contract=contract))
+    hidden = copy.deepcopy(missing)
+    hidden["encoders"][0]["license_requires_acceptance"] = False
+    assert validate_model_card(hidden, contract=contract)  # the encoders no longer match the checkpoint contract
+    assert not model_card_module._license_notice_required(hidden["encoders"])
+
+
+def test_deployment_requires_protocol_variant():
+    contract, card = dual_card("V4", ablation=copy.deepcopy(ABLATION), deployment=copy.deepcopy(DEPLOYMENT))
+    assert validate_model_card(card, contract=contract, deployed_variant="V4") == []
+    assert validate_model_card(card, contract=contract) == []  # no protocol variant given -> only the literal is checked
+
+    no_selector = copy.deepcopy(card)
+    del no_selector["deployment"]["selected_by"]
+    assert any("deployment.selected_by" in e for e in validate_model_card(no_selector, contract=contract))
+    other_selector = copy.deepcopy(card)
+    other_selector["deployment"]["selected_by"] = "results.best_variant"
+    assert any("deployment.selected_by" in e for e in validate_model_card(other_selector, contract=contract))
+
+    assert any("deployed_variant" in e for e in validate_model_card(card, contract=contract, deployed_variant="V3"))
+    v3_contract, v3 = dual_card("V3", deployment={**copy.deepcopy(DEPLOYMENT), "variant_id": "V3"})
+    assert validate_model_card(v3, contract=v3_contract, deployed_variant="V3") == []
+    assert any("deployed_variant" in e for e in validate_model_card(v3, contract=v3_contract, deployed_variant="V4"))
+    wrong_card = copy.deepcopy(card)
+    wrong_card["deployment"]["variant_id"] = "V3"  # a card of the V4 model cannot claim V3
+    assert any("deployment.variant_id" in e for e in validate_model_card(wrong_card, contract=contract))
+    bad_status = copy.deepcopy(card)
+    bad_status["deployment"]["status"] = "champion"
+    assert any("deployment.status" in e for e in validate_model_card(bad_status, contract=contract))
+    bad_sha = copy.deepcopy(card)
+    bad_sha["deployment"]["eval_protocol_sha256"] = "abc"
+    assert any("eval_protocol_sha256" in e for e in validate_model_card(bad_sha, contract=contract))
+
+    member = {"status": "ablation_member", "variant_id": "V4", "eval_protocol_sha256": EVAL_PROTOCOL_SHA}
+    member_contract, member_card = dual_card("V4", ablation=copy.deepcopy(ABLATION), deployment=member)
+    assert validate_model_card(member_card, contract=member_contract, deployed_variant="V3") == []  # not deployed
+    no_run = copy.deepcopy(member_card)
+    del no_run["ablation"]["run_id"]
+    assert any("ablation.run_id" in e for e in validate_model_card(no_run, contract=member_contract))
+    no_ablation = copy.deepcopy(member_card)
+    no_ablation["ablation"] = None
+    assert any("ablation.run_id" in e for e in validate_model_card(no_ablation, contract=member_contract))
+    no_variant = copy.deepcopy(member_card)
+    del no_variant["deployment"]["variant_id"]
+    assert any("deployment.variant_id" in e for e in validate_model_card(no_variant, contract=member_contract))
+    with pytest.raises(ValueError, match="deployment.selected_by"):
+        dual_card("V4", deployment={k: v for k, v in DEPLOYMENT.items() if k != "selected_by"})
+    with pytest.raises(ValueError, match="ablation.run_id"):
+        dual_card("V4", deployment=member)  # a member of the ablation needs the ablation block that names its run
+
+
+def test_single_branch_card_needs_one_encoder():
+    v1_contract, v1 = dual_card("V1")
+    for encoders in ([], v1["encoders"] * 2):
+        broken = copy.deepcopy(v1)
+        broken["encoders"] = copy.deepcopy(encoders)
+        assert any("encoder entries" in e for e in validate_model_card(broken, contract=v1_contract)), encoders
+        assert any("encoder entries" in e for e in validate_model_card(broken)), encoders  # variant V1 alone decides
+    v3_contract, v3 = dual_card("V3")
+    short = copy.deepcopy(v3)
+    short["encoders"] = short["encoders"][:1]
+    assert any("encoder entries" in e for e in validate_model_card(short, contract=v3_contract))
+    assert any("encoder entries" in e for e in validate_model_card(short))
+    assert validate_model_card(v3, contract=v3_contract) == [] and validate_model_card(v3) == []
+    v2_contract, v2 = dual_card("V2")
+    doubled = copy.deepcopy(v2)
+    doubled["encoders"] = doubled["encoders"] * 2
+    assert any("encoder entries" in e for e in validate_model_card(doubled, contract=v2_contract))
+
+
+def test_card_weights_sha_full_64_hex():
+    contract, card = dual_card("V4")
+    assert len(card["model"]["weights_sha256"]) == 64
+    prefix_only = copy.deepcopy(card)
+    prefix_only["model"]["weights_sha256"] = card["model"]["weights_sha256_prefix"]
+    errors = validate_model_card(prefix_only, contract=contract)
+    assert any("model.weights_sha256 must be a 64-character" in e for e in errors), errors
+    assert any("model.weights_sha256 must be a 64-character" in e for e in validate_model_card(prefix_only))
+    upper = copy.deepcopy(card)
+    upper["model"]["weights_sha256"] = card["model"]["weights_sha256"].upper()
+    assert validate_model_card(upper, contract=contract)
+
+
+def test_card_1_0_still_valid(tmp_path):
+    contract, card = build_trained()  # a Phase 7 V0-shaped card: no ablation, deployment or notice
+    assert card["schema"] == "model-card/1.0"
+    assert not {"ablation", "deployment", "license_notice"} & set(card)
+    assert "license_id" not in card["encoders"][0] and "fusion" not in card["model"]
+    assert validate_model_card(card, contract=contract) == []
+    assert load_model_card(write_model_dir(tmp_path / "v0", contract, card)) == card
+    # a 1.0 card of a dual-path checkpoint is refused: its licences and encoder count would go unchecked
+    dual_contract, dual = dual_card("V4")
+    old = copy.deepcopy(dual)
+    old["schema"] = "model-card/1.0"
+    assert any("model-card/1.1" in e for e in validate_model_card(old, contract=dual_contract))
+    # a single-encoder ABMIL given an ablation block gets the 1.1 schema and still validates
+    _, with_block = build_trained(ablation=copy.deepcopy(ABLATION))
+    assert with_block["schema"] == "model-card/1.1" and with_block["encoders"][0]["license_id"] == "bsd-3-clause"
+    assert "license_notice" not in with_block
+    assert validate_model_card(with_block, contract=contract) == []
+
+
+def test_card_note_helpers():
+    contract, card = dual_card("V4")  # refit weights final_epoch, epochs 39
+    refit_note = model_card_module.card_refit_note(card)
+    assert refit_note is not None and refit_note.startswith(model_card_module.REFIT_LIMITATION_PREFIX)
+    assert "fixed 39 epochs" in refit_note and refit_note in card["limitations"]
+    assert model_card_module.card_calibration_note(card) == card["calibration"]["qualification"]
+    assert "Temperature scaling" in model_card_module.card_calibration_note(card)
+    # a best-epoch refit has no refit sentence; the calibration sentence stays
+    _, plain = build_trained()
+    assert model_card_module.card_refit_note(plain) is None
+    assert model_card_module.card_calibration_note(plain)
+    # the synthetic fixture card carries neither
+    synthetic = build_synthetic_card(synthetic_contract(), contract_sha256=CONTRACT_SHA)
+    assert model_card_module.card_refit_note(synthetic) is None
+    assert model_card_module.card_calibration_note(synthetic) is None
+    assert model_card_module.card_refit_note({}) is None and model_card_module.card_calibration_note({}) is None
+    assert model_card_module.card_refit_note({"limitations": "not a list"}) is None
+
+
 # --------------------------------------------------------------------------- privacy
 @pytest.mark.parametrize(
     "leak",
