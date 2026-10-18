@@ -1009,3 +1009,147 @@ def test_register_nested_cv_run_with_ablation_and_deployed(tmp_path, capsys):
     assert validate_model_card(
         card, contract=read_contract(registered), deployed_variant=VARIANT
     ) == []
+
+
+# --------------------------------------------------------------------------- deployment by pre-registration (09-17 Task 2)
+def _ablation_args(world, run_dir, trained, abl_dir, registry, *extra):
+    return (
+        "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir, "--refit-run", run_dir,
+        "--ablation-run", abl_dir, "--allow-synthetic", *extra,
+    )
+
+
+def test_register_deployed_requires_protocol_variant(tmp_path, capsys):
+    """T-09-58 / D-38: --deployed needs variant == the frozen protocol's deployed_variant (exit 2) and the protocol file
+    the checkpoint and comparisons.json recorded (exit 3); nothing reaches the models dir either way."""
+    world, run_dir, trained, abl_dir, protocol_sha = ablation_world(tmp_path, capsys, deployed_variant="V4")
+    registry = tmp_path / "registry"
+    args = _ablation_args(world, run_dir, trained, abl_dir, registry, "--deployed")
+
+    # the protocol says V4, the checkpoint is V0: the results never choose the deployed model
+    code, _, err = run_register(capsys, *args)
+    assert code == 2, err
+    assert "deployed_variant" in err and "V4" in err
+    assert _registry_untouched(registry)
+
+    # the same member without --deployed is an ablation member (no deployment claim)
+    code, _, err = run_register(capsys, *_ablation_args(world, run_dir, trained, abl_dir, tmp_path / "member"))
+    assert code == 0, err
+
+    # a protocol edited after the run: its sha no longer equals the one the checkpoint recorded (exit 3)
+    protocol_file = world.protocol_path
+    protocol_file.write_text(
+        protocol_file.read_text(encoding="utf-8").replace("deployed_variant: V4", "deployed_variant: V0"), encoding="utf-8"
+    )
+    edited_sha = sha256(protocol_file)
+    assert edited_sha != protocol_sha
+    code, _, err = run_register(capsys, *args)
+    assert code == 3, err
+    assert "protocol" in err and "sha" in err
+    assert _registry_untouched(registry)
+
+    # a comparisons.json made under another protocol file is refused the same way (exit 3)
+    _edit_json(trained / "checkpoint.json", lambda c: c["training"]["ablation"].__setitem__("eval_protocol_sha256", edited_sha))
+    code, _, err = run_register(capsys, *args)
+    assert code == 3, err
+    assert "comparisons" in err
+    assert _registry_untouched(registry)
+
+    # all three agree and the variant is the protocol's: accepted
+    _write_comparisons(experiments_runs_dir(), edited_sha)
+    code, _, err = run_register(capsys, *args)
+    assert code == 0, err
+    card = json.loads((registry / "synthetic_v0_abmil_v1" / "model_card.json").read_text(encoding="utf-8"))
+    assert card["deployment"]["status"] == "deployed" and card["deployment"]["variant_id"] == "V0"
+
+
+def test_register_ablation_member_card(tmp_path, capsys):
+    """--ablation-run without --deployed: deployment.status ablation_member, variant and the ablation run id (D-37)."""
+    from wsi_ai.models.model_card import load_model_card
+
+    world, run_dir, trained, abl_dir, protocol_sha = ablation_world(tmp_path, capsys, deployed_variant="V4")
+    registry = tmp_path / "registry"
+    code, _, err = run_register(capsys, *_ablation_args(world, run_dir, trained, abl_dir, registry))
+    assert code == 0, err
+    card = load_model_card(registry / "synthetic_v0_abmil_v1")
+    assert card is not None and card["schema"] == "model-card/1.1"
+    assert card["deployment"] == {"status": "ablation_member", "variant_id": VARIANT, "eval_protocol_sha256": protocol_sha}
+    assert "selected_by" not in card["deployment"]  # only a deployed model names who selected it
+    assert card["ablation"]["run_id"] == ABLATION_RUN_ID
+
+    # a trained registration needs the COMPLETE ablation (09-20 writes complete: false under --allow-partial); the
+    # helper is called directly because the other trained-only refusals would fire first on a synthetic world
+    from wsi_ai.models.checkpoint import read_contract
+
+    _write_comparisons(experiments_runs_dir(), protocol_sha, complete=False)
+    cv_run = cv_common.load_completed_cv_run(world.cv_dir)
+    parsed = register_model.build_parser().parse_args(
+        ["--checkpoint", str(trained), "--ablation-run", str(abl_dir)]
+    )
+    contract = read_contract(trained)
+    assert register_model._ablation_problems(parsed, contract, cv_run)[2] == []  # a synthetic run may be partial
+    cv_run.manifest["honesty_level"] = "TRAINED-ON-REAL"
+    block, deployment, problems = register_model._ablation_problems(parsed, contract, cv_run)
+    assert block is None and deployment is None
+    assert any("complete" in p for p in problems)
+
+
+def test_register_cv_run_outside_runs_dir_exit_2(tmp_path, capsys):
+    """T-09-61: --cv-run and --ablation-run resolve through resolve_run_ref; a directory outside the runs dir exits 2."""
+    world, run_dir, trained, abl_dir, _ = ablation_world(tmp_path, capsys)
+    registry = tmp_path / "registry"
+    elsewhere = tmp_path.parent / f"{tmp_path.name}_elsewhere"
+    try:
+        shutil.copytree(world.cv_dir, elsewhere / "cv")
+        shutil.copytree(abl_dir, elsewhere / "abl")
+        code, _, err = run_register(
+            capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", elsewhere / "cv",
+            "--refit-run", run_dir, "--ablation-run", abl_dir, "--allow-synthetic",
+        )
+        assert code == 2, err
+        code, _, err = run_register(
+            capsys, "--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir,
+            "--refit-run", run_dir, "--ablation-run", elsewhere / "abl", "--allow-synthetic",
+        )
+        assert code == 2, err
+        assert _registry_untouched(registry)
+    finally:
+        shutil.rmtree(elsewhere, ignore_errors=True)
+
+
+def test_register_skipped_probe_run_accepted(tmp_path, capsys):
+    """09-12: a CV run analysed with --skip-probes registers with null probe entries; a probe file that is simply gone
+    (no skipped record) is still refused (D-31)."""
+    from wsi_ai.models.model_card import load_model_card
+
+    world, run_dir, checkpoint_dir = refitted_world(tmp_path, capsys)
+    trained = as_trained(checkpoint_dir, tmp_path / "trained_copy")
+    registry = tmp_path / "registry"
+    args = ("--checkpoint", trained, "--models-dir", registry, "--cv-run", world.cv_dir, "--refit-run", run_dir,
+            "--allow-synthetic")
+
+    (world.cv_dir / "bias" / "site_probe.json").unlink()  # deleted, not skipped
+    assert "probes" not in _manifest(world.cv_dir).get("analysis", {})
+    code, _, err = run_register(capsys, *args)
+    assert code == 7, err
+    assert "bias files" in err
+    assert _registry_untouched(registry)
+
+    assert analyze_cv.main(["--run", str(world.cv_dir), *SMALL, "--skip-probes"]) == 0
+    capsys.readouterr()
+    assert _manifest(world.cv_dir)["analysis"]["probes"] == "skipped"
+    assert not (world.cv_dir / "bias" / "site_probe.json").exists()
+    assert not (world.cv_dir / "bias" / "scanner_probe.json").exists()
+    assert (world.cv_dir / "bias" / "confounder_baselines.json").is_file()
+    code, _, err = run_register(capsys, *args)
+    assert code == 0, err
+    card = load_model_card(registry / "synthetic_v0_abmil_v1")
+    assert card is not None
+    assert card["bias_checks"]["site_probe"] is None and card["bias_checks"]["scanner_probe"] is None
+    assert card["bias_checks"]["confounder_baselines"] and "flags" in card["bias_checks"]
+
+    # a skipped analysis that also lost the confounder baselines is still refused
+    other_world = cv_common.load_completed_cv_run(world.cv_dir)
+    assert other_world.bias is not None and other_world.bias["site_probe"] is None
+    (world.cv_dir / "bias" / "confounder_baselines.json").unlink()
+    assert cv_common.load_completed_cv_run(world.cv_dir).bias is None
