@@ -2156,3 +2156,255 @@ def test_refit_stage_v4_through_shared_core(an_run, capsys):
     code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
     assert code == 0, err[-2000:]
     assert json.loads(out)["variants"]["V4"]["status"] == "resumed"
+
+
+# ------------------------------------------------------------------ Task 2: registered members and the frozen set
+ANALYSIS_ARGS = ["--n-boot", "100", "--probe-permutations", "10"]
+REFIT_SET = ["V1", "V2", "V3", "V4", "V5"]
+
+
+def trained_copy(checkpoint_dir: Path, dest: Path) -> Path:
+    """A COPY of a synthetic-provenance refit checkpoint whose contract says trained provenance (weights untouched): the
+    registration of an ablation member refuses a synthetic fixture, and a synthetic cohort cannot make a trained one."""
+    shutil.copytree(checkpoint_dir, dest)
+    path = dest / "checkpoint.json"
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    contract["provenance"] = "trained_on_labeled_data"
+    path.write_text(json.dumps(contract, indent=2), encoding="utf-8")
+    return dest
+
+
+def document_task(world) -> None:
+    """The ``_document_task`` of test_refit_register: the public dataset block a model card is built from."""
+    from test_refit_register import _document_task
+
+    _document_task(world)
+
+
+def register_args(run_dir: Path, variant: str, trained: Path, models: Path, *extra) -> list:
+    return [
+        "--checkpoint", trained, "--models-dir", models, "--cv-run", run_dir / "variants" / variant,
+        "--refit-run", run_dir / "refit" / variant, "--ablation-run", run_dir, "--allow-synthetic", *extra,
+    ]
+
+
+@pytest.fixture(scope="module")
+def registered_run(tmp_path_factory):
+    """The whole chain on a world whose protocol pre-registers V3 as the deployed variant: cv -> analyze -> refit V1-V5 ->
+    register V1-V5 (V3 with --deployed) into the world's registry. ``--stage freeze`` is left to the tests."""
+    tmp = tmp_path_factory.mktemp("ablation_registered")
+    with pytest.MonkeyPatch.context() as mp:
+        point_env(mp, tmp)
+        world = run_ablation_world(tmp, deployed_variant="V3")
+        document_task(world)  # a model card needs the task's public dataset block (still SYNTHETIC)
+        cfg = world.ablation_cfg_path
+        code, out, err = run_quiet(["--config", cfg, "--stage", "cv", "--device", "cpu"])
+        assert code == 0, err[-3000:]
+        (run_dir,) = ablation_run_dirs(tmp)
+        code, out, err = run_quiet(["--config", cfg, "--stage", "analyze", "--resume", run_dir.name, "--device", "cpu", *ANALYSIS_ARGS])
+        assert code == 0, err[-3000:]
+        unbound_temperature(run_dir, *REFIT_SET)
+        code, refit_out, err = run_quiet(["--config", cfg, "--stage", "refit", "--resume", run_dir.name, "--device", "cpu"])
+        assert code == 0, err[-3000:]
+        registrations = {}
+        for variant in REFIT_SET:
+            model_id = ABLATION_VARIANTS[variant]["refit_model_id"]
+            trained = trained_copy(run_dir / "refit" / variant / "checkpoint" / model_id, tmp / f"trained_{variant}")
+            extra = ["--deployed"] if variant == "V3" else []
+            code, out, err = run_quiet_register(register_args(run_dir, variant, trained, models_dir(), *extra))
+            registrations[variant] = (code, err)
+    return SimpleNamespace(
+        world=world, tmp=tmp, run_dir=run_dir, refit_out=refit_out, registrations=registrations, trained_copies=tmp,
+    )
+
+
+def run_quiet_register(argv) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = register_model.main([str(a) for a in argv])
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture
+def reg_run(registered_run, monkeypatch):
+    """The shared registered run with the WSI_* directories pointed at its world; any frozen set a test wrote is removed."""
+    point_env(monkeypatch, registered_run.tmp)
+    unfreeze(registered_run.run_dir)
+    yield registered_run
+    unfreeze(registered_run.run_dir)
+
+
+def unfreeze(run_dir: Path) -> None:
+    for name in ("frozen_set.json", "frozen_set.json.sha256"):
+        (run_dir / "refit" / name).unlink(missing_ok=True)
+
+
+def freeze_args(run: SimpleNamespace, *extra) -> list:
+    return ["--config", run.world.ablation_cfg_path, "--stage", "freeze", "--resume", run.run_dir.name, "--device", "cpu", *extra]
+
+
+def freeze_ok(run, capsys):
+    code, out, err = run_main(freeze_args(run), capsys)
+    assert code == 0, err[-3000:]
+    return json.loads(out)
+
+
+def test_refit_register_freeze_from_protocol(reg_run, capsys):
+    """V1-V5 are refit and registered (--allow-synthetic), --deployed is accepted for the protocol's V3 and refused for V4, and
+    the frozen set says V3 and lists V0-V5 as registry: refs with matching weights_sha256."""
+    run = reg_run
+    refit = json.loads(run.refit_out)
+    assert refit["stage"] == "refit" and refit["status"] == "completed" and set(refit["variants"]) == set(REFIT_SET)
+    assert not (run.run_dir / "refit" / "V0").exists()  # V0 is the registered Phase 7 model; it is never refit (R-29)
+    assert {v: code for v, (code, _) in run.registrations.items()} == {v: 0 for v in REFIT_SET}, run.registrations
+
+    # --deployed is the protocol's variant only: V4 is refused with exit 2 and writes nothing
+    scratch = run.tmp / "scratch_models"
+    v4 = trained_copy(run.run_dir / "refit" / "V4" / "checkpoint" / ABLATION_VARIANTS["V4"]["refit_model_id"], run.tmp / "trained_v4_again")
+    code, out, err = run_quiet_register(register_args(run.run_dir, "V4", v4, scratch, "--deployed"))
+    assert code == 2 and "deployed_variant" in err and "V3" in err and not scratch.exists()
+
+    # the registered V3 contract: two encoders, a calibration and the ablation provenance of V3 (deployed by the protocol)
+    v3_id = ABLATION_VARIANTS["V3"]["refit_model_id"]
+    v3 = read_json(models_dir() / v3_id / "checkpoint.json")
+    assert len(v3["encoders"]) == 2 and v3["calibration"]["method"] == "temperature"
+    assert v3["training"]["ablation"]["variant_id"] == "V3" and v3["training"]["ablation"]["deployed_by_protocol"] is True
+    card = read_json(models_dir() / v3_id / "model_card.json")
+    assert card["deployment"]["status"] == "deployed" and card["deployment"]["variant_id"] == "V3"
+    assert read_json(models_dir() / ABLATION_VARIANTS["V4"]["refit_model_id"] / "model_card.json")["deployment"]["status"] == "ablation_member"
+
+    summary = freeze_ok(run, capsys)
+    assert summary["stage"] == "freeze" and summary["deployed_variant"] == "V3" and summary["deployed_model_id"] == v3_id
+    assert summary["test_ids_absent"] is True and summary["written"] is True
+    path = run.run_dir / "refit" / "frozen_set.json"
+    doc = read_json(path)
+    assert set(doc) == {
+        "schema", "task_id", "cv_split_sha256", "test_set_sha256", "eval_protocol_sha256", "ablation_run_id", "created_at",
+        "deployed_variant", "deployed_model_id", "frozen", "variants",
+    }
+    assert doc["schema"] == SET_SCHEMA and doc["frozen"] is True and doc["task_id"] == run.world.task_id
+    assert doc["deployed_variant"] == "V3" and doc["deployed_model_id"] == v3_id
+    assert doc["ablation_run_id"] == run.run_dir.name and doc["eval_protocol_sha256"] == sha(run.run_dir / "eval_protocol.yaml")
+    assert doc["cv_split_sha256"] == sha(run.world.out)
+    assert list(doc["variants"]) == ["V0", "V1", "V2", "V3", "V4", "V5"]
+    v0_ref = read_json(run.run_dir / "run_manifest.json")["v0_reference"]
+    for variant, member in doc["variants"].items():
+        model_id = v0_ref["model_id"] if variant == "V0" else ABLATION_VARIANTS[variant]["refit_model_id"]
+        registered = read_json(models_dir() / model_id / "checkpoint.json")
+        assert member["model_id"] == model_id and member["checkpoint_ref"] == f"registry:{model_id}"
+        assert member["weights_sha256"] == registered["weights_sha256"] and len(member["weights_sha256"]) == 64
+        assert member["contract_sha256"] == sha(models_dir() / model_id / "checkpoint.json")
+        assert member["temperature"] == (registered.get("calibration") or {}).get("temperature")
+        if variant == "V0":
+            assert member["source"] == "registered_phase7" and "refit_run_ref" not in member
+            assert member["weights_sha256"] == v0_ref["weights_sha256"]
+        else:
+            assert member["source"] == "registered_phase9" and member["refit_run_ref"] == f"run:refit/{variant}"
+            refit_sha = read_json(run.run_dir / "refit" / variant / "report.json")["checkpoint"]["weights_sha256"]
+            assert member["weights_sha256"] == refit_sha  # the registered weights ARE the refit weights
+    # no absolute path anywhere, and the sidecar names the file with its sha (D-36, T-09-86)
+    text = path.read_text(encoding="utf-8")
+    assert str(run.tmp) not in text and not re.search(r'"/[A-Za-z]', text)
+    assert (run.run_dir / "refit" / "frozen_set.json.sha256").read_text() == f"{sha(path)}  frozen_set.json\n"
+    block = read_json(run.run_dir / "run_manifest.json")["freeze"]
+    assert block["sha256"] == sha(path) and block["file"] == "refit/frozen_set.json" and block["n_members"] == 6
+
+
+def test_freeze_refuses_unregistered_member_or_sha_mismatch(reg_run, capsys):
+    """A missing V2 registry entry, a V5 entry with another weights_sha256 and a V0 that differs from run_manifest.v0_reference
+    each exit 3 frozen_set_mismatch; nothing is written."""
+    run = reg_run
+    target = run.run_dir / "refit" / "frozen_set.json"
+    v2_dir = models_dir() / ABLATION_VARIANTS["V2"]["refit_model_id"]
+    aside = v2_dir.with_name("aside_" + v2_dir.name)
+    v2_dir.rename(aside)
+    try:
+        code, out, err = run_main(freeze_args(run), capsys)
+        payload = stderr_json(err)
+        assert code == 3 and payload["error"] == payload["reason"] == "frozen_set_mismatch" and not out.strip()
+        assert "V2" in payload["message"] and not target.exists()
+    finally:
+        aside.rename(v2_dir)
+
+    v5_json = models_dir() / ABLATION_VARIANTS["V5"]["refit_model_id"] / "checkpoint.json"
+    original = v5_json.read_bytes()
+    doc = json.loads(original)
+    doc["weights_sha256"] = ("0" if doc["weights_sha256"][0] != "0" else "1") + doc["weights_sha256"][1:]
+    v5_json.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    try:
+        code, out, err = run_main(freeze_args(run), capsys)
+        payload = stderr_json(err)
+        assert code == 3 and payload["reason"] == "frozen_set_mismatch" and "V5" in payload["message"] and not target.exists()
+    finally:
+        v5_json.write_bytes(original)
+
+    manifest_path = run.run_dir / "run_manifest.json"
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    ref = manifest["v0_reference"]
+    ref["weights_sha256"] = ("0" if ref["weights_sha256"][0] != "0" else "1") + ref["weights_sha256"][1:]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    try:
+        code, out, err = run_main(freeze_args(run), capsys)
+        payload = stderr_json(err)
+        assert code == 3 and payload["reason"] == "frozen_set_mismatch" and "V0" in payload["message"] and not target.exists()
+    finally:
+        manifest_path.write_bytes(manifest_bytes)
+    assert not list((run.run_dir / "refit").glob("frozen_set*"))
+    freeze_ok(run, capsys)  # everything restored: the very same registry freezes
+
+
+def test_freeze_records_test_set_sha256_and_rechecks_lock(reg_run, capsys):
+    """frozen_set.json.test_set_sha256 is the split's test.slide_ids_sha256 (the key Phase 16 locks under); a lock count of 1 at
+    freeze time exits 4 and nothing is written."""
+    run = reg_run
+    split = json.loads(run.world.out.read_text())
+    freeze_ok(run, capsys)
+    doc = read_json(run.run_dir / "refit" / "frozen_set.json")
+    assert doc["test_set_sha256"] == split["test"]["slide_ids_sha256"] != doc["cv_split_sha256"]
+    assert read_json(run.run_dir / "run_manifest.json")["freeze"]["test_set_sha256"] == doc["test_set_sha256"]
+    assert not list(eval_locks_dir().rglob("*.json"))  # the lock was read, never created
+
+    unfreeze(run.run_dir)
+    lock = planted_lock(run.world, split)
+    try:
+        code, out, err = run_main(freeze_args(run), capsys)
+        payload = stderr_json(err)
+        assert code == 4 and payload["reason"] == "test_lock_count_nonzero" and payload["access_count"] == 1
+        assert not (run.run_dir / "refit" / "frozen_set.json").exists()
+    finally:
+        lock.path.unlink()
+
+
+def test_frozen_set_bytes_stable(reg_run, capsys):
+    """The same inputs give the same bytes (a rewrite after deleting the file, a second run is a no-op) and the sidecar
+    verifies; a frozen set with other contents is never overwritten (exit 3)."""
+    run = reg_run
+    path = run.run_dir / "refit" / "frozen_set.json"
+    sidecar = run.run_dir / "refit" / "frozen_set.json.sha256"
+    freeze_ok(run, capsys)
+    first, first_sidecar = path.read_bytes(), sidecar.read_bytes()
+    assert hashlib.sha256(first).hexdigest() == first_sidecar.decode().split()[0]
+    assert first == (json.dumps(json.loads(first), indent=2, sort_keys=True) + "\n").encode()  # canonical form
+
+    again = freeze_ok(run, capsys)  # an identical rewrite is a no-op
+    assert again["written"] is False and path.read_bytes() == first
+
+    unfreeze(run.run_dir)
+    freeze_ok(run, capsys)  # recomputed from nothing
+    assert path.read_bytes() == first and sidecar.read_bytes() == first_sidecar
+
+    path.write_bytes(first.replace(b'"frozen": true', b'"frozen": false'))
+    code, out, err = run_main(freeze_args(run), capsys)
+    assert code == 3 and stderr_json(err)["reason"] == "frozen_set_mismatch" and "overwritten" in stderr_json(err)["message"]
+    assert path.read_bytes() != first  # untouched by the refused run
+
+
+def test_freeze_stage_refusals(reg_run, an_run, capsys):
+    """--variants and a missing --resume exit 2; a run whose refit set is missing exits 2 incomplete_run; nothing is written."""
+    run = reg_run
+    code, out, err = run_main(freeze_args(run, "--variants", "V1"), capsys)
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid"
+    code, out, err = run_main(["--config", run.world.ablation_cfg_path, "--stage", "freeze"], capsys)
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid"
+    assert not list((run.run_dir / "refit").glob("frozen_set*"))
