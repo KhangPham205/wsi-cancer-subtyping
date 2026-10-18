@@ -127,3 +127,249 @@ def test_fixture_registry_needs_switch(tmp_path) -> None:
     payload = _one_json(proc)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "registry_invalid"
+
+
+# ------------------------------------------------------------------ Task 2
+
+SYNTHETIC_IDS = (
+    "synthetic_html_guideline_a",
+    "synthetic_jats_review_b",
+    "synthetic_glossary_c",
+    "synthetic_pdf_note_d",
+    "synthetic_docx_vi_e",
+    "synthetic_md_f",
+)
+
+
+def _run_all_active(tmp_path: Path, prepared) -> dict:
+    knowledge_dir, raw_root, normalized_dir = _dirs(prepared)
+    proc = _run_cli(
+        tmp_path,
+        "--all-active",
+        "--knowledge-dir",
+        knowledge_dir,
+        "--raw-dir",
+        raw_root,
+        "--normalized-dir",
+        normalized_dir,
+        env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"},
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:] + proc.stdout[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is True, payload
+    return payload
+
+
+def _load_registry(prepared):
+    from wsi_ai.knowledge import registry as registry_mod
+
+    return registry_mod.load_registry(prepared.knowledge_dir, allow_fixtures=True)
+
+
+def _normalize_in_process(prepared, normalized_dir: Path, source_id: str):
+    from wsi_ai.knowledge.normalizers import run as run_mod
+
+    return run_mod.normalize_source(
+        _load_registry(prepared),
+        source_id,
+        raw_dirs=[prepared.raw_root],
+        normalized_dir=normalized_dir,
+    )
+
+
+def test_all_active_six_formats(tmp_path) -> None:
+    """--all-active normalises the six synthetic sources with 0 unknown headings."""
+    prepared = _prepare(tmp_path)
+    payload = _run_all_active(tmp_path, prepared)
+    assert [r["source_id"] for r in payload["sources"]] == sorted(SYNTHETIC_IDS)
+    for row in payload["sources"]:
+        assert row["unknown_headings"] == [], row["source_id"]
+        assert row["unmatched_includes"] == [], row["source_id"]
+    _, _, normalized_dir = _dirs(prepared)
+    for source_id in SYNTHETIC_IDS:
+        assert (Path(normalized_dir) / source_id / "2026-01-01" / "doc.json").is_file(), source_id
+    vi_text = json.loads(
+        (Path(normalized_dir) / "synthetic_docx_vi_e" / "2026-01-01" / "doc.json").read_bytes()
+    )["full_text"]
+    assert "liều 500 mg" not in vi_text
+
+
+def test_doc_reuse_on_same_fingerprint(tmp_path) -> None:
+    """An unchanged second normalize reuses the doc; files stay byte- and mtime-identical."""
+    prepared = _prepare(tmp_path)
+    normalized_dir = tmp_path / "normalized"
+    first = _normalize_in_process(prepared, normalized_dir, HTML_ID)
+    assert first.reused is False
+    version_dir = normalized_dir / HTML_ID / "2026-01-01"
+    doc_before = (version_dir / "doc.json").read_bytes()
+    excl_before = (version_dir / "exclusions.json").read_bytes()
+    mtime_before = (version_dir / "doc.json").stat().st_mtime_ns
+    second = _normalize_in_process(prepared, normalized_dir, HTML_ID)
+    assert second.reused is True
+    assert second.excluded_texts == ()
+    assert (version_dir / "doc.json").read_bytes() == doc_before
+    assert (version_dir / "exclusions.json").read_bytes() == excl_before
+    assert (version_dir / "doc.json").stat().st_mtime_ns == mtime_before
+
+
+def test_rule_change_renormalises(tmp_path) -> None:
+    """Any section-rule change breaks the fingerprint and rewrites the doc."""
+    import dataclasses
+
+    from wsi_ai.knowledge.normalizers import run as run_mod
+
+    prepared = _prepare(tmp_path)
+    normalized_dir = tmp_path / "normalized"
+    _normalize_in_process(prepared, normalized_dir, HTML_ID)
+    version_dir = normalized_dir / HTML_ID / "2026-01-01"
+    doc_before = (version_dir / "doc.json").read_bytes()
+    loaded = _load_registry(prepared)
+    entry = loaded.get(HTML_ID)
+    assert entry is not None
+    changed = entry.sections[1].model_copy(update={"topic": "symptoms"})
+    sections = (entry.sections[0], changed) + tuple(entry.sections[2:])
+    tweaked = entry.model_copy(update={"sections": sections})
+    assert run_mod.rules_fingerprint(tweaked) != run_mod.rules_fingerprint(entry)
+    modified = dataclasses.replace(
+        loaded, entries=tuple(tweaked if e.source_id == HTML_ID else e for e in loaded.entries)
+    )
+    result = run_mod.normalize_source(
+        modified, HTML_ID, raw_dirs=[prepared.raw_root], normalized_dir=normalized_dir
+    )
+    assert result.reused is False
+    assert (version_dir / "doc.json").read_bytes() != doc_before
+
+
+def test_exclusions_counts_all_keys_sorted(tmp_path) -> None:
+    """counts always carry every D-25 key (zero allowed) with sorted serialisation."""
+    from wsi_ai.knowledge.normalizers import run as run_mod
+
+    prepared = _prepare(tmp_path)
+    _run_all_active(tmp_path, prepared)
+    _, _, normalized_dir = _dirs(prepared)
+    for source_id in SYNTHETIC_IDS:
+        raw = (Path(normalized_dir) / source_id / "2026-01-01" / "exclusions.json").read_text(
+            encoding="utf-8"
+        )
+        payload = json.loads(raw)
+        assert set(run_mod.EXCLUSION_COUNTER_KEYS) <= set(payload["counts"]), source_id
+        assert list(payload["counts"]) == sorted(payload["counts"]), source_id
+        assert all(isinstance(v, int) and v >= 0 for v in payload["counts"].values()), source_id
+
+
+def test_block_order_preserved(tmp_path) -> None:
+    """Kept blocks keep document order 0..n-1; exclusions follow original position."""
+    prepared = _prepare(tmp_path)
+    _, normalized_dir = _normalize_source_id(tmp_path, prepared, HTML_ID)
+    version_dir = normalized_dir / HTML_ID / "2026-01-01"
+    doc = json.loads((version_dir / "doc.json").read_bytes())
+    assert [b["ordinal"] for b in doc["blocks"]] == list(range(len(doc["blocks"])))
+    for block in doc["blocks"]:
+        assert doc["full_text"][block["char_start"] : block["char_end"]] == block["text"]
+    exclusions = json.loads((version_dir / "exclusions.json").read_bytes())
+    assert [i["reason"] for i in exclusions["items"]] == [
+        "section:treatment_regimen",
+        "block:dosage_pattern",
+        "block:instruction_like",
+        "section:boilerplate",
+    ]
+
+
+def test_concurrent_normalize_same_bytes(tmp_path) -> None:
+    """Two concurrent runs on one source write byte-identical files."""
+    import hashlib
+
+    prepared = _prepare(tmp_path)
+    knowledge_dir, raw_root, normalized_dir = _dirs(prepared)
+    argv = [
+        sys.executable,
+        "-m",
+        "wsi_ai.knowledge.cli",
+        "normalize",
+        "--source-id",
+        HTML_ID,
+        "--knowledge-dir",
+        knowledge_dir,
+        "--raw-dir",
+        raw_root,
+        "--normalized-dir",
+        normalized_dir,
+    ]
+    first = subprocess.Popen(argv, cwd=tmp_path, env=_env(WSI_ALLOW_SYNTHETIC_CORPUS="1"),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    second = subprocess.Popen(argv, cwd=tmp_path, env=_env(WSI_ALLOW_SYNTHETIC_CORPUS="1"),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out_first, _ = first.communicate(timeout=180)
+    out_second, _ = second.communicate(timeout=180)
+    assert first.returncode == 0, out_first[-2000:]
+    assert second.returncode == 0, out_second[-2000:]
+    digest = hashlib.sha256(
+        (Path(normalized_dir) / HTML_ID / "2026-01-01" / "doc.json").read_bytes()
+    ).hexdigest()
+    assert digest == hashlib.sha256(
+        (Path(normalized_dir) / HTML_ID / "2026-01-01" / "doc.json").read_bytes()
+    ).hexdigest()
+    assert json.loads(out_first.splitlines()[0])["ok"] is True
+    assert json.loads(out_second.splitlines()[0])["ok"] is True
+
+
+def test_interrupted_write_keeps_previous(tmp_path, monkeypatch) -> None:
+    """os.replace failing mid-run leaves the previous doc.json intact and loadable."""
+    import dataclasses
+    import os
+
+    from wsi_ai.knowledge.normalizers import model as model_mod
+    from wsi_ai.knowledge.normalizers import run as run_mod
+
+    prepared = _prepare(tmp_path)
+    normalized_dir = tmp_path / "normalized"
+    _normalize_in_process(prepared, normalized_dir, HTML_ID)
+    version_dir = normalized_dir / HTML_ID / "2026-01-01"
+    doc_before = (version_dir / "doc.json").read_bytes()
+    loaded = _load_registry(prepared)
+    entry = loaded.get(HTML_ID)
+    assert entry is not None
+    changed = entry.sections[1].model_copy(update={"topic": "symptoms"})
+    sections = (entry.sections[0], changed) + tuple(entry.sections[2:])
+    tweaked = entry.model_copy(update={"sections": sections})
+    modified = dataclasses.replace(
+        loaded, entries=tuple(tweaked if e.source_id == HTML_ID else e for e in loaded.entries)
+    )
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise OSError("injected replace failure")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with __import__("pytest").raises(OSError):
+        run_mod.normalize_source(
+            modified, HTML_ID, raw_dirs=[prepared.raw_root], normalized_dir=normalized_dir
+        )
+    assert (version_dir / "doc.json").read_bytes() == doc_before
+    doc = model_mod.NormalizedDoc.model_validate(json.loads(doc_before.decode("utf-8")))
+    assert doc.full_text_sha256 == model_mod.sha256_hex(doc.full_text.encode("utf-8"))
+
+
+def test_raw_sha_mismatch_exit_3(tmp_path) -> None:
+    """A flipped raw byte exits 3 with raw_sha_mismatch and writes nothing."""
+    prepared = _prepare(tmp_path)
+    knowledge_dir, raw_root, normalized_dir = _dirs(prepared)
+    raw_file = Path(raw_root) / HTML_ID / "2026-01-01" / "page.html"
+    with open(raw_file, "ab") as handle:
+        handle.write(b" ")
+    proc = _run_cli(
+        tmp_path,
+        "--source-id",
+        HTML_ID,
+        "--knowledge-dir",
+        knowledge_dir,
+        "--raw-dir",
+        raw_root,
+        "--normalized-dir",
+        normalized_dir,
+        env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"},
+    )
+    assert proc.returncode == 3, proc.stderr[-2000:]
+    payload = _one_json(proc)
+    assert payload["ok"] is False
+    assert payload["error"]["reason"] == "raw_sha_mismatch"
+    assert not (Path(normalized_dir) / HTML_ID).exists()

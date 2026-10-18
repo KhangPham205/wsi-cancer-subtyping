@@ -429,6 +429,40 @@ def normalize_source(
     return result
 
 
+def normalize_all_active(
+    registry: Registry,
+    *,
+    raw_dirs: Sequence[Path | str],
+    normalized_dir: Path | str,
+    dry_run: bool = False,
+) -> list[NormalizeResult]:
+    """Normalise every active source in ``source_id`` order (D-21..D-25).
+
+    Stops at the first integrity failure with the source named in the error
+    detail, so a failing pin or heading names its source instead of failing
+    silently mid-corpus.
+    """
+    results: list[NormalizeResult] = []
+    for entry in sorted(registry.active(), key=lambda item: item.source_id):
+        try:
+            results.append(
+                normalize_source(
+                    registry,
+                    entry.source_id,
+                    raw_dirs=raw_dirs,
+                    normalized_dir=normalized_dir,
+                    dry_run=dry_run,
+                )
+            )
+        except (RawIntegrityError, NormalizationError) as exc:
+            detail = exc.detail or ""
+            if entry.source_id not in detail:
+                detail = f"{entry.source_id}:{detail}" if detail else entry.source_id
+                raise type(exc)(str(exc), reason=exc.reason, detail=detail) from exc
+            raise
+    return results
+
+
 def _source_row(source_id: str, result: NormalizeResult) -> dict[str, Any]:
     """One CLI ``sources[]`` row: counts plus the dry-run heading tree."""
     return {
@@ -448,7 +482,13 @@ def _source_row(source_id: str, result: NormalizeResult) -> dict[str, Any]:
 
 def add_normalize_flags(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Attach the ``normalize`` flags to *parser* (shared by both entry points)."""
-    parser.add_argument("--source-id", required=True, help="registry source_id to normalise")
+    single = parser.add_mutually_exclusive_group(required=True)
+    single.add_argument("--source-id", default=None, help="registry source_id to normalise")
+    single.add_argument(
+        "--all-active",
+        action="store_true",
+        help="normalise every active source in source_id order",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -504,13 +544,21 @@ def normalize_from_namespace(args: argparse.Namespace) -> dict[str, Any]:
     loaded = registry_mod.load_registry(
         knowledge_dir, allow_fixtures=synthetic_corpus_allowed(settings.environ)
     )
-    result = normalize_source(
-        loaded,
-        args.source_id,
-        raw_dirs=raw_dirs,
-        normalized_dir=normalized_dir,
-        dry_run=bool(args.dry_run),
-    )
+    if bool(args.all_active):
+        ids = [entry.source_id for entry in sorted(loaded.active(), key=lambda e: e.source_id)]
+        results = normalize_all_active(
+            loaded, raw_dirs=raw_dirs, normalized_dir=normalized_dir, dry_run=bool(args.dry_run)
+        )
+        rows = [_source_row(source_id, result) for source_id, result in zip(ids, results)]
+    else:
+        result = normalize_source(
+            loaded,
+            args.source_id,
+            raw_dirs=raw_dirs,
+            normalized_dir=normalized_dir,
+            dry_run=bool(args.dry_run),
+        )
+        rows = [_source_row(args.source_id, result)]
     return {
         "paths": {
             "knowledge_dir": knowledge_dir,
@@ -518,7 +566,7 @@ def normalize_from_namespace(args: argparse.Namespace) -> dict[str, Any]:
             "raw_dir": raw_dirs[0],
         },
         "raw_dirs": [str(path) for path in raw_dirs],
-        "sources": [_source_row(args.source_id, result)],
+        "sources": rows,
     }
 
 
