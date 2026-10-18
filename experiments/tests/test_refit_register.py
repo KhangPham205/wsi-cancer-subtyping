@@ -377,6 +377,18 @@ def test_refit_run_dir_must_be_inside_runs_root(tmp_path, capsys):
     assert code == 2, err
 
 
+def test_refit_accepts_nested_cv_run(tmp_path, capsys):
+    """``--cv-run`` may name ``<runs>/<ablation_run>/variants/V0`` (DR-03); the run-dir refusal is not raised."""
+    world = completed_cv_world(tmp_path, capsys)
+    nested = experiments_runs_dir() / "20990101-0000_ablation_00000000" / "variants" / "V0"
+    nested.parent.mkdir(parents=True)
+    shutil.copytree(world.cv_dir, nested)
+    world.cv_dir = nested
+    code, _, err = run_refit_cli(world, capsys)
+    assert code == 0, err[-3000:]
+    assert "must lie inside" not in err and "direct child" not in err
+
+
 def test_refit_divergence_exit_1(tmp_path, capsys, monkeypatch):
     world = completed_cv_world(tmp_path, capsys)
 

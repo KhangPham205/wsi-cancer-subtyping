@@ -405,7 +405,7 @@ def _run(args: argparse.Namespace) -> int:
     except GpuLeaseConfigError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
 
-    cv_dir = resolve_run_dir(args.cv_run)  # a direct child of the runs dir, else exit 2
+    cv_dir = cv_common.resolve_run_ref(args.cv_run)  # a run id or a path inside the runs dir, else exit 2
     cv_run = cv_common.load_completed_cv_run(cv_dir)
     check_cv_run_config(cfg, cv_run)  # WR-05: the refit recipe is the CV run's recipe (exit 3)
     inputs = cv_common.load_cv_inputs(cfg, cfg_path)

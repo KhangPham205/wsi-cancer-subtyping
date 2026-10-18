@@ -57,7 +57,7 @@ from wsi_ai.evaluation.cv_analysis import (
 from wsi_ai.evaluation.run_manifest import RunManifestError, load_run_manifest, update_run_manifest
 from wsi_ai.privacy import PATIENT_KEY, PrivacyLeakError, assert_public_payload_clean, scan_public_payload
 from wsi_ai.features.feature_store import FeatureCacheError
-from wsi_ai.runtime.paths import PathConfigError, processed_dir, raw_data_dir, relative_to_repo, resolve_run_dir
+from wsi_ai.runtime.paths import PathConfigError, processed_dir, raw_data_dir, relative_to_repo
 
 import cv_common
 from cv_common import (
@@ -354,7 +354,7 @@ def compute_bias(
 def _run(args: argparse.Namespace) -> int:
     started = time.monotonic()
     timings: dict[str, float] = {}
-    run_dir = resolve_run_dir(args.run)
+    run_dir = cv_common.resolve_run_ref(args.run)  # a run id or a path inside the runs dir, else exit 2
     manifest = _load_manifest(run_dir)
     _check_complete(run_dir, manifest)
     inputs = load_run_inputs(run_dir, manifest)

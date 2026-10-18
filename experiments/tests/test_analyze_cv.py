@@ -199,3 +199,28 @@ def test_analyze_cv_without_qc_csv_reports_missing_metadata(tmp_path, capsys):
     assert scanner["n_levels"] == 1  # every slide is the "missing" level
     strata = read_json(run_dir / "bias" / "strata.json")
     assert strata["scanner_id"]["single_level"] is True
+
+
+# ---------------------------------------------------------------- 09-12 Task 1: nested variant runs (DR-03)
+def test_analyze_accepts_nested_variant_run(tmp_path, capsys):
+    """A Phase 9 variant run (``<runs>/<ablation_run>/variants/V0``) is analysed like a direct child run."""
+    world, run_dir = completed_run(tmp_path, capsys)
+    nested = tmp_path / "20990101-0000_ablation_00000000" / "variants" / "V0"
+    nested.parent.mkdir(parents=True)
+    shutil.copytree(run_dir, nested)
+    qc = write_qc_csv(world)
+    code, _, err = analyze(["--run", str(nested), "--qc-csv", qc, *SMALL], capsys)
+    assert code == 0, err[-3000:]
+    assert (nested / "cv" / "summary.json").is_file()
+    assert (nested / "REPORT.md").is_file()
+
+
+def test_analyze_refuses_run_outside_runs_dir(tmp_path, capsys):
+    """A run path outside the experiments runs directory exits 2 (T-09-40)."""
+    world, run_dir = completed_run(tmp_path, capsys)
+    elsewhere = tmp_path.parent / f"{tmp_path.name}_elsewhere" / "variants" / "V0"
+    elsewhere.parent.mkdir(parents=True)
+    shutil.copytree(run_dir, elsewhere)
+    code, _, err = analyze(["--run", str(elsewhere), "--qc-csv", write_qc_csv(world), *SMALL], capsys)
+    assert code == 2, err[-2000:]
+    assert json.loads(err.strip().splitlines()[-1])["error"] == "config"
