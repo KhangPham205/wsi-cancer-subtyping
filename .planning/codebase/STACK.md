@@ -62,7 +62,7 @@
 - `subprocess.Popen`. The backend dispatcher starts worker processes (`python -m wsi_ai.workers.analysis_worker`) from `src/backend/app/services/job_service.py`.
 
 **Package layout:**
-- `wsi-ai` 0.2.0 (`src/ai/pyproject.toml`) is the torch-free core, with `[ml]` and `[dev]` extras
+- `wsi-ai` 0.2.0 (`src/ai/pyproject.toml`) is the torch-free core (core deps include `httpx` and, since 11-03, `pydantic>=2.6,<3`), with `[ml]`, `[dev]` and `[rag-build]` (beautifulsoup4, lxml>=6.1.3, pypdf; Phase 11 normalisers) extras
 - `wsi-backend` 0.3.0 (`src/backend/pyproject.toml`) depends on `wsi-ai[ml]>=0.2.0`
 - `wsi-frontend` 0.1.0 (`src/frontend/package.json`)
 
