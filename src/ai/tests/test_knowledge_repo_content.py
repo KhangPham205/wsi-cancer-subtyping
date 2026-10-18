@@ -113,3 +113,50 @@ def test_every_active_has_review_record():
         assert entry.review is not None and entry.review.record, entry.source_id
         record = entry.review.record.removeprefix("knowledge/")
         assert (KNOWLEDGE_DIR / record).is_file(), entry.source_id
+
+
+def test_repo_glossary_min_40_nfc():
+    """The repo glossary loads: schema gloss_v1, >= 40 NFC terms, unique ids and vi."""
+    import unicodedata
+
+    from wsi_ai.knowledge.glossary import load_glossary_file
+
+    path = KNOWLEDGE_DIR / "glossary" / "nsclc_terms.en-vi.yaml"
+    assert path.is_file()
+    loaded = load_glossary_file(path)
+    assert loaded.glossary_version == "gloss_v1"
+    assert len(loaded.terms) >= 40
+    ids = [t.id for t in loaded.terms]
+    assert len(set(ids)) == len(ids)
+    vi_values = [t.vi for t in loaded.terms]
+    assert len(set(vi_values)) == len(vi_values)
+    for term in loaded.terms:
+        for value in (term.id, term.en, term.vi, *term.en_variants, *term.vi_variants):
+            assert unicodedata.normalize("NFC", value) == value, term.id
+
+
+def test_firstparty_explainers_marker_and_length():
+    """Both explainers carry the G4 marker, run 300-600 words, state the key phrases."""
+    from wsi_ai.knowledge.guards import FIRSTPARTY_MARKER
+
+    for name in ("ai_output_explainer.en.md", "ai_output_explainer.vi.md"):
+        text = (KNOWLEDGE_DIR / "firstparty" / name).read_text(encoding="utf-8")
+        lines = text.splitlines()
+        assert lines[0].strip() == FIRSTPARTY_MARKER, name
+        words = text.split()
+        assert 300 <= len(words) <= 600, (name, len(words))
+    en = (KNOWLEDGE_DIR / "firstparty" / "ai_output_explainer.en.md").read_text(encoding="utf-8")
+    assert "association, not localisation" in en
+    assert "model confidence, not severity" in en
+    vi = (KNOWLEDGE_DIR / "firstparty" / "ai_output_explainer.vi.md").read_text(encoding="utf-8")
+    assert "UNVERIFIED" in vi
+
+
+def test_labels_match_task_config():
+    """Registry labels equal the LUAD/LUSC task config label_mapping keys by index."""
+    from wsi_ai.tasks.task_config import load_task_config
+
+    config = load_task_config(REPO_ROOT / "experiments" / "configs" / "tcga_nsclc_luad_lusc.yaml")
+    expected = [name for name, _ in sorted(config.label_mapping.items(), key=lambda kv: kv[1])]
+    loaded = registry.load_registry(KNOWLEDGE_DIR)
+    assert list(loaded.labels) == expected
