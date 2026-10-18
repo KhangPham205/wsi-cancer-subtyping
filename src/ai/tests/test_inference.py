@@ -9,6 +9,7 @@ diagnostic meaning.
 
 from __future__ import annotations
 
+import json
 import os
 
 import h5py
@@ -33,6 +34,7 @@ from wsi_ai.inference.results import (
     inference_dir,
     load_inference_result,
     model_confidence,
+    verify_inference_artifacts,
 )
 from wsi_ai.models.abmil import ABMIL, ABMILConfig, EmptyBagError
 from wsi_ai.models.checkpoint import (
@@ -292,6 +294,34 @@ class TestPipeline:
         assert again["inference_id"] == result["inference_id"]
         assert again["class_probabilities"] == result["class_probabilities"]
         assert load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])["status"] == "completed"
+
+    def test_v0_abmil_result_has_class_contribution(self, manifest, slide_path, processed_dir, tmp_path):
+        """Tracer (09-06): the single-encoder path writes attention.h5 schema 1.1 and the verifier reads it back ok."""
+        models = tmp_path / "models"
+        save_synthetic(models, manifest)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert result["has_class_contribution"] is True
+        assert result["class_contribution_residual_max"] <= 1e-5
+        assert result["attention_schema_version"] == "1.1"
+        assert result["model_fusion"] is None
+        assert set(result["class_logits"]) == set(result["class_names"])
+
+        report = verify_inference_artifacts(
+            processed_dir, manifest.slide_id, result["inference_id"], expected_patch_count=manifest.patch_count
+        )
+        assert report["ok"] is True, report["problems"]
+        assert report["has_class_contribution"] is True and report["logits_match_result"] is True
+        assert report["rows"] == manifest.patch_count and report["schema_version"] == "1.1"
+        assert report["contribution_residual_max"] <= 1e-5
+
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, result["inference_id"]) / INFERENCE_ATTENTION) as f:
+            contribution = f["class_contribution"]
+            assert contribution.shape == (manifest.patch_count, 2) and contribution.dtype == np.float32
+            assert contribution.attrs["definition"] == "a_i*(W_c h_i + b_c); column sums equal the logits"
+            assert contribution.attrs["logit_space"] == "raw (pre-temperature)"
+            assert f["logits"].shape == (2,)
+            assert f.attrs["schema_version"] == "1.1" and f.attrs["pipeline_version"] == INFERENCE_PIPELINE_VERSION
+            assert json.loads(f.attrs["class_names"]) == result["class_names"]
 
     def test_features_reused_across_models(self, manifest, slide_path, processed_dir, tmp_path):
         models = tmp_path / "models"

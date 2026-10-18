@@ -9,8 +9,9 @@ Steps:
  4. Reuse the compatible feature cache; only on a miss load the encoder and
     extract the missing features.
  5. Load the MIL model, verify feature compatibility, predict on the full bag.
- 6. Persist the result (JSON) and attention values (HDF5, aligned with
-    manifest rows) atomically.
+ 6. Persist the result (JSON) and attention values (HDF5 schema 1.1, aligned with
+    manifest rows, with the exact per-patch class contribution and the logits)
+    atomically.
 
 Results are keyed by a deterministic ``inference_id`` (feature cache + model
 weights), so repeating a request reuses the stored result.
@@ -40,9 +41,14 @@ from wsi_ai.features.feature_store import FeatureCacheIdentity, find_feature_cac
 from wsi_ai.imaging.patch_manifest import atomic_publish_dir, load_patch_manifest
 from wsi_ai.inference.predictor import MILPredictor
 from wsi_ai.inference.results import (
+    ATTENTION_SCHEMA_VERSION,
+    ATTN_ATTENTION,
+    ATTN_CLASS_CONTRIBUTION,
+    ATTN_LOGITS,
     INFERENCE_ATTENTION,
     INFERENCE_PIPELINE_VERSION,
     INFERENCE_RESULT,
+    bag_feature_key,
     compute_inference_id,
     inference_dir,
     load_inference_result,
@@ -136,7 +142,9 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
             del encoder
             release_cuda_memory()
 
-    inference_id = compute_inference_id(entry.feature_id, contract.model_id, contract.weights_sha256 or "")
+    inference_id = compute_inference_id(
+        bag_feature_key([entry.feature_id]), contract.model_id, contract.weights_sha256 or ""
+    )
     existing = load_inference_result(request.processed_dir, request.slide_id, inference_id)
     if existing is not None:
         if progress:
@@ -148,10 +156,10 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
     predictor = MILPredictor.from_registry(
         registry, contract.model_id, device, instance_chunk_size=request.instance_chunk_size
     )
-    predictor.validate_features(entry.manifest)
+    predictor.validate_parts([entry.manifest])
     embeddings = entry.load_embeddings()
     t0 = time.perf_counter()
-    prediction = predictor.predict(embeddings)
+    prediction = predictor.predict(embeddings, return_contributions=True, return_instance_stats=True)
     mil_seconds = time.perf_counter() - t0
     del embeddings
     release_cuda_memory()
@@ -174,12 +182,22 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
         "encoder_category": entry.manifest.get("encoder", {}).get("category"),
         "feature_cache_id": entry.feature_id,
         "feature_cache_hit": cache_hit,
+        # 1.1 keys (D-21): one entry per contract part, in contract order; the legacy keys above are part 0.
+        "encoder_ids": [entry.identity["encoder_id"]],
+        "feature_cache_ids": [entry.feature_id],
+        "feature_cache_hits": [cache_hit],
+        "bag_feature_key": bag_feature_key([entry.feature_id]),
+        "model_fusion": (contract.model_config or {}).get("fusion"),
         "class_names": contract.class_names,
         "predicted_class": prediction.predicted_class,
         "predicted_index": prediction.predicted_index,
         "class_probabilities": prediction.class_probabilities(contract.class_names),
         "calibration": calibration_block,
         "calibrated_class_probabilities": calibrated_probs,
+        "class_logits": {name: float(prediction.logits[i]) for i, name in enumerate(contract.class_names)},
+        "has_class_contribution": prediction.class_contribution is not None,
+        "class_contribution_residual_max": prediction.contribution_residual_max(),
+        "attention_schema_version": ATTENTION_SCHEMA_VERSION,
         "patch_count": entry.patch_count,
         "attention_available": True,
         "device": device.to_dict(),
@@ -192,7 +210,7 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
         "disclaimer": DISCLAIMER,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    _write_result(request.processed_dir, request.slide_id, inference_id, result, entry, prediction.attention)
+    _write_result(request.processed_dir, request.slide_id, inference_id, result, entry, prediction)
     if progress:
         progress("completed", entry.patch_count, entry.patch_count)
     return result
@@ -212,7 +230,9 @@ def _calibrated_outputs(contract, prediction) -> tuple[dict[str, Any] | None, di
     return block, {name: float(cal[i]) for i, name in enumerate(contract.class_names)}
 
 
-def _write_result(processed_dir: Path, slide_id: str, inference_id: str, result: dict[str, Any], entry, attention: np.ndarray) -> None:
+def _write_result(
+    processed_dir: Path, slide_id: str, inference_id: str, result: dict[str, Any], entry, prediction
+) -> None:
     import h5py
 
     final = inference_dir(processed_dir, slide_id, inference_id)
@@ -222,14 +242,27 @@ def _write_result(processed_dir: Path, slide_id: str, inference_id: str, result:
     try:
         table = entry.load_patch_table()
         with h5py.File(str(tmp / INFERENCE_ATTENTION), "w") as f:
-            f.create_dataset("attention", data=attention.astype(np.float32))
+            f.create_dataset(ATTN_ATTENTION, data=prediction.attention.astype(np.float32))
             f.create_dataset("patch_index", data=table["patch_index"])
             f.create_dataset("x_level0", data=table["x_level0"])
             f.create_dataset("y_level0", data=table["y_level0"])
             f.create_dataset("width_level0", data=table["width_level0"])
             f.create_dataset("height_level0", data=table["height_level0"])
+            if prediction.class_contribution is not None:
+                contribution = f.create_dataset(
+                    ATTN_CLASS_CONTRIBUTION, data=prediction.class_contribution.astype(np.float32)
+                )
+                contribution.attrs["definition"] = "a_i*(W_c h_i + b_c); column sums equal the logits"
+                contribution.attrs["logit_space"] = "raw (pre-temperature)"
+                contribution.attrs["note"] = (
+                    "Association with the model output, not localisation; not a clinical explanation."
+                )
+            f.create_dataset(ATTN_LOGITS, data=np.asarray(prediction.logits, dtype=np.float32))
             f.attrs["inference_id"] = inference_id
             f.attrs["note"] = "Softmax attention weights of the ABMIL model; not a clinical explanation."
+            f.attrs["schema_version"] = ATTENTION_SCHEMA_VERSION
+            f.attrs["pipeline_version"] = INFERENCE_PIPELINE_VERSION
+            f.attrs["class_names"] = json.dumps(result["class_names"])
         (tmp / INFERENCE_RESULT).write_text(json.dumps(result, indent=2))
         atomic_publish_dir(tmp, final)
     except BaseException:
