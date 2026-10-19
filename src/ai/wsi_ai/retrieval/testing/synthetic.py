@@ -247,7 +247,7 @@ def make_index(
     templates: Mapping[str, Any] | None = None,
     index_id: str = "idx_0000000000000000",
     vectors_id: str = "vec_0000000000000000",
-    kg_version: str = "kg_" + "0" * 64,
+    kg_version: str = "kg_" + "0" * 16,
     corpus_version: str = "2026.01.0",
     store: Any = None,
 ) -> Any:

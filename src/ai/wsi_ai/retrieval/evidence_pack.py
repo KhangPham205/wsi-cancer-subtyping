@@ -75,7 +75,7 @@ _CHUNK_ID_RE = r"^chk_[0-9a-f]{16}$"
 _DOC_ID_RE = r"^doc_[0-9a-f]{16}$"
 _SHA256_RE = r"^[0-9a-f]{64}$"
 _INDEX_ID_RE = r"^idx_[0-9a-f]{16}$"
-_KG_VERSION_RE = r"^kg_[0-9a-f]{64}$"
+_KG_VERSION_RE = r"^kg_[0-9a-f]{16}$"
 _HTTPS_URL_RE = re.compile(r"^https://[^\s/]+(?:/\S*)?$")
 
 

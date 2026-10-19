@@ -41,6 +41,9 @@ __all__ = [
     "make_fake_embedder",
     "embedder_norm_tolerance",
     "kg_relation_names",
+    "is_fixture_source",
+    "payload_schema_version",
+    "kg_schema_version",
     "payload_topics",
     "make_build_request",
     "run_build_index",
@@ -192,6 +195,29 @@ def embedder_norm_tolerance() -> float:
 def kg_relation_names() -> Any:
     """The Phase 11 KG relation mapping (membership-tested by the D-20 check)."""
     return _kg.RELATIONS
+
+
+def is_fixture_source(source_id: str, flags: Any = None) -> bool:
+    """True for a fixture source id or a truthy ``synthetic`` flag (R-32).
+
+    Used by the D-33 pack ``flags.synthetic``.  Lazy import: ``registry``
+    pulls YAML-backed validators.
+    """
+    from wsi_ai.knowledge import registry as _registry  # noqa: PLC0415 — D-02 lazy
+
+    return _registry.is_fixture_source(source_id, flags)
+
+
+def payload_schema_version() -> str:
+    """The Phase 11 ``chunk-payload`` schema tag (pack fallback, D-33)."""
+    from wsi_ai.knowledge import payload as _payload  # noqa: PLC0415 — D-02 lazy
+
+    return _payload.PAYLOAD_SCHEMA
+
+
+def kg_schema_version() -> str:
+    """The Phase 11 KG schema tag (pack fallback, D-33)."""
+    return _kg.KG_SCHEMA_VERSION
 
 
 def payload_topics() -> Any:

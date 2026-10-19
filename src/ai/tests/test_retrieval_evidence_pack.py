@@ -37,7 +37,7 @@ from wsi_ai.retrieval.evidence_pack import (
 AI_ROOT = Path(__file__).resolve().parents[1]
 
 INDEX_ID = "idx_0000000000000001"
-KG_VERSION = "kg_" + "0" * 64
+KG_VERSION = "kg_" + "0" * 16
 PLAN_SHA = "aa" * 32
 DOC_ID = "doc_1111111111111111"
 CHUNK_A = "chk_aaaaaaaaaaaaaaaa"
