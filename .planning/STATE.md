@@ -4,12 +4,12 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
-status: planning
+status: executing
 stopped_at: Phase 09 complete, ready to plan Phase 10
-last_updated: "2026-10-19T08:27:39.204Z"
+last_updated: "2026-10-19T09:15:45.455Z"
 last_activity: 2026-10-19
-last_activity_desc: Phase 09 complete, transitioned to Phase 10
-state_head: c8d00e2ed97caa03d41d958f2097ae94e1c98a33
+last_activity_desc: Phase 10 execution started
+state_head: 090d60d00dbea6c8a3bc828d800c3590bb90174f
 progress:
   total_phases: 15
   completed_phases: 6
@@ -30,17 +30,19 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 10 — Explainability & screening output UI
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-10-19 — Phase 09 complete, transitioned to Phase 10
+Phase: 10 (Explainability & screening output UI) — EXECUTING
+Plan: 1 of 32
+Status: Executing Phase 10
+Last activity: 2026-10-19 — Phase 10 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
+
 - **Phase 8:** 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05). UAT 2/2. 08-SECURITY.md has 71/71 threats closed. 08-REVIEW Critical and Warning findings are fixed (08-REVIEW-FIX.md).
 - **Phase 9:** 09-VERIFICATION.md passed (4/4 criteria, FUS-01..05).
   - Real ablation run `20261018-1435_ablation_6369376e`, with H1–H3 showing no detectable difference. V4 CV ROC-AUC is 0.824, a model-selection estimate.
   - V1–V5 are registered, with V4 deployed and a frozen Phase 16 set.
   - 09-REVIEW.md: 0 critical / 4 warning / 7 info. The 09-SECURITY.md gate is still pending.
+
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
