@@ -8,6 +8,7 @@ import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
 import { SlideBrowser, formatBytes } from "../features/slide-browser/SlideBrowser";
 import type { SlideMetadata } from "../services/api";
 import { allowedDataTerms, findForbidden } from "../test/safetyTerms";
+import type { AnalysisStatusResponse, InferenceResult } from "../services/api";
 import { I18nProvider, LANG_STORAGE_KEY, en, resetSafetyTextsCache, vi as viMessages } from "./index";
 
 /** The viewer reports a zoom level through onZoom; the (mocked) viewer lets a test do that. */
@@ -20,6 +21,10 @@ vi.mock("../features/wsi-viewer/WSIViewer", () => ({
   },
 }));
 vi.mock("../features/analysis/AnalysisPanel", () => ({ AnalysisPanel: () => <div data-testid="analysis-mock" /> }));
+// The panel mocks above keep the App tests light; the migrated-chrome tests below render the real components.
+const { AnalysisPanel: RealAnalysisPanel } = await vi.importActual<typeof import("../features/analysis/AnalysisPanel")>(
+  "../features/analysis/AnalysisPanel",
+);
 vi.mock("../features/processing/ProcessingPanel", () => ({ ProcessingPanel: () => <div data-testid="processing-mock" /> }));
 
 const SLIDE = { slide_id: "slide_a", display_name: "sample.tif", file_size_bytes: 1536, status: "ready" };
@@ -227,8 +232,91 @@ describe("existing chrome: slide browser and metadata", () => {
   });
 });
 
+const ANALYSIS_ENCODER = {
+  encoder_id: "resnet50_trunc_imagenet", encoder_version: "1.0.0", display_name: "ResNet-50", category: "baseline",
+  pretraining_domain: "natural_images", embedding_dim: 1024, license: "BSD-3-Clause", source: "torchvision",
+  available: true, unavailable_reason: null,
+};
+const ANALYSIS_EXTRACTION = {
+  extraction_id: "ext_0123456789abcdef", status: "ready" as const, patch_count: 40,
+  extraction_config: { output_width: 256, output_height: 256, resolution_mode: "native_level" },
+  native_level: 0, native_level_downsample: 1,
+};
+const CALIBRATED_RESULT = {
+  inference_id: "inf_1", status: "completed", slide_id: "slide_a", slide_version: "1:1:1",
+  extraction_id: ANALYSIS_EXTRACTION.extraction_id, task_id: "task_x", task_name: "Task X",
+  model_id: "model_x", model_version: "1.0.0", model_architecture: "abmil", model_provenance: "trained_on_labeled_data",
+  encoder_id: ANALYSIS_ENCODER.encoder_id, encoder_version: "1.0.0", encoder_category: "baseline",
+  feature_cache_id: "feat_1", feature_cache_hit: true, class_names: ["alpha", "beta"], predicted_class: "alpha",
+  predicted_index: 0, class_probabilities: { alpha: 0.7, beta: 0.3 }, class_probabilities_display: { alpha: "70.0%", beta: "30.0%" },
+  calibrated_class_probabilities: { alpha: 0.874, beta: 0.126 },
+  calibrated_class_probabilities_display: { alpha: "87.4%", beta: "12.6%" },
+  calibration: { method: "temperature_scaling", temperature: 1.8, source: "cv_oof" },
+  patch_count: 40, attention_available: true, device: { device: "cpu", name: "CPU" }, runtime: { total_seconds: 1.5 },
+  pipeline_version: "1.0.0", disclaimer: "Research software output.", created_at: "2026-01-01T00:00:00Z",
+} as unknown as InferenceResult;
+const ANALYSIS_STATUS = {
+  slide_id: "slide_a", patch_extractions: [ANALYSIS_EXTRACTION],
+  feature_caches: [{ feature_id: "feat_1", extraction_id: ANALYSIS_EXTRACTION.extraction_id, patch_count: 40, embedding_dim: 1024,
+                     encoder_id: ANALYSIS_ENCODER.encoder_id, encoder_version: "1.0.0" }],
+  encoders: [ANALYSIS_ENCODER],
+  models: [{ model_id: "model_x", status: "available", class_names: ["alpha", "beta"], task_name: "Task X",
+             provenance: "trained_on_labeled_data" }],
+  active_jobs: [], recent_jobs: [], inference_results: [CALIBRATED_RESULT],
+  model_unavailable_message: "Model unavailable — training/checkpoint required.",
+} as unknown as AnalysisStatusResponse;
+
+function installAnalysisBackend() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(json(ANALYSIS_STATUS))),
+  );
+}
+
+describe("existing chrome: AI Analysis panel", () => {
+  it("analysis panel confidence in VI", async () => {
+    installAnalysisBackend();
+    const { unmount } = inLang("en", <RealAnalysisPanel slideId="slide_a" />);
+    const enPanel = await screen.findByTestId("analysis-prediction");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^AI Analysis$/);
+    expect(screen.getByTestId("analysis-confidence-heading")).toHaveTextContent("Model confidence (not severity) temperature-calibrated");
+    expect(within(enPanel).getByText("87.4%")).toBeInTheDocument();
+    expect(within(enPanel).getByText("12.6%")).toBeInTheDocument();
+    unmount();
+    cleanup();
+
+    installAnalysisBackend();
+    inLang("vi", <RealAnalysisPanel slideId="slide_a" />);
+    const viPanel = await screen.findByTestId("analysis-prediction");
+    expect(within(viPanel).getByText("87,4%")).toBeInTheDocument();
+    expect(within(viPanel).getByText("12,6%")).toBeInTheDocument();
+    expect(within(viPanel).queryByText("87.4%")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(viMessages["analysis.title"]);
+    expect(screen.getByTestId("analysis-confidence-heading").textContent).toContain(viMessages["analysis.result.confidence_heading"]);
+    expect(screen.getByTestId("analysis-confidence-heading").textContent).not.toContain("Model confidence");
+    expect(screen.getByTestId("analysis-patch-ready").textContent).not.toContain("Patch data ready");
+    expect(screen.getByTestId("analysis-features-ready").textContent).not.toContain("Features ready");
+    expect(screen.getByTestId("analysis-predict").textContent).toBe(viMessages["analysis.predict.rerun"]);
+    expect(screen.getByTestId("analysis-pipeline-version").textContent).toBe("Quy trình 1.0.0");
+  });
+
+  it("analysis panel shows n/a for a value the shared formatter rejects", async () => {
+    const broken = {
+      ...CALIBRATED_RESULT,
+      calibrated_class_probabilities: { alpha: 1.5, beta: 0.126 },
+      calibrated_class_probabilities_display: { alpha: "150.0%", beta: "12.6%" },
+    } as unknown as InferenceResult;
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ ...ANALYSIS_STATUS, inference_results: [broken] }))));
+    inLang("vi", <RealAnalysisPanel slideId="slide_a" />);
+    const panel = await screen.findByTestId("analysis-prediction");
+    expect(within(panel).getByText("12,6%")).toBeInTheDocument();
+    expect(within(panel).queryByText("150.0%")).toBeNull();
+    expect(within(panel).getAllByText(viMessages["analysis.na"]).length).toBeGreaterThan(0);
+  });
+});
+
 describe("catalogue still clean with the chrome keys", () => {
-  const chromeKeys = Object.keys(en).filter((key) => /^(app|status|slides|metadata)\./.test(key));
+  const chromeKeys = Object.keys(en).filter((key) => /^(app|status|slides|metadata|analysis)\./.test(key));
 
   it("every chrome key exists in both languages with non-empty values", () => {
     expect(chromeKeys.length).toBeGreaterThanOrEqual(25);

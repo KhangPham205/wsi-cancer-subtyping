@@ -60,12 +60,14 @@
     "en": [
       "not a probability of disease, severity, stage or risk",
       "not severity or stage",
-      "not a diagnosis"
+      "not a diagnosis",
+      "not severity"
     ],
     "vi": [
       "không phải xác suất mắc bệnh, mức độ nặng, giai đoạn hay nguy cơ",
       "không phải mức độ nặng hay giai đoạn",
-      "không phải chẩn đoán"
+      "không phải chẩn đoán",
+      "không phải mức độ nặng"
     ]
   },
   "allowed_data_terms": {

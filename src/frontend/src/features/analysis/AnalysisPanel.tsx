@@ -15,6 +15,8 @@ import type {
   PatchExtractionSummary,
 } from "../../services/api";
 import type { AnalysisSelection } from "../screening/screeningState";
+import { en, formatPercent, useLang, useT } from "../../i18n";
+import type { Lang, TranslateFn } from "../../i18n";
 
 interface AnalysisPanelProps {
   slideId: string | null;
@@ -32,25 +34,26 @@ const POLL_MS = 1000;
 /**
  * Strings Phase 7 adds to the panel (D-34). Exported so the wording test checks exactly what is rendered:
  * none may claim severity, diagnosis or detection; "(not severity)" is the only allowed occurrence.
+ * Built from the EN catalogue (D-42), so the export keeps its values while the rendered text follows the language.
  */
 export const PHASE7_UI_STRINGS = {
-  confidenceHeading: "Model confidence (not severity)",
-  calibratedTag: "temperature-calibrated",
-  uncalibratedTag: "uncalibrated softmax",
-  rawSoftmaxSummary: "Raw softmax",
-  cvLabel: "CV ROC-AUC",
-  ciLabel: "95 % CI",
-  ciUnavailable: "CI n/a",
-  selectionEstimate: "model-selection estimate",
-  heldOutNotEvaluated: "Held-out test: not yet evaluated",
-  heldOutEvaluated: "Held-out test: evaluated",
-  notAvailable: "n/a",
-  noModelCard: "No model card: performance not documented",
+  confidenceHeading: en["analysis.result.confidence_heading"],
+  calibratedTag: en["analysis.result.calibrated"],
+  uncalibratedTag: en["analysis.result.uncalibrated"],
+  rawSoftmaxSummary: en["analysis.result.raw_softmax"],
+  cvLabel: en["analysis.model.cv_label"],
+  ciLabel: en["analysis.model.ci_label"],
+  ciUnavailable: en["analysis.model.ci_unavailable"],
+  selectionEstimate: en["analysis.model.selection_estimate"],
+  heldOutNotEvaluated: en["analysis.model.held_out_not_evaluated"],
+  heldOutEvaluated: en["analysis.model.held_out_evaluated"],
+  notAvailable: en["analysis.na"],
+  noModelCard: en["analysis.model.no_card"],
 } as const;
 
-/** Strings Phase 9 adds to the panel (D-24); English only, free of severity / diagnosis / detection wording. */
+/** Strings Phase 9 adds to the panel (D-24); EN values from the catalogue, free of severity / diagnosis / detection wording. */
 export const PHASE9_UI_STRINGS = {
-  qualifiersSummary: "About these numbers",
+  qualifiersSummary: en["analysis.model.qualifiers_summary"],
 } as const;
 
 /**
@@ -62,6 +65,10 @@ export const PHASE9_UI_STRINGS = {
  * missing it shows an explicit unavailable state — never an example result.
  */
 export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: AnalysisPanelProps) {
+  const t = useT();
+  // The load-error fallback is chosen when the error happens; a ref keeps a language change from refetching the status.
+  const tRef = useRef(t);
+  tRef.current = t;
   const [status, setStatus] = useState<AnalysisStatusResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -93,7 +100,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
         }
       })
       .catch((e: unknown) => {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : "Failed to load analysis status.");
+        if (!cancelled) setLoadError(e instanceof Error ? e.message : tRef.current("analysis.load_failed"));
       });
     return () => {
       cancelled = true;
@@ -200,11 +207,11 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
       if (res.job) setTrackedJobIds((ids) => [...ids, res.job!.job_id]);
       setTick((x) => x + 1);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Feature extraction request failed.");
+      setActionError(e instanceof Error ? e.message : t("analysis.features.extract_failed"));
     } finally {
       setSubmitting(false);
     }
-  }, [slideId, selectedExtraction, requiredEncoderIds]);
+  }, [slideId, selectedExtraction, requiredEncoderIds, t]);
 
   const handlePredict = useCallback(async () => {
     if (!slideId || !selectedExtraction || !selectedModel) return;
@@ -218,35 +225,35 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
       if (res.job) setTrackedJobIds((ids) => [...ids, res.job!.job_id]);
       setTick((x) => x + 1);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Prediction request failed.");
+      setActionError(e instanceof Error ? e.message : t("analysis.predict.failed"));
     } finally {
       setSubmitting(false);
     }
-  }, [slideId, selectedExtraction, selectedModel]);
+  }, [slideId, selectedExtraction, selectedModel, t]);
 
   if (!slideId) {
     return (
       <aside className="analysis-panel" data-testid="analysis-panel">
-        <h2>AI Analysis</h2>
-        <p className="muted">Select a slide.</p>
+        <h2>{t("analysis.title")}</h2>
+        <p className="muted">{t("analysis.select_slide")}</p>
       </aside>
     );
   }
 
   return (
     <aside className="analysis-panel" data-testid="analysis-panel">
-      <h2>AI Analysis</h2>
+      <h2>{t("analysis.title")}</h2>
       {loadError && <p className="error" data-testid="analysis-load-error">{loadError}</p>}
-      {!status && !loadError && <p className="muted">Loading analysis status…</p>}
+      {!status && !loadError && <p className="muted">{t("analysis.loading")}</p>}
 
       {status && (
         <>
           {/* ---- Phase 2 patch data ---- */}
           <section className="processing-section">
-            <h3>Patch data (Phase 2)</h3>
+            <h3>{t("analysis.patch.title")}</h3>
             {extractions.length === 0 ? (
               <p className="muted" data-testid="analysis-no-patch-data">
-                No saved patch data. Run Processing → “Extract &amp; Save” first.
+                {t("analysis.patch.none")}
               </p>
             ) : (
               <>
@@ -258,17 +265,19 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                 >
                   {extractions.map((e) => (
                     <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"}>
-                      {e.extraction_id} · {e.patch_count} patches · {e.status}
+                      {t("analysis.patch.option", { id: e.extraction_id, count: e.patch_count, status: e.status })}
                     </option>
                   ))}
                 </select>
                 {selectedExtraction ? (
                   <p className="processing-stat" data-testid="analysis-patch-ready">
-                    Patch data ready: {selectedExtraction.patch_count} patches ·{" "}
-                    {describePatchConfig(selectedExtraction)}
+                    {t("analysis.patch.ready", {
+                      count: selectedExtraction.patch_count,
+                      config: describePatchConfig(selectedExtraction, t),
+                    })}
                   </p>
                 ) : (
-                  <p className="error">No usable patch data: saved manifests are stale or empty. Re-run Phase 2.</p>
+                  <p className="error">{t("analysis.patch.stale")}</p>
                 )}
               </>
             )}
@@ -276,7 +285,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
 
           {/* ---- Features ---- */}
           <section className="processing-section">
-            <h3>Features</h3>
+            <h3>{t("analysis.features.title")}</h3>
             {requiredEncoderIds.map((id, i) => (
               <EncoderRow
                 key={id}
@@ -287,22 +296,27 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
             ))}
             {requiredEncoders.length > 0 && !encodersReady && (
               <p className="error" data-testid="analysis-encoder-unavailable">
-                Encoder unavailable:{" "}
-                {requiredEncoders
-                  .map((enc, i) => (enc?.available === true ? null : enc?.unavailable_reason ?? `${requiredEncoderIds[i]} is not listed by the server.`))
-                  .filter(Boolean)
-                  .join(" ")}
+                {t("analysis.features.encoder_unavailable", {
+                  reasons: requiredEncoders
+                    .map((enc, i) =>
+                      enc?.available === true
+                        ? null
+                        : enc?.unavailable_reason ?? t("analysis.features.not_listed", { id: requiredEncoderIds[i] }),
+                    )
+                    .filter(Boolean)
+                    .join(" "),
+                })}
               </p>
             )}
             {activeFeatureJob ? (
-              <JobProgress job={activeFeatureJob} label="Feature extraction running" testId="analysis-feature-running" />
+              <JobProgress job={activeFeatureJob} label={t("analysis.features.running")} testId="analysis-feature-running" />
             ) : allFeaturesCached ? (
               <div data-testid="analysis-features-ready">
                 {requiredCaches.map((cache) =>
                   cache ? (
                     <div key={cache.feature_id}>
                       <p className="processing-stat">
-                        Features ready: {cache.patch_count} × {cache.embedding_dim}
+                        {t("analysis.features.ready", { count: cache.patch_count, dim: cache.embedding_dim })}
                       </p>
                       <p className="processing-stat muted">
                         <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
@@ -313,7 +327,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
               </div>
             ) : (
               selectedExtraction && (
-                <p className="muted" data-testid="analysis-features-missing">Features not extracted.</p>
+                <p className="muted" data-testid="analysis-features-missing">{t("analysis.features.missing")}</p>
               )
             )}
             {!allFeaturesCached && !activeFeatureJob && (
@@ -323,14 +337,14 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                 disabled={submitting || !extractionReady || !encodersReady}
                 data-testid="analysis-extract-features"
               >
-                Extract features
+                {t("analysis.features.extract")}
               </button>
             )}
           </section>
 
           {/* ---- Model & prediction ---- */}
           <section className="processing-section">
-            <h3>Slide-level prediction</h3>
+            <h3>{t("analysis.prediction.title")}</h3>
             {availableModels.length === 0 ? (
               <p className="analysis-unavailable" data-testid="analysis-model-unavailable">
                 {status.model_unavailable_message}
@@ -345,18 +359,22 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                 >
                   {availableModels.map((m) => (
                     <option key={m.model_id} value={m.model_id}>
-                      {m.model_id} · {m.task_name ?? m.task_id} ({m.class_names.length} classes)
+                      {t("analysis.model.option", {
+                        id: m.model_id,
+                        task: m.task_name ?? m.task_id ?? "",
+                        count: m.class_names.length,
+                      })}
                     </option>
                   ))}
                 </select>
                 {selectedModel?.provenance === "synthetic_test_fixture" && (
                   <p className="error" data-testid="analysis-synthetic-model">
-                    Synthetic test fixture — not a trained classifier; outputs are meaningless.
+                    {t("analysis.model.synthetic")}
                   </p>
                 )}
                 {selectedModel && <ModelCardLine model={selectedModel} />}
                 {activeInferenceJob ? (
-                  <JobProgress job={activeInferenceJob} label="Inference running" testId="analysis-inference-running" />
+                  <JobProgress job={activeInferenceJob} label={t("analysis.job.inference_running")} testId="analysis-inference-running" />
                 ) : (
                   <button
                     className="processing-btn"
@@ -364,14 +382,14 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                     disabled={submitting || !extractionReady || !encodersReady || !selectedModel}
                     data-testid="analysis-predict"
                   >
-                    {result ? "Re-run prediction" : "Run prediction"}
+                    {result ? t("analysis.predict.rerun") : t("analysis.predict.run")}
                   </button>
                 )}
               </>
             )}
             {invalidModels.length > 0 && (
               <details className="analysis-details">
-                <summary>{invalidModels.length} invalid checkpoint(s)</summary>
+                <summary>{t("analysis.model.invalid_count", { count: invalidModels.length })}</summary>
                 <ul>
                   {invalidModels.map((m) => (
                     <li key={m.model_id}>
@@ -386,7 +404,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
 
           {failedJob && (
             <p className="error" data-testid="analysis-job-failed">
-              Processing failed [{failedJob.error_code}]: {failedJob.error_message}
+              {t("analysis.job.failed", { code: failedJob.error_code ?? "", message: failedJob.error_message ?? "" })}
             </p>
           )}
           {actionError && <p className="error" data-testid="analysis-action-error">{actionError}</p>}
@@ -409,12 +427,19 @@ function EncoderRow({
   encoder: EncoderInfo | null;
   cached: boolean;
 }) {
+  const t = useT();
   const unavailable = encoder?.available !== true;
-  const cacheStatus = unavailable && !cached ? "unavailable" : cached ? "cached" : "missing";
+  const cacheStatus = t(
+    unavailable && !cached
+      ? "analysis.encoder.status.unavailable"
+      : cached
+        ? "analysis.encoder.status.cached"
+        : "analysis.encoder.status.missing",
+  );
   const licenceName = encoder?.license_id ?? encoder?.license ?? "";
   return (
     <div className="processing-stat" data-testid={"analysis-encoder-row-" + encoderId}>
-      Encoder: {encoder ? encoder.display_name : <code>{encoderId}</code>}{" "}
+      {t("analysis.encoder.label")} {encoder ? encoder.display_name : <code>{encoderId}</code>}{" "}
       {encoder && (
         <span className="analysis-badge" title={encoder.source}>{encoder.category}</span>
       )}{" "}
@@ -423,7 +448,7 @@ function EncoderRow({
         <>
           {" "}
           <span className="analysis-badge" data-testid={"analysis-license-badge-" + encoderId}>
-            Non-commercial licence: {licenceName.toUpperCase()}
+            {t("analysis.encoder.noncommercial", { licence: licenceName.toUpperCase() })}
           </span>
         </>
       )}
@@ -432,6 +457,7 @@ function EncoderRow({
 }
 
 function JobProgress({ job, label, testId }: { job: JobInfo; label: string; testId: string }) {
+  const t = useT();
   const done = job.progress_done ?? 0;
   const total = job.progress_total ?? 0;
   const pct = total > 0 ? Math.min(100, (100 * done) / total) : null;
@@ -440,10 +466,10 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
       <p className="processing-stat">
         {label} — {job.status}
         {job.stage ? ` · ${job.stage}` : ""}
-        {total > 0 ? ` · ${done} / ${total} patches` : ""}
+        {total > 0 ? ` · ${t("analysis.job.patches", { done, total })}` : ""}
       </p>
       {pct !== null && (
-        <div className="analysis-progress" aria-label={`${done} of ${total} patches`}>
+        <div className="analysis-progress" aria-label={t("analysis.job.progress_aria", { done, total })}>
           <div className="analysis-progress__fill" style={{ width: `${pct}%` }} />
         </div>
       )}
@@ -452,9 +478,11 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
 }
 
 /**
- * Every percentage shown here is the backend's D-37 display string (`format_confidence_percent`); Phase 7 adds no
- * TypeScript formatter (D-37). A class without a display string reads "n/a" rather than an invented 0.0%. The numeric
- * value only drives the bar width, and only when it is a finite probability.
+ * Every percentage is `formatPercent` of the numeric probability in the selected language (D-43, R-44): in EN the text is
+ * identical to the backend's `format_confidence_percent` display string, in VI the decimal separator follows the locale.
+ * The backend `*_display` fields stay untouched for Phases 13 and 15 and still gate the value: a class without a display
+ * string, or a value `formatPercent` rejects, reads "n/a" rather than an invented 0.0%. The numeric value also drives the
+ * bar width, and only when it is a finite probability.
  */
 function ProbabilityList({
   result,
@@ -465,6 +493,8 @@ function ProbabilityList({
   probabilities: Record<string, number>;
   display?: Record<string, string> | null;
 }) {
+  const t = useT();
+  const [lang] = useLang();
   return (
     <ul className="analysis-probs">
       {result.class_names.map((name) => {
@@ -476,12 +506,21 @@ function ProbabilityList({
             <span className="analysis-probs__bar">
               <span style={{ width: `${width.toFixed(1)}%` }} />
             </span>
-            <span className="analysis-probs__value">{display?.[name] ?? PHASE7_UI_STRINGS.notAvailable}</span>
+            <span className="analysis-probs__value">{confidenceText(p, display?.[name], lang, t)}</span>
           </li>
         );
       })}
     </ul>
   );
+}
+
+function confidenceText(p: number | undefined, backendDisplay: string | undefined, lang: Lang, t: TranslateFn): string {
+  if (typeof backendDisplay !== "string" || p === undefined) return t("analysis.na");
+  try {
+    return formatPercent(p, lang);
+  } catch {
+    return t("analysis.na");
+  }
 }
 
 /**
@@ -503,6 +542,7 @@ function ModelCardLine({ model }: { model: ModelInfo }) {
  * Renders nothing when the card carries neither, so no empty element appears.
  */
 function ModelQualifiers({ model }: { model: ModelInfo }) {
+  const t = useT();
   const notes = [
     { key: "refit", text: model.refit_note },
     { key: "calibration", text: model.calibration_note },
@@ -510,7 +550,7 @@ function ModelQualifiers({ model }: { model: ModelInfo }) {
   if (notes.length === 0) return null;
   return (
     <details className="analysis-details" data-testid="analysis-model-qualifiers">
-      <summary>{PHASE9_UI_STRINGS.qualifiersSummary}</summary>
+      <summary>{t("analysis.model.qualifiers_summary")}</summary>
       {notes.map((n) => (
         <p key={n.key} className="muted" data-testid={`analysis-model-${n.key}-note`}>
           {n.text}
@@ -521,10 +561,11 @@ function ModelQualifiers({ model }: { model: ModelInfo }) {
 }
 
 function ModelCardSummary({ model }: { model: ModelInfo }) {
+  const t = useT();
   if (!model.honesty_level) {
     return (
       <p className="processing-stat muted" data-testid="analysis-model-card-line">
-        {PHASE7_UI_STRINGS.noModelCard}
+        {t("analysis.model.no_card")}
       </p>
     );
   }
@@ -533,22 +574,22 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
   const cvText =
     cv && typeof cv.mean === "number" && Number.isFinite(cv.mean)
       ? cv.mean.toFixed(3)
-      : PHASE7_UI_STRINGS.notAvailable;
+      : t("analysis.na");
   const ciText =
     ci && ci.length === 2 && ci.every((b) => typeof b === "number" && Number.isFinite(b))
-      ? `${PHASE7_UI_STRINGS.ciLabel} ${(ci[0] as number).toFixed(3)}–${(ci[1] as number).toFixed(3)}`
-      : PHASE7_UI_STRINGS.ciUnavailable;
+      ? `${t("analysis.model.ci_label")} ${(ci[0] as number).toFixed(3)}–${(ci[1] as number).toFixed(3)}`
+      : t("analysis.model.ci_unavailable");
   const heldOut =
     model.held_out_test_status === "evaluated"
-      ? PHASE7_UI_STRINGS.heldOutEvaluated
-      : PHASE7_UI_STRINGS.heldOutNotEvaluated;
+      ? t("analysis.model.held_out_evaluated")
+      : t("analysis.model.held_out_not_evaluated");
   return (
     <p className="processing-stat muted" data-testid="analysis-model-card-line">
       {model.honesty_level}
       {cv && (
         <>
           {" · "}
-          {PHASE7_UI_STRINGS.cvLabel} {cvText} ({ciText}), {PHASE7_UI_STRINGS.selectionEstimate}
+          {t("analysis.model.cv_label")} {cvText} ({ciText}), {t("analysis.model.selection_estimate")}
         </>
       )}
       {" · "}
@@ -558,22 +599,23 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
 }
 
 function PredictionView({ result, model }: { result: InferenceResult; model: ModelInfo | null }) {
+  const t = useT();
   // Calibrated-ness is decided only by modelConfidence() (R-30), never by ad-hoc field checks here.
   const { calibrated } = modelConfidence(result);
   return (
     <div className="analysis-result" data-testid="analysis-prediction">
       <p className="analysis-result__class">
-        Predicted class: <strong data-testid="analysis-predicted-class">{result.predicted_class}</strong>
+        {t("analysis.result.predicted_class")} <strong data-testid="analysis-predicted-class">{result.predicted_class}</strong>
       </p>
       <p className="analysis-confidence" data-testid="analysis-confidence-heading">
-        {PHASE7_UI_STRINGS.confidenceHeading}{" "}
+        {t("analysis.result.confidence_heading")}{" "}
         {calibrated ? (
           <span className="analysis-badge" data-testid="analysis-confidence-calibrated">
-            {PHASE7_UI_STRINGS.calibratedTag}
+            {t("analysis.result.calibrated")}
           </span>
         ) : (
           <span className="analysis-badge" data-testid="analysis-confidence-uncalibrated">
-            {PHASE7_UI_STRINGS.uncalibratedTag}
+            {t("analysis.result.uncalibrated")}
           </span>
         )}
       </p>
@@ -585,7 +627,7 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
             display={result.calibrated_class_probabilities_display}
           />
           <details className="analysis-details">
-            <summary>{PHASE7_UI_STRINGS.rawSoftmaxSummary}</summary>
+            <summary>{t("analysis.result.raw_softmax")}</summary>
             <ProbabilityList
               result={result}
               probabilities={result.class_probabilities}
@@ -601,32 +643,33 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
         />
       )}
       <dl className="metadata-grid analysis-meta">
-        <dt>Task</dt>
+        <dt>{t("analysis.result.task")}</dt>
         <dd>{result.task_name ?? result.task_id}</dd>
-        <dt>Model</dt>
+        <dt>{t("analysis.result.model")}</dt>
         <dd>
           {result.model_id} v{result.model_version} ({result.model_architecture})
         </dd>
-        <dt>Provenance</dt>
+        <dt>{t("analysis.result.provenance")}</dt>
         <dd>{result.model_provenance}</dd>
-        <dt>Encoder</dt>
+        <dt>{t("analysis.result.encoder")}</dt>
         <dd>
           {result.encoder_ids && result.encoder_ids.length > 1 ? result.encoder_ids.join(" + ") : result.encoder_id}{" "}
           {result.encoder_category ? `· ${result.encoder_category}` : ""}
         </dd>
-        <dt>Patches</dt>
+        <dt>{t("analysis.result.patches")}</dt>
         <dd>{result.patch_count}</dd>
-        <dt>Device</dt>
+        <dt>{t("analysis.result.device")}</dt>
         <dd>{result.device.name ?? result.device.device}</dd>
-        <dt>Runtime</dt>
-        <dd>{result.runtime.total_seconds != null ? `${result.runtime.total_seconds.toFixed(2)} s` : "n/a"}</dd>
-        <dt>Features</dt>
+        <dt>{t("analysis.result.runtime")}</dt>
+        <dd>{result.runtime.total_seconds != null ? `${result.runtime.total_seconds.toFixed(2)} s` : t("analysis.na")}</dd>
+        <dt>{t("analysis.result.features")}</dt>
         <dd>
-          <code>{result.feature_cache_id}</code> {result.feature_cache_hit ? "(cached)" : "(extracted)"}
+          <code>{result.feature_cache_id}</code>{" "}
+          {result.feature_cache_hit ? t("analysis.result.cached") : t("analysis.result.extracted")}
         </dd>
       </dl>
       <p className="muted analysis-pipeline" data-testid="analysis-pipeline-version">
-        Pipeline {result.pipeline_version}
+        {t("analysis.result.pipeline", { version: result.pipeline_version })}
       </p>
       {model?.scope_statement && (
         <p className="muted analysis-scope" data-testid="analysis-scope-statement">
@@ -638,11 +681,15 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
   );
 }
 
-function describePatchConfig(e: PatchExtractionSummary): string {
+function describePatchConfig(e: PatchExtractionSummary, t: TranslateFn): string {
   const c = e.extraction_config as Record<string, unknown>;
   const size = `${c.output_width}×${c.output_height}px`;
-  if (c.resolution_mode === "target_mpp") return `${size} @ ${c.target_mpp_x} µm/px`;
-  return `${size} @ native level ${e.native_level} (downsample ${e.native_level_downsample.toFixed(2)})`;
+  if (c.resolution_mode === "target_mpp") return t("analysis.patch.config_mpp", { size, mpp: String(c.target_mpp_x) });
+  return t("analysis.patch.config_native", {
+    size,
+    level: e.native_level,
+    downsample: e.native_level_downsample.toFixed(2),
+  });
 }
 
 function describeRuntime(runtime: Record<string, unknown> | null | undefined): string {
