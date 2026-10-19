@@ -60,7 +60,9 @@ function Probe() {
 
 function Interpolated({ withMass }: { withMass: boolean }) {
   const t = useT();
-  const vars = withMass ? { n_eff: 3, n: 10, mass: "40.0%" } : { n_eff: 3, n: 10 };
+  const vars: Record<string, string | number> = withMass
+    ? { n_eff: 3, n: 10, mass: "40.0%" }
+    : { n_eff: 3, n: 10 };
   return <span data-testid="stats">{t("heatmap.stats", vars)}</span>;
 }
 
