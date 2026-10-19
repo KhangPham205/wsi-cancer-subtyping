@@ -511,7 +511,7 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 34/39 plans executed (32 executed; 7 gap-closure plans 10-33..10-39 from 10-VERIFICATION.md gaps_found, in 4 waves) (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 35/39 plans executed (32 executed; 7 gap-closure plans 10-33..10-39 from 10-VERIFICATION.md gaps_found, in 4 waves) (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
 implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
 10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
@@ -559,7 +559,7 @@ Gap closure (10-VERIFICATION.md, gaps_found 5/9; wave within the gap round in br
 
 - [x] 10-33-PLAN.md [G1] — tile isolation: explainability reader handle (`lease_reader`), overview/patch reads off the tile lock, cache re-check, `max_size` buckets, summary 304 after validation (XAI-03, XAI-01, XAI-02)
 - [x] 10-34-PLAN.md [G1] — slide-switch honesty: `statusForSlide` in AnalysisPanel, payload check in App, App-level regression test; OverviewThumbs caption gate (XAI-04)
-- [ ] 10-35-PLAN.md [G1] — ghost rank labels: no strokes or labels for outlines off the canvas, boundary tests (XAI-03)
+- [x] 10-35-PLAN.md [G1] — ghost rank labels: no strokes or labels for outlines off the canvas, boundary tests (XAI-03)
 - [ ] 10-36-PLAN.md [G1] — attention-check CLI: split proof unless every model is synthetic, mixed provenance refused, leakage and overwrite tests (XAI-06)
 - [ ] 10-37-PLAN.md [G2] — REAL: re-measure criterion 2 (tile gate on cmu1/dense, frame time) alone in its wave; user checkpoint; gate unchanged (XAI-03)
 - [ ] 10-38-PLAN.md [G3] — REAL: re-capture UAT images 07 and 10-14 on the V0 dev slide with a canvas label check; user review (XAI-03)
@@ -846,7 +846,7 @@ Plans:
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
-| 10. Explainability & screening output UI | v1.0 | 34/39 | In Progress|  |
+| 10. Explainability & screening output UI | v1.0 | 35/39 | In Progress|  |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |

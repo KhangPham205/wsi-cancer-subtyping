@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-34-PLAN.md
-last_updated: "2026-10-19T19:20:05.230Z"
+stopped_at: Completed 10-35-PLAN.md
+last_updated: "2026-10-19T19:28:04.665Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 10 execution started
-state_head: 51ef9415f9d4377318a7ac52b4a65d1b82bc01d9
+state_head: 79b89de361580013cc97daefd6052ef672653b2e
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 189
-  completed_plans: 155
+  completed_plans: 156
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 35 of 39
+Plan: 36 of 39
 Status: Ready to execute
 Last activity: 2026-10-20 — Phase 10 gap-closure execution started
 
@@ -221,6 +221,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P03 | ~50 min | 3 tasks | 28 files |
 | Phase 10 P33 | 25 min | 3 tasks | 6 files |
 | Phase 10 P34 | 9 min | 3 tasks | 8 files |
+| Phase 10 P35 | 4 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -448,6 +449,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-03: real-slide UAT approved by the user; evidence stored as 25 JPEG q90 4:4:4 screenshots (06 dropped, identical to 07); model card images 19 and 25 kept (public cohort names only) — User decisions at the Task 3 checkpoint; F7: alignment/plumbing on an in-sample development slide, not model performance
 - [Phase 10]: XAI-03 left open: tile p95 vs Phase 3 baseline NOT MET (10-30: cmu1 16.43x, dense 1.63x); gap plan via /gsd-plan-phase 10 --gaps — Requirement text requires tile p95 unchanged; frame half MET, tile half NOT MET; user decision 'Record; fix via gap plan'
 - [Phase 10]: 10-33: explainability overview and patch reads use SlideManager.lease_reader (own handle and lock); D-15/D-16 lock detail superseded for these two reads per the 10-30 user decision; max_size snapped to buckets (256, 512, 1024, 2048) as an upper bound with post-snap hm1 ETag params — Gap 1 of 10-VERIFICATION: cold overview read held the tile lock (tile p95 ratio 16.43); ADR-43 amendment in 10-39
+- [Phase 10]: 10-35: outline visibility is one filter at box-building time on the snapped box (strict inequalities), feeding both stroke passes and the label loop; edge-touching boxes are not visible
 
 ### Pending Todos
 
@@ -509,9 +511,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-34-PLAN.md
+**Stopped at:** Completed 10-35-PLAN.md
 
-Last session: 2026-10-19T19:20:05.051Z
+Last session: 2026-10-19T19:28:04.490Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
