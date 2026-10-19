@@ -1,0 +1,374 @@
+{
+  "schema": "heatmap-overhead/1.0",
+  "baseline_p95_ms": 11.4,
+  "baseline_ref": "Phase 3 report, tile latency section",
+  "tiles": 100,
+  "max_runs": 3,
+  "entries": {
+    "cmu1": {
+      "honesty_level": "REAL-VERIFIED",
+      "note": "CMU-1 manifest copy with synthetic attention; real slide and tile decoding, no model output",
+      "patch_count": 4524,
+      "deep_zoom_level": 15,
+      "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+      "tile_latency_idle": {
+        "n": 100,
+        "p50_ms": 10.23,
+        "p95_ms": 11.98,
+        "max_ms": 12.82
+      },
+      "tile_latency_during_heatmap_traffic": {
+        "n": 100,
+        "p50_ms": 10.63,
+        "p95_ms": 196.78,
+        "max_ms": 242.6
+      },
+      "traffic": {
+        "cycles": 6,
+        "requests": 106,
+        "errors": 0,
+        "busy_fraction": 1.0
+      },
+      "endpoints": {
+        "attention_summary": {
+          "cold_ms": 23.96,
+          "warm_ms": 2.082
+        },
+        "heatmap_png": {
+          "cold_ms": 9.855,
+          "warm_ms": 3.143,
+          "bytes": 1128
+        },
+        "attention_cells": {
+          "cold_ms": 9.906,
+          "warm_ms": 3.02,
+          "raw_bytes": 100555,
+          "gzip_bytes": 20963
+        },
+        "overview_heatmap": {
+          "cold_ms": 228.031,
+          "warm_ms": 2.997,
+          "bytes": 67052
+        },
+        "overview_original": {
+          "cold_ms": 3.761,
+          "warm_ms": 1.295,
+          "bytes": 81711
+        },
+        "patch_thumbnails": {
+          "n": 12,
+          "cold": {
+            "p50_ms": 4.722,
+            "max_ms": 6.398,
+            "total_ms": 48.733
+          },
+          "warm": {
+            "p50_ms": 1.934,
+            "max_ms": 2.197,
+            "total_ms": 23.56
+          },
+          "mean_bytes": 4880.8
+        }
+      },
+      "png_bytes": 1128,
+      "cells_bytes": {
+        "raw": 100555,
+        "gzip": 20963
+      }
+    },
+    "dense": {
+      "honesty_level": "SYNTHETIC-TESTED",
+      "note": "seeded dense synthetic fixture; overlapping cells, synthetic attention",
+      "patch_count": 31329,
+      "deep_zoom_level": 12,
+      "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+      "tile_latency_idle": {
+        "n": 100,
+        "p50_ms": 2.46,
+        "p95_ms": 3.06,
+        "max_ms": 3.56
+      },
+      "tile_latency_during_heatmap_traffic": {
+        "n": 100,
+        "p50_ms": 2.98,
+        "p95_ms": 4.98,
+        "max_ms": 136.14
+      },
+      "traffic": {
+        "cycles": 1,
+        "requests": 21,
+        "errors": 0,
+        "busy_fraction": 1.0
+      },
+      "endpoints": {
+        "attention_summary": {
+          "cold_ms": 35.388,
+          "warm_ms": 2.021
+        },
+        "heatmap_png": {
+          "cold_ms": 9.38,
+          "warm_ms": 4.6,
+          "bytes": 809
+        },
+        "attention_cells": {
+          "cold_ms": 33.172,
+          "warm_ms": 6.063,
+          "raw_bytes": 698548,
+          "gzip_bytes": 138364
+        },
+        "overview_heatmap": {
+          "cold_ms": 41.799,
+          "warm_ms": 5.112,
+          "bytes": 29991
+        },
+        "overview_original": {
+          "cold_ms": 4.425,
+          "warm_ms": 1.825,
+          "bytes": 36717
+        },
+        "patch_thumbnails": {
+          "n": 12,
+          "cold": {
+            "p50_ms": 8.377,
+            "max_ms": 15.449,
+            "total_ms": 118.768
+          },
+          "warm": {
+            "p50_ms": 7.76,
+            "max_ms": 8.771,
+            "total_ms": 93.788
+          },
+          "mean_bytes": 646.4
+        }
+      },
+      "png_bytes": 809,
+      "cells_bytes": {
+        "raw": 698548,
+        "gzip": 138364
+      }
+    }
+  },
+  "gates": {
+    "cmu1": {
+      "idle_p95_ms": 11.98,
+      "traffic_p95_ms": 196.78,
+      "ratio": 16.425709515859765,
+      "ratio_limit": 1.1,
+      "ratio_met": false,
+      "baseline_p95_ms": 11.4,
+      "comparable": true,
+      "comparable_range_ms": [
+        9.12,
+        13.68
+      ]
+    },
+    "dense": {
+      "idle_p95_ms": 3.06,
+      "traffic_p95_ms": 4.98,
+      "ratio": 1.627450980392157,
+      "ratio_limit": 1.1,
+      "ratio_met": false,
+      "baseline_p95_ms": 11.4,
+      "comparable": null,
+      "comparable_range_ms": [
+        9.12,
+        13.68
+      ]
+    }
+  },
+  "baseline_comparable": true,
+  "selected_run": 1,
+  "runs": [
+    {
+      "run": 1,
+      "entries": {
+        "cmu1": {
+          "honesty_level": "REAL-VERIFIED",
+          "note": "CMU-1 manifest copy with synthetic attention; real slide and tile decoding, no model output",
+          "patch_count": 4524,
+          "deep_zoom_level": 15,
+          "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+          "tile_latency_idle": {
+            "n": 100,
+            "p50_ms": 10.23,
+            "p95_ms": 11.98,
+            "max_ms": 12.82
+          },
+          "tile_latency_during_heatmap_traffic": {
+            "n": 100,
+            "p50_ms": 10.63,
+            "p95_ms": 196.78,
+            "max_ms": 242.6
+          },
+          "traffic": {
+            "cycles": 6,
+            "requests": 106,
+            "errors": 0,
+            "busy_fraction": 1.0
+          },
+          "endpoints": {
+            "attention_summary": {
+              "cold_ms": 23.96,
+              "warm_ms": 2.082
+            },
+            "heatmap_png": {
+              "cold_ms": 9.855,
+              "warm_ms": 3.143,
+              "bytes": 1128
+            },
+            "attention_cells": {
+              "cold_ms": 9.906,
+              "warm_ms": 3.02,
+              "raw_bytes": 100555,
+              "gzip_bytes": 20963
+            },
+            "overview_heatmap": {
+              "cold_ms": 228.031,
+              "warm_ms": 2.997,
+              "bytes": 67052
+            },
+            "overview_original": {
+              "cold_ms": 3.761,
+              "warm_ms": 1.295,
+              "bytes": 81711
+            },
+            "patch_thumbnails": {
+              "n": 12,
+              "cold": {
+                "p50_ms": 4.722,
+                "max_ms": 6.398,
+                "total_ms": 48.733
+              },
+              "warm": {
+                "p50_ms": 1.934,
+                "max_ms": 2.197,
+                "total_ms": 23.56
+              },
+              "mean_bytes": 4880.8
+            }
+          },
+          "png_bytes": 1128,
+          "cells_bytes": {
+            "raw": 100555,
+            "gzip": 20963
+          }
+        },
+        "dense": {
+          "honesty_level": "SYNTHETIC-TESTED",
+          "note": "seeded dense synthetic fixture; overlapping cells, synthetic attention",
+          "patch_count": 31329,
+          "deep_zoom_level": 12,
+          "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+          "tile_latency_idle": {
+            "n": 100,
+            "p50_ms": 2.46,
+            "p95_ms": 3.06,
+            "max_ms": 3.56
+          },
+          "tile_latency_during_heatmap_traffic": {
+            "n": 100,
+            "p50_ms": 2.98,
+            "p95_ms": 4.98,
+            "max_ms": 136.14
+          },
+          "traffic": {
+            "cycles": 1,
+            "requests": 21,
+            "errors": 0,
+            "busy_fraction": 1.0
+          },
+          "endpoints": {
+            "attention_summary": {
+              "cold_ms": 35.388,
+              "warm_ms": 2.021
+            },
+            "heatmap_png": {
+              "cold_ms": 9.38,
+              "warm_ms": 4.6,
+              "bytes": 809
+            },
+            "attention_cells": {
+              "cold_ms": 33.172,
+              "warm_ms": 6.063,
+              "raw_bytes": 698548,
+              "gzip_bytes": 138364
+            },
+            "overview_heatmap": {
+              "cold_ms": 41.799,
+              "warm_ms": 5.112,
+              "bytes": 29991
+            },
+            "overview_original": {
+              "cold_ms": 4.425,
+              "warm_ms": 1.825,
+              "bytes": 36717
+            },
+            "patch_thumbnails": {
+              "n": 12,
+              "cold": {
+                "p50_ms": 8.377,
+                "max_ms": 15.449,
+                "total_ms": 118.768
+              },
+              "warm": {
+                "p50_ms": 7.76,
+                "max_ms": 8.771,
+                "total_ms": 93.788
+              },
+              "mean_bytes": 646.4
+            }
+          },
+          "png_bytes": 809,
+          "cells_bytes": {
+            "raw": 698548,
+            "gzip": 138364
+          }
+        }
+      },
+      "gates": {
+        "cmu1": {
+          "idle_p95_ms": 11.98,
+          "traffic_p95_ms": 196.78,
+          "ratio": 16.425709515859765,
+          "ratio_limit": 1.1,
+          "ratio_met": false,
+          "baseline_p95_ms": 11.4,
+          "comparable": true,
+          "comparable_range_ms": [
+            9.12,
+            13.68
+          ]
+        },
+        "dense": {
+          "idle_p95_ms": 3.06,
+          "traffic_p95_ms": 4.98,
+          "ratio": 1.627450980392157,
+          "ratio_limit": 1.1,
+          "ratio_met": false,
+          "baseline_p95_ms": 11.4,
+          "comparable": null,
+          "comparable_range_ms": [
+            9.12,
+            13.68
+          ]
+        }
+      },
+      "competing_load": {
+        "gpu_utilization_pct": 0,
+        "gpu_memory_used_mib": 256,
+        "ollama_models_loaded": 0,
+        "load_average_1m": 0.31,
+        "load_average_5m": 0.43
+      }
+    }
+  ],
+  "hardware": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "cpu_count": 16,
+    "ram_gb": 15.2,
+    "gpu_models": [
+      "NVIDIA GeForce RTX 3050 Laptop GPU"
+    ]
+  },
+  "measured_at": "2026-10-19T16:38:56Z"
+}

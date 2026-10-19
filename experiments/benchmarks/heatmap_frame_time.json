@@ -1,0 +1,193 @@
+{
+  "cells": 31329,
+  "chromium_version": "153.0.8010.12",
+  "competing_load": {
+    "after": {
+      "gpu_util_percent": 0,
+      "load1": 0.6
+    },
+    "before": {
+      "gpu_util_percent": 0,
+      "load1": 0.64
+    }
+  },
+  "excludes": "style/paint/composite and asynchronous tile decode",
+  "frame_half_status": "MET at DPR 1 and DPR 2",
+  "hardware": {
+    "cpu_count": 16,
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_models": [
+      "NVIDIA GeForce RTX 3050 Laptop GPU"
+    ],
+    "ram_gb": 15.2
+  },
+  "honesty_level": "SYNTHETIC-TESTED",
+  "launch_flags": [],
+  "measured_at": "2026-10-19T16:40:14Z",
+  "min_frames": 300,
+  "per_dpr": [
+    {
+      "delta_p95_on_minus_off_ms": -0.555,
+      "dpr": 1,
+      "gate_ms": 16.0,
+      "heatmap_off": {
+        "blocks": 2,
+        "frames": {
+          "max": 1.6,
+          "n": 390,
+          "p50": 0.3,
+          "p95": 0.955
+        },
+        "long_animation_frames": {
+          "count": 0,
+          "supported": true,
+          "total_ms": 0
+        },
+        "overlay_ms": {
+          "max": 0.2,
+          "n": 391,
+          "p50": 0,
+          "p95": 0.1
+        },
+        "overlay_painted_samples_after": 0,
+        "overlay_painted_samples_before": 0,
+        "raf_interval_ms": {
+          "max": 16.8,
+          "n": 391,
+          "p50": 16.7,
+          "p95": 16.7
+        },
+        "t0_source": "viewport.update",
+        "tile_only_frames": {
+          "max": 0.3,
+          "n": 1,
+          "p50": 0.3,
+          "p95": 0.3
+        }
+      },
+      "heatmap_on": {
+        "blocks": 2,
+        "frames": {
+          "max": 0.7,
+          "n": 378,
+          "p50": 0.3,
+          "p95": 0.4
+        },
+        "long_animation_frames": {
+          "count": 0,
+          "supported": true,
+          "total_ms": 0
+        },
+        "overlay_ms": {
+          "max": 0.2,
+          "n": 390,
+          "p50": 0,
+          "p95": 0.1
+        },
+        "overlay_painted_samples_after": 135,
+        "overlay_painted_samples_before": 165,
+        "raf_interval_ms": {
+          "max": 16.8,
+          "n": 390,
+          "p50": 16.7,
+          "p95": 16.7
+        },
+        "t0_source": "viewport.update",
+        "tile_only_frames": {
+          "max": 0.5,
+          "n": 12,
+          "p50": 0.3,
+          "p95": 0.445
+        }
+      },
+      "status": "MET",
+      "viewport": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "delta_p95_on_minus_off_ms": -0.8,
+      "dpr": 2,
+      "gate_ms": 16.0,
+      "heatmap_off": {
+        "blocks": 2,
+        "frames": {
+          "max": 2.5,
+          "n": 436,
+          "p50": 0.4,
+          "p95": 1.3
+        },
+        "long_animation_frames": {
+          "count": 0,
+          "supported": true,
+          "total_ms": 0
+        },
+        "overlay_ms": {
+          "max": 0.2,
+          "n": 437,
+          "p50": 0,
+          "p95": 0.1
+        },
+        "overlay_painted_samples_after": 0,
+        "overlay_painted_samples_before": 0,
+        "raf_interval_ms": {
+          "max": 33.4,
+          "n": 437,
+          "p50": 16.7,
+          "p95": 16.8
+        },
+        "t0_source": "viewport.update",
+        "tile_only_frames": {
+          "max": 0.9,
+          "n": 1,
+          "p50": 0.9,
+          "p95": 0.9
+        }
+      },
+      "heatmap_on": {
+        "blocks": 2,
+        "frames": {
+          "max": 0.7,
+          "n": 419,
+          "p50": 0.3,
+          "p95": 0.5
+        },
+        "long_animation_frames": {
+          "count": 0,
+          "supported": true,
+          "total_ms": 0
+        },
+        "overlay_ms": {
+          "max": 0.2,
+          "n": 431,
+          "p50": 0,
+          "p95": 0.1
+        },
+        "overlay_painted_samples_after": 135,
+        "overlay_painted_samples_before": 165,
+        "raf_interval_ms": {
+          "max": 16.8,
+          "n": 431,
+          "p50": 16.7,
+          "p95": 16.8
+        },
+        "t0_source": "viewport.update",
+        "tile_only_frames": {
+          "max": 0.5,
+          "n": 12,
+          "p50": 0.3,
+          "p95": 0.445
+        }
+      },
+      "status": "MET",
+      "viewport": {
+        "height": 900,
+        "width": 1440
+      }
+    }
+  ],
+  "role": "dense",
+  "schema": "heatmap-frame-time/1.0",
+  "t0_source": "viewport.update"
+}
