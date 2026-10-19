@@ -17,6 +17,8 @@ from typing import Any
 
 import numpy as np
 
+from wsi_ai.evaluation import stats
+
 #: Cumulative cascade order: each stage also re-initialises every earlier stage (Adebayo et al. 2018).
 CASCADE_STAGES = ("classifier", "attention_w", "attention_uv", "instance_encoder")
 
@@ -121,3 +123,123 @@ def summarize_randomization(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         })
         differs[stage] = None if median_rho is None else bool(median_rho < 0.5)
     return {"cascade": cascade, "differs_heuristic": {"rule": DIFFERS_RULE, "by_stage": differs}}
+
+
+# --------------------------------------------------------------------------------------
+# Deletion
+# --------------------------------------------------------------------------------------
+
+DELETION_CI_METHOD = "cluster_bootstrap_percentile"
+
+
+def _record_field(record: Any, name: str) -> Any:
+    return record[name] if isinstance(record, Mapping) else getattr(record, name)
+
+
+def summarize_deletion(
+    records: Sequence[Any],
+    qs: Sequence[int],
+    *,
+    groups: Sequence[Any],
+    B: int = 2000,
+    seed: int = 1337,
+) -> dict[str, Any]:
+    """Top-attention vs random deletion per removal fraction ``q`` (percent of patches).
+
+    ``records`` are ``DeletionRecord`` objects or mappings with ``qs``, ``drop_top`` and ``drop_random``
+    (tuples aligned with ``qs``; ``None`` where ``k_q >= N`` so the q was not evaluated). ``groups`` are
+    the patient keys, one per record. The 95 % interval of ``mean_diff = mean(drop_top - drop_random)``
+    comes from ``stats.cluster_bootstrap`` over those patient clusters (R-36); there is no resampling
+    code here. Records whose q was not evaluated are left out of that q's statistics.
+    """
+    if len(records) != len(groups):
+        raise ValueError(f"groups has length {len(groups)} but records has length {len(records)}.")
+    per_q: list[dict[str, Any]] = []
+    for q in qs:
+        tops: list[float] = []
+        randoms: list[float] = []
+        clusters: list[Any] = []
+        for record, group in zip(records, groups, strict=True):
+            record_qs = tuple(_record_field(record, "qs"))
+            if q not in record_qs:
+                raise ValueError(f"q={q} was not probed (record has qs={record_qs}).")
+            i = record_qs.index(q)
+            top = _record_field(record, "drop_top")[i]
+            rand = _record_field(record, "drop_random")[i]
+            if top is None or rand is None:
+                continue
+            tops.append(float(top))
+            randoms.append(float(rand))
+            clusters.append(group)
+        entry: dict[str, Any] = {
+            "q": int(q), "n": len(tops), "n_clusters": len(set(clusters)),
+            "mean_drop_top": None, "mean_drop_random": None, "mean_diff": None,
+            "ci95": None, "ci_method": DELETION_CI_METHOD, "B": int(B), "reason": None,
+        }
+        if not tops:
+            entry["reason"] = "no_evaluated_records"
+            per_q.append(entry)
+            continue
+        diffs = np.asarray(tops) - np.asarray(randoms)
+        result = stats.cluster_bootstrap(
+            lambda idx, diffs=diffs: float(diffs[idx].mean()) if len(idx) else None,
+            clusters,
+            n_boot=B,
+            seed=seed,
+        )
+        entry["mean_drop_top"] = float(np.mean(tops))
+        entry["mean_drop_random"] = float(np.mean(randoms))
+        entry["mean_diff"] = float(diffs.mean())
+        if result.ci_low is not None and result.ci_high is not None:
+            entry["ci95"] = [float(result.ci_low), float(result.ci_high)]
+        entry["reason"] = result.reason
+        per_q.append(entry)
+    return {"qs": [int(q) for q in qs], "per_q": per_q}
+
+
+# --------------------------------------------------------------------------------------
+# Fold stability
+# --------------------------------------------------------------------------------------
+
+
+def stability(attn_by_model: Mapping[str, np.ndarray]) -> dict[str, Any]:
+    """Pairwise Spearman rho between the attention of different models on the same bag.
+
+    Pairs follow the sorted model names; ``median_rho`` is over the defined pairs (``None`` if none).
+    """
+    names = sorted(attn_by_model)
+    pairs: list[dict[str, Any]] = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            rho, reason = spearman(attn_by_model[a], attn_by_model[b])
+            pairs.append({"a": a, "b": b, "rho": rho, "reason": reason})
+    defined = [p["rho"] for p in pairs if p["rho"] is not None]
+    return {"pairs": pairs, "median_rho": float(np.median(defined)) if defined else None}
+
+
+def summarize_stability(per_slide: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pool ``stability`` results over slides.
+
+    Each row is ``{patient_key, inference_id, stability}`` where ``stability`` is the ``stability()``
+    output for that slide. ``pairwise_median_rho`` is the median over every defined (slide, pair) rho.
+    """
+    models: set[str] = set()
+    pooled: list[float] = []
+    rows: list[dict[str, Any]] = []
+    for row in per_slide:
+        result = row["stability"]
+        for pair in result["pairs"]:
+            models.update((pair["a"], pair["b"]))
+            if pair["rho"] is not None:
+                pooled.append(float(pair["rho"]))
+        rows.append({
+            "patient_key": row["patient_key"],
+            "inference_id": row["inference_id"],
+            "median_rho": result["median_rho"],
+            "pairs": result["pairs"],
+        })
+    return {
+        "models": sorted(models),
+        "pairwise_median_rho": float(np.median(pooled)) if pooled else None,
+        "per_slide": rows,
+    }

@@ -10,6 +10,8 @@ slide lists, label tables or split names. Callers decide which bags are probed.
 from __future__ import annotations
 
 import copy
+import math
+from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -67,3 +69,85 @@ def randomize_cascade(model: nn.Module, stage: str, seed: int) -> nn.Module:
                     if callable(reset):
                         reset()
     return clone
+
+
+@dataclass(frozen=True)
+class DeletionRecord:
+    """Probability drops of the target class after removing patches; tuples are aligned with ``qs``.
+
+    A q whose ``k_q >= n_patches`` is not evaluated and is recorded as ``None``.
+    """
+
+    qs: tuple[int, ...]
+    base_prob: float
+    drop_top: tuple[float | None, ...]
+    drop_random: tuple[float | None, ...]
+    n_patches: int
+
+
+def _target_prob(model: nn.Module, bag: torch.Tensor, target_index: int, chunk: int | None) -> float:
+    """Raw softmax probability of ``target_index`` (never a calibrated temperature)."""
+    with torch.inference_mode():
+        logits = model(bag, instance_chunk_size=chunk).logits
+        return float(torch.softmax(logits.to(torch.float64), dim=0)[target_index])
+
+
+def deletion_probe(
+    model: nn.Module,
+    bag: torch.Tensor,
+    attention: np.ndarray,
+    target_index: int,
+    qs: tuple[int, ...] = (1, 5, 10, 20),
+    n_random: int = 20,
+    seed: int = 1337,
+    *,
+    chunk: int | None = None,
+) -> DeletionRecord:
+    """Drop in the target class probability after removing the top-attended vs random patches.
+
+    For each ``q`` (percent), ``k_q = max(1, ceil(N * q / 100))`` rows are removed: the ``k_q`` highest
+    attention rows (ties go to the lower index) for ``drop_top``, and the mean over ``n_random`` seeded
+    random subsets of the same size for ``drop_random``. Each drop is ``base_prob - prob_after_removal``
+    in the raw softmax probability of ``target_index``. ``chunk`` is forwarded to the model for large bags.
+    """
+    attention = np.asarray(attention, dtype=np.float64)
+    n = int(bag.shape[0])
+    if attention.shape != (n,):
+        raise ValueError(f"attention must have shape ({n},), got {attention.shape}.")
+    num_classes = int(model.config.num_classes) if hasattr(model, "config") else None
+    if target_index < 0 or (num_classes is not None and target_index >= num_classes):
+        raise ValueError(f"target_index {target_index} is out of range for {num_classes} classes.")
+    if n_random < 1:
+        raise ValueError("n_random must be >= 1.")
+    if any(q < 1 or q > 100 for q in qs):
+        raise ValueError(f"qs must be percentages in 1..100, got {qs}.")
+
+    was_training = model.training
+    model.eval()
+    try:
+        base = _target_prob(model, bag, target_index, chunk)
+        order = np.lexsort((np.arange(n), -attention))  # attention descending, ties by lower index
+        drop_top: list[float | None] = []
+        drop_random: list[float | None] = []
+        for q in qs:
+            k = max(1, math.ceil(n * q / 100))
+            if k >= n:
+                drop_top.append(None)
+                drop_random.append(None)
+                continue
+            keep = torch.ones(n, dtype=torch.bool, device=bag.device)
+            keep[torch.as_tensor(order[:k], device=bag.device)] = False
+            drop_top.append(base - _target_prob(model, bag[keep], target_index, chunk))
+            rng = np.random.default_rng((seed, int(q)))
+            drops = []
+            for _ in range(n_random):
+                keep = torch.ones(n, dtype=torch.bool, device=bag.device)
+                keep[torch.as_tensor(rng.choice(n, size=k, replace=False), device=bag.device)] = False
+                drops.append(base - _target_prob(model, bag[keep], target_index, chunk))
+            drop_random.append(float(np.mean(drops)))
+    finally:
+        model.train(was_training)
+    return DeletionRecord(
+        qs=tuple(int(q) for q in qs), base_prob=base,
+        drop_top=tuple(drop_top), drop_random=tuple(drop_random), n_patches=n,
+    )
