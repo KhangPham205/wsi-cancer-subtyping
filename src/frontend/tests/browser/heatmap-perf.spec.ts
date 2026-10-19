@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { chromium, expect, test } from "@playwright/test";
 import type { Browser, Locator, Page } from "@playwright/test";
 
@@ -313,6 +315,13 @@ async function enableHeatmapWithOutlines(page: Page): Promise<void> {
   await expect.poll(() => paintedSamples(page), { timeout: 20_000, intervals: [250] }).toBeGreaterThan(0);
 }
 
+/** Competing load around a run (D-54 drift handling): 1-minute load average and GPU utilisation, numbers only. */
+function loadSnapshot(): { load1: number; gpu_util_percent: number | null } {
+  const smi = spawnSync("nvidia-smi", ["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], { encoding: "utf8" });
+  const first = smi.status === 0 ? Number(smi.stdout.split("\n")[0].trim()) : Number.NaN;
+  return { load1: Math.round(loadavg()[0] * 100) / 100, gpu_util_percent: Number.isFinite(first) ? first : null };
+}
+
 function launchFlags(): string[] {
   const raw = process.env.WSI_PERF_CHROMIUM_ARGS;
   return raw === undefined || raw.trim() === "" ? [] : raw.trim().split(/\s+/);
@@ -331,6 +340,7 @@ test("heatmap frame time on dense.tif at DPR 1 and 2, heatmap on versus off", as
   }
 
   const flags = launchFlags();
+  const loadBefore = loadSnapshot();
   const browser: Browser = await chromium.launch({ args: flags });
   const perDpr: Record<string, unknown>[] = [];
   const t0Sources = new Set<string>();
@@ -390,6 +400,7 @@ test("heatmap frame time on dense.tif at DPR 1 and 2, heatmap on versus off", as
       min_frames: MIN_FRAMES,
       chromium_version: chromiumVersion,
       launch_flags: flags,
+      competing_load: { before: loadBefore, after: loadSnapshot() },
       per_dpr: perDpr,
     };
     mkdirSync("test-results", { recursive: true });
