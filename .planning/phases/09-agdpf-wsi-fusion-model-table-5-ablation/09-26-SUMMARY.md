@@ -150,7 +150,7 @@ None. No new network endpoints, auth paths or schema changes. Threat register st
 
 ## Requirements
 
-`requirements.ready-ids` for FUS-02 and FUS-04 is recorded in the close-out (see the STATE/ROADMAP commit); 09-28 may still declare the same IDs, in which case the shared-ID gate keeps them unticked until the last declaring plan finishes.
+`requirements.ready-ids` reported 0/2 ready for FUS-02 and FUS-04 (shared-ID gate: sibling plan 09-28 also declares them and has no SUMMARY yet). Neither ID was ticked in REQUIREMENTS.md; they become ready when the last declaring plan finishes. This plan's own contribution (real V4 app prediction, verifier pass, user confirmation) is complete.
 
 ## Next Phase Readiness
 
