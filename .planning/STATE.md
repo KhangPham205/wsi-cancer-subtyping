@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-17-PLAN.md
-last_updated: "2026-10-19T12:37:57.261Z"
+stopped_at: Completed 10-18-PLAN.md
+last_updated: "2026-10-19T12:45:44.301Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: ceb1b3d579cbe72af928b70d52730617e685648f
+state_head: 5c10980f7487d3573e25ce7c5c270555d3615aaf
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 135
+  completed_plans: 136
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 16 of 32
+Plan: 17 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -201,6 +201,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P15 | 6 min | 3 tasks | 6 files |
 | Phase 10 P16 | 9 min | 2 tasks | 3 files |
 | Phase 10 P17 | 8 min | 3 tasks | 6 files |
+| Phase 10 P18 | 7 min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -404,6 +405,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-15: Phase 10 TS contract types written contract-first from CONTEXT; cross-checked against the real backend by 10-31 and 10-02 seeded smoke — Frontend and backend plans proceed in parallel
 - [Phase 10]: 10-16: WSIViewer heatmap gains optional legend and syntheticLabel fields (UI-SPEC chip and synthetic badge text); tooltip position fixed per hovered cell; viewer shows heatmap.image_error when drawImage throws
 - [Phase 10]: 10-17: TopPct is an int with an AfterValidator, not Literal ints (pydantic does not coerce the query string to a Literal int); contribution_top reuses PatchRankEntry with rank inside the class contribution layer — Keeps FastAPI's default 422 body and the frontend PatchRankEntry type unchanged
+- [Phase 10]: 10-18: screening-pending loading row sits between no_inference and screening_error (shows no output, keeps earlier rows visible) — A re-run (inference_running) or a stale slide must not be hidden behind a spinner
+- [Phase 10]: 10-18: useHeatmap highlights depend only on showOutlines (per plan); viewer must draw them with a non-null heatmap or an explicit focus — Highlights carry attention ranks without the heatmap being enabled
 
 ### Pending Todos
 
@@ -465,9 +468,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-17-PLAN.md
+**Stopped at:** Completed 10-18-PLAN.md
 
-Last session: 2026-10-19T12:37:57.093Z
+Last session: 2026-10-19T12:45:44.142Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
