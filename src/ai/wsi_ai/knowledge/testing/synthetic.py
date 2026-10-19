@@ -24,7 +24,7 @@ import re
 import shutil
 import zipfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -372,8 +372,7 @@ def _materialise_raw(source_id: str, specs_dir: Path, inputs_dir: Path) -> Path:
     return target
 
 
-def prepare_synthetic_knowledge(
-    out_root: Path | str, *, corpus_dir: Path = SYNTHETIC_CORPUS_DIR
+def prepare_synthetic_knowledge(    out_root: Path | str, *, corpus_dir: Path = SYNTHETIC_CORPUS_DIR
 ) -> SyntheticKnowledge:
     """Materialise a pinned synthetic knowledge tree under *out_root* (D-42).
 
@@ -422,4 +421,79 @@ def prepare_synthetic_knowledge(
         knowledge_dir=knowledge_dir,
         knowledge_data_dir=knowledge_data_dir,
         raw_root=raw_root,
+    )
+
+
+@dataclass(frozen=True)
+class SyntheticIndex:
+    """A built synthetic index: the one synthetic builder every test wraps (D-42)."""
+
+    index_id: str
+    indexes_dir: Path
+    knowledge_dir: Path
+    knowledge_data_dir: Path
+    build: Any
+
+
+def build_synthetic_index(
+    out_root: Path | str,
+    *,
+    corpus_dir: Path = SYNTHETIC_CORPUS_DIR,
+    embedder_key: str = "fake:hash-v1",
+    activate: bool = False,
+) -> SyntheticIndex:
+    """Prepare the corpus and build a synthetic index under *out_root* (D-42).
+
+    The corpus is materialised through :func:`prepare_synthetic_knowledge`
+    (which refuses production roots), then built with
+    ``environ={**os.environ, "WSI_ALLOW_SYNTHETIC_CORPUS": "1"}`` into
+    *out_root* dirs.  A production *indexes_dir* is refused, the manifest is
+    marked synthetic, and nothing is ever activated here: ``activate=True`` is
+    wired in 11-26 and raises until then.
+    """
+    # Lazy: index_build pulls numpy/httpx; this module stays stdlib-light.
+    from wsi_ai.knowledge.errors import ConfigError as _ConfigError
+    from wsi_ai.knowledge.index_build import BuildRequest, build_index
+    from wsi_ai.knowledge.settings import KnowledgeSettings
+
+    if activate:
+        raise _ConfigError(
+            "synthetic index activation is wired in 11-26.", reason="invalid_value"
+        )
+    prepared = prepare_synthetic_knowledge(out_root, corpus_dir=corpus_dir)
+    root = Path(prepared.knowledge_dir).parent
+    indexes_dir = root / "indexes"
+    production_indexes = Path(os.path.normpath(str(paths_mod.rag_indexes_dir())))
+    if Path(os.path.normpath(str(indexes_dir))) == production_indexes:
+        raise _ConfigError(
+            "synthetic indexes must not target the production indexes dir",
+            reason="unsafe_path",
+        )
+    synthetic_environ = {**os.environ, "WSI_ALLOW_SYNTHETIC_CORPUS": "1"}
+    settings = KnowledgeSettings.from_env(synthetic_environ)
+    settings = replace(
+        settings,
+        knowledge_dir=prepared.knowledge_dir,
+        knowledge_data_dir=prepared.knowledge_data_dir,
+        indexes_dir=indexes_dir,
+    )
+    build = build_index(
+        BuildRequest(
+            settings=settings,
+            embedder_key=embedder_key,
+            device="cpu",
+            batch_size=1,
+            raw_dirs=(prepared.raw_root,),
+            normalized_dir=prepared.knowledge_data_dir / "normalized",
+            indexes_dir=indexes_dir,
+            gpu_lease=False,
+            environ=synthetic_environ,
+        )
+    )
+    return SyntheticIndex(
+        index_id=build.index_id,
+        indexes_dir=indexes_dir,
+        knowledge_dir=prepared.knowledge_dir,
+        knowledge_data_dir=prepared.knowledge_data_dir,
+        build=build,
     )
