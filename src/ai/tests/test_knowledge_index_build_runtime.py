@@ -647,3 +647,345 @@ def test_reuse_takes_no_lease_with_ollama(tmp_path: Path) -> None:
     assert second_result.index_id != first_result.index_id
     assert second_result.summary["vectors_reused_from"] == first_result.index_id
     assert second_result.summary["embed_calls"] == 0
+
+
+# ------------------------------------------------------------------ Task 3: crash, kill, offline (TDD RED)
+
+import signal as _signal
+
+POSIX_ONLY = pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX SIGKILL / flock (Pattern 7)"
+)
+
+_CRASH_STAGES = ("files_written", "staged_verified", "audits_passed", "completed_written")
+
+
+def _crash_driver(stage: str, out_root: str) -> str:
+    return textwrap.dedent(
+        f"""
+        import os, signal, sys
+        sys.path.insert(0, "src/ai")
+        os.environ["WSI_ALLOW_SYNTHETIC_CORPUS"] = "1"
+        import wsi_ai.knowledge.index_build as m
+        from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+        _stage = {stage!r}
+        def _hook(s):
+            if s == _stage:
+                os.kill(os.getpid(), signal.SIGKILL)
+        m._publish_checkpoint = _hook
+        build_synthetic_index({out_root!r})
+        """
+    )
+
+
+def _request_at_root(out_root: Path, environ: dict) -> BuildRequest:
+    knowledge_dir = out_root / "knowledge"
+    knowledge_data_dir = out_root / "knowledge_data"
+    settings = KnowledgeSettings.from_env(environ)
+    settings = dataclasses.replace(
+        settings,
+        knowledge_dir=knowledge_dir,
+        knowledge_data_dir=knowledge_data_dir,
+        indexes_dir=knowledge_dir.parent / "indexes",
+    )
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS, FakeHashEmbedder
+
+    return BuildRequest(
+        settings=settings,
+        embedder=FakeHashEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ),
+        device="cpu",
+        batch_size=1,
+        raw_dirs=(knowledge_data_dir / "raw",),
+        normalized_dir=knowledge_data_dir / "normalized",
+        indexes_dir=knowledge_dir.parent / "indexes",
+        gpu_lease=False,
+        environ=environ,
+    )
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("stage", _CRASH_STAGES)
+def test_crash_before_publish_never_exposes_completed_index(tmp_path: Path, stage: str) -> None:
+    """SIGKILL at any publish stage leaves only .tmp-*/.lock-*; rebuild gives same idx_."""
+    from wsi_ai.knowledge.index_build import plan_build
+    from wsi_ai.knowledge.index_files import list_indexes, read_active_index
+    from wsi_ai.knowledge.index_store import open_verified_index, verify_index
+    from wsi_ai.knowledge.errors import IndexUnavailableError
+
+    out_root = tmp_path / "crash"
+    env = dict(os.environ)
+    env["WSI_ALLOW_SYNTHETIC_CORPUS"] = "1"
+    env["WSI_JOBS_DIR"] = str(tmp_path / "jobs")
+    env["PYTHONPATH"] = str(AI_ROOT)
+    repo = Path(__file__).resolve().parents[3]
+    child = subprocess.run(
+        [sys.executable, "-c", _crash_driver(stage, str(out_root))],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        cwd=str(repo),
+        env=env,
+    )
+    assert child.returncode == -_signal.SIGKILL, (child.returncode, child.stderr[-2000:])
+    indexes_dir = out_root / "indexes"
+    knowledge_dir = out_root / "knowledge"
+    names = sorted(p.name for p in indexes_dir.iterdir())
+    assert names, "expected leftover staging entries"
+    assert all(n.startswith(".tmp-idx_") or n.startswith(".lock-idx_") for n in names), names
+    assert [n for n in names if n.startswith(".tmp-idx_")]
+    assert list_indexes(indexes_dir) == []
+    tmp_dirs = sorted(indexes_dir.glob(".tmp-idx_*"))
+    assert len(tmp_dirs) == 1
+    expected_idx = tmp_dirs[0].name.split("-")[1]
+    assert expected_idx.startswith("idx_")
+    with pytest.raises(IndexUnavailableError) as exc_info:
+        open_verified_index(indexes_dir, expected_idx, knowledge_dir=knowledge_dir, environ=env)
+    assert exc_info.value.reason == "index_missing"
+    staged_report = verify_index(tmp_dirs[0], environ=env)
+    assert staged_report.ok is False
+    assert staged_report.errors and staged_report.errors[0].check == 1
+    assert staged_report.errors[0].reason == "index_missing"
+    if stage == "completed_written":
+        staged_manifest = json.loads((tmp_dirs[0] / "index_manifest.json").read_bytes())
+        assert staged_manifest["status"] == "completed"
+    assert read_active_index(indexes_dir) is None
+    assert not (indexes_dir / "active.json").exists()
+    # A rebuild publishes the same idx_.
+    rebuilt = build_index(_request_at_root(out_root, env))
+    assert rebuilt.status == "built"
+    assert rebuilt.index_id == expected_idx
+    assert (indexes_dir / expected_idx / "index_manifest.json").is_file()
+
+
+@POSIX_ONLY
+def test_kill_mid_embed_leaves_only_tmp(tmp_path: Path) -> None:
+    """SIGKILL during embedding leaves only .tmp-*/.lock-*, the flock free, rebuild ok."""
+    import time as _time
+
+    from wsi_ai.runtime.filelock import FileLock
+
+    out_root = tmp_path / "kill"
+    env = dict(os.environ)
+    env["WSI_ALLOW_SYNTHETIC_CORPUS"] = "1"
+    env["WSI_JOBS_DIR"] = str(tmp_path / "jobs")
+    env["PYTHONPATH"] = str(AI_ROOT)
+    repo = Path(__file__).resolve().parents[3]
+    driver = textwrap.dedent(
+        f"""
+        import sys, time
+        sys.path.insert(0, "src/ai")
+        import os
+        os.environ["WSI_ALLOW_SYNTHETIC_CORPUS"] = "1"
+        from wsi_ai.knowledge.embedders import FakeHashEmbedder
+        _orig = FakeHashEmbedder.embed_documents
+        def _slow(self, texts, **kw):
+            time.sleep(15)
+            return _orig(self, texts, **kw)
+        FakeHashEmbedder.embed_documents = _slow
+        from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+        print("starting", flush=True)
+        build_synthetic_index({str(out_root)!r})
+        """
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", driver],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=str(repo),
+        env=env,
+    )
+    try:
+        assert child.stdout.readline().strip() == "starting"
+        indexes_dir = out_root / "indexes"
+        deadline = _time.monotonic() + 120.0
+        tmp_dirs: list[Path] = []
+        while _time.monotonic() < deadline:
+            if indexes_dir.is_dir():
+                tmp_dirs = sorted(indexes_dir.glob(".tmp-idx_*"))
+                if tmp_dirs:
+                    break
+            if child.poll() is not None:
+                break
+            _time.sleep(0.05)
+        assert tmp_dirs, "the child never created a .tmp-idx_* dir"
+        assert child.poll() is None, "the child finished before the kill"
+        child.send_signal(_signal.SIGKILL)
+        child.wait(timeout=60)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    assert child.returncode == -_signal.SIGKILL
+    names = sorted(p.name for p in indexes_dir.iterdir())
+    assert names
+    assert all(n.startswith(".tmp-idx_") or n.startswith(".lock-idx_") for n in names), names
+    from wsi_ai.knowledge.index_files import list_indexes
+
+    assert list_indexes(indexes_dir) == []
+    # The kernel released the flock: the per-index lock re-acquires.
+    tmp_idx = tmp_dirs[0].name.split("-")[1]
+    probe = FileLock(indexes_dir / f".lock-{tmp_idx}")
+    probe.acquire(timeout_s=5.0, poll_s=0.05)
+    try:
+        assert probe.held
+    finally:
+        probe.release()
+    rebuilt = build_index(_request_at_root(out_root, env))
+    assert rebuilt.status == "built"
+    assert rebuilt.index_id == tmp_idx
+
+
+def test_offline_clean_clone_rebuild_readonly_raw(tmp_path: Path, monkeypatch) -> None:
+    """R-51/XR-13: read-only clone+raw rebuild gives the reference idx_, writes only temp."""
+    import shutil
+    import socket as _socket
+
+    from wsi_ai.knowledge.index_files import list_indexes, read_active_index
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    ref = build_synthetic_index(tmp_path / "ref")
+    ref_idx = ref.build.index_id
+    clone_knowledge = tmp_path / "clone" / "knowledge"
+    shutil.copytree(ref.knowledge_dir, clone_knowledge)
+    ro_raw = tmp_path / "ro_raw"
+    shutil.copytree(ref.knowledge_data_dir / "raw", ro_raw)
+
+    def _snapshot(root: Path) -> dict[str, tuple[int, int, int]]:
+        out: dict[str, tuple[int, int, int]] = {}
+        for path in sorted(root.rglob("*")):
+            if path.is_file() or path.is_symlink():
+                stat = path.lstat()
+                out[str(path.relative_to(root))] = (stat.st_size, stat.st_mtime_ns, stat.st_mode)
+        return out
+
+    before_raw = _snapshot(ro_raw)
+    before_clone = _snapshot(clone_knowledge)
+
+    def _readonly(root: Path) -> None:
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink():
+                continue
+            if path.is_dir():
+                path.chmod(0o555)
+            else:
+                path.chmod(0o444)
+
+    _readonly(ro_raw)
+    _readonly(clone_knowledge)
+    # Baselines are taken after the chmod: modes differ by design, while
+    # sizes and mtimes must be untouched by the rebuild.
+    before_raw = _snapshot(ro_raw)
+    before_clone = _snapshot(clone_knowledge)
+
+    attempts: list[tuple[str, int]] = []
+    real_connect = _socket.socket.connect
+
+    def _guarded_connect(self, address, *args, **kwargs):
+        host = address[0] if isinstance(address, tuple) else str(address)
+        if isinstance(address, tuple) and len(address) >= 2:
+            try:
+                port = int(address[1])
+            except (TypeError, ValueError):
+                port = 0
+            attempts.append((str(host), port))
+            if str(host) not in ("127.0.0.1", "::1", "localhost"):
+                raise AssertionError(f"non-loopback connect during offline rebuild: {host}")
+        return real_connect(self, address, *args, **kwargs)
+
+    monkeypatch.setattr(_socket.socket, "connect", _guarded_connect)
+
+    work = tmp_path / "work"
+    settings = KnowledgeSettings.from_env(_synthetic_environ())
+    settings = dataclasses.replace(
+        settings,
+        knowledge_dir=clone_knowledge,
+        knowledge_data_dir=work / "kd",
+        indexes_dir=work / "indexes",
+    )
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS, FakeHashEmbedder
+
+    environ = _synthetic_environ()
+    result = build_index(
+        BuildRequest(
+            settings=settings,
+            embedder=FakeHashEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ),
+            device="cpu",
+            batch_size=1,
+            raw_dirs=(ro_raw,),
+            normalized_dir=work / "normalized",
+            indexes_dir=work / "indexes",
+            gpu_lease=False,
+            environ=environ,
+        )
+    )
+    assert result.status == "built"
+    assert result.index_id == ref_idx
+    assert result.vectors_id == ref.build.vectors_id
+    assert not (work / "indexes" / "active.json").exists()
+    assert read_active_index(work / "indexes") is None
+    assert _snapshot(ro_raw) == before_raw
+    assert _snapshot(clone_knowledge) == before_clone
+    assert all(host in ("127.0.0.1", "::1", "localhost") for host, _ in attempts)
+    # Nothing written outside the two temp dirs.
+    assert (work / "indexes" / ref_idx / "index_manifest.json").is_file()
+    assert (work / "normalized").is_dir()
+    assert list_indexes(work / "indexes")[0].index_id == ref_idx
+    # active.json appears only after an explicit activation write.
+    active_payload = {
+        "schema_version": "rag-active/1.0",
+        "index_id": ref_idx,
+        "activated_at": "2026-01-01T00:00:00Z",
+        "activated_by": "offline-probe",
+        "note": None,
+        "previous_index_id": None,
+    }
+    (work / "indexes" / "active.json").write_bytes(
+        (json.dumps(active_payload, sort_keys=True) + "\n").encode("utf-8")
+    )
+    assert read_active_index(work / "indexes") == ref_idx
+
+
+def test_build_never_imports_fetch(tmp_path: Path) -> None:
+    """The builder itself never imports wsi_ai.knowledge.fetch (R-51).
+
+    The synthetic helper imports ``fetch.pin_file`` by design (AST boundary);
+    the driver drops it from ``sys.modules`` after materialising the tree, so
+    a re-import would prove ``index_build`` depends on it.
+    """
+    out_root = tmp_path / "fetchprobe"
+    driver = textwrap.dedent(
+        """
+        import dataclasses, os, sys
+        sys.path.insert(0, "src/ai")
+        os.environ["WSI_ALLOW_SYNTHETIC_CORPUS"] = "1"
+        from wsi_ai.knowledge.testing.synthetic import prepare_synthetic_knowledge
+        from pathlib import Path
+        prepped = prepare_synthetic_knowledge(Path(sys.argv[1]))
+        for name in [m for m in sys.modules if m == "wsi_ai.knowledge.fetch" or m.startswith("wsi_ai.knowledge.fetch.")]:
+            del sys.modules[name]
+        from wsi_ai.knowledge.embedders import EMBEDDER_SPECS, FakeHashEmbedder
+        from wsi_ai.knowledge.index_build import BuildRequest, build_index
+        from wsi_ai.knowledge.settings import KnowledgeSettings
+        environ = {**os.environ, "WSI_ALLOW_SYNTHETIC_CORPUS": "1"}
+        settings = KnowledgeSettings.from_env(environ)
+        settings = dataclasses.replace(settings, knowledge_dir=prepped.knowledge_dir, knowledge_data_dir=prepped.knowledge_data_dir, indexes_dir=prepped.knowledge_dir.parent / "indexes")
+        result = build_index(BuildRequest(settings=settings, embedder=FakeHashEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ), device="cpu", batch_size=1, raw_dirs=(prepped.raw_root,), normalized_dir=prepped.knowledge_data_dir / "normalized", indexes_dir=prepped.knowledge_dir.parent / "indexes", gpu_lease=False, environ=environ))
+        assert result.status == "built"
+        print("fetch_absent:" + str("wsi_ai.knowledge.fetch" not in sys.modules))
+        """
+    )
+    env = dict(os.environ)
+    env["WSI_ALLOW_SYNTHETIC_CORPUS"] = "1"
+    env["WSI_JOBS_DIR"] = str(tmp_path / "jobs")
+    env["PYTHONPATH"] = str(AI_ROOT)
+    proc = subprocess.run(
+        [sys.executable, "-c", driver, str(out_root)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        cwd=str(Path(__file__).resolve().parents[3]),
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    assert "fetch_absent:True" in proc.stdout
