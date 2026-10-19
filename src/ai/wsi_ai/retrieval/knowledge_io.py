@@ -35,6 +35,7 @@ __all__ = [
     "load_kg_file",
     "load_compiled_kg",
     "compute_chunk_id",
+    "compute_doc_id",
     "validate_chunk_payload",
     "resolve_embedder_spec",
     "make_ollama_query_embedder",
@@ -131,6 +132,17 @@ def compute_chunk_id(
     from wsi_ai.knowledge import ids as _ids  # noqa: PLC0415 — D-02 lazy
 
     return _ids.compute_chunk_id(source_id, section_path, text, dup_index)
+
+
+def compute_doc_id(source_id: str, source_sha256: str) -> str:
+    """The content-addressed document id (Phase 11 ``ids.compute_doc_id``).
+
+    Used by synthetic fixture assembly (golden packs, 12-08): the payload
+    row's ``doc_id``.  Lazy import: ``ids`` pulls the text normaliser.
+    """
+    from wsi_ai.knowledge import ids as _ids  # noqa: PLC0415 — D-02 lazy
+
+    return _ids.compute_doc_id(source_id, source_sha256)
 
 
 def validate_chunk_payload(data: Any) -> Any:

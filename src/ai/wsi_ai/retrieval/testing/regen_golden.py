@@ -91,15 +91,11 @@ FOLLOW_UP_VI_QUESTION = "Gland formation là gì?"
 
 
 def _dim() -> int:
-    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS
-
-    return int(EMBEDDER_SPECS[_SPEC_KEY].dim)
+    return int(knowledge_io.resolve_embedder_spec(_SPEC_KEY).dim)
 
 
 def _spec() -> Any:
-    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS
-
-    return EMBEDDER_SPECS[_SPEC_KEY]
+    return knowledge_io.resolve_embedder_spec(_SPEC_KEY)
 
 
 def repo_templates() -> QueryTemplates:
@@ -217,95 +213,85 @@ def _payload(
     labels: list[str],
     span: tuple[int, int],
 ) -> Any:
-    from wsi_ai.knowledge.canonical import sha256_hex
-    from wsi_ai.knowledge.ids import compute_doc_id
-    from wsi_ai.knowledge.payload import ChunkPayload
+    """One valid payload row, validated through the seam (never built directly)."""
+    from wsi_ai.retrieval.canonical import sha256_hex
 
-    return ChunkPayload(
-        schema_version="chunk-payload/1.0",
-        chunk_id=chunk_id,
-        chunk_ordinal=0,
-        doc_id=compute_doc_id(source_id, SOURCE_SHA),
-        source_id=source_id,
-        source_version="v1",
-        source_sha256=SOURCE_SHA,
-        publication_year=2024,
-        section=section[-1],
-        guideline_context="Synthetic test guideline",
-        citation={"text": "Synthetic Guide > Section (v1).", "locator": " > ".join(section)},
-        title=f"Synthetic Guide {source_id[-1].upper()}",
-        publisher="Synthetic Publisher",
-        url="https://example.org/synthetic",
-        section_path=list(section),
-        merged_sections=[],
-        licence={
-            "id": "CC-BY-4.0",
-            "display_allowed": True,
-            "display_translation": True,
-            "attribution": "Synthetic Publisher",
-        },
-        retrieved_at="2026-01-01T00:00:00Z",
-        language="en",
-        jurisdiction="US",
-        audience="patient",
-        evidence_type="guideline_recommendation",
-        classification_edition=None,
-        topic=topic,
-        applicable_labels=list(labels),
-        block_types=["paragraph"],
-        text=text,
-        text_sha256=sha256_hex(text.encode("utf-8")),
-        embed_text_sha256="cd" * 32,
-        char_start=span[0],
-        char_end=span[1],
-        token_count_est=11,
-        token_count_embedder=None,
-        chunker_version="test-1.0",
-        normalizer_version="test-1.0",
-        flags={"synthetic": True, "contains_dosage": False, "first_party": False, "undersized": False},
-        dup_index=1,
+    return knowledge_io.validate_chunk_payload(
+        {
+            "schema_version": "chunk-payload/1.0",
+            "chunk_id": chunk_id,
+            "chunk_ordinal": 0,
+            "doc_id": knowledge_io.compute_doc_id(source_id, SOURCE_SHA),
+            "source_id": source_id,
+            "source_version": "v1",
+            "source_sha256": SOURCE_SHA,
+            "publication_year": 2024,
+            "section": section[-1],
+            "guideline_context": "Synthetic test guideline",
+            "citation": {"text": "Synthetic Guide > Section (v1).", "locator": " > ".join(section)},
+            "title": f"Synthetic Guide {source_id[-1].upper()}",
+            "publisher": "Synthetic Publisher",
+            "url": "https://example.org/synthetic",
+            "section_path": list(section),
+            "merged_sections": [],
+            "licence": {
+                "id": "CC-BY-4.0",
+                "display_allowed": True,
+                "display_translation": True,
+                "attribution": "Synthetic Publisher",
+            },
+            "retrieved_at": "2026-01-01T00:00:00Z",
+            "language": "en",
+            "jurisdiction": "US",
+            "audience": "patient",
+            "evidence_type": "guideline_recommendation",
+            "classification_edition": None,
+            "topic": topic,
+            "applicable_labels": list(labels),
+            "block_types": ["paragraph"],
+            "text": text,
+            "text_sha256": sha256_hex(text.encode("utf-8")),
+            "embed_text_sha256": "cd" * 32,
+            "char_start": span[0],
+            "char_end": span[1],
+            "token_count_est": 11,
+            "token_count_embedder": None,
+            "chunker_version": "test-1.0",
+            "normalizer_version": "test-1.0",
+            "flags": {"synthetic": True, "contains_dosage": False, "first_party": False, "undersized": False},
+            "dup_index": 1,
+        }
     )
 
 
 def _snapshot(source_id: str, title: str) -> Any:
-    from wsi_ai.knowledge.registry import Licence, Permissions, Pin, SnapshotEntry
+    """One snapshot row as a duck-typed namespace (D-26 reads attributes only).
 
-    def permissions() -> Permissions:
-        return Permissions(
-            store=True, index=True, display_excerpt=True, display_translation=True,
-            ground_llm=True, quote_in_repo=True, commercial=True,
-        )
-
-    return SnapshotEntry(
+    :class:`~wsi_ai.retrieval.provenance.ProvenanceContext` documents the
+    snapshot as duck-typed, so the golden rig carries exactly the attributes
+    the 10 checks read — no Phase 11 registry import in golden tooling.
+    """
+    return SimpleNamespace(
         source_id=source_id,
         status="active",
         title=title,
         publisher="Synthetic Publisher",
         url="https://example.org/synthetic",
-        format="markdown",
-        acquisition="http",
         language="en",
-        audience="patient",
-        jurisdiction="US",
         publication_year=2024,
         source_version="v1",
-        evidence_type="guideline_recommendation",
-        guideline_context="Synthetic test guideline",
-        licence=Licence(id="CC-BY-4.0", permissions=permissions()),
-        display_allowed=True,
         source_sha256=SOURCE_SHA,
-        retrieved_at="2026-01-01T00:00:00Z",
-        fetch=Pin(
-            source_version="v1", method="http", url="https://example.org/synthetic",
-            raw_file="guide.md", sha256=SOURCE_SHA, bytes=128,
-            retrieved_at="2026-01-01T00:00:00Z", pinned_by="student", pinned_at="2026-01-01T00:00:00Z",
+        licence=SimpleNamespace(
+            id="CC-BY-4.0",
+            permissions=SimpleNamespace(ground_llm=True),
         ),
+        display_allowed=True,
+        retrieved_at="2026-01-01T00:00:00Z",
     )
 
 
 def _build_index(templates: QueryTemplates) -> tuple[Any, KnowledgeGraph, dict[str, str]]:
     """The golden in-memory index: valid rows, the golden graph, numpy store."""
-    from wsi_ai.knowledge.ids import compute_chunk_id
     from wsi_ai.runtime import paths as paths_mod
 
     raw_mapping = yaml.safe_load(
@@ -315,7 +301,7 @@ def _build_index(templates: QueryTemplates) -> tuple[Any, KnowledgeGraph, dict[s
     )
 
     chunk_ids = {
-        key: compute_chunk_id(
+        key: knowledge_io.compute_chunk_id(
             "synthetic_guideline_a" if key in ("c1", "c2") else "synthetic_review_b",
             ["Overview"] if key in ("c1", "c4") else (["Testing", "IHC"] if key == "c2" else ["Care"]),
             TEXTS[key],
@@ -423,8 +409,6 @@ def _script_for(
     templates: QueryTemplates,
 ) -> ScriptedQueryEmbedder:
     """A scripted embedder answering each planned facet with a one-hot row."""
-    from wsi_ai.knowledge.ids import compute_chunk_id  # noqa: F401  (kept for symmetry)
-
     dim = _dim()
     ortho = _row(dim, dim - 1)
     plan = formulate(req, graph, index.alias_index, templates, RetrieverConfig())
