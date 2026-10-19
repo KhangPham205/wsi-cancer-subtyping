@@ -6,8 +6,9 @@ synthetic (404) or unknown (404) inference is answered before any cache lookup, 
 ``tiles.py``); a 304 is therefore only ever sent for an inference that is fresh right now.
 
 Query parameters use ``Query(..., ge/le/pattern)`` and ``Literal`` types, so out-of-range values keep FastAPI's
-default 422 body (D-09). There is deliberately no global ``GZipMiddleware``: only the cells route compresses
-(D-12), so JPEG tiles never pay for gzip.
+default 422 body (D-09); ``overview.jpg`` accepts ``max_size`` 256..2048 and snaps it to a bucket of
+(256, 512, 1024, 2048), the largest not above the request. There is deliberately no global ``GZipMiddleware``:
+only the cells route compresses (D-12), so JPEG tiles never pay for gzip.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from fastapi import APIRouter, Depends, Header, Path, Query, Response
 
 from app.api.deps import get_explainability_service
 from app.schemas.explainability import LAYER_PATTERN, HeatmapNorm, PatchImageSize, TopPct
-from app.services.explainability_service import ExplainabilityService, accepts_gzip
+from app.services.explainability_service import ExplainabilityService, accepts_gzip, snap_overview_size
 
 router = APIRouter(tags=["explainability"])
 
@@ -37,6 +38,8 @@ def get_attention_summary(
     svc: ExplainabilityService = Depends(get_explainability_service),
 ) -> Response:
     fresh = svc.analysis.require_fresh_inference(inference_id)
+    # validate the attention data before the ETag compare: a 304 only confirms data that still validates (WR-BE-01)
+    svc.load_validated(fresh)
     etag = svc.etag(inference_id, "attention/summary", {"k": k, "bottom": bottom})
     if if_none_match is not None and if_none_match == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": JSON_CACHE_CONTROL})
@@ -130,23 +133,26 @@ def get_overview(
     svc: ExplainabilityService = Depends(get_explainability_service),
 ) -> Response:
     fresh = svc.analysis.require_fresh_inference(inference_id)
+    # ``max_size`` is an upper bound on the served long side (D-11); the served size is its bucket and the sorted
+    # hm1 ETag params carry that post-snap value (D-12), so one bucket means one body and one validator (WR-BE-04)
+    size = snap_overview_size(max_size)
     if variant == "heatmap":
         att, _manifest, _grid = svc.load_validated(fresh)
         layer, norm = svc.validate_layer(att, layer, norm)
         etag_params = {
             "variant": variant,
-            "max_size": max_size,
+            "max_size": size,
             "layer": layer,
             "norm": norm,
             "top_pct": top_pct,
         }
     else:
         # the original thumbnail does not depend on the heatmap parameters, so neither does its validator
-        etag_params = {"variant": variant, "max_size": max_size}
+        etag_params = {"variant": variant, "max_size": size}
     etag = svc.etag(inference_id, "overview.jpg", etag_params)
     if if_none_match is not None and if_none_match == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL})
-    body = svc.overview(fresh, variant, max_size, layer, norm, top_pct)
+    body = svc.overview(fresh, variant, size, layer, norm, top_pct)
     return Response(
         content=body,
         media_type="image/jpeg",

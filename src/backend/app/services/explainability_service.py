@@ -80,6 +80,24 @@ OVERVIEW_ALPHA = 0.5
 #: Server-side label drawn on the overview of a synthetic result (D-15, T-10-20-04).
 SYNTHETIC_WATERMARK = "SYNTHETIC TEST FIXTURE"
 
+#: The four thumbnail sizes the overview reads and serves (gap closure 10-33, WR-BE-04).
+OVERVIEW_SIZE_BUCKETS = (256, 512, 1024, 2048)
+
+
+def snap_overview_size(max_size: int) -> int:
+    """The largest bucket of ``OVERVIEW_SIZE_BUCKETS`` not above ``max_size``.
+
+    ``max_size`` is read as an upper bound on the served long side (how D-11's 256..2048 range is read), so a request
+    never receives an image larger than it asked for. The route puts this post-snap value into the sorted ``hm1`` ETag
+    params (how D-12 is read), so every request in one bucket gets byte-identical bodies and one validator, and a slide
+    has at most four distinct thumbnail reads per version. A value outside ``[256, 2048]`` raises ``ValueError``
+    (defence in depth; the route's ``Query(ge=256, le=2048)`` already answers 422).
+    """
+    if not OVERVIEW_SIZE_BUCKETS[0] <= int(max_size) <= OVERVIEW_SIZE_BUCKETS[-1]:
+        raise ValueError(f"max_size must be within [{OVERVIEW_SIZE_BUCKETS[0]}, {OVERVIEW_SIZE_BUCKETS[-1]}]")
+    return max(bucket for bucket in OVERVIEW_SIZE_BUCKETS if bucket <= int(max_size))
+
+
 #: JPEG quality of every image this service encodes (patch thumbnails, overviews; D-15, D-16).
 JPEG_QUALITY = 85
 
@@ -439,7 +457,9 @@ class ExplainabilityService:
         ``heatmap`` composites the same cell image ``heatmap.png`` serves for ``(layer, norm, top_pct)`` at alpha 0.5
         and, for a synthetic result, draws the ``SYNTHETIC TEST FIXTURE`` watermark server-side (T-10-20-04). The
         ``original`` variant ignores ``layer``, ``norm`` and ``top_pct`` and is cached without them. ``layer`` and
-        ``norm`` must be the output of :meth:`validate_layer` for the heatmap variant.
+        ``norm`` must be the output of :meth:`validate_layer` for the heatmap variant. ``max_size`` must be a bucket
+        (the output of :func:`snap_overview_size`; the route snaps it), so the cache holds at most four sizes per
+        slide version.
         """
         if variant == "original":
             params: tuple[Any, ...] = (variant, int(max_size))

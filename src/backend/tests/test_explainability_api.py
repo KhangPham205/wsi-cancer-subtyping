@@ -696,6 +696,64 @@ def test_image_params_422(settings: Settings, wsi_path: Path) -> None:
     assert [r.status_code for r in edge] == [200, 200]
 
 
+# --------------------------------------------------------------------------- gap closure 10-33 (max_size buckets, WR-BE-01)
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [(256, 256), (511, 256), (512, 512), (1023, 512), (1024, 1024), (2047, 1024), (2048, 2048)],
+)
+def test_snap_overview_size_buckets(requested: int, expected: int) -> None:
+    from app.services.explainability_service import snap_overview_size
+
+    assert snap_overview_size(requested) == expected
+
+
+@pytest.mark.parametrize("outside", [255, 2049])
+def test_snap_overview_size_rejects_outside_range(outside: int) -> None:
+    from app.services.explainability_service import snap_overview_size
+
+    with pytest.raises(ValueError):
+        snap_overview_size(outside)
+
+
+def test_overview_max_size_boundaries_http(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        inf = fixture.inference_id
+        low = client.get(_overview_url(inf, max_size=255))
+        high = client.get(_overview_url(inf, max_size=2049))
+        b512 = client.get(_overview_url(inf, max_size=512))
+        b1000 = client.get(_overview_url(inf, max_size=1000))
+        b1024 = client.get(_overview_url(inf, max_size=1024))
+        b2047 = client.get(_overview_url(inf, max_size=2047))
+        heat512 = client.get(_overview_url(inf, variant="heatmap", max_size=512))
+        heat1000 = client.get(_overview_url(inf, variant="heatmap", max_size=1000))
+    for response in (low, high):
+        assert response.status_code == 422
+        assert isinstance(response.json()["detail"], list)
+    assert b512.status_code == b1000.status_code == b1024.status_code == b2047.status_code == 200
+    assert b1000.content == b512.content and b1000.headers["etag"] == b512.headers["etag"]
+    assert b2047.content == b1024.content and b2047.headers["etag"] == b1024.headers["etag"]
+    assert b1024.headers["etag"] != b512.headers["etag"]
+    assert max(Image.open(io.BytesIO(b1000.content)).size) <= 512
+    assert heat1000.content == heat512.content and heat1000.headers["etag"] == heat512.headers["etag"]
+
+
+def test_summary_304_requires_valid_attention(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        url = _summary_url(fixture.inference_id)
+        first = client.get(url)
+        assert first.status_code == 200
+        etag = first.headers["etag"]
+        intact = client.get(url, headers={"If-None-Match": etag})
+        assert intact.status_code == 304
+        attention = inference_dir(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id) / "attention.h5"
+        assert attention.is_file()
+        attention.unlink()
+        with TestClient(create_app(effective)) as fresh_client:
+            gone = fresh_client.get(url, headers={"If-None-Match": etag})
+    assert gone.status_code == 409
+    assert gone.json()["error"]["code"] == "heatmap_unavailable"
+
+
 # --------------------------------------------------------------------------- cross-route privacy scan (D-58, R-28)
 def test_public_payloads_pass_privacy_scan(settings: Settings, wsi_path: Path) -> None:
     """Every Phase 10 JSON body and error body scans clean with ``wsi_ai.privacy.scan_public_payload``.
