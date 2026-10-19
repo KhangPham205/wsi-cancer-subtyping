@@ -17,8 +17,11 @@ re-exported here; ``verify_staged_index`` is deliberately absent (R-46).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -34,19 +37,64 @@ from wsi_ai.knowledge.index_files import (
     KG_FILE,
     SOURCES_FILE,
     VECTORS_FILE,
+    IndexManifest,
+    SourcesSnapshot,
+    load_vectors as _load_vectors,
     read_active_index,
     read_index_manifest,
 )
-from wsi_ai.knowledge.registry import load_registry, synthetic_corpus_allowed
+from wsi_ai.knowledge.kg import CompiledKG
+from wsi_ai.knowledge.payload import ChunkPayload
+from wsi_ai.knowledge.registry import Registry, load_registry, synthetic_corpus_allowed
 
 __all__ = [
     "INDEX_ID_PATTERN",
     "SHARED_CHECKS",
+    "OpenedRagIndex",
     "VerifyReport",
+    "open_verified_index",
     "read_active_index",
     "verify_index",
     "write_index_files",
 ]
+
+
+#: Check reasons that raise :class:`IndexUnavailableError` (D-39 checks 1-2, 3, 5-7, 9, 11).
+_UNAVAILABLE_REASONS = frozenset({"index_missing", "index_corrupt", "registry_missing"})
+
+#: Check reasons that raise :class:`IndexIncompatibleError` (D-39 checks 4, 8, 10, 12-spec).
+_INCOMPATIBLE_REASONS = frozenset(
+    {"schema_unsupported", "alias_collision", "synthetic_refused", "embedder_mismatch"}
+)
+
+
+@dataclass(frozen=True)
+class OpenedRagIndex:
+    """One verified published index: everything Phase 12 hydrates from (D-39).
+
+    ``verified`` is true only when built by :func:`open_verified_index`; test
+    builders never construct this type.  ``vectors`` is the read-only ``<f4``
+    array (or None with ``load_vectors=False``); ``row_sha256[i]`` is the
+    sha256 of ``chunks.jsonl`` line ``i``; ``by_chunk_id`` maps every chunk id
+    to its row; ``revoked_sources`` holds the snapshot rows whose live entry
+    is missing or has status ``revoked``.
+    """
+
+    index_id: str
+    index_dir: Path
+    manifest: IndexManifest
+    chunks: tuple[ChunkPayload, ...]
+    row_sha256: tuple[str, ...]
+    by_chunk_id: Mapping[str, int]
+    vectors: Any = None
+    kg: CompiledKG | None = None
+    sources_snapshot: SourcesSnapshot | None = None
+    live_registry: Registry | None = None
+    revoked_sources: tuple[str, ...] = ()
+    synthetic: bool = False
+    embedder_verified: bool = False
+    verified: bool = True
+    open_ms: float = 0.0
 
 
 def write_index_files(
@@ -104,6 +152,120 @@ def _registry_drift(live: Any, snapshot: Any) -> list[str]:
         elif entry.source_version != rows[source_id].source_version:
             drift.append(f"version:{source_id}:{rows[source_id].source_version}->{entry.source_version}")
     return drift
+
+
+def _raise_for_check(hit: CheckFailure) -> None:
+    """Raise the D-39 exception for one shared-check failure (first failure wins)."""
+    if hit.reason in _INCOMPATIBLE_REASONS:
+        raise IndexIncompatibleError(
+            f"the published index failed verification check {hit.check}",
+            reason=hit.reason,  # type: ignore[arg-type]
+            detail=hit.detail,
+        )
+    raise IndexUnavailableError(
+        f"the published index failed verification check {hit.check}",
+        reason=hit.reason if hit.reason in _UNAVAILABLE_REASONS else "index_corrupt",
+        detail=hit.detail,
+    )
+
+
+def _revoked_sources(snapshot: SourcesSnapshot | None, live: Registry) -> list[str]:
+    """Snapshot rows whose live entry is missing or has status ``revoked`` (D-39)."""
+    rows = getattr(snapshot, "sources", None)
+    if not isinstance(rows, Mapping):
+        return []
+    revoked: list[str] = []
+    for source_id in sorted(rows):
+        entry = live.get(source_id)
+        if entry is None or entry.status == "revoked":
+            revoked.append(source_id)
+    return revoked
+
+
+def open_verified_index(
+    indexes_dir: Path | str,
+    index_id: str | None = None,
+    *,
+    knowledge_dir: Path,
+    pinned_index_id: str | None = None,
+    embedder: Any = None,
+    load_vectors: bool = True,
+    environ: Mapping[str, str] | None = None,
+) -> OpenedRagIndex:
+    """Open one published index after running D-39 checks 1-12 (first failure raises).
+
+    Resolution is explicit *index_id* > *pinned_index_id* > ``active.json``;
+    none of them gives ``IndexUnavailableError("index_missing")`` and there is
+    never a fallback to another index.  Checks 1-2 run through the
+    :mod:`wsi_ai.knowledge.index_files` readers, checks 3-10 and the spec half
+    of 12 through the same :data:`SHARED_CHECKS
+    <wsi_ai.knowledge._index_checks.SHARED_CHECKS>` function objects the staged
+    validator runs, then 11 loads the live registry and the live half of 12
+    verifies *embedder*.  The first failure raises; nothing is ever reported
+    ``verified`` when a check failed or was skipped.
+    """
+    from wsi_ai.knowledge.registry import RegistryError
+
+    started = time.perf_counter()
+    root = Path(indexes_dir)
+    target = index_id if index_id is not None else pinned_index_id
+    if target is None:
+        target = read_active_index(root)
+    if target is None:
+        raise IndexUnavailableError(
+            "no index id was given and no activation pointer exists",
+            reason="index_missing",
+            detail="not_a_published_index",
+        )
+    manifest = read_index_manifest(root, target)
+    directory = root / target
+    spec = embedder.spec if embedder is not None else None
+    ctx = _checks._load_context(directory, manifest, environ=environ, embedder_spec=spec)
+    for fn in SHARED_CHECKS:
+        hit = fn(ctx)
+        if hit is not None:
+            _raise_for_check(hit)
+    try:
+        live = load_registry(
+            Path(knowledge_dir), allow_fixtures=synthetic_corpus_allowed(environ)
+        )
+    except RegistryError as exc:
+        raise IndexUnavailableError(
+            "the live registry is not readable", reason="registry_missing", detail="registry_invalid"
+        ) from exc
+    except OSError as exc:
+        raise IndexUnavailableError(
+            "the live registry is not readable",
+            reason="registry_missing",
+            detail="registry_unreadable",
+        ) from exc
+    embedder_verified = False
+    if embedder is not None:
+        embedder.verify()
+        embedder_verified = True
+    chunks = tuple(ctx.chunks or ())
+    raw_lines = [
+        line for line in ctx.file_bytes.get(CHUNKS_FILE, b"").splitlines() if line.strip()
+    ]
+    return OpenedRagIndex(
+        index_id=target,
+        index_dir=directory,
+        manifest=manifest,
+        chunks=chunks,
+        row_sha256=tuple(sha256_hex(line) for line in raw_lines),
+        by_chunk_id=MappingProxyType(
+            {chunk.chunk_id: pos for pos, chunk in enumerate(chunks)}
+        ),
+        vectors=_load_vectors(directory) if load_vectors else None,
+        kg=ctx.kg,
+        sources_snapshot=ctx.snapshot,
+        live_registry=live,
+        revoked_sources=tuple(_revoked_sources(ctx.snapshot, live)),
+        synthetic=bool(manifest.synthetic),
+        embedder_verified=embedder_verified,
+        verified=True,
+        open_ms=(time.perf_counter() - started) * 1000.0,
+    )
 
 
 def verify_index(
