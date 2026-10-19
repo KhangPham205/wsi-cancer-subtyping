@@ -1,0 +1,79 @@
+{
+  "schema_version": "safety-texts/0",
+  "texts_version": "texts-0.1.0",
+  "review": {
+    "vi": "UNVERIFIED",
+    "reviewer": null,
+    "reviewed_at": null
+  },
+  "texts": {
+    "banner": {
+      "en": "AI screening support — not a diagnosis. Findings must be reviewed by a qualified pathologist.",
+      "vi": "Hỗ trợ sàng lọc bằng AI — không phải chẩn đoán. Kết quả phải được bác sĩ giải phẫu bệnh có chuyên môn xem xét."
+    },
+    "scope_note": {
+      "en": "This model only distinguishes {class_list}. It will output one of these for any slide, including normal lung, other tumour types, metastases or non-lung tissue.",
+      "vi": "Mô hình này chỉ phân biệt {class_list}. Mô hình sẽ đưa ra một trong các nhóm này cho mọi tiêu bản, kể cả phổi bình thường, các loại u khác, di căn hoặc mô không thuộc phổi."
+    },
+    "confidence_label": {
+      "en": "Model confidence (not severity or stage)",
+      "vi": "Độ tin cậy của mô hình (không phải mức độ nặng hay giai đoạn)"
+    },
+    "confidence_note": {
+      "en": "Model confidence is the model's output score for each class. It is not a probability of disease, severity, stage or risk.",
+      "vi": "Độ tin cậy của mô hình là điểm số đầu ra của mô hình cho từng nhóm. Đây không phải xác suất mắc bệnh, mức độ nặng, giai đoạn hay nguy cơ."
+    },
+    "model_confidence_meaning.uncalibrated": {
+      "en": "Uncalibrated softmax output.",
+      "vi": "Đầu ra softmax chưa hiệu chuẩn."
+    },
+    "model_confidence_meaning.calibrated": {
+      "en": "Temperature-calibrated on out-of-fold predictions (model-selection estimate).",
+      "vi": "Đã hiệu chuẩn nhiệt độ trên các dự đoán ngoài lượt gấp (ước lượng chọn mô hình)."
+    },
+    "heatmap_note": {
+      "en": "Relative attention (rank within this slide). Shows regions that most influenced the model's pooled slide representation — association, not tumour localisation. Attention is not an explanation.",
+      "vi": "Mức chú ý tương đối (xếp hạng trong tiêu bản này). Cho thấy các vùng ảnh hưởng nhiều nhất đến biểu diễn tiêu bản đã được gộp của mô hình — mối liên quan, không phải định vị khối u. Mức chú ý không phải là lời giải thích."
+    },
+    "heatmap_caption": {
+      "en": "Attention map — association, not localisation.",
+      "vi": "Bản đồ chú ý — mối liên quan, không phải định vị."
+    },
+    "contribution_note": {
+      "en": "Signed contribution of each region to the model's {class_a}-vs-{class_b} logit. Internal model decomposition, not ground truth.",
+      "vi": "Đóng góp có dấu của từng vùng vào logit {class_a} so với {class_b} của mô hình. Đây là phân rã nội bộ của mô hình, không phải sự thật nền."
+    },
+    "gallery_note": {
+      "en": "Patches ranked by model attention — association, not localisation. Not annotated tumour regions; a pathologist must review the full slide.",
+      "vi": "Các mảnh được xếp hạng theo mức chú ý của mô hình — mối liên quan, không phải định vị. Không phải vùng u đã được chú thích; bác sĩ giải phẫu bệnh phải xem xét toàn bộ tiêu bản."
+    },
+    "encoder_note_imagenet": {
+      "en": "ImageNet-pretrained encoder, not a pathology foundation model.",
+      "vi": "Bộ mã hóa huấn luyện trước trên ImageNet, không phải mô hình nền tảng bệnh học."
+    },
+    "synthetic_watermark": {
+      "en": "SYNTHETIC TEST FIXTURE — outputs are meaningless.",
+      "vi": "TIÊU BẢN KIỂM THỬ TỔNG HỢP — kết quả không có ý nghĩa."
+    }
+  },
+  "allowed_negations": {
+    "en": [
+      "not a probability of disease, severity, stage or risk",
+      "not severity or stage",
+      "not a diagnosis"
+    ],
+    "vi": [
+      "không phải xác suất mắc bệnh, mức độ nặng, giai đoạn hay nguy cơ",
+      "không phải mức độ nặng hay giai đoạn",
+      "không phải chẩn đoán"
+    ]
+  },
+  "allowed_data_terms": {
+    "en": [
+      "\\bdiagnostic(\\s*\\([^)]*\\))?\\s+slides?\\b",
+      "\\bdiagnostic\\s+FFPE\\b",
+      "Research\\ software\\ output\\ from\\ a\\ machine\\-learning\\ model\\.\\ Not\\ a\\ clinical\\ diagnosis;\\ attention\\ values\\ are\\ not\\ validated\\ explanations\\."
+    ],
+    "vi": []
+  }
+}

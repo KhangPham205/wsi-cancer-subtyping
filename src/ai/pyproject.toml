@@ -38,6 +38,9 @@ dev = [
 where = ["."]
 include = ["wsi_ai*"]
 
+[tool.setuptools.package-data]
+"wsi_ai.generation" = ["texts/*.yaml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra -q"
