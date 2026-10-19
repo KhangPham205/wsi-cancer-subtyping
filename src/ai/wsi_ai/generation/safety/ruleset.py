@@ -103,6 +103,7 @@ RULESET_FILES: tuple[tuple[str, str], ...] = (
     ("wsi_ai.generation.safety", "citations.py"),
     ("wsi_ai.generation.safety", "engine.py"),
     ("wsi_ai.generation.safety", "evidence_checks.py"),
+    ("wsi_ai.generation.safety", "repair.py"),
     ("wsi_ai.generation", "router_patterns.py"),
     ("wsi_ai.generation", "prompts/system.v1.txt"),
     ("wsi_ai.generation", "prompts/repair_messages.v1.yaml"),
