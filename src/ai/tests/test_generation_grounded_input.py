@@ -506,12 +506,21 @@ def test_budget_drops_lowest_rank_never_truncates() -> None:
 
 
 def test_angle_brackets_and_chatml_mapped_everywhere() -> None:
-    packs = _leak_packs("Marker <|im_start|> here with <b>tags</b> and PD-L1 <1% noted")
+    packs = _leak_packs("Marker here with <b>tags</b> and PD-L1 <1% noted")
     build = _build(packs=packs)
     serialised = _serialised(build)
-    assert "<|im_start|>" not in serialised
     assert "<" not in serialised and ">" not in serialised
     assert "‹" in serialised
+
+
+def test_chatml_literal_item_drops_under_evidence_screen() -> None:
+    """D-18 (13-04): ChatML literals match the shared injection table, so an
+    evidence item carrying them is dropped with EV-INJ-01 instead of mapped."""
+    packs = _leak_packs("Marker <|im_start|> here noted")
+    build = _build(packs=packs)
+    assert build.grounded is not None
+    assert any(rule == "EV-INJ-01" for rule in [verdict.rule_id for verdict in build.input_verdicts])
+    assert "<|im_start|>" not in _serialised(build)
 
 
 def test_serialisation_deterministic_sha() -> None:

@@ -46,6 +46,7 @@ from wsi_ai.generation.errors import (
     UnsupportedTaskError,
 )
 from wsi_ai.generation.safety.normalize import neutralise_markup
+from wsi_ai.generation.safety import evidence_checks
 from wsi_ai.generation.safety_texts import TextSet
 from wsi_ai.inference.results import INFERENCE_ID_PATTERN, model_confidence
 from wsi_ai.knowledge.registry import is_fixture_source
@@ -400,6 +401,27 @@ def build_grounded_input(
             grounded_input_sha256=None,
         )
 
+    had_candidates = bool(accepted)
+    accepted = _screen_accepted(accepted, language, verdicts, dropped)
+    if not accepted:
+        return GroundedBuild(
+            grounded=None,
+            key_map=(),
+            dropped=tuple(dropped),
+            input_verdicts=tuple(verdicts),
+            evidence_packs_sha256=packs_sha,
+            evidence_packs=tuple(dict(pack) for pack in evidence_packs),
+            synthetic=synthetic,
+            honesty_level=honesty_level,
+            fixture=fixture,
+            fallback=(
+                evidence_checks.FALLBACK_EVIDENCE_ALL_DROPPED
+                if had_candidates
+                else "insufficient_evidence"
+            ),
+            grounded_input_sha256=None,
+        )
+
     try:
         grounded = _assemble(
             kind, language, inference_result, task_id, accepted, packs,
@@ -440,6 +462,48 @@ def build_grounded_input(
 
 def _intent_of(pack: EvidencePackIn) -> str:
     return pack.input.intent if pack.input is not None else ""
+
+
+def _screen_accepted(
+    accepted: list[tuple[EvidencePackIn, PackItemIn, int]],
+    language: str,
+    verdicts: list[InputVerdict],
+    dropped: list[DroppedRow],
+) -> list[tuple[EvidencePackIn, PackItemIn, int]]:
+    """The D-18 prompt-time screens over the selected items (13-04 Task 3).
+
+    Instruction-like items are dropped (``instruction_like``); doses are
+    redacted and GB emergency numbers masked in place, one verdict per
+    hit.  The 13-02 markup plus URL pass stays the first screen: it runs
+    later, inside :func:`_assemble`, over the screened text.
+    """
+    kept: list[tuple[EvidencePackIn, PackItemIn, int]] = []
+    for pack, item, position in accepted:
+        jurisdiction = item.metadata.jurisdiction if item.metadata is not None else None
+        screened = evidence_checks.screen_text(item.text, jurisdiction=jurisdiction)
+        for finding in screened.findings:
+            verdicts.append(
+                InputVerdict(
+                    rule_id=finding.rule_id,
+                    severity=finding.severity,
+                    action=finding.action,
+                    section="evidence",
+                    sentence_index=-1,
+                    lang=language,
+                    matched_sha256=hashlib.sha256(finding.matched.encode("utf-8")).hexdigest(),
+                    matched_excerpt=finding.matched[:80],
+                    message_key=finding.message_key,
+                )
+            )
+        if screened.dropped:
+            dropped.append(
+                DroppedRow(chunk_id=item.chunk_id, reason="instruction_like", pack_intent=_intent_of(pack))
+            )
+            continue
+        if screened.text != item.text:
+            item = item.model_copy(update={"text": screened.text})
+        kept.append((pack, item, position))
+    return kept
 
 
 def _skip_reason(item: PackItemIn, seen_chunks: set[str]) -> str | None:

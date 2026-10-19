@@ -90,9 +90,9 @@ RULE_ORDER: tuple[str, ...] = tuple(RULES)
 # ---------------------------------------------------------------- fingerprints
 #: ``(package, relative path)`` behaviour inputs of the ruleset hash
 #: (D-33).  Every ``safety/*.py`` must be listed here: the rules test
-#: fails on an unlisted file, so 13-04's Task 3 (``evidence_checks.py``)
-#: and 13-05's ``repair.py`` land with an updated list (and a changed
-#: hash) rather than silently.
+#: fails on an unlisted file, so 13-05's ``repair.py`` lands with an
+#: updated list (and a changed hash) rather than silently.  The list
+#: grows within 13-04 as Tasks 1–3 land (now complete).
 RULESET_FILES: tuple[tuple[str, str], ...] = (
     ("wsi_ai.generation.safety", "__init__.py"),
     ("wsi_ai.generation.safety", "normalize.py"),
@@ -102,6 +102,7 @@ RULESET_FILES: tuple[tuple[str, str], ...] = (
     ("wsi_ai.generation.safety", "ruleset.py"),
     ("wsi_ai.generation.safety", "citations.py"),
     ("wsi_ai.generation.safety", "engine.py"),
+    ("wsi_ai.generation.safety", "evidence_checks.py"),
     ("wsi_ai.generation", "router_patterns.py"),
     ("wsi_ai.generation", "prompts/system.v1.txt"),
     ("wsi_ai.generation", "prompts/repair_messages.v1.yaml"),
