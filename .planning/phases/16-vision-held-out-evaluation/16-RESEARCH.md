@@ -442,17 +442,25 @@ The ADR numbers must be computed at landing (highest `## ADR-` + 1, skipping 25;
 | A7 | The `heldout_report.py --publish` document may include the TCGA acknowledgement/citation constants through `url_fields`; Phase 18 consumes it | C7 | Low: omit them and cite by constant name if the scan complicates |
 | A8 | Table 3 per-row transcription (45 rows) is mechanical from `pdftotext -layout`; only spot checks (9 + 9 + 9 + 9 + 9 rows visible, best rows, Tables 4/5, AUC/AUPRC) were compared to CONTEXT | C-paper | Low: the schema test + a row-count/best-row test catch drift |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+The resolutions were recorded on 2026-10-19 at plan-phase. Plan numbers refer to the final 29-plan breakdown.
 
 1. **Randomisation/deletion RNG semantics (A3).** Keep the Phase 10 library's seeding and amend D-23/D-24, or change the library to the CONTEXT scheme?
    - Known: both are deterministic and documented; recipes are in the frozen subject (randomisation only).
    - Unclear: whether the user treats the CONTEXT RNG text as binding.
    - Recommendation: keep the library, record a one-line deviation in the plan and REPORT; ask only if the user objects at plan review.
+   - **RESOLVED (user, 2026-10-19):** keep the library RNG. D-22/D-23/D-24 are amended in 16-CONTEXT. The deviation is recorded in 16-04, the 16-15 recipe ids, 16-21 and the REPORT deviations section in 16-22.
 2. **`write_test_access_record` extension vs nested-dir call (A2).** Recommend the additive `relpath`; confirm at plan review.
+   - **RESOLVED (user, 2026-10-19):** add the additive `relpath` kwarg. D-07 is amended in 16-CONTEXT, and the change is implemented and pinned in 16-07.
 3. **ModelCard generic table vs `held_out_test.metrics` (A4).** Resolve at 16-16/16-17 start by reading 10-21/10-24 SUMMARYs.
+   - **RESOLVED (deferred by design):** the plans state it as an assumption. 16-14 (backend) and 16-16 (frontend) settle it in their first task, by reading the 10-21/10-24 SUMMARYs behind fail-fast precondition checks.
 4. **Plan identity mapping.** Whether to renumber (16-03..16-19 builders, 16-01/16-02 closures) or keep 16-01/16-02 as the first two plans; Phase 18's citations of `16-02` argue for closure identities.
+   - **RESOLVED:** closure identities. 16-01 is the single unlock (wave 12). 16-02 is the post-unlock closure (wave 14), which delivers the evaluated cards, REPORT.md and `docs/vision-heldout-report.md` that Phase 18 cites. Builders are 16-03..16-25 and the real-data plans are 16-26..16-29.
 5. **Real-mode fixture honesty.** Whether tests with trained-provenance tiny checkpoints (Pitfall 10) are acceptable under the repo's "Synthetic fixtures must never be reported as performance" rule (they never leave tmp and are labelled fixtures) - recommend yes.
+   - **RESOLVED:** yes, as a stated assumption in 16-08, 16-17 and 16-23. The fixtures stay in tmp and are labelled as fixtures.
 6. **V0 card is `model-card/1.0`.** Bump to 1.2 (D-33) or keep 1.0 with the richer `held_out_test` (validator ignores unknown keys). CONTEXT says 1.2; recommend following it and testing both V0 (1.0→1.2) and V1-V5 (1.1→1.2).
+   - **RESOLVED:** bump to 1.2 per D-33, testing both V0 (1.0→1.2) and V1–V5 (1.1→1.2), in 16-10 and 16-23.
 
 ## Environment Availability
 

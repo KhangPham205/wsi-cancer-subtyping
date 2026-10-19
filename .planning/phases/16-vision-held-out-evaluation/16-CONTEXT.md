@@ -34,12 +34,12 @@
 ## Implementation Decisions
 
 ### A. Honesty, the single-unlock rule and test identity
-- **D-01 Labels.**
+- **D-01 Labels:**
   - Every Phase 16 number carries `held_out_label(n_patients, n_institutions, test_access_count)` = `"held-out estimate (site-disjoint test; {n_patients} patients, {n_institutions} institutions; test accessed {N} time(s))"`. The text is always rendered from `test_access_count`. Generated text never says "evaluated once", and the card validator rejects that phrase when the count is > 1 (D-33).
   - Re-shown CV numbers keep the Phase 9 D-01 label verbatim: `"model-selection estimate (site-preserved 5×3 CV on the development set)"`.
   - The `run_manifest.honesty_level` is `TRAINED-ON-REAL`. A synthetic run is `SYNTHETIC-TESTED`: its REPORT starts with `SYNTHETIC FIXTURE — pipeline check only, not performance` and never uses "held-out estimate".
   - The label function and constants live in the Phase 9 module `src/ai/wsi_ai/evaluation/wording.py` (09 D-33); add them there if they are absent (R-23, EVALUATION §8 honest reporting 1–3).
-- **D-02 No decisions after the unlock (R-10, EVALUATION §3.3).**
+- **D-02 No decisions after the unlock (R-10, EVALUATION §3.3):**
   - The deployed variant = `eval_protocol.deployed_variant` (V4) = `frozen_set.json.deployed_variant`, independent of test results. There is no threshold choice, no T fit and no hyper-parameter change on the test.
   - **Model changes.** Any post-unlock model change can be evaluated only via `--new-test-access --reason "…"`. It is then reported as access #2 in every report and card, and it goes into a **new** run directory.
   - **Code fixes (reruns).** A fix that changes no model reruns with `--rerun --reason "…" --run-dir <original run>`.
@@ -47,7 +47,7 @@
     - Outputs go to `test/rerun_<n>/`; access-1 outputs are never overwritten. Without `--rerun`, a stage whose outputs exist exits 2.
     - `run_manifest.reruns[] = {n, stage, reason, code_commit, files_changed, created_at}`.
     - The REPORT renders from the latest rerun, lists every rerun with its reason and shows the access-1 deployed ROC-AUC next to the latest. The REPORT header and the card print "test accessed N time(s); recomputed R time(s)".
-- **D-03 Test identity and leakage** (preflight; exit 3 on any mismatch):
+- **D-03 Test identity and leakage:** (preflight; exit 3 on any mismatch):
   - test slide ids = the Phase 7 frozen split `data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json` → `test.slide_ids` (07 D-13), read only through Phase 5 `load_cv_split` (05 D-16), which re-derives the test ids and checks `test.slide_ids_sha256`. Identity is by sha256, not by path;
   - **the TestLock key** `test_set_sha256` = `test.slide_ids_sha256` = `splits.test_set_sha256(test.slide_ids)` (recomputed and asserted) must equal the plan pin `test_set_sha256` (D-10) and `frozen_set.json.test_set_sha256` (09 D-36, D-42). This is the only value that reaches the lock (D-07);
   - the split file's sha256 must equal its `.sha256` sidecar, `frozen_set.json.cv_split_sha256` (09 D-36) and the plan pin `cv_split_sha256` (D-10). This is a **provenance** check that the members were trained on this split. It never feeds the lock path, so a re-serialised or re-folded split fails here (exit 3) without touching the lock or its count;
@@ -55,12 +55,12 @@
   - the test `site_id`s must be disjoint from every development site (re-asserted);
   - `n_patients == n_slides` (one DX slide per patient, R-09, DATASET §7.1) is a hard assert. There is no patient-mean fallback;
   - **no member was trained on a test slide.** Each member's training and inner-val ids are derived from its recorded provenance: checkpoint `training.cv{repeat, fold, cv_split_sha256}` or `training.refit`, resolved against the pinned split; the seed refits' inputs are `cv_split.refit.*`. They must not intersect the test set, and every source run must carry `run_manifest.test_ids_absent: true` (07 D-03(e), 09 D-03). A different `cv_split_sha256`, a missing flag or an intersection → exit 3. The results go to `preflight.json.leakage`.
-- **D-04 Prior-peek disclosure.**
+- **D-04 Prior-peek disclosure:**
   - Preflight scans `<processed>/<test_slide_id>/inference/inf_*/result.json` via `list_inference_results` (`results.py:51`) for results with `model_provenance == "trained_on_labeled_data"`. Phase 7 D-04 forbade these until Phase 16.
   - Every hit goes to `run_manifest.prior_test_inferences = [{inference_id, model_id, created_at}]` and to a REPORT "Disclosure" section; the published copy shows counts per model only, never ids. This does not block the run: it cannot be undone, but it must be reported.
 
 ### B. Test access set and lock
-- **D-05 Members** (all must be `trained_on_labeled_data`; a synthetic member in real mode → exit 4). Each member goes through `read_contract` and then a full `load_checkpoint` (SHA verified, `checkpoint.py:263-290`) at freeze time.
+- **D-05 Members:** (all must be `trained_on_labeled_data`; a synthetic member in real mode → exit 4). Each member goes through `read_contract` and then a full `load_checkpoint` (SHA verified, `checkpoint.py:263-290`) at freeze time.
 
   | member_id | Source | Use |
   |---|---|---|
@@ -73,12 +73,12 @@
   - Each frozen member's `weights_sha256`, `contract_sha256` and checkpoint `calibration.temperature` must equal its `frozen_set.json` entry (exit 3).
   - A registered model is never a separate member (R-29). It becomes an `aliases[]` entry of the frozen member with the same `weights_sha256`.
   - The registered deployed model (`frozen_set.json.deployed_model_id`, which must equal the plan pin) **must** alias `frozen:V4` (exit 3 otherwise). `deployed_member_id = "frozen:V4"`.
-- **D-06 Access set file** `test/test_access_set.json`, schema `heldout-access-set/1.0`:
+- **D-06 Access set file:** `test/test_access_set.json`, schema `heldout-access-set/1.0`:
   - fields `{task_id, cv_split_sha256, test_set_sha256, eval_protocol_sha256, plan_sha256, ablation_run_id, frozen_set_sha256, deployed_member_id, members:[{member_id, role, variant_id, model_id, weights_sha256, contract_sha256, aliases, deployed}], derived:[{recipe_id, parent_member_id, stage, seed}], created_at}`;
   - `test_set_sha256` (called `test_slide_ids_sha256` in earlier drafts and in the Phase 5 coordination note) is Phase 5 `splits.test_set_sha256(test.slide_ids)`: the sha256 of the sorted ids joined with `\n`, equal to the split's `test.slide_ids_sha256` and to the lock key (D-07). `cv_split_sha256` is provenance only;
   - `subject_sha256` = sha256 of the canonical JSON (`sort_keys=True, separators=(",",":")`) without `created_at`;
   - written once; `freeze` refuses to overwrite it.
-- **D-07 Lock** (Phase 5 EVL-02, 05 D-39; R-41; XR-01).
+- **D-07 Lock:** (Phase 5 EVL-02, 05 D-39; R-41; XR-01).
   - The lock is constructed with Phase 5's `TestLock.from_cv_split_dict(cv_split_dict, root=eval_locks_dir())` (05 D-39), which takes `task_id` and `test.slide_ids_sha256` from the split and recomputes the sha from `test.slide_ids`. That is equivalent to `TestLock(task_id, test_set_sha256)`. The file is `<eval_locks_dir>/<task_id>/<test_set_sha256>.json`, i.e. by default `data/eval_locks/tcga_nsclc_luad_lusc/<test_set_sha256>.json`, located through `wsi_ai.runtime.paths` (R-25). `test_set_sha256` is the D-03 key and must also equal the plan pin and `frozen_set.json.test_set_sha256`. **`cv_split_sha256` is never a lock key or part of a lock path**; it is recorded only as provenance.
   - Consequence (XR-01 acceptance): changing only the dev folds or the split file's serialisation leaves the lock path and the access count unchanged, and a new checkpoint set against the same test ids meets the existing lock, so it is refused unless a new access with a reason is recorded.
   - The call is Phase 5's `acquire(subject, *, subject_kind="heldout_access_set", run_id, honesty_level, protocol_sha256=eval_protocol_sha256, new_access, reason, confirm_first_access) -> TestAccessGrant`. `subject` is the D-06 access-set mapping without `created_at`; Phase 5 `subject_sha256(subject)` equals D-06 `subject_sha256`. Mapping to Phase 5's rules:
@@ -89,7 +89,7 @@
   - Phase 16 never edits or deletes the lock; only `TestLock` writes it.
   - Record: `test/test_access.json` is written by Phase 5 `write_test_access_record(run_dir, grant)`: `{access_index, test_access_count, subject_sha256, is_new, acquired_at, reason, lock_file_rel: "data/eval_locks/tcga_nsclc_luad_lusc/<test_set_sha256>.json", lock_file_sha256_after}` plus **`task_id` and `test_set_sha256`**, so every access record carries the same key as the lock. If the Phase 5 writer lacks those two keys, 16-01 adds them there as optional keyword arguments (additive, in the owner module; never a second writer). Rerun and attention records (`test/rerun_<n>/test_access.json`, `test/attention_access.json`) use the same writer and carry the same key. No record holds an absolute path.
   - **Decided 2026-10-19 (user, at plan-phase; RESEARCH A2/C5):** the rerun and attention records get one additive optional keyword on Phase 5's `write_test_access_record`: `relpath: str = "test/test_access.json"`. The default output is unchanged. The value must stay under `<run_dir>/test/`, with no `..` and no absolute path, and a test in `test_test_lock.py` pins it. There is still only one writer.
-- **D-08 Seed refits** (`--stage seed-refits`, before the freeze, dev-only).
+- **D-08 Seed refits:** (`--stage seed-refits`, before the freeze, dev-only).
   - Trains V4 with seeds **3337 and 3338** on `split.refit` of the split loaded by `load_cv_split` (same config, shared lr, the frozen inner split, `test_policy: locked` → `TestAccessRefused` guard). The seeds lie outside the fold unit seeds `1337+100·r+k` (1337–1541, 07 D-16), the refit seed 1337 and the patient-grouped sensitivity split, which reuses seed 1337 (repeat seeds 1337–1339, unit seeds 1337–1541; 09 D-39 after R-41). Only init and subsampling vary, never the partition (EVALUATION §3.7).
   - Uses Phase 7's `runner.run_refit(ctx, split, *, model_id, learning_rate, seed=1337, calibration)` (07 D-28), which the Phase 9 refit reuses (09 D-35). `seed` already exists there; `experiments/refit_model.py` gains `--seed` only if it is absent. The default behaviour is unchanged and pinned by a test.
   - The device follows the Phase 9 run manifest. cuda runs follow R-26: `GpuLease` → Ollama unload → headroom check → CUDA init, through Phase 5 `gpu_session`; a lease or headroom failure exits 5 `gpu_busy`, never a CPU fallback (D-40).
@@ -100,7 +100,7 @@
   - All results go to `preflight.json`. Any failure blocks the freeze and the unlock.
 
 ### C. Frozen evaluation plan
-- **D-10 `experiments/configs/heldout_eval.yaml`.**
+- **D-10 `experiments/configs/heldout_eval.yaml`:**
   - The file must be git-tracked and clean (`git ls-files` + `git status --porcelain` in the repository that contains it), else exit 3. Its sha256 goes into the subject. `--allow-synthetic-fixture` does not skip this check: the tests commit their plan into a tmp git repo.
   - It is separate from `eval_protocol.yaml`, whose sha is pinned by Phases 7/9 and never edited (same pattern as Phase 17 D-09). Preflight asserts that the plan's `bootstrap{B, seed, ci}`, `ece_bins`, `wilson_alpha` (= protocol `alpha`) and `fit_on_test: false` (= protocol `calibration.never_fit_on_test`) equal the protocol (exit 3).
   - File references are relative to the plan file (`train_mil.py:55` `_resolve` convention), never to the CWD. Data directories (processed, models, encoders, eval locks, runs) are **not** in the plan. They come from `wsi_ai.runtime.paths` (R-25: `WSI_*` env, else the repo root). The ablation run is named by id and resolved under `experiments_runs_dir()`.
@@ -159,22 +159,22 @@
   `from_phase9_h2_comparator` is resolved from `<ablation_run>/stats/comparisons.json` (`h2_comparator.variant`, equal to the H2 row's `b`, 09 D-32). It is never re-chosen on the test. The published report path is fixed (D-30) and is not configurable.
 
 ### D. Prediction path (one implementation)
-- **D-11 Bags.**
+- **D-11 Bags:**
   - For each (member, test slide), parts are resolved per the member contract's `encoders[]` through Phase 5's multi-part `resolve_bags`. Parts are grouped by `extraction_id` and concatenated in contract order. The `extraction_id` must equal the Phase 7 pin (`cv_split.json.extraction_ids`, 07 D-13; and `cohort_extractions_v1.json` where Phases 7/8 land it, in which case both must agree).
   - `check_features_compatibility(contract, manifests)` (CTR-04) runs, and the **full bag** is used, with no subsampling. Subsampling happens only in training (`bag_dataset.py:161-164`).
   - A missing part → exit **6** (`missing_test_features`); a part whose identity disagrees with the pin or with its sibling parts → exit 6 (`misaligned_features`); slides are never skipped. Every member is scored on the identical slide set; a mismatch → exit 6 (`slide_set_mismatch`) (D-40).
   - Preflight checks test-slide coverage for all three encoders by calling Phase 8's torch-free `verify_cohort_features(processed_dir, extraction_rows, encoder_identities)` (08 D-39) directly, restricted to the test slides. The result goes to `<run>/preflight_coverage.json`. `prepare_features.py --verify-only` is never run here, because it would overwrite Phase 8's R evidence.
-- **D-12 Predictor.**
+- **D-12 Predictor:**
   - New torch module `src/ai/wsi_ai/inference/batch_predict.py`: `predict_member(checkpoint_dir: Path, slide_ids: list[str], *, processed_dir, dataset, extractions, device, instance_chunk_size=16384, return_attention=True) -> list[MemberPrediction]`.
   - It builds `MILPredictor(contract, model, device, instance_chunk_size)` (`predictor.py:39-50`) from `load_checkpoint` (factory after Phase 5) and calls `predict(embeddings, return_contributions=False, return_instance_stats=<True only for concat_channel_attention>)` (09 D-18). This is the same class and chunk size as the app (`pipeline.py:145-151`).
   - `trainer.evaluate_bags` (`trainer.py:190-226`) is **not** used: it runs the unchunked forward and is not the app path.
   - The default device is `cpu`, which keeps the GPU free and needs no lease (R-26 allows the lease off only with cpu). With `--device cuda` the R-26 order applies through Phase 5 `gpu_session(device="cuda", mode="on", holder_kind="cli", purpose="heldout_eval", …)`: `GpuLease` → `unload_ollama_models` → `check_cuda_headroom` → only then `resolve_device` / CUDA init. Failure → exit **5** (`GPU_BUSY_EXIT_CODE`, reason code `gpu_busy`, stderr JSON per 05 D-46), never a silent CPU fallback (R-02, D-40).
   - The run records `torch.get_num_threads()`.
-- **D-13 Parity gate (preflight; it blocks the unlock).**
+- **D-13 Parity gate (preflight; it blocks the unlock):**
   - For the deployed member, compare `predict_member` logits against the stored app `result.json.class_logits` (09 D-21) on dev slides that already hold a completed result for the deployed model (from Phase 9 `verify_inference.py`).
   - If there is none, run `run_slide_inference` in-process on the first dev slide by sorted `slide_id` (the 07 D-04 rule; a dev slide only) with `extraction=FeatureExtractionConfig(device=<plan inference.device>)`. The default `"auto"` (`extractor.py:71`, resolved at `pipeline.py:105` and used for the predictor at `:145-147`) would initialise CUDA without the lease. With cuda, the R-26 order runs first.
   - `max |Δlogit| ≤ parity_tolerance_logit` (1e-3), otherwise exit 3. `parity.json` (run top level) = `{slide_id, inference_id, max_abs_logit_diff, tolerance, device_eval, device_app}`, where `device_app` is the device actually used for the stored or in-process result.
-- **D-14 Outputs (R-27, R-28).**
+- **D-14 Outputs (R-27, R-28):**
   - `test/predictions.jsonl`, schema `heldout-prediction/1.0`, one line per (member, slide): `{member_id, variant_id, model_id, weights_sha256_prefix, slide_id, patient_key, site_id, true_index, true_label, logits:[z_LUAD,z_LUSC], probabilities:{…}, temperature|null, calibrated_probabilities|null, predicted_label, patch_count, bag_feature_key}`.
   - `patient_key = wsi_ai.tasks.labels.patient_key(task_id, patient_id)` = `"pat_" + sha256(f"{task_id}|{patient_id}")[:16]` (Phase 5, R-27). It is the only patient identifier in any Phase 16 output: predictions, `attention.h5` attrs, strata membership, aux files and REPORT appendices. It keys the cluster bootstrap and the paired indices. The TCGA barcode (`patient_id = cases.submitter_id`, `^TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}$`, 06-CONTEXT §C) exists only in memory.
   - `test/attention.h5`: group `/<member_key>/<slide_id>` holding dataset `attention` float32 `[N]` (row i = manifest row i) and, for `frozen:V4` only, `channel_gate_mean` `[N, B]` (09 D-20 naming). Attrs: `patch_count`, `extraction_id`, `patient_key`. `member_key` = member_id with `:` → `__`.
@@ -182,7 +182,7 @@
   - The scan first runs in **preflight, before the lock**: the metadata part of every record (member ids, slide ids, patient keys, sites, labels) is built for the test slides without scoring any model and scanned (exit 3). It runs again on every written file. A hit after the unlock is a code bug handled by `--rerun` (D-02), never by a new access.
 
 ### E. Metrics, uncertainty, calibration (EVV-01)
-- **D-15 `src/ai/wsi_ai/evaluation/heldout.py`** (torch-free, NumPy/SciPy). It only wraps and aggregates (R-36): Phase 5 `wsi_ai.evaluation.{metrics, calibration, uncertainty, stats}` (names per 05-PLAN) and the existing `classification_metrics`/`binary_auroc` (`metrics.py:22`, `:97`).
+- **D-15 `src/ai/wsi_ai/evaluation/heldout.py`:** (torch-free, NumPy/SciPy). It only wraps and aggregates (R-36): Phase 5 `wsi_ai.evaluation.{metrics, calibration, uncertainty, stats}` (names per 05-PLAN) and the existing `classification_metrics`/`binary_auroc` (`metrics.py:22`, `:97`).
   - `load_predictions(path) -> list[dict]`.
   - Bootstrap indices come from the Phase 5 cluster bootstrap (`wsi_ai.evaluation.stats`, generic cluster key, R-36), called with cluster key `patient_key` and class strata. If it cannot return the index matrix, it is extended **there** (for example `cluster_bootstrap_indices(cluster_keys, strata, *, B, seed) -> np.ndarray[B, n]`), never re-implemented here. The matrix is generated once from the sorted `patient_key`s and shared by every member, so comparisons are paired. Phase 7 `pooled_oof_metrics` uses the same function.
   - `heldout_metrics(preds, class_names, *, indices, wilson_alpha, ece_bins, temperature) -> dict`.
@@ -190,43 +190,43 @@
   - `paired_comparison(preds_a, preds_b, *, indices) -> dict`.
   - `cv_vs_test(cv_summary_variant, test_metrics_variant) -> dict`.
   - `held_out_card_block(member_metrics, calibration, attention_summary, access, n) -> dict`.
-- **D-16 Metric set per frozen member** (V0–V5; the registered V0/V4 are the same checkpoints, R-29):
+- **D-16 Metric set per frozen member:** (V0–V5; the registered V0/V4 are the same checkpoints, R-29):
   - `roc_auc` (LUSC positive; binary AUC is symmetric, EVALUATION §3.4), `balanced_accuracy`, `accuracy`, `macro_f1`, per-class precision/recall/F1 and the confusion matrix (from `classification_metrics`);
   - `pr_auc.{LUAD,LUSC}` (step-wise AP) with `prevalence`;
   - `brier`, `nll`, `ece_em5`, `ece_ew10`.
 
   Each value is `{value, ci95, ci_method: "patient-cluster stratified bootstrap, B=10000, percentile", n_patients, n_slides, undefined_resamples, reason}`. `accuracy` and each class recall add `wilson95` (Phase 5 `uncertainty`). BCa is reported for the deployed `roc_auc` only if Phase 5 `stats` provides it, labelled "secondary; unstable at n≈30"; otherwise it is omitted with the reason "not provided by wsi_ai.evaluation.stats". Undefined values → `null` + reason (the existing convention). Auxiliary (fold/seed) members get only `roc_auc`/`accuracy` in `aux_metrics.json`, labelled "auxiliary model; not an estimate of any deployed model".
-- **D-17 Calibration on the test** (EVALUATION §3.6).
+- **D-17 Calibration on the test:** (EVALUATION §3.6).
   - T = the member checkpoint's `calibration.temperature`, whatever its `method` string (07 D-29 / 09 D-35), and equal to the `frozen_set.json` temperature (D-05). After-T = `softmax(logits / T)`.
   - `heldout.py` imports no fit function; a test monkeypatches `fit_temperature` to raise. A missing T → after-T `null` with the reason "no temperature in checkpoint".
   - `calibration.json`: per member, before/after `{brier, nll, ece_em5, ece_ew10}` with CIs, plus reliability bins `{count, mean_confidence, accuracy}` before/after.
   - Text: "Brier is the headline; ECE at n≈30 is noisy and biased upward".
   - Argmax is unchanged by T > 0 (asserted).
-- **D-18 Selective prediction (conditional).** Only if the deployed model card defines `confidence_bands` chosen on OOF (07 D-30 sets `null`; 10 D-21 defines none for v1): report per-band coverage and accuracy-when-covered (Wilson) on the test, descriptive. Otherwise `selective_prediction: null` with the reason "no bands defined". No threshold is chosen on the test.
+- **D-18 Selective prediction (conditional):** Only if the deployed model card defines `confidence_bands` chosen on OOF (07 D-30 sets `null`; 10 D-21 defines none for v1): report per-band coverage and accuracy-when-covered (Wilson) on the test, descriptive. Otherwise `selective_prediction: null` with the reason "no bands defined". No threshold is chosen on the test.
 
 ### F. Strata, comparisons, CV vs test
-- **D-19 Strata** (`strata.json`).
+- **D-19 Strata:** (`strata.json`).
   - Uses Phase 7 `wsi_ai.evaluation.bias.load_acquisition_metadata(dataset, qc_csv)` (07 D-23; keyed by `slide_id`) and `stratified_metrics`. The columns are `site_id`, `scanner_id`, `mag_class` and `compression` (06 `slides_qc.csv`); joins are on `slide_id`, never on a barcode.
   - Strata: `site_id`, `scanner_id`, `mag_class`, `compression`, for every frozen member (REPORT shows V4 and V0).
   - Each level reports n, class counts, accuracy + Wilson, Brier, and AUC only if both classes are present (else `null` with "single-class stratum").
   - Labelled "descriptive; too small for inference". A single-level stratum (for example the 40×-only `X_MAG20` policy) is reported as such.
-- **D-20 Comparisons** (`comparisons.json`, descriptive only, `multiplicity: "none — descriptive"`).
+- **D-20 Comparisons:** (`comparisons.json`, descriptive only, `multiplicity: "none — descriptive"`).
   - Pairs as in D-10. There is a single frozen V0 (R-29), so there is no registered-vs-refit V0 pair.
   - Per pair: `delta_auc` with a paired bootstrap CI over the shared indices, `delta_accuracy`, `delta_balanced_accuracy`, and exact McNemar `{b, c, n_discordant, p_exact}` (Phase 5 `mcnemar_exact`), plus `min_discordant_one_direction_for_p05: 6` (EVALUATION §3.8).
   - `wording` comes from `wording.descriptive_comparison_wording(a, b, metric, delta, ci95, n)`, a thin wrapper over Phase 9 `comparison_wording(..., family="descriptive")` (09 D-33) that adds the test-set context: `{"code": "descriptive", "text": "Descriptive test-set difference {a} − {b}: Δ = …, 95 % CI […] (not a confirmatory test; n = …)"}`. It never returns better/worse, and the Phase 9 `BANNED_PHRASES` still apply.
   - `cv_confirmatory_wording` is copied verbatim from Phase 9 `stats/comparisons.json` for H1–H3.
-- **D-21 CV vs test** (`cv_vs_test.json`).
+- **D-21 CV vs test:** (`cv_vs_test.json`).
   - Per variant: CV AUROC mean, SD and corrected CI, plus pooled-OOF AUROC [CI], from `<ablation_run>/stats/table5.json` (09 D-32; for V0 this is the Phase 9 V0 CV, which `v0_reproducibility.json` ties to the Phase 7 run). They sit next to the test AUROC [CI] and `delta_cv_minus_test` (descriptive), each with its label. The V0 card keeps its own Phase 7 `cv_estimate`.
   - Shortcut trigger: if the deployed test `roc_auc.value > 0.95`, set `shortcut_review_required: true` (DATASET §7.3, 07 D-22). The REPORT then adds the review section, and the card update needs a note (D-34).
 
 ### G. Attention checks on the test (EVV-02)
-- **D-22 Scope and the one implementation.**
+- **D-22 Scope and the one implementation:**
   - Variants: `attention.variants` = `frozen:V0` and `frozen:V4`. These are also the registered checkpoints (R-29), so each card's attention line describes its own weights. The headline is the deployed `frozen:V4`. Inputs are `test/attention.h5` and the members' bags.
   - Implementation: the Phase 10 XAI-06 library only (10 D-47, delivered by 10-03; names per 10-PLAN, UNVERIFIED): `wsi_ai.evaluation.attention_checks` (`spearman`, `summarize_randomization`, `summarize_deletion`, `stability`) and `wsi_ai.inference.attention_probes` (`randomize_cascade`, `attention_for_bag`, `deletion_probe`). `evaluate_test.py --stage attention` imports them and calls them in-process, under the evaluation's frozen subject and access count (R-49, D-39). It never spawns `experiments/attention_checks.py`, whose `--split test` is refused without any grant.
   - The semantics of D-23..D-25 are fixed here. Where the Phase 10 module lacks one (for example `topk_jaccard`, flip rates or the per-draw RNG) or differs, 16-02 changes **that module**, with tests in `src/ai/tests/test_attention_checks.py`, and records the change in its SUMMARY. No parallel helper is added.
   - **Amended 2026-10-19 (user, at plan-phase; RESEARCH A3/C8):** RNG semantics are the one exception. The randomisation and deletion RNG stay as the Phase 10 library implements them (see the D-23 and D-24 amendments). Every other gap (for example `topk_jaccard`, flip rates, seed-averaged summaries with CIs, stability CIs) is still added to the owner module.
   - If XAI-06 has not landed, that is a Phase 10 gap and 16-02 is blocked.
-- **D-23 Randomisation** (Adebayo cascading, via `randomize_cascade`).
+- **D-23 Randomisation:** (Adebayo cascading, via `randomize_cascade`).
   - Phase 10's cascade re-initialises `classifier` → `attention_w` → `attention_u`/`attention_v` → `instance_encoder` (`abmil.py:73-81`). For dual-path, Phase 9's `DualPathInstanceEncoder`, including the aligners and fusion, sits inside `instance_encoder`.
   - The two pre-registered levels are cascade stages. `attention_head` = the stage through `attention_u`/`attention_v` (w, u and v re-initialised). `encoder_and_head` = the stage through `instance_encoder`. The classifier is also re-initialised, which does not change attention (`_attention_logits`, `abmil.py:83-87`, does not use it).
   - Only these 2 stages × 5 seeds per variant run. They are the 20 derived recipes of the access set, so no stage can be added after the freeze.
@@ -235,18 +235,18 @@
   - Seeds 1337–1341. Per slide: Spearman ρ (average ties) between trained and randomised attention, averaged over the seeds, plus top-10 % Jaccard.
   - Aggregate: median, mean and a patient-cluster bootstrap CI over slides (Phase 5, R-36).
   - Pre-registered flag (a flag, not a gate): `insensitive_to_parameters = median |ρ| ≥ 0.5 at encoder_and_head`.
-- **D-24 Deletion** (via `deletion_probe` and `summarize_deletion(records, qs, groups=patient_key, B=protocol B, seed=1337)`).
+- **D-24 Deletion:** (via `deletion_probe` and `summarize_deletion(records, qs, groups=patient_key, B=protocol B, seed=1337)`).
   - For q ∈ {1, 5, 10, 20} %, k = max(1, ⌈q·N/100⌉), keeping ≥ 1 patch.
   - The top-k are chosen by trained attention (ties by row index). The random baseline uses 20 draws with `np.random.default_rng([1337, draw, slide_index])`.
   - **Amended 2026-10-19 (user, at plan-phase; RESEARCH A3/C8):** the random baseline keeps the Phase 10 library RNG, `np.random.default_rng((seed, int(q)))`, shared across slides, with the mean taken over the `n_random` draws. This replaces the per-draw `default_rng([1337, draw, slide_index])` in the line above. The plan and REPORT.md record it as a one-line deviation. The rest of D-24 (k, score, Δ, d, CIs, flip rates, wording) is unchanged.
   - Score = the raw softmax probability of the originally predicted class (as 10 D-49). Δ = p_orig − p_reduced; per slide, d = Δ_top − mean(Δ_random).
   - Report per q: mean Δ_top, mean Δ_random, mean d with a bootstrap CI over slides, and the flip rates.
   - Wording: "a larger drop for top-attended patches is consistent with reliance on them; it does not validate localisation".
-- **D-25 Stability** (via `stability`).
+- **D-25 Stability:** (via `stability`).
   - **Fold:** per repeat, the 10 pairs among the 5 `fold:V:r{r}f*` models, Spearman per slide averaged over the 30 pairs; also frozen-vs-fold over 15 pairs.
   - **Seed:** `frozen:V4` vs `seed:V4:{3337,3338}` plus the seed pair (3 pairs); `null` with a reason if D-08 skipped them.
   - Top-10 % Jaccard is reported too. All aggregates get bootstrap CIs over slides.
-- **D-26 Channel-gate summary** (V4 only). Uses `Prediction.instance_stats["channel_gate_mean"]` `[N, B]` (09 D-18/D-20), stored by the run stage in `test/attention.h5`: per slide, the mean gate per branch and its attention-weighted mean, labelled "channel-gate summary, not importance; association only".
+- **D-26 Channel-gate summary:** (V4 only). Uses `Prediction.instance_stats["channel_gate_mean"]` `[N, B]` (09 D-18/D-20), stored by the run stage in `test/attention.h5`: per slide, the mean gate per branch and its attention-weighted mean, labelled "channel-gate summary, not importance; association only".
   - `attention_checks.json` (schema `heldout-attention-checks/1.0`; it embeds the Phase 10 summaries) ends with `caveats`:
     - attention is not explanation (Jain & Wallace 2019);
     - association, not localisation (paper wording);
@@ -254,7 +254,7 @@
     - the top-k gallery is not pathologist-reviewed.
 
 ### H. CLI, run layout, manifest
-- **D-27 CLI** (run from the repo root by convention; nothing depends on the CWD, R-25):
+- **D-27 CLI:** (run from the repo root by convention; nothing depends on the CWD, R-25):
 
   ```
   src/backend/.venv/bin/python experiments/evaluate_test.py --config experiments/configs/heldout_eval.yaml \
@@ -269,20 +269,20 @@
   - `--allow-synthetic-fixture` is for tests only. It accepts synthetic members and forces `SYNTHETIC-TESTED`. It refuses to run unless the resolved lock dir and runs dir lie outside the real repo `data/` and `experiments/runs/` (tests point the `WSI_*` overrides at tmp, R-40). It does not skip the plan git check.
   - Exit codes follow the shared 07 D-05 table (R-41; D-40 lists the reason codes): 0 ok · 2 config/usage (run dir outside `experiments/runs/`; outputs exist without `--rerun`; `run` without a frozen set) · 3 sha/split/`test_set_sha256`/plan/frozen-set/parity/leakage/sanitisation mismatch or plan uncommitted · 4 access refused (no `--confirm-unlock`; lock count ≠ 0 before the first access; different subject; attention before the unlock) · **5 `gpu_busy`** (lease or headroom failure with `--device cuda`; never a CPU fallback) · **6 missing or misaligned test features, or a slide-set mismatch across members**.
   - stdout always ends with `test accessed N time(s)`. The summary JSON on stdout lists the absolute resolved paths (R-25); files in the run dir hold only repo-relative paths.
-- **D-28 Layout** `experiments/runs/<run_id>/`:
+- **D-28 Layout:** `experiments/runs/<run_id>/`:
   - top level: `run_manifest.json`, `config.yaml`, `eval_protocol.yaml`, `preflight.json`, `preflight_coverage.json`, `parity.json`;
   - `aux/seed_refits/…`;
   - `test/{test_access_set.json, test_access.json, predictions.jsonl, attention.h5, metrics.json, calibration.json, strata.json, comparisons.json, cv_vs_test.json, aux_metrics.json, attention_checks.json}`, plus `test/rerun_<n>/…` for reruns (D-02);
   - `model_cards/<model_id>.{before,after}.json`, `REPORT.md`.
 
   Every JSON's top level carries `test_access_count`, `rerun_count`, `subject_sha256`, `honesty_level` and `label`.
-- **D-29 `run_manifest.json`** is written by the Phase 5 writer with:
+- **D-29 `run_manifest.json`:** is written by the Phase 5 writer with:
   - `kind: heldout`, commit and dirty flag, the plan/protocol/split/frozen-set/subject sha, `plan_git_check`, and `test_lock{task_id, test_set_sha256, lock_file_rel}` (the split sha stays provenance);
   - member weight shas, software (python, torch, numpy, scipy, timm), hardware, device and threads;
   - `test_access_count`, `lock_file_sha256_after`, `reruns[]`, `deviations[]`, `prior_test_inferences[]` and per-stage seconds.
 
 ### I. Model report vs the paper (EVV-03)
-- **D-30 `experiments/heldout_report.py --run-dir RUN [--paper-values experiments/configs/paper_reference_values.yaml] [--publish]`** (torch-free; renders from JSON only; `--run-dir` resolved as in D-27, `--paper-values` against the repo root).
+- **D-30 `experiments/heldout_report.py --run-dir RUN [--paper-values experiments/configs/paper_reference_values.yaml] [--publish]`:** (torch-free; renders from JSON only; `--run-dir` resolved as in D-27, `--paper-values` against the repo root).
   - Sections:
     1. header (run id, commit, honesty, "test accessed N time(s); recomputed R time(s)", `lock_file_sha256_after`, n patients/slides/institutions, class counts);
     2. held-out table for V0–V5 (registered members marked; V4 deployed);
@@ -303,14 +303,14 @@
     - "outperform", "no difference", "equivalent", "proves", "state-of-the-art", "clinically proven", "diagnostic accuracy";
     - "validated" unless preceded by "not", so "not clinically validated" and the pipeline disclaimer "not validated explanations" pass;
     - "severity" in the new held-out strings, except inside "not severity" (XAI-04 "model confidence (not severity)").
-- **D-31 `experiments/configs/paper_reference_values.yaml`.** Transcribed from the local PDF `docs/s44163-026-01492-w.pdf` and verified with `pdftotext` (2026-09-29):
+- **D-31 `experiments/configs/paper_reference_values.yaml`:** Transcribed from the local PDF `docs/s44163-026-01492-w.pdf` and verified with `pdftotext` (2026-09-29):
   - Table 3 (p. 16): all 45 rows (5 models × 9 optimiser/lr/batch settings: AdamW bs 16, AdamW bs 32, SGD at each lr), train/"test" accuracy, each with its optimiser, lr and batch size;
   - Table 4 (p. 17): CV acc ± SD, Δ, CI, Welch p, Holm p, Cohen's d;
   - Table 5 (p. 19): accuracy/F1;
   - per-class ROC-AUC/AUPRC (pp. 17–18).
 
   The file is committed to git (it holds public paper values only); Phase 18 consumes it as its paper-values snapshot. Every entry carries `page`, `modality: "2-D CT, 4 classes"`, `protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"` and `comparable: false`. Table 3/4 entries add `config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"`.
-- **D-32 Mapping.**
+- **D-32 Mapping:**
   - **Table 3** ↔ Phase 7 pilot G (`pilot_g.json`: lr {1e-4, 5e-4} on V0 repeat 0; batch → one bag per step), labelled "model-selection, not test".
   - **Table 4** rows: ResNet50 ≈ V0; ConvNeXt-Tiny ≈ V1 (ours is ConvNeXtV2-T); Swin ≈ V2; AGDPF-Net ≈ V4. ResNet50 + MobileNetV2 is "not reproduced".
     - Columns: paper CV acc ± SD | our CV AUROC/acc (Phase 9) | our test AUROC/acc [CI].
@@ -319,7 +319,7 @@
   - Paper per-class AUC/AUPRC sits next to our binary AUC and the per-class PR-AUC.
 
 ### J. Model card, API, UI
-- **D-33 `src/ai/wsi_ai/models/model_card.py` → schema `model-card/1.2`.** Phase 7 created 1.0 (07 D-30) and Phase 9 took 1.1 (09 D-37). 1.2 is additive; 1.0 and 1.1 still validate.
+- **D-33 `src/ai/wsi_ai/models/model_card.py` → schema `model-card/1.2`:** Phase 7 created 1.0 (07 D-30) and Phase 9 took 1.1 (09 D-37). 1.2 is additive; 1.0 and 1.1 still validate.
   - New `apply_held_out_results(card, block) -> dict` sets `metrics.held_out_test` to:
     - `status: "evaluated"`, `label` (D-01), `text` (for example "Held-out test (site-disjoint; 30 patients, 5 institutions; test accessed 1 time(s)): ROC-AUC 0.xx (95 % CI a–b)");
     - `test_access_count`, `rerun_count`, `evaluated_at`, `test_run_id`, `subject_sha256_prefix`, `lock_file_sha256_after_prefix`, `member_id`, `member_weights_sha256_prefix`. Hashes are 12-hex prefixes, so the ModelCard's "no 64-hex string" rule holds (10 D-38);
@@ -333,26 +333,26 @@
     - the label starts with "held-out estimate" and `n_patients ≥ 1`; no text says "evaluated once" when `test_access_count > 1`;
     - `test_run_id` matches `^\d{8}-\d{4}_heldout_[0-9a-f]{8}$`, and `member_weights_sha256_prefix` equals the card's `weights_sha256_prefix`;
     - the whole card passes `wsi_ai.privacy.scan_public_payload` (R-28: anchored `PATH_LIKE`, `TCGA_BARCODE`, `GDC_UUID`, `INTERNAL_ID`). There is no bare "no `/`" rule, and the default label and text pass (tested).
-- **D-34 `experiments/update_model_card.py --run-dir RUN --model-id ID [--shortcut-review-note TEXT] [--dry-run]`.**
+- **D-34 `experiments/update_model_card.py --run-dir RUN --model-id ID [--shortcut-review-note TEXT] [--dry-run]`:**
   - The models dir comes from `wsi_ai.runtime.paths` (R-25) and the model dir from `model_registry.resolve_dir`. `--run-dir` is resolved as in D-27 (exit 2 outside `experiments/runs/`).
   - R-29: the registered `checkpoint.json.weights_sha256` must equal the full `weights_sha256` of a frozen member (directly or as its alias), and the card's `weights_sha256_prefix` must match; otherwise exit 3.
   - It refuses a SYNTHETIC run for a trained model (exit 2) or a run with no recorded access (exit 4).
   - An invalid card → exit **7**; a shortcut trigger without a note → exit **8**. These are the 07 D-05 meanings (7 = model card invalid, 8 = shortcut review required). Earlier drafts used 6 and 7, but 6 means missing features in the shared table (R-41, D-40).
   - It writes the before/after copies into the run, then does a same-dir tmp write plus `os.replace` of `model_card.json` only. `checkpoint.json` and the weights are sha-checked unchanged, so `inference_id` is unaffected.
   - It is applied to every registered frozen member: V4 (`tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1`, deployed) and V0 (`tcga_nsclc_v0_abmil_resnet50trunc_v1`), plus V1–V3/V5 if Phase 9 registered them.
-- **D-35 Backend** (torch-free, additive, no routes or settings).
+- **D-35 Backend:** (torch-free, additive, no routes or settings).
   - `ModelInfo` (`schemas/analysis.py:60-72`, plus the Phase 7 fields) gains `held_out_roc_auc: dict[str, Any] | None = None` (`{value, ci95, n_patients, n_institutions, label}`) and `held_out_test_access_count: int | None = None`.
   - Both are filled in `AnalysisService.list_models()` (`analysis_service.py:119-137`) from `load_model_card`, and `held_out_test_status` becomes `"evaluated"`.
   - Phase 10's `ModelCardView` (`app/schemas/explainability.py`, 10 D-20) gains a typed, additive `HeldOutTestView` for `metrics.held_out_test` (hash prefixes only). The screening summary's existing `held_out_test_text` (10 D-21) carries `block.text`; no new field is added.
   - API responses pass `scan_public_payload` (tested). The import guard (`test_analysis_api.py:178-196`) stays green.
-- **D-36 Frontend.**
+- **D-36 Frontend:**
   - `services/api.ts` `ModelInfo` and the card-view type mirror the new fields.
   - The `AnalysisPanel` line `analysis-held-out-status` (Phase 7) shows "Held-out ROC-AUC {v} (95 % CI {lo}–{hi}) · {n} patients, site-disjoint · test accessed {N} time(s)" when evaluated, and is unchanged otherwise.
   - The Phase 10 ModelCard (`src/frontend/src/features/screening/ModelCard.tsx`) renders a held-out table (metric, value, CI, method), the "held-out estimate" label, the access and rerun counts, the attention-check line and the caveat.
   - i18n keys `modelCard.heldOut.{title,label,accessCount,smallN,attentionCaveat}` go in `src/frontend/src/i18n/{en,vi}.ts` (10 D-41), with VI marked UNVERIFIED (R-21).
   - The D-30 banned wording applies to these new strings only.
   - The PDF (Phase 15, if landed) picks up the card automatically.
-- **D-37 Docs and ADRs.**
+- **D-37 Docs and ADRs:**
   - Update:
     - `experiments/README.md` (held-out procedure; "the test is spent after access 1"; reruns);
     - `docs/DEV_GUIDE.md` §Experiments (the rule after the unlock);
@@ -366,14 +366,14 @@
 
 ### K. Contract reconciliation (2026-09-29; SUMMARY R-41, R-49)
 XR-01 (one TestLock key) is applied in D-03, D-06, D-07, D-10 and D-29. The remaining findings are applied here.
-- **D-38 Explicit prerequisites (XR-17, R-37).** Scheduling relies only on the explicit `depends_on` edges below, never on the Track-A order or on transitive assumptions. It separates code gates (synthetic development may start) from real-data gates (the unlock and every L artifact).
+- **D-38 Explicit prerequisites (XR-17, R-37):** Scheduling relies only on the explicit `depends_on` edges below, never on the Track-A order or on transitive assumptions. It separates code gates (synthetic development may start) from real-data gates (the unlock and every L artifact).
   - **Code gates, hard:** 10-03 (the XAI-06 attention library, 10 D-47) for 16-01 and 16-02, because the preflight recipe dry check instantiates every D-23 stage before the freeze, so a missing function would surface only after the access. Also 05-01..05-04, 06-01..06-03, 07-02/07-03, 08-02/08-03, 09-01..09-03 (per plan below), and 10-01/10-02 for 16-02.
   - **Real-data gates, hard** (`--stage freeze` and `--stage run --confirm-unlock` refuse until they hold; checked by preflight):
     - the 09-03 real sequence is complete: `refit/frozen_set.json` + `.sha256` exist (09 D-36, with `test_set_sha256`), V1–V5 are registered and V4 is `deployed`;
     - the Phase 8 test-slide caches are N/N on the pinned extraction (`verify_cohort_features`, D-11);
     - the Phase 7 frozen split and registered V0 exist (07-02/07-03 real tasks).
   - Nothing here needs a new direct edge where one is already guaranteed transitively (for example 05-xx through 09-03). ROADMAP §Phase 16 "Depends on" must name Phase 10 (10-03) explicitly; that edit belongs to the orchestrator (XR-17/XR-18).
-- **D-39 One path to held-out attention (XR-15, R-49).**
+- **D-39 One path to held-out attention (XR-15, R-49):**
   - Held-out attention exists **only** as `evaluate_test.py --stage attention`, which calls the Phase 10 library in-process on the members' test bags. The Phase 10 CLI `experiments/attention_checks.py` refuses `--split test` without acquiring any grant; its `--new-test-access` test-unlock branch does not exist (R-49; Phase 10 removes it).
   - The stage reuses the evaluation grant:
     1. read-only, it checks that `TestLock.accesses()` already holds an access with this run's `subject_sha256`; otherwise exit 4 `attention_before_unlock`. This read-only check comes first, because Phase 5 would grant a first access to a SYNTHETIC-TESTED subject without confirmation;
@@ -381,7 +381,7 @@ XR-01 (one TestLock key) is applied in D-03, D-06, D-07, D-10 and D-29. The rema
     3. it writes `test/attention_access.json` with the Phase 5 writer (same `test_set_sha256` and `subject_sha256`, `is_new: false`).
   - The 20 randomisation recipes (D-23) are part of that subject, so the stage cannot add a stage or a seed. The access count stays 1.
   - The legitimate `TestLock` users stay: the Phase 5 training guard (05 D-43), Phase 16 (`run`, reruns, `attention`) and Phase 17.
-- **D-40 Exit and reason codes (XR-12, R-41).** Every Phase 16 CLI (`evaluate_test.py`, `heldout_report.py`, `update_model_card.py`) uses the 07 D-05 table. Code 75 is not used anywhere. On failure, stderr carries one JSON line `{"error": <reason_code>, "reason", "message"}` (the 05 D-46 shape), and `run_manifest` records the last failure's code:
+- **D-40 Exit and reason codes (XR-12, R-41):** Every Phase 16 CLI (`evaluate_test.py`, `heldout_report.py`, `update_model_card.py`) uses the 07 D-05 table. Code 75 is not used anywhere. On failure, stderr carries one JSON line `{"error": <reason_code>, "reason", "message"}` (the 05 D-46 shape), and `run_manifest` records the last failure's code:
 
   | Exit | Reason codes |
   |---|---|
