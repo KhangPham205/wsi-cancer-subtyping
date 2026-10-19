@@ -225,10 +225,21 @@ def test_index_report_md(tmp_path: Path, monkeypatch, capsys) -> None:
 
 def test_search_stub_retrieval_unavailable(tmp_path: Path, monkeypatch, capsys) -> None:
     """Without wsi_ai.retrieval.cli, `index search` exits 2 with retrieval_unavailable (D-40)."""
+    import importlib.abc
     import sys
+
+    class _BlockRetrieval(importlib.abc.MetaPathFinder):
+        """Simulate absence: the module exists on disk since 12-03, so clearing
+        sys.modules no longer suffices — block the import itself."""
+
+        def find_spec(self, name, path=None, target=None):
+            if name == "wsi_ai.retrieval" or name.startswith("wsi_ai.retrieval."):
+                raise ImportError(f"blocked {name} for absence simulation")
+            return None
 
     monkeypatch.delitem(sys.modules, "wsi_ai.retrieval.cli", raising=False)
     monkeypatch.delitem(sys.modules, "wsi_ai.retrieval", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_BlockRetrieval(), *sys.meta_path])
     assert "wsi_ai.retrieval" not in sys.modules
     rc, payload = _run_index(["search", "what is LUAD"], capsys)
     assert rc == 2, payload
