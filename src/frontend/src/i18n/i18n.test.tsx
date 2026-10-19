@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import fixture from "../../../ai/tests/fixtures/confidence_format_cases.json";
 import { en } from "./en";
 import { formatPercent } from "./format";
+import { LanguageToggle } from "./LanguageToggle";
 import { I18nProvider, LANG_STORAGE_KEY, useLang, useT } from "./I18nProvider";
 import { vi as viMessages } from "./vi";
 
@@ -316,5 +317,45 @@ describe("message catalogue", () => {
     expect(untranslated).toEqual([]);
     expect(en["i18n.unverified"]).toBe("UNVERIFIED");
     expect(viMessages["i18n.unverified"]).toBe("UNVERIFIED");
+  });
+});
+
+describe("LanguageToggle", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    document.documentElement.lang = "";
+  });
+
+  it("language toggle switches lang and keeps focus", () => {
+    render(
+      <I18nProvider>
+        <Probe />
+        <LanguageToggle />
+      </I18nProvider>,
+    );
+    const group = screen.getByTestId("lang-toggle");
+    expect(group).toHaveAttribute("role", "group");
+    expect(group).toHaveAttribute("aria-label", en["lang.label"]);
+    const enButton = screen.getByTestId("lang-toggle-en");
+    const viButton = screen.getByTestId("lang-toggle-vi");
+    expect(viButton).toHaveAttribute("lang", "vi");
+    expect(enButton).toHaveAttribute("aria-pressed", "true");
+    expect(viButton).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("text")).toHaveTextContent(en["tabs.analysis"]);
+
+    // A real click focuses the button first; the switch must not remount it or steal focus.
+    viButton.focus();
+    fireEvent.click(viButton);
+    expect(screen.getByTestId("text")).toHaveTextContent(viMessages["tabs.analysis"]);
+    expect(document.documentElement.lang).toBe("vi");
+    expect(screen.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("lang-toggle-en")).toHaveAttribute("aria-pressed", "false");
+    expect(document.activeElement).toBe(screen.getByTestId("lang-toggle-vi"));
+
+    // Clicking the already-active language changes nothing.
+    fireEvent.click(screen.getByTestId("lang-toggle-vi"));
+    expect(screen.getByTestId("text")).toHaveTextContent(viMessages["tabs.analysis"]);
+    expect(document.documentElement.lang).toBe("vi");
+    expect(document.activeElement).toBe(screen.getByTestId("lang-toggle-vi"));
   });
 });
