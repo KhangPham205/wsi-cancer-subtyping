@@ -8,7 +8,10 @@ export interface AboutDataResource {
   loading: boolean;
 }
 
-/** The `about-data/1` acknowledgement and citation (D-57), fetched once per mount and rendered verbatim in every state. */
-export function useAboutData(): AboutDataResource {
-  return useKeyedResource<AboutData>("about-data", () => fetchAboutData());
+/**
+ * The `about-data/1` acknowledgement and citation (D-57), fetched once per mount and rendered verbatim in every state.
+ * A caller that wants to retry after a failure bumps `attempt`: a new attempt is a new key, so it fetches again.
+ */
+export function useAboutData(attempt = 0): AboutDataResource {
+  return useKeyedResource<AboutData>(`about-data:${attempt}`, () => fetchAboutData());
 }

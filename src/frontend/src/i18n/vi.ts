@@ -117,6 +117,9 @@ export const vi = {
   "modelcard.card_statement": "Tuyên bố của thẻ mô hình",
   "modelcard.license_nc": "Giấy phép phi thương mại: CC-BY-NC-4.0",
   "modelcard.na": "không có",
+  "modelcard.loading": "Đang tải thẻ mô hình…",
+  "modelcard.metrics.name": "Chỉ số",
+  "modelcard.metrics.value": "Giá trị",
   "modelcard.ci95": "KTC 95%",
   "modelcard.held_out.not_evaluated": "chưa đánh giá",
   "modelcard.held_out.evaluated": "đã đánh giá",
@@ -140,6 +143,7 @@ export const vi = {
   "about.title": "Về dữ liệu",
   "about.ack": "Ghi nhận",
   "about.citation": "Trích dẫn",
+  "about.loading": "Đang tải…",
   "about.error": "Không tải được văn bản về dữ liệu. Hãy tải lại để thử lại.",
 
   // Backend error codes

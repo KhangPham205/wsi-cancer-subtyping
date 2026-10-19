@@ -356,3 +356,73 @@
   color: var(--text);
   overflow-wrap: anywhere;
 }
+.modelcard__invalid {
+  margin: 0;
+  border-color: var(--error);
+}
+.modelcard__invalid p {
+  margin: 0;
+}
+.modelcard__invalid p + p {
+  margin-top: 4px;
+}
+.modelcard__metrics-wrap {
+  margin-top: 8px;
+}
+.modelcard__metrics {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.modelcard__metrics th,
+.modelcard__metrics td {
+  padding: 4px 8px;
+  text-align: right;
+  border: 1px solid var(--border);
+}
+.modelcard__metrics th {
+  font-weight: 600;
+  color: var(--muted);
+}
+.modelcard__metrics th:first-child,
+.modelcard__metrics td:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* ---- About data (D-57): plain text wrapped anywhere, no links ---- */
+.about-data {
+  margin: 0;
+  font-size: 12px;
+}
+.about-data__summary {
+  font-size: 13px;
+  font-weight: 600;
+}
+.about-data__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+}
+.about-data__heading {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.about-data__heading:first-child {
+  margin-top: 0;
+}
+.about-data__text {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.about-data__error {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}

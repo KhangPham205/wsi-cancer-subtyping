@@ -23,6 +23,7 @@ export interface ModelCardProps {
 }
 
 const PREFIX_LENGTH = 12;
+const MAX_CARD_MESSAGES = 3;
 const HEX64 = /[0-9a-f]{64}/gi;
 const NC_LICENCE = /(^|[-_ ])NC([-_ ]|$)/;
 
@@ -75,6 +76,43 @@ function scalarEntries(value: Record<string, unknown> | null | undefined): Array
     }
   }
   return entries;
+}
+
+/** Up to three server messages of an invalid card; the server joins them with " | ", a client may use newlines. */
+function cardMessages(error: Error | null | undefined): string[] {
+  if (!error) {
+    return [];
+  }
+  return error.message
+    .split(/\n| \| /)
+    .map((line) => safeText(line.trim()))
+    .filter((line) => line.length > 0)
+    .slice(0, MAX_CARD_MESSAGES);
+}
+
+interface MetricRow {
+  name: string;
+  value: number;
+  ci: [number, number];
+}
+
+/** Every held-out entry that is an object with a numeric value (or mean) and a two-number ci95 (Phase 16, D-38). */
+function metricRows(heldOut: Record<string, unknown> | undefined): MetricRow[] {
+  if (!heldOut) {
+    return [];
+  }
+  const rows: MetricRow[] = [];
+  for (const [name, entry] of Object.entries(heldOut)) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const value = finite(entry.value) ? entry.value : finite(entry.mean) ? entry.mean : null;
+    const ci = ciPair(entry.ci95);
+    if (value !== null && ci !== null) {
+      rows.push({ name: safeText(name), value, ci });
+    }
+  }
+  return rows;
 }
 
 type Honesty = { label: string; modifier: string; meaningKey: MessageKey };
@@ -250,6 +288,36 @@ function HeldOutValue({ card, t }: { card: ModelCardView; t: TranslateFn }) {
   );
 }
 
+function MetricsTable({ rows, lang, t }: { rows: MetricRow[]; lang: Lang; t: TranslateFn }) {
+  if (rows.length === 0) {
+    return null;
+  }
+  return (
+    <div className="table-scroll modelcard__metrics-wrap">
+      <table className="modelcard__metrics" data-testid="modelcard-metrics-table">
+        <thead>
+          <tr>
+            <th scope="col">{t("modelcard.metrics.name")}</th>
+            <th scope="col">{t("modelcard.metrics.value")}</th>
+            <th scope="col">{t("modelcard.ci95")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.name} data-testid="modelcard-metric-row">
+              <td lang="en">{row.name}</td>
+              <td>{fmt(row.value, lang)}</td>
+              <td>
+                {fmt(row.ci[0], lang)}–{fmt(row.ci[1], lang)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function CardStatement({ card, lang, t }: { card: ModelCardView; lang: Lang; t: TranslateFn }) {
   const statement = card.task?.scope_statement;
   const own = statement?.[lang];
@@ -342,6 +410,7 @@ function CardBody({ card, texts, lang, t }: { card: ModelCardView; texts: Safety
           )}
         </Row>
       </dl>
+      <MetricsTable rows={metricRows(card.metrics?.held_out_test)} lang={lang} t={t} />
       <CardStatement card={card} lang={lang} t={t} />
       <details className="analysis-details modelcard__label-source" lang="en" data-testid="modelcard-label-source">
         <summary>{t("modelcard.row.label_source")}</summary>
@@ -351,9 +420,37 @@ function CardBody({ card, texts, lang, t }: { card: ModelCardView; texts: Safety
   );
 }
 
-export function ModelCard({ card, status, texts }: ModelCardProps) {
+function StateBox({ status, errorDetail, t }: { status: CardStatus; errorDetail: Error | null | undefined; t: TranslateFn }) {
+  if (status === "loading") {
+    return (
+      <p className="screening-caption muted" role="status" data-testid="modelcard-loading">
+        {t("modelcard.loading")}
+      </p>
+    );
+  }
+  if (status === "invalid") {
+    return (
+      <div className="analysis-unavailable modelcard__invalid" data-testid="modelcard-invalid">
+        <p>{t("screening.card_invalid")}</p>
+        {cardMessages(errorDetail).map((message, index) => (
+          <p key={index} className="modelcard__mono" lang="en" data-testid="modelcard-invalid-message">
+            {message}
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <p className="analysis-unavailable" data-testid="modelcard-missing">
+      {t("screening.card_missing")}
+    </p>
+  );
+}
+
+export function ModelCard({ card, status, errorDetail, texts }: ModelCardProps) {
   const t = useT();
   const [lang] = useLang();
+  const showCard = status === "ok" && card !== null;
   const badge = honesty(card, status, t);
   return (
     <details className="modelcard analysis-details" data-testid="modelcard">
@@ -369,12 +466,12 @@ export function ModelCard({ card, status, texts }: ModelCardProps) {
       <p className="screening-caption muted modelcard__meaning" data-testid="modelcard-honesty-meaning">
         {t(badge.meaningKey)}
       </p>
-      {card && status === "ok" && nonEmpty(card.honesty_note) && (
+      {showCard && nonEmpty(card.honesty_note) && (
         <p className="screening-caption muted" lang="en" data-testid="modelcard-honesty-note">
           {safeText(card.honesty_note)}
         </p>
       )}
-      {card && <CardBody card={card} texts={texts} lang={lang} t={t} />}
+      {showCard ? <CardBody card={card} texts={texts} lang={lang} t={t} /> : <StateBox status={status} errorDetail={errorDetail} t={t} />}
     </details>
   );
 }

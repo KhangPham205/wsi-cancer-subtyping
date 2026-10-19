@@ -116,6 +116,9 @@ export const en = {
   "modelcard.card_statement": "Model card statement",
   "modelcard.license_nc": "Non-commercial licence: CC-BY-NC-4.0",
   "modelcard.na": "n/a",
+  "modelcard.loading": "Loading model card…",
+  "modelcard.metrics.name": "Metric",
+  "modelcard.metrics.value": "Value",
   "modelcard.ci95": "95% CI",
   "modelcard.held_out.not_evaluated": "not yet evaluated",
   "modelcard.held_out.evaluated": "evaluated",
@@ -139,6 +142,7 @@ export const en = {
   "about.title": "About data",
   "about.ack": "Acknowledgement",
   "about.citation": "Citation",
+  "about.loading": "Loading…",
   "about.error": "About-data text could not be loaded. Reload to retry.",
 
   // Backend error codes (problem first, then what to do next)
