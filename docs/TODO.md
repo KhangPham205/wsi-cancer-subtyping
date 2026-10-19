@@ -1,7 +1,7 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
-> Last updated: 2026-10-18.
+> Last updated: 2026-10-19.
 > Mark `[x]` only when verified. See `docs/PLAN.md` for roadmap.
 
 ## Phase 1 — Completed (verified 2026-09-20)
@@ -263,12 +263,105 @@ Remaining limitations and hand-offs:
 
 - [ ] V0 versus V1..V4 carries a resolution confound: ResNet-50 stays at 256 px native while the dual-path encoders see a GPU 256→224 resize, so a V0-vs-V1..V4 difference mixes encoder and input resolution (documented in the report and ADR-39); the confound is not present within V1..V4
 - [ ] The ConvNeXtV2-T weights are CC-BY-NC-4.0 (non-commercial use only); the restriction propagates to every dual-path checkpoint trained on its features (README "Model weights and licences")
-- [ ] Phase 9 (09-02) must remove or invert the API multi-encoder predict guards (422) and Phase 5's pipeline guard (`test_inference.py::test_multi_encoder_contract_refused_before_extraction`) and bump `INFERENCE_PIPELINE_VERSION` once
+- [x] Phase 9 (09-02) must remove or invert the API multi-encoder predict guards (422) and Phase 5's pipeline guard (`test_inference.py::test_multi_encoder_contract_refused_before_extraction`) and bump `INFERENCE_PIPELINE_VERSION` once
+      Done in Phase 9 (09-07, 09-08, 09-09 removed the guards; 09-02 bumped the version to 1.1.0 once, `acd4954`)
 - [ ] 08-03 observed a system-wide swap increase of +8.4 MiB during the cohort run (swap area already near full); the cause is unattributed and the other D-43 memory limits held with margin
 - [ ] `qc_final_v1.json` (Phase 6) has no `.sha256` sidecar; the extraction CLI does not read it
 - [ ] Two intermittent src/ai tests are logged in `.planning/phases/08-dual-path-encoders-cohort-features/deferred-items.md` (a GDC test double and the real-GPU fp16-vs-fp32 test under GPU contention); neither failed in the 08-18 runs
 - [x] Found at 08-18: `test_benchmark_refuses_missing_upstream_artifacts` (and two sibling tests) called `monkeypatch.undo()`, which dropped the experiments isolation env, so a full suite run overwrote the git-ignored real id sidecars in `experiments/runs/phase8_benchmarks/`; fixed with a scoped patcher and the sidecars were restored byte-identically (sha256 equals the refs in the committed benchmark JSON)
 - [x] Found at 08-18: `src/backend/tests/test_phase3_real_svs.py::test_real_embeddings_flow_through_mil_predictor` picked the newest cache of the extraction, which is a 768-d ConvNeXtV2/Swin cache once the 08-02 app run exists; it now selects the ResNet-50 cache
+
+## Phase 9 — AGDPF-WSI fusion model & Table-5 ablation (milestone v1.0)
+
+Plan: `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/`. Decisions: ADR-40 (pipeline 1.1.0), ADR-41
+(`dual_path_abmil`), ADR-42 (Table-5 protocol); runbook `experiments/README.md`. Legend as in Phase 3
+(**I** implemented · **S** synthetic tests · **R** verified on the real data · **L** trained/evaluated on real labeled data).
+Levels are the ones reached, nothing is rounded up. **Every performance number below is a CV model-selection estimate**
+(site-preserved 5×3 CV on the 120-slide development set, run `20261018-1435_ablation_6369376e`); the held-out test was accessed
+0 times (`test_lock status` access_count 0 throughout) and is pending Phase 16. The encoders are ImageNet-pretrained, not
+pathology foundation models.
+
+What shipped, per plan:
+
+- [x] 09-01, 09-04, 09-05 `dual_path_abmil` V1–V5 in one factory-registered class on a backward-compatible ABMIL instance-encoder hook
+      (V0 keys unchanged), exact chunked inference and exact per-patch class contributions, D-09 parameter counts pinned (V0 328,835 …
+      V4/V5 627,875), torch-free contract validation with cross-branch rejection, and a seeded CPU training test that learns a signal placed
+      only in branch 2 and shows LayerNorm erases a constant shift — FUS-01 (I,S)
+- [x] 09-02, 09-06, 09-07 `INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 in exactly one commit (`acd4954`) with the three-case Phase 14 fixture,
+      `attention.h5` 1.1 (`class_contribution`, stored logits, `channel_gate_mean`) read by one torch-free reader, and multi-part
+      `run_slide_inference` (missing parts only, composite id) — FUS-02 (I,S)
+- [x] 09-08, 09-09 Worker, API (one job per dual-path predict, `fusion`, one `deployed` model, card qualifiers) and AnalysisPanel (opens on the
+      deployed model, every encoder id and the pipeline version, no multi-encoder block) — FUS-02, FUS-04 (I,S)
+- [x] 09-10 `wsi_ai.evaluation.wording`: "better/worse" only under confirmatory + Holm-significant + CI excludes 0, otherwise
+      "No detectable difference at this sample size"; banned-phrase guard — FUS-03, FUS-04
+- [x] 09-11..09-17 Experiments plumbing: `variant_context` over the one Phase 5 runner, nested `variants/<V>` run directories and
+      `--skip-probes`, patient-grouped sensitivity split freeze and split-role pre-registration, `cv_common` unit-loop helpers, model-card/1.1
+      with CR-01 closed, `register_model.py --ablation-run --deployed` with WR-01/WR-05 closed
+- [x] 09-18..09-22 `run_ablation.py` (`ablation_table5.yaml`, D-02 preflight, `--stage cv|analyze|sensitivity|refit|freeze`, `--estimate`,
+      `--resume`), `stats_compare.py` (H1–H3 corrected repeated-CV t + Holm, labelled paper-style column, REPORT.md from JSON), the
+      refit core shared with the Phase 7 CLI and the `refit-set/1.0` frozen set
+- [x] 09-23, 09-24 REAL: user-approved start, patient split frozen and sha-pinned, preflight PASS, then 90 units (V0–V5 × 15, 0 failed, cpu,
+      about 9 h 23 m) and the analyze stage — FUS-03 (L): V0 0.737 [0.618, 0.856], V1 0.807, V2 0.802, V3 0.812, V4 0.824 [0.759, 0.889],
+      V5 0.816 mean CV ROC-AUC. H1 (V4 vs V3), H2 (V3 vs V1) and H3 (V4 vs V0) all report "no detectable difference at this sample size"
+      (Holm p 1.000 / 1.000 / 0.273); the corrected-CI half-width is about 0.06 AUROC, so this run cannot separate the fusion variants
+- [x] 09-25 REAL: patient-grouped sensitivity for V0 and V4 (30 units) — FUS-05 (L), descriptive only (no paired test, partitions differ):
+      V0 gap (patient minus site-preserved) −0.029 `patient_grouped_lower`, V4 gap +0.011 `no_material_gap`; and the V1–V5 protocol-v3
+      refits (E = 10/13/9/10/6), all five passed the chance-level guard
+- [x] 09-03 REAL: V1–V5 registered one-way as model-card/1.1 (V4 `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1` deployed by
+      pre-registration, the others `ablation_member`), and `refit/frozen_set.json` (V0–V5 by `(model_id, weights_sha256)`, bound to the held-out
+      `test_set_sha256`) written — FUS-04 (L,R)
+- [x] 09-26 REAL: `test_real_v4_prediction_on_dev_slide` and the real V0 test pass unskipped; one app prediction on a development slide,
+      `verify_inference.py` ok (class contributions equal the logits, residual 1.46e-07, rows == patch_count, calibrated confidence);
+      the user replied "confirmed" on the panel labels — FUS-02 (R), FUS-04 (R). The prediction is in-sample (the slide was in the refit
+      training set), so it demonstrates the pipeline, not generalisation
+- [x] 09-27 ADR-40/41/42, ARCHITECTURE sections and the experiments runbook
+- [x] 09-28 Exit checks and traceability (this section; FUS-01..05 recorded at their evidenced levels in `.planning/REQUIREMENTS.md`)
+- [x] Suites green at plan 09-28 (post-Phase-8 baseline in brackets): wsi_ai 1728 passed, 1 skipped [1586 + 1] · backend 208 passed, 0 skipped
+      [196] · experiments 599 passed [475] · vitest 35 [28] · `tsc --noEmit` clean · `vite build` ok · Playwright 1 [1] (see `AGENTS.md`).
+      Increments +142 / +12 / +124 / +7 meet the CONTEXT minimums (≥ 48 / ≥ 7 / ≥ 23 / ≥ 3). The only skip is `src/ai/tests/test_filelock.py:133`
+- [x] Exit-checklist commands: exactly one `INFERENCE_PIPELINE_VERSION = ` line (`1.1.0`) and one `git log -S` commit; `test_lock status`
+      access_count 0; `refit/frozen_set.json` sidecar verifies and its `test_set_sha256` equals the split's `test.slide_ids_sha256`;
+      `freeze_cv_split.py --grouping patient --purpose sensitivity --verify` exits 0 with the same test hash as the primary split
+
+Not implemented, by design:
+
+- [ ] V6/V7 are **not implemented (optional)** (V6 late fusion, V7 Swin 2×2): V6 stays in the validator enum and the model refuses to build it
+      with a stable error; `ablation_table5.yaml` lists `V6: {enabled: false}`
+- [ ] The optional OOF channel-gate summary for V4 (`variants/V4/cv/gate_summary.json`, "channel-gate summary, not importance") was not
+      produced; `channel_gate_mean` exists per inference only
+
+Remaining limitations and hand-offs:
+
+- [ ] Held-out test evaluation of V0–V5 (Phase 16, by the frozen set); until then cards and the app say "Held-out test: not yet evaluated" and no
+      CV estimate may be worded as a held-out result or as "better/outperforms/significant"
+- [ ] V0 versus V1..V5 carries a resolution confound (V0 reads 256 px native patches, V1–V5 the 256→224 resize), so H3 mixes encoder and input
+      size; it is absent within V1..V5 (stated in the report wording)
+- [ ] CC-BY-NC-4.0 (ConvNeXtV2-T) propagates to V1, V3, V4 and V5, including the deployed V4: non-commercial use only
+- [ ] The protocol-v3 best-epoch rule is noisy: E is the lower median of 15 per-unit best epochs that spread widely (for example V3 3..43, V5 2..29),
+      the refits are fixed-epoch final weights, and their inner-validation numbers rest on 18 slides, so they are guard checks, not estimates
+- [ ] The refit temperature is the pooled-CV temperature of the variant's fold models (V4 1.758), transferred to a refit trained for a fixed
+      number of epochs; it was not re-fitted on the refit itself
+- [ ] V0 reproducibility flag: the re-run V0 differs from the Phase 7 reference run by max |ΔAUROC| 0.0208 against the 0.02 threshold (one unit,
+      three pair orderings); recorded as a flag, not a gate, and the cause was not investigated
+- [ ] The sensitivity analysis is descriptive: the two schemes use different partitions, the pooled per-repeat gaps change sign, and no
+      site-effect claim is established
+- [ ] `run_cv.py --check-protocol` (`cv_common.check_protocol`) is not role-aware for `cv.role: sensitivity` configs and would FAIL its
+      `cv_config` and `amendment` lines; `run_ablation.py --preflight` and `--stage sensitivity` are role-aware (09-15/09-21 `deferred-items.md`)
+- [ ] `experiments/configs/ablation_table5.yaml` still carries a stale comment that the patient split sha "stays null until plan 09-23"; it is now
+      pinned. The file is not edited, because its sha names the run id `…_ablation_6369376e` and an edit would break `--resume` and provenance
+- [ ] Registered model cards carry `training_data.n_slides: null` and `provenance.git_dirty: true` (the unrelated tracked `.planning/milestone.lock`);
+      both are pre-existing on the V0 card (07-REVIEW WR-03). Refit manifests carry the generic `kind: refit_v0`; read variant identity from
+      `training.ablation`
+- [ ] `run_ablation.py` wraps `wsi_ai.runtime.gpu_session._torch_cuda_available` in a private `_cuda_available` helper (09-19); a public accessor
+      would remove the private import
+- [ ] `src/backend/tests/test_phase2_real_svs.py` rewrites the CMU-1 `patch_manifest.json` `created_at` (and refreshes `patches.h5`, same size) in the real
+      `data/processed` on each run; benign, pre-existing
+- [ ] AnalysisPanel result block lists only the first feature cache id in its Features entry (both ids are in `result.json` and the Features section);
+      accepted by the user at 09-26
+- [ ] Pre-existing lint and type findings logged in `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/deferred-items.md` (ruff in
+      `test_abmil_and_checkpoint.py`, `run_ablation.py` and `test_ablation.py`; mypy in `model_card.py` and `patch_manifest.py`)
+- [ ] Phase 14 consumes `src/ai/tests/fixtures/inference_pipeline_versions.json` (R-47); Phase 16 binds the frozen set by `(model_id, weights_sha256)`
+      and the held-out lock key `809bb4c70f2f…`; `wsi_ai.evaluation.wording` is reused by Phase 16
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 

@@ -215,25 +215,30 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Fusion model and ablation (FUS) — Phase 9
 
-- [ ] **FUS-01** (I,S): The `dual_path_abmil` model implements variants V1–V5, with V6 (late fusion)
+- [x] **FUS-01** (I,S): The `dual_path_abmil` model implements variants V1–V5, with V6 (late fusion)
   and V7 (Swin 2×2) optional. Fusion is per instance and sits inside the instance encoder. Chunked
   inference equals unchunked inference (tested), and a synthetic test puts the signal only in
   branch 2 (R-07).
+  *Complete at I,S (09-01, 09-04, 09-05; ADR-41): `test_dual_path.py` (parameter counts V0 328,835 … V4/V5 627,875, chunked equals unchunked, signal only in branch 2 learned, constant shift invisible under LayerNorm, class contributions sum to the logits, cross-branch parts from different extractions rejected, torch-free validation). V6 and V7 are not implemented (optional), recorded in `docs/TODO.md`.*
 - [ ] **FUS-02** (I,S,R): Multi-encoder inference works end to end (pipeline, worker, API) with
   contract-1.1 compatibility checks. `attention.h5` gains `class_contribution [N,C]`; a test
   checks that the contributions sum to the logits. `result.json` gains `encoder_ids` and
   `feature_cache_ids`. `INFERENCE_PIPELINE_VERSION` is bumped exactly once (R-08).
-- [ ] **FUS-03** (L): `run_ablation.py` runs V0–V5 on identical frozen folds with the R-11 config.
+  *Complete at I,S,R (09-02, 09-06..09-09, 09-26; ADR-40): `TestMultiEncoderPipeline`, `test_inference_results_v11.py`, the backend and vitest tests; one `INFERENCE_PIPELINE_VERSION = "1.1.0"` line and one `git log -S` commit (`acd4954`). REAL-VERIFIED: `test_phase9_real_tcga.py::test_real_v4_prediction_on_dev_slide` passes unskipped, and `verify_inference.py` on the app prediction for one development slide reports `has_class_contribution` true, residual 1.46e-07, rows == `patch_count`, calibrated `model_confidence`; the user replied "confirmed" on the panel. That prediction is in-sample (a development slide in the refit training set), so it is pipeline evidence, not a performance claim.*
+- [x] **FUS-03** (L): `run_ablation.py` runs V0–V5 on identical frozen folds with the R-11 config.
   `stats_compare.py` reports:
   - the corrected repeated-CV paired t-test with Holm over H1–H3 (primary), with Δ and corrected
     CIs, d_z and win/tie/loss counts;
   - a labelled paper-style column (Welch, Holm, Cohen's d).
+  *Complete at L (09-24; 09-18..09-20; ADR-42): run `20261018-1435_ablation_6369376e`, 90 units (V0–V5 × 15, 0 failed) on one `cv_split_sha256`; `stats/comparisons.json` `complete: true` with H1–H3 and the labelled paper-style column, `stats/table5.json` V0–V5, `REPORT.md` with "model-selection estimate" and "test accessed 0 times" plus the `v0_reproducibility` check. Model-selection estimates on 120 development slides: mean CV ROC-AUC V0 0.737, V1 0.807, V2 0.802, V3 0.812, V4 0.824, V5 0.816; H1/H2/H3 all report "no detectable difference at this sample size" (Holm p 1.000 / 1.000 / 0.273; detectable Δ about 0.06 AUROC; H3 also carries the V0 256-native versus V1–V5 224-resize confound). Held-out test pending Phase 16.*
 - [ ] **FUS-04** (L,R): The pre-registered deployed variant (V4 unless the protocol says otherwise)
   is refit, calibrated and registered. Its model card lists both encoders, their licences and the
   label "ImageNet-pretrained, not a pathology foundation model". Ablation wording follows the
   small-n rules ("no detectable difference at this sample size").
-- [ ] **FUS-05** (L): Institution-grouped vs patient-grouped CV is reported for V0 and V4 as a
+  *Complete at L,R (09-03, 09-25, 09-26; 09-16, 09-17, 09-22): the five protocol-v3 refits (E = 10/13/9/10/6) passed the chance-level guard and were registered as model-card/1.1 entries, V4 `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1` deployed by pre-registration and V1–V3/V5 ablation members; V0 not refit; `refit/frozen_set.json` (V0–V5 by `(model_id, weights_sha256)`, `test_set_sha256` equal to the split's) written; cards say "Held-out test: not yet evaluated". REAL-VERIFIED: `GET /api/models` lists V0–V5 with `deployed` true only for V4, and the real V4 backend test and app check pass (09-26). Calibrated confidence is a CV-transferred temperature, not a held-out result.*
+- [x] **FUS-05** (L): Institution-grouped vs patient-grouped CV is reported for V0 and V4 as a
   site-effect sensitivity analysis.
+  *Complete at L (09-13, 09-15, 09-21, 09-23, 09-25): `cv_split_patient_v1.json` written by Phase 5's `write_cv_split` from the R-41 sensitivity config, `freeze_cv_split.py --grouping patient --purpose sensitivity --verify` exits 0 and its `test.slide_ids_sha256` equals the primary's; `sensitivity/site_effect.json` (V0 and V4, 15 units per scheme, descriptive label "descriptive sensitivity analysis; partitions differ; no paired test") summarised in `REPORT.md`. Gap (patient minus site-preserved, unit mean) V0 −0.029 `patient_grouped_lower`, V4 +0.011 `no_material_gap`; no significance claim, and whether this reflects a site effect is not established.*
 
 ### Explainability and screening output (XAI) — Phase 10
 
@@ -568,7 +573,11 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | ENC-03 | Phase 8 | Complete (I,S; API, worker and AnalysisPanel tests, 08-08..08-10; real app run is supporting evidence only) |
 | ENC-04 | Phase 8 | Complete (I,S,R; golden, tamper refusal, fp16 parity on real patches min cosine 0.99996, import guards, 08-01/08-05/08-08/08-09) |
 | ENC-05 | Phase 8 | Complete (R; `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json`, `cohort_features_v1.json` N/N, empty `failures.json`, 08-03/08-16) |
-| FUS-01, FUS-02, FUS-03, FUS-04, FUS-05 | Phase 9 | Pending |
+| FUS-01 | Phase 9 | Complete (I,S; `test_dual_path.py` and the contract tests, 09-01/09-04/09-05; V6/V7 not implemented, optional) |
+| FUS-02 | Phase 9 | Complete (I,S,R; pipeline 1.1.0 bumped once, `attention.h5` 1.1, worker/API/panel tests, 09-02/09-06..09-09; REAL-VERIFIED real V4 test unskipped, `verify_inference.py` residual 1.46e-07, user-confirmed app display, 09-26) |
+| FUS-03 | Phase 9 | Complete (L; run `20261018-1435_ablation_6369376e`, V0–V5 × 15 units, `comparisons.json` complete, H1–H3 no detectable difference at this sample size, V4 mean CV ROC-AUC 0.824 model-selection estimate; held-out test pending Phase 16, 09-24) |
+| FUS-04 | Phase 9 | Complete (L,R; V1–V5 registered, V4 deployed by pre-registration, `frozen_set.json` written, 09-03/09-25; app and `GET /api/models` check, user-confirmed, 09-26; CV estimates only, held-out test pending Phase 16) |
+| FUS-05 | Phase 9 | Complete (L; `site_effect.json` V0 gap −0.029 patient_grouped_lower, V4 +0.011 no_material_gap, descriptive; patient split verified with the primary's test hash, 09-13/09-21/09-25) |
 | XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
 | KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
 | KG-01, KG-02 | Phase 11 | Pending |
