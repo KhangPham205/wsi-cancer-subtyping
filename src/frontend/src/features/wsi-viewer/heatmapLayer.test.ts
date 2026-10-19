@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { buildCellLookup, cellAt, cellToLevel0, visibleCellRect } from "./heatmapLayer";
-import type { HeatmapGrid } from "./heatmapLayer";
+import { en } from "../../i18n/en";
+import type { TranslateFn } from "../../i18n/I18nProvider";
+import { vi as viMessages } from "../../i18n/vi";
+import {
+  buildCellLookup,
+  cellAt,
+  cellToLevel0,
+  cullRects,
+  expandRect,
+  formatHover,
+  hoverHit,
+  visibleCellRect,
+} from "./heatmapLayer";
+import type { HeatmapGrid, Level0Rect } from "./heatmapLayer";
 
 /** A 10 x 6 grid of 256 px cells whose origin is offset by (100, 50) inside a 4000 x 2000 slide. */
 const GRID: HeatmapGrid = {
@@ -105,5 +117,109 @@ describe("buildCellLookup", () => {
   it("returns an empty lookup for a degenerate grid", () => {
     expect(buildCellLookup([1, 2], 0, 6).length).toBe(0);
     expect(buildCellLookup([1, 2], -3, 6).length).toBe(0);
+  });
+});
+
+describe("cullRects", () => {
+  it("cullRects level-0 filter", () => {
+    const view: Level0Rect = { x: 1000, y: 1000, width: 500, height: 500 };
+    const rects: Level0Rect[] = [
+      { x: 0, y: 0, width: 100, height: 100 }, // 0: fully outside (left/top)
+      { x: 1100, y: 1100, width: 100, height: 100 }, // 1: fully inside
+      { x: 950, y: 1200, width: 100, height: 100 }, // 2: partially visible (left edge)
+      { x: 1450, y: 1450, width: 200, height: 200 }, // 3: partially visible (bottom-right corner)
+      { x: 1600, y: 1100, width: 100, height: 100 }, // 4: fully outside (right)
+      { x: 1100, y: 900, width: 100, height: 99 }, // 5: ends above the view
+      { x: 900, y: 1100, width: 100, height: 100 }, // 6: touches the left edge, zero overlap
+    ];
+    expect(cullRects(rects, view)).toEqual([1, 2, 3]);
+  });
+
+  it("returns an empty list for no rects", () => {
+    expect(cullRects([], { x: 0, y: 0, width: 10, height: 10 })).toEqual([]);
+  });
+});
+
+describe("expandRect", () => {
+  const slide = { width: 1000, height: 1000 };
+
+  it("expandRect x4 clamped", () => {
+    const out = expandRect({ x: 10, y: 10, width: 100, height: 100 }, 4, slide);
+    expect(out.width).toBe(400);
+    expect(out.height).toBe(400);
+    expect(out.x).toBeGreaterThanOrEqual(0);
+    expect(out.y).toBeGreaterThanOrEqual(0);
+    expect(out.x + out.width).toBeLessThanOrEqual(1000);
+    expect(out.y + out.height).toBeLessThanOrEqual(1000);
+    expect(out).toEqual({ x: 0, y: 0, width: 400, height: 400 });
+  });
+
+  it("keeps the centre when the expanded rect fits", () => {
+    const out = expandRect({ x: 450, y: 450, width: 100, height: 100 }, 4, slide);
+    expect(out).toEqual({ x: 300, y: 300, width: 400, height: 400 });
+  });
+
+  it("clamps at the far edge and never exceeds the slide", () => {
+    expect(expandRect({ x: 900, y: 900, width: 100, height: 100 }, 4, slide)).toEqual({
+      x: 600,
+      y: 600,
+      width: 400,
+      height: 400,
+    });
+    expect(expandRect({ x: 0, y: 0, width: 600, height: 300 }, 4, slide)).toEqual({
+      x: 0,
+      y: 0,
+      width: 1000,
+      height: 1000,
+    });
+  });
+});
+
+describe("hoverHit and formatHover", () => {
+  // Patch 0 sits in cell 5, patch 1 in cell 17 (not drawn), cell 30 is empty.
+  const lookup = buildCellLookup([5, 17], 10, 6);
+  const data = {
+    rank: [1, 2],
+    value: [0.00775, 0.004],
+    drawn: (patchIndex: number) => patchIndex === 0,
+    kind: "attention" as const,
+  };
+  const inCell = (cell: number) => ({
+    x: GRID.origin_x + (cell % 10) * 256 + 10,
+    y: GRID.origin_y + Math.floor(cell / 10) * 256 + 10,
+  });
+
+  it("hoverHit returns null outside drawn cells", () => {
+    expect(hoverHit(GRID, lookup, inCell(17), data)).toBeNull(); // occupied but outside the top-% mask
+    expect(hoverHit(GRID, lookup, inCell(30), data)).toBeNull(); // empty cell
+    expect(hoverHit(GRID, lookup, { x: -10, y: -10 }, data)).toBeNull(); // outside the grid
+    expect(hoverHit(GRID, lookup, inCell(5), data)).toEqual({ rank: 1, n: 2, value: 0.00775, kind: "attention" });
+  });
+
+  it("hoverHit ignores a non-finite value instead of throwing later", () => {
+    const bad = { ...data, value: [Number.NaN, 0.1] };
+    expect(hoverHit(GRID, lookup, inCell(5), bad)).toBeNull();
+  });
+
+  const tEn: TranslateFn = (key, vars) =>
+    Object.entries(vars ?? {}).reduce((acc, [k, v]) => acc.replace(`{${k}}`, String(v)), en[key]);
+  const tVi: TranslateFn = (key, vars) =>
+    Object.entries(vars ?? {}).reduce((acc, [k, v]) => acc.replace(`{${k}}`, String(v)), viMessages[key]);
+
+  it("formatHover uses significant digits", () => {
+    const hit = { rank: 1, n: 1234, value: 0.00775, kind: "attention" as const };
+    const textEn = formatHover(hit, tEn, "en");
+    expect(textEn).toContain("0.00775");
+    expect(textEn).toContain("1,234");
+    expect(textEn).not.toContain("%");
+    const textVi = formatHover(hit, tVi, "vi");
+    expect(textVi).toContain("0,00775");
+    expect(textVi).not.toContain("%");
+    expect(formatHover({ ...hit, value: 0.123456 }, tEn, "en")).toContain("0.123");
+  });
+
+  it("formatHover picks the contribution message for contribution hits", () => {
+    const text = formatHover({ rank: 3, n: 10, value: 0.5, kind: "contribution" }, tEn, "en");
+    expect(text).toBe("Rank 3 of 10 · contribution 0.5");
   });
 });
