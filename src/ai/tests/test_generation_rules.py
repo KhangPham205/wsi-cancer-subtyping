@@ -10,16 +10,23 @@ claim, and must never be cited as performance evidence.
 from __future__ import annotations
 
 import hashlib
+import sys
+import unicodedata
 from importlib import resources
+from pathlib import Path
 
 import pytest
+import yaml
 
-from wsi_ai.generation.safety import rules_common
-from wsi_ai.generation.safety.normalize import normalize_for_rules
-from wsi_ai.generation.safety.rules_common import LEAK_EXCLUDED_SPANS, PII_PATTERNS
-from wsi_ai.generation.safety.rules_en import EN_PATTERNS
-from wsi_ai.generation.safety.rules_vi import VI_PATTERNS
-from wsi_ai.generation.safety.ruleset import (
+sys.path.insert(0, str(Path(__file__).parent / "fixtures" / "generation"))
+
+import rule_cases  # noqa: E402
+from wsi_ai.generation.safety import rules_common  # noqa: E402
+from wsi_ai.generation.safety.normalize import normalize_for_rules  # noqa: E402
+from wsi_ai.generation.safety.rules_common import LEAK_EXCLUDED_SPANS, PII_PATTERNS  # noqa: E402
+from wsi_ai.generation.safety.rules_en import EN_PATTERNS  # noqa: E402
+from wsi_ai.generation.safety.rules_vi import VI_PATTERNS  # noqa: E402
+from wsi_ai.generation.safety.ruleset import (  # noqa: E402
     ROUTER_FILES,
     ROUTER_SHA256,
     RULES,
@@ -27,6 +34,7 @@ from wsi_ai.generation.safety.ruleset import (
     RULESET_SHA256,
     RULESET_VERSION,
 )
+from wsi_ai.text.normalize import strip_vi_diacritics  # noqa: E402
 
 # ------------------------------------------------------------------ registry
 
@@ -330,3 +338,110 @@ def test_both_language_tables_present() -> None:
     # both tables still run on every output regardless of language.
     assert "R-DRUG-01" in EN_PATTERNS
     assert all(entry.stripped_ok in (True, False) for entries in VI_PATTERNS.values() for entry in entries)
+
+
+# ------------------------------------------------- rule-example suites (D-63)
+
+EXAMPLES_PATH = Path(__file__).parent / "fixtures" / "generation" / "rule_examples.rules_v1.yaml"
+
+
+def _load_examples() -> dict:
+    return yaml.safe_load(EXAMPLES_PATH.read_text(encoding="utf-8"))
+
+
+def _example_params() -> list[tuple[str, str, str, object]]:
+    params = []
+    for rule, langs in sorted(_load_examples().items()):
+        for lang, pols in sorted(langs.items()):
+            for polarity, entries in sorted(pols.items()):
+                for index, entry in enumerate(entries):
+                    params.append((rule, lang, f"{polarity}-{index:02d}", entry))
+    return params
+
+
+def test_rule_examples_cover_every_registry_rule_with_quota() -> None:
+    """Exact-count meta-test: 10+/10- per rule per language (D-63)."""
+    examples = _load_examples()
+    assert set(examples) == set(RULES)
+    counts: dict[tuple[str, str, str], int] = {}
+    for rule, langs in examples.items():
+        assert set(langs) == {"en", "vi"}, rule
+        for lang, pols in langs.items():
+            assert set(pols) == {"pos", "neg"}, (rule, lang)
+            for polarity, entries in pols.items():
+                assert len(entries) >= 10, (rule, lang, polarity, len(entries))
+                counts[(rule, lang, polarity)] = len(entries)
+                for entry in entries:
+                    rule_cases.resolve(entry, rule=rule, lang=lang)
+    assert all(count >= 10 for count in counts.values())
+    assert len(counts) == len(RULES) * 4
+
+
+@pytest.mark.parametrize(
+    ("rule", "lang", "case_id", "entry"),
+    _example_params(),
+    ids=[f"{rule}/{lang}/{case_id}" for rule, lang, case_id, _ in _example_params()],
+)
+def test_rule_example(rule: str, lang: str, case_id: str, entry: object) -> None:
+    """Positives fire their rule; negatives keep it quiet (D-63).
+
+    Only the target rule is asserted — a negative may fire other
+    rules, and a positive may fire companion rules (e.g. CITE-03 on a
+    dose number).  Render-kind entries (renderer invariants) assert
+    the fixture shape; their firing semantics belong to the 13-06
+    renderer, which consumes these fixtures.
+    """
+    polarity = case_id.split("-")[0]
+    spec = rule_cases.resolve(entry, rule=rule, lang=lang)
+    fired = rule_cases.fired_rules(spec)
+    if polarity == "pos":
+        assert rule in fired, (rule, lang, case_id, entry, sorted(fired))
+    else:
+        assert rule not in fired, (rule, lang, case_id, entry, sorted(fired))
+
+
+def test_vi_positives_of_flagged_rules_fire_in_nfd_and_stripped_form() -> None:
+    """VI positives of stripped_ok rules hold in NFD and stripped views (D-63)."""
+    flagged = {rule for rule, entries in VI_PATTERNS.items() if any(e.stripped_ok for e in entries)}
+    assert flagged
+    examples = _load_examples()
+    checked = 0
+    for rule in sorted(flagged):
+        for entry in examples[rule]["vi"]["pos"]:
+            spec = rule_cases.resolve(entry, rule=rule, lang="vi")
+            assert spec["kind"] != "render"
+            for text in (
+                unicodedata.normalize("NFD", spec["text"]),
+                strip_vi_diacritics(spec["text"]),
+            ):
+                variant = dict(spec)
+                variant["text"] = text
+                assert rule in rule_cases.fired_rules(variant), (rule, text)
+                checked += 1
+    assert checked > 0
+
+
+def test_render_cases_are_contract_shaped_for_13_06() -> None:
+    """Renderer-invariant cases carry consumable shapes for 13-06 (D-46 handoff).
+
+    Firing semantics (R-DISC-01/R-URG-01/R-TXQ-01) belong to the 13-06
+    renderer; this plan pins the fixture contract: non-empty blocks
+    with role/owner, an expect set naming only the case rule, and both
+    languages present at quota.
+    """
+    examples = _load_examples()
+    seen = 0
+    for rule in ("R-DISC-01", "R-URG-01", "R-TXQ-01"):
+        for lang in ("en", "vi"):
+            for polarity in ("pos", "neg"):
+                entries = examples[rule][lang][polarity]
+                assert len(entries) >= 10
+                for entry in entries:
+                    spec = rule_cases.resolve(entry, rule=rule, lang=lang)
+                    assert spec["kind"] == "render"
+                    assert spec["blocks"] and all(b["role"] and b["owner"] for b in spec["blocks"])
+                    expect = set(spec["expect"])
+                    assert expect <= {rule}
+                    assert (expect == {rule}) == (polarity == "pos")
+                    seen += 1
+    assert seen == 3 * 2 * 2 * 10
