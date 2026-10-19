@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-24-PLAN.md
-last_updated: "2026-10-19T05:09:19.461Z"
+stopped_at: Completed 11-25-PLAN.md
+last_updated: "2026-10-19T05:33:42.119Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 4a7e250dc32db1c805edf24ef8acc70cf6031173
+state_head: 9f2014b7383443b35d18ddcb95b66784d774c60f
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 68
+  completed_plans: 69
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 26 of 32
+Plan: 27 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -124,6 +124,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-22 | 17min | 3 tasks | 4 files |
 | Phase 11 P11-23 | 30min | 3 tasks | 5 files |
 | Phase 11 P11-24 | 28min | 3 tasks | 3 files |
+| Phase 11 P11-25 | 23min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -267,6 +268,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-24: revoked_sources holds snapshot rows whose live entry is missing or has status revoked (both unusable at hydration)
 - [Phase 11]: 11-24: Ollama matrix rows pair the manifest fake spec with a MockTransport so the spec half passes and the live verify half is isolated
 - [Phase 11]: 11-24: schema_unsupported matrix row mutates payload_schema_version; index_format_version Literal would fail manifest parsing at check 2
+- [Phase 11]: 11-25: Ollama builds arbitrate the GPU via gpu_session(device=cpu, purpose=kb_index_build, wait 60s) with unload-first embedding and CPU audit options
+- [Phase 11]: 11-25: vector reuse scans every idx_ dir newest-first, verifies vectors-sha plus chunk-list-sha, copies vectors with vectors_reused_from and 0 embed calls, copies the source re-embed with skipped_reason unless reembed=True
+- [Phase 11]: 11-25: SIGKILL at any publish stage or mid-embed leaves only tmp/lock with rebuild to the same idx_; read-only offline rebuild reproduces the reference idx_ (SC-3/XR-13 synthetic)
 
 ### Pending Todos
 
@@ -305,9 +309,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-24-PLAN.md
+**Stopped at:** Completed 11-25-PLAN.md
 
-Last session: 2026-10-19T05:09:19.257Z
+Last session: 2026-10-19T05:33:41.972Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
