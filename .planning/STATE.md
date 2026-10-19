@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-24-PLAN.md
-last_updated: "2026-10-19T13:39:29.455Z"
+stopped_at: Completed 10-01-PLAN.md
+last_updated: "2026-10-19T14:01:46.588Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: b9c76074ae98d1a67a64752b04f79435119c5398
+state_head: f5da5c88874d2ec52e322252da528c99ebaaf706
 progress:
   total_phases: 15
   completed_phases: 6
-  total_plans: 158
-  completed_plans: 142
+  total_plans: 182
+  completed_plans: 143
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 23 of 32
+Plan: 24 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -208,6 +208,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P22 | 10 min | 2 tasks | 4 files |
 | Phase 10 P23 | 7 min | 2 tasks | 4 files |
 | Phase 10 P24 | 5 min | 2 tasks | 9 files |
+| Phase 10 P01 | 32 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -419,6 +420,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-22: ScreeningOutput hides percentages when the confidence_label safety text is missing; screeningError and cardError are optional props for the error code and card messages — A percentage must never appear without the locked 'not severity or stage' label (T-10-22-01); ScreeningView carries no error detail
 - [Phase 10]: 10-23: screening scope, class display names and texts_version are read from the one app.state.safety_texts object (v1 tasks.<task_id>.* keys first, v0 scope_note fallback); PDF/Insight must reuse the same keys and precedence — R-21 single backend source; Phase 14 switching the texts switches Screening, Insight and PDF together
 - [Phase 10]: 10-24: held-out metrics table is generic over entries with a finite value/mean and two-number ci95; card strings cut any 64-hex run to a 12-char prefix; useAboutData(attempt) enables retry-on-reopen — UI-SPEC D-38/D-57 and T-10-24-02
+- [Phase 10]: 10-01: dense seeded slide uses its own model id synthetic_fixture_dense (contract differs from the 128 px slides); D-51 dense parameters (output 32, stride 23, 177x177 = 31,329) accepted unchanged and recorded in fixture notes
 
 ### Pending Todos
 
@@ -480,9 +482,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-24-PLAN.md
+**Stopped at:** Completed 10-01-PLAN.md
 
-Last session: 2026-10-19T13:39:29.290Z
+Last session: 2026-10-19T14:01:46.424Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
