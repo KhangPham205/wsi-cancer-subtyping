@@ -242,28 +242,28 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Explainability and screening output (XAI) — Phase 10
 
-- [ ] **XAI-01** (I,S,R): A torch-free `wsi_ai.visualization.heatmap` module renders the grid
+- [x] **XAI-01** (I,S,R): A torch-free `wsi_ai.visualization.heatmap` module renders the grid
   geometry, a viridis LUT, rank/linear normalisation, the concentration statistic, the PNG and the
   overview composite. Endpoints `attention/summary`, `heatmap.png`, `attention/cells` and
   `overview.jpg` use ETags and return 409 `stale_inference` when the inference is stale (R-19).
-- [ ] **XAI-02** (I,S,R): A manifest-backed patch thumbnail endpoint
+- [x] **XAI-02** (I,S,R): A manifest-backed patch thumbnail endpoint
   (`/api/inference/{id}/patches/{patch_index}/image`) works after an API restart. It fixes the
   in-memory preview limitation.
 - [ ] **XAI-03** (I,S,R): The viewer draws the heatmap into the overlay canvas, with opacity, a top-%
   threshold and a hover tooltip. Overlays are keyed, so the tissue mask and the heatmap coexist.
   Grid culling and DPR scaling are added. With a synthetic 30k-patch heatmap, pan/zoom p95 frame
   time is under 16 ms, and tile p95 is unchanged against the Phase 3 baseline.
-- [ ] **XAI-04** (I,S,R): A Screening tab shows:
+- [x] **XAI-04** (I,S,R): A Screening tab shows:
   - the model-predicted subtype, the fixed class list and the scope statement;
   - "model confidence (not severity)", with a calibrated/uncalibrated tag;
   - the model card and a persistent non-diagnostic banner;
   - a top-k gallery with a "least attended" row.
 
   Every row of the honest state matrix (REPORT-UI §3.4) is covered by tests.
-- [ ] **XAI-05** (I,S): In-house i18n: typed `en.ts` / `vi.ts` with key parity, `Intl` formatting,
+- [x] **XAI-05** (I,S): In-house i18n: typed `en.ts` / `vi.ts` with key parity, `Intl` formatting,
   and a persisted language toggle that sets `<html lang>`. The backend serves safety texts v0 from
   versioned YAML (R-21).
-- [ ] **XAI-06** (I,S): Attention sanity checks are implemented in experiments: model randomisation
+- [x] **XAI-06** (I,S): Attention sanity checks are implemented in experiments: model randomisation
   (Spearman), a deletion test against random removal, and fold stability.
 
 ### Knowledge base (KB) — Phase 11
@@ -578,7 +578,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | FUS-03 | Phase 9 | Complete (L; run `20261018-1435_ablation_6369376e`, V0–V5 × 15 units, `comparisons.json` complete, H1–H3 no detectable difference at this sample size, V4 mean CV ROC-AUC 0.824 model-selection estimate; held-out test pending Phase 16, 09-24) |
 | FUS-04 | Phase 9 | Complete (L,R; V1–V5 registered, V4 deployed by pre-registration, `frozen_set.json` written, 09-03/09-25; app and `GET /api/models` check, user-confirmed, 09-26; CV estimates only, held-out test pending Phase 16) |
 | FUS-05 | Phase 9 | Complete (L; `site_effect.json` V0 gap −0.029 patient_grouped_lower, V4 +0.011 no_material_gap, descriptive; patient split verified with the primary's test hash, 09-13/09-21/09-25) |
-| XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
+| XAI-01, XAI-02, XAI-04, XAI-05, XAI-06 | Phase 10 | Complete |
+| XAI-03 | Phase 10 | Pending (tile p95 gate NOT MET in 10-30; gap plan) |
 | KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
 | KG-01, KG-02 | Phase 11 | Pending |
 | RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |

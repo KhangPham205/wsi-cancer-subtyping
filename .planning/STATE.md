@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: "Completed 10-30-PLAN.md (criterion 2: frame MET, tile NOT MET; gap plan needed)"
-last_updated: "2026-10-19T16:51:15.569Z"
+stopped_at: Completed 10-03-PLAN.md (UAT approved; exit checks green; XAI-03 open, gap plan pending)
+last_updated: "2026-10-19T17:36:24.729Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 189b56cbfdbb0d14eb8403b2235989b6063e8e3f
+state_head: 2d602b62655b022c51077c5309a3540a2f3f5823
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 182
-  completed_plans: 152
+  completed_plans: 153
   percent: 40
 ---
 
@@ -32,7 +32,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
 Plan: 32 of 32
-Status: 10-30 done (criterion 2: frame half MET, tile half NOT MET, XAI-03 performance open, gap plan needed); 10-03 (wave 13) remains
+Status: all 32 Phase 10 plans executed; 10-03 done (real-slide UAT approved, exit checks green; counts in AGENTS.md). Criterion 2: frame half MET, tile half NOT MET, so XAI-03 stays open and a gap plan is needed (`/gsd-plan-phase 10 --gaps`). XAI-01, 02, 04, 05, 06 marked complete. Verification runs next. Pending: native resize grip (real mouse) and the V4 contribution-layer addendum (09-02/09-03); user to add two `.env.example` lines
 Last activity: 2026-10-19 — Phase 10 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -218,6 +218,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P31 | 35min | 3 tasks | 1 files |
 | Phase 10 P32 | 25 min | 2 tasks | 5 files |
 | Phase 10 P30 | 20 min | 3 tasks | 5 files |
+| Phase 10 P03 | ~50 min | 3 tasks | 28 files |
 
 ## Accumulated Context
 
@@ -442,6 +443,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-32: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and typed i18n), ADR-45 (attention sanity checks and wording) recorded; ADR-25 stays reserved for Phase 14 — Next free numbers after ADR-42; Phase 10 design decisions D-56
 - [Phase 10]: 10-32: success criterion 2 (30k-cell frame time, tile p95 vs 11.4 ms) recorded in TODO as an open item with no status until the 10-30 timed run — No timed run exists; claiming MET or NOT MET would be unsupported
 - [Phase 10]: Criterion 2 decision (10-30), verbatim: "Record; fix via gap plan". Frame half MET at DPR 1 and 2 (frame_main_ms p95 0.4/0.5 ms on 31k cells); tile gate (a) NOT MET (cmu1 ratio 16.43, dense 1.63 vs <=1.10; comparability (b) holds). Criterion text NOT changed; route to /gsd-plan-phase 10 --gaps for a backend fix (render overview outside tile entry.lock), then re-run heatmap_overhead.py idle. XAI-03 performance half NOT met - not marked complete. — Plan options assumed a DPR 2 frame failure that did not occur; measured status recorded honestly with a gap-closure fix instead of relaxing the criterion.
+- [Phase 10]: 10-03: real-slide UAT approved by the user; evidence stored as 25 JPEG q90 4:4:4 screenshots (06 dropped, identical to 07); model card images 19 and 25 kept (public cohort names only) — User decisions at the Task 3 checkpoint; F7: alignment/plumbing on an in-sample development slide, not model performance
+- [Phase 10]: XAI-03 left open: tile p95 vs Phase 3 baseline NOT MET (10-30: cmu1 16.43x, dense 1.63x); gap plan via /gsd-plan-phase 10 --gaps — Requirement text requires tile p95 unchanged; frame half MET, tile half NOT MET; user decision 'Record; fix via gap plan'
 
 ### Pending Todos
 
@@ -503,9 +506,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-30-PLAN.md (criterion 2: frame MET, tile NOT MET; gap plan needed)
+**Stopped at:** Completed 10-03-PLAN.md (UAT approved; exit checks green; XAI-03 open, gap plan pending)
 
-Last session: 2026-10-19T16:51:15.397Z
+Last session: 2026-10-19T17:36:24.553Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
