@@ -6,6 +6,11 @@ planted feature, so attention and deletion behaviour have a known ground truth.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
@@ -14,6 +19,7 @@ from wsi_ai.evaluation import attention_checks as ac
 from wsi_ai.inference import attention_probes as probes
 from wsi_ai.models.abmil import ABMIL, ABMILConfig
 
+AI_ROOT = Path(__file__).resolve().parents[1]
 SEED = 1337
 IN_DIM = 16
 N_PATCHES = 40
@@ -126,3 +132,158 @@ def test_randomized_attention_decorrelates(trained_model: ABMIL, class1_bags: li
 
     assert float(np.median(rho_random)) < 0.5
     assert all(r == pytest.approx(1.0) for r in rho_same)
+
+
+# --------------------------------------------------------------------------------------
+# Task 2: deletion probe, stability, summaries, split-agnostic import guard
+# --------------------------------------------------------------------------------------
+
+
+def test_deletion_top_beats_random_on_planted_signal(trained_model: ABMIL, class1_bags: list[torch.Tensor]) -> None:
+    wins = 0
+    for bag in class1_bags:
+        with torch.inference_mode():
+            probs = torch.softmax(trained_model(bag).logits, dim=0)
+        target = int(torch.argmax(probs))
+        attention = probes.attention_for_bag(trained_model, bag, None)
+        record = probes.deletion_probe(trained_model, bag, attention, target, qs=(10,), n_random=20, seed=SEED)
+
+        assert record.qs == (10,) and record.n_patches == N_PATCHES
+        assert record.base_prob == pytest.approx(float(probs[target]), abs=1e-6)  # raw softmax probability
+        assert record.drop_top[0] is not None and record.drop_random[0] is not None
+        if record.drop_top[0] > record.drop_random[0]:
+            wins += 1
+    assert wins >= 8
+
+
+def test_deletion_probe_edge_cases(trained_model: ABMIL, class1_bags: list[torch.Tensor]) -> None:
+    bag = class1_bags[0]
+    attention = probes.attention_for_bag(trained_model, bag, None)
+    record = probes.deletion_probe(trained_model, bag, attention, 1, qs=(1, 5, 10, 20, 100), n_random=3, seed=SEED)
+    assert record.qs == (1, 5, 10, 20, 100)
+    assert record.drop_top[-1] is None and record.drop_random[-1] is None  # k_q >= N is not evaluated
+    assert all(d is not None for d in record.drop_top[:-1])
+    again = probes.deletion_probe(trained_model, bag, attention, 1, qs=(1, 5, 10, 20, 100), n_random=3, seed=SEED)
+    assert again == record  # deterministic
+    with pytest.raises(ValueError):
+        probes.deletion_probe(trained_model, bag, attention[:-1], 1)
+    with pytest.raises(ValueError):
+        probes.deletion_probe(trained_model, bag, attention, 5)
+
+
+def test_stability_identical_models_rho_one() -> None:
+    x = np.random.default_rng(SEED).random(30)
+    result = ac.stability({"a": x, "b": x.copy()})
+    assert result["pairs"] == [{"a": "a", "b": "b", "rho": pytest.approx(1.0), "reason": None}]
+    assert result["median_rho"] == pytest.approx(1.0)
+
+    three = ac.stability({"m1": x, "m2": x.copy(), "m3": x.copy()})
+    assert len(three["pairs"]) == 3
+    assert ac.stability({"only": x}) == {"pairs": [], "median_rho": None}
+
+    per_slide = [
+        {"patient_key": f"p{i}", "inference_id": f"inf_{i}", "stability": ac.stability({"a": x, "b": x.copy()})}
+        for i in range(3)
+    ]
+    summary = ac.summarize_stability(per_slide)
+    assert summary["pairwise_median_rho"] == pytest.approx(1.0)
+    assert summary["models"] == ["a", "b"]
+    assert [row["patient_key"] for row in summary["per_slide"]] == ["p0", "p1", "p2"]
+
+
+def test_summaries_have_ci_and_method(monkeypatch: pytest.MonkeyPatch) -> None:
+    qs = (5, 10)
+    records = [
+        {"qs": qs, "drop_top": (0.30, 0.50), "drop_random": (0.10, 0.20)},
+        {"qs": qs, "drop_top": (0.20, 0.40), "drop_random": (0.10, 0.10)},
+        {"qs": qs, "drop_top": (0.40, 0.60), "drop_random": (0.20, 0.30)},
+        {"qs": qs, "drop_top": (0.10, 0.30), "drop_random": (0.10, 0.20)},
+        {"qs": qs, "drop_top": (0.50, 0.70), "drop_random": (0.20, 0.30)},
+        {"qs": qs, "drop_top": (0.30, 0.50), "drop_random": (0.10, 0.20)},
+    ]
+    groups = ["p1", "p1", "p2", "p2", "p3", "p3"]
+
+    calls: list[dict] = []
+    real = ac.stats.cluster_bootstrap
+
+    def spy(statistic, clusters, **kwargs):
+        calls.append({"clusters": list(clusters), **kwargs})
+        return real(statistic, clusters, **kwargs)
+
+    monkeypatch.setattr(ac.stats, "cluster_bootstrap", spy)
+    summary = ac.summarize_deletion(records, qs, groups=groups, B=200, seed=7)
+
+    assert [c["clusters"] for c in calls] == [groups, groups]
+    assert all(c["n_boot"] == 200 and c["seed"] == 7 for c in calls)
+    assert summary["qs"] == [5, 10]
+    assert [entry["q"] for entry in summary["per_q"]] == [5, 10]
+    first = summary["per_q"][0]
+    assert set(first) >= {"q", "mean_drop_top", "mean_drop_random", "mean_diff", "ci95", "ci_method", "B"}
+    assert first["ci_method"] == "cluster_bootstrap_percentile"
+    assert first["B"] == 200
+    assert first["mean_drop_top"] == pytest.approx(0.30)
+    assert first["mean_drop_random"] == pytest.approx(0.1333333333)
+    assert first["mean_diff"] == pytest.approx(first["mean_drop_top"] - first["mean_drop_random"])
+    low, high = first["ci95"]
+    assert isinstance(low, float) and isinstance(high, float) and low <= first["mean_diff"] <= high
+
+    default = ac.summarize_deletion(records, qs, groups=groups)
+    assert all(entry["B"] == 2000 for entry in default["per_q"])
+    with pytest.raises(ValueError):
+        ac.summarize_deletion(records, qs, groups=groups[:-1])
+    with pytest.raises(ValueError):
+        ac.summarize_deletion(records, (7,), groups=groups)
+
+
+def test_summarize_deletion_skips_unevaluated_q() -> None:
+    records = [
+        {"qs": (10, 100), "drop_top": (0.4, None), "drop_random": (0.2, None)},
+        {"qs": (10, 100), "drop_top": (0.5, None), "drop_random": (0.1, None)},
+    ]
+    summary = ac.summarize_deletion(records, (10, 100), groups=["a", "b"], B=50)
+    evaluated, skipped = summary["per_q"]
+    assert evaluated["n"] == 2 and evaluated["mean_diff"] == pytest.approx(0.3)
+    assert skipped["n"] == 0 and skipped["mean_diff"] is None and skipped["ci95"] is None
+    assert skipped["reason"] == "no_evaluated_records"
+
+
+def test_summarize_randomization_orders_stages_and_reports_undefined() -> None:
+    rows = [
+        {"patient_key": "p1", "inference_id": "i1", "stage": "instance_encoder", "rho": 0.1, "reason": None},
+        {"patient_key": "p2", "inference_id": "i2", "stage": "instance_encoder", "rho": None, "reason": "constant_input"},
+        {"patient_key": "p1", "inference_id": "i1", "stage": "classifier", "rho": 0.9, "reason": None},
+        {"patient_key": "p2", "inference_id": "i2", "stage": "classifier", "rho": 0.8, "reason": None},
+    ]
+    summary = ac.summarize_randomization(rows)
+    assert [c["stage"] for c in summary["cascade"]] == ["classifier", "instance_encoder"]
+    last = summary["cascade"][1]
+    assert last["n"] == 2 and last["n_undefined"] == 1 and last["median_rho"] == pytest.approx(0.1)
+    assert summary["differs_heuristic"]["rule"] == "median_rho < 0.5"
+    assert summary["differs_heuristic"]["by_stage"] == {"classifier": False, "instance_encoder": True}
+    assert ac.CAVEAT == "attention is not explanation (Jain & Wallace 2019); association, not localisation"
+    with pytest.raises(ValueError):
+        ac.summarize_randomization([{"patient_key": "p", "inference_id": "i", "stage": "bogus", "rho": 0.0}])
+
+
+def test_attention_library_split_agnostic_no_lock_import() -> None:
+    code = (
+        "import inspect, sys\n"
+        "import wsi_ai.evaluation.attention_checks as ac\n"
+        "import wsi_ai.inference.attention_probes as probes\n"
+        "lock = 'test' + '_lock'\n"
+        "assert not [m for m in sys.modules if m.endswith(lock)], [m for m in sys.modules if m.endswith(lock)]\n"
+        "forbidden = {'split', 'label_csv', 'slide_ids'}\n"
+        "for mod in (ac, probes):\n"
+        "    for name, fn in inspect.getmembers(mod, inspect.isfunction):\n"
+        "        if fn.__module__ != mod.__name__:\n"
+        "            continue\n"
+        "        bad = forbidden & set(inspect.signature(fn).parameters)\n"
+        "        assert not bad, (mod.__name__, name, bad)\n"
+        "print('ok')\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = str(AI_ROOT) + (os.pathsep + existing if existing else "")
+    proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ok"
