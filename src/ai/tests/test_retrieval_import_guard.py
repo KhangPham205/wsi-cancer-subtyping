@@ -23,6 +23,7 @@ FOUNDATION_MODULES = [
     "wsi_ai.retrieval",
     "wsi_ai.retrieval.errors",
     "wsi_ai.retrieval.canonical",
+    "wsi_ai.retrieval.embedding",
     "wsi_ai.retrieval.index",
     "wsi_ai.retrieval.retriever",
 ]

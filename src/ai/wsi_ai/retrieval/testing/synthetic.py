@@ -38,6 +38,7 @@ __all__ = [
     "RetrievalSyntheticIndex",
     "ScriptedQueryEmbedder",
     "build_synthetic_index",
+    "make_index",
 ]
 
 #: Package-data directory of the retrieval synthetic corpus (D-43).
@@ -235,3 +236,70 @@ class ScriptedQueryEmbedder:
         if not rows:
             return np.zeros((0, self._dim), dtype="<f4")
         return np.ascontiguousarray(np.stack(rows).astype("<f4"), dtype="<f4")
+
+
+def make_index(
+    *,
+    chunks: Sequence[Any],
+    vectors: Any,
+    kg: Any = None,
+    spec: Any = None,
+    templates: Mapping[str, Any] | None = None,
+    index_id: str = "idx_0000000000000000",
+    vectors_id: str = "vec_0000000000000000",
+    kg_version: str = "kg_" + "0" * 64,
+    corpus_version: str = "2026.01.0",
+    store: Any = None,
+) -> Any:
+    """Build an in-memory unverified ``RagIndex`` for unit tests (D-21).
+
+    *chunks* are validated ``ChunkPayload`` objects, *vectors* the ``float32``
+    ``[n, dim]`` matrix with row ``i`` == ``chunks[i]``.  No open check runs:
+    the result is ``synthetic=True`` and ``verified=False``.  With *store*
+    None a ``QdrantMemoryStore`` is hydrated exactly like production (needs
+    ``qdrant_client``); pass any ``VectorStore`` to avoid it.  Production
+    modules never call this (import-guard pinned).
+    """
+    from wsi_ai.retrieval.index import RagIndex  # noqa: PLC0415 — test-only edge
+    from wsi_ai.retrieval.linking import AliasIndex  # noqa: PLC0415 — test-only edge
+    from wsi_ai.retrieval.vector_store import (  # noqa: PLC0415 — test-only edge
+        QdrantMemoryStore,
+    )
+
+    rows = list(chunks)
+    matrix = np.ascontiguousarray(np.asarray(vectors, dtype="<f4"), dtype="<f4")
+    if matrix.ndim != 2 or matrix.shape[0] != len(rows):
+        raise ValueError("vectors rows must match the chunk rows.")
+    by_chunk_id = {chunk.chunk_id: position for position, chunk in enumerate(rows)}
+    if len(by_chunk_id) != len(rows):
+        raise ValueError("chunk ids must be unique.")
+    target = store
+    if target is None:
+        target = QdrantMemoryStore(collection_name=index_id, dim=matrix.shape[1])
+        target.upsert_many(
+            [chunk.chunk_id for chunk in rows],
+            matrix,
+            [chunk.model_dump(mode="json") for chunk in rows],
+        )
+    matrix.flags.writeable = False
+    return RagIndex(
+        index_id=index_id,
+        vectors_id=vectors_id,
+        kg_version=kg_version,
+        corpus_version=corpus_version,
+        manifest=None,
+        embedder_spec=spec,
+        chunks=tuple(rows),
+        by_chunk_id=by_chunk_id,
+        vectors=matrix,
+        kg=kg,
+        alias_index=AliasIndex.build(kg) if kg is not None else None,
+        registry_snapshot=None,
+        live_registry=None,
+        templates=dict(templates) if templates is not None else {},
+        store=target,
+        synthetic=True,
+        hydrate_ms=0.0,
+        verified=False,
+        opened=None,
+    )

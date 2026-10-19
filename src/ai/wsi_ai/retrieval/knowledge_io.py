@@ -10,7 +10,8 @@ Two more groups live here for the same reason (12-05): the embedder
 constructors (``OllamaEmbedder``/``FakeHashEmbedder`` pull httpx, so they are
 imported lazily inside the functions and ``import wsi_ai.retrieval`` stays
 light) and the synthetic-build helpers (``index_build``/``fetch`` pull
-numpy/httpx, so likewise lazy; used only by ``wsi_ai.retrieval.testing``).
+numpy/httpx, so likewise lazy; used only by the synthetic testing support,
+never by production code).
 """
 
 from __future__ import annotations
@@ -168,7 +169,7 @@ def kg_relation_names() -> Any:
 
 # ------------------------------------------------------- synthetic-build helpers
 # Lazy Phase 11 imports (index_build/fetch pull numpy/httpx).  Used only by
-# ``wsi_ai.retrieval.testing.synthetic`` (D-43); production never imports it.
+# the synthetic testing support (D-43); production never imports it.
 
 
 def make_build_request(**fields: Any) -> Any:
