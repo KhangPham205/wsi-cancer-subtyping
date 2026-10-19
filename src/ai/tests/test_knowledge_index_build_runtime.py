@@ -386,3 +386,264 @@ def test_reembed_audit_uses_cpu_options(tmp_path: Path) -> None:
     assert all(body.get("options") == {"num_gpu": 0} for body in audit)
     assert manifest["audits"]["reembed"]["passed"] is True
     assert manifest["audits"]["reembed"].get("skipped_reason") is None
+
+
+# ------------------------------------------------------------------ Task 2: reuse (TDD RED)
+
+
+class _CountingFakeEmbedder:
+    """Placeholder to satisfy the type checker; real counting class defined below."""
+
+    pass
+
+
+from wsi_ai.knowledge.embedders import FakeHashEmbedder  # noqa: E402
+
+
+class _CountingEmbedder(FakeHashEmbedder):
+    def __init__(self, spec, environ) -> None:
+        super().__init__(spec, environ)
+        self.calls = 0
+
+    def embed_documents(self, texts, *, final_keep_alive=None):
+        self.calls += 1
+        return super().embed_documents(texts, final_keep_alive=final_keep_alive)
+
+
+def _fake_request_for(built, *, environ, embedder=None) -> BuildRequest:
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS, FakeHashEmbedder
+
+    settings = KnowledgeSettings.from_env(environ)
+    settings = dataclasses.replace(
+        settings,
+        knowledge_dir=built.knowledge_dir,
+        knowledge_data_dir=built.knowledge_data_dir,
+        indexes_dir=built.indexes_dir,
+    )
+    if embedder is None:
+        embedder = FakeHashEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    return BuildRequest(
+        settings=settings,
+        embedder=embedder,
+        device="cpu",
+        batch_size=1,
+        raw_dirs=(built.knowledge_data_dir / "raw",),
+        normalized_dir=built.knowledge_data_dir / "normalized",
+        indexes_dir=built.indexes_dir,
+        gpu_lease=False,
+        environ=environ,
+    )
+
+
+def _set_first_edge_qualifier(kg_path: Path, text: str) -> None:
+    import yaml
+
+    data = yaml.safe_load(kg_path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict) and isinstance(data.get("edges"), list)
+    target = next(e for e in data["edges"] if e.get("status") == "active")
+    target["qualifier"] = {"en": text}
+    with open(kg_path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(data, handle, sort_keys=False, allow_unicode=True)
+
+
+def _edit_first_citation(sources_path: Path, suffix: str) -> None:
+    import yaml
+
+    data = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict) and isinstance(data.get("sources"), list)
+    first = data["sources"][0]
+    assert isinstance(first.get("attribution"), dict)
+    first["attribution"]["citation"] = str(first["attribution"].get("citation", "")) + suffix
+    with open(sources_path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(data, handle, sort_keys=False, allow_unicode=True)
+
+
+def _manifest_of(indexes_dir: Path, index_id: str) -> dict:
+    return json.loads((indexes_dir / index_id / "index_manifest.json").read_bytes())
+
+
+def test_kg_only_change_reuses_vectors_zero_embed_calls(tmp_path: Path) -> None:
+    """SC-3: one KG qualifier change gives a new idx_, same vec_, 0 embed calls."""
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    built = build_synthetic_index(tmp_path / "kb")
+    first = built.build
+    assert first.status == "built"
+    kg_path = built.knowledge_dir / "kg" / "synthetic_kb.kg.yaml"
+    _set_first_edge_qualifier(kg_path, "typically observed in synthetic cases")
+    environ = _synthetic_environ()
+    counting = _CountingEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    second = build_index(_fake_request_for(built, environ=environ, embedder=counting))
+    assert second.status == "built"
+    assert second.index_id != first.index_id
+    assert second.vectors_id == first.vectors_id
+    assert counting.calls == 0
+    assert second.summary["embed_calls"] == 0
+    assert second.summary["vectors_reused_from"] == first.index_id
+    manifest = _manifest_of(built.indexes_dir, second.index_id)
+    assert manifest["runtime"]["vectors_reused_from"] == first.index_id
+    assert manifest["runtime"]["embed_calls"] == 0
+    assert manifest["vectors_id"] == first.vectors_id
+    first_vec = (built.indexes_dir / first.index_id / "vectors.npy").read_bytes()
+    second_vec = (built.indexes_dir / second.index_id / "vectors.npy").read_bytes()
+    assert first_vec == second_vec
+    # An unchanged rebuild now no-ops with the same (second) idx_.
+    counting2 = _CountingEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    third = build_index(_fake_request_for(built, environ=environ, embedder=counting2))
+    assert third.status == "already_built"
+    assert third.index_id == second.index_id
+    assert counting2.calls == 0
+
+
+def test_metadata_change_reuses_vectors(tmp_path: Path) -> None:
+    """A citation-only registry edit reuses vectors (synthetic has no credit_line)."""
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    built = build_synthetic_index(tmp_path / "kb")
+    first = built.build
+    _edit_first_citation(built.knowledge_dir / "sources.yaml", " (reused-vectors probe)")
+    environ = _synthetic_environ()
+    counting = _CountingEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    second = build_index(_fake_request_for(built, environ=environ, embedder=counting))
+    assert second.status == "built"
+    assert second.index_id != first.index_id
+    assert second.vectors_id == first.vectors_id
+    assert counting.calls == 0
+    assert second.summary["vectors_reused_from"] == first.index_id
+    assert second.summary["embed_calls"] == 0
+
+
+@pytest.mark.parametrize("tamper", ["vectors_sha", "chunk_list_sha"])
+def test_reused_vectors_verified_first(tmp_path: Path, tamper: str) -> None:
+    """A corrupt reuse candidate is not reused: fresh embed, and the build says why."""
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    built = build_synthetic_index(tmp_path / "kb")
+    first = built.build
+    kg_path = built.knowledge_dir / "kg" / "synthetic_kb.kg.yaml"
+    _set_first_edge_qualifier(kg_path, "reuse-verification probe qualifier")
+    candidate_dir = built.indexes_dir / first.index_id
+    if tamper == "vectors_sha":
+        target = candidate_dir / "vectors.npy"
+        with open(target, "r+b") as handle:
+            handle.seek(0, 2)
+            handle.write(b"\x00")
+    else:
+        manifest_path = candidate_dir / "index_manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["chunk_id_list_sha256"] = "0" * 64
+        manifest_path.write_bytes(
+            (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        )
+    environ = _synthetic_environ()
+    counting = _CountingEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    second = build_index(_fake_request_for(built, environ=environ, embedder=counting))
+    assert second.status == "built"
+    assert second.vectors_id == first.vectors_id
+    assert second.index_id != first.index_id
+    assert counting.calls >= 1
+    assert second.summary["embed_calls"] == 1
+    assert second.summary["vectors_reused_from"] is None
+    reason = str(second.summary.get("reuse_skipped_reason") or "")
+    assert ("vectors_sha" in reason or "chunk_id_list" in reason), reason
+
+
+def test_reembed_copied_with_skipped_reason(tmp_path: Path) -> None:
+    """Reused vectors copy the source re-embed result with the skipped reason."""
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    built = build_synthetic_index(tmp_path / "kb")
+    first = built.build
+    _set_first_edge_qualifier(kg_path := built.knowledge_dir / "kg" / "synthetic_kb.kg.yaml", "reembed-copy probe")
+    environ = _synthetic_environ()
+    second = build_index(_fake_request_for(built, environ=environ))
+    assert second.summary["vectors_reused_from"] == first.index_id
+    first_manifest = _manifest_of(built.indexes_dir, first.index_id)
+    second_manifest = _manifest_of(built.indexes_dir, second.index_id)
+    first_reembed = first_manifest["audits"]["reembed"]
+    second_reembed = second_manifest["audits"]["reembed"]
+    assert second_reembed.get("skipped_reason") == f"vectors_reused_from:{first.index_id}"
+    for key in ("n", "min_cosine", "passed", "sampled_chunk_ids", "mismatches"):
+        assert second_reembed.get(key) == first_reembed.get(key), key
+
+
+def test_reembed_flag_forces_audit(tmp_path: Path) -> None:
+    """--reembed on a reuse build re-runs the audit instead of copying."""
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    built = build_synthetic_index(tmp_path / "kb")
+    first = built.build
+    _set_first_edge_qualifier(built.knowledge_dir / "kg" / "synthetic_kb.kg.yaml", "reembed-forced probe")
+    environ = _synthetic_environ()
+    base = _fake_request_for(built, environ=environ)
+    forced = dataclasses.replace(base, reembed=True)
+    second = build_index(forced)
+    assert second.summary["vectors_reused_from"] == first.index_id
+    assert second.summary["embed_calls"] == 0
+    manifest = _manifest_of(built.indexes_dir, second.index_id)
+    reembed = manifest["audits"]["reembed"]
+    assert reembed.get("skipped_reason") is None
+    assert reembed["n"] > 0
+    assert reembed["passed"] is True
+
+
+def test_reuse_takes_no_lease_with_ollama(tmp_path: Path) -> None:
+    """A KG-only reuse with an Ollama embedder succeeds while the GPU is held."""
+    from wsi_ai.runtime.paths import gpu_lock_path
+    from wsi_ai.knowledge.testing.synthetic import prepare_synthetic_knowledge
+
+    environ = _synthetic_environ()
+    prepped, settings = _prepare_tree(tmp_path, environ)
+
+    def _ollama_request(settings, *, recorder_holder: dict):
+        recorder = _Recorder(lambda request: httpx.Response(500, json={}))
+
+        def responder(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/tags":
+                return httpx.Response(
+                    200,
+                    json={"models": [{"name": "bge-m3:567m", "model": "bge-m3:567m", "digest": BGE_DIGEST}]},
+                )
+            body = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200, json={"embeddings": [UNIT_VEC] * len(body.get("input", [])), "prompt_eval_count": 7}
+            )
+
+        recorder._handler = responder
+        recorder_holder["recorder"] = recorder
+        embedder = OllamaEmbedder(
+            EMBEDDER_SPECS[BGE_KEY],
+            host=LOOPBACK_HOST,
+            timeout_s=30.0,
+            options={"num_gpu": 0},
+            keep_alive="2m",
+            batch_size=1,
+            transport=httpx.MockTransport(recorder),
+        )
+        return BuildRequest(
+            settings=settings,
+            embedder=embedder,
+            device="cpu",
+            batch_size=1,
+            raw_dirs=(prepped.raw_root,),
+            normalized_dir=prepped.knowledge_data_dir / "normalized",
+            indexes_dir=prepped.knowledge_dir.parent / "indexes",
+            gpu_lease=True,
+            environ=environ,
+        )
+
+    holder_box: dict = {}
+    first_result = build_index(_ollama_request(settings, recorder_holder=holder_box))
+    assert first_result.status == "built"
+    _set_first_edge_qualifier(prepped.knowledge_dir / "kg" / "synthetic_kb.kg.yaml", "no-lease reuse probe")
+    blocker = GpuLease(gpu_lock_path(), holder_kind="cli", holder_id="blocker", purpose="blocker")
+    blocker.acquire()
+    try:
+        second_result = build_index(_ollama_request(settings, recorder_holder=holder_box))
+    finally:
+        blocker.release()
+    assert second_result.status == "built"
+    assert second_result.vectors_id == first_result.vectors_id
+    assert second_result.index_id != first_result.index_id
+    assert second_result.summary["vectors_reused_from"] == first_result.index_id
+    assert second_result.summary["embed_calls"] == 0

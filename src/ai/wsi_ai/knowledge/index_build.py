@@ -459,6 +459,65 @@ def _reuse_candidate(indexes_dir: Path, vectors_id: str) -> str | None:
     return None
 
 
+def _chunk_list_sha(chunks: Sequence[Any]) -> str:
+    """sha256 over the canonical JSON of the chunk-id list (D-37 step 6)."""
+    return sha256_hex(canonical_json_bytes([chunk.chunk_id for chunk in chunks]))
+
+
+def _scan_reuse_source(
+    indexes_dir: Path, vectors_id: str, chunk_list_sha: str
+) -> tuple[str | None, dict[str, Any] | None, str | None]:
+    """The verified reuse source for *vectors_id*, or the skip reason (D-37 step 6).
+
+    Every ``idx_*`` directory whose manifest names *vectors_id* is examined
+    newest-first (corrupt entries included, unlike :func:`list_indexes`): the
+    manifest's ``chunk_id_list_sha256`` must equal *chunk_list_sha* and the
+    ``vectors.npy`` bytes must hash to the manifest's ``files`` entry.
+    Returns ``(source_idx, source_manifest_dict, skipped_reason)``; a valid
+    source gives ``(idx, manifest, None)``, otherwise ``(None, None, reason)``
+    with ``reason`` naming the failed check, or ``None`` when no candidate
+    names *vectors_id* at all.
+    """
+    root = Path(indexes_dir)
+    try:
+        children = sorted(
+            (child for child in root.iterdir() if child.is_dir() and child.name.startswith("idx_")),
+            key=lambda child: child.name,
+            reverse=True,
+        )
+    except OSError:
+        return None, None, None
+    newest_reason: str | None = None
+    newest_manifest: dict[str, Any] | None = None
+    for child in children:
+        manifest_path = child / MANIFEST_FILE
+        try:
+            manifest = json.loads(manifest_path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(manifest, dict) or manifest.get("vectors_id") != vectors_id:
+            continue
+        if manifest.get("chunk_id_list_sha256") != chunk_list_sha:
+            newest_reason = "chunk_id_list_mismatch"
+            newest_manifest = manifest
+            continue
+        expected = (manifest.get("files") or {}).get("vectors.npy")
+        try:
+            actual = sha256_hex((child / VECTORS_FILE).read_bytes())
+        except OSError:
+            newest_reason = "vectors_sha_mismatch:unreadable"
+            newest_manifest = manifest
+            continue
+        if expected != actual:
+            newest_reason = "vectors_sha_mismatch"
+            newest_manifest = manifest
+            continue
+        return child.name, manifest, None
+    if newest_reason is not None:
+        return None, newest_manifest, newest_reason
+    return None, None, None
+
+
 def plan_build(req: BuildRequest) -> BuildPlan:
     """Dry-run steps 1-3 plus the reuse-candidate lookup; creates no file (D-37)."""
     prepared = _prepare(req, dry_run=True)
@@ -746,8 +805,24 @@ def build_index(req: BuildRequest) -> BuildResult:
     tmp = prepared.indexes_dir / f".tmp-{prepared.index_id}-{secrets.token_hex(4)}"
     tmp.mkdir(parents=True)
     published = False
+    reuse_from: str | None = None
+    reuse_manifest: dict[str, Any] | None = None
+    reuse_skipped_reason: str | None = None
     try:
-        vectors, embed_seconds, embed_calls = _embed_chunks(req, prepared)
+        current_chunk_sha = _chunk_list_sha(prepared.chunks)
+        candidate, candidate_manifest, skip_reason = _scan_reuse_source(
+            prepared.indexes_dir, prepared.vectors_id, current_chunk_sha
+        )
+        if candidate is not None and candidate_manifest is not None:
+            import numpy as _np
+
+            vectors = _np.load(prepared.indexes_dir / candidate / VECTORS_FILE, allow_pickle=False)
+            vectors = _np.ascontiguousarray(vectors, dtype="<f4")
+            embed_seconds, embed_calls = 0.0, 0
+            reuse_from, reuse_manifest = candidate, candidate_manifest
+        else:
+            reuse_skipped_reason = skip_reason
+            vectors, embed_seconds, embed_calls = _embed_chunks(req, prepared)
 
         compiled = compile_kg(
             prepared.kg,
@@ -788,6 +863,7 @@ def build_index(req: BuildRequest) -> BuildResult:
                 embed_seconds=embed_seconds,
                 embed_calls=embed_calls,
                 created_at=created_at,
+                vectors_reused_from=reuse_from,
             ),
         )
         _publish_checkpoint("files_written")
@@ -818,8 +894,24 @@ def build_index(req: BuildRequest) -> BuildResult:
             synthetic=bool(prepared.synthetic),
             embedder=_audit_embedder(req, prepared, environ),
             document_template=prepared.spec.document_template,
+            reembed_skipped_reason=(
+                f"vectors_reused_from:{reuse_from}"
+                if reuse_from is not None and not req.reembed
+                else None
+            ),
         )
         audit_results = run_audits(inputs) if req.reembed is not False else run_audits(inputs, reembed=False)
+        if reuse_from is not None and reuse_manifest is not None and not req.reembed:
+            source_reembed = (reuse_manifest.get("audits") or {}).get("reembed")
+            if isinstance(source_reembed, dict):
+                from wsi_ai.knowledge.audits import ReembedResult
+
+                copied_reembed = ReembedResult.model_validate(
+                    {**source_reembed, "skipped_reason": f"vectors_reused_from:{reuse_from}"}
+                )
+                audit_results = audit_results.model_copy(
+                    update={"reembed": copied_reembed}
+                )
         audit_mapping = audit_results.model_dump(mode="json")
         failed = failed_audits(audit_results)
         if failed:
@@ -858,6 +950,7 @@ def build_index(req: BuildRequest) -> BuildResult:
                 embed_seconds=embed_seconds,
                 embed_calls=embed_calls,
                 created_at=created_at,
+                vectors_reused_from=reuse_from,
             ),
         )
         _publish_checkpoint("completed_written")
@@ -896,8 +989,9 @@ def build_index(req: BuildRequest) -> BuildResult:
         "audits": {"passed": True, "failed": []},
         "warnings": list(compiled.warnings),
         "published_verified": True,
-        "vectors_reused_from": None,
+        "vectors_reused_from": reuse_from,
         "embed_calls": embed_calls,
+        "reuse_skipped_reason": reuse_skipped_reason,
     }
     return BuildResult(
         status="built",
