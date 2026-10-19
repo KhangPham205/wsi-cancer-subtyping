@@ -201,10 +201,12 @@ describe("hoverHit and formatHover", () => {
     expect(hoverHit(GRID, lookup, inCell(5), bad)).toBeNull();
   });
 
-  const tEn: TranslateFn = (key, vars) =>
-    Object.entries(vars ?? {}).reduce((acc, [k, v]) => acc.replace(`{${k}}`, String(v)), en[key]);
-  const tVi: TranslateFn = (key, vars) =>
-    Object.entries(vars ?? {}).reduce((acc, [k, v]) => acc.replace(`{${k}}`, String(v)), viMessages[key]);
+  const makeT =
+    (catalogue: Record<string, string>): TranslateFn =>
+    (key, vars) =>
+      Object.entries(vars ?? {}).reduce((acc, [k, v]) => acc.replace(`{${k}}`, String(v)), catalogue[key]);
+  const tEn = makeT(en);
+  const tVi = makeT(viMessages);
 
   it("formatHover uses significant digits", () => {
     const hit = { rank: 1, n: 1234, value: 0.00775, kind: "attention" as const };
