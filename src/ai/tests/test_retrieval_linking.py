@@ -265,3 +265,136 @@ def test_alias_keys_match_kg_compile_normaliser(synthetic_index: AliasIndex) -> 
                 assert synthetic_index.stripped[keys.stripped].node_id == node.id
     assert len(synthetic_index.exact) > 0
     assert len(synthetic_index.stripped) > 0
+# ---------------------------------------------------------------------------
+# Task 2: XR-14 triple-outcome collisions (D-12, R-48) plus absence guards
+
+COLLISION_FIXTURES = (
+    Path(__file__).resolve().parent / "fixtures" / "knowledge" / "alias_collisions"
+)
+COLLISION_CASES = (
+    ("per_language", "kg_alias_collision_per_language"),
+    ("cross_language", "kg_alias_collision_cross_language"),
+    ("stripped_key", "kg_alias_collision_stripped_key"),
+)
+VALID_REGISTRY = (
+    Path(__file__).resolve().parent / "fixtures" / "knowledge" / "registries" / "valid"
+)
+
+
+@pytest.fixture(scope="module")
+def collision_registry(tmp_path_factory: pytest.TempPathFactory):
+    import shutil
+
+    from wsi_ai.knowledge.registry import load_registry
+
+    root = tmp_path_factory.mktemp("registry") / "knowledge"
+    shutil.copytree(VALID_REGISTRY, root)
+    return load_registry(root)
+
+
+@pytest.fixture(scope="module")
+def built_index(tmp_path_factory: pytest.TempPathFactory):
+    from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+
+    return build_synthetic_index(tmp_path_factory.mktemp("kb"))
+
+
+@pytest.mark.parametrize("fixture_name,case_id", COLLISION_CASES)
+def test_alias_collision_same_outcome_compile_open_link(
+    fixture_name: str,
+    case_id: str,
+    collision_registry,
+    built_index,
+    tmp_path: Path,
+) -> None:
+    """XR-14: compile, open and linking fail identically on every fixture kind."""
+    from wsi_ai.knowledge.errors import (
+        IndexIncompatibleError as KnowledgeIndexIncompatibleError,
+    )
+    from wsi_ai.knowledge.kg import load_kg_file, validate_kg
+    from wsi_ai.knowledge.testing.index_corruptions import apply_index_corruption
+    from wsi_ai.retrieval.errors import (
+        IndexIncompatibleError as RetrievalIndexIncompatibleError,
+    )
+    from wsi_ai.retrieval.knowledge_io import open_verified_index
+
+    assert RetrievalIndexIncompatibleError is KnowledgeIndexIncompatibleError
+
+    path = COLLISION_FIXTURES / f"{fixture_name}.kg.yaml"
+    graph = load_kg_file(path)
+    assert {issue.code for issue in validate_kg(graph, collision_registry)} == {
+        "alias_collision"
+    }
+
+    # Open leg: through Phase 11's public opener, the exact check the 12-05
+    # wrapper will delegate to (the wrapper is still the 12-01 honest
+    # placeholder, so the seam carries this leg until 12-05).
+    setup = apply_index_corruption(
+        built_index, case_id, tmp_root=tmp_path, alias_fixture_dir=COLLISION_FIXTURES
+    )
+    with pytest.raises(RetrievalIndexIncompatibleError) as exc_info:
+        open_verified_index(
+            setup.indexes_dir,
+            setup.index_id,
+            knowledge_dir=setup.knowledge_dir,
+            environ=setup.environ,
+            embedder=setup.embedder,
+        )
+    assert type(exc_info.value) is KnowledgeIndexIncompatibleError
+    assert exc_info.value.reason == "alias_collision"
+    assert exc_info.value.error_code == "index_incompatible"
+
+    with pytest.raises(RetrievalIndexIncompatibleError) as link_exc:
+        AliasIndex.build(load_kg_file(path))
+    assert type(link_exc.value) is KnowledgeIndexIncompatibleError
+    assert link_exc.value.reason == "alias_collision"
+    assert link_exc.value.error_code == "index_incompatible"
+
+
+def test_phase11_build_rejects_alias_collisions(collision_registry) -> None:
+    """Consumer acceptance: Phase 11's compile entry refuses all three fixtures."""
+    from wsi_ai.knowledge.errors import KgValidationError
+    from wsi_ai.knowledge.kg import compile_kg, load_kg_file
+
+    for fixture_name, _ in COLLISION_CASES:
+        graph = load_kg_file(COLLISION_FIXTURES / f"{fixture_name}.kg.yaml")
+        with pytest.raises(KgValidationError) as exc_info:
+            compile_kg(graph, collision_registry, {}, [])
+        assert "alias_collision" in {issue.code for issue in exc_info.value.issues}
+
+
+def test_no_collision_tolerance_identifier() -> None:
+    """No tolerance flag may appear in production code: collisions always fail."""
+    root = Path(__file__).resolve().parents[1] / "wsi_ai"
+    offenders = [
+        str(path)
+        for path in sorted(root.rglob("*.py"))
+        if "__pycache__" not in path.parts
+        and "ambiguous_ok" in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
+
+
+def test_no_second_alias_implementation() -> None:
+    """No second tone table or alias-key implementation under wsi_ai.retrieval."""
+    import re
+
+    root = Path(__file__).resolve().parents[1] / "wsi_ai" / "retrieval"
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "TONE" in text:
+            offenders.append(f"{path.name}: tone-table identifier")
+        for name in (
+            "alias_key",
+            "alias_keys",
+            "stripped_alias_key",
+            "canonical_vi_tones",
+            "strip_vi_diacritics",
+            "syllable_count",
+        ):
+            if re.search(rf"^def {name}\b", text, flags=re.MULTILINE):
+                offenders.append(f"{path.name}: def {name}")
+    assert offenders == []
