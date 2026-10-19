@@ -49,12 +49,15 @@ def test_benchmark_json_files_have_no_internal_ids():
             raise AssertionError(f"{path.name}: {err}") from None
 
 
-#: Committed measurement files of Phases 7-8 carry their own documented schema instead of the spike envelope.
+#: Committed measurement files of Phases 7-8 and 10 carry their own documented schema instead of the spike envelope.
 #: The Phase 8 names are listed now so Phase 8 needs no further edit of this guard (C-03, XR-09).
 MEASUREMENT_SCHEMAS = {
     "bench-tcga-prepare/1.0",
     "phase8_multi_encoder_benchmark/1.0",
     "phase8-benchmark-ids/1.0",
+    # Phase 10 (10-26, D-53, D-54): registered before 10-30 writes the two JSON files.
+    "heatmap-overhead/1.0",
+    "heatmap-frame-time/1.0",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})
@@ -171,3 +174,16 @@ def test_benchmark_envelope_accepts_measurement_schemas():
     wrong_role["slide_role"] = "cmu1"
     with pytest.raises(AssertionError, match="PHASE8_BENCH_CMU1"):
         _check_benchmark("wrong_role.json", wrong_role)
+
+
+def test_phase10_heatmap_schemas_are_registered_and_scanned():
+    """10-26: the two Phase 10 measurement schemas pass the committed-JSON scan; an identifier in them still fails."""
+    overhead = next(name for name in MEASUREMENT_SCHEMAS if name.startswith("heatmap-overhead"))
+    frame_time = next(name for name in MEASUREMENT_SCHEMAS if name.startswith("heatmap-frame-time"))
+    clean = {"schema": overhead, "baseline_p95_ms": 11.4, "entries": {"cmu1": {"honesty_level": "REAL-VERIFIED"}}}
+    _check_benchmark("heatmap_overhead.json", clean)
+    _check_benchmark("heatmap_frame_time.json", {"schema": frame_time, "entries": {"dense": {"frame_main_p95_ms": 1.0}}})
+    leaking = {"schema": overhead, "entries": {"cmu1": {"note": "inf_0123456789abcdef"}}}
+    with pytest.raises(AssertionError) as err:
+        _check_benchmark("heatmap_overhead.json", leaking)
+    assert "inf_0123456789abcdef" not in str(err.value)
