@@ -342,7 +342,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
   identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused
   for synthetic or unavailable models, except in watermarked test mode.
-- [ ] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
+- [x] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
   `repair`; IDs and sha256 logged) and a per-request JSON schema whose cite enum is built from the
   actual evidence IDs. VI output from EN evidence uses the reviewed glossary `gloss_v1`.
 - [ ] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →
@@ -351,7 +351,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Safety governance (SAFE) — Phase 13
 
-- [ ] **SAFE-01** (I,S): A deterministic pre-LLM router works on EN, VI and diacritic-stripped VI.
+- [x] **SAFE-01** (I,S): A deterministic pre-LLM router works on EN, VI and diacritic-stripped VI.
   Categories and their handling:
   - `self_harm`, `dosage_prescription`, `prognosis_stage` and `out_of_scope` / `prompt_attack` get
     template answers without an LLM call;
@@ -359,7 +359,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - `treatment` uses the treatment framing.
 
   When categories conflict, the stricter one wins. `router_version` is logged.
-- [ ] **SAFE-02** (I,S): The question sanitiser applies NFC; strips control, zero-width and bidi
+- [x] **SAFE-02** (I,S): The question sanitiser applies NFC; strips control, zero-width and bidi
   characters; removes ChatML special-token literals; maps angle brackets; caps questions at 500
   characters; scrubs PII (email, phone, CCCD, TCGA barcodes); and sets injection flags. Untrusted
   content is delimited as JSON inside a single `<grounded_input>` block.
