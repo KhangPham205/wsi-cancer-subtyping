@@ -51,10 +51,15 @@ class _Model(BaseModel):
 
 
 class Sentence(_Model):
-    """One cited sentence (1–400 chars)."""
+    """One cited sentence (1–400 chars).
+
+    ``cites`` may be empty: an empty list parses and produces an
+    R-CITE-02 verdict (repair), matching the server-side schema (which
+    sets no ``minItems``) and keeping the empty-cite path reachable.
+    """
 
     text: str = Field(min_length=1, max_length=400)
-    cites: list[str] = Field(min_length=1)
+    cites: list[str] = Field(default_factory=list)
 
 
 class InsightOutput(_Model):
