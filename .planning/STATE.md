@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-02-PLAN.md
-last_updated: "2026-10-19T15:06:45.586Z"
+stopped_at: Completed 10-27-PLAN.md
+last_updated: "2026-10-19T15:15:08.153Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 2e533029de5593da7379a3df7487453fb843881d
+state_head: 8c884b9653fb35513262aafdce94a151ffa01915
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 182
-  completed_plans: 146
+  completed_plans: 147
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 27 of 32
+Plan: 28 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -212,6 +212,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P25 | 7 min | 3 tasks | 8 files |
 | Phase 10 P26 | 30 min | 2 tasks | 4 files |
 | Phase 10 P02 | 4min | 3 tasks | 10 files |
+| Phase 10 P27 | 6 min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -428,6 +429,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-25: legend stops are allow-listed to hex/rgb colours and image URLs are built in try/catch (unbuildable -> unavailable box); missing safety caption shows screening.texts_unavailable — T-10-25-02 mitigation; a caption must never be silently absent
 - [Phase 10]: 10-26: tile-latency benchmark samples idle and traffic tiles as interleaved halves of one region; re-run selection looks at 11.4 ms comparability only, never the ratio gate — Same-run ratio compares like with like and a re-run can never be used to shop for a passing ratio
 - [Phase 10]: 10-02: screening data hooks live in App via useScreeningTabData(selection) and ScreeningTab takes {selection, data, onShowInViewer, assistantSlot?}; Phases 14-16 mount via assistantSlot — Single polling loop and lifted selection; heatmap prop reaches viewer only when enabled, decoded, ready+shown, summary present and heatmap_caption non-empty
+- [Phase 10]: 10-27: formatBytes takes the UI language; formatNumber gained an additive grouping option so EN sizes stay byte-identical — Keeps '1024.0 KB' unchanged in EN while VI uses a decimal comma
 
 ### Pending Todos
 
@@ -489,9 +491,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-02-PLAN.md
+**Stopped at:** Completed 10-27-PLAN.md
 
-Last session: 2026-10-19T15:06:45.421Z
+Last session: 2026-10-19T15:15:07.983Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
