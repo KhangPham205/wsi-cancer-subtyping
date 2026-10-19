@@ -356,3 +356,156 @@ def test_detail_codes_diagnostic_only() -> None:
         with pytest.raises(type(left.value)) as right:
             _raise_for_check(CheckFailure(check, reason, "detail_b"))
         assert left.value.reason == right.value.reason == reason
+
+
+# --------------------------------------------------------------------------- Task 3
+
+_CASE_IDS = [
+    "missing_dir",
+    "bad_pattern",
+    "tmp_dir_name",
+    "status_verifying",
+    "dir_name_mismatch",
+    "identity_mismatch",
+    "schema_unsupported",
+    "textnorm_mismatch",
+    "file_sha_flip",
+    "chunk_row_tamper",
+    "vector_bad_norm",
+    "kg_evidence_chunk_missing",
+    "kg_alias_collision_per_language",
+    "kg_alias_collision_cross_language",
+    "kg_alias_collision_stripped_key",
+    "sources_version_mismatch",
+    "synthetic_without_switch",
+    "evalfixture_without_switch",
+    "registry_missing",
+    "embedder_spec_mismatch",
+    "embedder_digest_mismatch",
+    "embedder_model_absent",
+    "embedder_unreachable",
+]
+
+#: D-39 check number per corruption row (test-side mapping; every check needs a row).
+_CASE_CHECKS = {
+    "missing_dir": 1,
+    "bad_pattern": 1,
+    "tmp_dir_name": 1,
+    "status_verifying": 2,
+    "dir_name_mismatch": 2,
+    "identity_mismatch": 3,
+    "schema_unsupported": 4,
+    "textnorm_mismatch": 4,
+    "file_sha_flip": 5,
+    "chunk_row_tamper": 6,
+    "vector_bad_norm": 7,
+    "kg_evidence_chunk_missing": 8,
+    "kg_alias_collision_per_language": 8,
+    "kg_alias_collision_cross_language": 8,
+    "kg_alias_collision_stripped_key": 8,
+    "sources_version_mismatch": 9,
+    "synthetic_without_switch": 10,
+    "evalfixture_without_switch": 10,
+    "registry_missing": 11,
+    "embedder_spec_mismatch": 12,
+    "embedder_digest_mismatch": 12,
+    "embedder_model_absent": 12,
+    "embedder_unreachable": 12,
+}
+
+_REASON_TO_CLASS = {
+    "index_missing": IndexUnavailableError,
+    "index_corrupt": IndexUnavailableError,
+    "registry_missing": IndexUnavailableError,
+    "schema_unsupported": None,
+    "alias_collision": None,
+    "synthetic_refused": None,
+    "embedder_mismatch": None,
+    "embedder_missing": None,
+    "unreachable": None,
+}
+
+
+def _reason_class(reason: str):
+    from wsi_ai.knowledge.errors import EmbedderUnavailableError, IndexIncompatibleError
+
+    mapping = dict(_REASON_TO_CLASS)
+    mapping.update(
+        {
+            "schema_unsupported": IndexIncompatibleError,
+            "alias_collision": IndexIncompatibleError,
+            "synthetic_refused": IndexIncompatibleError,
+            "embedder_mismatch": IndexIncompatibleError,
+            "embedder_missing": IndexIncompatibleError,
+            "unreachable": EmbedderUnavailableError,
+        }
+    )
+    return mapping[reason]
+
+
+ALIAS_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "knowledge" / "alias_collisions"
+
+
+@pytest.mark.parametrize("via", ["open", "verify"])
+@pytest.mark.parametrize("case_id", _CASE_IDS)
+def test_failure_matrix(built, tmp_path: Path, case_id: str, via: str) -> None:
+    """XR-10: every row gives the same class, reason and code on both entry points."""
+    from wsi_ai.knowledge.index_store import verify_index
+    from wsi_ai.knowledge.testing.index_corruptions import (
+        INDEX_CORRUPTION_CASES,
+        apply_index_corruption,
+    )
+
+    by_id = {case.case_id: case for case in INDEX_CORRUPTION_CASES}
+    case = by_id[case_id]
+    setup = apply_index_corruption(
+        built, case_id, tmp_root=tmp_path, alias_fixture_dir=ALIAS_FIXTURES
+    )
+    if via == "open":
+        with pytest.raises(case.expected_error) as exc_info:
+            open_verified_index(
+                setup.indexes_dir,
+                setup.index_id,
+                knowledge_dir=setup.knowledge_dir,
+                environ=setup.environ,
+                embedder=setup.embedder,
+            )
+        assert type(exc_info.value) is case.expected_error
+        assert exc_info.value.reason == case.expected_reason
+        assert exc_info.value.error_code == case.expected_error.error_code
+    else:
+        report = verify_index(
+            setup.indexes_dir / setup.index_id,
+            knowledge_dir=setup.knowledge_dir,
+            environ=setup.environ,
+            reembed_embedder=setup.embedder,
+        )
+        assert report.ok is False
+        first = report.errors[0]
+        assert _reason_class(first.reason) is case.expected_error
+        assert first.reason == case.expected_reason
+
+
+def test_every_corruption_case_exercised() -> None:
+    """Every D-39 check (1-12) has at least one matrix row (XR-10)."""
+    from wsi_ai.knowledge.testing.index_corruptions import INDEX_CORRUPTION_CASES
+
+    assert [case.case_id for case in INDEX_CORRUPTION_CASES] == _CASE_IDS
+    covered = {_CASE_CHECKS[case.case_id] for case in INDEX_CORRUPTION_CASES}
+    assert covered == set(range(1, 13))
+
+
+def test_corruption_refuses_production_dir(built, tmp_path: Path) -> None:
+    """The matrix never mutates the production indexes dir."""
+    import dataclasses
+
+    from wsi_ai.knowledge.errors import ConfigError
+    from wsi_ai.knowledge.testing.index_corruptions import apply_index_corruption
+    from wsi_ai.runtime import paths as paths_mod
+
+    production = dataclasses.replace(
+        built, indexes_dir=paths_mod.rag_indexes_dir(), index_id=built.index_id
+    )
+    with pytest.raises(ConfigError):
+        apply_index_corruption(production, "file_sha_flip", tmp_root=tmp_path)
+    assert list(tmp_path.iterdir()) == []
