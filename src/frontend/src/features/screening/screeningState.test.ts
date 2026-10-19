@@ -238,3 +238,215 @@ describe("deriveScreeningState tracer", () => {
     });
   });
 });
+
+// ---- one case per D-36 row ---------------------------------------------------------------------
+
+describe("deriveScreeningState rows", () => {
+  it("no_slide: no slide selected", () => {
+    const view = derive({ selection: selection({ slideId: null, status: null, extraction: null, model: null, result: null }), screening: null });
+    expect(view.state).toBe("no_slide");
+    expect(view.reasonKey).toBe("screening.select_slide");
+    expect(view.heatmap).toBe("hidden");
+  });
+
+  it("loading: safety texts pending", () => {
+    const view = derive({ texts: null, screening: null });
+    expect(view.state).toBe("loading");
+    expect(view.reasonKey).toBe("screening.loading");
+  });
+
+  it("loading: analysis status not loaded yet", () => {
+    const view = derive({ selection: selection({ status: null, extraction: null, model: null, result: null }), screening: null });
+    expect(view.state).toBe("loading");
+  });
+
+  it("loading: a result exists but its screening response is still pending", () => {
+    expect(derive({ screening: null }).state).toBe("loading");
+  });
+
+  it("loading: a screening response that belongs to another inference is not shown", () => {
+    const view = derive({ screening: screeningResponse({ inference_id: "inf_ffffffffffffffff" }) });
+    expect(view.state).toBe("loading");
+    expect(view.synthetic).toBe(false);
+  });
+
+  it("load_error: the analysis status failed to load", () => {
+    const view = derive({ selection: selection({ status: null, loadError: "Request failed (500)" }), screening: null });
+    expect(view.state).toBe("load_error");
+    expect(view.reasonKey).toBe("screening.load_error");
+  });
+
+  it("no_patch_data: no ready extraction, none stale, no models (wins over no_model as on backend A)", () => {
+    const view = derive({
+      selection: selection({ status: status({ patch_extractions: [], models: [], inference_results: [] }), extraction: null, model: null, result: null }),
+      screening: null,
+    });
+    expect(view.state).toBe("no_patch_data");
+    expect(view.reasonKey).toBe("screening.no_patch_data");
+  });
+
+  it("stale: stale extraction only", () => {
+    const view = derive({
+      selection: selection({ status: status({ patch_extractions: [staleExtraction] }), extraction: staleExtraction }),
+      screening: null,
+    });
+    expect(view.state).toBe("stale");
+    expect(view.reasonKey).toBe("screening.stale");
+    expect(view.heatmap).toBe("hidden");
+  });
+
+  it("stale: 409 stale_inference from the attention summary", () => {
+    const view = derive({ summaryError: stale409 });
+    expect(view.state).toBe("stale");
+    expect(view.heatmap).toBe("hidden");
+    expect(view.synthetic).toBe(false);
+  });
+
+  it("a stale extraction next to a ready one does not make the slide stale", () => {
+    const view = derive({ selection: selection({ status: status({ patch_extractions: [staleExtraction, readyExtraction] }) }) });
+    expect(view.state).toBe("ready");
+  });
+
+  it("no_model: no available model", () => {
+    const view = derive({ selection: selection({ model: null, result: null }), screening: null });
+    expect(view.state).toBe("no_model");
+    expect(view.reasonKey).toBe("screening.no_model");
+    expect(view.cardStatus).toBe("missing");
+  });
+
+  it("inference_running: queued job shows the step label", () => {
+    const view = derive({
+      selection: selection({ result: null, activeInferenceJob: job({ status: "queued", stage: "queued", progress_done: 0, progress_total: 0 }) }),
+      screening: null,
+    });
+    expect(view.state).toBe("inference_running");
+    expect(view.reasonKey).toBe("screening.inference_queued");
+    expect(view.step).toBe("queued");
+  });
+
+  it("inference_running: running job shows stage and progress", () => {
+    const view = derive({ selection: selection({ result: null, activeInferenceJob: job() }), screening: null });
+    expect(view.state).toBe("inference_running");
+    expect(view.reasonKey).toBe("screening.inference_running");
+    expect(view.step).toBe("attention 10/40");
+    expect(view.heatmap).toBe("hidden");
+  });
+
+  it("no_inference: model and extraction but no result", () => {
+    const view = derive({ selection: selection({ result: null }), screening: null });
+    expect(view.state).toBe("no_inference");
+    expect(view.reasonKey).toBe("screening.no_inference");
+    expect(view.extractFirst).toBe(false);
+  });
+
+  it("no_inference: extract features first when no feature cache exists", () => {
+    const view = derive({ selection: selection({ result: null, featureCacheReady: false }), screening: null });
+    expect(view.state).toBe("no_inference");
+    expect(view.extractFirst).toBe(true);
+  });
+
+  it("screening_error: any failure other than a stale 409", () => {
+    const view = derive({ screening: null, screeningError: new ApiError("boom", "internal_error", 500) });
+    expect(view.state).toBe("screening_error");
+    expect(view.reasonKey).toBe("screening.error");
+    expect(view.heatmap).toBe("hidden");
+    expect(view.synthetic).toBe(false);
+  });
+
+  it("screening_error: a 409 with another code is not stale", () => {
+    const view = derive({ screening: null, screeningError: new ApiError("x", "model_card_invalid", 409) });
+    expect(view.state).toBe("screening_error");
+  });
+
+  it("ready real, not evaluated: card ok, not synthetic, heatmap shown", () => {
+    const view = derive({
+      screening: screeningResponse({ synthetic: false, honesty_level: "TRAINED-ON-REAL" }),
+      card: { ...card, metrics: { cv: null, held_out_test: { status: "not_yet_evaluated", text: "not yet evaluated", test_access_count: 0 } } } as ModelCardView,
+    });
+    expect(view).toMatchObject({ state: "ready", synthetic: false, heatmap: "shown", cardStatus: "ok", reasonKey: null });
+  });
+
+  it("ready real, evaluated: the card status passes through as ok", () => {
+    const view = derive({
+      screening: screeningResponse({ synthetic: false, honesty_level: "TRAINED-ON-REAL" }),
+      card: { ...card, metrics: { cv: null, held_out_test: { status: "evaluated", text: "evaluated", test_access_count: 1 } } } as ModelCardView,
+    });
+    expect(view).toMatchObject({ state: "ready", synthetic: false, heatmap: "shown", cardStatus: "ok" });
+  });
+
+  it("ready while the model card is still loading", () => {
+    const view = derive({ card: null });
+    expect(view.state).toBe("ready");
+    expect(view.cardStatus).toBe("loading");
+  });
+
+  it("card missing: card 404", () => {
+    const view = derive({ card: null, cardError: new ApiError("none", "model_card_not_found", 404) });
+    expect(view.state).toBe("ready");
+    expect(view.cardStatus).toBe("missing");
+  });
+
+  it("card invalid: card 409", () => {
+    const view = derive({ card: null, cardError: new ApiError("bad", "model_card_invalid", 409) });
+    expect(view.state).toBe("ready");
+    expect(view.cardStatus).toBe("invalid");
+  });
+
+  it("heatmap unavailable: summary 409 heatmap_unavailable keeps ready and carries the reason", () => {
+    const view = derive({ summaryError: new ApiError("attention_missing", "heatmap_unavailable", 409) });
+    expect(view.state).toBe("ready");
+    expect(view.heatmap).toBe("unavailable");
+    expect(view.heatmapReason).toBe("attention_missing");
+  });
+
+  it("heatmap unavailable: the screening payload reports no heatmap", () => {
+    const view = derive({ screening: screeningResponse({ heatmap: { available: false, reason: "manifest_missing" } }) });
+    expect(view.state).toBe("ready");
+    expect(view.heatmap).toBe("unavailable");
+    expect(view.heatmapReason).toBe("manifest_missing");
+  });
+
+  it("heatmap unavailable: another summary failure never shows the heatmap", () => {
+    const view = derive({ summaryError: new ApiError("boom", "internal_error", 500) });
+    expect(view.state).toBe("ready");
+    expect(view.heatmap).toBe("unavailable");
+  });
+
+  it("texts_unavailable: safety texts failed, output hidden even with a fresh result", () => {
+    const view = derive({ texts: null, textsError: new Error("texts failed") });
+    expect(view.state).toBe("texts_unavailable");
+    expect(view.reasonKey).toBe("screening.texts_unavailable");
+    expect(view.heatmap).toBe("hidden");
+    expect(view.synthetic).toBe(false);
+  });
+
+  it("texts_unavailable outranks no_slide", () => {
+    const view = derive({ selection: selection({ slideId: null }), texts: null, textsError: new Error("texts failed") });
+    expect(view.state).toBe("texts_unavailable");
+  });
+});
+
+describe("deriveScreeningState honesty invariant (P6)", () => {
+  const nonReady: Array<[string, Partial<ScreeningStateInput>]> = [
+    ["texts_unavailable", { texts: null, textsError: new Error("x") }],
+    ["no_slide", { selection: selection({ slideId: null }) }],
+    ["loading", { texts: null }],
+    ["load_error", { selection: selection({ loadError: "x" }) }],
+    ["stale", { screeningError: stale409, screening: null }],
+    ["no_patch_data", { selection: selection({ status: status({ patch_extractions: [] }) }) }],
+    ["no_model", { selection: selection({ model: null }) }],
+    ["inference_running", { selection: selection({ activeInferenceJob: job() }) }],
+    ["no_inference", { selection: selection({ result: null }), screening: null }],
+    ["screening_error", { screeningError: new ApiError("x", "internal_error", 500), screening: null }],
+  ];
+
+  for (const [name, overrides] of nonReady) {
+    it(`${name} hides the heatmap and is never synthetic, even with a synthetic screening in hand`, () => {
+      const view = deriveScreeningState(input({ screening: screeningResponse({ synthetic: true }), ...overrides }));
+      expect(view.state).toBe(name);
+      expect(view.heatmap).not.toBe("shown");
+      expect(view.synthetic).toBe(false);
+      expect(view.reasonKey).not.toBeNull();
+    });
+  }
+});
