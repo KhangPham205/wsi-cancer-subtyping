@@ -522,7 +522,7 @@ quality numbers wait for Phase 17)
 
   4. `knowledge/eval/` holds gold set v1 (EN + VI parallel, nuggets with spans, dev/test by group)
      and its `PROTOCOL.md`.
-**Plans**: 6/12 plans executed in 8 waves
+**Plans**: 7/12 plans executed in 8 waves
 
 Plans:
 
@@ -543,7 +543,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*:
 
-- [ ] 12-06-PLAN.md — KG expansion + weighted RRF + 10 provenance checks + dedup/facet-first budget (RET-03)
+- [x] 12-06-PLAN.md — KG expansion + weighted RRF + 10 provenance checks + dedup/facet-first budget (RET-03)
 
 **Wave 5** *(blocked on Wave 4 completion)*:
 
@@ -771,7 +771,7 @@ Plans:
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 27/32 | In Progress | - |
-| 12. GraphRAG retrieval | v1.0 | 6/12 | In Progress | - |
+| 12. GraphRAG retrieval | v1.0 | 7/12 | In Progress | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
