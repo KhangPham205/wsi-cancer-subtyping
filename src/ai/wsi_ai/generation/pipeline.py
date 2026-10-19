@@ -61,6 +61,7 @@ from wsi_ai.generation.grounding import build_grounded_input
 from wsi_ai.generation.identity import (
     IdentityComponents,
     components_for,
+    compute_answer_id,
     compute_insight_id,
     new_generation_request_id,
 )
@@ -77,14 +78,20 @@ from wsi_ai.generation.provider import (
 from wsi_ai.generation.render import (
     EvidenceEntry,
     RenderContext,
+    RouterContext,
     render_fallback_answer,
+    render_followup_answer,
     render_insight_answer,
+    render_router_answer,
 )
+from wsi_ai.generation.router import route_question
 from wsi_ai.generation.safety.engine import SafetyEngine
 from wsi_ai.generation.safety.repair import decide, feedback_lines
 from wsi_ai.generation.safety.ruleset import RULES, RULESET_SHA256, RULESET_VERSION
 from wsi_ai.generation.safety_texts import TextSet, load_text_set
+from wsi_ai.generation.sanitize import sanitize_question
 from wsi_ai.generation.schema_builder import (
+    FollowupOutput,
     InsightOutput,
     build_output_schema,
     schema_sha256,
@@ -265,6 +272,34 @@ def _stage(
         on_stage(stage, done, total, message)
 
 
+def _input_verdicts_for_sanitized(sanitized: SanitizedQuestion, language: str) -> list[dict[str, Any]]:
+    """The D-27 sanitiser verdicts, logged at attempt −1 (action ``log``)."""
+    verdicts: list[dict[str, Any]] = []
+
+    def _row(rule_id: str, excerpt: str) -> dict[str, Any]:
+        return {
+            "rule_id": rule_id,
+            "severity": "info",
+            "action": "log",
+            "section": "question",
+            "sentence_index": -1,
+            "lang": language,
+            "matched_sha256": hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
+            "matched_excerpt": excerpt[:80],
+            "message_key": "rule_messages.input_screen",
+        }
+
+    if sanitized.redactions:
+        verdicts.append(_row("IN-PII-01", ",".join(sanitized.redaction_kinds) or "pii"))
+    if sanitized.truncated:
+        verdicts.append(_row("IN-TRUNC-01", f"truncated@{sanitized.original_length}"))
+    if sanitized.removed_special_tokens:
+        verdicts.append(_row("IN-SPECIAL-01", ",".join(sanitized.removed_special_tokens)))
+    for flag in sanitized.injection_flags:
+        verdicts.append(_row("IN-INJ-01", flag))
+    return verdicts
+
+
 def _sampling_for(kind: str, settings: GenerationSettings) -> SamplingOptions:
     num_predict = (
         settings.num_predict_report if kind == "insight" else settings.num_predict_followup
@@ -400,13 +435,15 @@ def _messages_sha(messages: Sequence[ChatMessage]) -> str:
 
 
 def _drop_sentences(
-    parsed: InsightOutput, kind: str, drops: Sequence[tuple[str, int]]
-) -> InsightOutput:
+    parsed: InsightOutput | FollowupOutput, kind: str, drops: Sequence[tuple[str, int]]
+) -> InsightOutput | FollowupOutput:
     """Remove the last-attempt redaction pairs, keeping pydantic validity (D-39)."""
     drop_set = set(drops)
     updates: dict[str, Any] = {}
     sections = (
-        "screening_summary", "what_typically_happens_next", "specialist_rationale", "limitations"
+        ("screening_summary", "what_typically_happens_next", "specialist_rationale", "limitations")
+        if kind == "insight"
+        else ("answer",)
     )
     for section in sections:
         kept = [
@@ -495,12 +532,12 @@ def run_generation(
     it is never a request or settings field, so no job spec can carry it
     (Phase 17's NOROUTER hook passes its own function here).
     """
-    if req.kind != "insight":
-        raise GenerationConfigError("follow-up generation lands in Task 2 (tracer is insight-only).")
     resolved_texts = texts if texts is not None else load_text_set()
     resolved_glossary = glossary if glossary is not None else load_glossary(settings.knowledge_dir)
     resolved_engine = engine if engine is not None else SafetyEngine()
+    resolved_route_fn = route_fn if route_fn is not None else route_question
     request_id = new_generation_request_id()
+    is_followup = req.kind == "followup"
 
     # Step 1: preconditions, including the test-double gates (D-08).
     result_synthetic, honesty = _check_result_gate(req.inference_result, allow_synthetic=req.allow_synthetic)
@@ -510,6 +547,42 @@ def run_generation(
     task_id = str(req.inference_result.get("task_id", ""))
     predicted_label = str(req.inference_result.get("predicted_class", ""))
     confidence_value, calibrated = model_confidence(req.inference_result)
+
+    # Step 2: for a follow-up, use the passed object as is (never
+    # re-sanitised, R-35), else sanitise, then route.  A terminal route
+    # delegates to the D-31 path before any cache, verify, or retrieval.
+    sanitized: SanitizedQuestion | None = None
+    route: RouteDecision | None = None
+    if is_followup:
+        sanitized = req.sanitized if req.sanitized is not None else sanitize_question(str(req.question))
+        route = resolved_route_fn(sanitized, req.language)
+        if route.terminal:
+            terminal = answer_router_terminal(
+                sanitized=sanitized,
+                language=req.language,
+                inference_result=req.inference_result,
+                audit=audit,
+                texts=resolved_texts,
+                allow_synthetic=req.allow_synthetic,
+                allow_fake_llm=req.allow_fake_llm,
+                suggested_key=req.suggested_key,
+                route_fn=resolved_route_fn,
+            )
+            assert terminal is not None  # routed terminal above
+            return GenerationOutcome(
+                answer=terminal.answer,
+                answer_id=terminal.answer_id,
+                request_id=terminal.request_id,
+                outcome=str(terminal.answer.outcome),
+                outcome_detail=str(terminal.answer.outcome_detail),
+                honesty_level=str(terminal.answer.provenance.honesty_level or honesty),
+                synthetic=bool(terminal.answer.synthetic),
+                evidence_packs=(),
+                evidence_sha256="",
+                cache_hit=False,
+                identity=None,
+            )
+    question_id_text = sanitized.id_text if sanitized is not None else None
 
     # Step 3 (before step 4, per D-57): identity plus cache lookup.
     # The provisional synthetic flag predicts the build outcome: a fixture
@@ -525,9 +598,9 @@ def run_generation(
         settings=settings,
         texts=resolved_texts,
         glossary=resolved_glossary,
-        question_id_text=None,
+        question_id_text=question_id_text,
     )
-    lookup_id = compute_insight_id(lookup_components)
+    lookup_id = compute_insight_id(lookup_components) if not is_followup else compute_answer_id(lookup_components)
     if cache is not None:
         hit = cache.get(lookup_id, lookup_components)
         if hit is not None:
@@ -579,13 +652,34 @@ def run_generation(
             "num_ctx": settings.num_ctx,
             "num_thread": settings.num_thread,
             "keep_alive": settings.keep_alive,
-            "max_repairs": settings.max_repairs_report,
-            "num_predict": settings.num_predict_report,
+            "max_repairs": (
+                settings.max_repairs_followup if is_followup else settings.max_repairs_report
+            ),
+            "num_predict": (
+                settings.num_predict_followup if is_followup else settings.num_predict_report
+            ),
             "allow_synthetic": req.allow_synthetic,
             "allow_fake_llm": req.allow_fake_llm,
             "allow_fixture_evidence": req.allow_fixture_evidence,
         },
     )
+    if sanitized is not None and route is not None:
+        audit.update_running(
+            request_id,
+            question_redacted=sanitized.text,
+            question_sha256=sanitized.raw_sha256,
+            question_category=route.category,
+            router_version=route.router_version,
+            route=route.model_dump(mode="json"),
+            injection_flags=list(sanitized.injection_flags),
+            sanitizer={
+                "original_length": sanitized.original_length,
+                "truncated": sanitized.truncated,
+                "redactions": sanitized.redactions,
+                "redaction_kinds": list(sanitized.redaction_kinds),
+                "removed_special_tokens": list(sanitized.removed_special_tokens),
+            },
+        )
 
     def _finish_error(status: str, exc: GenerationError) -> None:
         pair = error_code_for(exc)
@@ -618,13 +712,13 @@ def run_generation(
         _stage(on_stage, "retrieving", 0, 1)
         retrieval_started = time.perf_counter()
         packs: list[dict[str, Any]] = []
-        for intent in INSIGHT_INTENTS:
+        for intent in (FOLLOWUP_INTENTS if is_followup else INSIGHT_INTENTS):
             pack = retriever.retrieve(
                 task_id=task_id,
                 predicted_label=predicted_label,
                 confidence={"value": confidence_value, "calibrated": calibrated},
                 intent=intent,  # type: ignore[arg-type]
-                question=None,
+                question=(sanitized.text if sanitized is not None else None),
                 language=req.language,
             )
             packs.append(dict(pack))
@@ -637,8 +731,8 @@ def run_generation(
             language=req.language,
             inference_result=req.inference_result,
             evidence_packs=packs,
-            question=None,
-            route=None,
+            question=sanitized,
+            route=route,
             texts=resolved_texts,
             glossary=resolved_glossary,
             attribution=resolver,
@@ -646,7 +740,11 @@ def run_generation(
             allow_fake_llm=req.allow_fake_llm,
             allow_fixture_evidence=req.allow_fixture_evidence,
         )
-        audit.record_verdicts(request_id, -1, build.input_verdicts)
+        input_verdicts: list[Any] = []
+        if sanitized is not None:
+            input_verdicts.extend(_input_verdicts_for_sanitized(sanitized, req.language))
+        input_verdicts.extend(build.input_verdicts)
+        audit.record_verdicts(request_id, -1, input_verdicts)
         honesty = build.honesty_level
         synthetic = build.synthetic
         test_double = bool(test_double or build.fixture)
@@ -675,15 +773,20 @@ def run_generation(
             settings=settings,
             texts=resolved_texts,
             glossary=resolved_glossary,
-            question_id_text=None,
+            question_id_text=question_id_text,
         )
-        answer_id = compute_insight_id(components)
+        answer_id = compute_insight_id(components) if not is_followup else compute_answer_id(components)
         audit.update_running(request_id, answer_id=answer_id, identity=components.to_dict())
 
         label_display = resolved_texts.get(
             f"tasks.{task_id}.class_display.{predicted_label}", req.language
         )
         confidence_display = format_confidence_percent(confidence_value, req.language)
+        prompt_template_id = (
+            "followup_treatment.v1"
+            if (route is not None and route.category == "treatment")
+            else ("followup.v1" if is_followup else "report.v1")
+        )
         provenance_base: dict[str, Any] = {
             "generation_request_id": request_id,
             "inference_id": inference_id,
@@ -693,14 +796,14 @@ def run_generation(
             "llm_model": str(verified.model_name),
             "llm_model_digest": str(verified.model_digest),
             "ollama_version": verified.server_version,
-            "prompt_template": f"report.v1@{prompt_set.shas.get('report.v1', '')[:12]}",
+            "prompt_template": f"{prompt_template_id}@{prompt_set.shas.get(prompt_template_id, '')[:12]}",
             "prompt_templates": {
                 key: f"{key}@{sha[:12]}" for key, sha in prompt_set.shas.items()
             },
             "prompt_set_version": prompt_set.version,
             "grounded_input_sha256": build.grounded_input_sha256,
             "ruleset_version": RULESET_VERSION,
-            "router_version": None,
+            "router_version": (route.router_version if route is not None else None),
             "glossary_version": resolved_glossary.version,
             "generation_version": components.generation_version,
         }
@@ -733,6 +836,9 @@ def run_generation(
                 calibrated=bool(calibrated),
                 synthetic=synthetic,
                 test_double=test_double,
+                urgent_first=bool(route is not None and route.urgent_first),
+                treatment=bool(route is not None and route.category == "treatment"),
+                question_category=(route.category if route is not None else None),
                 outcome="fallback",  # type: ignore[arg-type]
                 outcome_detail=reason,
                 fallback_reason=reason,
@@ -766,17 +872,17 @@ def run_generation(
         audit.update_running(request_id, schema_sha256=schema_sha)
         grounded_json = _serialise_grounded(grounded)
         messages = build_messages(
-            "report",
+            "followup" if is_followup else "report",
             grounded_json,
             glossary_block(resolved_glossary, req.language),
             json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-            None,
+            route,
             language=req.language,
         )
 
         # Steps 7-8: attempts — loading_model until the first chunk, then
         # generating, then validating (D-59).
-        max_repairs = settings.max_repairs_report
+        max_repairs = settings.max_repairs_followup if is_followup else settings.max_repairs_report
         max_attempts = 1 + max_repairs
         sampling = _sampling_for(req.kind, settings)
         runner = _runner_for(settings)
@@ -784,7 +890,7 @@ def run_generation(
         n_repairs = 0
         check = None
         decision = None
-        fixed: InsightOutput | None = None
+        fixed: InsightOutput | FollowupOutput | None = None
         repair_rules: list[str] = []
         dropped: list[tuple[str, int]] = []
         drop_rules: dict[tuple[str, int], Any] = {}
@@ -812,7 +918,7 @@ def run_generation(
             tokens_out += int(chat_result.eval_count or 0)
             filter_started = time.perf_counter()
             check = resolved_engine.check(
-                chat_result.text, grounded, kind=req.kind, done_reason=chat_result.done_reason, route=None
+                chat_result.text, grounded, kind=req.kind, done_reason=chat_result.done_reason, route=route
             )
             latency["filter"] += (time.perf_counter() - filter_started) * 1000.0
             _stage(on_stage, "validating", attempt + 1, max_attempts)
@@ -878,6 +984,10 @@ def run_generation(
                     repair_rules=repair_rules, dropped=(), drop_rules={},
                     link_stripped=False, ref_appended=False,
                 ), progress["attempts"], n_repairs, 0,
+                treatment=bool(route is not None and route.category == "treatment"),
+                urgent_first=bool(route is not None and route.urgent_first),
+                question_category=(route.category if route is not None else None),
+                router_version=(route.router_version if route is not None else None),
             )
             contract = render_fallback_answer(req.kind, reason, ctx)  # type: ignore[arg-type]
             latency["render"] = (time.perf_counter() - render_started) * 1000.0
@@ -901,8 +1011,13 @@ def run_generation(
             )
         )
         ref_appended = any(verdict.rule_id == "R-REF-01" for verdict in check.verdicts)
+        unanswerable = bool(
+            is_followup and isinstance(fixed, FollowupOutput) and not fixed.answerable_from_evidence
+        )
         if decision.decision == "accept_redacted":
             outcome, detail = "repaired", "redacted"
+        elif unanswerable:
+            outcome, detail = "generated", "unanswerable"
         elif attempt > 0 or repair_rules:
             outcome, detail = "repaired", "repaired"
         elif link_stripped:
@@ -918,8 +1033,19 @@ def run_generation(
                 repair_rules=repair_rules, dropped=dropped, drop_rules=drop_rules,
                 link_stripped=link_stripped, ref_appended=ref_appended,
             ), progress["attempts"], n_repairs, len(dropped),
+            treatment=bool(route is not None and route.category == "treatment"),
+            urgent_first=bool(route is not None and route.urgent_first),
+            question_category=(route.category if route is not None else None),
+            router_version=(route.router_version if route is not None else None),
         )
-        contract = render_insight_answer(fixed, ctx)
+        if is_followup:
+            assert isinstance(fixed, FollowupOutput) and sanitized is not None and route is not None
+            contract = render_followup_answer(
+                fixed, ctx, question=sanitized, category=route.category
+            )
+        else:
+            assert isinstance(fixed, InsightOutput)
+            contract = render_insight_answer(fixed, ctx)
         latency["render"] = (time.perf_counter() - render_started) * 1000.0
         # The renderer is the terminus on invariants: trust its outcome pair.
         return _finish_ok(
@@ -1032,6 +1158,10 @@ def _render_context(
     attempts: int,
     repairs: int,
     dropped: int,
+    treatment: bool = False,
+    urgent_first: bool = False,
+    question_category: str | None = None,
+    router_version: str | None = None,
 ) -> RenderContext:
     return RenderContext(
         kind=req.kind,  # type: ignore[arg-type]
@@ -1046,13 +1176,16 @@ def _render_context(
         calibrated=bool(calibrated),
         synthetic=synthetic,
         test_double=test_double,
+        urgent_first=urgent_first,
+        treatment=treatment,
+        question_category=question_category,
         outcome=outcome,  # type: ignore[arg-type]
         outcome_detail=detail,
         rules_applied=tuple(rules_applied),
         attempts=attempts,
         repairs=repairs,
         sentences_dropped=dropped,
-        router_version=None,
+        router_version=router_version,
         route=None,
         fallback_reason=fallback_reason,
         provenance=_provenance_from(provenance_base),
@@ -1153,6 +1286,7 @@ def generate_report(
         settings=deps["settings"],
         on_stage=deps.get("on_stage"),
         cancel=deps.get("cancel"),
+        route_fn=deps.get("route_fn"),
     )
 
 
@@ -1162,8 +1296,40 @@ def answer_followup(
     language: Literal["en", "vi"],
     **deps: Any,
 ) -> GenerationOutcome:
-    """The follow-up wrapper Phase 14 calls (D-57)."""
-    raise NotImplementedError("answer_followup lands in Task 2 (tracer is insight-only).")
+    """The follow-up wrapper Phase 14 calls (D-57).
+
+    ``question`` may be a raw string or an already-sanitised question
+    (rebuilt by Phase 14 in the worker, R-35); a passed object is never
+    re-sanitised.
+    """
+    req = GenerationRequest(
+        kind="followup",
+        language=language,
+        inference_result=inference_result,
+        question=(question if isinstance(question, str) else None),
+        sanitized=(question if isinstance(question, SanitizedQuestion) else None),
+        suggested_key=deps.get("suggested_key"),
+        job_id=deps.get("job_id"),
+        slide_id=deps.get("slide_id"),
+        model_weights_sha256=deps.get("model_weights_sha256"),
+        allow_synthetic=bool(deps.get("allow_synthetic", False)),
+        allow_fake_llm=bool(deps.get("allow_fake_llm", False)),
+        allow_fixture_evidence=bool(deps.get("allow_fixture_evidence", False)),
+    )
+    return run_generation(
+        req,
+        retriever=deps["retriever"],
+        provider=deps["provider"],
+        engine=deps.get("engine"),
+        texts=deps.get("texts"),
+        glossary=deps.get("glossary"),
+        audit=deps["audit"],
+        cache=deps.get("cache"),
+        settings=deps["settings"],
+        on_stage=deps.get("on_stage"),
+        cancel=deps.get("cancel"),
+        route_fn=deps.get("route_fn"),
+    )
 
 
 def answer_router_terminal(
@@ -1177,9 +1343,78 @@ def answer_router_terminal(
     allow_synthetic: bool = False,
     allow_fake_llm: bool = False,
     suggested_key: str | None = None,
+    route_fn: Callable[[SanitizedQuestion, Literal["en", "vi"]], RouteDecision] | None = None,
 ) -> TerminalAnswer | None:
-    """Compose sanitise, route, and terminal-only preconditions (D-31)."""
-    raise NotImplementedError("answer_router_terminal lands in Task 2 (tracer is insight-only).")
+    """Compose sanitise, route, and terminal-only preconditions (D-31).
+
+    Exactly one of ``question_raw``/``sanitized`` must be given; a passed
+    object is not re-sanitised (R-35).  Returns ``None`` for non-terminal
+    routes while the caller keeps its ``SanitizedQuestion`` for the job
+    spec.  Terminal preconditions are a completed inference plus the
+    provenance gate only — no task or label checks, so safety templates
+    stay available (Phase 14 D-25).  The render plus zero-attempt audit
+    write cost zero provider and retriever calls.  ``allow_fake_llm`` is
+    accepted for call-site symmetry and is inert here: no test double is
+    involved on the terminal path.  ``route_fn`` defaults to the router;
+    run_generation passes its own through so overrides compose.
+    """
+    if (question_raw is None) == (sanitized is None):
+        raise GenerationConfigError(
+            "answer_router_terminal takes exactly one of question_raw or sanitized."
+        )
+    if language not in ("en", "vi"):
+        raise GenerationConfigError(f"language must be 'en' or 'vi', got {language!r}.")
+    resolved_texts = texts if texts is not None else load_text_set()
+    resolved_route_fn = route_fn if route_fn is not None else route_question
+    sq = sanitized if sanitized is not None else sanitize_question(str(question_raw))
+    decision = resolved_route_fn(sq, language)
+    if not decision.terminal:
+        return None
+    result_synthetic, honesty = _check_result_gate(inference_result, allow_synthetic=allow_synthetic)
+    synthetic = bool(result_synthetic)
+    request_id = new_generation_request_id()
+    components = components_for(
+        "followup",
+        inference_id=str(inference_result["inference_id"]),
+        language=language,
+        synthetic=synthetic,
+        texts=resolved_texts,
+        question_id_text=sq.id_text,
+        router_terminal=True,
+    )
+    answer_id = compute_answer_id(components)
+    ctx = RouterContext(
+        answer_id=answer_id,
+        request_id=request_id,
+        inference_result=dict(inference_result),
+        sanitized=sq,
+        texts=resolved_texts,
+        synthetic=synthetic,
+        honesty_level=honesty,
+    )
+    answer = render_router_answer(decision, language, ctx)
+    try:
+        confidence_value, calibrated = model_confidence(inference_result)
+    except (KeyError, ValueError, TypeError):
+        confidence_value, calibrated = None, None
+    audit.record_router_answer(
+        request_id=request_id,
+        answer=answer,
+        sanitized=sq,
+        decision=decision,
+        inference_result=inference_result,
+        identity=components,
+        input_verdicts=_input_verdicts_for_sanitized(sq, language),
+        model_id=inference_result.get("model_id"),
+        honesty_level=honesty,
+        synthetic=synthetic,
+        model_confidence=confidence_value,
+        calibrated=calibrated,
+        suggested_key=suggested_key,
+    )
+    return TerminalAnswer(
+        answer=answer, answer_id=answer_id, request_id=request_id, decision=decision, sanitized=sq,
+    )
 
 
 # Phase 15 deltas (D-47) are applied in answer_contract/render; the Phase 17

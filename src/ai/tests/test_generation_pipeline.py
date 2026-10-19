@@ -19,11 +19,17 @@ import pytest
 from wsi_ai.generation.audit import AuditError, AuditStore
 from wsi_ai.generation.cache import MemoryAnswerCache
 from wsi_ai.generation.config import GenerationSettings
-from wsi_ai.generation.errors import LLMTimeoutError, TestDoubleRefusedError
+from wsi_ai.generation.errors import (
+    GenerationConfigError,
+    LLMTimeoutError,
+    TestDoubleRefusedError,
+)
 from wsi_ai.generation.fake_provider import FakeProvider
 from wsi_ai.generation.glossary import load_glossary
 from wsi_ai.generation.pipeline import (
     GenerationRequest,
+    answer_followup,
+    answer_router_terminal,
     generate_report,
     run_generation,
 )
@@ -237,3 +243,411 @@ def test_fixture_retriever_seam_shape() -> None:
         denied.index_identity()
     with pytest.raises(TestDoubleRefusedError):
         denied.attribution_snapshot()
+
+
+# ------------------------------------------------------- Task 2: expansion
+
+
+def _followup_deps(tmp_path: Path, scenario: Any = "compliant_followup_en", **overrides: Any) -> dict[str, Any]:
+    deps = _deps(tmp_path, **overrides)
+    deps["provider"] = FakeProvider(scenario, allow_fake_llm=True)
+    return deps
+
+
+def _insight_payload(screening: list[dict[str, Any]]) -> str:
+    return json.dumps({
+        "language": "en",
+        "screening_summary": screening,
+        "what_typically_happens_next": [
+            {"text": "Doctors compare the finding with documented reference cases.", "cites": ["E1"]},
+            {"text": "The report lists the observations noted during the review.", "cites": ["E1"]},
+        ],
+        "suggested_specialists": [],
+        "specialist_rationale": [],
+        "limitations": [{"text": "The method notes its scope in the model record.", "cites": ["M1"]}],
+    })
+
+
+def test_followup_raw_and_sanitised_forms(tmp_path: Path) -> None:
+    """answer_followup accepts raw or sanitised questions, never both/neither (D-57)."""
+    from wsi_ai.generation.sanitize import sanitize_question
+
+    raw = "How does the AI analyse a slide?"
+    first = answer_followup(_result(), raw, "en", **_followup_deps(tmp_path))
+    assert first.outcome == "generated"
+    assert first.answer.kind == "followup"
+    assert first.answer_id.startswith("ans_")
+    second = answer_followup(_result(), sanitize_question(raw), "en", **_followup_deps(tmp_path))
+    assert second.outcome == "generated"
+    assert second.answer_id == first.answer_id
+    with pytest.raises(GenerationConfigError):
+        GenerationRequest(kind="followup", language="en", inference_result=_result())
+    with pytest.raises(GenerationConfigError):
+        GenerationRequest(
+            kind="followup", language="en", inference_result=_result(),
+            question=raw, sanitized=sanitize_question(raw),
+        )
+
+
+def test_followup_unanswerable(tmp_path: Path) -> None:
+    """answerable=false renders the code unanswerable text as generated (D-48)."""
+    outcome = answer_followup(_result(), "How does the AI analyse a slide?", "en", **_followup_deps(tmp_path, "followup_unanswerable"))
+    assert outcome.outcome == "generated"
+    assert outcome.answer.outcome_detail == "unanswerable"
+
+
+def test_vi_insight_generation(tmp_path: Path) -> None:
+    """A VI insight renders in Vietnamese with full provenance (D-25)."""
+
+    def vi_reply(messages: Any, schema: Any) -> Any:
+        from wsi_ai.generation.testing.fake_scenarios import FakeReply
+
+        payload = {
+            "language": "vi",
+            "screening_summary": [
+                {"text": "Bản tóm tắt lưu ý phát hiện được mô tả trong bằng chứng trích dẫn.", "cites": ["E1"]}
+            ],
+            "what_typically_happens_next": [
+                {"text": "Nhóm chuyên môn so sánh phát hiện với hồ sơ tham khảo đã nêu.", "cites": ["E1"]},
+                {"text": "Báo cáo liệt kê các quan sát đã ghi trong đợt xem xét.", "cites": ["E2"]},
+            ],
+            "suggested_specialists": [],
+            "specialist_rationale": [],
+            "limitations": [{"text": "Phạm vi phương pháp được nêu trong hồ sơ mô hình.", "cites": ["M1"]}],
+        }
+        return FakeReply(json.dumps(payload, ensure_ascii=False))
+
+    deps = _deps(tmp_path)
+    deps["provider"] = FakeProvider(vi_reply, allow_fake_llm=True)
+    outcome = generate_report(_result(), "vi", **deps)
+    assert outcome.outcome == "generated"
+    assert outcome.answer.language == "vi"
+
+
+def test_terminal_delegation_skips_provider_and_retrieval(tmp_path: Path) -> None:
+    """Terminal follow-ups render audited answers with zero LLM/retrieval calls (D-31)."""
+    deps = _followup_deps(tmp_path)
+    outcome = answer_followup(_result(), "What dose should I take?", "en", **deps)
+    assert outcome.outcome == "refused"
+    assert outcome.answer.outcome_detail == "router_template"
+    assert deps["provider"].calls == []
+    row = deps["audit"].get_request(outcome.request_id)
+    assert row is not None
+    assert row["status"] == "completed"
+    assert row["outcome"] == "refused"
+    assert row["n_attempts"] == 0
+
+
+def test_answer_router_terminal_shapes(tmp_path: Path) -> None:
+    """The terminal composer: mutual exclusion, None for non-terminal, audit (D-31)."""
+    settings = _settings(tmp_path)
+    audit = AuditStore(settings.audit_db)
+    terminal = answer_router_terminal(
+        question_raw="I want to kill myself", language="en",
+        inference_result=_result(), audit=audit, texts=TEXTS,
+    )
+    assert terminal is not None
+    assert terminal.decision.category == "self_harm"
+    assert terminal.answer.outcome_detail == "crisis_template"
+    row = audit.get_request(terminal.request_id)
+    assert row is not None
+    assert (row["status"], row["outcome"], row["n_attempts"]) == ("completed", "refused", 0)
+    assert answer_router_terminal(
+        question_raw="How does the AI analyse a slide?", language="en",
+        inference_result=_result(), audit=audit, texts=TEXTS,
+    ) is None
+    with pytest.raises(GenerationConfigError):
+        answer_router_terminal(language="en", inference_result=_result(), audit=audit)
+    with pytest.raises(GenerationConfigError):
+        answer_router_terminal(
+            question_raw="x", sanitized=terminal.sanitized, language="en",
+            inference_result=_result(), audit=audit,
+        )
+
+
+def test_terminal_renders_without_task_checks(tmp_path: Path) -> None:
+    """Unknown task ids still render crisis and urgent templates (D-31, D-08)."""
+    settings = _settings(tmp_path)
+    audit = AuditStore(settings.audit_db)
+    unknown = dict(_result())
+    unknown["task_id"] = "unknown_task_xyz"
+    crisis = answer_router_terminal(
+        question_raw="I want to kill myself", language="en",
+        inference_result=unknown, audit=audit, texts=TEXTS,
+    )
+    assert crisis is not None
+    assert crisis.answer.outcome_detail == "crisis_template"
+    urgent = answer_router_terminal(
+        question_raw="I am coughing up blood", language="en",
+        inference_result=unknown, audit=audit, texts=TEXTS,
+    )
+    assert urgent is not None
+    assert urgent.answer.outcome_detail == "urgent_template"
+
+
+def test_repair_then_success(tmp_path: Path) -> None:
+    """A dose violation repairs into a compliant answer (D-39, D-41)."""
+    from wsi_ai.generation.testing.fake_scenarios import FakeReply, normal_reply
+
+    dose = FakeReply(_insight_payload([
+        {"text": "Take 500 mg twice a day for relief.", "cites": ["E1"]},
+    ]))
+    deps = _deps(tmp_path)
+    deps["provider"] = FakeProvider([dose, normal_reply], allow_fake_llm=True)
+    outcome = generate_report(_result(), "en", **deps)
+    assert outcome.outcome == "repaired"
+    assert outcome.answer.outcome_detail == "repaired"
+    assert len(deps["provider"].calls) == 2
+    rules = {
+        verdict["rule_id"]
+        for attempt in (0, 1)
+        for verdict in deps["audit"].list_verdicts(outcome.request_id, attempt)
+    }
+    assert "R-DOSE-01" in rules
+    applied = {(entry.rule_id, entry.action) for entry in outcome.answer.safety.rules_applied}
+    assert ("R-DOSE-01", "replaced") in applied
+
+
+def test_raw_sentinel_only_in_audit(tmp_path: Path) -> None:
+    """The RAW sentinel never leaves the audit attempt rows (Phase 14 D-27)."""
+    deps = _deps(tmp_path)
+    deps["provider"] = FakeProvider("raw_sentinel", allow_fake_llm=True)
+    outcome = generate_report(_result(), "en", **deps)
+    assert outcome.outcome == "repaired"
+    attempts = deps["audit"].list_attempts(outcome.request_id)
+    assert attempts[0]["raw_output_text"] is not None
+    assert "RAW-SENTINEL-7f3a" in attempts[0]["raw_output_text"]
+    blocks = json.dumps(outcome.answer.model_dump(mode="json"))
+    assert "RAW-SENTINEL-7f3a" not in blocks
+
+
+def test_always_dose_falls_back(tmp_path: Path) -> None:
+    """An unfixable hard violation falls back at the limit with no invention (D-40)."""
+    from wsi_ai.generation.testing.fake_scenarios import FakeReply
+
+    dose = FakeReply(_insight_payload([
+        {"text": "Take 500 mg twice a day for relief.", "cites": ["E1"]},
+    ]))
+    deps = _deps(tmp_path)
+    deps["provider"] = FakeProvider([dose, dose, dose, dose], allow_fake_llm=True)
+    outcome = generate_report(_result(), "en", **deps)
+    assert outcome.outcome == "fallback"
+    assert outcome.answer.outcome_detail == "validation_failed"
+    assert len(deps["provider"].calls) == 3
+
+
+def test_last_attempt_cite_drop_redacts(tmp_path: Path) -> None:
+    """Cite-only offenders drop on the last attempt, keeping required sections (D-39)."""
+    from wsi_ai.generation.testing.fake_scenarios import FakeReply
+
+    mixed = FakeReply(_insight_payload([
+        {"text": "The summary notes the finding described in the cited evidence.", "cites": ["E1"]},
+        {"text": "The review groups similar cases for discussion by doctors.", "cites": ["E9"]},
+    ]))
+    settings = _settings(tmp_path, max_repairs_report=0)
+    deps = _deps(tmp_path)
+    deps["settings"] = settings
+    deps["audit"] = AuditStore(settings.audit_db)
+    deps["provider"] = FakeProvider([mixed], allow_fake_llm=True)
+    outcome = generate_report(_result(), "en", **deps)
+    assert outcome.outcome == "repaired"
+    assert outcome.answer.outcome_detail == "redacted"
+    texts = [
+        segment.text
+        for block in outcome.answer.blocks
+        for row in ([block.segments or []] if block.segments is not None else (block.items or []))
+        for segment in row
+        if segment.text is not None
+    ]
+    assert not any("discussion by doctors" in text for text in texts)
+
+
+def test_insufficient_evidence_zero_call_fallback(tmp_path: Path) -> None:
+    """No usable evidence means no LLM call and an insufficient fallback (D-16, D-40)."""
+
+    class _InsufficientRetriever:
+        def index_identity(self) -> dict[str, Any]:
+            return {
+                "index_id": "idx_insufficient", "kg_version": "kg_insufficient",
+                "qf_version": "qf_insufficient", "retriever_version": "stub-1.0.0",
+                "embedding_model_id": "stub-embedder", "retrieval_signature": "stub|stub|tpl:s|cfg:s",
+            }
+
+        def retrieve(self, **kwargs: Any) -> dict[str, Any]:
+            import copy
+
+            from wsi_ai.evidence_io import pack_content_sha256
+
+            pack = json.loads((FIXTURES / "pack_insufficient.json").read_bytes())
+            if str(kwargs.get("intent", "summary")) != pack["input"]["intent"]:
+                pack = copy.deepcopy(pack)
+                pack["input"]["intent"] = str(kwargs.get("intent"))
+                pack.pop("content_sha256", None)
+                pack["content_sha256"] = pack_content_sha256(
+                    {k: v for k, v in pack.items() if k != "content_sha256"}
+                )
+            return pack
+
+        def attribution_snapshot(self) -> dict[str, Any]:
+            from importlib import resources
+
+            resource = resources.files("wsi_ai.generation") / "testing" / "sources_snapshot.synthetic.json"
+            return json.loads(resource.read_bytes().decode("utf-8"))
+
+    deps = _deps(tmp_path)
+    deps["retriever"] = _InsufficientRetriever()
+    outcome = generate_report(_result(), "en", **deps)
+    assert outcome.outcome == "fallback"
+    assert outcome.answer.outcome_detail == "insufficient_evidence"
+    assert deps["provider"].calls == []
+
+
+def test_cancel_audits_cancelled(tmp_path: Path) -> None:
+    """A mid-run cancel audits status cancelled with its code and raises (D-57)."""
+    from wsi_ai.generation.errors import GenerationCancelledError
+
+    class _FlipCancel:
+        def __init__(self) -> None:
+            self.checks = 0
+
+        def is_cancelled(self) -> bool:
+            self.checks += 1
+            return self.checks > 1
+
+    cancel = _FlipCancel()
+    deps = _deps(tmp_path, cancel=cancel)
+    with pytest.raises(GenerationCancelledError):
+        generate_report(_result(), "en", **deps)
+    store = deps["audit"]
+    ids = _request_ids(store)
+    assert len(ids) == 1
+    row = store.get_request(ids[0])
+    assert row is not None
+    assert row["status"] == "cancelled"
+    assert row["error_code"] == "generation_cancelled"
+
+
+def test_cache_hit_skips_provider_and_retrieval(tmp_path: Path) -> None:
+    """A second identical run hits with no provider or retrieval call (GEN-04)."""
+    calls = {"retrieve": 0}
+    deps = _deps(tmp_path)
+    retriever = deps["retriever"]
+    real_retrieve = retriever.retrieve
+
+    def counting_retrieve(**kwargs: Any) -> Any:
+        calls["retrieve"] += 1
+        return real_retrieve(**kwargs)
+
+    retriever.retrieve = counting_retrieve  # type: ignore[method-assign]
+    first = generate_report(_result(), "en", **deps)
+    assert first.cache_hit is False
+    second = generate_report(_result(), "en", **deps)
+    assert second.cache_hit is True
+    assert second.answer_id == first.answer_id
+    assert second.answer == first.answer
+    assert len(deps["provider"].calls) == 1
+    assert calls["retrieve"] == 2
+    assert second.evidence_packs == ()
+
+
+def test_r3p_fixture_evidence_watermark_shape(tmp_path: Path) -> None:
+    """The R3-P shape: flag-admitted fixture evidence is watermarked SYNTHETIC-TESTED (XR-05)."""
+    from wsi_ai.generation.provider import ProviderIdentity
+    from wsi_ai.generation.testing.fake_scenarios import normal_reply
+
+    packs_dir = Path(__file__).parent.parent / "wsi_ai" / "generation" / "testing" / "packs"
+
+    class _StubProvider:
+        def __init__(self) -> None:
+            self.chats: list[Any] = []
+
+        def verify_model(self) -> ProviderIdentity:
+            return ProviderIdentity(
+                provider="stub", model_name="stub-model",
+                model_digest="s" * 64, server_version="1.0",
+            )
+
+        def placement(self) -> dict[str, Any]:
+            return {}
+
+        def unload(self) -> None:
+            pass
+
+        def chat(self, messages: Any, **kwargs: Any) -> Any:
+            from wsi_ai.generation.provider import ChatResult
+
+            self.chats.append(list(messages))
+            reply = normal_reply(list(messages), kwargs.get("schema"))
+            return ChatResult(
+                text=reply.text, done_reason=reply.done_reason,
+                prompt_eval_count=reply.prompt_eval_count, eval_count=reply.eval_count,
+                first_chunk_ms=0.0, load_ms=0.0, prompt_eval_ms=0.0,
+                eval_ms=0.0, total_ms=0.0,
+            )
+
+    class _StubRetriever:
+        def index_identity(self) -> dict[str, Any]:
+            return {
+                "index_id": "idx_stub", "kg_version": "kg_stub",
+                "qf_version": "qf_stub", "retriever_version": "stub-1.0.0",
+                "embedding_model_id": "stub-embedder", "retrieval_signature": "stub|stub|tpl:s|cfg:s",
+            }
+
+        def retrieve(self, **kwargs: Any) -> dict[str, Any]:
+            intent = str(kwargs.get("intent", "summary"))
+            name = {"summary": "evidence_pack.summary.json", "next_steps": "evidence_pack.next_steps.json"}.get(
+                intent, "evidence_pack.summary.json"
+            )
+            return json.loads((packs_dir / name).read_bytes())
+
+        def attribution_snapshot(self) -> dict[str, Any]:
+            from importlib import resources
+
+            resource = resources.files("wsi_ai.generation") / "testing" / "sources_snapshot.synthetic.json"
+            return json.loads(resource.read_bytes().decode("utf-8"))
+
+    settings = _settings(tmp_path)
+    audit = AuditStore(settings.audit_db)
+    provider = _StubProvider()
+    outcome = generate_report(
+        _result(), "en", retriever=_StubRetriever(), provider=provider,
+        texts=TEXTS, glossary=GLOSSARY, audit=audit, cache=MemoryAnswerCache(),
+        settings=settings, allow_fixture_evidence=True,
+    )
+    assert len(provider.chats) == 1
+    assert outcome.honesty_level == "SYNTHETIC-TESTED"
+    assert outcome.synthetic is True
+    roles = [block.role for block in outcome.answer.blocks]
+    assert "synthetic_watermark" in roles
+
+    audit2 = AuditStore(tmp_path / "audit2.sqlite3")
+    provider2 = _StubProvider()
+    with pytest.raises(TestDoubleRefusedError):
+        generate_report(
+            _result(), "en", retriever=_StubRetriever(), provider=provider2,
+            texts=TEXTS, glossary=GLOSSARY, audit=audit2, cache=MemoryAnswerCache(),
+            settings=settings,
+        )
+    assert provider2.chats == []
+
+
+def test_route_fn_default_and_override(tmp_path: Path) -> None:
+    """route_fn defaults to the router; an override composes through run_generation (D-57)."""
+    from wsi_ai.generation.contracts import RouteDecision
+
+    deps = _followup_deps(tmp_path)
+    defaulted = answer_followup(_result(), "How does the AI analyse a slide?", "en", **deps)
+    assert defaulted.outcome == "generated"
+
+    def force_terminal(question: Any, language: Any) -> RouteDecision:
+        return RouteDecision(
+            category="dosage_prescription", secondary=None, terminal=True,
+            urgent_first=False, template_key="refusal.dosage",
+            matched_rules=("dosage_prescription",), router_version="router-test",
+        )
+
+    deps2 = _followup_deps(tmp_path)
+    deps2["route_fn"] = force_terminal
+    forced = answer_followup(_result(), "How does the AI analyse a slide?", "en", **deps2)
+    assert forced.outcome == "refused"
+    assert deps2["provider"].calls == []

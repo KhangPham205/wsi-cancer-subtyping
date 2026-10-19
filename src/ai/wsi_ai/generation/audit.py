@@ -34,19 +34,18 @@ import json
 import os
 import sqlite3
 import time
-import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from wsi_ai.generation.identity import new_generation_request_id
 from wsi_ai.generation.safety.ruleset import RULESET_SHA256, RULESET_VERSION
 
 __all__ = [
+    "ATTEMPT_VERDICTS",
     "AUDIT_SCHEMA_VERSION",
     "AUDIT_USER_VERSION",
-    "ATTEMPT_VERDICTS",
     "AuditError",
     "AuditStore",
     "map_decision_to_verdict",
@@ -634,6 +633,7 @@ class AuditStore:
         calibrated: bool | None = None,
         ruleset_version: str = RULESET_VERSION,
         ruleset_sha256: str = RULESET_SHA256,
+        suggested_key: str | None = None,
     ) -> str:
         """Persist one terminal router answer with zero attempts (D-31, D-55).
 
@@ -722,6 +722,7 @@ class AuditStore:
             "question_redacted": question_text,
             "question_sha256": question_sha,
             "question_category": category,
+            "suggested_key": suggested_key,
             "router_version": router_version,
             "route_json": _dump_json(dict(decision) if isinstance(decision, Mapping) else decision.model_dump(mode="json")),
             "injection_flags_json": _dump_json(injection),
