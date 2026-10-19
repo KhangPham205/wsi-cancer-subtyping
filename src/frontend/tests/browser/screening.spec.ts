@@ -482,3 +482,258 @@ test("Chromium Intl renders the trap rows like the shared fixture", async ({ pag
     expect(rendered[index].vi, `vi ${c.why}`).toBe(c.vi);
   });
 });
+
+// ---- D-36 rows on seeded slides (real backend answers) -----------------------------------------------------------------------
+
+test("stale, no-inference, card missing/invalid and heatmap-unavailable rows", async ({ page }) => {
+  const tab = page.getByTestId("screening-tab");
+
+  // stale.tif: the slide file changed after the result, so every inference route answers 409 and the heatmap is hidden.
+  await openSeeded(page, "stale");
+  await expect(tab.getByTestId("screening-state-stale")).toContainText("Result is stale — re-run processing and prediction", {
+    timeout: 20_000,
+  });
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await expect(tab.getByTestId("heatmap-controls")).toHaveCount(0);
+  await expect(tab.getByTestId("heatmap-toggle")).toHaveCount(0);
+  await expect(tab).not.toContainText("%");
+
+  // noinfer.tif: a ready extraction and a model, but no result yet.
+  await openSeeded(page, "noinfer");
+  await expect(tab.getByTestId("screening-state-no_inference")).toContainText("No prediction yet", { timeout: 20_000 });
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await expect(tab.getByTestId("heatmap-controls")).toHaveCount(0);
+  await expect(tab).not.toContainText("%");
+
+  // nocard.tif / badcard.tif: the result belongs to a model whose card is missing (404) or invalid (409). The output is shown and
+  // the honesty level is UNKNOWN, never a trained or tested one.
+  const nocard = slideOf("nocard");
+  await openSeeded(page, "nocard", { modelId: nocard.model_id as string });
+  await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await expect(tab.getByTestId("screening-card-missing")).toContainText("No model card registered — performance unknown");
+  await expect(tab.getByTestId("screening-honesty-badge")).toContainText("UNKNOWN");
+  await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
+  await expect(tab.getByTestId("modelcard-missing")).toBeVisible();
+
+  const badcard = slideOf("badcard");
+  await openSeeded(page, "badcard", { modelId: badcard.model_id as string });
+  await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await expect(tab.getByTestId("screening-card-invalid")).toContainText("Model card could not be validated — performance unknown.");
+  await expect(tab.getByTestId("screening-honesty-badge")).toContainText("UNKNOWN");
+  await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
+  await expect(tab.getByTestId("modelcard-invalid")).toBeVisible();
+
+  // noattn.tif: a result without attention.h5, so the output is shown and the heatmap is explicitly unavailable.
+  await openSeeded(page, "noattn");
+  await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await expect(tab.getByTestId("heatmap-unavailable")).toContainText("Heatmap unavailable (");
+  await expect(tab.getByTestId("heatmap-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("heatmap-caption")).toHaveCount(0);
+});
+
+/** Hold every analysis-status request until `release()` is called. */
+function holdAnalysisStatus(page: Page): { release: () => void } {
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  void page.route("**/api/slides/*/analysis-status", async (route) => {
+    await gate;
+    await route.continue().catch(() => undefined);
+  });
+  return { release };
+}
+
+test("loading/load_error, no_model, inference_running, screening_error and texts_unavailable rows via page.route", async ({
+  page,
+}) => {
+  const tab = page.getByTestId("screening-tab");
+
+  // loading: the analysis status is held, so the row says loading and shows no prediction; releasing it moves on.
+  const held = holdAnalysisStatus(page);
+  await openSeeded(page, "sample");
+  await expect(tab.getByTestId("screening-state-loading")).toContainText("Loading screening");
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await expect(tab).not.toContainText("%");
+  held.release();
+  await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await page.unroute("**/api/slides/*/analysis-status");
+
+  // load_error: the analysis status fails with a 500.
+  await page.route("**/api/slides/*/analysis-status", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "injected failure" }) }),
+  );
+  await openSeeded(page, "sample");
+  await expect(tab.getByTestId("screening-state-load_error")).toContainText("Could not load analysis status", { timeout: 20_000 });
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await page.unroute("**/api/slides/*/analysis-status");
+
+  // no_model: the real status of noinfer.tif with its model list emptied.
+  let modelMessage = "";
+  await page.route("**/api/slides/*/analysis-status", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { models: unknown[]; model_unavailable_message: string };
+    modelMessage = body.model_unavailable_message;
+    await route.fulfill({ response, json: { ...body, models: [] } });
+  });
+  await openSeeded(page, "noinfer");
+  await expect(tab.getByTestId("screening-state-no_model")).toBeVisible({ timeout: 20_000 });
+  expect(modelMessage).not.toBe("");
+  await expect(tab.getByTestId("screening-state-no_model")).toContainText(modelMessage);
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await page.unroute("**/api/slides/*/analysis-status");
+
+  // inference_running: a queued inference job injected into the real status of noinfer.tif.
+  const noinfer = slideOf("noinfer");
+  await page.route("**/api/slides/*/analysis-status", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { active_jobs: unknown[] };
+    const job = {
+      job_id: "job_00000000000000aa",
+      job_type: "inference",
+      slide_id: noinfer.slide_id,
+      status: "queued",
+      stage: null,
+      progress_done: null,
+      progress_total: null,
+      created_at: "2026-10-01T00:00:00Z",
+      updated_at: "2026-10-01T00:00:00Z",
+    };
+    await route.fulfill({ response, json: { ...body, active_jobs: [...body.active_jobs, job] } });
+  });
+  await openSeeded(page, "noinfer");
+  await expect(tab.getByTestId("screening-state-inference_running")).toContainText("Prediction queued", { timeout: 20_000 });
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await page.unroute("**/api/slides/*/analysis-status");
+
+  // screening_error: the screening request fails with a 500 (the status, card and summary are the real ones).
+  await page.route("**/api/inference/*/screening*", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "injected failure" }) }),
+  );
+  await openSeeded(page, "sample");
+  await expect(tab.getByTestId("screening-state-screening_error")).toContainText("Screening result could not be loaded", {
+    timeout: 20_000,
+  });
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await expect(tab.getByTestId("heatmap-toggle")).toHaveCount(0);
+  await page.unroute("**/api/inference/*/screening*");
+
+  // texts_unavailable: the safety texts fail, so no output is shown, but the banner and About data stay.
+  await page.route("**/api/assistant/safety-texts*", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "injected failure" }) }),
+  );
+  await openSeeded(page, "sample");
+  await expect(tab.getByTestId("screening-state-texts_unavailable")).toContainText("Safety texts could not be loaded", {
+    timeout: 20_000,
+  });
+  await expect(tab.getByTestId("screening-output")).toHaveCount(0);
+  await expect(tab.getByTestId("heatmap-toggle")).toHaveCount(0);
+  await expect(tab.getByTestId("screening-banner")).toBeVisible();
+  await expect(tab.getByTestId("screening-banner")).not.toBeEmpty();
+  await expect(tab.getByTestId("about-data")).toBeVisible();
+  await expect(tab).not.toContainText("%");
+});
+
+test("ready evaluated via card fixture route", async ({ page }) => {
+  // Rendering only: the real (synthetic) card of sample.tif with its held-out block replaced by an `evaluated` block shaped like
+  // the Phase 16 card view (src/features/screening/fixtures.ts evaluatedCardView). The backend projection is covered by pytest.
+  await page.route("**/api/models/*/card", async (route) => {
+    const response = await route.fetch();
+    const card = (await response.json()) as { metrics: Record<string, unknown> | null };
+    const patched = {
+      ...card,
+      metrics: {
+        ...(card.metrics ?? {}),
+        cv: null,
+        held_out_test: {
+          status: "evaluated",
+          text: "Held-out test: evaluated once on 30 patients",
+          test_access_count: 1,
+          roc_auc: { value: 0.812, ci95: [0.703, 0.9] },
+          balanced_accuracy: { value: 0.745, ci95: [0.6, 0.85] },
+          sensitivity: { value: 0.7 },
+          note: "SYNTHETIC-TESTED rendering fixture",
+        },
+      },
+    };
+    await route.fulfill({ response, json: patched });
+  });
+
+  await openSeeded(page, "sample");
+  const tab = page.getByTestId("screening-tab");
+  await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+
+  await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
+  const table = tab.getByTestId("modelcard-metrics-table");
+  await expect(table).toBeVisible();
+  // Two metrics carry a confidence interval; the one without is skipped by the generic table.
+  await expect(tab.getByTestId("modelcard-metric-row")).toHaveCount(2);
+  await expect(table).toContainText("roc_auc");
+  await expect(table).toContainText("0.812");
+  await expect(table).toContainText("0.703");
+  await expect(table).toContainText("0.900");
+  await expect(tab.getByTestId("modelcard-held-out-badge")).toBeVisible();
+  await expect(tab.getByTestId("modelcard")).toContainText("evaluated once on 30 patients");
+});
+
+test("right column resizes", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("slides-list")).toBeVisible();
+  const column = page.locator(".app__right");
+  const before = await column.evaluate((el) => el.getBoundingClientRect().width);
+  expect(before).toBeGreaterThanOrEqual(380);
+
+  // The testable contract (D-33): an inline width, which is what CSS `resize` writes, changes the rendered width.
+  await column.evaluate((el) => {
+    (el as HTMLElement).style.width = "520px";
+  });
+  const after = await column.evaluate((el) => el.getBoundingClientRect().width);
+  expect(after).toBeGreaterThan(before);
+  expect(after).toBeCloseTo(520, 0);
+
+  // The 50vw cap holds: an inline width above half the viewport is clamped, not honoured.
+  const viewport = page.viewportSize();
+  await column.evaluate((el) => {
+    (el as HTMLElement).style.width = "5000px";
+  });
+  const capped = await column.evaluate((el) => el.getBoundingClientRect().width);
+  expect(capped).toBeLessThanOrEqual((viewport?.width ?? 1280) / 2 + 1);
+});
+
+test("native resize grip is reachable by mouse (observation for the UAT, not asserted)", async ({ page }, testInfo) => {
+  // UI-SPEC open item: whether the native bottom-right grip of a flush-right `resize: horizontal` column can be dragged. Recorded
+  // as an annotation for the 10-03 UAT and never asserted, so a browser difference cannot fail the suite.
+  await page.goto("/");
+  await expect(page.getByTestId("slides-list")).toBeVisible();
+  const column = page.locator(".app__right");
+  const box = await column.boundingBox();
+  if (!box) {
+    throw new Error("the right column has no bounding box");
+  }
+  const gripX = box.x + box.width - 6;
+  const gripY = box.y + box.height - 6;
+  await page.mouse.move(gripX, gripY);
+  await page.mouse.down();
+  await page.mouse.move(gripX - 60, gripY, { steps: 8 });
+  await page.mouse.up();
+  const after = await column.evaluate((el) => el.getBoundingClientRect().width);
+  const observation = `grip drag at (${Math.round(gripX)}, ${Math.round(gripY)}) by -60 px: width ${Math.round(box.width)} -> ${Math.round(after)} px (${
+    after !== box.width ? "the native grip resized the column in headless Chromium" : "the native grip did NOT resize the column in headless Chromium"
+  })`;
+  testInfo.annotations.push({ type: "native-resize-grip", description: observation });
+  console.log(`[observation] ${observation}`);
+});
+
+test("perf recorder t0_source on real OpenSeadragon", async ({ page }, testInfo) => {
+  // 10-13 installs a `viewport.update` wrapper only when `window.__WSI_PERF__` exists; this confirms on the real OpenSeadragon
+  // 4.1.1 build that the wrapper takes (t0_source "viewport.update") instead of falling back to "viewport-change".
+  await page.addInitScript(() => {
+    (window as unknown as { __WSI_PERF__: unknown }).__WSI_PERF__ = { frames: [], tileOnlyFrames: [], overlay: [], t0_source: "" };
+  });
+  await openSeeded(page, "sample");
+  await waitForViewerSettled(page);
+  const source = await page.evaluate(() => (window as unknown as { __WSI_PERF__: { t0_source: string } }).__WSI_PERF__.t0_source);
+  testInfo.annotations.push({ type: "t0_source", description: source });
+  console.log(`[observation] __WSI_PERF__.t0_source = ${source}`);
+  expect(source).toBe("viewport.update");
+});
