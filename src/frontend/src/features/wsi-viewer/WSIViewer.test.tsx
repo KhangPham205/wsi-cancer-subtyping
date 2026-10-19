@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import type { PatchRecordSummary } from "../../services/api";
 import type { HeatmapGrid } from "./heatmapLayer";
@@ -492,6 +492,225 @@ describe("WSIViewer", () => {
       act(() => viewer().fire("update-viewport"));
       expect(screen.getByTestId("viewer-heatmap-note")).toHaveTextContent("Heatmap image could not be loaded");
       expect(ctx.globalAlpha).toBe(1);
+    });
+  });
+
+  describe("outlines, focus and hover", () => {
+    const TIP = "Rank 1 of 256 · attention 0.0412";
+    // The peak cell is column 5, row 5: level-0 x and y in [500, 600).
+    const tooltipFor = (p: { x: number; y: number }) =>
+      p.x >= 500 && p.x < 600 && p.y >= 500 && p.y < 600 ? TIP : null;
+
+    /** Collect rAF callbacks so a test flushes the throttled pointer handler explicitly. */
+    function stubRaf() {
+      const queue = new Map<number, FrameRequestCallback>();
+      let id = 0;
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+        queue.set(++id, cb);
+        return id;
+      });
+      vi.stubGlobal("cancelAnimationFrame", (n: number) => queue.delete(n));
+      return () => {
+        const pending = [...queue.values()];
+        queue.clear();
+        for (const cb of pending) cb(0);
+      };
+    }
+
+    function move(el: Element, x: number, y: number, buttons = 0) {
+      act(() => {
+        el.dispatchEvent(new MouseEvent("pointermove", { clientX: x, clientY: y, buttons, bubbles: true }));
+      });
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("hover over drawn cell shows tooltip with rank and attention", () => {
+      mock.state.itemCount = 1;
+      const flush = stubRaf();
+      render(<WSIViewer slideId="s1" heatmap={heatmapProp()} heatmapTooltip={tooltipFor} />);
+      const el = screen.getByTestId("wsi-canvas");
+
+      move(el, 550, 550);
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull(); // throttled until the frame
+      act(() => flush());
+      const tip = screen.getByTestId("heatmap-tooltip");
+      expect(tip).toHaveTextContent(TIP);
+      expect(tip).not.toHaveAttribute("aria-live");
+
+      // Moving inside the same cell keeps the same DOM node and text.
+      move(el, 560, 570);
+      act(() => flush());
+      expect(screen.getByTestId("heatmap-tooltip")).toBe(tip);
+
+      // An empty cell hides it.
+      move(el, 100, 100);
+      act(() => flush());
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull();
+
+      // Pointer leave hides it.
+      move(el, 550, 550);
+      act(() => flush());
+      expect(screen.getByTestId("heatmap-tooltip")).toBeInTheDocument();
+      act(() => {
+        el.dispatchEvent(new MouseEvent("pointerleave", { bubbles: false }));
+      });
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull();
+    });
+
+    it("tooltip is inactive in ROI mode, without a heatmap, with a pressed button and when the heatmap is not drawn", () => {
+      mock.state.itemCount = 1;
+      const flush = stubRaf();
+      const { rerender } = render(
+        <WSIViewer slideId="s1" interactionMode="roi" heatmap={heatmapProp()} heatmapTooltip={tooltipFor} />,
+      );
+      const el = screen.getByTestId("wsi-canvas");
+      move(el, 550, 550);
+      act(() => flush());
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull();
+
+      rerender(<WSIViewer slideId="s1" heatmapTooltip={tooltipFor} />);
+      move(el, 550, 550);
+      act(() => flush());
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull();
+
+      rerender(<WSIViewer slideId="s1" heatmap={heatmapProp()} heatmapTooltip={tooltipFor} />);
+      move(el, 550, 550, 1); // a button is down: a drag-pan is in progress
+      act(() => flush());
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull();
+
+      // A rotated view draws nothing, so nothing is hoverable.
+      mock.state.rotation = 90;
+      act(() => viewer().fire("update-viewport"));
+      move(el, 550, 550);
+      act(() => flush());
+      expect(screen.queryByTestId("heatmap-tooltip")).toBeNull();
+    });
+
+    it("tooltip flips left and up near the container edge", () => {
+      mock.state.itemCount = 1;
+      const flush = stubRaf();
+      render(<WSIViewer slideId="s1" heatmap={heatmapProp()} heatmapTooltip={() => TIP} />);
+      const el = screen.getByTestId("wsi-canvas");
+      el.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0 }) as DOMRect;
+
+      move(el, 100, 100);
+      act(() => flush());
+      let style = screen.getByTestId("heatmap-tooltip").style;
+      expect([style.left, style.top, style.right, style.bottom]).toEqual(["108px", "116px", "", ""]);
+
+      move(el, 350, 280);
+      act(() => flush());
+      style = screen.getByTestId("heatmap-tooltip").style;
+      // 400 - 350 = 50 < 160 and 300 - 280 = 20 < 48: anchored by the right and bottom edges instead.
+      expect([style.left, style.top, style.right, style.bottom]).toEqual(["", "", "58px", "36px"]);
+    });
+
+    it("focusRegion nonce triggers fitBounds(expanded)", () => {
+      mock.state.itemCount = 1;
+      const region = { x: 400, y: 400, width: 100, height: 50 };
+      const { rerender } = render(<WSIViewer slideId="s1" />);
+      const fit = viewer().viewport.fitBounds;
+      expect(fit).not.toHaveBeenCalled();
+
+      rerender(<WSIViewer slideId="s1" focusRegion={{ ...region, nonce: 1 }} />);
+      expect(fit).toHaveBeenCalledTimes(1);
+      // 4x about the centre (450, 425): 400 x 200 at (250, 325); immediately is false without reduced motion.
+      expect(fit.mock.calls[0][0]).toEqual({ x: 250, y: 325, width: 400, height: 200 });
+      expect(fit.mock.calls[0][1]).toBe(false);
+
+      // A new object with the same nonce does not refit.
+      rerender(<WSIViewer slideId="s1" focusRegion={{ ...region, nonce: 1 }} />);
+      expect(fit).toHaveBeenCalledTimes(1);
+
+      rerender(<WSIViewer slideId="s1" focusRegion={{ ...region, nonce: 2 }} />);
+      expect(fit).toHaveBeenCalledTimes(2);
+    });
+
+    it("focusRegion near the slide edge is clamped and honours reduced motion", () => {
+      mock.state.itemCount = 1;
+      const original = window.matchMedia;
+      window.matchMedia = ((query: string) => ({ matches: query.includes("reduce"), media: query })) as typeof window.matchMedia;
+      try {
+        const { rerender } = render(<WSIViewer slideId="s1" />);
+        rerender(<WSIViewer slideId="s1" focusRegion={{ x: 950, y: 0, width: 50, height: 50, nonce: 1 }} />);
+        const fit = viewer().viewport.fitBounds;
+        expect(fit).toHaveBeenCalledTimes(1);
+        // 4x of 50 is 200, shifted back inside the 1000 x 1000 slide rather than cropped.
+        expect(fit.mock.calls[0][0]).toEqual({ x: 800, y: 0, width: 200, height: 200 });
+        expect(fit.mock.calls[0][1]).toBe(true);
+      } finally {
+        window.matchMedia = original;
+      }
+    });
+
+    it("outlines draw dual rings and a rank label", () => {
+      mock.state.itemCount = 1;
+      const highlights = [
+        { rank: 1, x: 100, y: 100, w: 40, h: 40, focused: true },
+        { rank: 2, x: 300, y: 100, w: 30, h: 30 },
+        { rank: 3, x: 500, y: 100, w: 20, h: 20 }, // narrower than 24 px on screen: no label
+      ];
+      render(<WSIViewer slideId="s1" highlights={highlights} />);
+      const ctx = overlayContext();
+      const strokes: Array<{ rect: number[]; width: number; style: string; dash: number[] }> = [];
+      const real = ctx.strokeRect.bind(ctx);
+      let dash: number[] = [];
+      const realDash = ctx.setLineDash.bind(ctx);
+      ctx.setLineDash = ((d: number[]) => {
+        dash = d;
+        realDash(d);
+      }) as typeof ctx.setLineDash;
+      ctx.strokeRect = ((...rect: number[]) => {
+        strokes.push({ rect, width: ctx.lineWidth, style: String(ctx.strokeStyle), dash: [...dash] });
+        real(...rect);
+      }) as typeof ctx.strokeRect;
+
+      ctx.__calls.length = 0;
+      act(() => viewer().fire("update-viewport"));
+
+      const forRect = (x: number) => strokes.filter((s) => s.rect[0] === x);
+      // Unfocused: a 4 px black ring, then a 1.5 px white ring.
+      expect(forRect(300).map(({ width, style }) => [width, style])).toEqual([
+        [4, "rgba(0,0,0,0.85)"],
+        [1.5, "#ffffff"],
+      ]);
+      // Focused: black 6 px, accent 3 px on the rect, then a dashed white 1.5 px ring 4 px outside.
+      expect(forRect(100).map(({ width, style }) => [width, style])).toEqual([
+        [6, "rgba(0,0,0,0.85)"],
+        [3, "#4aa3df"],
+      ]);
+      const ring = strokes.find((s) => s.rect[0] === 96);
+      expect(ring).toMatchObject({ rect: [96, 96, 48, 48], width: 1.5, style: "#ffffff", dash: [4, 3] });
+      expect(calls(ctx, "setLineDash").map(([, a]) => a[0])).toContainEqual([4, 3]);
+      // The dash is reset so later strokes (ROI) are solid.
+      expect(calls(ctx, "setLineDash").at(-1)?.[1][0]).toEqual([]);
+
+      // Rank labels only on rects at least 24 px wide.
+      const labels = calls(ctx, "fillText").map(([, a]) => a[0]);
+      expect(labels).toEqual(["1", "2"]);
+    });
+
+    it("outlines draw at most k + 4 rects and snap to device pixels", () => {
+      mock.state.itemCount = 1;
+      const original = window.devicePixelRatio;
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      try {
+        const many = Array.from({ length: 60 }, (_, i) => ({ rank: i + 1, x: 10 + i * 3, y: 10, w: 30, h: 30 }));
+        render(<WSIViewer slideId="s1" highlights={many} />);
+        const ctx = overlayContext();
+        ctx.__calls.length = 0;
+        act(() => viewer().fire("update-viewport"));
+        // Two passes over at most 36 rects.
+        expect(calls(ctx, "strokeRect")).toHaveLength(72);
+        const first = calls(ctx, "strokeRect")[0][1] as number[];
+        expect(first.every((v) => Math.round(v * 2) / 2 === v)).toBe(true);
+      } finally {
+        Object.defineProperty(window, "devicePixelRatio", { value: original, configurable: true });
+      }
     });
   });
 });
