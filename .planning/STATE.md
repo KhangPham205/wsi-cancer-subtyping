@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-25-PLAN.md
-last_updated: "2026-10-19T14:09:44.405Z"
+stopped_at: Completed 10-26-PLAN.md
+last_updated: "2026-10-19T14:44:39.521Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: e9f41665a8ba082f264ebc6fe8f169da48e553fe
+state_head: 24ef9d314c0010dba911decd826dfa02ec5b64af
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 182
-  completed_plans: 144
+  completed_plans: 145
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 25 of 32
+Plan: 26 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -210,6 +210,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P24 | 5 min | 2 tasks | 9 files |
 | Phase 10 P01 | 32 min | 3 tasks | 4 files |
 | Phase 10 P25 | 7 min | 3 tasks | 8 files |
+| Phase 10 P26 | 30 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -424,6 +425,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-01: dense seeded slide uses its own model id synthetic_fixture_dense (contract differs from the 128 px slides); D-51 dense parameters (output 32, stride 23, 177x177 = 31,329) accepted unchanged and recorded in fixture notes
 - [Phase 10]: 10-25: gallery overlap note shows when patch_count <= top_k + bottom_k (spec condition); least/contribution tiles use gallery-least-tile-<rank> / gallery-contribution-<class>-tile-<rank> test ids — D-40 states the N <= k + bottom condition; ids must stay unique across lists
 - [Phase 10]: 10-25: legend stops are allow-listed to hex/rgb colours and image URLs are built in try/catch (unbuildable -> unavailable box); missing safety caption shows screening.texts_unavailable — T-10-25-02 mitigation; a caption must never be silently absent
+- [Phase 10]: 10-26: tile-latency benchmark samples idle and traffic tiles as interleaved halves of one region; re-run selection looks at 11.4 ms comparability only, never the ratio gate — Same-run ratio compares like with like and a re-run can never be used to shop for a passing ratio
 
 ### Pending Todos
 
@@ -485,9 +487,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-25-PLAN.md
+**Stopped at:** Completed 10-26-PLAN.md
 
-Last session: 2026-10-19T14:09:44.240Z
+Last session: 2026-10-19T14:44:39.355Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
