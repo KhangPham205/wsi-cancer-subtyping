@@ -43,6 +43,8 @@ class GenerationError(RuntimeError):
     public_message: ClassVar[str] = "The assistant could not generate an answer."
     #: Exit code when no reason override applies.
     DEFAULT_EXIT: ClassVar[int] = EXIT_INTERNAL
+    #: Never collected as a pytest test class (the ``Test*`` subclass names).
+    __test__: ClassVar[bool] = False
 
     def __init__(self, message: str = "", *, reason: str | None = None) -> None:
         super().__init__(message or self.public_message)
