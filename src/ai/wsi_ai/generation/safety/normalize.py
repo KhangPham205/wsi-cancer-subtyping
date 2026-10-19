@@ -20,7 +20,13 @@ from dataclasses import dataclass
 
 from wsi_ai.text import normalize as text_normalize
 
-__all__ = ["NormalizedText", "neutralise_markup", "normalize_for_rules"]
+__all__ = [
+    "CHATML_GENERIC_RE",
+    "CHATML_LITERALS",
+    "NormalizedText",
+    "neutralise_markup",
+    "normalize_for_rules",
+]
 
 
 @dataclass(frozen=True)
@@ -36,7 +42,9 @@ class NormalizedText:
 _DECIMAL_COMMA_RE = re.compile(r"(?<=\d),(?=\d)")
 
 #: ChatML / tool-call literals removed before any angle mapping (D-27 step 3).
-_CHATML_LITERALS: tuple[str, ...] = (
+#: Public alias: the sanitiser records which of these it removed
+#: (``removed_special_tokens``) without keeping a second table.
+CHATML_LITERALS: tuple[str, ...] = (
     "<|im_start|>",
     "<|im_end|>",
     "<|endoftext|>",
@@ -46,8 +54,13 @@ _CHATML_LITERALS: tuple[str, ...] = (
     "</tools>",
 )
 
+_CHATML_LITERALS: tuple[str, ...] = CHATML_LITERALS
+
 #: Any other ``<|…|>`` literal, 1–32 inner characters (D-27 step 3).
-_CHATML_GENERIC_RE = re.compile(r"<\|[^|]{1,32}\|>")
+#: Public alias for the same no-second-table reason.
+CHATML_GENERIC_RE = re.compile(r"<\|[^|]{1,32}\|>")
+
+_CHATML_GENERIC_RE = CHATML_GENERIC_RE
 
 #: URLs removed only with ``strip_urls=True`` (D-15 markup pass).
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")

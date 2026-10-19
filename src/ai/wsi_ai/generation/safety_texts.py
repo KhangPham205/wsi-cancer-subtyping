@@ -400,3 +400,67 @@ def load_texts(lang: str, sets: tuple[str, ...] = (TEXT_SET_NAME,)) -> dict[str,
     for name in sets:
         merged.update(load_text_set(name).as_dict(lang))
     return merged
+
+
+#: The suggested-questions file schema plus set/version (D-29).
+SUGGESTED_QUESTIONS_SCHEMA = "suggested-questions/1.0"
+SUGGESTED_QUESTIONS_SET = "suggested_questions"
+SUGGESTED_QUESTIONS_VERSION = "suggested_questions.v1"
+
+#: Suggested-question keys in order (REPORT-UI 5.3; paper examples first).
+SUGGESTED_QUESTION_KEYS: tuple[str, ...] = (
+    "next_steps",
+    "tests",
+    "subtype_meaning",
+    "heatmap_meaning",
+    "reliability",
+    "specialist",
+)
+
+
+def load_suggested_questions(lang: str) -> list[dict[str, object]]:
+    """Ordered ``[{key, text, unverified}]`` for Phase 14's route (D-29).
+
+    Reads ``texts/suggested_questions.v1.yaml`` (schema
+    ``suggested-questions/1.0``). Every VI string stays UNVERIFIED (Q-F).
+    """
+    if lang not in LANGUAGES:
+        raise SafetyTextsError(f"lang must be one of {list(LANGUAGES)}, got {lang!r}")
+    resource = (
+        resources.files("wsi_ai.generation") / "texts" / "suggested_questions.v1.yaml"
+    )
+    try:
+        raw = resource.read_bytes()
+    except (FileNotFoundError, OSError) as exc:
+        raise SafetyTextsError("suggested questions are not packaged") from exc
+    try:
+        data = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise SafetyTextsError(f"suggested questions could not be parsed: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SafetyTextsError("suggested questions must hold a mapping at the top level")
+    if data.get("schema") != SUGGESTED_QUESTIONS_SCHEMA:
+        raise SafetyTextsError(f"suggested questions schema must be {SUGGESTED_QUESTIONS_SCHEMA!r}")
+    if data.get("version") != SUGGESTED_QUESTIONS_VERSION:
+        raise SafetyTextsError(f"suggested questions version must be {SUGGESTED_QUESTIONS_VERSION!r}")
+    questions = data.get("questions")
+    if not isinstance(questions, list) or not questions:
+        raise SafetyTextsError("suggested questions.questions must be a non-empty list")
+    out: list[dict[str, object]] = []
+    for index, entry in enumerate(questions):
+        where = f"suggested questions.questions[{index}]"
+        if not isinstance(entry, dict):
+            raise SafetyTextsError(f"{where} must be a mapping")
+        key = entry.get("key")
+        text = entry.get(lang)
+        if not isinstance(key, str) or not key:
+            raise SafetyTextsError(f"{where}.key must be a non-empty string")
+        if not isinstance(text, str) or not text.strip():
+            raise SafetyTextsError(f"{where}.{lang} must be a non-empty string")
+        if not _is_nfc(text):
+            raise SafetyTextsError(f"{where}.{lang} is not NFC-normalised")
+        out.append({"key": key, "text": text, "unverified": lang == "vi"})
+    keys = [entry["key"] for entry in out]
+    if tuple(keys) != SUGGESTED_QUESTION_KEYS:
+        raise SafetyTextsError(f"suggested question keys must be {list(SUGGESTED_QUESTION_KEYS)}, got {keys}")
+    return out
