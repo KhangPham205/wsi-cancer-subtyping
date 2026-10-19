@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import indexHtml from "../../index.html?raw";
 import { StatusBar } from "../components/StatusBar";
 import { App } from "../App";
@@ -8,7 +8,7 @@ import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
 import { SlideBrowser, formatBytes } from "../features/slide-browser/SlideBrowser";
 import type { SlideMetadata } from "../services/api";
 import { allowedDataTerms, findForbidden } from "../test/safetyTerms";
-import type { AnalysisStatusResponse, InferenceResult } from "../services/api";
+import type { AnalysisStatusResponse, InferenceResult, PatchGridPreviewResponse, TissueMaskMetadata } from "../services/api";
 import { I18nProvider, LANG_STORAGE_KEY, en, resetSafetyTextsCache, vi as viMessages } from "./index";
 
 /** The viewer reports a zoom level through onZoom; the (mocked) viewer lets a test do that. */
@@ -25,7 +25,56 @@ vi.mock("../features/analysis/AnalysisPanel", () => ({ AnalysisPanel: () => <div
 const { AnalysisPanel: RealAnalysisPanel } = await vi.importActual<typeof import("../features/analysis/AnalysisPanel")>(
   "../features/analysis/AnalysisPanel",
 );
+const { ProcessingPanel: RealProcessingPanel } = await vi.importActual<typeof import("../features/processing/ProcessingPanel")>(
+  "../features/processing/ProcessingPanel",
+);
+const { WSIViewer: RealWSIViewer } = await vi.importActual<typeof import("../features/wsi-viewer/WSIViewer")>(
+  "../features/wsi-viewer/WSIViewer",
+);
 vi.mock("../features/processing/ProcessingPanel", () => ({ ProcessingPanel: () => <div data-testid="processing-mock" /> }));
+
+// A minimal OpenSeadragon stand-in so the real WSIViewer HUD can be rendered (the App tests mock the whole viewer instead).
+const osd = vi.hoisted(() => ({ viewer: null as null | { fire: (name: string) => void } }));
+vi.mock("openseadragon", () => {
+  const make = () => {
+    const handlers = new Map<string, Array<() => void>>();
+    const viewer = {
+      addHandler: (name: string, fn: () => void) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
+      addOnceHandler: (name: string, fn: () => void) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
+      removeHandler: () => undefined,
+      open: () => undefined,
+      close: () => undefined,
+      destroy: () => undefined,
+      addOverlay: () => undefined,
+      removeOverlay: () => undefined,
+      clearOverlays: () => undefined,
+      viewport: {
+        getZoom: () => 1.5,
+        pointFromPixel: (p: unknown) => p,
+        pixelFromPoint: (p: unknown) => p,
+        getBounds: () => ({ x: 0, y: 0, width: 1000, height: 1000 }),
+        getRotation: () => 0,
+        fitBounds: () => undefined,
+        update: () => false,
+      },
+      world: { getItemCount: () => 0, getItemAt: () => null },
+      fire(name: string) {
+        for (const fn of handlers.get(name) ?? []) fn();
+      },
+    };
+    osd.viewer = viewer;
+    return viewer;
+  };
+  const OSD = make as unknown as Record<string, unknown>;
+  OSD.Point = class {
+    constructor(public x: number, public y: number) {}
+  };
+  OSD.Rect = class {
+    constructor(public x: number, public y: number, public width: number, public height: number) {}
+  };
+  OSD.Placement = { TOP_LEFT: "TOP_LEFT" };
+  return { default: OSD };
+});
 
 const SLIDE = { slide_id: "slide_a", display_name: "sample.tif", file_size_bytes: 1536, status: "ready" };
 const SLIDE_META = {
@@ -315,8 +364,117 @@ describe("existing chrome: AI Analysis panel", () => {
   });
 });
 
+const MASK = {
+  mask_id: "mask_1", slide_id: "slide_a", slide_version: "1:1:1", mask_width: 512, mask_height: 384,
+  level0_width: 46000, level0_height: 32000, mask_to_level0_scale_x: 1, mask_to_level0_scale_y: 1,
+  algorithm_name: "otsu", algorithm_version: "1.0", processing_parameters: {}, created_at: "2026-01-01T00:00:00Z",
+  tissue_fraction: 0.345,
+} as unknown as TissueMaskMetadata;
+
+const PATCH_GRID = {
+  extraction_id: "ext_1", total_candidates: 10, accepted_count: 6, rejected_count: 4, truncated: false,
+  patches: [{
+    patch_id: "p1", x_level0: 100, y_level0: 200, width_level0: 512, height_level0: 512, output_width: 256,
+    output_height: 256, estimated_tissue_fraction: 0.345, native_level: 0, target_mpp_x: null,
+  }],
+} as unknown as PatchGridPreviewResponse;
+
+function processingPanel(props: { roi?: boolean } = {}) {
+  return (
+    <RealProcessingPanel
+      slideId="slide_a"
+      slideMetadata={{ mpp_x: 0.25, mpp_y: 0.25, width: 46000, height: 32000 }}
+      roi={props.roi ? { x: 1, y: 2, width: 3, height: 4 } : null}
+      onROIClear={vi.fn()}
+      interactionMode="navigate"
+      onInteractionModeChange={vi.fn()}
+      maskMetadata={MASK}
+      onMaskGenerated={vi.fn()}
+      showOverlay
+      onShowOverlayChange={vi.fn()}
+      overlayOpacity={0.4}
+      onOverlayOpacityChange={vi.fn()}
+      patchGrid={PATCH_GRID}
+      onPatchGridChange={vi.fn()}
+      showPatchGrid={false}
+      onShowPatchGridChange={vi.fn()}
+    />
+  );
+}
+
+async function openViewer(lang: "en" | "vi", mode: "navigate" | "roi" = "navigate") {
+  inLang(lang, <RealWSIViewer slideId="slide_a" interactionMode={mode} />);
+  expect(screen.getByTestId("wsi-hud")).toBeInTheDocument();
+  act(() => {
+    osd.viewer?.fire("open");
+    osd.viewer?.fire("zoom");
+  });
+  await waitFor(() => expect(screen.getByTestId("wsi-hud").textContent).toMatch(/\d/));
+}
+
+describe("existing chrome: processing panel and viewer HUD", () => {
+  it("processing and HUD strings follow the language", async () => {
+    // EN keeps the old literals, and a tissue fraction of 0.345 reads 34.5%.
+    const en1 = inLang("en", processingPanel({ roi: true }));
+    const enPanel = screen.getByTestId("processing-panel");
+    expect(within(enPanel).getByRole("heading", { level: 2 })).toHaveTextContent(/^Image Processing$/);
+    expect(within(enPanel).getByTestId("run-tissue-detection")).toHaveTextContent("Run Tissue Detection");
+    expect(within(enPanel).getByTestId("tissue-fraction")).toHaveTextContent(/^34\.5%$/);
+    expect(within(enPanel).getByTestId("extract-patches")).toHaveTextContent("Extract & Save");
+    expect(within(enPanel).getByTestId("mode-roi")).toHaveTextContent("Select ROI");
+    expect(within(enPanel).getByText("Opacity: 0.40")).toBeInTheDocument();
+    expect(within(enPanel).getByText("Tissue Detection", { selector: "h3" })).toBeInTheDocument();
+    expect(within(enPanel).getByText("Resolution:")).toBeInTheDocument();
+    en1.unmount();
+
+    // VI: drafts and a comma decimal separator.
+    inLang("vi", processingPanel({ roi: true }));
+    const viPanel = screen.getByTestId("processing-panel");
+    expect(within(viPanel).getByRole("heading", { level: 2 }).textContent).toBe(viMessages["processing.title"]);
+    expect(within(viPanel).getByTestId("run-tissue-detection").textContent).toBe(viMessages["processing.tissue.run"]);
+    expect(within(viPanel).getByTestId("tissue-fraction")).toHaveTextContent(/^34,5%$/);
+    expect(within(viPanel).getByTestId("extract-patches").textContent).toBe(viMessages["processing.patch.extract"]);
+    expect(within(viPanel).queryByText("Tissue Detection", { selector: "h3" })).toBeNull();
+    expect(within(viPanel).queryByText("Resolution:")).toBeNull();
+    expect(viPanel.textContent).not.toContain("Select ROI");
+    cleanup();
+
+    // The HUD: EN keeps the exact coordinate wording, VI follows the language with a locale-aware zoom.
+    await openViewer("en");
+    const enHud = screen.getByTestId("wsi-hud").textContent ?? "";
+    expect(enHud).toContain("zoom 1.50×");
+    expect(enHud).toContain("click for pixel coords");
+    cleanup();
+    await openViewer("vi");
+    const viHud = screen.getByTestId("wsi-hud").textContent ?? "";
+    expect(viHud).toContain("1,50×");
+    expect(viHud).not.toContain("zoom 1");
+    expect(viHud).not.toContain("click for pixel coords");
+    expect(viHud).toContain(viMessages["viewer.click_hint"]);
+    cleanup();
+    await openViewer("vi", "roi");
+    expect(screen.getByTestId("wsi-hud").textContent).toContain(viMessages["viewer.roi_mode"]);
+  });
+
+  it("tissue fractions outside [0, 1] read n/a instead of throwing", () => {
+    const broken = { ...MASK, tissue_fraction: 1.2 } as TissueMaskMetadata;
+    inLang(
+      "en",
+      <RealProcessingPanel
+        slideId="slide_a" slideMetadata={null} roi={null} onROIClear={vi.fn()} interactionMode="navigate"
+        onInteractionModeChange={vi.fn()} maskMetadata={broken} onMaskGenerated={vi.fn()} showOverlay={false}
+        onShowOverlayChange={vi.fn()} overlayOpacity={0.4} onOverlayOpacityChange={vi.fn()} patchGrid={null}
+        onPatchGridChange={vi.fn()} showPatchGrid={false} onShowPatchGridChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("tissue-fraction")).toHaveTextContent("n/a");
+  });
+});
+
 describe("catalogue still clean with the chrome keys", () => {
-  const chromeKeys = Object.keys(en).filter((key) => /^(app|status|slides|metadata|analysis)\./.test(key));
+  const chromeKeys = Object.keys(en).filter((key) =>
+    /^(app|status|slides|metadata|analysis|processing)\.|^viewer\.(opening|open_failed|zoom|roi_mode|coord_readout|click_hint|no_slide)$/.test(key),
+  );
 
   it("every chrome key exists in both languages with non-empty values", () => {
     expect(chromeKeys.length).toBeGreaterThanOrEqual(25);

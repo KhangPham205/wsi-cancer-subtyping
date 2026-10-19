@@ -1,4 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
+import { formatNumber, formatPercent, useLang, useT } from "../../i18n";
+import type { Lang, TranslateFn } from "../../i18n";
 import type {
   TissueMaskMetadata,
   PatchGridPreviewResponse,
@@ -36,6 +38,15 @@ interface ProcessingPanelProps {
   onExtractionSaved?: (extractionId: string) => void;
 }
 
+/** A probability-like fraction in the UI language; a value outside [0, 1] reads n/a instead of throwing (D-43). */
+function fractionText(v: number, lang: Lang, t: TranslateFn): string {
+  try {
+    return formatPercent(v, lang, 1);
+  } catch {
+    return t("processing.na");
+  }
+}
+
 export function ProcessingPanel({
   slideId,
   slideMetadata,
@@ -55,6 +66,8 @@ export function ProcessingPanel({
   onShowPatchGridChange,
   onExtractionSaved,
 }: ProcessingPanelProps) {
+  const t = useT();
+  const [lang] = useLang();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [extractionResult, setExtractionResult] = useState<PatchExtractionResponse | null>(null);
@@ -78,11 +91,11 @@ export function ProcessingPanel({
       const mask = await generateTissueMask(slideId);
       onMaskGenerated(mask);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Tissue detection failed.");
+      setError(e instanceof Error ? e.message : t("processing.tissue.failed"));
     } finally {
       setBusy(false);
     }
-  }, [slideId, onMaskGenerated]);
+  }, [slideId, onMaskGenerated, t]);
 
   // ---- patch grid preview ----
   const handlePreviewGrid = useCallback(async () => {
@@ -100,11 +113,11 @@ export function ProcessingPanel({
       });
       onPatchGridChange(response);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Grid preview failed.");
+      setError(e instanceof Error ? e.message : t("processing.patch.preview_failed"));
     } finally {
       setBusy(false);
     }
-  }, [slideId, slideMetadata, roi, maskMetadata, onPatchGridChange]);
+  }, [slideId, slideMetadata, roi, maskMetadata, onPatchGridChange, t]);
 
   // ---- persistent extraction ----
   const handleExtract = useCallback(async () => {
@@ -123,43 +136,43 @@ export function ProcessingPanel({
       setExtractionResult(result);
       onExtractionSaved?.(result.extraction_id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Extraction failed.");
+      setError(e instanceof Error ? e.message : t("processing.patch.extract_failed"));
     } finally {
       setBusy(false);
     }
-  }, [slideId, slideMetadata, roi, maskMetadata, onExtractionSaved]);
+  }, [slideId, slideMetadata, roi, maskMetadata, onExtractionSaved, t]);
 
   const hasMpp = slideMetadata?.mpp_x != null && slideMetadata?.mpp_y != null;
 
   return (
     <div className="processing-panel" data-testid="processing-panel">
-      <h2>Image Processing</h2>
+      <h2>{t("processing.title")}</h2>
 
       {error && <div className="error" data-testid="processing-error">{error}</div>}
 
       {/* ---- Tissue Detection ---- */}
       <section className="processing-section">
-        <h3>Tissue Detection</h3>
+        <h3>{t("processing.tissue.title")}</h3>
         <button
           onClick={handleRunTissueDetection}
           disabled={!slideId || busy}
           className="processing-btn"
           data-testid="run-tissue-detection"
         >
-          {busy ? "Running…" : "Run Tissue Detection"}
+          {busy ? t("processing.running") : t("processing.tissue.run")}
         </button>
 
         {maskMetadata && (
           <div className="processing-info" data-testid="tissue-mask-info">
             <div className="processing-stat">
-              <span className="muted">Tissue fraction:</span>{" "}
-              <span data-testid="tissue-fraction">{(maskMetadata.tissue_fraction * 100).toFixed(1)}%</span>
+              <span className="muted">{t("processing.tissue.fraction")}</span>{" "}
+              <span data-testid="tissue-fraction">{fractionText(maskMetadata.tissue_fraction, lang, t)}</span>
             </div>
             <div className="processing-stat">
-              <span className="muted">Mask size:</span> {maskMetadata.mask_width}×{maskMetadata.mask_height}
+              <span className="muted">{t("processing.tissue.mask_size")}</span> {maskMetadata.mask_width}×{maskMetadata.mask_height}
             </div>
             <div className="processing-stat">
-              <span className="muted">Algorithm:</span> {maskMetadata.algorithm_name} v{maskMetadata.algorithm_version}
+              <span className="muted">{t("processing.tissue.algorithm")}</span> {maskMetadata.algorithm_name} v{maskMetadata.algorithm_version}
             </div>
             <label className="processing-label">
               <input
@@ -168,11 +181,13 @@ export function ProcessingPanel({
                 onChange={(e) => onShowOverlayChange(e.target.checked)}
                 data-testid="show-overlay"
               />
-              Show overlay
+              {t("processing.tissue.show_overlay")}
             </label>
             {showOverlay && (
               <label className="processing-label">
-                Opacity: {overlayOpacity.toFixed(2)}
+                {t("processing.tissue.opacity", {
+                  value: formatNumber(overlayOpacity, lang, { fractionDigits: 2, grouping: false }),
+                })}
                 <input
                   type="range"
                   min="0"
@@ -190,21 +205,21 @@ export function ProcessingPanel({
 
       {/* ---- ROI Selection ---- */}
       <section className="processing-section">
-        <h3>ROI Selection</h3>
+        <h3>{t("processing.roi.title")}</h3>
         <div className="processing-mode-toggle">
           <button
             className={interactionMode === "navigate" ? "processing-btn--active" : "processing-btn"}
             onClick={() => onInteractionModeChange("navigate")}
             data-testid="mode-navigate"
           >
-            Navigate
+            {t("processing.roi.navigate")}
           </button>
           <button
             className={interactionMode === "roi" ? "processing-btn--active" : "processing-btn"}
             onClick={() => onInteractionModeChange("roi")}
             data-testid="mode-roi"
           >
-            Select ROI
+            {t("processing.roi.select")}
           </button>
         </div>
         {roi ? (
@@ -216,28 +231,31 @@ export function ProcessingPanel({
               <span className="muted">w:</span> {roi.width} <span className="muted">h:</span> {roi.height}
             </div>
             <button onClick={onROIClear} className="processing-btn" data-testid="clear-roi">
-              Clear ROI
+              {t("processing.roi.clear")}
             </button>
           </div>
         ) : (
-          <div className="muted">No ROI selected. Switch to ROI mode and drag.</div>
+          <div className="muted">{t("processing.roi.none")}</div>
         )}
       </section>
 
       {/* ---- Patch Extraction ---- */}
       <section className="processing-section">
-        <h3>Patch Extraction</h3>
+        <h3>{t("processing.patch.title")}</h3>
         <div className="processing-info">
           <div className="processing-stat">
-            <span className="muted">Resolution:</span>{" "}
-            {hasMpp ? `target MPP (slide: ${slideMetadata?.mpp_x} µm/px)` : "native level 0 (no MPP)"}
+            <span className="muted">{t("processing.patch.resolution")}</span>{" "}
+            {hasMpp
+              ? t("processing.patch.resolution_mpp", { mpp: String(slideMetadata?.mpp_x) })
+              : t("processing.patch.resolution_native")}
           </div>
           <div className="processing-stat">
-            <span className="muted">Output:</span> 256×256 px
+            <span className="muted">{t("processing.patch.output")}</span>{" "}
+            {t("processing.patch.output_value", { w: 256, h: 256 })}
           </div>
           {!hasMpp && (
             <div className="muted" data-testid="mpp-warning">
-              No MPP metadata — using native-level fallback.
+              {t("processing.patch.no_mpp")}
             </div>
           )}
         </div>
@@ -247,7 +265,7 @@ export function ProcessingPanel({
           className="processing-btn"
           data-testid="preview-grid"
         >
-          Preview Grid
+          {t("processing.patch.preview_grid")}
         </button>
         <button
           onClick={handleExtract}
@@ -255,22 +273,22 @@ export function ProcessingPanel({
           className="processing-btn"
           data-testid="extract-patches"
         >
-          Extract & Save
+          {t("processing.patch.extract")}
         </button>
 
         {patchGrid && (
           <div className="processing-info" data-testid="patch-grid-info">
             <div className="processing-stat">
-              <span className="muted">Candidates:</span> {patchGrid.total_candidates}
+              <span className="muted">{t("processing.patch.candidates")}</span> {patchGrid.total_candidates}
             </div>
             <div className="processing-stat">
-              <span className="muted">Accepted:</span>{" "}
+              <span className="muted">{t("processing.patch.accepted")}</span>{" "}
               <span data-testid="accepted-count">{patchGrid.accepted_count}</span>
             </div>
             <div className="processing-stat">
-              <span className="muted">Rejected:</span> {patchGrid.rejected_count}
+              <span className="muted">{t("processing.patch.rejected")}</span> {patchGrid.rejected_count}
             </div>
-            {patchGrid.truncated && <div className="muted">⚠ Grid truncated in response.</div>}
+            {patchGrid.truncated && <div className="muted">{t("processing.patch.truncated")}</div>}
             <label className="processing-label">
               <input
                 type="checkbox"
@@ -278,7 +296,7 @@ export function ProcessingPanel({
                 onChange={(e) => onShowPatchGridChange(e.target.checked)}
                 data-testid="show-patch-grid"
               />
-              Show patch grid
+              {t("processing.patch.show_grid")}
             </label>
           </div>
         )}
@@ -286,7 +304,8 @@ export function ProcessingPanel({
         {extractionResult && (
           <div className="processing-info" data-testid="extraction-result">
             <div className="processing-stat">
-              <span className="muted">Saved:</span> {extractionResult.patch_count} patches
+              <span className="muted">{t("processing.patch.saved")}</span>{" "}
+              {t("processing.patch.saved_count", { count: extractionResult.patch_count })}
             </div>
             <div className="processing-stat">
               <code>{extractionResult.extraction_id}</code>
@@ -298,7 +317,7 @@ export function ProcessingPanel({
       {/* ---- Patch Preview ---- */}
       {patchGrid && patchGrid.patches.length > 0 && (
         <section className="processing-section">
-          <h3>Patch Preview</h3>
+          <h3>{t("processing.preview.title")}</h3>
           <div className="patch-preview-list">
             {patchGrid.patches.slice(0, 20).map((p) => (
               <button
@@ -315,28 +334,31 @@ export function ProcessingPanel({
             <div className="patch-preview" data-testid="patch-preview">
               <img
                 src={getPatchPreviewUrl(slideId, patchGrid.extraction_id, selectedPatch.patch_id)}
-                alt={`Patch ${selectedPatch.patch_id}`}
+                alt={t("processing.preview.alt", { id: selectedPatch.patch_id })}
                 className="patch-preview__img"
               />
               <div className="processing-info">
                 <div className="processing-stat">
-                  <span className="muted">Position:</span> ({selectedPatch.x_level0}, {selectedPatch.y_level0})
+                  <span className="muted">{t("processing.preview.position")}</span> ({selectedPatch.x_level0}, {selectedPatch.y_level0})
                 </div>
                 <div className="processing-stat">
-                  <span className="muted">Footprint:</span> {selectedPatch.width_level0}×{selectedPatch.height_level0} lvl0
+                  <span className="muted">{t("processing.preview.footprint")}</span>{" "}
+                  {t("processing.preview.footprint_value", { w: selectedPatch.width_level0, h: selectedPatch.height_level0 })}
                 </div>
                 <div className="processing-stat">
-                  <span className="muted">Output:</span> {selectedPatch.output_width}×{selectedPatch.output_height} px
+                  <span className="muted">{t("processing.patch.output")}</span>{" "}
+                  {t("processing.patch.output_value", { w: selectedPatch.output_width, h: selectedPatch.output_height })}
                 </div>
                 <div className="processing-stat">
-                  <span className="muted">Tissue:</span> {(selectedPatch.estimated_tissue_fraction * 100).toFixed(1)}%
+                  <span className="muted">{t("processing.preview.tissue")}</span>{" "}
+                  {fractionText(selectedPatch.estimated_tissue_fraction, lang, t)}
                 </div>
                 <div className="processing-stat">
-                  <span className="muted">Native level:</span> {selectedPatch.native_level}
+                  <span className="muted">{t("processing.preview.native_level")}</span> {selectedPatch.native_level}
                 </div>
                 {selectedPatch.target_mpp_x == null && (
                   <div className="muted" data-testid="patch-native-fallback">
-                    Native-level fallback (no target MPP)
+                    {t("processing.preview.native_fallback")}
                   </div>
                 )}
               </div>

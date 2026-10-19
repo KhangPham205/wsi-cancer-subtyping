@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OpenSeadragon from "openseadragon";
-import { useT } from "../../i18n";
+import { formatNumber, useLang, useT } from "../../i18n";
 import { buildDziUrl } from "../../services/api";
 import type { PatchRecordSummary, ROISpec } from "../../services/api";
 import { cullRects, expandRect, visibleCellRect } from "./heatmapLayer";
@@ -180,6 +180,10 @@ export function WSIViewer({
   // Perf-hook bookkeeping (D-53): frame start, whether this frame raised viewport-change, wrapped viewports.
   const perfRef = useRef({ t0: 0, marked: false, fallback: false, wrapped: new WeakSet<object>() });
   const t = useT();
+  const [lang] = useLang();
+  // The open-failed fallback text is chosen when OSD reports the failure; a ref keeps the open effect from re-running.
+  const tRef = useRef(t);
+  tRef.current = t;
   const onErrorRef = useRef(onError);
   const onZoomRef = useRef(onZoom);
   const onROISelectRef = useRef(onROISelect);
@@ -390,7 +394,7 @@ export function WSIViewer({
       setStatus("ready");
     };
     const onOpenFailed = (event: OpenSeadragon.ViewerEvent) => {
-      const msg = (event as { message?: string }).message ?? "Failed to open slide.";
+      const msg = (event as { message?: string }).message ?? tRef.current("viewer.open_failed");
       setStatus("error");
       setErrorMsg(msg);
       onErrorRef.current?.(msg);
@@ -902,19 +906,21 @@ export function WSIViewer({
             {t("viewer.grid_dense_hint")}
           </span>
         )}
-        {status === "loading" && <span className="muted">Opening slide…</span>}
+        {status === "loading" && <span className="muted">{t("viewer.opening")}</span>}
         {status === "error" && <span className="error" data-testid="viewer-error">{errorMsg}</span>}
         {status === "ready" && (
           <>
-            {zoom !== null && <span>zoom {zoom.toFixed(2)}×</span>}
-            {interactionMode === "roi" && <span className="wsi-viewer__mode">ROI mode</span>}
-            {coords && interactionMode === "navigate" && (
-              <span data-testid="coord-readout">img ({coords.x}, {coords.y}) px</span>
+            {zoom !== null && (
+              <span>{t("viewer.zoom", { zoom: formatNumber(zoom, lang, { fractionDigits: 2, grouping: false }) })}</span>
             )}
-            {interactionMode === "navigate" && !coords && <span className="muted">click for pixel coords</span>}
+            {interactionMode === "roi" && <span className="wsi-viewer__mode">{t("viewer.roi_mode")}</span>}
+            {coords && interactionMode === "navigate" && (
+              <span data-testid="coord-readout">{t("viewer.coord_readout", { x: coords.x, y: coords.y })}</span>
+            )}
+            {interactionMode === "navigate" && !coords && <span className="muted">{t("viewer.click_hint")}</span>}
           </>
         )}
-        {status === "idle" && <span className="muted">No slide open.</span>}
+        {status === "idle" && <span className="muted">{t("viewer.no_slide")}</span>}
       </div>
     </div>
   );
