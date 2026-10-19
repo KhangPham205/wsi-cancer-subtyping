@@ -6,6 +6,7 @@ import { I18nProvider, LANG_STORAGE_KEY, resetSafetyTextsCache, safetyText } fro
 import type { AnalysisSelection } from "./features/screening/screeningState";
 import {
   INFERENCE_ID,
+  analysisStatus,
   attentionSummaryFor,
   safetyTextsFor,
   selectionFor,
@@ -231,5 +232,27 @@ describe("App Screening wiring", () => {
     expect(screen.getByTestId("about-data")).toBeInTheDocument();
     expect(screen.queryByTestId("heatmap-toggle")).not.toBeInTheDocument();
     expect(viewer().heatmap ?? null).toBeNull();
+  });
+
+  it("a reported selection whose status belongs to another slide renders no output and no heatmap (CR-FE-01)", async () => {
+    installBackend();
+    hoisted.selection.current = { ...selectionFor("ready"), status: analysisStatus({ slide_id: "slide_b" }) };
+    renderApp();
+    fireEvent.click(await screen.findByText("sample.tif"));
+    fireEvent.click(screen.getByTestId("right-tab-screening"));
+
+    expect(await screen.findByTestId("screening-state-loading")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByTestId("screening-output")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("screening-headline")).not.toBeInTheDocument();
+    expect(viewer().heatmap ?? null).toBeNull();
+  });
+
+  it("control: the same selection with the matching status slide renders the output", async () => {
+    installBackend();
+    hoisted.selection.current = { ...selectionFor("ready"), status: analysisStatus({ slide_id: "slide_a" }) };
+    renderApp();
+    await openScreeningWithSlide();
+    expect(screen.getByTestId("screening-output")).toBeInTheDocument();
   });
 });

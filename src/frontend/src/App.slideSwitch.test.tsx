@@ -188,4 +188,17 @@ describe("App slide switch with the real AnalysisPanel", () => {
       expect((props.highlights as unknown[]) ?? []).toEqual([]);
     }
   });
+
+  it("with no slide selected the Screening tab shows no_slide and the viewer gets no heatmap", async () => {
+    installBackend();
+    renderApp();
+    fireEvent.click(screen.getByTestId("right-tab-screening"));
+    expect(await screen.findByTestId("screening-state-no_slide")).toBeInTheDocument();
+    expect(screen.queryByTestId("screening-headline")).not.toBeInTheDocument();
+    expect(hoisted.viewerCalls.length).toBeGreaterThan(0);
+    for (const props of hoisted.viewerCalls) {
+      expect(props.heatmap ?? null).toBeNull();
+      expect((props.highlights as unknown[]) ?? []).toEqual([]);
+    }
+  });
 });

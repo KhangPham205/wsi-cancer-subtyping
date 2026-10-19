@@ -642,4 +642,83 @@ describe("AnalysisPanel", () => {
     }
     unmount();
   });
+
+  it("A -> B -> A: a report carries A's status only after A's refetch resolves (adjacency)", async () => {
+    let releaseB: (v: AnalysisStatusResponse) => void = () => {};
+    const heldB = new Promise<AnalysisStatusResponse>((resolve) => {
+      releaseB = resolve;
+    });
+    let releaseA2: (v: AnalysisStatusResponse) => void = () => {};
+    const heldA2 = new Promise<AnalysisStatusResponse>((resolve) => {
+      releaseA2 = resolve;
+    });
+    let aFetches = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        let body: AnalysisStatusResponse;
+        if (String(url).includes("/slide_b/")) body = await heldB;
+        else {
+          aFetches += 1;
+          body = aFetches === 1 ? predictionStatus(makeResult()) : await heldA2;
+        }
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    const onSelectionChange = vi.fn();
+    const consistent = () => {
+      for (const [sel] of onSelectionChange.mock.calls) {
+        expect(sel.status === null || sel.status.slide_id === sel.slideId).toBe(true);
+      }
+    };
+    const last = () => onSelectionChange.mock.calls[onSelectionChange.mock.calls.length - 1][0];
+    const { rerender, unmount } = render(<AnalysisPanel slideId="slide_a" onSelectionChange={onSelectionChange} />);
+    await screen.findByTestId("analysis-prediction");
+
+    rerender(<AnalysisPanel slideId="slide_b" onSelectionChange={onSelectionChange} />);
+    await waitFor(() => expect(last().slideId).toBe("slide_b"));
+    rerender(<AnalysisPanel slideId="slide_a" onSelectionChange={onSelectionChange} />);
+    await waitFor(() => expect(last().slideId).toBe("slide_a"));
+    // A is back but its refetch is still pending: no payload is reported for it and none is rendered.
+    expect(last().status).toBeNull();
+    expect(last().result).toBeNull();
+    expect(screen.queryByTestId("analysis-prediction")).not.toBeInTheDocument();
+    // B's late answer must not leak under A either.
+    releaseB(status({ slide_id: "slide_b", inference_results: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(last().status).toBeNull();
+
+    releaseA2(predictionStatus(makeResult()));
+    await waitFor(() => expect(last().status?.slide_id).toBe("slide_a"));
+    expect(last().result?.inference_id).toBe("inf_1");
+    consistent();
+    unmount();
+  });
+
+  it("switching away from a slide with an active job stops polling that slide", async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        fetched.push(String(url));
+        const body = String(url).includes("/slide_b/")
+          ? status({ slide_id: "slide_b" })
+          : status({
+              models: [{ model_id: "model_x", status: "available", class_names: ["alpha", "beta"], provenance: "trained_on_labeled_data" }],
+              active_jobs: [job({ job_type: "inference", status: "running" })],
+            });
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    const { rerender, unmount } = render(<AnalysisPanel slideId="slide_a" />);
+    await screen.findByTestId("analysis-inference-running");
+    rerender(<AnalysisPanel slideId="slide_b" />);
+    await screen.findByTestId("analysis-patch-ready");
+    const aCallsAtSwitch = fetched.filter((u) => u.includes("/slide_a/")).length;
+    // POLL_MS is 1000 ms: wait past one full period.
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    expect(fetched.filter((u) => u.includes("/slide_a/")).length).toBe(aCallsAtSwitch);
+    expect(screen.queryByTestId("analysis-inference-running")).not.toBeInTheDocument();
+    unmount();
+  });
 });
