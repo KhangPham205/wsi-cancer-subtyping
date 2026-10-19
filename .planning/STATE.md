@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-22-PLAN.md
-last_updated: "2026-10-19T13:20:53.768Z"
+stopped_at: Completed 10-23-PLAN.md
+last_updated: "2026-10-19T13:32:27.243Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 80b89e0885ed15638a0c1a1153076adbc435da61
+state_head: c1649597b6ab4171c9fd72bc08184a9a6511d5e0
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 140
+  completed_plans: 141
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 21 of 32
+Plan: 22 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -206,6 +206,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P20 | 10 min | 2 tasks | 5 files |
 | Phase 10 P21 | 10 min | 3 tasks | 8 files |
 | Phase 10 P22 | 10 min | 2 tasks | 4 files |
+| Phase 10 P23 | 7 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -415,6 +416,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-20: PatchImageSize is an int plus AfterValidator (a Literal of ints rejects the query string); the original overview variant ignores heatmap params in its ETag and cache key; overview level-0 size comes from the manifest grid — Same pydantic coercion limit as TopPct in 10-17; keeps original overview independent of class_contribution; thumbnail LRU holds arrays only
 - [Phase 10]: 10-21: model card is read with validate_model_card(card, contract=contract) so a stale-weights card is 409 model_card_invalid; every full 64-hex digest in the model-card-view body is cut to a 12-character prefix — Strict superset of the D-20 validator call; satisfies the no-64-hex truth for the real V0 card whose protocol and provenance blocks hold digests
 - [Phase 10]: 10-22: ScreeningOutput hides percentages when the confidence_label safety text is missing; screeningError and cardError are optional props for the error code and card messages — A percentage must never appear without the locked 'not severity or stage' label (T-10-22-01); ScreeningView carries no error detail
+- [Phase 10]: 10-23: screening scope, class display names and texts_version are read from the one app.state.safety_texts object (v1 tasks.<task_id>.* keys first, v0 scope_note fallback); PDF/Insight must reuse the same keys and precedence — R-21 single backend source; Phase 14 switching the texts switches Screening, Insight and PDF together
 
 ### Pending Todos
 
@@ -476,9 +478,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-22-PLAN.md
+**Stopped at:** Completed 10-23-PLAN.md
 
-Last session: 2026-10-19T13:20:53.591Z
+Last session: 2026-10-19T13:32:27.079Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
