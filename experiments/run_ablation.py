@@ -104,6 +104,7 @@ import os
 import shutil
 import sys
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -154,7 +155,7 @@ from wsi_ai.models.checkpoint import (
 from wsi_ai.models.model_card import load_model_card
 from wsi_ai.privacy import PrivacyLeakError, assert_public_payload_clean
 from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError
-from wsi_ai.runtime.gpu_session import _torch_cuda_available, validate_lease_mode
+from wsi_ai.runtime.gpu_session import GpuSession, _torch_cuda_available, validate_lease_mode
 from wsi_ai.runtime.paths import (
     PathConfigError,
     RunDirError,
@@ -1460,6 +1461,33 @@ def _open_session(base: Any, lease_cfg: tuple[str, float, str | None, float], pu
     return cv_common.open_gpu_session(base, lease_cfg, holder_id=f"run_ablation:{os.getpid()}", purpose=purpose)
 
 
+@contextlib.contextmanager
+def _session_for(
+    base: Any, lease_cfg: tuple[str, float, str | None, float], purpose: str, *, needed: bool = True,
+    created_run_dir: Path | None = None,
+) -> Iterator[GpuSession]:
+    """The GPU session of a stage, opened only when there is work for it (WR-04).
+
+    ``needed=False`` (a resume in which every unit is already complete) yields an idle session without waiting for the
+    shared GPU lease, unloading Ollama models or initialising CUDA; its summary reads ``required: false``.
+    ``created_run_dir`` is the run directory THIS invocation just created: when the session cannot be opened (a busy GPU
+    is the documented, expected exit 5) the directory is removed again, so a retry never leaves an orphan
+    ``<stamp>_ablation_<sha8>`` behind. A failure AFTER the session opened keeps the directory as evidence.
+    """
+    if not needed:
+        yield GpuSession(required=False, mode=lease_cfg[0])
+        return
+    stack = contextlib.ExitStack()
+    try:
+        session = stack.enter_context(_open_session(base, lease_cfg, purpose))
+    except BaseException:
+        if created_run_dir is not None:
+            refit_model._remove_created(created_run_dir)  # noqa: SLF001 - the one remover of the refit CLI (runs dir only)
+        raise
+    with stack:
+        yield session
+
+
 def _validate_lease(lease_cfg: tuple[str, float, str | None, float], device: str) -> None:
     try:
         validate_lease_mode(lease_cfg[0], device)
@@ -1544,7 +1572,16 @@ def _run_units(
     track: dict[str, dict[str, list[dict[str, Any]]]] = {v: {"completed": [], "failed": [], "resumed": []} for v in vruns}
     started = time.monotonic()
     purpose = "ablation_cv" if scheme == "primary" else "ablation_sensitivity"
-    with cv_common.runtime_errors(), _open_session(base, lease_cfg, purpose) as session:
+    needs_training = any(
+        (unit["repeat"], unit["fold"]) not in vruns[unit["variant"]].imported
+        and not cv_common.unit_complete(
+            vruns[unit["variant"]].specs_by_key[(unit["repeat"], unit["fold"])], vruns[unit["variant"]].unit_sha
+        )
+        for unit in plan
+    )
+    with cv_common.runtime_errors(), _session_for(
+        base, lease_cfg, purpose, needed=needs_training, created_run_dir=run_dir if fresh_copies is not None else None
+    ) as session:
         unit_ctxs = {v: dataclasses.replace(vr.ctx, lease=session.lease) for v, vr in vruns.items()}
         for index, unit in enumerate(plan, 1):
             variant = unit["variant"]
@@ -2280,7 +2317,7 @@ def run_refit_stage(
         for current in todo:  # ``current`` names the variant a refusal belongs to
             _refit_prechecks(vruns, run_dir, cfg_path, [current])
         current = None
-        with cv_common.runtime_errors(), _open_session(base, lease_cfg, "ablation_refit") as session:
+        with cv_common.runtime_errors(), _session_for(base, lease_cfg, "ablation_refit", needed=bool(todo)) as session:
             for variant in selected:
                 current = variant
                 vr = vruns[variant]
@@ -2615,7 +2652,9 @@ def run_estimate(abl_cfg: dict[str, Any], cfg_path: Path | str, args: argparse.N
     cuda_epoch_s: float | None = None
     started = time.monotonic()
     try:
-        with cv_common.runtime_errors(), _open_session(_with_device(base, session_device), lease_cfg, "ablation_estimate") as session:
+        with cv_common.runtime_errors(), _session_for(
+            _with_device(base, session_device), lease_cfg, "ablation_estimate", created_run_dir=run_dir
+        ) as session:
             lease = session.lease
             if explicit != "cuda":
                 cpu_epoch_s = _probe_epoch_seconds(

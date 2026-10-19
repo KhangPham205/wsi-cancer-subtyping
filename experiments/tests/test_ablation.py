@@ -827,6 +827,23 @@ def test_ablation_dry_run_and_estimate_plan(world, capsys, monkeypatch, distinct
     assert read_json(run_dir / "variants" / "V4" / "run_manifest.json")["units"]["resumed"] == [{"repeat": 0, "fold": 0}]
 
 
+def test_ablation_estimate_busy_gpu_leaves_no_orphan_run_dir(world, capsys, monkeypatch):
+    """WR-04: --estimate creates its run directory before the session; a GPU that cannot be opened removes it again."""
+    from wsi_ai.runtime import gpu_session as gpu_session_module
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+
+    def no_headroom(min_free, device_index=0):
+        raise GpuBusyError("not enough free VRAM", reason="insufficient_vram", free_bytes=0, required_bytes=min_free)
+
+    spy = spy_units(monkeypatch)
+    monkeypatch.setattr(run_ablation, "_cuda_available", lambda: True)
+    monkeypatch.setattr(gpu_session_module, "release_cuda_memory", lambda: None)
+    monkeypatch.setattr(gpu_session_module, "check_cuda_headroom", no_headroom)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--estimate", "--gpu-lease", "on"], capsys)
+    assert code == 5 and stderr_json(err)["error"] == "gpu_busy", err[-2000:]
+    assert not ablation_run_dirs(world.tmp) and not spy.specs
+
+
 def test_ablation_estimate_decides_device_once(world, capsys, monkeypatch, distinct_run_ids):
     """cpu wins at <= 1.5 x the cuda epoch time; cuda wins above; without a usable cuda it is cpu with cuda_epoch_s null."""
     from wsi_ai.runtime import gpu_session as gpu_session_module
@@ -1219,23 +1236,60 @@ def test_ablation_gpu_busy_exit_5_no_cpu_fallback(world, capsys, monkeypatch):
     assert code == 5 and not out.strip(), err[-2000:]
     payload = stderr_json(err)
     assert payload["error"] == "gpu_busy" and payload["reason"] == "lease_timeout" and payload["message"]
-    (failed_run,) = ablation_run_dirs(world.tmp)  # (the world's own Phase 7 reference run is not an ablation run)
-    assert not spy.specs and not list(failed_run.rglob("report.json")) and not list(failed_run.rglob("oof.jsonl"))
-    assert "Training" not in out and "Training" not in err  # nothing trained, on any device
-    assert not list((failed_run / "variants").rglob("fold_*")) and not (failed_run / "run_manifest.json").exists()
+    # WR-04: a busy GPU on a FRESH run leaves no orphan run directory (each retry would add another)
+    assert not ablation_run_dirs(world.tmp)
+    assert not spy.specs and "Training" not in out and "Training" not in err  # nothing trained, on any device
 
-    # a headroom failure is the same exit; with the lease free the stub raises before any CUDA call
+    # a headroom failure is the same exit and the same clean state; with the lease free the stub raises before any CUDA call
     def no_headroom(min_free, device_index=0):
         raise GpuBusyError("not enough free VRAM", reason="insufficient_vram", free_bytes=0, required_bytes=min_free)
 
     monkeypatch.setattr(gpu_session_module, "check_cuda_headroom", no_headroom)
-    code, out, err = run_main([*argv, "--resume", failed_run.name], capsys)
+    code, out, err = run_main(argv, capsys)
     assert code == 5 and stderr_json(err)["error"] == "gpu_busy" and stderr_json(err)["reason"] == "insufficient_vram"
-    assert not spy.specs and not list(failed_run.rglob("report.json"))
+    assert not spy.specs and not ablation_run_dirs(world.tmp)
+
+    # a RESUMED directory is kept as evidence when its session cannot be opened; the missing unit is not trained
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cpu", "--variants", "V3"], capsys)
+    assert code == 0, err[-2000:]
+    kept = new_run_dir(world)
+    shutil.rmtree(kept / "variants" / "V3" / "cv" / "fold_1_rep_0")
+    spy.specs.clear()
+    code, out, err = run_main([*argv, "--variants", "V3", "--resume", kept.name], capsys)
+    assert code == 5 and stderr_json(err)["reason"] == "insufficient_vram", err[-2000:]
+    assert kept.is_dir() and (kept / "run_manifest.json").is_file() and not spy.specs
+    assert not (kept / "variants" / "V3" / "cv" / "fold_1_rep_0").exists()
 
     # a lease disabled by the config can never carry cuda (exit 2, not a CPU fallback)
-    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cuda", "--resume", failed_run.name], capsys)
+    code, out, err = run_main(["--config", world.ablation_cfg_path, "--stage", "cv", "--device", "cuda", "--resume", kept.name], capsys)
     assert code == 2 and stderr_json(err)["error"] == "config_invalid" and not spy.specs
+
+
+def test_ablation_resume_without_work_opens_no_gpu_session(world, capsys, monkeypatch):
+    """WR-04: a resume in which every unit is complete never waits for the GPU lease, unloads Ollama or inits CUDA."""
+    cfg = world.ablation_cfg_path
+    code, out, err = run_main(["--config", cfg, "--stage", "cv", "--device", "cpu", "--variants", "V3"], capsys)
+    assert code == 0, err[-3000:]
+    run_dir = new_run_dir(world)
+    resume = ["--config", cfg, "--stage", "cv", "--device", "cpu", "--variants", "V3", "--resume", run_dir.name]
+
+    opened = []
+    real_open = run_ablation._open_session
+
+    def counting_open(*args, **kwargs):
+        opened.append(args[2])
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(run_ablation, "_open_session", counting_open)
+    code, out, err = run_main(resume, capsys)
+    assert code == 0, err[-2000:]
+    assert json.loads(out)["n_resumed_skipped"] == 6 and not opened  # nothing to train: no session at all
+    assert read_json(run_dir / "run_manifest.json")["gpu_lease"]["mode"] == "not_required"
+
+    shutil.rmtree(run_dir / "variants" / "V3" / "cv" / "fold_1_rep_0")  # one unit to retrain: now the session opens, once
+    code, out, err = run_main(resume, capsys)
+    assert code == 0, err[-2000:]
+    assert opened == ["ablation_cv"] and json.loads(out)["n_resumed_skipped"] == 5
 
 
 def test_ablation_refuses_unpaired_variants_and_unpinned_features(world, capsys, monkeypatch):
@@ -2177,10 +2231,14 @@ def test_refit_stage_v4_through_shared_core(an_run, capsys, monkeypatch):
     assert top["refit"]["status"] == "partial" and top["refit"]["variants"]["V4"]["status"] == "completed"
     assert top["status"] == "completed" and top["analysis"]["stage"] == "analyze"  # the earlier records are untouched
 
-    # a variant that completed is not refit again
+    # a variant that completed is not refit again, and WR-04: a resume with nothing to refit opens no GPU session
+    monkeypatch.setattr(
+        run_ablation, "_open_session", lambda *a, **k: pytest.fail("a no-op refit resume must not open a GPU session")
+    )
     code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
     assert code == 0, err[-2000:]
     assert json.loads(out)["variants"]["V4"]["status"] == "resumed"
+    assert read_json(run_dir / "run_manifest.json")["refit"]["lease"]["mode"] == "not_required"
 
 
 # ------------------------------------------------------------------ Task 2: registered members and the frozen set
