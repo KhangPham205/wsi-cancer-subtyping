@@ -16,8 +16,14 @@ from typing import Any
 
 from app.core.config import Settings
 from app.errors import InvalidModelCardError, ModelCardNotFoundError, ModelUnavailableError
-from app.schemas.explainability import MODEL_CARD_VIEW_SCHEMA_VERSION, ModelCardView
+from app.schemas.explainability import (
+    ABOUT_DATA_SCHEMA_VERSION,
+    MODEL_CARD_VIEW_SCHEMA_VERSION,
+    AboutDataResponse,
+    ModelCardView,
+)
 from app.services.analysis_service import AnalysisService
+from wsi_ai.datasets.tcga_nsclc import GDC_CITATION, TCGA_ACKNOWLEDGEMENT
 from wsi_ai.generation.safety_texts import SafetyTexts
 from wsi_ai.models.checkpoint import CheckpointContract, CheckpointError
 from wsi_ai.models.model_card import (
@@ -273,3 +279,12 @@ class ScreeningService:
     def card_body(self, model_id: str, card: dict[str, Any]) -> bytes:
         """The JSON bytes of the projection of ``card``."""
         return self._view(model_id, card).model_dump_json().encode("utf-8")
+
+    # ------------------------------------------------------------------ About data
+    def about_data(self) -> AboutDataResponse:
+        """The acknowledgement and citation, imported (never copied) from the Phase 6 constants (D-57, R-39)."""
+        return AboutDataResponse(
+            schema_version=ABOUT_DATA_SCHEMA_VERSION,
+            acknowledgement=TCGA_ACKNOWLEDGEMENT,
+            gdc_citation=GDC_CITATION,
+        )

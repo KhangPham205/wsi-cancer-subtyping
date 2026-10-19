@@ -48,6 +48,7 @@ PatchImageSize = Annotated[
 SUMMARY_SCHEMA_VERSION = "attention-summary/1"
 CELLS_SCHEMA_VERSION = "attention-cells/1"
 MODEL_CARD_VIEW_SCHEMA_VERSION = "model-card-view/1"
+ABOUT_DATA_SCHEMA_VERSION = "about-data/1"
 
 
 class _Strict(BaseModel):
@@ -231,3 +232,11 @@ class ModelCardView(_Strict):
     honesty_note: str | None = None
     limitations: list[str] = Field(default_factory=list)
     provenance: ProvenanceView | None = None
+
+
+class AboutDataResponse(_Strict):
+    """``about-data/1`` (D-57, R-39): the TCGA acknowledgement and the GDC citation, verbatim from the Phase 6 constants."""
+
+    schema_version: Literal["about-data/1"]
+    acknowledgement: str
+    gdc_citation: str

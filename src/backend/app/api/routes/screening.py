@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Header, Response
 
 from app.api.deps import get_screening_service
+from app.schemas.explainability import AboutDataResponse
 from app.services.screening_service import ScreeningService
 
 router = APIRouter(tags=["screening"])
@@ -33,3 +34,13 @@ def get_model_card(
         media_type="application/json",
         headers={"ETag": etag, "Cache-Control": JSON_CACHE_CONTROL},
     )
+
+
+@router.get("/about/data")
+def get_about_data(
+    response: Response,
+    svc: ScreeningService = Depends(get_screening_service),
+) -> AboutDataResponse:
+    """About data (D-57, R-39): always the same constants, so the body carries no ETag; it only revalidates."""
+    response.headers["Cache-Control"] = JSON_CACHE_CONTROL
+    return svc.about_data()
