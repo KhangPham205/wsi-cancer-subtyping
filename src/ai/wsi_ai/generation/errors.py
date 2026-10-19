@@ -168,9 +168,18 @@ class GenerationConfigError(GenerationError):
 
 
 def error_code_for(exc: BaseException) -> tuple[str, str] | None:
-    """The ``(error_code, public_message)`` pair for *exc*, or ``None`` for foreign exceptions."""
+    """The ``(error_code, public_message)`` pair for *exc*, or ``None`` for foreign exceptions.
+
+    Phase 5's :class:`~wsi_ai.runtime.gpu_lease.GpuBusyError` maps to
+    ``gpu_busy`` (imported lazily, D-02) so lease contention is
+    script-matchable exactly like the generation errors (D-60).
+    """
     if isinstance(exc, GenerationError):
         return (exc.error_code, exc.public_message)
+    from wsi_ai.runtime.gpu_lease import GpuBusyError  # noqa: PLC0415 - lazy per D-02
+
+    if isinstance(exc, GpuBusyError):
+        return (exc.error_code, str(exc) or "The GPU is busy. Please try again later.")
     return None
 
 
@@ -187,14 +196,23 @@ def exit_code_for(exc: BaseException) -> int:
         if exc.reason == GPU_BUSY_REASON:
             return GPU_BUSY_EXIT_CODE
         return exc.DEFAULT_EXIT
+    from wsi_ai.runtime.gpu_lease import GpuBusyError  # noqa: PLC0415 - lazy per D-02
+
+    if isinstance(exc, GpuBusyError):
+        return GPU_BUSY_EXIT_CODE
     return EXIT_INTERNAL
 
 
 def error_payload(exc: BaseException) -> dict[str, Any]:
     """``{code, reason, message}`` for the stdout JSON object (mirrors knowledge errors)."""
     pair = error_code_for(exc)
-    if pair is not None:
-        assert isinstance(exc, GenerationError)
+    if isinstance(exc, GenerationError):
+        assert pair is not None
+        return {"code": pair[0], "reason": exc.reason, "message": str(exc)}
+    from wsi_ai.runtime.gpu_lease import GpuBusyError  # noqa: PLC0415 - lazy per D-02
+
+    if isinstance(exc, GpuBusyError):
+        assert pair is not None
         return {"code": pair[0], "reason": exc.reason, "message": str(exc)}
     if isinstance(exc, PathConfigError):
         return {"code": GenerationConfigError.error_code, "reason": "path_relative", "message": str(exc)}
