@@ -354,14 +354,19 @@ def _ablation_block(
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """The card's ``ablation`` block (D-37) from a ``comparisons.json`` mapping, and the problems with it."""
     problems: list[str] = []
-    if doc.get("schema", COMPARISONS_SCHEMA) != COMPARISONS_SCHEMA:
+    # a trained card carries the ablation block as authoritative: an ABSENT schema / test_access_count is not a verified
+    # value (WR-03). Only the synthetic path keeps the lenient defaults (hand-written fixtures).
+    schema = doc.get("schema") if trained_real else doc.get("schema", COMPARISONS_SCHEMA)
+    if schema != COMPARISONS_SCHEMA:
         problems.append(f"stats/comparisons.json is not a {COMPARISONS_SCHEMA} file.")
     if doc.get("run_id") != run_name:
         problems.append("stats/comparisons.json names another run than the ablation run directory.")
     if trained_real and doc.get("complete") is not True:
         problems.append("stats/comparisons.json is not complete (complete is not true); a trained registration needs the full ablation.")
     count = doc.get("test_access_count")
-    if count is not None and not _is_zero(count):
+    if trained_real and "test_access_count" not in doc:
+        problems.append("stats/comparisons.json records no test_access_count; a trained registration needs a verified zero.")
+    elif (count is not None or trained_real) and not _is_zero(count):
         problems.append(f"stats/comparisons.json records a held-out test access (test_access_count {count!r}).")
     entries = doc.get("comparisons") if isinstance(doc.get("comparisons"), list) else []
     by_id = {e.get("id"): e for e in entries if isinstance(e, dict)}
@@ -448,8 +453,11 @@ def _ablation_problems(
         if problems:
             return None, None, problems
         run_id = block.get("ablation_run_id")
-        if run_id is not None and run_id != abl_dir.name:
-            return None, None, ["the checkpoint's training.ablation names another ablation run than --ablation-run."]
+        if (run_id is not None or trained_real) and run_id != abl_dir.name:
+            return None, None, [
+                "the checkpoint's training.ablation names another ablation run than --ablation-run "
+                "(or records no ablation_run_id)."
+            ]
 
     if args.deployed:
         deployment = {

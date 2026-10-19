@@ -1103,6 +1103,49 @@ def test_register_ablation_member_card(tmp_path, capsys):
     assert any("complete" in p for p in problems)
 
 
+def test_trained_registration_requires_the_ablation_bindings(tmp_path, capsys):
+    """WR-03: for a TRAINED card a missing schema, test_access_count or ablation_run_id is not a verified value.
+
+    The helper is called directly (as in ``test_register_ablation_member_card``): the other trained-only refusals
+    would fire first on a synthetic world. A synthetic registration keeps the lenient defaults.
+    """
+    from wsi_ai.models.checkpoint import read_contract
+
+    world, run_dir, trained, abl_dir, protocol_sha = ablation_world(tmp_path, capsys)
+    cv_run = cv_common.load_completed_cv_run(world.cv_dir)
+    parsed = register_model.build_parser().parse_args(["--checkpoint", str(trained), "--ablation-run", str(abl_dir)])
+    comparisons = abl_dir / "stats" / "comparisons.json"
+
+    def problems(*, trained_real: bool) -> list[str]:
+        cv_run.manifest["honesty_level"] = "TRAINED-ON-REAL" if trained_real else "SYNTHETIC-TESTED"
+        return register_model._ablation_problems(parsed, read_contract(trained), cv_run)[2]
+
+    assert problems(trained_real=True) == [] and problems(trained_real=False) == []  # control: the complete fixture
+
+    # 1. no schema
+    _edit_json(comparisons, lambda d: d.pop("schema"))
+    assert any("ablation-comparisons/1.0" in p for p in problems(trained_real=True))
+    assert problems(trained_real=False) == []  # synthetic keeps the default
+    _write_comparisons(experiments_runs_dir(), protocol_sha)
+
+    # 2. no test_access_count (a missing value is not a verified zero)
+    _edit_json(comparisons, lambda d: d.pop("test_access_count"))
+    assert any("test_access_count" in p for p in problems(trained_real=True))
+    assert problems(trained_real=False) == []
+    _write_comparisons(experiments_runs_dir(), protocol_sha)
+    _edit_json(comparisons, lambda d: d.__setitem__("test_access_count", 1))
+    assert any("held-out test access" in p for p in problems(trained_real=True))
+    _write_comparisons(experiments_runs_dir(), protocol_sha)
+    assert problems(trained_real=True) == []
+
+    # 3. a checkpoint whose training.ablation has no ablation_run_id is not bound to --ablation-run
+    _edit_json(trained / "checkpoint.json", lambda c: c["training"]["ablation"].pop("ablation_run_id"))
+    assert any("ablation_run_id" in p for p in problems(trained_real=True))
+    assert problems(trained_real=False) == []
+    _edit_json(trained / "checkpoint.json", lambda c: c["training"]["ablation"].__setitem__("ablation_run_id", "other"))
+    assert any("another ablation run" in p for p in problems(trained_real=True))
+
+
 def test_register_cv_run_outside_runs_dir_exit_2(tmp_path, capsys):
     """T-09-61: --cv-run and --ablation-run resolve through resolve_run_ref; a directory outside the runs dir exits 2."""
     world, run_dir, trained, abl_dir, _ = ablation_world(tmp_path, capsys)
