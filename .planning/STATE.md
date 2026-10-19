@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-22-PLAN.md
-last_updated: "2026-10-19T04:02:29.768Z"
+stopped_at: Completed 11-23-PLAN.md
+last_updated: "2026-10-19T04:32:58.099Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: f3937e0eed04820de51805558ab3b5b39ca46192
+state_head: bc63d24f3cc479546966ec97a8e98aa98710f2c3
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 66
+  completed_plans: 67
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 24 of 32
+Plan: 25 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -122,6 +122,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-17 | 31 min | 3 tasks | 7 files |
 | Phase 11-knowledge-base-corpus-kg P20 | 15min | 3 tasks | 6 files |
 | Phase 11 P11-22 | 17min | 3 tasks | 4 files |
+| Phase 11 P11-23 | 30min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -259,6 +260,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-22: coverage checks only sources holding >= 1 chunk; zero-chunk sources belong to the registry audit (warning for vanished fixture sources)
 - [Phase 11]: 11-22: re-embed threshold dispatches on embedder.spec.provider (fake >= 1-1e-6, Ollama >= 0.999); vector-reuse skip via AuditInputs.reembed_skipped_reason
 - [Phase 11]: 11-22: corpus report embeds audits as given, Decimal HALF_EVEN shares, synthetic render refused under docs/corpus/
+- [Phase 11]: 11-23: default kg_path follows the build registry knowledge_dir so overrides resolve their own KG
+- [Phase 11]: 11-23: verifying manifest pins 4 staged files; corpus_report.json joins the completed manifest after audits
+- [Phase 11]: 11-23: publish is os.rename under the held lock after an existence check; os.replace never publishes
 
 ### Pending Todos
 
@@ -297,9 +301,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-22-PLAN.md
+**Stopped at:** Completed 11-23-PLAN.md
 
-Last session: 2026-10-19T04:02:29.544Z
+Last session: 2026-10-19T04:32:57.884Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
