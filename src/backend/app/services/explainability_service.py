@@ -11,6 +11,10 @@ Cache keys are built only from parameters that already passed validation, so a c
 arbitrary keys (T-10-17-03). ``attention.h5`` and ``result.json`` are immutable per ``inference_id``; the slide file
 is covered by the freshness check, so the ``hm1`` ETag is a pure function of ids, route, parameters and renderer
 version.
+
+Slide reads (overview thumbnails, patch images) go through ``SlideManager.lease_reader``: a dedicated OpenSlide handle
+and lock per slide, never the tile handle's ``entry.lock`` (gap closure 10-33; the user's 10-30 decision supersedes
+the D-15 and D-16 lock detail for these two reads only), so a cold read cannot delay tile serving.
 """
 
 from __future__ import annotations
@@ -396,19 +400,24 @@ class ExplainabilityService:
     def _thumbnail(self, fresh: FreshInference, max_size: int) -> np.ndarray:
         """Read-only RGB thumbnail of the slide, cached by ``(slide_id, slide_version, max_size)`` (D-15).
 
-        A miss reads the slide under ``manager.lease(slide_id)`` and the slide's ``entry.lock``: the OpenSlide
-        handle is shared with tile serving, so thumbnail reads queue behind tiles (research Pitfall 10; the impact
-        is measured in 10-26).
+        A miss reads the slide through ``manager.lease_reader(slide_id)`` and the reader handle's own lock (gap
+        closure 10-33, superseding the D-15 detail "under ``manager.lease`` + ``entry.lock``" per the user's 10-30
+        decision): the explainability handle is separate from the tile handle, so tiles never queue behind this read.
+        The cache is re-checked after the reader lock is taken and filled before it is released, so concurrent cold
+        requests for one key read the slide once (WR-BE-04).
         """
         key = (fresh.slide_id, str(fresh.result.get("slide_version")), int(max_size))
         cached = self.caches.thumbnails.get(key)
         if cached is not None:
             return cached
-        with self.manager.lease(fresh.slide_id) as entry:
-            with entry.lock:
-                thumb = read_thumbnail(entry.osr, int(max_size))
-        thumb.setflags(write=False)
-        self.caches.thumbnails.put(key, thumb)
+        with self.manager.lease_reader(fresh.slide_id) as reader:
+            with reader.lock:
+                cached = self.caches.thumbnails.get(key)
+                if cached is not None:
+                    return cached
+                thumb = read_thumbnail(reader.osr, int(max_size))
+                thumb.setflags(write=False)
+                self.caches.thumbnails.put(key, thumb)
         return thumb
 
     def overview(
