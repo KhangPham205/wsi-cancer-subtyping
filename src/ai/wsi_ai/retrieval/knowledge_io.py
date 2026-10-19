@@ -34,6 +34,8 @@ __all__ = [
     "load_vectors",
     "load_kg_file",
     "load_compiled_kg",
+    "compute_chunk_id",
+    "validate_chunk_payload",
     "resolve_embedder_spec",
     "make_ollama_query_embedder",
     "make_fake_embedder",
@@ -113,6 +115,30 @@ def load_kg_file(path: Path | str) -> Any:
 def load_compiled_kg(path: Path | str) -> Any:
     """Strict-load one compiled ``kg.json`` artifact."""
     return _kg.load_compiled_kg(path)
+
+
+def compute_chunk_id(
+    source_id: str, section_path: Any, text: str, dup_index: int = 1
+) -> str:
+    """The content-addressed chunk id (Phase 11 ``ids.compute_chunk_id``).
+
+    Used by the D-26 provenance check 3, threading the payload row's
+    ``dup_index``.  Lazy import: ``ids`` pulls the text normaliser.
+    """
+    from wsi_ai.knowledge import ids as _ids  # noqa: PLC0415 — D-02 lazy
+
+    return _ids.compute_chunk_id(source_id, section_path, text, dup_index)
+
+
+def validate_chunk_payload(data: Any) -> Any:
+    """Validate *data* as a Phase 11 ``ChunkPayload`` (D-26 check 2 backstop).
+
+    Returns the validated model; raises pydantic ``ValidationError`` on any
+    violation.  Lazy import: ``payload`` pulls pydantic-heavy validators.
+    """
+    from wsi_ai.knowledge import payload as _payload  # noqa: PLC0415 — D-02 lazy
+
+    return _payload.ChunkPayload.model_validate(data)
 
 
 # ------------------------------------------------------- embedder constructors
