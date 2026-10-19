@@ -1,4 +1,4 @@
-"""Torch-free heatmap rendering (Phase 10). Imports only stdlib, numpy, h5py, Pillow and cv2; never torch."""
+"""Torch-free heatmap rendering (Phase 10): stdlib, numpy, Pillow, cv2 and ``inference.results``; never torch."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from .heatmap import (
     HeatmapGrid,
     bottom_k,
     cell_indices,
+    check_alignment,
     compose_overview,
     concentration,
     contribution_values01,
@@ -19,6 +20,8 @@ from .heatmap import (
     grid_from_manifest,
     layer_values,
     legend,
+    load_attention,
+    load_inference_attention,
     normalize,
     render_rgba,
     top_k,
@@ -36,6 +39,7 @@ __all__ = [
     "HeatmapGrid",
     "bottom_k",
     "cell_indices",
+    "check_alignment",
     "compose_overview",
     "concentration",
     "contribution_values01",
@@ -44,6 +48,8 @@ __all__ = [
     "grid_from_manifest",
     "layer_values",
     "legend",
+    "load_attention",
+    "load_inference_attention",
     "lut",
     "normalize",
     "render_rgba",

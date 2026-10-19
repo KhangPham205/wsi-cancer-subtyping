@@ -1,9 +1,13 @@
 """Torch-free heatmap renderer: manifest geometry, normalisation, colour, PNG (Phase 10, D-04..D-07).
 
 Import rule (D-04, tested in a subprocess): this module and its package may import only the standard
-library, numpy, h5py, Pillow and cv2 (cv2 only for the colour table in ``colormaps``). It must never
-pull in torch, timm or scipy, so the FastAPI process can render without loading a deep-learning stack.
-The manifest is consumed duck-typed (``PatchManifest`` is imported for type checking only).
+library, numpy, Pillow, cv2 (cv2 only for the colour table in ``colormaps``) and the torch-free
+``wsi_ai.inference.results``. It must never pull in torch, timm or scipy, so the FastAPI process can render
+without loading a deep-learning stack. The manifest is consumed duck-typed (``PatchManifest`` is imported for
+type checking only).
+
+``attention.h5`` is read in exactly one place, ``wsi_ai.inference.results.load_attention_arrays`` (Phase 9, 09-06);
+:func:`load_attention` and :func:`load_inference_attention` wrap it and open no HDF5 file themselves (D-06).
 
 Everything here is deterministic: no randomness, no timestamps, and PNG output without metadata chunks,
 so two renders of the same array are byte-identical.
@@ -12,13 +16,26 @@ so two renders of the same array are byte-identical.
 from __future__ import annotations
 
 import io
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+from wsi_ai.inference.results import (
+    ATTN_ATTENTION,
+    ATTN_CLASS_CONTRIBUTION,
+    ATTN_LOGITS,
+    INFERENCE_ATTENTION,
+    INFERENCE_DIRNAME,
+    INFERENCE_ID_PATTERN,
+    inference_dir,
+    load_attention_arrays,
+)
 
 from .colormaps import lut
 
@@ -100,6 +117,151 @@ class AttentionData:
     logits: np.ndarray | None = None
     class_names: list[str] | None = None
     pipeline_version: str | None = None
+
+
+# --------------------------------------------------------------------------------------
+# attention.h5 reading (the single reader is wsi_ai.inference.results.load_attention_arrays)
+# --------------------------------------------------------------------------------------
+
+#: Largest tolerated deviation of ``sum(attention)`` from 1 (softmax weights, float32 storage).
+ATTENTION_SUM_TOLERANCE = 1e-3
+
+_ATTENTION_DATASETS = (
+    ATTN_ATTENTION,
+    "patch_index",
+    "x_level0",
+    "y_level0",
+    "width_level0",
+    "height_level0",
+    ATTN_CLASS_CONTRIBUTION,
+    ATTN_LOGITS,
+)
+
+
+def _vector(arrays: Mapping[str, Any], name: str, dtype: Any, n: int | None) -> np.ndarray:
+    raw = arrays.get(name)
+    if raw is None:
+        raise HeatmapError("attention_invalid", f"attention.h5 has no '{name}' dataset.")
+    arr = np.asarray(raw)
+    if arr.ndim != 1 or (n is not None and arr.shape[0] != n):
+        raise HeatmapError("attention_invalid", f"'{name}' has shape {tuple(arr.shape)}, expected ({n},).")
+    if arr.dtype.kind not in "fiu":
+        raise HeatmapError("attention_invalid", f"'{name}' is not numeric.")
+    if arr.dtype.kind == "f" and not np.all(np.isfinite(arr)):
+        raise HeatmapError("attention_invalid", f"'{name}' holds non-finite values.")
+    return arr.astype(dtype)
+
+
+def _class_names_from_attrs(attrs: Mapping[str, Any]) -> list[str] | None:
+    raw = attrs.get("class_names")
+    if raw is None:
+        return None
+    try:
+        names = json.loads(raw) if isinstance(raw, str) else list(raw)
+    except (TypeError, ValueError) as exc:
+        raise HeatmapError("attention_invalid", "The class_names attribute is not a JSON list.") from exc
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise HeatmapError("attention_invalid", "The class_names attribute is not a list of strings.")
+    return names
+
+
+def _attention_from_arrays(arrays: Mapping[str, Any]) -> AttentionData:
+    """Validate the arrays of one ``attention.h5`` and build :class:`AttentionData` (D-06)."""
+    attention = _vector(arrays, ATTN_ATTENTION, np.float32, None)
+    n = int(attention.shape[0])
+    if n == 0:
+        raise HeatmapError("attention_invalid", "The attention vector is empty.")
+    patch_index = _vector(arrays, "patch_index", np.int64, n)
+    if not np.array_equal(patch_index, np.arange(n, dtype=np.int64)):
+        raise HeatmapError("attention_invalid", "patch_index is not arange(N); rows are not in manifest order.")
+    if abs(float(attention.astype(np.float64).sum()) - 1.0) > ATTENTION_SUM_TOLERANCE:
+        raise HeatmapError("attention_invalid", "The attention weights do not sum to 1.")
+    if np.any(attention < 0):
+        raise HeatmapError("attention_invalid", "The attention weights must be non-negative.")
+    coords = {
+        name: _vector(arrays, name, np.int64, n) for name in ("x_level0", "y_level0", "width_level0", "height_level0")
+    }
+
+    attrs = arrays.get("attrs") if isinstance(arrays.get("attrs"), Mapping) else {}
+    class_names = _class_names_from_attrs(attrs)
+    contribution: np.ndarray | None = None
+    if arrays.get(ATTN_CLASS_CONTRIBUTION) is not None:
+        contribution = np.asarray(arrays[ATTN_CLASS_CONTRIBUTION])
+        if contribution.ndim != 2 or contribution.shape[0] != n or contribution.shape[1] < 1:
+            raise HeatmapError("attention_invalid", f"class_contribution has shape {tuple(contribution.shape)}.")
+        if contribution.dtype.kind != "f" or not np.all(np.isfinite(contribution)):
+            raise HeatmapError("attention_invalid", "class_contribution is not finite float data.")
+        contribution = contribution.astype(np.float32)
+        if class_names is not None and len(class_names) != contribution.shape[1]:
+            raise HeatmapError("attention_invalid", "class_names does not match the class_contribution columns.")
+    logits: np.ndarray | None = None
+    if arrays.get(ATTN_LOGITS) is not None:
+        logits = _vector(arrays, ATTN_LOGITS, np.float32, None)
+        if contribution is not None and logits.shape[0] != contribution.shape[1]:
+            raise HeatmapError("attention_invalid", "logits does not match the class_contribution columns.")
+    pipeline_version = attrs.get("pipeline_version")
+    return AttentionData(
+        attention=attention,
+        x_level0=coords["x_level0"],
+        y_level0=coords["y_level0"],
+        width_level0=coords["width_level0"],
+        height_level0=coords["height_level0"],
+        class_contribution=contribution,
+        logits=logits,
+        class_names=class_names,
+        pipeline_version=pipeline_version if isinstance(pipeline_version, str) else None,
+    )
+
+
+def _safe_slide_id(slide_id: Any) -> bool:
+    return isinstance(slide_id, str) and slide_id not in ("", ".", "..") and Path(slide_id).name == slide_id
+
+
+def load_inference_attention(processed_dir: Path, slide_id: str, inference_id: str) -> AttentionData:
+    """The validated attention of one stored inference (D-06); wraps the one ``attention.h5`` reader.
+
+    Raises ``HeatmapError("attention_missing")`` for an unknown inference or a missing file and
+    ``HeatmapError("attention_invalid")`` for an unreadable or malformed one.
+    """
+    if not isinstance(inference_id, str) or not INFERENCE_ID_PATTERN.fullmatch(inference_id) or not _safe_slide_id(slide_id):
+        raise HeatmapError("attention_missing", "No such inference.")
+    path = inference_dir(Path(processed_dir), slide_id, inference_id) / INFERENCE_ATTENTION
+    if not path.is_file():
+        raise HeatmapError("attention_missing", "This inference has no attention.h5.")
+    arrays = load_attention_arrays(Path(processed_dir), slide_id, inference_id, _ATTENTION_DATASETS)
+    if arrays is None:
+        raise HeatmapError("attention_invalid", "attention.h5 is unreadable.")
+    return _attention_from_arrays(arrays)
+
+
+def load_attention(path: Path | str) -> AttentionData:
+    """Read the ``attention.h5`` at ``path`` (D-06); the path must follow the canonical layout.
+
+    ``<processed>/<slide_id>/inference/<inference_id>/attention.h5`` is the only accepted shape, because the
+    one reader (``load_attention_arrays``) is addressed by ids; any other path raises ``attention_invalid``.
+    """
+    target = Path(path)
+    parent = target.parent
+    layout = (
+        target.name == INFERENCE_ATTENTION
+        and INFERENCE_ID_PATTERN.fullmatch(parent.name) is not None
+        and parent.parent.name == INFERENCE_DIRNAME
+        and _safe_slide_id(parent.parent.parent.name)
+    )
+    if not layout:
+        raise HeatmapError("attention_invalid", "attention.h5 is not at <processed>/<slide_id>/inference/<id>/.")
+    return load_inference_attention(parent.parent.parent.parent, parent.parent.parent.name, parent.name)
+
+
+def check_alignment(att: AttentionData, manifest: PatchManifest) -> None:
+    """Raise ``HeatmapError("manifest_mismatch")`` unless ``att`` has the manifest's patch count and coordinates (D-06)."""
+    x = np.asarray(manifest.x_level0, dtype=np.int64).reshape(-1)
+    y = np.asarray(manifest.y_level0, dtype=np.int64).reshape(-1)
+    n = int(att.attention.shape[0])
+    if n != int(x.size) or n != int(y.size):
+        raise HeatmapError("manifest_mismatch", f"attention has {n} rows, the manifest {int(x.size)}.")
+    if not (np.array_equal(att.x_level0, x) and np.array_equal(att.y_level0, y)):
+        raise HeatmapError("manifest_mismatch", "attention coordinates differ from the manifest coordinates.")
 
 
 # --------------------------------------------------------------------------------------
