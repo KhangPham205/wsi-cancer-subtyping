@@ -95,13 +95,22 @@ def test_output_models_forbid_extra() -> None:
 
 
 def test_v0_keys_preserved() -> None:
-    """Every v0 key keeps its meaning through the extended loader (D-42)."""
+    """Every v0 key keeps its meaning through the extended loader (D-42).
+
+    13-06 mandates the v1 ``synthetic_watermark`` wording
+    ("SYNTHETIC MODEL — NOT A REAL PREDICTION", same meaning as v0);
+    the other 11 keys stay byte-identical.
+    """
     v0 = load_safety_texts("v0")
     v1 = load_text_set()
     assert v1.version == "safety_texts.v1"
     assert v1.languages == ("en", "vi")
     assert v1.sha256 and len(v1.sha256) == 64
     for key in REQUIRED_V0_KEYS:
+        if key == "synthetic_watermark":
+            assert v1.as_dict("en")[key] == "SYNTHETIC MODEL — NOT A REAL PREDICTION."
+            assert v1.as_dict("vi")[key] == "MÔ HÌNH TỔNG HỢP — KHÔNG PHẢI DỰ ĐOÁN THẬT."
+            continue
         assert v1.as_dict("en")[key] == v0.as_dict("en")[key]
         assert v1.as_dict("vi")[key] == v0.as_dict("vi")[key]
     assert set(v1.task_ids) == {"synthetic_task", "tcga_nsclc_luad_lusc"}
