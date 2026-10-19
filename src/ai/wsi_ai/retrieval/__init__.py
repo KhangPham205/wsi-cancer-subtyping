@@ -13,7 +13,7 @@ Canonical entry points
 Modules
 -------
 * ``errors``, ``config``, ``canonical``, ``knowledge_io`` (the only module
-  importing ``wsi_ai.knowledge.*``), ``request``, ``templates``,
+  importing Phase 11's knowledge package), ``request``, ``templates``,
   ``forbidden_terms``, ``linking``, ``kg_runtime``, ``query_formulation``,
   ``embedding``, ``vector_store``, ``index``, ``fusion``, ``provenance``,
   ``selection``, ``evidence_pack``, ``retriever`` and ``cli``.

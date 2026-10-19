@@ -32,9 +32,22 @@ __all__ = [
 
 
 class RetrievalError(RuntimeError):
-    """Base class of the retrieval-specific failures."""
+    """Base class of the retrieval-specific failures.
+
+    Like Phase 11's :class:`~wsi_ai.knowledge.errors.KnowledgeError`, every
+    failure carries an optional ``.reason`` code and a ``.detail`` diagnostic
+    string that never change the class; Phase 14 maps failures by
+    ``error_code`` and ``.reason`` (D-08).
+    """
 
     error_code = "internal_error"
+
+    def __init__(
+        self, message: str = "", *, reason: str | None = None, detail: str | None = None
+    ) -> None:
+        super().__init__(message or (reason or self.error_code))
+        self.reason = reason
+        self.detail = detail
 
 
 class ConfigError(RetrievalError):
@@ -65,3 +78,10 @@ class RequestValidationError(ValueError):
     """An invalid intent/question combination (D-11, D-14)."""
 
     error_code = "invalid_request"
+
+    def __init__(
+        self, message: str = "", *, reason: str | None = None, detail: str | None = None
+    ) -> None:
+        super().__init__(message or (reason or self.error_code))
+        self.reason = reason
+        self.detail = detail
