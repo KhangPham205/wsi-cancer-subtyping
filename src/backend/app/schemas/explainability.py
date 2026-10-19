@@ -1,4 +1,4 @@
-"""Pydantic schemas of the explainability endpoints (Phase 10, D-11, D-13, D-14).
+"""Pydantic schemas of the explainability endpoints (Phase 10, D-11, D-13, D-14, D-20, D-21).
 
 ``attention-summary/1`` and ``attention-cells/1`` mirror the CONTEXT payloads exactly. No model carries a filesystem
 path: the slide, the inference and the patches are addressed by opaque ids and level-0 coordinates only. Every
@@ -49,6 +49,7 @@ SUMMARY_SCHEMA_VERSION = "attention-summary/1"
 CELLS_SCHEMA_VERSION = "attention-cells/1"
 MODEL_CARD_VIEW_SCHEMA_VERSION = "model-card-view/1"
 ABOUT_DATA_SCHEMA_VERSION = "about-data/1"
+SCREENING_SCHEMA_VERSION = "screening/1"
 
 
 class _Strict(BaseModel):
@@ -240,3 +241,94 @@ class AboutDataResponse(_Strict):
     schema_version: Literal["about-data/1"]
     acknowledgement: str
     gdc_citation: str
+
+
+# --------------------------------------------------------------------------- screening (D-21)
+class ScreeningCalibrationView(_Strict):
+    """The result's ``calibration`` echo (a model fact); present only when the confidence is calibrated (R-30)."""
+
+    method: str | None = None
+    temperature: float | None = None
+    source: str | None = None
+
+
+class ScreeningPredictionView(_Strict):
+    """The predicted subtype and its *model confidence* (D-22): never a probability of disease, severity or stage.
+
+    ``confidence_kind`` and ``raw_probabilities`` are decided by ``model_confidence()`` alone; ``band`` is null unless
+    the model card defines thresholds (R-30).
+    """
+
+    predicted_class: str
+    class_names: list[str]
+    class_display_names: dict[str, str]
+    class_display_unverified: bool
+    confidence: dict[str, float]
+    predicted_confidence: float
+    confidence_kind: Literal["calibrated", "uncalibrated"]
+    raw_probabilities: dict[str, float] | None
+    calibration: ScreeningCalibrationView | None
+    band: Literal["low", "moderate", "high"] | None
+
+
+class ScreeningEncoderView(_Strict):
+    encoder_id: str | None = None
+    license: str | None = None
+    note: str | None = None
+
+
+class ScreeningCvRocAucView(_Strict):
+    """``cv_estimate`` of the card: the CV model-selection estimate, never a held-out result."""
+
+    mean: float | None = None
+    ci95: list[float] | None = None
+    label: str | None = None
+
+
+class ScreeningCardSummary(_Strict):
+    """The card facts the Screening tab shows; ``calibration_method`` is a card fact, never a derived flag (R-30)."""
+
+    model_version: str | None = None
+    architecture_description: str | None = None
+    encoders: list[ScreeningEncoderView]
+    held_out_test_text: str | None
+    cv_roc_auc: ScreeningCvRocAucView | None
+    calibration_method: str | None
+
+
+class ScreeningCardBlock(_Strict):
+    """``available`` false carries the error code as ``reason`` (``model_card_not_found``, ``model_card_invalid`` or
+    ``model_unavailable``) and no summary; a missing or broken card never fails the screening response."""
+
+    available: bool
+    reason: str | None
+    summary: ScreeningCardSummary | None
+
+
+class ScreeningHeatmapBlock(_Strict):
+    """Heatmap availability; ``reason`` is a ``HeatmapError`` reason when ``available`` is false."""
+
+    available: bool
+    reason: str | None
+    has_class_contribution: bool
+    layers: list[str]
+    patch_count: int | None
+
+
+class ScreeningResponse(_Strict):
+    schema_version: Literal["screening/1"]
+    inference_id: str
+    slide_id: str
+    model_id: str | None
+    language: Literal["en", "vi"]
+    synthetic: bool
+    honesty_level: str | None
+    prediction: ScreeningPredictionView
+    scope_text: str
+    scope_source: str
+    texts_version: str
+    texts_sha256: str
+    model_card: ScreeningCardBlock
+    heatmap: ScreeningHeatmapBlock
+    pipeline_version: str | None
+    disclaimer: str | None

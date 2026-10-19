@@ -1,4 +1,4 @@
-"""Screening-tab routes: the model card (Phase 10, plan 10-21, D-20; 10-23 adds the screening tests).
+"""Screening-tab routes: the model card (10-21, D-20) and the screening payload (10-23, D-21..D-23).
 
 Every model directory lives in an isolated ``tmp_path`` (the shared ``settings`` fixture), seeded by
 ``write_synthetic_inference`` or by the trained-provenance helper below. The card bodies are plumbing checks on
@@ -345,3 +345,55 @@ def test_card_304_is_answered_only_after_lookup_and_read(settings: Settings, wsi
         assert client.get(_card_url(fixture.model_id), headers={"If-None-Match": etag}).status_code == 409
         (_model_dir(effective, fixture.model_id) / "model_card.json").unlink()
         assert client.get(_card_url(fixture.model_id), headers={"If-None-Match": etag}).status_code == 404
+
+
+# --------------------------------------------------------------------------- screening/1 (10-23, D-21..D-23)
+def _screening_url(inference_id: str, lang: str | None = None) -> str:
+    return f"/api/inference/{inference_id}/screening" + (f"?lang={lang}" if lang else "")
+
+
+def _expected_scope(class_list: str, lang: str = "en") -> str:
+    from wsi_ai.generation.safety_texts import load_safety_texts
+
+    return load_safety_texts().get("scope_note", lang, class_list=class_list)
+
+
+# tracer: an uncalibrated synthetic inference
+def test_screening_uncalibrated(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.generation.safety_texts import load_safety_texts
+
+    with seeded_client(settings, wsi_path) as (client, fixture, _effective):
+        response = client.get(_screening_url(fixture.inference_id))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert response.headers["Cache-Control"] == "private, no-cache"
+        assert re.fullmatch(r'"sc1-[0-9a-f]{16}"', response.headers["ETag"])
+
+        assert body["schema_version"] == "screening/1"
+        assert body["inference_id"] == fixture.inference_id
+        assert body["model_id"] == fixture.model_id
+        assert body["language"] == "en"
+        assert body["synthetic"] is True
+        assert body["honesty_level"] == "SYNTHETIC-TESTED"
+
+        prediction = body["prediction"]
+        result_probabilities = prediction["confidence"]
+        assert prediction["confidence_kind"] == "uncalibrated"
+        assert prediction["raw_probabilities"] is None
+        assert prediction["calibration"] is None
+        assert prediction["band"] is None
+        assert prediction["predicted_confidence"] == result_probabilities[prediction["predicted_class"]]
+        assert prediction["class_names"] == ["LUAD", "LUSC"]
+        assert prediction["class_display_names"] == {"LUAD": "LUAD", "LUSC": "LUSC"}
+        assert prediction["class_display_unverified"] is False
+
+        texts = load_safety_texts()
+        assert body["scope_source"] == "safety_texts:scope_note"
+        assert body["scope_text"] == texts.get("scope_note", "en", class_list="LUAD and LUSC")
+        assert body["texts_version"] == texts.version and body["texts_sha256"] == texts.sha256
+
+        assert body["heatmap"]["available"] is True and body["heatmap"]["reason"] is None
+        assert body["heatmap"]["patch_count"] == fixture.patch_count
+        assert body["heatmap"]["layers"][0] == "attention"
+        assert body["pipeline_version"] and body["disclaimer"]
+        assert scan_public_payload(body, url_fields=()) == []

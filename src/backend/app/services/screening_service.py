@@ -1,9 +1,14 @@
-"""Screening service: model-card projection and About data (Phase 10, D-10, D-20, D-57; the screening payload follows in 10-23).
+"""Screening service: model-card projection, About data and the ``screening/1`` payload (Phase 10, D-10, D-20..D-23, D-57).
 
 The service shares the startup ``app.state.safety_texts`` object with the safety-texts route (D-10, D-23), so one
 reload of the packaged texts moves both. It is torch-free: it reads ``model_card.json`` itself (the shared card loader
 returns ``None`` for a missing, an invalid and a stale-weights card alike, so it cannot answer D-20) and builds the
 ``model-card-view/1`` body by explicit ``.get()`` reads only; the raw card is never served.
+
+``screening`` (D-21..D-23) projects one fresh stored inference: the confidence is decided by
+``wsi_ai.inference.results.model_confidence`` alone (R-30), the scope text and class display names come from the served
+safety texts first (R-21: one backend source, so the Screening tab, the Insight and the PDF cannot drift) and the card
+second, and a missing, invalid or unavailable card or heatmap degrades to an ``available: false`` block, never a failure.
 """
 
 from __future__ import annotations
@@ -19,21 +24,32 @@ from app.errors import InvalidModelCardError, ModelCardNotFoundError, ModelUnava
 from app.schemas.explainability import (
     ABOUT_DATA_SCHEMA_VERSION,
     MODEL_CARD_VIEW_SCHEMA_VERSION,
+    SCREENING_SCHEMA_VERSION,
     AboutDataResponse,
     ModelCardView,
+    ScreeningResponse,
 )
-from app.services.analysis_service import AnalysisService
+from app.services.analysis_service import AnalysisService, FreshInference
 from wsi_ai.datasets.tcga_nsclc import GDC_CITATION, TCGA_ACKNOWLEDGEMENT
 from wsi_ai.generation.safety_texts import SafetyTexts
-from wsi_ai.models.checkpoint import CheckpointContract, CheckpointError
+from wsi_ai.imaging.patch_manifest import PatchManifestError, load_patch_manifest
+from wsi_ai.inference.results import model_confidence
+from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC, CheckpointContract, CheckpointError
 from wsi_ai.models.model_card import (
     HELD_OUT_NOT_EVALUATED,
     HELD_OUT_NOT_EVALUATED_STATUS,
+    HONESTY_SYNTHETIC,
     MODEL_CARD_FILE,
     validate_model_card,
 )
 from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE, ModelNotFoundError
 from wsi_ai.privacy import scan_public_payload
+from wsi_ai.visualization.heatmap import (
+    HeatmapError,
+    check_alignment,
+    grid_from_manifest,
+    load_inference_attention,
+)
 
 #: At most this many ``validate_model_card`` messages are returned in a 409 detail (D-20).
 MAX_CARD_ERRORS = 3
@@ -47,6 +63,15 @@ _MAX_MESSAGE_CHARS = 300
 CARD_NOT_FOUND_MESSAGE = "No model card is available for this model."
 _CARD_NOT_JSON_MESSAGE = "model_card.json is not valid JSON."
 _CARD_UNREADABLE_MESSAGE = "model_card.json could not be read."
+
+#: ``scope_source`` of the v0 fallback; a v1 task key is reported as ``safety_texts:tasks.<task_id>.scope`` (D-23).
+_SCOPE_NOTE_KEY = "scope_note"
+
+#: The language's conjunction in ``{class_list}`` ("A and B" / "A và B"; the VI conjunction is UNVERIFIED, D-23).
+_CLASS_LIST_CONJUNCTION = {"en": " and ", "vi": " và "}
+
+#: ``band`` labels a card may define (D-22).
+_BAND_LABELS = ("low", "moderate", "high")
 
 _DIGEST = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])")
 _DIGEST_PREFIX_CHARS = 12
@@ -131,6 +156,33 @@ def _cv_estimate(card: dict[str, Any]) -> dict[str, Any] | None:
         "ci95": interval if interval is not None and len(interval) == 2 else None,
         "label": _text(block.get("label")),
     }
+
+
+def _probabilities(value: Any) -> dict[str, float]:
+    """``{class: probability}`` of a stored map, keeping numeric entries only."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(name): float(p) for name, p in value.items() if _number(p) is not None}
+
+
+def _confidence_bands(card: dict[str, Any]) -> list[tuple[float, str]]:
+    """``(min, label)`` of the card's confidence bands, ascending by ``min``; empty when it defines none (D-22).
+
+    The top-level ``confidence_bands`` key is read first (``build_model_card`` writes it, ``None`` on Phase 7 cards) and
+    ``calibration.confidence_bands`` second (research F3.3). Entries that are not ``{label: low|moderate|high, min}``
+    are ignored; thresholds are never invented.
+    """
+    raw = card.get("confidence_bands")
+    if not isinstance(raw, list):
+        raw = _mapping(card.get("calibration")).get("confidence_bands")
+    if not isinstance(raw, list):
+        return []
+    bands = [
+        (float(entry["min"]), entry["label"])
+        for entry in raw
+        if isinstance(entry, dict) and entry.get("label") in _BAND_LABELS and _number(entry.get("min")) is not None
+    ]
+    return sorted(bands)
 
 
 def _bounded_message(message: str) -> str:
@@ -279,6 +331,197 @@ class ScreeningService:
     def card_body(self, model_id: str, card: dict[str, Any]) -> bytes:
         """The JSON bytes of the projection of ``card``."""
         return self._view(model_id, card).model_dump_json().encode("utf-8")
+
+    # ------------------------------------------------------------------ screening (D-21..D-23)
+    @staticmethod
+    def screening_etag(inference_id: str, lang: str, card_sha256: str | None, texts_sha256: str) -> str:
+        """``"sc1-<16 hex>"`` over the inference id, language, card bytes read (or ``none``), texts sha256 and schema
+        version, so replacing the card or the texts changes it (D-12, T-10-23-01)."""
+        parts = (inference_id, lang, card_sha256 or "none", texts_sha256, SCREENING_SCHEMA_VERSION)
+        return f'"sc1-{hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]}"'
+
+    def _screening_card(self, model_id: Any) -> tuple[dict[str, Any] | None, str | None, str | None]:
+        """``(card, card_sha256, reason)``: the validated card, or ``(None, None, error code)`` for a model that is
+        unknown, hidden, without a card or with an invalid one (never an exception, D-21)."""
+        try:
+            if not isinstance(model_id, str):
+                raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE)
+            card, card_sha256 = self.load_card(model_id)
+        except (ModelUnavailableError, ModelCardNotFoundError, InvalidModelCardError) as exc:
+            return None, None, exc.code
+        return card, card_sha256, None
+
+    def _texts_key(self, key: str) -> bool:
+        return key in self.safety_texts.keys()
+
+    def _class_display(
+        self, class_names: list[str], task_id: str | None, card: dict[str, Any] | None, lang: str
+    ) -> tuple[dict[str, str], bool]:
+        """``({class: display name}, class_display_unverified)`` by the D-23 precedence, per class: (1) the served
+        texts' ``tasks.<task_id>.class_display.<label>``, (2) the card's ``class_display_names[cls][lang]`` (iterating
+        ``class_names``, so the string-valued ``vi_review`` sibling is never a class, research F3.1), (3) the raw
+        name. ``unverified`` is true for ``vi`` when a name's source is unreviewed: the texts' VI review is not
+        ``REVIEWED``, or the card's ``vi_status``/``vi_review`` is not ``REVIEWED``."""
+        task = _mapping(_mapping(card).get("task"))
+        card_names = _mapping(task.get("class_display_names"))
+        card_status = _text(task.get("vi_status")) or _text(card_names.get("vi_review"))
+        texts_unreviewed = self.safety_texts.review_status("vi") != "REVIEWED"
+        names: dict[str, str] = {}
+        unverified = False
+        for name in class_names:
+            key = f"tasks.{task_id}.class_display.{name}" if task_id else None
+            if key is not None and self._texts_key(key):
+                names[name] = self.safety_texts.get(key, lang)
+                unverified = unverified or (lang == "vi" and texts_unreviewed)
+                continue
+            from_card = _mapping(card_names.get(name)).get(lang)
+            if isinstance(from_card, str) and from_card:
+                names[name] = from_card
+                unverified = unverified or (lang == "vi" and card_status != "REVIEWED")
+                continue
+            names[name] = name
+        return names, unverified
+
+    def _scope_text(
+        self, task_id: str | None, class_names: list[str], display: dict[str, str], lang: str
+    ) -> tuple[str, str]:
+        """``(scope_text, scope_source)`` from the served texts only (D-23, R-21): ``tasks.<task_id>.scope`` when that
+        key exists, else ``scope_note`` with ``{class_list}``. The card's ``task.scope_statement`` is never read."""
+        class_list = _CLASS_LIST_CONJUNCTION[lang].join(display[name] for name in class_names)
+        key = f"tasks.{task_id}.scope" if task_id else None
+        if key is not None and self._texts_key(key):
+            return self.safety_texts.get(key, lang, class_list=class_list), f"safety_texts:{key}"
+        return self.safety_texts.get(_SCOPE_NOTE_KEY, lang, class_list=class_list), "safety_texts:scope_note"
+
+    @staticmethod
+    def _band(card: dict[str, Any] | None, value: float) -> str | None:
+        """The card-defined band of ``value`` (the highest ``min`` not above it), else null (D-22, R-30)."""
+        if card is None:
+            return None
+        label: str | None = None
+        for minimum, band in _confidence_bands(card):
+            if value >= minimum:
+                label = band
+        return label
+
+    def _card_summary(self, card: dict[str, Any]) -> dict[str, Any]:
+        model = _mapping(card.get("model"))
+        estimate = _cv_estimate(card)
+        calibration = _mapping(card.get("calibration"))
+        held_out = _held_out(card)
+        return {
+            "model_version": _text(model.get("model_version")),
+            "architecture_description": _text(model.get("architecture_description")),
+            "encoders": [
+                {key: _text(entry.get(key)) for key in ("encoder_id", "license", "note")}
+                for entry in card.get("encoders") or []
+                if isinstance(entry, dict)
+            ],
+            "held_out_test_text": held_out["text"],
+            # only a card-stated ROC-AUC is labelled as one (a different metric is never relabelled)
+            "cv_roc_auc": (
+                {"mean": estimate["mean"], "ci95": estimate["ci95"], "label": estimate["label"]}
+                if estimate is not None and estimate["metric"] in (None, "roc_auc")
+                else None
+            ),
+            "calibration_method": _text(calibration.get("method")),
+        }
+
+    def _heatmap_block(self, fresh: FreshInference) -> dict[str, Any]:
+        """Heatmap availability of ``fresh``: ``available`` only when the attention, the manifest and the grid agree,
+        so a screening ``available: true`` means the heatmap routes will answer. Any ``HeatmapError`` is a reason, not
+        a failure (D-21)."""
+        unavailable = {"available": False, "has_class_contribution": False, "layers": [], "patch_count": None}
+        try:
+            try:
+                manifest = load_patch_manifest(fresh.manifest_dir)
+            except PatchManifestError as exc:
+                raise HeatmapError("manifest_missing") from exc
+            att = load_inference_attention(self.analysis.processed_dir, fresh.slide_id, fresh.inference_dir.name)
+            check_alignment(att, manifest)
+            grid_from_manifest(manifest)
+        except HeatmapError as exc:
+            patch_count = _count(fresh.result.get("patch_count"))
+            return {**unavailable, "reason": exc.reason, "patch_count": patch_count}
+        has_contribution = att.class_contribution is not None
+        layers = ["attention"] + ([f"contribution:{name}" for name in att.class_names or []] if has_contribution else [])
+        return {
+            "available": True,
+            "reason": None,
+            "has_class_contribution": has_contribution,
+            "layers": layers,
+            "patch_count": int(att.attention.shape[0]),
+        }
+
+    def screening(self, inference_id: str, lang: str) -> tuple[dict[str, Any], str]:
+        """``(screening/1 body, sc1 ETag)`` of one inference (D-21..D-23).
+
+        ``require_fresh_inference`` runs first, so an unknown (404), hidden synthetic (404) or stale (409) inference is
+        answered before anything else. The result is read with ``.get()`` defaults (pipeline 1.0 and 1.1 both work).
+        """
+        fresh = self.analysis.require_fresh_inference(inference_id)
+        result = fresh.result
+        # D-22 / R-30: the only calibration test; nothing below branches on a calibration key or its method value.
+        value, calibrated = model_confidence(result)
+        raw_probabilities = _probabilities(result.get("class_probabilities"))
+        class_names = [name for name in result.get("class_names") or list(raw_probabilities) if isinstance(name, str)]
+        task_id = _text(result.get("task_id"))
+        model_id = _text(result.get("model_id"))
+        synthetic = result.get("model_provenance") == PROVENANCE_SYNTHETIC
+
+        card, card_sha256, card_reason = self._screening_card(model_id)
+        if card is not None:
+            honesty_level = _text(card.get("honesty_level"))
+        else:
+            honesty_level = HONESTY_SYNTHETIC if synthetic else None
+
+        display, unverified = self._class_display(class_names, task_id, card, lang)
+        scope_text, scope_source = self._scope_text(task_id, class_names, display, lang)
+        calibration = _mapping(result.get("calibration"))
+        body = {
+            "schema_version": SCREENING_SCHEMA_VERSION,
+            "inference_id": fresh.inference_dir.name,
+            "slide_id": fresh.slide_id,
+            "model_id": model_id,
+            "language": lang,
+            "synthetic": synthetic,
+            "honesty_level": honesty_level,
+            "prediction": {
+                "predicted_class": result["predicted_class"],
+                "class_names": class_names,
+                "class_display_names": display,
+                "class_display_unverified": unverified,
+                "confidence": _probabilities(result.get("calibrated_class_probabilities")) if calibrated else raw_probabilities,
+                "predicted_confidence": value,
+                "confidence_kind": "calibrated" if calibrated else "uncalibrated",
+                "raw_probabilities": raw_probabilities if calibrated else None,
+                "calibration": (
+                    {
+                        "method": _text(calibration.get("method")),
+                        "temperature": _number(calibration.get("temperature")),
+                        "source": _text(calibration.get("source")),
+                    }
+                    if calibrated and calibration
+                    else None
+                ),
+                "band": self._band(card, value),
+            },
+            "scope_text": scope_text,
+            "scope_source": scope_source,
+            "texts_version": self.safety_texts.version,
+            "texts_sha256": self.safety_texts.sha256,
+            "model_card": {
+                "available": card is not None,
+                "reason": card_reason,
+                "summary": self._card_summary(card) if card is not None else None,
+            },
+            "heatmap": self._heatmap_block(fresh),
+            "pipeline_version": _text(result.get("pipeline_version")),
+            "disclaimer": _text(result.get("disclaimer")),
+        }
+        validated = ScreeningResponse.model_validate(body).model_dump(mode="json")
+        etag = self.screening_etag(fresh.inference_dir.name, lang, card_sha256, self.safety_texts.sha256)
+        return validated, etag
 
     # ------------------------------------------------------------------ About data
     def about_data(self) -> AboutDataResponse:
