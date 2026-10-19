@@ -22,6 +22,7 @@ from wsi_ai.evidence_io import canonical_json_bytes
 from wsi_ai.retrieval.canonical import sha256_hex
 from wsi_ai.retrieval.config import RetrieverConfig
 from wsi_ai.retrieval.errors import QueryFormulationError, TaskUnsupportedError
+from wsi_ai.retrieval.forbidden_terms import check_clean
 from wsi_ai.retrieval.linking import AliasIndex, LinkedEntity, link_entities, normalize_question
 from wsi_ai.retrieval.templates import KNOWN_PLACEHOLDERS, QueryTemplates
 
@@ -393,6 +394,27 @@ def formulate(
         )
 
     queries = tuple(template_queries + confidence_queries + question_queries + anchor_queries)
+
+    # D-18 runtime re-check: confidence-origin facets, every label display
+    # string and the band string.  Template-origin facets are never checked,
+    # so the fixed next_steps staging facet stays legal.
+    for query in queries:
+        if query.origin == "confidence":
+            check_clean(query.text, scope="confidence")
+    check_clean(label_en, scope="label")
+    if other_labels_en:
+        check_clean(other_labels_en, scope="label")
+    node = kg.graph.nodes[label_node_id].get("node")
+    if node is not None:
+        display = [str(getattr(getattr(node, "name", None), "en", ""))]
+        display.append(str(getattr(getattr(node, "name", None), "vi", "")))
+        display.extend(str(alias) for alias in list(getattr(getattr(node, "aliases", None), "en", [])))
+        display.extend(str(alias) for alias in list(getattr(getattr(node, "aliases", None), "vi", [])))
+        for text in display:
+            if text:
+                check_clean(text, scope="label")
+    if band is not None:
+        check_clean(band, scope="band")
 
     if req.intent == "follow_up":
         seeds = tuple(
