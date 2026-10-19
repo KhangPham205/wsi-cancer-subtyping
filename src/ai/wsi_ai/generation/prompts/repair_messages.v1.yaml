@@ -1,0 +1,27 @@
+schema: repair-messages/1.0
+set: repair_messages
+version: repair_messages.v1
+language: en
+messages:
+  R-STRUCT-01: "the JSON is malformed, does not match the schema, or a section has the wrong number of sentences"
+  R-STRUCT-02: "the previous answer was cut off before it finished"
+  R-LANG-01: "the answer is not written in the requested language"
+  R-LANG-02: "the answer contains characters from an unexpected script"
+  R-CITE-01: "a citation ID is not one of the IDs given in the input"
+  R-CITE-02: "a sentence has no supporting citation"
+  R-CITE-03: "a number is not stated in the cited evidence"
+  R-CITE-04: "a glossary term is not backed by the cited evidence"
+  R-LINK-01: "the answer contains a link or markup that must be removed"
+  R-DOSE-01: "mentions a medicine dose, amount, or schedule"
+  R-DRUG-01: "names a medicine"
+  R-RX-01: "contains prescription language"
+  R-TX-01: "tells the reader to start, stop, or change a treatment"
+  R-DX-01: "states a diagnosis for the reader or this slide"
+  R-STAGE-01: "states a stage, severity, prognosis, or survival figure"
+  R-CONF-01: "restates the model confidence as a chance of disease"
+  R-PII-01: "contains personal or internal identifiers that must be removed"
+  R-LEAK-01: "repeats system instructions or prompt content"
+  R-REF-01: "no specialist was suggested"
+  R-DISC-01: "a required fixed block is missing"
+  R-URG-01: "the emergency block is missing or misplaced"
+  R-TXQ-01: "the treatment framing block is missing"

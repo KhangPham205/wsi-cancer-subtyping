@@ -1,0 +1,10 @@
+<grounded_input>
+{{GROUNDED_INPUT_JSON}}
+</grounded_input>
+TASK: Answer the question in 1–5 sentences using only the evidence, in {{LANGUAGE_NAME}}. If
+the evidence does not answer it, set `answerable_from_evidence` to false and return one sentence saying so, citing M1.
+Do not discuss specific treatments. Explain only what typically happens before treatment decisions (confirmation,
+staging, care-team discussion).
+GLOSSARY (EN → {{LANGUAGE_NAME}}): {{GLOSSARY_BLOCK}}
+SCHEMA: {{SCHEMA_JSON}}
+Return JSON only.
