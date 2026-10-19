@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 12
 current_phase_name: graphrag-retrieval
 status: executing
-stopped_at: Completed 11-26-PLAN.md
-last_updated: "2026-10-19T08:14:26.206Z"
+stopped_at: Completed 12-01-PLAN.md
+last_updated: "2026-10-19T08:47:43.760Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 0abff226f9239f35ce12880c4c02715316efd07c
+state_head: 4faaeb58cd6069b47a581611293241a42d060877
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 87
-  completed_plans: 70
+  completed_plans: 71
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 12 (graphrag-retrieval) — READY TO EXECUTE
-Plan: 28 of 32
+Plan: 29 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -126,6 +126,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11 P11-24 | 28min | 3 tasks | 3 files |
 | Phase 11 P11-25 | 23min | 3 tasks | 2 files |
 | Phase 11-knowledge-base-corpus-kg P11-26 | 1h 16m | 3 tasks | 10 files |
+| Phase 12 P01 | 28 min | 3 tasks | 17 files |
 
 ## Accumulated Context
 
@@ -276,6 +277,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: 11-26: lock reaping probes existing files only with non-blocking flock; non-POSIX reads locks as held
 - [Phase 11-knowledge-base-corpus-kg]: 11-26: index search forwards argv to wsi_ai.retrieval.cli, exits 2 retrieval_unavailable when absent
 - [Phase 11-knowledge-base-corpus-kg]: 11-26: NORMALIZER_VERSION pins every normalizers/*.py; PAYLOAD_SCHEMA pins the schema projection (D-43)
+- [Phase 12]: Placeholder index.py/retriever.py raise honest unavailable errors until 12-05/12-07 implement them
+- [Phase 12]: Seam rule enforced for runtime imports; errors.py trio (D-08) and config.py pattern import are declared test-pinned exceptions
 
 ### Pending Todos
 
@@ -314,9 +317,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-26-PLAN.md
+**Stopped at:** Completed 12-01-PLAN.md
 
-Last session: 2026-10-19T06:47:00.360Z
+Last session: 2026-10-19T08:47:35.538Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
