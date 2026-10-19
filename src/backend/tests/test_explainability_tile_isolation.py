@@ -18,7 +18,7 @@ import pytest
 
 import app.services.explainability_service as explainability_service
 from app.core.config import Settings
-from tests.test_explainability_api import _overview_url, seeded_client
+from tests.test_explainability_api import _overview_url, _patch_url, seeded_client
 
 
 class _Gate:
@@ -84,6 +84,19 @@ def test_cold_overview_read_does_not_block_tiles(
     assert read_status == 200
 
 
+def test_cold_patch_read_does_not_block_tiles(
+    settings: Settings, wsi_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _Gate(explainability_service.read_patch)
+    monkeypatch.setattr(explainability_service, "read_patch", gate)
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        tile_status, read_status = _run_blocked_read_then_tile(
+            client, fixture, gate, _patch_url(fixture.inference_id, 3, size=128)
+        )
+    assert tile_status == 200
+    assert read_status == 200
+
+
 class _SlowCounter:
     """Counts calls and sleeps 0.2 s before delegating, so concurrent requests overlap the read."""
 
@@ -118,6 +131,19 @@ def test_concurrent_cold_overview_reads_once(
     monkeypatch.setattr(explainability_service, "read_thumbnail", counter)
     with seeded_client(settings, wsi_path) as (client, fixture, _):
         results = _fetch_concurrently(client, _overview_url(fixture.inference_id, variant="original", max_size=512))
+    assert counter.calls == 1
+    assert {status for status, _, _ in results} == {200}
+    assert len({body for _, body, _ in results}) == 1
+    assert len({etag for _, _, etag in results}) == 1
+
+
+def test_concurrent_cold_patch_reads_once(
+    settings: Settings, wsi_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counter = _SlowCounter(explainability_service.read_patch)
+    monkeypatch.setattr(explainability_service, "read_patch", counter)
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        results = _fetch_concurrently(client, _patch_url(fixture.inference_id, 5, size=128))
     assert counter.calls == 1
     assert {status for status, _, _ in results} == {200}
     assert len({body for _, body, _ in results}) == 1

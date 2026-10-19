@@ -375,10 +375,12 @@ class ExplainabilityService:
     def patch_image(self, fresh: FreshInference, patch_index: int, size: int) -> bytes:
         """JPEG q85 thumbnail of one manifest patch, read from the persisted manifest (D-16, fixes F4).
 
-        The patch is read under ``manager.lease(slide_id)`` and the slide's ``entry.lock`` (the OpenSlide handle is
-        shared with tile serving, research Pitfall 10), downsized with LANCZOS only when it is larger than ``size``
-        and encoded outside the lock. Nothing here depends on the in-memory ``/preview`` cache, so it works on a
-        freshly started app.
+        The patch is read through ``manager.lease_reader(slide_id)`` and the reader handle's own lock (gap closure
+        10-33, superseding the D-16 detail "under ``manager.lease`` + ``entry.lock``" per the user's 10-30 decision),
+        so tile serving never queues behind it. The rendered cache is re-checked after the reader lock is taken and
+        filled before it is released, so concurrent cold requests for one ``(patch_index, size)`` read the slide
+        once. The image is downsized with LANCZOS only when it is larger than ``size``. Nothing here depends on the
+        in-memory ``/preview`` cache, so it works on a freshly started app.
         """
         manifest = self.validate_patch_index(fresh, patch_index)
         key = self._key(fresh, "patch", (int(patch_index), int(size)))
@@ -387,13 +389,16 @@ class ExplainabilityService:
             return cached
         record = manifest.patch_record(int(patch_index))
         config = manifest.read_config()
-        with self.manager.lease(fresh.slide_id) as entry:
-            with entry.lock:
-                image = read_patch(entry.osr, record, config)
-        if image.width > size or image.height > size:
-            image = image.resize((size, size), Image.LANCZOS)
-        body = _encode_jpeg(image)
-        self.caches.rendered.put(key, body)
+        with self.manager.lease_reader(fresh.slide_id) as reader:
+            with reader.lock:
+                cached = self.caches.rendered.get(key)
+                if cached is not None:
+                    return cached
+                image = read_patch(reader.osr, record, config)
+                if image.width > size or image.height > size:
+                    image = image.resize((size, size), Image.LANCZOS)
+                body = _encode_jpeg(image)
+                self.caches.rendered.put(key, body)
         return body
 
     # ------------------------------------------------------------------ overview

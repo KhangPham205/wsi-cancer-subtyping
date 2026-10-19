@@ -77,3 +77,98 @@ def test_close_all_releases_handles(data_dir: Path, wsi_path: Path) -> None:
     assert len(mgr._cache) == 1
     mgr.close_all()
     assert len(mgr._cache) == 0
+
+
+# --------------------------------------------------------------------------- explainability reader pool (10-33)
+def test_reader_handle_is_separate_from_tile_handle(data_dir: Path, wsi_path: Path) -> None:
+    import threading
+
+    mgr, reg = _build_manager(data_dir)
+    sid = reg.discover()[0].slide_id
+    with mgr.lease(sid) as tile_entry, mgr.lease_reader(sid) as reader:
+        assert reader.osr is not tile_entry.osr
+        assert reader.lock is not tile_entry.lock
+        done = threading.Event()
+
+        def fetch_tile() -> None:
+            mgr.get_tile(sid, 0, 0, 0)
+            done.set()
+
+        with reader.lock:
+            worker = threading.Thread(target=fetch_tile, daemon=True)
+            worker.start()
+            assert done.wait(timeout=5), "get_tile waited on the reader lock"
+        worker.join(timeout=5)
+    mgr.close_all()
+
+
+def test_reader_reopens_on_version_change(data_dir: Path) -> None:
+    p = make_pyramidal_tiff(data_dir / "mutable.tif", base=4096, num_levels=3)
+    mgr, reg = _build_manager(data_dir)
+    sid = reg.discover()[0].slide_id
+    with mgr.lease_reader(sid) as first:
+        old = first.osr
+        assert old.dimensions == (4096, 4096)
+    closed: list[object] = []
+    original_close = mgr._close
+    mgr._close = lambda entry: (closed.append(entry.osr), original_close(entry))[1]  # type: ignore[method-assign]
+    make_pyramidal_tiff(p, base=2048, num_levels=2)
+    with mgr.lease_reader(sid) as second:
+        assert second.osr is not old
+        assert second.osr.dimensions == (2048, 2048)
+    assert closed == [old]
+    mgr.close_all()
+
+
+def test_reader_lease_survives_version_change(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    p = make_pyramidal_tiff(data_dir / "mutable.tif", base=4096, num_levels=3)
+    mgr, reg = _build_manager(data_dir)
+    sid = reg.discover()[0].slide_id
+    closed: list[object] = []
+    original_close = mgr._close
+
+    def recording_close(entry) -> None:
+        closed.append(entry)
+        original_close(entry)
+
+    monkeypatch.setattr(mgr, "_close", recording_close)
+
+    with mgr.lease_reader(sid) as first:
+        make_pyramidal_tiff(p, base=2048, num_levels=2)
+        with mgr.lease_reader(sid) as second:
+            assert second.osr is not first.osr
+            assert first not in closed, "a leased handle was closed on a version change"
+            assert first.retired and not second.retired
+            assert first.osr.dimensions == (4096, 4096)
+            assert second.osr.dimensions == (2048, 2048)
+        assert first not in closed
+    assert closed.count(first) == 1
+    assert second not in closed
+    assert mgr._readers[sid] is second
+    with mgr.lease_reader(sid) as third:
+        assert third is second and third.osr is second.osr
+    mgr.close_all()
+
+
+def test_reader_pool_is_bounded(data_dir: Path) -> None:
+    for i in range(2):
+        make_pyramidal_tiff(data_dir / f"s{i}.tif", base=2048, num_levels=2)
+    reg = SlideRegistry(data_dir)
+    mgr = SlideManager(reg, TileService(), max_open_slides=2, openslide_cache_bytes=0, max_reader_slides=1)
+    ids = [r.slide_id for r in reg.discover()]
+    for sid in ids:
+        with mgr.lease_reader(sid):
+            pass
+    assert len(mgr._readers) == 1
+    assert list(mgr._readers) == [ids[1]]
+    mgr.close_all()
+
+
+def test_close_all_closes_readers(data_dir: Path, wsi_path: Path) -> None:
+    mgr, reg = _build_manager(data_dir)
+    sid = reg.discover()[0].slide_id
+    with mgr.lease_reader(sid):
+        pass
+    assert len(mgr._readers) == 1
+    mgr.close_all()
+    assert len(mgr._readers) == 0
