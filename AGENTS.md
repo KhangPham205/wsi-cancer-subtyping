@@ -18,7 +18,10 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    ROC-AUC 0.739 (corrected 95 % CI 0.624-0.855), held-out test not yet evaluated and pending Phase 16;
    report `docs/phase7-report.md`, ADR-36..38; Phase 8: ConvNeXtV2-T and Swin-T features extracted for all
    150 cohort slides next to the ResNet-50 caches, N/N, no classification claim for any encoder; report
-   `docs/phase8-report.md`, ADR-39) — re-implements
+   `docs/phase8-report.md`, ADR-39; Phase 9: `dual_path_abmil` V1–V5 trained next to V0 in a Table-5 ablation on the
+   identical frozen folds, V4 (ConvNeXtV2-T + Swin-T with channel attention) registered and deployed by pre-registration,
+   its CV model-selection estimate is ROC-AUC 0.824 (corrected 95 % CI 0.759-0.889) against V0 0.737 and H1-H3 report
+   "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -46,16 +49,19 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      196 passed, 0 skipped (incl. real-SVS tests, the real V0 test and repo-hygiene; Phase 8 start 177)
+src/backend/tests/      208 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests and repo-hygiene; Phase 9 start 196, Phase 8 start 177)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
-src/ai/tests/           1586 passed, 1 skipped (Phase 8 start 1427 + 1)
+src/ai/tests/           1728 passed, 1 skipped (Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
                         datasets/tcga_nsclc/ (cohort CLIs)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
+                        Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
+                        stats_compare.py, verify_inference.py, configs/ablation_table5.yaml
+src/ai/wsi_ai/models/   dual_path.py (`dual_path_abmil`, V1-V5); evaluation/wording.py (small-n comparison wording)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
 data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py)
 ```
@@ -85,7 +91,19 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   extraction are produced by `extract_features_multi` (one patch read, one cache per encoder,
   every cache is finalised before any is published; an error between publishes can leave a subset,
   each individually valid and reused on rerun); the API takes `encoder_ids` (legacy `encoder_id` still
-  accepted) and refuses multi-encoder prediction until Phase 9.
+  accepted). Since Phase 9 (09-08, 09-09) the pipeline, worker, API and AnalysisPanel serve dual-path models:
+  one inference job per predict, keyed by the composite `bag_feature_key`, and the panel opens on the deployed model.
+- **`dual_path_abmil` (Phase 9, ADR-41):** two frozen ImageNet encoders (contract 1.1 roles `cnn` = ConvNeXtV2-T,
+  `transformer` = Swin-T) are fused per patch inside the ABMIL instance encoder (per-branch LayerNorm + Linear 768 to 256,
+  then `concat` V3, `concat_channel_attention` V4 or the parameter-matched `concat_residual_mlp` V5), so the chunked
+  two-pass pooling stays exact. V1/V2 are the single-branch variants; V6/V7 are not implemented (optional). Parameter counts
+  are pinned (V0 328,835; V1/V2 330,627; V3 594,563; V4/V5 627,875). `attention.h5` schema 1.1 stores exact per-patch
+  `class_contribution [N,C]` (columns sum to the logits) and, for V4, `channel_gate_mean`; `result.json` 1.1.0 carries
+  `encoder_ids` and `feature_cache_ids`. `INFERENCE_PIPELINE_VERSION` was bumped exactly once, to `1.1.0` (09-02, ADR-40).
+  Fusion models are registered through `register_model.py --ablation-run [--deployed]`; the deployed variant is fixed by the
+  frozen protocol (V4), never chosen from the results. Every ablation number is a CV model-selection estimate on the
+  120-slide development set; wording comes from `wsi_ai.evaluation.wording` (no "better/outperforms/significant" unless
+  the confirmatory rule holds); the ConvNeXtV2 non-commercial licence propagates to V1, V3, V4 and V5.
 - **Models:** only from the trusted registry (`WSI_MODELS_DIR`), `weights_only` loading,
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
@@ -105,10 +123,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 196 passed (incl. the real V0 test; it skips when no V0 is registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 1586 passed, 1 skipped (test_filelock.py:133, Linux reads /proc)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 475 passed
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 28 passed
+cd src/backend && .venv/bin/python -m pytest              # 208 passed (incl. the real V0 and V4 tests; each skips when its model is not registered)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 1728 passed, 1 skipped (test_filelock.py:133, Linux reads /proc)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 599 passed
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 35 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
@@ -120,6 +138,15 @@ experiments/datasets/tcga_nsclc/build_selection.py {freeze,frame,draw,verify}   
 experiments/datasets/tcga_nsclc/probe_headers.py   {run,finalize}               # remote header probe (Range reads)
 experiments/datasets/tcga_nsclc/download.py        {fetch,status,prune}         # resumable MD5-verified download; prune never deletes
 experiments/datasets/tcga_nsclc/qc_slides.py       {run,add-failure,finalize}   # QC, Phase 7 failure intake, honest finalize
+```
+
+Phase 9 CLIs (flags, exit codes and the runbook in `experiments/README.md`; decisions ADR-40..42):
+
+```bash
+experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --preflight|--dry-run|--estimate
+experiments/run_ablation.py --config ... --stage {cv,analyze,sensitivity,refit,freeze} --resume <run dir>   # one stage at a time
+experiments/stats_compare.py --run-dir <run> [--render-report]   # H1-H3 corrected t + Holm, table5.json, REPORT.md
+experiments/verify_inference.py --inference-id inf_...           # class contributions sum to the logits, rows == patch_count
 ```
 
 Details: `docs/DEV_GUIDE.md`, `experiments/README.md`.
