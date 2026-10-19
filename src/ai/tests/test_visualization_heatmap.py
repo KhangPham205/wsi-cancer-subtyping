@@ -334,6 +334,64 @@ def test_grid_empty_manifest_is_mismatch() -> None:
     assert info.value.reason == "manifest_mismatch"
 
 
+def _overview_inputs():
+    thumb = Image.new("RGB", (512, 512), (128, 128, 128))
+    grid = hm.HeatmapGrid(
+        origin_x=256,
+        origin_y=256,
+        cell_w=64,
+        cell_h=64,
+        cols=16,
+        rows=16,
+        level0_width=2048,
+        level0_height=2048,
+        footprint_w=64,
+        footprint_h=64,
+    )
+    rgba = np.zeros((16, 16, 4), dtype=np.uint8)
+    rgba[8, 8, :3] = VIRIDIS_RGB[255]
+    rgba[8, 8, 3] = 255
+    return thumb, grid, rgba
+
+
+def test_compose_overview_alignment() -> None:
+    thumb, grid, rgba = _overview_inputs()
+    out = hm.compose_overview(thumb, (2048, 2048), grid, rgba)
+    assert out.mode == "RGB"
+    assert out.size == thumb.size
+    scale = 512 / 2048
+    centre = (round((256 + 64 * 8 + 32) * scale), round((256 + 64 * 8 + 32) * scale))
+    assert out.getpixel(centre) != thumb.getpixel(centre)
+    assert out.getpixel((10, 10)) == thumb.getpixel((10, 10))
+    # alpha 0.5 blend of viridis[255] over grey 128, not an opaque paste
+    blended = out.getpixel(centre)
+    expected = tuple(round(0.5 * int(c) + 0.5 * 128) for c in VIRIDIS_RGB[255])
+    assert all(abs(b - e) <= 2 for b, e in zip(blended, expected))
+    # the input thumbnail is not modified
+    assert thumb.getpixel(centre) == (128, 128, 128)
+
+
+def test_compose_overview_watermark() -> None:
+    thumb, grid, rgba = _overview_inputs()
+    plain = hm.compose_overview(thumb, (2048, 2048), grid, rgba)
+    marked = hm.compose_overview(thumb, (2048, 2048), grid, rgba, watermark="SYNTHETIC TEST FIXTURE")
+    again = hm.compose_overview(thumb, (2048, 2048), grid, rgba, watermark="SYNTHETIC TEST FIXTURE")
+    band = (0, 0, 512, 32)
+    assert np.any(np.asarray(plain.crop(band)) != np.asarray(marked.crop(band)))
+    assert np.array_equal(np.asarray(marked), np.asarray(again))
+    assert marked.mode == "RGB" and marked.size == thumb.size
+
+
+def test_compose_overview_accepts_numpy_thumbnail_and_rejects_bad_alpha() -> None:
+    thumb, grid, rgba = _overview_inputs()
+    out = hm.compose_overview(np.asarray(thumb), (2048, 2048), grid, rgba)
+    assert out.size == (512, 512)
+    with pytest.raises(ValueError):
+        hm.compose_overview(thumb, (2048, 2048), grid, rgba, alpha=1.5)
+    with pytest.raises(ValueError):
+        hm.compose_overview(thumb, (0, 2048), grid, rgba)
+
+
 def test_visualization_import_is_torch_free() -> None:
     code = (
         "import sys; import wsi_ai.visualization; "
