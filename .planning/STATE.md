@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-09-PLAN.md
-last_updated: "2026-10-19T11:05:21.270Z"
+stopped_at: Completed 10-10-PLAN.md
+last_updated: "2026-10-19T11:12:02.058Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: e603ba7165ae58712d01b6b3c81723c4973fbbd3
+state_head: 416ea82c61d987f31f99f74e7a06c4b91234debb
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 127
+  completed_plans: 128
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 8 of 32
+Plan: 9 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -193,6 +193,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P07 | 6 min | 3 tasks | 7 files |
 | Phase 10 P08 | 3 min | 2 tasks | 4 files |
 | Phase 10 P09 | 25 min | 3 tasks | 6 files |
+| Phase 10 P10-10 | 12 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -387,6 +388,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-08: expandRect shifts the grown rect inside the slide (keeps 4x focus context) and cullRects drops edge-touching rects; Level0Rect {x,y,width,height} used for all geometry
 - [Phase 10]: 10-09: load_attention/load_inference_attention wrap Phase 9 load_attention_arrays (single attention.h5 reader); no 09-06 amendment needed — 09-06 landed before 10-09; heatmap.py imports no h5py
 - [Phase 10]: 10-09: write_synthetic_inference is torch-free, byte-deterministic and labelled synthetic_test_fixture/SYNTHETIC-TESTED; model_card_v0_shape.json fixture also anonymises site/scanner levels — D-50, T-10-09-01, T-10-09-03
+- [Phase 10]: 10-10: safety-texts ETag is quoted '"st1-"+sha256(texts_sha256|lang)[:16]', exact If-None-Match 304, Cache-Control private, no-cache; texts loaded once in lifespan (fail closed) into app.state.safety_texts — D-12, D-46: one startup-loaded source of safety text, revalidated on change
 
 ### Pending Todos
 
@@ -448,9 +450,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-09-PLAN.md
+**Stopped at:** Completed 10-10-PLAN.md
 
-Last session: 2026-10-19T11:05:20.985Z
+Last session: 2026-10-19T11:12:01.769Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
