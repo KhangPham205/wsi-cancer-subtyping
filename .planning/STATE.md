@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-08-PLAN.md
-last_updated: "2026-10-19T10:45:22.554Z"
+stopped_at: Completed 10-09-PLAN.md
+last_updated: "2026-10-19T11:05:21.270Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 1bd2da5c705b201a24b86611e0b4857eb5307152
+state_head: e603ba7165ae58712d01b6b3c81723c4973fbbd3
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 126
+  completed_plans: 127
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 7 of 32
+Plan: 8 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -192,6 +192,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P06 | 25 min | 2 tasks | 3 files |
 | Phase 10 P07 | 6 min | 3 tasks | 7 files |
 | Phase 10 P08 | 3 min | 2 tasks | 4 files |
+| Phase 10 P09 | 25 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -384,6 +385,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-07: formatPercent pre-quantises with Number(v.toFixed(digits + 2)) before Intl (raw ICU halfExpand differs from exact-binary ROUND_HALF_UP); sole Intl percent formatter in src/frontend/src/i18n/format.ts — R-44 amendment; pinned by the shared Phase 7 fixture and two fixture-independent assertions
 - [Phase 10]: 10-07: i18n catalogue has 116 flat keys; VI values are UNVERIFIED executor drafts (D-44, Q-F open); interpolation variable is {step}, never {stage} — UI-SPEC E-1/E-2; D-37 forbidden-term regexes ran with 0 hits
 - [Phase 10]: 10-08: expandRect shifts the grown rect inside the slide (keeps 4x focus context) and cullRects drops edge-touching rects; Level0Rect {x,y,width,height} used for all geometry
+- [Phase 10]: 10-09: load_attention/load_inference_attention wrap Phase 9 load_attention_arrays (single attention.h5 reader); no 09-06 amendment needed — 09-06 landed before 10-09; heatmap.py imports no h5py
+- [Phase 10]: 10-09: write_synthetic_inference is torch-free, byte-deterministic and labelled synthetic_test_fixture/SYNTHETIC-TESTED; model_card_v0_shape.json fixture also anonymises site/scanner levels — D-50, T-10-09-01, T-10-09-03
 
 ### Pending Todos
 
@@ -445,9 +448,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-08-PLAN.md
+**Stopped at:** Completed 10-09-PLAN.md
 
-Last session: 2026-10-19T10:45:22.293Z
+Last session: 2026-10-19T11:05:20.985Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
