@@ -1161,3 +1161,15 @@ Throughout, `REPO` means `"/media/Data/MyDocuments/D/Lecture/SE374_ComputerVisio
 
 *Phase: 12-graphrag-retrieval*
 *Context gathered: 2026-09-28 (revised 2026-09-29 after the adversarial review and SUMMARY R-25..R-40)*
+
+<user_decisions_2026_10_19>
+## User decisions (2026-10-19)
+
+Recorded by the orchestrator from the user's own words in the execute-phase session; they win over older defaults.
+
+| ID | Decision | Answer | Source |
+|----|----------|--------|--------|
+| INSTALL-12 | Approve the 12-04 `rag` extra install (`qdrant-client>=1.19.1,<1.20` and `networkx>=3.6,<4`) into `src/backend/.venv` | **approved** — counts as the 12-04 Task 1 reply "approve rag install". The PyPI identity re-check in 12-04 Task 2 still runs; on any identity mismatch nothing is installed. | User, 2026-10-19: "start executing, and I approve the download of 12-04" |
+| WORKFLOW | Process for this phase | plan → execute only; `gsd-plan-checker` / `gsd-verifier` / `verify-work` are skipped in this session and run later by another model. Real human checkpoints (12-10 Q-J and gold authoring/sign-off, 12-11 live R run) still pause. | User, 2026-10-19 (carried over from the Phase 11 session) |
+
+</user_decisions_2026_10_19>
