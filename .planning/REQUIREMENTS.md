@@ -345,7 +345,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - [x] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
   `repair`; IDs and sha256 logged) and a per-request JSON schema whose cite enum is built from the
   actual evidence IDs. VI output from EN evidence uses the reviewed glossary `gloss_v1`.
-- [ ] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →
+- [x] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →
   engine → repair (≤ 2 for reports, ≤ 1 for follow-ups) → fallback → render. A cached result is
   reused only when every identity component matches (R-17).
 
@@ -375,7 +375,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - [x] **SAFE-05** (I,S): An append-only audit DB (`generation_requests`, `generation_attempts`,
   `filter_verdicts`, with triggers) records every generation's full provenance, attempts and
   verdicts. The raw output is stored locally only and never served.
-- [ ] **SAFE-06** (I,S): The 14 named injection tests (T-INJ-01..14) and the rule suites pass. A
+- [x] **SAFE-06** (I,S): The 14 named injection tests (T-INJ-01..14) and the rule suites pass. A
   test asserts that importing `wsi_ai.generation` pulls in no torch.
 
 ### Assistant service integration (SVC) — Phase 14

@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 13-grounded-generation-safety-engine-07-PLAN.md
-last_updated: "2026-10-19T19:02:35.606Z"
+stopped_at: Completed 13-grounded-generation-safety-engine-08-PLAN.md
+last_updated: "2026-10-19T19:41:04.548Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: ba038feff382c19d159b21c72e00aa7e8cc2b213
+state_head: 4be649090d92e362aaee6fb55b7f1b0cfe3a414e
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 171
+  completed_plans: 172
   percent: 40
 ---
 
@@ -236,6 +236,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P05 | 13min | 2 tasks | 8 files |
 | Phase 13-grounded-generation-safety-engine P06 | 19min | 2 tasks | 11 files |
 | Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
+| Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -538,6 +539,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: 13-07: five retrieval components are index_id/kg_version/qf_version/retriever_version/embedding_model_id with retrieval_signature alongside, so retriever and formulation bumps both change ins_/ans_
 - [Phase 13-grounded-generation-safety-engine]: 13-07: router-terminal ids hash the reduced eight-field set with settings and index inputs ignored, proving no-index/no-LLM availability by construction
 - [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
+- [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
 
 ### Pending Todos
 
@@ -599,9 +601,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 13-grounded-generation-safety-engine-07-PLAN.md
+**Stopped at:** Completed 13-grounded-generation-safety-engine-08-PLAN.md
 
-Last session: 2026-10-19T19:02:35.320Z
+Last session: 2026-10-19T19:40:46.681Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z
