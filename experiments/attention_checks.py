@@ -348,7 +348,11 @@ def _run(args: argparse.Namespace) -> int:
         if fold.encoders != contract.encoders or fold.label_mapping != contract.label_mapping:
             raise CliError(EXIT_INTEGRITY, "fold_mismatch", "a fold checkpoint does not match the model's task or encoders.")
 
-    if args.label_csv is None and contract.provenance != PROVENANCE_SYNTHETIC:
+    if len(provenances) > 1:
+        raise CliError(EXIT_CONFIG, "config",
+                       "every model of a run must share one provenance (all synthetic test fixtures or all trained models).")
+    # every model counts, not only the registered one: a trained fold must never read an unproven slide (CR-AI-01)
+    if args.label_csv is None and provenances != {PROVENANCE_SYNTHETIC}:
         raise CliError(EXIT_CONFIG, "config", "a trained model needs --label-csv to prove the development split.")
 
     ids = _inference_ids(args)

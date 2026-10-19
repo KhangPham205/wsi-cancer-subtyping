@@ -311,6 +311,20 @@ def test_cli_refuses_trained_without_labels(tmp_path, capsys):
     assert _run_dirs(tmp_path) == []
 
 
+def test_cli_refuses_trained_fold_with_synthetic_main_without_labels(tmp_path, capsys):
+    """CR-AI-01: a synthetic main model must not let trained fold checkpoints skip the development-split proof."""
+    world = build_synthetic_world(tmp_path / "syn")
+    trained = build_synthetic_world(tmp_path / "tr", provenance="trained_on_labeled_data")
+    argv = base_args(
+        world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "stability",
+        "--fold-checkpoint", str(trained["fold_checkpoints"][0]),
+        "--fold-checkpoint", str(trained["fold_checkpoints"][1]),
+    )
+    assert cli.main(argv) == cli.EXIT_CONFIG
+    assert _error(capsys)["error"] == "config"
+    assert _run_dirs(tmp_path) == []
+
+
 def test_cli_synthetic_model_needs_allow_synthetic(tmp_path, capsys):
     world = build_synthetic_world(tmp_path / "world")
     assert cli.main(base_args(world, "--gpu-lease", "off", "--checks", "deletion")) == cli.EXIT_CONFIG
