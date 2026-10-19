@@ -377,7 +377,7 @@ def _prepare(req: BuildRequest, *, dry_run: bool) -> _Prepared:
     kg_path = (
         Path(req.kg_path)
         if req.kg_path is not None
-        else req.settings.knowledge_dir / "kg" / f"{registry.file.corpus_id}.kg.yaml"
+        else registry.knowledge_dir / "kg" / f"{registry.file.corpus_id}.kg.yaml"
     )
     kg = load_kg_file(kg_path)
     kg_bytes_sha = sha256_hex(kg_path.read_bytes())

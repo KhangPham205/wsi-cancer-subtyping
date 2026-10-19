@@ -408,3 +408,222 @@ def test_staged_validator_is_private() -> None:
     import wsi_ai.knowledge as knowledge_pkg
 
     assert not hasattr(knowledge_pkg, "verify_staged_index")
+
+
+# --------------------------------------------------------------------------- Task 3
+
+
+def test_fixture_sources_need_switch(tmp_path: Path) -> None:
+    """Without ``WSI_ALLOW_SYNTHETIC_CORPUS`` the synthetic tree refuses ``synthetic_refused``."""
+    from wsi_ai.knowledge.errors import IndexIncompatibleError
+
+    prepped, _ = _prepare_only(tmp_path, _synthetic_environ())
+    settings = KnowledgeSettings.from_env({})
+    settings = dataclasses.replace(
+        settings,
+        knowledge_dir=prepped.knowledge_dir,
+        knowledge_data_dir=prepped.knowledge_data_dir,
+        indexes_dir=prepped.knowledge_dir.parent / "indexes",
+    )
+    request = BuildRequest(
+        settings=settings,
+        embedder_key="fake:hash-v1",
+        device="cpu",
+        raw_dirs=(prepped.raw_root,),
+        normalized_dir=prepped.knowledge_data_dir / "normalized",
+        indexes_dir=prepped.knowledge_dir.parent / "indexes",
+        gpu_lease=False,
+        environ={},
+    )
+    with pytest.raises(IndexIncompatibleError) as exc_info:
+        build_index(request)
+    assert exc_info.value.reason == "synthetic_refused"
+    assert exc_info.value.exit_code == 2
+
+
+def test_dose_fixture_zero_dose_chunks(tmp_path: Path) -> None:
+    """The synthetic dose paragraphs never reach ``chunks.jsonl``."""
+    from wsi_ai.knowledge.dosage import scan_dosage
+
+    built = build_synthetic_index(tmp_path / "kb")
+    rows = (built.indexes_dir / built.index_id / "chunks.jsonl").read_bytes().decode("utf-8")
+    assert "500 mg" not in rows
+    assert "liều 500 mg" not in rows
+    for line in rows.splitlines():
+        text = json.loads(line)["text"]
+        assert scan_dosage(text) is None
+
+
+def test_raw_sha_mismatch_refused(tmp_path: Path) -> None:
+    """A tampered raw refuses ``raw_sha_mismatch`` (exit 3) with no index writes."""
+    from wsi_ai.knowledge.errors import RawIntegrityError
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    target = prepped.raw_root / "synthetic_html_guideline_a" / "2026-01-01" / "page.html"
+    target.write_bytes(target.read_bytes() + b"tampered")
+    with pytest.raises(RawIntegrityError) as exc_info:
+        build_index(request)
+    assert exc_info.value.reason == "raw_sha_mismatch"
+    assert exc_info.value.exit_code == 3
+    assert list(request.indexes_dir.glob("idx_*")) == []
+    assert list(request.indexes_dir.glob(".tmp-*")) == []
+
+
+def test_index_exists_invalid_refused(tmp_path: Path) -> None:
+    """A corrupted published index refuses rebuild with ``index_exists_invalid`` (exit 2)."""
+    from wsi_ai.knowledge.errors import IndexBuildError
+
+    built = build_synthetic_index(tmp_path / "kb")
+    final = built.indexes_dir / built.index_id
+    target = final / "chunks.jsonl"
+    target.write_bytes(target.read_bytes() + b"X")
+    before = {path.name: path.read_bytes() for path in final.iterdir()}
+    environ = _synthetic_environ()
+    counting = _CountingEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    with pytest.raises(IndexBuildError) as exc_info:
+        build_index(_request_for(built, environ=environ, embedder=counting))
+    assert exc_info.value.reason == "index_exists_invalid"
+    assert exc_info.value.exit_code == 2
+    assert counting.calls == 0
+    assert {path.name: path.read_bytes() for path in final.iterdir()} == before
+
+
+def test_empty_final_dir_not_replaced(tmp_path: Path) -> None:
+    """An empty ``idx_`` directory blocks publish: never silently replaced."""
+    import unittest.mock as mock
+
+    import wsi_ai.knowledge.index_build as build_mod
+    from wsi_ai.knowledge.errors import IndexBuildError
+    from wsi_ai.knowledge.index_build import plan_build
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    planned = plan_build(request)
+    hollow = request.indexes_dir / planned.index_id
+    hollow.mkdir(parents=True)
+    renames: list[tuple[str, str]] = []
+    real_rename = build_mod.os.rename
+
+    def _spy_rename(source, target, *args, **kwargs):
+        renames.append((str(source), str(target)))
+        return real_rename(source, target, *args, **kwargs)
+
+    with mock.patch.object(build_mod.os, "rename", side_effect=_spy_rename):
+        with pytest.raises(IndexBuildError) as exc_info:
+            build_index(request)
+    assert exc_info.value.reason == "index_exists_invalid"
+    assert list(hollow.iterdir()) == []
+    assert not any(target == str(hollow) for _, target in renames)
+
+
+def test_lock_busy_exit_4(tmp_path: Path) -> None:
+    """A held per-index lock refuses with ``lock_busy`` (exit 4)."""
+    from wsi_ai.knowledge.errors import IndexBuildError
+    from wsi_ai.knowledge.index_build import plan_build
+    from wsi_ai.runtime.filelock import FileLock
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    planned = plan_build(request)
+    request.indexes_dir.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(request.indexes_dir / f".lock-{planned.index_id}")
+    lock.acquire()
+    try:
+        with pytest.raises(IndexBuildError) as exc_info:
+            build_index(request)
+    finally:
+        lock.release()
+    assert exc_info.value.reason == "lock_busy"
+    assert exc_info.value.exit_code == 4
+
+
+def test_no_active_sources_refused_early(tmp_path: Path) -> None:
+    """Zero active sources refuse before any lock, tmp dir or embed call."""
+    from wsi_ai.knowledge.errors import IndexBuildError
+    from wsi_ai.knowledge.registry import load_registry
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    environ = _synthetic_environ()
+    loaded = load_registry(prepped.knowledge_dir, allow_fixtures=True)
+    empty = dataclasses.replace(loaded, entries=())
+    counting = _CountingEmbedder(EMBEDDER_SPECS["fake:hash-v1"], environ)
+    request = dataclasses.replace(request, registry=empty, embedder=counting, embedder_key=None)
+    with pytest.raises(IndexBuildError) as exc_info:
+        build_index(request)
+    assert exc_info.value.reason == "audit_failed:registry_errors"
+    assert exc_info.value.detail == "no_active_sources"
+    assert counting.calls == 0
+    assert list(request.indexes_dir.glob(".tmp-*")) == []
+    assert list(request.indexes_dir.glob(".lock-*")) == []
+    assert list(request.indexes_dir.glob("idx_*")) == []
+
+
+def test_proposed_edges_excluded_with_warning(tmp_path: Path) -> None:
+    """Proposed KG edges stay out of the index with a ``kg_unreviewed_edges`` warning."""
+    built = build_synthetic_index(tmp_path / "kb")
+    manifest = json.loads((built.indexes_dir / built.index_id / "index_manifest.json").read_bytes())
+    assert "kg_unreviewed_edges:1" in manifest["warnings"]
+    assert built.build.summary["warnings"] == ["kg_unreviewed_edges:1"]
+
+
+def test_registry_override_raw_dirs_normalized_dir(tmp_path: Path) -> None:
+    """Explicit dirs scope every write; the build never activates (Phase 17 parameters)."""
+    from wsi_ai.knowledge.registry import load_registry
+
+    prepped, _ = _prepare_only(tmp_path, _synthetic_environ())
+    before = {
+        str(path.relative_to(prepped.knowledge_dir.parent))
+        for path in sorted((prepped.knowledge_dir.parent).rglob("*"))
+    }
+    run_root = tmp_path / "run"
+    registry = load_registry(prepped.knowledge_dir, allow_fixtures=True)
+    settings = KnowledgeSettings.from_env(_synthetic_environ())
+    request = BuildRequest(
+        settings=settings,
+        embedder_key="fake:hash-v1",
+        device="cpu",
+        registry=registry,
+        raw_dirs=(prepped.raw_root,),
+        normalized_dir=run_root / "normalized",
+        indexes_dir=run_root / "indexes",
+        gpu_lease=False,
+        environ=_synthetic_environ(),
+    )
+    result = build_index(request)
+    assert result.status == "built"
+    after = {
+        str(path.relative_to(prepped.knowledge_dir.parent))
+        for path in sorted((prepped.knowledge_dir.parent).rglob("*"))
+    }
+    assert after == before
+    assert not (run_root / "indexes" / "active.json").exists()
+    assert (run_root / "indexes" / result.index_id / "index_manifest.json").is_file()
+
+
+def test_plan_build_dry_run_writes_nothing(tmp_path: Path) -> None:
+    """``plan_build`` answers identities/counts/reuse with no file created."""
+    from wsi_ai.knowledge.index_build import plan_build
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+
+    def _snapshot() -> dict[str, float]:
+        return {
+            str(path): path.stat().st_mtime_ns
+            for path in sorted(request.indexes_dir.parent.rglob("*"))
+            if path.is_file()
+        }
+
+    frozen = _snapshot()
+    planned = plan_build(request)
+    assert planned.counts["n_sources"] > 0
+    assert planned.counts["n_chunks"] > 0
+    assert planned.reuse_candidate is None
+    assert _snapshot() == frozen
+    written = [
+        path
+        for path in sorted(request.indexes_dir.parent.rglob("*"))
+        if path.is_file() and path.parent.name not in ("raw",)
+    ]
+    assert [path for path in written if "normalized" in path.parts] == []
+    assert [path for path in written if "indexes" in path.parts] == []
+    result = build_index(request)
+    assert result.status == "built"
+    assert (planned.index_id, planned.vectors_id) == (result.index_id, result.vectors_id)
