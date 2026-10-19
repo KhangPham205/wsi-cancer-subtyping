@@ -1,0 +1,37 @@
+schema: texts/1.0
+set: safety_texts
+version: safety_texts.v1
+language: vi
+review_status: unverified
+review_record: null
+texts:
+  banner: "Hỗ trợ sàng lọc bằng AI — không phải chẩn đoán. Kết quả phải được bác sĩ giải phẫu bệnh có chuyên môn xem xét."
+  scope_note: "Mô hình này chỉ phân biệt {class_list}. Mô hình sẽ đưa ra một trong các nhóm này cho mọi tiêu bản, kể cả phổi bình thường, các loại u khác, di căn hoặc mô không thuộc phổi."
+  confidence_label: "Độ tin cậy của mô hình (không phải mức độ nặng hay giai đoạn)"
+  confidence_note: "Độ tin cậy của mô hình là điểm số đầu ra của mô hình cho từng nhóm. Đây không phải xác suất mắc bệnh, mức độ nặng, giai đoạn hay nguy cơ."
+  model_confidence_meaning:
+    uncalibrated: "Đầu ra softmax chưa hiệu chuẩn."
+    calibrated: "Đã hiệu chuẩn nhiệt độ trên các dự đoán ngoài lượt gấp (ước lượng chọn mô hình)."
+  heatmap_note: "Mức chú ý tương đối (xếp hạng trong tiêu bản này). Cho thấy các vùng ảnh hưởng nhiều nhất đến biểu diễn tiêu bản đã được gộp của mô hình — mối liên quan, không phải định vị khối u. Mức chú ý không phải là lời giải thích."
+  heatmap_caption: "Bản đồ chú ý — mối liên quan, không phải định vị."
+  contribution_note: "Đóng góp có dấu của từng vùng vào logit {class_a} so với {class_b} của mô hình. Đây là phân rã nội bộ của mô hình, không phải sự thật nền."
+  gallery_note: "Các mảnh được xếp hạng theo mức chú ý của mô hình — mối liên quan, không phải định vị. Không phải vùng u đã được chú thích; bác sĩ giải phẫu bệnh phải xem xét toàn bộ tiêu bản."
+  encoder_note_imagenet: "Bộ mã hóa huấn luyện trước trên ImageNet, không phải mô hình nền tảng bệnh học."
+  encoder_note_generic: "Cấu hình bộ mã hóa không huấn luyện trước trên ImageNet, không phải mô hình nền tảng bệnh học."
+  synthetic_watermark: "TIÊU BẢN KIỂM THỬ TỔNG HỢP — kết quả không có ý nghĩa."
+  tasks:
+    tcga_nsclc_luad_lusc:
+      scope: "Hỗ trợ sàng lọc phân biệt ung thư biểu mô tuyến phổi với ung thư biểu mô vảy phổi."
+      class_display:
+        LUAD: "Ung thư biểu mô tuyến phổi (LUAD)"
+        LUSC: "Ung thư biểu mô vảy phổi (LUSC)"
+    synthetic_task:
+      scope: "Tác vụ kiểm thử tổng hợp cho các lượt chạy kỹ thuật."
+      class_display:
+        synthetic_a: "Nhóm tổng hợp A"
+        synthetic_b: "Nhóm tổng hợp B"
+allowed_negations:
+  - "không phải xác suất mắc bệnh, mức độ nặng, giai đoạn hay nguy cơ"
+  - "không phải mức độ nặng hay giai đoạn"
+  - "không phải chẩn đoán"
+allowed_data_terms: []

@@ -1,0 +1,40 @@
+schema: texts/1.0
+set: safety_texts
+version: safety_texts.v1
+language: en
+review_status: unverified
+review_record: null
+texts:
+  banner: "AI screening support — not a diagnosis. Findings must be reviewed by a qualified pathologist."
+  scope_note: "This model only distinguishes {class_list}. It will output one of these for any slide, including normal lung, other tumour types, metastases or non-lung tissue."
+  confidence_label: "Model confidence (not severity or stage)"
+  confidence_note: "Model confidence is the model's output score for each class. It is not a probability of disease, severity, stage or risk."
+  model_confidence_meaning:
+    uncalibrated: "Uncalibrated softmax output."
+    calibrated: "Temperature-calibrated on out-of-fold predictions (model-selection estimate)."
+  heatmap_note: "Relative attention (rank within this slide). Shows regions that most influenced the model's pooled slide representation — association, not tumour localisation. Attention is not an explanation."
+  heatmap_caption: "Attention map — association, not localisation."
+  contribution_note: "Signed contribution of each region to the model's {class_a}-vs-{class_b} logit. Internal model decomposition, not ground truth."
+  gallery_note: "Patches ranked by model attention — association, not localisation. Not annotated tumour regions; a pathologist must review the full slide."
+  encoder_note_imagenet: "ImageNet-pretrained encoder, not a pathology foundation model."
+  encoder_note_generic: "Encoder configuration without ImageNet pretraining, not a pathology foundation model."
+  synthetic_watermark: "SYNTHETIC TEST FIXTURE — outputs are meaningless."
+  tasks:
+    tcga_nsclc_luad_lusc:
+      scope: "Screening support distinguishing lung adenocarcinoma from lung squamous cell carcinoma."
+      class_display:
+        LUAD: "Lung adenocarcinoma (LUAD)"
+        LUSC: "Lung squamous cell carcinoma (LUSC)"
+    synthetic_task:
+      scope: "Synthetic test task for plumbing runs."
+      class_display:
+        synthetic_a: "Synthetic class A"
+        synthetic_b: "Synthetic class B"
+allowed_negations:
+  - "not a probability of disease, severity, stage or risk"
+  - "not severity or stage"
+  - "not a diagnosis"
+allowed_data_terms:
+  - "\\bdiagnostic(\\s*\\([^)]*\\))?\\s+slides?\\b"
+  - "\\bdiagnostic\\s+FFPE\\b"
+  - "Research\\ software\\ output\\ from\\ a\\ machine\\-learning\\ model\\.\\ Not\\ a\\ clinical\\ diagnosis;\\ attention\\ values\\ are\\ not\\ validated\\ explanations\\."
