@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-14-PLAN.md
-last_updated: "2026-10-19T12:06:08.784Z"
+stopped_at: Completed 10-15-PLAN.md
+last_updated: "2026-10-19T12:10:51.674Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 73c37efb7a97d9386b588a7119d6b518cc93c97e
+state_head: 14c57dfd6e922d129203a0c160004679eecc1088
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 132
+  completed_plans: 133
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 13 of 32
+Plan: 14 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -198,6 +198,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P12 | 9 min | 2 tasks | 9 files |
 | Phase 10 P13 | 4 min | 2 tasks | 2 files |
 | Phase 10 P14 | 14 min | 2 tasks | 5 files |
+| Phase 10 P15 | 6 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -397,6 +398,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-12: VI_REVIEW hard-coded UNVERIFIED; LanguageReviewNotice/UnverifiedMark driven by it until Phase 15 UI-05
 - [Phase 10]: 10-13: WSIViewer redraws via drawRef on update-viewport with current=true, canvas sized by ResizeObserver for DPR, keyed tissue overlay, patch grid culled with cullRects (MAX_RENDER 4000 plus dense hint), __WSI_PERF__ frame-time hook (t0_source unverified in a real browser until 10-31) — D-25..D-29, D-53
 - [Phase 10]: 10-14: synthetic-provenance hiding (404 model_unavailable) runs before the staleness 409 in require_fresh_inference; Phase 14 D-28 applies R-47 after it — A hidden synthetic result must never reveal its existence
+- [Phase 10]: 10-15: useSafetyTexts returns the whole SafetyTextsPayload as texts; hook state is language-stamped so a late response for a deselected language never renders — T-10-15-02; safetyText(payload,key,vars) and unverified_keys stay reachable
+- [Phase 10]: 10-15: Phase 10 TS contract types written contract-first from CONTEXT; cross-checked against the real backend by 10-31 and 10-02 seeded smoke — Frontend and backend plans proceed in parallel
 
 ### Pending Todos
 
@@ -458,9 +461,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-14-PLAN.md
+**Stopped at:** Completed 10-15-PLAN.md
 
-Last session: 2026-10-19T12:06:08.495Z
+Last session: 2026-10-19T12:10:51.381Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
