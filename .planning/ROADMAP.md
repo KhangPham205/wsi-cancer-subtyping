@@ -522,17 +522,51 @@ quality numbers wait for Phase 17)
 
   4. `knowledge/eval/` holds gold set v1 (EN + VI parallel, nuggets with spans, dev/test by group)
      and its `PROTOCOL.md`.
-**Plans**: 3 plans
+**Plans**: 12 plans in 8 waves
 
 Plans:
 
-- [ ] 12-01: Query formulation `qf-1.0.0` + alias linking/normalisation + templates YAML +
-  forbidden-term tests
+**Wave 1** (no dependencies):
 
-- [ ] 12-02: VectorStore / QdrantMemoryStore + KG expansion + RRF + provenance + dedup/budget +
-  EvidencePack + CLI
+- [ ] 12-01-PLAN.md — Foundation: D-05 audit, lazy skeleton, errors, strict settings, canonical bytes, knowledge_io seam, KG loader (RET-01/02/04)
+- [ ] 12-09-PLAN.md — Gold tooling: models, loader, label generator, find-quote/resolve/validate/split/freeze/stats CLI (RET-05)
 
-- [ ] 12-03: Gold set v1 authoring + protocol + qrels schema + synthetic suite completion
+**Wave 2** *(blocked on Wave 1 completion)*:
+
+- [ ] 12-02-PLAN.md — Question normalisation + AliasIndex + link_entities + XR-14 collision tests (RET-02)
+- [ ] 12-04-PLAN.md — HUMAN APPROVAL: rag-extra install + VectorStore/QdrantMemoryStore + parity (RET-03)
+- [ ] 12-05-PLAN.md — Synthetic corpus + query embedder + open_rag_index wrapper + failure matrix (RET-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*:
+
+- [ ] 12-03-PLAN.md — qf-1.0.0: request contract, templates YAML, forbidden terms, pure formulate(), vector-free CLI (RET-01)
+
+**Wave 4** *(blocked on Wave 3 completion)*:
+
+- [ ] 12-06-PLAN.md — KG expansion + weighted RRF + 10 provenance checks + dedup/facet-first budget (RET-03)
+
+**Wave 5** *(blocked on Wave 4 completion)*:
+
+- [ ] 12-07-PLAN.md — GraphRAGRetriever + EvidencePack + evidence_io R/W + search/open CLI with freeze gate (RET-02/03/04)
+
+**Wave 6** *(blocked on Wave 5 completion)*:
+
+- [ ] 12-08-PLAN.md — Suite completion: coverage meta-tests, golden packs, schema snapshot, version pins (RET-03/04)
+- [ ] 12-10-PLAN.md — HUMAN CHECKPOINTS: Q-J authorship decision + student authoring + PROTOCOL sign-off + split/freeze (RET-05)
+
+**Wave 7** *(blocked on Wave 6 completion; R-gated on 11-31 real index + bge-m3)*:
+
+- [ ] 12-11-PLAN.md — HUMAN ACTION: live R verification — smoke runs, -m ollama tests, SC-1 pair, hashes-only JSON (RET-03)
+
+**Wave 8** *(blocked on Wave 7 completion)*:
+
+- [ ] 12-12-PLAN.md — Docs closure: ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + Phase 12 ADRs (RET-03/04/05)
+
+Cross-cutting constraints:
+
+- Single `alias_key` in `wsi_ai/text/normalize.py`; no second normaliser in retrieval (D-10, R-31)
+- Every index check delegated to Phase 11's opener; wrapper owns only templates + hydration (D-20, R-46)
+- No retriever output consulted during gold authoring; test qids never run in Phase 12 (D-40, D-44)
 
 ### Phase 13: Grounded generation & safety engine
 
