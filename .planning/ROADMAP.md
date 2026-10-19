@@ -714,7 +714,7 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 4/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
+**Plans**: 5/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
@@ -736,7 +736,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*:
 
-- [ ] 13-05-PLAN.md — Repair loop + fallback + rule examples + FP corpus with Wilson CIs (GEN-04, SAFE-03)
+- [x] 13-05-PLAN.md — Repair loop + fallback + rule examples + FP corpus with Wilson CIs (GEN-04, SAFE-03)
 - [ ] 13-06-PLAN.md — Versioned texts v1 + answer/1.0 contract + renderer + attribution (SAFE-04)
 
 **Wave 6** *(blocked on Wave 5 completion)*:
@@ -921,7 +921,7 @@ Plans:
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 27/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 9/12 | In Progress | - |
-| 13. Grounded generation & safety engine | v1.0 | 4/9 | In Progress | - |
+| 13. Grounded generation & safety engine | v1.0 | 5/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 0/2 | Not started | - |

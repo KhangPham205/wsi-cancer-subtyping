@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 13-grounded-generation-safety-engine-04-PLAN.md
-last_updated: "2026-10-19T18:09:45.753Z"
+stopped_at: Completed 13-grounded-generation-safety-engine-05-PLAN.md
+last_updated: "2026-10-19T18:24:02.219Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 02707093d9c4dbc9c79660542fc6c087c4cbd41c
+state_head: 905e96f7cdd2f947084b19e2684019bb0dbc8a74
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 168
+  completed_plans: 169
   percent: 40
 ---
 
@@ -233,6 +233,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P02 | 26min | 3 tasks | 27 files |
 | Phase 13-grounded-generation-safety-engine P03 | 16min | 3 tasks | 19 files |
 | Phase 13-grounded-generation-safety-engine P04 | 11 min | 3 tasks | 13 files |
+| Phase 13-grounded-generation-safety-engine P05 | 13min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -529,6 +530,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: 13-02: attribution snapshot is fallback-only; fixture gate runs before the insufficient fallback per the plan order
 - [Phase 13-grounded-generation-safety-engine]: 13-04: TX_VI split into stripped-ok main plus folded-only mo pattern (stripped mo collides with mo tissue) — Per-pattern stripped flags require the mo alternative folded-only; folded union still equals the seed.
 - [Phase 13-grounded-generation-safety-engine]: 13-04: Sentence.cites parses empty to R-CITE-02 (server schema has no minItems); ChatML evidence items drop under D-18 instead of mapping — Two Rule-1 auto-fixes aligning prior artifacts with the specified rule behaviour.
+- [Phase 13-grounded-generation-safety-engine]: 13-05: decide reason_rules carries hard-rule ids on hard fallback, all repair-class ids otherwise; terminal decisions carry empty feedback_lines
+- [Phase 13-grounded-generation-safety-engine]: 13-05: render-kind rule examples pin the fixture contract only; firing semantics belong to the 13-06 renderer which consumes them
+- [Phase 13-grounded-generation-safety-engine]: 13-05: FP-corpus acceptable bar is zero repair-class verdicts; Wilson rate_report helper lives in fixture rule_cases.py for 13-09 fp-report reuse
 
 ### Pending Todos
 
@@ -590,9 +594,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 13-grounded-generation-safety-engine-04-PLAN.md
+**Stopped at:** Completed 13-grounded-generation-safety-engine-05-PLAN.md
 
-Last session: 2026-10-19T18:09:45.438Z
+Last session: 2026-10-19T18:24:01.909Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z

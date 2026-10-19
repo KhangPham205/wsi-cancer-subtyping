@@ -363,7 +363,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   characters; removes ChatML special-token literals; maps angle brackets; caps questions at 500
   characters; scrubs PII (email, phone, CCCD, TCGA barcodes); and sets injection flags. Untrusted
   content is delimited as JSON inside a single `<grounded_input>` block.
-- [ ] **SAFE-03** (I,S): The post-generation rule engine `rules_v1` runs EN and VI together on
+- [x] **SAFE-03** (I,S): The post-generation rule engine `rules_v1` runs EN and VI together on
   normalised text (NFC, casefold, tone canonicalisation, diacritic-stripped copy). It covers
   STRUCT, LANG, CITE-01..04, LINK, DOSE, DRUG, RX, TX (negation-aware), DX, STAGE, CONF, PII, LEAK
   and REF/DISC/URG. Each rule has ≥ 10 positive and ≥ 10 negative examples per language, and a
