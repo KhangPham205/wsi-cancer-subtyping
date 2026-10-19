@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-28-PLAN.md
-last_updated: "2026-10-19T15:18:16.419Z"
+stopped_at: Completed 10-29-PLAN.md
+last_updated: "2026-10-19T15:34:28.629Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 6d9794038e01155d5822b5bc83590310edc9e00d
+state_head: 815082f42a85bf3b9ac0a5a9b2aadf15a816d209
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 182
-  completed_plans: 148
+  completed_plans: 149
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 29 of 32
+Plan: 30 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -214,6 +214,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P02 | 4min | 3 tasks | 10 files |
 | Phase 10 P27 | 6 min | 2 tasks | 9 files |
 | Phase 10 P28 | 14 min | 2 tasks | 4 files |
+| Phase 10 P29 | 14 min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -432,6 +433,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-02: screening data hooks live in App via useScreeningTabData(selection) and ScreeningTab takes {selection, data, onShowInViewer, assistantSlot?}; Phases 14-16 mount via assistantSlot — Single polling loop and lifted selection; heatmap prop reaches viewer only when enabled, decoded, ready+shown, summary present and heatmap_caption non-empty
 - [Phase 10]: 10-27: formatBytes takes the UI language; formatNumber gained an additive grouping option so EN sizes stay byte-identical — Keeps '1024.0 KB' unchanged in EN while VI uses a decimal comma
 - [Phase 10]: 10-28: WSI_E2E_FIXTURE_JSON propagates to Playwright workers via process.env (verified); test-results/e2e-fixture-path.txt kept as fallback
+- [Phase 10]: 10-29: AnalysisPanel confidence values render formatPercent(numeric, lang) gated by the backend display string (absent display string reads n/a, keeping the pinned test unmodified); backend *_display fields untouched — R-44 consistency with the Screening tab and Phase 13/15 reuse of the display fields
+- [Phase 10]: 10-29: added allowed_negations fragments 'not severity' (EN) and 'không phải mức độ nặng' (VI) to safety_texts.v0.yaml; texts sha256 changed on purpose, no test pins a literal sha — Phase 7 heading 'Model confidence (not severity)' and its VI draft need a negation; narrow exact fragments only
 
 ### Pending Todos
 
@@ -493,9 +496,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-28-PLAN.md
+**Stopped at:** Completed 10-29-PLAN.md
 
-Last session: 2026-10-19T15:18:16.256Z
+Last session: 2026-10-19T15:34:28.448Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
