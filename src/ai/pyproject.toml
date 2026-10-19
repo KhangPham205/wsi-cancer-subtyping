@@ -40,6 +40,13 @@ rag-build = [
     "lxml>=6.1.3,<7",
     "pypdf>=6.19,<7",
 ]
+# GraphRAG retrieval (Phase 12, D-04): declared here, installed only with
+# approval in 12-04. qdrant_client is imported only inside
+# QdrantMemoryStore.__init__ and networkx only inside kg_runtime.load_kg.
+rag = [
+    "qdrant-client>=1.19.1,<1.20",
+    "networkx>=3.6,<4",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -47,6 +54,7 @@ include = ["wsi_ai*"]
 
 [tool.setuptools.package-data]
 "wsi_ai.knowledge" = ["testing/corpus/**/*"]
+"wsi_ai.retrieval" = ["testing/corpus/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

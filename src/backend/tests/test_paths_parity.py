@@ -32,7 +32,13 @@ AI_ROOT = REPO / "src" / "ai"
 BACKEND_ROOT = REPO / "src" / "backend"
 
 # Phase 11 appended the KnowledgeSettings row; Phase 12 appends a RetrievalSettings row here.
-PATH_CONSUMERS = ("backend_settings", "cli_probe", "worker_lock_rule", "knowledge_settings")
+PATH_CONSUMERS = (
+    "backend_settings",
+    "cli_probe",
+    "worker_lock_rule",
+    "knowledge_settings",
+    "retrieval_settings",
+)
 VALUE_KINDS = ("unset", "absolute", "relative")
 CWDS = ("backend_launch_cwd", "tmp_outside_repo")
 
@@ -74,6 +80,13 @@ EXPECTED: dict[tuple[str, str, str], tuple[str, str]] = {
     ("knowledge_settings", "absolute", "tmp_outside_repo"): ACCEPT_TMP,
     ("knowledge_settings", "relative", "backend_launch_cwd"): REFUSED,
     ("knowledge_settings", "relative", "tmp_outside_repo"): REFUSED,
+    # 12-01 (R-42): the two retrieval variables follow the same policy.
+    ("retrieval_settings", "unset", "backend_launch_cwd"): ACCEPT_REPO,
+    ("retrieval_settings", "unset", "tmp_outside_repo"): ACCEPT_REPO,
+    ("retrieval_settings", "absolute", "backend_launch_cwd"): ACCEPT_TMP,
+    ("retrieval_settings", "absolute", "tmp_outside_repo"): ACCEPT_TMP,
+    ("retrieval_settings", "relative", "backend_launch_cwd"): REFUSED,
+    ("retrieval_settings", "relative", "tmp_outside_repo"): REFUSED,
 }
 
 # SF-4: per value kind, the only gpu.lock any accepted cell may acquire.
@@ -186,11 +199,46 @@ def _cell_knowledge_settings(value: str, cwd: Path, base: Path) -> Outcome:
         return ("accepted", paths.gpu_lock_path())
 
 
+RETRIEVAL_VARS = {
+    "WSI_INDEXES_DIR": "indexes_rag",
+    "WSI_KNOWLEDGE_DIR": "knowledge",
+}
+
+
+def _cell_retrieval_settings(value: str, cwd: Path, base: Path) -> Outcome:
+    """RetrievalSettings with the two retrieval variables set to the same value kind.
+
+    ``_apply_value`` has already set ``WSI_JOBS_DIR``; an accepted cell reports the
+    ``gpu.lock`` its builds would take. The import stays inside this function so
+    the backend's API import guard never sees ``wsi_ai.retrieval`` at collection.
+    Settings-vs-helper equality is tested in
+    ``src/ai/tests/test_retrieval_config.py``.
+    """
+    from wsi_ai.retrieval.config import RetrievalSettings
+
+    env = {
+        key: val
+        for key, val in os.environ.items()
+        if not (key.startswith("WSI_RAG_") or key in RETRIEVAL_VARS)
+    }
+    for var, name in RETRIEVAL_VARS.items():
+        if value == "absolute":
+            env[var] = str(base / name)
+        elif value == "relative":
+            env[var] = f"rel/{name}"
+    try:
+        RetrievalSettings.from_env(env)
+    except PathConfigError:
+        return REFUSED
+    return ("accepted", paths.gpu_lock_path())
+
+
 CELL_FUNCTIONS = {
     "backend_settings": _cell_backend_settings,
     "cli_probe": _cell_cli_probe,
     "worker_lock_rule": _cell_worker_lock_rule,
     "knowledge_settings": _cell_knowledge_settings,
+    "retrieval_settings": _cell_retrieval_settings,
 }
 
 
