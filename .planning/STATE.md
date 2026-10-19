@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-32-PLAN.md
-last_updated: "2026-10-19T16:13:14.431Z"
+stopped_at: "Completed 10-30-PLAN.md (criterion 2: frame MET, tile NOT MET; gap plan needed)"
+last_updated: "2026-10-19T16:51:15.569Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: b355d2a61e9251e93abdce50b016f64aa5b0b79a
+state_head: 189b56cbfdbb0d14eb8403b2235989b6063e8e3f
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 182
-  completed_plans: 151
+  completed_plans: 152
   percent: 40
 ---
 
@@ -32,7 +32,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
 Plan: 32 of 32
-Status: Ready to execute
+Status: 10-30 done (criterion 2: frame half MET, tile half NOT MET, XAI-03 performance open, gap plan needed); 10-03 (wave 13) remains
 Last activity: 2026-10-19 — Phase 10 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -217,6 +217,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P29 | 14 min | 2 tasks | 7 files |
 | Phase 10 P31 | 35min | 3 tasks | 1 files |
 | Phase 10 P32 | 25 min | 2 tasks | 5 files |
+| Phase 10 P30 | 20 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -440,6 +441,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-31: screening.spec.ts reads viewport positions through the viewer click readout (one click per reading, only while the view is still) and heatmap pixels through getImageData with outlines off — The OSD instance is not exposed to the page; a click during a pan animation cuts it short
 - [Phase 10]: 10-32: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and typed i18n), ADR-45 (attention sanity checks and wording) recorded; ADR-25 stays reserved for Phase 14 — Next free numbers after ADR-42; Phase 10 design decisions D-56
 - [Phase 10]: 10-32: success criterion 2 (30k-cell frame time, tile p95 vs 11.4 ms) recorded in TODO as an open item with no status until the 10-30 timed run — No timed run exists; claiming MET or NOT MET would be unsupported
+- [Phase 10]: Criterion 2 decision (10-30), verbatim: "Record; fix via gap plan". Frame half MET at DPR 1 and 2 (frame_main_ms p95 0.4/0.5 ms on 31k cells); tile gate (a) NOT MET (cmu1 ratio 16.43, dense 1.63 vs <=1.10; comparability (b) holds). Criterion text NOT changed; route to /gsd-plan-phase 10 --gaps for a backend fix (render overview outside tile entry.lock), then re-run heatmap_overhead.py idle. XAI-03 performance half NOT met - not marked complete. — Plan options assumed a DPR 2 frame failure that did not occur; measured status recorded honestly with a gap-closure fix instead of relaxing the criterion.
 
 ### Pending Todos
 
@@ -501,9 +503,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-32-PLAN.md
+**Stopped at:** Completed 10-30-PLAN.md (criterion 2: frame MET, tile NOT MET; gap plan needed)
 
-Last session: 2026-10-19T16:13:14.258Z
+Last session: 2026-10-19T16:51:15.397Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
