@@ -118,14 +118,9 @@ The tool supports screening and education; it does not diagnose.
   Hugging Face guarantee depends on import order, IN-05 legacy `encoder_id` unvalidated, IN-09 legacy
   benchmark writes a slide file name into `perf_results/`; confirm REAL-VERIFIED on the next real CMU-1
   CUDA `--multi` run after the CR-01 fix (emerged in Phase 8)
-- [ ] Close the Phase 9 review warnings before Phase 16 reuses the stats and registration code
-  (09-REVIEW.md):
-  - WR-01: an undefined confirmatory p-value shrinks the Holm family, which is anti-conservative; it did
-    not occur in the real run.
-  - WR-03: the `register_model.py` ablation checks fail open when a field is missing.
-  - WR-02: three sensitivity refusals get the wrong reason code.
-  - WR-04: the GPU session opens on a no-op resume, and an orphan run dir is left on `gpu_busy`.
-  - IN-01..07 and the role-unaware `run_cv.py --check-protocol` are also open.
+- [ ] Close the remaining Phase 9 follow-ups (09-REVIEW.md); WR-01..04 were fixed on 2026-10-19 in
+  09-REVIEW-FIX.md:
+  - IN-01..07 and the role-unaware `run_cv.py --check-protocol` are open.
   - Explain or accept the V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02), which is recorded
     as a flag, not a gate.
   (emerged in Phase 9)

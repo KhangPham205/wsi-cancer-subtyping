@@ -407,12 +407,14 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 8] RESOLVED 2026-10-18: Phase 08 verified — UAT 2/2 (consent checkpoints confirmed; CR-01 disposition decided), 08-SECURITY.md 71/71 threats closed (threats_open 0), 08-REVIEW CR-01 and WR-01..08 fixed (29eadf3..ea42c10).
 - [Phase 9/16] After the CR-01 fix, the next real CMU-1 CUDA `--multi` run must still be labelled REAL-VERIFIED with role `cmu1` (unit-tested only; slide at `<raw root>/CMU-1.svs`).
 - [Phase 8 follow-up] 08-REVIEW Info findings are still open (IN-01..09; IN-08 offline-HF import order). The AGENTS.md test counts were re-measured in 09-28: ai 1728 + 1 skip, backend 208, experiments 599, vitest 35.
-- [Phase 16] 09-REVIEW WR-01 and WR-03 (non-blocking) must be fixed before Phase 16 reuses the stats and registration code.
-  - WR-01: `stats_compare` lets an undefined confirmatory p shrink the Holm family. It did not occur in the real run.
-  - WR-03: the `register_model` ablation checks fail open on missing fields.
-  - Fix with `/gsd-code-review 09 --fix`.
+- [Phase 16] RESOLVED 2026-10-19: 09-REVIEW WR-01..04 are fixed (5033112, dd7ca5f, 93d32e5, ec54fa0; 09-REVIEW-FIX.md all_fixed).
+  - The Holm family stays at 3 when a p is undefined. The real run is unaffected because all its p-values were defined.
+  - Explicit reason codes on the sensitivity refusals.
+  - A trained registration now requires the ablation bindings.
+  - No GPU session on a no-op resume, and no orphan run dir.
+  - Experiments suite: 604 passed in the main checkout.
 - [Phase 9 follow-up] Non-blocking items still open:
-  - 09-REVIEW WR-02 (reason codes), WR-04 (no-op GPU session, orphan run dir on `gpu_busy`) and IN-01..07.
+  - 09-REVIEW IN-01..07.
   - `run_cv.py --check-protocol` is not role-aware.
   - The stale "stays null until 09-23" comment in `ablation_table5.yaml` must not be edited, because its sha names the run.
   - The V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02) is unexplained.
