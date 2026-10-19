@@ -1,8 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
-// Browser-level integration: globalSetup spawns the FastAPI backend (with a
-// synthetic WSI) and the Vite preview server, then the spec drives a real
-// Chromium to open the viewer and render Deep Zoom tiles end-to-end.
+// Browser-level integration: globalSetup spawns two isolated FastAPI backends
+// and two Vite preview servers, then the specs drive a real Chromium.
+//   clean  -> backend A (:8000) behind preview :4173: one plain synthetic slide, no
+//             patch data, no model (the honest empty states).
+//   seeded -> backend B (:8001) behind preview :4174: the seed_e2e_fixture.py slides
+//             and synthetic models (WSI_ALLOW_SYNTHETIC_MODELS=1).
+// workers stays 1: two backends, two previews and Chromium share little RAM.
 export default defineConfig({
   testDir: "./tests/browser",
   globalSetup: "./tests/browser/global.setup.ts",
@@ -12,7 +16,18 @@ export default defineConfig({
   timeout: 45_000,
   expect: { timeout: 10_000 },
   use: {
-    baseURL: "http://localhost:4173",
     browserName: "chromium",
   },
+  projects: [
+    {
+      name: "clean",
+      use: { baseURL: "http://localhost:4173" },
+      testMatch: /(viewer|screening-clean)\.spec\.ts/,
+    },
+    {
+      name: "seeded",
+      use: { baseURL: "http://localhost:4174" },
+      testMatch: /(screening|heatmap-perf)\.spec\.ts/,
+    },
+  ],
 });

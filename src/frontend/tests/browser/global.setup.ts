@@ -1,9 +1,16 @@
-/* Browser-level integration global setup.
- * Generates a synthetic pyramidal WSI, spawns the FastAPI backend (uvicorn) and
- * the Vite preview server, waits for both to become reachable, and returns a
- * teardown function that kills them. */
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+/* Browser-level integration global setup (two-backend harness, D-52).
+ *
+ * Backend A (:8000) + preview A (:4173): a plain synthetic pyramidal WSI, no patch data, no model (the "clean"
+ * Playwright project).
+ * Backend B (:8001) + preview B (:4174): seeded by scripts/seed_e2e_fixture.py with synthetic slides and
+ * synthetic models, which it is allowed to serve (the "seeded" project). Preview B proxies /api to :8001 through
+ * WSI_API_PROXY_TARGET (read by vite.config.ts via loadEnv).
+ *
+ * Every WSI_* directory variable of both backends is pointed under its own temp root, so neither a developer .env
+ * value nor the repository's real data/ tree can leak in or be written (R-40). The fixture JSON path is exported as
+ * WSI_E2E_FIXTURE_JSON and also written to test-results/e2e-fixture-path.txt as a fallback for workers. */
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -15,6 +22,7 @@ const REPO = resolve(__dirname, "../../../..");
 const BACKEND = join(REPO, "src/backend");
 const FRONTEND = join(REPO, "src/frontend");
 const VENV_PY = join(BACKEND, ".venv/bin/python");
+const VITE_BIN = join(FRONTEND, "node_modules/.bin/vite");
 
 async function waitFor(url: string, timeoutMs = 40_000): Promise<void> {
   const start = Date.now();
@@ -30,50 +38,125 @@ async function waitFor(url: string, timeoutMs = 40_000): Promise<void> {
   throw new Error(`Timed out waiting for ${url}`);
 }
 
-export default async function globalSetup(): Promise<() => Promise<void>> {
-  const dataDir = mkdtempSync(join(tmpdir(), "wsi-browser-"));
-
-  const make = spawn(
-    VENV_PY,
-    ["scripts/make_synthetic_wsi.py", join(dataDir, "sample.tif"), "--base", "4096", "--levels", "4"],
-    { cwd: BACKEND, stdio: ["ignore", "ignore", "inherit"] },
-  );
-  await new Promise<void>((res, rej) => {
-    make.on("close", (c) => (c === 0 ? res() : rej(new Error(`make_synthetic_wsi exited ${c}`))));
-  });
-
-  // Every backend artifact directory is isolated in the temp dir so browser
-  // tests never write into the repository's data/ tree.
-  const env = {
-    ...process.env,
+/** Every WSI_* directory variable (wsi_ai.runtime.paths._DIR_ENV_VARS) under `root`, so nothing outside it is used. */
+function isolatedDirEnv(root: string, dataDir: string): Record<string, string> {
+  return {
     WSI_DATA_DIR: dataDir,
-    WSI_PROCESSED_DIR: join(dataDir, "processed"),
-    WSI_JOBS_DIR: join(dataDir, "jobs"),
-    WSI_MODELS_DIR: join(dataDir, "models"),
-    WSI_ENCODER_WEIGHTS_DIR: join(dataDir, "encoders"),
-    WSI_MAX_OPEN_SLIDES: "4",
-    WSI_OLLAMA_HOST: "http://127.0.0.1:9",
+    WSI_PROCESSED_DIR: join(root, "processed"),
+    WSI_MODELS_DIR: join(root, "models"),
+    WSI_ENCODER_WEIGHTS_DIR: join(root, "encoders"),
+    WSI_JOBS_DIR: join(root, "jobs"),
+    WSI_EVAL_LOCKS_DIR: join(root, "eval-locks"),
+    WSI_SPLITS_DIR: join(root, "splits"),
+    WSI_EXPERIMENTS_RUNS_DIR: join(root, "experiments-runs"),
   };
-  const uv = spawn(
-    VENV_PY,
-    ["-m", "uvicorn", "app.main:app", "--port", "8000", "--no-access-log"],
-    { cwd: BACKEND, env, stdio: "ignore" },
-  );
-  // Run the local vite binary directly (no shell) so kill() signals vite itself,
-  // not an intermediate shell that would leave vite holding port 4173.
-  const vite = spawn(
-    join(FRONTEND, "node_modules/.bin/vite"),
-    ["preview", "--port", "4173", "--strictPort"],
-    { cwd: FRONTEND, stdio: "ignore" },
-  );
+}
 
-  const procs: ChildProcess[] = [uv, vite];
+function rssKb(pid: number | undefined): string {
+  if (pid === undefined) return "n/a";
+  const out = spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" });
+  const value = out.stdout.trim();
+  return value === "" ? "n/a" : value;
+}
+
+export default async function globalSetup(): Promise<() => Promise<void>> {
+  const rootA = mkdtempSync(join(tmpdir(), "wsi-browser-"));
+  const rootB = mkdtempSync(join(tmpdir(), "wsi-browser-seeded-"));
+  const procs: ChildProcess[] = [];
+  const cleanup = (): void => {
+    for (const p of procs) {
+      try {
+        p.kill("SIGKILL");
+      } catch {
+        /* already dead */
+      }
+    }
+    rmSync(rootA, { recursive: true, force: true });
+    rmSync(rootB, { recursive: true, force: true });
+  };
+
   try {
+    // ---- Backend A: one plain synthetic slide, nothing else.
+    const make = spawn(
+      VENV_PY,
+      ["scripts/make_synthetic_wsi.py", join(rootA, "sample.tif"), "--base", "4096", "--levels", "4"],
+      { cwd: BACKEND, stdio: ["ignore", "ignore", "inherit"] },
+    );
+    await new Promise<void>((res, rej) => {
+      make.on("close", (c) => (c === 0 ? res() : rej(new Error(`make_synthetic_wsi exited ${c}`))));
+    });
+
+    // Every backend artifact directory is isolated in the temp dir so browser
+    // tests never write into the repository's data/ tree.
+    const envA = {
+      ...process.env,
+      ...isolatedDirEnv(rootA, rootA),
+      WSI_MAX_OPEN_SLIDES: "4",
+      WSI_OLLAMA_HOST: "http://127.0.0.1:9",
+    };
+    const uvA = spawn(VENV_PY, ["-m", "uvicorn", "app.main:app", "--port", "8000", "--no-access-log"], {
+      cwd: BACKEND,
+      env: envA,
+      stdio: "ignore",
+    });
+    procs.push(uvA);
+    // Run the local vite binary directly (no shell) so kill() signals vite itself,
+    // not an intermediate shell that would leave vite holding port 4173.
+    const viteA = spawn(VITE_BIN, ["preview", "--port", "4173", "--strictPort"], {
+      cwd: FRONTEND,
+      stdio: "ignore",
+    });
+    procs.push(viteA);
+
+    // ---- Backend B: seeded synthetic slides and models.
+    const seed = spawn(VENV_PY, ["scripts/seed_e2e_fixture.py", "--root", rootB], {
+      cwd: BACKEND,
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    await new Promise<void>((res, rej) => {
+      seed.on("close", (c) => (c === 0 ? res() : rej(new Error(`seed_e2e_fixture exited ${c}`))));
+    });
+    const fixtureJson = join(rootB, "fixture.json");
+
+    const envB = {
+      ...process.env,
+      ...isolatedDirEnv(rootB, join(rootB, "raw")),
+      WSI_MAX_OPEN_SLIDES: "4",
+      WSI_ALLOW_SYNTHETIC_MODELS: "1",
+      WSI_OLLAMA_HOST: "http://127.0.0.1:9",
+    };
+    const uvB = spawn(VENV_PY, ["-m", "uvicorn", "app.main:app", "--port", "8001", "--no-access-log"], {
+      cwd: BACKEND,
+      env: envB,
+      stdio: "ignore",
+    });
+    procs.push(uvB);
+    // --port overrides preview.port from the config; WSI_API_PROXY_TARGET selects the proxy target (vite.config.ts).
+    const viteB = spawn(VITE_BIN, ["preview", "--port", "4174", "--strictPort"], {
+      cwd: FRONTEND,
+      env: { ...process.env, WSI_API_PROXY_TARGET: "http://localhost:8001" },
+      stdio: "ignore",
+    });
+    procs.push(viteB);
+
     await waitFor("http://localhost:8000/api/health");
     await waitFor("http://localhost:4173/");
+    await waitFor("http://localhost:8001/api/health");
+    await waitFor("http://localhost:4174/");
+
+    // The seeded specs read the fixture JSON path from the environment; the file is the fallback if the variable
+    // does not reach a Playwright worker.
+    process.env.WSI_E2E_FIXTURE_JSON = fixtureJson;
+    const resultsDir = join(FRONTEND, "test-results");
+    mkdirSync(resultsDir, { recursive: true });
+    writeFileSync(join(resultsDir, "e2e-fixture-path.txt"), `${fixtureJson}\n`);
+
+    console.log(
+      `[e2e] RSS kB: backend-A=${rssKb(uvA.pid)} preview-A=${rssKb(viteA.pid)} ` +
+        `backend-B=${rssKb(uvB.pid)} preview-B=${rssKb(viteB.pid)}`,
+    );
   } catch (e) {
-    for (const p of procs) p.kill("SIGKILL");
-    rmSync(dataDir, { recursive: true, force: true });
+    cleanup();
     throw e;
   }
 
@@ -86,6 +169,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       }
     }
     await sleep(500);
-    rmSync(dataDir, { recursive: true, force: true });
+    cleanup();
   };
-};
+}
