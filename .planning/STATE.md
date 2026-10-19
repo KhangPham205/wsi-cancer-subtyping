@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 12
 current_phase_name: graphrag-retrieval
 status: executing
-stopped_at: Completed 12-05-PLAN.md
-last_updated: "2026-10-19T09:28:56.017Z"
+stopped_at: Completed 12-03-PLAN.md
+last_updated: "2026-10-19T09:52:50.471Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 385f1d08cb62984232aefbaa14cba3f4ebfbc868
+state_head: c21e5919a2ae58c0216afd8ac577a364fd8d92ec
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 87
-  completed_plans: 75
+  completed_plans: 76
   percent: 40
 ---
 
@@ -131,6 +131,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 12 P04 | 2 min | 3 tasks | 2 files |
 | Phase 12-graphrag-retrieval P02 | 2 min | 2 tasks | 2 files |
 | Phase 12 P05 | 24min | 3 tasks | 19 files |
+| Phase 12-graphrag-retrieval P03 | 22min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -293,6 +294,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 12]: embedder_mismatch raised by the QueryEmbedder output guard; Ollama bad payloads surface as Phase 11 bad_response unmapped. — embedder_mismatch raised by the QueryEmbedder output guard; Ollama bad payloads surface as Phase 11 bad_response unmapped.
 - [Phase 12]: RagIndex.synthetic taken from OpenedRagIndex (Phase 11 derives it via is_fixture_source); seam forbids direct registry import. — RagIndex.synthetic taken from OpenedRagIndex (Phase 11 derives it via is_fixture_source); seam forbids direct registry import.
 - [Phase 12]: Fetch boundary carve-out: seam may import pin_file only (same 11-15 rationale, local repo pins, no network). — Fetch boundary carve-out: seam may import pin_file only (same 11-15 rationale, local repo pins, no network).
+- [Phase 12-graphrag-retrieval]: 12-03: templates.py takes allowed topics/relations as caller arguments so it never imports wsi_ai.knowledge; seam gains lazy payload_topics()
+- [Phase 12-graphrag-retrieval]: 12-03: formulate reads edge priority and node models from the KnowledgeGraph wrapper; forbidden re-check scoped to confidence facets, Subtype label strings and band strings
 
 ### Pending Todos
 
@@ -331,9 +334,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-05-PLAN.md
+**Stopped at:** Completed 12-03-PLAN.md
 
-Last session: 2026-10-19T09:28:35.329Z
+Last session: 2026-10-19T09:52:50.214Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

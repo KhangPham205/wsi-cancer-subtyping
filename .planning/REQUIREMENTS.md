@@ -291,7 +291,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Retrieval (RET) — Phase 12
 
-- [ ] **RET-01** (I,S): Deterministic query formulation `qf-1.0.0`. Templates are keyed by label ×
+- [x] **RET-01** (I,S): Deterministic query formulation `qf-1.0.0`. Templates are keyed by label ×
   intent {summary, next_steps, follow_up}, and facets are filled from KG neighbours in a stable
   order. Confidence is used only as a calibrated "differential" facet. A forbidden-term test covers
   EN and VI (no severity, stage or prognosis words derived from confidence).
