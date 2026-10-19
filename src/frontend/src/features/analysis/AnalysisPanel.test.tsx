@@ -601,4 +601,45 @@ describe("AnalysisPanel", () => {
     });
     unmount();
   });
+
+  it("reported selections stay slide-consistent across a slide switch (CR-FE-01)", async () => {
+    let releaseB: (v: AnalysisStatusResponse) => void = () => {};
+    const heldB = new Promise<AnalysisStatusResponse>((resolve) => {
+      releaseB = resolve;
+    });
+    const fn = vi.fn(async (url: string) => {
+      const body = String(url).includes("/slide_b/")
+        ? await heldB
+        : predictionStatus(makeResult());
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fn);
+    const onSelectionChange = vi.fn();
+    const { rerender, unmount } = render(<AnalysisPanel slideId="slide_a" onSelectionChange={onSelectionChange} />);
+    await screen.findByTestId("analysis-prediction");
+    await waitFor(() => {
+      const calls = onSelectionChange.mock.calls;
+      expect(calls[calls.length - 1][0].status?.slide_id).toBe("slide_a");
+    });
+
+    rerender(<AnalysisPanel slideId="slide_b" onSelectionChange={onSelectionChange} />);
+    await waitFor(() => {
+      const calls = onSelectionChange.mock.calls;
+      expect(calls[calls.length - 1][0].slideId).toBe("slide_b");
+    });
+    // Slide A's prediction is not rendered for B either.
+    expect(screen.queryByTestId("analysis-prediction")).not.toBeInTheDocument();
+    for (const [sel] of onSelectionChange.mock.calls) {
+      expect(sel.status === null || sel.status.slide_id === sel.slideId).toBe(true);
+    }
+    releaseB(status({ slide_id: "slide_b", inference_results: [] }));
+    await waitFor(() => {
+      const calls = onSelectionChange.mock.calls;
+      expect(calls[calls.length - 1][0].status?.slide_id).toBe("slide_b");
+    });
+    for (const [sel] of onSelectionChange.mock.calls) {
+      expect(sel.status === null || sel.status.slide_id === sel.slideId).toBe(true);
+    }
+    unmount();
+  });
 });

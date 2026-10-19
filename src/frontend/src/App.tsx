@@ -17,7 +17,10 @@ import { useScreeningTabData } from "./features/screening/useScreeningTabData";
 import { LanguageReviewNotice, LanguageToggle, safetyText, useT } from "./i18n";
 import type { TissueMaskMetadata, PatchGridPreviewResponse, ROISpec } from "./services/api";
 
-/** The selection shown until AnalysisPanel reports one for the current slide (a stale one is never used, so no old result leaks). */
+/**
+ * The selection shown until AnalysisPanel reports one for the current slide. A stale one is never used, so no old result leaks:
+ * both the reported slide id and the status payload's own slide_id must equal the selected slide (CR-FE-01).
+ */
 function emptySelection(slideId: string | null): AnalysisSelection {
   return {
     slideId,
@@ -58,7 +61,9 @@ export function App() {
   const focusNonceRef = useRef(0);
   const selection = useMemo(
     () =>
-      reportedSelection !== null && reportedSelection.slideId === selectedId
+      reportedSelection !== null &&
+      reportedSelection.slideId === selectedId &&
+      (reportedSelection.status === null || reportedSelection.status.slide_id === selectedId)
         ? reportedSelection
         : emptySelection(selectedId),
     [reportedSelection, selectedId],

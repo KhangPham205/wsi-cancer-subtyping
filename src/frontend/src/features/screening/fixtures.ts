@@ -339,7 +339,7 @@ export function runningJob(overrides: Partial<JobInfo> = {}): JobInfo {
   };
 }
 
-function analysisStatus(overrides: Partial<AnalysisStatusResponse> = {}): AnalysisStatusResponse {
+export function analysisStatus(overrides: Partial<AnalysisStatusResponse> = {}): AnalysisStatusResponse {
   return {
     slide_id: "slide_a",
     patch_extractions: [readyExtraction],

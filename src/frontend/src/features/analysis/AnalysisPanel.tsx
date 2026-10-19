@@ -77,6 +77,10 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   const [trackedJobIds, setTrackedJobIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [tick, setTick] = useState(0);
+  // CR-FE-01: `status` can still hold the previous slide's payload for the commit in which `slideId` changes (the reset effect
+  // runs after render). Every derived value and the report read this slide-consistent view, never `status` itself.
+  const statusForSlide: AnalysisStatusResponse | null =
+    status !== null && status.slide_id === slideId ? status : null;
 
   // Reset per-slide selections.
   useEffect(() => {
@@ -108,23 +112,23 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   }, [slideId, refreshKey, tick]);
 
   // Poll while background jobs are active.
-  const hasActiveJobs = (status?.active_jobs.length ?? 0) > 0;
+  const hasActiveJobs = (statusForSlide?.active_jobs.length ?? 0) > 0;
   useEffect(() => {
     if (!hasActiveJobs) return;
     const t = setInterval(() => setTick((x) => x + 1), POLL_MS);
     return () => clearInterval(t);
   }, [hasActiveJobs]);
 
-  const extractions = status?.patch_extractions ?? [];
+  const extractions = statusForSlide?.patch_extractions ?? [];
   const selectedExtraction: PatchExtractionSummary | null =
     extractions.find((e) => e.extraction_id === extractionId) ??
     extractions.find((e) => e.status === "ready") ??
     null;
   const availableModels: ModelInfo[] = useMemo(
-    () => (status?.models ?? []).filter((m) => m.status === "available"),
-    [status],
+    () => (statusForSlide?.models ?? []).filter((m) => m.status === "available"),
+    [statusForSlide],
   );
-  const invalidModels = (status?.models ?? []).filter((m) => m.status === "invalid");
+  const invalidModels = (statusForSlide?.models ?? []).filter((m) => m.status === "invalid");
   // D-24: an explicit user selection wins, then the deployed model (the default, not a claim of "best"), then the first.
   const selectedModel =
     availableModels.find((m) => m.model_id === modelId) ??
@@ -136,26 +140,26 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   const requiredEncoderIds: string[] = useMemo(() => {
     if (selectedModel?.encoder_ids && selectedModel.encoder_ids.length > 0) return selectedModel.encoder_ids;
     if (selectedModel?.encoder_id) return [selectedModel.encoder_id];
-    const first = status?.encoders[0];
+    const first = statusForSlide?.encoders[0];
     return first ? [first.encoder_id] : [];
-  }, [selectedModel, status]);
+  }, [selectedModel, statusForSlide]);
   // A required encoder the API does not list is unavailable (null), never silently dropped.
   const requiredEncoders: (EncoderInfo | null)[] = requiredEncoderIds.map(
-    (id) => status?.encoders.find((e) => e.encoder_id === id) ?? null,
+    (id) => statusForSlide?.encoders.find((e) => e.encoder_id === id) ?? null,
   );
   const requiredCaches: (FeatureCacheInfo | null)[] = requiredEncoderIds.map(
     (id) =>
-      status?.feature_caches.find(
+      statusForSlide?.feature_caches.find(
         (f) => f.extraction_id === selectedExtraction?.extraction_id && f.encoder_id === id,
       ) ?? null,
   );
   const allFeaturesCached = requiredCaches.length > 0 && requiredCaches.every((c) => c !== null);
-  const activeFeatureJob = status?.active_jobs.find((j) => j.job_type === "feature_extraction") ?? null;
-  const activeInferenceJob = status?.active_jobs.find((j) => j.job_type === "inference") ?? null;
+  const activeFeatureJob = statusForSlide?.active_jobs.find((j) => j.job_type === "feature_extraction") ?? null;
+  const activeInferenceJob = statusForSlide?.active_jobs.find((j) => j.job_type === "inference") ?? null;
   const failedJob =
-    status?.recent_jobs.find((j) => trackedJobIds.includes(j.job_id) && j.status === "failed") ?? null;
+    statusForSlide?.recent_jobs.find((j) => trackedJobIds.includes(j.job_id) && j.status === "failed") ?? null;
   const result: InferenceResult | null =
-    status?.inference_results.find(
+    statusForSlide?.inference_results.find(
       (r) => r.model_id === selectedModel?.model_id && r.extraction_id === selectedExtraction?.extraction_id,
     ) ?? null;
 
@@ -174,7 +178,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     if (!report) return;
     const selection: AnalysisSelection = {
       slideId,
-      status,
+      status: statusForSlide,
       loadError,
       extraction: selectedExtraction,
       model: selectedModel,
@@ -186,8 +190,8 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     if (signature === lastReportedRef.current) return;
     lastReportedRef.current = signature;
     report(selection);
-    // `status` is in the key list, so every derived value above is current whenever this runs.
-  }, [slideId, status, selectedExtractionId, selectedModelId, resultInferenceId, activeInferenceJobId, loadError]);
+    // `statusForSlide` is in the key list, so every derived value above is current whenever this runs, and it never belongs to another slide.
+  }, [slideId, statusForSlide, selectedExtractionId, selectedModelId, resultInferenceId, activeInferenceJobId, loadError]);
 
   const extractionReady = selectedExtraction?.status === "ready";
   const encodersReady = requiredEncoders.length > 0 && requiredEncoders.every((e) => e?.available === true);
@@ -244,9 +248,9 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     <aside className="analysis-panel" data-testid="analysis-panel">
       <h2>{t("analysis.title")}</h2>
       {loadError && <p className="error" data-testid="analysis-load-error">{loadError}</p>}
-      {!status && !loadError && <p className="muted">{t("analysis.loading")}</p>}
+      {!statusForSlide && !loadError && <p className="muted">{t("analysis.loading")}</p>}
 
-      {status && (
+      {statusForSlide && (
         <>
           {/* ---- Phase 2 patch data ---- */}
           <section className="processing-section">
@@ -347,7 +351,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
             <h3>{t("analysis.prediction.title")}</h3>
             {availableModels.length === 0 ? (
               <p className="analysis-unavailable" data-testid="analysis-model-unavailable">
-                {status.model_unavailable_message}
+                {statusForSlide.model_unavailable_message}
               </p>
             ) : (
               <>
