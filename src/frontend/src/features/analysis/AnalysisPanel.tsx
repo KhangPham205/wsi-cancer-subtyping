@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchAnalysisStatus,
   modelConfidence,
@@ -14,11 +14,17 @@ import type {
   ModelInfo,
   PatchExtractionSummary,
 } from "../../services/api";
+import type { AnalysisSelection } from "../screening/screeningState";
 
 interface AnalysisPanelProps {
   slideId: string | null;
   /** Incremented by the parent when Phase 2 persists a new patch manifest. */
   refreshKey?: number;
+  /**
+   * Reports the panel's own derived selection (D-34) so the Screening tab reuses this single polling loop instead of
+   * fetching or polling again. Called only when the reported content changes, never on an identical poll.
+   */
+  onSelectionChange?: (selection: AnalysisSelection) => void;
 }
 
 const POLL_MS = 1000;
@@ -55,7 +61,7 @@ export const PHASE9_UI_STRINGS = {
  * patch counts), and model-generated predictions. When a prerequisite is
  * missing it shows an explicit unavailable state — never an example result.
  */
-export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
+export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: AnalysisPanelProps) {
   const [status, setStatus] = useState<AnalysisStatusResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -145,6 +151,36 @@ export function AnalysisPanel({ slideId, refreshKey = 0 }: AnalysisPanelProps) {
     status?.inference_results.find(
       (r) => r.model_id === selectedModel?.model_id && r.extraction_id === selectedExtraction?.extraction_id,
     ) ?? null;
+
+  // D-34: lift the selection to the parent from the values derived above. The effect is keyed on the identities that define the
+  // selection; because every poll replaces `status` with a fresh object, a content signature additionally suppresses a report
+  // when nothing observable changed (T-10-19-02: no second fetch or polling loop, no re-render churn in the parent).
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+  const lastReportedRef = useRef<string | null>(null);
+  const selectedExtractionId = selectedExtraction?.extraction_id ?? null;
+  const selectedModelId = selectedModel?.model_id ?? null;
+  const resultInferenceId = result?.inference_id ?? null;
+  const activeInferenceJobId = activeInferenceJob?.job_id ?? null;
+  useEffect(() => {
+    const report = onSelectionChangeRef.current;
+    if (!report) return;
+    const selection: AnalysisSelection = {
+      slideId,
+      status,
+      loadError,
+      extraction: selectedExtraction,
+      model: selectedModel,
+      result,
+      activeInferenceJob,
+      featureCacheReady: allFeaturesCached,
+    };
+    const signature = JSON.stringify(selection);
+    if (signature === lastReportedRef.current) return;
+    lastReportedRef.current = signature;
+    report(selection);
+    // `status` is in the key list, so every derived value above is current whenever this runs.
+  }, [slideId, status, selectedExtractionId, selectedModelId, resultInferenceId, activeInferenceJobId, loadError]);
 
   const extractionReady = selectedExtraction?.status === "ready";
   const encodersReady = requiredEncoders.length > 0 && requiredEncoders.every((e) => e?.available === true);
