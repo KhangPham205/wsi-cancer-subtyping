@@ -42,6 +42,14 @@ REQUIRED_V0_KEYS: tuple[str, ...] = (
     "synthetic_watermark",
 )
 
+#: D-37 forbidden-term definitions, shared by the content tests and later API tests.  After the file's
+#: ``allowed_negations[lang]`` fragments are removed, no authored text may match them.
+FORBIDDEN_EN_PATTERN = re.compile(
+    r"\b(diagnos\w*|detected|severity|severe|stag(e|ing)|risk|certain\w*)\b", re.IGNORECASE
+)
+#: The VI list is itself UNVERIFIED (D-44); compare against lower-cased NFC text.
+FORBIDDEN_VI_TERMS: tuple[str, ...] = ("chẩn đoán", "giai đoạn", "mức độ nặng", "nguy cơ")
+
 _VERSION_RE = re.compile(r"^v[0-9]+$")
 
 
