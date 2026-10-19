@@ -5,7 +5,8 @@ import type { Lang } from "../../i18n";
 import { findForbidden } from "../../test/safetyTerms";
 import { ModelCard } from "./ModelCard";
 import type { ModelCardProps } from "./ModelCard";
-import { ncEncoderCardView, safetyTextsFor, v0CardView } from "./fixtures";
+import { ApiError } from "../../services/api";
+import { evaluatedCardView, ncEncoderCardView, safetyTextsFor, v0CardView } from "./fixtures";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -204,5 +205,166 @@ describe("ModelCard tracer", () => {
     renderCard({}, "vi");
     expect(screen.getByText(viCatalogue["modelcard.title"])).toBeInTheDocument();
     expect(screen.getByTestId("modelcard-held-out-badge")).toHaveTextContent(viCatalogue["modelcard.held_out.not_evaluated"]);
+  });
+});
+
+describe("ModelCard states", () => {
+  it("missing card box: card_missing in .analysis-unavailable and an UNKNOWN badge, no card body", () => {
+    renderCard({ card: null, status: "missing", errorDetail: new ApiError("none", "model_card_not_found", 404) });
+
+    const box = screen.getByTestId("modelcard-missing");
+    expect(box).toHaveTextContent(en["screening.card_missing"]);
+    expect(box).toHaveClass("analysis-unavailable");
+    const badge = screen.getByTestId("modelcard-honesty-badge");
+    expect(badge).toHaveTextContent(en["screening.honesty_unknown"]);
+    expect(badge).toHaveClass("screening-badge--unknown");
+    expect(screen.queryByTestId("modelcard-held-out")).toBeNull();
+    expect(screen.queryByTestId("modelcard-label-source")).toBeNull();
+  });
+
+  it("a missing status never lends a synthetic or trained badge to a leftover card", () => {
+    renderCard({ card: v0CardView(), status: "missing" });
+    expect(screen.getByTestId("modelcard-honesty-badge")).toHaveTextContent(en["screening.honesty_unknown"]);
+    expect(screen.queryByTestId("modelcard-held-out")).toBeNull();
+  });
+
+  it("invalid card messages: three mono lines with lang=en in an error-bordered box and an UNKNOWN badge", () => {
+    renderCard({
+      card: null,
+      status: "invalid",
+      errorDetail: new ApiError("a | b | c | d", "model_card_invalid", 409),
+    });
+
+    const box = screen.getByTestId("modelcard-invalid");
+    expect(box).toHaveClass("modelcard__invalid");
+    expect(box).toHaveClass("analysis-unavailable");
+    expect(box).toHaveTextContent(en["screening.card_invalid"]);
+    const lines = screen.getAllByTestId("modelcard-invalid-message");
+    expect(lines.map((line) => line.textContent)).toEqual(["a", "b", "c"]);
+    for (const line of lines) {
+      expect(line).toHaveAttribute("lang", "en");
+      expect(line).toHaveClass("modelcard__mono");
+    }
+    expect(screen.getByTestId("modelcard-honesty-badge")).toHaveTextContent(en["screening.honesty_unknown"]);
+  });
+
+  it("invalid card also accepts newline-separated messages and tolerates an error without detail", () => {
+    const { unmount } = renderCard({
+      card: null,
+      status: "invalid",
+      errorDetail: new ApiError("one\n\ntwo", "model_card_invalid", 409),
+    });
+    expect(screen.getAllByTestId("modelcard-invalid-message").map((line) => line.textContent)).toEqual(["one", "two"]);
+    unmount();
+
+    renderCard({ card: null, status: "invalid", errorDetail: null });
+    expect(screen.queryAllByTestId("modelcard-invalid-message")).toHaveLength(0);
+    expect(screen.getByTestId("modelcard-invalid")).toHaveTextContent(en["screening.card_invalid"]);
+  });
+
+  it("loading: a status line, the UNKNOWN badge and no card body", () => {
+    renderCard({ card: null, status: "loading" });
+    expect(screen.getByTestId("modelcard-loading")).toHaveTextContent(en["modelcard.loading"]);
+    expect(screen.getByTestId("modelcard-honesty-badge")).toHaveTextContent(en["screening.honesty_unknown"]);
+    expect(screen.queryByTestId("modelcard-held-out")).toBeNull();
+  });
+
+  it("evaluated metrics render generically: two rows, entries without ci95 skipped, evaluated badge", () => {
+    renderCard({ card: evaluatedCardView() });
+
+    const table = screen.getByTestId("modelcard-metrics-table");
+    const rows = within(table).getAllByTestId("modelcard-metric-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("roc_auc");
+    expect(rows[0]).toHaveTextContent("0.812");
+    expect(rows[0]).toHaveTextContent("0.703–0.900");
+    expect(rows[1]).toHaveTextContent("balanced_accuracy");
+    expect(rows[1]).toHaveTextContent("0.745");
+    expect(rows[1]).toHaveTextContent("0.600–0.850");
+    expect(table).not.toHaveTextContent("sensitivity");
+    expect(within(table).getByText(en["modelcard.ci95"])).toBeInTheDocument();
+    expect(screen.getByTestId("modelcard-held-out-badge")).toHaveTextContent(en["modelcard.held_out.evaluated"]);
+    expect(screen.getByTestId("modelcard-held-out-note")).toHaveTextContent("x");
+  });
+
+  it("metrics table numbers use the VI decimal comma", () => {
+    renderCard({ card: evaluatedCardView() }, "vi");
+    expect(within(screen.getByTestId("modelcard-metrics-table")).getAllByTestId("modelcard-metric-row")[0]).toHaveTextContent(
+      "0,812",
+    );
+  });
+
+  it("zero-one-many: the metrics table renders only when an evaluated entry carries a ci95", () => {
+    const { unmount } = renderCard();
+    expect(screen.queryByTestId("modelcard-metrics-table")).toBeNull();
+    unmount();
+
+    const none = evaluatedCardView();
+    renderCard({
+      card: {
+        ...none,
+        metrics: {
+          cv: null,
+          held_out_test: {
+            status: "evaluated",
+            text: "Held-out test: evaluated",
+            test_access_count: 1,
+            roc_auc: { value: 0.8 },
+            weird: { value: Number.NaN, ci95: [0.1, 0.2] },
+            bad_ci: { value: 0.8, ci95: [0.1, null] },
+          },
+        },
+      },
+    });
+    expect(screen.queryByTestId("modelcard-metrics-table")).toBeNull();
+  });
+
+  it("a mean-keyed entry with a ci95 is a metrics row too", () => {
+    const view = evaluatedCardView();
+    renderCard({
+      card: {
+        ...view,
+        metrics: {
+          cv: null,
+          held_out_test: { status: "evaluated", text: "t", test_access_count: 1, f1: { mean: 0.5, ci95: [0.4, 0.6] } },
+        },
+      },
+    });
+    expect(screen.getAllByTestId("modelcard-metric-row")).toHaveLength(1);
+    expect(screen.getByTestId("modelcard-metric-row")).toHaveTextContent("0.500");
+  });
+
+  it("partial card: null sections render n/a and the card text blocks stay absent", () => {
+    renderCard({
+      card: v0CardView({
+        architecture: null,
+        cv_estimate: null,
+        calibration: null,
+        protocol: null,
+        provenance: null,
+        training_data: null,
+        metrics: null,
+        weights_sha256_prefix: null,
+        task: null,
+        encoders: [],
+        limitations: [],
+      }),
+    });
+    for (const id of [
+      "modelcard-row-architecture",
+      "modelcard-row-cv",
+      "modelcard-row-calibration",
+      "modelcard-row-protocol",
+      "modelcard-row-provenance",
+      "modelcard-row-encoders",
+      "modelcard-row-patients",
+      "modelcard-row-slides",
+      "modelcard-held-out",
+      "modelcard-sha-prefix-row",
+    ]) {
+      expect(screen.getByTestId(id)).toHaveTextContent(en["modelcard.na"]);
+    }
+    expect(screen.queryByTestId("modelcard-card-statement")).toBeNull();
+    expect(screen.queryByTestId("modelcard-held-out-badge")).toBeNull();
   });
 });
