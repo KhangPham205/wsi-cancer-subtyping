@@ -7,6 +7,7 @@ alignment and plumbing checks on a synthetic fixture, never model performance.
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import math
@@ -21,7 +22,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from wsi_ai.imaging.patch_manifest import load_patch_manifest
+from wsi_ai.inference.results import INFERENCE_RESULT, inference_dir
 from wsi_ai.inference.synthetic_fixture import SyntheticInferenceFixture, write_synthetic_inference
+from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE
 from wsi_ai.visualization.heatmap import (
     cell_indices,
     contribution_values01,
@@ -258,3 +261,190 @@ def test_heatmap_unavailable_when_attention_missing(settings: Settings, wsi_path
     error = response.json()["error"]
     assert error["code"] == "heatmap_unavailable"
     assert error["detail"] == "attention_missing"
+
+
+# --------------------------------------------------------------------------- attention/cells
+def _cells_url(inference_id: str, **params: Any) -> str:
+    query = "&".join(f"{key}={value}" for key, value in params.items())
+    return f"/api/inference/{inference_id}/attention/cells" + (f"?{query}" if query else "")
+
+
+def _route_urls(inference_id: str) -> dict[str, str]:
+    return {
+        "summary": _summary_url(inference_id),
+        "heatmap.png": _png_url(inference_id),
+        "cells": _cells_url(inference_id),
+    }
+
+
+def _raw_body(client: TestClient, url: str, accept_encoding: str) -> tuple[int, dict[str, str], bytes]:
+    """The body bytes as sent on the wire (httpx would transparently gunzip ``response.content``)."""
+    with client.stream("GET", url, headers={"Accept-Encoding": accept_encoding}) as response:
+        return response.status_code, dict(response.headers), b"".join(response.iter_raw())
+
+
+def test_cells_payload_and_gzip(settings: Settings, wsi_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    real_compress = gzip.compress
+
+    def spy(data: bytes, *args: Any, **kwargs: Any) -> bytes:
+        calls.append(len(data))
+        return real_compress(data, *args, **kwargs)
+
+    monkeypatch.setattr(gzip, "compress", spy)
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        url = _cells_url(fixture.inference_id)
+        att = load_inference_attention(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id)
+        manifest = load_patch_manifest(effective.resolved_processed_dir / fixture.slide_id / fixture.extraction_id)
+        grid = grid_from_manifest(manifest)
+
+        status, headers, wire = _raw_body(client, url, "gzip")
+        assert status == 200
+        assert headers["content-encoding"] == "gzip"
+        assert headers["vary"] == "Accept-Encoding"
+        assert headers["cache-control"] == "private, no-cache"
+        assert headers["etag"].startswith('"hm1-')
+        assert wire[:2] == b"\x1f\x8b"
+        payload = json.loads(gzip.decompress(wire))
+
+        # the client-visible (decoded) body is the same document
+        decoded = client.get(url, headers={"Accept-Encoding": "gzip"})
+        assert decoded.json() == payload
+
+        status, id_headers, identity = _raw_body(client, url, "identity")
+        assert status == 200
+        assert "content-encoding" not in id_headers
+        assert id_headers["vary"] == "Accept-Encoding"
+        assert json.loads(identity) == payload
+        assert id_headers["etag"] == headers["etag"]
+
+        # an explicit q=0 forbids gzip
+        status, q0_headers, _ = _raw_body(client, url, "gzip;q=0, identity")
+        assert "content-encoding" not in q0_headers
+
+    assert payload["schema_version"] == "attention-cells/1"
+    assert payload["layer"] == "attention"
+    assert payload["n"] == fixture.patch_count
+    assert (payload["cols"], payload["rows"]) == (grid.cols, grid.rows)
+    for name in ("cell", "rank", "value"):
+        assert len(payload[name]) == fixture.patch_count
+    assert payload["cell"] == [int(c) for c in cell_indices(grid, att.x_level0, att.y_level0)]
+    assert payload["rank"] == [int(r) for r in descending_rank(att.attention)]
+    peak = fixture.peak_patch_index
+    assert payload["value"][peak] == float(f"{float(att.attention[peak]):.6g}")
+    assert payload["rank"][peak] == 1
+    assert len(calls) == 1, "the gzip body must be compressed once and served from the cache afterwards"
+
+
+def test_cells_contribution_layer_is_signed(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        response = client.get(_cells_url(fixture.inference_id, layer="contribution:LUAD"))
+        assert response.status_code == 200
+        att = load_inference_attention(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id)
+        expected, _ = layer_values(att, "contribution:LUAD")
+        unknown = client.get(_cells_url(fixture.inference_id, layer="contribution:XYZ"))
+        malformed = client.get(_cells_url(fixture.inference_id, layer="a/b"))
+    payload = response.json()
+    assert payload["layer"] == "contribution:LUAD"
+    assert payload["value"] == [float(f"{float(v):.6g}") for v in expected]
+    assert min(payload["value"]) < 0 < max(payload["value"])
+    assert unknown.status_code == 422 and unknown.json()["error"]["code"] == "invalid_heatmap_params"
+    assert malformed.status_code == 422 and isinstance(malformed.json()["detail"], list)
+
+
+# --------------------------------------------------------------------------- guards on all three routes
+@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+def test_stale_inference_409_all_routes(settings: Settings, wsi_path: Path, route: str) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        url = _route_urls(fixture.inference_id)[route]
+        fresh = client.get(url)
+        assert fresh.status_code == 200
+        os.utime(wsi_path, ns=(1, 1))
+        stale = client.get(url, headers={"If-None-Match": fresh.headers["etag"]})
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "stale_inference"
+    assert str(wsi_path) not in stale.text
+
+
+@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+def test_hidden_synthetic_404_before_stale_check(settings: Settings, wsi_path: Path, route: str) -> None:
+    with seeded_client(settings, wsi_path, allow_synthetic=False) as (client, fixture, _):
+        os.utime(wsi_path, ns=(1, 1))  # also stale: a 409 would reveal that the hidden result exists
+        response = client.get(_route_urls(fixture.inference_id)[route], headers={"If-None-Match": '"hm1-0"'})
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "model_unavailable"
+
+
+@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+def test_synthetic_result_hidden_without_flag(settings: Settings, wsi_path: Path, route: str) -> None:
+    with seeded_client(settings, wsi_path, allow_synthetic=False) as (client, fixture, _):
+        response = client.get(_route_urls(fixture.inference_id)[route])
+    assert response.status_code == 404
+    error = response.json()["error"]
+    assert error["code"] == "model_unavailable"
+    assert error["detail"] == MODEL_UNAVAILABLE_MESSAGE
+
+
+@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+def test_extraction_id_revalidated(settings: Settings, wsi_path: Path, route: str) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        result_path = (
+            inference_dir(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id) / INFERENCE_RESULT
+        )
+        result = json.loads(result_path.read_text())
+        result["extraction_id"] = "../x"
+        result_path.write_text(json.dumps(result))
+        response = client.get(_route_urls(fixture.inference_id)[route])
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "inference_not_found"
+    assert "../x" not in response.text
+
+
+@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+@pytest.mark.parametrize("bad_id", ["inf_" + "0" * 16, "abc"])
+def test_unknown_and_invalid_ids(settings: Settings, wsi_path: Path, route: str, bad_id: str) -> None:
+    with seeded_client(settings, wsi_path) as (client, _fixture, _):
+        response = client.get(_route_urls(bad_id)[route], headers={"If-None-Match": '"hm1-0"'})
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "inference_not_found"
+
+
+# --------------------------------------------------------------------------- determinism
+def test_summary_ordering_deterministic(settings: Settings, wsi_path: Path) -> None:
+    """Tied attention values (the synthetic floor) order by the lower patch index, and repeats are byte-identical."""
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        url = _summary_url(fixture.inference_id, k=32, bottom=16)
+        first = client.get(url)
+        second = client.get(url)
+        att = load_inference_attention(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id)
+        # a cold app (empty caches) on the same artifacts must produce the same bytes
+        with TestClient(create_app(effective)) as cold_client:
+            cold = cold_client.get(url)
+
+    assert first.status_code == 200
+    assert first.content == second.content == cold.content
+    assert first.headers["etag"] == second.headers["etag"] == cold.headers["etag"]
+
+    values = [float(v) for v in att.attention]
+    order = sorted(range(len(values)), key=lambda i: (-values[i], i))
+    ascending = sorted(range(len(values)), key=lambda i: (values[i], i))
+    body = first.json()
+    assert [e["patch_index"] for e in body["top_k"]] == order[:32]
+    assert [e["patch_index"] for e in body["bottom_k"]] == ascending[:16]
+    bottom_values = [e["attention"] for e in body["bottom_k"]]
+    assert len(set(bottom_values)) < len(bottom_values), "the fixture must contain tied bottom values"
+    for previous, current in zip(body["bottom_k"], body["bottom_k"][1:]):
+        if previous["attention"] == current["attention"]:
+            assert previous["patch_index"] < current["patch_index"]
+
+
+def test_etags_differ_per_route_and_params(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        etags = {
+            client.get(_summary_url(fixture.inference_id)).headers["etag"],
+            client.get(_summary_url(fixture.inference_id, k=9)).headers["etag"],
+            client.get(_png_url(fixture.inference_id)).headers["etag"],
+            client.get(_cells_url(fixture.inference_id)).headers["etag"],
+            client.get(_cells_url(fixture.inference_id, layer="contribution:LUAD")).headers["etag"],
+        }
+    assert len(etags) == 5
