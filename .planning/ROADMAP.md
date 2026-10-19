@@ -695,7 +695,7 @@ Cross-cutting constraints:
 ### Phase 13: Grounded generation & safety engine
 
 **Goal**: The paper's domain-constrained LLM stage becomes a testable, torch-free library: Qwen2.5-7B via a digest-pinned Ollama provider, fed only a forbid-extra grounded input; versioned prompts with decoding-enforced citation IDs; a deterministic EN/VI router that answers the riskiest questions without the LLM; a post-generation EN+VI rule engine with a repair loop and a safe fallback; code-owned fixed safety blocks, a structured answer contract, and an append-only audit log.
-**Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack + `evidence_io`; a fixture retriever allows starting in parallel), Phase 7 07-03 (`model_confidence`, `format_confidence_percent`), Phase 10 10-01 (safety texts v0); the optional trained-model live smoke (13-04 task 8) is gated on Phase 9 09-02 (R-47)
+**Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack + `evidence_io`; a fixture retriever allows starting in parallel), Phase 7 07-03 (`model_confidence`, `format_confidence_percent`), Phase 10 10-01 (safety texts v0); the optional trained-model live smoke (13-09) is gated on Phase 9 09-02 (R-47)
 **Requirements**: GEN-01, GEN-02, GEN-03, GEN-04, SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05,
 SAFE-06
 **Honesty target**: I+S (FakeProvider); R for the live `-m ollama` runs (no clinical-quality claims)
@@ -714,17 +714,42 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 4 plans
+**Plans**: 9 plans (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
-- [ ] 13-01: Provider protocol + OllamaProvider + FakeProvider + GroundedInput v1 + schema builder
-- [ ] 13-02: Prompts v1 + glossary `gloss_v1` + router + sanitiser (EN/VI)
-- [ ] 13-03: Rule engine `rules_v1` (normalisation, EN/VI rules, citation/number grounding) +
-  repair loop + fallback
+**Wave 1** (no dependencies):
 
-- [ ] 13-04: Renderer (fixed blocks, answer contract) + versioned texts + audit DB + pipeline +
-  T-INJ suite + live smoke
+- [ ] 13-01-PLAN.md — Foundation: skeleton, packaging, errors, LLM spec pin, GenerationSettings, R-40 guard, import-guard test (GEN-01, SAFE-06)
+
+**Wave 2** *(blocked on Wave 1 completion)*:
+
+- [ ] 13-02-PLAN.md — Provider protocol + OllamaProvider + FakeProvider + GroundedInput v1 + schema builder + fixture packs; Phase 12 conformance un-skipped (GEN-01, GEN-02, GEN-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*:
+
+- [ ] 13-03-PLAN.md — Prompts v1 + glossary `gloss_v1` + router + sanitiser (EN/VI) + suggested questions (GEN-03, SAFE-01, SAFE-02)
+
+**Wave 4** *(blocked on Wave 3 completion)*:
+
+- [ ] 13-04-PLAN.md — Rule engine `rules_v1` (patterns, citations, engine) + prompt-time evidence screens (SAFE-03)
+
+**Wave 5** *(blocked on Wave 4 completion)*:
+
+- [ ] 13-05-PLAN.md — Repair loop + fallback + rule examples + FP corpus with Wilson CIs (GEN-04, SAFE-03)
+- [ ] 13-06-PLAN.md — Versioned texts v1 + answer/1.0 contract + renderer + attribution (SAFE-04)
+
+**Wave 6** *(blocked on Wave 5 completion)*:
+
+- [ ] 13-07-PLAN.md — Identity + versions + cache seam + audit DB + replay (GEN-04, SAFE-05)
+
+**Wave 7** *(blocked on Wave 6 completion)*:
+
+- [ ] 13-08-PLAN.md — Pipeline tracer + expansion + T-INJ-01..14 suite + version pins + docs + ADR-43/44/45 (GEN-04, SAFE-06)
+
+**Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
+
+- [ ] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R)
 
 ### Phase 14: Assistant service integration
 
