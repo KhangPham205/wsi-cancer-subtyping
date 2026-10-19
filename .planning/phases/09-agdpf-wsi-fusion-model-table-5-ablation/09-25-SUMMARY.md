@@ -38,7 +38,7 @@ key-decisions:
   - "Site-effect result is a descriptive sensitivity analysis only (partitions differ, no paired test); it does not choose or change the deployed variant"
   - "Refits are for registration in 09-03; the guard and inner-validation values below are training-time monitoring checks on the 18-slide inner-validation subset of the development set, not held-out results"
 
-requirements-completed: [FUS-05]
+requirements-completed: []
 
 coverage:
   - id: D1
@@ -217,7 +217,7 @@ None - no external service configuration required.
 
 - Five registrable refit checkpoints (V1-V5) exist for 09-03 via `--refit-run refit/<V>` and `--cv-run variants/<V>` on run `20261018-1435_ablation_6369376e`.
 - Held-out lock at access_count 0; the held-out set remains locked until Phase 16.
-- REQUIREMENTS: see the requirements note in the plan close-out (FUS-04 stays open: 09-03, 09-26 and 09-28 also declare it and have no SUMMARY).
+- REQUIREMENTS: `requirements.ready-ids` reported 0/2 ready (FUS-04, FUS-05 blocked by the shared-ID gate): sibling plans 09-03, 09-26 and 09-28 also declare FUS-04, and 09-28 also declares FUS-05, and have no SUMMARY yet. Both stay unticked in REQUIREMENTS.md until the last declaring plan finishes. This plan's own contribution (the real site-effect report for FUS-05; the five registrable refits for FUS-04) is complete.
 
 ## Self-Check: PASSED
 
