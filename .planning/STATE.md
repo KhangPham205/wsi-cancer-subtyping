@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-16-PLAN.md
-last_updated: "2026-10-19T12:24:18.096Z"
+stopped_at: Completed 10-17-PLAN.md
+last_updated: "2026-10-19T12:37:57.261Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 58c6bb73d5b713ebc6758893756ef6e9ed3a0c6b
+state_head: ceb1b3d579cbe72af928b70d52730617e685648f
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 134
+  completed_plans: 135
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 15 of 32
+Plan: 16 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -200,6 +200,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P14 | 14 min | 2 tasks | 5 files |
 | Phase 10 P15 | 6 min | 3 tasks | 6 files |
 | Phase 10 P16 | 9 min | 2 tasks | 3 files |
+| Phase 10 P17 | 8 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -402,6 +403,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-15: useSafetyTexts returns the whole SafetyTextsPayload as texts; hook state is language-stamped so a late response for a deselected language never renders — T-10-15-02; safetyText(payload,key,vars) and unverified_keys stay reachable
 - [Phase 10]: 10-15: Phase 10 TS contract types written contract-first from CONTEXT; cross-checked against the real backend by 10-31 and 10-02 seeded smoke — Frontend and backend plans proceed in parallel
 - [Phase 10]: 10-16: WSIViewer heatmap gains optional legend and syntheticLabel fields (UI-SPEC chip and synthetic badge text); tooltip position fixed per hovered cell; viewer shows heatmap.image_error when drawImage throws
+- [Phase 10]: 10-17: TopPct is an int with an AfterValidator, not Literal ints (pydantic does not coerce the query string to a Literal int); contribution_top reuses PatchRankEntry with rank inside the class contribution layer — Keeps FastAPI's default 422 body and the frontend PatchRankEntry type unchanged
 
 ### Pending Todos
 
@@ -463,9 +465,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-16-PLAN.md
+**Stopped at:** Completed 10-17-PLAN.md
 
-Last session: 2026-10-19T12:24:17.941Z
+Last session: 2026-10-19T12:37:57.093Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
