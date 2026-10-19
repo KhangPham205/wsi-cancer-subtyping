@@ -15,14 +15,19 @@ version.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+
 from app.core.config import Settings
 from app.errors import HeatmapUnavailableError, InvalidHeatmapParamsError
 from app.schemas.explainability import (
+    CELLS_SCHEMA_VERSION,
     SUMMARY_SCHEMA_VERSION,
+    AttentionCellsResponse,
     AttentionSummaryResponse,
 )
 from app.services.analysis_service import AnalysisService, FreshInference
@@ -279,3 +284,43 @@ class ExplainabilityService:
             raise HeatmapUnavailableError("attention_invalid") from exc
         self.caches.rendered.put(key, body)
         return body
+
+    # ------------------------------------------------------------------ cells
+    def cells(self, fresh: FreshInference, layer: str) -> tuple[bytes, bytes]:
+        """``attention-cells/1`` as ``(raw_json, gzip_json)`` (D-14), both cached.
+
+        The gzip body is compressed once with a fixed level and ``mtime=0`` so it is deterministic, and is cached
+        next to the raw body (research: ~40 ms of API CPU per compression otherwise). ``layer`` must be the
+        output of :meth:`validate_layer`.
+        """
+        raw_key = self._key(fresh, "cells", (layer, "raw"))
+        gzip_key = self._key(fresh, "cells", (layer, "gzip"))
+        raw = self.caches.rendered.get(raw_key)
+        compressed = self.caches.rendered.get(gzip_key)
+        if raw is not None and compressed is not None:
+            return raw, compressed
+
+        att, _manifest, grid = self.load_validated(fresh)
+        try:
+            values, _kind = layer_values(att, layer)
+            cell = cell_indices(grid, att.x_level0, att.y_level0)
+            rank = descending_rank(values)
+        except HeatmapError as exc:
+            raise _unavailable(exc) from exc
+        except ValueError as exc:
+            raise HeatmapUnavailableError("attention_invalid") from exc
+        payload = AttentionCellsResponse(
+            schema_version=CELLS_SCHEMA_VERSION,
+            layer=layer,
+            n=int(values.shape[0]),
+            cols=grid.cols,
+            rows=grid.rows,
+            cell=[int(c) for c in cell],
+            rank=[int(r) for r in rank],
+            value=[float(f"{float(v):.6g}") for v in np.asarray(values)],
+        )
+        raw = payload.model_dump_json().encode("utf-8")
+        compressed = gzip.compress(raw, compresslevel=6, mtime=0)
+        self.caches.rendered.put(raw_key, raw)
+        self.caches.rendered.put(gzip_key, compressed)
+        return raw, compressed

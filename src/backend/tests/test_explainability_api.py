@@ -336,7 +336,7 @@ def test_cells_payload_and_gzip(settings: Settings, wsi_path: Path, monkeypatch:
     assert len(calls) == 1, "the gzip body must be compressed once and served from the cache afterwards"
 
 
-def test_cells_contribution_layer_is_signed(settings: Settings, wsi_path: Path) -> None:
+def test_cells_contribution_layer(settings: Settings, wsi_path: Path) -> None:
     with seeded_client(settings, wsi_path) as (client, fixture, effective):
         response = client.get(_cells_url(fixture.inference_id, layer="contribution:LUAD"))
         assert response.status_code == 200
@@ -347,7 +347,7 @@ def test_cells_contribution_layer_is_signed(settings: Settings, wsi_path: Path) 
     payload = response.json()
     assert payload["layer"] == "contribution:LUAD"
     assert payload["value"] == [float(f"{float(v):.6g}") for v in expected]
-    assert min(payload["value"]) < 0 < max(payload["value"])
+    assert payload["value"] != [float(f"{float(v):.6g}") for v in att.attention], "not the attention layer"
     assert unknown.status_code == 422 and unknown.json()["error"]["code"] == "invalid_heatmap_params"
     assert malformed.status_code == 422 and isinstance(malformed.json()["detail"], list)
 

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 
 from app.api.deps import get_explainability_service
 from app.schemas.explainability import LAYER_PATTERN, HeatmapNorm, TopPct
-from app.services.explainability_service import ExplainabilityService
+from app.services.explainability_service import ExplainabilityService, accepts_gzip
 
 router = APIRouter(tags=["explainability"])
 
@@ -67,3 +67,29 @@ def get_heatmap_png(
         media_type="image/png",
         headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL},
     )
+
+
+@router.get("/inference/{inference_id}/attention/cells")
+def get_attention_cells(
+    inference_id: str,
+    layer: str = Query("attention", pattern=LAYER_PATTERN),
+    accept_encoding: str | None = Header(default=None, alias="Accept-Encoding"),
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+    svc: ExplainabilityService = Depends(get_explainability_service),
+) -> Response:
+    fresh = svc.analysis.require_fresh_inference(inference_id)
+    att, _manifest, _grid = svc.load_validated(fresh)
+    layer, _norm = svc.validate_layer(att, layer, "rank")
+    etag = svc.etag(inference_id, "attention/cells", {"layer": layer})
+    # The body is compressed inside this route, never by a global middleware (D-12); the gzip body is cached.
+    headers = {"ETag": etag, "Cache-Control": JSON_CACHE_CONTROL, "Vary": "Accept-Encoding"}
+    if if_none_match is not None and if_none_match == etag:
+        return Response(status_code=304, headers=headers)
+    raw, compressed = svc.cells(fresh, layer)
+    if accepts_gzip(accept_encoding):
+        return Response(
+            content=compressed,
+            media_type="application/json",
+            headers={**headers, "Content-Encoding": "gzip"},
+        )
+    return Response(content=raw, media_type="application/json", headers=headers)
