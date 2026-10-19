@@ -7,6 +7,8 @@ synthetic fixtures and a V0-shaped card whose hashes, ids and numbers are placeh
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -397,3 +399,333 @@ def test_screening_uncalibrated(settings: Settings, wsi_path: Path) -> None:
         assert body["heatmap"]["layers"][0] == "attention"
         assert body["pipeline_version"] and body["disclaimer"]
         assert scan_public_payload(body, url_fields=()) == []
+
+
+# --------------------------------------------------------------------------- Task 2: sources, degradation, bands, ETag
+def _result_path(effective: Settings, fixture: SyntheticInferenceFixture) -> Path:
+    from wsi_ai.inference.results import INFERENCE_RESULT, inference_dir
+
+    return inference_dir(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id) / INFERENCE_RESULT
+
+
+def _read_result(effective: Settings, fixture: SyntheticInferenceFixture) -> dict[str, Any]:
+    return json.loads(_result_path(effective, fixture).read_text(encoding="utf-8"))
+
+
+def _graft_v0_task_block(card: dict[str, Any]) -> None:
+    """Give the synthetic card the V0-shaped display names, VI review status and scope statement (research F3.1)."""
+    v0_task = json.loads(V0_SHAPE_CARD.read_text(encoding="utf-8"))["task"]
+    for key in ("class_display_names", "vi_status", "scope_statement"):
+        card["task"][key] = v0_task[key]
+
+
+class _TextsWithTaskKeys:
+    """The served texts plus Phase 13 style ``tasks.<task_id>.*`` keys; everything else is delegated."""
+
+    def __init__(self, task_id: str, *, vi_status: str = "UNVERIFIED", sha256: str | None = None) -> None:
+        from wsi_ai.generation.safety_texts import load_safety_texts
+
+        self._real = load_safety_texts()
+        self._vi_status = vi_status
+        self.sha256 = sha256 or self._real.sha256
+        self.scope_key = f"tasks.{task_id}.scope"
+        self._extra = {
+            self.scope_key: {"en": "Task scope, English.", "vi": "Pham vi nhiem vu, tieng Viet."},
+            f"tasks.{task_id}.class_display.LUAD": {"en": "Task LUAD name", "vi": "Ten LUAD theo nhiem vu"},
+            f"tasks.{task_id}.class_display.LUSC": {"en": "Task LUSC name", "vi": "Ten LUSC theo nhiem vu"},
+        }
+
+    @property
+    def version(self) -> str:
+        return self._real.version
+
+    def keys(self) -> tuple[str, ...]:
+        return tuple(sorted({*self._real.keys(), *self._extra}))
+
+    def get(self, key: str, lang: str, **variables: Any) -> str:
+        if key in self._extra:
+            return self._extra[key][lang]
+        return self._real.get(key, lang, **variables)
+
+    def review_status(self, lang: str) -> str:
+        return "SOURCE" if lang == "en" else self._vi_status
+
+
+def test_screening_calibrated_uses_model_confidence(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.inference.results import model_confidence
+
+    with seeded_client(settings, wsi_path, calibrated=True) as (client, fixture, effective):
+        response = client.get(_screening_url(fixture.inference_id))
+        assert response.status_code == 200, response.text
+        prediction = response.json()["prediction"]
+        result = _read_result(effective, fixture)
+
+        value, calibrated = model_confidence(result)
+        assert calibrated is True
+        assert prediction["confidence_kind"] == "calibrated"
+        assert prediction["confidence"] == pytest.approx(result["calibrated_class_probabilities"])
+        assert prediction["raw_probabilities"] == pytest.approx(result["class_probabilities"])
+        assert prediction["predicted_confidence"] == pytest.approx(value)
+        assert prediction["confidence"] != prediction["raw_probabilities"]
+        assert prediction["calibration"] == {
+            "method": "temperature",
+            "temperature": pytest.approx(result["calibration"]["temperature"]),
+            "source": "checkpoint",
+        }
+
+
+def test_screening_calibration_block_ignored_without_calibrated_probabilities(settings: Settings, wsi_path: Path) -> None:
+    """model_confidence is the only test: a calibration echo without calibrated probabilities stays uncalibrated."""
+    with seeded_client(settings, wsi_path, calibrated=True) as (client, fixture, effective):
+        path = _result_path(effective, fixture)
+        result = json.loads(path.read_text(encoding="utf-8"))
+        result["calibrated_class_probabilities"] = None
+        path.write_text(json.dumps(result), encoding="utf-8")
+
+        prediction = client.get(_screening_url(fixture.inference_id)).json()["prediction"]
+        assert prediction["confidence_kind"] == "uncalibrated"
+        assert prediction["raw_probabilities"] is None and prediction["calibration"] is None
+        assert prediction["confidence"] == pytest.approx(result["class_probabilities"])
+
+
+def test_screening_scope_text_from_safety_texts(settings: Settings, wsi_path: Path) -> None:
+    card_statement = {"en": "CARD STATEMENT must never be the scope", "vi": "CARD STATEMENT VI"}
+
+    def edit(card: dict[str, Any]) -> None:
+        card["task"]["scope_statement"] = card_statement
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        _rewrite_card(_model_dir(effective, fixture.model_id), edit)
+        for lang, conjunction in (("en", " and "), ("vi", " và ")):
+            response = client.get(_screening_url(fixture.inference_id, lang))
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["scope_text"] == _expected_scope(f"LUAD{conjunction}LUSC", lang)
+            assert body["scope_source"] == "safety_texts:scope_note"
+            assert "CARD STATEMENT" not in response.text
+            assert body["model_card"]["available"] is True
+
+
+def test_screening_scope_uses_v1_task_key_when_present(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        stub = _TextsWithTaskKeys("synthetic_fixture_task")
+        client.app.state.screening_service.safety_texts = stub  # the object the route serves (D-10, D-23)
+        for lang, scope, luad in (
+            ("en", "Task scope, English.", "Task LUAD name"),
+            ("vi", "Pham vi nhiem vu, tieng Viet.", "Ten LUAD theo nhiem vu"),
+        ):
+            body = client.get(_screening_url(fixture.inference_id, lang)).json()
+            assert body["scope_source"] == "safety_texts:tasks.synthetic_fixture_task.scope"
+            assert body["scope_text"] == scope
+            assert body["prediction"]["class_display_names"]["LUAD"] == luad
+            # the texts' VI review decides the unverified flag for names that come from the texts
+            assert body["prediction"]["class_display_unverified"] is (lang == "vi")
+
+        reviewed = _TextsWithTaskKeys("synthetic_fixture_task", vi_status="REVIEWED")
+        client.app.state.screening_service.safety_texts = reviewed
+        vi = client.get(_screening_url(fixture.inference_id, "vi")).json()
+        assert vi["prediction"]["class_display_unverified"] is False
+
+        # a task key for another task is not used
+        other = _TextsWithTaskKeys("some_other_task")
+        client.app.state.screening_service.safety_texts = other
+        fallback = client.get(_screening_url(fixture.inference_id)).json()
+        assert fallback["scope_source"] == "safety_texts:scope_note"
+        assert fallback["prediction"]["class_display_names"] == {"LUAD": "LUAD", "LUSC": "LUSC"}
+
+
+def test_screening_vi_class_names_unverified(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        _rewrite_card(_model_dir(effective, fixture.model_id), _graft_v0_task_block)
+
+        vi = client.get(_screening_url(fixture.inference_id, "vi"))
+        assert vi.status_code == 200, vi.text
+        vi_prediction = vi.json()["prediction"]
+        assert vi_prediction["class_display_unverified"] is True
+        assert vi_prediction["class_display_names"] == {
+            "LUAD": "Ung thư biểu mô tuyến phổi (LUAD)",
+            "LUSC": "Ung thư biểu mô tế bào vảy phổi (LUSC)",
+        }
+        assert vi.json()["prediction"]["class_names"] == ["LUAD", "LUSC"]  # vi_review is never a class
+
+        en = client.get(_screening_url(fixture.inference_id, "en")).json()["prediction"]
+        assert en["class_display_unverified"] is False
+        assert en["class_display_names"]["LUAD"] == "Lung adenocarcinoma (LUAD)"
+        assert "Lung adenocarcinoma (LUAD) and Lung squamous cell carcinoma (LUSC)" in client.get(
+            _screening_url(fixture.inference_id, "en")
+        ).json()["scope_text"]
+
+        def mark_reviewed(card: dict[str, Any]) -> None:
+            card["task"]["vi_status"] = "REVIEWED"
+            card["task"]["class_display_names"]["vi_review"] = "REVIEWED"
+
+        _rewrite_card(_model_dir(effective, fixture.model_id), mark_reviewed)
+        reviewed = client.get(_screening_url(fixture.inference_id, "vi")).json()["prediction"]
+        assert reviewed["class_display_unverified"] is False
+
+
+def test_screening_without_card(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED
+
+    with seeded_client(settings, wsi_path, card="missing") as (client, fixture, effective):
+        response = client.get(_screening_url(fixture.inference_id))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["model_card"] == {"available": False, "reason": "model_card_not_found", "summary": None}
+        assert body["honesty_level"] == "SYNTHETIC-TESTED" and body["synthetic"] is True
+        assert body["prediction"]["band"] is None
+
+        # a non-synthetic model without a card has no honesty level (the UI shows UNKNOWN), never TRAINED-ON-REAL
+        path = _result_path(effective, fixture)
+        result = json.loads(path.read_text(encoding="utf-8"))
+        result["model_provenance"] = PROVENANCE_TRAINED
+        path.write_text(json.dumps(result), encoding="utf-8")
+        unknown = client.get(_screening_url(fixture.inference_id)).json()
+        assert unknown["synthetic"] is False
+        assert unknown["honesty_level"] is None
+        assert unknown["model_card"]["reason"] == "model_card_not_found"
+
+
+def test_screening_invalid_card_degrades_not_fails(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path, card="invalid") as (client, fixture, _effective):
+        response = client.get(_screening_url(fixture.inference_id))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["model_card"] == {"available": False, "reason": "model_card_invalid", "summary": None}
+        assert body["honesty_level"] == "SYNTHETIC-TESTED"
+
+
+def test_screening_card_summary_is_projected(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.models.model_card import HELD_OUT_NOT_EVALUATED
+
+    def edit(card: dict[str, Any]) -> None:
+        card["cv_estimate"] = json.loads(V0_SHAPE_CARD.read_text(encoding="utf-8"))["cv_estimate"]
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        plain = client.get(_screening_url(fixture.inference_id)).json()["model_card"]
+        assert plain["available"] is True and plain["reason"] is None
+        assert plain["summary"]["held_out_test_text"] == HELD_OUT_NOT_EVALUATED
+        assert plain["summary"]["cv_roc_auc"] is None
+        assert plain["summary"]["calibration_method"] is None
+        assert plain["summary"]["encoders"] and set(plain["summary"]["encoders"][0]) == {"encoder_id", "license", "note"}
+
+        _rewrite_card(_model_dir(effective, fixture.model_id), edit)
+        summary = client.get(_screening_url(fixture.inference_id)).json()["model_card"]["summary"]
+        assert summary["cv_roc_auc"]["label"] == "model-selection estimate"
+        assert summary["cv_roc_auc"]["mean"] == pytest.approx(0.7393518518518517)
+        assert summary["cv_roc_auc"]["ci95"] == pytest.approx([0.6236093907542966, 0.8550943129494069])
+
+
+def test_screening_heatmap_unavailable_reason(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path, write_attention=False) as (client, fixture, _effective):
+        response = client.get(_screening_url(fixture.inference_id))
+        assert response.status_code == 200, response.text
+        heatmap = response.json()["heatmap"]
+        assert heatmap == {
+            "available": False,
+            "reason": "attention_missing",
+            "has_class_contribution": False,
+            "layers": [],
+            "patch_count": fixture.patch_count,
+        }
+
+
+def test_screening_etag_changes_when_card_replaced(settings: Settings, wsi_path: Path) -> None:
+    def edit(card: dict[str, Any]) -> None:
+        card["honesty_note"] = "Synthetic test fixture with random weights; edited."
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        url = _screening_url(fixture.inference_id, "en")
+        first = client.get(url)
+        assert first.status_code == 200
+        etag_a = first.headers["ETag"]
+
+        again = client.get(url, headers={"If-None-Match": etag_a})
+        assert again.status_code == 304
+        assert again.headers["ETag"] == etag_a and again.headers["Cache-Control"] == "private, no-cache"
+        assert again.content == b""
+
+        vi = client.get(_screening_url(fixture.inference_id, "vi"))
+        assert vi.headers["ETag"] != etag_a
+
+        _rewrite_card(_model_dir(effective, fixture.model_id), edit)
+        replaced = client.get(url, headers={"If-None-Match": etag_a})
+        assert replaced.status_code == 200
+        etag_b = replaced.headers["ETag"]
+        assert etag_b != etag_a
+        assert client.get(url, headers={"If-None-Match": etag_b}).status_code == 304
+
+        # swapping the served texts changes it too
+        client.app.state.screening_service.safety_texts = _TextsWithTaskKeys("t", sha256="0" * 16)
+        swapped = client.get(url, headers={"If-None-Match": etag_b})
+        assert swapped.status_code == 200 and swapped.headers["ETag"] not in (etag_a, etag_b)
+
+        # no card at all: the etag hashes "none", and stays stable
+        (_model_dir(effective, fixture.model_id) / "model_card.json").unlink()
+        none_a = client.get(url)
+        assert none_a.status_code == 200 and none_a.headers["ETag"] != swapped.headers["ETag"]
+        assert client.get(url).headers["ETag"] == none_a.headers["ETag"]
+
+
+def test_screening_band_only_with_card_thresholds(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        url = _screening_url(fixture.inference_id)
+        baseline = client.get(url).json()["prediction"]
+        assert baseline["band"] is None
+        value = baseline["predicted_confidence"]
+
+        def top_level(bands: Any) -> Any:
+            def edit(card: dict[str, Any]) -> None:
+                card["confidence_bands"] = bands
+
+            return edit
+
+        directory = _model_dir(effective, fixture.model_id)
+        _rewrite_card(directory, top_level([{"label": "low", "min": 0}, {"label": "high", "min": value - 0.01}]))
+        assert client.get(url).json()["prediction"]["band"] == "high"
+
+        _rewrite_card(directory, top_level([{"label": "low", "min": 0}, {"label": "high", "min": value + 0.01}]))
+        assert client.get(url).json()["prediction"]["band"] == "low"
+
+        # thresholds above the confidence leave the band unset rather than inventing one
+        _rewrite_card(directory, top_level([{"label": "high", "min": value + 0.01}]))
+        assert client.get(url).json()["prediction"]["band"] is None
+
+        # entries that are not {label: low|moderate|high, min: number} are ignored
+        _rewrite_card(directory, top_level([{"label": "severe", "min": 0}, {"label": "low"}, "high", {"min": 0}]))
+        assert client.get(url).json()["prediction"]["band"] is None
+
+        # calibration.confidence_bands is the second location; the top level wins when both are present
+        def nested(card: dict[str, Any]) -> None:
+            card["confidence_bands"] = None
+            card["calibration"] = {"confidence_bands": [{"label": "moderate", "min": 0.0}]}
+
+        _rewrite_card(directory, nested)
+        assert client.get(url).json()["prediction"]["band"] == "moderate"
+
+
+def test_screening_stale_and_hidden(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _effective):
+        url = _screening_url(fixture.inference_id)
+        fresh = client.get(url)
+        assert fresh.status_code == 200
+        os.utime(wsi_path, ns=(1, 1))
+        stale = client.get(url, headers={"If-None-Match": fresh.headers["ETag"]})
+        assert stale.status_code == 409
+        assert _error(stale)["code"] == "stale_inference"
+        assert str(wsi_path) not in stale.text
+
+    with seeded_client(settings, wsi_path, allow_synthetic=False) as (client, fixture, _effective):
+        os.utime(wsi_path, ns=(1, 1))  # also stale: a 409 would reveal that the hidden result exists
+        hidden = client.get(_screening_url(fixture.inference_id), headers={"If-None-Match": '"sc1-0"'})
+        assert hidden.status_code == 404
+        assert _error(hidden)["code"] == "model_unavailable"
+
+
+def test_screening_rejects_bad_ids_and_languages(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _effective):
+        for bad in ("inf_" + "0" * 16, "not-an-id", "inf_../../x"):
+            response = client.get(_screening_url(bad))
+            assert response.status_code == 404, bad
+            assert _error(response)["code"] == "inference_not_found"
+        assert client.get(_screening_url(fixture.inference_id, "fr")).status_code == 422
