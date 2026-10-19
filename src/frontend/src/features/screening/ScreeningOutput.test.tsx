@@ -441,7 +441,7 @@ describe("ScreeningOutput content rules", () => {
     for (const state of ["stale", "no_inference", "inference_running", "no_patch_data"] as const) {
       const { unmount } = renderOutput(outputProps(state));
       expect(screen.getByTestId("screening-scope"), state).toHaveTextContent(
-        "This model only distinguishes LUAD and LUSC. It will output one of these for any slide",
+        "This model only distinguishes Lung adenocarcinoma (LUAD) and Lung squamous cell carcinoma (LUSC). It will output one of these for any slide",
       );
       expect(within(screen.getByTestId("screening-class-list")).getAllByRole("listitem"), state).toHaveLength(2);
       expect(screen.queryByTestId("screening-confidence"), state).not.toBeInTheDocument();
@@ -452,8 +452,14 @@ describe("ScreeningOutput content rules", () => {
   it("before an inference the VI scope note uses the VI conjunction and an UNVERIFIED marker", () => {
     renderOutput(outputProps("no_inference", {}, "vi"), "vi");
     const scope = screen.getByTestId("screening-scope");
-    expect(scope).toHaveTextContent("LUAD và LUSC");
+    expect(scope).toHaveTextContent("(LUAD) và Ung thư biểu mô tế bào vảy phổi (LUSC)");
     expect(within(scope).getByTestId("unverified-marker")).toBeInTheDocument();
+  });
+
+  it("before an inference without a card the scope note lists the raw class names", () => {
+    renderOutput(outputProps("no_inference", { card: null, cardError: new ApiError("none", "model_card_not_found", 404) }));
+    expect(screen.getByTestId("screening-scope")).toHaveTextContent("This model only distinguishes LUAD and LUSC.");
+    expect(within(screen.getByTestId("screening-class-list")).getAllByRole("listitem")[0]).toHaveTextContent(/^LUAD$/);
   });
 
   it("without a model there is no scope note or class list", () => {

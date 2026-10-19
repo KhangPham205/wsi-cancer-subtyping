@@ -210,3 +210,56 @@
 .analysis-probs li {
   grid-template-columns: 90px 1fr 56px;
 }
+
+/* ---- state rows (D-36): informational boxes reuse .analysis-unavailable; failures are .error role="alert" ---- */
+.screening-state {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.screening-state p {
+  margin: 0;
+}
+.screening-state p + p {
+  margin-top: 4px;
+}
+.screening-state--stale {
+  border-left: 3px solid var(--caution);
+}
+.screening-next-step {
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.screening-card--context {
+  margin-top: 8px;
+}
+
+/* ---- loading line: 16px --muted spinner (the accent stays reserved); static under reduced motion ---- */
+.screening-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+.screening-spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: screening-spin 0.8s linear infinite;
+}
+@keyframes screening-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screening-spinner {
+    animation: none;
+  }
+}

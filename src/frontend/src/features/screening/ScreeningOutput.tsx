@@ -1,8 +1,9 @@
-import { formatNumber, formatPercent, safetyText, useLang, useT } from "../../i18n";
+import type { ReactNode } from "react";
+import { en, formatNumber, formatPercent, safetyText, useLang, useT } from "../../i18n";
 import type { Lang, MessageKey, TranslateFn } from "../../i18n";
 import { ApiError } from "../../services/api";
 import type { ModelCardView, SafetyTextsPayload, ScreeningResponse } from "../../services/api";
-import type { AnalysisSelection, ScreeningView } from "./screeningState";
+import type { AnalysisSelection, ScreeningStateName, ScreeningView } from "./screeningState";
 import { UnverifiedMark } from "./UnverifiedMark";
 
 /**
@@ -24,6 +25,14 @@ export interface ScreeningOutputProps {
   /** The model-card request failure, for the (at most 3) server messages of an invalid card. */
   cardError?: Error | null;
 }
+
+/** States that describe why there is no fresh result; they still show the scope note and class list once a model is known (D-37). */
+const PRE_INFERENCE_STATES: ReadonlySet<ScreeningStateName> = new Set([
+  "stale",
+  "no_patch_data",
+  "inference_running",
+  "no_inference",
+]);
 
 const MAX_CARD_MESSAGES = 3;
 
@@ -61,6 +70,15 @@ function scopeKey(source: string): string {
   return index >= 0 ? source.slice(index + 1) : source;
 }
 
+function errorKey(code: string): MessageKey {
+  const key = `error.${code}`;
+  return Object.prototype.hasOwnProperty.call(en, key) ? (key as MessageKey) : "error.unknown";
+}
+
+function errorCode(error: Error | null | undefined): string {
+  return error instanceof ApiError && error.code ? error.code : "unknown";
+}
+
 /** Up to three non-empty server messages of a card failure; shown as data, EN, in mono. */
 function cardMessages(error: Error | null | undefined): string[] {
   if (!(error instanceof ApiError)) {
@@ -71,6 +89,21 @@ function cardMessages(error: Error | null | undefined): string[] {
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
     .slice(0, MAX_CARD_MESSAGES);
+}
+
+function conjunction(lang: Lang): string {
+  return lang === "vi" ? " và " : " and ";
+}
+
+/** "A", "A and B", "A, B and C" (the VI conjunction is part of the unverified `scope_note` rendering). */
+function joinClassList(names: string[], lang: Lang): string {
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")}${conjunction(lang)}${names[names.length - 1]}`;
+}
+
+function modelClassNames(selection: AnalysisSelection, card: ModelCardView | null, lang: Lang): string[] {
+  const names = selection.model?.class_names ?? [];
+  const display = card?.task?.class_display_names ?? {};
+  return names.map((name) => display[name]?.[lang] ?? name);
 }
 
 function ClassChips({ names, label, unverified }: { names: string[]; label: string; unverified: boolean }) {
@@ -87,6 +120,10 @@ function ClassChips({ names, label, unverified }: { names: string[]; label: stri
       {unverified && <UnverifiedMark />}
     </div>
   );
+}
+
+function Spinner() {
+  return <span className="screening-spinner" aria-hidden="true" />;
 }
 
 function honestyBadge(
@@ -289,11 +326,130 @@ function ReadyCard({ view, screening, card, texts, cardError, lang, t }: ReadyCa
   );
 }
 
-export function ScreeningOutput({ view, screening, card, texts, cardError }: ScreeningOutputProps) {
-  const t = useT();
-  const [lang] = useLang();
-  if (view.state !== "ready" || !screening) {
+/** The `.analysis-unavailable` box shared by the informational rows. */
+function InfoRow({ state, children, stale = false }: { state: ScreeningStateName; children: ReactNode; stale?: boolean }) {
+  return (
+    <div
+      className={`analysis-unavailable screening-state${stale ? " screening-state--stale" : ""}`}
+      data-testid={`screening-state-${state}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Scope note and class list shown before an inference, once a model is known (D-23, D-37). No percentage, no confidence block. */
+function PreInferenceContext({
+  selection,
+  card,
+  texts,
+  lang,
+  t,
+}: {
+  selection: AnalysisSelection;
+  card: ModelCardView | null;
+  texts: SafetyTextsPayload | null;
+  lang: Lang;
+  t: TranslateFn;
+}) {
+  const names = modelClassNames(selection, card, lang);
+  if (!selection.model || names.length === 0) {
     return null;
   }
-  return <ReadyCard view={view} screening={screening} card={card} texts={texts} cardError={cardError} lang={lang} t={t} />;
+  const scope = safetyText(texts, "scope_note", { class_list: joinClassList(names, lang) });
+  return (
+    <div className="screening-card screening-card--context" data-testid="screening-context">
+      <ClassChips names={names} label={t("screening.class_list")} unverified={false} />
+      {scope !== null && (
+        <p className="screening-scope" data-testid="screening-scope">
+          {scope}
+          {isUnverified(lang, texts, "scope_note") && <UnverifiedMark />}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ScreeningOutput({ view, selection, screening, card, texts, screeningError, cardError }: ScreeningOutputProps) {
+  const t = useT();
+  const [lang] = useLang();
+  const state = view.state;
+
+  if (state === "ready" && screening) {
+    return (
+      <ReadyCard
+        view={view}
+        screening={screening}
+        card={card}
+        texts={texts}
+        cardError={cardError}
+        lang={lang}
+        t={t}
+      />
+    );
+  }
+
+  if (state === "texts_unavailable") {
+    return (
+      <div className="screening-state" data-testid="screening-state-texts_unavailable">
+        <p className="error" role="alert">
+          {t("screening.texts_unavailable")}
+        </p>
+        <p className="screening-next-step">{t("screening.texts_unavailable_hint")}</p>
+      </div>
+    );
+  }
+
+  if (state === "loading") {
+    return (
+      <p className="screening-loading screening-state" role="status" data-testid="screening-state-loading">
+        <Spinner />
+        {t("screening.loading")}
+      </p>
+    );
+  }
+
+  if (state === "load_error") {
+    return (
+      <div className="screening-state" data-testid="screening-state-load_error">
+        <p className="error" role="alert">
+          {t("screening.load_error", { code: selection.loadError ?? "unknown" })}
+        </p>
+      </div>
+    );
+  }
+
+  if (state === "screening_error" || state === "ready") {
+    // `ready` without a screening payload cannot be derived; it is shown as the same honest failure rather than empty output.
+    const code = errorCode(screeningError);
+    return (
+      <div className="screening-state" data-testid="screening-state-screening_error">
+        <p className="error" role="alert">
+          {t("screening.error", { code })}
+        </p>
+        <p className="screening-next-step">{t(errorKey(code), { code })}</p>
+      </div>
+    );
+  }
+
+  const reasonKey = view.reasonKey;
+  let message: string | null = reasonKey ? t(reasonKey, view.step !== null ? { step: view.step } : undefined) : null;
+  if (state === "no_model" && lang === "en") {
+    const backend = selection.status?.model_unavailable_message;
+    if (typeof backend === "string" && backend.length > 0) {
+      message = backend;
+    }
+  }
+
+  return (
+    <>
+      <InfoRow state={state} stale={state === "stale"}>
+        <p>{message}</p>
+        {state === "no_inference" && view.extractFirst && <p>{t("screening.extract_first")}</p>}
+      </InfoRow>
+      {PRE_INFERENCE_STATES.has(state) && (
+        <PreInferenceContext selection={selection} card={card} texts={texts} lang={lang} t={t} />
+      )}
+    </>
+  );
 }
