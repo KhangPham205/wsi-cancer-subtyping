@@ -16,6 +16,13 @@ export const vi = {
   "i18n.unverified": "UNVERIFIED",
   "i18n.unverified_title": "Văn bản tiếng Việt chưa được dịch giả y khoa rà soát.",
 
+  // App header and status bar
+  "app.title": "Trình xem WSI",
+  "app.subtitle": "Phần 3 · Mô, các mảnh & Phân tích AI",
+  "status.no_slide": "Chưa chọn slide",
+  "status.slide": "Slide đang mở: {name}",
+  "status.zoom": "Thu phóng: {zoom}×",
+
   // Viewer
   "viewer.grid_dense_hint": "phóng to để xem tất cả các mảnh",
   "viewer.heatmap_rotated": "Bản đồ nhiệt bị ẩn khi khung nhìn đang xoay",

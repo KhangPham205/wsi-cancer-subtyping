@@ -16,6 +16,13 @@ export const en = {
   "i18n.unverified": "UNVERIFIED",
   "i18n.unverified_title": "Vietnamese text not yet reviewed by a medical translator.",
 
+  // App header and status bar (the strings that existed before Phase 10; EN is byte-identical to them, D-42)
+  "app.title": "WSI Viewer",
+  "app.subtitle": "Phase 3 · Tissue, Patches & AI Analysis",
+  "status.no_slide": "No slide selected",
+  "status.slide": "Slide: {name}",
+  "status.zoom": "Zoom: {zoom}×",
+
   // Viewer
   "viewer.grid_dense_hint": "zoom in to see all patches",
   "viewer.heatmap_rotated": "Heatmap hidden while the view is rotated",

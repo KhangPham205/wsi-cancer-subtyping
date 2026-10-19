@@ -139,8 +139,8 @@ export function App() {
   return (
     <div className="app">
       <header className="app__header">
-        <h1>WSI Viewer</h1>
-        <span className="app__subtitle">Phase 3 · Tissue, Patches &amp; AI Analysis</span>
+        <h1>{t("app.title")}</h1>
+        <span className="app__subtitle">{t("app.subtitle")}</span>
         <LanguageToggle />
       </header>
       <LanguageReviewNotice />
