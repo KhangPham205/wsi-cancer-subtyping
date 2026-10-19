@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .colormaps import lut
 
@@ -415,3 +415,55 @@ def legend(cmap: Literal["viridis", "puor"]) -> dict[str, Any]:
         r, g, b = (int(c) for c in table[round(i * 255 / 8)])
         stops.append(f"#{r:02x}{g:02x}{b:02x}")
     return {"cmap": cmap, "stops": stops}
+
+
+# --------------------------------------------------------------------------------------
+# Overview composite
+# --------------------------------------------------------------------------------------
+
+#: Fixed top-left offset of the watermark text on the overview, in thumbnail pixels.
+WATERMARK_OFFSET = (8, 8)
+WATERMARK_COLOUR = (255, 0, 0)
+
+
+def compose_overview(
+    thumbnail: Image.Image | np.ndarray,
+    level0_size: tuple[int, int],
+    grid: HeatmapGrid,
+    rgba: np.ndarray,
+    *,
+    alpha: float = 0.5,
+    watermark: str | None = None,
+) -> Image.Image:
+    """Blend the cell image over a slide thumbnail (D-06); returns a new RGB image of the thumbnail size.
+
+    With ``s = thumbnail_width / level0_width`` the ``cols x rows`` RGBA cell image is resized with NEAREST to
+    ``(round(cols * cell_w * s), round(rows * cell_h * s))``, its alpha is multiplied by ``alpha`` and it is
+    pasted at ``(round(origin_x * s), round(origin_y * s))``. ``watermark`` (for synthetic fixtures) is drawn
+    in red with Pillow's default bitmap font at a fixed offset. No randomness and no timestamps.
+    """
+    if not 0.0 <= float(alpha) <= 1.0:
+        raise ValueError(f"alpha must be in [0, 1], got {alpha}.")
+    level0_w, level0_h = int(level0_size[0]), int(level0_size[1])
+    if level0_w <= 0 or level0_h <= 0:
+        raise ValueError("level0_size must be positive.")
+    cells = np.asarray(rgba)
+    if cells.dtype != np.uint8 or cells.ndim != 3 or cells.shape != (grid.rows, grid.cols, 4):
+        raise ValueError("rgba must be a uint8 array of shape [grid.rows, grid.cols, 4].")
+    base = thumbnail if isinstance(thumbnail, Image.Image) else Image.fromarray(np.asarray(thumbnail))
+    canvas = base.convert("RGB")  # always a copy: the caller's image is never modified
+    if canvas.width <= 0 or canvas.height <= 0:
+        raise ValueError("thumbnail must not be empty.")
+    scale = canvas.width / level0_w
+    size = (max(1, round(grid.cols * grid.cell_w * scale)), max(1, round(grid.rows * grid.cell_h * scale)))
+    layer = Image.fromarray(np.ascontiguousarray(cells)).resize(size, Image.Resampling.NEAREST)
+    layer_arr = np.asarray(layer)
+    mask = Image.fromarray(np.rint(layer_arr[..., 3] * float(alpha)).astype(np.uint8))
+    canvas.paste(
+        Image.fromarray(np.ascontiguousarray(layer_arr[..., :3])),
+        (round(grid.origin_x * scale), round(grid.origin_y * scale)),
+        mask,
+    )
+    if watermark:
+        ImageDraw.Draw(canvas).text(WATERMARK_OFFSET, watermark, fill=WATERMARK_COLOUR)
+    return canvas
