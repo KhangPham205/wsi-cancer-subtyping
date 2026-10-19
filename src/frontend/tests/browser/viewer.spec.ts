@@ -62,6 +62,7 @@ test("viewer opens a WSI and renders real Deep Zoom tiles", async ({ page }) => 
 
   // Phase 3: the AI Analysis panel reports real prerequisites honestly
   // (no saved patch data, no encoder weights, no trained model in this setup).
+  await page.getByTestId("right-tab-analysis").click();
   const analysis = page.getByTestId("analysis-panel");
   await expect(analysis.getByTestId("analysis-no-patch-data")).toBeVisible({ timeout: 10_000 });
   await expect(analysis.getByTestId("analysis-model-unavailable")).toContainText(
