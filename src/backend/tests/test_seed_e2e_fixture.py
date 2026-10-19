@@ -75,3 +75,131 @@ def test_seed_cli_forms_are_exclusive(tmp_path: Path, capsys: pytest.CaptureFixt
         seeder.main(["--data-dir", str(tmp_path / "d")])
     assert partial.value.code == 2
     assert "--out" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- the seven seeded slides
+EXPECTED_SLIDES = ("sample", "dense", "stale", "noinfer", "noattn", "nocard", "badcard")
+FIXTURE_KEYS = {
+    "slide_id",
+    "extraction_id",
+    "inference_id",
+    "model_id",
+    "peak_patch_index",
+    "low_patch_index",
+    "patch_count",
+}
+
+
+@pytest.fixture(scope="module")
+def seeded_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One seeded root shared by the read-only behaviour tests (the dense slide makes seeding the slow part)."""
+    root = tmp_path_factory.mktemp("seed_all") / "seed"
+    assert seeder.main(["--root", str(root)]) == 0
+    return root
+
+
+@pytest.fixture(scope="module")
+def seeded_fixture(seeded_root: Path) -> dict:
+    return json.loads((seeded_root / "fixture.json").read_text(encoding="utf-8"))["slides"]
+
+
+def test_seed_root_creates_all_slides(seeded_root: Path, seeded_fixture: dict) -> None:
+    assert tuple(seeder.SEEDED_SLIDES) == EXPECTED_SLIDES
+    assert set(seeded_fixture) == set(EXPECTED_SLIDES)
+    for name, entry in seeded_fixture.items():
+        assert set(entry) == FIXTURE_KEYS, name
+        assert (seeded_root / "raw" / f"{name}.tif").is_file(), name
+
+    assert seeded_fixture["noinfer"]["inference_id"] is None
+    assert seeded_fixture["noinfer"]["model_id"] is None
+    assert seeded_fixture["noinfer"]["extraction_id"].startswith("ext_")
+    assert seeded_fixture["dense"]["patch_count"] >= 30000
+    for name in ("sample", "stale", "noattn", "nocard", "badcard"):
+        assert seeded_fixture[name]["patch_count"] == 256, name
+    assert seeded_fixture["nocard"]["model_id"] == "synthetic_fixture_nocard"
+    assert seeded_fixture["badcard"]["model_id"] == "synthetic_fixture_badcard"
+    ids = [entry["slide_id"] for entry in seeded_fixture.values()]
+    assert len(set(ids)) == len(ids)
+
+    document = json.loads((seeded_root / "fixture.json").read_text(encoding="utf-8"))
+    assert document["notes"]["dense"] == {"output_size": 32, "stride": 23, "grid": "177x177"}
+    serialized = json.dumps(document)
+    assert str(seeded_root) not in serialized and ".tif" not in serialized  # ids only, never paths or file names
+
+
+def test_seeded_rows_match_d36(seeded_root: Path, seeded_fixture: dict, tmp_path: Path) -> None:
+    sample, stale = seeded_fixture["sample"], seeded_fixture["stale"]
+    noattn, nocard = seeded_fixture["noattn"], seeded_fixture["nocard"]
+    badcard, dense = seeded_fixture["badcard"], seeded_fixture["dense"]
+    with TestClient(create_app(seeded_settings(seeded_root, tmp_path))) as client:
+        assert client.get(f"/api/inference/{sample['inference_id']}/screening?lang=en").status_code == 200
+
+        response = client.get(f"/api/inference/{stale['inference_id']}/screening?lang=en")
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "stale_inference"
+
+        response = client.get(f"/api/inference/{noattn['inference_id']}/attention/summary")
+        assert response.status_code == 409
+        assert response.json()["error"] == {"code": "heatmap_unavailable", "detail": "attention_missing"}
+
+        response = client.get(f"/api/models/{nocard['model_id']}/card")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "model_card_not_found"
+
+        response = client.get(f"/api/models/{badcard['model_id']}/card")
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "model_card_invalid"
+
+        response = client.get(f"/api/inference/{dense['inference_id']}/attention/summary")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["grid"]["overlap"] is True
+        assert body["patch_count"] >= 30000
+
+        # noinfer: a manifest and no result, so the slide is listed with its extraction and nothing else.
+        extractions = client.get(f"/api/slides/{seeded_fixture['noinfer']['slide_id']}/patch-extractions").json()
+        assert [e["extraction_id"] for e in extractions] == [seeded_fixture["noinfer"]["extraction_id"]]
+
+
+def test_seed_is_deterministic_and_idempotent(tmp_path: Path) -> None:
+    first, second = tmp_path / "a", tmp_path / "b"
+    assert seeder.main(["--root", str(first)]) == 0
+    assert seeder.main(["--root", str(second)]) == 0
+    assert seeder.main(["--root", str(second)]) == 0  # re-seeding an existing root works
+    one = json.loads((first / "fixture.json").read_text(encoding="utf-8"))
+    two = json.loads((second / "fixture.json").read_text(encoding="utf-8"))
+    for name in ("sample", "nocard", "badcard", "noattn"):
+        assert one["slides"][name]["inference_id"] == two["slides"][name]["inference_id"], name
+        assert one["slides"][name]["peak_patch_index"] == two["slides"][name]["peak_patch_index"], name
+
+
+def test_seed_paths_resolve_from_repo_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+    (fake_repo / "experiments").mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("WSI_REPO_ROOT", str(fake_repo))
+    monkeypatch.chdir(elsewhere)
+
+    assert seeder.main(["--root", "rel_seed"]) == 0
+
+    assert (fake_repo / "rel_seed" / "fixture.json").is_file()
+    assert (fake_repo / "rel_seed" / "raw" / "sample.tif").is_file()
+    assert not (elsewhere / "rel_seed").exists()
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_seed_explicit_dirs_form(tmp_path: Path) -> None:
+    out = tmp_path / "meta" / "fx.json"
+    code = seeder.main(
+        [
+            "--data-dir", str(tmp_path / "d"),
+            "--processed-dir", str(tmp_path / "p"),
+            "--models-dir", str(tmp_path / "m"),
+            "--out", str(out),
+        ]
+    )
+    assert code == 0
+    assert set(json.loads(out.read_text(encoding="utf-8"))["slides"]) == set(EXPECTED_SLIDES)
+    assert (tmp_path / "d" / "dense.tif").is_file()
