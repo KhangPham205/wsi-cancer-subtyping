@@ -390,3 +390,346 @@ def test_check_refetch_entry_fields_present() -> None:
         refetch=Refetch(cadence_days=90, on_change="re-review"),
     )
     assert manual.refetch is not None and manual.refetch.cadence_days == 90
+
+
+# ------------------------------------------------------------------ Task 2: efetch + api + manual
+
+
+def _epmc_result(name: str) -> dict:
+    payload = json.loads((RECORDED / name).read_bytes())
+    return payload["resultList"]["result"][0]
+
+
+def test_classify_epmc_pubtype_retracted_case_insensitive() -> None:
+    from wsi_ai.knowledge.fetch import classify_epmc
+
+    assert classify_epmc({"pubTypeList": {"pubType": ["retracted publication"]}}) == "retracted"
+    assert classify_epmc(_epmc_result("europepmc_retracted.json")) == "retracted"
+
+
+def test_classify_epmc_retraction_comment() -> None:
+    from wsi_ai.knowledge.fetch import classify_epmc
+
+    result = {"commentCorrectionList": {"commentCorrection": [{"type": "RETRACTION IN"}]}}
+    assert classify_epmc(result) == "retracted"
+
+
+def test_classify_epmc_correction_types() -> None:
+    from wsi_ai.knowledge.fetch import classify_epmc
+
+    for kind in ("Erratum in", "Correction in", "Expression of concern in"):
+        result = {"commentCorrectionList": {"commentCorrection": [{"type": kind}]}}
+        assert classify_epmc(result) == "correction_notice", kind
+    assert classify_epmc(_epmc_result("europepmc_erratum.json")) == "correction_notice"
+
+
+def test_classify_epmc_clean_and_missing_keys() -> None:
+    from wsi_ai.knowledge.fetch import classify_epmc
+
+    assert classify_epmc(_epmc_result("europepmc_clean.json")) == "unchanged"
+    assert classify_epmc({}) == "unchanged"
+    assert classify_epmc({"pubTypeList": {"pubType": ["Research Article"]}}) == "unchanged"
+
+
+def _pmc_entry(**overrides) -> SourceEntry:
+    from wsi_ai.knowledge.registry import Identifiers
+
+    kwargs: dict = {
+        "source_id": "check_pmc",
+        "status": "active",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/",
+        "identifiers": Identifiers(pmcid="PMC1234567"),
+        "format": "jats_xml",
+        "acquisition": "efetch",
+        "licence": Licence(
+            id="CC-BY-4.0", url="https://creativecommons.org/licenses/by/4.0/"
+        ),
+    }
+    kwargs.update(overrides)
+    return SourceEntry(**kwargs)
+
+
+def _jats_body() -> bytes:
+    return (RECORDED / "efetch_ali_only.xml").read_bytes()
+
+
+def _changed_jats_body() -> bytes:
+    body = _jats_body().replace(
+        b"Synthetic article body.", b"Revised article body with new findings."
+    )
+    return body.replace(
+        b"http://creativecommons.org/licenses/by/4.0/",
+        b"https://creativecommons.org/licenses/by-nc/4.0/",
+    )
+
+
+def _stage_jats(settings: KnowledgeSettings, entry: SourceEntry, body: bytes) -> Pin:
+    """The pin for serving *body* (pins are plain values; no registry tree needed)."""
+    return _pin(
+        body,
+        source_version="2018-03-14",
+        method="efetch",
+        url="https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=1234567&retmode=xml",
+        raw_file="PMC1234567.xml",
+    )
+
+
+def _write_raw(settings: KnowledgeSettings, source_id: str, version: str, name: str, body: bytes) -> None:
+    target = settings.knowledge_data_dir / "raw" / source_id / version / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(body)
+
+
+def _efetch_handler(jats: bytes, epmc_name: str):
+    epmc = (RECORDED / epmc_name).read_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        if "ebi.ac.uk" in host:
+            return httpx.Response(200, headers={"content-type": "application/json"}, content=epmc)
+        return httpx.Response(200, headers={"content-type": "text/xml"}, content=jats)
+
+    return handler
+
+
+def test_check_clean_efetch_unchanged(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entry = _pmc_entry()
+    body = _jats_body()
+    pin = _stage_jats(settings, entry, body)
+    registry = _registry(tmp_path, [entry], {entry.source_id: pin})
+
+    outcome = check_source(
+        _fetcher(settings, _efetch_handler(body, "europepmc_clean.json")), registry, entry.source_id
+    )
+
+    assert outcome.state == "unchanged"
+    assert outcome.staged is None
+
+
+def test_check_retraction_flag(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entry = _pmc_entry()
+    body = _jats_body()
+    registry = _registry(tmp_path, [entry], {entry.source_id: _stage_jats(settings, entry, body)})
+
+    outcome = check_source(
+        _fetcher(settings, _efetch_handler(body, "europepmc_retracted.json")),
+        registry,
+        entry.source_id,
+    )
+
+    assert outcome.state == "retracted"
+    assert outcome.staged is None
+
+
+def test_check_correction_notice(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entry = _pmc_entry()
+    body = _jats_body()
+    registry = _registry(tmp_path, [entry], {entry.source_id: _stage_jats(settings, entry, body)})
+
+    outcome = check_source(
+        _fetcher(settings, _efetch_handler(body, "europepmc_erratum.json")),
+        registry,
+        entry.source_id,
+    )
+
+    assert outcome.state == "correction_notice"
+    assert outcome.staged is None
+
+
+def test_check_efetch_licence_change_reported(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entry = _pmc_entry()
+    old = _jats_body()
+    new = _changed_jats_body()
+    assert sha256_hex(old) != sha256_hex(new)
+    version = "2018-03-14"
+    _write_raw(settings, entry.source_id, version, "PMC1234567.xml", old)
+    pin = _pin(old, source_version=version, method="efetch", raw_file="PMC1234567.xml")
+    registry = _registry(tmp_path, [entry], {entry.source_id: pin})
+
+    outcome = check_source(
+        _fetcher(settings, _efetch_handler(new, "europepmc_clean.json")),
+        registry,
+        entry.source_id,
+    )
+
+    assert outcome.state == "changed"
+    assert outcome.detail == "licence_changed"
+    assert outcome.staged is None
+
+
+def _api_entry(**overrides) -> SourceEntry:
+    from wsi_ai.knowledge.registry import ApiOptions, ApiTerm
+
+    kwargs: dict = {
+        "source_id": "check_terms",
+        "status": "active",
+        "url": "https://www.cancer.gov/publications/dictionaries/cancer-terms",
+        "format": "json_api",
+        "acquisition": "api",
+        "licence": Licence(id="LicenseRef-NCI-free-of-copyright"),
+        "api": ApiOptions(
+            base_url="https://webapis.cancer.gov/glossary/v1",
+            dictionary="Cancer.gov",
+            audience="Patient",
+            language="en",
+            terms=(ApiTerm(term="Anemia", topic="terminology"),),
+        ),
+    }
+    kwargs.update(overrides)
+    return SourceEntry(**kwargs)
+
+
+def _glossary_handler(definition: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/Terms/search/" in url:
+            return httpx.Response(
+                200, json={"results": [{"termId": "CDR0000045332", "termName": "Anemia"}]}
+            )
+        if "/Terms/" in url:
+            return httpx.Response(200, json={"definition": {"text": definition}})
+        raise AssertionError(f"unexpected glossary call: {url}")
+
+    return handler
+
+
+def _stage_terms(settings: KnowledgeSettings, entry: SourceEntry, definition: str):
+    """Stage one glossary bundle over the mock transport; return its bytes (no lock write)."""
+    from wsi_ai.knowledge.fetch import Fetcher
+
+    fetcher = _fetcher(settings, _glossary_handler(definition))
+    try:
+        staged = fetcher.fetch_glossary(entry)
+    finally:
+        fetcher.close()
+    return (staged.staging_dir / "terms.json").read_bytes()
+
+
+def test_check_api_bundle_changed(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entry = _api_entry()
+    pinned = _stage_terms(settings, entry, "A low red blood cell count.")
+    registry = _registry(
+        tmp_path,
+        [entry],
+        {
+            entry.source_id: _pin(
+                pinned, source_version="2025-05-15", method="api", raw_file="terms.json"
+            )
+        },
+    )
+
+    outcome = check_source(
+        _fetcher(settings, _glossary_handler("A changed definition text.")),
+        registry,
+        entry.source_id,
+    )
+
+    assert outcome.state == "changed"
+    assert outcome.staged is None
+
+
+def test_check_manual_overdue(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entry = SourceEntry(
+        source_id="check_manual",
+        status="active",
+        url=PAGE_URL,
+        format="html",
+        acquisition="manual",
+        licence=Licence(id="LicenseRef-CDC-public-domain"),
+        refetch=Refetch(cadence_days=90, on_change="re-review"),
+    )
+    pin = _pin(b"", retrieved_at="2026-01-01T00:00:00Z", method="manual")
+    registry = _registry(tmp_path, [entry], {entry.source_id: pin})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("manual check must not touch the network")
+
+    outcome = check_source(
+        _fetcher(settings, handler),
+        registry,
+        entry.source_id,
+        now=datetime(2026, 10, 18, tzinfo=UTC),
+    )
+
+    assert outcome.state == "overdue"
+    assert outcome.staged is None
+
+
+def test_check_manual_fresh_unchanged_and_repo_acquisition(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    entries = [
+        SourceEntry(
+            source_id="check_manual",
+            status="active",
+            url=PAGE_URL,
+            format="html",
+            acquisition="manual",
+            licence=Licence(id="LicenseRef-CDC-public-domain"),
+            refetch=Refetch(cadence_days=90, on_change="re-review"),
+        ),
+        SourceEntry(
+            source_id="check_repo",
+            status="active",
+            url=None,
+            format="markdown",
+            acquisition="repo",
+            first_party=True,
+            licence=Licence(id="MIT"),
+            repo_file="firstparty/note.md",
+        ),
+    ]
+    pins = {
+        "check_manual": _pin(b"", retrieved_at="2026-10-01T00:00:00Z", method="manual"),
+        "check_repo": _pin(b"", retrieved_at="2026-10-01T00:00:00Z", method="repo"),
+    }
+    registry = _registry(tmp_path, entries, pins)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("manual/repo check must not touch the network")
+
+    for sid in ("check_manual", "check_repo"):
+        outcome = check_source(
+            _fetcher(settings, handler),
+            registry,
+            sid,
+            now=datetime(2026, 10, 18, tzinfo=UTC),
+        )
+        assert outcome.state == "unchanged", sid
+        assert outcome.detail == "re-acquire by hand", sid
+        assert outcome.staged is None
+
+
+def test_check_unreachable(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    http_entry = _entry("check_http_ok")
+    pmc_entry = _pmc_entry()
+    body = _page()
+    registry = _registry(
+        tmp_path,
+        [http_entry, pmc_entry],
+        {
+            http_entry.source_id: _pin(body),
+            pmc_entry.source_id: _pin(
+                _jats_body(), source_version="2018-03-14", method="efetch", raw_file="PMC1234567.xml"
+            ),
+        },
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "eutils" in request.url.host:
+            raise httpx.ConnectError("upstream down")
+        return _ok_page(body)
+
+    fetcher = _fetcher(settings, handler)
+    pmc_outcome = check_source(fetcher, registry, pmc_entry.source_id)
+    http_outcome = check_source(fetcher, registry, http_entry.source_id)
+
+    assert pmc_outcome.state == "unreachable"
+    assert pmc_outcome.staged is None
+    assert (http_outcome.state, http_outcome.detail) == ("unchanged", "same_sha")

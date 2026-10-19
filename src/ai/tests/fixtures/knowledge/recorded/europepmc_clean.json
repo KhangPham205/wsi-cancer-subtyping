@@ -1,0 +1,17 @@
+{
+  "hitCount": 1,
+  "resultList": {
+    "result": [
+      {
+        "id": "1234567",
+        "source": "MED",
+        "pmcid": "PMC1234567",
+        "pmid": "9876543",
+        "title": "SYNTHETIC TEST TEXT, not medical guidance: clean article",
+        "pubTypeList": {
+          "pubType": ["Research Article"]
+        }
+      }
+    ]
+  }
+}
