@@ -64,3 +64,284 @@ def test_card_projection_prefix_only_no_paths(settings: Settings, wsi_path: Path
         assert scan_public_payload(body, url_fields=()) == []
         assert response.headers["Cache-Control"] == "private, no-cache"
         assert re.fullmatch(r'"mc1-[0-9a-f]{16}"', response.headers["ETag"])
+
+
+# --------------------------------------------------------------------------- helpers for the real-shape and error tests
+V0_SHAPE_CARD = Path(__file__).resolve().parents[2] / "ai" / "tests" / "fixtures" / "model_card_v0_shape.json"
+V0_MODEL_ID = "tcga_nsclc_v0_abmil_resnet50trunc_v1"
+
+
+def _v0_contract() -> Any:
+    """A trained-provenance contract the V0-shaped fixture card is bound to (same ids, hash and head shape)."""
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+
+    contract = CheckpointContract(
+        model_id=V0_MODEL_ID,
+        model_version="1.0.0",
+        architecture="abmil",
+        model_config={
+            "in_dim": 1024, "num_classes": 2, "hidden_dim": 256, "attention_dim": 128, "dropout": 0.35, "gated": True
+        },
+        task={
+            "task_id": "tcga_nsclc_luad_lusc",
+            "task_name": "NSCLC histological subtype: LUAD vs LUSC (TCGA diagnostic FFPE H&E WSIs)",
+            "label_mapping": {"LUAD": 0, "LUSC": 1},
+            "num_classes": 2,
+            "prediction_unit": "slide",
+        },
+        embedding_dim=1024,
+        encoder={
+            "encoder_id": "resnet50_trunc_imagenet",
+            "encoder_version": "1.0.0",
+            "encoder_weights_sha256": "c" * 64,
+            "preprocessing_fingerprint": "527fffca099d25b1",
+        },
+        patch_extraction={
+            "resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+            "target_mpp_x": None, "target_mpp_y": None, "native_level": 0,
+        },
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={
+            "cv": {
+                "cv_run_id": "20260101-0000_synthetic_00000000", "cv_split_sha256": "d" * 64,
+                "test_set_sha256": "e" * 64, "eval_protocol_sha256": "f" * 64, "grouping": "site",
+                "n_folds": 5, "n_repeats": 3, "label": "model-selection estimate",
+                "summary": {"roc_auc": {"mean": 0.74, "sd": 0.09, "ci95": [0.62, 0.86], "ci_method": "t"}},
+                "lr_selection": {"pilot_run_id": "20260101-0000_synthetic_00000000", "learning_rate": 0.0003},
+            },
+            "refit": {"train_n": 102, "inner_val_n": 18, "best_epoch": 39, "stopped_early": False, "seed": 1337},
+        },
+        software={"python": "3.12.0"},
+        provenance=PROVENANCE_TRAINED,
+        weights_sha256="a" * 64,
+        calibration={
+            "method": "temperature", "temperature": 1.2, "fitted_on": "pooled_oof_logits", "n_predictions": 360,
+            "repeats": 3, "log_t_bounds": [-3.0, 3.0], "at_bound": False,
+            "source_run_id": "20260101-0000_synthetic_00000000",
+            "after_crossfit": {"brier": 0.2, "ece_em5": 0.04, "nll": 0.6}, "note": "T from CV applied to the refit model.",
+        },
+    )
+    assert contract.validate() == []
+    return contract
+
+
+def write_v0_shape_model_dir(models_dir: Path, *, card_text: str | None = None) -> Path:
+    """A trained-provenance registry entry (checkpoint.json, a dummy weights file and the V0-shaped fixture card)."""
+    import json
+
+    directory = models_dir / V0_MODEL_ID
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(_v0_contract().to_dict()), encoding="utf-8")
+    (directory / "weights.pt").write_bytes(b"dummy weights, not a model")
+    (directory / "model_card.json").write_text(
+        card_text if card_text is not None else V0_SHAPE_CARD.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    return directory
+
+
+def _model_dir(effective: Settings, model_id: str) -> Path:
+    return effective.resolved_models_dir / model_id
+
+
+def _rewrite_card(directory: Path, edit: Any) -> None:
+    """Atomically replace ``model_card.json`` with ``edit(card)`` (write a sibling, then rename over the card)."""
+    import json
+
+    path = directory / "model_card.json"
+    card = json.loads(path.read_text(encoding="utf-8"))
+    edit(card)
+    temporary = directory / ".model_card.json.tmp"
+    temporary.write_text(json.dumps(card), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _error(response: Any) -> dict[str, str]:
+    return response.json()["error"]
+
+
+# --------------------------------------------------------------------------- projection tolerance (research F3)
+def test_card_projection_v0_shape(settings: Settings) -> None:
+    from wsi_ai.models.model_card import HELD_OUT_NOT_EVALUATED
+
+    effective = settings.model_copy(update={"allow_synthetic_models": False})
+    write_v0_shape_model_dir(effective.resolved_models_dir)
+    with TestClient(create_app(effective)) as client:
+        response = client.get(_card_url(V0_MODEL_ID))
+        assert response.status_code == 200, response.text
+        body = response.json()
+
+        task = body["task"]
+        assert list(task["class_display_names"]) == ["LUAD", "LUSC"]
+        assert task["class_names"] == ["LUAD", "LUSC"]
+        assert task["vi_status"] == "UNVERIFIED"
+        assert task["class_display_names"]["LUAD"]["en"] == "Lung adenocarcinoma (LUAD)"
+        assert task["scope_statement"]["vi"] is None
+
+        training = body["training_data"]
+        assert training["n_patients"] == {"LUAD": 75, "LUSC": 75}
+        assert training["n_slides"] is None
+        assert training["n_institutions"] == 28
+
+        held_out = body["metrics"]["held_out_test"]
+        assert held_out == {
+            "status": "not_yet_evaluated", "text": HELD_OUT_NOT_EVALUATED, "test_access_count": 0
+        }
+        assert body["metrics"]["cv"]["roc_auc"]["mean"] is not None
+        assert body["cv_estimate"]["label"] == "model-selection estimate"
+        assert body["cv_estimate"]["mean"] == pytest.approx(0.7393518518518517)
+        assert body["cv_estimate"]["ci95"] == pytest.approx([0.6236093907542966, 0.8550943129494069])
+        assert body["calibration"]["qualification"]
+        assert body["calibration"]["transfer_note"]
+        assert body["protocol"]["refit"]["weights"] == "final_epoch"
+        assert body["provenance"]["git_commit"] == "0000000"
+        assert body["weights_sha256_prefix"] == "a" * 12
+
+        # acknowledgement and attribution are About data's single rendering (R-39), never part of the card view
+        assert "acknowledgement" not in response.text and "attribution" not in response.text
+        assert "gdc_citation" not in response.text
+        assert HEX64.search(response.text) is None
+        assert scan_public_payload(body, url_fields=()) == []
+
+
+def test_card_projection_evaluated_generic(settings: Settings, wsi_path: Path) -> None:
+    def edit(card: dict[str, Any]) -> None:
+        card["held_out_test"] = {
+            "status": "evaluated",
+            "text": "Held-out test: evaluated once",
+            "test_access_count": 1,
+            "roc_auc": 0.5,  # an unknown (Phase 16) key: dropped by the Phase 10 projection
+        }
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        _rewrite_card(_model_dir(effective, fixture.model_id), edit)
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 200, response.text
+        held_out = response.json()["metrics"]["held_out_test"]
+        assert held_out == {"status": "evaluated", "text": "Held-out test: evaluated once", "test_access_count": 1}
+        assert "roc_auc" not in response.text
+
+
+# --------------------------------------------------------------------------- every card error path (D-20)
+def test_card_missing_404(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path, card="missing") as (client, fixture, _effective):
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 404
+        assert _error(response)["code"] == "model_card_not_found"
+
+
+def test_card_invalid_409(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path, card="invalid") as (client, fixture, effective):
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 409
+        error = _error(response)
+        assert error["code"] == "model_card_invalid"
+        assert "honesty_level" in error["detail"]
+
+        directory = _model_dir(effective, fixture.model_id)
+
+        # several errors at once: at most three messages are joined
+        def break_many(card: dict[str, Any]) -> None:
+            for key in ("honesty_level", "limitations", "held_out_test", "model"):
+                card.pop(key, None)
+
+        _rewrite_card(directory, break_many)
+        many = client.get(_card_url(fixture.model_id))
+        assert many.status_code == 409
+        assert 1 <= len(_error(many)["detail"].split(" | ")) <= 3
+
+        # malformed JSON (and bytes that are not UTF-8) answer 409 with a fixed message
+        (directory / "model_card.json").write_text("{not json", encoding="utf-8")
+        malformed = client.get(_card_url(fixture.model_id))
+        assert malformed.status_code == 409 and _error(malformed)["code"] == "model_card_invalid"
+        assert "Expecting" not in malformed.text and "line 1" not in malformed.text
+        (directory / "model_card.json").write_bytes(b"\xff\xfe\x00 not utf-8")
+        assert client.get(_card_url(fixture.model_id)).status_code == 409
+
+
+def test_card_invalid_message_with_path_like_text_is_replaced(settings: Settings, wsi_path: Path) -> None:
+    def leak(card: dict[str, Any]) -> None:
+        # the finding's JSON pointer "/task/internal_note" is itself path-like, so the validator message is flagged
+        card["task"]["internal_note"] = "/home/someone/private/model_card.json"
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        _rewrite_card(_model_dir(effective, fixture.model_id), leak)
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 409
+        detail = _error(response)["detail"]
+        assert detail == "invalid model card"
+        assert "/home" not in response.text and "internal_note" not in response.text
+
+
+def test_card_stale_weights_is_invalid_not_missing(settings: Settings, wsi_path: Path) -> None:
+    def stale(card: dict[str, Any]) -> None:
+        card["model"]["weights_sha256"] = "b" * 64
+        card["model"]["weights_sha256_prefix"] = "b" * 12
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        _rewrite_card(_model_dir(effective, fixture.model_id), stale)
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 409 and _error(response)["code"] == "model_card_invalid"
+
+
+def test_card_checkpoint_error_404_model_unavailable(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        (_model_dir(effective, fixture.model_id) / "checkpoint.json").write_text("{corrupt", encoding="utf-8")
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 404
+        error = _error(response)
+        assert error["code"] == "model_unavailable"
+        assert error["detail"] == MODEL_UNAVAILABLE_MESSAGE
+        assert "Expecting" not in response.text and "checkpoint.json" not in response.text
+
+
+def test_card_unknown_model_404_model_unavailable(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE
+
+    with seeded_client(settings, wsi_path) as (client, _fixture, _effective):
+        for model_id in ("no_such_model", "..", "a b"):
+            response = client.get(_card_url(model_id))
+            assert response.status_code == 404, model_id
+        unknown = client.get(_card_url("no_such_model"))
+        assert _error(unknown) == {"code": "model_unavailable", "detail": MODEL_UNAVAILABLE_MESSAGE}
+
+
+def test_card_synthetic_hidden_without_flag(settings: Settings, wsi_path: Path) -> None:
+    from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE
+
+    with seeded_client(settings, wsi_path, allow_synthetic=False) as (client, fixture, _effective):
+        response = client.get(_card_url(fixture.model_id))
+        assert response.status_code == 404
+        assert _error(response) == {"code": "model_unavailable", "detail": MODEL_UNAVAILABLE_MESSAGE}
+
+
+# --------------------------------------------------------------------------- ETag (D-12)
+def test_card_etag_changes_when_card_replaced(settings: Settings, wsi_path: Path) -> None:
+    def edit(card: dict[str, Any]) -> None:
+        card["honesty_note"] = "Synthetic test fixture with random weights; edited."
+
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        first = client.get(_card_url(fixture.model_id))
+        assert first.status_code == 200
+        etag_a = first.headers["ETag"]
+
+        again = client.get(_card_url(fixture.model_id), headers={"If-None-Match": etag_a})
+        assert again.status_code == 304
+        assert again.headers["ETag"] == etag_a and again.headers["Cache-Control"] == "private, no-cache"
+        assert again.content == b""
+
+        _rewrite_card(_model_dir(effective, fixture.model_id), edit)
+        replaced = client.get(_card_url(fixture.model_id), headers={"If-None-Match": etag_a})
+        assert replaced.status_code == 200
+        assert replaced.headers["ETag"] != etag_a
+        assert replaced.json()["honesty_note"].endswith("edited.")
+
+
+def test_card_304_is_answered_only_after_lookup_and_read(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        etag = client.get(_card_url(fixture.model_id)).headers["ETag"]
+        (_model_dir(effective, fixture.model_id) / "model_card.json").write_text("{not json", encoding="utf-8")
+        assert client.get(_card_url(fixture.model_id), headers={"If-None-Match": etag}).status_code == 409
+        (_model_dir(effective, fixture.model_id) / "model_card.json").unlink()
+        assert client.get(_card_url(fixture.model_id), headers={"If-None-Match": etag}).status_code == 404
