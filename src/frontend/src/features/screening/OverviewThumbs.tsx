@@ -12,7 +12,8 @@ import { UnverifiedMark } from "./UnverifiedMark";
  *   The heatmap variant follows the current heatmap parameters; a contribution layer always asks for the rank scale, as the viewer
  *   overlay does (the backend ignores the scale there).
  * - `overview-heatmap-caption` carries the backend `heatmap_caption` safety text ("association, not localisation") directly under
- *   the heatmap image (R-19, T-10-25-01). It is never truncated.
+ *   the heatmap image (R-19, T-10-25-01). It is never truncated. Without that text no heatmap image is rendered at all: the slot
+ *   shows the unavailable box with `screening.texts_unavailable` (WR-FS-01).
  * - Each image has its own failure fallback (a `.analysis-unavailable` box); the other one stays. An unavailable heatmap
  *   (`heatmapAvailable` false) leaves the original in place and shows the box in the heatmap slot.
  * - Both boxes reserve the aspect ratio of the first image that loads (a `--bg` placeholder until then), so loading causes no layout shift.
@@ -84,7 +85,10 @@ export function OverviewThumbs({ inferenceId, heatmapAvailable, params, texts }:
 
   const layer = params.layer ?? "attention";
   const originalUrl = safeUrl(inferenceId, { variant: "original", maxSize: MAX_SIZE });
-  const heatmapUrl = heatmapAvailable
+  // R-19, WR-FS-01: no heatmap pixels without the heatmap_caption safety text; a missing caption leaves the slot unavailable.
+  const caption = safetyText(texts, "heatmap_caption");
+  const captionPresent = caption !== null && caption.length > 0;
+  const heatmapUrl = heatmapAvailable && captionPresent
     ? safeUrl(inferenceId, {
         variant: "heatmap",
         maxSize: MAX_SIZE,
@@ -100,7 +104,6 @@ export function OverviewThumbs({ inferenceId, heatmapAvailable, params, texts }:
     }
   };
 
-  const caption = safetyText(texts, "heatmap_caption");
   const boxAspect = aspect ?? DEFAULT_ASPECT;
 
   return (
@@ -124,13 +127,13 @@ export function OverviewThumbs({ inferenceId, heatmapAvailable, params, texts }:
           alt={t("overview.alt.heatmap")}
           aspect={boxAspect}
           failedUrl={failedHeatmap}
-          unavailableText={t("overview.unavailable")}
+          unavailableText={heatmapAvailable && !captionPresent ? t("screening.texts_unavailable") : t("overview.unavailable")}
           onFail={setFailedHeatmap}
           onLoaded={onLoaded}
         >
           <p className="overview__caption screening-caption" data-testid="overview-heatmap-caption">
-            {caption ?? t("screening.texts_unavailable")}
-            {caption !== null && lang === "vi" && (texts?.unverified_keys ?? []).includes("heatmap_caption") && <UnverifiedMark />}
+            {caption}
+            {lang === "vi" && (texts?.unverified_keys ?? []).includes("heatmap_caption") && <UnverifiedMark />}
           </p>
         </Slot>
       </div>

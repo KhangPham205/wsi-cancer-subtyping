@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { en, I18nProvider, LANG_STORAGE_KEY, safetyText } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { overviewUrl } from "../../services/api";
-import type { HeatmapParams } from "../../services/api";
+import type { HeatmapParams, SafetyTextsPayload } from "../../services/api";
 import { INFERENCE_ID, safetyTextsFor } from "./fixtures";
 import { OverviewThumbs } from "./OverviewThumbs";
 
@@ -12,6 +12,7 @@ interface RenderOptions {
   heatmapAvailable?: boolean;
   params?: HeatmapParams;
   inferenceId?: string;
+  texts?: SafetyTextsPayload | null;
 }
 
 function thumbsElement(options: RenderOptions = {}) {
@@ -21,7 +22,7 @@ function thumbsElement(options: RenderOptions = {}) {
         inferenceId={options.inferenceId ?? INFERENCE_ID}
         heatmapAvailable={options.heatmapAvailable ?? true}
         params={options.params ?? {}}
-        texts={safetyTextsFor(options.lang ?? "en")}
+        texts={options.texts === undefined ? safetyTextsFor(options.lang ?? "en") : options.texts}
       />
     </I18nProvider>
   );
@@ -138,5 +139,26 @@ describe("OverviewThumbs", () => {
     expect(screen.getByTestId("overview-original").querySelector("img")).toBeNull();
     expect(screen.getByTestId("overview-heatmap").querySelector("img")).toBeNull();
     expect(screen.getAllByText(en["overview.unavailable"])).toHaveLength(2);
+  });
+
+  it("renders no heatmap image without the heatmap_caption safety text (WR-FS-01, R-19)", () => {
+    const full = safetyTextsFor("en");
+    const texts = { ...full, texts: { ...full.texts } } as SafetyTextsPayload;
+    delete (texts.texts as Record<string, string>).heatmap_caption;
+    for (const missing of [texts, null]) {
+      cleanup();
+      renderThumbs({ texts: missing });
+      const slot = screen.getByTestId("overview-heatmap");
+      expect(slot.querySelector("img")).toBeNull();
+      expect(slot.querySelector(".analysis-unavailable")).toHaveTextContent(en["screening.texts_unavailable"]);
+      expect(screen.queryByTestId("overview-heatmap-caption")).not.toBeInTheDocument();
+      expect(screen.getByTestId("overview-original").querySelector("img")).not.toBeNull();
+    }
+  });
+
+  it("an empty heatmap_caption counts as missing", () => {
+    const full = safetyTextsFor("en");
+    renderThumbs({ texts: { ...full, texts: { ...full.texts, heatmap_caption: "" } } as SafetyTextsPayload });
+    expect(screen.getByTestId("overview-heatmap").querySelector("img")).toBeNull();
   });
 });
