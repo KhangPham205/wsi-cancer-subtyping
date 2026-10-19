@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 12
 current_phase_name: graphrag-retrieval
 status: executing
-stopped_at: Completed 12-07-PLAN.md
-last_updated: "2026-10-19T10:35:35.672Z"
+stopped_at: Completed 12-08-PLAN.md
+last_updated: "2026-10-19T11:01:55.000Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 4a32fbaf15745fc8c35eef710761aad43ddd626a
+state_head: 1c270bff648e73eab3861da74d5bb8bcfc2692eb
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 87
-  completed_plans: 78
+  completed_plans: 79
   percent: 40
 ---
 
@@ -134,6 +134,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 12-graphrag-retrieval P03 | 22min | 3 tasks | 11 files |
 | Phase 12-graphrag-retrieval P06 | 7min | 3 tasks | 9 files |
 | Phase 12-graphrag-retrieval P07 | 27min | 3 tasks | 11 files |
+| Phase 12-graphrag-retrieval P08 | 23min | 2 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -306,6 +307,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 12-graphrag-retrieval]: 12-07: EvidencePack validates structure at parse time; content hash verifies through evidence_io, the single hash owner
 - [Phase 12-graphrag-retrieval]: 12-07: no cross-phase edit for the Phase 11 stub flags gap; retrieval tolerates the separator form, exact SC-1 flag commands need a Phase 11-owned stub fix in 12-11
 - [Phase 12-graphrag-retrieval]: 12-07: experiments spike-constraint failures are pre-existing dist-metadata drift, out of scope; nothing installed (T-12-SC)
+- [Phase 12-graphrag-retrieval]: 12-08: golden packs build through the real retriever over make_index plus ScriptedQueryEmbedder with repo templates and NumpyVectorStore; timings zeroed for byte identity
+- [Phase 12-graphrag-retrieval]: 12-08: regen_golden reaches Phase 11 only through the knowledge_io seam (seam gains compute_doc_id); snapshot rows are duck-typed namespaces
+- [Phase 12-graphrag-retrieval]: 12-08: version_pins.json maps retriever_version/default_config_sha256 and qf_version/templates_sha256 with the 13 D-62 bump-plus-ADR discipline
+- [Phase 12-graphrag-retrieval]: 12-08: RET-03/RET-04 boxes stay Pending per the shared-ID gate (12-11/12-12 and 12-12 unfinished); test_gdc_test_doubles one-off full-suite flake observed, unrelated
 
 ### Pending Todos
 
@@ -344,7 +349,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-07-PLAN.md
+**Stopped at:** Completed 12-08-PLAN.md
 
 Last session: 2026-10-19T10:35:28.562Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
