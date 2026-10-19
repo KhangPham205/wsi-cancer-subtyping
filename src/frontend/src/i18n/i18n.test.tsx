@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import fixture from "../../../ai/tests/fixtures/confidence_format_cases.json";
 import { en } from "./en";
 import { formatPercent } from "./format";
@@ -10,6 +10,8 @@ import { VI_REVIEW } from "./review";
 import { I18nProvider, LANG_STORAGE_KEY, useLang, useT } from "./I18nProvider";
 import { vi as viMessages } from "./vi";
 import { UnverifiedMark } from "../features/screening/UnverifiedMark";
+import type { SafetyTextsPayload } from "../services/api";
+import { resetSafetyTextsCache, safetyText, useSafetyTexts } from "./safetyTexts";
 
 interface FormatCase {
   value: number;
@@ -427,5 +429,105 @@ describe("VI review markers", () => {
     const viMarker = screen.getByTestId("unverified-marker");
     expect(viMarker.textContent).toBe("UNVERIFIED");
     expect(viMarker).toHaveAttribute("title", viMessages["i18n.unverified_title"]);
+  });
+});
+
+describe("useSafetyTexts", () => {
+  interface Deferred {
+    resolve: (payload: SafetyTextsPayload) => void;
+  }
+
+  function stubFetch(handler: (url: string) => Promise<SafetyTextsPayload>) {
+    const fetchMock = vi.fn(async (url: string) => {
+      const payload = await handler(url);
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function payloadFor(lang: "en" | "vi"): SafetyTextsPayload {
+    return { lang, texts: { banner: `banner-${lang}`, scope_note: "Only {class_list} {missing}" }, unverified_keys: [] };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSafetyTextsCache();
+  });
+
+  it("useSafetyTexts accepts a payload with only lang/texts/unverified_keys", async () => {
+    const minimal: SafetyTextsPayload = { lang: "en", texts: { banner: "b" }, unverified_keys: [] };
+    stubFetch(async () => minimal);
+    const { result } = renderHook(() => useSafetyTexts("en"));
+    expect(result.current.status).toBe("loading");
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(safetyText(result.current.texts, "banner")).toBe("b");
+    expect(safetyText(result.current.texts, "scope_note")).toBeNull();
+    expect(safetyText(payloadFor("en"), "scope_note", { class_list: "A and B" })).toBe("Only A and B {missing}");
+    expect(safetyText(null, "banner")).toBeNull();
+  });
+
+  it("useSafetyTexts fetches each language at most once per session", async () => {
+    const fetchMock = stubFetch(async (url) => payloadFor(url.endsWith("lang=vi") ? "vi" : "en"));
+    const first = renderHook(({ lang }) => useSafetyTexts(lang), { initialProps: { lang: "en" as "en" | "vi" } });
+    const second = renderHook(() => useSafetyTexts("en"));
+    await waitFor(() => expect(first.result.current.status).toBe("ready"));
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    first.rerender({ lang: "en" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/assistant/safety-texts?lang=en");
+
+    first.rerender({ lang: "vi" });
+    await waitFor(() => expect(first.result.current.texts?.lang).toBe("vi"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    first.rerender({ lang: "en" });
+    await waitFor(() => expect(first.result.current.texts?.lang).toBe("en"));
+    first.rerender({ lang: "vi" });
+    await waitFor(() => expect(first.result.current.texts?.lang).toBe("vi"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a response for a deselected language is discarded", async () => {
+    const pending: Record<string, Deferred> = {};
+    stubFetch(
+      (url) =>
+        new Promise<SafetyTextsPayload>((resolve) => {
+          pending[url.endsWith("lang=vi") ? "vi" : "en"] = { resolve };
+        }),
+    );
+    const { result, rerender } = renderHook(({ lang }) => useSafetyTexts(lang), {
+      initialProps: { lang: "vi" as "en" | "vi" },
+    });
+    expect(result.current.status).toBe("loading");
+    rerender({ lang: "en" });
+    await waitFor(() => expect(pending.en).toBeDefined());
+    await act(async () => {
+      pending.en.resolve(payloadFor("en"));
+    });
+    await waitFor(() => expect(result.current.texts?.lang).toBe("en"));
+    await act(async () => {
+      pending.vi.resolve(payloadFor("vi"));
+    });
+    expect(result.current.status).toBe("ready");
+    expect(result.current.texts?.lang).toBe("en");
+    expect(safetyText(result.current.texts, "banner")).toBe("banner-en");
+  });
+
+  it("a failed request is evicted so a later mount retries", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => payloadFor("en") } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const first = renderHook(() => useSafetyTexts("en"));
+    await waitFor(() => expect(first.result.current.status).toBe("error"));
+    first.unmount();
+    const second = renderHook(() => useSafetyTexts("en"));
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

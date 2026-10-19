@@ -488,3 +488,20 @@ export async function fetchInference(inferenceId: string): Promise<InferenceStat
 export async function fetchJob(jobId: string): Promise<JobInfo> {
   return jsonOrThrow(await fetch(`${API_BASE}/jobs/${encodeURIComponent(jobId)}`));
 }
+
+// ---- Phase 10: explainability, screening and safety texts -------------------
+
+/** Safety texts served by the backend (D-46). Only lang, texts and unverified_keys are required, so Phase 14's merged response still type-checks. */
+export interface SafetyTextsPayload {
+  lang: "en" | "vi";
+  texts: Record<string, string>;
+  unverified_keys: string[];
+  schema_version?: string;
+  version?: string;
+  sha256?: string;
+  review?: { status: string; reviewer: string | null; reviewed_at: string | null };
+}
+
+export async function fetchSafetyTexts(lang: "en" | "vi"): Promise<SafetyTextsPayload> {
+  return jsonOrThrow(await fetch(`${API_BASE}/assistant/safety-texts?lang=${lang}`));
+}
