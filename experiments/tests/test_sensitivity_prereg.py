@@ -27,6 +27,7 @@ from wsi_ai.runtime.paths import experiments_runs_dir
 
 import analyze_cv
 import cv_common
+import run_ablation
 import run_cv
 
 SMALL = ["--n-boot", "100", "--probe-permutations", "10"]
@@ -92,6 +93,13 @@ def prereg(world, cfg_path: Path, mode: str = "cv"):
     cfg = cv_common.load_cv_config(cfg_path)
     inputs = cv_common.load_cv_inputs(cfg, cfg_path)
     return cv_common.check_preregistration(mode, inputs, cfg, cfg_path)
+
+
+def assert_reason(err: cv_common.CliError, reason: str) -> None:
+    """The refusal carries its own D-45 reason, and the ablation runner maps it to the same code (WR-02)."""
+    assert err.payload is not None and err.payload["reason"] == reason
+    mapped = run_ablation._reason_for_prereg(err)
+    assert mapped.code == err.code and mapped.payload["reason"] == mapped.payload["error"] == reason
 
 
 def prereg_error(world, cfg_path: Path, mode: str = "cv") -> cv_common.CliError:
@@ -193,9 +201,11 @@ def test_sensitivity_split_treated_as_primary_refused(tmp_path):
     no_role = sensitivity_config(world, role=_DROP, primary_split_sha256=_DROP)
     err = prereg_error(world, no_role)
     assert err.code == 3 and "sensitivity split" in str(err)
+    assert_reason(err, "split_config_mismatch")
     explicit = sensitivity_config(world, name="explicit_primary.yaml", role="primary")
     err = prereg_error(world, explicit)
     assert err.code == 3 and "sensitivity split" in str(err)
+    assert_reason(err, "split_config_mismatch")
     for mode in ("pilot_g", "refit"):  # a sensitivity split never stands in for the primary in ANY mode
         assert prereg_error(world, no_role, mode).code in (2, 3)
 
@@ -213,12 +223,14 @@ def test_sensitivity_role_on_a_primary_split_refused(tmp_path):
     cfg_path = write_v0_config(world, world.v2, name="primary_as_sensitivity.yaml", tweak=tweak)
     err = prereg_error(world, cfg_path)
     assert err.code == 3 and "purpose sensitivity" in str(err)
+    assert_reason(err, "split_config_mismatch")
 
 
 def test_sensitivity_requires_primary_sha_match(tmp_path):
     world = sensitivity_world(tmp_path)
     err = prereg_error(world, sensitivity_config(world, primary_split_sha256="0" * 64))
     assert err.code == 3 and "another primary split" in str(err)
+    assert_reason(err, "split_sha_mismatch")
     # a missing or malformed sha is a usage error, not an integrity finding
     assert prereg_error(world, sensitivity_config(world, name="no_sha.yaml", primary_split_sha256=_DROP)).code == 2
     assert prereg_error(world, sensitivity_config(world, name="bad_sha.yaml", primary_split_sha256=7)).code == 2
@@ -239,6 +251,21 @@ def test_sensitivity_split_frozen_under_other_protocol_refused(tmp_path):
     world.patient_sha = _sha(world.patient)
     err = prereg_error(world, sensitivity_config(world))
     assert err.code == 3 and "not built under this protocol file" in str(err)
+    assert_reason(err, "protocol_sha_mismatch")
+
+
+def test_reason_code_is_explicit_not_message_text():
+    """WR-02: the D-45 reason is read from the error payload, so rewording a message cannot change it."""
+    err = cv_common.reasoned_error(3, "split_sha_mismatch", "some entirely reworded sentence")
+    assert err.payload["reason"] == "split_sha_mismatch" and err.stderr_payload()["exit_code"] == 3
+    mapped = run_ablation._reason_for_prereg(err)
+    assert mapped.code == 3 and mapped.payload["reason"] == mapped.payload["error"] == "split_sha_mismatch"
+    assert mapped.payload["message"] == "some entirely reworded sentence"
+    # legacy payload-less messages keep the substring fallback
+    legacy = run_ablation._reason_for_prereg(cv_common.CliError(3, "The shared hparams differ."))
+    assert legacy.payload["reason"] == "pin_sha_mismatch"
+    unknown = run_ablation._reason_for_prereg(cv_common.CliError(3, "something nobody anticipated"))
+    assert unknown.payload["reason"] == "amendment_failed"
 
 
 def test_refit_with_sensitivity_role_refused(tmp_path):

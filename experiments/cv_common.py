@@ -145,6 +145,17 @@ class CliError(Exception):
         return {"error": _ERROR_NAMES.get(self.code, "error"), "message": str(self), "exit_code": self.code}
 
 
+def reasoned_error(code: int, reason: str, message: str) -> CliError:
+    """A :class:`CliError` whose stderr payload carries an explicit D-45 ``reason`` code (never inferred from the text).
+
+    Callers that map a failure to a reason code (``run_ablation._reason_for_prereg``) read ``payload["reason"]``
+    first, so rewording ``message`` cannot change the reason.
+    """
+    return CliError(
+        code, message, {"error": _ERROR_NAMES.get(code, "error"), "message": message, "exit_code": code, "reason": reason}
+    )
+
+
 # --------------------------------------------------------------------------- paths
 def resolve_arg_path(value: str | Path) -> Path:
     """A command-line path: absolute as given, relative against :func:`repo_root` (never the CWD)."""
@@ -871,8 +882,9 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
     primary_split_sha: str | None = None
     if role == "primary":
         if extra.get("purpose") == SENSITIVITY_PURPOSE:
-            raise CliError(
-                EXIT_INTEGRITY, "The frozen split is a sensitivity split; it cannot be used under cv.role primary."
+            raise reasoned_error(
+                EXIT_INTEGRITY, "split_config_mismatch",
+                "The frozen split is a sensitivity split; it cannot be used under cv.role primary.",
             )
     else:
         if mode != "cv":
@@ -881,13 +893,18 @@ def check_preregistration(mode: str, inputs: CVInputs, cfg: Mapping[str, Any], c
         if not isinstance(primary_split_sha, str) or not primary_split_sha:
             raise CliError(EXIT_CONFIG, "cv.role sensitivity needs cv.primary_split_sha256 in the config.")
         if extra.get("purpose") != SENSITIVITY_PURPOSE:
-            raise CliError(EXIT_INTEGRITY, "cv.role sensitivity needs a split frozen with purpose sensitivity.")
+            raise reasoned_error(
+                EXIT_INTEGRITY, "split_config_mismatch", "cv.role sensitivity needs a split frozen with purpose sensitivity."
+            )
         if extra.get("primary_split_sha256") != primary_split_sha:
-            raise CliError(
-                EXIT_INTEGRITY, "The sensitivity split was frozen from another primary split than cv.primary_split_sha256."
+            raise reasoned_error(
+                EXIT_INTEGRITY, "split_sha_mismatch",
+                "The sensitivity split was frozen from another primary split than cv.primary_split_sha256.",
             )
         if extra.get("eval_protocol_sha256") != inputs.protocol_sha256:
-            raise CliError(EXIT_INTEGRITY, "The sensitivity split was not built under this protocol file.")
+            raise reasoned_error(
+                EXIT_INTEGRITY, "protocol_sha_mismatch", "The sensitivity split was not built under this protocol file."
+            )
     refit_rule: dict[str, Any] | None = None
     if mode == "pilot_g":
         if version != 1 or protocol["amendments"]:

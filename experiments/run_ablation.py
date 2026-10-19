@@ -505,6 +505,9 @@ def _resolve(cfg_path: Path, value: str) -> Path:
 def _reason_for_prereg(exc: CliError) -> CliError:
     """Phase 7 ``check_preregistration`` failures under the D-45 reason codes (the exit number is kept)."""
     message = str(exc)
+    explicit = exc.payload.get("reason") if isinstance(exc.payload, dict) else None
+    if isinstance(explicit, str) and explicit:  # an explicit reason always wins over the legacy message matching
+        return _fail(exc.code, explicit, message)
     low = message.lower()
     if exc.code == EXIT_CONFIG:
         reason = "protocol_uncommitted" if "tracked by git" in low else "config_invalid"
