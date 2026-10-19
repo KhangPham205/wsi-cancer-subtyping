@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, screen } from "@testing-library/react";
+import type { PatchRecordSummary } from "../../services/api";
 import type { RecordingCanvasContext } from "../../test/setup";
 
 type Handler = (event?: unknown) => void;
@@ -131,6 +132,39 @@ function calls(ctx: RecordingCanvasContext, name: string) {
   return ctx.__calls.filter(([n]) => n === name);
 }
 
+function patch(x: number, y: number, size = 10): PatchRecordSummary {
+  return {
+    patch_id: `${x}-${y}`,
+    x_level0: x,
+    y_level0: y,
+    width_level0: size,
+    height_level0: size,
+    accepted: true,
+  } as PatchRecordSummary;
+}
+
+/** `count` accepted 9 px patches on a 100-per-row grid; every one lies inside the 1000 x 1000 level-0 view. */
+function gridPatches(count: number): PatchRecordSummary[] {
+  const out: PatchRecordSummary[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(patch((i % 100) * 10, Math.floor(i / 100) * 10, 9));
+  }
+  return out;
+}
+
+interface PerfRecorder {
+  frames: number[];
+  tileOnlyFrames: number[];
+  overlay: number[];
+  t0_source: string;
+}
+
+function installPerf(): PerfRecorder {
+  const perf: PerfRecorder = { frames: [], tileOnlyFrames: [], overlay: [], t0_source: "" };
+  (window as unknown as { __WSI_PERF__?: PerfRecorder }).__WSI_PERF__ = perf;
+  return perf;
+}
+
 describe("WSIViewer", () => {
   beforeEach(() => {
     destroyMock.mockClear();
@@ -198,5 +232,119 @@ describe("WSIViewer", () => {
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { value: original, configurable: true });
     }
+  });
+
+  it("never calls clearOverlays; replaces only tissue overlay", () => {
+    mock.state.itemCount = 1;
+    const { rerender } = render(<WSIViewer slideId="s1" tissueOverlayUrl="http://x/a.png" />);
+    const v = viewer();
+    expect(v.addOverlay).toHaveBeenCalledTimes(1);
+    const first = v.addOverlay.mock.calls[0][0].element;
+
+    rerender(<WSIViewer slideId="s1" tissueOverlayUrl="http://x/b.png" />);
+    expect(v.removeOverlay).toHaveBeenLastCalledWith(first);
+    expect(v.addOverlay).toHaveBeenCalledTimes(2);
+    const second = v.addOverlay.mock.calls[1][0].element;
+    expect(second).not.toBe(first);
+
+    rerender(<WSIViewer slideId="s1" tissueOverlayUrl="http://x/c.png" />);
+    expect(v.removeOverlay).toHaveBeenLastCalledWith(second);
+    expect(v.addOverlay).toHaveBeenCalledTimes(3);
+    expect(v.clearOverlays).not.toHaveBeenCalled();
+  });
+
+  it("dense grid shows hint instead of silent truncation", () => {
+    mock.state.itemCount = 1;
+    const { rerender } = render(<WSIViewer slideId="s1" patchGrid={gridPatches(4001)} showPatchGrid />);
+    const ctx = overlayContext();
+    ctx.__calls.length = 0;
+    viewer().viewport.getBounds.mockClear();
+    act(() => viewer().fire("update-viewport"));
+    expect(calls(ctx, "strokeRect")).toHaveLength(4000);
+    expect(screen.getByTestId("viewer-grid-dense-hint")).toHaveTextContent("zoom in to see all patches");
+    // The visible rect is read once per frame, with current = true.
+    expect(viewer().viewport.getBounds.mock.calls.length).toBe(1);
+    expect(viewer().viewport.getBounds.mock.calls[0][0]).toBe(true);
+
+    // Exactly MAX_RENDER visible rects draw without a hint.
+    rerender(<WSIViewer slideId="s1" patchGrid={gridPatches(4000)} showPatchGrid />);
+    ctx.__calls.length = 0;
+    act(() => viewer().fire("update-viewport"));
+    expect(calls(ctx, "strokeRect")).toHaveLength(4000);
+    expect(screen.queryByTestId("viewer-grid-dense-hint")).toBeNull();
+  });
+
+  it("culls patch rects outside the visible view", () => {
+    mock.state.itemCount = 1;
+    mock.state.bounds = { x: 0, y: 0, width: 100, height: 100 };
+    const patches = [patch(10, 10), patch(500, 500), patch(90, 90), patch(100, 0)];
+    render(<WSIViewer slideId="s1" patchGrid={patches} showPatchGrid />);
+    const ctx = overlayContext();
+    ctx.__calls.length = 0;
+    act(() => viewer().fire("update-viewport"));
+    const strokes = calls(ctx, "strokeRect").map(([, args]) => args);
+    expect(strokes).toEqual([
+      [10, 10, 10, 10],
+      [90, 90, 10, 10],
+    ]);
+    expect(screen.queryByTestId("viewer-grid-dense-hint")).toBeNull();
+  });
+
+  it("perf hook records frame_main and overlay durations", () => {
+    mock.state.itemCount = 1;
+    const perf = installPerf();
+    render(<WSIViewer slideId="s1" />);
+    const v = viewer();
+    const originalUpdate = v.viewport.update;
+
+    act(() => v.fire("open"));
+    expect(perf.t0_source).toBe("viewport.update");
+    expect(v.viewport.update).not.toBe(originalUpdate);
+
+    // A frame with a viewport change: update (t0) -> viewport-change -> update-viewport (t1).
+    v.viewport.update();
+    expect(originalUpdate).toHaveBeenCalledTimes(1);
+    act(() => {
+      v.fire("viewport-change");
+      v.fire("update-viewport");
+    });
+    expect(perf.frames).toHaveLength(1);
+    expect(perf.overlay).toHaveLength(1);
+    expect(perf.tileOnlyFrames).toHaveLength(0);
+    expect(perf.frames[0]).toBeGreaterThanOrEqual(0);
+
+    // A tile-load-only frame: no viewport-change before update-viewport.
+    v.viewport.update();
+    act(() => v.fire("update-viewport"));
+    expect(perf.frames).toHaveLength(1);
+    expect(perf.tileOnlyFrames).toHaveLength(1);
+    expect(perf.overlay).toHaveLength(2);
+  });
+
+  it("perf hook falls back to the viewport-change handler when the wrapper cannot be installed", () => {
+    mock.state.itemCount = 1;
+    const perf = installPerf();
+    render(<WSIViewer slideId="s1" />);
+    const v = viewer();
+    Object.defineProperty(v.viewport, "update", { value: v.viewport.update, writable: false });
+
+    act(() => v.fire("open"));
+    expect(perf.t0_source).toBe("viewport-change");
+    act(() => {
+      v.fire("viewport-change");
+      v.fire("update-viewport");
+    });
+    expect(perf.frames).toHaveLength(1);
+  });
+
+  it("does not wrap viewport.update without __WSI_PERF__", () => {
+    mock.state.itemCount = 1;
+    render(<WSIViewer slideId="s1" />);
+    const v = viewer();
+    const originalUpdate = v.viewport.update;
+    act(() => v.fire("open"));
+    expect(v.viewport.update).toBe(originalUpdate);
+    act(() => v.fire("update-viewport"));
+    expect((window as { __WSI_PERF__?: unknown }).__WSI_PERF__).toBeUndefined();
   });
 });
