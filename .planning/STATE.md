@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Phase 09 complete, ready to plan Phase 10
-last_updated: "2026-10-19T09:15:45.455Z"
+stopped_at: Completed 10-04-PLAN.md
+last_updated: "2026-10-19T09:52:49.119Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 090d60d00dbea6c8a3bc828d800c3590bb90174f
+state_head: 00bd9e77211ec607659ca5b9c8ff70398c8d53fe
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 121
+  completed_plans: 122
   percent: 40
 ---
 
@@ -31,8 +31,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 1 of 32
-Status: Executing Phase 10
+Plan: 2 of 32
+Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [████████████████░░░░] 121/153 plans (79%) — 6/15 v1.0 phases complete (04–09)
+Progress: [████████████████░░░░] 121/153 plans ([████░░░░░░] 40%) — 6/15 v1.0 phases complete (04–09)
 
 ## Performance Metrics
 
@@ -187,6 +187,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 09 P03 | 25m | 3 tasks | 0 files |
 | Phase 09 P26 | 15 min | 2 tasks | 0 files |
 | Phase 09 P28 | 43 min | 2 tasks | 3 files |
+| Phase 10 P04 | 27 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -373,6 +374,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-26: user replied "confirmed" on the V4 panel; the app prediction is in-sample for the refit (development slide) and is not a performance statement
 - [Phase 09]: 09-28: FUS-01 I,S; FUS-02 I,S,R; FUS-03 L; FUS-04 L,R; FUS-05 L recorded Complete at exactly their evidenced levels; all results are CV model-selection estimates, held-out test pending Phase 16 — Honesty rule: levels copied from committed SUMMARY evidence, never rounded up (T-09-106)
 - [Phase 09]: 09-28: open Phase 9 items kept as unchecked TODO limitations (check-protocol not role-aware for sensitivity configs, stale ablation_table5.yaml comment left unedited to keep run id and --resume, card n_slides null / git_dirty true) — Closure plan edits documentation only; the config file's sha names the run id
+- [Phase 10]: 10-04: contribution layers use one symmetric-linear rule contribution_values01 on raw logit-space margins; heatmap grids capped at 16,777,216 cells — D-07 single rule for every caller; T-10-04-02 bounds image size from a tampered manifest
 
 ### Pending Todos
 
@@ -434,9 +436,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 09 complete, ready to plan Phase 10
+**Stopped at:** Completed 10-04-PLAN.md
 
-Last session: 2026-10-19T08:01:39.644Z
+Last session: 2026-10-19T09:52:48.866Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
