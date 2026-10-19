@@ -733,3 +733,319 @@ def test_check_unreachable(tmp_path) -> None:
     assert pmc_outcome.state == "unreachable"
     assert pmc_outcome.staged is None
     assert (http_outcome.state, http_outcome.detail) == ("unchanged", "same_sha")
+
+
+# ------------------------------------------------------------------ Task 3: diff
+
+
+def _html_entry(**overrides) -> SourceEntry:
+    from wsi_ai.knowledge.registry import HtmlOptions, SectionRule
+
+    kwargs: dict = {
+        "source_id": "diff_page",
+        "status": "active",
+        "url": "https://www.cancer.gov/diff",
+        "format": "html",
+        "acquisition": "http",
+        "language": "en",
+        "title": "Diff page",
+        "licence": Licence(id="LicenseRef-NCI-free-of-copyright"),
+        "html": HtmlOptions(profile="generic"),
+        "sections": (
+            SectionRule(path=("Overview",), topic="overview"),
+            SectionRule(path=("Methods",), topic="molecular_testing"),
+        ),
+    }
+    kwargs.update(overrides)
+    return SourceEntry(**kwargs)
+
+
+def _left_html() -> bytes:
+    return (
+        b"<html><body><main>"
+        b"<h2>Overview</h2><p>Alpha beta gamma delta.</p>"
+        b"<h2>Methods</h2><p>Testing uses standard assays.</p>"
+        b"</main></body></html>"
+    )
+
+
+def _right_html() -> bytes:
+    return (
+        b"<html><body><main>"
+        b"<h2>Overview</h2><p>Alpha beta gamma delta.</p>"
+        b"<p>Patients received pemetrexed 500 mg per square meter.</p>"
+        b"<h2>Methods</h2><p>Testing uses standard assays.</p>"
+        b"<p>An extra validation sentence.</p>"
+        b"<h2>New Section</h2><p>Fresh unruled words here.</p>"
+        b"</main></body></html>"
+    )
+
+
+def test_diff_reports_headings_and_dosage_delta(tmp_path, monkeypatch, capsys) -> None:
+    from wsi_ai.knowledge.sources import main as sources_main
+
+    tree = tmp_path / "knowledge"
+    data_dir = tmp_path / "data" / "knowledge"
+    _write_diff_tree(tree)
+    left, right = _left_html(), _right_html()
+    staged_ts = _pin_left_and_stage_right(tree, data_dir, left, right)
+
+    before = _snapshot_all(tree, data_dir)
+    monkeypatch.setenv("WSI_KNOWLEDGE_DIR", str(tree))
+    monkeypatch.setenv("WSI_KNOWLEDGE_DATA_DIR", str(data_dir))
+    code = sources_main(["diff", "--source-id", "diff_page", "--to", f"staging:{staged_ts}"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert payload["ok"] is True
+    assert payload["command"] == "sources diff"
+    assert "New Section" in payload["headings_added"]
+    assert payload["headings_removed"] == []
+    assert "New Section" in payload["unknown_headings"]
+    assert payload["licence_changed"] is False
+    assert payload["dosage_scan_delta"] == 1
+    assert payload["block_delta"] == 1
+    assert _snapshot_all(tree, data_dir) == before
+
+
+def test_diff_section_change_ratio(tmp_path) -> None:
+    from wsi_ai.knowledge.normalizers.run import normalize_raw_bytes
+    from wsi_ai.knowledge.sources import _diff_docs, _normalize_side
+
+    entry = _html_entry()
+    left = (
+        b"<html><body><main>"
+        b"<h2>Overview</h2><p>Alpha beta gamma.</p>"
+        b"<h2>Methods</h2><p>Stable text here.</p>"
+        b"</main></body></html>"
+    )
+    right = left.replace(b"Alpha beta gamma.", b"Alpha beta delta.")
+    left_res, left_urls, left_headings = _normalize_side(
+        entry, left, source_sha256=sha256_hex(left)
+    )
+    right_res, right_urls, right_headings = _normalize_side(
+        entry, right, source_sha256=sha256_hex(right)
+    )
+    assert left_urls == right_urls == set()
+    report = _diff_docs(
+        left_res,
+        right_res,
+        left_headings=left_headings,
+        right_headings=right_headings,
+        left_licence_urls=left_urls,
+        right_licence_urls=right_urls,
+    )
+
+    ratio = report["section_change_ratio"]["Overview"]
+    assert 0.0 < ratio <= 1.0
+    assert report["section_change_ratio"]["Methods"] == 0.0
+    assert report["licence_changed"] is False
+
+
+def _jats_side(licence_ref: str, paragraph: str = "Kept introduction words.") -> bytes:
+    return (
+        "<article "
+        'xmlns:ali="http://www.niso.org/schemas/ali/1.0/">'
+        "<front><article-meta>"
+        '<article-id pub-id-type="pmcid">PMC9999999</article-id>'
+        "<permissions><license>"
+        f"<ali:license_ref>{licence_ref}</ali:license_ref>"
+        "</license></permissions>"
+        "</article-meta></front>"
+        "<body><sec><title>1. Introduction</title>"
+        f"<p>{paragraph}</p>"
+        "</sec></body></article>"
+    ).encode("utf-8")
+
+
+def _jats_entry(**overrides) -> SourceEntry:
+    from wsi_ai.knowledge.registry import SectionRule
+
+    kwargs: dict = {
+        "source_id": "diff_jats",
+        "status": "active",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9999999/",
+        "format": "jats_xml",
+        "acquisition": "efetch",
+        "language": "en",
+        "title": "Diff article",
+        "licence": Licence(
+            id="CC-BY-4.0", url="https://creativecommons.org/licenses/by/4.0/"
+        ),
+        "sections": (SectionRule(path=("1. Introduction",), topic="ihc"),),
+    }
+    kwargs.update(overrides)
+    return SourceEntry(**kwargs)
+
+
+def test_diff_licence_change_jats(tmp_path) -> None:
+    from wsi_ai.knowledge.sources import _diff_docs, _normalize_side
+
+    entry = _jats_entry()
+    left = _jats_side("http://creativecommons.org/licenses/by/4.0/")
+    right = _jats_side("https://creativecommons.org/licenses/by-nc/4.0/")
+    left_res, left_urls, _ = _normalize_side(entry, left, source_sha256=sha256_hex(left))
+    right_res, right_urls, _ = _normalize_side(
+        entry, right, source_sha256=sha256_hex(right)
+    )
+    report = _diff_docs(
+        left_res,
+        right_res,
+        left_headings=["1. Introduction"],
+        right_headings=["1. Introduction"],
+        left_licence_urls=left_urls,
+        right_licence_urls=right_urls,
+    )
+
+    assert report["licence_changed"] is True
+    assert left_urls == {"https://creativecommons.org/licenses/by/4.0"}
+    assert right_urls == {"https://creativecommons.org/licenses/by-nc/4.0"}
+
+
+def test_diff_writes_nothing(tmp_path, monkeypatch, capsys) -> None:
+    from wsi_ai.knowledge.sources import main as sources_main
+
+    tree = tmp_path / "knowledge"
+    data_dir = tmp_path / "data" / "knowledge"
+    _write_diff_tree(tree)
+    staged_ts = _pin_left_and_stage_right(tree, data_dir, _left_html(), _right_html())
+
+    before = _snapshot_all(tree, data_dir)
+    monkeypatch.setenv("WSI_KNOWLEDGE_DIR", str(tree))
+    monkeypatch.setenv("WSI_KNOWLEDGE_DATA_DIR", str(data_dir))
+    code = sources_main(["diff", "--source-id", "diff_page", "--to", f"staging:{staged_ts}"])
+    after = _snapshot_all(tree, data_dir)
+
+    assert code == 0
+    assert after == before
+
+
+def _write_diff_tree(tree: Path) -> None:
+    """A minimal file-backed tree with one approved html entry (Overview + Methods)."""
+    tree.mkdir(parents=True, exist_ok=True)
+    (tree / "sources.yaml").write_text(
+        "# Test-only registry (11-17): one approved html source for diff.\n"
+        'schema_version: "sources/1.0"\n'
+        "corpus_id: test_corpus\n"
+        'corpus_version: "2026.10.0"\n'
+        "labels: [LUAD, LUSC]\n"
+        "non_commercial_use: null\n"
+        "sources:\n"
+        '  - source_id: diff_page\n'
+        "    status: approved\n"
+        '    title: "Test diff page"\n'
+        '    publisher: "National Cancer Institute"\n'
+        '    url: "https://www.cancer.gov/diff"\n'
+        "    format: html\n"
+        "    acquisition: http\n"
+        "    language: en\n"
+        "    audience: patient\n"
+        "    jurisdiction: US\n"
+        "    publication_year: 2025\n"
+        '    source_version: "2025-05-15"\n'
+        "    evidence_type: patient_education\n"
+        '    guideline_context: "Test diff page"\n'
+        "    licence:\n"
+        "      id: LicenseRef-NCI-free-of-copyright\n"
+        '      url: "https://www.cancer.gov/policies/copyright-reuse"\n'
+        '      verified_at: "2026-09-28"\n'
+        '      verified_quote: "Test licence statement."\n'
+        "      permissions: {store: true, index: true, display_excerpt: true,\n"
+        "                    display_translation: notice_required, ground_llm: true,\n"
+        "                    quote_in_repo: true, commercial: true}\n"
+        "    display_allowed: true\n"
+        "    attribution:\n"
+        '      citation: "Test diff page. NCI. {url}. Accessed {retrieved_at:%m/%d/%Y}. Section: {section}."\n'
+        '      credit_line: "Originally published by the National Cancer Institute."\n'
+        '      translation_notice: "NCI does not endorse this translation."\n'
+        "    default_applicable_labels: [LUAD, LUSC]\n"
+        "    sections:\n"
+        "      - {path: [Overview], topic: overview}\n"
+        "      - {path: [Methods], topic: molecular_testing}\n"
+        "    excluded_block_types: [figure, image, caption, reference_list, navigation]\n"
+        "    unknown_heading_policy: fail\n"
+        '    html: {profile: generic, main_selector: "main"}\n'
+        "    refetch: {cadence_days: 90, on_change: re-review}\n",
+        encoding="utf-8",
+    )
+    (tree / "sources.lock.yaml").write_text(
+        'schema_version: "sources-lock/1.0"\npins: {}\n', encoding="utf-8"
+    )
+    (tree / "CHANGELOG.md").write_text("## 2026.10.0\n", encoding="utf-8")
+    (tree / "reviews").mkdir(exist_ok=True)
+
+
+def _pin_left_and_stage_right(
+    tree: Path, data_dir: Path, left: bytes, right: bytes
+) -> str:
+    """Pin *left* as the raw version, stage *right*; return the staging ts."""
+    from wsi_ai.knowledge.fetch import Fetcher, pin_file
+    from wsi_ai.knowledge.settings import KnowledgeSettings
+
+    settings = KnowledgeSettings(
+        knowledge_dir=tree,
+        knowledge_data_dir=data_dir,
+        indexes_dir=data_dir / "indexes",
+        pinned_index_id=None,
+        ollama_host="http://127.0.0.1:9",
+        embed_timeout_s=120.0,
+        http_timeout_s=30.0,
+    )
+    entry = SourceEntry(
+        source_id="diff_page",
+        status="approved",
+        url="https://www.cancer.gov/diff",
+        format="html",
+        acquisition="http",
+        licence=Licence(id="LicenseRef-NCI-free-of-copyright"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _ok_page(left, {"etag": ETAG, "last-modified": LAST_MODIFIED})
+
+    fetcher = Fetcher(
+        settings,
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _s: None,
+        clock=lambda: 0.0,
+        now=lambda: NOW,
+    )
+    try:
+        staged = fetcher.fetch_http(entry)
+        pin_file(
+            tree,
+            "diff_page",
+            None,
+            method="http",
+            pinned_by="Test Curator",
+            retrieved_at="2026-10-01T00:00:00Z",
+            raw_root=data_dir / "raw",
+            staged_fetch=staged,
+        )
+        moment = datetime(2026, 10, 19, 8, 0, 0, tzinfo=UTC)
+        fetcher._now = lambda: moment  # noqa: SLF001 - deterministic staging ts
+        staged_right = fetcher.stage(
+            entry,
+            "http",
+            right,
+            url="https://www.cancer.gov/diff",
+            final_url="https://www.cancer.gov/diff",
+            status=200,
+            headers=httpx.Headers({"content-type": "text/html; charset=utf-8"}),
+        )
+    finally:
+        fetcher.close()
+    return staged_right.ts
+
+
+def _snapshot_all(tree: Path, data_dir: Path) -> dict[str, tuple[bytes, int]]:
+    merged: dict[str, tuple[bytes, int]] = {}
+    for label, root in (("tree", tree), ("data", data_dir)):
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                stat = path.stat()
+                merged[f"{label}/{path.relative_to(root)}"] = (
+                    path.read_bytes(),
+                    stat.st_mtime_ns,
+                )
+    return merged
