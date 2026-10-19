@@ -44,8 +44,13 @@ from wsi_ai.generation.contracts import (
     SanitizedQuestion,
     TaskBlock,
 )
+from wsi_ai.generation.glossary import load_glossary
 from wsi_ai.generation.identity import components_for
+from wsi_ai.generation.prompt_builder import PROMPT_SET_SHA256
+from wsi_ai.generation.replay import AttemptReplay, ReplayError, replay_request
 from wsi_ai.generation.safety.engine import SafetyEngine
+from wsi_ai.generation.safety.repair import decide
+from wsi_ai.generation.safety.ruleset import RULESET_SHA256
 from wsi_ai.generation.safety_texts import load_text_set
 
 ENGINE = SafetyEngine()
@@ -126,8 +131,8 @@ def _grounded() -> GroundedInput:
 
 
 def _insight_raw(sentences: tuple[tuple[str, list[str]], ...] = ((CLEAN_SENTENCE, ["E1"]),)) -> str:
-    summary = [{"text": text, "cites": cites} for text, cites in sentences[:1]]
-    rest = [{"text": text, "cites": cites} for text, cites in sentences[1:3]] or [
+    summary = [{"text": text, "cites": cites} for text, cites in sentences[:2]]
+    rest = [{"text": text, "cites": cites} for text, cites in sentences[2:4]] or [
         {"text": CLEAN_SENTENCE, "cites": ["E1"]}
     ]
     return json.dumps(
@@ -588,3 +593,196 @@ def test_finish_orphaned_closes_only_running_rows_of_job(tmp_path: Path) -> None
     record = store.get_request(running_b)
     assert record is not None and record["status"] == "running"
     assert store.finish_orphaned("job_A", "worker_died") == 0
+
+
+# ------------------------------------------------- offline replay parity (D-56)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KNOWLEDGE_DIR = REPO_ROOT / "knowledge"
+
+NUMBER_SENTENCE = "The cited group held 42 cases in the review period."
+
+
+def _replay_engine() -> SafetyEngine:
+    return SafetyEngine(glossary=load_glossary(KNOWLEDGE_DIR))
+
+
+def _write_replayable(
+    store: AuditStore, raws: list[str], *, max_repairs: int = 2
+) -> tuple[str, GroundedInput]:
+    """Write one request whose attempts replay exactly (D-56 fixture writer)."""
+    grounded = _grounded()
+    engine = _replay_engine()
+    request_id = store.begin_request(
+        **_begin_fields(
+            ruleset_sha256=RULESET_SHA256,
+            prompt_set_version="prompts-1.0.0",
+            prompt_set_sha256=PROMPT_SET_SHA256,
+            glossary_version="gloss_v1",
+            glossary_sha256=load_glossary(KNOWLEDGE_DIR).sha256,
+            schema_sha256="c" * 64,
+            grounded_input=grounded.model_dump(mode="json"),
+            grounded_input_sha256="d" * 64,
+            params={
+                "options": {"num_ctx": 8192},
+                "keep_alive": "10m",
+                "schema_sha256": "c" * 64,
+                "max_repairs": {"report": max_repairs, "followup": 1},
+                "gates": {
+                    "allow_synthetic": False,
+                    "allow_fake_llm": False,
+                    "allow_fixture_evidence": False,
+                },
+            },
+        )
+    )
+    for attempt, raw in enumerate(raws):
+        check = engine.check(raw, grounded, kind="insight", done_reason="stop", route=None)
+        decision = decide(check, attempt, max_repairs, "insight")
+        store.start_attempt(request_id=request_id, attempt=attempt)
+        store.finish_attempt(
+            request_id=request_id,
+            attempt=attempt,
+            raw_output_text=raw,
+            raw_output_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            done_reason="stop",
+            verdict=map_decision_to_verdict(decision.decision, check.verdicts),
+            decision={
+                "kind": decision.decision,
+                "drop": [list(part) for part in decision.drop],
+                "reason_rules": list(decision.reason_rules),
+            },
+        )
+        store.record_verdicts(request_id, attempt, check.verdicts)
+    store.finish_request(request_id=request_id, status="completed", outcome="generated")
+    return request_id, grounded
+
+
+def _assert_clean_replay(reports: list[AttemptReplay], expected_attempts: int) -> None:
+    assert [report.attempt for report in reports] == list(range(expected_attempts))
+    for report in reports:
+        assert report.verdict_mismatches == (), report
+        assert report.decision_mismatch is None, report
+        assert report.n_stored_verdicts == report.n_recomputed_verdicts
+
+
+def test_replay_parity_identity_multi_attempt(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    dose = _insight_raw(((DOSE_SENTENCE, ["E1"]),))
+    clean = _insight_raw()
+    request_id, _ = _write_replayable(store, [dose, clean])
+    reports = replay_request(store.db_path, request_id, knowledge_dir=KNOWLEDGE_DIR)
+    _assert_clean_replay(reports, 2)
+    assert reports[0].n_stored_verdicts > 0
+
+
+def test_replay_decision_parity_drops_and_fallbacks(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    dose = _insight_raw(((DOSE_SENTENCE, ["E1"]),))
+    numbered = _insight_raw(((NUMBER_SENTENCE, ["E1"]), (CLEAN_SENTENCE, ["E1"])))
+    request_id, _ = _write_replayable(store, [dose, dose, numbered])
+    reports = replay_request(store.db_path, request_id, knowledge_dir=KNOWLEDGE_DIR)
+    _assert_clean_replay(reports, 3)
+    rows = store.list_attempts(request_id)
+    assert [row["verdict"] for row in rows] == ["repair", "repair", "drop"]
+    assert rows[2]["decision_json"]["kind"] == "accept_redacted"
+
+    fallback_store = _store(tmp_path / "fallback")
+    fallback_id, _ = _write_replayable(fallback_store, [dose, dose, dose])
+    fallback_reports = replay_request(fallback_store.db_path, fallback_id, knowledge_dir=KNOWLEDGE_DIR)
+    _assert_clean_replay(fallback_reports, 3)
+    rows = fallback_store.list_attempts(fallback_id)
+    assert [row["verdict"] for row in rows] == ["repair", "repair", "fallback"]
+
+
+def test_replay_detects_decision_drift(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    fresh = store.begin_request(
+        **_begin_fields(
+            ruleset_sha256=RULESET_SHA256,
+            prompt_set_sha256=PROMPT_SET_SHA256,
+            glossary_sha256=load_glossary(KNOWLEDGE_DIR).sha256,
+            grounded_input=_grounded().model_dump(mode="json"),
+            params={"max_repairs": {"report": 2, "followup": 1}},
+        )
+    )
+    raw = _insight_raw()
+    check = _replay_engine().check(raw, _grounded(), kind="insight", done_reason="stop", route=None)
+    store.start_attempt(request_id=fresh, attempt=0)
+    store.finish_attempt(
+        request_id=fresh,
+        attempt=0,
+        raw_output_text=raw,
+        raw_output_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        done_reason="stop",
+        verdict="fallback",  # wrong on purpose: the recompute accepts
+        decision={"kind": "fallback", "drop": [], "reason_rules": []},
+    )
+    store.record_verdicts(fresh, 0, check.verdicts)
+    (report,) = replay_request(store.db_path, fresh, knowledge_dir=KNOWLEDGE_DIR)
+    assert report.verdict_mismatches == ()
+    assert report.decision_mismatch is not None and "fallback" in report.decision_mismatch
+
+
+@pytest.mark.parametrize("column", ["ruleset_sha256", "prompt_set_sha256", "glossary_sha256"])
+def test_replay_refuses_on_fingerprint_drift(tmp_path: Path, column: str) -> None:
+    store = _store(tmp_path)
+    request_id = store.begin_request(
+        **_begin_fields(
+            ruleset_sha256=RULESET_SHA256,
+            prompt_set_sha256=PROMPT_SET_SHA256,
+            glossary_sha256=load_glossary(KNOWLEDGE_DIR).sha256,
+            grounded_input=_grounded().model_dump(mode="json"),
+            params={"max_repairs": {"report": 2, "followup": 1}},
+        )
+    )
+    raw = _insight_raw()
+    store.start_attempt(request_id=request_id, attempt=0)
+    store.finish_attempt(
+        request_id=request_id,
+        attempt=0,
+        raw_output_text=raw,
+        raw_output_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        done_reason="stop",
+        verdict="pass",
+        decision={"kind": "accept", "drop": [], "reason_rules": []},
+    )
+    with sqlite3.connect(str(store.db_path)) as conn:
+        conn.execute(
+            f"UPDATE generation_requests SET {column} = ? WHERE request_id = ?",
+            ("0" * 64, request_id),
+        )
+    store.finish_request(request_id=request_id, status="completed", outcome="generated")
+    with pytest.raises(ReplayError, match="drift"):
+        replay_request(store.db_path, request_id, knowledge_dir=KNOWLEDGE_DIR)
+
+
+def test_replay_refuses_when_raw_storage_was_off(tmp_path: Path) -> None:
+    store = _store(tmp_path / "gated", store_raw=False)
+    request_id, _ = _write_replayable(store, [_insight_raw()])
+    with pytest.raises(ReplayError, match="raw"):
+        replay_request(store.db_path, request_id, knowledge_dir=KNOWLEDGE_DIR)
+
+
+def test_replay_router_answer_is_empty_and_unknown_refuses(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    answer = _router_contract("ans_0123456789abcdef", "router_template")
+    request_id = store.record_router_answer(
+        answer=answer,
+        sanitized=_sanitized(),
+        decision=_decision("dosage_prescription", "refusal.dosage", False),
+        inference_result={
+            "inference_id": INF_ID,
+            "model_provenance": "trained_on_labeled_data",
+            "task_id": "tcga_nsclc_luad_lusc",
+            "predicted_label": "LUAD",
+        },
+        identity=_terminal_identity(),
+        input_verdicts=[],
+        model_id="test_model",
+        honesty_level="TRAINED-ON-REAL",
+        synthetic=False,
+    )
+    assert replay_request(store.db_path, request_id, knowledge_dir=KNOWLEDGE_DIR) == []
+    with pytest.raises(ReplayError, match="unknown"):
+        replay_request(store.db_path, "gen_ffffffffffffffff", knowledge_dir=KNOWLEDGE_DIR)
