@@ -19,6 +19,11 @@ is opened. ``dev`` means the label CSV puts the slide's patient in ``train`` or 
 test, blank or missing exits 4 before any bag is loaded and no run directory is created. This CLI has no
 unlock option and uses no grant machinery, so it can neither create, extend nor count a held-out access.
 
+``--label-csv`` is required unless every model of the run (the registered model and every ``--fold-checkpoint``)
+is a synthetic test fixture, so the split proof always runs before a trained model touches a bag. A run that mixes
+synthetic and trained models exits 2: neither SYNTHETIC-TESTED nor TRAINED-ON-REAL would be true for it. Every
+accepted run therefore carries one provenance, and its honesty label is that provenance's level.
+
 Paths: defaults come from ``wsi_ai.runtime.paths``; a relative flag value resolves against the repository root,
 never the working directory; ``--out-root`` must lie inside the experiments runs directory. The summary JSON on
 stdout carries absolute resolved paths; nothing written to disk does.
@@ -371,9 +376,11 @@ def _run(args: argparse.Namespace) -> int:
     split_check = "label_csv" if dataset is not None else "not_performed"
     keys = _group_keys(contract, slides, dataset)
 
-    honesty = (
-        "SYNTHETIC-TESTED" if PROVENANCE_SYNTHETIC in provenances else honesty_level_for(contract.provenance)
-    )
+    (provenance,) = provenances  # exactly one: mixed runs were refused above
+    try:
+        honesty = honesty_level_for(provenance)
+    except RunManifestError as exc:
+        raise CliError(EXIT_INTEGRITY, "provenance", str(exc)) from None
     config_sha = hashlib.sha256(json.dumps({
         "model_id": contract.model_id, "weights_sha256": contract.weights_sha256, "inference_ids": ids,
         "checks": checks, "folds": [c.weights_sha256 for c in fold_contracts], "split": "dev",

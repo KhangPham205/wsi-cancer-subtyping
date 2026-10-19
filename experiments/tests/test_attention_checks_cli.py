@@ -325,6 +325,49 @@ def test_cli_refuses_trained_fold_with_synthetic_main_without_labels(tmp_path, c
     assert _run_dirs(tmp_path) == []
 
 
+def test_cli_refuses_mixed_provenance_even_with_labels(tmp_path, capsys):
+    """D-49: synthetic and trained weights in one run have no honest single label, so the run is refused."""
+    world = build_synthetic_world(tmp_path / "syn")
+    trained = build_synthetic_world(tmp_path / "tr", provenance="trained_on_labeled_data")
+    csv = write_label_csv(tmp_path / "labels.csv", world, ["train", "val", "train"])
+    argv = base_args(
+        world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "stability", "--label-csv", str(csv),
+        "--fold-checkpoint", str(trained["fold_checkpoints"][0]),
+        "--fold-checkpoint", str(trained["fold_checkpoints"][1]),
+    )
+    assert cli.main(argv) == cli.EXIT_CONFIG
+    assert _error(capsys)["error"] == "config"
+    assert _run_dirs(tmp_path) == []
+
+
+def test_cli_trained_run_with_dev_labels_is_trained_on_real(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world", provenance="trained_on_labeled_data")
+    csv = write_label_csv(tmp_path / "labels.csv", world, ["train", "val", "train"])
+    argv = base_args(world, "--gpu-lease", "off", "--checks", "deletion", "--label-csv", str(csv))
+    assert cli.main(argv) == 0
+    run_dir = Path(json.loads(capsys.readouterr().out)["run_dir"])
+    doc = json.loads((run_dir / "attention_checks.json").read_text())
+    assert doc["honesty_level"] == "TRAINED-ON-REAL"
+    assert doc["split_check"] == "label_csv"
+    assert json.loads((run_dir / "run_manifest.json").read_text())["honesty_level"] == "TRAINED-ON-REAL"
+
+
+def test_cli_refuses_patient_with_a_test_slide(tmp_path, capsys):
+    """WR-AI-08 / XR-15: a patient with any test slide is held out even when the probed slide is train or val."""
+    from wsi_ai.slide_identity import compute_slide_id
+
+    world = build_synthetic_world(tmp_path / "world")
+    csv = write_label_csv(tmp_path / "labels.csv", world, ["train", "train", "val"])
+    extra_id = compute_slide_id("synthetic/extra.tif")
+    with csv.open("a") as handle:  # same patient as slide 0, split test; the probed slides are all train or val
+        handle.write(f"{extra_id},synthetic/extra.tif,{world['patients'][0]},{CLASS_NAMES[0]},test\n")
+    code = cli.main(base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion",
+                              "--label-csv", str(csv)))
+    assert code == cli.EXIT_TEST_ACCESS_REFUSED
+    assert _error(capsys)["error"] == "test_access_refused"
+    assert _run_dirs(tmp_path) == []
+
+
 def test_cli_synthetic_model_needs_allow_synthetic(tmp_path, capsys):
     world = build_synthetic_world(tmp_path / "world")
     assert cli.main(base_args(world, "--gpu-lease", "off", "--checks", "deletion")) == cli.EXIT_CONFIG
@@ -447,16 +490,19 @@ def test_cli_privacy_finding_blocks_every_write(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
 
 
-def test_cli_never_overwrites_an_existing_run(tmp_path, capsys):
+def test_cli_never_overwrites_an_existing_run(tmp_path, monkeypatch, capsys):
+    # pin the run id (WR-AI-09): no minute rollover can turn the second run into a legitimate new directory
+    monkeypatch.setattr(cli, "make_run_id", lambda kind, sha: "20260101-0000_" + kind + "_" + sha[:8])
     world = build_synthetic_world(tmp_path / "world")
     argv = base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion")
     assert cli.main(argv) == 0
     first = json.loads(capsys.readouterr().out)
-    # the same arguments in the same minute map to the same run id: an integrity error, nothing changes
-    before = (Path(first["run_dir"]) / "attention_checks.json").read_bytes()
-    if cli.main(argv) == cli.EXIT_INTEGRITY:  # a minute rollover would legitimately create a second run
-        assert (Path(first["run_dir"]) / "attention_checks.json").read_bytes() == before
-    capsys.readouterr()
+    result = Path(first["run_dir"]) / "attention_checks.json"
+    before = result.read_bytes()
+    assert cli.main(argv) == cli.EXIT_INTEGRITY
+    assert _error(capsys)["error"] == "run_exists"
+    assert result.read_bytes() == before
+    assert len(_run_dirs(tmp_path)) == 1
 
 
 def test_cli_model_mismatch_is_an_integrity_error(tmp_path, capsys):
