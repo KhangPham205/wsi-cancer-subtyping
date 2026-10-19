@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 12
 current_phase_name: graphrag-retrieval
 status: executing
-stopped_at: Completed 12-09-PLAN.md
-last_updated: "2026-10-19T08:54:38.412Z"
+stopped_at: Completed 12-04-PLAN.md
+last_updated: "2026-10-19T08:57:49.902Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 606e44650727a4e66b5209eb39403fd218634090
+state_head: 047b4c1f80d1b0c829835f6329f5e1fe5980db61
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 87
-  completed_plans: 72
+  completed_plans: 73
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 12 (graphrag-retrieval) — READY TO EXECUTE
-Plan: 30 of 32
+Plan: 31 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -128,6 +128,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11-knowledge-base-corpus-kg P11-26 | 1h 16m | 3 tasks | 10 files |
 | Phase 12 P01 | 28 min | 3 tasks | 17 files |
 | Phase 12 P09 | 5 min | 2 tasks | 8 files |
+| Phase 12 P04 | 2 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -281,6 +282,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 12]: Placeholder index.py/retriever.py raise honest unavailable errors until 12-05/12-07 implement them
 - [Phase 12]: Seam rule enforced for runtime imports; errors.py trio (D-08) and config.py pattern import are declared test-pinned exceptions
 - [Phase 12]: 12-09 gold tooling ships models, loader, generated D-42 labels and the find-quote/resolve/validate/split/freeze/stats CLI at I,S on mini fixtures; RET-05 stays open (shared with 12-10 authoring); no gold content authored
+- [Phase 12]: 12-04: Task 2 verify used importlib.metadata instead of the plan's qdrant_client.__version__ (the module exposes no __version__); versions 1.19.1/3.7 and API surface confirmed directly.
+- [Phase 12]: 12-04: NumpyVectorStore accumulates cosine in float64 and shares _order_and_cut with Qdrant so parity holds within 1e-5 by construction.
 
 ### Pending Todos
 
@@ -319,9 +322,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-09-PLAN.md
+**Stopped at:** Completed 12-04-PLAN.md
 
-Last session: 2026-10-19T08:54:38.412Z
+Last session: 2026-10-19T08:57:49.685Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
