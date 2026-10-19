@@ -4,17 +4,17 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
-status: executing
-stopped_at: Completed 09-26-PLAN.md
-last_updated: "2026-10-19T07:21:25.845Z"
+status: verifying
+stopped_at: Completed 09-28-PLAN.md
+last_updated: "2026-10-19T08:01:39.859Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: f0cfdedad667f93b730c9bdb1a6f887c25a7fac0
+state_head: 1f0c30bcb69eb90244f22a71c77fc977bab01fdb
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 120
+  completed_plans: 121
   percent: 33
 ---
 
@@ -32,7 +32,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
 Plan: 28 of 28
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-10-18 — Phase 09 execution started
 
 Planning inventory: Phases 4–8 executed and verified (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32, Phase 8: 18 plans). Phase 8: 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05), UAT 2/2, 08-SECURITY.md 71/71 threats closed, 08-REVIEW Critical + Warning fixed (08-REVIEW-FIX.md). Phase 7 V0 registered, held-out test not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
@@ -179,6 +179,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P25 | 5h00m | 3 tasks | 0 files |
 | Phase 09 P03 | 25m | 3 tasks | 0 files |
 | Phase 09 P26 | 15 min | 2 tasks | 0 files |
+| Phase 09 P28 | 43 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -363,6 +364,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-25: refits V1-V5 (E 10/13/9/10/6) passed the pre-registered guard; site-effect sensitivity is descriptive only (V0 gap -0.0287 patient_grouped_lower, V4 +0.0106 no_material_gap); held-out lock 0
 - [Phase 09]: 09-03: user approved registering V1-V5 (reply 'approve'); V4 deployed only; frozen set V0-V5 written, held-out lock access_count 0
 - [Phase 09]: 09-26: user replied "confirmed" on the V4 panel; the app prediction is in-sample for the refit (development slide) and is not a performance statement
+- [Phase 09]: 09-28: FUS-01 I,S; FUS-02 I,S,R; FUS-03 L; FUS-04 L,R; FUS-05 L recorded Complete at exactly their evidenced levels; all results are CV model-selection estimates, held-out test pending Phase 16 — Honesty rule: levels copied from committed SUMMARY evidence, never rounded up (T-09-106)
+- [Phase 09]: 09-28: open Phase 9 items kept as unchecked TODO limitations (check-protocol not role-aware for sensitivity configs, stale ablation_table5.yaml comment left unedited to keep run id and --resume, card n_slides null / git_dirty true) — Closure plan edits documentation only; the config file's sha names the run id
 
 ### Pending Todos
 
@@ -411,9 +414,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-26-PLAN.md
+**Stopped at:** Completed 09-28-PLAN.md
 
-Last session: 2026-10-19T07:21:25.631Z
+Last session: 2026-10-19T08:01:39.644Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 

@@ -220,7 +220,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   inference equals unchunked inference (tested), and a synthetic test puts the signal only in
   branch 2 (R-07).
   *Complete at I,S (09-01, 09-04, 09-05; ADR-41): `test_dual_path.py` (parameter counts V0 328,835 … V4/V5 627,875, chunked equals unchunked, signal only in branch 2 learned, constant shift invisible under LayerNorm, class contributions sum to the logits, cross-branch parts from different extractions rejected, torch-free validation). V6 and V7 are not implemented (optional), recorded in `docs/TODO.md`.*
-- [ ] **FUS-02** (I,S,R): Multi-encoder inference works end to end (pipeline, worker, API) with
+- [x] **FUS-02** (I,S,R): Multi-encoder inference works end to end (pipeline, worker, API) with
   contract-1.1 compatibility checks. `attention.h5` gains `class_contribution [N,C]`; a test
   checks that the contributions sum to the logits. `result.json` gains `encoder_ids` and
   `feature_cache_ids`. `INFERENCE_PIPELINE_VERSION` is bumped exactly once (R-08).
@@ -231,7 +231,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
     CIs, d_z and win/tie/loss counts;
   - a labelled paper-style column (Welch, Holm, Cohen's d).
   *Complete at L (09-24; 09-18..09-20; ADR-42): run `20261018-1435_ablation_6369376e`, 90 units (V0–V5 × 15, 0 failed) on one `cv_split_sha256`; `stats/comparisons.json` `complete: true` with H1–H3 and the labelled paper-style column, `stats/table5.json` V0–V5, `REPORT.md` with "model-selection estimate" and "test accessed 0 times" plus the `v0_reproducibility` check. Model-selection estimates on 120 development slides: mean CV ROC-AUC V0 0.737, V1 0.807, V2 0.802, V3 0.812, V4 0.824, V5 0.816; H1/H2/H3 all report "no detectable difference at this sample size" (Holm p 1.000 / 1.000 / 0.273; detectable Δ about 0.06 AUROC; H3 also carries the V0 256-native versus V1–V5 224-resize confound). Held-out test pending Phase 16.*
-- [ ] **FUS-04** (L,R): The pre-registered deployed variant (V4 unless the protocol says otherwise)
+- [x] **FUS-04** (L,R): The pre-registered deployed variant (V4 unless the protocol says otherwise)
   is refit, calibrated and registered. Its model card lists both encoders, their licences and the
   label "ImageNet-pretrained, not a pathology foundation model". Ablation wording follows the
   small-n rules ("no detectable difference at this sample size").

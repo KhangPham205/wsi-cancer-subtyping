@@ -153,7 +153,19 @@ Tracer gate auto-approved (user policy: auto-approve if green). After the Task 1
 
 ## Deviations from Plan
 
-None - plan executed exactly as written.
+### Auto-fixed Issues
+
+**1. [Rule 1 - Bug] FUS-02 and FUS-04 checkboxes left unticked in the Task 2 commit**
+- **Found during:** close-out (`requirements.mark-complete` reported `not_found` for FUS-02 and FUS-04)
+- **Issue:** my Task 2 edit replaced only the tail sentences of the FUS-02 and FUS-04 requirement texts, so their `- [ ]` header lines stayed unticked in `3342ea5` while the notes and traceability rows said Complete.
+- **Fix:** ticked both checkboxes; `requirements.mark-complete FUS-01..05` then reports nothing missing and nothing left to apply.
+- **Files modified:** `.planning/REQUIREMENTS.md`
+- **Verification:** `grep "^- \[.\] \*\*FUS"` shows five `[x]`; `requirements.ready-ids` reported 5/5 ready after the SUMMARY existed.
+- **Committed in:** the final docs(09-28) metadata commit
+
+**Total deviations:** 1 auto-fixed (1 bug, my own slip). **Impact on plan:** none; the levels recorded were never wrong, only the two boxes lagged for one commit.
+
+Otherwise the plan was executed as written.
 
 The Task 1 verify command was run in full (it includes the three Python suites), so the suites ran twice; this is the plan's own command, not extra scope. One orchestrator note did not match the repository: `docs/DEV_GUIDE.md` already documents exit code 9 (`refit_uninformative`) in its shared exit-code table (rows 0 to 9, line 207), so no follow-up is recorded for it.
 
