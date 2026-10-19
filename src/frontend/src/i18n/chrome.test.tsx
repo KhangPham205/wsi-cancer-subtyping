@@ -1,9 +1,14 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import indexHtml from "../../index.html?raw";
 import { StatusBar } from "../components/StatusBar";
 import { App } from "../App";
-import { I18nProvider, LANG_STORAGE_KEY, resetSafetyTextsCache } from "./index";
+import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
+import { SlideBrowser, formatBytes } from "../features/slide-browser/SlideBrowser";
+import type { SlideMetadata } from "../services/api";
+import { allowedDataTerms, findForbidden } from "../test/safetyTerms";
+import { I18nProvider, LANG_STORAGE_KEY, en, resetSafetyTextsCache, vi as viMessages } from "./index";
 
 /** The viewer reports a zoom level through onZoom; the (mocked) viewer lets a test do that. */
 const hoisted = vi.hoisted(() => ({ onZoom: { current: null as ((zoom: number) => void) | null } }));
@@ -76,6 +81,7 @@ afterEach(() => {
 });
 
 const SLIDES = [SLIDE] as never;
+const META = SLIDE_META as unknown as SlideMetadata;
 
 describe("existing chrome: header and status bar", () => {
   it("EN header and status bar keep the literal strings", () => {
@@ -119,5 +125,126 @@ describe("existing chrome: header and status bar", () => {
     expect(text).toContain("1,50×");
     expect(text).not.toContain("Zoom:");
     expect(text).not.toContain("Slide:");
+  });
+});
+
+const BROWSER_PROPS = { loading: false, error: null, selectedId: null, onSelect: vi.fn(), onRefresh: vi.fn() };
+
+function inLang(lang: "en" | "vi", node: React.ReactElement) {
+  window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  return render(<I18nProvider>{node}</I18nProvider>);
+}
+
+describe("existing chrome: slide browser and metadata", () => {
+  it("EN slide browser keeps the literal strings", () => {
+    const { unmount } = inLang("en", <SlideBrowser {...BROWSER_PROPS} slides={[]} />);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^Slides$/);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(refresh).toHaveAttribute("title", "Refresh slide list");
+    const empty = screen.getByTestId("slides-empty");
+    expect(empty.textContent).toBe("No slides found. Place .svs files in data/raw/ and restart the backend.");
+    expect(empty.querySelector("code")?.textContent).toBe("data/raw/");
+    unmount();
+    inLang("en", <SlideBrowser {...BROWSER_PROPS} loading slides={[]} />);
+    expect(screen.getByTestId("slides-loading")).toHaveTextContent("Loading slides…");
+  });
+
+  it("slide browser and metadata follow the language", () => {
+    const { unmount } = inLang("vi", <SlideBrowser {...BROWSER_PROPS} slides={[]} />);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).not.toBe("Slides");
+    expect(screen.getByTestId("slides-empty").textContent).not.toContain("No slides found");
+    expect(screen.getByTestId("slides-empty").querySelector("code")?.textContent).toBe("data/raw/");
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    unmount();
+    inLang("vi", <SlideBrowser {...BROWSER_PROPS} loading slides={[]} />);
+    expect(screen.getByTestId("slides-loading").textContent).not.toContain("Loading slides");
+  });
+
+  it("slide list items format the size in the UI language", () => {
+    const slides = [{ slide_id: "s", display_name: "alpha", file_size_bytes: 1536, status: "ready" }] as never;
+    const { unmount } = inLang("en", <SlideBrowser {...BROWSER_PROPS} slides={slides} />);
+    expect(screen.getByText("1.5 KB · ready")).toBeInTheDocument();
+    unmount();
+    inLang("vi", <SlideBrowser {...BROWSER_PROPS} slides={slides} />);
+    expect(screen.getByText("1,5 KB · ready")).toBeInTheDocument();
+  });
+
+  it("formatBytes keeps the old EN output, including values that would group", () => {
+    expect(formatBytes(10)).toBe("10 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(1024 * 1024 - 1)).toBe("1024.0 KB");
+    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MB");
+    expect(formatBytes(3 * 1024 * 1024 * 1024)).toBe("3.00 GB");
+    expect(formatBytes(1536, "vi")).toBe("1,5 KB");
+  });
+
+  it("metadata panel EN keeps the labels and renders numbers as before", () => {
+    inLang("en", <MetadataPanel metadata={META} loading={false} error={null} />);
+    const panel = screen.getByTestId("metadata-panel");
+    expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent(/^Metadata$/);
+    for (const label of ["Slide", "Width", "Height", "Native levels", "MPP X", "MPP Y", "Objective power", "Vendor", "File size"]) {
+      expect(within(panel).getByText(label, { selector: "dt" })).toBeInTheDocument();
+    }
+    expect(within(panel).getByText("46,000 px")).toBeInTheDocument();
+    expect(within(panel).getByText("32,000 px")).toBeInTheDocument();
+    expect(within(panel).getByText("0.2500")).toBeInTheDocument();
+    expect(within(panel).getByText("0.2512")).toBeInTheDocument();
+    expect(within(panel).getByText("40.0")).toBeInTheDocument();
+    expect(within(panel).getByText("Pyramid levels (2)")).toBeInTheDocument();
+    expect(within(panel).getByText("4.00×")).toBeInTheDocument();
+    expect(within(panel).getByText("Dimensions")).toBeInTheDocument();
+    expect(within(panel).getByText("Downsample")).toBeInTheDocument();
+  });
+
+  it("metadata panel VI renders drafts and a width of 46000 as 46.000", () => {
+    inLang("vi", <MetadataPanel metadata={META} loading={false} error={null} />);
+    const panel = screen.getByTestId("metadata-panel");
+    expect(within(panel).getByText(/^46\.000 /)).toBeInTheDocument();
+    expect(within(panel).queryByText("46,000 px")).toBeNull();
+    expect(within(panel).getByText("0,2512")).toBeInTheDocument();
+    expect(within(panel).getByText("40,0")).toBeInTheDocument();
+    expect(within(panel).getByText("4,00×")).toBeInTheDocument();
+    expect(within(panel).queryByText("Width", { selector: "dt" })).toBeNull();
+    expect(within(panel).queryByText("Pyramid levels (2)")).toBeNull();
+    expect(within(panel).getByRole("heading", { level: 2 }).textContent).not.toBe("Metadata");
+  });
+
+  it("metadata panel states follow the language", () => {
+    const { unmount } = inLang("en", <MetadataPanel metadata={null} loading={false} error={null} />);
+    expect(screen.getByText("Select a slide to inspect.")).toBeInTheDocument();
+    unmount();
+    const second = inLang("en", <MetadataPanel metadata={null} loading error={null} />);
+    expect(screen.getByText("Loading metadata…")).toBeInTheDocument();
+    second.unmount();
+    inLang("vi", <MetadataPanel metadata={null} loading={false} error={null} />);
+    expect(screen.queryByText("Select a slide to inspect.")).toBeNull();
+  });
+
+  it("the page title is neutral and the static lang stays en", () => {
+    expect(indexHtml).toContain("<title>WSI Viewer — Cancer Subtyping</title>");
+    expect(indexHtml).not.toMatch(/Phase \d/);
+    expect(indexHtml).toContain('<html lang="en">');
+  });
+});
+
+describe("catalogue still clean with the chrome keys", () => {
+  const chromeKeys = Object.keys(en).filter((key) => /^(app|status|slides|metadata)\./.test(key));
+
+  it("every chrome key exists in both languages with non-empty values", () => {
+    expect(chromeKeys.length).toBeGreaterThanOrEqual(25);
+    for (const key of chromeKeys) {
+      expect((viMessages as Record<string, string>)[key], key).toBeTruthy();
+    }
+  });
+
+  it("no forbidden term in the chrome keys after negations", () => {
+    expect(allowedDataTerms("en").length).toBeGreaterThan(0);
+    const offenders: string[] = [];
+    for (const key of chromeKeys) {
+      const enHits = findForbidden((en as Record<string, string>)[key], "en");
+      const viHits = findForbidden((viMessages as Record<string, string>)[key], "vi");
+      if (enHits.length > 0 || viHits.length > 0) offenders.push(key);
+    }
+    expect(offenders).toEqual([]);
   });
 });

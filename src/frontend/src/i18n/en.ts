@@ -23,6 +23,31 @@ export const en = {
   "status.slide": "Slide: {name}",
   "status.zoom": "Zoom: {zoom}×",
 
+  // Slide browser and metadata panel
+  "slides.title": "Slides",
+  "slides.refresh_title": "Refresh slide list",
+  "slides.refresh_aria": "Refresh",
+  "slides.loading": "Loading slides…",
+  // {path} is rendered as <code> by the component (the token is split out, never interpolated into HTML).
+  "slides.empty": "No slides found. Place .svs files in {path} and restart the backend.",
+  "metadata.title": "Metadata",
+  "metadata.loading": "Loading metadata…",
+  "metadata.select": "Select a slide to inspect.",
+  "metadata.slide": "Slide",
+  "metadata.width": "Width",
+  "metadata.height": "Height",
+  "metadata.native_levels": "Native levels",
+  "metadata.mpp_x": "MPP X",
+  "metadata.mpp_y": "MPP Y",
+  "metadata.objective_power": "Objective power",
+  "metadata.vendor": "Vendor",
+  "metadata.file_size": "File size",
+  "metadata.px": "{value} px",
+  "metadata.pyramid": "Pyramid levels ({count})",
+  "metadata.col_level": "L",
+  "metadata.col_dimensions": "Dimensions",
+  "metadata.col_downsample": "Downsample",
+
   // Viewer
   "viewer.grid_dense_hint": "zoom in to see all patches",
   "viewer.heatmap_rotated": "Heatmap hidden while the view is rotated",

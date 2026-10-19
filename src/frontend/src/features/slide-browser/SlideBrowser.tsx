@@ -1,3 +1,5 @@
+import { formatNumber, useLang, useT } from "../../i18n";
+import type { Lang } from "../../i18n";
 import { SlideSummary } from "../../services/api";
 
 interface SlideBrowserProps {
@@ -9,6 +11,8 @@ interface SlideBrowserProps {
   onRefresh: () => void;
 }
 
+const PATH_TOKEN = "{path}";
+
 export function SlideBrowser({
   slides,
   loading,
@@ -17,26 +21,30 @@ export function SlideBrowser({
   onSelect,
   onRefresh,
 }: SlideBrowserProps) {
+  const t = useT();
+  const [lang] = useLang();
+  // The empty-state sentence carries the data folder as a {path} token that is rendered as <code> (never as HTML).
+  const [emptyBefore, emptyAfter = ""] = t("slides.empty").split(PATH_TOKEN);
   return (
     <aside className="slide-browser" data-testid="slide-browser">
       <header className="slide-browser__head">
-        <h2>Slides</h2>
+        <h2>{t("slides.title")}</h2>
         <button
           className="icon-btn"
           onClick={onRefresh}
           disabled={loading}
-          title="Refresh slide list"
-          aria-label="Refresh"
+          title={t("slides.refresh_title")}
+          aria-label={t("slides.refresh_aria")}
         >
           ⟳
         </button>
       </header>
 
-      {loading && <p className="muted" data-testid="slides-loading">Loading slides…</p>}
+      {loading && <p className="muted" data-testid="slides-loading">{t("slides.loading")}</p>}
       {error && <p className="error" data-testid="slides-error">{error}</p>}
       {!loading && !error && slides.length === 0 && (
         <p className="muted" data-testid="slides-empty">
-          No slides found. Place .svs files in <code>data/raw/</code> and restart the backend.
+          {emptyBefore}<code>data/raw/</code>{emptyAfter}
         </p>
       )}
       {!loading && !error && slides.length > 0 && (
@@ -53,7 +61,7 @@ export function SlideBrowser({
               >
                 <span className="slide-item__name">{s.display_name}</span>
                 <span className="slide-item__meta">
-                  {formatBytes(s.file_size_bytes)} · {s.status}
+                  {formatBytes(s.file_size_bytes, lang)} · {s.status}
                 </span>
               </button>
             </li>
@@ -64,9 +72,12 @@ export function SlideBrowser({
   );
 }
 
-export function formatBytes(n: number): string {
+/** Human-readable size. EN output is unchanged from before the i18n migration (no thousands separator); VI uses its decimal comma. */
+export function formatBytes(n: number, lang: Lang = "en"): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  const fixed = (value: number, fractionDigits: number) =>
+    formatNumber(value, lang, { fractionDigits, grouping: false });
+  if (n < 1024 * 1024) return `${fixed(n / 1024, 1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${fixed(n / 1024 / 1024, 1)} MB`;
+  return `${fixed(n / 1024 / 1024 / 1024, 2)} GB`;
 }
