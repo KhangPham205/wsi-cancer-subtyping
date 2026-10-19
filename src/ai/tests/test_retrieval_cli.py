@@ -411,18 +411,22 @@ def test_lease_busy_exit_4(cli_env, monkeypatch: pytest.MonkeyPatch,
 
 def test_result_confidence_via_model_confidence(cli_env, tmp_path: Path,
                                                 capsys: pytest.CaptureFixture) -> None:
+    # The calibrated map differs from the raw one, so the recorded value proves the
+    # confidence came from Phase 7's model_confidence (R-30), not class_probabilities.
     result = {
         "task_id": "tcga_nsclc_luad_lusc", "predicted_class": "LUAD",
         "class_probabilities": {"LUAD": 0.9, "LUSC": 0.1},
+        "calibrated_class_probabilities": {"LUAD": 0.62, "LUSC": 0.38},
         "model_provenance": "synthetic",
     }
     path = tmp_path / "result.json"
     path.write_text(json.dumps(result), encoding="utf-8")
     code, payload = _run(["search", "--label", "LUAD", "--intent", "summary", "--result", str(path)], capsys)
-    assert code == 2
-    if payload["error"]["reason"] == "model_confidence_unavailable":
-        pytest.skip("model_confidence_unavailable until Phase 7 lands model_confidence")
-    assert payload["status"] == "ok"
+    assert code == 0, payload
+    confidence = payload["input"]["confidence"]
+    assert confidence["value"] == 0.62
+    assert confidence["calibrated"] is True
+    assert confidence["band"] in {"low", "high"}
 
 
 def test_formulate_without_vectors(cli_env, capsys: pytest.CaptureFixture) -> None:
