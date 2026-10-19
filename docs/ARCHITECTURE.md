@@ -8,7 +8,8 @@
 > flow and the `attention.h5` 1.1 / `result.json` 1.1.0 artifacts on 2026-10-18 (sections "Phase 9 multi-part
 > prediction" and "Phase 9 inference artifacts"), and the dual-path model, the ablation CLIs and their on-disk layout on
 > 2026-10-18 (section "Phase 9: the dual-path model and the ablation"). Rationale: `docs/DECISIONS.md`
-> (ADR-40 to ADR-42).
+> (ADR-40 to ADR-42). The Phase 10 explainability routes, the Screening tab, the safety texts and the typed i18n were added
+> on 2026-10-19 (section "Phase 10: explainability and the Screening tab"; ADR-43 to ADR-45).
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -19,6 +20,9 @@ Browser (React + OpenSeadragon 4.1)
   │  Phase 2  POST /api/slides/{id}/tissue-mask | patches/preview | patches/extract
   │  Phase 3  GET  /api/encoders, /api/models, /api/slides/{id}/analysis-status ...
   │           POST /api/slides/{id}/features/extract | predict  (202 + job)
+  │  Phase 10 GET  /api/inference/{id}/attention/summary | heatmap.png | attention/cells | overview.jpg
+  │                    | patches/{i}/image | screening,  /api/models/{id}/card,
+  │                    /api/assistant/safety-texts,  /api/about/data
   │  (same-origin via Vite proxy /api → :8000)
   ▼
 FastAPI process (never imports PyTorch)
@@ -27,7 +31,8 @@ FastAPI process (never imports PyTorch)
   ├─ TileService       DeepZoomGenerator → JPEG on demand
   ├─ TissueService     tissue masks (in-memory cache) + overlay PNG
   ├─ PatchService      patch grids, patch preview, manifest persistence
-  ├─ AnalysisService   Phase 3 validation, cache/result lookup, job submission
+  ├─ AnalysisService   Phase 3 validation, cache/result lookup, job submission; Phase 10: require_fresh_inference
+  ├─ ExplainabilityService / ScreeningService   Phase 10: torch-free heatmap, thumbnails, screening payload, model-card view
   └─ JobService        dispatcher thread → worker processes (max 1 by default)
           │  SQLite job store (data/jobs/jobs.sqlite3): queued/running/completed/failed
           ▼
@@ -56,7 +61,12 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | PatchService | `services/patch_service.py` | Grid preview, patch preview, manifest persistence via `wsi_ai` |
 | AnalysisService | `services/analysis_service.py` | Manifest readiness, encoder availability, feature/inference IDs, job submission, status aggregation; model-card summary for `/models` behind an mtime-keyed cache (Phase 7) |
 | JobService | `services/job_service.py` | Worker process lifecycle, bounded concurrency, crash/restart recovery |
+| ExplainabilityService | `services/explainability_service.py` | Phase 10: attention summary, 1 px/cell heatmap PNG, per-cell JSON (route-level gzip), overview JPEG and patch thumbnails; every public method takes the `FreshInference` the route obtained first; renders are cached as immutable `bytes` |
+| ScreeningService | `services/screening_service.py` | Phase 10: the `screening/1` payload (confidence decided by `model_confidence()` alone, scope text from the safety texts), the tolerant `model-card-view/1` projection of the registered card, `about-data/1`; shares the startup safety-texts object |
+| Render caches | `services/render_cache.py` | Phase 10: lock-guarded `ByteLRU` (byte budget `WSI_EXPLAIN_CACHE_BYTES`, default 64 MiB; a value larger than the budget is refused, not stored) and `ObjectLRU` for parsed attention and manifests |
 | Routes | `api/routes/{slides,tiles,tissue,patches,analysis}.py` | HTTP endpoints |
+| Routes (Phase 10) | `api/routes/{explainability,screening,assistant}.py` | Attention, heatmap, cells, overview and patch image; screening, model card and About data; safety texts |
+| Schemas (Phase 10) | `schemas/explainability.py`, `schemas/assistant.py` | `attention-summary/1`, `attention-cells/1`, `screening/1`, `model-card-view/1`, `about-data/1`, `safety-texts/0`; every model is `extra="forbid"` and carries ids and level-0 coordinates only, never a path |
 | Errors | `errors.py` | `WsiError` hierarchy → `{error: {code, detail}}` |
 | App | `main.py` | Factory, lifespan (starts/stops dispatcher), CORS, routers |
 
@@ -109,6 +119,11 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `runtime/gpu_lease.py` | no | `GpuLease`, Ollama unload, pre-init headroom, `status`/`unload` CLI (ADR-34) |
 | `runtime/gpu_session.py` | CLI | `gpu_session` order (lease, unload, headroom), shared lease flags, exit code 5 |
 | `runtime/memory.py` | no (`/proc` only) | `ProcessTreeMemorySampler`: process-tree RSS/PSS peak, `MemAvailable` minimum, swap delta, optional GPU probe; the only process-tree memory source (Phase 8) |
+| `visualization/{heatmap,colormaps}.py` | no | Phase 10: grid from the manifest, viridis and PuOr look-up tables, rank and linear normalisation, 1 px/cell RGBA PNG, concentration statistics, top and bottom k, nine-stop legend, overview composite; stdlib, numpy, Pillow and cv2 only (ADR-43) |
+| `generation/safety_texts.py` | no | Phase 10: the backend-owned safety texts v0 loader (12 keys, EN source, VI drafts flagged UNVERIFIED, forbidden-term and NFC rules, content sha256); texts only, no LLM call (ADR-44) |
+| `evaluation/attention_checks.py` | no | Phase 10: attention sanity-check numerics (Spearman, randomisation cascade, deletion against random with a patient-cluster bootstrap, fold stability); split-agnostic by signature, no lock import (ADR-45) |
+| `inference/attention_probes.py` | yes | Phase 10: the torch probes behind those numerics (cascade randomisation, attention, deletion); used by workers and experiments only, never by the API process |
+| `inference/synthetic_fixture.py` | no | Phase 10: seeded synthetic inference writer (every mode) and the identifier-free model-card fixture the seeder and the tests share |
 | `workers/job_store.py` | no | SQLite job state machine |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
 
@@ -122,6 +137,10 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
 | AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states; Phase 7: calibrated model confidence, scope line, model-card line |
 | SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide list, metadata, status |
+| Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Processing, AI Analysis, Screening), persisted and allowlisted active tab, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
+| i18n | `i18n/` | Phase 10: in-house typed catalogue (`en.ts` defines `MessageKey`, `vi.ts` must match), `I18nProvider` (allowlisted `wsi.lang`, runtime `<html lang>`), `format.ts` (`formatPercent`, `formatNumber`), `safetyTexts.ts` (`useSafetyTexts`), `review.ts` (`VI_REVIEW`, hard-coded UNVERIFIED), `LanguageToggle`, `LanguageReviewNotice` |
+| Screening | `features/screening/` | Phase 10: `ScreeningTab` composition (non-diagnostic banner, synthetic banner, `ScreeningOutput`, `OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`, collapsed `ModelCard`, `AboutData`, `assistantSlot`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference) |
+| Heatmap layer | `features/wsi-viewer/heatmapLayer.ts` | Phase 10: pure geometry (viewport to cell rectangle, O(1) hover, culling, focus expansion); `WSIViewer` draws the server-rendered PNG as one sub-rectangle `drawImage` and redraws on every `update-viewport` (ADR-43) |
 
 ## Data flows
 
@@ -437,6 +456,90 @@ The frozen set is the Phase 16 input and every member is a registered checkpoint
 when not 0). A model-card summary reaches the API as before, so a registered ablation member appears in `GET /api/models` with
 `deployed` true only for the pre-registered variant.
 
+## Phase 10: explainability and the Screening tab
+
+Phase 10 adds the read-only output side of an inference: an attention heatmap, a top-k patch gallery, a screening payload
+(model-predicted subtype, class list, scope statement, model confidence, model card) and the EN/VI chrome around them. It adds
+no job type, no model and no `INFERENCE_PIPELINE_VERSION` change; everything is computed from the stored `result.json`,
+`attention.h5` and the Phase 2 manifest. Decisions: ADR-43 (heatmap rendering), ADR-44 (safety texts and i18n) and ADR-45
+(the attention sanity-check protocol and the wording rule). The attention is a model-internal weight: every heatmap surface
+says "association, not localisation", and nothing here states that a region is a tumour.
+
+### Routes
+
+All under `/api`, all `GET`, all torch-free. Errors use the shared `{error: {code, detail}}` body.
+
+| Route | Query parameters | ETag, Cache-Control | Notes |
+|-------|------------------|---------------------|-------|
+| `/inference/{inference_id}/attention/summary` | `k` 1 to 32 (default 8), `bottom` 0 to 16 (default 4) | `hm1-`, `private, no-cache` | `attention-summary/1`: grid, concentration statistics, top and bottom patches (rank, level-0 rectangle, attention, `rank_pct`), per-class contribution tops when the result has `class_contribution`, the nine-stop legends |
+| `/inference/{inference_id}/heatmap.png` | `layer` (`attention` or `contribution:<class>`), `norm` (`rank` or `linear`, attention layer only), `top_pct` (100, 50, 20 or 10) | `hm1-`, `private, max-age=3600` | 1 px per grid cell RGBA PNG; a contribution layer always uses the symmetric linear scale |
+| `/inference/{inference_id}/attention/cells` | `layer` as above | `hm1-`, `private, no-cache`, `Vary: Accept-Encoding` | `attention-cells/1` per-cell values for hover; gzipped inside the route when the client accepts it (no global gzip middleware); the gzip body is cached |
+| `/inference/{inference_id}/overview.jpg` | `variant` (`original` or `heatmap`), `max_size` 256 to 2048 (default 1024), and for `heatmap` the `layer`, `norm` and `top_pct` above | `hm1-`, `private, max-age=3600` | thumbnail of the slide; a synthetic inference carries a server-side watermark; the `original` variant ignores the heatmap parameters |
+| `/inference/{inference_id}/patches/{patch_index}/image` | `size` 128 or 256 | `hm1-`, `private, max-age=3600` | JPEG q85 thumbnail read from the persisted manifest (it works on a freshly started API); `patch_index` is bounded by the manifest before any 304 |
+| `/inference/{inference_id}/screening` | `lang` `en` or `vi` | `sc1-`, `private, no-cache` | `screening/1`: prediction (class names and display names, confidence per class, `confidence_kind` `calibrated` or `uncalibrated` decided by `model_confidence()` only, `band` null without card thresholds), `scope_text` and its `scope_source` from the safety texts, a card summary block and a heatmap availability block that degrade instead of failing the response |
+| `/models/{model_id}/card` | none | `mc1-`, `private, no-cache` | `model-card-view/1`: tolerant projection of the registered `model_card.json` (12-character weights prefix, digests scrubbed, validated against the checkpoint contract); the raw card is never served |
+| `/assistant/safety-texts` | `lang` `en` or `vi` | `st1-`, `private, no-cache` | `safety-texts/0`: the 12 backend-owned texts, `unverified_keys` and the review record (VI is UNVERIFIED); one object loaded at startup. Phase 14 extends this module and keeps `lang`, `texts` and `unverified_keys` |
+| `/about/data` | none | no ETag, `private, no-cache` | `about-data/1`: the acknowledgement and citation constants of `wsi_ai.datasets.tcga_nsclc`, served verbatim (never copied into the frontend or a doc) |
+
+ETag families: `hm1-` is a sha256 prefix over the inference id, the route, the sorted parameters and `HEATMAP_RENDERER_VERSION`;
+`sc1-` over the inference id, language, the card bytes read (or `none`), the texts sha256 and the schema; `mc1-` over the model id and
+the card bytes read; `st1-` over the texts sha256 and the language. `If-None-Match` is an exact string compare (as in `tiles.py`).
+
+Status and error codes, shared by the five inference routes and the screening route:
+
+| Status | Code | When |
+|--------|------|------|
+| 404 | `inference_not_found` | malformed id, unknown inference, or a stored `extraction_id` that fails its pattern |
+| 404 | `model_unavailable` | a synthetic-fixture inference or model while `WSI_ALLOW_SYNTHETIC_MODELS` is off (answered before any staleness answer, so its existence is not revealed); also the card route for an unknown or hidden model |
+| 404 | `patch_not_found` | `patch_index` outside the manifest |
+| 404 | `model_card_not_found` | the model has no `model_card.json` |
+| 409 | `stale_inference` | the slide file changed after the inference was computed |
+| 409 | `heatmap_unavailable` | the heatmap cannot be built; `detail` is the reason: `attention_missing`, `attention_invalid`, `manifest_missing`, `manifest_mismatch`, `grid_misaligned` or `no_class_contribution` (a contribution layer on a pipeline-1.0.0 result) |
+| 409 | `model_card_invalid` | the card fails validation against the contract |
+| 422 | `invalid_heatmap_params` | a `contribution:<class>` layer whose class is not one of the result's classes, or an unknown layer |
+| 422 | (FastAPI default body) | `k`, `bottom`, `top_pct`, `size`, `max_size`, `norm`, `variant` or `lang` outside the allowed values |
+
+### Data flow
+
+```
+GET /api/inference/{id}/<route>?...
+ → AnalysisService.require_fresh_inference(id)      FIRST statement of every handler, before any parameter handling,
+     id pattern → locate (memo, job store, directory scan) → hide synthetic → resolve slide     cache lookup or If-None-Match compare
+     → slide file version == result.slide_version (else 409 stale_inference) → extraction id pattern
+ → ExplainabilityService / ScreeningService: validate layer and parameters → compute the ETag
+     → If-None-Match equals it? 304 (only ever for an inference that is fresh right now)
+     → ByteLRU hit? bytes : build (attention.h5 via the single reader, manifest, grid_from_manifest, check_alignment) → cache → 200
+```
+
+- **Torch-free API.** Rendering uses `wsi_ai.visualization` (numpy, Pillow, cv2) and the single `attention.h5` reader; the import
+  guard `test_api_process_does_not_import_torch` GETs every route above on a seeded synthetic inference and also asserts that
+  `transformers` is absent. Attention probes (`inference/attention_probes.py`) are torch code for workers and experiments only.
+- **Render caches.** Immutable `bytes` are keyed by `(inference_id, kind, validated parameters, renderer version)` and sized by
+  `WSI_EXPLAIN_CACHE_BYTES`. Keys are built only from parameters that already passed validation, so a caller cannot grow a cache
+  with arbitrary keys. The cells route caches the raw and the gzip body as two entries.
+- **Slide handle sharing.** Overview and patch reads take the slide's per-slide lock like tile reads, so they can queue behind
+  tiles; `experiments/benchmarks/heatmap_overhead.py` is the gate that measures whether heatmap traffic slows tile serving.
+- **Why images may use `max-age=3600`.** The UI always revalidates the `no-cache` screening and summary JSON first, and a 409
+  `stale_inference` there hides the heatmap before any image URL is requested; `attention.h5` and `result.json` are immutable
+  per `inference_id` (ADR-43).
+
+### Frontend
+
+- **Tabs.** The right column has three tabs, Processing (processing and metadata), AI Analysis and Screening. `AnalysisPanel`
+  lifts its selection through a deduplicated `onSelectionChange` and keeps the only polling loop; the Screening tab reads that
+  selection and never polls on its own.
+- **State matrix.** `deriveScreeningState` maps the selection and the requests onto exactly one row: `texts_unavailable`,
+  `no_slide`, `loading`, `load_error`, `stale`, `no_patch_data`, `no_model`, `inference_running`, `no_inference`,
+  `screening_error`, `ready`. A predicted subtype, a confidence or a heatmap exists only in `ready`. The non-diagnostic banner
+  is rendered in every row (a loading or unavailable fallback text keeps it present).
+- **Heatmap layer.** The viewer draws the PNG as one smoothing-free sub-rectangle `drawImage` into the overlay canvas, keeps its
+  DOM overlays (top-k outlines) keyed, culls the patch grid honestly, and redraws on every `update-viewport` with the current
+  props and `current = true` conversions. The heatmap prop reaches the viewer only when every safety precondition holds
+  (enabled, image decoded, state `ready`, summary present, a non-empty `heatmap_caption` text), and the HUD caption stays on
+  screen with it, also when another tab is shown.
+- **i18n.** `en.ts` is the typed source catalogue, `vi.ts` must have the same keys, every backend text comes from
+  `/assistant/safety-texts`, and every probability goes through `formatPercent` (rules in `docs/DEV_GUIDE.md`).
+
 ## API contracts
 
 All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
@@ -456,6 +559,9 @@ All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
 | POST | `/slides/{id}/features/extract` | 200 cached · 202 queued/running. Phase 8: body takes `encoder_ids` (1 to 4, unique ids), mutually exclusive with `encoder_id` (both set: 422); unknown id 422 `unknown_encoder`; unavailable (weights missing or licence not accepted) 409 `encoder_unavailable`; one job for the missing parts under a composite dedup key |
 | POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model`. Phase 9: a multi-encoder (dual-path) model is accepted and submits one `inference` job; the Phase 8 refusal is gone. A missing branch weight is 409 `encoder_unavailable` and a checksum or fingerprint mismatch 422 `incompatible_model`, both naming `part k (role)` and creating no job |
 | GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result; Phase 9: the result carries the nine optional 1.1.0 fields, the status response carries `feature_ids`, and a stored 1.0.0 result still validates |
+| GET | `/inference/{inference_id}/attention/summary`, `/heatmap.png`, `/attention/cells`, `/overview.jpg`, `/patches/{patch_index}/image` | Phase 10 explainability; each call checks freshness first (409 `stale_inference`, 409 `heatmap_unavailable`, 422 `invalid_heatmap_params`); `hm1-` ETags; images `private, max-age=3600`, JSON `private, no-cache`; parameters and codes in "Phase 10: explainability and the Screening tab" |
+| GET | `/inference/{inference_id}/screening`, `/models/{model_id}/card`, `/about/data` | Phase 10 screening payload (`sc1-`), model-card view (`mc1-`; 404 `model_card_not_found`, 409 `model_card_invalid`, 404 `model_unavailable`) and About data (no ETag) |
+| GET | `/assistant/safety-texts` | Phase 10 backend-owned safety texts v0, `lang` `en` or `vi`, `st1-` ETag, VI flagged UNVERIFIED |
 
 ## On-disk artifacts (outside `src/`)
 
@@ -477,6 +583,7 @@ experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/   Phase 9 ablation run 
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
 experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo-relative paths only)
 experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access
+experiments/runs/<YYYYMMDD-HHMM>_attention_checks_<sha8>/{run_manifest.json, attention_checks.json}   Phase 10 attention sanity-check run (`attention-checks/1`, development split only; git-ignored)
 experiments/runs/<run>/{pilot_g.json, cv/, calibration/, bias/, REPORT.md}   Phase 7 pilot-G and CV runs (see "Phase 7: baseline MIL on real data")
 data/models/checkpoints/<model_id>/model_card.json        Phase 7 model card next to the unchanged checkpoint.json
 data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json (+ .sha256)   Phase 8 cohort-features/1.0 coverage registry (git-ignored, registry privacy profile)
@@ -602,3 +709,5 @@ Phase 5 state notes:
 | Patch manifests | Disk; content fingerprint |
 | Feature caches | Disk; `feature_id` = slide version + manifest fingerprint + encoder weights + preprocessing + algorithm |
 | Inference results | Disk; `inference_id` = feature_id + model weights |
+| Heatmap, cells, overview, patch thumbnails (Phase 10) | In-memory `ByteLRU` (`WSI_EXPLAIN_CACHE_BYTES`, default 64 MiB), keyed by inference id, kind, validated parameters and renderer version; HTTP `hm1-` ETag, images `private, max-age=3600`, JSON `private, no-cache` |
+| Screening, model card, safety texts (Phase 10) | No server cache beyond the startup-loaded texts object; HTTP `sc1-`, `mc1-` and `st1-` ETags with `private, no-cache`, so the browser revalidates every load |

@@ -1,6 +1,6 @@
 # Developer Guide
 
-> Verified commands as of 2026-09-23 (Phase 5 sections added 2026-10-12). Run from the repository root unless noted.
+> Verified commands as of 2026-09-23 (Phase 5 sections added 2026-10-12, Phase 10 sections and measured test counts 2026-10-19). Run from the repository root unless noted.
 
 ## Prerequisites
 
@@ -130,6 +130,8 @@ training/checkpoint required."
 | `WSI_AI_MAX_CONCURRENT_JOBS` | `1` | Concurrent worker processes |
 | `WSI_AI_WORKER_ENABLED` | `true` | Start the dispatcher with the app |
 | `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only |
+| `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
+| `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
@@ -238,14 +240,19 @@ Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 577 passed, 1 skipped (a non-Linux-only /proc test skips on Linux)
-cd src/backend && .venv/bin/python -m pytest                  # 153 passed (incl. real-SVS tests and repo-hygiene)
-cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # 8 passed, 0 skipped
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 237 passed, 1 skipped (the gpu_lease_live.json privacy check waits for wsi_ai.privacy, 06-01)
-cd src/frontend && npx vitest run                             # 16 passed
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 1799 passed, 1 skipped (1800 collected; the skip is the non-Linux-only /proc test, test_filelock.py:133)
+cd src/backend && .venv/bin/python -m pytest                  # 316 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene)
+cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 648 passed
+cd src/frontend && npx vitest run                             # 328 passed (20 files)
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 1 passed (uses dist/: build first)
+cd src/frontend && npx playwright test                        # 19 passed (2 clean + 17 seeded; uses dist/: build first; ports 8000, 8001, 4173, 4174 free)
 ```
+
+Counts measured on 2026-10-19 at plan 10-32 (they are a snapshot; re-measure rather than copy them). Run the `src/ai` suite
+alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
+`tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
+parallel load; if one fails, re-run it alone before treating it as a regression.
 
 - Real-SVS tests run when `data/raw/*.svs` exists; Phase 3 real tests also need
   the encoder weights and a saved Phase 2 manifest (created by
@@ -253,6 +260,135 @@ cd src/frontend && npx playwright test                        # 1 passed (uses d
 - Tests that need encoder weights or CUDA skip with an explicit reason otherwise.
 - All synthetic fixtures (tiny CNN, random-init checkpoints, synthetic feature
   caches) verify software behavior only — never classification performance.
+
+## Phase 10: explainability, the Screening tab and the browser harness
+
+Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 10: explainability and the Screening tab"); decisions are
+ADR-43 (heatmap rendering), ADR-44 (safety texts and i18n) and ADR-45 (attention sanity checks and wording). Everything on
+this page is development tooling: the synthetic fixtures verify software behaviour only, never classification performance.
+
+### Settings
+
+- `WSI_EXPLAIN_CACHE_BYTES` (default `67108864`, 64 MiB): byte budget of the in-memory heatmap, cells, overview and thumbnail
+  caches of the API process. A single value larger than the budget is rendered but not stored. It is a backend setting read by
+  `Settings.explain_cache_bytes`. **It is not in `.env.example` yet: add the line `WSI_EXPLAIN_CACHE_BYTES=67108864` by hand**
+  (agents cannot edit that file); the default works without it.
+- `WSI_API_PROXY_TARGET` (default `http://localhost:8000`): the target of the Vite `/api` proxy for `npm run dev` and
+  `vite preview`. It is read by `src/frontend/vite.config.ts` through `loadEnv`, not by the backend, and exists so the browser
+  harness can point a second preview at a second backend. Add `WSI_API_PROXY_TARGET=http://localhost:8000` to `.env.example`
+  by hand if you want it documented there.
+
+### Seeding synthetic data: `seed_e2e_fixture.py`
+
+```bash
+src/backend/.venv/bin/python src/backend/scripts/seed_e2e_fixture.py --root /tmp/wsi-seed          # DIR/raw, processed, models, fixture.json
+src/backend/.venv/bin/python src/backend/scripts/seed_e2e_fixture.py \
+    --data-dir D --processed-dir P --models-dir M --out FIXTURE_JSON                                # the four-flag form (exclusive with --root)
+```
+
+It writes seven synthetic pyramidal TIFFs and their inferences with seed 1337 (so ids and peak patches are identical on every
+run) and a fixture JSON of ids only: `sample` (256 patches, a peak patch and a low patch), `dense` (31,329 overlapping patches,
+its own model id), `stale` (the slide file is newer than the result), `noinfer` (manifest, no inference), `noattn` (no
+`attention.h5`), `nocard` (no model card) and `badcard` (an invalid card). Together they cover every row of the Screening state
+matrix. Re-seeding is idempotent and touches only its own slides. A relative path resolves against the repository root, never
+the working directory. Every model is a synthetic checkpoint, visible only to an API started with
+`WSI_ALLOW_SYNTHETIC_MODELS=1` (it is hidden with 404 `model_unavailable` otherwise). Phase 15 extends this one file; it does
+not fork a second seeder.
+
+### Browser (Playwright) harness: two backends, two projects
+
+`cd src/frontend && npm run build` first (the previews serve `dist/`), then `npx playwright test`. `globalSetup`
+(`tests/browser/global.setup.ts`) starts two isolated FastAPI backends and two `vite preview` servers, every `WSI_*`
+directory of each under its own temporary root, so a developer `.env` or the real `data/` tree can never leak in or be written:
+
+| Project | Backend | Preview (base URL) | Data | Specs |
+|---------|---------|--------------------|------|-------|
+| `clean` | A, port 8000 | 4173 | one plain synthetic slide, no patch data, no model (the honest empty states) | `viewer.spec.ts`, `screening-clean.spec.ts` |
+| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | `screening.spec.ts`; the project also matches `heatmap-perf.spec.ts`, which lands with the frame-time plan (10-30) |
+
+Ports 8000, 8001, 4173 and 4174 must be free (`--strictPort`). `workers` stays 1. Seeded specs read the fixture JSON path from
+`WSI_E2E_FIXTURE_JSON`, with `test-results/e2e-fixture-path.txt` as a fallback. `--project` takes a list, so a per-project run is
+`npx playwright test --project=seeded screening.spec.ts` (and `--project=clean` for the other two). Seeded specs open a slide
+through `openSeeded(page, name, {modelId})` and assert one specific message per state row, using `page.route` fault injection for
+the network-dependent rows.
+
+### i18n rules
+
+- **Typed catalogue.** `src/frontend/src/i18n/en.ts` is the source; its keys are the `MessageKey` type, and `vi.ts` must provide
+  every key. No UI string is an inline literal: a component calls `t(key, vars)`. There is no i18n library (ADR-44).
+- **Byte-identical English on migration.** Moving an existing string into the catalogue must not change one EN character, so the
+  existing tests stay unmodified. The Phase 8 and Phase 9 strings (encoder rows, the deployed-model and `Pipeline {version}`
+  lines, the licence badge, the card qualifiers) were migrated under this rule, and any later string for those panels follows it:
+  an EN key plus a VI draft, never a new inline string.
+- **Vietnamese is UNVERIFIED until reviewed.** The VI texts are executor drafts; `i18n/review.ts` hard-codes `VI_REVIEW` as
+  `UNVERIFIED`, which drives the review notice strip and the inline `UnverifiedMark`. Phase 15 (UI-05) replaces it with a
+  hash-bound record signed off by a medical translator; until then no VI text may be described as reviewed. The server side has
+  the same flag: `unverified_keys('vi')` lists all 12 safety texts.
+- **Wording.** The forbidden-term lists of the backend (`FORBIDDEN_EN_PATTERN`, `FORBIDDEN_VI_TERMS` in
+  `wsi_ai.generation.safety_texts`) are applied by a vitest helper to the whole catalogue; an interpolation variable is never
+  named after a forbidden term (`{step}`, never `{stage}`), and VI says "bước", never "giai đoạn".
+- **Numbers.** Every probability goes through `formatPercent(value, lang)` (EN `34.5%`, VI `34,5%`); `formatNumber` formats the
+  rest (`46,000` against `46.000`). Production code has no `style: "percent"` outside `i18n/format.ts` and no copy of the
+  confidence fixture under `src/frontend`.
+- **Confidence-display contract (XR-11, R-44, D-43).**
+  `src/ai/tests/fixtures/confidence_format_cases.json` (schema `confidence-format-cases/1.0`, owned by 07-03 together with
+  `format_confidence_percent`) is the single shared confidence-format fixture contract; Phases 13, 15 and 17 (C5) consume it for
+  EN/VI parity of confidence strings across the insight, the Screening tab and the PDF. The frontend twin is `formatPercent` in
+  `src/frontend/src/i18n/format.ts`, pinned to that file by `i18n.test.tsx` through a relative import with no copy under
+  `src/frontend`, and a change to the display rule changes the fixture first.
+- **Language state.** The choice is persisted under `wsi.lang` (allowlisted to `en` and `vi`, also at runtime) and `<html lang>`
+  follows it. Safety texts are fetched from `/api/assistant/safety-texts?lang=` and shown verbatim; the acknowledgement and
+  citation of the About-data section are fetched from `/api/about/data` and are never typed into the frontend or a doc.
+
+### The heatmap-caption rule
+
+Every surface that draws or shows an attention heatmap carries the caption "association, not localisation", taken from the
+backend safety texts (`heatmap_caption`, `heatmap_note`, `gallery_note`, `contribution_note`), never typed in a component:
+
+- the viewer HUD (pinned while the heatmap is drawn, also when another tab is shown), `HeatmapControls`, the heatmap image of
+  `OverviewThumbs`, `TopPatchGallery` and the contribution tabs each render their caption, and the component tests assert it;
+- the viewer receives a heatmap only when the caption text is non-empty, so a failed texts request removes the heatmap rather
+  than showing it unlabelled;
+- a new heatmap surface (the Phase 14 insight, the Phase 15 PDF figure) must carry the same caption and add the same test. A
+  heatmap is never described as a tumour region, and no confidence band is shown without thresholds in the model card (ADR-45).
+
+### Attention sanity checks (dev-only CLI)
+
+```bash
+src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registry id> \
+    --inference-id inf_<16 hex> [--inference-id ...] [--checks randomization,deletion,stability] \
+    [--fold-checkpoint DIR ...] [--label-csv PATH] [--device cpu|cuda] [--gpu-lease on|off] [--allow-synthetic]
+```
+
+- **Development split only.** `--split` accepts only `dev` (the label CSV puts the patient in `train` or `val`). `--split test` is
+  refused with exit 4 before any file is opened, and a slide whose patient is test, blank or missing in the label CSV exits 4
+  before any bag is loaded. There is no unlock option and no grant machinery. Held-out attention is produced only through the
+  `wsi_ai.evaluation.attention_checks` library under Phase 16's own frozen evaluation subject (R-49), never by this CLI.
+- **Exit codes** (the shared table above): 0 ok, 2 usage or configuration, 3 integrity (an inference, model or feature
+  disagreement, an existing run directory, an identifier in the output), 4 test access refused, 5 `gpu_busy`, 6 missing,
+  incompatible or misaligned features.
+- **Run directory.** `experiments/runs/<YYYYMMDD-HHMM>_attention_checks_<sha8>/` holds `run_manifest.json` and, written last and
+  atomically after a privacy scan, `attention_checks.json` (`attention-checks/1`). A run directory is never overwritten, so an
+  interrupted run leaves no result claim. Rows carry only `patient_key` and `inference_id`; the seed is 1337 and CPU results are
+  deterministic. Randomisation checks the model, deletion compares top-attention against random deletion in the predicted
+  class's raw probability, and stability compares fold checkpoints. Every number is an association; attention is not an
+  explanation, and the output says so.
+- A synthetic run is labelled `SYNTHETIC-TESTED`. `build_synthetic_world` in `experiments/tests/test_attention_checks_cli.py` is the
+  reusable synthetic setup.
+
+### Real-data checks and the tile-latency gate
+
+- `src/backend/tests/test_phase10_real_heatmap.py` runs only in the main checkout (the real `data/` is git-ignored and absent from
+  a worktree). It reads the registered model and a completed inference of a development-split slide read-only and skips with a
+  named reason when a prerequisite is missing. It verifies alignment and plumbing, not model quality (the slide may be in the
+  refit training set). No script or app check predicts on a test-institution slide before Phase 16 (the dev-slide rule above).
+- `experiments/benchmarks/heatmap_overhead.py --manifest data/processed/<slide_id>/<extraction_id>` measures whether heatmap
+  traffic slows Deep Zoom tile serving: tile p95 under heatmap traffic must be at most 1.10 times the same-run idle p95, and the
+  idle p95 is compared with the Phase 3 value of 11.4 ms (comparable within 20 %, otherwise the run is repeated up to
+  `--max-runs` and the report may only say that the ratio was met and the absolute comparison is not comparable). Run it alone on a quiet
+  machine. The output keeps role labels and aggregates only and is refused if the privacy scan finds an identifier.
+- `src/backend/tests/test_analysis_api.py::test_api_process_does_not_import_torch` is the torch-free guard for every route; a new
+  route extends it instead of adding a second guard.
 
 ## Data policy
 
