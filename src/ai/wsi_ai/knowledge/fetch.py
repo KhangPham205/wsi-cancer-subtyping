@@ -75,6 +75,8 @@ HTTP_BACKOFF_S = (1.0, 2.0, 4.0)
 GLOSSARY_BASE = "https://webapis.cancer.gov/glossary/v1"
 GLOSSARY_BACKOFF_S = (1.0, 2.0, 4.0, 8.0, 16.0)
 EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+#: Europe PMC REST search consulted by ``check`` for retractions/corrections (D-20).
+EUROPE_PMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 TOOL_VERSION = "fetch-1.0.0"
 
 #: Schema marker of the staged NCI glossary bundle.
@@ -154,6 +156,28 @@ class _Fetched(NamedTuple):
     headers: httpx.Headers
     url: str
     body: bytes
+
+
+class _EfetchRefetch(NamedTuple):
+    """One accepted efetch response without staging: body, record URLs and licence set."""
+
+    body: bytes
+    recorded_url: str
+    final_url: str
+    status: int
+    headers: httpx.Headers
+    file_name: str
+    licence_urls: list[str]
+
+
+class _GlossaryRefetch(NamedTuple):
+    """One rebuilt glossary bundle without staging: bundle, record URLs and status."""
+
+    bundle: bytes
+    search_url: str
+    final_url: str
+    status: int
+    headers: httpx.Headers
 
 
 def _nearest_existing_dir(target: Path) -> Path:
@@ -469,14 +493,12 @@ class Fetcher:
 
     # -- efetch
 
-    def fetch_efetch(self, entry: SourceEntry) -> StagedFetch:
-        """Fetch one ``efetch`` entry (a PMC JATS article) into staging.
+    def refetch_efetch(self, entry: SourceEntry) -> _EfetchRefetch:
+        """Re-fetch one ``efetch`` entry without staging (shared by fetch and check).
 
         The request carries the NCBI ``tool``/``email``/``api_key`` only as
-        parameters; the recorded URL is the bare ``db=pmc&id=<digits>&retmode=xml``
-        form, so the operator's credentials never reach ``fetch.json``.  The
-        response is accepted only as genuine JATS for the requested PMCID with a
-        ``<body>`` and at least one licence URL.
+        parameters; the response is accepted only as genuine JATS for the
+        requested PMCID with a ``<body>`` and at least one licence URL.
         """
         identifiers = entry.identifiers
         pmcid = identifiers.pmcid if identifiers is not None else None
@@ -497,18 +519,35 @@ class Fetcher:
             raise FetchError("response is not the requested article", reason="not_jats")
         if article.find("body") is None:
             raise FetchError("response has no article body", reason="not_jats")
-        if not _jats.jats_licence_urls(article):
+        licence_urls = _jats.jats_licence_urls(article)
+        if not licence_urls:
             raise FetchError("response carries no licence", reason="licence_missing")
-        recorded = f"{EFETCH_URL}?db=pmc&id={digits}&retmode=xml"
-        return self.stage(
-            entry,
-            "efetch",
-            fetched.body,
-            url=recorded,
+        return _EfetchRefetch(
+            body=fetched.body,
+            recorded_url=f"{EFETCH_URL}?db=pmc&id={digits}&retmode=xml",
             final_url=fetched.url,
             status=fetched.status,
             headers=fetched.headers,
             file_name=f"PMC{digits}.xml",
+            licence_urls=licence_urls,
+        )
+
+    def fetch_efetch(self, entry: SourceEntry) -> StagedFetch:
+        """Fetch one ``efetch`` entry (a PMC JATS article) into staging.
+
+        The recorded URL is the bare ``db=pmc&id=<digits>&retmode=xml`` form, so
+        the operator's credentials never reach ``fetch.json``.
+        """
+        refetched = self.refetch_efetch(entry)
+        return self.stage(
+            entry,
+            "efetch",
+            refetched.body,
+            url=refetched.recorded_url,
+            final_url=refetched.final_url,
+            status=refetched.status,
+            headers=refetched.headers,
+            file_name=refetched.file_name,
         )
 
     # -- glossary api
@@ -521,8 +560,8 @@ class Fetcher:
                 f"glossary {what} is not JSON", reason="http_status"
             ) from None
 
-    def fetch_glossary(self, entry: SourceEntry) -> StagedFetch:
-        """Fetch one ``api`` entry (NCI glossary terms) as a canonical bundle.
+    def refetch_glossary(self, entry: SourceEntry) -> _GlossaryRefetch:
+        """Rebuild one ``api`` entry's canonical bundle without staging.
 
         Each ``api.terms`` item is searched with ``matchType=Begins``, picked by
         exact name and fetched by id; the bundle keeps ``definition.text`` only
@@ -586,14 +625,25 @@ class Fetcher:
             "terms": terms,
         }
         assert search_url is not None  # api.terms is non-empty, so the loop ran
-        return self.stage(
-            entry,
-            "api",
-            canonical_json_line(bundle),
-            url=search_url,
+        return _GlossaryRefetch(
+            bundle=canonical_json_line(bundle),
+            search_url=search_url,
             final_url=final_url,
             status=status,
             headers=headers,
+        )
+
+    def fetch_glossary(self, entry: SourceEntry) -> StagedFetch:
+        """Fetch one ``api`` entry (NCI glossary terms) as a canonical bundle."""
+        refetched = self.refetch_glossary(entry)
+        return self.stage(
+            entry,
+            "api",
+            refetched.bundle,
+            url=refetched.search_url,
+            final_url=refetched.final_url,
+            status=refetched.status,
+            headers=refetched.headers,
             file_name="terms.json",
         )
 
@@ -652,6 +702,31 @@ def fetch_all_auto(
 CHECK_STATES = ("unchanged", "changed", "retracted", "correction_notice", "overdue", "unreachable")
 
 
+def classify_epmc(result: dict) -> str:
+    """The D-20 publication state of one Europe PMC ``result`` (RESEARCH Code Example 4).
+
+    Case-insensitive: a ``Retracted Publication`` pubType or a ``Retraction in``
+    comment is ``"retracted"``; an ``Erratum in`` / ``Correction in`` /
+    ``Expression of concern in`` comment is ``"correction_notice"``; anything
+    else — including missing lists — is ``"unchanged"``.
+    """
+    raw_types = (result.get("pubTypeList") or {}).get("pubType") or []
+    if isinstance(raw_types, str):
+        raw_types = [raw_types]
+    pub_types = {str(item).casefold() for item in raw_types if isinstance(item, str)}
+    raw_cc = (result.get("commentCorrectionList") or {}).get("commentCorrection") or []
+    if isinstance(raw_cc, dict):
+        raw_cc = [raw_cc]
+    cc_types = {
+        str(item.get("type", "")).casefold() for item in raw_cc if isinstance(item, dict)
+    }
+    if "retracted publication" in pub_types or "retraction in" in cc_types:
+        return "retracted"
+    if cc_types & {"erratum in", "correction in", "expression of concern in"}:
+        return "correction_notice"
+    return "unchanged"
+
+
 class CheckResult(NamedTuple):
     """One row of :func:`check_source`: the state, a machine detail and a staging.
 
@@ -664,6 +739,164 @@ class CheckResult(NamedTuple):
     state: str
     detail: str
     staged: StagedFetch | None
+
+
+def _query_epmc_state(fetcher: Fetcher, entry: SourceEntry) -> str | None:
+    """The Europe PMC publication state for an efetch *entry*, or ``None`` when unknown.
+
+    Queried only for efetch sources with a pmcid
+    (``search?query=PMCID:<id>&resultType=core&format=json``); the EBI host joins
+    the redirect-host allowlist for this request only.  Any failure (transport,
+    redirect, unexpected shape) degrades to ``None`` — the sha/licence compare
+    still reports, so a down Europe PMC never hides an upstream change.
+    """
+    identifiers = entry.identifiers
+    pmcid = identifiers.pmcid if identifiers is not None else None
+    if pmcid is None or _PMCID_RE.fullmatch(pmcid) is None:
+        return None
+    params = {"query": f"PMCID:{pmcid.upper()}", "resultType": "core", "format": "json"}
+    try:
+        fetched = fetcher._get("efetch", EUROPE_PMC_SEARCH, params=params)
+    except FetchError:
+        logger.warning("check: Europe PMC lookup failed; continuing without it")
+        return None
+    allowed = (urlsplit(EUROPE_PMC_SEARCH).hostname or "").casefold()
+    if Fetcher._final_host(fetched.url) != allowed:
+        logger.warning("check: Europe PMC left its host; continuing without it")
+        return None
+    try:
+        payload = json.loads(fetched.body.decode("utf-8"))
+        results = (payload.get("resultList") or {}).get("result") or []
+        if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+            return None
+        state = classify_epmc(results[0])
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return None
+    return state if state != "unchanged" else None
+
+
+def _pinned_raw_bytes(fetcher: Fetcher, source_id: str, pin: Pin) -> bytes | None:
+    """The pinned raw bytes, or ``None`` when they are unusable.
+
+    ``check`` degrades to a plain ``sha_changed`` without the licence compare
+    rather than failing: a missing or inconsistent local raw is ``verify``'s
+    job, while ``changed`` is the conservative state that triggers re-review.
+    """
+    root: Path = fetcher._settings.knowledge_data_dir / "raw"
+    try:
+        candidate = ensure_within(root, root / source_id / pin.source_version / pin.raw_file)
+        if not candidate.is_file() or candidate.is_symlink():
+            return None
+        data = candidate.read_bytes()
+    except (OSError, ConfigError, ValueError):
+        logger.warning("check: pinned raw unreadable; licence compare skipped")
+        return None
+    if sha256_hex(data) != pin.sha256:
+        logger.warning("check: pinned raw does not match the pin; licence compare skipped")
+        return None
+    return data
+
+
+def _check_efetch(
+    fetcher: Fetcher, entry: SourceEntry, pin: Pin, *, write_staging: bool
+) -> CheckResult:
+    """The ``efetch`` branch: re-fetch, licence-set compare, Europe PMC classification.
+
+    A retraction or correction notice wins over a byte change (T-11-50); a
+    changed body whose JATS licence set differs reports ``licence_changed``.
+    """
+    refetched = fetcher.refetch_efetch(entry)
+    epmc_state = _query_epmc_state(fetcher, entry)
+    if sha256_hex(refetched.body) == pin.sha256:
+        if epmc_state == "retracted":
+            return CheckResult(entry.source_id, "retracted", "europepmc_retracted", None)
+        if epmc_state == "correction_notice":
+            return CheckResult(
+                entry.source_id, "correction_notice", "europepmc_correction", None
+            )
+        return CheckResult(entry.source_id, "unchanged", "same_sha", None)
+    detail = "sha_changed"
+    old_bytes = _pinned_raw_bytes(fetcher, entry.source_id, pin)
+    if old_bytes is not None:
+        try:
+            old_urls = set(_jats.jats_licence_urls(_jats.parse_jats_article(old_bytes)))
+        except FetchError:
+            old_urls = None
+        if old_urls is not None and old_urls != set(refetched.licence_urls):
+            detail = "licence_changed"
+    staged: StagedFetch | None = None
+    if write_staging:
+        staged = fetcher.stage(
+            entry,
+            "efetch",
+            refetched.body,
+            url=refetched.recorded_url,
+            final_url=refetched.final_url,
+            status=refetched.status,
+            headers=refetched.headers,
+            file_name=refetched.file_name,
+        )
+    if epmc_state == "retracted":
+        return CheckResult(entry.source_id, "retracted", "europepmc_retracted", staged)
+    if epmc_state == "correction_notice":
+        return CheckResult(
+            entry.source_id, "correction_notice", "europepmc_correction", staged
+        )
+    return CheckResult(entry.source_id, "changed", detail, staged)
+
+
+def _check_api(
+    fetcher: Fetcher, entry: SourceEntry, pin: Pin, *, write_staging: bool
+) -> CheckResult:
+    """The ``api`` branch: re-fetch the glossary bundle, then a sha compare."""
+    refetched = fetcher.refetch_glossary(entry)
+    if sha256_hex(refetched.bundle) == pin.sha256:
+        return CheckResult(entry.source_id, "unchanged", "same_sha", None)
+    staged: StagedFetch | None = None
+    if write_staging:
+        staged = fetcher.stage(
+            entry,
+            "api",
+            refetched.bundle,
+            url=refetched.search_url,
+            final_url=refetched.final_url,
+            status=refetched.status,
+            headers=refetched.headers,
+            file_name="terms.json",
+        )
+    return CheckResult(entry.source_id, "changed", "sha_changed", staged)
+
+
+def _coerce_now(now: datetime | Callable[[], datetime] | None) -> datetime:
+    """*now* as an aware UTC datetime (a datetime, a callable, or ``None`` for now)."""
+    moment = now() if callable(now) else now
+    if moment is None:
+        return datetime.now(UTC)
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def _check_manual(entry: SourceEntry, pin: Pin, *, now: datetime | Callable[[], datetime] | None) -> CheckResult:
+    """The ``manual``/``repo`` branch: re-acquire by hand, overdue past the cadence.
+
+    No network is touched.  Without a ``refetch`` cadence the source can never
+    be overdue; both states carry the hand-acquisition detail.
+    """
+    try:
+        retrieved = datetime.fromisoformat(pin.retrieved_at.replace("Z", "+00:00"))
+    except ValueError:
+        raise ConfigError(
+            "pin retrieved_at is not a UTC timestamp", reason="invalid_value"
+        ) from None
+    if retrieved.tzinfo is None:
+        retrieved = retrieved.replace(tzinfo=UTC)
+    cadence = entry.refetch.cadence_days if entry.refetch is not None else None
+    if cadence is not None and (_coerce_now(now) - retrieved).days > cadence:
+        return CheckResult(
+            entry.source_id, "overdue", "re-acquire by hand; past refetch cadence", None
+        )
+    return CheckResult(entry.source_id, "unchanged", "re-acquire by hand", None)
 
 
 def _check_http(
@@ -741,6 +974,12 @@ def check_source(
     try:
         if entry.acquisition == "http":
             return _check_http(fetcher, entry, pin, write_staging=write_staging)
+        if entry.acquisition == "efetch":
+            return _check_efetch(fetcher, entry, pin, write_staging=write_staging)
+        if entry.acquisition == "api":
+            return _check_api(fetcher, entry, pin, write_staging=write_staging)
+        if entry.acquisition in ("manual", "repo"):
+            return _check_manual(entry, pin, now=now)
         raise ConfigError(
             "check is not supported for this acquisition",
             reason="invalid_value",
