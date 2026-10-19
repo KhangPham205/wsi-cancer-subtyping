@@ -1048,3 +1048,424 @@ def glossary_vi_warnings(kg: KnowledgeGraphFile, glossary: Any) -> list[KgIssue]
             if term.vi not in [node.name.vi, *node.aliases.vi]:
                 warnings.append(KgIssue("glossary_vi_missing", node.id, term.id))
     return sorted(warnings, key=lambda i: (i.code, i.ref or "", i.detail))
+
+
+def glossary_vi_warnings(kg: KnowledgeGraphFile, glossary: Any) -> list[KgIssue]:
+    """Warn when a glossary VI translation is missing from its KG node (D-16).
+
+    For every glossary term whose ``alias_key`` equals a node's ``name.en``
+    key, the term's ``vi`` must appear among that node's VI names and aliases;
+    otherwise a ``glossary_vi_missing`` warning names the node and the term.
+    """
+    warnings: list[KgIssue] = []
+    for term in glossary.terms:
+        term_key = alias_key(term.en)
+        for node in kg.nodes:
+            if alias_key(node.name.en) != term_key:
+                continue
+            if term.vi not in [node.name.vi, *node.aliases.vi]:
+                warnings.append(KgIssue("glossary_vi_missing", node.id, term.id))
+    return sorted(warnings, key=lambda i: (i.code, i.ref or "", i.detail))
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+class _KgParser(argparse.ArgumentParser):
+    """An argparse parser whose usage errors are one stdout JSON object, exit 2."""
+
+    def error(self, message: str) -> Any:
+        payload = {
+            "ok": False,
+            "command": "kg",
+            "error": {"code": "usage", "reason": None, "message": message},
+            "paths": {},
+        }
+        sys.stdout.write(json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+        raise SystemExit(2)
+
+
+def add_kg_commands(sub: Any) -> None:
+    """Attach the ``validate`` and ``find-quote`` commands to *sub* (one flag definition).
+
+    Both ``build_kg_parser`` and the umbrella ``cli`` parser use this, so the
+    flags exist once and ``cli kg --help`` lists the sub-commands.
+    """
+    validate = sub.add_parser(
+        "validate", help="validate a KG file and optionally resolve it to chunks"
+    )
+    validate.add_argument(
+        "--kg",
+        default=None,
+        help="KG YAML path; default knowledge_dir/kg/<corpus_id>.kg.yaml "
+        "(relative resolves against the repo root, never the CWD)",
+    )
+    validate.add_argument(
+        "--knowledge-dir",
+        default=None,
+        help="knowledge directory; relative resolves against the repo root, never the CWD",
+    )
+    validate.add_argument(
+        "--knowledge-data-dir",
+        default=None,
+        help="knowledge data directory holding normalized/ (default from settings)",
+    )
+    validate.add_argument(
+        "--indexes-dir",
+        default=None,
+        help="RAG indexes directory (only for --compiled; default from settings)",
+    )
+    validate.add_argument(
+        "--resolve",
+        action="store_true",
+        help="load every active source's NormalizedDoc, chunk it and run compile_kg",
+    )
+    validate.add_argument(
+        "--v1-size",
+        action="store_true",
+        help="apply the v1 size gate (40-70 nodes, 80-140 active edges)",
+    )
+    validate.add_argument(
+        "--allow-proposed",
+        action="store_true",
+        help="accept proposed edges in validation (they are still never compiled)",
+    )
+    validate.add_argument(
+        "--compiled",
+        default=None,
+        metavar="IDX_ID",
+        help="validate the kg.json of published index IDX_ID instead of a YAML file",
+    )
+
+    find_quote = sub.add_parser(
+        "find-quote", help="list every occurrence of a quote in one normalized source"
+    )
+    find_quote.add_argument("--source-id", required=True, help="registry source_id")
+    find_quote.add_argument("--text", required=True, help="quote text to locate")
+    find_quote.add_argument(
+        "--knowledge-dir",
+        default=None,
+        help="knowledge directory; relative resolves against the repo root, never the CWD",
+    )
+    find_quote.add_argument(
+        "--knowledge-data-dir",
+        default=None,
+        help="knowledge data directory holding normalized/ (default from settings)",
+    )
+    return sub
+
+
+def build_kg_parser() -> argparse.ArgumentParser:
+    """The standalone ``kg`` parser (``python -m wsi_ai.knowledge.kg …``)."""
+    parser = _KgParser(
+        prog="python -m wsi_ai.knowledge.kg",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    add_kg_commands(parser.add_subparsers(dest="command", required=True))
+    return parser
+
+
+def _issue_dicts(issues: Iterable[RegistryIssue]) -> list[dict[str, Any]]:
+    return [
+        {"code": issue.code, "source_id": issue.source_id, "detail": issue.detail}
+        for issue in issues
+    ]
+
+
+def _raise_with_payload(issues: Iterable[RegistryIssue], extra: dict[str, Any]) -> Any:
+    """Raise the issues as :class:`KgValidationError` carrying the CLI payload."""
+    exc = KgValidationError(tuple(issues))
+    exc.payload_extra = extra  # type: ignore[attr-defined]
+    raise exc
+
+
+def _glossary_warnings(
+    knowledge_dir: Path, graph: KnowledgeGraphFile
+) -> tuple[list[KgIssue], list[KgIssue]]:
+    """``(warnings, errors)`` for the glossary/KG VI check (D-16).
+
+    A missing glossary file gives no warning; an invalid one gives
+    ``glossary_invalid`` errors (exit 3, keeping the 0-or-3 contract).
+    """
+    from wsi_ai.knowledge import glossary as glossary_mod
+    from wsi_ai.knowledge.errors import RegistryError
+
+    target = knowledge_dir / "glossary" / "nsclc_terms.en-vi.yaml"
+    if not target.is_file():
+        return [], []
+    try:
+        loaded = glossary_mod.load_glossary_file(target)
+    except RegistryError as exc:
+        return [], [RegistryIssue("glossary_invalid", None, issue.detail) for issue in exc.issues]
+    return glossary_vi_warnings(graph, loaded), []
+
+
+def _yaml_counts(graph: KnowledgeGraphFile) -> dict[str, int]:
+    by_status: Counter[str] = Counter(edge.status for edge in graph.edges)
+    return {
+        "nodes": len(graph.nodes),
+        "edges": len(graph.edges),
+        "edges_active": by_status.get("active", 0),
+        "edges_retired": by_status.get("retired", 0),
+        "edges_proposed": by_status.get("proposed", 0),
+    }
+
+
+def _cmd_kg_validate(args: argparse.Namespace) -> dict[str, Any]:
+    from wsi_ai.knowledge import registry as registry_mod
+    from wsi_ai.knowledge.errors import ConfigError
+    from wsi_ai.knowledge.registry import synthetic_corpus_allowed
+    from wsi_ai.knowledge.settings import KnowledgeSettings, resolve_dir_flag
+
+    settings = KnowledgeSettings.from_env()
+    knowledge_dir = (
+        resolve_dir_flag(args.knowledge_dir)
+        if args.knowledge_dir is not None
+        else settings.knowledge_dir
+    )
+    knowledge_data_dir = (
+        resolve_dir_flag(args.knowledge_data_dir)
+        if args.knowledge_data_dir is not None
+        else settings.knowledge_data_dir
+    )
+    indexes_dir = (
+        resolve_dir_flag(args.indexes_dir)
+        if args.indexes_dir is not None
+        else settings.indexes_dir
+    )
+    loaded = registry_mod.load_registry(
+        knowledge_dir, allow_fixtures=synthetic_corpus_allowed(settings.environ)
+    )
+    if args.compiled is not None:
+        if args.kg is not None:
+            raise ConfigError(
+                "--kg and --compiled are mutually exclusive.", reason="invalid_value"
+            )
+        return _cmd_kg_validate_compiled(args, loaded, knowledge_dir, indexes_dir)
+
+    kg_path = (
+        resolve_dir_flag(args.kg)
+        if args.kg is not None
+        else knowledge_dir / "kg" / f"{loaded.file.corpus_id}.kg.yaml"
+    )
+    if not kg_path.is_file():
+        raise ConfigError(
+            "The KG file for the corpus is missing.", reason="invalid_value"
+        )
+    try:
+        graph = load_kg_file(kg_path)
+    except KgValidationError as exc:
+        _raise_with_payload(
+            exc.issues,
+            {
+                "paths": {"knowledge_dir": knowledge_dir, "kg": kg_path},
+                "kg_id": None,
+                "issues": _issue_dicts(exc.issues),
+                "warnings": [],
+                "counts": {},
+            },
+        )
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    issues = validate_kg(
+        graph, loaded, v1_size=bool(args.v1_size), allow_proposed=bool(args.allow_proposed)
+    )
+    glossary_warnings, glossary_errors = _glossary_warnings(knowledge_dir, graph)
+    issues = [*issues, *glossary_errors]
+    warnings = list(glossary_warnings)
+    proposed = [edge for edge in graph.edges if edge.status == "proposed"]
+    if proposed and not any(issue.code == "proposed_edge" for issue in issues):
+        warnings.append(
+            KgIssue("kg_unreviewed_edges", None, f"proposed={len(proposed)}")
+        )
+
+    extra: dict[str, Any] = {
+        "paths": {"knowledge_dir": knowledge_dir, "kg": kg_path},
+        "kg_id": graph.kg_id,
+        "kg_version": compute_kg_version(graph),
+        "issues": _issue_dicts(issues),
+        "warnings": _issue_dicts(warnings),
+        "counts": _yaml_counts(graph),
+    }
+    if bool(args.resolve) and not issues:
+        resolved = _resolve_graph(graph, loaded, knowledge_data_dir, kg_path)
+        extra.update(resolved)
+        extra["paths"] = {**extra["paths"], "knowledge_data_dir": knowledge_data_dir}
+        extra["warnings"] = _issue_dicts(warnings)
+    if issues:
+        _raise_with_payload(issues, extra)
+    return extra
+
+
+def _resolve_graph(
+    graph: KnowledgeGraphFile,
+    loaded: Any,
+    knowledge_data_dir: Path,
+    kg_path: Path,
+) -> dict[str, Any]:
+    """Chunk every active source and compile *graph*; the resolve payload."""
+    from wsi_ai.knowledge.chunking import ChunkerConfig, build_payloads, chunk_document
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS
+    from wsi_ai.knowledge.normalizers.model import load_normalized_doc
+
+    template = EMBEDDER_SPECS["ollama:bge-m3:567m"].document_template
+    docs: dict[str, Any] = {}
+    chunks: list[Any] = []
+    for entry in sorted(loaded.active(), key=lambda item: item.source_id):
+        doc = load_normalized_doc(
+            knowledge_data_dir, entry.source_id, entry.source_version
+        )
+        docs[entry.source_id] = doc
+        spans = chunk_document(doc, config=ChunkerConfig())
+        chunks.extend(
+            build_payloads(
+                doc,
+                spans,
+                snapshot=loaded.snapshot_entry(entry.source_id),
+                registry_file=loaded.file,
+                document_template=template,
+            )
+        )
+    compiled = compile_kg(
+        graph, loaded, docs, chunks, source_yaml_sha256=sha256_hex(kg_path.read_bytes())
+    )
+    quotes = compiled.counts.quotes
+    return {
+        "kg_version": compiled.kg_version,
+        "counts": {**_yaml_counts(graph), "quotes": quotes, "resolved": compiled.counts.resolved},
+        "resolution_rate": (compiled.counts.resolved / quotes) if quotes else 1.0,
+    }
+
+
+def _cmd_kg_validate_compiled(
+    args: argparse.Namespace,
+    loaded: Any,
+    knowledge_dir: Path,
+    indexes_dir: Path,
+) -> dict[str, Any]:
+    from wsi_ai.knowledge import index_files as index_files_mod
+    from wsi_ai.knowledge.errors import IndexUnavailableError
+
+    manifest = index_files_mod.read_index_manifest(indexes_dir, args.compiled)
+    index_dir = Path(indexes_dir) / args.compiled
+    try:
+        compiled = load_compiled_kg(index_dir / index_files_mod.KG_FILE)
+    except KgValidationError as exc:
+        raise IndexUnavailableError(
+            "The compiled KG of the index is not readable.",
+            reason="index_corrupt",
+            detail="kg_invalid",
+        ) from exc
+    chunk_ids = [row.chunk_id for row in index_files_mod.iter_chunk_rows(index_dir)]
+    issues = validate_compiled_kg(compiled, chunk_ids)
+    extra: dict[str, Any] = {
+        "paths": {"knowledge_dir": knowledge_dir, "indexes_dir": indexes_dir},
+        "index_id": manifest.index_id,
+        "kg_id": compiled.kg_id,
+        "kg_version": compiled.kg_version,
+        "issues": _issue_dicts(issues),
+        "warnings": [],
+        "counts": dict(compiled.counts.model_dump(mode="json")),
+    }
+    if issues:
+        exc = IndexUnavailableError(
+            "The compiled KG of the index failed validation.",
+            reason="index_corrupt",
+            detail="kg_evidence_invalid",
+        )
+        exc.payload_extra = extra  # type: ignore[attr-defined]
+        raise exc
+    return extra
+
+
+def _cmd_kg_find_quote(args: argparse.Namespace) -> dict[str, Any]:
+    from wsi_ai.knowledge import registry as registry_mod
+    from wsi_ai.knowledge.errors import RegistryError
+    from wsi_ai.knowledge.normalizers.model import load_normalized_doc
+    from wsi_ai.knowledge.registry import synthetic_corpus_allowed
+    from wsi_ai.knowledge.settings import KnowledgeSettings, resolve_dir_flag
+    from wsi_ai.text.normalize import clean_text
+
+    settings = KnowledgeSettings.from_env()
+    knowledge_dir = (
+        resolve_dir_flag(args.knowledge_dir)
+        if args.knowledge_dir is not None
+        else settings.knowledge_dir
+    )
+    knowledge_data_dir = (
+        resolve_dir_flag(args.knowledge_data_dir)
+        if args.knowledge_data_dir is not None
+        else settings.knowledge_data_dir
+    )
+    loaded = registry_mod.load_registry(
+        knowledge_dir, allow_fixtures=synthetic_corpus_allowed(settings.environ)
+    )
+    entry = loaded.get(args.source_id)
+    if entry is None:
+        raise RegistryError([RegistryIssue("unknown_source", args.source_id, "")])
+    doc = load_normalized_doc(knowledge_data_dir, entry.source_id, entry.source_version)
+
+    needle = clean_text(args.text)
+    matches: list[dict[str, Any]] = []
+    if needle:
+        start = doc.full_text.find(needle)
+        while start >= 0:
+            end = start + len(needle)
+            section_path: list[str] = []
+            for block in doc.blocks:
+                if block.char_start <= start < block.char_end:
+                    section_path = list(block.section_path)
+                    break
+            else:
+                past = [block for block in doc.blocks if block.char_start <= start]
+                if past:
+                    section_path = list(past[-1].section_path)
+            matches.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "section_path": section_path,
+                    "context_before": doc.full_text[max(0, start - 80) : start],
+                    "context_after": doc.full_text[end : end + 80],
+                }
+            )
+            start = doc.full_text.find(needle, end)
+    for match in matches:
+        sys.stderr.write(
+            f"{entry.source_id}: [{match['start']}:{match['end']}] "
+            f"{' > '.join(match['section_path'])}\n"
+            f"...{match['context_before'][-80:]}"
+            f"<<<{doc.full_text[match['start'] : match['end']][:160]}>>>"
+            f"{match['context_after'][:80]}...\n"
+        )
+    sys.stderr.write(f"{entry.source_id}: {len(matches)} occurrence(s)\n")
+    sys.stderr.flush()
+    return {
+        "paths": {"knowledge_dir": knowledge_dir, "knowledge_data_dir": knowledge_data_dir},
+        "source_id": entry.source_id,
+        "count": len(matches),
+        "matches": matches,
+    }
+
+
+def run_kg_command(args: argparse.Namespace) -> int:
+    """Run a parsed ``kg`` command through ``run_cli`` (shared by both entry points)."""
+    from wsi_ai.knowledge.errors import run_cli
+
+    command = f"kg {args.command}"
+    if args.command == "validate":
+        return run_cli(command, lambda: _cmd_kg_validate(args))
+    if args.command == "find-quote":
+        return run_cli(command, lambda: _cmd_kg_find_quote(args))
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point: parse *argv* and run the ``kg`` sub-command through ``run_cli``."""
+    return run_kg_command(build_kg_parser().parse_args(argv))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
