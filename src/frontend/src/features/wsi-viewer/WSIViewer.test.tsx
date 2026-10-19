@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import type { PatchRecordSummary } from "../../services/api";
+import type { HeatmapGrid } from "./heatmapLayer";
 import type { RecordingCanvasContext } from "../../test/setup";
 
 type Handler = (event?: unknown) => void;
@@ -19,6 +20,7 @@ const mock = vi.hoisted(() => {
   const destroyMock = vi.fn();
   const state = {
     itemCount: 0,
+    rotation: 0,
     contentSize: { x: 1000, y: 1000 },
     bounds: { x: 0, y: 0, width: 1000, height: 1000 } as { x: number; y: number; width: number; height: number },
     viewer: null as null | ReturnType<typeof createViewer>,
@@ -44,7 +46,7 @@ const mock = vi.hoisted(() => {
       pointFromPixel: (p: unknown) => p,
       pixelFromPoint: vi.fn((p: unknown, _current?: boolean) => p),
       getBounds: vi.fn((_current?: boolean) => state.bounds),
-      getRotation: () => 0,
+      getRotation: () => state.rotation,
       fitBounds: vi.fn(),
       update: vi.fn(() => false),
     };
@@ -152,6 +154,35 @@ function gridPatches(count: number): PatchRecordSummary[] {
   return out;
 }
 
+/** A 10 x 10 cell grid of 100 px cells over the 1000 x 1000 level-0 slide. */
+const GRID: HeatmapGrid = {
+  origin_x: 0,
+  origin_y: 0,
+  cell_w: 100,
+  cell_h: 100,
+  cols: 10,
+  rows: 10,
+  level0_width: 1000,
+  level0_height: 1000,
+  footprint_w: 100,
+  footprint_h: 100,
+  overlap: false,
+};
+
+/** A decoded 1 px/cell heatmap stand-in of the given size (a canvas has numeric width and height). */
+function heatmapImage(cols = GRID.cols, rows = GRID.rows): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = cols;
+  canvas.height = rows;
+  return canvas;
+}
+
+const CAPTION = "Attention shows where the model looked, not where the disease is.";
+
+function heatmapProp(overrides: Record<string, unknown> = {}) {
+  return { image: heatmapImage(), grid: GRID, opacity: 0.5, caption: CAPTION, ...overrides };
+}
+
 interface PerfRecorder {
   frames: number[];
   tileOnlyFrames: number[];
@@ -169,6 +200,7 @@ describe("WSIViewer", () => {
   beforeEach(() => {
     destroyMock.mockClear();
     mock.state.itemCount = 0;
+    mock.state.rotation = 0;
     mock.state.bounds = { x: 0, y: 0, width: 1000, height: 1000 };
     mock.state.viewer = null;
     globalThis.__resizeObservers.length = 0;
@@ -351,5 +383,115 @@ describe("WSIViewer", () => {
     expect(v.viewport.update).toBe(originalUpdate);
     act(() => v.fire("update-viewport"));
     expect((window as { __WSI_PERF__?: unknown }).__WSI_PERF__).toBeUndefined();
+  });
+
+  describe("heatmap layer", () => {
+    it("draws heatmap sub-rect with smoothing off and globalAlpha", () => {
+      mock.state.itemCount = 1;
+      mock.state.bounds = { x: 200, y: 300, width: 400, height: 200 };
+      const { rerender } = render(<WSIViewer slideId="s1" patchGrid={[patch(250, 350)]} showPatchGrid />);
+      const ctx = overlayContext();
+      const seen: Array<{ smoothing: boolean; alpha: number }> = [];
+      const record = ctx.drawImage.bind(ctx);
+      ctx.drawImage = ((...args: unknown[]) => {
+        seen.push({ smoothing: ctx.imageSmoothingEnabled, alpha: ctx.globalAlpha });
+        return (record as (...a: unknown[]) => void)(...args);
+      }) as typeof ctx.drawImage;
+
+      const image = heatmapImage();
+      rerender(
+        <WSIViewer
+          slideId="s1"
+          patchGrid={[patch(250, 350)]}
+          showPatchGrid
+          heatmap={heatmapProp({ image, opacity: 0.35 })}
+        />,
+      );
+      ctx.__calls.length = 0;
+      seen.length = 0;
+      act(() => viewer().fire("update-viewport"));
+
+      const draws = calls(ctx, "drawImage");
+      expect(draws).toHaveLength(1);
+      // View x 200..600, y 300..500 on 100 px cells: columns 2..5 (sx 2, sw 4), rows 3..4 (sy 3, sh 2).
+      expect(draws[0][1]).toEqual([image, 2, 3, 4, 2, 200, 300, 400, 200]);
+      expect(seen).toEqual([{ smoothing: false, alpha: 0.35 }]);
+      expect(ctx.globalAlpha).toBe(1);
+      // Draw order: the heatmap precedes the patch grid strokes.
+      const names = ctx.__calls.map(([n]) => n);
+      expect(names.indexOf("drawImage")).toBeLessThan(names.indexOf("strokeRect"));
+      expect(viewer().addOverlay).not.toHaveBeenCalled();
+    });
+
+    it("heatmap caption shown whenever heatmap is set, absent otherwise", () => {
+      mock.state.itemCount = 1;
+      const { rerender } = render(<WSIViewer slideId="s1" />);
+      expect(screen.queryByTestId("heatmap-caption")).toBeNull();
+      expect(screen.queryByTestId("heatmap-synthetic-watermark")).toBeNull();
+
+      rerender(<WSIViewer slideId="s1" heatmap={heatmapProp()} />);
+      expect(screen.getByTestId("heatmap-caption")).toHaveTextContent(CAPTION);
+      expect(screen.queryByTestId("heatmap-synthetic-watermark")).toBeNull();
+
+      rerender(<WSIViewer slideId="s1" heatmap={heatmapProp({ synthetic: true, syntheticLabel: "Synthetic" })} />);
+      expect(screen.getByTestId("heatmap-caption")).toHaveTextContent(CAPTION);
+      expect(screen.getByTestId("heatmap-synthetic-watermark")).toHaveTextContent("Synthetic");
+
+      rerender(<WSIViewer slideId="s1" heatmap={null} />);
+      expect(screen.queryByTestId("heatmap-caption")).toBeNull();
+    });
+
+    it("rotated or mismatched heatmap is skipped with a HUD note", () => {
+      mock.state.itemCount = 1;
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const { rerender } = render(<WSIViewer slideId="s1" heatmap={heatmapProp()} />);
+        const ctx = overlayContext();
+        ctx.__calls.length = 0;
+        act(() => viewer().fire("update-viewport"));
+        expect(calls(ctx, "drawImage")).toHaveLength(1);
+        expect(screen.queryByTestId("viewer-heatmap-note")).toBeNull();
+
+        // Rotated view: nothing drawn, the rotation note is shown, the caption stays (R-19).
+        mock.state.rotation = 90;
+        ctx.__calls.length = 0;
+        act(() => viewer().fire("update-viewport"));
+        expect(calls(ctx, "drawImage")).toHaveLength(0);
+        expect(screen.getByTestId("viewer-heatmap-note")).toHaveTextContent("Heatmap hidden while the view is rotated");
+        expect(screen.getByTestId("heatmap-caption")).toBeInTheDocument();
+
+        // Size mismatch: nothing drawn, the mismatch note is shown, one console.warn across frames.
+        mock.state.rotation = 0;
+        rerender(<WSIViewer slideId="s1" heatmap={heatmapProp({ image: heatmapImage(9, 10) })} />);
+        ctx.__calls.length = 0;
+        act(() => viewer().fire("update-viewport"));
+        act(() => viewer().fire("update-viewport"));
+        expect(calls(ctx, "drawImage")).toHaveLength(0);
+        expect(screen.getByTestId("viewer-heatmap-note")).toHaveTextContent(
+          "Heatmap size does not match the patch grid; not drawn",
+        );
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        // A valid heatmap again clears the note.
+        rerender(<WSIViewer slideId="s1" heatmap={heatmapProp()} />);
+        act(() => viewer().fire("update-viewport"));
+        expect(screen.queryByTestId("viewer-heatmap-note")).toBeNull();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("an image that throws on drawImage draws nothing and shows the image error", () => {
+      mock.state.itemCount = 1;
+      const { rerender } = render(<WSIViewer slideId="s1" />);
+      const ctx = overlayContext();
+      ctx.drawImage = (() => {
+        throw new DOMException("broken", "InvalidStateError");
+      }) as typeof ctx.drawImage;
+      rerender(<WSIViewer slideId="s1" heatmap={heatmapProp()} />);
+      act(() => viewer().fire("update-viewport"));
+      expect(screen.getByTestId("viewer-heatmap-note")).toHaveTextContent("Heatmap image could not be loaded");
+      expect(ctx.globalAlpha).toBe(1);
+    });
   });
 });

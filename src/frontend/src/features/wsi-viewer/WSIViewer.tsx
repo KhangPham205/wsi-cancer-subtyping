@@ -3,11 +3,51 @@ import OpenSeadragon from "openseadragon";
 import { useT } from "../../i18n";
 import { buildDziUrl } from "../../services/api";
 import type { PatchRecordSummary, ROISpec } from "../../services/api";
-import { cullRects } from "./heatmapLayer";
-import type { Level0Rect } from "./heatmapLayer";
+import { cullRects, visibleCellRect } from "./heatmapLayer";
+import type { HeatmapGrid, Level0Rect } from "./heatmapLayer";
 
 /** Upper bound on patch-grid rects stroked per frame (D-29); beyond it the HUD asks the user to zoom in. */
 const MAX_RENDER = 4000;
+
+/** Viridis stops for the HUD layer chip when the caller supplies no legend stops (UI-SPEC HUD). */
+const VIRIDIS_STOPS = ["#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725"];
+
+/**
+ * The heatmap layer of the viewer (D-24). The image is the server-rendered 1 px/cell PNG, already decoded by the
+ * caller; `caption` is required whenever a heatmap is passed so the compiler enforces R-19 at the call site.
+ * `legend` (gradient stops for the HUD chip) and `syntheticLabel` (the badge text of a synthetic heatmap) are two
+ * additive optional fields beyond the D-24 shape: the UI-SPEC HUD needs both and the viewer owns no strings.
+ */
+export interface ViewerHeatmap {
+  image: CanvasImageSource;
+  grid: HeatmapGrid;
+  opacity: number;
+  caption: string;
+  synthetic?: boolean;
+  legend?: string[];
+  syntheticLabel?: string;
+}
+
+/** Why the heatmap is not drawn although one was passed; each maps to a HUD note (D-28). */
+type HeatmapNote = "rotated" | "size_mismatch" | "image_error";
+
+const HEATMAP_NOTE_KEY = {
+  rotated: "viewer.heatmap_rotated",
+  size_mismatch: "viewer.heatmap_size_mismatch",
+  image_error: "heatmap.image_error",
+} as const;
+
+/** Natural pixel size of a canvas image source, or null when the source type exposes no numeric size. */
+function imageSize(image: CanvasImageSource): { w: number; h: number } | null {
+  const src = image as { naturalWidth?: unknown; naturalHeight?: unknown; width?: unknown; height?: unknown };
+  if (typeof src.naturalWidth === "number" && typeof src.naturalHeight === "number") {
+    return { w: src.naturalWidth, h: src.naturalHeight };
+  }
+  if (typeof src.width === "number" && typeof src.height === "number") {
+    return { w: src.width, h: src.height };
+  }
+  return null;
+}
 
 /**
  * Per-frame timing recorder installed by the Playwright perf spec (D-53). It exists only in test pages; the viewer
@@ -45,6 +85,8 @@ interface WSIViewerProps {
   // Phase 2: patch grid
   patchGrid?: PatchRecordSummary[] | null;
   showPatchGrid?: boolean;
+  // Phase 10: attention heatmap layer (D-24)
+  heatmap?: ViewerHeatmap | null;
 }
 
 type ViewerStatus = "idle" | "loading" | "ready" | "error";
@@ -72,6 +114,7 @@ export function WSIViewer({
   roi,
   patchGrid,
   showPatchGrid = false,
+  heatmap,
 }: WSIViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -97,6 +140,10 @@ export function WSIViewer({
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const [denseHint, setDenseHint] = useState(false);
+  // Set by the draw function when a passed heatmap is skipped (rotated view, size mismatch, undrawable image).
+  const [heatmapNote, setHeatmapNote] = useState<HeatmapNote | null>(null);
+  // Last note a console.warn was issued for, so a size mismatch warns once and not on every frame.
+  const warnedNoteRef = useRef<HeatmapNote | null>(null);
 
   // Patch grid as level-0 rects, rebuilt only when the grid changes so a frame does no per-patch allocation.
   const level0Rects = useMemo<Level0Rect[]>(
@@ -472,10 +519,18 @@ export function WSIViewer({
     ctx.clearRect(0, 0, cssW, cssH);
     if (viewer.world.getItemCount() === 0) {
       setDenseHint(false);
+      setHeatmapNote(null);
+      warnedNoteRef.current = null;
       return;
     }
 
     const tiled = viewer.world.getItemAt(0);
+    // The visible rect in level-0 pixels, read at most once per frame and only when a layer needs it (D-29).
+    let viewCache: Level0Rect | null = null;
+    const visibleLevel0 = (): Level0Rect => {
+      viewCache ??= tiled.viewportToImageRectangle(viewer.viewport.getBounds(true));
+      return viewCache;
+    };
 
     // Helper: level-0 rect -> container pixel rect.
     const imgToContainer = (x0: number, y0: number, w: number, h: number) => {
@@ -491,22 +546,50 @@ export function WSIViewer({
       };
     };
 
-    // Draw ROI rectangle.
-    if (roi) {
-      const r = imgToContainer(roi.x, roi.y, roi.width, roi.height);
-      ctx.strokeStyle = "#4aa3df";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(r.x, r.y, r.w, r.h);
-      ctx.fillStyle = "rgba(74, 163, 223, 0.08)";
-      ctx.fillRect(r.x, r.y, r.w, r.h);
+    // Heatmap first (D-28): one smoothing-free drawImage of the visible cell sub-rectangle, no per-cell work.
+    let note: HeatmapNote | null = null;
+    if (heatmap) {
+      const { image, grid, opacity } = heatmap;
+      const size = imageSize(image);
+      if (viewer.viewport.getRotation() !== 0) {
+        note = "rotated";
+      } else if (size && (size.w !== grid.cols || size.h !== grid.rows)) {
+        note = "size_mismatch";
+        if (warnedNoteRef.current !== "size_mismatch") {
+          console.warn(
+            `Heatmap image is ${size.w} x ${size.h} but the grid is ${grid.cols} x ${grid.rows}; the heatmap is not drawn.`,
+          );
+        }
+      } else {
+        const cells = visibleCellRect(grid, visibleLevel0());
+        if (cells) {
+          const d = imgToContainer(
+            grid.origin_x + cells.sx * grid.cell_w,
+            grid.origin_y + cells.sy * grid.cell_h,
+            cells.sw * grid.cell_w,
+            cells.sh * grid.cell_h,
+          );
+          ctx.imageSmoothingEnabled = false;
+          ctx.globalAlpha = opacity;
+          try {
+            ctx.drawImage(image, cells.sx, cells.sy, cells.sw, cells.sh, d.x, d.y, d.w, d.h);
+          } catch {
+            // A broken or detached image source throws InvalidStateError: draw nothing and say so.
+            note = "image_error";
+          } finally {
+            ctx.globalAlpha = 1;
+          }
+        }
+      }
     }
+    warnedNoteRef.current = note;
+    setHeatmapNote(note);
 
     // Draw patch grid. The visible rect is converted to level-0 once per frame and the grid is culled there with
     // four comparisons per patch (D-29); only the visible patches are converted to screen space.
     let dense = false;
     if (showPatchGrid && patchGrid && level0Rects.length > 0) {
-      const view = tiled.viewportToImageRectangle(viewer.viewport.getBounds(true));
-      const visible = cullRects(level0Rects, view);
+      const visible = cullRects(level0Rects, visibleLevel0());
       dense = visible.length > MAX_RENDER;
       const drawCount = Math.min(visible.length, MAX_RENDER);
       ctx.lineWidth = 1;
@@ -519,13 +602,23 @@ export function WSIViewer({
       }
     }
     setDenseHint(dense);
+
+    // Draw ROI rectangle.
+    if (roi) {
+      const r = imgToContainer(roi.x, roi.y, roi.width, roi.height);
+      ctx.strokeStyle = "#4aa3df";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = "rgba(74, 163, 223, 0.08)";
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
   };
   drawRef.current = draw;
 
   // Redraw overlay when data changes.
   useEffect(() => {
     drawRef.current();
-  }, [roi, patchGrid, showPatchGrid, status]);
+  }, [roi, patchGrid, showPatchGrid, heatmap, status]);
 
   // --- gesture settings based on mode ---------------------------------------
   useEffect(() => {
@@ -552,7 +645,31 @@ export function WSIViewer({
       />
       <canvas ref={overlayCanvasRef} className="wsi-viewer__overlay" data-testid="wsi-overlay" />
       <div className="wsi-viewer__hud" data-testid="wsi-hud">
-        {denseHint && <span data-testid="viewer-grid-dense-hint">{t("viewer.grid_dense_hint")}</span>}
+        {heatmap && (
+          <>
+            <span
+              className="wsi-viewer__caption-chip"
+              aria-hidden="true"
+              style={{ background: `linear-gradient(to right, ${(heatmap.legend?.length ? heatmap.legend : VIRIDIS_STOPS).join(", ")})` }}
+            />
+            <span className="wsi-viewer__caption" data-testid="heatmap-caption">{heatmap.caption}</span>
+            {heatmap.synthetic && (
+              <span className="wsi-viewer__badge--synthetic" data-testid="heatmap-synthetic-watermark">
+                {heatmap.syntheticLabel}
+              </span>
+            )}
+          </>
+        )}
+        {heatmap && heatmapNote && (
+          <span className="wsi-viewer__note" data-testid="viewer-heatmap-note" data-note={heatmapNote}>
+            {t(HEATMAP_NOTE_KEY[heatmapNote])}
+          </span>
+        )}
+        {denseHint && (
+          <span className="wsi-viewer__note" data-testid="viewer-grid-dense-hint">
+            {t("viewer.grid_dense_hint")}
+          </span>
+        )}
         {status === "loading" && <span className="muted">Opening slide…</span>}
         {status === "error" && <span className="error" data-testid="viewer-error">{errorMsg}</span>}
         {status === "ready" && (
