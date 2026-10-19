@@ -4,9 +4,12 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import fixture from "../../../ai/tests/fixtures/confidence_format_cases.json";
 import { en } from "./en";
 import { formatPercent } from "./format";
+import { LanguageReviewNotice } from "./LanguageReviewNotice";
 import { LanguageToggle } from "./LanguageToggle";
+import { VI_REVIEW } from "./review";
 import { I18nProvider, LANG_STORAGE_KEY, useLang, useT } from "./I18nProvider";
 import { vi as viMessages } from "./vi";
+import { UnverifiedMark } from "../features/screening/UnverifiedMark";
 
 interface FormatCase {
   value: number;
@@ -357,5 +360,72 @@ describe("LanguageToggle", () => {
     expect(screen.getByTestId("text")).toHaveTextContent(viMessages["tabs.analysis"]);
     expect(document.documentElement.lang).toBe("vi");
     expect(document.activeElement).toBe(screen.getByTestId("lang-toggle-vi"));
+  });
+});
+
+describe("VI review markers", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    document.documentElement.lang = "";
+  });
+
+  it("VI_REVIEW is an UNVERIFIED record with no reviewer", () => {
+    expect(VI_REVIEW).toEqual({ status: "UNVERIFIED", reviewer: null, reviewed_at: null, en_sha256: null });
+  });
+
+  it("review notice shown for UNVERIFIED vi", () => {
+    const first = render(
+      <I18nProvider>
+        <LanguageReviewNotice />
+      </I18nProvider>,
+    );
+    expect(screen.queryByTestId("lang-review-notice")).toBeNull();
+    first.unmount();
+
+    window.localStorage.setItem(LANG_STORAGE_KEY, "vi");
+    render(
+      <I18nProvider>
+        <LanguageReviewNotice />
+      </I18nProvider>,
+    );
+    const notice = screen.getByTestId("lang-review-notice");
+    expect(notice).toHaveTextContent("UNVERIFIED");
+    expect(notice).toHaveTextContent(viMessages["lang.review_notice"]);
+  });
+
+  it("review notice appears and disappears with the toggle", () => {
+    render(
+      <I18nProvider>
+        <LanguageToggle />
+        <LanguageReviewNotice />
+      </I18nProvider>,
+    );
+    expect(screen.queryByTestId("lang-review-notice")).toBeNull();
+    fireEvent.click(screen.getByTestId("lang-toggle-vi"));
+    expect(screen.getByTestId("lang-review-notice")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("lang-toggle-en"));
+    expect(screen.queryByTestId("lang-review-notice")).toBeNull();
+  });
+
+  it("UnverifiedMark renders UNVERIFIED with a title", () => {
+    const first = render(
+      <I18nProvider>
+        <UnverifiedMark />
+      </I18nProvider>,
+    );
+    const marker = screen.getByTestId("unverified-marker");
+    expect(marker.textContent).toBe("UNVERIFIED");
+    expect(marker).toHaveAttribute("title", en["i18n.unverified_title"]);
+    first.unmount();
+
+    window.localStorage.setItem(LANG_STORAGE_KEY, "vi");
+    render(
+      <I18nProvider>
+        <UnverifiedMark />
+      </I18nProvider>,
+    );
+    const viMarker = screen.getByTestId("unverified-marker");
+    expect(viMarker.textContent).toBe("UNVERIFIED");
+    expect(viMarker).toHaveAttribute("title", viMessages["i18n.unverified_title"]);
   });
 });
