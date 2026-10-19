@@ -359,10 +359,12 @@ def test_cli_paths_resolve_from_repo_root_not_cwd(tmp_path, monkeypatch, capsys)
 
 def test_cli_gpu_lease_off_requires_cpu(tmp_path, capsys):
     world = build_synthetic_world(tmp_path / "world")
-    code = cli.main(base_args(world, "--allow-synthetic", "--device", "cuda", "--gpu-lease", "off"))
+    # --checks deletion: no other usage guard (such as the two-fold stability rule) can produce this exit 2
+    code = cli.main(base_args(world, "--allow-synthetic", "--device", "cuda", "--gpu-lease", "off",
+                              "--checks", "deletion"))
     assert code == cli.EXIT_CONFIG
+    assert "lease" in _error(capsys)["message"].lower()
     assert _run_dirs(tmp_path) == []
-    capsys.readouterr()
 
 
 def test_cli_gpu_busy_exits_5_without_cpu_fallback(tmp_path, monkeypatch, capsys):
