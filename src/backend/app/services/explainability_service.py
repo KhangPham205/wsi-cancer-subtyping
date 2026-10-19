@@ -37,6 +37,7 @@ from app.services.render_cache import ExplainCaches
 from app.services.slide_manager import SlideManager
 from wsi_ai.imaging.patch_extraction import read_patch
 from wsi_ai.imaging.patch_manifest import PatchManifest, PatchManifestError, load_patch_manifest
+from wsi_ai.imaging.tissue_detection import read_thumbnail
 from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC
 from wsi_ai.visualization.heatmap import (
     HEATMAP_RENDERER_VERSION,
@@ -46,6 +47,7 @@ from wsi_ai.visualization.heatmap import (
     bottom_k,
     cell_indices,
     check_alignment,
+    compose_overview,
     concentration,
     contribution_values01,
     descending_rank,
@@ -67,6 +69,12 @@ CONTRIBUTION_TOP_N = 4
 CONTRIBUTION_NORM = "symmetric_linear"
 
 _CONTRIBUTION_PREFIX = "contribution:"
+
+#: Opacity of the heatmap over the thumbnail in the overview (D-15).
+OVERVIEW_ALPHA = 0.5
+
+#: Server-side label drawn on the overview of a synthetic result (D-15, T-10-20-04).
+SYNTHETIC_WATERMARK = "SYNTHETIC TEST FIXTURE"
 
 #: JPEG quality of every image this service encodes (patch thumbnails, overviews; D-15, D-16).
 JPEG_QUALITY = 85
@@ -270,15 +278,8 @@ class ExplainabilityService:
         return body
 
     # ------------------------------------------------------------------ heatmap png
-    def heatmap_png(self, fresh: FreshInference, layer: str, norm: str, top_pct: int) -> bytes:
-        """The ``cols x rows`` RGBA PNG of one validated layer (D-06, D-07, D-11), cached after validation.
-
-        ``layer`` and ``norm`` must be the output of :meth:`validate_layer`; the cache key is built from them.
-        """
-        key = self._key(fresh, "png", (layer, norm, int(top_pct)))
-        cached = self.caches.rendered.get(key)
-        if cached is not None:
-            return cached
+    def _heatmap_rgba(self, fresh: FreshInference, layer: str, norm: str, top_pct: int) -> tuple[np.ndarray, HeatmapGrid]:
+        """The ``rows x cols x 4`` RGBA cell image of one validated layer and its grid (D-06, D-07, D-11)."""
         att, _manifest, grid = self.load_validated(fresh)
         try:
             values, kind = layer_values(att, layer)
@@ -290,7 +291,25 @@ class ExplainabilityService:
                 cmap = "puor"
             mask = top_pct_mask(descending_rank(values), float(top_pct))
             cells = cell_indices(grid, att.x_level0, att.y_level0)
-            body = encode_png(render_rgba(grid, cells, values01, mask, cmap))  # type: ignore[arg-type]
+            rgba = render_rgba(grid, cells, values01, mask, cmap)  # type: ignore[arg-type]
+        except HeatmapError as exc:
+            raise _unavailable(exc) from exc
+        except ValueError as exc:
+            raise HeatmapUnavailableError("attention_invalid") from exc
+        return rgba, grid
+
+    def heatmap_png(self, fresh: FreshInference, layer: str, norm: str, top_pct: int) -> bytes:
+        """The ``cols x rows`` RGBA PNG of one validated layer (D-06, D-07, D-11), cached after validation.
+
+        ``layer`` and ``norm`` must be the output of :meth:`validate_layer`; the cache key is built from them.
+        """
+        key = self._key(fresh, "png", (layer, norm, int(top_pct)))
+        cached = self.caches.rendered.get(key)
+        if cached is not None:
+            return cached
+        rgba, _grid = self._heatmap_rgba(fresh, layer, norm, top_pct)
+        try:
+            body = encode_png(rgba)
         except HeatmapError as exc:
             raise _unavailable(exc) from exc
         except ValueError as exc:
@@ -370,5 +389,70 @@ class ExplainabilityService:
         if image.width > size or image.height > size:
             image = image.resize((size, size), Image.LANCZOS)
         body = _encode_jpeg(image)
+        self.caches.rendered.put(key, body)
+        return body
+
+    # ------------------------------------------------------------------ overview
+    def _thumbnail(self, fresh: FreshInference, max_size: int) -> np.ndarray:
+        """Read-only RGB thumbnail of the slide, cached by ``(slide_id, slide_version, max_size)`` (D-15).
+
+        A miss reads the slide under ``manager.lease(slide_id)`` and the slide's ``entry.lock``: the OpenSlide
+        handle is shared with tile serving, so thumbnail reads queue behind tiles (research Pitfall 10; the impact
+        is measured in 10-26).
+        """
+        key = (fresh.slide_id, str(fresh.result.get("slide_version")), int(max_size))
+        cached = self.caches.thumbnails.get(key)
+        if cached is not None:
+            return cached
+        with self.manager.lease(fresh.slide_id) as entry:
+            with entry.lock:
+                thumb = read_thumbnail(entry.osr, int(max_size))
+        thumb.setflags(write=False)
+        self.caches.thumbnails.put(key, thumb)
+        return thumb
+
+    def overview(
+        self,
+        fresh: FreshInference,
+        variant: str,
+        max_size: int,
+        layer: str,
+        norm: str,
+        top_pct: int,
+    ) -> bytes:
+        """JPEG q85 overview: the slide thumbnail (``original``) or the thumbnail with the heatmap blended in (D-15).
+
+        ``heatmap`` composites the same cell image ``heatmap.png`` serves for ``(layer, norm, top_pct)`` at alpha 0.5
+        and, for a synthetic result, draws the ``SYNTHETIC TEST FIXTURE`` watermark server-side (T-10-20-04). The
+        ``original`` variant ignores ``layer``, ``norm`` and ``top_pct`` and is cached without them. ``layer`` and
+        ``norm`` must be the output of :meth:`validate_layer` for the heatmap variant.
+        """
+        if variant == "original":
+            params: tuple[Any, ...] = (variant, int(max_size))
+        else:
+            params = (variant, int(max_size), layer, norm, int(top_pct))
+        key = self._key(fresh, "overview", params)
+        cached = self.caches.rendered.get(key)
+        if cached is not None:
+            return cached
+
+        thumb = self._thumbnail(fresh, max_size)
+        if variant == "original":
+            body = _encode_jpeg(Image.fromarray(thumb))
+        else:
+            rgba, grid = self._heatmap_rgba(fresh, layer, norm, top_pct)
+            synthetic = fresh.result.get("model_provenance") == PROVENANCE_SYNTHETIC
+            try:
+                composed = compose_overview(
+                    Image.fromarray(thumb),
+                    (grid.level0_width, grid.level0_height),
+                    grid,
+                    rgba,
+                    alpha=OVERVIEW_ALPHA,
+                    watermark=SYNTHETIC_WATERMARK if synthetic else None,
+                )
+            except ValueError as exc:
+                raise HeatmapUnavailableError("attention_invalid") from exc
+            body = _encode_jpeg(composed)
         self.caches.rendered.put(key, body)
         return body

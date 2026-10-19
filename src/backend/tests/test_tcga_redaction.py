@@ -70,6 +70,7 @@ UNKNOWN_IDS = {
     "inference_id": "inf_0000000000000000",
     "job_id": "job_0000000000000000",
     "patch_id": "0",
+    "patch_index": "0",
     "level": "0",
     "tile": "0_0",
 }

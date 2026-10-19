@@ -12,6 +12,8 @@ default 422 body (D-09). There is deliberately no global ``GZipMiddleware``: onl
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Header, Path, Query, Response
 
 from app.api.deps import get_explainability_service
@@ -109,6 +111,42 @@ def get_patch_image(
     if if_none_match is not None and if_none_match == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL})
     body = svc.patch_image(fresh, patch_index, size)
+    return Response(
+        content=body,
+        media_type="image/jpeg",
+        headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL},
+    )
+
+
+@router.get("/inference/{inference_id}/overview.jpg")
+def get_overview(
+    inference_id: str,
+    variant: Literal["original", "heatmap"] = "original",
+    max_size: int = Query(1024, ge=256, le=2048),
+    layer: str = Query("attention", pattern=LAYER_PATTERN),
+    norm: HeatmapNorm = "rank",
+    top_pct: TopPct = 100,
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+    svc: ExplainabilityService = Depends(get_explainability_service),
+) -> Response:
+    fresh = svc.analysis.require_fresh_inference(inference_id)
+    if variant == "heatmap":
+        att, _manifest, _grid = svc.load_validated(fresh)
+        layer, norm = svc.validate_layer(att, layer, norm)
+        etag_params = {
+            "variant": variant,
+            "max_size": max_size,
+            "layer": layer,
+            "norm": norm,
+            "top_pct": top_pct,
+        }
+    else:
+        # the original thumbnail does not depend on the heatmap parameters, so neither does its validator
+        etag_params = {"variant": variant, "max_size": max_size}
+    etag = svc.etag(inference_id, "overview.jpg", etag_params)
+    if if_none_match is not None and if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL})
+    body = svc.overview(fresh, variant, max_size, layer, norm, top_pct)
     return Response(
         content=body,
         media_type="image/jpeg",
