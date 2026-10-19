@@ -15,6 +15,7 @@ unavailable; 5 internal error. Stdout carries exactly one JSON object
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import sys
@@ -228,6 +229,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--write-staging",
         action="store_true",
         help="stage fresh bytes for a changed http/efetch/api source (raw/, lock and registry stay untouched)",
+    )
+
+    diff = sub.add_parser(
+        "diff",
+        help="compare the pinned raw against staging/raw bytes via in-memory normalisation",
+    )
+    diff.add_argument("--source-id", required=True, help="registry source_id to compare")
+    diff.add_argument(
+        "--to",
+        default=None,
+        metavar="staging:<ts> | raw:<version>",
+        help="right side: a staging ts or a raw version (default: latest staging)",
+    )
+    diff.add_argument(
+        "--knowledge-dir",
+        default=None,
+        help="knowledge directory; relative resolves against the repo root, never the CWD (D-05)",
+    )
+    diff.add_argument(
+        "--allow-fixtures",
+        action="store_true",
+        help="allow fixture sources in the tree (R-32)",
     )
     return parser
 
@@ -754,6 +777,251 @@ def _cmd_check(
 
 
 _COMMANDS = {"validate": _cmd_validate, "list": _cmd_list, "pin": _cmd_pin, "verify": _cmd_verify}
+
+
+def _section_texts(doc: Any) -> dict[str, str]:
+    """Kept block texts grouped by joined section path (the ratio basis)."""
+    from wsi_ai.knowledge.normalizers.sections import PATH_JOINER
+
+    groups: dict[str, list[str]] = {}
+    for block in doc.blocks:
+        key = PATH_JOINER.join(block.section_path)
+        groups.setdefault(key, []).append(block.text)
+    return {key: "\n\n".join(texts) for key, texts in groups.items()}
+
+
+def _normalize_side(
+    entry: registry.SourceEntry, raw: bytes, *, source_sha256: str
+) -> tuple[Any, set[str], list[str]]:
+    """Normalise one diff side in memory; return ``(result, licence_urls, headings)``.
+
+    Licence URLs come from the raw bytes (fail-closed JATS parse).  When a JATS
+    side's set no longer contains the registry URL — the licence swap ``diff``
+    exists to surface — the side is normalised against an in-memory entry copy
+    pointed at its own first URL, so the report shows what the change would do.
+    Anything still mismatching (e.g. an extra CC licence) raises as usual, and
+    nothing is ever written.
+    """
+    from wsi_ai.knowledge import _jats
+    from wsi_ai.knowledge.normalizers import run as run_mod
+    from wsi_ai.knowledge.normalizers.sections import PATH_JOINER
+
+    licence_urls: set[str] = set()
+    use_entry = entry
+    if entry.format == "jats_xml":
+        try:
+            licence_urls = set(_jats.jats_licence_urls(_jats.parse_jats_article(raw)))
+        except fetch_mod.FetchError:
+            licence_urls = set()
+        reviewed = (
+            str(entry.licence.url).rstrip("/").replace("http://", "https://")
+            if entry.licence.url is not None
+            else None
+        )
+        if licence_urls and (reviewed is None or reviewed not in licence_urls):
+            adjusted = entry.licence.model_copy(update={"url": sorted(licence_urls)[0]})
+            use_entry = entry.model_copy(update={"licence": adjusted})
+    result = run_mod.normalize_raw_bytes(use_entry, raw, source_sha256=source_sha256)
+    parser = run_mod.PARSERS.get(entry.format or "")
+    assert parser is not None  # normalize_raw_bytes just ran it successfully
+    if entry.format == "markdown":
+        parsed = parser(raw)
+    else:
+        parsed = parser(raw, use_entry)
+    headings = [
+        PATH_JOINER.join(block.section_path)
+        for block in parsed.blocks
+        if block.block_type == "heading"
+    ]
+    return result, licence_urls, headings
+
+
+def _diff_docs(
+    left: Any,
+    right: Any,
+    *,
+    left_headings: list[str],
+    right_headings: list[str],
+    left_licence_urls: set[str],
+    right_licence_urls: set[str],
+) -> dict[str, Any]:
+    """The pure ``diff`` comparison over two in-memory normalisations (D-20).
+
+    Headings come from the parsed sides (an unruled new heading never reaches
+    the kept doc, but it is still added); the dosage count is the layer-2
+    ``dosage_pattern`` + ``drug_list`` drops on each side; per-section ratios
+    are ``1 - SequenceMatcher.ratio`` over the kept section texts (``0.0`` when
+    identical, ``1.0`` when one side has no kept text there).
+    """
+    from wsi_ai.knowledge.normalizers.sections import PATH_JOINER
+
+    left_set, right_set = set(left_headings), set(right_headings)
+
+    def dosage(counts: Any) -> int:
+        return int(counts.get("block:dosage_pattern", 0)) + int(
+            counts.get("block:drug_list", 0)
+        )
+
+    left_counts = left.exclusions.get("counts", {})
+    right_counts = right.exclusions.get("counts", {})
+    left_texts = _section_texts(left.doc)
+    right_texts = _section_texts(right.doc)
+    ratios = {}
+    for key in sorted(set(left_texts) | set(right_texts)):
+        first, second = left_texts.get(key, ""), right_texts.get(key, "")
+        ratios[key] = (
+            0.0
+            if first == second
+            else round(1.0 - difflib.SequenceMatcher(None, first, second).ratio(), 4)
+        )
+    unknown = sorted(
+        {
+            PATH_JOINER.join(node["section_path"])
+            for outcome in (left, right)
+            for node in outcome.heading_tree
+            if node["decision"] == "unknown"
+        }
+    )
+    return {
+        "headings_added": sorted(right_set - left_set),
+        "headings_removed": sorted(left_set - right_set),
+        "unknown_headings": unknown,
+        "licence_changed": set(left_licence_urls) != set(right_licence_urls),
+        "dosage_scan_delta": dosage(right_counts) - dosage(left_counts),
+        "block_delta": len(right.doc.blocks) - len(left.doc.blocks),
+        "section_change_ratio": ratios,
+    }
+
+
+def _read_raw_version(raw_root: Path, source_id: str, version: str) -> bytes:
+    """The single content file of ``raw/<source_id>/<version>/`` (read-only)."""
+    version_dir = ensure_within(raw_root, raw_root / source_id / version)
+    if not version_dir.is_dir():
+        raise RawIntegrityError(
+            f"pinned raw for {source_id} is missing", reason="raw_missing", detail=source_id
+        )
+    payloads = sorted(
+        p.name
+        for p in version_dir.iterdir()
+        if p.is_file() and not p.is_symlink() and p.name != "fetch.json"
+    )
+    if len(payloads) != 1:
+        raise ConfigError(
+            "raw version holds no single payload file", reason="invalid_value"
+        )
+    try:
+        return (version_dir / payloads[0]).read_bytes()
+    except OSError:
+        raise RawIntegrityError(
+            f"pinned raw for {source_id} is missing", reason="raw_missing", detail=source_id
+        ) from None
+
+
+def _cmd_diff(args: argparse.Namespace) -> dict[str, Any]:
+    """Compare the pinned raw against staging/raw bytes without writing anything (D-20).
+
+    The left side is the pinned raw (sha-verified); ``--to staging:<ts>`` reads
+    that staged payload, ``--to raw:<version>`` reads that raw version, and a
+    missing ``--to`` uses the latest staging.  Both sides are normalised in
+    memory with :func:`normalize_raw_bytes`; the report tells the curator
+    whether a ``check``-reported change needs a re-review.
+    """
+    from wsi_ai.knowledge.canonical import sha256_hex
+
+    settings = KnowledgeSettings.from_env()
+    if args.knowledge_dir is not None:
+        knowledge_dir = resolve_dir_flag(args.knowledge_dir)
+    else:
+        knowledge_dir = settings.knowledge_dir
+    allow_fixtures = bool(args.allow_fixtures)
+    loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    entry = loaded.get(args.source_id)
+    if entry is None:
+        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{args.source_id}")])
+    pin = loaded.pin(args.source_id)
+    if pin is None:
+        raise RegistryError(
+            [RegistryIssue("lock_invalid", args.source_id, f"/pins/{args.source_id}")]
+        )
+    raw_root = settings.knowledge_data_dir / "raw"
+    left_path = ensure_within(raw_root, raw_root / args.source_id / pin.source_version / pin.raw_file)
+    try:
+        left_bytes = left_path.read_bytes()
+    except OSError:
+        raise RawIntegrityError(
+            f"pinned raw for {args.source_id} is missing",
+            reason="raw_missing",
+            detail=args.source_id,
+        ) from None
+    if sha256_hex(left_bytes) != pin.sha256:
+        raise RawIntegrityError(
+            f"pinned raw for {args.source_id} changed",
+            reason="raw_sha_mismatch",
+            detail=args.source_id,
+        )
+    data_root = settings.knowledge_data_dir
+    to = args.to
+    if to is None:
+        staging_root = ensure_within(data_root, data_root / "staging" / args.source_id)
+        candidates = (
+            sorted(
+                p.name
+                for p in staging_root.iterdir()
+                if p.is_dir() and _STAGING_TS_RE.fullmatch(p.name)
+            )
+            if staging_root.is_dir()
+            else []
+        )
+        if not candidates:
+            raise ConfigError(
+                "nothing to diff against: no staging for this source (pass --to)",
+                reason="invalid_value",
+            )
+        to = f"staging:{candidates[-1]}"
+    if to.startswith("staging:"):
+        staged = _read_staged_fetch(data_root, args.source_id, to.split(":", 1)[1])
+        right_bytes = (staged.staging_dir / staged.file_name).read_bytes()
+        to_ref = {"kind": "staging", "ref": staged.ts}
+    elif to.startswith("raw:"):
+        version = to.split(":", 1)[1]
+        right_bytes = (
+            left_bytes
+            if version == pin.source_version
+            else _read_raw_version(raw_root, args.source_id, version)
+        )
+        to_ref = {"kind": "raw", "ref": version}
+    else:
+        raise ConfigError(
+            "--to must be staging:<ts> or raw:<version>", reason="invalid_value"
+        )
+    right_sha = sha256_hex(right_bytes)
+    left_res, left_urls, left_headings = _normalize_side(
+        entry, left_bytes, source_sha256=pin.sha256
+    )
+    right_res, right_urls, right_headings = _normalize_side(
+        entry, right_bytes, source_sha256=right_sha
+    )
+    report = _diff_docs(
+        left_res,
+        right_res,
+        left_headings=left_headings,
+        right_headings=right_headings,
+        left_licence_urls=left_urls,
+        right_licence_urls=right_urls,
+    )
+    return {
+        "paths": {
+            "knowledge_dir": knowledge_dir,
+            "knowledge_data_dir": settings.knowledge_data_dir,
+        },
+        "source_id": args.source_id,
+        "from": {"version": pin.source_version, "sha256": pin.sha256},
+        "to": {**to_ref, "sha256": right_sha},
+        **report,
+    }
+
+
+_COMMANDS["diff"] = _cmd_diff
 
 
 def main(

@@ -270,6 +270,37 @@ def normalize_source(
         if reused is not None:
             return reused
 
+    result = _normalize_bytes(
+        entry,
+        raw,
+        source_id=source_id,
+        source_version=pin.source_version,
+        source_sha256=source_sha256,
+        fingerprint=fingerprint,
+        dry_run=dry_run,
+    )
+    if dry_run:
+        return result
+    write_normalized_doc(norm_root, result.doc, result.exclusions)
+    return result
+
+
+def _normalize_bytes(
+    entry: SourceEntry,
+    raw: bytes,
+    *,
+    source_id: str,
+    source_version: str,
+    source_sha256: str,
+    fingerprint: str,
+    dry_run: bool,
+) -> NormalizeResult:
+    """Parse, decide, screen and assemble one source from in-memory *raw* (no I/O).
+
+    The shared core of :func:`normalize_source` and :func:`normalize_raw_bytes`:
+    unknown headings are collected instead of raising only in dry-run mode, and
+    nothing is read or written here (no raw lookup, no reuse, no store).
+    """
     parser = PARSERS.get(entry.format or "")
     if parser is None:
         raise NormalizationError(
@@ -392,7 +423,7 @@ def normalize_source(
     profile = entry.html.profile if entry.html is not None else None
     doc = assemble_doc(
         source_id=source_id,
-        source_version=pin.source_version,
+        source_version=source_version,
         source_sha256=source_sha256,
         format=str(entry.format),
         profile=profile,
@@ -406,7 +437,7 @@ def normalize_source(
     exclusions: dict[str, Any] = {
         "schema_version": EXCLUSIONS_SCHEMA,
         "source_id": source_id,
-        "source_version": pin.source_version,
+        "source_version": source_version,
         "source_sha256": source_sha256,
         "normalizer_version": NORMALIZER_VERSION,
         "rules_fingerprint": fingerprint,
@@ -423,10 +454,31 @@ def normalize_source(
         excluded_texts=tuple(excluded),
         unmatched_includes=unmatched,
     )
-    if dry_run:
-        return result
-    write_normalized_doc(norm_root, doc, exclusions)
     return result
+
+
+def normalize_raw_bytes(
+    entry: SourceEntry, raw: bytes, *, source_sha256: str
+) -> NormalizeResult:
+    """Normalise in-memory *raw* without touching disk (the ``diff`` primitive).
+
+    The dry-run path of :func:`normalize_source` on the given bytes, labelled
+    with *source_sha256*: unknown headings and unmatched includes are collected,
+    never raised, and nothing is read, reused, verified or written.
+    """
+    if entry.source_version is None:
+        raise RegistryError(
+            [RegistryIssue("field_missing", entry.source_id, "/sources/source_version")]
+        )
+    return _normalize_bytes(
+        entry,
+        raw,
+        source_id=entry.source_id,
+        source_version=entry.source_version,
+        source_sha256=source_sha256,
+        fingerprint=rules_fingerprint(entry),
+        dry_run=True,
+    )
 
 
 def normalize_all_active(
