@@ -28,7 +28,7 @@ file.
 
 Only stdlib, pydantic and the light :mod:`wsi_ai.retrieval.errors` (which is
 stdlib-only through :mod:`wsi_ai.knowledge.errors`) are imported — never
-``wsi_ai.knowledge``, torch or ``wsi_ai.retrieval.testing`` (D-02, D-21).
+``wsi_ai.knowledge``, torch or the synthetic testing support package (D-02, D-21).
 """
 
 from __future__ import annotations
