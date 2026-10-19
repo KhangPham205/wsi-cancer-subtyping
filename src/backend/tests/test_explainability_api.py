@@ -18,9 +18,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import openslide
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from wsi_ai.imaging.patch_extraction import read_patch
 from wsi_ai.imaging.patch_manifest import load_patch_manifest
 from wsi_ai.inference.results import INFERENCE_RESULT, inference_dir
 from wsi_ai.inference.synthetic_fixture import SyntheticInferenceFixture, write_synthetic_inference
@@ -448,3 +450,72 @@ def test_etags_differ_per_route_and_params(settings: Settings, wsi_path: Path) -
             client.get(_cells_url(fixture.inference_id, layer="contribution:LUAD")).headers["etag"],
         }
     assert len(etags) == 5
+
+
+# --------------------------------------------------------------------------- patch thumbnails (10-20, D-16)
+def _patch_url(inference_id: str, patch_index: int, **params: Any) -> str:
+    query = "&".join(f"{key}={value}" for key, value in params.items())
+    return f"/api/inference/{inference_id}/patches/{patch_index}/image" + (f"?{query}" if query else "")
+
+
+def _expected_patch_jpeg(effective: Settings, fixture: SyntheticInferenceFixture, wsi_path: Path, index: int, size: int):
+    """The patch as the documented pipeline produces it: read_patch -> LANCZOS (only if larger) -> JPEG q85 -> decode."""
+    manifest = load_patch_manifest(effective.resolved_processed_dir / fixture.slide_id / fixture.extraction_id)
+    osr = openslide.OpenSlide(str(wsi_path))
+    try:
+        image = read_patch(osr, manifest.patch_record(index), manifest.read_config())
+    finally:
+        osr.close()
+    if image.width > size or image.height > size:
+        image = image.resize((size, size), Image.LANCZOS)
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, format="JPEG", quality=85)
+    return np.asarray(Image.open(io.BytesIO(buffer.getvalue())).convert("RGB"), dtype=np.int16)
+
+
+def _mean_abs_diff(a: np.ndarray, b: np.ndarray) -> float:
+    assert a.shape == b.shape
+    return float(np.abs(a - b).mean())
+
+
+def test_patch_image_after_restart(settings: Settings, wsi_path: Path) -> None:
+    """A freshly created app (empty in-memory state) serves the patch from the persisted manifest (fixes F4)."""
+    index = 3
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        first = client.get(_patch_url(fixture.inference_id, index))
+        assert first.status_code == 200, first.text
+    # the first TestClient context has exited: lifespan shutdown ran and every in-memory cache is gone
+    with TestClient(create_app(effective)) as restarted:
+        second = restarted.get(_patch_url(fixture.inference_id, index))
+        assert second.status_code == 200, second.text
+        large = restarted.get(_patch_url(fixture.inference_id, index, size=256))
+        assert large.status_code == 200
+
+    for response in (first, second):
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.headers["cache-control"] == "private, max-age=3600"
+        assert response.headers["etag"].startswith('"hm1-')
+        assert response.content[:3] == b"\xff\xd8\xff"
+    assert first.headers["etag"] == second.headers["etag"]
+    decoded = np.asarray(Image.open(io.BytesIO(second.content)).convert("RGB"), dtype=np.int16)
+    assert decoded.shape == (128, 128, 3)
+    expected = _expected_patch_jpeg(effective, fixture, wsi_path, index, 128)
+    assert _mean_abs_diff(decoded, expected) < 3
+    # a 128 px patch is never upscaled to 256
+    assert Image.open(io.BytesIO(large.content)).size == (128, 128)
+    # the in-memory /preview route is a different, untouched surface
+    assert "/preview/" not in second.text
+
+
+def test_patch_image_out_of_range_404(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        n = fixture.patch_count
+        last = client.get(_patch_url(fixture.inference_id, n - 1))
+        past = client.get(_patch_url(fixture.inference_id, n), headers={"If-None-Match": '"hm1-0"'})
+        far = client.get(_patch_url(fixture.inference_id, n + 10_000))
+        negative = client.get(_patch_url(fixture.inference_id, -1))
+    assert last.status_code == 200
+    for response in (past, far):
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "patch_not_found"
+    assert negative.status_code == 422 and isinstance(negative.json()["detail"], list)

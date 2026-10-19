@@ -17,13 +17,15 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 from app.core.config import Settings
-from app.errors import HeatmapUnavailableError, InvalidHeatmapParamsError
+from app.errors import HeatmapUnavailableError, InvalidHeatmapParamsError, PatchNotFoundError
 from app.schemas.explainability import (
     CELLS_SCHEMA_VERSION,
     SUMMARY_SCHEMA_VERSION,
@@ -33,6 +35,7 @@ from app.schemas.explainability import (
 from app.services.analysis_service import AnalysisService, FreshInference
 from app.services.render_cache import ExplainCaches
 from app.services.slide_manager import SlideManager
+from wsi_ai.imaging.patch_extraction import read_patch
 from wsi_ai.imaging.patch_manifest import PatchManifest, PatchManifestError, load_patch_manifest
 from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC
 from wsi_ai.visualization.heatmap import (
@@ -64,6 +67,16 @@ CONTRIBUTION_TOP_N = 4
 CONTRIBUTION_NORM = "symmetric_linear"
 
 _CONTRIBUTION_PREFIX = "contribution:"
+
+#: JPEG quality of every image this service encodes (patch thumbnails, overviews; D-15, D-16).
+JPEG_QUALITY = 85
+
+
+def _encode_jpeg(image: Image.Image) -> bytes:
+    """Deterministic JPEG bytes (quality 85, RGB) of ``image``."""
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, format="JPEG", quality=JPEG_QUALITY)
+    return buffer.getvalue()
 
 
 def _unavailable(exc: HeatmapError) -> HeatmapUnavailableError:
@@ -324,3 +337,38 @@ class ExplainabilityService:
         self.caches.rendered.put(raw_key, raw)
         self.caches.rendered.put(gzip_key, compressed)
         return raw, compressed
+
+    # ------------------------------------------------------------------ patch thumbnails
+    def validate_patch_index(self, fresh: FreshInference, patch_index: int) -> PatchManifest:
+        """The validated manifest of ``fresh``; ``patch_index`` outside ``[0, N)`` is a 404 ``patch_not_found``.
+
+        The bound comes from the persisted manifest, so it never depends on in-memory preview state (D-16, T-10-20-01).
+        """
+        _att, manifest, _grid = self.load_validated(fresh)
+        if not 0 <= int(patch_index) < manifest.patch_count:
+            raise PatchNotFoundError("Patch not found for this inference.")
+        return manifest
+
+    def patch_image(self, fresh: FreshInference, patch_index: int, size: int) -> bytes:
+        """JPEG q85 thumbnail of one manifest patch, read from the persisted manifest (D-16, fixes F4).
+
+        The patch is read under ``manager.lease(slide_id)`` and the slide's ``entry.lock`` (the OpenSlide handle is
+        shared with tile serving, research Pitfall 10), downsized with LANCZOS only when it is larger than ``size``
+        and encoded outside the lock. Nothing here depends on the in-memory ``/preview`` cache, so it works on a
+        freshly started app.
+        """
+        manifest = self.validate_patch_index(fresh, patch_index)
+        key = self._key(fresh, "patch", (int(patch_index), int(size)))
+        cached = self.caches.rendered.get(key)
+        if cached is not None:
+            return cached
+        record = manifest.patch_record(int(patch_index))
+        config = manifest.read_config()
+        with self.manager.lease(fresh.slide_id) as entry:
+            with entry.lock:
+                image = read_patch(entry.osr, record, config)
+        if image.width > size or image.height > size:
+            image = image.resize((size, size), Image.LANCZOS)
+        body = _encode_jpeg(image)
+        self.caches.rendered.put(key, body)
+        return body

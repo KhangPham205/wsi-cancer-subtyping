@@ -12,10 +12,10 @@ default 422 body (D-09). There is deliberately no global ``GZipMiddleware``: onl
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Response
 
 from app.api.deps import get_explainability_service
-from app.schemas.explainability import LAYER_PATTERN, HeatmapNorm, TopPct
+from app.schemas.explainability import LAYER_PATTERN, HeatmapNorm, PatchImageSize, TopPct
 from app.services.explainability_service import ExplainabilityService, accepts_gzip
 
 router = APIRouter(tags=["explainability"])
@@ -93,3 +93,24 @@ def get_attention_cells(
             headers={**headers, "Content-Encoding": "gzip"},
         )
     return Response(content=raw, media_type="application/json", headers=headers)
+
+
+@router.get("/inference/{inference_id}/patches/{patch_index}/image")
+def get_patch_image(
+    inference_id: str,
+    patch_index: int = Path(ge=0),
+    size: PatchImageSize = 128,
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+    svc: ExplainabilityService = Depends(get_explainability_service),
+) -> Response:
+    fresh = svc.analysis.require_fresh_inference(inference_id)
+    svc.validate_patch_index(fresh, patch_index)
+    etag = svc.etag(inference_id, "patches/image", {"patch_index": patch_index, "size": size})
+    if if_none_match is not None and if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL})
+    body = svc.patch_image(fresh, patch_index, size)
+    return Response(
+        content=body,
+        media_type="image/jpeg",
+        headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL},
+    )

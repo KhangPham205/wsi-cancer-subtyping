@@ -31,6 +31,20 @@ def _check_top_pct(value: int) -> int:
 #: and then checked against the allowed set; a miss is FastAPI's default 422 body.
 TopPct = Annotated[int, AfterValidator(_check_top_pct), Field(json_schema_extra={"enum": list(TOP_PCT_VALUES)})]
 
+PATCH_IMAGE_SIZES: tuple[int, ...] = (128, 256)
+
+
+def _check_patch_image_size(value: int) -> int:
+    if value not in PATCH_IMAGE_SIZES:
+        raise ValueError("Input should be 128 or 256")
+    return value
+
+
+#: ``size`` query parameter of the patch thumbnail route (D-16); an int plus a check for the same reason as ``TopPct``.
+PatchImageSize = Annotated[
+    int, AfterValidator(_check_patch_image_size), Field(json_schema_extra={"enum": list(PATCH_IMAGE_SIZES)})
+]
+
 SUMMARY_SCHEMA_VERSION = "attention-summary/1"
 CELLS_SCHEMA_VERSION = "attention-cells/1"
 
