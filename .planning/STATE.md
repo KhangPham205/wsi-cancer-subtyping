@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-20-PLAN.md
-last_updated: "2026-10-19T13:02:35.199Z"
+stopped_at: Completed 10-21-PLAN.md
+last_updated: "2026-10-19T13:13:04.078Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 1c9d8229f7a4d1976fe2e9e80f7e73dd0c5700a1
+state_head: c490700160b39eefd3e859fdb506c9f7eb7f8ea3
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 138
+  completed_plans: 139
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 19 of 32
+Plan: 20 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -204,6 +204,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P18 | 7 min | 3 tasks | 10 files |
 | Phase 10 P19 | 3 min | 3 tasks | 9 files |
 | Phase 10 P20 | 10 min | 2 tasks | 5 files |
+| Phase 10 P21 | 10 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -411,6 +412,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-18: useHeatmap highlights depend only on showOutlines (per plan); viewer must draw them with a non-null heatmap or an explicit focus — Highlights carry attention ranks without the heatmap being enabled
 - [Phase 10]: 10-19: onSelectionChange dedupes on a JSON content signature (status identity changes every poll); Tabs testIdPrefix prop; tabs.aria_label catalogue key
 - [Phase 10]: 10-20: PatchImageSize is an int plus AfterValidator (a Literal of ints rejects the query string); the original overview variant ignores heatmap params in its ETag and cache key; overview level-0 size comes from the manifest grid — Same pydantic coercion limit as TopPct in 10-17; keeps original overview independent of class_contribution; thumbnail LRU holds arrays only
+- [Phase 10]: 10-21: model card is read with validate_model_card(card, contract=contract) so a stale-weights card is 409 model_card_invalid; every full 64-hex digest in the model-card-view body is cut to a 12-character prefix — Strict superset of the D-20 validator call; satisfies the no-64-hex truth for the real V0 card whose protocol and provenance blocks hold digests
 
 ### Pending Todos
 
@@ -472,9 +474,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-20-PLAN.md
+**Stopped at:** Completed 10-21-PLAN.md
 
-Last session: 2026-10-19T13:02:35.039Z
+Last session: 2026-10-19T13:13:03.915Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
