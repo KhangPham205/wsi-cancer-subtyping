@@ -106,7 +106,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 8: Dual-path encoders & cohort features** — ConvNeXtV2 + Swin specs, weights, and (completed 2026-10-18)
   read-once multi-encoder extraction for the cohort
 
-- [ ] **Phase 9: AGDPF-WSI fusion & Table-5 ablation** — `dual_path_abmil`, multi-encoder
+- [x] **Phase 9: AGDPF-WSI fusion & Table-5 ablation** — `dual_path_abmil`, multi-encoder (completed 2026-10-19)
   inference, ablation V0–V5 with corrected statistics, deployed V4
 
 - [ ] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening
@@ -835,7 +835,7 @@ Plans:
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
-| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | In Progress|  |
+| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
 | 10. Explainability & screening output UI | v1.0 | 0/32 | Not started | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
