@@ -80,6 +80,17 @@ The tool supports screening and education; it does not diagnose.
   patches/s on `cmu1`); ADR-39 (ENC-01..05) — Phase 8 (REAL-VERIFIED; no classification or
   feature-quality claim). The 08-REVIEW Critical and Warning findings were fixed on 2026-10-18
   (08-REVIEW-FIX.md)
+- ✓ Dual-path fusion MIL and the Table-5 ablation: `dual_path_abmil` (V1–V5 in one class, V6 refused)
+  with exact per-patch class contributions; checkpoint 1.1 for two encoders; multi-part inference with
+  a composite inference id, served by the API, worker and AnalysisPanel; `INFERENCE_PIPELINE_VERSION`
+  bumped once to 1.1.0; model card 1.1. The real ablation ran V0–V5 on identical frozen site-preserved
+  folds (90/90 units, test lock untouched) and was compared with corrected repeated-CV t-tests and Holm.
+  Result: H1–H3 show no detectable difference at this sample size. Model-selection estimates: V4 CV
+  ROC-AUC 0.824 [0.759, 0.889], V0 0.737; detectable Δ ≈ 0.06. A descriptive patient-grouped
+  sensitivity analysis gives V0 −0.029 and V4 +0.011. V1–V5 were refit under protocol v3 and registered,
+  with V4 deployed by pre-registration and a frozen Phase 16 set. A user-confirmed V4 prediction in the
+  app (residual 1.46e-7) is the end-to-end evidence. ADR-40..42 (FUS-01 I,S · FUS-02 I,S,R · FUS-03 L ·
+  FUS-04 L,R · FUS-05 L) — Phase 9 (REAL-VERIFIED; CV estimates only, held-out test pending Phase 16)
 
 ### Active
 
@@ -100,17 +111,24 @@ The tool supports screening and education; it does not diagnose.
   TCGA identifiers in pre-Phase-6 committed files (06-REVIEW.md; 06-SECURITY.md T-06-63..68;
   emerged in Phase 6)
 - [ ] DATA-06 remainder: About-data render (Phase 10) and the PDF acknowledgement + RPT-03 (Phase 15)
-- [ ] Close the Phase 7 review follow-ups (non-blocking, 07-REVIEW.md): CR-01 `--allow-synthetic` can write
-  a TRAINED-ON-REAL card for a SYNTHETIC-TESTED run (before Phase 9 registers more models); WR-01
-  registration does not re-read the live held-out lock (before Phase 16); WR-03 `git_dirty` true on the
-  V0 card (tracked `.planning/milestone.lock`, CV and refit at different commits); WR-04 API/UI omit the
-  refit and temperature-transfer qualifiers that are on the card (before Phase 10 or any demo) (emerged
-  in Phase 7)
+- [ ] Close the remaining Phase 7 review follow-up (non-blocking, 07-REVIEW.md): WR-03 `git_dirty` true on
+  every registered card (tracked `.planning/milestone.lock`, which GSD rewrites). CR-01 was fixed in 09-16,
+  WR-01 in 09-17 and WR-04 in 09-08/09-09 (emerged in Phase 7)
 - [ ] Close the Phase 8 review Info findings (non-blocking, 08-REVIEW.md IN-01..09): IN-08 offline
   Hugging Face guarantee depends on import order, IN-05 legacy `encoder_id` unvalidated, IN-09 legacy
   benchmark writes a slide file name into `perf_results/`; confirm REAL-VERIFIED on the next real CMU-1
   CUDA `--multi` run after the CR-01 fix (emerged in Phase 8)
-- [ ] Dual-path channel-attention fusion MIL and a Table-5 ablation with correct statistics (FUS)
+- [ ] Close the Phase 9 review warnings before Phase 16 reuses the stats and registration code
+  (09-REVIEW.md):
+  - WR-01: an undefined confirmatory p-value shrinks the Holm family, which is anti-conservative; it did
+    not occur in the real run.
+  - WR-03: the `register_model.py` ablation checks fail open when a field is missing.
+  - WR-02: three sensitivity refusals get the wrong reason code.
+  - WR-04: the GPU session opens on a no-op resume, and an orphan run dir is left on `gpu_busy`.
+  - IN-01..07 and the role-unaware `run_cv.py --check-protocol` are also open.
+  - Explain or accept the V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02), which is recorded
+    as a flag, not a gate.
+  (emerged in Phase 9)
 - [ ] Attention heatmap, top-k patches and a screening-output panel with a model card (XAI)
 - [ ] Allowlisted corpus, registry, evidence-quoted knowledge graph and immutable RAG index (KB, KG)
 - [ ] Deterministic GraphRAG retrieval producing an EvidencePack (RET)
@@ -219,6 +237,9 @@ The tool supports screening and education; it does not diagnose.
 | ADR-37: Pooled-OOF temperature in checkpoint 1.1, optional calibrated `result.json` fields read through `model_confidence()` (no pipeline-version bump), one-decimal display rule, `model-card/1.0` bound to the weights sha | One calibrated-ness rule for every consumer; a card that cannot describe another checkpoint | ✓ Accepted — Phase 7; T = 1.205 fitted on 360 pooled OOF predictions; calibration did not improve Brier/ECE/NLL and the card says so |
 | ADR-38: Protocol v3 refit rule — fixed E epochs (E = 39, lower median of the CV best epochs), constant lr, final weights (`restore_best` XR-03 exception), chance-level guard before registration | The v2 refit early-stopped at best epoch 2 (inner-val ROC-AUC 0.531) and was never registered; thresholds were chosen after reading those metrics and fixed before the v3 refit; any further change needs protocol v4 | ✓ Accepted — Phase 7; v3 refit passed the guard, V0 registered (07-32) |
 | ADR-39: Dual-path frozen encoders — IN-22k ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction, finalize-all-before-publish | Phase 9 fuses two 768-d embeddings on one shared patch grid for the whole cohort on a 4 GiB GPU, offline, without re-keying the ResNet-50 caches | ✓ Accepted — Phase 8; cohort 150/150 in 3.08 h; benchmarks REAL-VERIFIED |
+| ADR-40: Inference pipeline 1.1.0. Adds a composite bag key, exact class contributions and stored logits; it is the single pipeline-version bump of v1.0 | Serves multi-encoder checkpoints with per-class attention contributions; stale 1.0.0 results stay readable, and Phase 14 refuses them through the R-47 fixture | ✓ Accepted — Phase 9; real V4 prediction verified (residual 1.46e-7, user-confirmed) |
+| ADR-41: `dual_path_abmil` adapts AGDPF-Net to WSI MIL. V1–V5 are one class (V6 refused). It is built on an ABMIL instance-encoder hook, keeps `instance_encoder.0.*` keys unchanged, and validates both branches in the torch-free checkpoint 1.1 contract | One implementation of the paper's fusion on frozen ImageNet encoders, with no new training loop | ✓ Accepted — Phase 9; synthetic behaviour tests (branch-2 signal, LayerNorm control, chunk equivalence) |
+| ADR-42: Table-5 ablation protocol. V0–V5 run on identical frozen folds and are compared with a corrected repeated-CV t-test plus Holm and a labelled paper-style column. The refit set of registered checkpoints is frozen for Phase 16 by (model_id, weights_sha256). Deployment follows pre-registration | Pairing- and fold-dependence-aware comparison under small n. The deployed model is chosen before the results | ✓ Accepted — Phase 9; H1–H3 no detectable difference; V4 deployed by pre-registration |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -236,4 +257,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-18 after Phase 8 (Dual-path encoders & cohort features)*
+*Last updated: 2026-10-19 after Phase 9 (AGDPF-WSI fusion model & Table-5 ablation)*

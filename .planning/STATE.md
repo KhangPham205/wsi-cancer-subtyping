@@ -22,11 +22,11 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-18)
+See: .planning/PROJECT.md (updated 2026-10-19)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 09 — AGDPF-WSI fusion model & Table-5 ablation
+**Current focus:** Phase 10 — Explainability & screening output UI
 
 ## Current Position
 
@@ -35,12 +35,16 @@ Plan: Not started
 Status: Ready to plan
 Last activity: 2026-10-19 — Phase 09 complete, transitioned to Phase 10
 
-Planning inventory: Phases 4–8 executed and verified (Phase 4: 4, Phase 5: 17, Phase 6: 22, Phase 7: 32, Phase 8: 18 plans). Phase 8: 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05), UAT 2/2, 08-SECURITY.md 71/71 threats closed, 08-REVIEW Critical + Warning fixed (08-REVIEW-FIX.md). Phase 7 V0 registered, held-out test not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree.
+Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
+- **Phase 8:** 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05). UAT 2/2. 08-SECURITY.md has 71/71 threats closed. 08-REVIEW Critical and Warning findings are fixed (08-REVIEW-FIX.md).
+- **Phase 9:** 09-VERIFICATION.md passed (4/4 criteria, FUS-01..05).
+  - Real ablation run `20261018-1435_ablation_6369376e`, with H1–H3 showing no detectable difference. V4 CV ROC-AUC is 0.824, a model-selection estimate.
+  - V1–V5 are registered, with V4 deployed and a frozen Phase 16 set.
+  - 09-REVIEW.md: 0 critical / 4 warning / 7 info. The 09-SECURITY.md gate is still pending.
 All 15 CONTEXT.md files exist and have completion markers.
-Phase 9 planned 2026-10-17: 28 PLAN.md files in 14 waves (09-01..09-28), ready to execute now that Phase 8 is complete. Its real-data plans (09-23..09-26, 09-03) run in the main checkout and are gated on `cohort_features_v1.json` N/N.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███░░░░░░░] 33%
+Progress: [████████████████░░░░] 121/153 plans (79%) — 6/15 v1.0 phases complete (04–09)
 
 ## Performance Metrics
 
@@ -396,13 +400,24 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
 - [Phase 7] RESOLVED 2026-10-17: the 07-22 halt (V0 refit early-stopped at best epoch 2, inner-val ROC-AUC 0.531, not registered) was closed by protocol v3 (ADR-38, c5627c6) and the 07-32 registration; 07-23 closed BAS-04.
 - [Phase 9] RESOLVED 2026-10-18 (09-16): 07-REVIEW CR-01 fixed in model_card.py; card honesty follows the CV and refit run manifests, so `--allow-synthetic` can no longer write a TRAINED-ON-REAL card for SYNTHETIC-TESTED runs.
-- [Phase 16] 07-REVIEW WR-01 (non-blocking): registration does not re-read the live held-out test lock; fix before Phase 16.
+- [Phase 16] RESOLVED 2026-10-18 (09-17): 07-REVIEW WR-01 fixed. Registration re-reads the live held-out TestLock and refuses with exit 7 on any non-zero count or a lock-key mismatch.
 - [Phase 7 follow-up] 07-REVIEW WR-03 (non-blocking): `git_dirty` is true on the V0 card (tracked `.planning/milestone.lock`; CV and refit at different commits).
-- [Phase 10] 07-REVIEW WR-04 (non-blocking): API/UI omit the refit and temperature-transfer qualifiers that are on the model card; fix before Phase 10 or any demo.
+- [Phase 10] RESOLVED 2026-10-19 (09-08/09-09/09-26): 07-REVIEW WR-04 fixed. `ModelInfo.refit_note` and `calibration_note` come from `card_refit_note` and `card_calibration_note` and render under "About these numbers" in the AnalysisPanel; the display was user-confirmed in 09-26.
 - [Phase 7] RESOLVED 2026-10-17: Phase 07 security gate — 07-SECURITY.md verified (123/123 threats closed, threats_open 0, ASVS 1; 2 accepted low risks; review CR-01/WR-01/WR-03/WR-05 recorded as non-blocking follow-ups).
 - [Phase 8] RESOLVED 2026-10-18: Phase 08 verified — UAT 2/2 (consent checkpoints confirmed; CR-01 disposition decided), 08-SECURITY.md 71/71 threats closed (threats_open 0), 08-REVIEW CR-01 and WR-01..08 fixed (29eadf3..ea42c10).
 - [Phase 9/16] After the CR-01 fix, the next real CMU-1 CUDA `--multi` run must still be labelled REAL-VERIFIED with role `cmu1` (unit-tested only; slide at `<raw root>/CMU-1.svs`).
-- [Phase 8 follow-up] 08-REVIEW Info findings open (IN-01..09; IN-08 offline-HF import order). Test counts in AGENTS.md / docs/TODO.md not yet updated for the fix tests (ai 1589 + 1 skip, experiments 478, vitest 30 on the reference host).
+- [Phase 8 follow-up] 08-REVIEW Info findings are still open (IN-01..09; IN-08 offline-HF import order). The AGENTS.md test counts were re-measured in 09-28: ai 1728 + 1 skip, backend 208, experiments 599, vitest 35.
+- [Phase 16] 09-REVIEW WR-01 and WR-03 (non-blocking) must be fixed before Phase 16 reuses the stats and registration code.
+  - WR-01: `stats_compare` lets an undefined confirmatory p shrink the Holm family. It did not occur in the real run.
+  - WR-03: the `register_model` ablation checks fail open on missing fields.
+  - Fix with `/gsd-code-review 09 --fix`.
+- [Phase 9 follow-up] Non-blocking items still open:
+  - 09-REVIEW WR-02 (reason codes), WR-04 (no-op GPU session, orphan run dir on `gpu_busy`) and IN-01..07.
+  - `run_cv.py --check-protocol` is not role-aware.
+  - The stale "stays null until 09-23" comment in `ablation_table5.yaml` must not be edited, because its sha names the run.
+  - The V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02) is unexplained.
+  - Every registered card has `training_data.n_slides` null.
+- [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
 
 ## Deferred Items
