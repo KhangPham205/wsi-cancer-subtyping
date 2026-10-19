@@ -592,7 +592,7 @@ describe("WSIViewer", () => {
     it("tooltip flips left and up near the container edge", () => {
       mock.state.itemCount = 1;
       const flush = stubRaf();
-      render(<WSIViewer slideId="s1" heatmap={heatmapProp()} heatmapTooltip={() => TIP} />);
+      render(<WSIViewer slideId="s1" heatmap={heatmapProp()} heatmapTooltip={(p) => `${TIP} @${Math.floor(p.x / 100)}`} />);
       const el = screen.getByTestId("wsi-canvas");
       el.getBoundingClientRect = () =>
         ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0 }) as DOMRect;
@@ -664,9 +664,9 @@ describe("WSIViewer", () => {
         dash = d;
         realDash(d);
       }) as typeof ctx.setLineDash;
-      ctx.strokeRect = ((...rect: number[]) => {
-        strokes.push({ rect, width: ctx.lineWidth, style: String(ctx.strokeStyle), dash: [...dash] });
-        real(...rect);
+      ctx.strokeRect = ((x: number, y: number, w: number, h: number) => {
+        strokes.push({ rect: [x, y, w, h], width: ctx.lineWidth, style: String(ctx.strokeStyle), dash: [...dash] });
+        real(x, y, w, h);
       }) as typeof ctx.strokeRect;
 
       ctx.__calls.length = 0;
@@ -687,7 +687,8 @@ describe("WSIViewer", () => {
       expect(ring).toMatchObject({ rect: [96, 96, 48, 48], width: 1.5, style: "#ffffff", dash: [4, 3] });
       expect(calls(ctx, "setLineDash").map(([, a]) => a[0])).toContainEqual([4, 3]);
       // The dash is reset so later strokes (ROI) are solid.
-      expect(calls(ctx, "setLineDash").at(-1)?.[1][0]).toEqual([]);
+      const dashCalls = calls(ctx, "setLineDash");
+      expect(dashCalls[dashCalls.length - 1][1][0]).toEqual([]);
 
       // Rank labels only on rects at least 24 px wide.
       const labels = calls(ctx, "fillText").map(([, a]) => a[0]);
