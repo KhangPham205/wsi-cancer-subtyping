@@ -15,3 +15,10 @@ Full `src/ai` suite after the 10-04 commits: 4 failed, 1752 passed, 1 skipped. N
 
 Neither group was fixed (scope boundary). The Phase 10 owner of the "full ai suite green" exit check (10-03 /
 10-26) should either rerun on an idle machine or schedule a fix of the two test files.
+
+## Found during 10-09 (2026-10-19)
+
+- Full `src/ai` suite after the 10-09 commits: 1799 passed, 1 skipped, 0 failed (the four timing-sensitive tests above
+  passed on this run, so they are load flakes, not regressions).
+- `ruff check` on `src/ai/tests/test_visualization_heatmap.py` reports UP031 (percent format) at the 10-04 legend
+  test (`"#%02x%02x%02x" % ...`). Pre-existing, not touched by 10-09; cosmetic.
