@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Planned gap closure 10-33..10-39 (from 10-VERIFICATION.md gaps_found)
-last_updated: "2026-10-19T18:42:38.973Z"
+stopped_at: Completed 10-33-PLAN.md
+last_updated: "2026-10-19T19:11:00.467Z"
 last_activity: 2026-10-20
-last_activity_desc: Phase 10 gap-closure plans created
-state_head: 5752af2a57f846ea227ccae8d695fd81df62b515
+last_activity_desc: Phase 10 execution started
+state_head: 8d57db94c31098d5017627cb784bb9944830e57c
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 189
-  completed_plans: 153
+  completed_plans: 154
   percent: 40
 ---
 
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 10 (Explainability & screening output UI) — READY TO EXECUTE
-Plan: 32 of 39 (gap-closure plans 10-33..10-39 planned, not executed)
-Status: 10-VERIFICATION.md found 4 gaps (score 5/9): SC2 tile half NOT MET (overview/patch reads hold the tile lock), CR-AI-01 attention-check CLI guard bypass, CR-FE-01 slide-switch stale selection, CR-FE-02 ghost rank labels. XAI-01..06 are Pending (commit 2f161e9 reverted the premature Complete marks; re-confirm after gap closure). Gap plans 10-33..10-39 passed the plan check; run `/gsd-execute-phase 10 --gaps-only`. 10-37, 10-38 and 10-39 run in the main checkout; 10-37 (criterion-2 decision) and 10-38 (UAT re-capture review) have user checkpoints. Pending: native resize grip (real mouse) and the V4 contribution-layer addendum (09-02/09-03); user to add two `.env.example` lines
-Last activity: 2026-10-20 — Phase 10 gap-closure plans 10-33..10-39 created and checked
+Phase: 10 (Explainability & screening output UI) — EXECUTING
+Plan: 34 of 39
+Status: Ready to execute
+Last activity: 2026-10-20 — Phase 10 gap-closure execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -219,6 +219,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P32 | 25 min | 2 tasks | 5 files |
 | Phase 10 P30 | 20 min | 3 tasks | 5 files |
 | Phase 10 P03 | ~50 min | 3 tasks | 28 files |
+| Phase 10 P33 | 25 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -445,6 +446,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: Criterion 2 decision (10-30), verbatim: "Record; fix via gap plan". Frame half MET at DPR 1 and 2 (frame_main_ms p95 0.4/0.5 ms on 31k cells); tile gate (a) NOT MET (cmu1 ratio 16.43, dense 1.63 vs <=1.10; comparability (b) holds). Criterion text NOT changed; route to /gsd-plan-phase 10 --gaps for a backend fix (render overview outside tile entry.lock), then re-run heatmap_overhead.py idle. XAI-03 performance half NOT met - not marked complete. — Plan options assumed a DPR 2 frame failure that did not occur; measured status recorded honestly with a gap-closure fix instead of relaxing the criterion.
 - [Phase 10]: 10-03: real-slide UAT approved by the user; evidence stored as 25 JPEG q90 4:4:4 screenshots (06 dropped, identical to 07); model card images 19 and 25 kept (public cohort names only) — User decisions at the Task 3 checkpoint; F7: alignment/plumbing on an in-sample development slide, not model performance
 - [Phase 10]: XAI-03 left open: tile p95 vs Phase 3 baseline NOT MET (10-30: cmu1 16.43x, dense 1.63x); gap plan via /gsd-plan-phase 10 --gaps — Requirement text requires tile p95 unchanged; frame half MET, tile half NOT MET; user decision 'Record; fix via gap plan'
+- [Phase 10]: 10-33: explainability overview and patch reads use SlideManager.lease_reader (own handle and lock); D-15/D-16 lock detail superseded for these two reads per the 10-30 user decision; max_size snapped to buckets (256, 512, 1024, 2048) as an upper bound with post-snap hm1 ETag params — Gap 1 of 10-VERIFICATION: cold overview read held the tile lock (tile p95 ratio 16.43); ADR-43 amendment in 10-39
 
 ### Pending Todos
 
@@ -506,9 +508,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-03-PLAN.md (UAT approved; exit checks green; XAI-03 open, gap plan pending)
+**Stopped at:** Completed 10-33-PLAN.md
 
-Last session: 2026-10-19T17:36:24.553Z
+Last session: 2026-10-19T19:11:00.278Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
