@@ -402,6 +402,67 @@ def load_texts(lang: str, sets: tuple[str, ...] = (TEXT_SET_NAME,)) -> dict[str,
     return merged
 
 
+def load_v0_read_through() -> SafetyTexts:
+    """Thin v0 read-through over the v1 set (D-42).
+
+    v0 call sites (the Phase 10 route) keep working while reading
+    ``safety_texts.v1``: the returned :class:`SafetyTexts` holds exactly
+    the 12 v0 dotted keys with the v1 wording, the v1 per-language
+    negation/data-term lists, and the v1 VI review status.  Its sha is the
+    v1 both-file sha (truncated to 16 hex, like :class:`SafetyTexts`),
+    so it never collides with the v0 file's sha.  No FastAPI or backend
+    file changes here; Phase 14 D-32 re-sources the route.
+    """
+    text_set = load_text_set()
+    per_lang_raw: dict[str, bytes] = {}
+    per_lang_data: dict[str, dict[str, Any]] = {}
+    for lang in LANGUAGES:
+        resource = (
+            resources.files("wsi_ai.generation")
+            / "texts"
+            / f"{TEXT_SET_NAME}.v1.{lang}.yaml"
+        )
+        try:
+            raw = resource.read_bytes()
+        except (FileNotFoundError, OSError) as exc:
+            raise SafetyTextsError("texts 'safety_texts' 'v1' are not packaged") from exc
+        try:
+            data = yaml.safe_load(raw.decode("utf-8"))
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise SafetyTextsError(f"texts 'safety_texts' 'v1' could not be parsed: {exc}") from exc
+        per_lang_raw[lang] = raw
+        if not isinstance(data, dict):
+            raise SafetyTextsError(f"safety_texts.{lang} must hold a mapping at the top level")
+        per_lang_data[lang] = data
+    flat = {lang: text_set.as_dict(lang) for lang in LANGUAGES}
+    missing = [key for key in REQUIRED_V0_KEYS if key not in flat["en"]]
+    if missing:
+        raise SafetyTextsError(f"v1 set is missing v0 keys: {missing}")
+    v0_data: dict[str, Any] = {
+        "schema_version": SAFETY_TEXTS_SCHEMA,
+        "texts_version": text_set.version,
+        "review": {
+            "vi": per_lang_data["vi"].get("review_status"),
+            "reviewer": None,
+            "reviewed_at": per_lang_data["vi"].get("review_record"),
+        },
+        "texts": {
+            key: {"en": flat["en"][key], "vi": flat["vi"][key]} for key in REQUIRED_V0_KEYS
+        },
+        "allowed_negations": {
+            lang: list(text_set.allowed_negations(lang)) for lang in LANGUAGES
+        },
+        "allowed_data_terms": {
+            lang: list(text_set.allowed_data_terms(lang)) for lang in LANGUAGES
+        },
+    }
+    return SafetyTexts(
+        v0_data,
+        per_lang_raw["en"] + per_lang_raw["vi"],
+        expect_v0_keys=True,
+    )
+
+
 #: The suggested-questions file schema plus set/version (D-29).
 SUGGESTED_QUESTIONS_SCHEMA = "suggested-questions/1.0"
 SUGGESTED_QUESTIONS_SET = "suggested_questions"
