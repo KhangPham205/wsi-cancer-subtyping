@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-23-PLAN.md
-last_updated: "2026-10-19T04:32:58.099Z"
+stopped_at: Completed 11-24-PLAN.md
+last_updated: "2026-10-19T05:09:19.461Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: bc63d24f3cc479546966ec97a8e98aa98710f2c3
+state_head: 4a7e250dc32db1c805edf24ef8acc70cf6031173
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 67
+  completed_plans: 68
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 25 of 32
+Plan: 26 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -123,6 +123,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11-knowledge-base-corpus-kg P20 | 15min | 3 tasks | 6 files |
 | Phase 11 P11-22 | 17min | 3 tasks | 4 files |
 | Phase 11 P11-23 | 30min | 3 tasks | 5 files |
+| Phase 11 P11-24 | 28min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -263,6 +264,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-23: default kg_path follows the build registry knowledge_dir so overrides resolve their own KG
 - [Phase 11]: 11-23: verifying manifest pins 4 staged files; corpus_report.json joins the completed manifest after audits
 - [Phase 11]: 11-23: publish is os.rename under the held lock after an existence check; os.replace never publishes
+- [Phase 11]: 11-24: revoked_sources holds snapshot rows whose live entry is missing or has status revoked (both unusable at hydration)
+- [Phase 11]: 11-24: Ollama matrix rows pair the manifest fake spec with a MockTransport so the spec half passes and the live verify half is isolated
+- [Phase 11]: 11-24: schema_unsupported matrix row mutates payload_schema_version; index_format_version Literal would fail manifest parsing at check 2
 
 ### Pending Todos
 
@@ -301,9 +305,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-23-PLAN.md
+**Stopped at:** Completed 11-24-PLAN.md
 
-Last session: 2026-10-19T04:32:57.884Z
+Last session: 2026-10-19T05:09:19.257Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.

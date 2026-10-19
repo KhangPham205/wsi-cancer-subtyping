@@ -463,7 +463,7 @@ Plans:
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 24/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
+**Plans**: 25/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
@@ -494,7 +494,7 @@ Plans:
 - [ ] 11-29-PLAN.md [10] — REAL (human): normalise loop, student approvals, sources → active
 - [x] 11-23-PLAN.md [11] — index builder, private staged validator, no-overwrite publish under lock, public verify
 - [ ] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
-- [ ] 11-24-PLAN.md [12] — `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix
+- [x] 11-24-PLAN.md [12] — `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix
 - [ ] 11-25-PLAN.md [13] — GPU lease, vector reuse, crash/kill safety, offline read-only rebuild
 - [ ] 11-26-PLAN.md [14] — activate/prune, `index` CLI with `search` stub, version pins, live Ollama tests
 - [ ] 11-31-PLAN.md [15] — REAL (human approve Ollama): build, verify, activate, report, rebuild proofs
@@ -736,7 +736,7 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
-| 11. Knowledge base, corpus & KG | v1.0 | 24/32 | In Progress | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 25/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
