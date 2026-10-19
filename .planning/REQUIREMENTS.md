@@ -281,7 +281,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Knowledge graph (KG) — Phase 11
 
-- [ ] **KG-01** (I,S): The KG schema (`kg-schema/1.0`) is enforced with pydantic: entity and
+- [x] **KG-01** (I,S): The KG schema (`kg-schema/1.0`) is enforced with pydantic: entity and
   relation enums, a domain/range table, unique IDs, no orphans, a `next_step` DAG and per-language
   alias uniqueness. The compile step resolves every edge's verbatim quote to chunk IDs; an
   unresolved or ambiguous quote fails the build (R-14).

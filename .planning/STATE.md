@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-17-PLAN.md
-last_updated: "2026-10-19T03:27:40.813Z"
+stopped_at: Completed 11-20-PLAN.md
+last_updated: "2026-10-19T03:44:10.996Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 8a8866119ef20076b80cf16ff946709010ec66d8
+state_head: 8c0b07f5b576b24c2b4672b9a956db1a3b126e61
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 64
+  completed_plans: 65
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 22 of 32
+Plan: 23 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -120,6 +120,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11-knowledge-base-corpus-kg P15 | 10min | 2 tasks | 16 files |
 | Phase 11-knowledge-base-corpus-kg P11-16 | 12min | 3 tasks | 3 files |
 | Phase 11 P11-17 | 31 min | 3 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P20 | 15min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -250,6 +251,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: 11-16: screening precedence — a section-excluded block that also hits layer-2 screening is recorded with the block reason, keeping dose/injection drops visible
 - [Phase 11]: 11-17: sources check exits 0 with ok True whenever every source produced a state; unreachable is a reported finding, retraction/correction win over byte changes
 - [Phase 11]: 11-17: sources diff normalises both sides in memory via normalize_raw_bytes; a licence-swapped JATS side uses an in-memory adjusted entry copy, extras still fail closed
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: compile_kg validates with allow_proposed=True, then skips proposed edges with kg_unreviewed_edges:<n>; retired edges compile evidence-free
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: kg_version is kg_ + sha256 over NFC canonical validated-model bytes; YAML formatting never changes it
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: synthetic registry template gains display_allowed:true (V7-consistent) so fixture evidence is quotable
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: find-quote human context goes to stderr, machine JSON to stdout; kg CLI shares one flag definition between standalone and umbrella parsers
 
 ### Pending Todos
 
@@ -288,9 +293,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-17-PLAN.md
+**Stopped at:** Completed 11-20-PLAN.md
 
-Last session: 2026-10-19T03:27:40.587Z
+Last session: 2026-10-19T03:44:10.782Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
