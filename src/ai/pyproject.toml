@@ -55,12 +55,9 @@ where = ["."]
 include = ["wsi_ai*"]
 
 [tool.setuptools.package-data]
-<<<<<<< HEAD
 "wsi_ai.knowledge" = ["testing/corpus/**/*"]
 "wsi_ai.retrieval" = ["testing/corpus/**/*"]
-=======
 "wsi_ai.generation" = ["texts/*.yaml"]
->>>>>>> 9588789
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

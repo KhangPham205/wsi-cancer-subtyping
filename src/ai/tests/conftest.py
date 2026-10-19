@@ -291,7 +291,6 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WSI_MODELS_DIR", str(tmp_path / "models"))
 
 
-
 def _knowledge_state_snapshot() -> dict[str, tuple[int, int]]:
     """``{repo-relative path: (size, mtime_ns)}`` for the real knowledge state (R-40)."""
     snapshot: dict[str, tuple[int, int]] = {}
