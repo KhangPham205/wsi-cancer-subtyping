@@ -1,0 +1,307 @@
+"""Torch-free heatmap renderer: manifest geometry, normalisation, colour, PNG (Phase 10, D-04..D-07).
+
+Import rule (D-04, tested in a subprocess): this module and its package may import only the standard
+library, numpy, h5py, Pillow and cv2 (cv2 only for the colour table in ``colormaps``). It must never
+pull in torch, timm or scipy, so the FastAPI process can render without loading a deep-learning stack.
+The manifest is consumed duck-typed (``PatchManifest`` is imported for type checking only).
+
+Everything here is deterministic: no randomness, no timestamps, and PNG output without metadata chunks,
+so two renders of the same array are byte-identical.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+
+import numpy as np
+from PIL import Image
+
+from .colormaps import lut
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, keeps wsi_ai.imaging out of the import graph
+    from wsi_ai.imaging.patch_manifest import PatchManifest
+
+HEATMAP_RENDERER_VERSION = "heatmap-1.0.0"
+
+HEATMAP_ERROR_REASONS: tuple[str, ...] = (
+    "attention_missing",
+    "attention_invalid",
+    "manifest_missing",
+    "manifest_mismatch",
+    "grid_misaligned",
+    "no_class_contribution",
+)
+
+#: Upper bound on cols x rows of one grid (T-10-04-02): a tampered manifest cannot request a huge image.
+MAX_GRID_CELLS = 16_777_216
+
+
+class HeatmapError(ValueError):
+    """A heatmap precondition failed; ``reason`` is one of ``HEATMAP_ERROR_REASONS``."""
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        if reason not in HEATMAP_ERROR_REASONS:
+            raise ValueError(f"Unknown heatmap error reason {reason!r}; expected one of {HEATMAP_ERROR_REASONS}.")
+        self.reason = reason
+        super().__init__(message or reason)
+
+
+@dataclass(frozen=True)
+class HeatmapGrid:
+    """Patch grid in level-0 pixels: ``cols`` x ``rows`` cells of ``cell_w`` x ``cell_h`` from the origin."""
+
+    origin_x: int
+    origin_y: int
+    cell_w: int
+    cell_h: int
+    cols: int
+    rows: int
+    level0_width: int
+    level0_height: int
+    footprint_w: int
+    footprint_h: int
+
+    @property
+    def overlap(self) -> bool:
+        """True when patches overlap (stride smaller than the patch footprint)."""
+        return self.cell_w < self.footprint_w or self.cell_h < self.footprint_h
+
+    def to_dict(self) -> dict[str, Any]:
+        """The ``grid`` block of ``attention-summary/1`` (D-13)."""
+        return {
+            "origin_x": self.origin_x,
+            "origin_y": self.origin_y,
+            "cell_w": self.cell_w,
+            "cell_h": self.cell_h,
+            "cols": self.cols,
+            "rows": self.rows,
+            "level0_width": self.level0_width,
+            "level0_height": self.level0_height,
+            "footprint_w": self.footprint_w,
+            "footprint_h": self.footprint_h,
+            "overlap": self.overlap,
+        }
+
+
+@dataclass(frozen=True, eq=False)
+class AttentionData:
+    """Per-patch attention (and optional class contribution) aligned to manifest row order (D-05)."""
+
+    attention: np.ndarray
+    x_level0: np.ndarray
+    y_level0: np.ndarray
+    width_level0: np.ndarray
+    height_level0: np.ndarray
+    class_contribution: np.ndarray | None = None
+    logits: np.ndarray | None = None
+    class_names: list[str] | None = None
+    pipeline_version: str | None = None
+
+
+# --------------------------------------------------------------------------------------
+# Geometry
+# --------------------------------------------------------------------------------------
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        return None
+    return int(value) if int(value) > 0 else None
+
+
+def _pair(first: Any, second: Any) -> tuple[int, int] | None:
+    a, b = _positive_int(first), _positive_int(second)
+    return (a, b) if a is not None and b is not None else None
+
+
+def _cell_size(metadata: Mapping[str, Any]) -> tuple[int, int]:
+    """Cell size: ``stride`` ({x, y} dict or int), else ``extraction_config`` stride_x/y, else footprint."""
+    stride = metadata.get("stride")
+    found: tuple[int, int] | None = None
+    if isinstance(stride, Mapping):
+        found = _pair(stride.get("x"), stride.get("y"))
+    elif _positive_int(stride) is not None:
+        found = (int(stride), int(stride))
+    if found is None:
+        config = metadata.get("extraction_config")
+        if isinstance(config, Mapping):
+            found = _pair(config.get("stride_x"), config.get("stride_y"))
+    if found is None:
+        footprint = metadata.get("footprint")
+        if isinstance(footprint, Mapping):
+            found = _pair(footprint.get("width"), footprint.get("height"))
+    if found is None:
+        raise HeatmapError("manifest_mismatch", "The manifest carries no usable stride or footprint.")
+    return found
+
+
+def grid_from_manifest(manifest: PatchManifest) -> HeatmapGrid:
+    """Derive the cell grid from a patch manifest (D-06).
+
+    Raises ``HeatmapError("grid_misaligned")`` when a patch is not an integer number of cells from the
+    origin or two patches share a cell (they would silently overwrite each other, research Pitfall 20), and
+    ``HeatmapError("manifest_mismatch")`` for an empty manifest or one without stride and footprint.
+    """
+    metadata = manifest.metadata
+    x = np.asarray(manifest.x_level0, dtype=np.int64).reshape(-1)
+    y = np.asarray(manifest.y_level0, dtype=np.int64).reshape(-1)
+    n = int(x.size)
+    if n == 0 or y.size != n:
+        raise HeatmapError("manifest_mismatch", "The manifest has no patches or mismatched coordinate arrays.")
+    cell_w, cell_h = _cell_size(metadata)
+    origin_x, origin_y = int(x.min()), int(y.min())
+    dx, dy = x - origin_x, y - origin_y
+    if np.any(dx % cell_w) or np.any(dy % cell_h):
+        raise HeatmapError("grid_misaligned", "Patch coordinates are not on a regular stride grid.")
+    col, row = dx // cell_w, dy // cell_h
+    cols, rows = int(col.max()) + 1, int(row.max()) + 1
+    if cols * rows > MAX_GRID_CELLS:
+        raise HeatmapError("manifest_mismatch", "The patch grid is implausibly large.")
+    if np.unique(row * cols + col).size != n:
+        raise HeatmapError("grid_misaligned", "Two patches fall into one grid cell.")
+
+    dims = metadata.get("original_dimensions")
+    level0_w = _positive_int(dims.get("width")) if isinstance(dims, Mapping) else None
+    level0_h = _positive_int(dims.get("height")) if isinstance(dims, Mapping) else None
+    if level0_w is None or level0_h is None:
+        level0_w = int((x + np.asarray(manifest.width_level0, dtype=np.int64).reshape(-1)).max())
+        level0_h = int((y + np.asarray(manifest.height_level0, dtype=np.int64).reshape(-1)).max())
+    footprint = metadata.get("footprint")
+    foot = _pair(footprint.get("width"), footprint.get("height")) if isinstance(footprint, Mapping) else None
+    footprint_w, footprint_h = foot if foot is not None else (cell_w, cell_h)
+    return HeatmapGrid(
+        origin_x=origin_x,
+        origin_y=origin_y,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        cols=cols,
+        rows=rows,
+        level0_width=int(level0_w),
+        level0_height=int(level0_h),
+        footprint_w=footprint_w,
+        footprint_h=footprint_h,
+    )
+
+
+def cell_indices(grid: HeatmapGrid, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Row-major cell index ``row * cols + col`` (int64) for level-0 patch origins ``x``, ``y``."""
+    xs = np.asarray(x, dtype=np.int64).reshape(-1)
+    ys = np.asarray(y, dtype=np.int64).reshape(-1)
+    dx, dy = xs - grid.origin_x, ys - grid.origin_y
+    if np.any(dx % grid.cell_w) or np.any(dy % grid.cell_h):
+        raise HeatmapError("grid_misaligned", "Patch coordinates are not on the grid.")
+    col, row = dx // grid.cell_w, dy // grid.cell_h
+    if np.any((col < 0) | (col >= grid.cols) | (row < 0) | (row >= grid.rows)):
+        raise HeatmapError("grid_misaligned", "A patch lies outside the grid.")
+    return (row * grid.cols + col).astype(np.int64)
+
+
+# --------------------------------------------------------------------------------------
+# Normalisation and ranking
+# --------------------------------------------------------------------------------------
+
+
+def _as_finite_vector(values: Any, name: str = "values") -> np.ndarray:
+    arr = np.asarray(values, dtype=np.float64).reshape(-1)
+    if arr.size and not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite.")
+    return arr
+
+
+def normalize(values: Any, method: Literal["rank", "linear"]) -> np.ndarray:
+    """Map ``values`` to float32 in [0, 1] (D-06).
+
+    ``rank``: average-tie ascending rank ``(r - 1) / (N - 1)``, 1.0 when N = 1.
+    ``linear``: min-max, 1.0 when the input is constant.
+    """
+    if method not in ("rank", "linear"):
+        raise ValueError(f"Unknown normalisation {method!r}; expected 'rank' or 'linear'.")
+    v = _as_finite_vector(values)
+    n = int(v.size)
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    if method == "linear":
+        span = float(v.max() - v.min())
+        if span == 0.0:
+            return np.ones(n, dtype=np.float32)
+        return ((v - v.min()) / span).astype(np.float32)
+    if n == 1:
+        return np.ones(1, dtype=np.float32)
+    order = np.argsort(v, kind="stable")
+    sorted_v = v[order]
+    change = np.flatnonzero(np.diff(sorted_v) != 0) + 1
+    starts = np.concatenate(([0], change))
+    ends = np.concatenate((change, [n]))
+    average_rank = (starts + ends + 1) / 2.0  # mean of the 1-based ranks starts+1 .. ends
+    ranks = np.empty(n, dtype=np.float64)
+    ranks[order] = np.repeat(average_rank, ends - starts)
+    return ((ranks - 1.0) / (n - 1.0)).astype(np.float32)
+
+
+def descending_rank(values: Any) -> np.ndarray:
+    """1-based rank (int64), 1 = highest value; ties go to the lower patch index (D-06)."""
+    v = _as_finite_vector(values)
+    n = int(v.size)
+    order = np.lexsort((np.arange(n), -v))
+    ranks = np.empty(n, dtype=np.int64)
+    ranks[order] = np.arange(1, n + 1, dtype=np.int64)
+    return ranks
+
+
+def top_pct_mask(desc_rank: Any, top_pct: float) -> np.ndarray:
+    """Boolean mask keeping ``rank <= ceil(N * top_pct / 100)`` (D-06)."""
+    pct = float(top_pct)
+    if not 0.0 < pct <= 100.0:
+        raise ValueError(f"top_pct must be in (0, 100], got {top_pct}.")
+    ranks = np.asarray(desc_rank, dtype=np.int64).reshape(-1)
+    keep = math.ceil(round(ranks.size * pct / 100.0, 9))
+    return ranks <= keep
+
+
+# --------------------------------------------------------------------------------------
+# Rendering
+# --------------------------------------------------------------------------------------
+
+
+def render_rgba(
+    grid: HeatmapGrid,
+    cells: Any,
+    values01: Any,
+    mask: Any,
+    cmap: Literal["viridis", "puor"],
+) -> np.ndarray:
+    """Cell image ``uint8 [rows, cols, 4]``: RGB from the colour table, alpha 255 only for drawn cells.
+
+    Empty cells and cells excluded by ``mask`` stay fully transparent (alpha 0). ``mask=None`` draws all.
+    """
+    table = lut(cmap)
+    idx = np.asarray(cells, dtype=np.int64).reshape(-1)
+    v = _as_finite_vector(values01, "values01")
+    if v.size != idx.size:
+        raise ValueError("cells and values01 must have the same length.")
+    keep = np.ones(idx.size, dtype=bool) if mask is None else np.asarray(mask, dtype=bool).reshape(-1)
+    if keep.size != idx.size:
+        raise ValueError("mask must have the same length as cells.")
+    total = grid.rows * grid.cols
+    if idx.size and (idx.min() < 0 or idx.max() >= total):
+        raise HeatmapError("grid_misaligned", "A cell index lies outside the grid.")
+    out = np.zeros((grid.rows, grid.cols, 4), dtype=np.uint8)
+    flat = out.reshape(total, 4)
+    lut_index = np.rint(np.clip(v, 0.0, 1.0) * 255.0).astype(np.int64)
+    flat[idx[keep], :3] = table[lut_index[keep]]
+    flat[idx[keep], 3] = 255
+    return out
+
+
+def encode_png(rgba: np.ndarray) -> bytes:
+    """Deterministic RGBA PNG bytes (Pillow, ``compress_level=6``, no text or metadata chunks)."""
+    arr = np.asarray(rgba)
+    if arr.dtype != np.uint8 or arr.ndim != 3 or arr.shape[2] != 4:
+        raise ValueError("encode_png expects a uint8 array of shape [rows, cols, 4].")
+    buffer = io.BytesIO()
+    Image.fromarray(np.ascontiguousarray(arr)).save(buffer, format="PNG", compress_level=6)
+    return buffer.getvalue()
