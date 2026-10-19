@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from collections.abc import Callable, Sequence
@@ -34,20 +35,43 @@ from make_synthetic_wsi import make_pyramidal_tiff  # noqa: E402
 from wsi_ai.inference.synthetic_fixture import (  # noqa: E402
     SyntheticInferenceFixture,
     write_synthetic_inference,
+    write_synthetic_manifest,
 )
 from wsi_ai.runtime.paths import repo_root  # noqa: E402
 from wsi_ai.slide_identity import compute_slide_id  # noqa: E402
 
 SAMPLE = "sample"
+DENSE = "dense"
+STALE = "stale"
+NOINFER = "noinfer"
+NOATTN = "noattn"
+NOCARD = "nocard"
+BADCARD = "badcard"
 
 #: Slide names in seeding order; the fixture JSON key of a slide is its name, its file is ``<name>.tif``.
-SEEDED_SLIDES: tuple[str, ...] = (SAMPLE,)
+SEEDED_SLIDES: tuple[str, ...] = (SAMPLE, DENSE, STALE, NOINFER, NOATTN, NOCARD, BADCARD)
 
 #: Pyramid depth of every seeded slide (the viewer needs more than one level).
 PYRAMID_LEVELS = 4
 #: Base edge (pixels) and patch footprint of the ordinary slides: 2048 / 128 = 16 x 16 = 256 patches.
 BASE_SIZE = 2048
 FOOTPRINT = 128
+
+#: dense.tif: base 4096, output 32 px at stride 23 (overlapping), (4096 - 32) // 23 + 1 = 177 cells per axis.
+#: The extraction config accepts both values, so these are the D-51 values unchanged (recorded in ``notes``).
+DENSE_BASE_SIZE = 4096
+DENSE_OUTPUT_SIZE = 32
+DENSE_STRIDE = 23
+
+#: Models of the seeded results. The ordinary slides share one; the dense slide has its own because its
+#: contract (patch extraction signature) differs; nocard and badcard exist to exercise the card error states.
+MODEL_ID = "synthetic_fixture_abmil"
+DENSE_MODEL_ID = "synthetic_fixture_dense"
+NOCARD_MODEL_ID = "synthetic_fixture_nocard"
+BADCARD_MODEL_ID = "synthetic_fixture_badcard"
+
+#: How far the stale slide's mtime is moved forward (seconds), so its recorded slide version no longer matches.
+STALE_MTIME_BUMP_SECONDS = 3600
 
 
 # --------------------------------------------------------------------------------------
@@ -92,22 +116,109 @@ def _entry(fixture: SyntheticInferenceFixture) -> dict[str, Any]:
     }
 
 
-def _seed_sample(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
-    """sample.tif: 2048 px, footprint 128, 16 x 16 = 256 patches with a peak and a low patch."""
-    path = _write_slide(data_dir, SAMPLE, BASE_SIZE)
+def _seed_one(
+    name: str,
+    data_dir: Path,
+    processed_dir: Path,
+    models_dir: Path,
+    *,
+    base: int = BASE_SIZE,
+    output_size: int = FOOTPRINT,
+    stride: int | None = None,
+    **fixture_kwargs: Any,
+) -> tuple[Path, SyntheticInferenceFixture]:
+    path = _write_slide(data_dir, name, base)
     _reset_processed(processed_dir, path, data_dir)
     fixture = write_synthetic_inference(
         slide_path=path,
         data_dir=data_dir,
         processed_dir=processed_dir,
         models_dir=models_dir,
-        output_size=FOOTPRINT,
+        output_size=output_size,
+        stride=stride,
+        **fixture_kwargs,
     )
+    return path, fixture
+
+
+def _seed_sample(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """sample.tif: 2048 px, footprint 128, 16 x 16 = 256 patches with a peak and a low patch."""
+    _, fixture = _seed_one(SAMPLE, data_dir, processed_dir, models_dir, model_id=MODEL_ID)
+    return _entry(fixture)
+
+
+def _seed_dense(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """dense.tif: 4096 px, output 32 at stride 23, 177 x 177 = 31,329 overlapping patches."""
+    _, fixture = _seed_one(
+        DENSE,
+        data_dir,
+        processed_dir,
+        models_dir,
+        base=DENSE_BASE_SIZE,
+        output_size=DENSE_OUTPUT_SIZE,
+        stride=DENSE_STRIDE,
+        model_id=DENSE_MODEL_ID,
+    )
+    return _entry(fixture)
+
+
+def _seed_stale(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """stale.tif: a complete result, then the slide file's mtime is moved forward.
+
+    The recorded slide version (size, mtime_ns, inode) no longer matches, so the manifest and the result are both
+    stale and every inference route answers 409 ``stale_inference``.
+    """
+    path, fixture = _seed_one(STALE, data_dir, processed_dir, models_dir, model_id=MODEL_ID)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + STALE_MTIME_BUMP_SECONDS * 1_000_000_000))
+    return _entry(fixture)
+
+
+def _seed_noinfer(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """noinfer.tif: a patch manifest only, so there is no result and no model."""
+    del models_dir
+    path = _write_slide(data_dir, NOINFER, BASE_SIZE)
+    _reset_processed(processed_dir, path, data_dir)
+    manifest = write_synthetic_manifest(
+        slide_path=path, data_dir=data_dir, processed_dir=processed_dir, output_size=FOOTPRINT
+    )
+    return {
+        "slide_id": manifest.slide_id,
+        "extraction_id": manifest.extraction_id,
+        "inference_id": None,
+        "model_id": None,
+        "peak_patch_index": None,
+        "low_patch_index": None,
+        "patch_count": len(manifest.patch_ids),
+    }
+
+
+def _seed_noattn(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """noattn.tif: a completed result without ``attention.h5``, so the heatmap is unavailable."""
+    _, fixture = _seed_one(NOATTN, data_dir, processed_dir, models_dir, model_id=MODEL_ID, write_attention=False)
+    return _entry(fixture)
+
+
+def _seed_nocard(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """nocard.tif: a result from a model without ``model_card.json`` (card 404)."""
+    _, fixture = _seed_one(NOCARD, data_dir, processed_dir, models_dir, model_id=NOCARD_MODEL_ID, card="missing")
+    return _entry(fixture)
+
+
+def _seed_badcard(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """badcard.tif: a result from a model whose card fails validation (card 409)."""
+    _, fixture = _seed_one(BADCARD, data_dir, processed_dir, models_dir, model_id=BADCARD_MODEL_ID, card="invalid")
     return _entry(fixture)
 
 
 _SEEDERS: dict[str, Callable[[Path, Path, Path], dict[str, Any]]] = {
     SAMPLE: _seed_sample,
+    DENSE: _seed_dense,
+    STALE: _seed_stale,
+    NOINFER: _seed_noinfer,
+    NOATTN: _seed_noattn,
+    NOCARD: _seed_nocard,
+    BADCARD: _seed_badcard,
 }
 
 
@@ -117,7 +228,15 @@ def seed(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any
     for directory in (data_dir, processed_dir, models_dir):
         directory.mkdir(parents=True, exist_ok=True)
     slides = {name: _SEEDERS[name](data_dir, processed_dir, models_dir) for name in SEEDED_SLIDES}
-    return {"slides": slides}
+    notes = {
+        DENSE: {
+            "output_size": DENSE_OUTPUT_SIZE,
+            "stride": DENSE_STRIDE,
+            "grid": f"{(DENSE_BASE_SIZE - DENSE_OUTPUT_SIZE) // DENSE_STRIDE + 1}x"
+            f"{(DENSE_BASE_SIZE - DENSE_OUTPUT_SIZE) // DENSE_STRIDE + 1}",
+        }
+    }
+    return {"notes": notes, "slides": slides}
 
 
 # --------------------------------------------------------------------------------------
