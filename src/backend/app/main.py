@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import analysis, assistant, slides, tiles, tissue, patches
+from app.api.routes import analysis, assistant, explainability, slides, tiles, tissue, patches
 from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
@@ -18,6 +18,8 @@ from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
 from app.services.analysis_service import AnalysisService
 from app.services.job_service import JobService
+from app.services.explainability_service import ExplainabilityService
+from app.services.render_cache import ExplainCaches
 from wsi_ai.generation.safety_texts import load_safety_texts
 from wsi_ai.workers.job_store import JobStore
 
@@ -73,6 +75,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         app.state.job_service = job_service
         app.state.analysis_service = AnalysisService(settings, registry, job_service)
+        # Phase 10 (D-10, D-17): explainability renders are cached in-process under WSI_EXPLAIN_CACHE_BYTES.
+        app.state.explainability_service = ExplainabilityService(
+            settings, app.state.analysis_service, manager, ExplainCaches.from_settings(settings)
+        )
         if settings.ai_worker_enabled:
             job_service.start()
 
@@ -99,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tissue.router, prefix="/api")
     app.include_router(patches.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
+    app.include_router(explainability.router, prefix="/api")
     app.include_router(assistant.router, prefix="/api")
     register_exception_handlers(app)
     return app

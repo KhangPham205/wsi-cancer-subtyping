@@ -1,0 +1,45 @@
+"""Explainability endpoints: attention summary, heatmap PNG and per-cell values (Phase 10, D-11, D-12).
+
+Every handler calls ``AnalysisService.require_fresh_inference`` as its first statement, so a stale (409), hidden
+synthetic (404) or unknown (404) inference is answered before any cache lookup, parameter interpretation or
+``If-None-Match`` comparison (D-08, research Pitfall 19). ``If-None-Match`` is an exact string compare (as in
+``tiles.py``); a 304 is therefore only ever sent for an inference that is fresh right now.
+
+Query parameters use ``Query(..., ge/le/pattern)`` and ``Literal`` types, so out-of-range values keep FastAPI's
+default 422 body (D-09). There is deliberately no global ``GZipMiddleware``: only the cells route compresses
+(D-12), so JPEG tiles never pay for gzip.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Header, Query, Response
+
+from app.api.deps import get_explainability_service
+from app.services.explainability_service import ExplainabilityService
+
+router = APIRouter(tags=["explainability"])
+
+#: Images are immutable per inference and the JSON the UI revalidates first hides a stale inference (D-12).
+IMAGE_CACHE_CONTROL = "private, max-age=3600"
+#: JSON always revalidates.
+JSON_CACHE_CONTROL = "private, no-cache"
+
+
+@router.get("/inference/{inference_id}/attention/summary")
+def get_attention_summary(
+    inference_id: str,
+    k: int = Query(8, ge=1, le=32),
+    bottom: int = Query(4, ge=0, le=16),
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+    svc: ExplainabilityService = Depends(get_explainability_service),
+) -> Response:
+    fresh = svc.analysis.require_fresh_inference(inference_id)
+    etag = svc.etag(inference_id, "attention/summary", {"k": k, "bottom": bottom})
+    if if_none_match is not None and if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": JSON_CACHE_CONTROL})
+    body = svc.summary_json(fresh, k, bottom)
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={"ETag": etag, "Cache-Control": JSON_CACHE_CONTROL},
+    )

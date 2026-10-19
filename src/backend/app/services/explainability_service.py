@@ -1,0 +1,246 @@
+"""Explainability service: attention summary, heatmap PNG and per-cell values (Phase 10, D-10..D-14).
+
+The service is torch-free: it consumes the ``wsi_ai.visualization.heatmap`` library (numpy + Pillow) and the
+``AnalysisService`` freshness decision. Every public method takes a ``FreshInference`` that the route obtained from
+``AnalysisService.require_fresh_inference`` *before* any parameter handling, cache lookup or ETag comparison (D-08,
+research Pitfall 19), so a stale, hidden or unknown inference is answered before anything else can reveal it.
+
+Caching (D-10, D-12): renders and JSON bodies are immutable ``bytes`` kept in ``caches.rendered`` under
+``(inference_id, kind, params, HEATMAP_RENDERER_VERSION)``; parsed attention and manifests live in small object LRUs.
+Cache keys are built only from parameters that already passed validation, so a caller cannot grow a cache with
+arbitrary keys (T-10-17-03). ``attention.h5`` and ``result.json`` are immutable per ``inference_id``; the slide file
+is covered by the freshness check, so the ``hm1`` ETag is a pure function of ids, route, parameters and renderer
+version.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from typing import Any
+
+from app.core.config import Settings
+from app.errors import HeatmapUnavailableError, InvalidHeatmapParamsError
+from app.schemas.explainability import (
+    SUMMARY_SCHEMA_VERSION,
+    AttentionSummaryResponse,
+)
+from app.services.analysis_service import AnalysisService, FreshInference
+from app.services.render_cache import ExplainCaches
+from app.services.slide_manager import SlideManager
+from wsi_ai.imaging.patch_manifest import PatchManifest, PatchManifestError, load_patch_manifest
+from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC
+from wsi_ai.visualization.heatmap import (
+    HEATMAP_RENDERER_VERSION,
+    AttentionData,
+    HeatmapError,
+    HeatmapGrid,
+    bottom_k,
+    check_alignment,
+    concentration,
+    descending_rank,
+    grid_from_manifest,
+    layer_values,
+    legend,
+    load_inference_attention,
+    top_k,
+)
+
+#: How many patches ``contribution_top`` lists per class (D-13).
+CONTRIBUTION_TOP_N = 4
+
+#: ``norm`` reported (and used) for every contribution layer (D-07).
+CONTRIBUTION_NORM = "symmetric_linear"
+
+_CONTRIBUTION_PREFIX = "contribution:"
+
+
+def _unavailable(exc: HeatmapError) -> HeatmapUnavailableError:
+    return HeatmapUnavailableError(exc.reason)
+
+
+def accepts_gzip(accept_encoding: str | None) -> bool:
+    """True when an ``Accept-Encoding`` header allows ``gzip`` (an explicit ``q=0`` forbids it)."""
+    if not accept_encoding:
+        return False
+    for part in accept_encoding.split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip().lower() != "gzip":
+            continue
+        quality = 1.0
+        for param in params.split(";"):
+            key, _, value = param.strip().partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0.0
+        return quality > 0.0
+    return False
+
+
+class ExplainabilityService:
+    """Attention summary, heatmap PNG and per-cell arrays of a fresh stored inference."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        analysis_service: AnalysisService,
+        manager: SlideManager,
+        caches: ExplainCaches,
+    ) -> None:
+        self.settings = settings
+        self.analysis = analysis_service
+        self.manager = manager
+        self.caches = caches
+
+    # ------------------------------------------------------------------ loading
+    def _manifest(self, fresh: FreshInference) -> PatchManifest:
+        key = (fresh.slide_id, fresh.manifest_dir.name, str(fresh.result.get("slide_version")))
+        cached = self.caches.manifests.get(key)
+        if cached is not None:
+            return cached
+        try:
+            manifest = load_patch_manifest(fresh.manifest_dir)
+        except PatchManifestError as exc:
+            raise HeatmapUnavailableError("manifest_missing") from exc
+        self.caches.manifests.put(key, manifest)
+        return manifest
+
+    def _attention(self, fresh: FreshInference) -> AttentionData:
+        inference_id = fresh.inference_dir.name
+        cached = self.caches.attention.get(inference_id)
+        if cached is not None:
+            return cached
+        try:
+            att = load_inference_attention(self.analysis.processed_dir, fresh.slide_id, inference_id)
+        except HeatmapError as exc:
+            raise _unavailable(exc) from exc
+        self.caches.attention.put(inference_id, att)
+        return att
+
+    def load_validated(self, fresh: FreshInference) -> tuple[AttentionData, PatchManifest, HeatmapGrid]:
+        """Attention, manifest and grid of ``fresh``, aligned row for row (D-06, D-10).
+
+        Any ``HeatmapError`` (missing or invalid attention, manifest mismatch, misaligned grid) becomes a 409
+        ``heatmap_unavailable`` carrying the reason.
+        """
+        manifest = self._manifest(fresh)
+        att = self._attention(fresh)
+        try:
+            check_alignment(att, manifest)
+            grid = grid_from_manifest(manifest)
+        except HeatmapError as exc:
+            raise _unavailable(exc) from exc
+        return att, manifest, grid
+
+    # ------------------------------------------------------------------ validation and keys
+    def validate_layer(self, att: AttentionData, layer: str, norm: str) -> tuple[str, str]:
+        """Check ``layer`` against the stored attention and return ``(layer, effective_norm)`` (D-09, D-11).
+
+        A contribution layer on a result without ``class_contribution`` is a 409 ``heatmap_unavailable``
+        (``no_class_contribution``); a class that is not one of the result's ``class_names`` is a 422
+        ``invalid_heatmap_params``. Contribution layers always use the ``symmetric_linear`` scale.
+        """
+        if layer == "attention":
+            return layer, norm
+        if not layer.startswith(_CONTRIBUTION_PREFIX):
+            raise InvalidHeatmapParamsError("Unknown layer.")
+        if att.class_contribution is None:
+            raise HeatmapUnavailableError("no_class_contribution")
+        class_name = layer[len(_CONTRIBUTION_PREFIX) :]
+        if not class_name or class_name not in (att.class_names or []):
+            raise InvalidHeatmapParamsError("Unknown class for the contribution layer.")
+        return layer, CONTRIBUTION_NORM
+
+    @staticmethod
+    def etag(inference_id: str, route: str, params: Mapping[str, Any]) -> str:
+        """``"hm1-" + sha256(inference_id|route|sorted params|renderer version)[:16]`` (D-12), quoted."""
+        canonical = "&".join(f"{key}={params[key]}" for key in sorted(params))
+        digest = hashlib.sha256(
+            f"{inference_id}|{route}|{canonical}|{HEATMAP_RENDERER_VERSION}".encode()
+        ).hexdigest()
+        return f'"hm1-{digest[:16]}"'
+
+    def _key(self, fresh: FreshInference, kind: str, params: tuple[Any, ...]) -> tuple[Any, ...]:
+        return (fresh.inference_dir.name, kind, params, HEATMAP_RENDERER_VERSION)
+
+    # ------------------------------------------------------------------ summary
+    def _rank_entry(
+        self,
+        manifest: PatchManifest,
+        att: AttentionData,
+        index: int,
+        rank: int,
+    ) -> dict[str, Any]:
+        n = int(att.attention.shape[0])
+        return {
+            "rank": int(rank),
+            "patch_index": int(index),
+            "patch_id": manifest.patch_ids[index],
+            "x_level0": int(manifest.x_level0[index]),
+            "y_level0": int(manifest.y_level0[index]),
+            "width_level0": int(manifest.width_level0[index]),
+            "height_level0": int(manifest.height_level0[index]),
+            "attention": float(att.attention[index]),
+            "rank_pct": 100.0 * int(rank) / n,
+        }
+
+    def summary(self, fresh: FreshInference, k: int, bottom: int) -> AttentionSummaryResponse:
+        """The ``attention-summary/1`` payload (D-13); ``patch_id`` comes from the manifest, paths never appear."""
+        att, manifest, grid = self.load_validated(fresh)
+        values = att.attention
+        n = int(values.shape[0])
+        try:
+            stats = concentration(values)
+            ranks = descending_rank(values)
+            top = top_k(values, k)
+            low = bottom_k(values, bottom)
+            has_contribution = att.class_contribution is not None
+            class_names = list(att.class_names or [])
+            contribution_top: dict[str, list[dict[str, Any]]] | None = None
+            if has_contribution:
+                contribution_top = {}
+                for class_name in class_names:
+                    layer_vals, _ = layer_values(att, _CONTRIBUTION_PREFIX + class_name)
+                    best = top_k(layer_vals, CONTRIBUTION_TOP_N)
+                    contribution_top[class_name] = [
+                        self._rank_entry(manifest, att, int(i), position + 1) for position, i in enumerate(best)
+                    ]
+        except HeatmapError as exc:
+            raise _unavailable(exc) from exc
+        except ValueError as exc:
+            raise HeatmapUnavailableError("attention_invalid") from exc
+
+        layers = ["attention"] + ([_CONTRIBUTION_PREFIX + name for name in class_names] if has_contribution else [])
+        attention_legend = {**legend("viridis"), "norm": "rank"}
+        contribution_legend = {**legend("puor"), "norm": CONTRIBUTION_NORM} if has_contribution else None
+        return AttentionSummaryResponse.model_validate(
+            {
+                "schema_version": SUMMARY_SCHEMA_VERSION,
+                "inference_id": fresh.inference_dir.name,
+                "slide_id": fresh.slide_id,
+                "pipeline_version": fresh.result.get("pipeline_version"),
+                "patch_count": n,
+                "grid": grid.to_dict(),
+                "layers": layers,
+                "has_class_contribution": has_contribution,
+                "stats": stats,
+                "top_k": [self._rank_entry(manifest, att, int(i), int(ranks[i])) for i in top],
+                "bottom_k": [self._rank_entry(manifest, att, int(i), int(ranks[i])) for i in low],
+                "contribution_top": contribution_top,
+                "legend": {"attention": attention_legend, "contribution": contribution_legend},
+                "renderer_version": HEATMAP_RENDERER_VERSION,
+                "synthetic": fresh.result.get("model_provenance") == PROVENANCE_SYNTHETIC,
+            }
+        )
+
+    def summary_json(self, fresh: FreshInference, k: int, bottom: int) -> bytes:
+        """Deterministic JSON bytes of :meth:`summary`, cached by ``(inference, k, bottom)``."""
+        key = self._key(fresh, "summary", (k, bottom))
+        cached = self.caches.rendered.get(key)
+        if cached is not None:
+            return cached
+        body = self.summary(fresh, k, bottom).model_dump_json().encode("utf-8")
+        self.caches.rendered.put(key, body)
+        return body
