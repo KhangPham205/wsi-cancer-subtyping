@@ -1,10 +1,16 @@
 """The sole Phase 11 seam: every ``wsi_ai.knowledge.*`` import lives here (D-01, D-05).
 
-Each function is a pass-through with the identical signature to its Phase 11
-canonical; retrieval modules import these wrappers, never ``wsi_ai.knowledge``
-directly (an absence test pins that).  Failures propagate unchanged: Phase 12
-re-implements no artifact, identity, hash, schema, fixture, registry or
-digest check (R-46, XR-10).
+Each opener/reader function is a pass-through with the identical signature to
+its Phase 11 canonical; retrieval modules import these wrappers, never
+``wsi_ai.knowledge`` directly (an absence test pins that).  Failures propagate
+unchanged: Phase 12 re-implements no artifact, identity, hash, schema,
+fixture, registry or digest check (R-46, XR-10).
+
+Two more groups live here for the same reason (12-05): the embedder
+constructors (``OllamaEmbedder``/``FakeHashEmbedder`` pull httpx, so they are
+imported lazily inside the functions and ``import wsi_ai.retrieval`` stays
+light) and the synthetic-build helpers (``index_build``/``fetch`` pull
+numpy/httpx, so likewise lazy; used only by ``wsi_ai.retrieval.testing``).
 """
 
 from __future__ import annotations
@@ -27,6 +33,16 @@ __all__ = [
     "load_vectors",
     "load_kg_file",
     "load_compiled_kg",
+    "resolve_embedder_spec",
+    "make_ollama_query_embedder",
+    "make_fake_embedder",
+    "embedder_norm_tolerance",
+    "kg_relation_names",
+    "make_build_request",
+    "run_build_index",
+    "pin_raw_file",
+    "knowledge_settings_from_env",
+    "activate_index",
 ]
 
 
@@ -95,3 +111,127 @@ def load_kg_file(path: Path | str) -> Any:
 def load_compiled_kg(path: Path | str) -> Any:
     """Strict-load one compiled ``kg.json`` artifact."""
     return _kg.load_compiled_kg(path)
+
+
+# ------------------------------------------------------- embedder constructors
+# Lazy Phase 11 imports: embedders pulls httpx, which must stay out of
+# ``import wsi_ai.retrieval`` (D-02).  Used by ``retrieval.embedding`` (D-23).
+
+
+def resolve_embedder_spec(key: str) -> Any:
+    """The pinned ``EmbedderSpec`` registered as *key* (``KeyError`` unknown)."""
+    from wsi_ai.knowledge import embedders as _embedders  # noqa: PLC0415 — D-02 lazy
+
+    return _embedders.EMBEDDER_SPECS[key]
+
+
+def make_ollama_query_embedder(
+    spec: Any,
+    *,
+    host: str | None,
+    timeout_s: float,
+    options: dict[str, Any] | None = None,
+    keep_alive: Any = None,
+    transport: Any = None,
+) -> Any:
+    """An ``OllamaEmbedder`` on *spec* with retrieval query-time options."""
+    from wsi_ai.knowledge import embedders as _embedders  # noqa: PLC0415 — D-02 lazy
+
+    return _embedders.OllamaEmbedder(
+        spec,
+        host=host,
+        timeout_s=timeout_s,
+        options=options,
+        keep_alive=keep_alive,
+        transport=transport,
+    )
+
+
+def make_fake_embedder(spec: Any, environ: Any = None) -> Any:
+    """A ``FakeHashEmbedder`` on *spec* (verify needs the synthetic switch)."""
+    from wsi_ai.knowledge import embedders as _embedders  # noqa: PLC0415 — D-02 lazy
+
+    return _embedders.FakeHashEmbedder(spec, environ)
+
+
+def embedder_norm_tolerance() -> float:
+    """The single raw-vector norm tolerance (Phase 11 ``_NORM_TOLERANCE``)."""
+    from wsi_ai.knowledge import embedders as _embedders  # noqa: PLC0415 — D-02 lazy
+
+    return _embedders._NORM_TOLERANCE
+
+
+def kg_relation_names() -> Any:
+    """The Phase 11 KG relation mapping (membership-tested by the D-20 check)."""
+    return _kg.RELATIONS
+
+
+# ------------------------------------------------------- synthetic-build helpers
+# Lazy Phase 11 imports (index_build/fetch pull numpy/httpx).  Used only by
+# ``wsi_ai.retrieval.testing.synthetic`` (D-43); production never imports it.
+
+
+def make_build_request(**fields: Any) -> Any:
+    """A Phase 11 ``BuildRequest`` from the given fields."""
+    from wsi_ai.knowledge.index_build import BuildRequest  # noqa: PLC0415 — D-43 lazy
+
+    return BuildRequest(**fields)
+
+
+def run_build_index(request: Any) -> Any:
+    """Run Phase 11 ``build_index`` on *request* (all build steps live there)."""
+    from wsi_ai.knowledge.index_build import build_index  # noqa: PLC0415 — D-43 lazy
+
+    return build_index(request)
+
+
+def pin_raw_file(
+    knowledge_dir: Path | str,
+    source_id: str,
+    file: Path | str | None,
+    *,
+    method: str,
+    pinned_by: str,
+    retrieved_at: str,
+    raw_root: Path | str,
+    allow_fixtures: bool = False,
+    pinned_at: Any = None,
+) -> Any:
+    """Pin one raw through Phase 11 ``pin_file`` (same code as the operator)."""
+    from wsi_ai.knowledge.fetch import pin_file  # noqa: PLC0415 — D-43 lazy
+
+    return pin_file(
+        knowledge_dir,
+        source_id,
+        file,
+        method=method,
+        pinned_by=pinned_by,
+        retrieved_at=retrieved_at,
+        raw_root=raw_root,
+        allow_fixtures=allow_fixtures,
+        pinned_at=pinned_at,
+    )
+
+
+def knowledge_settings_from_env(environ: Any) -> Any:
+    """Phase 11 ``KnowledgeSettings`` from one environ mapping."""
+    from wsi_ai.knowledge.settings import KnowledgeSettings  # noqa: PLC0415 — D-43 lazy
+
+    return KnowledgeSettings.from_env(environ)
+
+
+def activate_index(
+    indexes_dir: Path | str,
+    index_id: str,
+    *,
+    knowledge_dir: Path | str,
+    environ: Any = None,
+) -> Any:
+    """Activate *index_id* through Phase 11 ``activate_index`` (synthetic only)."""
+    from wsi_ai.knowledge.index_store import (  # noqa: PLC0415 — D-43 lazy
+        activate_index as _activate,
+    )
+
+    return _activate(
+        indexes_dir, index_id, knowledge_dir=knowledge_dir, environ=environ
+    )

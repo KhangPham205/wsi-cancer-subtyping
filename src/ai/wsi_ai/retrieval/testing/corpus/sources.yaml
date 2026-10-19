@@ -1,0 +1,166 @@
+# Retrieval synthetic corpus registry (12-05, D-43).
+#
+# Four project-authored Markdown sources: three EN (guideline, review,
+# glossary) and one VI (patient note). Every entry is flagged synthetic with
+# the `synthetic_` prefix, so `is_fixture_source` holds and the production
+# build refuses the tree without `WSI_ALLOW_SYNTHETIC_CORPUS=1` (R-32).
+# Pins are written by `wsi_ai.retrieval.testing.build_synthetic_index` with
+# `method="repo"` (valid V12 provenance on fixture sources); the lock is
+# therefore absent here and created at build time.
+schema_version: "sources/1.0"
+corpus_id: synthetic_retrieval
+corpus_version: "2026.01.0"
+labels: [LUAD, LUSC, synthetic_a, synthetic_b]
+non_commercial_use: null
+sources:
+  - source_id: synthetic_guideline_a
+    status: active
+    title: "Synthetic lung guideline A (test fixture)"
+    publisher: "Project synthetic fixture"
+    url: "https://example.org/synthetic/synthetic_guideline_a"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-01-01"
+    evidence_type: guideline_recommendation
+    display_allowed: true
+    guideline_context: "Synthetic guideline A"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/synthetic/licence-fixture"
+      verified_at: "2026-01-01"
+      verified_quote: "Project-authored synthetic test fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Project synthetic fixture synthetic_guideline_a. LicenseRef-synthetic-test-fixture."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Synthetic guideline A"], topic: overview}
+      - {path: ["Synthetic guideline A", "Morphology"], topic: histopathology}
+      - {path: ["Synthetic guideline A", "Immunohistochemistry"], topic: ihc}
+      - {path: ["Synthetic guideline A", "Classification"], topic: overview}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Linh Nguyen"
+      approved_by: "Minh Tran"
+      approved_at: "2026-01-01"
+      record: "reviews/synthetic_guideline_a.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: synthetic_review_b
+    status: active
+    title: "Synthetic lung review B (test fixture)"
+    publisher: "Project synthetic fixture"
+    url: "https://example.org/synthetic/synthetic_review_b"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-01-01"
+    evidence_type: review
+    display_allowed: true
+    guideline_context: "Synthetic review B"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/synthetic/licence-fixture"
+      verified_at: "2026-01-01"
+      verified_quote: "Project-authored synthetic test fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Project synthetic fixture synthetic_review_b. LicenseRef-synthetic-test-fixture."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Synthetic review B"], topic: overview}
+      - {path: ["Synthetic review B", "Confirmation"], topic: care_pathway}
+      - {path: ["Synthetic review B", "Molecular testing"], topic: molecular_testing}
+      - {path: ["Synthetic review B", "Referral"], topic: referral_mdt}
+      - {path: ["Synthetic review B", "Care pathway"], topic: care_pathway}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Linh Nguyen"
+      approved_by: "Minh Tran"
+      approved_at: "2026-01-01"
+      record: "reviews/synthetic_review_b.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: synthetic_glossary_c
+    status: active
+    title: "Synthetic glossary C (test fixture)"
+    publisher: "Project synthetic fixture"
+    url: "https://example.org/synthetic/synthetic_glossary_c"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: mixed
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-01-01"
+    evidence_type: terminology
+    display_allowed: true
+    guideline_context: "Synthetic glossary C"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/synthetic/licence-fixture"
+      verified_at: "2026-01-01"
+      verified_quote: "Project-authored synthetic test fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Project synthetic fixture synthetic_glossary_c. LicenseRef-synthetic-test-fixture."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Synthetic glossary C"], topic: terminology}
+      - {path: ["Synthetic glossary C", "Core terms"], topic: terminology}
+      - {path: ["Synthetic glossary C", "Abbreviations"], topic: terminology}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Linh Nguyen"
+      approved_by: "Minh Tran"
+      approved_at: "2026-01-01"
+      record: "reviews/synthetic_glossary_c.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: synthetic_patient_vi_d
+    status: active
+    title: "Tài liệu hướng dẫn tổng hợp (vật mẫu kiểm thử)"
+    publisher: "Project synthetic fixture"
+    url: "https://example.org/synthetic/synthetic_patient_vi_d"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: vi
+    audience: patient
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-01-01"
+    evidence_type: patient_education
+    display_allowed: true
+    guideline_context: "Synthetic note D (VI)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/synthetic/licence-fixture"
+      verified_at: "2026-01-01"
+      verified_quote: "Project-authored synthetic test fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Project synthetic fixture synthetic_patient_vi_d. LicenseRef-synthetic-test-fixture."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Tài liệu hướng dẫn tổng hợp"], topic: overview}
+      - {path: ["Tài liệu hướng dẫn tổng hợp", "Tổng quan"], topic: overview}
+      - {path: ["Tài liệu hướng dẫn tổng hợp", "Theo dõi"], topic: care_pathway}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Linh Nguyen"
+      approved_by: "Minh Tran"
+      approved_at: "2026-01-01"
+      record: "reviews/synthetic_patient_vi_d.md"
+    refetch: {cadence_days: 90, on_change: re-review}
