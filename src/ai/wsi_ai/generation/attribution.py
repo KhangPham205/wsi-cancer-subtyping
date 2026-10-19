@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from importlib import resources
-from typing import Any, Mapping, Protocol, runtime_checkable
+from typing import Any, Literal, Mapping, Protocol, runtime_checkable
 
 __all__ = [
     "LICENCE_LABELS",
@@ -32,6 +32,8 @@ __all__ = [
     "RegistrySnapshotResolver",
     "SourceAttribution",
     "format_as_at",
+    "resolve_citation",
+    "select_snippet",
 ]
 
 #: Licence id → display label (CORPUS §6.6; unknown ids render as themselves).
@@ -83,6 +85,7 @@ class SourceAttribution:
     as_at: str | None
     jurisdiction: str | None
     retrieved_at: str | None
+    source_version: str | None
 
 
 @runtime_checkable
@@ -151,7 +154,46 @@ class RegistrySnapshotResolver:
             as_at=format_as_at(retrieved_at) if as_at_required else None,
             jurisdiction=_str_or_none(entry.get("jurisdiction")),
             retrieved_at=retrieved_at,
+            source_version=_str_or_none(entry.get("source_version")),
         )
+
+
+def select_snippet(
+    attribution: SourceAttribution, chunk_text: str
+) -> tuple[str | None, Literal["grounding_only"] | None]:
+    """The rendered ``(snippet, snippet_withheld)`` pair for one chunk (D-45).
+
+    The verbatim chunk text is shown only when the entry allows excerpts
+    and the licence allows display; otherwise the snippet is withheld as
+    ``grounding_only``.  It is never translated, which satisfies
+    ``display_translation: false``.  Exactly one of the pair is non-null.
+    """
+    if attribution.display_excerpt and chunk_text:
+        return chunk_text, None
+    return None, "grounding_only"
+
+
+def resolve_citation(
+    attribution: SourceAttribution,
+    *,
+    pack_citation_text: str | None = None,
+    source_version: str | None = None,
+) -> str | None:
+    """The rendered ``attribution.citation`` for one source (D-45).
+
+    The registry ``citation_template`` wins; the pack's ``citation.text``
+    is only a display fallback when the registry lacks a template.  The
+    template's ``{title}``, ``{publisher}`` and ``{source_version}``
+    placeholders are filled from the resolved attribution (unknown fields
+    left in place rather than invented).
+    """
+    template = attribution.citation_template or pack_citation_text
+    if template is None:
+        return None
+    rendered = template.replace("{title}", attribution.title)
+    rendered = rendered.replace("{publisher}", attribution.publisher)
+    rendered = rendered.replace("{source_version}", source_version or attribution.source_version or "")
+    return rendered
 
 
 class FixtureResolver(RegistrySnapshotResolver):

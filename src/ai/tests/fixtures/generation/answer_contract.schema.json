@@ -1,0 +1,1163 @@
+{
+  "$defs": {
+    "Block": {
+      "additionalProperties": false,
+      "description": "One answer block with a stable id and exactly one content shape (D-47).",
+      "properties": {
+        "block_id": {
+          "pattern": "^b\\d{2}-.+$",
+          "title": "Block Id",
+          "type": "string"
+        },
+        "items": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/Segment"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Items"
+        },
+        "owner": {
+          "enum": [
+            "code",
+            "llm"
+          ],
+          "title": "Owner",
+          "type": "string"
+        },
+        "role": {
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "segments": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Segment"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segments"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "type": {
+          "enum": [
+            "paragraph",
+            "bullets",
+            "callout"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "enum": [
+                "emergency",
+                "safety",
+                "synthetic",
+                "info"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant"
+        }
+      },
+      "required": [
+        "block_id",
+        "type",
+        "role",
+        "owner"
+      ],
+      "title": "Block",
+      "type": "object"
+    },
+    "ContractEvidenceItem": {
+      "additionalProperties": false,
+      "description": "One rendered source: the full Phase 15 field set (D-47).\n\n``project_statement`` chunks never appear here (D-16).  ``fixture`` is\n``is_fixture_source(source_id, flags)`` (R-32); ``display_translation``\nis boolean with ``notice_required`` mapped to true (D-45).",
+      "properties": {
+        "attribution": {
+          "$ref": "#/$defs/EvidenceAttribution"
+        },
+        "chunk_id": {
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "cite_key": {
+          "pattern": "^E[1-8]$",
+          "title": "Cite Key",
+          "type": "string"
+        },
+        "cited": {
+          "title": "Cited",
+          "type": "boolean"
+        },
+        "display_allowed": {
+          "title": "Display Allowed",
+          "type": "boolean"
+        },
+        "display_translation": {
+          "title": "Display Translation",
+          "type": "boolean"
+        },
+        "doc_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Doc Id"
+        },
+        "fixture": {
+          "default": false,
+          "title": "Fixture",
+          "type": "boolean"
+        },
+        "guideline_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Guideline Context"
+        },
+        "kg_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Kg Path",
+          "type": "array"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Language"
+        },
+        "licence": {
+          "$ref": "#/$defs/EvidenceLicence"
+        },
+        "n": {
+          "minimum": 1,
+          "title": "N",
+          "type": "integer"
+        },
+        "publisher": {
+          "minLength": 1,
+          "title": "Publisher",
+          "type": "string"
+        },
+        "retrieval": {
+          "$ref": "#/$defs/RetrievalInfo"
+        },
+        "retrieved_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retrieved At"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section"
+        },
+        "snippet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snippet"
+        },
+        "snippet_withheld": {
+          "anyOf": [
+            {
+              "const": "grounding_only",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snippet Withheld"
+        },
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Version"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year"
+        }
+      },
+      "required": [
+        "n",
+        "cite_key",
+        "cited",
+        "chunk_id",
+        "source_id",
+        "title",
+        "publisher",
+        "licence",
+        "display_allowed",
+        "display_translation",
+        "attribution",
+        "retrieval"
+      ],
+      "title": "ContractEvidenceItem",
+      "type": "object"
+    },
+    "EvidenceAttribution": {
+      "additionalProperties": false,
+      "description": "The rendered attribution of one evidence item (D-45).",
+      "properties": {
+        "as_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "As At"
+        },
+        "citation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Citation"
+        },
+        "credit_line": {
+          "minLength": 1,
+          "title": "Credit Line",
+          "type": "string"
+        },
+        "no_endorsement": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "No Endorsement"
+        },
+        "translation_notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Translation Notice"
+        }
+      },
+      "required": [
+        "credit_line"
+      ],
+      "title": "EvidenceAttribution",
+      "type": "object"
+    },
+    "EvidenceLicence": {
+      "additionalProperties": false,
+      "description": "The evidence licence triple (D-47).",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "EvidenceLicence",
+      "type": "object"
+    },
+    "GroundingCounts": {
+      "additionalProperties": false,
+      "description": "Citation/number/glossary grounding counts (D-47).",
+      "properties": {
+        "citation_validation": {
+          "enum": [
+            "passed",
+            "not_applicable"
+          ],
+          "title": "Citation Validation",
+          "type": "string"
+        },
+        "glossary_terms_checked": {
+          "minimum": 0,
+          "title": "Glossary Terms Checked",
+          "type": "integer"
+        },
+        "glossary_terms_grounded": {
+          "minimum": 0,
+          "title": "Glossary Terms Grounded",
+          "type": "integer"
+        },
+        "numbers_checked": {
+          "minimum": 0,
+          "title": "Numbers Checked",
+          "type": "integer"
+        },
+        "numbers_grounded": {
+          "minimum": 0,
+          "title": "Numbers Grounded",
+          "type": "integer"
+        },
+        "sentences_cited": {
+          "minimum": 0,
+          "title": "Sentences Cited",
+          "type": "integer"
+        },
+        "sentences_dropped": {
+          "minimum": 0,
+          "title": "Sentences Dropped",
+          "type": "integer"
+        },
+        "sentences_total": {
+          "minimum": 0,
+          "title": "Sentences Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sentences_total",
+        "sentences_cited",
+        "sentences_dropped",
+        "citation_validation",
+        "numbers_checked",
+        "numbers_grounded",
+        "glossary_terms_checked",
+        "glossary_terms_grounded"
+      ],
+      "title": "GroundingCounts",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "description": "Request, model, LLM/prompts, retrieval, versions, and timing (D-47).",
+      "properties": {
+        "embedding_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Embedding Model"
+        },
+        "generated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generated At"
+        },
+        "generation_request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generation Request Id"
+        },
+        "generation_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generation Version"
+        },
+        "glossary_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Glossary Version"
+        },
+        "grounded_input_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grounded Input Sha256"
+        },
+        "honesty_level": {
+          "anyOf": [
+            {
+              "enum": [
+                "TRAINED-ON-REAL",
+                "SYNTHETIC-TESTED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Honesty Level"
+        },
+        "index_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Index Version"
+        },
+        "inference_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inference Id"
+        },
+        "kg_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kg Version"
+        },
+        "latency_breakdown_ms": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Latency Breakdown Ms",
+          "type": "object"
+        },
+        "latency_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency Ms"
+        },
+        "llm_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llm Model"
+        },
+        "llm_model_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llm Model Digest"
+        },
+        "llm_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llm Provider"
+        },
+        "model_provenance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Provenance"
+        },
+        "ollama_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ollama Version"
+        },
+        "prompt_set_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt Set Version"
+        },
+        "prompt_template": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt Template"
+        },
+        "prompt_templates": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Prompt Templates",
+          "type": "object"
+        },
+        "qf_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Qf Version"
+        },
+        "retrieval_signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retrieval Signature"
+        },
+        "retriever_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Version"
+        },
+        "router_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Router Version"
+        },
+        "ruleset_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ruleset Version"
+        },
+        "schema_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema Sha256"
+        },
+        "texts_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Texts Version"
+        },
+        "tokens_out": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokens Out"
+        }
+      },
+      "title": "Provenance",
+      "type": "object"
+    },
+    "QuestionEcho": {
+      "additionalProperties": false,
+      "description": "The follow-up question echo (D-47).",
+      "properties": {
+        "category": {
+          "minLength": 1,
+          "title": "Category",
+          "type": "string"
+        },
+        "redactions": {
+          "minimum": 0,
+          "title": "Redactions",
+          "type": "integer"
+        },
+        "text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "category",
+        "redactions",
+        "truncated"
+      ],
+      "title": "QuestionEcho",
+      "type": "object"
+    },
+    "RetrievalInfo": {
+      "additionalProperties": false,
+      "description": "How one evidence item was retrieved (D-47).",
+      "properties": {
+        "facet_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Facet Id"
+        },
+        "method": {
+          "enum": [
+            "dense",
+            "kg_expansion"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "rank": {
+          "minimum": 0,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "rank",
+        "score",
+        "method"
+      ],
+      "title": "RetrievalInfo",
+      "type": "object"
+    },
+    "RuleApplied": {
+      "additionalProperties": false,
+      "description": "One user-visible safety edit (D-47).\n\nOnly visible changes are listed: repairs (``replaced``), last-attempt\ndrops (``removed``), R-LINK-01 strips of visible text (``removed``), and\nR-REF-01 default specialists (``appended``).  Logged-only verdicts and\nthe lone-``<`` glyph mapping stay in the audit.  Phase 15's\n\"Safety-edited\" expander reads these ``rule_messages.*`` keys.",
+      "properties": {
+        "action": {
+          "enum": [
+            "removed",
+            "replaced",
+            "appended"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "message_key": {
+          "minLength": 1,
+          "title": "Message Key",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "section": {
+          "minLength": 1,
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id",
+        "action",
+        "section",
+        "message_key"
+      ],
+      "title": "RuleApplied",
+      "type": "object"
+    },
+    "SafetyBlock": {
+      "additionalProperties": false,
+      "description": "The safety slice of the contract (D-47).",
+      "properties": {
+        "attempts": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "filter_version": {
+          "const": "rules_v1",
+          "default": "rules_v1",
+          "title": "Filter Version",
+          "type": "string"
+        },
+        "input_flags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Input Flags",
+          "type": "array"
+        },
+        "repairs": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Repairs",
+          "type": "integer"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "router_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Router Version"
+        },
+        "rules_applied": {
+          "items": {
+            "$ref": "#/$defs/RuleApplied"
+          },
+          "title": "Rules Applied",
+          "type": "array"
+        }
+      },
+      "title": "SafetyBlock",
+      "type": "object"
+    },
+    "Segment": {
+      "additionalProperties": false,
+      "description": "One render segment: ``{text}``, ``{cite: [n]}``, or ``{cite_model}`` (D-47).\n\nExactly one of the three shapes is set.  ``cite`` holds 1-based evidence\nordinals (E1 \u2192 1); ``cite_model`` marks the code-owned result statement.",
+      "properties": {
+        "cite": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cite"
+        },
+        "cite_model": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cite Model"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        }
+      },
+      "title": "Segment",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One rendered answer (D-47, D-48, D-49).",
+  "properties": {
+    "answer_id": {
+      "pattern": "^(ins|ans)_[0-9a-f]{16}$",
+      "title": "Answer Id",
+      "type": "string"
+    },
+    "blocks": {
+      "items": {
+        "$ref": "#/$defs/Block"
+      },
+      "minItems": 1,
+      "title": "Blocks",
+      "type": "array"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/ContractEvidenceItem"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "grounding": {
+      "$ref": "#/$defs/GroundingCounts"
+    },
+    "kind": {
+      "enum": [
+        "insight",
+        "followup"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "en",
+        "vi"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "language_review": {
+      "anyOf": [
+        {
+          "enum": [
+            "unverified",
+            "reviewed"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Language Review"
+    },
+    "outcome": {
+      "enum": [
+        "generated",
+        "repaired",
+        "fallback",
+        "refused"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "outcome_detail": {
+      "minLength": 1,
+      "title": "Outcome Detail",
+      "type": "string"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "question": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QuestionEcho"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "safety": {
+      "$ref": "#/$defs/SafetyBlock"
+    },
+    "schema_version": {
+      "const": "answer/1.0",
+      "default": "answer/1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "synthetic": {
+      "title": "Synthetic",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "answer_id",
+    "kind",
+    "language",
+    "outcome",
+    "outcome_detail",
+    "synthetic",
+    "blocks",
+    "safety",
+    "grounding"
+  ],
+  "title": "AnswerContract",
+  "type": "object"
+}
