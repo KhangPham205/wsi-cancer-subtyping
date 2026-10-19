@@ -37,7 +37,7 @@ key-decisions:
   - "V0 reproducibility flag (max |dAUROC| 0.0208 vs threshold 0.02) is recorded as a flag, not a gate (EVALUATION section 8 eng. 8); nothing was re-run or retuned"
   - "All Table-5 numbers are model-selection estimates on the development set; they do not choose or change the deployed variant (V4 stays the pre-registered deployed variant) and are not held-out results"
 
-requirements-completed: []
+requirements-completed: [FUS-03]
 
 coverage:
   - id: D1
@@ -217,7 +217,7 @@ None - no external service configuration required.
 
 - The real Table-5 comparison exists for the registration decision (09-03) and the later plans of this phase; the sensitivity and refit stages of the same run (09-25 and 09-26) continue with `--resume` on run `20261018-1435_ablation_6369376e`.
 - Held-out lock at access_count 0; the held-out set remains locked until Phase 16.
-- REQUIREMENTS: FUS-03 is not ticked by this plan; see the close-out note in the orchestrator report (shared-ID gate).
+- REQUIREMENTS: `requirements.ready-ids` reported 0/1 ready for FUS-03 (shared-ID gate): plan 09-28 also declares FUS-03 and has no SUMMARY yet, so FUS-03 stays unticked in REQUIREMENTS.md until 09-28 finishes. This plan's own FUS-03 contribution (the real CV and Table-5 comparison) is complete.
 
 ## Self-Check: PASSED
 

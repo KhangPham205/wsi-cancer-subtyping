@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 09
 current_phase_name: AGDPF-WSI fusion model & Table-5 ablation
 status: executing
-stopped_at: Completed 09-23-PLAN.md
-last_updated: "2026-10-18T14:47:44.393Z"
+stopped_at: Completed 09-24-PLAN.md
+last_updated: "2026-10-19T01:59:40.305Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 09 execution started
-state_head: 424061fbfb3c535b8bcdab7a8aaacb81849da278
+state_head: 4c5c1e1384e67a6e9229c44f235513cc089e0c9b
 progress:
   total_phases: 15
   completed_phases: 5
   total_plans: 153
-  completed_plans: 116
+  completed_plans: 117
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 09 (AGDPF-WSI fusion model & Table-5 ablation) — EXECUTING
-Plan: 24 of 28
+Plan: 25 of 28
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 09 execution started
 
@@ -175,6 +175,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P22 | 52 min | 3 tasks | 3 files |
 | Phase 09 P27 | 30 min | 2 tasks | 3 files |
 | Phase 09 P23 | 70min | 3 tasks | 1 files |
+| Phase 09 P24 | 10h50m | 3 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -355,6 +356,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-22: frozen_set.json created_at is the newest refit manifest timestamp, --stage all stays preflight-only, freeze needs a valid model card for V1-V5 — D-36 byte-stable rewrite; registrations between refit and freeze are the user's; registered means written by register_model.py
 - [Phase 09]: 09-27: ADR-40 (inference 1.1.0), ADR-41 (dual_path_abmil), ADR-42 (Table-5 ablation protocol) landed; docs describe the pre-registered design only, no result — ADR-39 present at landing so numbers are the next free; ADR-25 stays reserved for Phase 14
 - [Phase 09]: 09-23: user approved protocol v3 unchanged (reply 'executor'); patient split pinned (8e5c5a44...), preflight PASS; --estimate chose device cpu, 17.73 h for 125 trainings, within the 36 h budget so no D-40 overrides; run 20261018-1435_ablation_6369376e — estimate.json within_budget; resume with --stage cv --resume <run>
+- [Phase 09]: 09-24: real V0-V5 CV (90 units) and analyze complete; H1-H3 all no_detectable_difference at 120 dev slides (CI half-width ~0.06 AUROC); V4 highest mean CV ROC-AUC 0.824 (model-selection estimate only); V0 reproducibility flag 0.0208 vs 0.02 recorded, not a gate; shortcut trigger not fired; test lock 0 — Estimates only; deployed variant not chosen or changed from them; Phase 16 evaluates the test set
 
 ### Pending Todos
 
@@ -403,9 +405,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 09-23-PLAN.md
+**Stopped at:** Completed 09-24-PLAN.md
 
-Last session: 2026-10-18T14:47:44.168Z
+Last session: 2026-10-19T01:59:40.091Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
