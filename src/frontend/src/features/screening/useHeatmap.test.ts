@@ -164,6 +164,7 @@ describe("useHeatmap", () => {
     act(() => created[0].onload?.());
     expect(result.current.imageStatus).toBe("ready");
     expect(result.current.image).toBe(created[0]);
+    await act(async () => undefined); // let the mocked cells response settle inside act
   });
 
   it("contribution layers request the rank norm because the backend ignores it for them", async () => {
