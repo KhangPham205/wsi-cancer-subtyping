@@ -12,7 +12,9 @@ import io
 import json
 import math
 import os
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -23,12 +25,15 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from wsi_ai.imaging.patch_extraction import read_patch
+from wsi_ai.imaging.tissue_detection import read_thumbnail
 from wsi_ai.imaging.patch_manifest import load_patch_manifest
 from wsi_ai.inference.results import INFERENCE_RESULT, inference_dir
 from wsi_ai.inference.synthetic_fixture import SyntheticInferenceFixture, write_synthetic_inference
 from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE
 from wsi_ai.visualization.heatmap import (
+    WATERMARK_OFFSET,
     cell_indices,
+    compose_overview,
     contribution_values01,
     descending_rank,
     encode_png,
@@ -271,11 +276,27 @@ def _cells_url(inference_id: str, **params: Any) -> str:
     return f"/api/inference/{inference_id}/attention/cells" + (f"?{query}" if query else "")
 
 
+def _overview_url(inference_id: str, **params: Any) -> str:
+    query = "&".join(f"{key}={value}" for key, value in params.items())
+    return f"/api/inference/{inference_id}/overview.jpg" + (f"?{query}" if query else "")
+
+
+def _patch_url(inference_id: str, patch_index: int, **params: Any) -> str:
+    query = "&".join(f"{key}={value}" for key, value in params.items())
+    return f"/api/inference/{inference_id}/patches/{patch_index}/image" + (f"?{query}" if query else "")
+
+
+#: Every explainability route; the guard tests below run against all five (10-20 extends the three of 10-17).
+ALL_ROUTES = ["summary", "heatmap.png", "cells", "overview.jpg", "patches/0/image"]
+
+
 def _route_urls(inference_id: str) -> dict[str, str]:
     return {
         "summary": _summary_url(inference_id),
         "heatmap.png": _png_url(inference_id),
         "cells": _cells_url(inference_id),
+        "overview.jpg": _overview_url(inference_id),
+        "patches/0/image": _patch_url(inference_id, 0),
     }
 
 
@@ -355,7 +376,7 @@ def test_cells_contribution_layer(settings: Settings, wsi_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- guards on all three routes
-@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+@pytest.mark.parametrize("route", ALL_ROUTES)
 def test_stale_inference_409_all_routes(settings: Settings, wsi_path: Path, route: str) -> None:
     with seeded_client(settings, wsi_path) as (client, fixture, _):
         url = _route_urls(fixture.inference_id)[route]
@@ -368,7 +389,7 @@ def test_stale_inference_409_all_routes(settings: Settings, wsi_path: Path, rout
     assert str(wsi_path) not in stale.text
 
 
-@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+@pytest.mark.parametrize("route", ALL_ROUTES)
 def test_hidden_synthetic_404_before_stale_check(settings: Settings, wsi_path: Path, route: str) -> None:
     with seeded_client(settings, wsi_path, allow_synthetic=False) as (client, fixture, _):
         os.utime(wsi_path, ns=(1, 1))  # also stale: a 409 would reveal that the hidden result exists
@@ -377,7 +398,7 @@ def test_hidden_synthetic_404_before_stale_check(settings: Settings, wsi_path: P
     assert response.json()["error"]["code"] == "model_unavailable"
 
 
-@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+@pytest.mark.parametrize("route", ALL_ROUTES)
 def test_synthetic_result_hidden_without_flag(settings: Settings, wsi_path: Path, route: str) -> None:
     with seeded_client(settings, wsi_path, allow_synthetic=False) as (client, fixture, _):
         response = client.get(_route_urls(fixture.inference_id)[route])
@@ -387,7 +408,7 @@ def test_synthetic_result_hidden_without_flag(settings: Settings, wsi_path: Path
     assert error["detail"] == MODEL_UNAVAILABLE_MESSAGE
 
 
-@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+@pytest.mark.parametrize("route", ALL_ROUTES)
 def test_extraction_id_revalidated(settings: Settings, wsi_path: Path, route: str) -> None:
     with seeded_client(settings, wsi_path) as (client, fixture, effective):
         result_path = (
@@ -402,7 +423,7 @@ def test_extraction_id_revalidated(settings: Settings, wsi_path: Path, route: st
     assert "../x" not in response.text
 
 
-@pytest.mark.parametrize("route", ["summary", "heatmap.png", "cells"])
+@pytest.mark.parametrize("route", ALL_ROUTES)
 @pytest.mark.parametrize("bad_id", ["inf_" + "0" * 16, "abc"])
 def test_unknown_and_invalid_ids(settings: Settings, wsi_path: Path, route: str, bad_id: str) -> None:
     with seeded_client(settings, wsi_path) as (client, _fixture, _):
@@ -453,11 +474,6 @@ def test_etags_differ_per_route_and_params(settings: Settings, wsi_path: Path) -
 
 
 # --------------------------------------------------------------------------- patch thumbnails (10-20, D-16)
-def _patch_url(inference_id: str, patch_index: int, **params: Any) -> str:
-    query = "&".join(f"{key}={value}" for key, value in params.items())
-    return f"/api/inference/{inference_id}/patches/{patch_index}/image" + (f"?{query}" if query else "")
-
-
 def _expected_patch_jpeg(effective: Settings, fixture: SyntheticInferenceFixture, wsi_path: Path, index: int, size: int):
     """The patch as the documented pipeline produces it: read_patch -> LANCZOS (only if larger) -> JPEG q85 -> decode."""
     manifest = load_patch_manifest(effective.resolved_processed_dir / fixture.slide_id / fixture.extraction_id)
@@ -519,3 +535,162 @@ def test_patch_image_out_of_range_404(settings: Settings, wsi_path: Path) -> Non
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "patch_not_found"
     assert negative.status_code == 422 and isinstance(negative.json()["detail"], list)
+
+
+# --------------------------------------------------------------------------- overview (10-20, D-15)
+SYNTHETIC_WATERMARK = "SYNTHETIC TEST FIXTURE"
+
+
+def _jpeg_array(data: bytes) -> np.ndarray:
+    return np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), dtype=np.int16)
+
+
+def _expected_overview(
+    effective: Settings,
+    fixture: SyntheticInferenceFixture,
+    wsi_path: Path,
+    *,
+    max_size: int,
+    watermark: str | None,
+    top_pct: int = 100,
+) -> np.ndarray:
+    """compose_overview of the library thumbnail and the library heatmap (alpha 0.5), through the JPEG q85 pipeline."""
+    osr = openslide.OpenSlide(str(wsi_path))
+    try:
+        thumb = read_thumbnail(osr, max_size)
+        level0 = osr.dimensions
+    finally:
+        osr.close()
+    manifest = load_patch_manifest(effective.resolved_processed_dir / fixture.slide_id / fixture.extraction_id)
+    rgba = np.asarray(Image.open(io.BytesIO(_library_png(effective, fixture, "attention", "rank", top_pct))))
+    image = compose_overview(
+        Image.fromarray(thumb), level0, grid_from_manifest(manifest), rgba, alpha=0.5, watermark=watermark
+    )
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=85)
+    return _jpeg_array(buffer.getvalue())
+
+
+def _cell_centre_px(fixture: SyntheticInferenceFixture, effective: Settings, patch_index: int, scale: float):
+    att = load_inference_attention(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id)
+    cell = int(cell_indices(fixture.grid, att.x_level0, att.y_level0)[patch_index])
+    row, col = divmod(cell, fixture.grid.cols)
+    x = (fixture.grid.origin_x + (col + 0.5) * fixture.grid.cell_w) * scale
+    y = (fixture.grid.origin_y + (row + 0.5) * fixture.grid.cell_h) * scale
+    return int(round(y)), int(round(x))
+
+
+def test_overview_original_and_heatmap(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        original = client.get(_overview_url(fixture.inference_id, max_size=256))
+        heat = client.get(_overview_url(fixture.inference_id, variant="heatmap", max_size=256, top_pct=10))
+        assert original.status_code == 200, original.text
+        assert heat.status_code == 200, heat.text
+        osr = openslide.OpenSlide(str(wsi_path))
+        try:
+            thumb = read_thumbnail(osr, 256)
+            level0_w = osr.dimensions[0]
+        finally:
+            osr.close()
+
+    for response in (original, heat):
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.headers["cache-control"] == "private, max-age=3600"
+        assert response.headers["etag"].startswith('"hm1-')
+        assert response.content[:3] == b"\xff\xd8\xff"
+    assert original.headers["etag"] != heat.headers["etag"]
+    base = _jpeg_array(original.content)
+    over = _jpeg_array(heat.content)
+    assert base.shape == over.shape == (thumb.shape[0], thumb.shape[1], 3)
+    assert _mean_abs_diff(base, thumb.astype(np.int16)) < 3  # the original variant is the thumbnail itself
+
+    scale = thumb.shape[1] / level0_w
+    py, px = _cell_centre_px(fixture, effective, fixture.peak_patch_index, scale)
+    peak_diff = float(np.abs(base[py - 1 : py + 2, px - 1 : px + 2] - over[py - 1 : py + 2, px - 1 : px + 2]).mean())
+    assert peak_diff > 20, "the heatmap must visibly cover the peak cell"
+    ly, lx = _cell_centre_px(fixture, effective, fixture.low_patch_index, scale)
+    low_diff = float(np.abs(base[ly - 1 : ly + 2, lx - 1 : lx + 2] - over[ly - 1 : ly + 2, lx - 1 : lx + 2]).mean())
+    assert low_diff < 3, "a cell outside the top 10 % stays transparent (only JPEG noise)"
+
+
+def test_overview_synthetic_watermark(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        response = client.get(_overview_url(fixture.inference_id, variant="heatmap", max_size=256))
+        assert response.status_code == 200, response.text
+        marked = _expected_overview(effective, fixture, wsi_path, max_size=256, watermark=SYNTHETIC_WATERMARK)
+        plain = _expected_overview(effective, fixture, wsi_path, max_size=256, watermark=None)
+    got = _jpeg_array(response.content)
+    top = slice(WATERMARK_OFFSET[1], WATERMARK_OFFSET[1] + 14)
+    assert float(np.abs(marked[top] - plain[top]).mean()) > 3, "the watermark must be visible in the fixture images"
+    assert _mean_abs_diff(got[top], marked[top]) < 3
+    assert _mean_abs_diff(got[top], plain[top]) > 3, "the synthetic overview carries the server-side watermark"
+    assert _mean_abs_diff(got, marked) < 3
+
+
+def test_overview_is_cached_by_slide_version_and_size(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        first = client.get(_overview_url(fixture.inference_id, variant="heatmap", max_size=512))
+        again = client.get(_overview_url(fixture.inference_id, variant="heatmap", max_size=512))
+        small = client.get(_overview_url(fixture.inference_id, variant="heatmap", max_size=256))
+        not_modified = client.get(
+            _overview_url(fixture.inference_id, variant="heatmap", max_size=512),
+            headers={"If-None-Match": first.headers["etag"]},
+        )
+    assert first.status_code == again.status_code == small.status_code == 200
+    assert first.content == again.content and first.headers["etag"] == again.headers["etag"]
+    assert small.headers["etag"] != first.headers["etag"]
+    assert Image.open(io.BytesIO(small.content)).width < Image.open(io.BytesIO(first.content)).width
+    assert not_modified.status_code == 304 and not_modified.content == b""
+
+
+def test_overview_contribution_layer(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        ok = client.get(_overview_url(fixture.inference_id, variant="heatmap", layer="contribution:LUAD", max_size=256))
+        unknown = client.get(_overview_url(fixture.inference_id, variant="heatmap", layer="contribution:XYZ"))
+    assert ok.status_code == 200
+    assert unknown.status_code == 422 and unknown.json()["error"]["code"] == "invalid_heatmap_params"
+
+
+def test_patch_image_concurrent_requests_identical(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        barrier = threading.Barrier(8)
+
+        def fetch(index: int):
+            barrier.wait(timeout=30)
+            response = client.get(_patch_url(fixture.inference_id, index))
+            return response.status_code, response.content, response.headers.get("etag")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            same = list(pool.map(fetch, [5] * 8))
+        barrier = threading.Barrier(8)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            different = list(pool.map(fetch, range(8)))
+
+    assert {status for status, _, _ in same} == {200}
+    assert len({body for _, body, _ in same}) == 1
+    assert len({etag for _, _, etag in same}) == 1
+    assert {status for status, _, _ in different} == {200}
+    assert len({etag for _, _, etag in different}) == 8
+    assert all(body[:3] == b"\xff\xd8\xff" for _, body, _ in different)
+
+
+def test_image_params_422(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        bad_urls = [
+            _overview_url(fixture.inference_id, max_size=100),
+            _overview_url(fixture.inference_id, max_size=4096),
+            _overview_url(fixture.inference_id, variant="bogus"),
+            _overview_url(fixture.inference_id, variant="heatmap", norm="bogus"),
+            _overview_url(fixture.inference_id, variant="heatmap", top_pct=30),
+            _patch_url(fixture.inference_id, 0, size=64),
+            _patch_url(fixture.inference_id, 0, size="x"),
+        ]
+        responses = [client.get(url) for url in bad_urls]
+        edge = [
+            client.get(_overview_url(fixture.inference_id, max_size=256)),
+            client.get(_overview_url(fixture.inference_id, max_size=2048)),
+        ]
+    for url, response in zip(bad_urls, responses):
+        assert response.status_code == 422, url
+        assert isinstance(response.json()["detail"], list), url
+    assert [r.status_code for r in edge] == [200, 200]
