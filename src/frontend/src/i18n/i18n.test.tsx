@@ -12,6 +12,7 @@ import { vi as viMessages } from "./vi";
 import { UnverifiedMark } from "../features/screening/UnverifiedMark";
 import type { SafetyTextsPayload } from "../services/api";
 import { resetSafetyTextsCache, safetyText, useSafetyTexts } from "./safetyTexts";
+import { allowedDataTerms, allowedNegations, findForbidden } from "../test/safetyTerms";
 
 interface FormatCase {
   value: number;
@@ -529,5 +530,39 @@ describe("useSafetyTexts", () => {
     const second = renderHook(() => useSafetyTexts("en"));
     await waitFor(() => expect(second.result.current.status).toBe("ready"));
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("authored text safety terms (D-37)", () => {
+  it("authored text: no forbidden term after removing allowed negations", () => {
+    const offenders: string[] = [];
+    for (const [key, value] of Object.entries(en)) {
+      const hits = findForbidden(value, "en");
+      if (hits.length > 0) offenders.push(`en ${key}: ${hits.join(", ")}`);
+    }
+    for (const [key, value] of Object.entries(viMessages)) {
+      const hits = findForbidden(value, "vi");
+      if (hits.length > 0) offenders.push(`vi ${key}: ${hits.join(", ")}`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("safety term lists load from the backend file", () => {
+    expect(allowedNegations("en").length).toBeGreaterThan(0);
+    expect(allowedDataTerms("en").length).toBeGreaterThan(0);
+    const disclaimer =
+      "Research software output from a machine-learning model. Not a clinical diagnosis; attention values are not validated explanations.";
+    const inContext = `Prediction for slide. ${disclaimer} See the model card.`;
+    expect(findForbidden(inContext, "en")).not.toEqual([]);
+    expect(findForbidden(inContext, "en", { dataTerms: true })).toEqual([]);
+    expect(allowedDataTerms("en").some((pattern) => new RegExp(pattern, "i").test(inContext))).toBe(true);
+  });
+
+  it("findForbidden flags un-negated terms and honours negations in both languages", () => {
+    expect(findForbidden("This is a diagnosis.", "en")).toEqual(["diagnosis"]);
+    expect(findForbidden("Model confidence (not severity or stage)", "en")).toEqual([]);
+    expect(findForbidden("Risk and staging", "en")).toEqual(["Risk", "staging"]);
+    expect(findForbidden("Đây là chẩn đoán", "vi")).toEqual(["chẩn đoán"]);
+    expect(findForbidden("Độ tin cậy (không phải mức độ nặng hay giai đoạn)", "vi")).toEqual([]);
   });
 });
