@@ -276,6 +276,14 @@ describe("ScreeningOutput D-36 rows", () => {
     expect(screen.getByTestId("screening-honesty-badge")).toHaveTextContent("UNKNOWN — no model card");
   });
 
+  it("card invalid splits the backend's ' | '-joined messages into separate lines (10-24 deferred item)", () => {
+    // `screening_service._read_card` joins at most three messages with " | "; the card section must show one line each.
+    const err = new ApiError("first problem | second problem | third problem", "model_card_invalid", 409);
+    renderOutput(outputProps("ready", { card: null, cardError: err }));
+    const lines = within(screen.getByTestId("screening-card-invalid")).getAllByText(/ problem$/);
+    expect(lines.map((line) => line.textContent)).toEqual(["first problem", "second problem", "third problem"]);
+  });
+
   it("screening_error shows an alert with the code and the next step", () => {
     renderOutput(outputProps("screening_error"));
     const alert = screen.getByRole("alert");
