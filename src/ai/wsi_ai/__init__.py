@@ -16,6 +16,7 @@ Independent of FastAPI, React, or any HTTP layer. Subpackages:
 * ``knowledge``  Phase 11 knowledge registry, corpus, KG and RAG index, torch-free
 * ``retrieval``  Phase 12 deterministic GraphRAG retrieval, torch-free
 * ``evidence_io`` Phase 12 canonical evidence.json bytes, stdlib only
+* ``generation``  Phase 13 grounded generation + safety engine, torch-free
 
 Imported by ``src/backend/`` (API/orchestration) and ``experiments/``
 (training/evaluation) so both use one implementation. Importing this package

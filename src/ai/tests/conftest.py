@@ -317,4 +317,31 @@ def _real_knowledge_state_unchanged():
     changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
     if changed:
         raise AssertionError(f"tests changed the real knowledge state: {', '.join(changed)}")
+
+
+def _assistant_state_snapshot() -> dict[str, tuple[int, int]]:
+    """``{repo-relative path: (size, mtime_ns)}`` for the real assistant audit state (R-40)."""
+    snapshot: dict[str, tuple[int, int]] = {}
+    root = REPO_ROOT / "data" / "assistant"
+    if root.is_dir():
+        for path in root.rglob("*"):
+            if path.is_file() or path.is_symlink():
+                stat = path.lstat()
+                snapshot[path.relative_to(REPO_ROOT).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+    return snapshot
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _real_assistant_state_unchanged():
+    """Fail the run if any test changed the real assistant audit DB (R-40, 13-01).
+
+    Phase 13's audit store lives at ``data/assistant/audit.sqlite3``; tests must
+    use tmp trees (``WSI_ASSISTANT_DIR``-style isolation), never the real file.
+    """
+    before = _assistant_state_snapshot()
+    yield
+    after = _assistant_state_snapshot()
+    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    if changed:
+        raise AssertionError(f"tests changed the real assistant state: {', '.join(changed)}")
    
