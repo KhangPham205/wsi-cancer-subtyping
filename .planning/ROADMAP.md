@@ -511,7 +511,7 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 10/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 11/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
 implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
 10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
@@ -532,7 +532,7 @@ Plans (wave in brackets):
 - [x] 10-11-PLAN.md [2] — `experiments/attention_checks.py` dev-only CLI (`--split test` exit 4, no grant path) (XAI-06)
 - [x] 10-12-PLAN.md [2] — language toggle, VI review notice, UNVERIFIED marker, `screening.css` tokens (XAI-05)
 - [x] 10-13-PLAN.md [3] — WSIViewer redraw/DPR/keyed-overlay/culling refactor + D-53 frame-time hook (XAI-03)
-- [ ] 10-14-PLAN.md [3] — `require_fresh_inference`, five error classes, `WSI_EXPLAIN_CACHE_BYTES`, thread-safe caches (XAI-01)
+- [x] 10-14-PLAN.md [3] — `require_fresh_inference`, five error classes, `WSI_EXPLAIN_CACHE_BYTES`, thread-safe caches (XAI-01)
 - [ ] 10-15-PLAN.md [3] — typed API client for every Phase 10 route + `useSafetyTexts` + backend term lists in vitest (XAI-04, XAI-05)
 - [ ] 10-16-PLAN.md [4] — WSIViewer heatmap layer: sub-rect `drawImage`, HUD caption, outlines, focus, hover (XAI-03)
 - [ ] 10-17-PLAN.md [4] — attention summary, `heatmap.png`, `attention/cells` routes (fresh-first, hm1 ETag, route gzip) (XAI-01, XAI-04)
@@ -836,7 +836,7 @@ Plans:
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
-| 10. Explainability & screening output UI | v1.0 | 10/32 | In Progress|  |
+| 10. Explainability & screening output UI | v1.0 | 11/32 | In Progress|  |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |

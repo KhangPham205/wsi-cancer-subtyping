@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-13-PLAN.md
-last_updated: "2026-10-19T12:00:37.650Z"
+stopped_at: Completed 10-14-PLAN.md
+last_updated: "2026-10-19T12:06:08.784Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: ca1ff3b1e68be39852ff23ff64b844b065b9acbf
+state_head: 73c37efb7a97d9386b588a7119d6b518cc93c97e
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 131
+  completed_plans: 132
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 12 of 32
+Plan: 13 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -197,6 +197,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P11 | 20 min | 2 tasks | 2 files |
 | Phase 10 P12 | 9 min | 2 tasks | 9 files |
 | Phase 10 P13 | 4 min | 2 tasks | 2 files |
+| Phase 10 P14 | 14 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -395,6 +396,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-11: attention-checks CLI run id kind is attention_checks (Phase 5 writer pattern), patient with any test slide refused, held-out attention only via the 10-06 library (16-02) — XR-15/R-49: no unlock path in the CLI
 - [Phase 10]: 10-12: VI_REVIEW hard-coded UNVERIFIED; LanguageReviewNotice/UnverifiedMark driven by it until Phase 15 UI-05
 - [Phase 10]: 10-13: WSIViewer redraws via drawRef on update-viewport with current=true, canvas sized by ResizeObserver for DPR, keyed tissue overlay, patch grid culled with cullRects (MAX_RENDER 4000 plus dense hint), __WSI_PERF__ frame-time hook (t0_source unverified in a real browser until 10-31) — D-25..D-29, D-53
+- [Phase 10]: 10-14: synthetic-provenance hiding (404 model_unavailable) runs before the staleness 409 in require_fresh_inference; Phase 14 D-28 applies R-47 after it — A hidden synthetic result must never reveal its existence
 
 ### Pending Todos
 
@@ -456,9 +458,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-13-PLAN.md
+**Stopped at:** Completed 10-14-PLAN.md
 
-Last session: 2026-10-19T12:00:37.361Z
+Last session: 2026-10-19T12:06:08.495Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
