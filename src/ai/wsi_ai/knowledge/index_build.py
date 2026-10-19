@@ -736,34 +736,6 @@ def build_index(req: BuildRequest) -> BuildResult:
             sources_bytes=prepared.snapshot_bytes,
         )
 
-        inputs = AuditInputs(
-            index_id=prepared.index_id,
-            docs=dict(prepared.docs),
-            chunks=list(prepared.chunks),
-            vectors=vectors,
-            compiled_kg=compiled,
-            snapshot=prepared.snapshot,
-            synthetic=bool(prepared.synthetic),
-            embedder=prepared.embedder,
-            document_template=prepared.spec.document_template,
-        )
-        audit_results = run_audits(inputs) if req.reembed is not False else run_audits(inputs, reembed=False)
-        audit_mapping = audit_results.model_dump(mode="json")
-
-        corpus_report = build_corpus_report(
-            sources_snapshot=prepared.snapshot,
-            docs=prepared.docs,
-            exclusions=prepared.exclusions,
-            chunks=prepared.chunks,
-            compiled_kg=compiled,
-            audits=audit_results,
-            skipped_sources=prepared.skipped,
-            synthetic=bool(prepared.synthetic),
-            embedder_digest=prepared.spec.digest,
-        )
-        (tmp / REPORT_FILE).write_bytes(report_bytes(corpus_report))
-        files[REPORT_FILE] = sha256_hex((tmp / REPORT_FILE).read_bytes())
-
         _write_manifest(
             tmp,
             _manifest_dict(
@@ -779,6 +751,7 @@ def build_index(req: BuildRequest) -> BuildResult:
                 created_at=created_at,
             ),
         )
+        _publish_checkpoint("files_written")
 
         staged = verify_staged_index(
             tmp,
@@ -794,6 +767,21 @@ def build_index(req: BuildRequest) -> BuildResult:
                 reason=f"staged_verify_failed:{first.reason}",
                 detail=first.detail,
             )
+        _publish_checkpoint("staged_verified")
+
+        inputs = AuditInputs(
+            index_id=prepared.index_id,
+            docs=dict(prepared.docs),
+            chunks=list(prepared.chunks),
+            vectors=vectors,
+            compiled_kg=compiled,
+            snapshot=prepared.snapshot,
+            synthetic=bool(prepared.synthetic),
+            embedder=prepared.embedder,
+            document_template=prepared.spec.document_template,
+        )
+        audit_results = run_audits(inputs) if req.reembed is not False else run_audits(inputs, reembed=False)
+        audit_mapping = audit_results.model_dump(mode="json")
         failed = failed_audits(audit_results)
         if failed:
             raise IndexBuildError(
@@ -801,6 +789,21 @@ def build_index(req: BuildRequest) -> BuildResult:
                 reason=f"audit_failed:{failed[0]}",
                 detail=failed[0],
             )
+        _publish_checkpoint("audits_passed")
+
+        corpus_report = build_corpus_report(
+            sources_snapshot=prepared.snapshot,
+            docs=prepared.docs,
+            exclusions=prepared.exclusions,
+            chunks=prepared.chunks,
+            compiled_kg=compiled,
+            audits=audit_results,
+            skipped_sources=prepared.skipped,
+            synthetic=bool(prepared.synthetic),
+            embedder_digest=prepared.spec.digest,
+        )
+        (tmp / REPORT_FILE).write_bytes(report_bytes(corpus_report))
+        files[REPORT_FILE] = sha256_hex((tmp / REPORT_FILE).read_bytes())
 
         build_seconds = time.monotonic() - started
         _write_manifest(
@@ -818,6 +821,7 @@ def build_index(req: BuildRequest) -> BuildResult:
                 created_at=created_at,
             ),
         )
+        _publish_checkpoint("completed_written")
         ordered = (CHUNKS_FILE, VECTORS_FILE, KG_FILE, SOURCES_FILE, REPORT_FILE, MANIFEST_FILE)
         _fsync_tree(tmp, ordered)
         if final.exists() or final.is_symlink():
@@ -837,7 +841,7 @@ def build_index(req: BuildRequest) -> BuildResult:
             reasons = ",".join(sorted({failure.reason for failure in public.errors}))
             raise RuntimeError(f"post-publish verification failed: {reasons}")
     except BaseException:
-        if not published:
+        if not published and not req.keep_failed_tmp:
             shutil.rmtree(tmp, ignore_errors=True)
         raise
     finally:

@@ -145,3 +145,266 @@ def test_no_paths_in_index_files(tmp_path: Path) -> None:
         )
     report = verify_index(final, knowledge_dir=built.knowledge_dir, environ=_synthetic_environ())
     assert report.ok is True
+
+
+# --------------------------------------------------------------------------- Task 2
+
+
+def _prepare_only(root: Path, environ: dict[str, str]):
+    """Prepare the synthetic tree and build a matching request without building."""
+    from wsi_ai.knowledge.testing.synthetic import prepare_synthetic_knowledge
+
+    prepped = prepare_synthetic_knowledge(root / "kb")
+    settings = KnowledgeSettings.from_env(environ)
+    settings = dataclasses.replace(
+        settings,
+        knowledge_dir=prepped.knowledge_dir,
+        knowledge_data_dir=prepped.knowledge_data_dir,
+        indexes_dir=prepped.knowledge_dir.parent / "indexes",
+    )
+    request = BuildRequest(
+        settings=settings,
+        embedder_key="fake:hash-v1",
+        device="cpu",
+        batch_size=1,
+        raw_dirs=(prepped.raw_root,),
+        normalized_dir=prepped.knowledge_data_dir / "normalized",
+        indexes_dir=prepped.knowledge_dir.parent / "indexes",
+        gpu_lease=False,
+        environ=environ,
+    )
+    return prepped, request
+
+
+def test_staged_verify_runs_before_completed_and_publish(tmp_path: Path) -> None:
+    """Spies prove the XR-06 order and that the public verifier never sees tmp."""
+    import unittest.mock as mock
+
+    import wsi_ai.knowledge.index_build as build_mod
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    events: list[str] = []
+
+    def _checkpoint(stage: str) -> None:
+        events.append(f"checkpoint:{stage}")
+        if stage == "files_written":
+            tmp_dirs = sorted(request.indexes_dir.glob(".tmp-*"))
+            assert len(tmp_dirs) == 1
+            manifest = json.loads((tmp_dirs[0] / "index_manifest.json").read_bytes())
+            assert manifest["status"] == "verifying"
+
+    real_staged = build_mod.verify_staged_index
+    real_audits = build_mod.run_audits
+    real_verify = build_mod.verify_index
+
+    def _staged(*args, **kwargs):
+        assert Path(args[0]).name.startswith(".tmp-")
+        events.append("verify_staged_index")
+        return real_staged(*args, **kwargs)
+
+    def _audits(*args, **kwargs):
+        events.append("run_audits")
+        return real_audits(*args, **kwargs)
+
+    def _verify(index_dir, **kwargs):
+        events.append(f"public_verify:{Path(index_dir).name}")
+        assert not Path(index_dir).name.startswith(".tmp-")
+        return real_verify(index_dir, **kwargs)
+
+    with (
+        mock.patch.object(build_mod, "_publish_checkpoint", side_effect=_checkpoint),
+        mock.patch.object(build_mod, "verify_staged_index", side_effect=_staged),
+        mock.patch.object(build_mod, "run_audits", side_effect=_audits),
+        mock.patch.object(build_mod, "verify_index", side_effect=_verify),
+    ):
+        result = build_index(request)
+    assert result.status == "built"
+    assert events == [
+        "checkpoint:files_written",
+        "verify_staged_index",
+        "checkpoint:staged_verified",
+        "run_audits",
+        "checkpoint:audits_passed",
+        "checkpoint:completed_written",
+        f"public_verify:{result.index_id}",
+    ]
+
+
+def test_publicly_readable_only_after_rename(tmp_path: Path) -> None:
+    """At ``completed_written`` the index is still unpublished; after, it opens."""
+    import unittest.mock as mock
+
+    import wsi_ai.knowledge.index_build as build_mod
+    from wsi_ai.knowledge.errors import IndexUnavailableError
+    from wsi_ai.knowledge.index_build import plan_build
+    from wsi_ai.knowledge.index_files import read_index_manifest
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    expected = plan_build(request).index_id
+    seen: dict[str, bool] = {}
+
+    def _checkpoint(stage: str) -> None:
+        if stage != "completed_written":
+            return
+        with pytest.raises(IndexUnavailableError) as exc_info:
+            read_index_manifest(request.indexes_dir, expected)
+        assert exc_info.value.reason == "index_missing"
+        report = verify_index(request.indexes_dir / expected, environ=_synthetic_environ())
+        assert report.ok is False
+        assert report.errors[0].check == 1
+        assert report.errors[0].reason == "index_missing"
+        seen["gated"] = True
+
+    with mock.patch.object(build_mod, "_publish_checkpoint", side_effect=_checkpoint):
+        result = build_index(request)
+    assert seen.get("gated") is True
+    assert result.index_id == expected
+    assert read_index_manifest(request.indexes_dir, expected).status == "completed"
+    assert verify_index(
+        request.indexes_dir / expected,
+        knowledge_dir=prepped.knowledge_dir,
+        environ=_synthetic_environ(),
+    ).ok is True
+
+
+@pytest.mark.parametrize("keep_failed_tmp", [False, True])
+def test_staged_verify_failure_removes_tmp_exit_3(tmp_path: Path, keep_failed_tmp: bool) -> None:
+    """A tampered staged file fails ``staged_verify_failed:index_corrupt`` (exit 3)."""
+    import unittest.mock as mock
+
+    import wsi_ai.knowledge.index_build as build_mod
+    from wsi_ai.knowledge.errors import IndexBuildError
+    from wsi_ai.knowledge.index_build import BuildRequest
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    request = dataclasses.replace(request, keep_failed_tmp=keep_failed_tmp)
+
+    def _checkpoint(stage: str) -> None:
+        if stage != "files_written":
+            return
+        (tmp_dir,) = sorted(request.indexes_dir.glob(".tmp-*"))
+        target = tmp_dir / "chunks.jsonl"
+        target.write_bytes(target.read_bytes() + b"X")
+
+    with mock.patch.object(build_mod, "_publish_checkpoint", side_effect=_checkpoint):
+        with pytest.raises(IndexBuildError) as exc_info:
+            build_index(request)
+    assert exc_info.value.reason == "staged_verify_failed:index_corrupt"
+    assert exc_info.value.exit_code == 3
+    leftovers = sorted(request.indexes_dir.glob(".tmp-*"))
+    assert (len(leftovers) == 1) is keep_failed_tmp
+    assert list(request.indexes_dir.glob("idx_*")) == []
+
+
+def test_audit_failure_removes_tmp(tmp_path: Path) -> None:
+    """A planted dose chunk fails ``audit_failed:dosage_chunks`` with tmp removed."""
+    import unittest.mock as mock
+
+    import wsi_ai.knowledge.index_build as build_mod
+    from wsi_ai.knowledge.errors import IndexBuildError
+
+    prepped, request = _prepare_only(tmp_path, _synthetic_environ())
+    real_audits = build_mod.run_audits
+
+    def _poisoned(inputs, **kwargs):
+        rows = list(inputs.chunks)
+        victim = rows[0].model_copy(update={"text": rows[0].text + " AUC 5"})
+        poisoned = dataclasses.replace(inputs, chunks=[victim, *rows[1:]])
+        return real_audits(poisoned, **kwargs)
+
+    with mock.patch.object(build_mod, "run_audits", side_effect=_poisoned):
+        with pytest.raises(IndexBuildError) as exc_info:
+            build_index(request)
+    assert exc_info.value.reason == "audit_failed:dosage_chunks"
+    assert exc_info.value.exit_code == 3
+    assert list(request.indexes_dir.glob(".tmp-*")) == []
+    assert list(request.indexes_dir.glob("idx_*")) == []
+
+
+def test_staged_validator_rejects_completed_manifest(tmp_path: Path) -> None:
+    """The staged validator never accepts a ``completed`` manifest."""
+    import shutil
+
+    from wsi_ai.knowledge._index_checks import verify_staged_index
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS
+    from wsi_ai.knowledge.registry import load_registry
+
+    built = build_synthetic_index(tmp_path / "kb")
+    staging = tmp_path / "stage" / f".tmp-{built.index_id}-1234abcd"
+    staging.parent.mkdir(parents=True)
+    shutil.copytree(built.indexes_dir / built.index_id, staging)
+    registry = load_registry(built.knowledge_dir, allow_fixtures=True)
+    report = verify_staged_index(
+        staging,
+        built.index_id,
+        registry=registry,
+        embedder_spec=EMBEDDER_SPECS["fake:hash-v1"],
+        environ=_synthetic_environ(),
+    )
+    assert report.ok is False
+    assert [(failure.check, failure.reason, failure.detail) for failure in report.errors] == [
+        (2, "index_corrupt", "staging_state")
+    ]
+
+
+def test_staged_validator_rejects_wrong_name(tmp_path: Path) -> None:
+    """The staged validator refuses published names and mismatched ids."""
+    from wsi_ai.knowledge._index_checks import verify_staged_index
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS
+    from wsi_ai.knowledge.registry import load_registry
+
+    built = build_synthetic_index(tmp_path / "kb")
+    registry = load_registry(built.knowledge_dir, allow_fixtures=True)
+    kwargs = {
+        "registry": registry,
+        "embedder_spec": EMBEDDER_SPECS["fake:hash-v1"],
+        "environ": _synthetic_environ(),
+    }
+    published = verify_staged_index(built.indexes_dir / built.index_id, built.index_id, **kwargs)
+    assert published.ok is False
+    assert [(failure.check, failure.reason) for failure in published.errors] == [
+        (1, "index_corrupt")
+    ]
+    foreign = verify_staged_index(
+        built.indexes_dir / built.index_id, "idx_0000000000000000", **kwargs
+    )
+    assert foreign.ok is False
+    assert [(failure.check, failure.reason) for failure in foreign.errors] == [
+        (1, "index_corrupt")
+    ]
+
+
+def test_staged_validator_is_private() -> None:
+    """Only the builder and store import ``_index_checks``; only the builder names the validator."""
+    import ast
+
+    from wsi_ai.knowledge import index_store
+
+    repo = Path(__file__).resolve().parents[3]
+    wsi_root = repo / "src" / "ai" / "wsi_ai"
+    app_root = repo / "src" / "backend" / "app"
+    importers: set[str] = set()
+    namers: set[str] = set()
+    for base in (wsi_root, app_root):
+        for path in sorted(base.rglob("*.py")):
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+            rel = path.relative_to(repo).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+                    "wsi_ai.knowledge._index_checks"
+                ):
+                    importers.add(rel)
+                elif isinstance(node, ast.Name) and node.id == "verify_staged_index":
+                    if rel != "src/ai/wsi_ai/knowledge/_index_checks.py":
+                        namers.add(rel)
+                elif isinstance(node, ast.Attribute) and node.attr == "verify_staged_index":
+                    namers.add(rel)
+    assert importers == {
+        "src/ai/wsi_ai/knowledge/index_build.py",
+        "src/ai/wsi_ai/knowledge/index_store.py",
+    }
+    assert namers == {"src/ai/wsi_ai/knowledge/index_build.py"}
+    assert not hasattr(index_store, "verify_staged_index")
+    import wsi_ai.knowledge as knowledge_pkg
+
+    assert not hasattr(knowledge_pkg, "verify_staged_index")
