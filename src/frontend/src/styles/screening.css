@@ -263,3 +263,96 @@
     animation: none;
   }
 }
+
+/* ---- model card (D-38): a collapsed details with a metadata grid; spacing scale 4/8/16 only ---- */
+.modelcard {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.modelcard__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  cursor: pointer;
+  color: var(--text);
+}
+.modelcard__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.modelcard__meaning {
+  margin: 4px 0 8px;
+}
+.modelcard__grid {
+  gap: 4px 16px;
+  padding-top: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  border-top: 1px solid var(--border);
+}
+.modelcard__term {
+  color: var(--muted);
+}
+.modelcard__value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The held-out test row is the only 12px/600 row. */
+.modelcard__emphasis {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.modelcard__held-out-badge {
+  margin-left: 4px;
+  border-color: var(--muted);
+}
+.modelcard__nc-badge {
+  vertical-align: middle;
+}
+.modelcard__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.modelcard__limitations {
+  font-size: 12px;
+}
+.modelcard__mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.modelcard__caveat {
+  margin: 4px 0 0;
+  color: var(--text);
+}
+.modelcard__statement {
+  margin-top: 16px;
+  padding-top: 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+}
+.modelcard__statement p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+.modelcard__statement-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.modelcard__label-source p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}

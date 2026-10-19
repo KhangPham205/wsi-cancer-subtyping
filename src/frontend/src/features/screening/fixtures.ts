@@ -225,6 +225,50 @@ export function v0CardView(overrides: Partial<ModelCardView> = {}): ModelCardVie
   };
 }
 
+/**
+ * A card whose held-out test has been evaluated (Phase 16 shape): two metrics with a 95 % CI, one without (skipped by the
+ * generic table), a status string and a note.
+ */
+export function evaluatedCardView(overrides: Partial<ModelCardView> = {}): ModelCardView {
+  const base = v0CardView();
+  return {
+    ...base,
+    metrics: {
+      cv: null,
+      held_out_test: {
+        status: "evaluated",
+        text: "Held-out test: evaluated once on 30 patients",
+        test_access_count: 1,
+        roc_auc: { value: 0.812, ci95: [0.703, 0.9] },
+        balanced_accuracy: { value: 0.745, ci95: [0.6, 0.85] },
+        sensitivity: { value: 0.7 },
+        note: "x",
+      },
+    },
+    ...overrides,
+  };
+}
+
+/** A fusion-model card: a CC-BY-NC encoder next to an MIT one (D-38, the non-commercial licence propagates). */
+export function ncEncoderCardView(overrides: Partial<ModelCardView> = {}): ModelCardView {
+  return v0CardView({
+    model_id: "model_v4",
+    model_version: "v4",
+    variant: "V4",
+    encoders: [
+      {
+        encoder_id: "convnextv2_tiny_in22k_imagenet",
+        encoder_version: "1.0.0",
+        license: "CC-BY-NC-4.0",
+        category: "imagenet",
+        note: null,
+      },
+      { encoder_id: "swin_tiny_in22k_imagenet", encoder_version: "1.0.0", license: "MIT", category: "imagenet", note: null },
+    ],
+    ...overrides,
+  });
+}
+
 // ---- selections and full state inputs, one per D-36 row --------------------------------------------------------------
 
 const readyExtraction: PatchExtractionSummary = {
