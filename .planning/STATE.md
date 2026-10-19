@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-31-PLAN.md
-last_updated: "2026-10-19T15:48:28.565Z"
+stopped_at: Completed 10-32-PLAN.md
+last_updated: "2026-10-19T16:13:14.431Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 86c29e686e44948a362fd7c29742ff344a379bea
+state_head: b355d2a61e9251e93abdce50b016f64aa5b0b79a
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 182
-  completed_plans: 150
+  completed_plans: 151
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 31 of 32
+Plan: 32 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -216,6 +216,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P28 | 14 min | 2 tasks | 4 files |
 | Phase 10 P29 | 14 min | 2 tasks | 7 files |
 | Phase 10 P31 | 35min | 3 tasks | 1 files |
+| Phase 10 P32 | 25 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -437,6 +438,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-29: AnalysisPanel confidence values render formatPercent(numeric, lang) gated by the backend display string (absent display string reads n/a, keeping the pinned test unmodified); backend *_display fields untouched — R-44 consistency with the Screening tab and Phase 13/15 reuse of the display fields
 - [Phase 10]: 10-29: added allowed_negations fragments 'not severity' (EN) and 'không phải mức độ nặng' (VI) to safety_texts.v0.yaml; texts sha256 changed on purpose, no test pins a literal sha — Phase 7 heading 'Model confidence (not severity)' and its VI draft need a negation; narrow exact fragments only
 - [Phase 10]: 10-31: screening.spec.ts reads viewport positions through the viewer click readout (one click per reading, only while the view is still) and heatmap pixels through getImageData with outlines off — The OSD instance is not exposed to the page; a click during a pan animation cuts it short
+- [Phase 10]: 10-32: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and typed i18n), ADR-45 (attention sanity checks and wording) recorded; ADR-25 stays reserved for Phase 14 — Next free numbers after ADR-42; Phase 10 design decisions D-56
+- [Phase 10]: 10-32: success criterion 2 (30k-cell frame time, tile p95 vs 11.4 ms) recorded in TODO as an open item with no status until the 10-30 timed run — No timed run exists; claiming MET or NOT MET would be unsupported
 
 ### Pending Todos
 
@@ -498,9 +501,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-31-PLAN.md
+**Stopped at:** Completed 10-32-PLAN.md
 
-Last session: 2026-10-19T15:48:28.367Z
+Last session: 2026-10-19T16:13:14.258Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 

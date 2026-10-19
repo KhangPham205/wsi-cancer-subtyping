@@ -511,7 +511,7 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 29/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 30/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
 implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
 10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
@@ -551,7 +551,7 @@ Plans (wave in brackets):
 - [x] 10-28-PLAN.md [9] — two-backend Playwright harness (clean/seeded), `loadEnv` proxy, screening-clean.spec (XAI-04)
 - [x] 10-29-PLAN.md [10] — i18n migration: ProcessingPanel, AnalysisPanel (`formatPercent`), viewer HUD (XAI-05)
 - [x] 10-31-PLAN.md [11] — screening.spec: every D-36 row, heatmap interactions, captions, EN↔VI (XAI-03, XAI-04, XAI-05)
-- [ ] 10-32-PLAN.md [11] — docs + three ADRs (XAI-01..06)
+- [x] 10-32-PLAN.md [11] — docs + three ADRs (XAI-01..06)
 - [ ] 10-30-PLAN.md [12] — REAL: frame-time (DPR 1/2) and tile-latency measurements alone in their wave + criterion-2 decision (XAI-03)
 - [ ] 10-03-PLAN.md [13] — REAL: UAT screenshots on the V0 dev slide, exit checklist, counts (XAI-01..06)
 
@@ -836,7 +836,7 @@ Plans:
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
-| 10. Explainability & screening output UI | v1.0 | 29/32 | In Progress|  |
+| 10. Explainability & screening output UI | v1.0 | 30/32 | In Progress|  |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
