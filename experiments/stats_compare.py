@@ -355,6 +355,19 @@ def _protocol_plan(protocol: Mapping[str, Any]) -> dict[str, Any]:
     return plan
 
 
+def _holm_fixed_family(raw: Mapping[str, float | None]) -> dict[str, float | None]:
+    """Holm-adjust a pre-registered family WITHOUT shrinking it when a p-value is undefined (WR-01).
+
+    ``stats.holm_adjust`` drops ``None`` entries from the family size ``m``, so one undefined confirmatory p would
+    correct the other two for ``m = 2`` instead of the registered 3 (anti-conservative). For the adjustment only, an
+    undefined p counts as 1.0 (it can never reject and keeps ``m`` fixed); the returned value of an undefined entry
+    stays ``None`` so its stored p and its wording remain "undefined".
+    """
+    filled = {key: (1.0 if p is None else p) for key, p in raw.items()}
+    adjusted = stats.holm_adjust(filled)
+    return {key: (None if raw[key] is None else adjusted[key]) for key in raw}
+
+
 def _build_comparisons(units: Mapping[str, Mapping], plan: Mapping[str, Any], ratio: float) -> tuple[list[dict], dict[str, str]]:
     tol, alpha = plan["tie_tolerance"], plan["alpha"]
     h2_variant, h2_rule = _choose_h2_comparator(units, plan["H2"][2])
@@ -367,8 +380,8 @@ def _build_comparisons(units: Mapping[str, Mapping], plan: Mapping[str, Any], ra
         comparisons.append(_compare(f"X{index}", "descriptive", a, b, units, ratio, tol))
 
     confirmatory = [c for c in comparisons if c["family"] == "confirmatory"]
-    holm = stats.holm_adjust({c["id"]: c["p_raw"] for c in confirmatory})
-    holm_paper = stats.holm_adjust({c["id"]: c["paper_style"]["welch_p"] for c in confirmatory})
+    holm = _holm_fixed_family({c["id"]: c["p_raw"] for c in confirmatory})
+    holm_paper = _holm_fixed_family({c["id"]: c["paper_style"]["welch_p"] for c in confirmatory})
     for c in comparisons:
         if c["family"] == "confirmatory":
             c["p_holm"] = holm[c["id"]]

@@ -1422,6 +1422,34 @@ def test_stats_compare_required_fields_and_holm(an_run):
     assert label == stats_compare.cv_analysis.MODEL_SELECTION_LABEL and "model-selection estimate" in label
 
 
+def test_holm_family_stays_three_when_one_p_is_undefined():
+    """WR-01: an undefined confirmatory p must not shrink the pre-registered family of 3 (anti-conservative otherwise)."""
+    from wsi_ai.evaluation import stats as wsi_stats
+    from wsi_ai.evaluation import wording
+
+    # the raw helper drops None from m (the defect this guards against) ...
+    shrunk = wsi_stats.holm_adjust({"H1": 0.02, "H2": None, "H3": 0.04})
+    assert shrunk["H1"] == pytest.approx(0.04) and shrunk["H3"] == pytest.approx(0.04)
+    # ... the stats_compare wrapper keeps m = 3 and leaves the undefined entry undefined
+    fixed = stats_compare._holm_fixed_family({"H1": 0.02, "H2": None, "H3": 0.04})
+    assert fixed["H2"] is None
+    assert fixed["H1"] == pytest.approx(0.06) and fixed["H3"] == pytest.approx(0.08)
+    assert fixed == {
+        k: (None if k == "H2" else v)
+        for k, v in stats_compare._holm_fixed_family({"H1": 0.02, "H2": 1.0, "H3": 0.04}).items()
+    }
+    # no undefined entry: identical to the plain Holm adjustment
+    plain = {"H1": 0.01, "H2": 0.2, "H3": 0.03}
+    assert stats_compare._holm_fixed_family(plain) == pytest.approx(wsi_stats.holm_adjust(plain))
+    assert stats_compare._holm_fixed_family({"H1": None, "H2": None, "H3": None}) == {"H1": None, "H2": None, "H3": None}
+
+    # the wording gate: H1 raw p = 0.02 with an undefined H2 and H3 = 0.04 stays "no detectable difference"
+    text = wording.comparison_wording(
+        a="V4", b="V3", metric="ROC-AUC", delta=0.05, ci95=[-0.02, 0.12], p_adj=fixed["H1"], alpha=0.05, family="confirmatory",
+    )
+    assert text["code"] == wording.CODE_NO_DETECTABLE_DIFFERENCE
+
+
 def test_stats_compare_tie_tolerance_from_protocol(an_run):
     """Ties use the protocol's tie tolerance (0.0 in v3); a zero-variance difference is undefined with its reason."""
     protocol = yaml.safe_load((an_run.run_dir / "eval_protocol.yaml").read_text(encoding="utf-8"))
