@@ -368,7 +368,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   STRUCT, LANG, CITE-01..04, LINK, DOSE, DRUG, RX, TX (negation-aware), DX, STAGE, CONF, PII, LEAK
   and REF/DISC/URG. Each rule has ≥ 10 positive and ≥ 10 negative examples per language, and a
   200-sentence false-positive corpus is measured.
-- [ ] **SAFE-04** (I,S): The renderer adds code-owned fixed blocks (result statement, urgent
+- [x] **SAFE-04** (I,S): The renderer adds code-owned fixed blocks (result statement, urgent
   symptoms, treatment safety, disclaimer, limitations, sources) in EN and VI, taken from versioned
   texts. It emits the structured answer contract (blocks, segments, cites, outcome, evidence from
   registry metadata, safety actions, grounding, provenance) (R-16).

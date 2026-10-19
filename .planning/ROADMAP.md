@@ -714,7 +714,7 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 5/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
+**Plans**: 6/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
@@ -737,7 +737,7 @@ Plans:
 **Wave 5** *(blocked on Wave 4 completion)*:
 
 - [x] 13-05-PLAN.md — Repair loop + fallback + rule examples + FP corpus with Wilson CIs (GEN-04, SAFE-03)
-- [ ] 13-06-PLAN.md — Versioned texts v1 + answer/1.0 contract + renderer + attribution (SAFE-04)
+- [x] 13-06-PLAN.md — Versioned texts v1 + answer/1.0 contract + renderer + attribution (SAFE-04)
 
 **Wave 6** *(blocked on Wave 5 completion)*:
 
