@@ -267,3 +267,218 @@ test("heatmap toggle/opacity alpha at peak centre via getImageData", async ({ pa
   await expect.poll(() => overlayAlphaAt(page, centre), { timeout: 10_000 }).toBeLessThan(full);
   expect(await overlayAlphaAt(page, centre)).toBeGreaterThan(0);
 });
+
+/** Open the ready sample slide, wait for its output, calibrate the viewer and return the peak and the least-attended patch. */
+async function openSampleWithMap(page: Page) {
+  const sample = slideOf("sample");
+  await openSeeded(page, "sample");
+  await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  const summary = await attentionSummary(page, sample.inference_id as string);
+  const map = await calibrate(page);
+  const peak = summary.top_k[0];
+  const low = summary.bottom_k[0];
+  return {
+    sample,
+    summary,
+    map,
+    peak,
+    low,
+    peakClient: map.toClient(centreOf(peak).x, centreOf(peak).y),
+    lowClient: map.toClient(centreOf(low).x, centreOf(low).y),
+  };
+}
+
+test("hover tooltip shows rank 1 and attention", async ({ page }) => {
+  const { peakClient } = await openSampleWithMap(page);
+  await enableHeatmap(page);
+  const tooltip = page.getByTestId("heatmap-tooltip");
+  await expect(tooltip).toHaveCount(0);
+
+  // The attention cells load after the switch; move until the tooltip resolves (it is throttled to one resolve per frame).
+  await expect(async () => {
+    await page.mouse.move(peakClient.x + 2, peakClient.y + 2);
+    await page.mouse.move(peakClient.x, peakClient.y);
+    await expect(tooltip).toBeVisible({ timeout: 800 });
+  }).toPass({ timeout: 15_000 });
+  await expect(tooltip).toContainText(/Rank 1 of \d+/);
+  await expect(tooltip).toContainText("attention");
+  await expect(tooltip).toContainText(/attention [\d.]+/);
+
+  // Leaving the viewer clears it.
+  await page.mouse.move(5, 5);
+  await expect(tooltip).toHaveCount(0);
+});
+
+test("top 10% hides least-attended cell", async ({ page }) => {
+  const { lowClient, peakClient, summary } = await openSampleWithMap(page);
+  expect(summary.bottom_k.length).toBeGreaterThan(0);
+  await hideOutlines(page);
+  await enableHeatmap(page);
+
+  await expect.poll(() => overlayAlphaAt(page, lowClient), { timeout: 10_000 }).toBeGreaterThan(0);
+
+  await page.getByTestId("heatmap-top-pct").selectOption("10");
+  await expect.poll(() => overlayAlphaAt(page, lowClient), { timeout: 10_000 }).toBe(0);
+  // The most-attended cell survives the cut.
+  expect(await overlayAlphaAt(page, peakClient)).toBeGreaterThan(0);
+
+  await page.getByTestId("heatmap-top-pct").selectOption("100");
+  await expect.poll(() => overlayAlphaAt(page, lowClient), { timeout: 10_000 }).toBeGreaterThan(0);
+});
+
+test("gallery show-in-viewer pans to peak", async ({ page }) => {
+  const { peak } = await openSampleWithMap(page);
+  const target = centreOf(peak);
+  const cell = peak.width_level0;
+
+  const box = await page.getByTestId("wsi-canvas").boundingBox();
+  if (!box) {
+    throw new Error("the viewer container has no bounding box");
+  }
+  const cx = Math.round(box.x + box.width / 2);
+  const cy = Math.round(box.y + box.height / 2);
+  // One click per reading and only while the view is still: a click during the pan animation makes OpenSeadragon re-apply its
+  // constraints and cut the animation short, which would measure the test instead of the viewer.
+  const distanceAtCentre = async (): Promise<number> => {
+    await waitForViewerSettled(page);
+    await page.mouse.click(cx, cy);
+    const here = await readCoords(page);
+    return Math.hypot(here.x - target.x, here.y - target.y);
+  };
+
+  // Drag the view away first so the peak is not already under the container centre (the seeded peak starts near it).
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 90, cy - 60, { steps: 6 });
+  await page.mouse.move(cx - 180, cy - 120, { steps: 6 });
+  await page.mouse.up();
+  expect(await distanceAtCentre()).toBeGreaterThan(cell);
+
+  await page.getByTestId("gallery-show-1").click();
+  await expect(page.getByTestId("gallery-tile-1")).toHaveAttribute("aria-current", "true");
+
+  // The viewport animates to the patch; once it is still, the level-0 point under the container centre is within one cell of it.
+  expect(await distanceAtCentre()).toBeLessThanOrEqual(cell);
+});
+
+test("tissue overlay and heatmap coexist", async ({ page }) => {
+  const { peakClient } = await openSampleWithMap(page);
+  await hideOutlines(page);
+  await enableHeatmap(page);
+  await expect.poll(() => overlayAlphaAt(page, peakClient), { timeout: 10_000 }).toBeGreaterThan(0);
+
+  await page.getByTestId("right-tab-processing").click();
+  await page.getByTestId("run-tissue-detection").click();
+  await expect(page.getByTestId("tissue-mask-info")).toBeVisible({ timeout: 30_000 });
+
+  // The tissue mask is a DOM overlay in the viewer; the heatmap is canvas pixels. Both are present at once.
+  const tissue = page.locator('.openseadragon-container img[src*="tissue-mask"]');
+  await expect(tissue.first()).toBeAttached({ timeout: 15_000 });
+  await expect(page.getByTestId("show-overlay")).toBeChecked();
+  expect(await overlayAlphaAt(page, peakClient)).toBeGreaterThan(0);
+  await expect(page.getByTestId("heatmap-caption")).toBeVisible();
+});
+
+test("heatmap caption visible in viewer HUD after switching to Processing", async ({ page }) => {
+  await openSampleWithMap(page);
+  await enableHeatmap(page);
+  const caption = page.getByTestId("heatmap-caption");
+  await expect(caption).toBeVisible({ timeout: 15_000 });
+  await expect(caption).toContainText("association, not localisation");
+
+  await page.getByTestId("right-tab-processing").click();
+  await expect(page.getByTestId("screening-tab")).toBeHidden();
+  await expect(caption).toBeVisible();
+  await expect(caption).toContainText("association, not localisation");
+});
+
+test("overview heatmap caption", async ({ page }) => {
+  await openSeeded(page, "sample");
+  const caption = page.getByTestId("overview-heatmap-caption");
+  await expect(caption).toBeVisible({ timeout: 20_000 });
+  await expect(caption).toContainText("association, not localisation");
+  await expect(page.getByTestId("overview-original")).toBeVisible();
+});
+
+test("About data shows the acknowledgement and citation", async ({ page }) => {
+  await openSeeded(page, "sample");
+  const response = await page.request.get("/api/about/data");
+  expect(response.ok()).toBe(true);
+  const about = (await response.json()) as { acknowledgement: string; gdc_citation: string };
+  expect(about.acknowledgement.length).toBeGreaterThan(0);
+  expect(about.gdc_citation.length).toBeGreaterThan(0);
+
+  const section = page.getByTestId("about-data");
+  await section.locator("summary").click();
+  const ack = page.getByTestId("about-data-acknowledgement");
+  const citation = page.getByTestId("about-data-citation");
+  await expect(ack).toBeVisible();
+  await expect(citation).toBeVisible();
+  await expect(ack).toHaveAttribute("lang", "en");
+  await expect(citation).toHaveAttribute("lang", "en");
+  await expect(ack).toHaveText(about.acknowledgement);
+  await expect(citation).toHaveText(about.gdc_citation);
+});
+
+test("EN↔VI changes chrome, html lang and persists", async ({ page }) => {
+  await openSeeded(page, "sample");
+  await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Screening");
+  await expect(page.getByTestId("unverified-marker")).toHaveCount(0);
+
+  await page.getByTestId("lang-toggle-vi").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "vi");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Sàng lọc");
+  await expect(page.getByTestId("right-tab-analysis")).toHaveText("Phân tích AI");
+  await expect(page.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("lang-review-notice")).toBeVisible();
+  await expect(page.getByTestId("screening-tab")).toContainText("Phân nhóm do mô hình dự đoán", { timeout: 15_000 });
+  // The VI safety texts and class names are UNVERIFIED (D-44) and say so.
+  await expect(page.getByTestId("screening-tab").getByTestId("unverified-marker").first()).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "vi");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Sàng lọc");
+  await expect(page.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByTestId("lang-toggle-en").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Screening");
+});
+
+interface ConfidenceCase {
+  value: number;
+  en: string;
+  vi: string;
+  why: string;
+}
+
+test("Chromium Intl renders the trap rows like the shared fixture", async ({ page }) => {
+  const document = JSON.parse(
+    readFileSync(new URL("../../../ai/tests/fixtures/confidence_format_cases.json", import.meta.url), "utf8"),
+  ) as { cases: ConfidenceCase[] };
+  const traps = [0.0015, 0.6785, 0.8755, -0];
+  const cases = document.cases;
+  for (const value of traps) {
+    expect(cases.some((c) => Object.is(c.value, value)), `trap row ${String(value)} is in the fixture`).toBe(true);
+  }
+
+  await page.goto("/");
+  // The formatPercent algorithm (src/i18n/format.ts) run in the real browser: quantise the exact binary value with toFixed
+  // (digits + 2 decimals, -0 becomes "0.000"), then let Intl only add the separator and the percent sign.
+  const rendered = await page.evaluate((values) => {
+    const format = (v: number, locale: string, digits = 1): string =>
+      new Intl.NumberFormat(locale, {
+        style: "percent",
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      }).format(Number(v.toFixed(digits + 2)));
+    return values.map((v) => ({ en: format(v, "en-US"), vi: format(v, "vi-VN") }));
+  }, cases.map((c) => c.value));
+
+  cases.forEach((c, index) => {
+    expect(rendered[index].en, `en ${c.why}`).toBe(c.en);
+    expect(rendered[index].vi, `vi ${c.why}`).toBe(c.vi);
+  });
+});
