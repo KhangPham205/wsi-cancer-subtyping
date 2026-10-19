@@ -1,7 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OpenSeadragon from "openseadragon";
+import { useT } from "../../i18n";
 import { buildDziUrl } from "../../services/api";
 import type { PatchRecordSummary, ROISpec } from "../../services/api";
+import { cullRects } from "./heatmapLayer";
+import type { Level0Rect } from "./heatmapLayer";
+
+/** Upper bound on patch-grid rects stroked per frame (D-29); beyond it the HUD asks the user to zoom in. */
+const MAX_RENDER = 4000;
+
+/**
+ * Per-frame timing recorder installed by the Playwright perf spec (D-53). It exists only in test pages; the viewer
+ * records into it when present and runs no timing code otherwise.
+ * - `frames`: ms from the start of `viewport.update` to the end of our `update-viewport` handler, for frames that
+ *   raised `viewport-change`.
+ * - `tileOnlyFrames`: the same span for redraws without a viewport change (tile loads).
+ * - `overlay`: ms spent in our own overlay draw, a diagnostic that is never the gate.
+ * - `t0_source`: where t0 was taken, `"viewport.update"` or the `"viewport-change"` fallback.
+ */
+export interface WsiPerfRecorder {
+  frames: number[];
+  tileOnlyFrames: number[];
+  overlay: number[];
+  t0_source: string;
+}
+
+declare global {
+  interface Window {
+    __WSI_PERF__?: WsiPerfRecorder;
+  }
+}
 
 interface WSIViewerProps {
   slideId: string | null;
@@ -52,6 +80,11 @@ export function WSIViewer({
   const drawRef = useRef<() => void>(() => undefined);
   // Overlay canvas size in CSS pixels; the backing store is cssSize * devicePixelRatio (D-27).
   const cssSizeRef = useRef({ w: 0, h: 0 });
+  // DOM overlays by key; the heatmap, grid, outlines and ROI are canvas layers (D-26).
+  const overlaysRef = useRef(new Map<"tissue", HTMLElement>());
+  // Perf-hook bookkeeping (D-53): frame start, whether this frame raised viewport-change, wrapped viewports.
+  const perfRef = useRef({ t0: 0, marked: false, fallback: false, wrapped: new WeakSet<object>() });
+  const t = useT();
   const onErrorRef = useRef(onError);
   const onZoomRef = useRef(onZoom);
   const onROISelectRef = useRef(onROISelect);
@@ -63,6 +96,14 @@ export function WSIViewer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
+  const [denseHint, setDenseHint] = useState(false);
+
+  // Patch grid as level-0 rects, rebuilt only when the grid changes so a frame does no per-patch allocation.
+  const level0Rects = useMemo<Level0Rect[]>(
+    () =>
+      (patchGrid ?? []).map((p) => ({ x: p.x_level0, y: p.y_level0, width: p.width_level0, height: p.height_level0 })),
+    [patchGrid],
+  );
 
   // ROI drag state (in viewer pixel coordinates).
   const roiDragRef = useRef<{
@@ -87,6 +128,30 @@ export function WSIViewer({
     canvas.height = Math.round(cssH * dpr);
     cssSizeRef.current = { w: cssW, h: cssH };
     canvas.getContext("2d")?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }, []);
+
+  // Perf-only: wrap viewport.update once so t0 is stamped before spring update and tile selection (D-53). OSD's
+  // updateOnce calls viewer.viewport.update() as a property lookup, so an instance-level wrapper is seen. If the
+  // wrapper cannot be installed, t0 falls back to our viewport-change handler, which misses world.update.
+  const installPerfWrapper = useCallback((viewer: OpenSeadragon.Viewer) => {
+    const perf = window.__WSI_PERF__;
+    if (!perf) return;
+    const state = perfRef.current;
+    const viewport = viewer.viewport as unknown as { update: (...args: unknown[]) => boolean };
+    if (state.wrapped.has(viewport)) return;
+    try {
+      const original = viewport.update;
+      viewport.update = function wrappedUpdate(this: unknown, ...args: unknown[]) {
+        state.t0 = performance.now();
+        return original.apply(this, args);
+      };
+      state.wrapped.add(viewport);
+      state.fallback = false;
+      perf.t0_source = "viewport.update";
+    } catch {
+      state.fallback = true;
+      perf.t0_source = "viewport-change";
+    }
   }, []);
 
   // --- init viewer once -----------------------------------------------------
@@ -123,13 +188,38 @@ export function WSIViewer({
       });
     };
     // OSD raises update-viewport after every world draw, so the overlay follows the animated viewport (D-25).
-    const onUpdateViewport = () => drawRef.current();
+    // With window.__WSI_PERF__ present, also time the frame (D-53); nothing is timed otherwise.
+    const onUpdateViewport = () => {
+      const perf = window.__WSI_PERF__;
+      if (!perf) {
+        drawRef.current();
+        return;
+      }
+      const state = perfRef.current;
+      const overlayStart = performance.now();
+      drawRef.current();
+      const t1 = performance.now();
+      perf.overlay.push(t1 - overlayStart);
+      // Without a usable t0 (fallback stamps only on viewport-change) tile-only frames cannot be timed honestly.
+      if (state.t0 > 0 && (state.marked || !state.fallback)) {
+        (state.marked ? perf.frames : perf.tileOnlyFrames).push(t1 - state.t0);
+      }
+      state.marked = false;
+      state.t0 = 0;
+    };
+    const onViewportChangeFrame = () => {
+      if (!window.__WSI_PERF__) return;
+      const state = perfRef.current;
+      state.marked = true;
+      if (state.fallback) state.t0 = performance.now();
+    };
     const onResize = () => {
       sizeCanvas();
       drawRef.current();
     };
     viewer.addHandler("zoom", onViewportChange);
     viewer.addHandler("pan", onViewportChange);
+    viewer.addHandler("viewport-change", onViewportChangeFrame);
     viewer.addHandler("update-viewport", onUpdateViewport);
     viewer.addHandler("resize", onResize);
 
@@ -137,6 +227,7 @@ export function WSIViewer({
       if (raf) cancelAnimationFrame(raf);
       viewer.removeHandler("zoom", onViewportChange);
       viewer.removeHandler("pan", onViewportChange);
+      viewer.removeHandler("viewport-change", onViewportChangeFrame);
       viewer.removeHandler("update-viewport", onUpdateViewport);
       viewer.removeHandler("resize", onResize);
       viewer.destroy();
@@ -186,7 +277,10 @@ export function WSIViewer({
     setErrorMsg(null);
     setCoords(null);
 
-    const onOpen = () => setStatus("ready");
+    const onOpen = () => {
+      installPerfWrapper(viewer);
+      setStatus("ready");
+    };
     const onOpenFailed = (event: OpenSeadragon.ViewerEvent) => {
       const msg = (event as { message?: string }).message ?? "Failed to open slide.";
       setStatus("error");
@@ -202,7 +296,7 @@ export function WSIViewer({
       viewer.removeHandler("open", onOpen);
       viewer.removeHandler("open-failed", onOpenFailed);
     };
-  }, [slideId]);
+  }, [slideId, installPerfWrapper]);
 
   // --- tissue mask overlay --------------------------------------------------
   useEffect(() => {
@@ -210,8 +304,12 @@ export function WSIViewer({
     if (!viewer || !slideId) return;
     if (viewer.world.getItemCount() === 0) return;
 
-    // Clear previous overlay.
-    viewer.clearOverlays();
+    // Keyed overlays (D-26): remove only our own previous element, never other overlays.
+    const previous = overlaysRef.current.get("tissue");
+    if (previous) {
+      viewer.removeOverlay(previous);
+      overlaysRef.current.delete("tissue");
+    }
 
     if (!tissueOverlayUrl) return;
 
@@ -231,8 +329,14 @@ export function WSIViewer({
       placement: OpenSeadragon.Placement.TOP_LEFT,
     });
 
+    overlaysRef.current.set("tissue", img);
+
     return () => {
-      viewer.removeOverlay(img);
+      if (overlaysRef.current.get("tissue") === img) {
+        overlaysRef.current.delete("tissue");
+        // After unmount the viewer is destroyed and takes its overlays with it.
+        if (viewerRef.current === viewer) viewer.removeOverlay(img);
+      }
     };
   }, [tissueOverlayUrl, overlayOpacity, slideId, status]);
 
@@ -366,7 +470,10 @@ export function WSIViewer({
     if (!ctx) return;
     const { w: cssW, h: cssH } = cssSizeRef.current;
     ctx.clearRect(0, 0, cssW, cssH);
-    if (viewer.world.getItemCount() === 0) return;
+    if (viewer.world.getItemCount() === 0) {
+      setDenseHint(false);
+      return;
+    }
 
     const tiled = viewer.world.getItemAt(0);
 
@@ -394,22 +501,24 @@ export function WSIViewer({
       ctx.fillRect(r.x, r.y, r.w, r.h);
     }
 
-    // Draw patch grid (viewport-aware: only visible patches).
-    if (showPatchGrid && patchGrid && patchGrid.length > 0) {
-      // Limit rendering to avoid performance issues.
-      const MAX_RENDER = 2000;
-      let rendered = 0;
-      for (let i = 0; i < patchGrid.length && rendered < MAX_RENDER; i++) {
-        const p = patchGrid[i];
-        const r = imgToContainer(p.x_level0, p.y_level0, p.width_level0, p.height_level0);
-        // Skip if outside viewport.
-        if (r.x + r.w < 0 || r.x > cssW || r.y + r.h < 0 || r.y > cssH) continue;
-        ctx.strokeStyle = p.accepted ? "rgba(90, 207, 138, 0.6)" : "rgba(229, 101, 107, 0.3)";
-        ctx.lineWidth = 1;
+    // Draw patch grid. The visible rect is converted to level-0 once per frame and the grid is culled there with
+    // four comparisons per patch (D-29); only the visible patches are converted to screen space.
+    let dense = false;
+    if (showPatchGrid && patchGrid && level0Rects.length > 0) {
+      const view = tiled.viewportToImageRectangle(viewer.viewport.getBounds(true));
+      const visible = cullRects(level0Rects, view);
+      dense = visible.length > MAX_RENDER;
+      const drawCount = Math.min(visible.length, MAX_RENDER);
+      ctx.lineWidth = 1;
+      for (let k = 0; k < drawCount; k++) {
+        const i = visible[k];
+        const rect = level0Rects[i];
+        const r = imgToContainer(rect.x, rect.y, rect.width, rect.height);
+        ctx.strokeStyle = patchGrid[i].accepted ? "rgba(90, 207, 138, 0.6)" : "rgba(229, 101, 107, 0.3)";
         ctx.strokeRect(r.x, r.y, r.w, r.h);
-        rendered++;
       }
     }
+    setDenseHint(dense);
   };
   drawRef.current = draw;
 
@@ -443,6 +552,7 @@ export function WSIViewer({
       />
       <canvas ref={overlayCanvasRef} className="wsi-viewer__overlay" data-testid="wsi-overlay" />
       <div className="wsi-viewer__hud" data-testid="wsi-hud">
+        {denseHint && <span data-testid="viewer-grid-dense-hint">{t("viewer.grid_dense_hint")}</span>}
         {status === "loading" && <span className="muted">Opening slide…</span>}
         {status === "error" && <span className="error" data-testid="viewer-error">{errorMsg}</span>}
         {status === "ready" && (

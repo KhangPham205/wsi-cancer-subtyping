@@ -238,18 +238,23 @@ describe("WSIViewer", () => {
     mock.state.itemCount = 1;
     const { rerender } = render(<WSIViewer slideId="s1" tissueOverlayUrl="http://x/a.png" />);
     const v = viewer();
-    expect(v.addOverlay).toHaveBeenCalledTimes(1);
-    const first = v.addOverlay.mock.calls[0][0].element;
+    // The effect also reruns on viewer status changes, so count relative to the mount.
+    const adds = () => v.addOverlay.mock.calls.length;
+    const lastAdded = () => v.addOverlay.mock.calls[adds() - 1][0].element as HTMLElement;
+    const mounted = adds();
+    expect(mounted).toBeGreaterThan(0);
+    const first = lastAdded();
 
     rerender(<WSIViewer slideId="s1" tissueOverlayUrl="http://x/b.png" />);
     expect(v.removeOverlay).toHaveBeenLastCalledWith(first);
-    expect(v.addOverlay).toHaveBeenCalledTimes(2);
-    const second = v.addOverlay.mock.calls[1][0].element;
+    expect(adds()).toBe(mounted + 1);
+    const second = lastAdded();
     expect(second).not.toBe(first);
+    expect((second as HTMLImageElement).src).toBe("http://x/b.png");
 
     rerender(<WSIViewer slideId="s1" tissueOverlayUrl="http://x/c.png" />);
     expect(v.removeOverlay).toHaveBeenLastCalledWith(second);
-    expect(v.addOverlay).toHaveBeenCalledTimes(3);
+    expect(adds()).toBe(mounted + 2);
     expect(v.clearOverlays).not.toHaveBeenCalled();
   });
 
