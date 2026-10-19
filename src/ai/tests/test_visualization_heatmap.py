@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -406,3 +407,138 @@ def test_visualization_import_is_torch_free() -> None:
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120, check=False
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+# --------------------------------------------------------------------------- attention.h5 reading (10-09, D-06)
+INFERENCE_ID = "inf_0123456789abcdef"
+SLIDE_ID = "slide_0123456789abcdef"
+
+
+def _write_attention_file(
+    processed: Path,
+    *,
+    n: int = 6,
+    attention=None,
+    patch_index=None,
+    contribution: bool = False,
+    class_names=("LUAD", "LUSC"),
+    pipeline_version: str | None = "1.1.0",
+) -> Path:
+    import h5py
+
+    directory = processed / SLIDE_ID / "inference" / INFERENCE_ID
+    directory.mkdir(parents=True)
+    weights = np.full(n, 1.0 / n, dtype=np.float32) if attention is None else np.asarray(attention, dtype=np.float32)
+    path = directory / "attention.h5"
+    with h5py.File(str(path), "w") as f:
+        f.create_dataset("attention", data=weights)
+        f.create_dataset("patch_index", data=np.arange(n, dtype=np.int64) if patch_index is None else patch_index)
+        f.create_dataset("x_level0", data=np.arange(n, dtype=np.int64) * 256)
+        f.create_dataset("y_level0", data=np.zeros(n, dtype=np.int64))
+        f.create_dataset("width_level0", data=np.full(n, 256, dtype=np.int64))
+        f.create_dataset("height_level0", data=np.full(n, 256, dtype=np.int64))
+        if contribution:
+            logits = np.asarray([0.8, -0.5], dtype=np.float32)
+            f.create_dataset("class_contribution", data=np.tile(logits / n, (n, 1)).astype(np.float32))
+            f.create_dataset("logits", data=logits)
+            f.attrs["class_names"] = json.dumps(list(class_names))
+        if pipeline_version is not None:
+            f.attrs["pipeline_version"] = pipeline_version
+    return path
+
+
+def _attention_manifest(n: int = 6, *, x=None):
+    xs = np.arange(n, dtype=np.int64) * 256 if x is None else np.asarray(x, dtype=np.int64)
+    return SimpleNamespace(
+        x_level0=xs,
+        y_level0=np.zeros(n, dtype=np.int64),
+        width_level0=np.full(n, 256, dtype=np.int64),
+        height_level0=np.full(n, 256, dtype=np.int64),
+        patch_count=n,
+    )
+
+
+def test_load_attention_v10_and_v11(tmp_path: Path) -> None:
+    v10 = hm.load_attention(_write_attention_file(tmp_path / "v10", pipeline_version=None))
+    assert v10.class_contribution is None and v10.logits is None and v10.class_names is None
+    assert v10.pipeline_version is None
+    assert v10.attention.dtype == np.float32 and v10.x_level0.dtype == np.int64
+
+    v11 = hm.load_attention(_write_attention_file(tmp_path / "v11", contribution=True))
+    assert v11.class_names == ["LUAD", "LUSC"]
+    assert v11.class_contribution is not None and v11.class_contribution.shape == (6, 2)
+    assert np.allclose(v11.logits, [0.8, -0.5]) and v11.pipeline_version == "1.1.0"
+    # the id-based entry point returns the same data
+    again = hm.load_inference_attention(tmp_path / "v11", SLIDE_ID, INFERENCE_ID)
+    assert np.array_equal(again.attention, v11.attention)
+
+
+def test_check_alignment_mismatch(tmp_path: Path) -> None:
+    att = hm.load_attention(_write_attention_file(tmp_path))
+    hm.check_alignment(att, _attention_manifest())  # aligned: no error
+
+    with pytest.raises(HeatmapError) as shifted:
+        hm.check_alignment(att, _attention_manifest(x=[0, 256, 512, 769, 1024, 1280]))
+    assert shifted.value.reason == "manifest_mismatch"
+
+    with pytest.raises(HeatmapError) as longer:
+        hm.check_alignment(att, _attention_manifest(7))
+    assert longer.value.reason == "manifest_mismatch"
+
+    truncated = hm.load_attention(_write_attention_file(tmp_path / "short", n=5))
+    with pytest.raises(HeatmapError) as short:
+        hm.check_alignment(truncated, _attention_manifest(6))
+    assert short.value.reason == "manifest_mismatch"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"attention": [0.15, 0.15, 0.15, 0.15, 0.15, 0.15]},  # sums to 0.9
+        {"attention": [float("nan"), 0.2, 0.2, 0.2, 0.2, 0.2]},
+        {"patch_index": np.asarray([0, 1, 2, 3, 5, 4], dtype=np.int64)},
+        {"contribution": True, "class_names": ("LUAD", "LUSC", "OTHER")},
+    ],
+    ids=["sum_0.9", "nan", "patch_index", "class_names_mismatch"],
+)
+def test_load_attention_rejects_invalid(tmp_path: Path, options) -> None:
+    path = _write_attention_file(tmp_path, **options)
+    with pytest.raises(HeatmapError) as excinfo:
+        hm.load_attention(path)
+    assert excinfo.value.reason == "attention_invalid"
+
+
+def test_load_attention_missing_and_non_canonical_paths(tmp_path: Path) -> None:
+    with pytest.raises(HeatmapError) as missing:
+        hm.load_inference_attention(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert missing.value.reason == "attention_missing"
+    with pytest.raises(HeatmapError) as unknown:
+        hm.load_inference_attention(tmp_path, "../escape", INFERENCE_ID)
+    assert unknown.value.reason == "attention_missing"
+    with pytest.raises(HeatmapError) as bad_id:
+        hm.load_inference_attention(tmp_path, SLIDE_ID, "inf_not_hex")
+    assert bad_id.value.reason == "attention_missing"
+    with pytest.raises(HeatmapError) as elsewhere:
+        hm.load_attention(tmp_path / "attention.h5")
+    assert elsewhere.value.reason == "attention_invalid"
+    garbage = tmp_path / "bad" / SLIDE_ID / "inference" / INFERENCE_ID
+    garbage.mkdir(parents=True)
+    (garbage / "attention.h5").write_bytes(b"not an hdf5 file")
+    with pytest.raises(HeatmapError) as unreadable:
+        hm.load_attention(garbage / "attention.h5")
+    assert unreadable.value.reason == "attention_invalid"
+
+
+def test_single_attention_reader() -> None:
+    root = AI_ROOT / "wsi_ai"
+    openers = []
+    for source in sorted(root.rglob("*.py")):
+        text = source.read_text(encoding="utf-8")
+        if "h5py.File" in text and ("attention.h5" in text or "INFERENCE_ATTENTION" in text):
+            # the writers (pipeline, synthetic fixture) open the file with mode "w"; readers open it with "r"
+            reads = [line for line in text.splitlines() if "h5py.File" in line and ", \"r\"" in line]
+            if reads:
+                openers.append(source.relative_to(root).as_posix())
+    assert openers == ["inference/results.py"]
+    heatmap_source = (root / "visualization" / "heatmap.py").read_text(encoding="utf-8")
+    assert "import h5py" not in heatmap_source and "h5py.File(" not in heatmap_source
