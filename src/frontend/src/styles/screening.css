@@ -98,6 +98,10 @@
   overflow-wrap: anywhere;
 }
 
+.screening-assistant-slot {
+  margin-top: 24px;
+}
+
 .screening-card {
   display: flex;
   flex-direction: column;

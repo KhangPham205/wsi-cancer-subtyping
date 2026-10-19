@@ -1,15 +1,35 @@
-import { useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { SlideBrowser } from "./features/slide-browser/SlideBrowser";
 import { useSlides } from "./features/slide-browser/useSlides";
 import { WSIViewer } from "./features/wsi-viewer/WSIViewer";
+import type { ViewerFocusRegion, ViewerHeatmap, ViewerHighlight } from "./features/wsi-viewer/WSIViewer";
+import type { Level0Rect } from "./features/wsi-viewer/heatmapLayer";
 import { MetadataPanel } from "./features/slide-metadata/MetadataPanel";
 import { useSlideMetadata } from "./features/slide-metadata/useSlideMetadata";
 import { ProcessingPanel } from "./features/processing/ProcessingPanel";
 import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
 import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
-import { LanguageReviewNotice, LanguageToggle, useT } from "./i18n";
+import { ScreeningTab } from "./features/screening/ScreeningTab";
+import { safeStops } from "./features/screening/HeatmapControls";
+import type { AnalysisSelection } from "./features/screening/screeningState";
+import { useScreeningTabData } from "./features/screening/useScreeningTabData";
+import { LanguageReviewNotice, LanguageToggle, safetyText, useT } from "./i18n";
 import type { TissueMaskMetadata, PatchGridPreviewResponse, ROISpec } from "./services/api";
+
+/** The selection shown until AnalysisPanel reports one for the current slide (a stale one is never used, so no old result leaks). */
+function emptySelection(slideId: string | null): AnalysisSelection {
+  return {
+    slideId,
+    status: null,
+    loadError: null,
+    extraction: null,
+    model: null,
+    result: null,
+    activeInferenceJob: null,
+    featureCacheReady: false,
+  };
+}
 
 export function App() {
   const t = useT();
@@ -31,9 +51,77 @@ export function App() {
   // Phase 3: bump to make the AI Analysis panel reload after Phase 2 persists patches.
   const [analysisRefreshKey, setAnalysisRefreshKey] = useState(0);
 
+  // Phase 10 (D-33, D-34): the AnalysisPanel selection is lifted here once; the Screening tab and the viewer's heatmap layer
+  // both read it, so there is no second polling loop. The gallery's "Show in viewer" request is a region plus a nonce.
+  const [reportedSelection, setReportedSelection] = useState<AnalysisSelection | null>(null);
+  const [focusRegion, setFocusRegion] = useState<ViewerFocusRegion | null>(null);
+  const focusNonceRef = useRef(0);
+  const selection = useMemo(
+    () =>
+      reportedSelection !== null && reportedSelection.slideId === selectedId
+        ? reportedSelection
+        : emptySelection(selectedId),
+    [reportedSelection, selectedId],
+  );
+  const screeningData = useScreeningTabData(selection);
+  const { view: screeningView, texts: safetyTexts, summary: attentionSummary, heatmap: heatmapController } = screeningData;
+
+  const handleShowInViewer = useCallback((rect: Level0Rect) => {
+    focusNonceRef.current += 1;
+    setFocusRegion({ ...rect, nonce: focusNonceRef.current });
+  }, []);
+
+  // The heatmap is drawn only for a fresh, ready, shown result whose PNG is decoded and only together with its caption (R-19, D-28):
+  // without the heatmap_caption safety text nothing is passed, so a heatmap can never appear without its caption.
+  const heatmapCaption = safetyText(safetyTexts, "heatmap_caption");
+  const heatmapImage = heatmapController.image;
+  const viewerHeatmap: ViewerHeatmap | null = useMemo(() => {
+    if (
+      !heatmapController.state.enabled ||
+      heatmapImage === null ||
+      screeningView.state !== "ready" ||
+      screeningView.heatmap !== "shown" ||
+      attentionSummary === null ||
+      heatmapCaption === null ||
+      heatmapCaption.length === 0
+    ) {
+      return null;
+    }
+    const contribution = heatmapController.state.layer !== "attention";
+    const legend = contribution ? attentionSummary.legend.contribution : attentionSummary.legend.attention;
+    return {
+      image: heatmapImage,
+      grid: attentionSummary.grid,
+      opacity: heatmapController.state.opacity,
+      caption: heatmapCaption,
+      synthetic: screeningView.synthetic,
+      legend: safeStops(legend),
+      syntheticLabel: safetyText(safetyTexts, "synthetic_watermark") ?? undefined,
+    };
+  }, [heatmapController.state, heatmapImage, screeningView, attentionSummary, heatmapCaption, safetyTexts]);
+
+  // Outlines: with a drawn heatmap all of them (the focused one emphasised); without one only the patch the gallery sent to the
+  // viewer, so the user can see where "Show in viewer" went (D-31).
+  const heatmapHighlights = heatmapController.highlights;
+  const viewerHighlights: ViewerHighlight[] = useMemo(() => {
+    if (screeningView.state !== "ready") {
+      return [];
+    }
+    const shown = viewerHeatmap !== null ? heatmapHighlights : heatmapHighlights.filter((h) => h.focused);
+    return shown.map((h) => ({
+      rank: h.rank,
+      x: h.rect.x,
+      y: h.rect.y,
+      w: h.rect.width,
+      h: h.rect.height,
+      focused: h.focused,
+    }));
+  }, [screeningView.state, viewerHeatmap, heatmapHighlights]);
+
   // Clear processing state on slide change.
   const handleSlideSelect = (id: string | null) => {
     setSelectedId(id);
+    setFocusRegion(null);
     setRoi(null);
     setMaskMetadata(null);
     setPatchGrid(null);
@@ -78,6 +166,10 @@ export function App() {
             roi={roi}
             patchGrid={patchGrid?.patches ?? null}
             showPatchGrid={showPatchGrid}
+            heatmap={viewerHeatmap}
+            highlights={viewerHighlights}
+            focusRegion={focusRegion}
+            heatmapTooltip={heatmapController.tooltip}
           />
         </main>
         <div className="app__right">
@@ -117,7 +209,18 @@ export function App() {
               {
                 id: "analysis",
                 label: t("tabs.analysis"),
-                panel: <AnalysisPanel slideId={selectedId} refreshKey={analysisRefreshKey} />,
+                panel: (
+                  <AnalysisPanel
+                    slideId={selectedId}
+                    refreshKey={analysisRefreshKey}
+                    onSelectionChange={setReportedSelection}
+                  />
+                ),
+              },
+              {
+                id: "screening",
+                label: t("tabs.screening"),
+                panel: <ScreeningTab selection={selection} data={screeningData} onShowInViewer={handleShowInViewer} />,
               },
             ]}
           />

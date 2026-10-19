@@ -18,7 +18,8 @@ import { UnverifiedMark } from "./UnverifiedMark";
  */
 
 export interface HeatmapControlsProps {
-  summary: AttentionSummary;
+  /** The attention summary, or null while it is still loading (the unavailable box does not need it). */
+  summary: AttentionSummary | null;
   heatmap: HeatmapController;
   /** Code of `heatmap.reason` from the screening payload; non-null replaces the controls (D-36). */
   unavailableReason: string | null;
@@ -32,7 +33,7 @@ const NORMS: readonly HeatmapNorm[] = ["rank", "linear"];
 /** `#rgb`, `#rrggbb`, `#rrggbbaa` or a plain `rgb()`/`rgba()` colour; anything else never reaches a style attribute. */
 const SAFE_COLOUR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*[0-9.]+\s*)?\))$/;
 
-function safeStops(spec: LegendSpec | null | undefined): string[] {
+export function safeStops(spec: LegendSpec | null | undefined): string[] {
   return (spec?.stops ?? []).filter((stop) => typeof stop === "string" && SAFE_COLOUR_RE.test(stop));
 }
 
@@ -151,6 +152,17 @@ export function HeatmapControls({ summary, heatmap, unavailableReason, texts }: 
         <div className="analysis-unavailable" data-testid="heatmap-unavailable">
           {t("heatmap.unavailable", { reason: reasonText(unavailableReason, t) })}
         </div>
+      </section>
+    );
+  }
+
+  if (summary === null) {
+    return (
+      <section className="heatmap-controls" data-testid="heatmap-controls">
+        <h3 className="heatmap-controls__title">{t("heatmap.title")}</h3>
+        <p className="screening-caption muted" role="status" data-testid="heatmap-summary-loading">
+          {t("heatmap.loading")}
+        </p>
       </section>
     );
   }
