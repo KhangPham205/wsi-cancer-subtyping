@@ -21,7 +21,12 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    `docs/phase8-report.md`, ADR-39; Phase 9: `dual_path_abmil` V1–V5 trained next to V0 in a Table-5 ablation on the
    identical frozen folds, V4 (ConvNeXtV2-T + Swin-T with channel attention) registered and deployed by pre-registration,
    its CV model-selection estimate is ROC-AUC 0.824 (corrected 95 % CI 0.759-0.889) against V0 0.737 and H1-H3 report
-   "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42) — re-implements
+   "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42;
+   Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
+   (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
+   engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
+   run_generation plus the 14 T-INJ scenarios and version pins; GEN-02/03/04 and SAFE-01..06 at I,S; live CLI plus
+   -m ollama suite pending human-gated 13-09; ADR-43..45) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -49,11 +54,13 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      208 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests and repo-hygiene; Phase 9 start 196, Phase 8 start 177)
+src/backend/tests/      229 passed, 20 skipped (real-model/real-SVS prerequisites absent on this host; Phase 9 start 196)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
-src/ai/tests/           1728 passed, 1 skipped (Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
+                        generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
+                        sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-43..45)
+src/ai/tests/           4537 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
                         datasets/tcga_nsclc/ (cohort CLIs)
@@ -104,6 +111,13 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   frozen protocol (V4), never chosen from the results. Every ablation number is a CV model-selection estimate on the
   120-slide development set; wording comes from `wsi_ai.evaluation.wording` (no "better/outperforms/significant" unless
   the confirmatory rule holds); the ConvNeXtV2 non-commercial licence propagates to V1, V3, V4 and V5.
+- **Generation (Phase 13, ADR-43..45):** every `wsi_ai.generation.*` module stays torch-free at import
+  (subprocess-tested, `wsi_ai.retrieval` included); three separate test gates — `WSI_ALLOW_SYNTHETIC_MODELS`
+  (model provenance only), `WSI_ALLOW_FAKE_LLM` (doubles; implies fixture evidence), request-only
+  `allow_fixture_evidence` (no env/CLI surface, production never sets it); `ins_`/`ans_` hash the full component set
+  and cache hits need exact equality; raw LLM text lives only in the gated audit row; version pins fail on unbumped
+  changes or unlisted `safety/` files; nothing Fake/fixture/synthetic is described as performance and every VI string
+  stays UNVERIFIED.
 - **Models:** only from the trusted registry (`WSI_MODELS_DIR`), `weights_only` loading,
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
@@ -127,10 +141,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 208 passed (incl. the real V0 and V4 tests; each skips when its model is not registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 1728 passed, 1 skipped (test_filelock.py:133, Linux reads /proc)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 599 passed
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 35 passed
+cd src/backend && .venv/bin/python -m pytest              # 229 passed, 20 skipped (real-model/real-SVS prerequisites absent)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4537 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 604 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 71 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```

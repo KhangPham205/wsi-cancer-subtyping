@@ -130,6 +130,7 @@ training/checkpoint required."
 | `WSI_AI_MAX_CONCURRENT_JOBS` | `1` | Concurrent worker processes |
 | `WSI_AI_WORKER_ENABLED` | `true` | Start the dispatcher with the app |
 | `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only |
+| `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
@@ -238,14 +239,16 @@ Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 577 passed, 1 skipped (a non-Linux-only /proc test skips on Linux)
-cd src/backend && .venv/bin/python -m pytest                  # 153 passed (incl. real-SVS tests and repo-hygiene)
-cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # 8 passed, 0 skipped
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 237 passed, 1 skipped (the gpu_lease_live.json privacy check waits for wsi_ai.privacy, 06-01)
-cd src/frontend && npx vitest run                             # 16 passed
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4537 tests, 1 pre-existing failure (timm/safetensors not installed), 29 skipped (13-08 close)
+cd src/backend && .venv/bin/python -m pytest                  # 229 passed, 0 failed, 20 skipped (real-model/real-SVS prerequisites absent on this host)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 604 tests, 3 pre-existing failures (spike-constraints version drift: torch 2.14.1/torchvision 0.29.1 vs pinned 2.14.0/0.29.0), 39 skipped
+cd src/frontend && npx vitest run                             # 71 passed
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 1 passed (uses dist/: build first)
+cd src/frontend && npx playwright test                        # needs Node 20+ (this host runs Node 18: unrunnable here)
 ```
+
+- Generation suites: `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_generation_pipeline.py tests/test_generation_injection.py tests/test_generation_versions.py` (41 passed at the 13-08 close: pipeline, T-INJ-01..14, pins). Live Ollama tests carry the `ollama` marker and deselect by default (`addopts -m 'not ollama'`); run them only with a pinned model present: `../backend/.venv/bin/python -m pytest -m ollama tests/test_generation_live_ollama.py` (13-09, human-gated). No test contacts a real Ollama unless run with `-m ollama`.
+- Generation tests point `assistant_dir` at tmp copies; a session guard fails if the real `data/assistant/*.sqlite3` change during the run (R-40).
 
 - Real-SVS tests run when `data/raw/*.svs` exists; Phase 3 real tests also need
   the encoder weights and a saved Phase 2 manifest (created by

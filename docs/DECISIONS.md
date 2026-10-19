@@ -1945,6 +1945,113 @@ pre-registration).
 
 ---
 
+## ADR-43: In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks
+
+**Status:** Accepted (Phase 13; implements SAFE-01, SAFE-02, SAFE-03)
+
+**Decision:** Ship a deterministic, dependency-free safety stack instead of
+NeMo Guardrails, Guardrails AI, Llama Guard, or Presidio: the question
+sanitiser (NFC, invisible-strip, ChatML removal, angle mapping, 500-char cap,
+anchored PII scrub, injection flags), the deterministic `router-1.0.0` with
+terminal categories answered with zero LLM calls, and the post-LLM rule
+engine `rules_v1` (STRUCT, LANG, CITE-01..04, LINK, DOSE, DRUG, RX,
+negation-aware TX, DX, STAGE, CONF, PII, LEAK, REF/DISC/URG) with the repair
+loop (≤2 insight, ≤1 follow-up) and the safe fallback. Vietnamese runs on
+the shared `wsi_ai.text.normalize` plus per-pattern `stripped_ok` flags;
+there is no second tone table. Every VI string ships UNVERIFIED (Q-F) until
+the Phase 15 native sign-off (UI-05).
+
+**Rationale:** Each extra LLM call costs ~1 min on the local GPU; the guardrail
+frameworks call the model again for self-check rails. None has VI medical
+rules, Llama Guard has no Vietnamese and a gated licence, and Presidio has no
+official VI pipeline. The in-house engine is <10 ms, fully unit-testable
+(≥10+/≥10− examples per rule per language plus the 200-sentence FP corpus),
+versioned (`rules_v1` fingerprint covers every behaviour-input file including
+the shared normaliser and privacy modules, so any fix forces new `ins_`/`ans_`),
+and auditable per rule id.
+
+**Version-floor reconciliation note (from 13-01):** `min_ollama_version` stays
+`"0.5.0"` (the code-reviewed D-06 pin) against the SPK-01 measured server
+`0.32.4`; the check was never silently lowered. Consequence: a live
+`-m ollama` run against that server reports `unsupported_version`
+(`llm_unavailable`, exit 3) until this floor is revisited with a re-measured
+server version.
+
+**Trade-off:** VI quality and threshold tuning (R-LANG shares, R-CITE-04
+promotion) wait for Phase 17 measurement; the v1 thresholds are initial and
+UNVERIFIED.
+
+**Revisit if:** Phase 17 red-teaming shows a rule gap the deterministic engine
+cannot close, a VI reviewer changes the thresholds (a ruleset bump with new
+`ins_`/`ans_`), or the Ollama floor is re-measured (see the note above).
+
+## ADR-44: Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0
+
+**Status:** Accepted (Phase 13; implements GEN-02, GEN-03, SAFE-04)
+
+**Decision:** The LLM sees only `grounded_input/1`, built by whitelist from
+`result.json` plus EvidencePacks (no `model_id`, URLs, licences, attention,
+or pixels, ever), screened at prompt time (markup neutralisation, anchored
+leak scan, instruction/dose/GB-number screens), and hashed with
+`wsi_ai.evidence_io` for checksum parity with Phase 14's `evidence.json`.
+Answers render from code-owned fixed blocks in the locked R-34 order plus
+validated LLM segments into the single `answer/1.0` contract (Phase 15's
+variant deltas applied: `owner`, `urgent_first`, boolean
+`display_translation`, `rules_applied`, emergency badges). Citation integrity
+is enforced three times: the per-request inlined schema carries a dynamic
+cite enum built from the actual evidence IDs (server-side `format`, proven
+1.0 valid rate in SPK-01), R-CITE-01/02 re-validates every sentence, and the
+renderer invariant fails closed to `render_invariant_failed` on any
+cite-subset violation. Raw LLM output exists only in the gated audit attempt
+row; the contract, outcome, cache, and CLI never carry it.
+
+**Rationale:** Three independent cite checks (schema, engine, renderer) mean a
+fabricated citation must defeat all three to reach the user; the single
+contract means Phases 14/15/17 consume answers without re-parsing prose.
+`evidence_packs_sha256` ties the audit row, the cache put, and Phase 14's
+persisted file to the same bytes.
+
+**Trade-off:** Strictness costs rewrites: over-long, unanswerable, or
+invariant-breaking outputs become fallbacks with `cited:false` evidence
+rather than best-effort prose.
+
+**Revisit if:** Phase 17 ablations (EN-pivot, datamarking) change the input
+shape, or the contract needs fields the UI cannot render from `answer/1.0`.
+
+## ADR-45: Append-only audit DB with local-only raw plus replay parity
+
+**Status:** Accepted (Phase 13; implements SAFE-05, GEN-04 cache identity)
+
+**Decision:** Every generation writes `data/assistant/audit.sqlite3`
+(`generation_requests`, `generation_attempts`, `filter_verdicts`) under the
+`JobStore` discipline (short connections, WAL, 30 s busy timeout,
+`BEGIN IMMEDIATE`, parent-dir creation, `gen_` ids), with triggers rejecting
+all DELETEs, freezing finalised rows, and rejecting verdict UPDATEs, plus
+`user_version` migrations that refuse newer DBs. Raw LLM text is stored only
+when `audit_store_raw` is set and is read only by `replay_request`, which
+re-parses stored attempts with the current engine and refuses on
+ruleset/prompt/glossary sha drift — both verdict and decision parity must
+match with zero mismatches (Phase 17 wraps this function). Cache reuse is
+safe by construction: `ins_`/`ans_` hash the full component set including
+the five retrieval components, version-at-sha ruleset/router/prompts/texts/
+glossary, the pinned LLM digest, and the options hash, and hits require exact
+component equality. No API response ever reads the DB.
+
+**Rationale:** Tamper-evident provenance (every verdict accountable, every
+retry reproducible) with contention-safe concurrent writers; replay parity
+makes rule changes detectable instead of silently changing history; full-
+component identity means a retriever, prompt, or rule bump can never serve a
+stale cached answer.
+
+**Trade-off:** The DB grows append-only (no retention policy yet — Phase 14
+owns operations); smoke runs use a separate DB so test rows never mix with
+real provenance.
+
+**Revisit if:** retention/vacuum policy is needed, the schema needs v2
+columns, or Phase 14's recovery needs more than `finish_orphaned`.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
