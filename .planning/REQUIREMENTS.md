@@ -295,7 +295,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   intent {summary, next_steps, follow_up}, and facets are filled from KG neighbours in a stable
   order. Confidence is used only as a calibrated "differential" facet. A forbidden-term test covers
   EN and VI (no severity, stage or prognosis words derived from confidence).
-- [ ] **RET-02** (I,S): Follow-up handling applies NFC and Vietnamese tone-mark normalisation,
+- [x] **RET-02** (I,S): Follow-up handling applies NFC and Vietnamese tone-mark normalisation,
   EN/VI alias linking into an EN anchor query, and a multilingual embedding of the raw question.
   There is no LLM translation, and an `insufficient_evidence` status is returned when nothing
   matches.

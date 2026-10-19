@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 12
 current_phase_name: graphrag-retrieval
 status: executing
-stopped_at: Completed 12-06-PLAN.md
-last_updated: "2026-10-19T10:03:05.145Z"
+stopped_at: Completed 12-07-PLAN.md
+last_updated: "2026-10-19T10:35:35.672Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 2db347deb892c7c6ffe0e2089acbc6091b111188
+state_head: 4a32fbaf15745fc8c35eef710761aad43ddd626a
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 87
-  completed_plans: 77
+  completed_plans: 78
   percent: 40
 ---
 
@@ -133,6 +133,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 12 P05 | 24min | 3 tasks | 19 files |
 | Phase 12-graphrag-retrieval P03 | 22min | 3 tasks | 11 files |
 | Phase 12-graphrag-retrieval P06 | 7min | 3 tasks | 9 files |
+| Phase 12-graphrag-retrieval P07 | 27min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -301,6 +302,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 12-graphrag-retrieval]: 12-06: check 2 defers via patch-and-revalidate so snippet_hash_mismatch and dosage_content stay reachable in check order (hash validators are whole-model errors with empty locations).
 - [Phase 12-graphrag-retrieval]: 12-06: absent store payload maps to missing_metadata, absent chunks row to payload_drift, KG id absent from by_chunk_id to floor kg_evidence_invalid; budget refusal precedence per_source_cap, budget_items, budget_tokens; strict pass-1 facet-first with one drop record per chunk.
 - [Phase 12-graphrag-retrieval]: 12-06: expand attributes nodes by min (depth, seed_rank, seed_id) via per-seed BFS, traversal hop is depth(source)+1, relation_priority defaults to the Phase 11 RELATIONS table through the seam.
+- [Phase 12-graphrag-retrieval]: 12-07: retriever normalises the compiled index KG to the traversal wrapper itself (index.py untouched)
+- [Phase 12-graphrag-retrieval]: 12-07: EvidencePack validates structure at parse time; content hash verifies through evidence_io, the single hash owner
+- [Phase 12-graphrag-retrieval]: 12-07: no cross-phase edit for the Phase 11 stub flags gap; retrieval tolerates the separator form, exact SC-1 flag commands need a Phase 11-owned stub fix in 12-11
+- [Phase 12-graphrag-retrieval]: 12-07: experiments spike-constraint failures are pre-existing dist-metadata drift, out of scope; nothing installed (T-12-SC)
 
 ### Pending Todos
 
@@ -339,9 +344,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-06-PLAN.md
+**Stopped at:** Completed 12-07-PLAN.md
 
-Last session: 2026-10-19T10:03:04.848Z
+Last session: 2026-10-19T10:35:28.562Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
