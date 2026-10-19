@@ -7,17 +7,33 @@ alignment and plumbing checks on a synthetic fixture, never model performance.
 
 from __future__ import annotations
 
+import io
 import json
+import math
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from wsi_ai.imaging.patch_manifest import load_patch_manifest
 from wsi_ai.inference.synthetic_fixture import SyntheticInferenceFixture, write_synthetic_inference
-from wsi_ai.visualization.heatmap import descending_rank, load_inference_attention
+from wsi_ai.visualization.heatmap import (
+    cell_indices,
+    contribution_values01,
+    descending_rank,
+    encode_png,
+    grid_from_manifest,
+    layer_values,
+    load_inference_attention,
+    normalize,
+    render_rgba,
+    top_pct_mask,
+)
 
 from app.core.config import Settings
 from app.main import create_app
@@ -95,3 +111,150 @@ def test_summary_grid_topk_bottomk(settings: Settings, wsi_path: Path) -> None:
     text = json.dumps(body)
     for forbidden in (str(settings.resolved_processed_dir), str(settings.resolved_data_dir), str(wsi_path), ".h5"):
         assert forbidden not in text
+
+
+# --------------------------------------------------------------------------- heatmap.png
+def _png_url(inference_id: str, **params: Any) -> str:
+    query = "&".join(f"{key}={value}" for key, value in params.items())
+    return f"/api/inference/{inference_id}/heatmap.png" + (f"?{query}" if query else "")
+
+
+def _library_png(
+    settings: Settings, fixture: SyntheticInferenceFixture, layer: str, norm: str, top_pct: int
+) -> bytes:
+    """The PNG the library renders for the stored attention, computed independently of the service."""
+    processed = settings.resolved_processed_dir
+    att = load_inference_attention(processed, fixture.slide_id, fixture.inference_id)
+    manifest = load_patch_manifest(processed / fixture.slide_id / fixture.extraction_id)
+    grid = grid_from_manifest(manifest)
+    values, kind = layer_values(att, layer)
+    if kind == "attention":
+        values01, cmap = normalize(values, norm), "viridis"  # type: ignore[arg-type]
+    else:
+        values01, cmap = contribution_values01(values), "puor"
+    mask = top_pct_mask(descending_rank(values), top_pct)
+    cells = cell_indices(grid, att.x_level0, att.y_level0)
+    return encode_png(render_rgba(grid, cells, values01, mask, cmap))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("layer", "norm", "top_pct", "expected_norm"),
+    [
+        ("attention", "rank", 100, "rank"),
+        ("attention", "linear", 100, "linear"),
+        ("attention", "rank", 20, "rank"),
+        ("contribution:LUAD", "rank", 100, "symmetric_linear"),
+        ("contribution:LUSC", "linear", 50, "symmetric_linear"),
+    ],
+)
+def test_png_matches_renderer(
+    settings: Settings, wsi_path: Path, layer: str, norm: str, top_pct: int, expected_norm: str
+) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        response = client.get(_png_url(fixture.inference_id, layer=layer, norm=norm, top_pct=top_pct))
+        assert response.status_code == 200, response.text
+        expected = _library_png(effective, fixture, layer, expected_norm, top_pct)
+
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["cache-control"] == "private, max-age=3600"
+    assert response.content == expected
+    image = Image.open(io.BytesIO(response.content))
+    assert image.mode == "RGBA"
+    assert image.size == (fixture.grid.cols, fixture.grid.rows)
+
+
+def test_png_defaults_equal_explicit_defaults(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        bare = client.get(_png_url(fixture.inference_id))
+        explicit = client.get(_png_url(fixture.inference_id, layer="attention", norm="rank", top_pct=100))
+    assert bare.status_code == 200
+    assert bare.content == explicit.content
+    assert bare.headers["etag"] == explicit.headers["etag"]
+
+
+def test_png_etag_304_after_fresh_check(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        url = _png_url(fixture.inference_id, layer="attention", norm="rank", top_pct=100)
+        first = client.get(url)
+        assert first.status_code == 200
+        etag = first.headers["etag"]
+        assert etag.startswith('"hm1-')
+
+        again = client.get(url, headers={"If-None-Match": etag})
+        assert again.status_code == 304
+        assert again.content == b""
+        assert again.headers["etag"] == etag
+        assert again.headers["cache-control"] == "private, max-age=3600"
+
+        # a different parameter set has a different validator
+        other = client.get(_png_url(fixture.inference_id, top_pct=10))
+        assert other.headers["etag"] != etag
+
+        # touching the slide makes the inference stale: the same validator must never answer 304
+        os.utime(wsi_path, ns=(1, 1))
+        stale = client.get(url, headers={"If-None-Match": etag})
+        assert stale.status_code == 409
+        assert stale.json()["error"]["code"] == "stale_inference"
+
+
+def test_top_pct_threshold(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        response = client.get(_png_url(fixture.inference_id, top_pct=10))
+        assert response.status_code == 200
+        att = load_inference_attention(effective.resolved_processed_dir, fixture.slide_id, fixture.inference_id)
+        manifest = load_patch_manifest(effective.resolved_processed_dir / fixture.slide_id / fixture.extraction_id)
+        grid = grid_from_manifest(manifest)
+        cells = cell_indices(grid, att.x_level0, att.y_level0)
+
+    rgba = np.asarray(Image.open(io.BytesIO(response.content)))
+    opaque = int((rgba[..., 3] == 255).sum())
+    n = fixture.patch_count
+    assert opaque == math.ceil(n * 0.1)
+    least = int(cells[fixture.low_patch_index])
+    row, col = divmod(least, grid.cols)
+    assert rgba[row, col, 3] == 0
+    peak_row, peak_col = divmod(int(cells[fixture.peak_patch_index]), grid.cols)
+    assert rgba[peak_row, peak_col, 3] == 255
+
+
+def test_contribution_layer_ok_and_409_without(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path, with_class_contribution=True) as (client, fixture, _):
+        ok = client.get(_png_url(fixture.inference_id, layer="contribution:LUAD"))
+        assert ok.status_code == 200
+        assert ok.headers["content-type"] == "image/png"
+
+    with seeded_client(settings, wsi_path, with_class_contribution=False) as (client, fixture, _):
+        plain = client.get(_png_url(fixture.inference_id, layer="contribution:LUAD"))
+        assert plain.status_code == 409
+        error = plain.json()["error"]
+        assert error["code"] == "heatmap_unavailable"
+        assert error["detail"] == "no_class_contribution"
+        # the attention layer is still served for the same result
+        assert client.get(_png_url(fixture.inference_id)).status_code == 200
+
+
+def test_invalid_params_422(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, _):
+        unknown_class = client.get(_png_url(fixture.inference_id, layer="contribution:XYZ"))
+        assert unknown_class.status_code == 422
+        assert unknown_class.json()["error"]["code"] == "invalid_heatmap_params"
+
+        for bad in (
+            {"norm": "bogus"},
+            {"top_pct": 30},
+            {"layer": "a/b"},
+            {"layer": "contribution:"},
+            {"layer": "nothing"},
+        ):
+            response = client.get(_png_url(fixture.inference_id, **bad))
+            assert response.status_code == 422, bad
+            assert isinstance(response.json()["detail"], list), bad  # FastAPI's default 422 body
+
+
+def test_heatmap_unavailable_when_attention_missing(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path, write_attention=False) as (client, fixture, _):
+        response = client.get(_png_url(fixture.inference_id))
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "heatmap_unavailable"
+    assert error["detail"] == "attention_missing"
