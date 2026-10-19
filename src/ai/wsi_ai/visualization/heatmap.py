@@ -305,3 +305,113 @@ def encode_png(rgba: np.ndarray) -> bytes:
     buffer = io.BytesIO()
     Image.fromarray(np.ascontiguousarray(arr)).save(buffer, format="PNG", compress_level=6)
     return buffer.getvalue()
+
+
+# --------------------------------------------------------------------------------------
+# Statistics, layers, ranking lists and legend
+# --------------------------------------------------------------------------------------
+
+#: ``near_uniform`` threshold on ``top10_mass`` (uniform attention gives 0.10).
+NEAR_UNIFORM_TOP10_MASS = 0.15
+
+
+def _ceil_fraction(n: int, fraction: float) -> int:
+    """``ceil(n * fraction)`` without float noise (e.g. 0.1 * 30 is not 3.0000000000000004)."""
+    return math.ceil(round(n * fraction, 9))
+
+
+def concentration(attention: Any) -> dict[str, Any]:
+    """How concentrated an attention vector is (D-06).
+
+    Keys: ``n``, ``effective_patches`` (``1 / sum a^2`` on the normalised vector), ``effective_fraction``,
+    ``top10_mass`` (mass of the top ``ceil(0.1 N)`` patches over the total), ``max_attention``,
+    ``uniform_attention`` (``1 / N``) and ``near_uniform`` (``top10_mass < 0.15``). ``near_uniform`` is a
+    display heuristic, not a validated statistic: it only decides whether the UI warns that the map is flat.
+    """
+    a = _as_finite_vector(attention, "attention")
+    n = int(a.size)
+    if n == 0:
+        raise ValueError("attention must not be empty.")
+    if np.any(a < 0):
+        raise ValueError("attention must be non-negative.")
+    total = float(a.sum())
+    if total <= 0.0:
+        raise ValueError("attention must have a positive sum.")
+    p = a / total
+    effective = 1.0 / float(np.sum(p * p))
+    top_n = max(1, _ceil_fraction(n, 0.1))
+    top10_mass = float(np.sort(p)[::-1][:top_n].sum())
+    return {
+        "n": n,
+        "effective_patches": effective,
+        "effective_fraction": effective / n,
+        "top10_mass": top10_mass,
+        "max_attention": float(a.max()),
+        "uniform_attention": 1.0 / n,
+        "near_uniform": bool(top10_mass < NEAR_UNIFORM_TOP10_MASS),
+    }
+
+
+def layer_values(att: AttentionData, layer: str) -> tuple[np.ndarray, Literal["attention", "contribution"]]:
+    """Per-patch values for ``"attention"`` or ``"contribution:<class>"`` (D-06).
+
+    The contribution is the margin ``c[:, k] - mean_{j != k} c[:, j]`` in raw logit space (never scaled by
+    a calibration temperature, research F11): the signed LUAD-vs-LUSC difference when C = 2. An unknown layer
+    or class raises ``ValueError``; a missing contribution raises ``HeatmapError("no_class_contribution")``.
+    """
+    if layer == "attention":
+        return np.asarray(att.attention, dtype=np.float32), "attention"
+    prefix = "contribution:"
+    if not isinstance(layer, str) or not layer.startswith(prefix) or len(layer) == len(prefix):
+        raise ValueError(f"Unknown layer {layer!r}; expected 'attention' or 'contribution:<class>'.")
+    if att.class_contribution is None:
+        raise HeatmapError("no_class_contribution", "This inference has no per-class contribution.")
+    contribution = np.asarray(att.class_contribution, dtype=np.float64)
+    names = att.class_names
+    if contribution.ndim != 2 or names is None or len(names) != contribution.shape[1]:
+        raise HeatmapError("attention_invalid", "class_contribution and class_names are inconsistent.")
+    class_name = layer[len(prefix) :]
+    if class_name not in names:
+        raise ValueError(f"Unknown class {class_name!r}; expected one of {list(names)}.")
+    if contribution.shape[1] < 2:
+        raise ValueError("A contribution margin needs at least two classes.")
+    k = list(names).index(class_name)
+    others = np.delete(contribution, k, axis=1)
+    return (contribution[:, k] - others.mean(axis=1)).astype(np.float32), "contribution"
+
+
+def contribution_values01(values: Any) -> np.ndarray:
+    """Symmetric-linear scale ``0.5 + 0.5 * v / max|v|`` (all 0.5 when ``max|v| == 0``), the one D-07 rule."""
+    v = _as_finite_vector(values)
+    peak = float(np.abs(v).max()) if v.size else 0.0
+    if peak == 0.0:
+        return np.full(v.size, 0.5, dtype=np.float32)
+    return (0.5 + 0.5 * v / peak).astype(np.float32)
+
+
+def top_k(values: Any, k: int) -> np.ndarray:
+    """Indices of the ``k`` highest values, ordered by ``(-value, index)``; ``k > N`` returns all N."""
+    if int(k) < 0:
+        raise ValueError("k must be non-negative.")
+    v = _as_finite_vector(values)
+    order = np.lexsort((np.arange(v.size), -v))
+    return order[: int(k)].astype(np.int64)
+
+
+def bottom_k(values: Any, k: int) -> np.ndarray:
+    """Indices of the ``k`` lowest values, ordered by ``(value, index)``; ``k > N`` returns all N."""
+    if int(k) < 0:
+        raise ValueError("k must be non-negative.")
+    v = _as_finite_vector(values)
+    order = np.lexsort((np.arange(v.size), v))
+    return order[: int(k)].astype(np.int64)
+
+
+def legend(cmap: Literal["viridis", "puor"]) -> dict[str, Any]:
+    """Nine ``#rrggbb`` stops sampled at LUT indices ``round(i * 255 / 8)`` for ``i`` in 0..8 (D-06)."""
+    table = lut(cmap)
+    stops = []
+    for i in range(9):
+        r, g, b = (int(c) for c in table[round(i * 255 / 8)])
+        stops.append(f"#{r:02x}{g:02x}{b:02x}")
+    return {"cmap": cmap, "stops": stops}
