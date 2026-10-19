@@ -79,13 +79,16 @@ function errorCode(error: Error | null | undefined): string {
   return error instanceof ApiError && error.code ? error.code : "unknown";
 }
 
-/** Up to three non-empty server messages of a card failure; shown as data, EN, in mono. */
+/**
+ * Up to three non-empty server messages of a card failure; shown as data, EN, in mono. The backend joins its messages with
+ * " | " (`screening_service._read_card`); newlines are accepted too, as `ModelCard` does.
+ */
 function cardMessages(error: Error | null | undefined): string[] {
   if (!(error instanceof ApiError)) {
     return [];
   }
   return error.message
-    .split("\n")
+    .split(/\n| \| /)
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
     .slice(0, MAX_CARD_MESSAGES);

@@ -23,7 +23,10 @@ Neither group was fixed (scope boundary). The Phase 10 owner of the "full ai sui
 - `ruff check` on `src/ai/tests/test_visualization_heatmap.py` reports UP031 (percent format) at the 10-04 legend
   test (`"#%02x%02x%02x" % ...`). Pre-existing, not touched by 10-09; cosmetic.
 
-## Found during 10-24 (2026-10-19)
+## Found during 10-24 (2026-10-19) - RESOLVED in 10-02 (2026-10-19)
+
+Resolved: `ScreeningOutput.tsx` `cardMessages` now splits on `/\n| \| /` like `ModelCard`; the test
+`card invalid splits the backend's ' | '-joined messages into separate lines` pins it.
 
 - `ScreeningOutput.tsx` `cardMessages` (10-22) splits the 409 `model_card_invalid` detail on newlines only, but the backend
   (`screening_service._read_card`) joins the at-most-three messages with `" | "`, so a real invalid card renders as ONE
