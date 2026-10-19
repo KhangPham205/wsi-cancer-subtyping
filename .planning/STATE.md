@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-05-PLAN.md
-last_updated: "2026-10-19T10:14:29.661Z"
+stopped_at: Completed 10-06-PLAN.md
+last_updated: "2026-10-19T10:31:09.511Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 94269ecc2117cd33f83ae36ff1dc653b5d0be89a
+state_head: d896e96574ea5a1bd057c4b8d4ee531a1504c9d9
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 123
+  completed_plans: 124
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 4 of 32
+Plan: 5 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -189,6 +189,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 09 P28 | 43 min | 2 tasks | 3 files |
 | Phase 10 P04 | 27 min | 3 tasks | 4 files |
 | Phase 10 P05 | 25 min | 2 tasks | 5 files |
+| Phase 10 P06 | 25 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -377,6 +378,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 09]: 09-28: open Phase 9 items kept as unchecked TODO limitations (check-protocol not role-aware for sensitivity configs, stale ablation_table5.yaml comment left unedited to keep run id and --resume, card n_slides null / git_dirty true) — Closure plan edits documentation only; the config file's sha names the run id
 - [Phase 10]: 10-04: contribution layers use one symmetric-linear rule contribution_values01 on raw logit-space margins; heatmap grids capped at 16,777,216 cells — D-07 single rule for every caller; T-10-04-02 bounds image size from a tampered manifest
 - [Phase 10]: 10-05: safety_texts loader created in this plan (Phase 13 not landed); VI drafts UNVERIFIED (Q-F open); 13-01 must keep all 12 keys and allowed_negations/allowed_data_terms semantics — D-45 ownership branch; D-44 VI review pending
+- [Phase 10]: 10-06: attention-check library: summarize_deletion CI only from stats.cluster_bootstrap (ci_method cluster_bootstrap_percentile); summarize_stability rows carry a stability() dict; deletion_probe gained keyword-only chunk
 
 ### Pending Todos
 
@@ -438,9 +440,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-05-PLAN.md
+**Stopped at:** Completed 10-06-PLAN.md
 
-Last session: 2026-10-19T10:14:29.403Z
+Last session: 2026-10-19T10:31:09.235Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
