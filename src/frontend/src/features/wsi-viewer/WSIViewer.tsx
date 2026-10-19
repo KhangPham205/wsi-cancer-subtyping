@@ -48,6 +48,10 @@ export function WSIViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
+  // The draw function is reassigned on every render so OSD handlers registered once never run a stale closure (D-25).
+  const drawRef = useRef<() => void>(() => undefined);
+  // Overlay canvas size in CSS pixels; the backing store is cssSize * devicePixelRatio (D-27).
+  const cssSizeRef = useRef({ w: 0, h: 0 });
   const onErrorRef = useRef(onError);
   const onZoomRef = useRef(onZoom);
   const onROISelectRef = useRef(onROISelect);
@@ -65,6 +69,25 @@ export function WSIViewer({
     start: OpenSeadragon.Point | null;
     rect: HTMLDivElement | null;
   }>({ start: null, rect: null });
+
+  // --- overlay canvas sizing (D-27) -----------------------------------------
+  // Sets the backing store to round(css * dpr) and a dpr transform so the draw code works in CSS pixels. It runs on
+  // container resize only; each frame just clears the canvas.
+  const sizeCanvas = useCallback((cssW?: number, cssH?: number) => {
+    const canvas = overlayCanvasRef.current;
+    const el = containerRef.current;
+    if (!canvas || !el) return;
+    if (cssW === undefined || cssH === undefined) {
+      const rect = el.getBoundingClientRect();
+      cssW = rect.width;
+      cssH = rect.height;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    cssSizeRef.current = { w: cssW, h: cssH };
+    canvas.getContext("2d")?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }, []);
 
   // --- init viewer once -----------------------------------------------------
   useEffect(() => {
@@ -88,6 +111,7 @@ export function WSIViewer({
     });
     viewerRef.current = viewer;
 
+    // zoom/pan only refresh the HUD, throttled with rAF; the overlay is redrawn by update-viewport below.
     let raf = 0;
     const onViewportChange = () => {
       if (raf) return;
@@ -96,20 +120,53 @@ export function WSIViewer({
         const z = viewer.viewport.getZoom(true);
         setZoom(z);
         onZoomRef.current?.(z);
-        redrawOverlay();
       });
+    };
+    // OSD raises update-viewport after every world draw, so the overlay follows the animated viewport (D-25).
+    const onUpdateViewport = () => drawRef.current();
+    const onResize = () => {
+      sizeCanvas();
+      drawRef.current();
     };
     viewer.addHandler("zoom", onViewportChange);
     viewer.addHandler("pan", onViewportChange);
+    viewer.addHandler("update-viewport", onUpdateViewport);
+    viewer.addHandler("resize", onResize);
 
     return () => {
       if (raf) cancelAnimationFrame(raf);
       viewer.removeHandler("zoom", onViewportChange);
       viewer.removeHandler("pan", onViewportChange);
+      viewer.removeHandler("update-viewport", onUpdateViewport);
+      viewer.removeHandler("resize", onResize);
       viewer.destroy();
       viewerRef.current = null;
     };
-  }, []);
+  }, [sizeCanvas]);
+
+  // --- keep the overlay canvas sized to the container -----------------------
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    sizeCanvas();
+    drawRef.current();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver((entries) => {
+        const rect = entries[entries.length - 1]?.contentRect ?? el.getBoundingClientRect();
+        sizeCanvas(rect.width, rect.height);
+        drawRef.current();
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    // Fallback where ResizeObserver is missing: window resize.
+    const onWindowResize = () => {
+      sizeCanvas();
+      drawRef.current();
+    };
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  }, [sizeCanvas]);
 
   // --- open/close on slide change ------------------------------------------
   useEffect(() => {
@@ -298,27 +355,27 @@ export function WSIViewer({
   );
 
   // --- patch grid + ROI overlay drawing (canvas) -----------------------------
-  const redrawOverlay = useCallback(() => {
+  // A plain function, not a callback: it reads the props of the render it was created in and is published through
+  // drawRef so the OSD handlers always call the newest one (D-25). All conversions use current = true so overlays
+  // follow the animated viewport instead of its target.
+  const draw = () => {
     const canvas = overlayCanvasRef.current;
     const viewer = viewerRef.current;
-    const el = containerRef.current;
-    if (!canvas || !viewer || !el) return;
+    if (!canvas || !viewer) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const { w: cssW, h: cssH } = cssSizeRef.current;
+    ctx.clearRect(0, 0, cssW, cssH);
     if (viewer.world.getItemCount() === 0) return;
 
     const tiled = viewer.world.getItemAt(0);
-    const containerRect = el.getBoundingClientRect();
-    canvas.width = containerRect.width;
-    canvas.height = containerRect.height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Helper: level-0 rect → container pixel rect.
+    // Helper: level-0 rect -> container pixel rect.
     const imgToContainer = (x0: number, y0: number, w: number, h: number) => {
       const vp1 = tiled.imageToViewportCoordinates(x0, y0);
       const vp2 = tiled.imageToViewportCoordinates(x0 + w, y0 + h);
-      const px1 = viewer.viewport.pixelFromPoint(vp1);
-      const px2 = viewer.viewport.pixelFromPoint(vp2);
+      const px1 = viewer.viewport.pixelFromPoint(vp1, true);
+      const px2 = viewer.viewport.pixelFromPoint(vp2, true);
       return {
         x: Math.min(px1.x, px2.x),
         y: Math.min(px1.y, px2.y),
@@ -346,19 +403,20 @@ export function WSIViewer({
         const p = patchGrid[i];
         const r = imgToContainer(p.x_level0, p.y_level0, p.width_level0, p.height_level0);
         // Skip if outside viewport.
-        if (r.x + r.w < 0 || r.x > canvas.width || r.y + r.h < 0 || r.y > canvas.height) continue;
+        if (r.x + r.w < 0 || r.x > cssW || r.y + r.h < 0 || r.y > cssH) continue;
         ctx.strokeStyle = p.accepted ? "rgba(90, 207, 138, 0.6)" : "rgba(229, 101, 107, 0.3)";
         ctx.lineWidth = 1;
         ctx.strokeRect(r.x, r.y, r.w, r.h);
         rendered++;
       }
     }
-  }, [roi, patchGrid, showPatchGrid]);
+  };
+  drawRef.current = draw;
 
   // Redraw overlay when data changes.
   useEffect(() => {
-    redrawOverlay();
-  }, [redrawOverlay, status, zoom]);
+    drawRef.current();
+  }, [roi, patchGrid, showPatchGrid, status]);
 
   // --- gesture settings based on mode ---------------------------------------
   useEffect(() => {
