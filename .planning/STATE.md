@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 13-grounded-generation-safety-engine-06-PLAN.md
-last_updated: "2026-10-19T18:45:03.349Z"
+stopped_at: Completed 13-grounded-generation-safety-engine-07-PLAN.md
+last_updated: "2026-10-19T19:02:35.606Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 8eee01a06709edccd0838a9fd9dc5684cb1475ae
+state_head: ba038feff382c19d159b21c72e00aa7e8cc2b213
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 170
+  completed_plans: 171
   percent: 40
 ---
 
@@ -235,6 +235,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P04 | 11 min | 3 tasks | 13 files |
 | Phase 13-grounded-generation-safety-engine P05 | 13min | 2 tasks | 8 files |
 | Phase 13-grounded-generation-safety-engine P06 | 19min | 2 tasks | 11 files |
+| Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -534,6 +535,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: 13-05: decide reason_rules carries hard-rule ids on hard fallback, all repair-class ids otherwise; terminal decisions carry empty feedback_lines
 - [Phase 13-grounded-generation-safety-engine]: 13-05: render-kind rule examples pin the fixture contract only; firing semantics belong to the 13-06 renderer which consumes them
 - [Phase 13-grounded-generation-safety-engine]: 13-05: FP-corpus acceptable bar is zero repair-class verdicts; Wilson rate_report helper lives in fixture rule_cases.py for 13-09 fp-report reuse
+- [Phase 13-grounded-generation-safety-engine]: 13-07: five retrieval components are index_id/kg_version/qf_version/retriever_version/embedding_model_id with retrieval_signature alongside, so retriever and formulation bumps both change ins_/ans_
+- [Phase 13-grounded-generation-safety-engine]: 13-07: router-terminal ids hash the reduced eight-field set with settings and index inputs ignored, proving no-index/no-LLM availability by construction
+- [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
 
 ### Pending Todos
 
@@ -595,9 +599,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 13-grounded-generation-safety-engine-06-PLAN.md
+**Stopped at:** Completed 13-grounded-generation-safety-engine-07-PLAN.md
 
-Last session: 2026-10-19T18:45:03.031Z
+Last session: 2026-10-19T19:02:35.320Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z

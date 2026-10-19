@@ -372,7 +372,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   symptoms, treatment safety, disclaimer, limitations, sources) in EN and VI, taken from versioned
   texts. It emits the structured answer contract (blocks, segments, cites, outcome, evidence from
   registry metadata, safety actions, grounding, provenance) (R-16).
-- [ ] **SAFE-05** (I,S): An append-only audit DB (`generation_requests`, `generation_attempts`,
+- [x] **SAFE-05** (I,S): An append-only audit DB (`generation_requests`, `generation_attempts`,
   `filter_verdicts`, with triggers) records every generation's full provenance, attempts and
   verdicts. The raw output is stored locally only and never served.
 - [ ] **SAFE-06** (I,S): The 14 named injection tests (T-INJ-01..14) and the rule suites pass. A
