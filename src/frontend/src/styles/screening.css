@@ -426,3 +426,150 @@
   margin: 8px 0 0;
   overflow-wrap: anywhere;
 }
+
+/* ---- Heatmap controls (D-39): label column 112px, rows min-height 28px, VI labels wrap ---- */
+.heatmap-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.heatmap-controls__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.heatmap-controls__error {
+  margin: 0;
+  color: var(--error);
+}
+.heatmap-controls .screening-caption {
+  margin: 0;
+}
+.heatmap-row {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+}
+.heatmap-row__label {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.heatmap-row__control {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.heatmap-row__control .analysis-select {
+  margin-bottom: 0;
+  height: 28px;
+}
+.heatmap-row__control select:disabled {
+  opacity: 0.5;
+}
+.heatmap-opacity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.heatmap-opacity input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.heatmap-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Switch: 36 x 20 track, 16px thumb. Off: --bg-elev2 track with a --muted outline and --muted thumb; on: --accent track, #000 thumb. */
+.heatmap-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  background: var(--bg-elev2);
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.heatmap-switch__thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  background: var(--muted);
+  border-radius: 50%;
+  transition: transform 120ms linear;
+}
+.heatmap-switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.heatmap-switch[aria-checked="true"] .heatmap-switch__thumb {
+  background: #000;
+  transform: translateX(16px);
+}
+.heatmap-switch:focus-visible,
+.heatmap-checkbox:focus-visible,
+.heatmap-opacity input[type="range"]:focus-visible,
+.heatmap-row__control .analysis-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .heatmap-switch__thumb {
+    transition: none;
+  }
+}
+
+/* Legend: 16px gradient with a 1px --muted border; the contribution (diverging) bar gets a centre tick. */
+.heatmap-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.heatmap-legend__bar {
+  position: relative;
+  height: 16px;
+  background-color: var(--bg-elev2);
+  border: 1px solid var(--muted);
+  border-radius: 2px;
+}
+.heatmap-legend__bar--diverging::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--text);
+}
+.heatmap-legend__labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.heatmap-legend__norm {
+  text-align: center;
+}
+.heatmap-stats {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.heatmap-near-uniform {
+  padding: 4px 8px;
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
+  border-left: 3px solid var(--caution);
+  overflow-wrap: anywhere;
+}
+.heatmap-note {
+  overflow-wrap: anywhere;
+}

@@ -11,14 +11,18 @@ import type { Lang } from "../../i18n/format";
 import { ApiError } from "../../services/api";
 import type {
   AnalysisStatusResponse,
+  AttentionSummary,
   InferenceResult,
   JobInfo,
   ModelCardView,
   ModelInfo,
   PatchExtractionSummary,
+  PatchRankEntry,
   SafetyTextsPayload,
   ScreeningResponse,
 } from "../../services/api";
+import { DEFAULT_HEATMAP_STATE } from "./useHeatmap";
+import type { HeatmapController } from "./useHeatmap";
 import { deriveScreeningState } from "./screeningState";
 import type { AnalysisSelection, ScreeningStateInput, ScreeningStateName, ScreeningView } from "./screeningState";
 
@@ -431,4 +435,140 @@ export function viewFor(
     throw new Error(`fixture for "${state}" derived "${view.state}"`);
   }
   return { view, input };
+}
+
+// ---- attention summary and heatmap controller stand-ins (HeatmapControls, TopPatchGallery, OverviewThumbs) -------------
+
+/** The nine viridis stops the backend serves (`legend("viridis")`, D-06). */
+export const VIRIDIS_STOPS = [
+  "#440154",
+  "#472d7b",
+  "#3b528b",
+  "#2c728e",
+  "#21918c",
+  "#28ae80",
+  "#5ec962",
+  "#addc30",
+  "#fde725",
+];
+
+/** The nine PuOr stops the backend serves (`legend("puor")`, D-06). */
+export const PUOR_STOPS = [
+  "#7f3b08",
+  "#b35806",
+  "#e08214",
+  "#fdb863",
+  "#f7f7f7",
+  "#b2abd2",
+  "#8073ac",
+  "#542788",
+  "#2d004b",
+];
+
+export interface AttentionSummaryOptions {
+  /** Patch count N (default 40). */
+  n?: number;
+  /** Length of `top_k` (default min(8, N)) and of `bottom_k` (default min(4, N)). */
+  k?: number;
+  bottom?: number;
+  /** Adds the per-class contribution layers and `contribution_top` (4 patches per class). */
+  contribution?: boolean;
+  classNames?: string[];
+  nearUniform?: boolean;
+  inferenceId?: string;
+}
+
+function rankEntry(rank: number, n: number, patchIndex: number): PatchRankEntry {
+  return {
+    rank,
+    patch_index: patchIndex,
+    patch_id: `p${patchIndex}`,
+    x_level0: 1000 + patchIndex * 256,
+    y_level0: 2000 + patchIndex * 128,
+    width_level0: 256,
+    height_level0: 256,
+    attention: Math.max(0.001, 0.2 - rank * 0.004),
+    rank_pct: (100 * rank) / n,
+  };
+}
+
+/** An `attention-summary/1` for N patches (rank r is patch_index r - 1; `bottom_k` is lowest attention first, as the backend orders it). */
+export function attentionSummaryFor(options: AttentionSummaryOptions = {}): AttentionSummary {
+  const n = options.n ?? 40;
+  const k = Math.min(options.k ?? 8, n);
+  const bottom = Math.min(options.bottom ?? 4, n);
+  const classNames = options.classNames ?? ["LUAD", "LUSC"];
+  const contribution = options.contribution ?? false;
+  const topK = Array.from({ length: k }, (_, i) => rankEntry(i + 1, n, i));
+  const bottomK = Array.from({ length: bottom }, (_, i) => rankEntry(n - i, n, n - i - 1));
+  return {
+    schema_version: "attention-summary/1",
+    inference_id: options.inferenceId ?? INFERENCE_ID,
+    slide_id: "slide_a",
+    pipeline_version: "1.1.0",
+    patch_count: n,
+    grid: {
+      origin_x: 0,
+      origin_y: 0,
+      cell_w: 256,
+      cell_h: 256,
+      cols: 8,
+      rows: 8,
+      level0_width: 2048,
+      level0_height: 2048,
+      footprint_w: 256,
+      footprint_h: 256,
+      overlap: false,
+    },
+    layers: contribution ? ["attention", ...classNames.map((name) => `contribution:${name}`)] : ["attention"],
+    has_class_contribution: contribution,
+    stats: {
+      n,
+      effective_patches: Math.min(n, 18.4),
+      effective_fraction: Math.min(1, 18.4 / n),
+      top10_mass: 0.412,
+      max_attention: 0.2,
+      uniform_attention: 1 / n,
+      near_uniform: options.nearUniform ?? false,
+    },
+    top_k: topK,
+    bottom_k: bottomK,
+    contribution_top: contribution
+      ? Object.fromEntries(
+          classNames.map((name, c) => [
+            name,
+            Array.from({ length: Math.min(4, n) }, (_, i) => rankEntry(i + 1, n, (i + 1 + c * 10) % n)),
+          ]),
+        )
+      : null,
+    legend: {
+      attention: { cmap: "viridis", stops: VIRIDIS_STOPS, norm: "rank" },
+      contribution: contribution ? { cmap: "puor", stops: PUOR_STOPS, norm: "symmetric_linear" } : null,
+    },
+    renderer_version: "1",
+    synthetic: true,
+  } as AttentionSummary;
+}
+
+/** A `HeatmapController` with no-op setters; pass `vi.fn()` setters (and `state` fields, merged over the defaults) as overrides. */
+export function heatmapStub(
+  overrides: Partial<Omit<HeatmapController, "state">> & { state?: Partial<HeatmapController["state"]> } = {},
+): HeatmapController {
+  const noop = () => undefined;
+  const { state, ...rest } = overrides;
+  return {
+    state: { ...DEFAULT_HEATMAP_STATE, ...state },
+    setEnabled: noop,
+    setLayer: noop,
+    setNorm: noop,
+    setTopPct: noop,
+    setOpacity: noop,
+    setShowOutlines: noop,
+    setFocused: noop,
+    image: null,
+    imageStatus: "idle",
+    tooltip: () => null,
+    highlights: [],
+    ...rest,
+  };
 }
