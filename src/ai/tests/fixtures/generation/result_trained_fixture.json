@@ -1,0 +1,20 @@
+{
+  "inference_id": "inf_bbbbbbbbbbbbbbbb",
+  "status": "completed",
+  "task_id": "tcga_nsclc_luad_lusc",
+  "model_id": "tcga_nsclc_v0_abmil_resnet50trunc_v1",
+  "model_provenance": "trained_on_labeled_data",
+  "encoder_ids": [
+    "resnet50_trunc_imagenet"
+  ],
+  "class_names": [
+    "LUAD",
+    "LUSC"
+  ],
+  "predicted_class": "LUAD",
+  "class_probabilities": {
+    "LUAD": 0.874,
+    "LUSC": 0.126
+  },
+  "pipeline_version": "1.1.0"
+}

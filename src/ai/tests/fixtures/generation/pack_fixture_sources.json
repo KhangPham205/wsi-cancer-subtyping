@@ -1,0 +1,177 @@
+{
+  "budget": {
+    "max_items": 6,
+    "max_tokens_est": 1800,
+    "per_source_cap": 3,
+    "used_items": 2,
+    "used_tokens_est": 57
+  },
+  "dropped": [],
+  "index": {
+    "corpus_version": "2026.01.0",
+    "embedding_model_id": "fake:fake-hash-v1@sha256:d8393c6695c70334b5db88b48b8b09b50d99037e853137df39b15ff66b025ce8",
+    "kg_schema_version": "1.0",
+    "payload_schema_version": "chunk-payload/1.0",
+    "vectors_id": "vec_0000000000000000"
+  },
+  "index_id": "idx_3333333333333333",
+  "input": {
+    "task_id": "tcga_nsclc_luad_lusc",
+    "predicted_label": "LUAD",
+    "label_node_id": "subtype:luad",
+    "intent": "summary",
+    "question": null,
+    "question_sha256": null,
+    "confidence": null,
+    "output_language": "en"
+  },
+  "items": [
+    {
+      "chunk_id": "chk_0000000000000064",
+      "facet_id": "definition",
+      "flags": {
+        "synthetic": true
+      },
+      "fused_rank": 1,
+      "fused_score": 1.0,
+      "key": "E1",
+      "metadata": {
+        "applicable_labels": [
+          "LUAD"
+        ],
+        "char_end": 115,
+        "char_start": 0,
+        "citation": {
+          "text": "Synthetic Fixture > Overview (v1).",
+          "locator": "Overview"
+        },
+        "doc_id": "doc_0000000000000064",
+        "evidence_type": "guideline_recommendation",
+        "guideline_context": "Synthetic test guideline",
+        "jurisdiction": null,
+        "language": "en",
+        "licence": {
+          "id": "LicenseRef-synthetic-test-fixture",
+          "display_allowed": true,
+          "attribution": "Synthetic Fixture Publisher"
+        },
+        "publication_year": 2024,
+        "publisher": "Synthetic Fixture Publisher",
+        "retrieved_at": "2026-01-01T00:00:00Z",
+        "section": "Overview",
+        "section_path": [
+          "Overview"
+        ],
+        "source_id": "synthetic_fixture_guideline",
+        "source_sha256": "1cb57673f87c2402f94aadcafe6d29ff756ef5f8d7bae3c5499ed6f82234368d",
+        "source_version": "v1",
+        "text_sha256": "8dc1706d1daed51c7096cb4f222d510d27fa33b6e38140ead60af4dd9d57d9ee",
+        "title": "Synthetic Fixture Guideline",
+        "token_count_est": 28,
+        "topic": "overview",
+        "url": null
+      },
+      "selected_by": "facet_first",
+      "signals": {
+        "vector": [
+          {
+            "facet_id": "definition",
+            "rank": 1,
+            "cosine": 1.0
+          }
+        ],
+        "kg": []
+      },
+      "text": "SYNTHETIC TEST TEXT — not medical guidance. Lung adenocarcinoma often shows glandular growth with mucin production."
+    },
+    {
+      "chunk_id": "chk_0000000000000065",
+      "facet_id": "definition",
+      "flags": {
+        "synthetic": false
+      },
+      "fused_rank": 2,
+      "fused_score": 0.5,
+      "key": "E2",
+      "metadata": {
+        "applicable_labels": [
+          "LUAD"
+        ],
+        "char_end": 116,
+        "char_start": 0,
+        "citation": {
+          "text": "Synthetic Fixture > Overview (v1).",
+          "locator": "Overview"
+        },
+        "doc_id": "doc_4444444444444444",
+        "evidence_type": "guideline_recommendation",
+        "guideline_context": "Synthetic test guideline",
+        "jurisdiction": null,
+        "language": "en",
+        "licence": {
+          "id": "LicenseRef-synthetic-test-fixture",
+          "display_allowed": true,
+          "attribution": "Synthetic Fixture Publisher"
+        },
+        "publication_year": 2024,
+        "publisher": "Synthetic Fixture Publisher",
+        "retrieved_at": "2026-01-01T00:00:00Z",
+        "section": "Overview",
+        "section_path": [
+          "Overview"
+        ],
+        "source_id": "evalfixture_review_x",
+        "source_sha256": "ad28973d19272dc97d737de0b5d8b18821772f8a81b57119c57e12e916db2c2c",
+        "source_version": "v1",
+        "text_sha256": "61b2bc79882aaa34cbb4675298af8607f8f10a8e0fea091d4848f2c77e425804",
+        "title": "Synthetic Fixture Review",
+        "token_count_est": 29,
+        "topic": "overview",
+        "url": null
+      },
+      "selected_by": "facet_first",
+      "signals": {
+        "vector": [
+          {
+            "facet_id": "definition",
+            "rank": 1,
+            "cosine": 1.0
+          }
+        ],
+        "kg": []
+      },
+      "text": "SYNTHETIC TEST TEXT — not medical guidance. Immunostains such as TTF-one and napsin A may support glandular lineage."
+    }
+  ],
+  "kg": {
+    "seeds": [],
+    "linked_entities": [],
+    "nodes": {},
+    "facts": []
+  },
+  "kg_version": "kg_2222222222222222",
+  "plan_sha256": "630c203636d89e89697c5943322525d814f3e6fa180374a7030ccc9292181b02",
+  "qf_version": "qf-1.0.0",
+  "queries": [],
+  "retriever": {
+    "config_sha256": "a2f5843d76ea00adc4e8473e700fea3eae5a93c9784110d3e65f5a7b24972102",
+    "retrieval_signature": "qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea",
+    "templates_sha256": "a00fd288e6b1db932f4e15224fbe859659120a87ceac57227f08b1070727664f"
+  },
+  "retriever_version": "graphrag-rrf-1.0.0",
+  "schema_version": "evidence-pack/1.0",
+  "status": "ok",
+  "status_reason": "complete",
+  "synthetic": true,
+  "timings_ms": {
+    "embed": 0.0,
+    "fuse": 0.0,
+    "hydrate": 0.0,
+    "kg": 0.0,
+    "provenance": 0.0,
+    "search": 0.0,
+    "select": 0.0,
+    "total": 0.0
+  },
+  "content_sha256": "dcac7a55c63c7c9828efac02cd8755a93b8e387689ce1aa21a2525eafb4c4bce"
+}
