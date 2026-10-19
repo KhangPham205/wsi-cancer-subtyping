@@ -10,6 +10,7 @@ Modules:
 * ``protocol``     evaluation protocol definitions
 * ``run_manifest`` per-run provenance manifest
 * ``test_lock``    test-set access lock
+* ``gold``         gold-set models, loader, labels and authoring CLI
 
 Nothing is imported here; import the submodule you need.
 """
