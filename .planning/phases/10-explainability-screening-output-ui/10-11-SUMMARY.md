@@ -17,7 +17,7 @@ affects: [10-03 exit evidence run (reuses build_synthetic_world), 16-02 held-out
 actuals:
   tokens: 11300
   tasks: 2
-  commits: 3
+  commits: 4
 
 tech-stack:
   added: []
@@ -124,6 +124,7 @@ status: complete
 1. **Task 1 (tracer): synthetic dev run writes a SYNTHETIC-TESTED attention-checks/1 run directory** - `973735d` (feat)
 2. **Task 2 RED: failing tests for held-out refusal, trained-without-labels, privacy scan** - `4c52ca2` (test; 3 of 14 failed as expected)
 3. **Task 2 GREEN: held-out refusal, fail-closed dev split, lease validation, privacy scan** - `0abaed4` (feat)
+4. **Task 2 test fix: lease-off test made independent of the stability guard** - `fd8fba2` (test)
 
 **Plan metadata:** recorded by the docs(10-11) commit that follows this file.
 
@@ -150,7 +151,7 @@ See `key-decisions` in the frontmatter. In short: `attention_checks` run-id kind
 
 ### TDD ordering note (Task 2)
 
-Task 2 is `tdd="true"`. The Task 1 CLI was written with only the happy path, directory resolution and the run-dir guard; the Task 2 guards (`--split test` refusal, label-CSV split mapping, trained-without-labels, lease validation, privacy scan) were added after the RED commit. Of the 14 tests, 3 failed at RED (`test_cli_refuses_test_split_without_grant`, `test_cli_refuses_trained_without_labels`, `test_cli_privacy_finding_blocks_every_write`); the others passed at RED because the behavior already existed (path resolution, out-root, abbreviations off, missing-model and run-exists handling, and `--gpu-lease off --device cuda`, which exits 2 through the library's `GpuLeaseConfigError` surfacing at the first CUDA-free check). All 14 pass at GREEN.
+Task 2 is `tdd="true"`. The Task 1 CLI was written with only the happy path, directory resolution and the run-dir guard; the Task 2 guards (`--split test` refusal, label-CSV split mapping, trained-without-labels, lease validation, privacy scan) were added after the RED commit. Of the 14 tests, 3 failed at RED (`test_cli_refuses_test_split_without_grant`, `test_cli_refuses_trained_without_labels`, `test_cli_privacy_finding_blocks_every_write`); the others passed at RED because the behavior already existed (path resolution, out-root, abbreviations off, missing-model and run-exists handling). One of those passes was a false pass: `test_cli_gpu_lease_off_requires_cpu` returned exit 2 only because the default `--checks` includes stability and the test passed no fold checkpoints. A probe of the Task 1 file showed that, with `--checks deletion`, the unguarded CLI raises `GpuLeaseConfigError`. The test was strengthened (`--checks deletion` plus an assertion on the message) and committed as `test(10-11)`; it fails on the Task 1 file and passes at GREEN. All 14 pass at GREEN.
 
 **Total deviations:** 0 auto-fixed (Rules 1-3); 1 process note above.
 
