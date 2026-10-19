@@ -134,6 +134,16 @@ function calls(ctx: RecordingCanvasContext, name: string) {
   return ctx.__calls.filter(([n]) => n === name);
 }
 
+/** Gives the overlay canvas a CSS size through the container ResizeObserver, as the browser does (jsdom reports 0 x 0). */
+function sizeOverlay(width: number, height: number) {
+  const container = screen.getByTestId("wsi-canvas");
+  const observer = globalThis.__resizeObservers.find((o) => o.observed.includes(container));
+  if (!observer) throw new Error("the container ResizeObserver was not created");
+  act(() =>
+    observer.trigger([{ target: container, contentRect: { width, height } } as unknown as ResizeObserverEntry]),
+  );
+}
+
 function patch(x: number, y: number, size = 10): PatchRecordSummary {
   return {
     patch_id: `${x}-${y}`,
@@ -655,6 +665,7 @@ describe("WSIViewer", () => {
         { rank: 3, x: 500, y: 100, w: 20, h: 20 }, // narrower than 24 px on screen: no label
       ];
       render(<WSIViewer slideId="s1" highlights={highlights} />);
+      sizeOverlay(800, 600);
       const ctx = overlayContext();
       const strokes: Array<{ rect: number[]; width: number; style: string; dash: number[] }> = [];
       const real = ctx.strokeRect.bind(ctx);
@@ -695,6 +706,23 @@ describe("WSIViewer", () => {
       expect(labels).toEqual(["1", "2"]);
     });
 
+    it("off-screen outlines get no label and no rings (CR-FE-02)", () => {
+      mock.state.itemCount = 1;
+      const highlights = [
+        { rank: 1, x: 100, y: 100, w: 40, h: 40 },
+        { rank: 2, x: 2000, y: 100, w: 40, h: 40 },
+      ];
+      render(<WSIViewer slideId="s1" highlights={highlights} />);
+      sizeOverlay(800, 600);
+      const ctx = overlayContext();
+      ctx.__calls.length = 0;
+      act(() => viewer().fire("update-viewport"));
+
+      expect(calls(ctx, "fillText").map(([, a]) => a[0])).toEqual(["1"]);
+      expect(calls(ctx, "strokeRect").some(([, a]) => (a as number[])[0] === 2000)).toBe(false);
+      expect(calls(ctx, "strokeRect").some(([, a]) => (a as number[])[0] === 100)).toBe(true);
+    });
+
     it("outlines draw at most k + 4 rects and snap to device pixels", () => {
       mock.state.itemCount = 1;
       const original = window.devicePixelRatio;
@@ -702,6 +730,7 @@ describe("WSIViewer", () => {
       try {
         const many = Array.from({ length: 60 }, (_, i) => ({ rank: i + 1, x: 10 + i * 3, y: 10, w: 30, h: 30 }));
         render(<WSIViewer slideId="s1" highlights={many} />);
+        sizeOverlay(800, 600);
         const ctx = overlayContext();
         ctx.__calls.length = 0;
         act(() => viewer().fire("update-viewport"));

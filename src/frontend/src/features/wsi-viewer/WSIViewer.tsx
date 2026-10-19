@@ -682,14 +682,18 @@ export function WSIViewer({
         const r = imgToContainer(hl.x, hl.y, hl.w, hl.h);
         const left = snap(r.x);
         const top = snap(r.y);
-        boxes.push({
+        const box = {
           x: left,
           y: top,
           w: snap(r.x + r.w) - left,
           h: snap(r.y + r.h) - top,
           rank: hl.rank,
           focused: hl.focused === true,
-        });
+        };
+        // CR-FE-02: a box that does not intersect the canvas gets neither strokes nor a label (the label clamp would
+        // otherwise pin a ghost chip on the canvas edge). Strict inequalities on the snapped box, so a box that only
+        // touches an edge is not visible; the clamp below applies to partially visible boxes only.
+        if (box.x + box.w > 0 && box.y + box.h > 0 && box.x < cssW && box.y < cssH) boxes.push(box);
       }
       ctx.strokeStyle = OUTLINE_UNDERLAY;
       for (const b of boxes) {
