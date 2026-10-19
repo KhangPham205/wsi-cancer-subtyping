@@ -37,18 +37,27 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import re
 import sys
 import unicodedata
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from wsi_ai.evaluation.run_manifest import git_state
 from wsi_ai.knowledge import registry as _registry
 from wsi_ai.knowledge.normalizers.model import NormalizedDoc, load_normalized_doc
+from wsi_ai.knowledge.quotes import (
+    QuoteAmbiguousError,
+    QuoteUnresolvedError,
+    resolve_quote,
+)
 
 __all__ = [
     "GOLD_SCHEMA",
@@ -98,6 +107,9 @@ __all__ = [
     "validate_gold_set",
     "is_quotable_source",
     "find_quote_hits",
+    "resolve_spans",
+    "split_gold_set",
+    "freeze_gold_set",
     "main",
 ]
 
@@ -877,11 +889,7 @@ def validate_gold_set(
                         f"manifest: {group.group_id}: split disagrees with manifest"
                     )
         if manifest.get("frozen_at"):
-            for name in (
-                GROUPS_FILENAME,
-                QUESTIONS_FILENAME,
-                REPORT_ITEMS_FILENAME,
-            ):
+            for name in _gold_filenames(gold_set.gold_dir):
                 recorded = (manifest.get("files") or {}).get(name)
                 if recorded is None:
                     problems.append(f"manifest: files.{name}: hash not recorded")
@@ -1007,36 +1015,481 @@ def find_quote_hits(
     return hits, warnings
 
 
-def _not_implemented(name: str):  # noqa: ANN001, ANN202 - Task 2 fills these in
-    raise GoldError([f"{name}: not implemented in this slice (see Task 2)"])
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write *text* to *path* through a sibling temp file plus ``os.replace``."""
+    target = Path(path)
+    tmp = target.with_name(f"{target.name}.tmp{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, target)
+
+
+def _write_groups(root: Path, name: str, groups: list[GoldGroup]) -> None:
+    _atomic_write_text(
+        root / name,
+        "".join(
+            json.dumps(g.model_dump(mode="json"), ensure_ascii=False) + "\n"
+            for g in groups
+        ),
+    )
+
+
+def _load_doc_for_span(
+    normalized_dir: Path, source_id: str, source_version: str
+) -> NormalizedDoc:
+    """Load one normalized doc, honouring the ``normalized`` layout (D-40)."""
+    ndir = Path(normalized_dir)
+    if ndir.name == "normalized":
+        return load_normalized_doc(ndir.parent, source_id, source_version)
+    payload = json.loads(
+        (ndir / source_id / source_version / "doc.json").read_bytes()
+    )
+    doc = NormalizedDoc.model_validate(payload)
+    if doc.full_text_sha256 != hashlib.sha256(doc.full_text.encode()).hexdigest():
+        raise ValueError("full_text_sha256_mismatch")
+    return doc
+
+
+def _default_quote_file() -> Path | None:
+    """The git-ignored drafts quote file, when it exists (D-36, D-40)."""
+    try:
+        candidate = (
+            Path(repo_root()) / "data" / "eval" / "gold_v1_drafts" / "quotes.yaml"
+        )
+    except Exception:  # noqa: BLE001 - no repo root (tests); no default
+        return None
+    return candidate if candidate.is_file() else None
+
+
+def _read_quote_file(path: Path) -> list[dict]:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        raise GoldUsageError([f"{path}: quote file not readable"]) from None
+    try:
+        data = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        raise GoldUsageError([f"{path}: quote file is not valid YAML"]) from None
+    if not isinstance(data, dict) or not isinstance(data.get("quotes"), list):
+        raise GoldUsageError([f"{path}: quote file needs a 'quotes' list"])
+    entries: list[dict] = []
+    for index, entry in enumerate(data["quotes"]):
+        if (
+            not isinstance(entry, dict)
+            or not entry.get("source_id")
+            or not entry.get("source_version")
+            or not entry.get("quote")
+        ):
+            raise GoldUsageError(
+                [f"{path}: quotes[{index}]: needs source_id/source_version/quote"]
+            )
+        entries.append(
+            {
+                "source_id": str(entry["source_id"]),
+                "source_version": str(entry["source_version"]),
+                "quote": str(entry["quote"]),
+            }
+        )
+    return entries
+
+
+def resolve_spans(
+    gold_set: GoldSet,
+    normalized_dir: Path | str,
+    *,
+    standalone: list[dict] | None = None,
+    registry: object = None,
+    rebase: bool = False,
+) -> dict:
+    """Resolve every quoted span with Phase 11's resolver (D-40 step 2).
+
+    Each quote must occur exactly once (NFC, whitespace-collapsed):
+    zero hits give ``gold_span_unresolved``, two or more give
+    ``gold_span_ambiguous``. Quotes from non-quotable sources stay in the
+    git-ignored drafts path (``kept_in_drafts``, not a failure). With
+    *rebase*, quoteless spans are re-hashed from the current text and a
+    drift gives ``gold_span_stale``. Returns a report dict with
+    ``resolved``, ``updated``, ``kept_in_drafts``, ``failures`` and
+    ``groups`` (the reconciled groups for the caller to persist).
+    """
+    ndir = Path(normalized_dir)
+    docs: dict[tuple[str, str], NormalizedDoc | None] = {}
+
+    def _doc(source_id: str, source_version: str) -> NormalizedDoc | None:
+        key = (source_id, source_version)
+        if key not in docs:
+            try:
+                docs[key] = _load_doc_for_span(ndir, source_id, source_version)
+            except Exception:  # noqa: BLE001 - reported as unresolved below
+                docs[key] = None
+        return docs[key]
+
+    report: dict = {
+        "resolved": 0,
+        "updated": 0,
+        "kept_in_drafts": [],
+        "failures": [],
+        "groups": [],
+    }
+
+    def _resolve_one(
+        source_id: str, source_version: str, quote: str, ref: str
+    ) -> tuple[int, int, str] | None:
+        doc = _doc(source_id, source_version)
+        if doc is None:
+            report["failures"].append(
+                {
+                    "ref": ref,
+                    "code": "gold_span_unresolved",
+                    "detail": f"normalized doc {source_id}@{source_version} unreadable",
+                }
+            )
+            return None
+        try:
+            found = resolve_quote(doc, quote)
+        except QuoteAmbiguousError:
+            report["failures"].append(
+                {"ref": ref, "code": "gold_span_ambiguous", "detail": quote[:80]}
+            )
+            return None
+        except QuoteUnresolvedError:
+            report["failures"].append(
+                {"ref": ref, "code": "gold_span_unresolved", "detail": quote[:80]}
+            )
+            return None
+        return (
+            found.start,
+            found.end,
+            span_sha256(doc.full_text, found.start, found.end),
+        )
+
+    for group in gold_set.groups:
+        nuggets = []
+        for nugget in group.required_nuggets:
+            evidence = list(nugget.evidence)
+            for pos, span in enumerate(evidence):
+                ref = f"{nugget.nid}@{span.source_id}"
+                if span.quote is None:
+                    if rebase:
+                        doc = _doc(span.source_id, span.source_version)
+                        if doc is None:
+                            report["failures"].append(
+                                {
+                                    "ref": ref,
+                                    "code": "gold_span_unresolved",
+                                    "detail": "normalized doc unreadable",
+                                }
+                            )
+                        elif not 0 <= span.start < span.end <= len(doc.full_text):
+                            report["failures"].append(
+                                {
+                                    "ref": ref,
+                                    "code": "gold_span_stale",
+                                    "detail": "offsets outside re-fetched text",
+                                }
+                            )
+                        else:
+                            fresh = span_sha256(doc.full_text, span.start, span.end)
+                            if fresh != span.span_sha256:
+                                report["failures"].append(
+                                    {
+                                        "ref": ref,
+                                        "code": "gold_span_stale",
+                                        "detail": "text changed under stable offsets",
+                                    }
+                                )
+                    continue
+                if registry is not None and not is_quotable_source(
+                    registry, span.source_id
+                ):
+                    report["kept_in_drafts"].append(ref)
+                    continue
+                solved = _resolve_one(
+                    span.source_id, span.source_version, span.quote, ref
+                )
+                if solved is None:
+                    continue
+                report["resolved"] += 1
+                start, end, sha = solved
+                if (start, end, sha) != (span.start, span.end, span.span_sha256):
+                    evidence[pos] = span.model_copy(
+                        update={"start": start, "end": end, "span_sha256": sha}
+                    )
+                    report["updated"] += 1
+            nuggets.append(nugget.model_copy(update={"evidence": tuple(evidence)}))
+        report["groups"].append(group.model_copy(update={"required_nuggets": tuple(nuggets)}))
+
+    for index, entry in enumerate(standalone or ()):
+        ref = f"quote-file[{index}]@{entry['source_id']}"
+        if registry is not None and not is_quotable_source(
+            registry, entry["source_id"]
+        ):
+            report["kept_in_drafts"].append(ref)
+            continue
+        solved = _resolve_one(
+            entry["source_id"], entry["source_version"], entry["quote"], ref
+        )
+        if solved is not None:
+            report["resolved"] += 1
+    return report
+
+
+def split_gold_set(
+    gold_set: GoldSet, *, seed: int = GOLD_SPLIT_SEED
+) -> tuple[list[GoldGroup], dict]:
+    """Assign the D-39 split to every group; returns ``(groups, manifest)``."""
+    assignment = compute_split(seed)
+    groups = [
+        group.model_copy(update={"split": assign_group_split(group, assignment)})
+        for group in gold_set.groups
+    ]
+    dev_groups = sorted(g.group_id for g in groups if g.split == "dev")
+    test_groups = sorted(g.group_id for g in groups if g.split == "test")
+    names = _gold_filenames(gold_set.gold_dir)
+    manifest = dict(gold_set.manifest or {})
+    manifest.update(
+        {
+            "schema": MANIFEST_SCHEMA,
+            "gold_version": "gold_v1",
+            "guideline_version": GUIDELINE_VERSION,
+            "counts": {
+                "groups": len(groups),
+                "qa_groups": sum(1 for g in groups if g.kind == "qa"),
+                "report_groups": sum(1 for g in groups if g.kind == "report"),
+                "questions": len(gold_set.questions),
+                "en_questions": sum(
+                    1 for q in gold_set.questions if q.lang == "en"
+                ),
+                "vi_questions": sum(
+                    1 for q in gold_set.questions if q.lang == "vi"
+                ),
+                "report_items": len(gold_set.report_items),
+                "nuggets": sum(len(g.required_nuggets) for g in groups),
+            },
+            "split": {
+                "seed": seed,
+                "algorithm": SPLIT_ALGORITHM,
+                "dev_groups": dev_groups,
+                "test_groups": test_groups,
+            },
+            "files": {
+                name: file_sha256(gold_set.gold_dir / name) for name in names
+            },
+        }
+    )
+    return groups, manifest
+
+
+def _manifest_frozen(manifest: dict | None) -> bool:
+    return bool(manifest and manifest.get("frozen_at"))
+
+
+def freeze_gold_set(
+    gold_set: GoldSet,
+    manifest: dict,
+    *,
+    reviewed_by: str,
+    attest_no_system_outputs: bool,
+    corpus_version: str | None = None,
+    index_id: str | None = None,
+    retrieval_signature: str | None = None,
+) -> tuple[list[GoldGroup], dict]:
+    """Fill sign-off, authorship modes/label and freeze fields (D-42)."""
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    groups = [
+        group.model_copy(
+            update={
+                "authoring": group.authoring.model_copy(
+                    update={
+                        "reviewed_by": group.authoring.reviewed_by or reviewed_by,
+                        "reviewed_at": group.authoring.reviewed_at or now,
+                    }
+                )
+            }
+        )
+        for group in gold_set.groups
+    ]
+    authorship, vi_mode = derive_modes(
+        groups, gold_set.questions, gold_set.report_items
+    )
+    try:
+        commit = git_state().get("commit")
+    except Exception:  # noqa: BLE001 - best-effort provenance
+        commit = None
+    manifest = dict(manifest)
+    manifest.update(
+        {
+            "authorship_mode": authorship,
+            "vi_translation_mode": vi_mode,
+            "authorship_label": authorship_label(authorship, vi_mode),
+            "no_system_outputs_viewed": attest_no_system_outputs,
+            "authored_before_tuning": True,
+            "corpus_version": corpus_version,
+            "index_id_at_freeze": index_id,
+            "retrieval_signature_at_freeze": retrieval_signature,
+            "reviewed_by": reviewed_by,
+            "frozen_at": now,
+            "git_commit": commit,
+        }
+    )
+    return groups, manifest
 
 
 def cmd_find_quote(args: argparse.Namespace) -> int:
-    """Task 2: plain string search (D-40 step 1)."""
-    _not_implemented("find-quote")
+    """Plain NFC case-insensitive string search (D-40 step 1)."""
+    try:
+        hits, warnings = find_quote_hits(
+            args.normalized_dir,
+            args.text,
+            source_id=args.source_id,
+            max_hits=args.max_hits,
+        )
+    except GoldError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(
+        json.dumps(
+            {"ok": True, "command": "find-quote", "hits": hits, "warnings": warnings},
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
 def cmd_resolve(args: argparse.Namespace) -> int:
-    """Task 2: quote-to-span resolution with rebase (D-40 step 2)."""
-    _not_implemented("resolve")
-    return 0
+    """Quote-to-span resolution with rebase (D-40 step 2)."""
+    try:
+        gold_set = load_gold_set(args.gold_dir)
+    except GoldError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if _manifest_frozen(gold_set.manifest) and not args.check:
+        print("error: invalid gold set: gold set is frozen", file=sys.stderr)
+        return 3
+    standalone: list[dict] = []
+    if args.quote_file is not None:
+        try:
+            standalone = _read_quote_file(args.quote_file)
+        except GoldError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    elif _default_quote_file() is not None:
+        try:
+            standalone = _read_quote_file(_default_quote_file())  # type: ignore[arg-type]
+        except GoldError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    registry = None
+    if args.knowledge_dir is not None:
+        try:
+            registry = _registry.load_registry(args.knowledge_dir)
+        except Exception as exc:  # noqa: BLE001 - usage error surface
+            print(f"error: registry unreadable: {exc}", file=sys.stderr)
+            return 2
+    report = resolve_spans(
+        gold_set,
+        args.normalized_dir,
+        standalone=standalone,
+        registry=registry,
+        rebase=args.rebase,
+    )
+    if not args.check and report["updated"]:
+        names = _gold_filenames(gold_set.gold_dir)
+        _write_groups(gold_set.gold_dir, names[0], report["groups"])
+    print(
+        json.dumps(
+            {
+                "ok": not report["failures"],
+                "command": "resolve",
+                "resolved": report["resolved"],
+                "updated": report["updated"],
+                "kept_in_drafts": report["kept_in_drafts"],
+                "failures": report["failures"],
+            }
+        )
+    )
+    return 1 if report["failures"] else 0
 
 
 def cmd_split(args: argparse.Namespace) -> int:
-    """Task 2: the deterministic D-39 split (D-40 step 6)."""
-    _not_implemented("split")
+    """The deterministic D-39 split (D-40 step 6)."""
+    try:
+        gold_set = load_gold_set(args.gold_dir)
+    except GoldError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if _manifest_frozen(gold_set.manifest):
+        print("error: invalid gold set: gold set is frozen", file=sys.stderr)
+        return 3
+    groups, manifest = split_gold_set(gold_set, seed=args.seed)
+    names = _gold_filenames(gold_set.gold_dir)
+    _write_groups(gold_set.gold_dir, names[0], groups)
+    _atomic_write_text(
+        gold_set.gold_dir / MANIFEST_FILENAME,
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+    )
+    # Re-hash after the groups rewrite so files{} matches the frozen bytes.
+    manifest["files"] = {name: file_sha256(gold_set.gold_dir / name) for name in names}
+    _atomic_write_text(
+        gold_set.gold_dir / MANIFEST_FILENAME,
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+    )
+    print(json.dumps({"ok": True, "command": "split", "manifest": manifest}))
     return 0
 
 
 def cmd_freeze(args: argparse.Namespace) -> int:
-    """Task 2: freeze with manifest, pins and attestation (D-42)."""
-    _not_implemented("freeze")
+    """Freeze with manifest, pins and attestation (D-42)."""
+    try:
+        gold_set = load_gold_set(args.gold_dir)
+    except GoldError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if _manifest_frozen(gold_set.manifest):
+        print("error: invalid gold set: gold set is already frozen", file=sys.stderr)
+        return 3
+    registry = None
+    if args.knowledge_dir is not None:
+        try:
+            registry = _registry.load_registry(args.knowledge_dir)
+        except Exception as exc:  # noqa: BLE001 - usage error surface
+            print(f"error: registry unreadable: {exc}", file=sys.stderr)
+            return 2
+    problems = validate_gold_set(
+        gold_set, normalized_dir=args.normalized_dir, registry=registry
+    )
+    if problems:
+        print(
+            json.dumps({"ok": False, "command": "freeze", "problems": problems})
+        )
+        return 1
+    manifest = dict(gold_set.manifest or {})
+    if "split" not in manifest:
+        _, manifest = split_gold_set(gold_set, seed=GOLD_SPLIT_SEED)
+    groups, manifest = freeze_gold_set(
+        gold_set,
+        manifest,
+        reviewed_by=args.reviewed_by,
+        attest_no_system_outputs=args.attest_no_system_outputs_viewed == "yes",
+        corpus_version=args.corpus_version,
+        index_id=args.index_id,
+        retrieval_signature=args.retrieval_signature,
+    )
+    names = _gold_filenames(gold_set.gold_dir)
+    _write_groups(gold_set.gold_dir, names[0], groups)
+    manifest["files"] = {name: file_sha256(gold_set.gold_dir / name) for name in names}
+    _atomic_write_text(
+        gold_set.gold_dir / MANIFEST_FILENAME,
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+    )
+    print(json.dumps({"ok": True, "command": "freeze", "manifest": manifest}))
     return 0
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
     """Validate a gold directory; exit 1 listing problems, 0 when clean."""
+    if args.require_spans and args.normalized_dir is None:
+        print("error: --require-spans needs --normalized-dir", file=sys.stderr)
+        return 2
     try:
         gold_set = load_gold_set(args.gold_dir)
     except GoldError as exc:

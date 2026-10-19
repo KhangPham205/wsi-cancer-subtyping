@@ -8,13 +8,19 @@ the find-quote/resolve/split/freeze tests to this file.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
+import os
+import shutil
+import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 
 import pytest
 
+from wsi_ai.evaluation import gold as gold_module
 from wsi_ai.evaluation.gold import (
     DEFAULT_FORBIDDEN,
     GOLD_SCHEMA,
@@ -33,6 +39,8 @@ from wsi_ai.evaluation.gold import (
     compute_split,
     derive_modes,
     load_gold_set,
+    main,
+    resolve_spans,
     span_sha256,
     validate_gold_set,
 )
@@ -84,11 +92,7 @@ def test_mini_spans_sha256_recompute() -> None:
 
 
 def test_schema_group_id_patterns() -> None:
-    import re
-
-    from wsi_ai.evaluation import gold as gold_mod
-
-    pattern = re.compile(gold_mod._GROUP_ID.pattern)
+    pattern = gold_module._GROUP_ID
     for good in (
         "g-luad-terminology",
         "g-lusc-next_steps",
@@ -335,3 +339,366 @@ def test_schema_split_seed_1337_pinned() -> None:
     assert assignment.lusc_dev == LUSC_DEV_INTENTS
     assert assignment.report_dev == REPORT_DEV_GROUP
     assert compute_split(1337) == compute_split(1337)
+
+
+# ---------------------------------------------------------------- Task 2 slice
+
+SOURCE_ID = "evalfixture_mini_guideline"
+SOURCE_VERSION = "2026-01-01"
+
+
+def _stage_mini(tmp_path: Path) -> tuple[Path, Path]:
+    """Copy the mini gold set and normalized doc into tmp dirs."""
+    gold_dir = tmp_path / "gold"
+    gold_dir.mkdir(parents=True)
+    for name in (
+        "mini_groups.jsonl",
+        "mini_questions.jsonl",
+        "mini_report_items.jsonl",
+    ):
+        shutil.copy(FIX / name, gold_dir / name)
+    normalized_dir = tmp_path / "kb" / "normalized"
+    doc_dir = normalized_dir / SOURCE_ID / SOURCE_VERSION
+    doc_dir.mkdir(parents=True)
+    shutil.copy(FIX / "mini_doc.json", doc_dir / "doc.json")
+    return gold_dir, normalized_dir
+
+
+def test_find_quote_import_purity() -> None:
+    """gold tooling imports no retrieval, embedder or heavy module (D-40)."""
+    ai_root = Path(__file__).resolve().parent.parent
+    code = (
+        "import sys; import wsi_ai.evaluation.gold; "
+        "bad = [m for m in ('torch', 'qdrant_client', 'networkx', "
+        "'sentence_transformers', 'transformers', "
+        "'wsi_ai.retrieval', 'wsi_ai.generation') if m in sys.modules]; "
+        "assert not bad, f'heavy import: {bad}'"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+    env["PYTHONPATH"] = str(ai_root) + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    tree = ast.parse(Path(gold_module.__file__).read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module or "")
+    assert not any(
+        name == "wsi_ai.retrieval" or name.startswith("wsi_ai.retrieval.")
+        for name in imported
+    ), sorted(imported)
+    assert not any("embed" in name for name in imported), sorted(imported)
+
+
+def test_find_quote_hits_mini_doc(tmp_path: Path, capsys) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    assert gold_dir.is_dir()
+    assert (
+        main(
+            [
+                "find-quote",
+                "--normalized-dir",
+                str(normalized_dir),
+                "--text",
+                "p40",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert len(payload["hits"]) == 1
+    hit = payload["hits"][0]
+    assert hit["source_id"] == SOURCE_ID
+    assert hit["source_version"] == SOURCE_VERSION
+    assert hit["start"] == 149
+    assert hit["end"] == 152
+    assert len(hit["excerpt"]) <= 300
+    assert "p40" in hit["excerpt"]
+
+
+def test_find_quote_case_insensitive_collapsed(tmp_path: Path, capsys) -> None:
+    _, normalized_dir = _stage_mini(tmp_path)
+    assert (
+        main(
+            [
+                "find-quote",
+                "--normalized-dir",
+                str(normalized_dir),
+                "--text",
+                "  TTF-1\tIS\nOFTEN   positive ",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["hits"]) == 1
+    assert payload["hits"][0]["start"] == 44
+
+
+def test_resolve_synthetic_round_trip(tmp_path: Path, capsys) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    lines = (gold_dir / "mini_groups.jsonl").read_text(encoding="utf-8").splitlines()
+    row = json.loads(lines[0])
+    row["required_nuggets"][0]["evidence"][0]["start"] = 0
+    row["required_nuggets"][0]["evidence"][0]["end"] = 5
+    row["required_nuggets"][0]["evidence"][0]["span_sha256"] = "0" * 64
+    lines[0] = json.dumps(row)
+    (gold_dir / "mini_groups.jsonl").write_text("\n".join(lines) + "\n")
+    assert (
+        main(
+            [
+                "resolve",
+                "--gold-dir",
+                str(gold_dir),
+                "--normalized-dir",
+                str(normalized_dir),
+                "--check",
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["updated"] == 1
+    # --check writes nothing; the file still carries the tampered offsets.
+    reloaded = load_gold_set(gold_dir)
+    assert reloaded.groups[0].required_nuggets[0].evidence[0].start == 0
+    assert (
+        main(
+            ["resolve", "--gold-dir", str(gold_dir), "--normalized-dir", str(normalized_dir)]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    fixed = load_gold_set(gold_dir)
+    span = fixed.groups[0].required_nuggets[0].evidence[0]
+    assert (span.start, span.end) == (44, 101)
+    doc = json.loads(
+        (normalized_dir / SOURCE_ID / SOURCE_VERSION / "doc.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert span.span_sha256 == span_sha256(doc["full_text"], 44, 101)
+
+
+def test_resolve_unresolved_and_ambiguous_codes(tmp_path: Path, capsys) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    quote_file = tmp_path / "quotes.yaml"
+    quote_file.write_text(
+        "quotes:\n"
+        f"  - source_id: {SOURCE_ID}\n"
+        f"    source_version: {SOURCE_VERSION}\n"
+        "    quote: 'TTF-1 is often positive.'\n"
+        f"  - source_id: {SOURCE_ID}\n"
+        f"    source_version: {SOURCE_VERSION}\n"
+        "    quote: 'is often positive'\n"
+        f"  - source_id: {SOURCE_ID}\n"
+        f"    source_version: {SOURCE_VERSION}\n"
+        "    quote: 'EGFR exon 19 deletion'\n",
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "resolve",
+                "--gold-dir",
+                str(gold_dir),
+                "--normalized-dir",
+                str(normalized_dir),
+                "--quote-file",
+                str(quote_file),
+            ]
+        )
+        == 1
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    codes = {failure["code"] for failure in report["failures"]}
+    assert codes == {"gold_span_unresolved", "gold_span_ambiguous"}
+    assert report["resolved"] == 2  # the file quote plus the group quote
+
+
+def test_resolve_rebase_stale(tmp_path: Path, capsys) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    doc_path = normalized_dir / SOURCE_ID / SOURCE_VERSION / "doc.json"
+    doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    # Same-length edit inside the quoteless span, then re-hash the doc.
+    edited = doc["full_text"].replace("glandular growth", "glandulax growth", 1)
+    assert len(edited) == len(doc["full_text"])
+    doc["full_text"] = edited
+    doc["blocks"][0]["text"] = edited
+    doc["full_text_sha256"] = hashlib.sha256(edited.encode()).hexdigest()
+    doc_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+    assert (
+        main(
+            ["resolve", "--gold-dir", str(gold_dir), "--normalized-dir", str(normalized_dir)]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "resolve",
+                "--gold-dir",
+                str(gold_dir),
+                "--normalized-dir",
+                str(normalized_dir),
+                "--rebase",
+            ]
+        )
+        == 1
+    )
+    report = json.loads(capsys.readouterr().out)
+    codes = [failure["code"] for failure in report["failures"]]
+    assert codes == ["gold_span_stale"]
+
+
+def test_resolve_kept_in_drafts(tmp_path: Path) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    gold_set = load_gold_set(gold_dir)
+    before = [
+        (span.start, span.end, span.span_sha256)
+        for group in gold_set.groups
+        for nugget in group.required_nuggets
+        for span in nugget.evidence
+    ]
+    report = resolve_spans(
+        gold_set, normalized_dir, registry={SOURCE_ID: False}
+    )
+    assert report["failures"] == []
+    assert report["kept_in_drafts"] == [f"n-luad-terminology-01@{SOURCE_ID}"]
+    after = [
+        (span.start, span.end, span.span_sha256)
+        for group in report["groups"]
+        for nugget in group.required_nuggets
+        for span in nugget.evidence
+    ]
+    assert after == before
+    assert (
+        validate_gold_set(gold_set, registry={SOURCE_ID: True}) == []
+    )
+    problems = validate_gold_set(gold_set, registry={SOURCE_ID: False})
+    assert any("non-quotable source" in problem for problem in problems)
+
+
+def test_split_deterministic_seed_1337(tmp_path: Path, capsys) -> None:
+    first, _ = _stage_mini(tmp_path / "a")
+    second, _ = _stage_mini(tmp_path / "b")
+    assert main(["split", "--gold-dir", str(first), "--seed", "1337"]) == 0
+    capsys.readouterr()
+    assert main(["split", "--gold-dir", str(second), "--seed", "1337"]) == 0
+    capsys.readouterr()
+    assert (first / "manifest.json").read_bytes() == (second / "manifest.json").read_bytes()
+    manifest = json.loads((first / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["split"]["seed"] == 1337
+    assert manifest["split"]["algorithm"] == "sample-sample-choice"
+    assert manifest["split"]["dev_groups"] == ["g-luad-terminology", "g-report-lusc-high"]
+    assert manifest["split"]["test_groups"] == []
+    reloaded = load_gold_set(first)
+    assert {g.group_id: g.split for g in reloaded.groups} == {
+        "g-luad-terminology": "dev",
+        "g-report-lusc-high": "dev",
+    }
+    assert validate_gold_set(reloaded) == []
+
+
+def test_freeze_and_refusals(tmp_path: Path, capsys) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    assert main(["split", "--gold-dir", str(gold_dir)]) == 0
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "freeze",
+                "--gold-dir",
+                str(gold_dir),
+                "--normalized-dir",
+                str(normalized_dir),
+                "--reviewed-by",
+                "student-1",
+                "--attest-no-system-outputs-viewed",
+                "yes",
+                "--corpus-version",
+                "corpus_v1",
+            ]
+        )
+        == 0
+    )
+    manifest = json.loads(capsys.readouterr().out)["manifest"]
+    assert manifest["schema"] == "gold-manifest/1.0"
+    assert manifest["authorship_mode"] == "student"
+    assert manifest["vi_translation_mode"] == "student"
+    assert manifest["authorship_label"] == (
+        "Student-authored evaluation set; not clinician-validated; "
+        "VI translations by the student."
+    )
+    assert manifest["no_system_outputs_viewed"] is True
+    assert manifest["authored_before_tuning"] is True
+    assert manifest["corpus_version"] == "corpus_v1"
+    assert manifest["reviewed_by"] == "student-1"
+    assert manifest["frozen_at"]
+    assert "git_commit" in manifest
+    assert (
+        main(["split", "--gold-dir", str(gold_dir)], ) == 3
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "freeze",
+                "--gold-dir",
+                str(gold_dir),
+                "--reviewed-by",
+                "student-1",
+                "--attest-no-system-outputs-viewed",
+                "yes",
+            ]
+        )
+        == 3
+    )
+    capsys.readouterr()
+    lines = (gold_dir / "mini_questions.jsonl").read_text(encoding="utf-8").splitlines()
+    row = json.loads(lines[0])
+    row["question"] = "Diagnosis: you have lung cancer."
+    lines[0] = json.dumps(row)
+    (gold_dir / "mini_questions.jsonl").write_text("\n".join(lines) + "\n")
+    assert (
+        main(["validate", "--gold-dir", str(gold_dir), "--normalized-dir", str(normalized_dir)])
+        == 1
+    )
+    problems = json.loads(capsys.readouterr().out)["problems"]
+    assert any("forbidden prefix" in problem for problem in problems)
+    assert any("sha256 mismatch" in problem for problem in problems)
+
+
+def test_validate_mini_clean_with_spans_and_registry(tmp_path: Path, capsys) -> None:
+    gold_dir, normalized_dir = _stage_mini(tmp_path)
+    assert (
+        main(
+            [
+                "validate",
+                "--gold-dir",
+                str(gold_dir),
+                "--normalized-dir",
+                str(normalized_dir),
+                "--require-spans",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert main(["validate", "--gold-dir", str(gold_dir), "--require-spans"]) == 2
+    gold_set = load_gold_set(gold_dir)
+    assert validate_gold_set(gold_set, registry={SOURCE_ID: True}) == []
+    assert validate_gold_set(gold_set, expect_full=True) != []
