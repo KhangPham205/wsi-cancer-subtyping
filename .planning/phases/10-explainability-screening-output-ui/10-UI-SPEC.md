@@ -335,7 +335,7 @@ Per-frame cost rule (DPR performance budget, success criterion 2): the heatmap d
 | Heatmap | D-28: smoothing off, `globalAlpha = opacity` (default 0.5). Empty/filtered cells are alpha 0 in the PNG, so no mask pass |
 | Patch grid | existing colours unchanged (`rgba(90,207,138,0.6)` accepted, `rgba(229,101,107,0.3)` rejected, 1px) |
 | Top-k outline (unfocused) | two strokes per rect: outer `rgba(0,0,0,0.85)` at 4px, inner `#ffffff` at 1.5px, giving a 1.25px black edge on each side. White alone is invisible on viridis yellow (1.26:1) and black alone on viridis purple (1.38:1); the dual ring reads on both ends and on tissue **(default)** |
-| Rank label | pill at the rect's top-left, 4px padding, fill `rgba(0,0,0,0.75)`, text `#ffffff` `600 11px`; drawn only when the rect is at least 24px wide on screen; clamped inside the canvas |
+| Rank label | pill at the rect's top-left, 4px padding, fill `rgba(0,0,0,0.75)`, text `#ffffff` `600 11px`; drawn only when the rect is at least 24px wide on screen; clamped inside the canvas. Labels and rings are drawn only for rects that intersect the canvas (a rect entirely outside gets neither, and one that only touches a canvas edge counts as outside; the clamp applies to partially visible rects; the test runs on the device-pixel-snapped rect; gap closure 10-35, CR-FE-02) |
 | Focused highlight (D-31) | outer `rgba(0,0,0,0.85)` 6px, then `--accent` `#4aa3df` 3px, then a dashed ring `#ffffff` 1.5px `[4,3]` offset 4px outside the rect; the black underlay carries contrast over yellow cells (accent alone is 2.19:1 against viridis yellow) |
 | ROI | existing `#4aa3df` 2px + 8% fill, unchanged |
 | Coordinates | outline rects snapped to device pixels: `Math.round(v * dpr) / dpr` |

@@ -723,6 +723,105 @@ describe("WSIViewer", () => {
       expect(calls(ctx, "strokeRect").some(([, a]) => (a as number[])[0] === 100)).toBe(true);
     });
 
+    describe("outline visibility boundary (XAI-03, CR-FE-02)", () => {
+      type Box = { rank: number; x: number; y: number; w: number; h: number };
+      type Rect = [number, number, number, number];
+      const intersects = (a: Rect, b: Rect) =>
+        a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3];
+      const CANVAS: Rect = [0, 0, 800, 600];
+
+      /** Draws the outlines on an 800 x 600 canvas and returns the label pills, the strokes and the label texts. */
+      function drawOutlines(highlights: Box[]) {
+        mock.state.itemCount = 1;
+        render(<WSIViewer slideId="s1" highlights={highlights} />);
+        sizeOverlay(800, 600);
+        const ctx = overlayContext();
+        const pills: Rect[] = [];
+        const strokes: Rect[] = [];
+        const realFill = ctx.fillRect.bind(ctx);
+        const realStroke = ctx.strokeRect.bind(ctx);
+        ctx.fillRect = ((x: number, y: number, w: number, h: number) => {
+          if (ctx.fillStyle === "rgba(0,0,0,0.75)") pills.push([x, y, w, h]);
+          realFill(x, y, w, h);
+        }) as typeof ctx.fillRect;
+        ctx.strokeRect = ((x: number, y: number, w: number, h: number) => {
+          strokes.push([x, y, w, h]);
+          realStroke(x, y, w, h);
+        }) as typeof ctx.strokeRect;
+        ctx.__calls.length = 0;
+        act(() => viewer().fire("update-viewport"));
+        const labels = calls(ctx, "fillText").map(([, a]) => a[0] as string);
+        return { pills, strokes, labels };
+      }
+
+      it("a box that only touches a canvas edge is not visible: no label, no stroke", () => {
+        const touching: Box[] = [
+          { rank: 1, x: -40, y: 100, w: 40, h: 40 }, // right edge at 0
+          { rank: 2, x: 100, y: -40, w: 40, h: 40 }, // bottom edge at 0
+          { rank: 3, x: 800, y: 100, w: 40, h: 40 }, // left edge at cssW
+          { rank: 4, x: 100, y: 600, w: 40, h: 40 }, // top edge at cssH
+        ];
+        const { labels, strokes } = drawOutlines(touching);
+        expect(labels).toEqual([]);
+        expect(strokes).toEqual([]);
+      });
+
+      it("a box overlapping the canvas by 1 px is visible and its label is clamped inside the canvas", () => {
+        const PILL_W = 14; // measureText mock: 6 px per character + 8 px padding
+        const PILL_H = 19; // 11 px font + 8 px padding
+        const overlapping: Box[] = [
+          { rank: 1, x: -39, y: 100, w: 40, h: 40 },
+          { rank: 2, x: 100, y: -39, w: 40, h: 40 },
+          { rank: 3, x: 799, y: 300, w: 40, h: 40 },
+          { rank: 4, x: 300, y: 599, w: 40, h: 40 },
+        ];
+        const { labels, pills, strokes } = drawOutlines(overlapping);
+        expect(labels).toEqual(["1", "2", "3", "4"]);
+        expect(pills).toEqual([
+          [0, 100, PILL_W, PILL_H],
+          [100, 0, PILL_W, PILL_H],
+          [800 - PILL_W, 300, PILL_W, PILL_H],
+          [300, 600 - PILL_H, PILL_W, PILL_H],
+        ]);
+        // Each visible box is stroked (underlay pass and ring pass).
+        expect(strokes).toHaveLength(8);
+      });
+
+      it("at DPR 2 the visibility test runs on the snapped box", () => {
+        const original = window.devicePixelRatio;
+        Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+        try {
+          const boxes: Box[] = [
+            { rank: 1, x: -40, y: 100, w: 40, h: 40 }, // snapped right edge exactly 0: not visible
+            { rank: 2, x: -39.8, y: 200, w: 40, h: 40 }, // raw right edge 0.2 snaps to 0: not visible
+            { rank: 3, x: -39.5, y: 300, w: 40, h: 40 }, // snapped right edge 0.5: visible
+            { rank: 4, x: -39.7, y: 400, w: 40, h: 40 }, // raw right edge 0.3 snaps to 0.5: visible
+          ];
+          const { labels, pills } = drawOutlines(boxes);
+          expect(labels).toEqual(["3", "4"]);
+          expect(pills.map((r) => r[1])).toEqual([300, 400]);
+          expect(pills.every((r) => r[0] === 0)).toBe(true);
+        } finally {
+          Object.defineProperty(window, "devicePixelRatio", { value: original, configurable: true });
+        }
+      });
+
+      it("every label pill sits on a stroked outline that intersects the canvas (no ghost chips)", () => {
+        const row: Box[] = [];
+        for (let x = -100, rank = 1; x <= 900; x += 50, rank++) row.push({ rank, x, y: 100, w: 40, h: 40 });
+        const { labels, pills, strokes } = drawOutlines(row);
+        const onCanvas = strokes.filter((r) => intersects(r, CANVAS));
+        expect(pills.length).toBe(labels.length);
+        for (const pill of pills) {
+          expect(onCanvas.some((r) => intersects(pill, r))).toBe(true);
+        }
+        // Boxes at x 0..750 intersect the canvas; those at -100, -50 and 800..900 do not. Two passes per box.
+        expect(labels.length).toBeLessThanOrEqual(onCanvas.length / 2);
+        expect(labels).toHaveLength(16);
+        expect(strokes).toHaveLength(32);
+      });
+    });
+
     it("outlines draw at most k + 4 rects and snap to device pixels", () => {
       mock.state.itemCount = 1;
       const original = window.devicePixelRatio;
