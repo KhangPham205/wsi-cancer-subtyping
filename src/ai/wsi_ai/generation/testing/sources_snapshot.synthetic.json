@@ -1,0 +1,148 @@
+{
+  "schema_version": "sources-snapshot/1.0",
+  "registry_schema_version": "sources/1.0",
+  "corpus_id": "synthetic-fixture",
+  "corpus_version": "2026.01.0",
+  "labels": [
+    "LUAD",
+    "LUSC"
+  ],
+  "sources": {
+    "synthetic_fixture_guideline": {
+      "source_id": "synthetic_fixture_guideline",
+      "status": "active",
+      "title": "Synthetic Fixture Guideline",
+      "publisher": "Synthetic Fixture Publisher",
+      "url": null,
+      "language": "en",
+      "jurisdiction": null,
+      "publication_year": 2024,
+      "source_version": "v1",
+      "evidence_type": "guideline_recommendation",
+      "licence": {
+        "id": "LicenseRef-synthetic-test-fixture",
+        "url": null,
+        "permissions": {
+          "display_excerpt": true,
+          "display_translation": true,
+          "ground_llm": true
+        }
+      },
+      "display_allowed": true,
+      "attribution": {
+        "citation": "{title}. {publisher}, {source_version}.",
+        "credit_line": "Synthetic Fixture Publisher",
+        "translation_notice": null,
+        "no_endorsement": null,
+        "as_at_required": false
+      },
+      "source_sha256": "1cb57673f87c2402f94aadcafe6d29ff756ef5f8d7bae3c5499ed6f82234368d",
+      "retrieved_at": "2026-01-01T00:00:00Z",
+      "flags": {
+        "synthetic": true
+      }
+    },
+    "synthetic_fixture_review": {
+      "source_id": "synthetic_fixture_review",
+      "status": "active",
+      "title": "Synthetic Fixture Review",
+      "publisher": "Synthetic Fixture Publisher",
+      "url": null,
+      "language": "en",
+      "jurisdiction": null,
+      "publication_year": 2024,
+      "source_version": "v1",
+      "evidence_type": "guideline_recommendation",
+      "licence": {
+        "id": "LicenseRef-synthetic-test-fixture",
+        "url": null,
+        "permissions": {
+          "display_excerpt": true,
+          "display_translation": true,
+          "ground_llm": true
+        }
+      },
+      "display_allowed": true,
+      "attribution": {
+        "citation": "{title}. {publisher}, {source_version}.",
+        "credit_line": "Synthetic Fixture Publisher",
+        "translation_notice": null,
+        "no_endorsement": null,
+        "as_at_required": false
+      },
+      "source_sha256": "ad28973d19272dc97d737de0b5d8b18821772f8a81b57119c57e12e916db2c2c",
+      "retrieved_at": "2026-01-01T00:00:00Z",
+      "flags": {
+        "synthetic": true
+      }
+    },
+    "synthetic_fixture_pathway": {
+      "source_id": "synthetic_fixture_pathway",
+      "status": "active",
+      "title": "Synthetic Fixture Pathway",
+      "publisher": "Synthetic Fixture Publisher",
+      "url": null,
+      "language": "en",
+      "jurisdiction": null,
+      "publication_year": 2024,
+      "source_version": "v1",
+      "evidence_type": "guideline_recommendation",
+      "licence": {
+        "id": "LicenseRef-synthetic-test-fixture",
+        "url": null,
+        "permissions": {
+          "display_excerpt": true,
+          "display_translation": true,
+          "ground_llm": true
+        }
+      },
+      "display_allowed": true,
+      "attribution": {
+        "citation": "{title}. {publisher}, {source_version}.",
+        "credit_line": "Synthetic Fixture Publisher",
+        "translation_notice": null,
+        "no_endorsement": null,
+        "as_at_required": false
+      },
+      "source_sha256": "41669b37ee15d07d6348664cb2e8604c62ead9b7a684425b39101572bbb5edf2",
+      "retrieved_at": "2026-01-01T00:00:00Z",
+      "flags": {
+        "synthetic": true
+      }
+    },
+    "synthetic_fixture_glossary": {
+      "source_id": "synthetic_fixture_glossary",
+      "status": "active",
+      "title": "Synthetic Fixture Glossary",
+      "publisher": "Synthetic Fixture Publisher",
+      "url": null,
+      "language": "en",
+      "jurisdiction": null,
+      "publication_year": 2024,
+      "source_version": "v1",
+      "evidence_type": "guideline_recommendation",
+      "licence": {
+        "id": "LicenseRef-synthetic-test-fixture",
+        "url": null,
+        "permissions": {
+          "display_excerpt": true,
+          "display_translation": true,
+          "ground_llm": true
+        }
+      },
+      "display_allowed": true,
+      "attribution": {
+        "citation": "{title}. {publisher}, {source_version}.",
+        "credit_line": "Synthetic Fixture Publisher",
+        "translation_notice": null,
+        "no_endorsement": null,
+        "as_at_required": false
+      },
+      "source_sha256": "9d44ceee14f88c29f826fd25bf877707ad9a09db84a0c60fe278fc01575d05b8",
+      "retrieved_at": "2026-01-01T00:00:00Z",
+      "flags": {
+        "synthetic": true
+      }
+    }
+  }
+}
