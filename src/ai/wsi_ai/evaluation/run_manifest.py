@@ -18,11 +18,12 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from wsi_ai.evaluation.protocol import load_protocol, protocol_file_sha256
 from wsi_ai.runtime.filelock import FileLock, LockBusyError
 from wsi_ai.runtime.paths import (
+    PathConfigError,
     assert_no_absolute_paths,
     assert_run_dir_allowed,
     eval_protocol_path,
@@ -189,14 +190,96 @@ def software_snapshot() -> dict:
 
 
 # ------------------------------------------------------------------- write
+_REDACTED_PATH = "<path>"
+_SHORT_OPTION = re.compile(r"-[A-Za-z]")
+_DRIVE_ROOT_AT = re.compile(r"[A-Za-z]:[\\/]")
+_HOME_FORM_AT = re.compile(r"~[A-Za-z0-9_.-]*(?=[/\\,:=]|$)")
+_TOKEN_START_AFTER = "=:,"
+_TOKEN_END_CHARS = ",:="
+
+
+def _identity_names() -> set[str]:
+    """Names that identify the operator: a basename equal to one is a user name, not a file."""
+    names = {os.environ.get(var, "") for var in ("USER", "LOGNAME", "USERNAME")}
+    try:
+        names.add(Path.home().name)
+    except (RuntimeError, OSError):  # pragma: no cover - no resolvable home directory
+        pass
+    return {n for n in names if n}
+
+
+def _token_start(arg: str, i: int) -> int | None:
+    """Where a path token that may begin at *i* really starts, or ``None`` if none does."""
+    if arg.startswith("\\\\", i) or _DRIVE_ROOT_AT.match(arg, i):
+        return i
+    if arg.startswith("/", i):
+        if arg.startswith("//", i) and i > 0 and arg[i - 1] == ":":
+            # ``scheme://host`` is not a filesystem path; ``file:///abs`` carries one.
+            if arg[: i - 1].lower().endswith("file") and arg.startswith("///", i):
+                return i + 2
+            return None
+        return i
+    if arg.startswith("~", i) and _HOME_FORM_AT.match(arg, i):
+        return i
+    return None
+
+
+def _token_end(arg: str, start: int) -> int:
+    """End of the path token at *start*: the next ``,``, ``:`` or ``=`` (or the end of *arg*).
+
+    Whitespace does not end a token: an argv element is one value, and a repository that lives
+    under a directory with spaces in its name must still reduce as a whole.
+    """
+    skip = 2 if (_DRIVE_ROOT_AT.match(arg, start) or arg.startswith("\\\\", start)) else 1
+    for j in range(start + skip, len(arg)):
+        if arg[j] in _TOKEN_END_CHARS:
+            return j
+    return len(arg)
+
+
+def _scrub_token(token: str) -> str:
+    """One absolute, home or Windows path token -> a repo-relative label, else ``<path>``."""
+    try:
+        if _DRIVE_ROOT_AT.match(token) or token.startswith("\\\\"):
+            label = PureWindowsPath(token).name
+        else:
+            expanded = os.path.expanduser(token) if token.startswith("~") else token
+            if expanded.startswith("~"):  # ``~user`` that did not expand: do not echo the name
+                return _REDACTED_PATH
+            label = relative_to_repo(Path(expanded))
+    except (PathConfigError, ValueError, OSError, RuntimeError):
+        return _REDACTED_PATH
+    if not label or is_absolute_path_string(label) or label in _identity_names():
+        return _REDACTED_PATH
+    return label
+
+
 def _scrub_arg(arg: str) -> str:
-    """Reduce an absolute path in *arg*, including the ``--flag=/abs/path`` form."""
-    if is_absolute_path_string(arg):
-        return relative_to_repo(Path(arg))
-    head, sep, tail = arg.partition("=")
-    if sep and is_absolute_path_string(tail):
-        return f"{head}={relative_to_repo(Path(tail))}"
-    return arg
+    """Reduce every path inside one argv element; total (never raises, never leaks) (D-02, WR-01).
+
+    A path token is found at the start of the element, right after a short-option prefix
+    (``-o/abs``), or right after ``=``, ``:`` or ``,`` (``--k=a:/abs``, ``--x=/a,/b``). It is an
+    absolute POSIX path, a ``~``/``~user`` home form, a Windows drive root or a UNC path, and is
+    replaced by its repository-relative form or, when none exists, its basename. A name that
+    equals the operator's user name, or anything that cannot be reduced, becomes ``<path>``.
+    """
+    try:
+        out: list[str] = []
+        pos = i = 0
+        while i < len(arg):
+            at_start = i == 0 or arg[i - 1] in _TOKEN_START_AFTER or (i == 2 and _SHORT_OPTION.fullmatch(arg[:2]))
+            start = _token_start(arg, i) if at_start else None
+            if start is None:
+                i += 1
+                continue
+            end = _token_end(arg, start)
+            out.append(arg[pos:start])
+            out.append(_scrub_token(arg[start:end]))
+            pos = i = end
+        out.append(arg[pos:])
+        return "".join(out)
+    except Exception:  # noqa: BLE001 - a manifest write must never fail on an odd argv element
+        return _REDACTED_PATH
 
 
 def _command_block() -> dict:

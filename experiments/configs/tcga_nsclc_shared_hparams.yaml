@@ -1,0 +1,7 @@
+# Derived from the frozen evaluation protocol v2 (07 D-12). Never edit by hand: learning_rate must equal eval_protocol.yaml shared_hparams.learning_rate.
+schema: shared-hparams/1.0
+learning_rate: 0.0001
+selected_by: pilot_g
+pilot_run_id: 20261015-1902_pilot_g_v0_1d848a6d
+pilot_summary_sha256: 3f2a37790d7f7eeda42f7d8493d5824d17b86ee376f1d308823089ecf0ec850f
+eval_protocol_sha256: ce45108841caa17bcee920792795062762b521f534b5aef9c0dd076a4b8636e2

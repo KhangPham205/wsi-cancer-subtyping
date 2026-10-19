@@ -163,7 +163,9 @@ def test_phase6_adr_is_numbered_one_above_the_previous_and_never_adr_25() -> Non
     assert match is not None, "the Phase 6 ADR heading is missing"
     adr_number = int(match.group(1))
     assert adr_number != 25, "ADR-25 is reserved for Phase 14"
-    assert adr_number == max(numbers), "the Phase 6 ADR must be the highest-numbered ADR at landing"
+    # It was the highest ADR when Phase 6 landed; later phases append their own (Phase 7: ADR-36 and ADR-37), so only
+    # "numbered above ADR-34 and never ADR-25" stays checkable now.
+    assert adr_number <= max(numbers), "the Phase 6 ADR cannot be above the highest ADR number"
     assert adr_number - 1 in numbers, "the Phase 6 ADR number must be one above the previous highest"
     assert numbers.count(adr_number) == 1
 

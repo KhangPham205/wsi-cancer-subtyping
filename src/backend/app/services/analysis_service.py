@@ -26,6 +26,7 @@ from wsi_ai.features.encoder_specs import (
 from wsi_ai.features.feature_store import (
     FEATURE_ID_PATTERN,
     FeatureCacheIdentity,
+    feature_job_key,
     find_feature_cache,
     list_feature_caches,
 )
@@ -38,16 +39,20 @@ from wsi_ai.imaging.patch_manifest import (
 )
 from wsi_ai.inference.results import (
     INFERENCE_ID_PATTERN,
+    bag_feature_key,
     compute_inference_id,
+    format_confidence_percent,
     list_inference_results,
     load_inference_result,
 )
-from wsi_ai.models.checkpoint import CheckpointError, check_patch_compatibility
+from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, check_patch_compatibility
 from wsi_ai.models.model_registry import (
     MODEL_UNAVAILABLE_MESSAGE,
     ModelNotFoundError,
     ModelRegistry,
 )
+from wsi_ai.models import model_card
+from wsi_ai.models.model_card import MODEL_CARD_FILE, load_model_card
 from wsi_ai.workers.analysis_worker import JOB_FEATURE_EXTRACTION, JOB_INFERENCE
 from wsi_ai.workers.job_store import JOB_ID_PATTERN, JobRecord
 
@@ -96,6 +101,9 @@ class AnalysisService:
         self.models_dir = settings.resolved_models_dir
         self.encoder_weights_dir = settings.resolved_encoder_weights_dir
         self.model_registry = ModelRegistry(self.models_dir, allow_synthetic=settings.allow_synthetic_models)
+        # {model_id: ((model_card.json mtime_ns, checkpoint.json mtime_ns), card summary)}: analysis_status is
+        # polled every second, so the card is re-read only when one of its two files changes (D-33).
+        self._card_cache: dict[str, tuple[tuple[int | None, int | None], dict[str, Any]]] = {}
 
     # ------------------------------------------------------------------ catalogues
     def list_encoders(self) -> list[EncoderInfo]:
@@ -113,13 +121,23 @@ class AnalysisService:
                 source=spec.source,
                 available=avail["available"],
                 unavailable_reason=avail["reason"],
+                library=spec.library,
+                license_id=spec.license_id,
+                license_url=spec.license_url,
+                license_requires_acceptance=spec.license_requires_acceptance,
+                license_accepted=avail.get("license_accepted"),
+                weights_size_bytes=spec.weights_size_bytes,
             ))
         return infos
 
     def list_models(self) -> list[ModelInfo]:
         out = []
-        for entry in self.model_registry.list_models():
+        entries = self.model_registry.list_models()
+        cards = {e.model_id: self._card_summary(e.model_id) for e in entries if e.status == "available"}
+        deployed_id = _newest_deployed_claim(entries, cards)
+        for entry in entries:
             s = entry.summary or {}
+            card = {**cards.get(entry.model_id, {}), "deployed": entry.model_id == deployed_id}
             out.append(ModelInfo(
                 model_id=entry.model_id,
                 status=entry.status,
@@ -130,11 +148,31 @@ class AnalysisService:
                 task_name=s.get("task_name"),
                 class_names=s.get("class_names", []),
                 encoder_id=s.get("encoder_id"),
+                encoder_ids=list(s.get("encoder_ids") or ([s["encoder_id"]] if s.get("encoder_id") else [])),
+                fusion=s.get("fusion"),
                 patch_extraction=s.get("patch_extraction"),
                 provenance=s.get("provenance"),
                 created_at=s.get("created_at"),
+                **card,
             ))
         return out
+
+    def _card_summary(self, model_id: str) -> dict[str, Any]:
+        """Public card fields of one available model, or ``{}`` (all null) when it has no valid current card.
+
+        Only named fields are copied; neither the raw card nor the checkpoint summary reaches the response.
+        """
+        try:
+            directory = self.model_registry.resolve_dir(model_id)
+        except CheckpointError:
+            return {}
+        key = (_mtime_ns(directory / MODEL_CARD_FILE), _mtime_ns(directory / CHECKPOINT_JSON))
+        cached = self._card_cache.get(model_id)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        summary = _card_public_fields(load_model_card(directory)) if key[0] is not None else {}
+        self._card_cache[model_id] = (key, summary)
+        return summary
 
     # ------------------------------------------------------------------ Phase 2 data
     def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:
@@ -196,7 +234,11 @@ class AnalysisService:
             raise UnknownEncoderError(str(exc)) from exc
         avail = encoder_availability(spec, self.encoder_weights_dir)
         if not avail["available"]:
-            raise EncoderUnavailableError(avail["reason"])
+            reason = avail["reason"] or "Encoder weights are not available."
+            # Name the failing encoder even when the reason text does not (e.g. a checksum failure).
+            if spec.encoder_id not in reason:
+                reason = f"Encoder '{spec.encoder_id}': {reason}"
+            raise EncoderUnavailableError(reason)
         return spec, avail["weights_sha256"]
 
     @staticmethod
@@ -224,28 +266,47 @@ class AnalysisService:
 
     def submit_feature_extraction(self, slide_id: str, req: FeatureExtractionRequest) -> FeatureStatusResponse:
         record, version, manifest = self._ready_manifest(slide_id, req.extraction_id)
-        spec, weights_sha = self._encoder(req.encoder_id)
-        identity = self._identity(manifest, spec, weights_sha)
-        feature_id = identity.feature_id()
-        base = dict(feature_id=feature_id, slide_id=slide_id, extraction_id=manifest.extraction_id, encoder_id=spec.encoder_id)
+        ids = list(req.encoder_ids) if req.encoder_ids else [req.encoder_id]
 
-        entry = find_feature_cache(
-            self.processed_dir, identity, expected_patch_count=manifest.patch_count, expected_dim=spec.embedding_dim
+        # Validate every id in request order before building any path or job: the first failure names its id (D-29).
+        specs_and_shas = [self._encoder(encoder_id) for encoder_id in ids]
+        parts = []  # (spec, feature_id, cache entry or None), request order
+        for spec, weights_sha in specs_and_shas:
+            identity = self._identity(manifest, spec, weights_sha)
+            entry = find_feature_cache(
+                self.processed_dir, identity, expected_patch_count=manifest.patch_count, expected_dim=spec.embedding_dim
+            )
+            parts.append((spec, identity.feature_id(), entry))
+
+        encoder_ids = [spec.encoder_id for spec, _, _ in parts]
+        feature_ids = [fid for _, fid, _ in parts]
+        caches = [_feature_info(entry.manifest) for _, _, entry in parts if entry is not None]
+        first_entry = parts[0][2]
+        base = dict(
+            feature_id=feature_ids[0], slide_id=slide_id, extraction_id=manifest.extraction_id,
+            encoder_id=encoder_ids[0], feature_ids=feature_ids, encoder_ids=encoder_ids, caches=caches,
         )
-        if entry is not None:
-            return FeatureStatusResponse(**base, status=ProcessingStatus.COMPLETED, cache=_feature_info(entry.manifest))
+        first_cache = _feature_info(first_entry.manifest) if first_entry is not None else None
 
-        job, _ = self.jobs.submit(JOB_FEATURE_EXTRACTION, slide_id, feature_id, {
+        missing = [(spec.encoder_id, fid) for spec, fid, entry in parts if entry is None]
+        if not missing:
+            return FeatureStatusResponse(**base, status=ProcessingStatus.COMPLETED, cache=first_cache)
+
+        missing_encoder_ids = [e for e, _ in missing]
+        missing_feature_ids = [f for _, f in missing]
+        job, _ = self.jobs.submit(JOB_FEATURE_EXTRACTION, slide_id, feature_job_key(missing_feature_ids), {
             "slide_id": slide_id,
             "slide_path": str(record.abs_path),
             "expected_slide_version": version,
             "extraction_dir": str(manifest.directory),
-            "encoder_id": spec.encoder_id,
+            "encoder_id": missing_encoder_ids[0],
+            "encoder_ids": missing_encoder_ids,
+            "feature_ids": missing_feature_ids,
             "encoder_weights_dir": str(self.encoder_weights_dir),
             "processed_dir": str(self.processed_dir),
             "extraction": self._extraction_settings(req),
         })
-        return FeatureStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
+        return FeatureStatusResponse(**base, status=ProcessingStatus(job.status), cache=first_cache, job=_job_info(job))
 
     def get_feature(self, slide_id: str, feature_id: str) -> FeatureStatusResponse:
         self.registry.resolve(slide_id)
@@ -254,17 +315,22 @@ class AnalysisService:
         for meta in list_feature_caches(self.processed_dir, slide_id):
             if meta["feature_id"] == feature_id:
                 ident = meta["identity"]
+                cache = _feature_info(meta)
                 return FeatureStatusResponse(
                     feature_id=feature_id, slide_id=slide_id, extraction_id=ident["extraction_id"],
-                    encoder_id=ident["encoder_id"], status=ProcessingStatus.COMPLETED, cache=_feature_info(meta),
+                    encoder_id=ident["encoder_id"], status=ProcessingStatus.COMPLETED, cache=cache,
+                    feature_ids=[feature_id], encoder_ids=[ident["encoder_id"]], caches=[cache],
                 )
-        job = self.jobs.latest(feature_id)
+        # A composite job is stored under the '+'-joined key of its missing parts (D-30/D-32).
+        job = self.jobs.latest_for_feature(feature_id)
         if job is None or job.slide_id != slide_id:
             raise FeatureNotFoundError(f"Feature cache '{feature_id}' not found for this slide.")
+        encoder_id = _job_encoder_id(job.spec, feature_id)
         return FeatureStatusResponse(
             feature_id=feature_id, slide_id=slide_id,
-            extraction_id=Path(job.spec["extraction_dir"]).name, encoder_id=job.spec["encoder_id"],
+            extraction_id=Path(job.spec["extraction_dir"]).name, encoder_id=encoder_id,
             status=ProcessingStatus(job.status), job=_job_info(job),
+            feature_ids=[feature_id], encoder_ids=[encoder_id],
         )
 
     # ------------------------------------------------------------------ prediction
@@ -282,19 +348,46 @@ class AnalysisService:
             raise IncompatibleModelError(
                 f"Model '{contract.model_id}' was trained on differently defined patches: " + "; ".join(problems)
             )
-        spec, weights_sha = self._encoder(contract.encoder["encoder_id"])
-        if weights_sha != contract.encoder.get("encoder_weights_sha256"):
-            raise IncompatibleModelError("Installed encoder weights differ from the weights the model was trained with.")
-        if spec.preprocessing.fingerprint() != contract.encoder.get("preprocessing_fingerprint"):
-            raise IncompatibleModelError("Encoder preprocessing differs from the preprocessing the model was trained with.")
 
-        feature_id = self._identity(manifest, spec, weights_sha).feature_id()
-        inference_id = compute_inference_id(feature_id, contract.model_id, contract.weights_sha256 or "")
-        base = dict(inference_id=inference_id, slide_id=slide_id, model_id=contract.model_id, feature_id=feature_id)
+        # D-23: the bag is every part of ``contract.encoders`` in contract order (a 1.0 contract is one part).
+        # Each part is checked like the single-encoder case and gets its own feature id; the inference id is
+        # computed from the composite key exactly as the pipeline does, so one id names one result.
+        parts = list(contract.encoders or [])
+        multi = len(parts) >= 2
+        feature_ids: list[str] = []
+        for k, part in enumerate(parts):
+            prefix = f"part {k} ({part.get('role')}): " if multi else ""
+            try:
+                spec, weights_sha = self._encoder(part["encoder_id"])
+            except EncoderUnavailableError as exc:
+                if not multi:
+                    raise
+                raise EncoderUnavailableError(prefix + str(exc)) from exc
+            if weights_sha != part.get("encoder_weights_sha256"):
+                raise IncompatibleModelError(
+                    prefix + "Installed encoder weights differ from the weights the model was trained with."
+                )
+            if spec.preprocessing.fingerprint() != part.get("preprocessing_fingerprint"):
+                raise IncompatibleModelError(
+                    prefix + "Encoder preprocessing differs from the preprocessing the model was trained with."
+                )
+            feature_ids.append(self._identity(manifest, spec, weights_sha).feature_id())
+        try:
+            bag_key = bag_feature_key(feature_ids)
+        except ValueError as exc:
+            raise IncompatibleModelError(f"Model '{contract.model_id}' has an invalid encoder list: {exc}") from exc
+        inference_id = compute_inference_id(bag_key, contract.model_id, contract.weights_sha256 or "")
+        base = dict(
+            inference_id=inference_id, slide_id=slide_id, model_id=contract.model_id,
+            feature_id=feature_ids[0], feature_ids=feature_ids,
+        )
 
         existing = load_inference_result(self.processed_dir, slide_id, inference_id)
         if existing is not None:
-            return InferenceStatusResponse(**base, status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(existing)))
+            return InferenceStatusResponse(
+                **{**base, "feature_ids": _result_feature_ids(existing) or feature_ids},
+                status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(existing)),
+            )
 
         job, _ = self.jobs.submit(JOB_INFERENCE, slide_id, inference_id, {
             "slide_id": slide_id,
@@ -307,7 +400,8 @@ class AnalysisService:
             "processed_dir": str(self.processed_dir),
             "extraction": self._extraction_settings(req),
             "allow_synthetic_models": self.settings.allow_synthetic_models,
-            "feature_id": feature_id,
+            "feature_id": feature_ids[0],
+            "feature_ids": feature_ids,
         })
         return InferenceStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
 
@@ -321,15 +415,18 @@ class AnalysisService:
             if result is not None:
                 return InferenceStatusResponse(
                     inference_id=inference_id, slide_id=sid, model_id=result["model_id"],
-                    feature_id=result["feature_cache_id"], status=ProcessingStatus.COMPLETED,
-                    result=InferenceResult(**_result_fields(result)),
+                    feature_id=result["feature_cache_id"], feature_ids=_result_feature_ids(result),
+                    status=ProcessingStatus.COMPLETED, result=InferenceResult(**_result_fields(result)),
                     job=_job_info(job) if job is not None else None,
                 )
         if job is None:
             raise InferenceNotFoundError(f"Inference '{inference_id}' not found.")
+        feature_id = job.spec.get("feature_id", "")
+        listed = job.spec.get("feature_ids")
+        pending_ids = [str(f) for f in listed] if isinstance(listed, list) and listed else ([feature_id] if feature_id else [])
         return InferenceStatusResponse(
             inference_id=inference_id, slide_id=job.slide_id, model_id=job.spec["model_id"],
-            feature_id=job.spec.get("feature_id", ""), status=ProcessingStatus(job.status), job=_job_info(job),
+            feature_id=feature_id, feature_ids=pending_ids, status=ProcessingStatus(job.status), job=_job_info(job),
         )
 
     def _slide_dirs(self) -> list[str]:
@@ -369,6 +466,25 @@ def _job_info(job: JobRecord) -> JobInfo:
     return JobInfo(**job.public_dict())
 
 
+def _job_encoder_id(spec: dict[str, Any], feature_id: str) -> str:
+    """Encoder id of ``feature_id`` inside a feature job spec (D-32): the aligned list index, else the legacy key."""
+    encoder_ids, feature_ids = spec.get("encoder_ids"), spec.get("feature_ids")
+    if isinstance(encoder_ids, list) and isinstance(feature_ids, list) and feature_id in feature_ids:
+        index = feature_ids.index(feature_id)
+        if index < len(encoder_ids):
+            return encoder_ids[index]
+    return spec["encoder_id"]
+
+
+def _result_feature_ids(result: dict[str, Any]) -> list[str]:
+    """Feature ids of a stored result in contract order: the 1.1 list, else the 1.0 single id (D-23)."""
+    listed = result.get("feature_cache_ids")
+    if isinstance(listed, list) and listed:
+        return [str(f) for f in listed]
+    single = result.get("feature_cache_id")
+    return [single] if single else []
+
+
 def _feature_info(meta: dict[str, Any]) -> FeatureCacheInfo:
     ident = meta["identity"]
     return FeatureCacheInfo(
@@ -384,5 +500,64 @@ def _feature_info(meta: dict[str, Any]) -> FeatureCacheInfo:
     )
 
 
+def _mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _newest_deployed_claim(entries: list[Any], cards: dict[str, dict[str, Any]]) -> str | None:
+    """The one model id allowed to read ``deployed`` (D-23): among available models whose validated card claims
+    ``deployment.status == "deployed"``, the newest ``created_at`` (ties: the greater model id, so the answer is
+    stable). ``None`` when no valid card claims it."""
+    claims = [
+        ((e.summary or {}).get("created_at") or "", e.model_id)
+        for e in entries
+        if e.status == "available" and cards.get(e.model_id, {}).get("deployed")
+    ]
+    return max(claims)[1] if claims else None
+
+
+def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
+    """ModelInfo card fields from a validated model card (``None`` card -> no fields)."""
+    if card is None:
+        return {}
+
+    def section(name: str) -> dict[str, Any]:
+        value = card.get(name)
+        return value if isinstance(value, dict) else {}
+
+    cv = section("cv_estimate")
+    scope = section("task").get("scope_statement")
+    return {
+        "variant": section("model").get("variant"),
+        "honesty_level": card.get("honesty_level"),
+        "held_out_test_status": section("held_out_test").get("status"),
+        "cv_estimate": {k: cv.get(k) for k in ("metric", "mean", "ci95", "label")} if cv else None,
+        "calibration_method": section("calibration").get("method"),
+        "scope_statement": scope.get("en") if isinstance(scope, dict) else None,
+        # A claim only: list_models lets a single model keep it. Read from the validated card, never free text.
+        "deployed": section("deployment").get("status") == model_card.DEPLOYMENT_DEPLOYED,
+        "refit_note": model_card.card_refit_note(card),
+        "calibration_note": model_card.card_calibration_note(card),
+    }
+
+
+def _display_percents(probs: Any) -> dict[str, str] | None:
+    """D-37 display strings for a class -> probability map; ``None`` when the map is not a mapping or any
+    value is missing, non-finite, out of [0, 1] or not a real number (the panel then shows n/a, never a guess)."""
+    if not isinstance(probs, dict):
+        return None
+    try:
+        return {str(name): format_confidence_percent(value, "en") for name, value in probs.items()}
+    except (ValueError, TypeError):
+        return None
+
+
 def _result_fields(result: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in result.items() if k in InferenceResult.model_fields}
+    fields = {k: v for k, v in result.items() if k in InferenceResult.model_fields}
+    # Always derived from the stored numbers (stored and fresh results alike): any stored display text is ignored.
+    fields["class_probabilities_display"] = _display_percents(fields.get("class_probabilities"))
+    fields["calibrated_class_probabilities_display"] = _display_percents(fields.get("calibrated_class_probabilities"))
+    return fields

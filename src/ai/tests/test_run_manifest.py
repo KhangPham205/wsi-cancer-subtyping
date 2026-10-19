@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from wsi_ai.evaluation.protocol import protocol_file_sha256
+from wsi_ai.evaluation.protocol import load_protocol, protocol_file_sha256
 from wsi_ai.evaluation.run_manifest import (
     HONESTY_LEVELS,
     RUN_MANIFEST_SCHEMA,
@@ -23,7 +23,13 @@ from wsi_ai.evaluation.run_manifest import (
     update_run_manifest,
     write_run_manifest,
 )
-from wsi_ai.runtime.paths import PathLeakError, RunDirError, experiments_runs_dir, repo_root
+from wsi_ai.runtime.paths import (
+    PathLeakError,
+    RunDirError,
+    eval_protocol_path,
+    experiments_runs_dir,
+    repo_root,
+)
 
 CORE_KEYS = {
     "schema", "run_id", "kind", "status", "created_at", "finished_at", "honesty_level",
@@ -50,7 +56,9 @@ def test_required_fields_and_protocol_sha() -> None:
     assert payload["schema"] == RUN_MANIFEST_SCHEMA
     assert payload["eval_protocol"]["sha256"] == protocol_file_sha256()
     assert payload["eval_protocol"]["path"] == "experiments/configs/eval_protocol.yaml"
-    assert payload["eval_protocol"]["status"] == "template"
+    # the live protocol is frozen in place by 07-02: compare with what the file says, not a literal
+    live_status = load_protocol(eval_protocol_path(), require_frozen=False)["status"]
+    assert payload["eval_protocol"]["status"] == live_status
     assert payload["models"] == [] and payload["encoders"] == [] and payload["deviations"] == []
     assert payload["seeds"] is None
     assert payload["test_access_count"] == 0
@@ -152,6 +160,67 @@ def test_argv_flag_equals_absolute_path_reduced(monkeypatch: pytest.MonkeyPatch)
     payload = json.loads(_write("r_argv_eq").read_text())
     assert payload["command"]["argv"] == ["--config=experiments/configs/train_abmil.yaml", "--out=x"]
     assert "alice" not in json.dumps(payload)
+
+
+def test_scrub_arg_forms(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_scrub_arg`` is total: every absolute-path shape is reduced, nothing raises (WR-01)."""
+    from wsi_ai.evaluation.run_manifest import _scrub_arg
+
+    monkeypatch.setenv("HOME", "/home/zed")
+    cfg = repo_root() / "experiments" / "configs" / "train_abmil.yaml"
+
+    short = _scrub_arg("-o/home/carol/x")
+    assert short == "-ox" and "/home" not in short and "carol" not in short
+
+    roots = _scrub_arg("--roots=data:/home/dave/y")
+    assert roots == "--roots=data:y" and "dave" not in roots and "/home" not in roots
+
+    both = _scrub_arg("--x=/tmp/a,/home/bob/b")
+    assert both == "--x=a,b" and "/tmp" not in both and "bob" not in both
+
+    home = _scrub_arg("~/cfg.yaml")
+    assert home == "cfg.yaml" and "~" not in home and "/home" not in home and "zed" not in home
+    assert _scrub_arg("~") == "<path>"  # the home directory's own name is the user name
+    assert _scrub_arg("~nosuchuser_wsi/x") == "<path>"  # unexpandable ~user form is redacted
+
+    assert _scrub_arg(str(cfg)) == "experiments/configs/train_abmil.yaml"
+    assert _scrub_arg(f"--config={cfg}") == "--config=experiments/configs/train_abmil.yaml"
+
+    assert _scrub_arg(r"C:\Users\eve\run.yaml") == "run.yaml"
+    assert _scrub_arg(r"\\srv\share\f.csv") == "f.csv"
+    assert "/home" not in _scrub_arg("file:///home/frank/x.csv")
+    assert "frank" not in _scrub_arg("file:///home/frank/x.csv")
+
+    for unchanged in ("LUAD/LUSC", "0.5", "--device=cuda:0", "--lr", "", "http://127.0.0.1:11434/api"):
+        assert _scrub_arg(unchanged) == unchanged
+
+    for hostile in ("/", "//", "=/", ",/", ":/", "/a\x00b", "~\x00", "-o", "-o/", "--=/x,"):
+        assert isinstance(_scrub_arg(hostile), str)  # never raises
+
+
+def test_manifest_with_hostile_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsi_ai.runtime.paths import assert_no_absolute_paths
+
+    monkeypatch.setenv("HOME", "/home/zed")
+    argv = [
+        "train",
+        "-o/home/carol/x",
+        "--roots=data:/home/dave/y",
+        "--x=/tmp/a,/home/bob/b",
+        "~/cfg.yaml",
+        "~",
+        "LUAD/LUSC",
+        "0.5",
+        "--device=cuda:0",
+        "/a\x00b",
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    path = _write("r_hostile")
+    text = path.read_text(encoding="utf-8")
+    assert_no_absolute_paths(json.loads(text), where="t")
+    for leaked in ("/home", "carol", "dave", "bob", "zed", "~"):
+        assert leaked not in text, leaked
+    assert json.loads(text)["command"]["argv"][5:8] == ["LUAD/LUSC", "0.5", "--device=cuda:0"]
 
 
 def test_update_refuses_core_provenance_keys() -> None:

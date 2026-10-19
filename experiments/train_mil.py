@@ -4,6 +4,11 @@ Thin CLI over :func:`wsi_ai.training.runner.run_training` (TRN-01).
 
 Protocol
 --------
+0. Held-out access is denied by default (D-03(d)): a dataset with any ``split == test`` row, or a task
+   YAML that declares ``dataset.cohort_id`` / ``dataset.test_split``, exits 4 and points to
+   ``experiments/run_cv.py`` before any run directory is created, unless the config says
+   ``test_policy: evaluate`` AND ``--new-test-access --reason TEXT`` are given (``test_policy: locked``
+   always refuses; the key defaults to locked behaviour for such datasets).
 1. Load and validate the task config and labeled dataset manifest.
 2. Patient-grouped (leakage-free) train/val/test split — or the dataset's
    predefined split — persisted as ``split.json``.
@@ -11,7 +16,10 @@ Protocol
    definition must match; see ``features`` in the config).
 4. Train on ``train``; select the checkpoint and early-stop on ``val`` only.
 5. Held-out test gate (D-43): the content-keyed ``TestLock`` decides whether
-   the test set may be evaluated; it is evaluated at most once per checkpoint.
+   the test set may be evaluated; it is evaluated at most once per checkpoint. A failure after a
+   granted access still writes ``report.json`` and ``run_manifest.json`` (status
+   ``granted_evaluation_failed``) and exits 3 (6 for missing test features); a busy or unreadable
+   lock file exits 3.
 6. Write ``report.json`` (``train-report/1.1``), ``run_manifest.json`` and the
    checkpoint contract.
 
@@ -59,6 +67,7 @@ from wsi_ai.models.checkpoint import (
     software_versions,
 )
 from wsi_ai.models.factory import supported_architectures
+from wsi_ai.runtime.filelock import LockBusyError
 from wsi_ai.runtime.gpu_session import (
     GPU_BUSY_EXIT_CODE,
     GpuBusyError,
@@ -81,6 +90,7 @@ from wsi_ai.training.runner import (
     FeatureIdentityError,
     MissingFeaturesError,
     TrainingContext,
+    TrainingDivergedError,
     evaluate_ids,
     load_training_defaults,
     merge_training_config,
@@ -89,13 +99,17 @@ from wsi_ai.training.runner import (
 from wsi_ai.training.trainer import TrainingConfig, TrainingConfigError
 
 REPORT_SCHEMA = "train-report/1.1"
-# Shared exit-code table (07 D-05): 0 ok, 2 config, 3 integrity, 4 test access refused,
-# 5 gpu_busy, 6 missing features. Neither 5 nor 6 ever falls back to training on the CPU.
+# Shared exit-code table (07 D-05): 0 ok, 1 training diverged, 2 config, 3 integrity, 4 test access
+# refused, 5 gpu_busy, 6 missing features. Neither 5 nor 6 ever falls back to training on the CPU.
 EXIT_OK = 0
+# >= 1 batch item failed (prepare: slide; training CLIs: diverged run); stderr carries the reason
+# (07-16 decision on 05-REVIEW WR-02).
+EXIT_ITEMS_FAILED = 1
 EXIT_CONFIG = 2
 EXIT_INTEGRITY = 3
 EXIT_TEST_REFUSED = 4
 EXIT_MISSING_FEATURES = 6
+TEST_POLICIES = ("locked", "evaluate")
 DEFAULT_LEASE_WAIT_S = 1800.0
 DEFAULT_MIN_FREE_VRAM_GIB = 1.0
 _LEASE_MODES = {"auto": "auto", "true": "on", "on": "on", "false": "off", "off": "off"}
@@ -271,6 +285,11 @@ def _test_gate(
             reason=reason,
             confirm_first_access=confirm_first_access,
         )
+    except (LockBusyError, json.JSONDecodeError):
+        raise CliError(
+            EXIT_INTEGRITY, "the held-out test lock is busy or unreadable",
+            {"error": "test_lock_unavailable", "message": "the held-out test lock is busy or unreadable"},
+        ) from None
     except TestAccessRefused as exc:
         status = "locked_not_evaluated" if exc.reason_code == "first_access_requires_confirmation" else "refused"
         access = {
@@ -295,6 +314,31 @@ def _test_gate(
     return "granted", access, grant, None
 
 
+def _check_held_out_denied(
+    test_policy: str | None, task: Any, dataset: Any, args: argparse.Namespace
+) -> None:
+    """D-03(d): deny held-out access for cohort-style datasets unless explicitly released.
+
+    Triggers on any ``split == test`` row or a task YAML declaring ``dataset.cohort_id`` /
+    ``dataset.test_split``. Passes only with ``test_policy: evaluate`` AND ``--new-test-access`` AND a
+    non-empty ``--reason`` (the Phase 5 lock still decides afterwards). Runs before any run directory
+    exists and before any bag is resolved.
+    """
+    block = task.extra.get("dataset")
+    declared = isinstance(block, dict) and ("cohort_id" in block or "test_split" in block)
+    if not declared and not any(sample.split == "test" for sample in dataset.samples):
+        return
+    if test_policy == "evaluate" and args.new_test_access and (args.reason or "").strip():
+        return
+    message = (
+        "This dataset has a locked held-out test set; train cohort models with experiments/run_cv.py (D-03)."
+    )
+    raise CliError(
+        EXIT_TEST_REFUSED, message,
+        {"error": "test_access_refused", "reason": "cohort_test_locked", "message": message},
+    )
+
+
 def _run(args: argparse.Namespace) -> int:
     cfg_path = args.config.resolve()
     base = cfg_path.parent
@@ -306,6 +350,9 @@ def _run(args: argparse.Namespace) -> int:
         raise CliError(EXIT_CONFIG, f"provenance must be '{PROVENANCE_TRAINED}' or '{PROVENANCE_SYNTHETIC}'.")
     if args.new_test_access and not (args.reason or "").strip():
         raise CliError(EXIT_CONFIG, "--new-test-access requires --reason TEXT.")
+    test_policy = cfg.get("test_policy")
+    if test_policy is not None and test_policy not in TEST_POLICIES:
+        raise CliError(EXIT_CONFIG, f"test_policy must be one of {list(TEST_POLICIES)}.")
 
     # ---- validate training, architecture, features + lease before any CUDA call (R-26) ---
     training_config, model_overrides = _training_settings(cfg, base)
@@ -334,6 +381,7 @@ def _run(args: argparse.Namespace) -> int:
     dataset = load_labeled_dataset(task.dataset_manifest, task, data_dir=data_dir)
     for w in dataset.warnings:
         print(f"WARNING: {w}")
+    _check_held_out_denied(test_policy, task, dataset, args)  # D-03(d): before any run dir or bag
 
     # ---- run directory ---------------------------------------------------------
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -384,6 +432,7 @@ def _run(args: argparse.Namespace) -> int:
     test_metrics: dict[str, Any] | None = None
     test_preds: list[dict[str, Any]] = []
     refusal: TestAccessRefused | None = None
+    eval_failure: Exception | None = None  # held-out evaluation failed AFTER the lock granted an access
     try:
         _preflight_features(ctx, {"train": split.train, "val": split.val, "test": split.test})
         with gpu_session(
@@ -416,8 +465,14 @@ def _run(args: argparse.Namespace) -> int:
                     confirm_first_access=args.confirm_test_access,
                 )
                 if grant is not None:
-                    test_metrics, test_preds = evaluate_ids(ctx, output.model, split.test, device=device)
-                    write_test_access_record(run_dir, grant)
+                    try:
+                        test_metrics, test_preds = evaluate_ids(ctx, output.model, split.test, device=device)
+                        write_test_access_record(run_dir, grant)
+                    except Exception as exc:  # noqa: BLE001 - the access is burned: keep report + manifest (WR-03)
+                        test_metrics, test_preds = None, []
+                        status = "granted_evaluation_failed"
+                        access = {**access, "status": status, "eval_error": type(exc).__name__}
+                        eval_failure = exc
             else:
                 status, access = "no_test_set", {
                     "status": "no_test_set", "count": 0, "access_index": None, "is_new": False,
@@ -441,6 +496,11 @@ def _run(args: argparse.Namespace) -> int:
         ) from None
     except GpuLeaseConfigError as exc:
         raise CliError(EXIT_CONFIG, str(exc)) from None
+    except TrainingDivergedError as exc:  # a RuntimeError: must never reach the config handler below
+        raise CliError(
+            EXIT_ITEMS_FAILED, str(exc),
+            {"error": "training_diverged", "stage": exc.stage, "message": str(exc)},
+        ) from None
     except ValueError as exc:  # e.g. empty train/val partitions after feature selection
         raise CliError(EXIT_CONFIG, str(exc)) from None
     if status == "locked_not_evaluated":
@@ -512,6 +572,21 @@ def _run(args: argparse.Namespace) -> int:
         "test_access": report["test_access"],
         "resolved_paths": resolved_paths_summary(run_dir=run_dir, gpu_lock=gpu_lock_path()),
     }, indent=2))
+    if eval_failure is not None:
+        if isinstance(eval_failure, MissingFeaturesError):
+            raise CliError(
+                EXIT_MISSING_FEATURES, str(eval_failure),
+                {"error": "missing_features", "n_missing": eval_failure.n_missing, "message": str(eval_failure)},
+            )
+        reason = type(eval_failure).__name__
+        message = (
+            f"Held-out test evaluation failed after the access was granted ({reason}); "
+            "report.json and run_manifest.json record the access."
+        )
+        raise CliError(
+            EXIT_INTEGRITY, message,
+            {"error": "test_evaluation_failed", "reason": reason, "message": message},
+        )
     if refusal is not None and status == "refused":
         print(json.dumps({"error": "test_access_refused", "reason": access["reason_code"],
                           "message": str(refusal)}), file=sys.stderr)

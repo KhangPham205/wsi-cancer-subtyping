@@ -102,7 +102,10 @@ def test_prepare_features_summary_has_gpu_session_and_paths(tmp_path):
     assert proc.returncode == 0, proc.stderr[-2000:]
     report = json.loads((tmp_path / "prep.json").read_text())
     assert report["gpu_session"]["required"] is False
-    assert "gpu_lock" in report["resolved_paths"]
+    # D-05 / R-25: the written report is path-free (repo-relative ``paths``); only the stdout summary is absolute
+    assert "resolved_paths" not in report and "lock" in report["paths"]
+    summary = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert "gpu_lock" in summary["resolved_paths"]
 
 
 # ------------------------------------------------------------------ benchmark CLI

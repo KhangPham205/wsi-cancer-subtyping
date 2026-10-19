@@ -1219,6 +1219,732 @@ gains a live refresh.
 
 ---
 
+## ADR-36: Site-preserved 5×3 CV runner: frozen `cv_split_v1.json` (repeat 0 from the CSV fold column, repeats 1–2 generated), frozen inner splits, per-slide pinned extraction, locked test policy, V0 lr pilot recorded as protocol amendment v2
+
+**Status:** Accepted (Phase 7 planning; numbers and results recorded in 07-23; implements BAS-02 and BAS-03; ADR-25 stays reserved for Phase 14)
+
+**Context:** Phase 5 shipped the pieces of a leakage-safe evaluation (`make_cv_split`, the content-keyed test
+lock, the run manifest, the pre-registration template, ADR-33) but no runner. Phase 7 has to train the V0 baseline on
+the real TCGA-NSCLC cohort (150 slides: 120 development slides and 30 slides of five held-out institutions) and
+report an estimate that a reader can trust. Nothing in this ADR says how well V0 classifies: the cross-validation
+figure is a **model-selection estimate on the development set**, never a test result, and the model is an
+engineering baseline (ImageNet features), not a diagnostic tool.
+
+**Decision:**
+
+- **One frozen split.** `freeze_cv_split.py` makes exactly one `make_cv_split(full_dataset, SITE_CV_5X3)` call
+  (through `wsi_ai.tasks.cv_freeze`) and writes `data/splits/<task_id>/cv_split_v1.json` once with
+  `write_cv_split`: 15 outer folds (5 site-grouped folds × 3 repeats; repeat 0 comes from the CSV `fold` column of the
+  cohort, repeats 1 and 2 are generated with seeds 1338 and 1339), the inner patient-grouped early-stopping split of
+  every fold, one refit split, the held-out test set and one pinned extraction per slide. It refuses to overwrite
+  (exit 3), `--verify` rebuilds and compares the bytes, and every rule (site-disjoint folds, patient-disjointness,
+  no test slide in a fold, class balance, fold sizes) is re-asserted on the loaded file with counts only in the
+  messages. The split file's sha is pinned in the committed V0 config as provenance. No run directory holds a copy of
+  the split; `run_cv.py`, `refit_model.py` and Phase 9 only read it.
+- **Per-slide pinned extraction.** The batch `prepare_features.py` run writes `cohort_extractions_v1.json` (one
+  `extraction_id` and `feature_id` per slide, canonical bytes with a sha256 sidecar, written only when every slide is
+  ok). The split carries these pins, and every unit resolves its bags through them, so a newer or different cache of
+  the same slide is never used (tested with a decoy cache). A cache that is missing or does not match its pin is
+  exit 6, not a silent recomputation.
+- **Locked test policy.** `test_policy: locked` in the V0 config. `run_cv_unit` and `run_refit` refuse any test slide
+  id in the training, inner or outer sets before anything trains (exit 4, reason `test_id_in_training_sets`), the
+  held-out lock is only read (its count must be 0, R-41: keyed by `test_set_sha256`, the hash of the test slide ids,
+  never by the split file's sha), `train_mil.py` refuses cohort datasets with a test split unless the config says
+  `test_policy: evaluate` and the caller passes `--new-test-access` with a reason (D-03(d); every granted access is
+  recorded even when its evaluation then fails), and every run directory is scanned at the end for test ids, barcodes and GDC ids (exit 4).
+  **No predictions on test-institution slides happen before Phase 16**; a real-data check of the app uses the first
+  development slide.
+- **One unit is one `run_training` call.** `run_cv_unit` trains on the fold's training slides, early-stops on its inner
+  split and only predicts the outer validation slides (out-of-fold rows keyed by `patient_key`, never by patient id);
+  `run_refit` does the same once on the refit split. Units hold no lease: `run_cv.py` and `refit_model.py` take one
+  `gpu_session` per invocation (ADR-34), so a busy GPU is exit 5, never a CPU fallback.
+- **Pre-registration in place.** The protocol is frozen as v1 by `protocol.write_frozen_v1` in the committed file
+  `experiments/configs/eval_protocol.yaml` (task id, cohort id, label sha, training-defaults sha, `repeat_index_base: 0`;
+  the template's `cv` block is never touched), approved by the user and committed before the split is frozen. It
+  is frozen **in place** because `write_run_manifest` always hashes `eval_protocol_path()`; a second protocol file would
+  make every manifest record the wrong sha. The template survives as the byte-copy fixture
+  `src/ai/tests/fixtures/eval_protocol_template.yaml`, so the Phase 5 template tests no longer read the live file and
+  stay green after the freeze (C-02). The choice of location is reversible; the frozen content is not.
+- **The V0 learning rate is a pilot, recorded as amendment v2.** Pilot G trains V0 for every learning rate of the
+  pre-registered grid {1e-4, 5e-4} on every fold of repeat 0 in one GPU session (10 fits). The rate is chosen only by
+  `protocol.select_learning_rate`: the higher mean fold ROC-AUC wins, a difference of at most 0.005 goes to the lower
+  rate. `run_cv.py --record-pilot-g` writes it as the one permitted amendment: `protocol_version` 2 with
+  `shared_hparams.learning_rate` set and a single amendment record (pilot run id, the shas of the split, the held-out set
+  and the v1 bytes), plus a derived shared-hparams file that later phases (the Phase 9 ablation) read. `check_amendment(<v1 copy of the pilot
+  run>, v2)` must return no problem, the user commits both files together, and a real CV run refuses to start unless
+  they are tracked and git-clean. Any other change needs `protocol_version` 3 and a DECISIONS entry.
+- **Divergence is exit 1.** Non-finite probabilities raise `TrainingDivergedError` at the training seam. `run_cv.py`
+  records the failed unit (`failure.json`), runs the remaining units, writes the manifest and exits 1;
+  `--resume` skips finished units and retries failed ones. `refit_model.py` and `train_mil.py` exit 1 with a stderr JSON
+  `training_diverged` (and the stage); `run_cv.py` prints the failed units. Exit 1 is therefore "at least one batch item failed" for the prepare slide and the
+  training unit alike, inside the one exit-code table 0 to 8 shared by Phases 5 to 9 and 16 (`docs/DEV_GUIDE.md`, XR-12).
+
+**Consequences:**
+
+- The estimate carries the corrected repeated-CV t interval (Nadeau-Bengio, J = 15 with the test/train ratio of the
+  split) from the Phase 5 statistics, plus pooled out-of-fold values with a patient-cluster bootstrap, a pooled
+  temperature (ADR-37), site and scanner probes and confounder-only baselines. `REPORT.md` is rendered from JSON only and
+  labelled "model-selection estimate (site-preserved 5x3 CV on the development set)"; a synthetic run carries a
+  synthetic banner and never that phrase.
+- The learning rate was chosen on repeat 0 of the same development folds, so V0's CV score is slightly optimistic.
+  `REPORT.md` and the model card say so, and `cv/reproducibility.json` compares repeat 0 of the CV run with the pilot's
+  chosen-rate arm (flag at a difference above 0.02; a flag, not a gate).
+- Protocol, split and extraction pins are committed or git-ignored as listed in `docs/ARCHITECTURE.md`; a redraw of
+  the cohort invalidates all of them.
+- The registered refit of V0 is the V0 member of the Phase 16 frozen test set (R-29), so Phase 9 never refits V0 and
+  Phase 16 evaluates exactly the registered checkpoint.
+
+**Revisit if:** another fold geometry or grouping is needed (add a named constant, never an in-place edit), the
+protocol needs more than the one amendment (that is protocol v3), the cohort is redrawn or grows, a different encoder
+changes the feature definition (Phase 8 pins its own extractions), or the held-out evaluation of Phase 16 shows that the
+site-preserved folds were optimistic.
+
+---
+
+## ADR-37: Pooled-OOF temperature scaling in checkpoint 1.1; calibrated probabilities as optional `result.json` fields read through `model_confidence()`, without a pipeline-version bump; `model-card/1.0` at registration bound to the weights sha
+
+**Status:** Accepted (Phase 7 planning; numbers and results recorded in 07-23; implements BAS-04)
+
+**Context:** Raw softmax outputs of a small MIL model are over-confident, and the app, the report and the later
+assistant all show a "model confidence". Three things must hold at once: the number is calibrated on data the model did
+not train on, no consumer re-derives whether a result is calibrated, and a model shown to a user carries a card that
+cannot describe another checkpoint. The checkpoint contract 1.1 (ADR-32) already has an optional calibration block and
+the result file already has a stable identity, so the change has to fit inside both.
+
+**Decision:**
+
+- **Pooled-OOF temperature scaling.** One temperature T is fitted by the Phase 5 `fit_temperature` on the pooled
+  out-of-fold logits of all 15 units of the CV run (three repeats of the same 120 development slides, so the pool is a
+  single estimate and not a test set). `fit_and_crossfit_temperature` also reports the per-repeat T, cross-fitted
+  after-metrics (fold k of repeat r is scaled by a T fitted on the other folds of repeat r only) and in-sample after-metrics
+  labelled "in-sample for T", and flags a fit at the bound. The Brier convention (two-class score halved) is stated in
+  the note.
+- **One checkpoint, written once.** `run_training(..., calibration=<mapping>)` passes the block into the single
+  `CheckpointContract` that `save_checkpoint` writes, so `validate()` can refuse a `fitted_on` naming a test set before
+  any file exists and there is never an orphan uncalibrated checkpoint (C-04). `refit_model.py` supplies the CV
+  temperature with `fitted_on: pooled_oof_logits`, `n_predictions`, the CV run id and an `after_crossfit` block. The
+  temperature comes from fold models and is applied to the refit model: that approximation is stated in
+  `calibration.note` and in the card's limitations, not hidden.
+- **Optional result fields, no version bump.** For a checkpoint with a temperature, `run_slide_inference` adds
+  `calibration` (`{method, temperature, source}`) and `calibrated_class_probabilities` (`softmax(logits / T)`, keyed like
+  `class_probabilities`) to `result.json`; both are `null` otherwise. Raw probabilities, the argmax,
+  `compute_inference_id` and `INFERENCE_PIPELINE_VERSION` ("1.0.0") do not change, because the fields are optional,
+  every stored result stays valid and a legacy result reads as raw. No key, field or API JSON is named `calibrated`
+  (R-30): the flag would be a second source of truth.
+- **One rule decides calibrated-ness.** `wsi_ai.inference.results.model_confidence(result)` returns
+  `(value, is_calibrated)`: the calibrated value of the predicted class when `calibrated_class_probabilities` is
+  non-null, else the raw one. The frontend mirrors it in `modelConfidence`; no component inspects the calibration fields.
+- **One display rule.** `format_confidence_percent(value, lang)` (stdlib only, in the torch-free `results.py`) rounds
+  the exact binary value half up at one decimal (`Decimal(value) * 100`), always shows one decimal, uses a comma for
+  Vietnamese and renders negative zero as `0.0%`. Plain ICU or `Decimal(str(value))` rounding would show 67.9 % for
+  0.6785 and 87.6 % for 0.8755 where the exact value gives 67.8 % and 87.5 %. The test rows are the shared case file
+  `src/ai/tests/fixtures/confidence_format_cases.json`; Phases 10, 13, 15 and 17 consume the same file. Phase 7 adds no
+  TypeScript formatter.
+- **`model-card/1.0` at registration, bound to the weights sha.** `register_model.py --cv-run --refit-run` builds the
+  card from the CV summary, the temperature and bias files, both run manifests and `public_dataset_summary(task)` (so the
+  acknowledgement and citation are the constants, never retyped), validates it and writes `model_card.json` next to the
+  unchanged `checkpoint.json` before the registry rename. Validation: the privacy scan with internal ids forbidden
+  (URLs only in acknowledgement, attribution and citation), a trained card needs `cv_estimate`, `calibration` and
+  `training.refit` (so a fold checkpoint is refused), `model.weights_sha256` equals the checkpoint's, the held-out status
+  reads "Held-out test: not yet evaluated". `load_model_card` returns `None` for a missing, invalid, stale or foreign card
+  and ignores unknown keys, so `model-card/1.1` (Phase 9) and `1.2` (Phase 16) stay loadable. Exit 7 is an invalid card
+  or missing inputs (including a fold checkpoint), exit 8 is the shortcut review: a CV mean ROC-AUC strictly above 0.95
+  without `--shortcut-review-note`, stored in the card as `shortcut_review`. A run recorded as synthetic can only be
+  registered with `--allow-synthetic` and then carries the minimal SYNTHETIC-TESTED card.
+- **The API copies named fields only.** `GET /api/models` entries gain `variant`, `honesty_level`,
+  `held_out_test_status`, `cv_estimate`, `calibration_method` and `scope_statement` from a valid current card
+  (all `null` otherwise, behind an mtime-keyed cache so the one-second status poll does not re-read it); the raw card is
+  never served.
+- **D-34 wording reconciliation (planner finding P-2).** The AnalysisPanel heading is "Model confidence (not
+  severity)". The literal rule "the rendered panel text, minus '(not severity)', matches no `/severity|diagnos|detect/i`"
+  is unsatisfiable: the existing backend result disclaimer says "Not a clinical diagnosis", the scope statement says
+  "H&E diagnostic slides" and the real task name says "TCGA diagnostic FFPE". The frontend test therefore keeps the
+  regex and exempts exactly those limitation texts (the disclaimer, the scope statement and the "(not severity)"
+  heading), and adds a static check that every string Phase 7 itself puts into the panel (`PHASE7_UI_STRINGS`) is
+  free of those words except "(not severity)". The intent is preserved: no severity, diagnosis or detection claim in
+  anything this phase authors. The regex proves the absence of three words, not that the panel reads as a research
+  confidence display; that judgment stays with a human reviewer. Rated reversible.
+
+**Consequences:**
+
+- A result is calibrated iff its optional field is present; results made before the registered V0 stay valid and read
+  as "uncalibrated softmax". Phase 10 reuses `modelConfidence`, `PHASE7_UI_STRINGS` and the case file for the Screening
+  tab (its gate on the 07-03 code tasks is open).
+- The card says what the number is: a CV model-selection estimate, ImageNet features, a temperature carried over from
+  fold models, no external test, and that the model returns LUAD or LUSC for any slide.
+- The tested checkpoint is the registered checkpoint (R-29): a card names `(model_id, weights_sha256, contract_sha256)`,
+  and Phase 16 replaces `model_card.json` only when the weights sha equals the evaluated checkpoint's.
+- A pipeline-version bump is avoided now; it becomes necessary only if the raw probabilities, the argmax or the inference
+  identity ever change.
+
+**Revisit if:** the calibration method changes (isotonic or per-class), the transfer of T from fold models to the refit
+model proves materially off in the Phase 16 evaluation, a result field becomes required (that is a pipeline-version bump
+and a migration), or the display rule changes for a language other than English and Vietnamese.
+
+---
+
+## ADR-38: Protocol v3 refit rule — fixed E epochs (lower median of the variant's CV-unit best epochs), constant shared lr, final weights — and a chance-level guard before registration; TrainingConfig.restore_best as the recorded XR-03 exception
+
+**Status:** Accepted (user-approved at 07-31; Phase 7 gap closure GAP-1/GAP-2; implements the refit part of BAS-04; ADR-25 stays reserved for Phase 14)
+
+**Context:** The first refit of V0 under protocol v2 early-stopped on an 18-slide inner-validation split (patience 5)
+while the loss was still on its initial plateau: it stopped after epoch 7 with best epoch 2, inner-validation ROC-AUC
+0.531, inner-validation NLL 0.694 (chance level ln 2 is 0.693) and 17 of the 18 inner-validation slides predicted
+LUAD. Its training-set figures were NLL 0.688 and balanced accuracy 0.559. The refit was deterministic and its manifest
+said `completed`, so it would have been registrable as the permanent V0 member of the Phase 16 frozen test set. It was
+not registered (07-22 halted at the user's decision). The v2 CV run (15 units, 120 development slides) shows why the
+rule failed. At epoch 7 the 14 units that reached it had inner-validation loss 0.684 to 0.693 (the 15th stopped at
+epoch 6, also on the plateau); 12 of 15 units left the plateau (inner-validation loss below 0.68) between epochs 10 and 37,
+median 14; fold 0 / repeat 1 failed exactly like the refit (stopped at epoch 6, best epoch 1), so 2 of 16 trainings
+failed under the v2 rule; in 11 of 15 units the learning rate was still 1e-4 at the best epoch. The CV best epochs
+sorted are [1, 17, 23, 29, 30, 38, 39, 39, 40, 42, 46, 52, 53, 58, 73]. Everything below concerns how the refit is
+trained and when it may be registered; nothing in it says how well V0 classifies, and the cross-validation figure stays
+a model-selection estimate on the development set (ROC-AUC 0.739), never a test result.
+
+**Decision:**
+
+- **Fixed-epoch refit rule (`cv.refit`, protocol v3).** The refit trains for exactly **E** epochs, where E is the
+  **lower median** of the best epochs of the 15 CV units of the same variant's CV run
+  (`refit_rule.refit_epochs(cv_common.cv_best_epochs(run))`; for an even count the lower of the two middle values).
+  For V0, E = **39**, computed from the unit reports of CV run `20261015-2325_cv_v0_1d848a6d`. The unit that failed
+  (best epoch 1) stays in the list; it is not dropped. The learning rate is the constant shared rate of the protocol
+  (1e-4), the scheduler is `none`, early stopping is `none` and the weights kept are the **final epoch's**
+  (`weights: final_epoch`). The refit inner-validation split (fraction 0.15, seed 1337) is kept but only monitors
+  and feeds the guard (`inner_val_role: monitoring_and_guard`); it no longer selects an epoch.
+- **Chance-level guard, judged on the kept (final) weights, thresholds pre-registered.** `evaluate_refit_guard` runs
+  four checks and fails closed on any undefined metric (K = 2, ln K = 0.693147):
+  1. `train_nll_below_chance`: training-set NLL <= ln K - 0.025 (0.668147);
+  2. `train_balanced_accuracy`: training-set balanced accuracy >= 0.6;
+  3. `inner_val_auroc_defined`: the inner-validation macro ROC-AUC is defined;
+  4. `inner_val_not_at_chance`: refused iff inner-validation macro ROC-AUC <= 0.5 **and** |inner-validation NLL - ln K| <= 0.005.
+  A refused guard is a designed stop: `refit_model.py` exits **9** (`refit_uninformative`, manifest status
+  `refused_uninformative`), the checkpoint is never registrable, and `register_model.py` re-evaluates the same guard
+  and refuses a refit that was not guarded, was recorded before protocol v3, accessed the held-out set, or sits at a bound.
+- **Back-test on the real files (read-only, before this commit).** With the canonical thresholds, 14 of the 15 CV
+  units pass; fold 0 / repeat 1 is refused (`train_nll_below_chance`: NLL 0.691; `train_balanced_accuracy`: 0.500;
+  `inner_val_not_at_chance`: inner-validation ROC-AUC 0.367). Per check over the 15 units: `train_nll_below_chance`
+  14 pass / 1 fail, `train_balanced_accuracy` 14 / 1, `inner_val_auroc_defined` 15 / 0, `inner_val_not_at_chance` 14 / 1.
+  The passing units have training NLL at most 0.650 and training balanced accuracy at least 0.695; one passing unit
+  has inner-validation ROC-AUC 0.469 with NLL 0.683 (|NLL - ln 2| = 0.0105 > 0.005), which is why a ROC-AUC at or below 0.5
+  alone is not a refusal. The halted v2 refit is refused by `train_nll_below_chance` (0.688 against 0.668) and
+  `train_balanced_accuracy` (0.559 against 0.6); its inner-validation ROC-AUC of 0.531 does not trip check 4, so the
+  training-set checks are the ones that catch it.
+- **Honest note on the thresholds.** The thresholds were chosen after reading the per-unit CV metrics and the halted
+  refit's metrics. They are not blind. They are fixed here, before the v3 refit exists, and nothing may be tuned after
+  that refit or any later refit has been seen. A back-test that had not matched the planned separation would have
+  stopped the plan for a user decision instead of a threshold change.
+- **`TrainingConfig.restore_best` is the one recorded XR-03 exception.** XR-03 says the shared trainer is unchanged
+  by Phase 7. The final-weights rule needs one opt-in field, `TrainingConfig.restore_best` (default `True`, must be a
+  real bool); with `False` the trainer keeps the last epoch's weights and reports that epoch as `best_epoch`. The
+  default path, the selection rule, the early-stopping counter, the scheduler and class weighting are unchanged, the CV
+  path never sets it, and `training_defaults_sha256` does not change. The refit applies the rule through
+  `refit_training_overrides` (E epochs, patience E, scheduler none, `restore_best: False`) in one `run_training` call
+  and refuses a history whose length is not E. `training.refit` additionally records the rule keys as built (`rule`,
+  `epochs`, `epochs_from`, `median`, `weights`, `lr_scheduler`, `early_stopping`, `inner_val_role`, `epochs_source`
+  next to `train_n`, `inner_val_n`, `seed`).
+- **Pre-registration chain.** `run_cv.py --record-refit-rule` wrote protocol v3 from the committed v2 and the real CV
+  run: only `cv.refit` and one appended amendment record change (`from_version` 2, `from_sha256` = the v2 bytes, whose
+  prefix is `ce45108841ca`, `changed_keys` `[cv.refit]`, `cv_run_id`, `decision: ADR-38`). `check_protocol_chain` over
+  the v1 copy of the pilot run, the v2 copy of the CV run and v3 returns no problem, and every CLI verifies it from the
+  run copies. The v3 sha prefix is `bc8594450a82`. The shared-hparams file (it names the v2 sha) and
+  `train_paper_defaults.yaml` do not change; the v2 CV run stays the valid source of the estimate and of E.
+- **Supersedes** the locked 07-CONTEXT decisions D-28 and D-29 as follows. D-28 (refit early stopping on
+  `refit.inner_val_slide_ids` and best-epoch weights) is replaced by the fixed-E, final-weights rule; D-29 (the
+  `training.refit` key set `{train_n, inner_val_n, best_epoch, stopped_early, seed}`) is extended by the v3 rule keys,
+  with `best_epoch` the kept final epoch and `stopped_early` false. 07-23 adds the dated pointer notes in 07-CONTEXT. The
+  lr source and the split of D-28 are unchanged.
+- **Any further change needs `protocol_version` 4 and a DECISIONS entry.** That includes E, the lower-median rule, a
+  threshold, a disabled check and the weights rule.
+
+**Consequences:**
+
+- The registered refit is no longer one of the early-stopped fold models that produced the 0.739 estimate: the
+  estimate describes the training procedure (a model trained with early stopping on the CV folds), not the exact
+  checkpoint that is registered. The model card says so.
+- The temperature T = 1.205 was fitted on pooled out-of-fold logits of fold models and is applied to the refit, which
+  is an approximation; cross-fitted CV showed no gain from scaling on this development data (Brier 0.214 -> 0.218), so
+  calibrated confidence is stated as approximate.
+- A guard failure of the v3 refit is a designed stop (exit 9, nothing registered), not an invitation to retune: no
+  further rule change is possible without protocol v4, which would be a new plan and a new user approval.
+- Phase 9: every variant's refit uses the same rule with E from that variant's own CV run and passes the same guard
+  before registration (exit 9 when refused). Phase 9 never refits V0 (ADR-36).
+- Phase 16: the pinned protocol sha becomes the v3 sha, verified as the v1 -> v2 -> v3 chain, and Phase 16 evaluates
+  exactly the registered checkpoint (R-29).
+- Held-out test access stays 0; no step of this decision read it.
+
+**Revisit if:** the guard refuses the v3 refit or a Phase 9 refit (a protocol v4 plan, never an executor retry), the
+cross-validation of another variant shows a best-epoch distribution too wide for a median rule, the registered
+checkpoint's Phase 16 result differs materially from the CV estimate, or the trainer needs another opt-in (a new
+recorded exception).
+
+---
+
+## ADR-39: Dual-path frozen encoders: IN-22k matched ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction
+
+**Status:** Accepted (Phase 8; implements ENC-01 to ENC-05; ADR-25 stays reserved for Phase 14; a conditional precision
+or Nano ADR, which would have been ADR-40, was not needed)
+
+**Context:** Milestone v1.0 re-implements the two frozen ImageNet branches of the AGDPF-Net paper (a ConvNeXtV2 CNN branch
+and a Swin Transformer branch, each pooled to a vector) on WSI patches, next to the ResNet-50 baseline of V0. Phase 9 fuses
+the two 768-d per-patch embeddings, so all three encoders must be cached on one shared patch grid for the whole
+TCGA-NSCLC cohort (150 slides, 1,534,322 patches) on a 4 GiB laptop GPU, offline, without changing the identity of any
+existing ResNet-50 cache, and with the ConvNeXtV2 CC-BY-NC licence consented to explicitly. The paper names neither the
+model sizes nor the pretraining tags; that it used the Tiny size is UNVERIFIED. Nothing in this decision evaluates a
+feature: it fixes what is extracted and how, never how well it classifies.
+
+**Decision:**
+
+- **Pins and licences (D-02).** Two encoders are appended to the registry after `resnet50_trunc_imagenet`, both 768-d,
+  `library="timm"`, `encoder_version` 1.0.0, weights read from `model.safetensors`:
+  `convnextv2_tiny_in22k_imagenet` = `convnextv2_tiny.fcmae_ft_in22k_in1k` at Hugging Face revision `b1dd4623`, sha256
+  prefix `6652fd90fc9c`, 114,561,694 bytes, **CC-BY-NC-4.0**, pooling `gap_prelogits`; `swin_tiny_in22k_imagenet` =
+  `swin_tiny_patch4_window7_224.ms_in22k_ft_in1k` at revision `d80a6aa3`, sha256 prefix `ccf222293c0b`, 114,286,722 bytes,
+  **MIT**, pooling `gap` (final LayerNorm, then GAP). The full 64-hex digest is the pin (`weights_sha256_prefix` holds
+  all 64 characters), so a prefix check is an equality check. The ResNet-50 spec only gains descriptive fields.
+  Both encoders are frozen ImageNet engineering baselines, not pathology foundation models.
+- **Metadata-only specs, unchanged identities (D-05, D-07).** The new `EncoderSpec` and `PreprocessingConfig` fields are
+  appended with defaults and never hashed into a cache identity; `FeatureCacheIdentity`, `FEATURE_ALGORITHM_VERSION` and the
+  format version are unchanged. The ResNet-50 preprocessing fingerprint (`527fffca099d25b1`) and therefore every existing
+  ResNet-50 feature identity are byte-stable; the two new encoders share the fingerprint `9762f2843cec838d`
+  (resize 224, bicubic, antialias, torch backend, ImageNet mean and standard deviation). A timm or torch upgrade that breaks
+  the committed numbers-only golden embeddings requires an `encoder_version` bump, which changes the identity on purpose.
+- **Offline timm builder (D-11).** `wsi_ai.features.timm_backbones` is imported lazily by `load_encoder` only. It sets
+  `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1` before importing timm, builds the model through
+  `pretrained_cfg_overlay={"file": ...}` (a strict load of the 1000-class checkpoint, safetensors, no pickle), calls
+  `reset_classifier(0)` and returns `forward_head(forward_features(x), pre_logits=True)`, 768-d. Nothing but the weights CLI
+  touches the network, and the loader never downloads.
+- **Checksum-only verification plus a sha-bound licence record (D-14, D-15).** `weights download` and `weights accept` verify
+  the pinned checksum and size independently of the licence; a spec that needs acceptance is `available` only while
+  `<weights dir>/<encoder_id>/LICENSE_ACCEPTED.json` exists with a `weights_sha256` equal to the installed file's digest. The
+  record is git-ignored. A missing or wrong consent flag exits 2 before any network access. The consent comes from the
+  user's own message (recorded in plan 08-01: "non-commercial use only", 2026-10-17); an agent never infers it.
+- **One device-side preprocessing (D-08, D-09).** `preprocess_uint8_batch` runs on the batch's device in fp32, outside
+  autocast: uint8 to float, resize 256 to 224 (bicubic, antialias, clamp to [0, 1]), ImageNet normalisation. There is no
+  centre crop (the whole field of view is kept, at an effective 0.571 um/px), no stain normalisation and no augmentation,
+  and one Phase 2 manifest serves every encoder. The double resample (Phase 2 Lanczos, then bicubic) and the missing
+  re-quantisation to uint8 are accepted. ResNet-50 keeps its native 256 px input.
+- **Precision rule and outcome (D-18).** Default `auto` is fp16 autocast on CUDA; an encoder falls back to bf16 and then
+  fp32 only if its minimum per-patch fp16-versus-fp32 cosine on at least 256 real patches is below 0.999. Measured outcome
+  (REAL-VERIFIED, `docs/phase8-report.md`, "Precision decision"): the minimum cosine is 0.999905 or higher for all three
+  encoders on CMU-1 and TCGA rows, so `auto_precision` stays `None` (fp16) for both new encoders and no precision ADR
+  was needed. The Phase 4 spike had measured bf16 at 0.9953 (ConvNeXtV2-T) and 0.9983 (Swin-T), both below the gate.
+  Precision stays runtime-only (ADR-19) and is recorded per encoder in the cache runtime block.
+- **Read-once multi-encoder extraction with finalize-then-publish (D-21, D-22).** `extract_features_multi` reads each
+  uint8 batch once, moves it to the device once, preprocesses once per distinct fingerprint and runs every missing encoder
+  on it, with per-encoder statistics and the per-encoder out-of-memory split. `FeatureCacheWriter.commit` is split into
+  `finalize` (all rows written, file closed, manifest written into the temporary directory) and `publish` (atomic
+  directory publish, lock release, re-verification). Every writer is finalized before any is published, and an error
+  anywhere aborts all of them. A process that dies between two publishes leaves complete, independently valid caches that a
+  rerun cache-hits. Progress is in patch units (`loading_encoder` once, then `feature_extraction`).
+- **Composite job dedup.** One API job covers the encoders that are still missing; the job is stored under the
+  `+`-joined key of its missing parts, and an encoder whose cache already exists is returned in the submit response but
+  is not recomputed. The legacy single `encoder_id` request keeps working unchanged.
+- **Committed role-labelled benchmarks with git-ignored id sidecars (D-41).** `experiments/benchmarks/phase8_multi_encoder_cmu1.json`
+  and `..._tcga40x.json` carry role labels, aggregates and `artifact_ref` inputs only; the slide, extraction and feature
+  identifiers live in git-ignored sidecars written first, whose sha256 the committed file cites. A privacy finding writes
+  nothing and exits 3. The 06 D-56 shape fixture was edited in the same commit as the benchmark writer (session ruling, the
+  checker was not weakened).
+- **The J2K benchmark is required (session ruling A2).** A 40x J2K development slide is measured next to the JPEG-preferring
+  40x slide and never relaxed to JPEG, because J2K reading is the binding bottleneck for 81 of the 150 cohort slides.
+- **D-43 worker rule with swap at most 0 (F-05).** The overnight cohort run uses 4 DataLoader workers only if the dual
+  configuration's `read_wait_share` at 2 workers is above 0.10 and the 4-worker dual configuration kept
+  `system_mem_available_min_mib` at least 1024, `process_tree_peak_pss_mib` at most 3584 and `swap_used_delta_mib` at most 0
+  (a negative delta, swap released, passes); the main-process RSS plays no part. Measured outcome: 4 workers (read wait 0.084
+  JPEG, 0.515 J2K; PSS 1889.7 and 2007.8 MiB; projection 3.23 h); the measured cohort run took 3.08 h with 150 slides ok and 0
+  failed. The whole-system swap counter rose by 8.4 MiB during that run (cause unattributed, UNVERIFIED), which is recorded as
+  an observation, not hidden.
+- **Exit codes per the one shared table (D-50, session ruling A1 and the F-02 scoping).** Every Phase 8 CLI addition uses
+  the shared table: 0 ok, 1 a batch item failed, 2 usage, configuration or missing precondition (also a refused synthetic
+  benchmark and `--device auto` resolving to the CPU), 3 integrity or an identifier or privacy finding in a Phase 8 output,
+  5 `gpu_busy` (never a CPU run), 6 missing or misaligned features. **No Phase 8 addition exits 4, 7, 8 or 75, and Phase 7's
+  existing identifier-leak paths in `prepare_features.py` keep exit 4 unchanged.** The five new failure codes live in a
+  separate tuple and route to fix-and-rerun, never to cohort replacement (F-03).
+- **Cohort closure rule (D-43).** The cohort registry is complete only at N of N over every Phase 7 registry slide, development
+  and test, with an empty `failures.json`; a surviving failure keeps ENC-05 blocked and goes to the user. Test-slide features
+  were extracted label-free.
+
+**Consequences:**
+
+- The CC-BY-NC-4.0 restriction propagates to every checkpoint trained on ConvNeXtV2-T features (the dual-path variants V1 and
+  V3 to V5 of Phase 9). It is shown in the encoder spec, `/api/encoders`, the AnalysisPanel badge, and is to be carried into
+  the model card and the PDF report. Swin-T (MIT) and ResNet-50 (BSD-3-Clause) carry no restriction.
+- V0 (ResNet-50, 256 px native) versus V1 to V4 (224 px, resized at 0.571 um/px) differs in input resolution as well as in
+  encoder. This is a documented confound between V0 and the dual-path variants, not one within V1 to V4.
+- The 150-slide dual-path caches add 9.79 GB (4.56 GiB per new encoder, MEASURED); the 3.08 h run held the GPU lease
+  throughout. Every feature of the cohort is label-free, so Phase 9 can pair them without re-extraction.
+- Phase 9 removes the API predict guard that refuses multi-encoder models today (plan 09-02) and reads the N/N cohort registry
+  (plan 09-03).
+- The benchmarks measured one slide per role and one pass per configuration; run-to-run variance was not measured, and the
+  thermal loop covered the 2-worker dual configuration on one JPEG slide (drift 1.54 %, software power cap only).
+- No classification or feature-quality claim exists for the new encoders after this phase; whether they help is a Phase 9
+  question answered by a pre-registered evaluation.
+
+**Alternatives considered:**
+
+- *ConvNeXtV2-Nano (640-d, about 1.6 times faster):* not registered. The projected 3.23 h and the measured 3.08 h are far below
+  the 8 h threshold at which a multi-night split or Nano would have been considered, and Nano would change V1 to 640-d.
+- *Swin average-pool 2x2 (3,072-d):* not registered; optional for Phase 9. A flattened Swin map (37,632-d) was rejected
+  (about 113 GB in fp16 for the cohort, E; a 9.6 M-parameter first layer; orientation-sensitive).
+- *timm's default Swin tag (`ms_in1k`):* not used; the IN-22k pair keeps the two branches matched. A switch would be a one-line spec change.
+- *A stdlib streaming downloader:* not used; the pinned `torch.hub` download followed the Hugging Face redirect in the
+  Phase 4 spike (recorded in its result file), so the contingency stayed unused.
+- *CPU (PIL) resize in the DataLoader workers, or one extraction pass per encoder:* not chosen. The loader returns raw
+  uint8 patches so that one device-side resize serves both new encoders and every patch is read once for all of them.
+- *bf16 for either encoder:* rejected by the 0.999 gate in the Phase 4 spike; fp16 passes in every real-patch measurement.
+
+**Revisit if:** the paper's model size or pretraining tags turn out to differ from Tiny and IN-22k, a timm or torch upgrade
+breaks the golden embeddings, the ConvNeXtV2 licence terms change, a pathology foundation model replaces either branch, the
+cohort grows beyond what one overnight run covers, or an fp16 parity measurement ever falls below 0.999.
+
+---
+
+## ADR-40: Inference pipeline 1.1.0: composite bag key, class contributions, stored logits — the single pipeline-version bump of v1.0
+
+**Status:** Accepted (Phase 9; implements FUS-02; ADR-25 stays reserved for Phase 14; the model is ADR-41, the ablation
+protocol ADR-42)
+
+**Context:** The dual-path model (ADR-41) reads one bag made of two feature parts per patch, one per frozen encoder. Until
+Phase 9 two guards refused such a checkpoint: Phase 5 in `run_slide_inference` and Phase 8 in the API's predict
+route. An `inference_id` is a hash that includes `INFERENCE_PIPELINE_VERSION`, so changing the constant orphans every stored
+id, and Phases 13 and 14 will persist insights, answers and reports that cite an `inference_id`. Everything those phases
+and the Phase 10 visualization need from a result therefore has to exist before any of them persist anything, and the
+constant has to move exactly once (R-08, R-47). What a reader needs is the list of parts, the logits, and a per-patch
+class-specific decomposition of the logits: the ABMIL attention weights alone say how much a patch counts, not for which
+class. Nothing in this decision evaluates a model; it fixes what a stored result contains and how its id is formed.
+
+**Decision:**
+
+- **Composite bag key (CTR-03).** `bag_feature_key(feature_ids)` returns the single id itself for one part and the ids
+  joined by `+` in the checkpoint contract's encoder order for several. The order is never sorted, because part order is
+  part of what a concatenated bag means. Empty input, a duplicate or a malformed id raise `ValueError`.
+  `inference_id = compute_inference_id(bag_feature_key(ids), model_id, weights_sha256)`. For one part the key is the
+  feature id, so the only thing that changes a single-encoder id is the version bump below.
+- **One per-part path for every contract.** `run_slide_inference` loops over `contract.encoders` (a 1.0 checkpoint is one
+  part) with the per-part checks (spec, availability and licence, weights sha and preprocessing fingerprint against that
+  part's own contract entry) and a per-part cache lookup. The missing parts, and only those, are extracted by one
+  `extract_features_multi` pass (a one-part contract keeps `extract_features` on a cache miss). `validate_parts` then checks all part manifests once: one slide version, extraction id,
+  manifest fingerprint and patch count, each part against its own entry, never against the legacy single `encoder`. The loaded
+  arrays must also have the manifest's row count, and the bag is the contract-order concatenation. A multi-part contract
+  whose missing part has a legacy PIL-resize spec fails as `encoder_unavailable` before any encoder is loaded or any patch
+  read. No error code, route or `WSI_*` setting is added: `encoder_unavailable` and `incompatible_model` carry the per-part
+  refusals, with a `part k (role): ` prefix only when there are two or more parts. Both guards are gone (pipeline, then API).
+- **The single bump.** `INFERENCE_PIPELINE_VERSION` goes from `1.0.0` to `1.1.0`. The assignment is one line under
+  `src/ai/wsi_ai` and one commit introduced it (checked with `git log -S`); that commit also moved the golden-id pins, the
+  stored-version assertion and the fixture below, and an earlier commit recorded the pre-bump ids so the 1.0.0 ids stay
+  recomputable through an explicit-version helper. `--stage refit` and `--stage freeze` of `run_ablation.py` refuse to start
+  under any other value. v1.0 makes no second change to the constant (Phase 10 only reads results).
+- **`attention.h5` schema 1.1.** The datasets `attention`, `patch_index`, `x_level0`, `y_level0`, `width_level0` and
+  `height_level0` are unchanged. New: `class_contribution` `[N, C]` float32 with attrs `definition`
+  (`a_i*(W_c h_i + b_c); column sums equal the logits`), `logit_space` (`raw (pre-temperature)`) and a `note`; `logits`
+  `[C]` float32; and `channel_gate_mean` `[N, B]` float32, only for `concat_channel_attention`, with attrs `branch_roles`
+  (JSON) and the note `channel-gate summary, not importance; association only`. File attrs: `schema_version` `1.1`,
+  `pipeline_version`, `class_names` (JSON), plus the existing `inference_id` and `note`.
+- **Exact class contributions, stored with the logits.** For patch i and class c the contribution is
+  `a_i * (W_c h_i + b_c)`. Because the attention weights sum to 1 and the head is linear including its bias, each column of
+  `class_contribution` sums to the stored raw logit exactly (float32 tolerance 1e-5 in the unit tests); the float64 maximum
+  residual is written to `result.json` and the verifier fails a stored file above 1e-3. The wording is fixed in the file
+  itself: an association with the model output, not localisation and not a clinical explanation.
+- **`result.json` 1.1.0.** New keys: `encoder_ids`, `feature_cache_ids`, `feature_cache_hits` (contract order),
+  `bag_feature_key`, `model_fusion`, `class_logits` (raw, by class name), `has_class_contribution`,
+  `class_contribution_residual_max` and `attention_schema_version`. The legacy keys `encoder_id`, `encoder_version`,
+  `encoder_category` and `feature_cache_id` describe part 0 and `feature_cache_hit` is true only when every part hit.
+  `class_probabilities` stays the raw softmax, and the Phase 7 `calibration` and `calibrated_class_probabilities` keep their
+  meaning. **No `calibrated` key is added:** `model_confidence(result)` stays the only place that decides whether a result is
+  calibrated.
+- **One torch-free reader and one verifier.** `load_attention_arrays` in `wsi_ai/inference/results.py` is the only code that
+  opens `attention.h5`; Phase 10's `load_attention` must wrap it rather than read the file again. It returns None for an
+  invalid inference id, an unsafe slide id or a missing file. `verify_inference_artifacts` returns a nine-key report
+  (attention sum within 1e-4 of 1, row count, schema and pipeline version, residual, stored logits equal to the result's
+  within 1e-5, agreement of `has_class_contribution`), and `experiments/verify_inference.py` prints it as one JSON object
+  (exit 0 ok, 1 a failed check, not found or ambiguous, 2 an invalid id or path).
+- **Hand-off fixture for Phase 14 (R-47).** `src/ai/tests/fixtures/inference_pipeline_versions.json` (schema
+  `inference-pipeline-cases/1.0`) holds three cases with fixed synthetic ids: `real_stale_1_0_0` (trained provenance, version
+  1.0.0, the pre-bump id; expected Phase 14 outcome `409 inference_pipeline_stale`), `real_current_1_1_0` (same inputs after
+  the bump; persisted) and `synthetic_1_0_0` (exempt in test mode and watermarked). It passes the privacy scan and each case
+  loads through `load_inference_result` and validates against the backend `InferenceResult`.
+- **API and worker (additive).** `InferenceResult` gains the nine optional fields with empty defaults, so a stored 1.0.0
+  result still validates. `ModelInfo` gains `fusion`, `deployed` (true only for a model whose valid card says
+  `deployment.status == "deployed"`; with several claims the newest `created_at` wins, then the greater `model_id`),
+  `refit_note` and `calibration_note`. The status response carries `feature_ids`. Predict submits exactly one `inference` job
+  whose dedup key stays the `inference_id`; the job spec's `feature_ids` is informational and `feature_id` stays part 0. The
+  API process still imports neither torch nor timm (tested with a dual-path contract and a 1.1.0 result).
+
+**Consequences:**
+
+- Every inference id written before the bump is orphaned but stays readable: `load_inference_result` does not check the
+  version and nothing is deleted. A re-predict computes the new id, cache-hits the features and repeats only the MIL pass.
+- Phase 14 refuses to persist an insight, answer or report whose cited `result.json` has a `pipeline_version` other than the
+  current constant, with `409 inference_pipeline_stale`, and asks for a re-run; synthetic fixtures in test mode are exempt.
+  Phase 14 owns that enforcement and consumes the fixture above.
+- Real persistence of trained-model outputs must not start before this bump has merged; it has.
+- Contributions are an association with the model output. They explain nothing clinically and make no localisation claim,
+  and the channel-gate summary is not a feature importance.
+- A model whose architecture cannot produce an exact decomposition (`supports_class_contribution` false) simply stores a
+  result without `class_contribution`, with `has_class_contribution` false.
+
+**Alternatives considered:**
+
+- *Versioning per artifact (only `schema_version` on `attention.h5`, no change to the pipeline version):* rejected. The id
+  of a result that lacks the new keys would equal the id of one that has them, so Phase 14 could not tell them apart by id.
+- *A second bump in Phase 10 for the visualization keys:* rejected. Phase 10 only reads; every key it needs is written here,
+  so the constant moves once.
+- *A `calibrated` boolean in `result.json`:* rejected (R-30); a flag stored next to the probabilities can disagree with them.
+- *A second `attention.h5` reader in the visualization package:* rejected; two readers drift.
+- *Sorting the part ids in the composite key:* rejected; swapping the two parts would then give the same id for a different
+  bag layout.
+
+**Revisit if:** a result field becomes required (that is a pipeline-version bump and a migration), Phase 10 or Phase 14 needs
+a key that is not stored (a second bump and its own ADR), a third feature part is added to a contract, or the contribution
+tolerance of 1e-3 is exceeded on a real slide.
+
+---
+
+## ADR-41: dual_path_abmil: AGDPF-Net adapted to WSI MIL
+
+**Status:** Accepted (Phase 9; implements FUS-01; ADR-25 stays reserved for Phase 14; V6 and V7 are not implemented)
+
+**Context:** The AGDPF-Net paper (`docs/s44163-026-01492-w.pdf`) classifies CT images with a frozen ConvNeXtV2 branch and a
+frozen Swin branch, a channel-attention block over the concatenated branch features, and a fully connected head. Its Table 5
+ablates single CNN, single transformer, concatenation only and dual path with channel attention. This project has whole-slide
+images, so the classifier becomes multiple-instance learning (MIL): every patch has two frozen embeddings (ADR-39) and one
+slide has one label. The model has to keep the properties the baseline V0 already has: exact chunked inference over bags of
+hundreds of thousands of patches, a torch-free checkpoint contract (ADR-32) and the one shared training runner. Nothing here
+says how well any variant classifies; that is the ablation's job (ADR-42).
+
+**Decision:**
+
+- **One class for V1 to V5.** `DualPathABMIL(ABMIL)` in `wsi_ai/models/dual_path.py` is registered in the model factory under
+  the architecture name `dual_path_abmil` and imported lazily, only inside worker and experiment processes. The torch-free
+  constants (`DUAL_PATH_ARCHITECTURE`, `DUAL_PATH_BRANCH_ROLES` = `("cnn", "transformer")`, `DUAL_PATH_FUSIONS`) live in
+  `checkpoint.py`, so the API's contract validation never imports torch. A single class covers every variant: the branch set
+  and the fusion are configuration, not code paths.
+- **Fusion per patch, inside the ABMIL instance encoder (P1).** ABMIL gained a hook, `_build_instance_encoder`, whose default
+  returns the original `Sequential`, so V0's `instance_encoder.0.*` keys and every 1.0 checkpoint are unchanged (pinned by
+  `test_abmil_state_dict_keys_unchanged`). The dual-path encoder takes the concatenated bag `[N, sum of branch dims]`,
+  split by `branch_dims` in contract order. Per branch b: `u_b = Dropout(GELU(Linear_b(LayerNorm_b(x_b))))`, 768 to 256.
+  `u` is the concatenation (512 for two branches). Fusion: `concat` (V1, V2, V3) uses `u`; `concat_channel_attention` (V4)
+  computes `g = sigmoid(W2 ReLU(W1 u))` with W1 512 to 32 and W2 32 to 512 (reduction r = 16) and uses `u * g`;
+  `concat_residual_mlp` (V5) uses `u + W2 ReLU(W1 u)` with the same shapes and no sigmoid. Then `h = Dropout(ReLU(Linear(v)))`,
+  512 to 256, followed by the unchanged gated attention (256/128) and the linear head. Dropout is 0.35 and appears only after
+  each alignment and in the instance encoder. Because everything before the pooling is per patch, the chunked two-pass
+  pooling stays exact for every fusion (tested at 1000 patches, chunk 128, tolerance 1e-5).
+- **Variants.** V1 = single CNN (ConvNeXtV2-T), V2 = single transformer (Swin-T), V3 = both with concatenation only,
+  V4 = both with channel attention, V5 = both with the residual MLP, a parameter-matched control for V4. The exact parameter
+  counts are pinned by test: V0 328,835; V1 and V2 330,627; V3 594,563; V4 and V5 627,875. A one-branch model needs
+  `fusion == "concat"`. V6 (late channel attention, 694,564 parameters) stays in the validator's enum but the model refuses
+  to build it with a stable `CheckpointError`; V7 (a 2x2-pooled Swin map) is not implemented. Both are optional in FUS-01
+  and the ablation config lists `V6: {enabled: false}`.
+- **Config and contract.** `DualPathABMILConfig(ABMILConfig)` validates structure before options: unique roles within the
+  allowed set, `len(branch_roles) == len(branch_dims)` in {1, 2}, `in_dim == sum(branch_dims)`, fusion and scope consistent,
+  `(align_dim * branches) % ca_reduction == 0`. Checkpoint format 1.1 with this architecture additionally requires
+  `encoders[k].role == branch_roles[k]`, `encoders[k].embedding_dim == branch_dims[k]`, a legacy `encoder` equal to
+  `encoders[0]`, and one `training.ablation` block (`variant_id`, `table5_row`, `ablation_run_id`,
+  `eval_protocol_sha256`, `cv_split_sha256`, `test_set_sha256`, `deployed_by_protocol`). The cross-part rule (one slide
+  version, extraction id, manifest fingerprint and patch count) was already in Phase 5's `check_features_compatibility`
+  and was only tested here. The state-dict key set is pinned.
+- **Exact class contributions for every ABMIL model.** `ABMIL.forward(return_contributions=True)` returns
+  `a_i * (W_c h_i + b_c)`; each column sums to the logit (ADR-40). `return_instance_stats=True` additionally returns the mean
+  channel gate per branch block, for the channel-attention fusion only.
+- **Model card 1.1.** A dual-path card lists one encoder entry per branch with its licence and the note
+  "ImageNet-pretrained, not a pathology foundation model", carries `license_notice` ("Non-commercial use only (ConvNeXtV2
+  weights CC-BY-NC-4.0)") whenever a branch requires acceptance, the full `weights_sha256`, and the `ablation` and
+  `deployment` blocks of ADR-42. The honesty level is derived from the CV run's and the refit run's own manifests
+  (`provenance.run_honesty_levels`): a `TRAINED-ON-REAL` card needs both to be trained, so a synthetic run can never produce
+  one (the review finding CR-01). A 1.0 card stays valid, which is why the registered V0 card is untouched.
+- **Deviations from the paper, recorded here and in every report.** P1 CT classifier replaced by WSI MIL with per-patch
+  fusion. P2 the learning-rate inconsistency is resolved by Phase 7's pilot G on V0 and shared by all variants (the plan to
+  pilot on V0 and V4 could not be followed because V4 did not exist yet). P3 model selection uses site-preserved
+  cross-validation and the held-out test set is evaluated once, in Phase 16. P4 institution-grouped folds are primary and
+  patient-grouped folds are a sensitivity analysis. P5 no image augmentation: seeded instance subsampling (at most 8192 per bag
+  in training) and class weights. P6 attention and exact class contributions replace Grad-CAM. Beyond the paper's text:
+  both branches are aligned symmetrically (the paper aligns the CNN branch only); each branch is a global-average-pooled
+  768-d vector rather than a flattened Swin feature map; the new encoders use the 256 to 224 bicubic GPU resize while V0 stays
+  at 256 native; one bag per optimiser step. The reduction ratio r = 16 and the sigmoid gate are our choices, not the paper's.
+
+**Consequences:**
+
+- **V0 against V1 to V5 is confounded** by the encoder and the input resolution (256 native against 224 resized). The H3
+  wording in the generated report says so. The comparison V4 against V3 changes the encoder-side capacity too (627,875 against
+  594,563 parameters), which is what the descriptive comparison V5 against V4 is for.
+- **A purely constant per-patch offset on one branch is invisible to the model**, because each branch is layer-normalised and
+  the default affine is weight 1, bias 0. `test_constant_shift_signal_is_invisible_under_layernorm` pins this, with
+  `input_norm: none` as the positive control. The synthetic learning-behaviour tests (a signal in one branch only) assert
+  thresholds inside the test and write no accuracy to any report.
+- **The non-commercial restriction propagates:** every checkpoint trained on ConvNeXtV2 features (V1, V3, V4, V5) carries
+  CC-BY-NC-4.0 terms; V2 uses the MIT-licensed Swin branch only.
+- The encoders are ImageNet-pretrained, not pathology foundation models; no document may call the features pathology-specific.
+- A model whose head were not linear could not give exact contributions; the decomposition is a property of the ABMIL head.
+
+**Alternatives considered:**
+
+- *A separate `fusion_abmil` architecture in `wsi_ai/models/fusion.py`:* rejected. One hook on ABMIL keeps V0 byte-compatible
+  and the chunked pooling and contributions inherited instead of duplicated.
+- *Fusing after the attention pooling (late fusion, V6):* not implemented. It needs per-branch attention, cannot give one
+  exact decomposition, and was optional.
+- *A flattened Swin feature map as the transformer branch:* rejected (37,632-d, about 113 GB for the cohort, a first layer of
+  about 9.6 million parameters, orientation-sensitive; ADR-39).
+- *Aligning only the CNN branch, as the paper does:* rejected for the ablation; V2 and V3 would then differ from V1 in more than
+  the branch set.
+- *Zero-initialised fusion layers:* rejected; the default seeded initialisation is used so the variants differ only in what the
+  ablation varies.
+- *Fusion alternatives and a Swin 2x2 variant (V7):* deferred.
+
+**Revisit if:** a pathology foundation model replaces either branch, the paper's Tiny size or pretraining tags turn out to
+differ, V6 or V7 becomes worth their cost, a head that is not linear is wanted (the contribution identity would be lost), or
+the ablation (ADR-42) motivates another fusion.
+
+---
+
+## ADR-42: Table-5 ablation protocol: identical frozen folds, corrected repeated-CV t-test + Holm, labelled paper-style column, refit set of registered checkpoints frozen for Phase 16 by (model_id, weights_sha256), deployment by pre-registration
+
+**Status:** Accepted (Phase 9; implements FUS-03, FUS-04 and FUS-05; ADR-25 stays reserved for Phase 14). This record is the
+design. Whether a real run exists, and what it found, is recorded only in that run's own directory and `REPORT.md`, never here.
+
+**Context:** The cohort is 150 TCGA-NSCLC slides: 120 development slides and a 30-slide held-out test institution that nothing
+before Phase 16 may read. Cross-validation gives 15 correlated units per variant (5 folds, 3 repeats), so a variant comparison
+can only separate large differences and every statement has to be worded for a small sample. The decisions that make a
+comparison honest (the variants, the folds, the learning rate, the statistics, the wording, the deployed variant) have to be
+fixed before any variant has been trained, and all of them are recorded in the frozen evaluation protocol (v3, ADR-38) and the
+tracked `experiments/configs/ablation_table5.yaml`, not in code a result could influence.
+
+**Decision:**
+
+- **Identical frozen folds, one runner.** All variants run on the Phase 7 primary split `cv_split_v1.json`, read only through
+  `load_cv_split` and required to equal Phase 5's `SITE_CV_5X3` (exit 3 `split_config_mismatch` otherwise). A unit is (variant,
+  repeat, fold) with seed `1337 + 100 * repeat + fold`, identical across variants and asserted, the shared learning rate from the
+  protocol (never retuned), identical slide lists and one pinned extraction per slide for every variant (exit 6 otherwise).
+  Units run in repeat, fold, variant order, so a partial run still yields paired units. Every unit goes through
+  `run_cv_unit` and from there the one `run_training`; `run_ablation.py` has no training loop and imports neither `train_mil`,
+  `run_cv` nor `torch` (a source test pins it). The per-variant contexts differ from the base context only in architecture,
+  selectors, encoder roles and model overrides, and `in_dim` and `num_classes` are never configured: the branch dimensions are
+  read from the pinned caches.
+- **Variants** (the registered ids follow the Phase 7 convention): V0 = ABMIL on ResNet-50 features (re-run by default; the
+  registered `tcga_nsclc_v0_abmil_resnet50trunc_v1` is only referenced), V1 `tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1`,
+  V2 `tcga_nsclc_v2_dual_path_abmil_swint_v1`, V3 `tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1`, V4
+  `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1`, V5 `tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1`. V6 is disabled
+  (ADR-41). Per-variant overrides in the config are limited to branches, fusion and `enabled`.
+- **Pre-registered hypotheses and statistics.** The primary metric is the per-unit ROC-AUC (LUSC is the positive class),
+  recomputed from the out-of-fold rows and cross-checked against each unit's report. H1 = V4 against V3, H2 = V3 against the
+  better of V1 and V2 by mean unit ROC-AUC, H3 = V4 against V0, each over the 15 paired units. The test is the corrected
+  repeated-CV t-test: `t = mean(x) / sqrt((1/J + n_te/n_tr) * s^2)` with J = 15, df = J - 1, the confidence interval from the same
+  variance, the paired effect size `d_z = mean/sd` and win/tie/loss counts; a zero variance gives null and a reason. Holm
+  is applied over H1 to H3 at the protocol alpha (0.05). X1 = V1 against V2 and X2 = V5 against V4 are descriptive, outside the
+  family. Balanced accuracy, accuracy and Brier score are co-reported with their own corrected intervals, descriptively. Every
+  statistic is computed by `wsi_ai.evaluation.stats`; `stats_compare.py` only aggregates and delegates.
+- **Small-n wording as code.** `wsi_ai/evaluation/wording.py` (`comparison_wording`, reused by Phase 16) returns `better` or
+  `worse` only for a confirmatory comparison with a Holm-adjusted p below alpha and a confidence interval that excludes 0, and
+  only when the stated delta lies inside its own interval; otherwise `no_detectable_difference` with "No detectable difference at
+  this sample size between A and B (delta, 95 % CI, Holm-adjusted p)". A descriptive comparison is always `descriptive` and its
+  text starts with "Descriptive only:". The phrases `no difference`, `equivalent`, `outperform` and `proves` are banned and the
+  renderers raise if one appears. `detectable_delta_statement` states the half-width of the observed interval, the planning-time
+  figure of about 0.04 ROC-AUC being only an a-priori label.
+- **A labelled paper-style column.** The paper's Welch t-test, Holm correction and Cohen's d are computed on the five repeat-0
+  fold scores per variant and printed in a separate column labelled "anti-conservative; assumptions violated; comparability
+  only". It never decides a hypothesis. The paper's reference values (a 4-class CT task) appear only in a block labelled not
+  comparable, and a synthetic run carries no paper comparison at all.
+- **Honesty labels.** A real run records `TRAINED-ON-REAL` and every table carries "model-selection estimate (site-preserved 5x3 CV
+  on the development set)", the number of patients and slides, the interval method and the resampling unit. A synthetic run
+  records `SYNTHETIC-TESTED`, its report starts with a banner that says so, and it is never called an estimate. `REPORT.md` is
+  generated from the JSON files only and states "test accessed 0 times". A mean ROC-AUC above 0.95 for any variant adds the
+  shortcut-review section. Site and scanner probes run only for V0 and V4.
+- **Run layout.** `experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/` holds `config.yaml`, `eval_protocol.yaml`,
+  `run_manifest.json`, `estimate.json`, `variants/<V>/` (the Phase 7 CV run layout, accepted unchanged by `analyze_cv.py`,
+  refit and registration), `stats/{comparisons.json, table5.json, v0_reproducibility.json}`,
+  `refit/<V>/{run_manifest.json, report.json, checkpoint/<model_id>/}`, `refit/frozen_set.json` (+ `.sha256`),
+  `sensitivity/<V>/` and `sensitivity/site_effect.json`, and `REPORT.md`. The split files are referenced by path and sha256 and
+  never copied. Run-level overrides (the training device, the budget reductions) are recorded in the manifest and never enter the
+  config sha or the run id.
+- **Refit rule per variant (protocol v3, ADR-38).** V1 to V5 are refit with E equal to the lower median of that variant's own CV
+  best epochs, the shared learning rate, no early stopping and the final weights, then judged by the same chance-level guard.
+  The temperature comes from the variant's own pooled out-of-fold logits; transferring it to the refit is the same documented
+  approximation as for V0. V0 is never refit: the registered Phase 7 checkpoint is the single frozen V0.
+- **The frozen refit set (FUS-04, R-29).** `refit/frozen_set.json` (schema `refit-set/1.0`) is the Phase 16 input and lists
+  V0 to V5 by `(model_id, weights_sha256)` as `registry:` references, plus `contract_sha256`, the temperature, the source
+  (`registered_phase7` or `registered_phase9`) and, for V1 to V5, a `run:` reference to the refit run; it also records
+  `task_id`, `cv_split_sha256` (provenance), `test_set_sha256` (the lock key), `eval_protocol_sha256`, `ablation_run_id`,
+  `deployed_variant`, `deployed_model_id` and `frozen: true`. `--stage freeze` writes it only after the registrations,
+  which stay a separate, explicit user step. It exits 3 (`frozen_set_mismatch`) unless every V1 to V5 registry entry holds the
+  refit checkpoint's full weights sha256 and the V0 entry equals the run manifest's reference, and exits 4 when the held-out lock
+  count is not 0. It carries no absolute path and its bytes are a pure function of its inputs: `created_at` is the time of the
+  newest refit manifest, not the wall clock, and an existing set is never overwritten with different bytes.
+- **Deployment by pre-registration.** The deployed variant is `deployed_variant` in the frozen protocol (V4), fixed before any
+  variant was trained, and is read from the protocol, never from results. `register_model.py --deployed` accepts only that
+  variant (another variant is exit 2) and verifies the protocol file's sha256 against the contract's `training.ablation` and
+  `comparisons.json` (mismatch exit 3). Every other member is registered with `deployment.status: "ablation_member"`. The
+  deployed flag makes a model the UI's default and says nothing about which variant performed best.
+- **FUS-05 sensitivity.** `freeze_cv_split.py --grouping patient --purpose sensitivity --primary-split <primary>` writes a
+  patient-grouped 5x3 split from the same data through the one `build_frozen_split`, with Phase 5's
+  `PATIENT_SENSITIVITY_CV_5X3` (the primary configuration with only `grouping`, `test_strategy` and `fold_columns` changed),
+  the same held-out set and therefore the same test-lock key, and repeat seeds 1337 to 1339. `--stage sensitivity` trains V0 and V4
+  under it with the identical recipe. `sensitivity/site_effect.json` (schema `site-effect/1.0`) holds per variant and scheme the
+  unit ROC-AUC mean and SD and the pooled out-of-fold ROC-AUC per repeat with patient-cluster bootstrap intervals, the gap
+  `patient_grouped - site_preserved` (unit mean and pooled), an interpretation code classifying the unit-mean gap
+  (`no_material_gap` up to 0.02, then `patient_grouped_higher` or `patient_grouped_lower`) and the label "descriptive sensitivity
+  analysis; partitions differ; no paired test". It contains no test statistic and no p-value.
+- **Budget and device.** `--estimate` decides the training device once (CPU when its epoch time is at most 1.5 times the CUDA
+  epoch time) by timing V4 on one fold, trains that unit for real and projects the hours. Above the configured maximum (36 h) it
+  applies, before any further unit, `v0_source: import` and one sensitivity repeat as recorded run-level overrides; above 72 h after
+  that it stops (exit 2, `budget_exceeded`). Each invocation takes one GPU lease; there is never a CPU fallback (exit 5).
+- **Planning decisions taken where the CONTEXT text met the implemented contracts.**
+  1. *Tie tolerance.* The frozen protocol is the pre-registration, so the comparison reads `stats.tie_tolerance` (0.0) for
+     win/tie/loss; D-32's `1e-12` text is superseded (DR-09). The `1e-12` survives only as a floating-point guard in two
+     descriptive classifications (the V0 reproducibility flag and the site-effect gap code).
+  2. *One refit core.* `refit_model._run` was factored into `refit_model.refit_from_cv_run` (Open Question 1, option a), with a
+     context hook for the variant's model overrides and a held-lease signature, and the Phase 7 CLI goes through it too.
+     `analyze_cv.py` and `register_model.py` stay config-driven.
+  3. *Exit 9 is a designed stop.* A refused chance-level guard exits 9 (`refit_uninformative`), keeps the run directory as
+     evidence, is never registrable and stops the stage before the next variant. Nothing is retried, relaxed or retuned; a rule
+     change needs protocol v4 and its own decision (Open Question 2). `--stage refit --dry-run` prints E, the sorted best epochs and
+     the guard thresholds per variant and takes no lease.
+  4. *The noisy best-epoch rule is retained on purpose.* The shared trainer selects the best epoch with a strict `<` and no minimum
+     improvement, which is noisy on small validation sets (07-REVIEW WR-11). Changing it would change
+     `training_defaults_sha256`, i.e. protocol v4, so it stays, and every report lists it among its limitations.
+  5. *A lock named after the split-file hash is refused.* The held-out lock is read only under `test_set_sha256`; a lock file keyed
+     by the split-file sha is the legacy key and exits 3 (`legacy_lock_key`) without its count being read (DR-15). The split-file
+     sha is provenance only.
+  6. *H2 ties.* The comparator is the better of V1 and V2 by the protocol's `comparator_rule`; only an exactly equal pair falls
+     back to V1, and the report labels that fallback.
+  7. *The protocol-v3 refit replaces D-35's early stopping.* D-35 refit each variant with early stopping on the refit split's
+     inner validation set; ADR-38 replaced that by fixed epochs and final weights for V0, and the same rule, with E from each
+     variant's own CV run and the same guard before registration, applies to V1 to V5 (an amendment to the CONTEXT text).
+  8. *Config details.* The tracked config uses `training.seed` (not `seed_base`), keeps `model` equal to the paper defaults and puts
+     the dual-path knobs under their own key, and `--stage all` is preflight-only because registration between refit and freeze is
+     the user's step.
+
+**Consequences:**
+
+- Every claim is limited by 15 correlated units on 120 development slides. The ablation can report an interval and a
+  conclusion code; it cannot establish equivalence, and the generated text never says it did.
+- A cross-validation figure is a model-selection estimate. The held-out test is untouched (lock count 0, asserted before and after
+  every stage and again at freeze) until Phase 16, which evaluates exactly the frozen registered checkpoints.
+- The registered refit checkpoints are not the fold models that produced the estimates; each report and card says the estimate
+  describes the training procedure (ADR-38).
+- V1, V3, V4 and V5 inherit the ConvNeXtV2 non-commercial licence (ADR-41); the ablation report lists the licences.
+- Any change to the variants, the statistics, the wording rules, the deployed variant or the refit rule after a result has been
+  seen needs protocol v4 and a new decision; it is not a configuration edit.
+- A missing development feature cache is a gap that goes back to Phase 8, never a skipped slide, because a skipped slide breaks
+  the pairing (exit 6).
+
+**Alternatives considered:**
+
+- *Welch t-tests on fold scores as the primary test:* rejected; the 15 units share training data, so the variance is
+  underestimated. It is kept only as the labelled column.
+- *Choosing the deployed variant from the results:* rejected; a selection after the fact would turn the cross-validation estimate
+  into a selection effect. The protocol names it in advance.
+- *A second training loop in `run_ablation.py`:* rejected; one runner is what makes V0 and V4 units comparable.
+- *Refitting V0 again for the frozen set:* rejected; the registered Phase 7 model is the only V0 Phase 16 may test.
+- *Patient-grouped folds as the primary scheme:* rejected; they would hide the site effect the institution-grouped folds expose.
+- *Early stopping on the refit's inner validation set (D-35):* superseded by the fixed-epoch rule (decision 7 above).
+- *A paired test between the site-preserved and patient-grouped results:* rejected; the partitions differ, so the comparison is
+  descriptive.
+
+**Revisit if:** the guard refuses a variant's refit (a protocol v4 plan, never an executor retry), the Phase 16 result differs
+materially from the cross-validation estimate, the cohort grows enough to change the detectable difference, a variant is added or
+V6 is implemented, the trainer's best-epoch rule is changed (protocol v4), or the deployed variant is to be changed (a new
+pre-registration).
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

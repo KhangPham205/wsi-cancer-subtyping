@@ -9,13 +9,15 @@ diagnostic meaning.
 
 from __future__ import annotations
 
+import json
 import os
 
 import h5py
 import numpy as np
 import pytest
 import torch
-from conftest import REAL_ENCODER_WEIGHTS_DIR, requires_real_encoder
+from conftest import REAL_ENCODER_WEIGHTS_DIR, make_tiny_encoder, requires_real_encoder
+from test_worker import Synthetic
 from wsi_ai.features.encoder import EncoderUnavailableError
 from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID, encoder_availability, get_encoder_spec
 from wsi_ai.features.extractor import FeatureExtractionConfig, StaleManifestError
@@ -24,9 +26,18 @@ from wsi_ai.features.feature_store import (
     FEATURE_ALGORITHM_VERSION,
     features_root,
 )
+from wsi_ai.inference import pipeline
 from wsi_ai.inference.pipeline import SlideInferenceRequest, run_slide_inference
-from wsi_ai.inference.predictor import MILPredictor
-from wsi_ai.inference.results import INFERENCE_ATTENTION, inference_dir, load_inference_result
+from wsi_ai.inference.predictor import MILPredictor, Prediction
+from wsi_ai.inference.results import (
+    INFERENCE_ATTENTION,
+    INFERENCE_PIPELINE_VERSION,
+    compute_inference_id,
+    inference_dir,
+    load_inference_result,
+    model_confidence,
+    verify_inference_artifacts,
+)
 from wsi_ai.models.abmil import ABMIL, ABMILConfig, EmptyBagError
 from wsi_ai.models.checkpoint import (
     PROVENANCE_SYNTHETIC,
@@ -36,6 +47,7 @@ from wsi_ai.models.checkpoint import (
     save_checkpoint,
     software_versions,
 )
+from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig
 from wsi_ai.models.model_registry import ModelNotFoundError, ModelRegistry
 from wsi_ai.runtime.device import resolve_device
 
@@ -116,37 +128,482 @@ class TestPredictor:
             pred.predict(np.zeros((5, 16), np.float32))
 
 
-def test_multi_encoder_contract_refused_before_extraction(manifest, slide_path, processed_dir, tmp_path, monkeypatch):
-    """D-25: a two-encoder checkpoint is refused right after load_contract, before any GPU/extraction work."""
-    from wsi_ai.inference import pipeline
-    from wsi_ai.workers.analysis_worker import classify_error
+def _softmax(z: np.ndarray) -> np.ndarray:
+    z = np.asarray(z, dtype=np.float64)
+    e = np.exp(z - z.max())
+    return e / e.sum()
 
-    base = synthetic_contract(manifest)
-    second = {
-        "role": "part1", "encoder_id": "test_tiny_cnn", "encoder_version": "0.0.1",
-        "encoder_weights_sha256": "synthetic-test-weights", "preprocessing_fingerprint": "fp",
-        "embedding_dim": 8, "license": None,
-    }
-    first = {"role": "part0", **{k: base.encoder[k] for k in (
-        "encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
-        "embedding_dim": 1024, "license": None}
-    save_synthetic(
-        tmp_path / "models", manifest, format_version="1.1", encoders=[first, second],
-        embedding_dim=1032, model_config=ABMILConfig(in_dim=1032, num_classes=2).to_dict(),
-    )
 
-    def _fail(*_a, **_k):
-        raise AssertionError("feature extraction / encoder loading must not be reached")
+def _keys_at_any_depth(obj) -> set[str]:
+    keys: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            keys.add(k)
+            keys |= _keys_at_any_depth(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            keys |= _keys_at_any_depth(v)
+    return keys
 
-    monkeypatch.setattr(pipeline, "load_encoder", _fail)
-    monkeypatch.setattr(pipeline, "extract_features", _fail)
-    monkeypatch.setattr(pipeline, "resolve_device", _fail)
-    with pytest.raises(IncompatibleCheckpointError) as exc_info:
-        run_slide_inference(request_for(manifest, slide_path, processed_dir, tmp_path / "models"))
-    assert str(exc_info.value) == "Multi-encoder inference is not available in this version."
-    assert classify_error(exc_info.value)[0] == "incompatible_model"
-    assert not features_root(processed_dir, manifest.slide_id).exists()
-    assert not inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent.exists()
+
+def _temperature_calibration(temperature: float) -> dict:
+    return {"method": "temperature", "temperature": temperature, "fitted_on": "pooled_oof_logits"}
+
+
+class TestCalibratedConfidence:
+    def test_prediction_calibrated_probabilities_is_temperature_softmax(self):
+        logits = np.array([2.0, -1.0, 0.5], dtype=np.float32)
+        pred = Prediction(probabilities=_softmax(logits), predicted_index=0, predicted_class="a",
+                          logits=logits, attention=np.ones(3))
+        for temperature in (0.5, 1.0, 2.0, 7.3):
+            cal = pred.calibrated_probabilities(temperature)
+            assert np.allclose(cal, _softmax(logits.astype(np.float64) / temperature), atol=1e-9)
+            assert cal.sum() == pytest.approx(1.0, abs=1e-6)
+            assert int(cal.argmax()) == int(logits.argmax())
+        for bad in (0.0, -1.0, float("nan"), float("inf"), True, "2"):
+            with pytest.raises(ValueError):
+                pred.calibrated_probabilities(bad)
+
+    def test_model_confidence_helper_calibrated_raw_and_legacy(self):
+        raw = {"LUAD": 0.9, "LUSC": 0.1}
+        cal = {"LUAD": 0.7, "LUSC": 0.3}
+        base = {"predicted_class": "LUAD", "class_probabilities": raw}
+        assert model_confidence({**base, "calibrated_class_probabilities": cal}) == (0.7, True)
+        assert model_confidence({**base, "calibrated_class_probabilities": None}) == (0.9, False)
+        assert model_confidence(dict(base)) == (0.9, False)  # legacy result without the keys
+
+    @requires_real_encoder
+    def test_calibrated_probabilities_when_contract_has_temperature(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        contract = save_synthetic(models, manifest, calibration=_temperature_calibration(2.0))
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        names = result["class_names"]
+        raw = np.array([result["class_probabilities"][n] for n in names])
+        cal = np.array([result["calibrated_class_probabilities"][n] for n in names])
+        assert result["calibration"] == {"method": "temperature", "temperature": 2.0, "source": "checkpoint"}
+        assert cal.sum() == pytest.approx(1.0, abs=1e-6)
+        assert int(cal.argmax()) == int(raw.argmax())
+        assert names[int(cal.argmax())] == result["predicted_class"]
+        # softmax(logits / T) recovered from the raw softmax: log p = logits - logsumexp
+        assert np.allclose(cal, _softmax(np.log(raw) / 2.0), atol=1e-5)
+        assert cal.tolist() != raw.tolist()
+        assert model_confidence(result) == (result["calibrated_class_probabilities"][result["predicted_class"]], True)
+
+        stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
+        assert "calibrated" not in _keys_at_any_depth(stored)
+        assert INFERENCE_PIPELINE_VERSION == "1.1.0" and stored["pipeline_version"] == "1.1.0"
+        assert result["inference_id"] == compute_inference_id(
+            result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
+        )
+
+    @requires_real_encoder
+    def test_calibrated_probabilities_use_checkpoint_temperature(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        save_synthetic(models, manifest, calibration=_temperature_calibration(2.0))
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        names = result["class_names"]
+        logits = np.array([result["class_logits"][n] for n in names])
+        raw = np.array([result["class_probabilities"][n] for n in names])
+        cal = np.array([result["calibrated_class_probabilities"][n] for n in names])
+        assert np.allclose(cal, _softmax(logits / 2.0), atol=1e-9)
+        assert np.allclose(raw, _softmax(logits), atol=1e-6)  # class_probabilities stays the raw softmax
+        assert int(cal.argmax()) == int(raw.argmax())
+        assert model_confidence(result) == (result["calibrated_class_probabilities"][result["predicted_class"]], True)
+        stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
+        assert "calibrated" not in _keys_at_any_depth(stored)
+        assert stored["class_logits"] == result["class_logits"]  # raw (pre-temperature) logits are stored
+
+    @requires_real_encoder
+    def test_no_calibration_keys_without_temperature(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        save_synthetic(models, manifest)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert "calibration" in result and result["calibration"] is None
+        assert "calibrated_class_probabilities" in result and result["calibrated_class_probabilities"] is None
+        stored = load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])
+        assert stored["calibration"] is None and stored["calibrated_class_probabilities"] is None
+        assert "calibrated" not in _keys_at_any_depth(stored)
+        assert model_confidence(result) == (result["class_probabilities"][result["predicted_class"]], False)
+
+    @requires_real_encoder
+    def test_calibrated_keys_follow_class_order_and_ties(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        torch.manual_seed(0)
+        label_mapping = {"zeta": 0, "alpha": 1}  # class index order differs from alphabetical order
+        contract = synthetic_contract(
+            manifest,
+            task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+                  "label_mapping": label_mapping, "num_classes": 2, "prediction_unit": "slide"},
+            calibration=_temperature_calibration(3.0),
+        )
+        model = ABMIL(ABMILConfig.from_dict(contract.model_config))
+        with torch.no_grad():  # zero head -> identical logits for every bag -> exact tie
+            model.classifier.weight.zero_()
+            model.classifier.bias.zero_()
+        save_checkpoint(models / contract.model_id, contract, model)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert list(result["class_probabilities"]) == ["zeta", "alpha"]
+        assert list(result["calibrated_class_probabilities"]) == ["zeta", "alpha"]
+        assert result["class_names"] == ["zeta", "alpha"]
+        for probs in (result["class_probabilities"], result["calibrated_class_probabilities"]):
+            assert probs["zeta"] == pytest.approx(0.5, abs=1e-9) and probs["alpha"] == pytest.approx(0.5, abs=1e-9)
+        assert result["predicted_class"] == "zeta" and result["predicted_index"] == 0  # tie -> lower index
+        assert model_confidence(result) == (result["calibrated_class_probabilities"]["zeta"], True)
+
+
+class DualEnv:
+    """Two synthetic torch-backend encoders (one extraction) plus a registered synthetic dual-path checkpoint.
+
+    Reuses the Phase 8 ``Synthetic`` fixture of ``test_worker`` and also routes the pipeline's own
+    ``load_encoder`` to it. Everything here is SYNTHETIC: plumbing only, no diagnostic meaning.
+    """
+
+    IDS = ("syn_enc_a", "syn_enc_b")
+    ROLES = ("cnn", "transformer")
+
+    def __init__(self, monkeypatch, tmp_path, manifest, slide_path, processed_dir, **spec_overrides):
+        self.syn = Synthetic(monkeypatch, tmp_path, ids=self.IDS, **spec_overrides)
+        monkeypatch.setattr(pipeline, "load_encoder", self.syn._load)
+        self.pipeline = pipeline
+        self.monkeypatch = monkeypatch
+        self.manifest, self.slide_path, self.processed_dir = manifest, slide_path, processed_dir
+        self.models = tmp_path / "models"
+        self.calls: list[list[str]] = []
+        real_multi = pipeline.extract_features_multi
+
+        def spy(**kwargs):
+            self.calls.append([enc.encoder_id for enc in kwargs["encoders"]])
+            return real_multi(**kwargs)
+
+        monkeypatch.setattr(pipeline, "extract_features_multi", spy)
+
+    def parts(self) -> list[dict]:
+        out = []
+        for role, encoder_id in zip(self.ROLES, self.IDS, strict=True):
+            spec, sha = self.syn.encoders[encoder_id]
+            out.append({
+                "role": role, "encoder_id": encoder_id, "encoder_version": spec.encoder_version,
+                "encoder_weights_sha256": sha, "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
+                "embedding_dim": spec.embedding_dim, "license": None,
+            })
+        return out
+
+    def save(self, model_id="synthetic_dual", fusion="concat_channel_attention", parts=None):
+        parts = parts or self.parts()
+        dims = tuple(p["embedding_dim"] for p in parts)
+        cfg = DualPathABMILConfig(
+            in_dim=sum(dims), num_classes=2, hidden_dim=16, attention_dim=8,
+            branch_roles=self.ROLES, branch_dims=dims, align_dim=8, fusion=fusion,
+        )
+        contract = CheckpointContract(
+            model_id=model_id, model_version="0.0.0-synthetic", architecture="dual_path_abmil",
+            model_config=cfg.to_dict(), embedding_dim=sum(dims), format_version="1.1", encoders=parts,
+            task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+                  "label_mapping": {"synthetic_a": 0, "synthetic_b": 1}, "num_classes": 2,
+                  "prediction_unit": "slide"},
+            encoder={k: parts[0][k] for k in (
+                "encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
+            patch_extraction=patch_signature(self.manifest.extraction_config),
+            feature_algorithm={"name": FEATURE_ALGORITHM, "version": FEATURE_ALGORITHM_VERSION},
+            training={"note": "randomly initialized synthetic fixture; not trained"},
+            software=software_versions(), provenance=PROVENANCE_SYNTHETIC,
+        )
+        torch.manual_seed(0)
+        save_checkpoint(self.models / model_id, contract, DualPathABMIL(cfg))
+        return contract
+
+    def save_single(self, model_id="synthetic_v0"):
+        """A one-part V0 ABMIL checkpoint (contract 1.0) on the first synthetic encoder."""
+        part = self.parts()[0]
+        cfg = ABMILConfig(in_dim=part["embedding_dim"], num_classes=2)
+        contract = CheckpointContract(
+            model_id=model_id, model_version="0.0.0-synthetic", architecture="abmil",
+            model_config=cfg.to_dict(), embedding_dim=part["embedding_dim"],
+            task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+                  "label_mapping": {"synthetic_a": 0, "synthetic_b": 1}, "num_classes": 2,
+                  "prediction_unit": "slide"},
+            encoder={k: part[k] for k in (
+                "encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
+            patch_extraction=patch_signature(self.manifest.extraction_config),
+            feature_algorithm={"name": FEATURE_ALGORITHM, "version": FEATURE_ALGORITHM_VERSION},
+            training={"note": "randomly initialized synthetic fixture; not trained"},
+            software=software_versions(), provenance=PROVENANCE_SYNTHETIC,
+        )
+        torch.manual_seed(0)
+        save_checkpoint(self.models / model_id, contract, ABMIL(cfg))
+        return contract
+
+    def request(self, model_id="synthetic_dual"):
+        return request_for(
+            self.manifest, self.slide_path, self.processed_dir, self.models,
+            model_id=model_id, encoder_weights_dir=self.syn.weights_dir,
+        )
+
+    def run(self, model_id="synthetic_dual", progress=None):
+        return run_slide_inference(self.request(model_id), progress=progress)
+
+    def precache(self, *encoder_ids):
+        for encoder_id in encoder_ids:
+            self.syn.precache(encoder_id, self.manifest, self.slide_path, self.processed_dir)
+
+
+@pytest.fixture
+def dual(monkeypatch, tmp_path, manifest, slide_path, processed_dir):
+    return DualEnv(monkeypatch, tmp_path, manifest, slide_path, processed_dir)
+
+
+class TestMultiEncoderPipeline:
+    """D-19..D-21: ``run_slide_inference`` serves multi-part (dual-path) checkpoints."""
+
+    def test_dual_path_end_to_end_mechanics(self, dual, manifest, processed_dir):
+        """Tracer (09-07): a V4 checkpoint predicts from two branch caches and writes multi-part 1.1 artifacts."""
+        from wsi_ai.features.feature_store import list_feature_caches
+
+        contract = dual.save()
+        stages: list[str] = []
+        result = dual.run(progress=lambda stage, done, total: stages.append(stage))
+
+        assert result["status"] == "completed"
+        assert result["encoder_ids"] == list(dual.IDS) and result["encoder_id"] == dual.IDS[0]
+        assert len(result["feature_cache_ids"]) == 2 and len(set(result["feature_cache_ids"])) == 2
+        assert result["feature_cache_id"] == result["feature_cache_ids"][0]
+        assert result["feature_cache_hits"] == [False, False] and result["feature_cache_hit"] is False
+        assert result["bag_feature_key"] == "+".join(result["feature_cache_ids"])
+        assert result["inference_id"] == compute_inference_id(
+            result["bag_feature_key"], contract.model_id, contract.weights_sha256 or ""
+        )
+        assert result["pipeline_version"] == INFERENCE_PIPELINE_VERSION
+        assert result["model_architecture"] == "dual_path_abmil"
+        assert result["model_fusion"] == "concat_channel_attention"
+        assert result["has_class_contribution"] is True
+        assert result["class_contribution_residual_max"] <= 1e-5
+        assert result["patch_count"] == manifest.patch_count
+        assert result["runtime"]["feature_extraction"] is not None
+        assert dual.calls == [list(dual.IDS)]  # both missing parts, one shared pass
+        assert "loading_encoder" in stages and "completed" in stages
+        caches = list_feature_caches(processed_dir, manifest.slide_id)
+        assert sorted(c["feature_id"] for c in caches) == sorted(result["feature_cache_ids"])
+
+        report = verify_inference_artifacts(
+            processed_dir, manifest.slide_id, result["inference_id"], expected_patch_count=manifest.patch_count
+        )
+        assert report["ok"] is True, report["problems"]
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, result["inference_id"]) / INFERENCE_ATTENTION) as f:
+            gate = f["channel_gate_mean"]
+            assert gate.shape == (manifest.patch_count, 2) and gate.dtype == np.float32
+            assert json.loads(gate.attrs["branch_roles"]) == list(dual.ROLES)
+            assert gate.attrs["note"] == "channel-gate summary, not importance; association only"
+            assert np.array_equal(f["x_level0"][()], manifest.x_level0)
+
+        again = dual.run()
+        assert again["reused_existing_result"] is True and again["inference_id"] == result["inference_id"]
+        assert dual.calls == [list(dual.IDS)]
+
+    def test_only_missing_parts_extracted(self, dual, manifest):
+        dual.save()
+        dual.precache(dual.IDS[0])
+        first = dual.run()
+        assert dual.calls == [[dual.IDS[1]]]  # one pass, only the missing part
+        assert dual.syn.loaded == [dual.IDS[1]]
+        assert first["feature_cache_hits"] == [True, False] and first["feature_cache_hit"] is False
+        assert first["encoder_ids"] == list(dual.IDS)
+
+        again = dual.run()
+        assert again["reused_existing_result"] is True and again["inference_id"] == first["inference_id"]
+        assert again["feature_cache_hits"] == [True, False]  # the stored result is reused as stored
+        assert dual.calls == [[dual.IDS[1]]] and dual.syn.loaded == [dual.IDS[1]]
+
+    def test_parts_from_different_extractions_rejected(self, dual, manifest, processed_dir):
+        """T-09-16: caches of different extractions are refused (incompatible_model), never concatenated."""
+        import copy
+
+        from wsi_ai.features.feature_store import FeatureCacheEntry
+        from wsi_ai.workers.analysis_worker import classify_error
+
+        dual.save()
+        dual.precache(*dual.IDS)
+        real = pipeline.find_feature_cache
+
+        def foreign_part_one(directory, identity, **kw):
+            entry = real(directory, identity, **kw)
+            if entry is None or identity.encoder_id != dual.IDS[1]:
+                return entry
+            tampered = copy.deepcopy(entry.manifest)
+            tampered["identity"]["extraction_id"] = "ext_" + "0" * 16
+            return FeatureCacheEntry(feature_id=entry.feature_id, directory=entry.directory, manifest=tampered)
+
+        dual.monkeypatch.setattr(pipeline, "find_feature_cache", foreign_part_one)
+        with pytest.raises(IncompatibleCheckpointError, match="extraction_id") as excinfo:
+            dual.run()
+        assert classify_error(excinfo.value)[0] == "incompatible_model"
+        assert dual.calls == []
+        assert not inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent.exists()
+
+    def test_parts_with_unequal_row_counts_rejected(self, dual, manifest, processed_dir):
+        """T-09-16: the row counts of the loaded parts must equal the patch table before concatenation."""
+        from wsi_ai.features.feature_store import FeatureCacheEntry
+
+        class ShortEntry(FeatureCacheEntry):
+            def load_embeddings(self):
+                return super().load_embeddings()[:-1]
+
+        dual.save()
+        dual.precache(*dual.IDS)
+        real = pipeline.find_feature_cache
+
+        def short_part_one(directory, identity, **kw):
+            entry = real(directory, identity, **kw)
+            if entry is None or identity.encoder_id != dual.IDS[1]:
+                return entry
+            return ShortEntry(feature_id=entry.feature_id, directory=entry.directory, manifest=entry.manifest)
+
+        dual.monkeypatch.setattr(pipeline, "find_feature_cache", short_part_one)
+        with pytest.raises(IncompatibleCheckpointError, match="row count"):
+            dual.run()
+        assert not inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent.exists()
+
+    def test_dual_path_prediction_skips_single_part_check(self, dual, manifest):
+        from wsi_ai.inference import predictor as predictor_module
+        from wsi_ai.models import checkpoint as checkpoint_module
+
+        contract = dual.save()
+        forbidden: list[str] = []
+        for owner, name in ((checkpoint_module, "check_feature_compatibility"), (MILPredictor, "validate_features")):
+            dual.monkeypatch.setattr(owner, name, lambda *a, _n=name, **k: forbidden.append(_n))
+        seen: list[list[dict]] = []
+        real = predictor_module.check_features_compatibility
+
+        def record(contract_arg, manifests):
+            seen.append(list(manifests))
+            return real(contract_arg, manifests)
+
+        dual.monkeypatch.setattr(predictor_module, "check_features_compatibility", record)
+        dual.run()
+        assert forbidden == []
+        assert len(seen) == 1 and len(seen[0]) == 2  # one call over all part manifests
+        # part k is checked against encoders[k]: manifests arrive in contract order
+        assert [m["identity"]["encoder_id"] for m in seen[0]] == [p["encoder_id"] for p in contract.encoders]
+        assert [m["embedding_dim"] for m in seen[0]] == [p["embedding_dim"] for p in contract.encoders]
+
+    def test_failing_part_is_named(self, dual, manifest):
+        """T-09-17 / T-09-20: weights sha, availability and licence are checked per part before any load."""
+        from wsi_ai.features.encoder_specs import encoder_weights_path
+
+        parts = dual.parts()
+        parts[1] = {**parts[1], "encoder_weights_sha256": "0" * 64}
+        dual.save(parts=parts)
+        with pytest.raises(IncompatibleCheckpointError, match=r"^part 1 \(transformer\): Installed encoder weights"):
+            dual.run()
+
+        dual.save()
+        spec, _ = dual.syn.encoders[dual.IDS[1]]
+        encoder_weights_path(spec, dual.syn.weights_dir).unlink()
+        with pytest.raises(EncoderUnavailableError, match=r"^part 1 \(transformer\): "):
+            dual.run()
+        assert dual.calls == [] and dual.syn.loaded == []
+
+    def test_multi_part_with_legacy_pil_spec_is_encoder_unavailable(
+        self, monkeypatch, tmp_path, manifest, slide_path, processed_dir
+    ):
+        from wsi_ai.features.encoder import UnsupportedPreprocessingError
+        from wsi_ai.features.feature_store import list_feature_caches
+        from wsi_ai.workers.analysis_worker import classify_error
+
+        pil = make_tiny_encoder(resize_to=64, resize_backend=None).spec.preprocessing
+        env = DualEnv(monkeypatch, tmp_path, manifest, slide_path, processed_dir, syn_enc_b={"preprocessing": pil})
+        env.save()
+        with pytest.raises(UnsupportedPreprocessingError, match=r"part 1 \(transformer\)") as excinfo:
+            env.run()
+        assert isinstance(excinfo.value, EncoderUnavailableError)
+        assert classify_error(excinfo.value)[0] == "encoder_unavailable"
+        assert env.calls == [] and env.syn.loaded == []  # refused before any encoder load or patch read
+        assert list_feature_caches(processed_dir, manifest.slide_id) == []
+
+    def test_gate_dataset_only_for_channel_attention(self, dual, manifest, processed_dir):
+        dual.save()
+        dual.save(model_id="synthetic_concat", fusion="concat")
+        gated = dual.run()
+        plain = dual.run(model_id="synthetic_concat")
+        assert plain["feature_cache_hits"] == [True, True]  # the caches are shared across models
+        assert plain["model_fusion"] == "concat" and gated["model_fusion"] == "concat_channel_attention"
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, gated["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert "channel_gate_mean" in f
+            assert json.loads(f["channel_gate_mean"].attrs["branch_roles"]) == list(dual.ROLES)
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, plain["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert "channel_gate_mean" not in f
+            assert "class_contribution" in f and "logits" in f
+        assert verify_inference_artifacts(
+            processed_dir, manifest.slide_id, plain["inference_id"], expected_patch_count=manifest.patch_count
+        )["ok"] is True
+
+    def test_interrupted_write_leaves_no_partial_result(self, dual, manifest, processed_dir):
+        """T-09-19: a write that dies midway leaves neither the result directory nor a temporary one."""
+        dual.save()
+        dual.precache(*dual.IDS)  # the failure must hit the result write, not the feature-cache writers
+        listing = inference_dir(processed_dir, manifest.slide_id, "inf_" + "0" * 16).parent
+        real = h5py.Group.create_dataset
+        count = {"n": 0}
+
+        def dies_on_third(self, *args, **kwargs):
+            count["n"] += 1
+            if count["n"] == 3:
+                raise OSError("simulated write failure")
+            return real(self, *args, **kwargs)
+
+        with dual.monkeypatch.context() as patched:
+            patched.setattr(h5py.Group, "create_dataset", dies_on_third)
+            with pytest.raises(OSError, match="simulated write failure"):
+                dual.run()
+        assert count["n"] == 3 and dual.calls == []  # died on the third dataset of attention.h5
+        assert not listing.exists() or list(listing.iterdir()) == []  # no inf_* dir, no .inf_*.tmp-* dir
+
+        result = dual.run()  # the retry succeeds and publishes exactly one result
+        assert [p.name for p in listing.iterdir()] == [result["inference_id"]]
+        again = dual.run()
+        assert again["reused_existing_result"] is True and again["inference_id"] == result["inference_id"]
+        assert [p.name for p in listing.iterdir()] == [result["inference_id"]]
+
+    def test_single_part_contract_uses_multi_part_path(self, dual, manifest):
+        """Invariant: a one-part V0 contract runs the same per-part loop and keeps the one-part inference id."""
+        from wsi_ai.features.feature_store import FeatureCacheIdentity
+
+        contract = dual.save_single()
+        dual.precache(dual.IDS[0])  # a cache hit, so only the pipeline's own per-part loop builds an identity
+        builds: list[str] = []
+        real = FeatureCacheIdentity.build
+
+        def spy(*args, **kwargs):
+            builds.append(kwargs["encoder_id"])
+            return real(*args, **kwargs)
+
+        dual.monkeypatch.setattr(FeatureCacheIdentity, "build", staticmethod(spy))
+        result = dual.run(model_id="synthetic_v0")
+        assert builds == [dual.IDS[0]]  # the per-part loop ran exactly once
+        assert dual.calls == [] and result["feature_cache_hits"] == [True]
+        assert result["encoder_ids"] == [dual.IDS[0]] and len(result["feature_cache_ids"]) == 1
+        assert result["bag_feature_key"] == result["feature_cache_id"]
+        assert result["inference_id"] == compute_inference_id(
+            result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
+        )
+        assert result["model_fusion"] is None and result["has_class_contribution"] is True
+        with h5py.File(inference_dir(dual.processed_dir, manifest.slide_id, result["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert "channel_gate_mean" not in f
+
+    def test_single_part_cache_miss_keeps_extract_features(self, dual, manifest):
+        """A one-part contract never takes the multi-encoder pass; its missing cache comes from extract_features."""
+        dual.save_single()
+        single_calls: list[str] = []
+        real = pipeline.extract_features
+
+        def spy(**kwargs):
+            single_calls.append(kwargs["encoder"].encoder_id)
+            return real(**kwargs)
+
+        dual.monkeypatch.setattr(pipeline, "extract_features", spy)
+        result = dual.run(model_id="synthetic_v0")
+        assert single_calls == [dual.IDS[0]] and dual.calls == []
+        assert result["feature_cache_hits"] == [False] and result["feature_cache_hit"] is False
+        assert result["runtime"]["feature_extraction"] is not None
 
 
 @requires_real_encoder
@@ -179,6 +636,51 @@ class TestPipeline:
         assert again["inference_id"] == result["inference_id"]
         assert again["class_probabilities"] == result["class_probabilities"]
         assert load_inference_result(processed_dir, manifest.slide_id, result["inference_id"])["status"] == "completed"
+
+    def test_v0_abmil_result_has_class_contribution(self, manifest, slide_path, processed_dir, tmp_path):
+        """Tracer (09-06): the single-encoder path writes attention.h5 schema 1.1 and the verifier reads it back ok."""
+        models = tmp_path / "models"
+        save_synthetic(models, manifest)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert result["has_class_contribution"] is True
+        assert result["class_contribution_residual_max"] <= 1e-5
+        assert result["attention_schema_version"] == "1.1"
+        assert result["model_fusion"] is None
+        assert set(result["class_logits"]) == set(result["class_names"])
+
+        report = verify_inference_artifacts(
+            processed_dir, manifest.slide_id, result["inference_id"], expected_patch_count=manifest.patch_count
+        )
+        assert report["ok"] is True, report["problems"]
+        assert report["has_class_contribution"] is True and report["logits_match_result"] is True
+        assert report["rows"] == manifest.patch_count and report["schema_version"] == "1.1"
+        assert report["contribution_residual_max"] <= 1e-5
+
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, result["inference_id"]) / INFERENCE_ATTENTION) as f:
+            contribution = f["class_contribution"]
+            assert contribution.shape == (manifest.patch_count, 2) and contribution.dtype == np.float32
+            assert contribution.attrs["definition"] == "a_i*(W_c h_i + b_c); column sums equal the logits"
+            assert contribution.attrs["logit_space"] == "raw (pre-temperature)"
+            assert f["logits"].shape == (2,)
+            assert f.attrs["schema_version"] == "1.1" and f.attrs["pipeline_version"] == INFERENCE_PIPELINE_VERSION
+            assert json.loads(f.attrs["class_names"]) == result["class_names"]
+
+    def test_single_encoder_result_backward_compatible(self, manifest, slide_path, processed_dir, tmp_path):
+        models = tmp_path / "models"
+        contract = save_synthetic(models, manifest)
+        result = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert result["encoder_ids"] == [result["encoder_id"]]
+        assert result["feature_cache_ids"] == [result["feature_cache_id"]]
+        assert result["bag_feature_key"] == result["feature_cache_id"]
+        assert result["feature_cache_hits"] == [result["feature_cache_hit"]]
+        assert result["feature_cache_hit"] == all(result["feature_cache_hits"])
+        assert result["inference_id"] == compute_inference_id(
+            result["feature_cache_id"], contract.model_id, contract.weights_sha256 or ""
+        )
+        assert result["model_fusion"] is None  # single-encoder ABMIL carries no fusion
+        assert "calibrated" not in _keys_at_any_depth(result)
+        again = run_slide_inference(request_for(manifest, slide_path, processed_dir, models))
+        assert again["feature_cache_hits"] == [result["feature_cache_hit"]]  # stored result is reused as stored
 
     def test_features_reused_across_models(self, manifest, slide_path, processed_dir, tmp_path):
         models = tmp_path / "models"

@@ -280,6 +280,13 @@ export interface EncoderInfo {
   source: string;
   available: boolean;
   unavailable_reason?: string | null;
+  // Phase 8 (D-31): library and licence fields. Optional so older backends keep working.
+  library?: string;
+  license_id?: string | null;
+  license_url?: string | null;
+  license_requires_acceptance?: boolean;
+  license_accepted?: boolean | null;
+  weights_size_bytes?: number | null;
 }
 
 export interface ModelInfo {
@@ -292,9 +299,24 @@ export interface ModelInfo {
   task_name?: string | null;
   class_names: string[];
   encoder_id?: string | null;
+  // Phase 8 (D-29/D-31): every encoder the model needs; empty/absent for single-encoder models (use encoder_id).
+  encoder_ids?: string[];
   patch_extraction?: Record<string, unknown> | null;
   provenance?: string | null;
   created_at?: string | null;
+  // Model-card summary (Phase 7, D-33). Null/absent when the checkpoint has no valid current card.
+  variant?: string | null;
+  honesty_level?: string | null;
+  held_out_test_status?: "not_yet_evaluated" | "evaluated" | null;
+  cv_estimate?: { metric: string; mean: number | null; ci95: [number | null, number | null] | null; label: string } | null;
+  calibration_method?: string | null;
+  scope_statement?: string | null;
+  // Phase 9 (D-23/D-24): fusion from the checkpoint summary, the deployed flag and the card's verbatim qualifiers.
+  // All optional so a Phase 8 backend keeps working. refit_note / calibration_note are rendered as plain text only.
+  fusion?: string | null;
+  deployed?: boolean;
+  refit_note?: string | null;
+  calibration_note?: string | null;
 }
 
 export interface JobInfo {
@@ -335,6 +357,10 @@ export interface FeatureStatusResponse {
   status: ProcessingStatus;
   cache?: FeatureCacheInfo | null;
   job?: JobInfo | null;
+  // Phase 8 (D-31): per-encoder detail for a multi-encoder request.
+  feature_ids?: string[];
+  encoder_ids?: string[];
+  caches?: FeatureCacheInfo[];
 }
 
 export interface InferenceResult {
@@ -365,6 +391,37 @@ export interface InferenceResult {
   pipeline_version: string;
   disclaimer: string;
   created_at: string;
+  // Temperature-calibrated output (R-30). Calibrated-ness is decided only by modelConfidence().
+  calibration?: { method: string; temperature: number; source: string } | null;
+  calibrated_class_probabilities?: Record<string, number> | null;
+  // D-37 display strings ("82.1%") rendered by the backend (format_confidence_percent); the panel shows these
+  // verbatim and never formats a number itself. null/absent => the panel shows "n/a".
+  class_probabilities_display?: Record<string, string> | null;
+  calibrated_class_probabilities_display?: Record<string, string> | null;
+  // Phase 9 result schema 1.1 (D-23/D-24): one entry per contract part, in contract order. All optional so a stored
+  // 1.0.0 result still type-checks; no calibrated-ness field here (R-30: modelConfidence() decides that).
+  encoder_ids?: string[];
+  feature_cache_ids?: string[];
+  feature_cache_hits?: boolean[];
+  bag_feature_key?: string | null;
+  model_fusion?: string | null;
+  class_logits?: Record<string, number> | null;
+  has_class_contribution?: boolean;
+  class_contribution_residual_max?: number | null;
+  attention_schema_version?: string | null;
+}
+
+/**
+ * Model confidence of the predicted class and whether it is temperature-calibrated (D-34, R-30).
+ * Mirrors `wsi_ai.inference.results.model_confidence`: calibrated iff `calibrated_class_probabilities`
+ * is present and non-null; otherwise the raw softmax is used (also covers legacy results).
+ * This is the only rule the UI uses to decide calibrated-ness.
+ */
+export function modelConfidence(result: InferenceResult) {
+  const probs = result.calibrated_class_probabilities;
+  const calibrated = probs != null;
+  const value = calibrated ? probs[result.predicted_class] : result.class_probabilities[result.predicted_class];
+  return { value, calibrated };
 }
 
 export interface InferenceStatusResponse {
@@ -372,6 +429,8 @@ export interface InferenceStatusResponse {
   slide_id: string;
   model_id: string;
   feature_id: string;
+  // Phase 9 (D-24): every feature cache id of a multi-encoder prediction (empty/absent for one encoder).
+  feature_ids?: string[];
   status: ProcessingStatus;
   result?: InferenceResult | null;
   job?: JobInfo | null;
@@ -410,7 +469,7 @@ export async function fetchAnalysisStatus(slideId: string): Promise<AnalysisStat
 
 export async function startFeatureExtraction(
   slideId: string,
-  request: { extraction_id: string; encoder_id?: string } & ExtractionOverrides,
+  request: { extraction_id: string; encoder_id?: string; encoder_ids?: string[] } & ExtractionOverrides,
 ): Promise<FeatureStatusResponse> {
   return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/features/extract`, request));
 }

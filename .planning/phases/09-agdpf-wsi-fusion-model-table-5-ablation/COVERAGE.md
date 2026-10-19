@@ -1,0 +1,1 @@
+No external API integration: Phase 9 only extends the project's own FastAPI endpoints (optional fields on `GET /api/models`, `POST /api/slides/{slide_id}/predict` and `GET /api/inference/{inference_id}`) and in-repo Python modules/CLIs; it installs nothing, downloads nothing and calls no third-party service (Ollama is only unloaded through the existing Phase 5 GPU session).

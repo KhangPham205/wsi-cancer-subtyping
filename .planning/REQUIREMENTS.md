@@ -162,69 +162,83 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Baseline on real data (BAS) — Phase 7
 
-- [ ] **BAS-01** (R): Batch preparation builds Phase 2 manifests and resnet50_trunc feature caches
+- [x] **BAS-01** (R): Batch preparation builds Phase 2 manifests and resnet50_trunc feature caches
   for every cohort slide under the GPU lease. Failures are reported per slide, and a 10-slide pilot
   replaces the patches-per-slide and throughput estimates.
-- [ ] **BAS-02** (I,S,R): `run_training()` is refactored, and `experiments/run_cv.py` runs
+  *Complete at R (07-01, 07-14): 150 ok, 0 failed in 7656.9 s; pilot in `experiments/benchmarks/tcga_resnet_pilot.json`.*
+- [x] **BAS-02** (I,S,R): `run_training()` is refactored, and `experiments/run_cv.py` runs
   site-preserved 5-fold × 3 CV with inner early-stopping splits. It exports out-of-fold (OOF)
   predictions and a per-fold `report.json`. Pilot G (lr ∈ {1e-4, 5e-4}) measures epoch time and
   fixes the shared lr.
-- [ ] **BAS-03** (L): V0 (resnet50_trunc + gated ABMIL) CV results are reported with CIs and
+  *Complete at I,S,R (07-02..07-17, 07-21; ADR-36): frozen split and protocol v1, amendment v2, pilot run `20261015-1902_pilot_g_v0_1d848a6d` fixed lr 1e-4.*
+- [x] **BAS-03** (L): V0 (resnet50_trunc + gated ABMIL) CV results are reported with CIs and
   calibration (temperature fitted on the pooled OOF logits). They come with bias checks: an
   institution/site probe on mean-pooled features and metrics stratified by scanner and
   magnification. Everything is labelled "model-selection estimate".
-- [ ] **BAS-04** (L,R): V0 is refit on the full development set, calibrated and registered through
+  *Complete at L (07-21; ADR-37): run `20261015-2325_cv_v0_1d848a6d`, ROC-AUC mean 0.739, corrected 95 % CI 0.624-0.855, model-selection estimate; the held-out test was accessed 0 times and is pending Phase 16.*
+- [x] **BAS-04** (L,R): V0 is refit on the full development set, calibrated and registered through
   `register_model.py`, which emits `model_card.json`. The app then shows a real prediction on a
   TCGA slide, and the model card says "held-out test: not yet evaluated". This clears the Phase 3
   blocker.
+  *Complete at L,R (07-32, 07-23; ADR-38): protocol-v3 refit `20261017-0237_refit_v0_1d848a6d` (E = 39, final weights, guard passed), registered as `tcga_nsclc_v0_abmil_resnet50trunc_v1` v1.0.0; the real backend test passed and the user confirmed the app display; the card says "Held-out test: not yet evaluated".*
 
 ### Dual-path encoders (ENC) — Phase 8
 
-- [ ] **ENC-01** (I,S,R): Two encoder specs, `convnextv2_tiny_in22k_imagenet` and
+- [x] **ENC-01** (I,S,R): Two encoder specs, `convnextv2_tiny_in22k_imagenet` and
   `swin_tiny_in22k_imagenet`, are added with pinned revision URLs, full sha256 and licences (R-05).
   The weights CLI requires `--accept-license` for NC licences, and `status` shows the licence and
   size. timm lives in `[ml]` only. Loading is offline (`HF_HUB_OFFLINE=1`), and the 768-d output
   is asserted.
-- [ ] **ENC-02** (I,S,R): Read-once multi-encoder extraction:
+  *Complete at I,S,R (08-01, 08-04, 08-05; ADR-39): `weights status` shows both encoders `available: true` with licence and installed size 114561694 / 114286722 bytes (re-run at 08-18); `test_encoder_specs_dual.py` (pins, licence gating, sha-bound acceptance record) and `test_real_dual_encoders_output_768_offline` pass with the socket patched.*
+- [x] **ENC-02** (I,S,R): Read-once multi-encoder extraction:
   - a raw uint8 dataset mode with per-encoder GPU preprocessing;
   - one cache per encoder, all-or-nothing commit, per-encoder cache-hit skip and per-encoder OOM
     split;
   - progress reported across all encoders (R-06).
-- [ ] **ENC-03** (I,S): Feature-extraction jobs and the API accept `encoder_ids`; the legacy
+  *Complete at I,S,R (08-06, 08-07, 08-02, 08-03): `test_multi_encoder_extraction.py` suite (single read, cache-hit skip, OOM split, all-or-nothing); real CMU-1 worker test `test_real_worker_multi_encoder_extraction_end_to_end` (one job, three caches, 4524 rows) and the 08-02 app run with a ResNet-50 cache hit; `cohort_features_v1.json` N/N (n_ok 150 of 150, 08-03).*
+- [x] **ENC-03** (I,S): Feature-extraction jobs and the API accept `encoder_ids`; the legacy
   `encoder_id` is still accepted. Jobs are deduplicated by the composite key. AnalysisPanel derives
   the required encoders from the selected model instead of `encoders[0]`.
-- [ ] **ENC-04** (I,S,R): Encoder tests cover:
+  *Complete at I,S (08-06, 08-08, 08-09, 08-10): `test_multi_encoder_api.py`, the worker multi-encoder tests and the AnalysisPanel vitests (14 existing unchanged plus 4 new, 18 total); the 08-02 app run is real supporting evidence, so the level stays I,S. Multi-encoder prediction is refused by the API until Phase 9.*
+- [x] **ENC-04** (I,S,R): Encoder tests cover:
   - no-network load (socket patched to fail);
   - output dims and a golden-embedding checksum;
   - wrong-sha refusal;
   - fp16-vs-fp32 cosine ≥ 0.999 on real patches, with a documented bf16 fallback otherwise;
   - the API process imports neither torch nor timm.
-- [ ] **ENC-05** (R): Benchmarks run on CMU-1 and on one 40× TCGA slide, recording patches/s,
+  *Complete at I,S,R (08-01, 08-05, 08-08, 08-09): `test_golden_embeddings` with the committed `src/ai/tests/data/encoder_golden.json`; `test_tampered_weights_refused`; `test_fp16_matches_fp32_on_real_cmu1_patches` on 256 real rows (min cosine 0.999968 ConvNeXtV2-T, 0.999956 Swin-T, so fp16 kept and no bf16 fallback or precision ADR); `test_api_process_does_not_import_torch` and `test_torch_free_modules_import_without_torch_or_timm`.*
+- [x] **ENC-05** (R): Benchmarks run on CMU-1 and on one 40× TCGA slide, recording patches/s,
   read-wait share, peak VRAM and thermal behaviour over 30 min. ConvNeXtV2 and Swin caches exist
   for every cohort slide (N/N coverage), and the failure report is empty at close; run-time
   failures that were re-run are explained.
+  *Complete at R (08-16, 08-03; ADR-39): REAL-VERIFIED `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json` (role labels only, JPEG and J2K blocks, 30-min thermal drift 1.54 %, `assert_committed_json_clean` passes); `cohort_features_v1.json` N/N (150 of 150), `failures.json` empty at close, a single run attempt with no failures to explain (`docs/phase8-report.md`). No classification or quality claim is made for any encoder.*
 
 ### Fusion model and ablation (FUS) — Phase 9
 
-- [ ] **FUS-01** (I,S): The `dual_path_abmil` model implements variants V1–V5, with V6 (late fusion)
+- [x] **FUS-01** (I,S): The `dual_path_abmil` model implements variants V1–V5, with V6 (late fusion)
   and V7 (Swin 2×2) optional. Fusion is per instance and sits inside the instance encoder. Chunked
   inference equals unchunked inference (tested), and a synthetic test puts the signal only in
   branch 2 (R-07).
-- [ ] **FUS-02** (I,S,R): Multi-encoder inference works end to end (pipeline, worker, API) with
+  *Complete at I,S (09-01, 09-04, 09-05; ADR-41): `test_dual_path.py` (parameter counts V0 328,835 … V4/V5 627,875, chunked equals unchunked, signal only in branch 2 learned, constant shift invisible under LayerNorm, class contributions sum to the logits, cross-branch parts from different extractions rejected, torch-free validation). V6 and V7 are not implemented (optional), recorded in `docs/TODO.md`.*
+- [x] **FUS-02** (I,S,R): Multi-encoder inference works end to end (pipeline, worker, API) with
   contract-1.1 compatibility checks. `attention.h5` gains `class_contribution [N,C]`; a test
   checks that the contributions sum to the logits. `result.json` gains `encoder_ids` and
   `feature_cache_ids`. `INFERENCE_PIPELINE_VERSION` is bumped exactly once (R-08).
-- [ ] **FUS-03** (L): `run_ablation.py` runs V0–V5 on identical frozen folds with the R-11 config.
+  *Complete at I,S,R (09-02, 09-06..09-09, 09-26; ADR-40): `TestMultiEncoderPipeline`, `test_inference_results_v11.py`, the backend and vitest tests; one `INFERENCE_PIPELINE_VERSION = "1.1.0"` line and one `git log -S` commit (`acd4954`). REAL-VERIFIED: `test_phase9_real_tcga.py::test_real_v4_prediction_on_dev_slide` passes unskipped, and `verify_inference.py` on the app prediction for one development slide reports `has_class_contribution` true, residual 1.46e-07, rows == `patch_count`, calibrated `model_confidence`; the user replied "confirmed" on the panel. That prediction is in-sample (a development slide in the refit training set), so it is pipeline evidence, not a performance claim.*
+- [x] **FUS-03** (L): `run_ablation.py` runs V0–V5 on identical frozen folds with the R-11 config.
   `stats_compare.py` reports:
   - the corrected repeated-CV paired t-test with Holm over H1–H3 (primary), with Δ and corrected
     CIs, d_z and win/tie/loss counts;
   - a labelled paper-style column (Welch, Holm, Cohen's d).
-- [ ] **FUS-04** (L,R): The pre-registered deployed variant (V4 unless the protocol says otherwise)
+  *Complete at L (09-24; 09-18..09-20; ADR-42): run `20261018-1435_ablation_6369376e`, 90 units (V0–V5 × 15, 0 failed) on one `cv_split_sha256`; `stats/comparisons.json` `complete: true` with H1–H3 and the labelled paper-style column, `stats/table5.json` V0–V5, `REPORT.md` with "model-selection estimate" and "test accessed 0 times" plus the `v0_reproducibility` check. Model-selection estimates on 120 development slides: mean CV ROC-AUC V0 0.737, V1 0.807, V2 0.802, V3 0.812, V4 0.824, V5 0.816; H1/H2/H3 all report "no detectable difference at this sample size" (Holm p 1.000 / 1.000 / 0.273; detectable Δ about 0.06 AUROC; H3 also carries the V0 256-native versus V1–V5 224-resize confound). Held-out test pending Phase 16.*
+- [x] **FUS-04** (L,R): The pre-registered deployed variant (V4 unless the protocol says otherwise)
   is refit, calibrated and registered. Its model card lists both encoders, their licences and the
   label "ImageNet-pretrained, not a pathology foundation model". Ablation wording follows the
   small-n rules ("no detectable difference at this sample size").
-- [ ] **FUS-05** (L): Institution-grouped vs patient-grouped CV is reported for V0 and V4 as a
+  *Complete at L,R (09-03, 09-25, 09-26; 09-16, 09-17, 09-22): the five protocol-v3 refits (E = 10/13/9/10/6) passed the chance-level guard and were registered as model-card/1.1 entries, V4 `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1` deployed by pre-registration and V1–V3/V5 ablation members; V0 not refit; `refit/frozen_set.json` (V0–V5 by `(model_id, weights_sha256)`, `test_set_sha256` equal to the split's) written; cards say "Held-out test: not yet evaluated". REAL-VERIFIED: `GET /api/models` lists V0–V5 with `deployed` true only for V4, and the real V4 backend test and app check pass (09-26). Calibrated confidence is a CV-transferred temperature, not a held-out result.*
+- [x] **FUS-05** (L): Institution-grouped vs patient-grouped CV is reported for V0 and V4 as a
   site-effect sensitivity analysis.
+  *Complete at L (09-13, 09-15, 09-21, 09-23, 09-25): `cv_split_patient_v1.json` written by Phase 5's `write_cv_split` from the R-41 sensitivity config, `freeze_cv_split.py --grouping patient --purpose sensitivity --verify` exits 0 and its `test.slide_ids_sha256` equals the primary's; `sensitivity/site_effect.json` (V0 and V4, 15 units per scheme, descriptive label "descriptive sensitivity analysis; partitions differ; no paired test") summarised in `REPORT.md`. Gap (patient minus site-preserved, unit mean) V0 −0.029 `patient_grouped_lower`, V4 +0.011 `no_material_gap`; no significance claim, and whether this reflects a site effect is not established.*
 
 ### Explainability and screening output (XAI) — Phase 10
 
@@ -552,9 +566,20 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | DATA-04 | Phase 6 | Complete (I,S,R; pilot MB/s in the runbook, `download.py status` verified 150 == selected 150, failed 0, every `.verified.json` md5 equals the manifest md5) |
 | DATA-05 | Phase 6 | Complete (I,R; `qc_final_v1.json` complete: 150 verified, 150 QC pass, 0 unreviewed, 0 pending replacements; `slides_qc.csv` 150 of 150 pass; `manifest/replacements_v1.csv` logs the one manual-review failure; `qc/confounders_v1.md` present. Manual review recorded in `qc/manual_review.csv`, whose detail text is labelled "AI visual QC"; provenance: AI-assisted, user-confirmed (06-UAT, 2026-10-15)) |
 | DATA-06 | Phase 6 | Partial: Phase 6 parts (constants, README/docs, redaction, `wsi_ai.privacy` API scan) I,S; About-data render → Phase 10; PDF render + RPT-03 → Phase 15 |
-| BAS-01, BAS-02, BAS-03, BAS-04 | Phase 7 | Pending |
-| ENC-01, ENC-02, ENC-03, ENC-04, ENC-05 | Phase 8 | Pending |
-| FUS-01, FUS-02, FUS-03, FUS-04, FUS-05 | Phase 9 | Pending |
+| BAS-01 | Phase 7 | Complete (R; 150 of 150 slides prepared, 0 failed, 07-01; pilot replaced the estimates, 07-14) |
+| BAS-02 | Phase 7 | Complete (I,S,R; split and protocol v1, amendment v2, pilot G lr 1e-4, ADR-36) |
+| BAS-03 | Phase 7 | Complete (L; CV model-selection estimate ROC-AUC 0.739, corrected 95 % CI 0.624-0.855, run `20261015-2325_cv_v0_1d848a6d`; held-out test not evaluated, pending Phase 16; ADR-37) |
+| BAS-04 | Phase 7 | Complete (L,R; protocol-v3 refit registered as `tcga_nsclc_v0_abmil_resnet50trunc_v1`, real backend test passed, user-confirmed app display, ADR-38) |
+| ENC-01 | Phase 8 | Complete (I,S,R; `weights status` both encoders available with licence and size, offline 768-d test, 08-01/08-04/08-05) |
+| ENC-02 | Phase 8 | Complete (I,S,R; synthetic multi-encoder suite, real CMU-1 worker test and app run, cohort N/N 150 of 150, 08-02/08-03/08-06/08-07) |
+| ENC-03 | Phase 8 | Complete (I,S; API, worker and AnalysisPanel tests, 08-08..08-10; real app run is supporting evidence only) |
+| ENC-04 | Phase 8 | Complete (I,S,R; golden, tamper refusal, fp16 parity on real patches min cosine 0.99996, import guards, 08-01/08-05/08-08/08-09) |
+| ENC-05 | Phase 8 | Complete (R; `experiments/benchmarks/phase8_multi_encoder_{cmu1,tcga40x}.json`, `cohort_features_v1.json` N/N, empty `failures.json`, 08-03/08-16) |
+| FUS-01 | Phase 9 | Complete (I,S; `test_dual_path.py` and the contract tests, 09-01/09-04/09-05; V6/V7 not implemented, optional) |
+| FUS-02 | Phase 9 | Complete (I,S,R; pipeline 1.1.0 bumped once, `attention.h5` 1.1, worker/API/panel tests, 09-02/09-06..09-09; REAL-VERIFIED real V4 test unskipped, `verify_inference.py` residual 1.46e-07, user-confirmed app display, 09-26) |
+| FUS-03 | Phase 9 | Complete (L; run `20261018-1435_ablation_6369376e`, V0–V5 × 15 units, `comparisons.json` complete, H1–H3 no detectable difference at this sample size, V4 mean CV ROC-AUC 0.824 model-selection estimate; held-out test pending Phase 16, 09-24) |
+| FUS-04 | Phase 9 | Complete (L,R; V1–V5 registered, V4 deployed by pre-registration, `frozen_set.json` written, 09-03/09-25; app and `GET /api/models` check, user-confirmed, 09-26; CV estimates only, held-out test pending Phase 16) |
+| FUS-05 | Phase 9 | Complete (L; `site_effect.json` V0 gap −0.029 patient_grouped_lower, V4 +0.011 no_material_gap, descriptive; patient split verified with the primary's test hash, 09-13/09-21/09-25) |
 | XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
 | KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
 | KG-01, KG-02 | Phase 11 | Pending |

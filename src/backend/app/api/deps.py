@@ -11,6 +11,7 @@ from app.services.tile_service import TileService
 from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
 from app.services.analysis_service import AnalysisService
+from wsi_ai.generation.safety_texts import SafetyTexts
 
 
 def get_settings(request: Request) -> Settings:
@@ -39,3 +40,7 @@ def get_patch_service(request: Request) -> PatchService:
 
 def get_analysis_service(request: Request) -> AnalysisService:
     return request.app.state.analysis_service
+
+
+def get_safety_texts(request: Request) -> SafetyTexts:
+    return request.app.state.safety_texts

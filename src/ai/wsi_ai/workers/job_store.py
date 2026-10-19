@@ -205,6 +205,23 @@ class JobStore:
             ).fetchone()
         return _row_to_record(row) if row else None
 
+    def latest_containing(self, token: str, *, job_type: str) -> JobRecord | None:
+        """Newest job of ``job_type`` whose ``+``-delimited dedup key contains ``token`` exactly.
+
+        Matches the whole token only (never a prefix of a longer id); every value is a bound
+        SQL parameter. Callers validate the token against ``FEATURE_ID_PATTERN`` first.
+        """
+        if "+" in token or "%" in token:
+            raise ValueError("token must not contain '+' or '%'")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE job_type = ? AND (dedup_key = ? OR "
+                "instr('+' || dedup_key || '+', '+' || ? || '+') > 0) "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (job_type, token, token),
+            ).fetchone()
+        return _row_to_record(row) if row else None
+
     def list_jobs(self, slide_id: str | None = None, limit: int = 50) -> list[JobRecord]:
         with self._connect() as conn:
             if slide_id is None:

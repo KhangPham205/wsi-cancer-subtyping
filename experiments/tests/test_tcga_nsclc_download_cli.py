@@ -24,7 +24,8 @@ import wsi_ai
 from fake_gdc_server import FakeGdc
 from gdc_fixtures import PRESET_DR46_LIKE, SyntheticGdc, make_cohort
 from wsi_ai import privacy
-from wsi_ai.datasets import cohort_io
+from wsi_ai.datasets import cohort_io, tcga_nsclc
+from wsi_ai.slide_identity import compute_slide_id
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = EXPERIMENTS / "datasets" / "tcga_nsclc" / "build_selection.py"
@@ -163,8 +164,26 @@ def sel(template: Selection, tmp_path: Path) -> Selection:
     return Selection(tmp_path, template.cohort, template.selected)
 
 
+_FORBIDDEN_STDOUT_KINDS = {"GDC_UUID", "TCGA_BARCODE"}
+
+
+def _assert_stdout_clean(proc: subprocess.CompletedProcess[str]) -> None:
+    """Stdout is one JSON object: ``wsi_ai.privacy`` finds no GDC UUID and no barcode in it, and no ``.svs`` (WR-04)."""
+    assert ".svs" not in proc.stdout.lower()
+    if proc.stdout.strip():
+        kinds = {finding.kind for finding in privacy.scan_public_payload(json.loads(proc.stdout))}
+        assert not kinds & _FORBIDDEN_STDOUT_KINDS, kinds
+    assert privacy.GDC_UUID.search(proc.stdout) is None
+    assert privacy.GDC_UUID.search(proc.stderr) is None
+
+
+def _slide_id_of(row: dict[str, str]) -> str:
+    return compute_slide_id(tcga_nsclc.slide_ref_for(row["gdc_file_id"], row["file_name"]))
+
+
 def _ok(proc: subprocess.CompletedProcess[str]) -> dict:
     assert proc.returncode == 0, proc.stderr
+    _assert_stdout_clean(proc)
     return json.loads(proc.stdout)
 
 
@@ -187,6 +206,7 @@ def test_fetch_interrupt_resume_idempotent(sel: Selection) -> None:
     with FakeGdc(sel.cohort, faults={victim: ["reset:5"]}) as server:
         first = sel.fetch(server, "--max-retries", "0")
     assert first.returncode == 1, first.stderr
+    _assert_stdout_clean(first)
     summary = json.loads(first.stdout)
     assert summary["command"] == "fetch"
     assert summary["counts"] == {"failed": 1, "verified": 149}
@@ -204,6 +224,7 @@ def test_fetch_interrupt_resume_idempotent(sel: Selection) -> None:
         second = sel.fetch(server)
         ranges = [r.headers.get("range") for r in _data_requests(server) if r.extra["file_id"] == victim]
     assert second.returncode == 0, second.stderr
+    _assert_stdout_clean(second)
     assert json.loads(second.stdout)["counts"] == {"verified": 1, "verified_skip": 149}
     assert ranges == ["bytes=5-"]
     assert any(e["event"] == "resume" and e["gdc_file_id"] == victim and e["offset"] == 5 for e in sel.events())
@@ -249,7 +270,10 @@ def test_fetch_dry_run_and_limit(sel: Selection) -> None:
         dry = _ok(sel.fetch(server, "--dry-run", "--concurrency", "3"))
         assert server.requests == []  # a dry run sends nothing
     assert dry["dry_run"] is True and dry["selected"] == 150
-    assert dry["planned"] == 150 and sorted(dry["planned_ids"]) == sorted(sel.ids)
+    assert dry["planned"] == 150 and "planned_ids" not in dry
+    assert dry["planned_slide_ids"] == sorted(_slide_id_of(row) for row in sel.selected)
+    assert all(slide_id.startswith("slide_") for slide_id in dry["planned_slide_ids"])
+    assert not any(file_id in json.dumps(dry) for file_id in sel.ids)  # no GDC file UUID anywhere in stdout
     assert dry["planned_bytes"] == sum(int(row["file_size"]) for row in sel.selected)
     assert dry["counts"] == {"dry_run": 150} and dry["bytes_downloaded"] == 0
     assert not (sel.root / "slides").exists() and not (sel.root / "_logs").exists()  # nothing was created
@@ -267,7 +291,8 @@ def test_fetch_dry_run_and_limit(sel: Selection) -> None:
     with FakeGdc(sel.cohort) as server:
         again = _ok(sel.fetch(server, "--dry-run", "--only", sel.ids[1], sel.ids[5]))
         assert server.requests == []
-    assert again["selected"] == 2 and again["planned_ids"] == [sel.ids[5]]
+    assert again["selected"] == 2 and "planned_ids" not in again
+    assert again["planned"] == 1 and again["planned_slide_ids"] == [_slide_id_of(sel.row(5))]
 
 
 def test_status_and_prune_dry_run(sel: Selection) -> None:
@@ -301,12 +326,14 @@ def test_status_and_prune_dry_run(sel: Selection) -> None:
 
     before = _tree(sel.base)
     dry = _ok(sel.run("prune"))
-    assert dry["dry_run"] is True and dry["planned"] == [stray] and dry["moved"] == []
+    assert dry["dry_run"] is True and dry["planned"] == 1 and dry["moved"] == 0
+    assert stray not in json.dumps(dry)  # counts only: a GDC file UUID never reaches stdout (WR-04)
     assert dry["skipped"] == {"not_a_uuid": 1}
     assert _tree(sel.base) == before and not (sel.root / "quarantine").exists()  # a dry run moves nothing
 
     applied = _ok(sel.run("prune", "--apply"))
-    assert applied["dry_run"] is False and applied["moved"] == [stray]
+    assert applied["dry_run"] is False and applied["planned"] == 1 and applied["moved"] == 1
+    assert stray not in json.dumps(applied)
     assert "restart the backend" in applied["note"]
     assert not stray_dir.exists()
     quarantined = sel.root / "quarantine" / stray
@@ -321,7 +348,8 @@ def test_status_and_prune_dry_run(sel: Selection) -> None:
     assert all(sel.final_of(i).is_file() for i in range(3))  # the selected slides stay
     assert (sel.root / "slides" / "notes").is_dir()
     _assert_clean(applied["note"])
-    assert _ok(sel.run("prune", "--apply"))["moved"] == []  # nothing left to prune
+    nothing = _ok(sel.run("prune", "--apply"))
+    assert nothing["moved"] == 0 and nothing["planned"] == 0  # nothing left to prune
 
 
 def _seed_part(sel: Selection, index: int, size: int) -> Path:
@@ -411,6 +439,7 @@ def test_download_cli_stdout_and_log_have_no_filenames(sel: Selection) -> None:
         outputs += [proc.stdout, proc.stderr]
     for text in outputs:
         _assert_clean(text)
+        assert privacy.GDC_UUID.search(text) is None  # CLI output never carries a GDC file UUID (D-57)
     log = (sel.root / LOG_NAME).read_text("utf-8")
     assert log and json.loads(log.splitlines()[0])["event"] == "run_start"
     _assert_clean(log)

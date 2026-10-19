@@ -73,3 +73,23 @@ These texts live in one place, `wsi_ai.datasets.tcga_nsclc`
 `src/ai/tests/test_datasets_docs.py` fails if this README or the runbook drifts
 from them. How to acquire, check and maintain the cohort:
 [`docs/dataset-tcga-nsclc.md`](docs/dataset-tcga-nsclc.md).
+
+### Model weights and licences
+
+Model weights are never committed to this repository; they are installed
+explicitly with `python -m wsi_ai.features.weights` (see
+[`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md)) and are never downloaded
+automatically. The three registered image encoders carry these licences:
+
+| Encoder id | Weights | Licence |
+|------------|---------|---------|
+| `resnet50_trunc_imagenet` | ResNet-50 (torchvision) | BSD-3-Clause |
+| `convnextv2_tiny_in22k_imagenet` | ConvNeXt V2-T (Meta, via timm) | **CC-BY-NC-4.0, non-commercial use only** |
+| `swin_tiny_in22k_imagenet` | Swin-T (Microsoft, via timm) | MIT |
+
+The ConvNeXt V2-T weights are installed only with `--accept-license cc-by-nc-4.0`
+(or `weights accept`), which records the acceptance bound to the file digest.
+The non-commercial restriction **propagates to every checkpoint trained on its
+features** (every dual-path model that uses this encoder), so such checkpoints
+and anything derived from them are for non-commercial research and course use
+only. The ResNet-50 baseline path does not carry this restriction.

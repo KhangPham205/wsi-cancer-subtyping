@@ -7,8 +7,8 @@ Three subcommands, each a thin call into ``wsi_ai.datasets.download`` (no algori
     resumable, MD5-verified engine (D-35..D-39).  Interrupt it whenever you like: the next run resumes the ``.part``
     files, a finished slide is never fetched again, and a third run sends no ``/data`` request at all.  ``--limit N``
     takes the first N unverified slides, ``--only ID...`` restricts the run to those GDC file ids, ``--dry-run`` writes
-    nothing and lists what a run would fetch, ``--reverify`` re-hashes slides that look verified.  This is a command
-    line tool only: it never runs inside FastAPI or at application start (D-40, DATA-04).
+    nothing and reports how many slides (and the ``slide_id`` of each) a run would fetch, ``--reverify`` re-hashes
+    slides that look verified.  This is a command line tool only: it never runs inside FastAPI or at application start (D-40, DATA-04).
 ``status``
     Count verified / partial / missing / failed slides, the bytes done and left, the measured rates and the ETA
     (``eta_h``) and write them to ``<root>/_logs/download_status.json`` (D-40).
@@ -22,8 +22,10 @@ Paths never come from the working directory (R-25, R-42): the data directory is 
 else ``<repo>/data/raw``; the cohort root is always ``<data_dir>/tcga_nsclc``.  Every path flag and ``$WSI_DATA_DIR``
 must be absolute.
 
-Each command prints one JSON object on stdout carrying counts and GDC file ids only: never a slide file name or a TCGA
-barcode (D-39, D-57).  A failure prints one ``{"error", "message"}`` object on stderr and exits with the shared code of
+Each command prints one JSON object on stdout carrying counts and ``slide_id`` values only: never a GDC file UUID, a
+slide file name or a TCGA barcode (D-39, D-57; 06-REVIEW WR-04).  ``fetch --dry-run`` lists ``planned_slide_ids``;
+``prune`` reports ``planned`` / ``moved`` as counts (the per-directory record stays in the git-ignored
+``quarantine.json``).  A failure prints one ``{"error", "message"}`` object on stderr and exits with the shared code of
 ``wsi_ai.datasets.errors``: 0 ok, 1 some downloads failed (rerun resumes), 2 usage / preflight / disk guard, 3 integrity
 (metadata drift, unsafe path); never 4-8.
 """
@@ -43,10 +45,11 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai import privacy
-from wsi_ai.datasets import cohort_io, download, errors, gdc
+from wsi_ai.datasets import cohort_io, download, errors, gdc, tcga_nsclc
 from wsi_ai.datasets.errors import SelectionError
 from wsi_ai.runtime import paths as runtime_paths
 from wsi_ai.runtime.paths import PathConfigError
+from wsi_ai.slide_identity import compute_slide_id
 
 #: Read timeout of D-37: GDC streams stall for minutes on a busy day, so a socket read waits up to two minutes.
 _READ_TIMEOUT_S = 120.0
@@ -235,7 +238,11 @@ def _cmd_fetch(args: argparse.Namespace, loc: Locations) -> int:
     if args.dry_run:
         planned = [outcome for outcome in outcomes if outcome.status == "dry_run" and outcome.bytes > 0]
         summary["planned"] = len(planned)
-        summary["planned_ids"] = [outcome.gdc_file_id for outcome in planned]
+        names = {task.gdc_file_id: task.file_name for task in tasks}
+        summary["planned_slide_ids"] = sorted(
+            compute_slide_id(tcga_nsclc.slide_ref_for(outcome.gdc_file_id, names[outcome.gdc_file_id]))
+            for outcome in planned
+        )
         summary["planned_bytes"] = sum(outcome.bytes for outcome in planned)
     _emit(summary)
 
@@ -267,22 +274,22 @@ def _cmd_prune(args: argparse.Namespace, loc: Locations) -> int:
     plan = download.plan_prune(
         loc.slides_root, loc.quarantine_root, {task.gdc_file_id for task in state.tasks}
     )
-    planned = [move.gdc_file_id for move in plan.moves]
+    planned = len(plan.moves)
     summary: dict[str, Any] = {
         "command": "prune",
         "dry_run": not args.apply,
         "planned": planned,
-        "moved": [],
+        "moved": 0,
         "skipped": dict(sorted(Counter(skip.reason for skip in plan.skipped).items())),
         "paths": {**loc.summary(), "quarantine_root": str(loc.quarantine_root.resolve())},
     }
     if not args.apply:
-        summary["note"] = f"dry run: nothing was moved; pass --apply to quarantine {len(planned)} slide directories"
+        summary["note"] = f"dry run: nothing was moved; pass --apply to quarantine {planned} slide directories"
     elif not planned:
         summary["note"] = "nothing to prune"
     else:
         sha256 = cohort_io.sha256_file(loc.selection_path)
-        summary["moved"] = download.apply_prune(plan, source_selection_sha256=sha256)
+        summary["moved"] = len(download.apply_prune(plan, source_selection_sha256=sha256))
         summary["note"] = _RESTART_NOTE
     _emit(summary)
     return 0
@@ -341,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--concurrency", type=_concurrency, default=2, help="parallel streams, 1-4 (default 2)")
     fetch.add_argument("--limit", type=_non_negative_int, default=None, help="take at most N unverified slides")
     fetch.add_argument("--only", nargs="+", metavar="ID", default=None, help="only these GDC file ids")
-    fetch.add_argument("--dry-run", action="store_true", help="list what would be fetched; write nothing")
+    fetch.add_argument("--dry-run", action="store_true", help="report what would be fetched (counts and slide_ids); write nothing")
     fetch.add_argument("--reverify", action="store_true", help="re-hash slides that look verified")
     fetch.add_argument("--max-retries", type=_non_negative_int, default=5, help="transient failures per file (default 5)")
     fetch.add_argument("--free-margin", type=_margin, default=0.10, help="free-space margin over the bytes needed (0.10)")

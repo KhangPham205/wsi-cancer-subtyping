@@ -175,28 +175,308 @@ def test_synthetic_checkpoints_hidden_from_real_api(tmp_path, data_dir, wsi_path
         assert r.status_code == 404 and r.json()["error"]["code"] == "model_unavailable"
 
 
-def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
-    """The FastAPI process stays free of PyTorch; heavy work lives in workers."""
-    script = textwrap.dedent(f"""
-        import sys
-        from fastapi.testclient import TestClient
-        from app.core.config import Settings
-        from app.main import create_app
-        s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
-                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=True)
-        with TestClient(create_app(s)) as c:
-            sid = c.get("/api/slides").json()[0]["slide_id"]
-            for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
-                assert c.get(url).status_code == 200, url
-        assert "torch" not in sys.modules, "torch was imported by the API process"
-        assert "timm" not in sys.modules, "timm was imported by the API process"
-        assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
-        assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
-        print("OK")
-    """)
-    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
-                          cwd=Path(__file__).resolve().parents[1], timeout=120)
-    assert proc.returncode == 0 and "OK" in proc.stdout, proc.stderr[-2000:]
+# --------------------------------------------------------------------------- Phase 7: card summary (D-33)
+TRAINED_MODEL_ID = "tcga_nsclc_v0_abmil_resnet50trunc_v1"
+CARD_WEIGHTS_SHA = "a" * 64
+_CARD_CV = {
+    "cv_run_id": "20260901T000000Z_cv-v0_abcd1234", "cv_split_sha256": "d" * 64, "test_set_sha256": "e" * 64,
+    "eval_protocol_sha256": "f" * 64, "grouping": "site", "n_folds": 5, "n_repeats": 3,
+    "label": "model-selection estimate",
+    "summary": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t"}},
+    "lr_selection": {"pilot_run_id": "20260820T000000Z_pilot-g_01234567", "learning_rate": 0.0003},
+}
+_CARD_CALIBRATION = {
+    "method": "temperature", "temperature": 1.3, "fitted_on": "pooled_oof_logits", "n_predictions": 4500,
+    "repeats": 3, "log_t_bounds": [-3.0, 3.0], "source_run_id": _CARD_CV["cv_run_id"],
+    "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "nll": 0.3}, "note": "Fitted on pooled out-of-fold logits.",
+}
+
+
+def _card_task():
+    from wsi_ai.datasets import tcga_nsclc
+    from wsi_ai.tasks.task_config import TaskConfig
+
+    return TaskConfig.from_dict({
+        "task_id": tcga_nsclc.TASK_ID, "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+        "label_mapping": {"LUAD": 0, "LUSC": 1}, "label_source": "GDC cases metadata (Data Release 0.0)",
+        "dataset": {
+            "name": "tcga_nsclc_luad_lusc_v1", "source": "NCI Genomic Data Commons", "gdc_data_release": "0.0",
+            "dbgap_accession": "phs000000",
+            "counts": {"patients": 900, "slides": 1000, "per_class": {"LUAD": 450, "LUSC": 450},
+                       "institutions": {"selected": 40, "test": 8, "dev": 32}},
+            "cohort_id": "cohort_" + "0" * 16, "label_csv_sha256": "a" * 64,
+            "selection_manifest_sha256": "b" * 64, "selection_config_fingerprint": "c" * 16,
+            "synthetic": True, "selection_manifest": "../../data/raw/x.csv",
+        },
+        "class_display_names": tcga_nsclc.CLASS_DISPLAY_NAMES,
+    })
+
+
+def write_trained_model_dir(models_dir: Path, *, model_id: str = TRAINED_MODEL_ID, with_card: bool = True) -> Path:
+    """A trained-provenance registry entry (checkpoint.json + model_card.json, no weights file).
+
+    Synthetic summaries only; nothing here is a result of any model. The registry and the card reader
+    parse the contract JSON, so no PyTorch is needed.
+    """
+    import json
+
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+    from wsi_ai.models.model_card import build_model_card
+
+    contract = CheckpointContract(
+        model_id=model_id, model_version="1.0.0", architecture="abmil",
+        model_config={"in_dim": 32, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8, "dropout": 0.25,
+                      "gated": True},
+        task={"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+              "label_mapping": {"LUAD": 0, "LUSC": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        embedding_dim=32,
+        encoder={"encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0",
+                 "encoder_weights_sha256": "c" * 64, "preprocessing_fingerprint": "527fffca099d25b1"},
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"cv": dict(_CARD_CV), "refit": {"train_n": 800, "inner_val_n": 100, "best_epoch": 17,
+                                                  "stopped_early": True, "seed": 7}},
+        software={"python": "3.12.0"}, provenance=PROVENANCE_TRAINED, weights_sha256=CARD_WEIGHTS_SHA,
+        calibration=dict(_CARD_CALIBRATION),
+    )
+    assert contract.validate() == []
+    directory = models_dir / model_id
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    if with_card:
+        card = build_model_card(
+            contract,
+            cv_summary={"label": "model-selection estimate", "n_patients": 900, "n_slides": 1000,
+                        "metrics": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t",
+                                                "n": 15}},
+                        "pooled_oof": {"roc_auc": 0.89}},
+            calibration={"temperature": 1.3, "at_bound": False, "per_repeat_t": [1.3, 1.3, 1.3],
+                         "before": {"brier": 0.12, "ece_em5": 0.06, "nll": 0.4},
+                         "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "nll": 0.3, "n_fits": 45,
+                                            "n_fits_at_bound": 0},
+                         "transfer_note": "T is fitted on cross-validation logits and applied to the refit model."},
+            bias={"site_probe": {"auc": 0.7}, "scanner_probe": {"auc": 0.6}, "confounder_baselines": {},
+                  "flags": []},
+            cv_manifest={"run_id": _CARD_CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False},
+                         "test_access_count": 0, "honesty_level": "TRAINED-ON-REAL"},
+            refit_manifest={"run_id": "20260905T000000Z_refit-v0_89abcdef",
+                            "git": {"commit": "1234567", "dirty": False}, "software": {"python": "3.12.0"},
+                            "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
+                            "variant": "V0", "test_access_count": 0, "honesty_level": "TRAINED-ON-REAL"},
+            task=_card_task(), contract_sha256="b" * 64,
+        )
+        (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+def _json_keys(node) -> set[str]:
+    if isinstance(node, dict):
+        return set(node) | {k for v in node.values() for k in _json_keys(v)}
+    if isinstance(node, list):
+        return {k for v in node for k in _json_keys(v)}
+    return set()
+
+
+CARD_FIELDS = ("variant", "honesty_level", "held_out_test_status", "cv_estimate", "calibration_method",
+               "scope_statement")
+
+
+def test_models_list_exposes_card_summary(client, settings):
+    import json
+
+    from wsi_ai.models.model_card import SCOPE_STATEMENT_EN
+
+    directory = write_trained_model_dir(settings.models_dir)
+    (entry,) = client.get("/api/models").json()
+    assert entry["model_id"] == TRAINED_MODEL_ID and entry["status"] == "available"
+    assert entry["variant"] == "V0"
+    assert entry["honesty_level"] == "TRAINED-ON-REAL"
+    assert entry["held_out_test_status"] == "not_yet_evaluated"
+    assert entry["cv_estimate"] == {"metric": "roc_auc", "mean": 0.9, "ci95": [0.88, 0.92],
+                                    "label": "model-selection estimate"}
+    assert entry["calibration_method"] == "temperature"
+    assert entry["scope_statement"] == SCOPE_STATEMENT_EN
+    assert "calibrated" not in _json_keys(entry)  # R-30: calibrated-ness is decided by model_confidence only
+    body = json.dumps(entry)
+    assert "model_card" not in body and "weights_sha256" not in body and str(settings.models_dir) not in body
+
+    card_path = directory / "model_card.json"
+    card = json.loads(card_path.read_text())
+    card["model"]["weights_sha256"] = "9" * 64  # a card for some other checkpoint
+    card_path.write_text(json.dumps(card))
+    (stale,) = client.get("/api/models").json()
+    assert stale["status"] == "available"
+    assert all(stale[name] is None for name in CARD_FIELDS)
+
+
+def test_models_without_card_have_null_card_fields(client, settings):
+    write_trained_model_dir(settings.models_dir, with_card=False)
+    (entry,) = client.get("/api/models").json()
+    assert entry["status"] == "available" and all(entry[name] is None for name in CARD_FIELDS)
+
+
+def result_payload(slide_id: str, inference_id: str, **overrides) -> dict:
+    """A completed 1.0.0-shaped result.json body (SYNTHETIC numbers; plumbing only). ``overrides`` add or replace keys."""
+    payload = {
+        "inference_id": inference_id,
+        "status": "completed", "slide_id": slide_id, "slide_version": "v", "extraction_id": "ext_" + "0" * 16,
+        "task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC", "model_id": TRAINED_MODEL_ID,
+        "model_version": "1.0.0", "model_architecture": "abmil", "model_provenance": "trained_on_labeled_data",
+        "encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0", "feature_cache_id": "feat_" + "0" * 16,
+        "feature_cache_hit": True, "class_names": ["LUAD", "LUSC"], "predicted_class": "LUAD", "predicted_index": 0,
+        "class_probabilities": {"LUAD": 0.9, "LUSC": 0.1}, "patch_count": 16, "attention_available": True,
+        "device": {"device": "cpu"}, "runtime": {}, "pipeline_version": "1.0.0", "disclaimer": "x",
+        "created_at": "2026-10-15T00:00:00Z",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def seed_result(settings, slide_id: str, inference_id: str, **overrides) -> dict:
+    """Write ``result_payload`` under the processed dir the way the pipeline would and return it."""
+    import json
+
+    payload = result_payload(slide_id, inference_id, **overrides)
+    directory = settings.processed_dir / slide_id / "inference" / inference_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "result.json").write_text(json.dumps(payload))
+    return payload
+
+
+def test_inference_result_passes_calibration_fields_without_calibrated_key(client, settings, slide_id):
+    import json
+
+    inf_id = "inf_" + "1" * 16
+    legacy_id = "inf_" + "2" * 16
+    base = {
+        "status": "completed", "slide_id": slide_id, "slide_version": "v", "extraction_id": "ext_" + "0" * 16,
+        "task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC", "model_id": TRAINED_MODEL_ID,
+        "model_version": "1.0.0", "model_architecture": "abmil", "model_provenance": "trained_on_labeled_data",
+        "encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0", "feature_cache_id": "feat_" + "0" * 16,
+        "feature_cache_hit": True, "class_names": ["LUAD", "LUSC"], "predicted_class": "LUAD", "predicted_index": 0,
+        "class_probabilities": {"LUAD": 0.9, "LUSC": 0.1}, "patch_count": 16, "attention_available": True,
+        "device": {"device": "cpu"}, "runtime": {}, "pipeline_version": "1.0.0", "disclaimer": "x",
+        "created_at": "2026-10-15T00:00:00Z",
+    }
+    calibration = {"method": "temperature", "temperature": 1.3, "source": "checkpoint_contract"}
+    probs = {"LUAD": 0.8, "LUSC": 0.2}
+    for iid, extra in ((inf_id, {"calibration": calibration, "calibrated_class_probabilities": probs}),
+                       (legacy_id, {})):
+        d = settings.processed_dir / slide_id / "inference" / iid
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps({**base, "inference_id": iid, **extra}))
+
+    result = client.get(f"/api/inference/{inf_id}").json()["result"]
+    assert result["calibration"] == calibration
+    assert result["calibrated_class_probabilities"] == probs
+    assert result["class_probabilities"] == {"LUAD": 0.9, "LUSC": 0.1}
+    assert "calibrated" not in _json_keys(result)
+
+    legacy = client.get(f"/api/inference/{legacy_id}").json()["result"]
+    assert legacy["calibration"] is None and legacy["calibrated_class_probabilities"] is None
+
+    status = client.get(f"/api/slides/{slide_id}/analysis-status").json()
+    assert {r["inference_id"] for r in status["inference_results"]} == {inf_id, legacy_id}
+    assert "calibrated" not in _json_keys(status)
+
+
+def test_inference_result_carries_d37_display_strings(client, settings, slide_id):
+    import json
+
+    base = {
+        "status": "completed", "slide_id": slide_id, "slide_version": "v", "extraction_id": "ext_" + "0" * 16,
+        "task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC", "model_id": TRAINED_MODEL_ID,
+        "model_version": "1.0.0", "model_architecture": "abmil", "model_provenance": "trained_on_labeled_data",
+        "encoder_id": "resnet50_trunc_imagenet", "encoder_version": "1.0.0", "feature_cache_id": "feat_" + "0" * 16,
+        "feature_cache_hit": True, "class_names": ["LUAD", "LUSC"], "predicted_class": "LUAD", "predicted_index": 0,
+        "patch_count": 16, "attention_available": True,
+        "device": {"device": "cpu"}, "runtime": {}, "pipeline_version": "1.0.0", "disclaimer": "x",
+        "created_at": "2026-10-15T00:00:00Z",
+    }
+    calibration = {"method": "temperature", "temperature": 1.3, "source": "checkpoint_contract"}
+    cases = {
+        "inf_" + "3" * 16: {
+            "class_probabilities": {"LUAD": 0.8205, "LUSC": 0.1795}, "calibration": calibration,
+            "calibrated_class_probabilities": {"LUAD": 0.0075, "LUSC": 0.9925},
+        },
+        "inf_" + "4" * 16: {"class_probabilities": {"LUAD": 0.8205, "LUSC": 0.1795}},  # legacy: no calibration
+        "inf_" + "5" * 16: {"class_probabilities": {"LUAD": 1.5, "LUSC": 0.1795}},  # out of range -> null map
+    }
+    for iid, extra in cases.items():
+        d = settings.processed_dir / slide_id / "inference" / iid
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps({**base, "inference_id": iid, **extra}))
+
+    shown = client.get("/api/inference/inf_" + "3" * 16).json()["result"]
+    assert shown["class_probabilities_display"] == {"LUAD": "82.1%", "LUSC": "17.9%"}
+    assert shown["calibrated_class_probabilities_display"] == {"LUAD": "0.7%", "LUSC": "99.3%"}
+    assert "calibrated" not in _json_keys(shown)
+    # the numbers stay the contract
+    assert shown["class_probabilities"] == {"LUAD": 0.8205, "LUSC": 0.1795}
+
+    legacy = client.get("/api/inference/inf_" + "4" * 16).json()["result"]
+    assert legacy["class_probabilities_display"] == {"LUAD": "82.1%", "LUSC": "17.9%"}
+    assert legacy["calibrated_class_probabilities_display"] is None
+
+    bad = client.get("/api/inference/inf_" + "5" * 16).json()["result"]
+    assert bad["class_probabilities_display"] is None
+
+    # the same strings reach the aggregate status the panel reads
+    status = client.get(f"/api/slides/{slide_id}/analysis-status").json()
+    by_id = {r["inference_id"]: r for r in status["inference_results"]}
+    assert by_id["inf_" + "3" * 16]["calibrated_class_probabilities_display"] == {"LUAD": "0.7%", "LUSC": "99.3%"}
+    assert by_id["inf_" + "5" * 16]["class_probabilities_display"] is None
+    assert "calibrated" not in _json_keys(status)
+
+
+@pytest.mark.parametrize("probs", [
+    None, [0.5, 0.5], "LUAD", {"LUAD": None, "LUSC": 0.5}, {"LUAD": float("nan"), "LUSC": 0.5},
+    {"LUAD": float("inf"), "LUSC": 0.5}, {"LUAD": -0.1, "LUSC": 1.1}, {"LUAD": True, "LUSC": 0.5},
+    {"LUAD": "0.5", "LUSC": 0.5},
+])
+def test_display_percents_is_null_for_a_map_with_a_bad_value(probs):
+    from app.services.analysis_service import _display_percents
+
+    assert _display_percents(probs) is None
+
+
+def test_display_percents_uses_the_d37_rule():
+    from app.services.analysis_service import _display_percents
+
+    assert _display_percents({"LUAD": 0.9925, "LUSC": 0.0075}) == {"LUAD": "99.3%", "LUSC": "0.7%"}
+
+
+def test_models_card_read_is_cached_by_mtime(client, settings, monkeypatch):
+    import os
+
+    import app.services.analysis_service as service_module
+
+    directory = write_trained_model_dir(settings.models_dir)
+    calls = []
+    real = service_module.load_model_card
+
+    def spy(model_dir):
+        calls.append(model_dir)
+        return real(model_dir)
+
+    monkeypatch.setattr(service_module, "load_model_card", spy)
+    first = client.get("/api/models").json()
+    second = client.get("/api/models").json()
+    assert first == second and first[0]["honesty_level"] == "TRAINED-ON-REAL"
+    assert len(calls) == 1, "the second poll must be served from the cache"
+
+    card_path = directory / "model_card.json"
+    stat = card_path.stat()
+    os.utime(card_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    assert client.get("/api/models").json() == first
+    assert len(calls) == 2, "touching model_card.json must trigger a re-read"
+
+    ckpt = directory / "checkpoint.json"
+    stat = ckpt.stat()
+    os.utime(ckpt, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    client.get("/api/models")
+    assert len(calls) == 3, "touching checkpoint.json must trigger a re-read"
 
 
 # --------------------------------------------------------------------------- end to end
@@ -283,3 +563,299 @@ class TestEndToEnd:
             r = c.post(f"/api/slides/{sid}/predict", json={"extraction_id": ext, "model_id": "m224"})
             assert r.status_code == 422 and r.json()["error"]["code"] == "incompatible_model"
             assert c.get(f"/api/slides/{sid}/analysis-status").json()["active_jobs"] == []
+
+
+# --------------------------------------------------------------------------- feature_ids on GET (09-08, D-23)
+def test_get_inference_fills_feature_ids(client, settings, slide_id):
+    two = ["feat_" + "a" * 16, "feat_" + "b" * 16]
+    new_id, old_id = "inf_" + "6" * 16, "inf_" + "7" * 16
+    seed_result(settings, slide_id, new_id, feature_cache_id=two[0], feature_cache_ids=two,
+                encoder_ids=["enc_a", "enc_b"], feature_cache_hits=[True, False], pipeline_version="1.0.0")
+    seed_result(settings, slide_id, old_id, feature_cache_id="feat_" + "c" * 16)  # a stored 1.0.0 result
+
+    new = client.get(f"/api/inference/{new_id}").json()
+    assert new["status"] == "completed" and new["feature_ids"] == two and new["feature_id"] == two[0]
+    old = client.get(f"/api/inference/{old_id}").json()
+    assert old["status"] == "completed" and old["feature_ids"] == ["feat_" + "c" * 16]
+    assert old["feature_id"] == "feat_" + "c" * 16
+
+
+def test_status_carries_feature_ids_for_pending_dual_path_job(client, slide_id):
+    from wsi_ai.workers.analysis_worker import JOB_INFERENCE
+
+    two = ["feat_" + "a" * 16, "feat_" + "b" * 16]
+    inference_id = "inf_" + "8" * 16
+    spec = {"model_id": "two_part", "feature_id": two[0], "feature_ids": two}
+    legacy_id = "inf_" + "9" * 16
+    legacy_spec = {"model_id": "one_part", "feature_id": two[1]}  # a job queued before 09-08 has no list
+    jobs = client.app.state.job_service
+    jobs.submit(JOB_INFERENCE, slide_id, inference_id, spec)
+    jobs.submit(JOB_INFERENCE, slide_id, legacy_id, legacy_spec)
+
+    pending = client.get(f"/api/inference/{inference_id}").json()
+    assert pending["status"] == "queued" and pending["result"] is None
+    assert pending["feature_ids"] == two and pending["feature_id"] == two[0]
+    legacy = client.get(f"/api/inference/{legacy_id}").json()
+    assert legacy["feature_ids"] == [two[1]] and legacy["feature_id"] == two[1]
+
+
+# --------------------------------------------------------------------------- dual-path cards, deployed flag (09-08, D-23)
+CNN_ENCODER, TRANSFORMER_ENCODER = "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet"
+_ABLATION_RUN = "20260920T000000Z_ablation_01234567"
+_ABLATION = {
+    "run_id": _ABLATION_RUN, "estimate_label": "model-selection estimate",
+    "hypotheses": [{"id": "H1", "comparison": "V4 vs V0", "mean_delta": 0.012, "ci95": [-0.04, 0.06], "p_holm": 0.41,
+                    "conclusion_code": "inconclusive",
+                    "wording": "The difference between V4 and V0 is within what this sample size cannot resolve."}],
+    "detectable_delta_note": "With 150 slides only large AUROC differences are detectable.",
+}
+
+
+def write_dual_trained_model_dir(models_dir: Path, *, model_id: str, created_at: str, variant: str = "V4",
+                                 deployment_status: str | None = "deployed", swap_roles: bool = False) -> Path:
+    """A trained-provenance dual-path registry entry (checkpoint.json + model_card.json, no weights file).
+
+    Synthetic summaries only; the registry and the card reader parse JSON, so no PyTorch is needed to read it.
+    ``deployment_status=None`` writes a card without a deployment block; ``swap_roles`` breaks the D-13 role order.
+    """
+    import json
+
+    from wsi_ai.datasets import tcga_nsclc  # noqa: F401 - the card task id source
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+    from wsi_ai.models.dual_path import DualPathABMILConfig
+    from wsi_ai.models.model_card import DEPLOYED_SELECTED_BY, build_model_card
+
+    def part(role: str, encoder_id: str) -> dict:
+        spec = ENCODER_SPECS[encoder_id]
+        return {"role": role, "encoder_id": encoder_id, "encoder_version": spec.encoder_version,
+                "encoder_weights_sha256": "c" * 64, "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
+                "embedding_dim": spec.embedding_dim, "license": spec.license}
+
+    roles = ("transformer", "cnn") if swap_roles else ("cnn", "transformer")
+    config = DualPathABMILConfig(in_dim=1536, num_classes=2, branch_roles=("cnn", "transformer"),
+                                 branch_dims=(768, 768), fusion="concat_channel_attention")
+    contract = CheckpointContract(
+        model_id=model_id, model_version="1.0.0", architecture="dual_path_abmil", model_config=config.to_dict(),
+        task={"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+              "label_mapping": {"LUAD": 0, "LUSC": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        embedding_dim=1536, format_version="1.1",
+        encoders=[part(roles[0], CNN_ENCODER), part(roles[1], TRANSFORMER_ENCODER)],
+        encoder={k: part("cnn", CNN_ENCODER)[k] for k in
+                 ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"cv": dict(_CARD_CV),
+                  "refit": {"train_n": 800, "inner_val_n": 100, "best_epoch": 17, "stopped_early": False, "seed": 7,
+                            "weights": "final_epoch", "epochs": 39},
+                  "ablation": {"variant": variant, "run_id": _ABLATION_RUN}},
+        software={"python": "3.12.0"}, provenance=PROVENANCE_TRAINED, weights_sha256=CARD_WEIGHTS_SHA,
+        calibration=dict(_CARD_CALIBRATION), created_at=created_at,
+    )
+    directory = models_dir / model_id
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    if swap_roles:
+        return directory  # an invalid contract: no card
+    deployment = None if deployment_status is None else {
+        "status": deployment_status, "variant_id": variant, "eval_protocol_sha256": "f" * 64,
+        **({"selected_by": DEPLOYED_SELECTED_BY} if deployment_status == "deployed" else {}),
+    }
+    card = build_model_card(
+        contract,
+        cv_summary={"label": "model-selection estimate", "n_patients": 900, "n_slides": 1000,
+                    "metrics": {"roc_auc": {"mean": 0.9, "sd": 0.02, "ci95": [0.88, 0.92], "ci_method": "t", "n": 15}},
+                    "pooled_oof": {"roc_auc": 0.89}},
+        calibration={"temperature": 1.3, "at_bound": False, "per_repeat_t": [1.3, 1.3, 1.3],
+                     "before": {"brier": 0.12, "ece_em5": 0.06, "nll": 0.4},
+                     "after_crossfit": {"brier": 0.1, "ece_em5": 0.03, "nll": 0.3, "n_fits": 45, "n_fits_at_bound": 0},
+                     "transfer_note": "T is fitted on cross-validation logits and applied to the refit model."},
+        bias={"site_probe": {"auc": 0.7}, "scanner_probe": {"auc": 0.6}, "confounder_baselines": {}, "flags": []},
+        cv_manifest={"run_id": _CARD_CV["cv_run_id"], "git": {"commit": "1234567", "dirty": False},
+                     "test_access_count": 0, "honesty_level": "TRAINED-ON-REAL"},
+        refit_manifest={"run_id": "20260905T000000Z_refit-v4_89abcdef", "git": {"commit": "1234567", "dirty": False},
+                        "software": {"python": "3.12.0"},
+                        "config": {"path": "experiments/configs/refit.yaml", "sha256": "9" * 64},
+                        "variant": variant, "test_access_count": 0, "honesty_level": "TRAINED-ON-REAL"},
+        task=_card_task(), contract_sha256="b" * 64,
+        ablation=dict(_ABLATION), deployment=deployment,
+    )
+    (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+V11_RESULT_KEYS = {
+    "encoder_ids": ["enc_a", "enc_b"], "feature_cache_ids": ["feat_" + "a" * 16, "feat_" + "b" * 16],
+    "feature_cache_hits": [True, False], "bag_feature_key": "feat_" + "a" * 16 + "+feat_" + "b" * 16,
+    "model_fusion": "concat_channel_attention", "class_logits": {"LUAD": 0.4, "LUSC": -0.4},
+    "has_class_contribution": True, "class_contribution_residual_max": 1e-7, "attention_schema_version": "1.1",
+}
+
+
+def test_inference_result_schema_accepts_v1_0_and_v1_1(client, settings, slide_id):
+    from app.schemas.analysis import InferenceResult
+    from app.services.analysis_service import _result_fields
+
+    old = InferenceResult(**result_payload(slide_id, "inf_" + "a" * 16))
+    assert old.encoder_ids == [] and old.feature_cache_ids == [] and old.feature_cache_hits == []
+    assert old.bag_feature_key is None and old.model_fusion is None and old.class_logits is None
+    assert old.has_class_contribution is False and old.class_contribution_residual_max is None
+    assert old.attention_schema_version is None
+
+    new_payload = result_payload(slide_id, "inf_" + "b" * 16, pipeline_version="1.1.0", **V11_RESULT_KEYS)
+    new = InferenceResult(**new_payload)
+    for key, value in V11_RESULT_KEYS.items():
+        assert getattr(new, key) == value, key
+    assert "calibrated" not in InferenceResult.model_fields  # R-30: no calibrated-ness field is added
+
+    # unknown keys are still dropped, known 1.1 keys are kept
+    fields = _result_fields({**new_payload, "bogus_key": 1, "slide_path": "/x/y"})
+    assert "bogus_key" not in fields and "slide_path" not in fields and fields["encoder_ids"] == ["enc_a", "enc_b"]
+
+    # and both shapes are served by the API with the list fields filled for 1.1 only
+    seed_result(settings, slide_id, "inf_" + "a" * 16)
+    seed_result(settings, slide_id, "inf_" + "b" * 16, pipeline_version="1.1.0", **V11_RESULT_KEYS)
+    got_old = client.get("/api/inference/inf_" + "a" * 16).json()["result"]
+    got_new = client.get("/api/inference/inf_" + "b" * 16).json()["result"]
+    assert got_old["feature_cache_ids"] == [] and got_old["has_class_contribution"] is False
+    assert got_new["feature_cache_ids"] == V11_RESULT_KEYS["feature_cache_ids"]
+    assert got_new["class_logits"] == V11_RESULT_KEYS["class_logits"] and got_new["model_fusion"] == "concat_channel_attention"
+    assert "calibrated" not in _json_keys(got_new)
+
+
+def test_models_expose_fusion_variant_and_deployed(client, settings):
+    write_trained_model_dir(settings.models_dir)  # the V0 abmil, no deployment block
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v4_new", created_at="2026-10-01T00:00:00Z")
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v4_old", created_at="2026-09-01T00:00:00Z")
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v3_member", created_at="2026-10-05T00:00:00Z",
+                                 variant="V3", deployment_status="ablation_member")
+    by_id = {m["model_id"]: m for m in client.get("/api/models").json()}
+    v0 = by_id[TRAINED_MODEL_ID]
+    assert v0["fusion"] is None and v0["deployed"] is False and v0["variant"] == "V0"
+    new = by_id["tcga_v4_new"]
+    assert new["status"] == "available" and new["variant"] == "V4"
+    assert new["fusion"] == "concat_channel_attention" and new["deployed"] is True
+    assert new["encoder_ids"] == [CNN_ENCODER, TRANSFORMER_ENCODER]
+    # a second deployed claim with an older created_at is not marked; a member is never deployed
+    assert by_id["tcga_v4_old"]["deployed"] is False and by_id["tcga_v4_old"]["variant"] == "V4"
+    assert by_id["tcga_v3_member"]["deployed"] is False
+    assert [m for m in by_id.values() if m["deployed"]] == [new]  # at most one model is deployed
+
+    # the flag comes from the validated card only: an unvalidated edit (wrong selected_by) clears it entirely
+    import json
+    card_path = settings.models_dir / "tcga_v4_new" / "model_card.json"
+    card = json.loads(card_path.read_text())
+    card["deployment"]["selected_by"] = "hand edited"
+    card_path.write_text(json.dumps(card))
+    after = {m["model_id"]: m for m in client.get("/api/models").json()}
+    assert after["tcga_v4_new"]["deployed"] is False and after["tcga_v4_new"]["variant"] is None
+    assert after["tcga_v4_old"]["deployed"] is True  # the newest VALID claim now wins
+
+
+def test_models_expose_card_qualifiers(client, settings):
+    import json
+
+    from wsi_ai.models.model_card import card_calibration_note, card_refit_note
+
+    write_trained_model_dir(settings.models_dir)  # best-epoch refit: only the calibration qualifier
+    write_trained_model_dir(settings.models_dir, model_id="no_card_model", with_card=False)
+    directory = write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v4_new",
+                                             created_at="2026-10-01T00:00:00Z")
+    card = json.loads((directory / "model_card.json").read_text())
+    by_id = {m["model_id"]: m for m in client.get("/api/models").json()}
+    dual = by_id["tcga_v4_new"]
+    assert dual["refit_note"] == card_refit_note(card) == next(
+        x for x in card["limitations"] if x.startswith("The registered model was refit for a fixed "))
+    assert "fixed 39 epochs" in dual["refit_note"]
+    assert dual["calibration_note"] == card["calibration"]["qualification"] and dual["calibration_note"]
+    v0 = by_id[TRAINED_MODEL_ID]
+    assert v0["refit_note"] is None and v0["calibration_note"]
+    bare = by_id["no_card_model"]
+    assert bare["refit_note"] is None and bare["calibration_note"] is None  # no card: never a guess (WR-04)
+    assert card_calibration_note(card) == dual["calibration_note"]
+
+
+def test_invalid_dual_path_contract_listed_as_invalid(client, settings):
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_bad_roles", created_at="2026-10-01T00:00:00Z",
+                                 swap_roles=True)
+    (entry,) = client.get("/api/models").json()
+    assert entry["model_id"] == "tcga_bad_roles" and entry["status"] == "invalid"
+    assert entry["reason"] and "role" in entry["reason"]
+    assert entry["deployed"] is False and entry["fusion"] is None and entry["refit_note"] is None
+
+
+def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
+    """The FastAPI process stays free of PyTorch; heavy work lives in workers.
+
+    09-08 (T-09-23): the subprocess also lists a synthetic dual-path contract with its validated card and reads a
+    seeded 1.1.0-shaped result, so the new model/result fields cannot pull torch or timm in.
+    """
+    import json
+
+    write_dual_trained_model_dir(tmp_path / "m", model_id="tcga_v4_dual", created_at="2026-10-01T00:00:00Z")
+    payload = json.dumps(result_payload(
+        "slide_placeholder", "inf_" + "d" * 16, model_id="tcga_v4_dual", model_architecture="dual_path_abmil",
+        feature_cache_id=V11_RESULT_KEYS["feature_cache_ids"][0], pipeline_version="1.1.0", **V11_RESULT_KEYS))
+    script = textwrap.dedent(f"""
+        import json, sys
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from app.core.config import Settings
+        from app.main import create_app
+        s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
+                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False)
+        with TestClient(create_app(s)) as c:
+            sid = c.get("/api/slides").json()[0]["slide_id"]
+            for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
+                assert c.get(url).status_code == 200, url
+            # A synthetic dual-path contract and its card are listed (no torch/timm needed to read them).
+            models = {{m["model_id"]: m for m in c.get("/api/models").json()}}
+            dual = models["tcga_v4_dual"]
+            assert dual["status"] == "available" and dual["fusion"] == "concat_channel_attention", dual
+            assert dual["deployed"] is True and dual["variant"] == "V4" and dual["refit_note"], dual
+            # A seeded 1.1.0-shaped result is read back with its per-part fields.
+            result = json.loads({payload!r})
+            result["slide_id"] = sid
+            directory = Path(r"{tmp_path / 'p'}") / sid / "inference" / result["inference_id"]
+            directory.mkdir(parents=True)
+            (directory / "result.json").write_text(json.dumps(result))
+            got = c.get("/api/inference/" + result["inference_id"]).json()
+            assert got["status"] == "completed" and len(got["feature_ids"]) == 2, got
+            assert got["result"]["model_fusion"] == "concat_channel_attention", got
+            # Multi-encoder extraction (D-34): any 2xx/4xx answer is fine, the point is the import set.
+            roi = {{"x": 0, "y": 0, "width": 1024, "height": 1024}}
+            saved = c.post(f"/api/slides/{{sid}}/patches/extract", json={{
+                "extraction": {{"resolution_mode": "native_level", "native_level": 0}}, "roi": roi}})
+            assert saved.status_code == 200, saved.text
+            posted = c.post(f"/api/slides/{{sid}}/features/extract", json={{
+                "extraction_id": saved.json()["extraction_id"],
+                "encoder_ids": ["resnet50_trunc_imagenet", "swin_tiny_in22k_imagenet"]}})
+            assert posted.status_code < 500, posted.text
+        assert "torch" not in sys.modules, "torch was imported by the API process"
+        assert "torchvision" not in sys.modules, "torchvision was imported by the API process"
+        assert "timm" not in sys.modules, "timm was imported by the API process"
+        assert "safetensors.torch" not in sys.modules, "safetensors.torch was imported by the API process"
+        assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
+        assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
+        print("OK")
+    """)
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          cwd=Path(__file__).resolve().parents[1], timeout=120)
+    assert proc.returncode == 0 and "OK" in proc.stdout, proc.stderr[-2000:]
+
+
+# --------------------------------------------------------------------------- pipeline-version fixture (09-02, R-47)
+def test_pipeline_version_fixture_cases_validate_in_backend():
+    """Every committed hand-off case (stored 1.0.0 and current 1.1.0 shapes) still validates as InferenceResult."""
+    import json
+
+    from app.schemas.analysis import InferenceResult
+
+    path = REPO_ROOT / "src" / "ai" / "tests" / "fixtures" / "inference_pipeline_versions.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["schema"] == "inference-pipeline-cases/1.0" and document["cases"]
+    for case in document["cases"]:
+        parsed = InferenceResult.model_validate(case["result"])
+        assert parsed.inference_id == case["inference_id"] and parsed.slide_id == case["slide_id"]
+        assert parsed.pipeline_version == case["result"]["pipeline_version"]

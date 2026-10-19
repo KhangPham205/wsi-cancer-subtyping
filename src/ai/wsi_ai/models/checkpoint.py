@@ -42,7 +42,13 @@ SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")
 CHECKPOINT_JSON = "checkpoint.json"
 WEIGHTS_FILE = "model_weights.pt"
 MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
-SUPPORTED_ARCHITECTURES = ("abmil",)
+DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
+SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE)
+
+# AGDPF-WSI dual-path model (Phase 9, D-05): plain constants so the API process can validate
+# a dual-path contract without importing torch (the model lives in ``wsi_ai.models.dual_path``).
+DUAL_PATH_BRANCH_ROLES = ("cnn", "transformer")
+DUAL_PATH_FUSIONS = ("concat", "concat_channel_attention", "concat_residual_mlp", "late_channel_attention")
 
 # Contract 1.1 (D-17, D-18): an ordered ``encoders`` list replaces the single ``encoder``
 # (which stays as a mirror of ``encoders[0]`` for the Phase 3 readers), plus an optional
@@ -200,6 +206,8 @@ class CheckpointContract:
                 errors.append(f"patch_extraction.{key} is missing.")
         if self.format_version == "1.1":
             errors.extend(self._validate_v11())
+        if self.architecture == DUAL_PATH_ARCHITECTURE:
+            errors.extend(self._validate_dual_path())
         return errors
 
     def _validate_v11(self) -> list[str]:
@@ -257,6 +265,91 @@ class CheckpointContract:
                 errors.append("training.cv.cv_split_sha256 must be a 64-character lower-case hex digest.")
         return errors
 
+    def _validate_dual_path(self) -> list[str]:
+        """Rules that only exist for ``dual_path_abmil`` (D-13). Reads dicts only, never raises, never imports torch.
+
+        The legacy ``encoder`` == ``encoders[0]`` mirror rule stays in :meth:`_validate_v11` (its single source).
+        """
+        errors: list[str] = []
+        cfg = self.model_config
+        if self.format_version != "1.1":
+            errors.append(
+                f"architecture '{DUAL_PATH_ARCHITECTURE}' requires checkpoint format_version '1.1', "
+                f"got '{self.format_version}'."
+            )
+        roles = cfg.get("branch_roles")
+        dims = cfg.get("branch_dims")
+        roles_ok = (
+            isinstance(roles, (list, tuple))
+            and len(roles) in (1, 2)
+            and all(isinstance(r, str) for r in roles)
+        )
+        if not roles_ok:
+            errors.append("model_config.branch_roles must be a list of 1 or 2 role names.")
+        else:
+            if len(set(roles)) != len(roles):
+                errors.append(f"model_config.branch_roles must be unique, got {list(roles)}.")
+            unknown = [r for r in roles if r not in DUAL_PATH_BRANCH_ROLES]
+            if unknown:
+                errors.append(f"model_config.branch_roles {unknown} not in {list(DUAL_PATH_BRANCH_ROLES)}.")
+        dims_ok = (
+            isinstance(dims, (list, tuple))
+            and len(dims) >= 1
+            and all(isinstance(d, int) and not isinstance(d, bool) and d >= 1 for d in dims)
+        )
+        if not dims_ok:
+            errors.append("model_config.branch_dims must be a list of integers >= 1.")
+        elif roles_ok and len(dims) != len(roles):
+            errors.append(
+                f"model_config.branch_dims has {len(dims)} entries but branch_roles has {len(roles)}."
+            )
+        if dims_ok:
+            total = sum(dims)
+            if total != self.embedding_dim:
+                errors.append(f"model_config.branch_dims sum to {total}, not embedding_dim {self.embedding_dim}.")
+            if total != cfg.get("in_dim"):
+                errors.append(f"model_config.branch_dims sum to {total}, not model_config.in_dim {cfg.get('in_dim')}.")
+        encoders = self.encoders
+        if isinstance(encoders, list) and roles_ok:
+            if len(encoders) != len(roles):
+                errors.append(f"encoders has {len(encoders)} entries but model_config.branch_roles has {len(roles)}.")
+            for k, (entry, role) in enumerate(zip(encoders, roles)):
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("role") != role:
+                    errors.append(
+                        f"encoders[{k}].role {entry.get('role')!r} does not match model_config.branch_roles[{k}] "
+                        f"{role!r}."
+                    )
+                if dims_ok and k < len(dims) and entry.get("embedding_dim") != dims[k]:
+                    errors.append(
+                        f"encoders[{k}].embedding_dim {entry.get('embedding_dim')!r} does not match "
+                        f"model_config.branch_dims[{k}] {dims[k]}."
+                    )
+        fusion = cfg.get("fusion")
+        scope = cfg.get("fusion_scope")
+        if fusion not in DUAL_PATH_FUSIONS:
+            errors.append(f"model_config.fusion {fusion!r} not in {list(DUAL_PATH_FUSIONS)}.")
+        else:
+            if roles_ok and len(roles) == 1 and fusion != "concat":
+                errors.append(f"model_config.fusion must be 'concat' with a single branch, got '{fusion}'.")
+            expected_scope = "bag" if fusion == "late_channel_attention" else "instance"
+            if scope != expected_scope:
+                errors.append(
+                    f"model_config.fusion_scope must be '{expected_scope}' for fusion '{fusion}', got {scope!r}."
+                )
+            if fusion in ("concat_channel_attention", "concat_residual_mlp"):
+                align, reduction = cfg.get("align_dim"), cfg.get("ca_reduction")
+                positive = all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in (align, reduction))
+                if not positive:
+                    errors.append("model_config.align_dim and model_config.ca_reduction must be integers >= 1.")
+                elif roles_ok and (align * len(roles)) % reduction != 0:
+                    errors.append(
+                        f"model_config.ca_reduction {reduction} must divide align_dim * branches "
+                        f"{align * len(roles)}."
+                    )
+        return errors
+
     def summary(self) -> dict[str, Any]:
         return {
             "model_id": self.model_id,
@@ -272,6 +365,7 @@ class CheckpointContract:
             "encoder_version": self.encoder.get("encoder_version"),
             "encoder_ids": [e.get("encoder_id") for e in self.encoders or []],
             "calibrated": self.calibration is not None,
+            "fusion": self.model_config.get("fusion") if self.architecture == DUAL_PATH_ARCHITECTURE else None,
             "patch_extraction": {k: self.patch_extraction.get(k) for k in PATCH_SIGNATURE_FIELDS},
             "provenance": self.provenance,
             "selection_metric": self.training.get("selection_metric"),

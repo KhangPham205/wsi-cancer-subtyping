@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import analysis, slides, tiles, tissue, patches
+from app.api.routes import analysis, assistant, slides, tiles, tissue, patches
 from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
@@ -18,6 +18,7 @@ from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
 from app.services.analysis_service import AnalysisService
 from app.services.job_service import JobService
+from wsi_ai.generation.safety_texts import load_safety_texts
 from wsi_ai.workers.job_store import JobStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,6 +31,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # D-46: the packaged safety texts are loaded once, before any service, and a load
+        # failure aborts startup (fail closed: no scope text is ever served as null, D-21).
+        app.state.safety_texts = load_safety_texts("v0")
+
         data_dir = settings.resolved_data_dir
         data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -94,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tissue.router, prefix="/api")
     app.include_router(patches.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
+    app.include_router(assistant.router, prefix="/api")
     register_exception_handlers(app)
     return app
 

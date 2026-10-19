@@ -108,7 +108,9 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     files or experiment run directories, and none may reach a running Ollama
     server (port 9 is the closed "discard" port). The same fixture lives in the
     three pytest suites (``src/ai``, ``src/backend``, ``experiments``); later phases
-    (07-01 adds ``WSI_PROCESSED_DIR`` and ``WSI_MODELS_DIR``) extend it in place.
+    extend it in place. Phase 7 (07-19) adds ``WSI_PROCESSED_DIR`` and ``WSI_MODELS_DIR``
+    so no test reads or writes the real ``data/processed`` caches or the model registry
+    (a test run must never become evidence or overwrite a registered model, R-40).
     ``WSI_EXPERIMENTS_RUNS_DIR`` is ``tmp_path`` itself so a relative
     ``output_dir: runs`` inside a test's own tmp tree stays an allowed run dir.
     """
@@ -117,3 +119,5 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(tmp_path / "eval_locks"))
     monkeypatch.setenv("WSI_SPLITS_DIR", str(tmp_path / "splits"))
     monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(tmp_path))
+    monkeypatch.setenv("WSI_PROCESSED_DIR", str(tmp_path / "processed"))
+    monkeypatch.setenv("WSI_MODELS_DIR", str(tmp_path / "models"))

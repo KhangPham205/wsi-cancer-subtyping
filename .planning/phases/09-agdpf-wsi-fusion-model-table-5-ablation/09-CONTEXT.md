@@ -18,6 +18,8 @@ Transitively it also depends on Phase 5, Phase 6 (cohort, labels) and Phase 4 (M
 
 **Contract reconciliation (2026-09-29).** SUMMARY R-41 (the Phase 5 contracts are authoritative: TestLock key, one CV split call, `CVContext(TrainingContext)`, the 07 D-05 exit-code table) and R-47 (Phase 14 gates real persistence on `pipeline_version`) win over any text here. D-42..D-45 record how this phase applies them (XR-01, XR-02, XR-03, XR-07, XR-12).
 
+**Amendment 2026-10 (Phase 7 protocol v3, ADR-38).** The frozen protocol Phase 9 pins is **v3** (sha prefix `bc8594450a82`, from 07-31-SUMMARY.md; the committed v3 file records the v2 sha, prefix `ce45108841ca`, as its `from_sha256`). D-02(a): `check_amendment` is the v1 -> v2 -> v3 chain, verified by `cv_common.verify_amendment` over the pilot run copy and the V0 CV run copy. D-02(c) still holds: `tcga_nsclc_shared_hparams.yaml` keeps naming the v2 sha (the v3 record's `from_sha256`). D-35's early stopping on `split.refit.inner_val` is superseded for every Phase 9 refit (GAP-1: the same rule applies to the Phase 9 refits): `run_refit(..., refit_rule=<v3 cv.refit>, refit_epochs=E, epochs_source=...)` trains each variant for E = the lower median of THAT variant's own CV-unit best epochs, at the constant shared lr, with no early stopping, and keeps the final weights. `refit_rule.evaluate_refit_guard` with the canonical thresholds must pass before registration; a refused guard is exit 9 (`refit_uninformative`) and a designed stop. Registration additionally refuses any held-out access count other than 0. Phase 9 never refits V0 (ADR-36). Additions only; no other decision in this file changes.
+
 Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) refer to those CONTEXT files as of 2026-09-29. If a later revision renumbers them, the named decision governs.
 
 <domain>
@@ -64,10 +66,10 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
 ## Implementation Decisions
 
 ### A. Inputs, honesty, test lock, scheduling
-- **D-01 Honesty labels (R-23, EVALUATION §8).**
+- **D-01: Honesty labels (R-23, EVALUATION §8).**
   - Real runs record `honesty_level: "TRAINED-ON-REAL"`. Every table carries `"model-selection estimate (site-preserved 5×3 CV on the development set)"`, n patients/slides, the CI method and the resampling unit.
   - Synthetic runs record `SYNTHETIC-TESTED`. REPORT.md starts with `SYNTHETIC FIXTURE — pipeline check only, not performance`, has no paper-comparison table, and never says "model-selection estimate".
-- **D-02 Preflight.** `run_ablation.py --preflight` prints a PASS/FAIL checklist. It exits per the 07 D-05 table (D-45): 0 PASS; 2 for a config, protocol or git FAIL; 3 for a sha, amendment, split-config or integrity mismatch (07 D-12); 4 when the test lock count is not 0 (h); 6 for a dev feature-coverage gap or misalignment (e). Every real stage runs it first. It checks:
+- **D-02: Preflight.** `run_ablation.py --preflight` prints a PASS/FAIL checklist. It exits per the 07 D-05 table (D-45): 0 PASS; 2 for a config, protocol or git FAIL; 3 for a sha, amendment, split-config or integrity mismatch (07 D-12); 4 when the test lock count is not 0 (h); 6 for a dev feature-coverage gap or misalignment (e). Every real stage runs it first. It checks:
   - (a) `experiments/configs/eval_protocol.yaml`:
     - sha256 == config `eval_protocol_sha256` == the Phase 7 v2 pin, and `check_amendment` passes (07 D-12);
     - committed and clean, together with `tcga_nsclc_shared_hparams.yaml` and `ablation_table5.yaml` itself (`git ls-files --error-unmatch` succeeds and `git status --porcelain` is empty for each).
@@ -79,7 +81,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - (d) The config `training` block, minus `learning_rate` and `device`, equals `train_paper_defaults.yaml` and the Phase 7 `tcga_nsclc_v0_cv.yaml` training block (07 D-14). The device is a run-level override (D-29), not part of this equality.
   - (e) Feature coverage:
     - every **dev** slide has resnet, ConvNeXtV2 and Swin caches on its pinned `extraction_id`. The pin comes from `data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json` (07 D-09); its sha must equal its `.sha256` file and the split's `cohort_extractions_sha256`, and it must agree with the split's `extraction_ids`;
-    - Phase 8's coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` (schema `cohort-features/1.0`, 08 D-39; git-ignored, resolved through `wsi_ai.runtime.paths`) is N/N, lists every dev slide as `ok` on that same `extraction_id`, and its `cohort_extractions_sha256` equals the pin file's sha. (Earlier drafts called it `experiments/runs/features_tcga_nsclc_v1/coverage.json`; that path is not used.)
+    - Phase 8's coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json` (schema `cohort-features/1.0`, 08 D-39; git-ignored, resolved through `wsi_ai.runtime.paths`) is N/N, lists every dev slide as `ok` on that same `extraction_id`, and its `cohort_extractions_sha256` equals the pin file's sha. (Earlier drafts named a different registry file under `experiments/runs/`; that path is not used.)
     - A pin-file sha disagreement is integrity (exit 3). A dev slide without a cache on its pinned extraction for a required encoder (`missing_features`), or with a registry status `missing`/`misaligned` or parts whose identities disagree (`misaligned_features`), exits **6** (D-45).
 
     **Gap rule.** Phase 9 requires N/N on the dev set. 08 D-39 already closes Phase 8 only at N/N with an empty `failures.json`; this rule covers a gap that appears afterwards (for example, a deleted or stale cache).
@@ -96,7 +98,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - every path resolves from the config file's resolved location or from `wsi_ai.runtime.paths`, never from the CWD;
     - `output_dir` must resolve to `experiments_runs_dir()`. `--resume` accepts a run id or a path, resolved by the Phase 5 run-dir resolver (direct children of `experiments_runs_dir()` only). Anything else exits 2;
     - the preflight JSON prints the absolute resolved paths.
-- **D-03 Test lock** (inherits 07 D-03).
+- **D-03: Test lock** (inherits 07 D-03).
   - Every config has `test_policy: locked`, and the dataset is filtered to `split != "test"` **before** `resolve_bags`.
   - `TestAccessRefused` → exit 4.
   - At run end, a scan asserts two things about every file under the run dir:
@@ -106,7 +108,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     All run outputs (OOF rows, strata, split files, reports) identify patients only by `patient_key` (R-27), never by barcode.
   - The test-lock access count is read before and after the run, both times under the D-42 key `test_set_sha256`; it must be 0 and is printed in every report ("test accessed 0 times"). `run_manifest.test_lock` = `{task_id, test_set_sha256, lock_file_rel, access_count_before, access_count_after}`; `cv_split_sha256` stays under `run_manifest.inputs` as provenance.
   - App checks use development slides only; CMU-1 is optional and for mechanics only.
-- **D-04 Scheduling and code prerequisites (R-08, R-37).** Waves are per plan, and a plan is never split across waves.
+- **D-04: Scheduling and code prerequisites (R-08, R-37).** Waves are per plan, and a plan is never split across waves.
   - **09-01** (wave 1), `depends_on: [05-02, 05-03]`. Code only, with no data. It can run in parallel with Phases 6–8.
   - **09-02** (wave 2), `depends_on: [09-01, 05-02, 05-04, 08-02, 07-03]`. It is code only, but it edits and reads code that those plans create:
     - 05-02 / 05-04: contract 1.1, `check_features_compatibility`, `bag_feature_key`, `GpuLease`, `paths`;
@@ -123,13 +125,13 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - Its real task needs Phase 7 complete (protocol v2, frozen split, V0 CV, registered V0) and Phase 8 coverage N/N on the dev set (D-02(e)), plus the approvals in User Actions.
 
 ### B. Model `src/ai/wsi_ai/models/dual_path.py` (torch; worker/experiments only)
-- **D-05 Module and constants.** The module is imported only lazily by the factory, never by `checkpoint.py`, `model_registry.py` or anything the API imports. The torch-free constants live in `checkpoint.py`:
+- **D-05: Module and constants.** The module is imported only lazily by the factory, never by `checkpoint.py`, `model_registry.py` or anything the API imports. The torch-free constants live in `checkpoint.py`:
   - `DUAL_PATH_ARCHITECTURE = "dual_path_abmil"`;
   - `DUAL_PATH_BRANCH_ROLES = ("cnn", "transformer")`;
   - `DUAL_PATH_FUSIONS = ("concat", "concat_channel_attention", "concat_residual_mlp", "late_channel_attention")`.
 
   `dual_path.py` imports them from there.
-- **D-06 Config.** `@dataclass(frozen=True) class DualPathABMILConfig(ABMILConfig)`, with every new field defaulted:
+- **D-06: Config.** `@dataclass(frozen=True) class DualPathABMILConfig(ABMILConfig)`, with every new field defaulted:
   - `dropout: float = 0.35` (overrides the ABMIL default of 0.25; R-07);
   - `branch_roles: tuple[str, ...] = ("cnn", "transformer")`, `branch_dims: tuple[int, ...] = (768, 768)`;
   - `input_norm: str = "layernorm"` (`"layernorm" | "none"`);
@@ -148,7 +150,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - `0 ≤ align_dropout < 1`.
 
   `to_dict()` emits lists (JSON). `from_dict()` turns lists back into tuples and ignores unknown keys.
-- **D-07 Forward (V4, VISION §5.1).** For patch i:
+- **D-07: Forward (V4, VISION §5.1).** For patch i:
   - `u_b = Dropout_0.35(GELU(W_b·LN_b(x_b)))`, 768→256 per branch;
   - `u = [u_cnn ‖ u_transformer]` (512);
   - fusion:
@@ -160,7 +162,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   Dropout goes **only** after each alignment and in the instance encoder. There is none on g, on the attention branch or on z.
 
   The bag input is `[N, Σd]`, concatenated in contract `encoders[]` order == `branch_roles` order. `split_branches(bag) -> list[Tensor]` slices it by `branch_dims`.
-- **D-08 Classes and state-dict names.**
+- **D-08: Classes and state-dict names.**
   - `class DualPathABMIL(ABMIL)`: `architecture = "dual_path_abmil"`, `supports_class_contribution = True`. It overrides `_build_instance_encoder(config)` (D-11) to return `DualPathInstanceEncoder`.
   - `DualPathInstanceEncoder(nn.Module)`:
     - `aligners: nn.ModuleList[BranchAligner]`, where each aligner has `norm` (LayerNorm or Identity), `proj: Linear(d_b, align_dim)`, GELU and `drop`;
@@ -171,7 +173,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - `count_parameters(model) -> int`.
   - PyTorch default init, seeded; no zero-init.
   - Pinned keys (test): `instance_encoder.aligners.{b}.norm.*`, `instance_encoder.aligners.{b}.proj.*`, `instance_encoder.fusion.fc1.*`, `instance_encoder.fusion.fc2.*`, `instance_encoder.project.*`, `attention_v.*`, `attention_u.*`, `attention_w.*`, `classifier.*`.
-- **D-09 Exact parameter counts** (C=2; tested; recomputed from VISION §5.2 and verified by hand here):
+- **D-09: Exact parameter counts** (C=2; tested; recomputed from VISION §5.2 and verified by hand here):
 
   | Variant | Params |
   |---|---|
@@ -182,25 +184,25 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   | V5 | 627,875 |
   | V6 (if ever implemented) | 694,564 |
 
-- **D-10 V6 and V7 are not implemented in v1.0** (FUS-01 marks them optional).
+- **D-10: V6 and V7 are not implemented in v1.0** (FUS-01 marks them optional).
   - `late_channel_attention` stays in the validator enum (R-07).
   - The factory raises `CheckpointError("fusion 'late_channel_attention' (V6) is not implemented in v1.0")`.
   - The config lists `V6: {enabled: false}`, and `docs/TODO.md` records "V6/V7: not implemented (optional)". See Discretion.
 
 ### C. ABMIL hook and class contributions (`src/ai/wsi_ai/models/abmil.py`, backward compatible)
-- **D-11 ABMIL changes.**
+- **D-11: ABMIL changes.**
   - Class attribute `supports_class_contribution = True`.
   - `__init__` sets `self.instance_encoder = self._build_instance_encoder(config)`. The default returns the existing `nn.Sequential(Linear, ReLU, Dropout)` (`abmil.py:73-77`), so the keys `instance_encoder.0.*` and every 1.0 checkpoint are unchanged (pinned test).
   - `_encode(x, stats)` defaults to `self.instance_encoder(x)`; `DualPathABMIL` forwards `stats`. It is used by the unchunked path and by both passes of `_chunked_pool` (`:108-119`). Stats are collected only in the unchunked path and in pass 2.
   - `forward(bag, instance_chunk_size=None, *, return_contributions: bool = False, return_instance_stats: bool = False)`.
   - `ABMILOutput` (`:60-64`) gains `class_contribution: torch.Tensor | None = None` (`[N, C]`) and `instance_stats: dict[str, torch.Tensor] = field(default_factory=dict)`.
   - Unchunked: `contrib = attention[:, None] * self.classifier(h)`. Chunked pass 2 computes `attention[i:j, None] * self.classifier(h_chunk)` and concatenates. The training path is unchanged.
-- **D-12 Identity and tolerances.** `contrib.sum(0) == logits` holds exactly, because Σa_i = 1 and the head is linear including its bias (REPORT-UI F6).
+- **D-12: Identity and tolerances.** `contrib.sum(0) == logits` holds exactly, because Σa_i = 1 and the head is linear including its bias (REPORT-UI F6).
   - Unit tests use atol 1e-5 (fp32, N ≤ 2000).
   - On real slides, `class_contribution_residual_max` (float64) must be ≤ 1e-3, and the actual value is recorded.
 
 ### D. Contract, factory, compatibility (torch-free `checkpoint.py`)
-- **D-13 Validation.**
+- **D-13: Validation.**
   - `SUPPORTED_ARCHITECTURES` (`checkpoint.py:43`) gains `"dual_path_abmil"`.
   - `_validate_dual_path(self) -> list[str]` is called from `validate()` (`:118-147`) when the architecture is dual-path. It checks:
     - `format_version == "1.1"`;
@@ -209,13 +211,13 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - the D-06 fusion, scope and reduction rules;
     - legacy `encoder` equals `encoders[0]` on `encoder_id`, `encoder_version`, `encoder_weights_sha256` and `preprocessing_fingerprint`.
   - `summary()` (`:149-165`) adds `fusion` (None for `abmil`). The validator stays torch-free (subprocess test).
-- **D-14 Factory.** `"dual_path_abmil"` is registered in Phase 5's `wsi_ai.models.build_model(architecture, config_dict)`, which lazily imports `DualPathABMIL` and `DualPathABMILConfig`. `load_checkpoint` already dispatches through the factory after Phase 5 (it replaces `ABMIL` at `checkpoint.py:285`); loading uses a strict `load_state_dict`.
-- **D-15 Cross-branch compatibility.** This is Phase 5's `check_features_compatibility(contract, manifests)` (CTR-04).
+- **D-14: Factory.** `"dual_path_abmil"` is registered in Phase 5's `wsi_ai.models.build_model(architecture, config_dict)`, which lazily imports `DualPathABMIL` and `DualPathABMILConfig`. `load_checkpoint` already dispatches through the factory after Phase 5 (it replaces `ABMIL` at `checkpoint.py:285`); loading uses a strict `load_state_dict`.
+- **D-15: Cross-branch compatibility.** This is Phase 5's `check_features_compatibility(contract, manifests)` (CTR-04).
   - Phase 9 adds dual-path tests. It adds the rule itself only if Phase 5 lacks it: every part shares `identity.extraction_id`, `identity.manifest_fingerprint` and `identity.slide_version` (all fields of `FeatureCacheIdentity`, `feature_store.py:66-105`) plus `patch_count`.
   - Part k is checked against **its own** entry `contract.encoders[k]`: the identity keys as at `checkpoint.py:198-202`, the feature algorithm, `encoders[k].embedding_dim` and patch compatibility. It is never checked against the legacy `contract.encoder` / `contract.embedding_dim`. Then `sum(part dims) == contract.embedding_dim` is asserted.
   - The single-part `check_feature_compatibility` (`:194-214`) is reached only through this function, and only for one-part contracts (D-19).
   - A violation raises `IncompatibleCheckpointError` → `incompatible_model` (`analysis_worker.py:152`). Missing branch weights or an unaccepted licence → `encoder_unavailable` (`:149`). **No new error codes.**
-- **D-16 Dual-path contract content (VISION §5.3).**
+- **D-16: Dual-path contract content (VISION §5.3).**
   - `format_version "1.1"`, `architecture "dual_path_abmil"`, `embedding_dim = Σ branch_dims`, `encoder = encoders[0]`.
   - `encoders[]` in role order: `{role, encoder_id, encoder_version, encoder_weights_sha256, preprocessing_fingerprint, embedding_dim, license}`, plus whatever fields Phase 5 adds.
   - `model_config = DualPathABMILConfig.to_dict()`.
@@ -225,7 +227,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - New: `training.ablation = {variant_id, table5_row, ablation_run_id, eval_protocol_sha256, cv_split_sha256, test_set_sha256, deployed_by_protocol: bool}`. `cv_split_sha256` is provenance; `test_set_sha256` is the TestLock key (D-42).
 
 ### E. Inference pipeline 1.1.0 (09-02)
-- **D-17 `inference/results.py`** (torch-free; h5py imported inside functions only).
+- **D-17: `inference/results.py`** (torch-free; h5py imported inside functions only).
   - `INFERENCE_PIPELINE_VERSION = "1.1.0"` (`results.py:25`). This is **the only change to this constant in v1.0**.
   - `compute_inference_id` and `bag_feature_key` stay as Phase 5 defined them (CTR-03; expected `feature_ids[0]` for one part, else a contract-order join). They are not redefined here.
   - New constants: `ATTENTION_SCHEMA_VERSION = "1.1"`, `ATTN_ATTENTION = "attention"`, `ATTN_CLASS_CONTRIBUTION = "class_contribution"`, `ATTN_LOGITS = "logits"`, `ATTN_CHANNEL_GATE_MEAN = "channel_gate_mean"`.
@@ -235,12 +237,12 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - `verify_inference_artifacts` uses whichever reader exists.
   - Phase 7's `model_confidence(result)` (R-30) stays unchanged.
   - New `verify_inference_artifacts(processed_dir, slide_id, inference_id, *, expected_patch_count: int | None = None) -> dict`, returning `{pipeline_version, schema_version, rows, attention_sum, has_class_contribution, contribution_residual_max, logits_match_result, ok, problems[]}`.
-- **D-18 Predictor** (`predictor.py:27-90`).
+- **D-18: Predictor** (`predictor.py:27-90`).
   - `Prediction` gains `class_contribution: np.ndarray | None = None` (`[N, C]` float32), `instance_stats: dict[str, np.ndarray]` (for example `channel_gate_mean [N, B]`) and `contribution_residual_max() -> float | None` (float64).
   - `calibrated_probabilities(temperature)` (= softmax(logits/T)) already exists from Phase 7 (07 D-32). It is reused, not redefined.
   - `MILPredictor.predict(embeddings, *, return_contributions=True, return_instance_stats=True)`. A model with `supports_class_contribution == False` gives None.
   - `MILPredictor.validate_features` (`predictor.py:64-69`, single-part) is replaced by `validate_parts(manifests)`, which calls `check_features_compatibility(contract, manifests)` (D-15, D-19).
-- **D-19 `run_slide_inference`** (`pipeline.py:75-192`):
+- **D-19: `run_slide_inference`** (`pipeline.py:75-192`):
   1. Take the parts from `contract.encoders` (Phase 5 normalises 1.0 → `[encoder]`). Remove the 08 D-33 multi-encoder guard here; the API guard goes in D-23.
   2. For each part, apply the checks of `:96-103`, then `FeatureCacheIdentity.build` and `find_feature_cache` (`:106-117`).
   3. Load **only** the missing parts' encoders and run one `extract_features_multi(...)` pass (08 D-20), with `release_cuda_memory()` in `finally`.
@@ -253,12 +255,12 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   5. `inference_id = compute_inference_id(bag_feature_key([...]), model_id, weights_sha256)` replaces `:136`. An existing result is reused as at `:137-141`.
   6. `predict(..., return_contributions=True, return_instance_stats=True)`, then Phase 7's calibrated fields (07 D-32) from `contract.calibration`.
   7. `_write_result` writes the v1.1 artifacts (D-20, D-21).
-- **D-20 `attention.h5` schema 1.1.** The existing datasets at `pipeline.py:204-212` are unchanged. New:
+- **D-20: `attention.h5` schema 1.1.** The existing datasets at `pipeline.py:204-212` are unchanged. New:
   - `class_contribution` `[N, C]` float32, with attrs `definition = "a_i*(W_c h_i + b_c); column sums equal the logits"` and `logit_space = "raw (pre-temperature)"`;
   - `logits` `[C]` float32;
   - optionally `channel_gate_mean` `[N, B]` float32, for `concat_channel_attention` only, with attrs `branch_roles` (JSON) and `note = "channel-gate summary, not importance; association only"`;
   - file attrs `schema_version="1.1"`, `pipeline_version="1.1.0"` and `class_names` (JSON), next to the existing `inference_id` and `note`.
-- **D-21 `result.json` 1.1.0.** New keys:
+- **D-21: `result.json` 1.1.0.** New keys:
   - `encoder_ids: list[str]`, `feature_cache_ids: list[str]` and `feature_cache_hits: list[bool]`, all in contract order;
   - `bag_feature_key`, `model_fusion: str | None`;
   - `class_logits: dict[str, float]`, `has_class_contribution: bool`, `class_contribution_residual_max: float | None`;
@@ -271,14 +273,14 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - A re-predict computes the new id, cache-hits the features and costs about 1 s of MIL.
 
 ### F. Worker, backend, frontend (09-02; no new routes, error codes or `WSI_*` settings)
-- **D-22 Worker.**
+- **D-22: Worker.**
   - The job spec gains `feature_ids: list[str]` (contract order, informational); `feature_id` stays part 0.
   - `run_inference_job` (`analysis_worker.py:107-133`) also returns `feature_cache_ids`, `encoder_ids` and `has_class_contribution`.
   - The dedup key stays `inference_id`.
   - The lease, Ollama unload and VRAM pre-check behave as Phase 5 wired them for the inference job; 08 D-27 adds no second acquisition.
   - They apply to **every CUDA use** in the job, in the R-26 order (lease → unload → headroom → CUDA init). This includes an all-hit, MIL-only prediction on cuda, not just encoder loading.
   - The headroom threshold is 2 GiB (`MULTI_ENCODER_MIN_FREE_BYTES`, 08 D-20) when any part must be extracted, and Phase 5's default otherwise.
-- **D-23 Backend** (all additions optional with defaults, so 1.0.0 results still validate).
+- **D-23: Backend** (all additions optional with defaults, so 1.0.0 results still validate).
   - `InferenceResult` (`schemas/analysis.py:134-161`) gains `encoder_ids: list[str] = []`, `feature_cache_ids: list[str] = []`, `feature_cache_hits: list[bool] = []`, `bag_feature_key: str | None = None`, `model_fusion: str | None = None`, `class_logits: dict[str, float] | None = None`, `has_class_contribution: bool = False`, `class_contribution_residual_max: float | None = None` and `attention_schema_version: str | None = None`. Phase 7's `calibration` and `calibrated_class_probabilities` are kept, and no `calibrated` field is added (R-30).
   - `InferenceStatusResponse` (`:164-171`) gains `feature_ids: list[str] = []`.
   - `ModelInfo` (`:60-72`) gains two fields:
@@ -292,14 +294,14 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - computes every `feature_id`, then `bag_feature_key`, then `inference_id` (replacing `:290-291`);
     - submits **one** `inference` job with `feature_ids`.
   - `get_inference` (`:313-332`) fills `feature_ids`.
-- **D-24 Frontend (minimal; the Screening UI belongs to Phase 10).**
+- **D-24: Frontend (minimal; the Screening UI belongs to Phase 10).**
   - `services/api.ts` mirrors the new optional fields on `ModelInfo` (`:278-291`), `InferenceResult` (`:333-361`) and `InferenceStatusResponse`.
   - In `AnalysisPanel.tsx`, `:89` becomes `availableModels.find(m => m.model_id === modelId) ?? availableModels.find(m => m.deployed) ?? availableModels[0] ?? null`. The user's explicit selection still wins, so users can switch away from V4 (for example to V0); the deployed model is only the default. A vitest covers this.
   - `PredictionView` (`:322-369`) shows `encoder_ids.join(" + ")` instead of `encoder_id` (`:353`) when there is more than one, and adds a `Pipeline {pipeline_version}` meta line.
   - All strings stay English.
 
 ### G. Training runner and variant matrix (09-03)
-- **D-25 Variant overrides on the one shared runner (R-41; XR-03).** Phase 9 adds **no runner and no training loop**. There is one runner: Phase 5's `run_training(ctx: TrainingContext, …)` in `src/ai/wsi_ai/training/runner.py` (05 D-30), wrapped by Phase 7's `run_cv_unit(CVUnitSpec, CVContext)` (07 D-16) and `run_refit` (07 D-28). 07's `CVContext` subclasses `TrainingContext` and adds `cfg`, `test_ids`, `test_policy` and `lease`; its `model_config` **is** `model_overrides` (R-41).
+- **D-25: Variant overrides on the one shared runner (R-41; XR-03).** Phase 9 adds **no runner and no training loop**. There is one runner: Phase 5's `run_training(ctx: TrainingContext, …)` in `src/ai/wsi_ai/training/runner.py` (05 D-30), wrapped by Phase 7's `run_cv_unit(CVUnitSpec, CVContext)` (07 D-16) and `run_refit` (07 D-28). 07's `CVContext` subclasses `TrainingContext` and adds `cfg`, `test_ids`, `test_policy` and `lease`; its `model_config` **is** `model_overrides` (R-41).
   - Phase 9 builds one base `CVContext` (task, dataset, processed dir, `training_config`, `extraction_ids` = the pin, provenance, test ids, `test_policy: locked`, the held lease). Per variant it derives `dataclasses.replace(base_ctx, architecture=…, selectors=…, encoder_roles=…, model_overrides=MappingProxyType(overrides))`. **No other field differs between variants** (tested).
   - `architecture ∈ {"abmil", "dual_path_abmil"}`; Phase 5's `train_mil(..., architecture=)` builds the model via `build_model`.
   - `selectors`: `cfg["features"]["encoders"]: [{role, encoder_id, encoder_weights_dir}]` maps to Phase 5 `FeatureSelector`s for multi-part `resolve_bags`. The legacy `features.encoder_id` is still accepted. `encoder_roles` = the variant's `branch_roles` (V0: Phase 5's default `("primary",)`).
@@ -309,7 +311,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - Consumed from Phase 5, never re-implemented: per-slide `logits` in prediction rows, the history keys `lr` / `epoch_seconds` / `load_seconds`, `resolve_bags(extraction_ids=)` pinning, contract `encoders[]` with `role` and `license` from the encoder spec, and the shared subsample index per multi-part bag (05 D-22), so every variant sees identical patch rows for the same (seed, epoch, bag) (tested).
   - `training.ablation` (D-16) reaches the contract as `training_meta`: 09-03 lets 07's `run_cv_unit` / `run_refit` merge `ctx.cfg["ablation"]` into the `training_meta` they pass to `run_training` (an additive change inside the 07 wrappers, if absent).
   - A gap found in `run_training` is fixed in Phase 5's module (with a test there), never forked into `experiments/` or `runner.py` copies.
-- **D-26 Variants** (VISION §6; EVALUATION §3.10). Only the branch set and the fusion vary.
+- **D-26: Variants** (VISION §6; EVALUATION §3.10). Only the branch set and the fusion vary.
 
   | ID | Table 5 row | Architecture | Branches (role:encoder) | Fusion | Registered model_id (R-29) |
   |---|---|---|---|---|---|
@@ -322,7 +324,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   | V6 | late fusion | — | — | `enabled: false` (D-10) | — |
 
   The ids follow the 07 D-14/D-28 convention. Fold model ids are `tcga_nsclc_ablation_<v>__r{r}f{k}`, following 07 D-16.
-- **D-27 Config `experiments/configs/ablation_table5.yaml`** (schema `ablation-config/1.0`). Paths are relative to the file's resolved location (`train_mil.py:55-59` convention), never to the CWD. Unset directories default to `wsi_ai.runtime.paths` (R-25).
+- **D-27: Config `experiments/configs/ablation_table5.yaml`** (schema `ablation-config/1.0`). Paths are relative to the file's resolved location (`train_mil.py:55-59` convention), never to the CWD. Unset directories default to `wsi_ai.runtime.paths` (R-25).
   - Top-level keys: `run_kind: ablation`, `task_config: tcga_nsclc_luad_lusc.yaml`, `data_dir: ../../data/raw`, `processed_dir: ../../data/processed`, `output_dir: ../runs`, `encoder_weights_dir: ../../data/models/encoders`.
   - Split and protocol pins:
     - `cv: {split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json, split_sha256}`. `split_sha256` pins the file (provenance). The TestLock key is **derived** from the loaded split's `test.slide_ids_sha256` (D-42) and is never configured separately. There is no `CVConfig` block in this file: Phase 9 never builds the primary split (D-43);
@@ -342,7 +344,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - `budget: {max_projected_hours: 36}`.
 
 ### H. `experiments/run_ablation.py`
-- **D-28 CLI:** `run_ablation.py --config PATH [--preflight] [--estimate] [--stage cv|analyze|sensitivity|refit|freeze|all] [--variants V0,…] [--resume RUN_DIR] [--dry-run] [--lease-wait-s 1800]`.
+- **D-28: CLI.** `run_ablation.py --config PATH [--preflight] [--estimate] [--stage cv|analyze|sensitivity|refit|freeze|all] [--variants V0,…] [--resume RUN_DIR] [--dry-run] [--lease-wait-s 1800]`.
   - `all` = cv → analyze → sensitivity → refit. `freeze` runs only after the user-approved registration (D-36).
   - Exit codes come from the shared 07 D-05 table, as `run_cv.py` uses it (07 D-17); the refit path reuses Phase 7 code that returns the same codes (D-45 lists the reason codes):
     - 0 ok;
@@ -369,7 +371,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     REPORT.md
   ```
 
-- **D-29 Unit execution.**
+- **D-29: Unit execution.**
   - A unit is (variant, repeat, fold). The order is repeat → fold → variant, so a partial run still yields paired units.
   - Each unit calls Phase 7's `run_cv_unit` (07 D-16) with the variant's context (D-25) and:
     - the fold from the `CrossValidationSplit` returned by `load_cv_split` (`split.fold(r, k)` → `train`, `inner_val`, `val`; `unit_seed` read from the split);
@@ -389,19 +391,19 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - Each unit atomically writes `report.json`, the fold checkpoint (kept for Phase 16 stability checks) and its OOF rows. The rows use the 07 D-19 schema with logits, which identifies patients by `patient_key`, never `patient_id` (R-27).
   - `--resume` skips units whose report and checkpoint exist with a matching config sha and matching overrides, which are read back from run_manifest.
   - V0 is re-run by default. The budget rule D-40 allows the override `v0_source: import`, which copies the Phase 7 V0 units after checking sha equality of split, protocol and training block. A device difference is recorded in `deviations[]`.
-- **D-30 Guards.**
+- **D-30: Guards.**
   - Every variant uses the same `extraction_id` per slide (exit 6 `misaligned_features`, D-45).
   - Every unit records the same `cv_split_sha256` (provenance), the same `test_set_sha256` (D-42) and the same slide lists.
   - Every variant's per-variant `training` block is byte-equal, asserted after materialising `variants/<V>/config.yaml`.
   - The test-id scan and lock count follow D-03.
   - The V0 re-run is compared with Phase 7's V0 per unit in `stats/v0_reproducibility.json`: max |ΔAUROC| > 0.02 is flagged, not gated (EVALUATION §8 eng. 8).
-- **D-31 Per-variant analysis (`--stage analyze`).**
+- **D-31: Per-variant analysis (`--stage analyze`).**
   - For each `variants/<V>`, call the Phase 7 `experiments/analyze_cv.py --run <dir>` code path (`wsi_ai.evaluation.cv_analysis`, 07 D-20/D-21/D-26/D-27). It produces `summary.json`, a single T on all pooled OOF logits (360 = 3 × 120) with cross-fitted after-T metrics, reliability data, and `bias.stratified_metrics`.
   - Site and scanner probes run only for V0 and V4. For V4 they use the concatenated mean-pooled branch features: `bias.mean_pooled_features` is extended to take a list of encoder ids if needed, and a `--skip-probes` flag is added if absent.
   - Then `stats_compare` runs.
 
 ### I. Statistics, wording and report
-- **D-32 `experiments/stats_compare.py --run-dir RUN [--render-report] [--allow-partial]`** only aggregates and delegates (R-36). The semantics are fixed here.
+- **D-32: `experiments/stats_compare.py --run-dir RUN [--render-report] [--allow-partial]`** only aggregates and delegates (R-36). The semantics are fixed here.
   - Every statistic is computed by Phase 5 `wsi_ai.evaluation.stats` under its landed name: the corrected repeated-CV t / CI (07 D-20 `corrected_cv_mean_ci`), Holm, the Welch t, the pooled-SD Cohen's d, and the patient-cluster bootstrap with `cluster_key = patient_key`.
   - A missing primitive is added **to `wsi_ai.evaluation.stats`**, with a reference-value test, never inside `experiments/`.
   - Per-unit metrics are recomputed from `oof_predictions.jsonl` with `binary_auroc` (positive class index 1 = LUSC) and cross-checked against `report.json` (|Δ| < 1e-9).
@@ -425,7 +427,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - `comparisons[]` of `{id, family, a, b, metric, J, mean_delta, sd_delta, ci95, t, df, p_raw, p_holm, d_z, wins, ties, losses, conclusion_code, wording, co_reported{…}, paper_style{repeat: 0, welch_t, welch_p, holm_p, cohen_d, label}}`.
   - `stats/table5.json` rows per variant: `{variant, table5_row, architecture, encoders[], licences[], fusion, params, roc_auc{mean, sd, ci95_corrected}, pooled_oof_roc_auc{rep_r: {value, ci95}}, balanced_accuracy, accuracy, macro_f1, brier, temperature, best_epoch_median, unit_seconds_median}` plus `paper_reference` (PAPER §4 Table 5, labelled "CT, 4 classes — not comparable").
   - It exits 2 on incomplete units unless `--allow-partial` is given, which writes `complete: false` and a PARTIAL banner.
-- **D-33 Small-n wording** in a new torch-free `src/ai/wsi_ai/evaluation/wording.py`, reused by Phase 16.
+- **D-33: Small-n wording** in a new torch-free `src/ai/wsi_ai/evaluation/wording.py`, reused by Phase 16.
   - Signature: `comparison_wording(*, a, b, metric, delta, ci95, p_adj, alpha, family) -> {"code", "text"}`.
   - Codes: `better | worse | no_detectable_difference | descriptive | undefined`.
   - `better`/`worse` only when `family == "confirmatory"`, `p_adj < alpha` and the CI excludes 0.
@@ -433,7 +435,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - `family == "descriptive"` always returns the code `descriptive` with the text "Descriptive only: …" (Phase 16 relies on this code).
   - `BANNED_PHRASES = ("no difference", "equivalent", "outperform", "proves")`, which is tested.
   - Also `detectable_delta_statement(n_dev) -> str`, which gives the ≈ 0.04 AUROC statement (VISION §6).
-- **D-34 REPORT.md** is generated from JSON only. Its contents:
+- **D-34: REPORT.md** is generated from JSON only. Its contents:
   - the Table-5-style table;
   - the H1–H3 table with the wording;
   - the labelled paper-style column;
@@ -449,11 +451,11 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   A mean CV AUROC > 0.95 for any variant adds the "shortcut review required" section (07 D-22).
 
 ### J. Refit, frozen set, model card, registration
-- **D-35 Refit (`--stage refit`, V1–V5).** Refit calls the 07 D-28 core `runner.run_refit(ctx, split, *, model_id=<D-26 id>, learning_rate, seed=1337, calibration)` with each variant's context and writes into `refit/<V>/`.
+- **D-35: Refit (`--stage refit`, V1–V5).** Refit calls the 07 D-28 core `runner.run_refit(ctx, split, *, model_id=<D-26 id>, learning_rate, seed=1337, calibration)` with each variant's context and writes into `refit/<V>/`.
   - Refit trains on the loaded split's `split.refit.train` with `split.refit.inner_val` for early stopping (Phase 5 `RefitSplit`, from the same R-41 call), seed 1337 and the protocol-v2 lr.
   - T is taken from `variants/<V>/calibration/temperature.json`. Transferring it to the refit is a documented approximation (EVALUATION §3.6).
   - V0 is **not** refit (R-29). The refit set references the Phase 7 registered V0 by `(model_id, weights_sha256)`, so there is a single frozen V0.
-- **D-36 `refit/frozen_set.json`** (schema `refit-set/1.0`, plus a `.sha256`). **This is the Phase 16 input, and every member is a registered checkpoint (R-29).**
+- **D-36: `refit/frozen_set.json`** (schema `refit-set/1.0`, plus a `.sha256`). **This is the Phase 16 input, and every member is a registered checkpoint (R-29).**
   - `--stage freeze` writes it after the user-approved registration of V1–V5 (D-38). It exits 3 if either check fails:
     - every V1–V5 registry entry exists, and its `checkpoint.json` `weights_sha256` equals the refit checkpoint's;
     - the V0 entry still matches `run_manifest.v0_reference`.
@@ -463,7 +465,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - V1..V5 = `{model_id, weights_sha256, contract_sha256, temperature, source: "registered_phase9", checkpoint_ref: "registry:<id>", refit_run_ref: "run:refit/<V>"}`.
   - No absolute paths.
   - `deployed_variant` is read from `eval_protocol.deployed_variant`, never from results.
-- **D-37 Model card** (`src/ai/wsi_ai/models/model_card.py`, from 07 D-30; schema `model-card/1.1`; the validator accepts 1.0 and 1.1, and readers ignore unknown keys).
+- **D-37: Model card** (`src/ai/wsi_ai/models/model_card.py`, from 07 D-30; schema `model-card/1.1`; the validator accepts 1.0 and 1.1, and readers ignore unknown keys).
   - Version chain, all additive: 1.0 (Phase 7) → 1.1 (Phase 9: encoder licences, ablation, deployment, full `weights_sha256`) → 1.2 (Phase 16: held-out block, 16 D-33).
   - `build_model_card(..., *, ablation: dict | None = None, deployment: dict | None = None)`.
   - The card adds:
@@ -478,7 +480,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - a dual-path card needs ≥ 2 encoder entries (1 for V1/V2), each with a licence and the note;
     - `deployment.status == "deployed"` requires `selected_by` as above and `variant_id == protocol deployed_variant`;
     - `ablation_member` requires `variant_id` and `ablation.run_id`.
-- **D-38 `register_model.py`** keeps the 07 D-31 flags and exit codes. These are currently: 2 synthetic; 3 exists; 7 trained without `--cv-run`/`--refit-run`, or an invalid card (including a weights-sha mismatch); 8 shortcut review.
+- **D-38: `register_model.py`** keeps the 07 D-31 flags and exit codes. These are currently: 2 synthetic; 3 exists; 7 trained without `--cv-run`/`--refit-run`, or an invalid card (including a weights-sha mismatch); 8 shortcut review.
   - New flags: `--ablation-run DIR` (inside `experiments_runs_dir()`), which reads `stats/comparisons.json` into the card, and `--deployed`.
   - `--deployed` adds **no new exit code**; it reuses the 07 D-05 meanings:
     - a variant other than the protocol's `deployed_variant` exits 2 (protocol);
@@ -489,7 +491,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - All six appear in `GET /api/models`, and V4 is the default (D-24).
 
 ### K. Sensitivity (FUS-05)
-- **D-39 Patient-grouped sensitivity.**
+- **D-39: Patient-grouped sensitivity.**
   - `experiments/freeze_cv_split.py` (07 D-13) gains `--grouping patient --purpose sensitivity --primary-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json`. It writes `data/splits/tcga_nsclc_luad_lusc/cv_split_patient_v1.json` (+ `.sha256`) from the same full dataset (dev + test rows), the same test ids and the same extraction pins. It goes through 07's `wsi_ai.tasks.cv_freeze.build_frozen_split`, so there is one implementation, and Phase 9 code never calls `make_cv_split` itself (D-43):
     - the config is the explicit R-41 sensitivity config, Phase 5's constant `PATIENT_SENSITIVITY_CV_5X3` = `dataclasses.replace(SITE_CV_5X3, grouping="patient", test_strategy="predefined", fold_columns=None)` (05 D-10), obtained through `CVConfig.from_protocol_cv(protocol["cv"], sensitivity=True)` from the frozen protocol's `cv.sensitivity` block (05 D-36/D-37). Phase 9 never spells the config out. The CLI asserts that it equals `dataclasses.replace(primary.config, grouping="patient", test_strategy="predefined", fold_columns=None)` for the **loaded** primary, so only these three fields can differ from the primary (`n_folds=5`, `n_repeats=3`, `inner_val_fraction=0.15`, `seed=1337` and the tolerances 2 / 0.25 are inherited); drift exits 3;
     - `fold_columns=None` because Phase 6's `fold` column yields site-preserved folds (05 D-11 step 3), which would make sensitivity repeat 0 site-grouped; every repeat is a seeded patient assignment with repeat seeds 1337/1338/1339;
@@ -504,7 +506,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - `sensitivity/site_effect.json` (schema `site-effect/1.0`) holds, per variant and scheme, the unit AUROC mean ± SD and the pooled-OOF AUROC per repeat with patient-cluster bootstrap CIs (Phase 5 `stats`, `cluster_key = patient_key`; B from the protocol). It also holds `gap = patient_grouped − site_preserved` (unit mean and pooled), an `interpretation_code` (|gap| ≤ 0.02 → `no_material_gap`; > 0.02 → `patient_grouped_higher`; < −0.02 → `patient_grouped_lower`), both split shas, and the label "descriptive sensitivity analysis; partitions differ; no paired test".
 
 ### L. Budget
-- **D-40 Budget.** The planned work is 90 CV units (V0–V5), 30 sensitivity units and 5 refits, about 125 trainings. The time is **UNVERIFIED**; Phase 7 pilot G gives a projection (07 D-18: ≈ 126 units × median unit s × 1.5).
+- **D-40: Budget.** The planned work is 90 CV units (V0–V5), 30 sensitivity units and 5 refits, about 125 trainings. The time is **UNVERIFIED**; Phase 7 pilot G gives a projection (07 D-18: ≈ 126 units × median unit s × 1.5).
   - `--estimate` trains V4 r0f0 as a real, kept unit after the device decision (D-29). It writes `estimate.json`: `{device, cpu_epoch_s, cuda_epoch_s, unit_seconds, units_total, projected_hours}`, an upper bound that costs every unit as V4.
   - If the projection exceeds `budget.max_projected_hours` (36), apply these steps **before any further unit**:
     1. `v0_source: import`;
@@ -518,7 +520,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - R-11 values and `max_instances_train` are never changed, and there are no cache-format changes: the page cache only. The fp16 cache format and the in-RAM bag cache stay deferred.
 
 ### M. Docs and ADRs
-- **D-41 Documentation and ADRs.**
+- **D-41: Documentation and ADRs.**
   - Update:
     - `docs/ARCHITECTURE.md` (dual-path model; attention.h5/result.json 1.1; prediction data flow; on-disk ablation artifacts);
     - `experiments/README.md` (ablation commands, dev-slide rule);
@@ -531,16 +533,16 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - (c) "Table-5 ablation protocol: identical frozen folds, corrected repeated-CV t-test + Holm, labelled paper-style column, refit set of registered checkpoints frozen for Phase 16 by (model_id, weights_sha256), deployment by pre-registration".
 
 ### N. Contract reconciliation (2026-09-29; SUMMARY R-41, R-47)
-- **D-42 One TestLock key (XR-01).** Every Phase 9 lock read — preflight (D-02(h)), the run-end check (D-03) and `--stage freeze` (D-36) — constructs the lock with Phase 5's `TestLock.from_cv_split_dict(cv_split_dict, root=eval_locks_dir())` (05 D-39), which takes `task_id` and `test.slide_ids_sha256` from the split and recomputes the sha from `test.slide_ids`. That is equivalent to `TestLock(task_id, split.test_set_sha256)`. The read-only CLI is `python -m wsi_ai.evaluation.test_lock status --cv-split <path>` (or `--task-id … --test-set-sha256 …`).
+- **D-42: One TestLock key (XR-01).** Every Phase 9 lock read — preflight (D-02(h)), the run-end check (D-03) and `--stage freeze` (D-36) — constructs the lock with Phase 5's `TestLock.from_cv_split_dict(cv_split_dict, root=eval_locks_dir())` (05 D-39), which takes `task_id` and `test.slide_ids_sha256` from the split and recomputes the sha from `test.slide_ids`. That is equivalent to `TestLock(task_id, split.test_set_sha256)`. The read-only CLI is `python -m wsi_ai.evaluation.test_lock status --cv-split <path>` (or `--task-id … --test-set-sha256 …`).
   - `test_set_sha256` = `cv_split_v1.json` `test.slide_ids_sha256` = `splits.test_set_sha256(test.slide_ids)`; the path is `<eval_locks_dir>/<task_id>/<test_set_sha256>.json`.
   - `cv_split_sha256` is recorded as provenance (`run_manifest.inputs`, `training.ablation`, `frozen_set.json`, `comparisons.json`) and is **never** passed to `TestLock` or used in a lock path.
   - Phase 9 only reads the count; it never calls `acquire` (the unlock is Phase 16's).
   - Acceptance: a split whose dev folds or serialisation change while the test ids stay the same gives the same lock path and the same count (`test_lock_key_invariant_to_dev_folds_and_serialisation`).
-- **D-43 One split, Phase 5 I/O (XR-02).**
+- **D-43: One split, Phase 5 I/O (XR-02).**
   - The primary split is the output of the single R-41 call `make_cv_split(full_dataset, SITE_CV_5X3)` (Phase 5 constant = `CVConfig(grouping="site", n_folds=5, n_repeats=3, fold_columns=("fold", None, None), inner_val_fraction=0.15, seed=1337, fold_class_balance_tolerance=2, fold_size_tolerance=0.25)`, 05 D-10), made by Phase 7 (07 D-13). Phase 9 **consumes** it through `load_cv_split` and asserts `split.config == SITE_CV_5X3` (exit 3 `split_config_mismatch`).
   - Phase 9 code constructs no `CVConfig` itself (it imports Phase 5's `SITE_CV_5X3` / `PATIENT_SENSITIVITY_CV_5X3`, or maps the protocol with `CVConfig.from_protocol_cv`), never uses the non-existent fields `strategy`, `fold_column` or `inner_fraction`, and makes no `make_cv_split` call of its own. The only new split is the D-39 sensitivity split, built by 07's `build_frozen_split` from `PATIENT_SENSITIVITY_CV_5X3`.
   - All split reads and writes go through Phase 5 `write_cv_split` / `load_cv_split` (05 D-16 canonical bytes `indent=2, sort_keys=True`); no Phase 9 code serialises a split itself.
-- **D-44 Pipeline-version hand-off to Phase 14 (XR-07, R-47).**
+- **D-44: Pipeline-version hand-off to Phase 14 (XR-07, R-47).**
   - 09-02 keeps its ordering (D-04). Phase 14 owns the enforcement (`409 inference_pipeline_stale`).
   - 09-02 commits `src/ai/tests/fixtures/inference_pipeline_versions.json` (schema `inference-pipeline-cases/1.0`), a stdlib-readable file that both pytest trees can open (the same pattern as R-44's shared case file). Cases:
     - `real_stale_1_0_0`: a completed `result.json` with `pipeline_version: "1.0.0"` and `model_provenance: "trained_on_labeled_data"`. Its `inference_id` is the pre-bump golden id, recorded by 09-02 task 1 **before** the constant changes. Expected Phase 14 outcome: `409 inference_pipeline_stale`;
@@ -548,7 +550,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
     - `synthetic_1_0_0`: `model_provenance: "synthetic_test_fixture"`, `pipeline_version: "1.0.0"`. Expected: exempt in test mode and watermarked.
   - Every case holds `{case_id, slide_id, inference_id, result, expected_phase14}`. The ids are synthetic (fixed synthetic strings, never a real slide), and the file passes `scan_public_payload` with `forbid_internal_ids=False` (R-28/R-43). Consumers materialise a case under a tmp `<processed>/<slide_id>/inference/<inference_id>/result.json` (R-40).
   - Test `test_pipeline_version_fixture_cases` (09-02) pins the file.
-- **D-45 Exit and reason codes (XR-12).** Every Phase 9 CLI uses the 07 D-05 table (R-41). On failure, stderr carries one JSON line `{"error": <reason_code>, "reason", "message"}` (the 05 D-46 shape):
+- **D-45: Exit and reason codes (XR-12).** Every Phase 9 CLI uses the 07 D-05 table (R-41). On failure, stderr carries one JSON line `{"error": <reason_code>, "reason", "message"}` (the 05 D-46 shape):
 
   | Exit | Reason codes |
   |---|---|
@@ -860,6 +862,7 @@ Decision numbers of other phases (`07 D-xx`, `08 D-xx`, `10 D-xx`, `16 D-xx`) re
   - D-07 (`resize_backend`), D-20/D-21 (`extract_features_multi`, fingerprint `9762f2843cec838d`);
   - D-26–D-28 (job spec, worker, error mapping), D-31 (`ModelInfo.encoder_ids`), D-33 (the two predict guards removed here);
   - D-38/D-39 (`--extractions-in`, `verify_cohort_features`, the N/N coverage registry `data/splits/tcga_nsclc_luad_lusc/cohort_features_v1.json`); 08-01's `make_tiny_encoder` keywords.
+  - Phase 8 shipped the multi-encoder pieces this phase builds on: plan 08-02 (worker, API and guards), 08-07 (`extract_features_multi`) and 08-03 (N/N coverage of the cohort).
 - `.planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md` D-02, D-05/D-06 (`load_attention`, the single reader of D-17); `.planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md` D-05 (access-set members, consumes `frozen_set.json`), D-07 (locks under the same `test_set_sha256` that `frozen_set.json` carries).
 - Consumers:
   - `.planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md` reads confidence through `model_confidence()` (R-30);

@@ -100,13 +100,13 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 6: TCGA-NSCLC cohort acquisition & QC** — GDC metadata builder, site-balanced (completed 2026-10-15)
   selection, resumable downloader, QC, labels and task config
 
-- [ ] **Phase 7: Baseline MIL on real data** — resnet features for the cohort, site-preserved CV,
+- [x] **Phase 7: Baseline MIL on real data** — resnet features for the cohort, site-preserved CV, (completed 2026-10-17)
   calibration, bias checks, first real registered checkpoint
 
-- [ ] **Phase 8: Dual-path encoders & cohort features** — ConvNeXtV2 + Swin specs, weights, and
+- [x] **Phase 8: Dual-path encoders & cohort features** — ConvNeXtV2 + Swin specs, weights, and (completed 2026-10-18)
   read-once multi-encoder extraction for the cohort
 
-- [ ] **Phase 9: AGDPF-WSI fusion & Table-5 ablation** — `dual_path_abmil`, multi-encoder
+- [x] **Phase 9: AGDPF-WSI fusion & Table-5 ablation** — `dual_path_abmil`, multi-encoder (completed 2026-10-19)
   inference, ablation V0–V5 with corrected statistics, deployed V4
 
 - [ ] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening
@@ -323,17 +323,49 @@ locked
 
   3. The registered V0 checkpoint (contract 1.1 with calibration) shows a real prediction in the
      AnalysisPanel for a TCGA slide. Its model card says "held-out test: not yet evaluated".
-**Plans**: 3 plans
+**Plans**: 32/32 plans executed (23 original plans in 8 waves + 9 gap-closure plans 07-24..07-32 from 07-VERIFICATION.md GAP-1..GAP-6, waves 1-11; 07-23 revised in place) (fine granularity; the three CONTEXT plans split by context budget and by
+checkpoint, as in Phase 6 — the most-cited identities are kept: 07-01 = the pinned extraction registry
+(cohort_extractions_v1.json), 07-02 = the frozen split, 07-03 = the "07-03 code tasks" gate of Phases 10 and 13
+(model card, `model_confidence`, `format_confidence_percent` + case file). 07-01, 07-02, 07-14, 07-21 and 07-22 are
+real-data plans with user checkpoints and run in the main checkout)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 07-01: Batch Phase 2 manifests + resnet caches under the GPU lease; 10-slide pilot
-  measurements
+- [x] 07-16-PLAN.md [1] — seam hardening: patient-level set check (05 WR-05), divergence error (WR-02), `run_training(calibration=)` (C-04), train_mil deny-by-default (D-03(d)) + granted-access record (WR-03) (BAS-02, BAS-04)
+- [x] 07-19-PLAN.md [1] — test isolation of processed/models dirs (C-06), protocol-template fixture before the freeze (C-02), total argv scrub (05 WR-01) (BAS-02)
+- [x] 07-05-PLAN.md [1] — privacy scanner fail-closed walker + path shapes, download.py slide_ids, registry log (06 WR-02/03/04/08) (BAS-01)
+- [x] 07-04-PLAN.md [1] — `cohort_batch`: pilot selection, failure codes/routes, redaction, aggregates, worker-trial rule, pilot benchmark builder, registry writer (BAS-01)
+- [x] 07-03-PLAN.md [1] — calibrated `result.json` fields, `model_confidence`, `format_confidence_percent` + shared case file, `model_card.py` (BAS-04; Phase 10/13 gate)
+- [x] 07-06-PLAN.md [1] — `cv_analysis`: OOF, corrected CIs, pooled bootstrap, pooled/cross-fitted temperature, run-dir leak scan (BAS-03, BAS-02)
+- [x] 07-07-PLAN.md [1] — `bias`: acquisition metadata, site/scanner probes, confounder baselines, strata (BAS-03)
+- [x] 07-08-PLAN.md [2] — `cv_freeze` + `freeze_cv_split.py` (one `make_cv_split` call, Phase 5 I/O, `--verify`) + shared site-cohort fixtures (BAS-02)
+- [x] 07-09-PLAN.md [2] — `prepare_features.py` D-05..D-10 rework (lease order, codes, pilot, worker trial, registry) + benchmark envelope (C-03) (BAS-01)
+- [x] 07-10-PLAN.md [2] — `CVContext`/`run_cv_unit` over Phase 5 `run_training`; protocol v1 freeze, lr rule, amendment v2 functions (BAS-02)
+- [x] 07-11-PLAN.md [2] — backend card summary + calibration passthrough; skip-guarded `test_phase7_real_tcga.py` (BAS-04)
+- [x] 07-12-PLAN.md [3] — AnalysisPanel: model-confidence heading, calibration tags, scope line, model-card line (BAS-04)
+- [x] 07-13-PLAN.md [3] — `run_cv.py` CV mode, `cv_common.py`, V0 config, lock-key preflight, exit codes 1-6, resume (BAS-02)
+- [x] 07-14-PLAN.md [3] — REAL: approved 10-slide pilot, worker trial, committed pilot JSON, Key numbers (BAS-01)
+- [x] 07-01-PLAN.md [4] — REAL: approved full 150-slide preparation, failure routing via the Phase 6 loop, pinned registry (BAS-01)
+- [x] 07-15-PLAN.md [4] — `analyze_cv.py` + REPORT.md renderer + torch-free import test (BAS-03)
+- [x] 07-02-PLAN.md [5] — REAL: protocol v1 freeze (user decision), split freeze + `--verify`, sha pinned and committed (BAS-02)
+- [x] 07-17-PLAN.md [5] — `run_cv.py --pilot-g` / `--record-pilot-g`, reproducibility check, analysis call (BAS-02)
+- [x] 07-18-PLAN.md [5] — `run_refit` + `refit_model.py` + `register_model.py` model card, exits 7/8 (BAS-04)
+- [x] 07-20-PLAN.md [6] — docs: runbook, shared exit-code table, architecture, two ADRs (BAS-02, BAS-04)
+- [x] 07-21-PLAN.md [6] — REAL: pilot G → amendment v2 (user commit) → V0 site-preserved 5×3 CV + analysis (BAS-02, BAS-03)
+- [x] 07-22-PLAN.md [7] — REAL: approved refit + permanent registration, real backend test, app check (BAS-04) — HALTED 2026-10-16 after the refit (early-stopped at best epoch 2, essentially untrained); nothing registered; remainder superseded by 07-32 (halted SUMMARY kept as written)
+- [x] 07-23-PLAN.md [11] — results docs (Vietnamese report, TODO, AGENTS counts, traceability), phase exit checks with the recorded XR-03 exception (commit subjects + trainer.py diff), protocol-v3 notes for Phases 9/16 and 07-CONTEXT D-28/D-29 (BAS-01..04); BAS-04 and the Phase 3 blockers close only in branch A of the 07-32 Outcome block (registered, real test 1 passed, app check confirmed) — revised in place for gap closure, depends on 07-32
 
-- [ ] 07-02: `run_cv.py` (inner early-stopping split, OOF export), pilot G lr grid, V0 site-preserved
-  CV, calibration, bias checks
+Gap closure (2026-10-16, from 07-VERIFICATION.md; user decision for GAP-1: fixed E = median CV best epoch, final weights, protocol v3):
 
-- [ ] 07-03: V0 refit + `register_model.py` model card + app verification on real slides
+- [x] 07-24-PLAN.md [1] — GAP-1: `TrainingConfig.restore_best` opt-in (default True), the one recorded XR-03 exception (BAS-04)
+- [x] 07-25-PLAN.md [3] — GAP-1/2: torch-free `refit_rule.py` (lower-median E, overrides, chance-level guard) + protocol v3 functions (record, chain check, v3-aware shared-hparams check) (BAS-04)
+- [x] 07-26-PLAN.md [4] — GAP-3/4: model card — CR-01 held-out accounting, at-bound T (WR-02), contract-derived architecture/variant (WR-06), qualified calibration and refit-rule wording (BAS-04)
+- [x] 07-27-PLAN.md [6] — GAP-1/3: CLIs accept and chain-verify v3, `run_cv.py --record-refit-rule`, `cv_best_epochs`, exit 9 constant, CR-01 for CV runs (BAS-02, BAS-04)
+- [x] 07-28-PLAN.md [7] — GAP-1/2/3/4: `run_refit` + `refit_model.py` under v3 (fixed E, final weights, guard, exit 9, CR-01 ordering, WR-02, WR-05) (BAS-04)
+- [x] 07-29-PLAN.md [8] — GAP-2/3/4: `register_model.py` refuses uninformative / pre-v3 / accessed / at-bound checkpoints, `--dry-run`; exit-code table 0-9, runbook, architecture (BAS-04)
+- [x] 07-30-PLAN.md [5] — GAP-4: AnalysisPanel D-37 display strings from the backend (WR-07), crash guard and no-card line (WR-08) (BAS-04)
+- [x] 07-31-PLAN.md [9] — REAL: guard back-test + E = 39, protocol v3 + ADR-38 as ONE user-approved commit (BAS-04)
+- [x] 07-32-PLAN.md [10] — REAL: v3 refit → guard → dry-run card → user-approved permanent registration → real backend test → blocking user app check, reply recorded verbatim in the Outcome block 07-23 reads (BAS-04, GAP-5); no depends_on edge to the halted 07-22 (#2830)
 
 ### Phase 8: Dual-path encoders & cohort features
 
@@ -361,17 +393,37 @@ Plans:
 
   4. The API process still imports neither torch nor timm, and the AnalysisPanel requests exactly
      the encoders the selected model needs.
-**Plans**: 3 plans
+**Plans**: 18/18 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+Phases 6-7 — the most-cited identities are kept: 08-01 = weights installed + licence accepted + golden + precision
+decided; 08-02 = `extract_features_multi` / `encoder_ids` / D-33 guard proven on CMU-1 (09-02's edge); 08-03 = cohort
+coverage `cohort_features_v1.json` N/N (09-03's edge). 08-01, 08-02, 08-03 and 08-16 are real-data plans that run in the
+main checkout; 08-01, 08-03, 08-05 and 08-16 have blocking user checkpoints)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 08-01: Encoder specs + timm builders + weights CLI (`--accept-license`, full sha256) +
-  offline-load tests
+- [x] 08-04-PLAN.md [1] — encoder registry: two pinned timm specs, PreprocessingConfig/EncoderSpec fields (fingerprints unchanged), checksum-only verifier, sha-bound licence acceptance, weights CLI `--accept-license`/`accept`/`status`, exit codes 0-3; D-01 audit (ENC-01, ENC-04)
+- [x] 08-06-PLAN.md [1] — raw uint8 dataset mode, `FeatureCacheWriter.finalize/publish`, `feature_job_key`, `JobStore.latest_containing` (ENC-02, ENC-03)
+- [x] 08-11-PLAN.md [1] — `cohort_batch`: `verify_cohort_features` + registry writer, `select_benchmark_slide` (strict J2K variant), Phase 8 failure codes; `runtime.memory` process-tree sampler (ENC-05)
+- [x] 08-12-PLAN.md [1] — torch-free benchmark artefact writer (committed role labels + git-ignored id sidecars), shape-fixture edit, D-43 `cohort_parameters` (ENC-05; XR-09)
+- [x] 08-05-PLAN.md [2] — USER package-legitimacy checkpoint; `[ml]` timm/safetensors; offline `timm_backbones`; `preprocess_uint8_batch`; conftest fixtures (`make_tiny_encoder` keywords, `gpu_lease_free`, `cmu1_manifest`) (ENC-01, ENC-04)
+- [x] 08-09-PLAN.md [2] — backend: `encoder_ids`, composite dedup and lookup, licence fields, `ModelInfo.encoder_ids`, API multi-encoder predict guard, extended no-torch guard (ENC-03, ENC-04)
+- [x] 08-01-PLAN.md [3] — REAL: Q-C user confirmation, licence record, offline 768-d on real weights, golden committed, fp16 parity on CMU-1, DEV_GUIDE weights (ENC-01, ENC-04)
+- [x] 08-07-PLAN.md [3] — `extract_features_multi`: read once, preprocess per fingerprint, per-encoder precision/OOM split, all-or-nothing publish, delegation (ENC-02)
+- [x] 08-10-PLAN.md [3] — AnalysisPanel required encoders, per-encoder rows, CC-BY-NC badge (ENC-03)
+- [x] 08-08-PLAN.md [4] — worker multi-encoder job (no second headroom, F-01), torch-free import guard, SC2 real test scaffold (ENC-03, ENC-02, ENC-04)
+- [x] 08-13-PLAN.md [4] — `prepare_features.py`: repeatable `--encoder-id`, `--extractions-in`, `--split-file`, `--verify-only`/`--features-out`, `--min-free-gb`, exit 6; XR-12/XR-17 tests (ENC-05, ENC-02)
+- [x] 08-14-PLAN.md [4] — benchmark `--multi` CMU-1 mode through the artefact writer; XR-09/XR-12 benchmark tests (ENC-05)
+- [x] 08-02-PLAN.md [5] — REAL: SC2 worker test on CMU-1, real app run (resnet hit, two caches), ARCHITECTURE (ENC-02, ENC-03)
+- [x] 08-15-PLAN.md [5] — benchmark `--auto-select 40x` with the required J2K slide, thermal loop with throttling attribution, cold reads, cohort projection; XR-17 benchmark half (ENC-05)
+- [x] 08-16-PLAN.md [6] — REAL: user-approved CMU-1 and TCGA 40x JPEG + J2K benchmarks, committed role-labelled JSONs (ENC-05)
+- [x] 08-03-PLAN.md [7] — REAL: D-43 parameters, user-approved cohort run, torch-free verify N/N, empty failures.json (ENC-05, ENC-02)
+- [x] 08-17-PLAN.md [8] — phase report, ADR-39, DEV_GUIDE benchmarks, experiments README (ENC-01..05)
+- [x] 08-18-PLAN.md [9] — exit checks, test counts, honest ENC traceability, README licence note, Phase 7/9 hand-off edits (ENC-01..05)
 
-- [ ] 08-02: Raw-uint8 dataset mode + GPU preprocessing + `extract_features_multi` + job/API
-  `encoder_ids` + AnalysisPanel encoder selection
-
-- [ ] 08-03: Benchmarks (CMU-1, TCGA 40×) + cohort multi-encoder extraction run + failure report
+Consumer plan-ID map: "08-01" in later contexts = the weights/licence/precision outcome (code in 08-04/08-05; the
+`make_tiny_encoder` keywords Phase 9 cites are in 08-05, reached transitively); "08-02" = `extract_features_multi`
+(08-07), worker/API `encoder_ids` and the D-33 guard (08-08/08-09), panel (08-10), proven on CMU-1 in 08-02;
+"08-03" = `verify_cohort_features` (08-11) and the N/N cohort registry produced in 08-03.
 
 ### Phase 9: AGDPF-WSI fusion model & Table-5 ablation
 
@@ -395,17 +447,47 @@ estimates; the test set stays locked until Phase 16)
 
   4. The site-effect sensitivity analysis (institution-grouped vs patient-grouped CV for V0/V4) is
      reported.
-**Plans**: 3 plans
+**Plans**: 28/28 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+Phases 7-8 — the most-cited identities are kept: 09-01 = the `dual_path_abmil` model; 09-02 = the single
+`INFERENCE_PIPELINE_VERSION` 1.0.0 → 1.1.0 bump + the D-44 fixture, merged only after the whole multi-encoder inference
+path; 09-03 = registered V1–V5, deployed V4 and `refit/frozen_set.json`. 09-23..09-26 and 09-03 are real-data plans
+that run in the main checkout with user checkpoints)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 09-01: `wsi_ai.models.dual_path` (V1–V5, optional V6/V7) + contract 1.1 validation +
-  synthetic tests
+- [x] 09-01-PLAN.md [1] — ABMIL instance-encoder hook + exact class contributions; `wsi_ai.models.dual_path` (V1–V5, V6 refused), factory, exact param counts (FUS-01)
+- [x] 09-10-PLAN.md [1] — `wsi_ai.evaluation.wording` small-n wording (FUS-03, FUS-04)
+- [x] 09-12-PLAN.md [1] — Phase 7 CLIs accept nested `variants/<V>` runs; `analyze_cv --skip-probes`; two-encoder probe features from the coverage registry (FUS-03, FUS-04)
+- [x] 09-13-PLAN.md [1] — `freeze_cv_split.py --grouping patient --purpose sensitivity` through `build_frozen_split` (XR-02) (FUS-05)
+- [x] 09-14-PLAN.md [1] — promote the run_cv unit-loop helpers into `cv_common` (FUS-03)
+- [x] 09-04-PLAN.md [2] — torch-free dual-path contract validation, factory round-trip, cross-branch tests (FUS-01)
+- [x] 09-05-PLAN.md [2] — "signal only in branch 2" and LayerNorm-invariance learning tests (FUS-01)
+- [x] 09-06-PLAN.md [2] — attention.h5 1.1 / result.json 1.1 keys on the single-part path, torch-free reader + verifier, `verify_inference.py` (FUS-02)
+- [x] 09-15-PLAN.md [2] — split-role pre-registration and site-baseline keyword for the patient-grouped sensitivity runs (FUS-05)
+- [x] 09-07-PLAN.md [3] — multi-part `run_slide_inference` (pipeline guard removed, missing parts only, composite id) (FUS-02)
+- [x] 09-11-PLAN.md [3] — `variant_context` over the one Phase 5 runner (XR-03), default-closed test-id guard, `training.ablation` in refits (FUS-03, FUS-04)
+- [x] 09-16-PLAN.md [3] — model-card/1.1 (encoders, licences, ablation, deployment) + 07-REVIEW CR-01 (FUS-04)
+- [x] 09-08-PLAN.md [4] — worker + backend: one job per dual-path predict, API guard removed, `fusion`/`deployed`/card qualifiers (FUS-02, FUS-04)
+- [x] 09-17-PLAN.md [4] — `register_model.py --ablation-run --deployed` + 07-REVIEW WR-01/WR-05 (FUS-04)
+- [x] 09-18-PLAN.md [4] — `ablation_table5.yaml`, `run_ablation.py` preflight (D-02 a–j, D-45 codes, XR-01/XR-02 tests), dry-run (FUS-03)
+- [x] 09-09-PLAN.md [5] — AnalysisPanel: deployed default, all encoder ids, pipeline line, card qualifiers (FUS-02, FUS-04)
+- [x] 09-19-PLAN.md [5] — `--stage cv` (one lease per invocation, resume, XR-12) and `--estimate` with D-40 overrides (FUS-03)
+- [x] 09-02-PLAN.md [6] — the single pipeline-version bump + D-44 three-case fixture + skip-guarded real V4 test (FUS-02)
+- [x] 09-20-PLAN.md [6] — `--stage analyze` + `stats_compare.py` (H1–H3 corrected t + Holm, paper-style column) + REPORT.md (FUS-03)
+- [x] 09-21-PLAN.md [7] — `--stage sensitivity` + `site_effect.json` (FUS-05)
+- [x] 09-22-PLAN.md [8] — `--stage refit` (V1–V5, protocol v3) via the factored refit core + `--stage freeze` (FUS-04)
+- [x] 09-23-PLAN.md [9] — REAL: protocol/compute approval, patient split freeze + sha commit, preflight, `--estimate` (FUS-03, FUS-05)
+- [x] 09-27-PLAN.md [9] — ADRs (a)–(c), ARCHITECTURE, experiments README (FUS-01..05)
+- [x] 09-24-PLAN.md [10] — REAL: overnight `--stage cv`, `--stage analyze`, rendered Table-5 report (FUS-03)
+- [x] 09-25-PLAN.md [11] — REAL: `--stage sensitivity` and `--stage refit` V1–V5 after the E preview (FUS-04, FUS-05)
+- [x] 09-03-PLAN.md [12] — REAL: user-approved registration of V1–V5 (V4 deployed) + `--stage freeze` (FUS-04)
+- [x] 09-26-PLAN.md [13] — REAL: app check on a development slide, `verify_inference.py`, real backend tests unskipped (FUS-02, FUS-04)
+- [x] 09-28-PLAN.md [14] — exit checks, test counts, honest FUS traceability, TODO (FUS-01..05)
 
-- [ ] 09-02: Multi-encoder inference path (pipeline/worker/API/result.json) + `class_contribution`
-  + single pipeline-version bump
-- [ ] 09-03: `run_ablation.py` + `stats_compare.py` + V0–V5 CV runs + V4 refit/calibrate/register +
-  sensitivity analysis
+Consumer plan-ID map: "09-02" in Phases 10 and 13–15 (R-47 real-persistence gate, D-44 fixture, 1.1.0 artifacts) = 09-02
+merged, which implies 09-06 (1.1 artifacts, single attention reader), 09-07 (multi-part pipeline), 09-08 (worker/API)
+and 09-09 (panel); "09-03" in Phases 10 and 16 (registered V1–V5, deployed V4, frozen set of registered checkpoints) =
+09-03 merged; the V4 app evidence is 09-26; `wsi_ai.evaluation.wording` reused by Phase 16 = 09-10.
 
 ### Phase 10: Explainability & screening output UI
 
@@ -429,13 +511,55 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 3 plans
+**Plans**: 7/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
+implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
+10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
+10-11, 10-26..10-32. XR-18 ownership: safety-texts backend = 10-05 + 10-10 (logical 10-01); i18n core = 10-07, 10-12,
+10-15 (logical 10-02); the 10-03 family only migrates existing strings (10-27, 10-29). Cross-phase gates are plan
+preconditions: 05-02/06-01/07-03 code gate at 10-04, 05-04 at 10-06, the 07-03 real gate at 10-26 and 10-03.
+10-26, 10-30 and 10-03 run in the main checkout; 10-02, 10-30 and 10-03 have user checkpoints)
 
-Plans:
+Plans (wave in brackets):
 
-- [ ] 10-01: `wsi_ai.visualization.heatmap` + torch-free endpoints (summary, png, cells, overview, manifest-backed patch image) + screening/model-card endpoints + safety-texts v0 backend + About data + extended import guard
-- [ ] 10-02: WSIViewer heatmap layer (canvas `drawImage`, keyed overlays, culling/DPR, hover, R-19 caption) + right-column tabs + ScreeningOutput / ModelCard / HeatmapControls / TopPatchGallery + frontend i18n core (`useSafetyTexts`)
-- [ ] 10-03: i18n migration of existing chrome + attention sanity-check library/CLI (no held-out access, R-49) + perf/E2E tests + real verification
+- [x] 10-04-PLAN.md [1] — torch-free `wsi_ai.visualization` core (grid, LUTs, normalisation, concentration, PNG, legend, overview) + 06-01/07-03 code-gate record (XAI-01)
+- [x] 10-05-PLAN.md [1] — safety texts v0 YAML + `load_safety_texts` loader, forbidden-term and VI-UNVERIFIED tests (XAI-05)
+- [x] 10-06-PLAN.md [1] — attention-check library: Spearman, randomisation cascade, deletion vs random (cluster bootstrap), stability; split-agnostic, no lock import (XAI-06)
+- [x] 10-07-PLAN.md [1] — i18n runtime: `formatPercent` on the shared fixture (R-44), provider/`<html lang>`, full new-component catalogue (XAI-05)
+- [x] 10-08-PLAN.md [2] — pure `heatmapLayer.ts` geometry + jsdom shims (XAI-03)
+- [x] 10-09-PLAN.md [2] — single `attention.h5` reader + torch-free synthetic inference fixture + real-V0-shaped card fixture (XAI-01, XAI-02)
+- [x] 10-10-PLAN.md [2] — `GET /api/assistant/safety-texts` (startup-loaded, st1 ETag) (XAI-05)
+- [ ] 10-11-PLAN.md [2] — `experiments/attention_checks.py` dev-only CLI (`--split test` exit 4, no grant path) (XAI-06)
+- [ ] 10-12-PLAN.md [2] — language toggle, VI review notice, UNVERIFIED marker, `screening.css` tokens (XAI-05)
+- [ ] 10-13-PLAN.md [3] — WSIViewer redraw/DPR/keyed-overlay/culling refactor + D-53 frame-time hook (XAI-03)
+- [ ] 10-14-PLAN.md [3] — `require_fresh_inference`, five error classes, `WSI_EXPLAIN_CACHE_BYTES`, thread-safe caches (XAI-01)
+- [ ] 10-15-PLAN.md [3] — typed API client for every Phase 10 route + `useSafetyTexts` + backend term lists in vitest (XAI-04, XAI-05)
+- [ ] 10-16-PLAN.md [4] — WSIViewer heatmap layer: sub-rect `drawImage`, HUD caption, outlines, focus, hover (XAI-03)
+- [ ] 10-17-PLAN.md [4] — attention summary, `heatmap.png`, `attention/cells` routes (fresh-first, hm1 ETag, route gzip) (XAI-01, XAI-04)
+- [ ] 10-18-PLAN.md [4] — `deriveScreeningState` (every D-36 row) + data hooks + `useHeatmap` (XAI-04, XAI-03)
+- [ ] 10-19-PLAN.md [5] — right-column tabs, AnalysisPanel `onSelectionChange`, header toggle, viewer.spec tab click (XAI-04, XAI-05)
+- [ ] 10-20-PLAN.md [5] — manifest-backed patch image (survives restart) + overview thumbnails (XAI-01, XAI-02)
+- [ ] 10-21-PLAN.md [5] — model-card projection endpoint + About data (XAI-04)
+- [ ] 10-22-PLAN.md [5] — ScreeningOutput (every D-36 row, forbidden-term rule) + fixtures + base styles (XAI-04)
+- [ ] 10-23-PLAN.md [6] — `GET /api/inference/{id}/screening` (`model_confidence`, safety-text scope, sc1 ETag) (XAI-04)
+- [ ] 10-24-PLAN.md [6] — ModelCard + AboutData components (XAI-04)
+- [ ] 10-01-PLAN.md [7] — backend closure: `seed_e2e_fixture.py`, extended import guard, cross-route privacy scan, suites (XAI-01, XAI-02, XAI-04, XAI-05)
+- [ ] 10-25-PLAN.md [7] — HeatmapControls, TopPatchGallery (least-attended row), OverviewThumbs (XAI-03, XAI-04, XAI-02)
+- [ ] 10-02-PLAN.md [8] — frontend closure: ScreeningTab composition + App/viewer wiring + seeded visual check (XAI-03, XAI-04, XAI-05)
+- [ ] 10-26-PLAN.md [8] — REAL: `test_phase10_real_heatmap.py` on the V0 dev-slide inference + tile-latency benchmark script (XAI-01..04)
+- [ ] 10-27-PLAN.md [9] — i18n migration: header, status bar, slide browser, metadata panel, neutral title (XAI-05)
+- [ ] 10-28-PLAN.md [9] — two-backend Playwright harness (clean/seeded), `loadEnv` proxy, screening-clean.spec (XAI-04)
+- [ ] 10-29-PLAN.md [10] — i18n migration: ProcessingPanel, AnalysisPanel (`formatPercent`), viewer HUD (XAI-05)
+- [ ] 10-31-PLAN.md [11] — screening.spec: every D-36 row, heatmap interactions, captions, EN↔VI (XAI-03, XAI-04, XAI-05)
+- [ ] 10-32-PLAN.md [11] — docs + three ADRs (XAI-01..06)
+- [ ] 10-30-PLAN.md [12] — REAL: frame-time (DPR 1/2) and tile-latency measurements alone in their wave + criterion-2 decision (XAI-03)
+- [ ] 10-03-PLAN.md [13] — REAL: UAT screenshots on the V0 dev slide, exit checklist, counts (XAI-01..06)
+
+Consumer plan-ID map: "10-01" in Phases 13-16 (safety-texts v0 loader and route, `require_fresh_inference`,
+`StaleInferenceError`, screening/card/heatmap endpoints, `compose_overview`, `ModelCardView`, seeder) = 10-01 merged;
+"10-02" (Screening tab host, `assistantSlot`, i18n core with `useLang`/`useSafetyTexts`, `format.ts`, ModelCard
+component) = 10-02 merged; "10-03" (string migration, two-backend Playwright harness, the XAI-06 attention library
+for Phase 16) = 10-03 merged. Phase 16 may treat 10-06 (library) as the earliest point the attention library exists.
 
 ### Phase 11: Knowledge base, corpus & KG
 

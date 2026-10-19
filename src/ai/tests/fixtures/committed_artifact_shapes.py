@@ -11,8 +11,8 @@ Sources of the shapes
   Phase 8 handoffs: pilot rows keyed by the role labels ``pilot_01``..``pilot_10``, never by
   ``patient_key`` or ``slide_id``; the role -> id map lives in a git-ignored artifact).
 * 07 D-08 (``bench-tcga-prepare/1.0``, ``tcga_resnet_pilot.json``).
-* 08 D-39 / D-41 (``cohort-features/1.0``, ``phase8_multi_encoder_benchmark/1.0``,
-  ``phase8-benchmark-ids/1.0``).
+* 08 D-39 / D-41 (``cohort-features/1.0``, ``phase8_multi_encoder_benchmark/1.0`` including the
+  ``j2k`` block of the J2K slide measured in the same TCGA file, ``phase8-benchmark-ids/1.0``).
 * 04 D-04 (``experiments/benchmarks/gdc_download.json``, roles ``A_j2k`` / ``B_jpeg40x`` / ``C_20x``).
 
 Rule: a deliberate schema change edits this fixture in the same commit as the writer that
@@ -92,10 +92,12 @@ PHASE7_PILOT = {
 # --------------------------------------------------------------------------- Phase 8 benchmarks (08 D-41)
 _SHA_IDS_CMU1 = "1111111111111111222222222222222233333333333333334444444444444444"
 _SHA_IDS_TCGA40X = "5555555555555555666666666666666677777777777777778888888888888888"
+_SHA_IDS_TCGA_J2K = "dddd1111dddd2222dddd3333dddd4444dddd5555dddd6666dddd7777dddd8888"
 _SHA_CV_SPLIT = "99999999999999990000000000000000aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb"
 _SHA_EXTRACTIONS = "ccccccccccccccccddddddddddddddddeeeeeeeeeeeeeeeeffffffffffffffff"
 
-_BENCH_ENCODERS = ("resnet50_trunc_imagenet", "convnextv2_base_fcmae_in22k", "swin_base_in22k")
+#: The D-02 encoder catalogue ids (names, not internal ids).
+_BENCH_ENCODERS = ("resnet50_trunc_imagenet", "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet")
 
 
 def _bench_host_block() -> dict:
@@ -108,12 +110,25 @@ def _bench_host_block() -> dict:
     }
 
 
+def _bench_memory() -> dict:
+    """The D-49 ``ProcessTreeMemorySampler.summary()`` keys (``gpu_used_peak_mib`` added by the benchmark)."""
+    return {
+        "sampler_interval_s": 0.25,
+        "system_mem_available_min_mib": 2048.0,
+        "process_tree_peak_rss_mib": 2900.0,
+        "process_tree_peak_pss_mib": 2500.0,
+        "swap_used_delta_mib": 0.0,
+        "gpu_used_peak_mib": 2310.0,
+    }
+
+
 def _bench_config(encoders: tuple[str, ...], num_workers: int) -> dict:
     return {
         "encoders": list(encoders),
         "batch_size": 32,
         "num_workers": num_workers,
         "precision": {encoder: "fp16" for encoder in encoders},
+        "cold": True,
         "patches": 512,
         "seconds": 14.2,
         "patches_per_second": 36.1,
@@ -123,7 +138,100 @@ def _bench_config(encoders: tuple[str, ...], num_workers: int) -> dict:
         "peak_gpu_memory_allocated_mib": 2100.5,
         "peak_gpu_memory_reserved_mib": 2300.0,
         "main_process_peak_rss_mib": 1900.0,
-        "memory": {"sampler_interval_s": 0.25, "rss_peak_mib": 1900.0, "gpu_used_peak_mib": 2310.0},
+        "memory": _bench_memory(),
+    }
+
+
+def _bench_read_throughput() -> list[dict]:
+    return [
+        {
+            "num_workers": workers,
+            "cold": workers == 0,
+            "patches": 512,
+            "seconds": seconds,
+            "patches_per_second": rate,
+            "memory": _bench_memory(),
+        }
+        for workers, seconds, rate in ((0, 13.6, 37.5), (2, 7.5, 68.2), (4, 4.3, 120.2))
+    ]
+
+
+def _bench_configs() -> list[dict]:
+    return [
+        _bench_config(_BENCH_ENCODERS[:1], 2),
+        _bench_config(_BENCH_ENCODERS[1:], 2),
+        _bench_config(_BENCH_ENCODERS[1:], 4),
+        _bench_config(_BENCH_ENCODERS, 4),
+    ]
+
+
+def _bench_software() -> dict:
+    """The ten ``extractor.software_versions()`` keys (Phase 8)."""
+    return {
+        "python": "3.12.0",
+        "torch": "2.14.0",
+        "torchvision": "0.29.0",
+        "cuda_runtime": "12.8",
+        "numpy": "2.5.3",
+        "openslide_python": "1.4.2",
+        "openslide_library": "3.4.1",
+        "wsi_ai": "0.1.0",
+        "timm": "1.0.0",
+        "safetensors": "0.5.0",
+    }
+
+
+def _bench_thermal() -> dict:
+    return {
+        "minutes": 10,
+        "sample_interval_s": 30.0,
+        "samples": [
+            {
+                "t_s": 30.0,
+                "patches_per_second": 150.2,
+                "read_wait_share": 0.06,
+                "temperature_c": 71,
+                "clocks_sm_mhz": 1500,
+                "power_draw_w": 62.5,
+                "utilization_gpu_percent": 97,
+                "memory_used_mib": 2310,
+                "clocks_event_reasons_active": ["gpu_idle"],
+                "hw_thermal_slowdown": False,
+                "sw_thermal_slowdown": False,
+                "sw_power_cap": False,
+            }
+        ],
+        "rate_first_5min": 150.2,
+        "rate_last_5min": 147.9,
+        "drift_pct": -1.5,
+        "power": {"ac_online": True, "power_profile": "performance"},
+    }
+
+
+def _bench_slide(*, is_tcga: bool, compression: str = "JPEG") -> dict:
+    return {
+        "mpp_x": 0.2525 if is_tcga else 0.499,
+        "mag_class": "40x" if is_tcga else "20x",
+        "objective_power": 40.0 if is_tcga else 20.0,
+        "compression": compression,
+    }
+
+
+def _bench_j2k_block() -> dict:
+    """The J2K slide measured in the same committed TCGA file (session decision 2)."""
+    return {
+        "slide_role": "tcga_j2k_bench_b",
+        "patch_count": 2100,
+        "slide": _bench_slide(is_tcga=True, compression="J2K"),
+        "selection": {
+            "rule": "D-42",
+            "mag_class": "40x",
+            "compression": "J2K",
+            "compression_relaxed": False,
+            "n_candidates": 12,
+        },
+        "read_throughput": _bench_read_throughput(),
+        "configs": _bench_configs(),
     }
 
 
@@ -135,14 +243,9 @@ def _phase8_benchmark(slide_role: str, *, is_tcga: bool, inputs: list[dict]) -> 
         "measured_at": "2026-10-20T09:12:00Z",
         "slide_role": slide_role,
         "patch_count": 2966,
-        "slide": {
-            "mpp_x": 0.2525 if is_tcga else 0.499,
-            "mag_class": "40x" if is_tcga else "20x",
-            "objective_power": 40.0 if is_tcga else 20.0,
-            "compression": "JPEG",
-        },
+        "slide": _bench_slide(is_tcga=is_tcga),
         "host": _bench_host_block(),
-        "software": {"python": "3.12.0", "torch": "2.14.0", "timm": "1.0.0"},
+        "software": _bench_software(),
         "gpu_idle_snapshot": {
             "memory_used_mib": 404,
             "memory_total_mib": 4096,
@@ -150,30 +253,43 @@ def _phase8_benchmark(slide_role: str, *, is_tcga: bool, inputs: list[dict]) -> 
             "temperature_c": 41,
         },
         "lease": {"used": True, "wait_seconds": 0.0, "hold_seconds": 310.5},
-        "read_throughput": [
-            {"num_workers": 0, "patches": 512, "seconds": 13.6, "patches_per_second": 37.5},
-            {"num_workers": 2, "patches": 512, "seconds": 7.5, "patches_per_second": 68.2},
-            {"num_workers": 4, "patches": 512, "seconds": 4.3, "patches_per_second": 120.2},
-        ],
-        "configs": [
-            _bench_config(_BENCH_ENCODERS[:1], 2),
-            _bench_config(_BENCH_ENCODERS[1:], 2),
-            _bench_config(_BENCH_ENCODERS, 4),
-        ],
+        "read_throughput": _bench_read_throughput(),
+        "configs": _bench_configs(),
         "full_extraction": {
             "cold_wall_seconds": 95.3,
             "cache_hit_seconds": 0.9,
             "rows_loaded": 2966,
             "cache_size_mb": {encoder: 12.5 for encoder in _BENCH_ENCODERS},
-            "runtime": {"device": "cuda", "precision": "fp16"},
+            "runtime": {
+                "device": "cuda",
+                "batch_size": 32,
+                "num_workers": 2,
+                "precision": {encoder: "fp16" for encoder in _BENCH_ENCODERS},
+                "patches_per_second": 36.1,
+                "read_wait_share": 0.08,
+                "peak_gpu_memory_allocated_mib": 2100.5,
+            },
         },
         "resnet_parity": {"feature_id_equal": True, "min_cos": 0.9999, "mean_cos": 1.0},
         "precision_parity": {
             encoder: {"rows": 256, "candidate": "fp16", "min_cos": 0.999, "mean_cos": 0.9999, "passes": True}
             for encoder in _BENCH_ENCODERS
         },
-        "thermal": None,
-        "cohort_projection": {"total_patches": 1_500_000, "projected_hours_dual": 14.5} if is_tcga else None,
+        "thermal": _bench_thermal() if is_tcga else None,
+        "cohort_projection": (
+            {
+                "total_patches": 1_500_000,
+                "by_compression": {
+                    "JPEG": {"patches": 700_000, "dual_patches_per_second": 150.0},
+                    "J2K": {"patches": 800_000, "dual_patches_per_second": 100.0},
+                },
+                "num_workers": 2,
+                "projected_hours_dual": 3.37,
+                "split_across_nights": False,
+            }
+            if is_tcga
+            else None
+        ),
         "selection": (
             {
                 "rule": "D-42",
@@ -185,7 +301,17 @@ def _phase8_benchmark(slide_role: str, *, is_tcga: bool, inputs: list[dict]) -> 
             if is_tcga
             else None
         ),
-        "comparison_to_research": {"source": "VISION 7.1", "patches_per_second_reference": 30.0},
+        "j2k": _bench_j2k_block() if is_tcga else None,
+        "comparison_to_research": {
+            "source": "VISION 7.1",
+            "patches_per_second": {
+                "resnet50_trunc_imagenet": 529,
+                "convnextv2_tiny_in22k_imagenet": 256,
+                "swin_tiny_in22k_imagenet": 367,
+                "dual": [140, 151],
+                "triple": [117, 118],
+            },
+        },
         "inputs": inputs,
     }
 
@@ -201,6 +327,7 @@ PHASE8_BENCH_TCGA40X = _phase8_benchmark(
     is_tcga=True,
     inputs=[
         artifact_ref("phase8_bench_ids_tcga_40x_bench_a", _SHA_IDS_TCGA40X),
+        artifact_ref("phase8_bench_ids_tcga_j2k_bench_b", _SHA_IDS_TCGA_J2K),
         artifact_ref("cv_split_v1", _SHA_CV_SPLIT),
         artifact_ref("cohort_extractions_v1", _SHA_EXTRACTIONS),
     ],

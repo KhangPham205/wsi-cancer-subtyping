@@ -11,6 +11,7 @@ import copy
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from fixtures.committed_artifact_shapes import (
@@ -145,6 +146,108 @@ def test_path_like_parity_with_paths_is_absolute_path_string() -> None:
     # The one documented difference: app-relative API routes are legitimate public text.
     assert is_absolute_path_string("/api/slides")
     assert PATH_LIKE.search("/api/slides") is None
+
+
+# --------------------------------------------------------------------------- 06-REVIEW WR-02 / WR-03
+@pytest.mark.parametrize(
+    "text",
+    [
+        "../../data/raw/x",
+        "foo/data/raw/x",
+        "a/tcga_nsclc/slides/x",
+        "./data/x",
+        "path:/home/u/secret/x",
+        "error:/var/log/a",
+        "[/home/u/x/y]",
+        "<root>/data/raw",
+        "file:///home/u/a/b",
+        "~user/x/y",
+        "$HOME/x/y",
+        "%USERPROFILE%\\x",
+    ],
+)
+def test_path_like_new_shapes(text: str) -> None:
+    assert PATH_LIKE.search(text), text
+    assert kinds(scan_public_payload({"v": text})) >= {"PATH_LIKE"}
+    assert "PATH_LIKE" in kinds(scan_committed_json({"v": text}))
+
+
+def test_path_like_keeps_legit_text() -> None:
+    legit = [
+        "LUAD/LUSC",
+        "1/2",
+        "and/or",
+        "12/24",
+        "~3/4 of the slides",
+        "100%/200%",
+        "/api/slides/slide_0123456789abcdef/slide.dzi",
+        "/api/slides/slide_0123456789abcdef/tiles/3/0_1.jpeg",
+        "Held-out test: not yet evaluated",
+        "TCGA-LUAD",
+        "metadata/freeze_v1.json",
+        "label: LUAD/LUSC, ratio 3/4; note: see section 2",
+    ]
+    for text in legit:
+        assert PATH_LIKE.search(text) is None, text
+        assert scan_public_payload({"note": text}) == [], text
+    fields = {"acknowledgement", "gdc_citation"}
+    constants = {
+        "acknowledgement": tcga_nsclc.TCGA_ACKNOWLEDGEMENT,
+        "gdc_citation": tcga_nsclc.GDC_CITATION,
+    }
+    assert scan_public_payload(constants, url_fields=fields) == []
+
+
+def test_walker_inspects_all_containers() -> None:
+    payload = {
+        "proxy": MappingProxyType({"k": BARCODE}),
+        "set": {BARCODE},
+        "frozen": frozenset({BARCODE}),
+        "tuple": (BARCODE,),
+        "bytes": BARCODE.encode(),
+        "bytearray": bytearray(BARCODE.encode()),
+        "bytes_key": {BARCODE.encode(): 1},
+        "tuple_key": {(BARCODE, 1): 2},
+        "clean": [None, True, 3, 2.5, MappingProxyType({}), frozenset(), b"ok"],
+    }
+    expected = [
+        PrivacyFinding("/bytearray", "TCGA_BARCODE"),
+        PrivacyFinding("/bytes", "TCGA_BARCODE"),
+        PrivacyFinding("/bytes_key/*key0", "TCGA_BARCODE"),
+        PrivacyFinding("/frozen/0", "TCGA_BARCODE"),
+        PrivacyFinding("/proxy/k", "TCGA_BARCODE"),
+        PrivacyFinding("/set/0", "TCGA_BARCODE"),
+        PrivacyFinding("/tuple/0", "TCGA_BARCODE"),
+        PrivacyFinding("/tuple_key/*key0/0", "TCGA_BARCODE"),
+    ]
+    assert scan_public_payload(payload) == expected
+    assert scan_committed_json(payload) == expected
+    rendered = repr(expected)
+    assert BARCODE not in rendered
+    with pytest.raises(PrivacyLeakError):
+        assert_committed_json_clean(payload)
+
+
+def test_walker_decodes_invalid_utf8_with_replacement() -> None:
+    payload = {"blob": b"\xff\xfe " + BARCODE.encode() + b" \xff"}
+    assert scan_public_payload(payload) == [PrivacyFinding("/blob", "TCGA_BARCODE")]
+
+
+def test_walker_rejects_unknown_types() -> None:
+    def generator():
+        yield BARCODE
+
+    for bad in (object(), generator(), Path("/x/y"), {"a": [object()]}, {"k": {object()}}, {object(): 1}):
+        for scan in (scan_public_payload, scan_committed_json):
+            with pytest.raises(TypeError, match="unscannable payload type"):
+                scan(bad)
+    with pytest.raises(TypeError, match="generator"):
+        scan_public_payload({"x": generator()})
+    # The error names the type only, never the payload content.
+    with pytest.raises(TypeError) as exc_info:
+        scan_public_payload({"x": Path(f"/home/u/{BARCODE}")})
+    assert BARCODE not in str(exc_info.value)
+    assert_committed_json_clean({"fine": [1, 2.0, None, False, "x"]})
 
 
 # --------------------------------------------------------------------------- URLs, ids, keys

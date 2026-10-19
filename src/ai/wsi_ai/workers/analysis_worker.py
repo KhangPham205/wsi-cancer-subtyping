@@ -58,14 +58,32 @@ def run_job(job: JobRecord, progress) -> dict[str, Any]:
 
 
 def run_feature_extraction_job(spec: dict[str, Any], progress) -> dict[str, Any]:
-    from wsi_ai.features.encoder import EncoderConfig, load_encoder
+    """Extract every encoder of one extraction in a single pass (D-26, D-27).
+
+    Order: slide/manifest checks, then specs, availability, torch-free identities and cache hits for *all*
+    encoder ids, then (only when something is missing) the device, the missing encoders and one
+    ``extract_features_multi`` call. The GPU order (lease, Ollama unload, headroom) is the single
+    ``gpu_session`` in ``main()``; this function never arbitrates the GPU itself (F-01).
+    """
+    from wsi_ai.features.encoder import (
+        EncoderConfig,
+        EncoderUnavailableError,
+        load_encoder,
+    )
+    from wsi_ai.features.encoder_specs import encoder_availability, get_encoder_spec
     from wsi_ai.features.extractor import (
+        EmptyManifestError,
         FeatureExtractionConfig,
         StaleManifestError,
-        extract_features,
+        extract_features_multi,
     )
+    from wsi_ai.features.feature_store import FeatureCacheIdentity, find_feature_cache
     from wsi_ai.imaging.patch_manifest import load_patch_manifest
-    from wsi_ai.runtime.device import resolve_device
+    from wsi_ai.runtime.device import (
+        DeviceUnavailableError,
+        release_cuda_memory,
+        resolve_device,
+    )
     from wsi_ai.slide_identity import slide_file_version
 
     slide_path = Path(spec["slide_path"])
@@ -75,32 +93,88 @@ def run_feature_extraction_job(spec: dict[str, Any], progress) -> dict[str, Any]
     manifest = load_patch_manifest(Path(spec["extraction_dir"]))
     if manifest.slide_id != spec["slide_id"]:
         raise ValueError("Patch manifest belongs to a different slide.")
+    if manifest.patch_count == 0:
+        raise EmptyManifestError(f"Patch manifest {manifest.extraction_id} contains no patches.")
 
     config = FeatureExtractionConfig(**spec["extraction"])
-    device = resolve_device(config.device)
-    progress("loading_encoder", 0, manifest.patch_count)
-    encoder = load_encoder(EncoderConfig(spec["encoder_id"], Path(spec["encoder_weights_dir"])), device)
-    try:
-        outcome = extract_features(
-            slide_path=slide_path,
-            current_slide_version=current,
-            manifest=manifest,
-            encoder=encoder,
-            processed_dir=Path(spec["processed_dir"]),
-            config=config,
-            progress=progress,
+    weights_dir = Path(spec["encoder_weights_dir"])
+    processed_dir = Path(spec["processed_dir"])
+
+    # Torch-free resolution of every part before anything is loaded: (encoder spec, feature_id, cache hit or None).
+    ids = list(spec.get("encoder_ids") or [spec["encoder_id"]])
+    parts = []
+    for encoder_id in ids:
+        encoder_spec = get_encoder_spec(encoder_id)
+        availability = encoder_availability(encoder_spec, weights_dir)
+        if not availability["available"]:
+            reason = availability["reason"] or "Encoder weights are not available."
+            if encoder_spec.encoder_id not in reason:
+                reason = f"Encoder '{encoder_spec.encoder_id}': {reason}"
+            raise EncoderUnavailableError(reason)
+        identity = FeatureCacheIdentity.build(
+            manifest,
+            encoder_id=encoder_spec.encoder_id,
+            encoder_version=encoder_spec.encoder_version,
+            encoder_weights_sha256=availability["weights_sha256"],
+            preprocessing_fingerprint=encoder_spec.preprocessing.fingerprint(),
         )
-    finally:
-        del encoder
-    entry = outcome.entry
+        entry = find_feature_cache(
+            processed_dir, identity,
+            expected_patch_count=manifest.patch_count, expected_dim=encoder_spec.embedding_dim,
+        )
+        parts.append((encoder_spec, identity.feature_id(), entry))
+
+    if "feature_ids" in spec and list(spec["feature_ids"]) != [feature_id for _, feature_id, _ in parts]:
+        raise EncoderUnavailableError("Installed encoder weights changed after the job was submitted.")  # D-27
+
+    entries = [entry for _, _, entry in parts]
+    cache_hits = [entry is not None for entry in entries]
+    missing = [i for i, hit in enumerate(cache_hits) if not hit]
+    if not missing:
+        progress("cache_hit", manifest.patch_count, manifest.patch_count)
+    else:
+        if (config.device or "auto").lower() == "auto" and any(parts[i][0].library == "timm" for i in missing):
+            import torch
+
+            if not torch.cuda.is_available():  # never a silent CPU fallback for the timm encoders (R-26)
+                raise DeviceUnavailableError(
+                    "CUDA is not available; set device=cpu explicitly to run the timm encoders on the CPU."
+                )
+        device = resolve_device(config.device)
+        progress("loading_encoder", 0, manifest.patch_count)
+        encoders: list = []
+        try:
+            for i in missing:
+                encoders.append(load_encoder(EncoderConfig(parts[i][0].encoder_id, weights_dir), device))
+            outcomes = extract_features_multi(
+                slide_path=slide_path,
+                current_slide_version=current,
+                manifest=manifest,
+                encoders=encoders,
+                processed_dir=processed_dir,
+                config=config,
+                progress=progress,
+            )
+        finally:
+            del encoders
+            release_cuda_memory()
+        for i, outcome in zip(missing, outcomes, strict=True):
+            entries[i] = outcome.entry
+            cache_hits[i] = outcome.cache_hit
+
+    first = entries[0]
     return {
-        "feature_id": entry.feature_id,
-        "cache_hit": outcome.cache_hit,
-        "patch_count": entry.patch_count,
-        "embedding_dim": entry.embedding_dim,
-        "encoder_id": entry.identity["encoder_id"],
-        "extraction_id": entry.identity["extraction_id"],
-        "runtime": entry.manifest.get("runtime"),
+        "feature_id": first.feature_id,
+        "cache_hit": cache_hits[0],
+        "patch_count": first.patch_count,
+        "embedding_dim": first.embedding_dim,
+        "encoder_id": first.identity["encoder_id"],
+        "extraction_id": first.identity["extraction_id"],
+        "runtime": first.manifest.get("runtime"),
+        "feature_ids": [entry.feature_id for entry in entries],
+        "encoder_ids": [entry.identity["encoder_id"] for entry in entries],
+        "cache_hits": cache_hits,
+        "embedding_dims": [entry.embedding_dim for entry in entries],
     }
 
 
@@ -124,9 +198,14 @@ def run_inference_job(spec: dict[str, Any], progress) -> dict[str, Any]:
         allow_synthetic_models=bool(spec.get("allow_synthetic_models", False)),
     )
     result = run_slide_inference(request, progress)
+    # The job spec's ``feature_ids`` is informational: the pipeline recomputes every part itself (D-22). The
+    # dedup key stays the inference id; a stored 1.0 result has no list keys, so they fall back to part 0.
     return {
         "inference_id": result["inference_id"],
         "feature_cache_id": result["feature_cache_id"],
+        "feature_cache_ids": list(result.get("feature_cache_ids") or [result["feature_cache_id"]]),
+        "encoder_ids": list(result.get("encoder_ids") or [result["encoder_id"]]),
+        "has_class_contribution": bool(result.get("has_class_contribution", False)),
         "predicted_class": result["predicted_class"],
         "model_id": result["model_id"],
         "reused_existing_result": bool(result.get("reused_existing_result", False)),

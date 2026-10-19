@@ -110,7 +110,8 @@
   task_id: tcga_nsclc_luad_lusc
   task_config: tcga_nsclc_luad_lusc.yaml
   eval_protocol: eval_protocol.yaml
-  eval_protocol_sha256: "<pin: protocol v2, as Phase 9 pins it>"
+  eval_protocol_sha256: "<pin: protocol v3 (ADR-38), as Phase 9 pins it>"
+  # Amendment 2026-10: Phase 7 froze protocol v3 (fixed-epoch refit rule, chance-level guard); see docs/DECISIONS.md ADR-38.
   cv_split: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json   # 07 D-13; read via Phase 5 load_cv_split
   cv_split_sha256: "<pin>"                                  # provenance only (members trained on this split)
   test_set_sha256: "<pin: cv_split test.slide_ids_sha256>"  # the TestLock key (R-41, D-07)

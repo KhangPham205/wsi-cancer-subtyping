@@ -1,0 +1,19 @@
+{
+  "schema": "confidence-format-cases/1.0",
+  "rule": "exact-binary ROUND_HALF_UP: Decimal(value)*100 quantized to 0.1; -0 → 0.0",
+  "cases": [
+    {"value": 0.874, "en": "87.4%", "vi": "87,4%", "why": "canonical example"},
+    {"value": 0, "en": "0.0%", "vi": "0,0%", "why": "lower bound"},
+    {"value": 1, "en": "100.0%", "vi": "100,0%", "why": "upper bound"},
+    {"value": 0.8745, "en": "87.5%", "vi": "87,5%", "why": "binary value just above the half"},
+    {"value": 0.9995, "en": "100.0%", "vi": "100,0%", "why": "rounds up to 100"},
+    {"value": 0.00049, "en": "0.0%", "vi": "0,0%", "why": "tiny value rounds down"},
+    {"value": 0.05, "en": "5.0%", "vi": "5,0%", "why": "trailing zero kept"},
+    {"value": 0.0005, "en": "0.1%", "vi": "0,1%", "why": "half case at the smallest step"},
+    {"value": 0.0015, "en": "0.2%", "vi": "0,2%", "why": "float v*100 + toFixed(1) gives 0.1 (trap)"},
+    {"value": 0.6785, "en": "67.8%", "vi": "67,8%", "why": "binary value below the half; ICU Intl.NumberFormat gives 67.9% (trap)"},
+    {"value": 0.8755, "en": "87.5%", "vi": "87,5%", "why": "binary value below the half; ICU gives 87.6% (trap)"},
+    {"value": 0.99949, "en": "99.9%", "vi": "99,9%", "why": "just below the 100 boundary"},
+    {"value": -0.0, "en": "0.0%", "vi": "0,0%", "why": "negative zero normalised"}
+  ]
+}

@@ -40,6 +40,60 @@ Downloads torchvision `IMAGENET1K_V1` ResNet-50 (102 MB, BSD-3) and verifies
 its SHA-256 prefix. This is an ImageNet engineering baseline, not a pathology
 foundation model. The loader never downloads implicitly.
 
+#### Dual-path encoders (Phase 8: ConvNeXtV2-T and Swin-T, 768-d each)
+
+All commands run from the repo root; `PY=src/backend/.venv/bin/python`. The `timm` and
+`safetensors` dependencies are in the `[ml]` extra:
+`cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]"`.
+
+```bash
+# ConvNeXtV2-T (CC-BY-NC-4.0): downloads, verifies the pinned sha256 and size, records the acceptance
+$PY -m wsi_ai.features.weights download --encoder convnextv2_tiny_in22k_imagenet \
+    --dest data/models/encoders --accept-license cc-by-nc-4.0
+# Swin-T (MIT): no acceptance needed
+$PY -m wsi_ai.features.weights download --encoder swin_tiny_in22k_imagenet --dest data/models/encoders
+# File already in place (e.g. copied or fetched earlier): verify it and record only the acceptance
+$PY -m wsi_ai.features.weights accept --encoder convnextv2_tiny_in22k_imagenet \
+    --dest data/models/encoders --accept-license cc-by-nc-4.0
+# Per-encoder availability, licence state, expected vs installed size
+$PY -m wsi_ai.features.weights status --dest data/models/encoders
+```
+
+Licences:
+
+| Encoder | Licence | Note |
+|---------|---------|------|
+| `convnextv2_tiny_in22k_imagenet` | CC-BY-NC-4.0 (Meta) | Non-commercial use only. The restriction propagates to every checkpoint trained on its features (dual-path V1, V3-V5); it is shown in `/api/encoders` and the AnalysisPanel badge. |
+| `swin_tiny_in22k_imagenet` | MIT (Microsoft, via timm) | none |
+| `resnet50_trunc_imagenet` | BSD-3-Clause (torchvision) | none |
+
+**Q-C:** the user must confirm strictly non-commercial use in their own message before an
+agent passes `--accept-license cc-by-nc-4.0`. A relayed or assumed confirmation does not count.
+The acceptance is written to `<weights dir>/<encoder_id>/LICENSE_ACCEPTED.json`, bound to the
+sha256 of the installed file (a different file is not accepted); it is git-ignored and never
+committed. Until it exists, `status` reports `available: false` for ConvNeXtV2.
+
+Offline loading: the loader reads `<weights dir>/<encoder_id>/model.safetensors` only and never
+downloads. `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1` are set in code
+(`wsi_ai.features.timm_backbones`) before `timm` is imported; only the `download` CLI touches the network.
+
+Weights CLI exit codes:
+
+| Code | Meaning |
+|------|---------|
+| 0 | Installed and verified (acceptance recorded where required) |
+| 1 | Download failed (transport or runtime error; nothing was installed) |
+| 2 | Usage: licence not accepted, unknown encoder, `accept` without an installed file, bad arguments |
+| 3 | Checksum failed (downloaded or installed file does not match the pinned sha256/size) |
+
+Golden rule: `src/ai/tests/data/encoder_golden.json` pins the CPU fp32 embeddings of a fixed
+uint8 batch (numbers, versions, weights sha256 and the recipe only). A `timm`/`torch` upgrade
+that breaks it requires an `encoder_version` bump, not a silent re-write. Regenerate only
+deliberately: `cd src/ai && WSI_TEST_WRITE_GOLDEN=1 ../backend/.venv/bin/python -m pytest tests/test_timm_encoders.py -k golden`.
+
+Precision: both dual-path encoders run fp16 autocast (`auto_precision=None`); the real-patch
+parity test (`test_fp16_matches_fp32_on_real_cmu1_patches`, 256 CMU-1 rows) requires min cosine >= 0.999.
+
 ## Frontend setup
 
 ```bash
@@ -117,8 +171,8 @@ src/backend/.venv/bin/python -m wsi_ai.runtime.paths --json
 
 ### GPU arbitration
 
-Every GPU consumer (the analysis worker, `prepare_features.py`, `train_mil.py`
-and the feature benchmark) holds one machine-wide lease at `data/jobs/gpu.lock`
+Every GPU consumer (the analysis worker, `prepare_features.py`, `train_mil.py`,
+`run_cv.py`, `refit_model.py` and the feature benchmark) holds one machine-wide lease at `data/jobs/gpu.lock`
 (ADR-34). The order is: lease, unload Ollama models, check free VRAM before CUDA
 initialisation, check again after it. A busy or too-small GPU stops the run with
 `gpu_busy`; it never falls back to the CPU silently.
@@ -129,21 +183,40 @@ src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease unload     # unload eve
 src/backend/.venv/bin/python -m wsi_ai.runtime.gpu_lease unload --host http://127.0.0.1:11434
 ```
 
-The three GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
+The GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
 `auto`; `off` with a non-CPU device is a configuration error),
 `--lease-wait-s SECONDS` (default 1800), `--ollama-host URL` (loopback only) and
-`--min-free-vram-gib GIB` (default 2.0, and 1.0 for `train_mil.py`).
+`--min-free-vram-gib GIB` (default 2.0, and 1.0 for `train_mil.py`, `run_cv.py` and `refit_model.py`).
 
-Exit codes shared by every CLI in the project:
+Exit codes 0 to 9: **the one table shared by every CLI of Phases 5 to 9 and 16** (the Phase 5 and Phase 6 CLIs, the
+Phase 7 batch, cross-validation, refit and registration CLIs, and the later ablation and held-out CLIs; XR-12). No
+number is reused with another meaning. A CLI uses only the rows that apply to it (the cohort CLIs of Phase 6 never
+use 4 to 9; `register_model.py` is the only user of 7 and 8; the refit CLIs are the only users of 9):
 
 | Code | Meaning |
 |------|---------|
 | 0 | ok |
-| 2 | usage or configuration error |
-| 3 | integrity problem (for example the run directory already exists) |
-| 4 | held-out test access refused |
-| 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`) |
-| 6 | missing or misaligned features (stderr JSON with a count, never ids or paths) |
+| 1 | at least one batch item failed: a `prepare_features.py` slide, or a diverged training unit (`run_cv.py`, `refit_model.py`, `train_mil.py`; stderr JSON `training_diverged`). Rerunning resumes or retries; nothing is silently skipped |
+| 2 | usage, configuration, protocol or preflight error (including a relative `WSI_*` value) |
+| 3 | integrity problem: split, protocol or registry sha mismatch, leakage, a failed amendment check, refusal to overwrite (for example the run directory already exists) |
+| 4 | held-out test access refused, or a test id or identifier leaked into a run directory |
+| 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`), in GPU-using CLIs only |
+| 6 | missing or misaligned features, including an extraction-pin mismatch (stderr JSON with a count, never ids or paths) |
+| 7 | model card invalid or registration inputs missing (`register_model.py` only) |
+| 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py` only) |
+| 9 | refit only (`refit_model.py`, the Phase 9 refit stage): the protocol v3 chance-level guard refused the checkpoint (stderr JSON `refit_uninformative` with the failed checks); the run is kept as evidence with status `refused_uninformative` and is never registrable |
+
+Codes 5 and 6 never fall back to the CPU: a busy GPU is `gpu_busy`, and features that do not exist or do not match
+their pin are `missing_features`, never recomputed silently and never trained on a CPU instead. Code 5 is
+distinct from 6 in every CLI (XR-12). Phase 16's earlier 75 and its "5 = missing features" are retired.
+
+Phase 8 scope of row 4: the new Phase 8 writers (`--features-out`, the `--verify-only` report, `failures.json`, the
+benchmark JSON and its sidecars) exit **3** on an identifier or privacy finding and write nothing; no Phase 8 addition exits
+4, 7, 8 or 75. The existing Phase 7 identifier-leak paths in `prepare_features.py` keep exit 4 unchanged.
+
+**Dev-slide rule (D-04).** Until Phase 16 no script and no app check makes a prediction on a test-institution slide of
+the TCGA-NSCLC cohort. A real-data check of the app path uses the first development slide of the pinned extraction
+registry; the held-out lock (`access_count` 0) is read, never incremented, before Phase 16.
 
 The live check that verified this against a real Ollama model (RUN-01) is
 `experiments/benchmarks/gpu_lease_live_check.py`; see `experiments/README.md`.
@@ -191,7 +264,9 @@ IDs, never filesystem paths (ADR-26).
 
 ## Experiments
 
-See `experiments/README.md` (prepare features → train → register).
+See `experiments/README.md` (prepare features → train → register) and, for the TCGA-NSCLC V0 baseline, its
+"TCGA-NSCLC V0 runbook (Phase 7)": prepare, freeze the protocol and the split, pilot G, cross-validation,
+analysis, refit and registration, every command run from the repository root.
 
 Real data for milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw,
 resumable download, QC, replacements), its operating rules (restart the backend after downloads and after prune,
@@ -276,6 +351,88 @@ Measurement window rules (D-20):
   evaluation claims.
 
 ## Benchmarks
+
+### Phase 8 multi-encoder benchmark (CMU-1 and TCGA 40x)
+
+Run from the repository root, in the main checkout only (the real data under `data/` is git-ignored and absent from a
+worktree), with the shared venv:
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"; cd "$REPO"
+
+# CMU-1: every encoder reads the slide once per pass (the production extract_features_multi path)
+"$PY" experiments/benchmarks/benchmark_feature_extraction.py \
+  --slide data/raw/CMU-1.svs --manifest data/processed/<slide_id>/<extraction_id> \
+  --weights-dir data/models/encoders --multi --device cuda --gpu-lease on \
+  --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet \
+  --encoder-id swin_tiny_in22k_imagenet \
+  --output experiments/benchmarks/phase8_multi_encoder_cmu1.json
+
+# TCGA 40x: picks one development 40x JPEG slide and the required development 40x J2K slide (strict, never relaxed to
+# JPEG), measures 2 and 4 workers on both, runs the 30-minute thermal loop on the JPEG slide and fills cohort_projection
+"$PY" experiments/benchmarks/benchmark_feature_extraction.py \
+  --auto-select 40x --task-config experiments/configs/tcga_nsclc_luad_lusc.yaml \
+  --extractions-in data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1.json \
+  --split-file data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json \
+  --qc-csv data/raw/tcga_nsclc/qc/slides_qc.csv --multi --num-workers-list 2,4 \
+  --encoder-id resnet50_trunc_imagenet --encoder-id convnextv2_tiny_in22k_imagenet \
+  --encoder-id swin_tiny_in22k_imagenet --device cuda --gpu-lease on --thermal-minutes 30 \
+  --output experiments/benchmarks/phase8_multi_encoder_tcga40x.json
+```
+
+`data/processed/<slide_id>/<extraction_id>` is the Phase 2 manifest directory of the CMU-1 slide. Optional CMU-1 flags: `--expect-feature-id ENC=<feature id>` (repeatable; asserts that an
+encoder's identity is unchanged, a difference exits 3) and `--compare-cache DIR` (a processed directory holding an existing
+ResNet-50 cache to compare cosines with). `--auto-select` implies `--multi`, needs `--task-config`, `--extractions-in`,
+`--split-file` and `--qc-csv`, and needs `--num-workers-list` to contain both 2 and 4 (the D-43 worker rule reads both).
+Test-institution slides are never benchmarked. The committed JSON holds role labels and aggregates only
+(`cmu1`, `tcga_40x_bench_a`, `tcga_j2k_bench_b`); the internal ids go to git-ignored sidecars under
+`experiments/runs/phase8_benchmarks/`, and a privacy finding writes nothing. The measured results and their reading are in
+`docs/phase8-report.md`.
+
+**The GPU lock is always `gpu_lock_path()`** (`$WSI_JOBS_DIR/gpu.lock`, otherwise `<repo>/data/jobs/gpu.lock`). There is no
+`--jobs-dir` flag and no lock path in any config, so the lock is identical from any working directory: a benchmark started
+from `src/backend` and a cohort run started from the repository root exclude each other. Order: lease, unload Ollama
+models, check free VRAM, only then device resolution and encoder loads.
+
+**VRAM headroom.** The check requires the 2 GiB default (`--min-free-vram-gib`, default 2.0) plus a 512 MiB CUDA-context
+reserve, so about 2.5 GiB of free VRAM is needed before the run starts. A busy or too-small GPU exits 5 (`gpu_busy`) with
+no encoder loaded, and the benchmark never falls back to the CPU: `--device auto` resolving to the CPU exits 2
+(`cpu_fallback_refused`); pass `--device cpu` to benchmark the CPU on purpose. The benchmark's `--gpu-lease` default is `on` (the other GPU CLIs default
+to `auto`), and `off` is accepted only with `--device cpu`.
+
+**Memory fields, by what they measure.** Each `read_throughput[]` and `configs[]` entry carries two kinds of memory value:
+
+| Field | Covers |
+|-------|--------|
+| `main_process_peak_rss_mib` (and `process_peak_rss_bytes` in the extractor runtime and prepare-report rows) | the main process only; it misses the DataLoader workers entirely and plays no part in the worker rule |
+| `memory.process_tree_peak_pss_mib` | the main process plus all descendants (the workers), proportional set size, summed from `/proc/<pid>/smaps_rollup`; the figure the worker-rule limit of 3584 MiB applies to |
+| `memory.process_tree_peak_rss_mib` | the same process tree, resident set size; shared pages are counted once per process, so it is an upper bound and is not comparable with the PSS limit |
+| `memory.system_mem_available_min_mib` | whole system, the minimum of `MemAvailable` (limit: at least 1024) |
+| `memory.swap_used_delta_mib` | whole system, `SwapTotal - SwapFree` at the end minus at the start (limit: at most 0; a negative value passes); it is system-wide and not attributed to the process |
+| `memory.gpu_used_peak_mib`, `memory.sampler_interval_s` | whole-GPU sampled peak and the sampling period |
+
+The `memory` values come from `wsi_ai.runtime.memory.ProcessTreeMemorySampler` (a background thread sampling `/proc` every
+0.5 s; every field is `None` off Linux). The worker rule of the cohort run (`--num-workers 4` only if the dual
+configuration's `read_wait_share` at 2 workers is above 0.10 and the 4-worker dual configuration kept all three memory
+limits; otherwise 2) is computed from the committed TCGA file.
+
+Benchmark exit codes (the shared table above; the benchmark never uses 1, 4, 7 or 8):
+
+| Code | Meaning |
+|------|---------|
+| 0 | ok |
+| 2 | usage, configuration or precondition: both or neither slide mode, `--slide` without `--manifest`, a missing QC table, extraction registry or split (it names the producing plan), no development candidate (`BLOCKED`), a refused synthetic measurement in `experiments/benchmarks/`, `--device auto` resolving to the CPU |
+| 3 | integrity: a `.sha256` sidecar mismatch, a manifest of another slide or extraction, `--expect-feature-id` differs (`feature_id_mismatch`), an identifier or privacy finding in an output (nothing written) |
+| 5 | `gpu_busy`: lease timeout, Ollama unload failure or too little free VRAM (never a CPU run) |
+| 6 | missing features: the registry row's manifest directory or ResNet-50 cache is absent |
+
+Measurement hygiene: be present, keep the laptop on AC power in the `performance` power profile (the thermal block records
+both), and run no other GPU consumer, test suite or build during the window (serialized sessions, as for the spikes).
+
+### Legacy single-encoder benchmark (Phase 3)
+
+The original single-encoder report (no `--multi`), kept for reference; it writes into `perf_results/` and is not a Phase 8
+artefact:
 
 ```bash
 cd src/backend

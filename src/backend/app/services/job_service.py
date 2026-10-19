@@ -25,6 +25,7 @@ import threading
 from pathlib import Path
 from typing import IO, Any
 
+from wsi_ai.workers.analysis_worker import JOB_FEATURE_EXTRACTION
 from wsi_ai.workers.job_store import STATUS_RUNNING, JobRecord, JobStore
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,13 @@ class JobService:
 
     def latest(self, dedup_key: str) -> JobRecord | None:
         return self.store.latest(dedup_key)
+
+    def latest_for_feature(self, feature_id: str) -> JobRecord | None:
+        """Newest feature-extraction job whose (possibly composite) dedup key contains ``feature_id`` (D-32).
+
+        The caller validates ``feature_id`` against ``FEATURE_ID_PATTERN`` first.
+        """
+        return self.store.latest_containing(feature_id, job_type=JOB_FEATURE_EXTRACTION)
 
     def list_jobs(self, slide_id: str | None = None, limit: int = 50) -> list[JobRecord]:
         return self.store.list_jobs(slide_id, limit)
