@@ -24,6 +24,7 @@ sources:
     publication_year: 2026
     source_version: "2026-01-01"
     evidence_type: guideline_recommendation
+    display_allowed: true
     guideline_context: "Synthetic guideline A"
     licence:
       id: LicenseRef-synthetic-test-fixture
@@ -69,6 +70,7 @@ sources:
     source_version: "2026-01-01"
     evidence_type: review
     evidence_level: "synthetic narrative review, not graded"
+    display_allowed: true
     guideline_context: "Synthetic review B"
     licence:
       id: LicenseRef-synthetic-test-fixture
@@ -106,6 +108,7 @@ sources:
     publication_year: 2026
     source_version: "2026-01-01"
     evidence_type: terminology
+    display_allowed: true
     guideline_context: "Synthetic glossary C"
     licence:
       id: LicenseRef-synthetic-test-fixture
@@ -151,6 +154,7 @@ sources:
     publication_year: 2026
     source_version: "2026-01-01"
     evidence_type: evidence_summary
+    display_allowed: true
     guideline_context: "Synthetic note D"
     licence:
       id: LicenseRef-synthetic-test-fixture
@@ -195,6 +199,7 @@ sources:
     publication_year: 2026
     source_version: "2026-01-01"
     evidence_type: patient_education
+    display_allowed: true
     guideline_context: "Synthetic note E (VI)"
     licence:
       id: LicenseRef-synthetic-test-fixture
@@ -237,6 +242,7 @@ sources:
     publication_year: 2026
     source_version: "2026-01-01"
     evidence_type: patient_education
+    display_allowed: true
     guideline_context: "Synthetic note F"
     licence:
       id: LicenseRef-synthetic-test-fixture

@@ -1,4 +1,4 @@
-"""The ``kg-schema/1.0`` knowledge graph: models and the D-31 validator (KG-01).
+"""The ``kg-schema/1.0`` knowledge graph: models, the D-31 validator and the D-32 compiler (KG-01).
 
 Every edge carries verbatim evidence quotes that compile (11-20) resolves to
 chunk spans; a bad edge, an unreviewed edge or a colliding alias fails here,
@@ -15,9 +15,12 @@ acyclicity uses Kahn's algorithm over the standard library (no networkx).
 
 from __future__ import annotations
 
+import argparse
+import json
 import re
+import sys
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple, get_args
 
@@ -31,12 +34,14 @@ from pydantic import (
 )
 
 from wsi_ai.knowledge._yaml import load_strict
+from wsi_ai.knowledge.canonical import canonical_json_bytes, canonical_json_line, sha256_hex
 from wsi_ai.knowledge.errors import KgValidationError, RegistryError, RegistryIssue
+from wsi_ai.knowledge.ids import KG_VERSION_PATTERN
 from wsi_ai.knowledge.registry import (
     AI_APPROVER_DENYLIST,
     is_fixture_source,
 )
-from wsi_ai.text.normalize import alias_keys, nfc
+from wsi_ai.text.normalize import TEXTNORM_VERSION, alias_key, alias_keys, nfc
 
 #: The KG file schema tag (D-30).
 KG_SCHEMA_VERSION = "1.0"
@@ -597,3 +602,449 @@ def validate_kg_tree(knowledge_dir: Path | str, registry: Any) -> list[KgIssue]:
             validate_kg(graph, registry, allow_proposed=True, v1_size=False)
         )
     return sorted(issues, key=lambda i: (i.code, i.ref or "", i.detail))
+
+
+# --------------------------------------------------------------------------- compile
+
+
+#: The KG compiler generation (D-32); stored on every ``kg.json``.
+KG_COMPILER_VERSION = "kgc-1.0.0"
+
+#: The compiled artifact schema tag (D-32 step 5).
+COMPILED_SCHEMA = "kg-compiled/1.0"
+
+
+class CompiledAliasKeys(_Model):
+    """Per-node collision keys stored on every compiled node (D-08, D-32)."""
+
+    en: list[str] = Field(default_factory=list)
+    vi: list[str] = Field(default_factory=list)
+    vi_stripped: list[str] = Field(default_factory=list)
+
+
+class CompiledNode(Node):
+    """A validated node with its stored ``alias_keys`` (Phase 12 compares these)."""
+
+    alias_keys: CompiledAliasKeys
+
+
+class CompiledSpan(_Model):
+    """The ``[start, end)`` offsets of a resolved quote in ``full_text``."""
+
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _check_span(self) -> CompiledSpan:
+        if not self.start < self.end:
+            raise ValueError("start must be below end")
+        return self
+
+
+class CompiledEvidence(_Model):
+    """One resolved evidence quote with its chunk mapping (D-32 step 5)."""
+
+    source_id: str
+    source_version: str
+    section: str | None = None
+    quote: str
+    quote_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    span: CompiledSpan
+    chunk_ids: list[str] = Field(min_length=1)
+    chunk_ids_full: list[str] = Field(default_factory=list)
+
+
+class CompiledEdge(_Model):
+    """An active or retired edge; proposed edges are never compiled (D-31)."""
+
+    id: str
+    source: str
+    relation: Relation
+    target: str
+    qualifier: Qualifier | None = None
+    priority: int | None = None
+    status: EdgeStatus
+    curated_by: str
+    reviewed_by: str | None = None
+    reviewed_at: IsoDate | None = None
+    evidence: list[CompiledEvidence] = Field(default_factory=list)
+    evidence_chunk_ids: list[str] = Field(default_factory=list)
+
+
+class CompiledAliasEntry(_Model):
+    """One alias-index row: exactly one node per key (R-48)."""
+
+    node_id: str
+    langs: list[str] = Field(min_length=1)
+    kind: Literal["exact", "stripped"]
+
+
+class CompiledRelation(_Model):
+    """One ``relations`` entry: the domain/range table with its priority (D-30)."""
+
+    domain: list[str] = Field(min_length=1)
+    range: list[str] = Field(min_length=1)
+    priority: int
+
+
+class CompiledCounts(_Model):
+    """The ``counts`` block of ``kg.json`` (D-32 step 5)."""
+
+    nodes: int = Field(ge=0)
+    edges_active: int = Field(ge=0)
+    edges_retired: int = Field(ge=0)
+    quotes: int = Field(ge=0)
+    resolved: int = Field(ge=0)
+    by_relation: dict[str, int] = Field(default_factory=dict)
+
+
+class CompiledKG(_Model):
+    """The canonical ``kg-compiled/1.0`` artifact (D-32 step 5)."""
+
+    schema_version: Literal["kg-compiled/1.0"] = COMPILED_SCHEMA
+    kg_schema_version: Literal["1.0"] = KG_SCHEMA_VERSION
+    kg_compiler_version: str
+    textnorm_version: str
+    kg_id: str
+    kg_version: str = Field(pattern=r"^kg_[0-9a-f]{16}$")
+    source_yaml_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    relations: dict[str, CompiledRelation]
+    nodes: list[CompiledNode] = Field(default_factory=list)
+    edges: list[CompiledEdge] = Field(default_factory=list)
+    alias_index: dict[str, CompiledAliasEntry] = Field(default_factory=dict)
+    counts: CompiledCounts
+    warnings: list[str] = Field(default_factory=list)
+
+
+def _nfc_json(value: Any) -> Any:
+    """Recursively NFC-normalise every string in a JSON-shaped value."""
+    if isinstance(value, str):
+        return nfc(value)
+    if isinstance(value, list):
+        return [_nfc_json(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _nfc_json(item) for key, item in value.items()}
+    return value
+
+
+def compute_kg_version(kg: KnowledgeGraphFile) -> str:
+    """``kg_`` + sha256 over the canonical validated-model bytes (D-32 step 4).
+
+    The input is the validated model dump in NFC, so YAML comments, key order
+    and indentation never change the version, while any qualifier, quote or
+    review change does.
+    """
+    payload = _nfc_json(kg.model_dump(mode="json"))
+    return "kg_" + sha256_hex(canonical_json_bytes(payload))[:16]
+
+
+def _coerce_excluded(
+    excluded_texts: Iterable[str | tuple[tuple[str, ...], str]] | None,
+) -> list[str]:
+    """Plain dropped texts from ``excluded_texts`` (bare strings pass through).
+
+    :func:`~wsi_ai.knowledge.normalizers.run.normalize_source` reports
+    ``((section_path, text))`` pairs in :attr:`NormalizeResult.excluded_texts`;
+    callers may pass those pairs or bare strings.
+    """
+    out: list[str] = []
+    for item in excluded_texts or ():
+        if isinstance(item, str):
+            out.append(item)
+        else:
+            out.append(item[1])
+    return out
+
+
+def compile_kg(
+    kg: KnowledgeGraphFile,
+    registry: Any,
+    docs: Mapping[str, Any],
+    chunks: Sequence[Any],
+    *,
+    excluded_texts: Iterable[str | tuple[tuple[str, ...], str]] | None = None,
+    source_yaml_sha256: str | None = None,
+) -> CompiledKG:
+    """Compile the validated graph to its canonical form (D-32).
+
+    Validation runs with proposed edges allowed but they are never compiled:
+    they are skipped and recorded as the warning
+    ``kg_unreviewed_edges:<n>``.  Every active evidence quote must resolve
+    exactly once in its source's ``NormalizedDoc`` (``docs`` keyed by
+    ``source_id``; ``chunks`` a list of ``ChunkPayload``) and map to at least
+    one chunk: ``chunk_ids`` lists every overlapping chunk ordered by
+    ``(source_id, chunk_ordinal)``, ``chunk_ids_full`` the chunks containing
+    the whole span.  Retired edges compile with their status and empty
+    ``evidence_chunk_ids``.  Nodes sort by id, edges by id, evidence keeps
+    YAML order, and the alias index and every mapping sort by key, so two runs
+    (and two processes) give byte-identical ``kg.json`` bytes.
+    """
+    from wsi_ai.knowledge.quotes import (
+        QuoteAmbiguousError,
+        QuoteUnresolvedError,
+        resolve_quote,
+    )
+
+    found = validate_kg(kg, registry, allow_proposed=True)
+    if found:
+        raise KgValidationError(found)
+    excluded = _coerce_excluded(excluded_texts)
+    by_source: dict[str, list[Any]] = {}
+    for chunk in chunks:
+        by_source.setdefault(chunk.source_id, []).append(chunk)
+    for listing in by_source.values():
+        listing.sort(key=lambda item: (item.source_id, item.chunk_ordinal))
+
+    warnings: list[str] = []
+    proposed = [edge for edge in kg.edges if edge.status == "proposed"]
+    if proposed:
+        warnings.append(f"kg_unreviewed_edges:{len(proposed)}")
+
+    compiled_edges: list[CompiledEdge] = []
+    total_quotes = 0
+    for edge in sorted(
+        (item for item in kg.edges if item.status != "proposed"),
+        key=lambda item: item.id,
+    ):
+        if edge.status == "retired":
+            compiled_edges.append(
+                CompiledEdge(
+                    id=edge.id,
+                    source=edge.source,
+                    relation=edge.relation,
+                    target=edge.target,
+                    qualifier=edge.qualifier,
+                    priority=edge.priority,
+                    status=edge.status,
+                    curated_by=edge.curated_by,
+                    reviewed_by=edge.reviewed_by,
+                    reviewed_at=edge.reviewed_at,
+                    evidence=[],
+                    evidence_chunk_ids=[],
+                )
+            )
+            continue
+        items: list[CompiledEvidence] = []
+        union: dict[str, tuple[str, int]] = {}
+        for pos, item in enumerate(edge.evidence):
+            doc = docs.get(item.source_id)
+            if doc is None:
+                raise QuoteUnresolvedError(
+                    [
+                        RegistryIssue(
+                            "unresolved_evidence", edge.id, f"evidence[{pos}] unknown_source"
+                        )
+                    ]
+                )
+            try:
+                span = resolve_quote(doc, item.quote, excluded_texts=excluded)
+            except (QuoteUnresolvedError, QuoteAmbiguousError) as exc:
+                raise type(exc)(
+                    [
+                        RegistryIssue(issue.code, edge.id, f"evidence[{pos}] {issue.detail}")
+                        for issue in exc.issues
+                    ],
+                    hint=exc.hint,
+                ) from exc
+            source_chunks = by_source.get(item.source_id, ())
+            overlapping = [
+                chunk
+                for chunk in source_chunks
+                if chunk.char_start < span.end and span.start < chunk.char_end
+            ]
+            if not overlapping:
+                raise QuoteUnresolvedError(
+                    [
+                        RegistryIssue(
+                            "unresolved_evidence", edge.id, f"evidence[{pos}] matches=1 chunks=0"
+                        )
+                    ]
+                )
+            full = {
+                chunk.chunk_id
+                for chunk in overlapping
+                if chunk.char_start <= span.start and span.end <= chunk.char_end
+            }
+            items.append(
+                CompiledEvidence(
+                    source_id=item.source_id,
+                    source_version=doc.source_version,
+                    section=item.section,
+                    quote=item.quote,
+                    quote_sha256=sha256_hex(item.quote.encode("utf-8")),
+                    span=CompiledSpan(start=span.start, end=span.end),
+                    chunk_ids=[chunk.chunk_id for chunk in overlapping],
+                    chunk_ids_full=[
+                        chunk.chunk_id for chunk in overlapping if chunk.chunk_id in full
+                    ],
+                )
+            )
+            for chunk in overlapping:
+                union[chunk.chunk_id] = (chunk.source_id, chunk.chunk_ordinal)
+            total_quotes += 1
+        compiled_edges.append(
+            CompiledEdge(
+                id=edge.id,
+                source=edge.source,
+                relation=edge.relation,
+                target=edge.target,
+                qualifier=edge.qualifier,
+                priority=edge.priority,
+                status=edge.status,
+                curated_by=edge.curated_by,
+                reviewed_by=edge.reviewed_by,
+                reviewed_at=edge.reviewed_at,
+                evidence=items,
+                evidence_chunk_ids=[
+                    chunk_id
+                    for chunk_id, _ in sorted(union.items(), key=lambda kv: kv[1])
+                ],
+            )
+        )
+
+    compiled_nodes: list[CompiledNode] = []
+    for node in sorted(kg.nodes, key=lambda item: item.id):
+        keys = node_alias_keys(node)
+        compiled_nodes.append(
+            CompiledNode(
+                **node.model_dump(),
+                alias_keys=CompiledAliasKeys(
+                    en=keys["en"], vi=keys["vi"], vi_stripped=keys["vi_stripped"]
+                ),
+            )
+        )
+
+    alias_index: dict[str, CompiledAliasEntry] = {}
+    for node in sorted(kg.nodes, key=lambda item: item.id):
+        keys = node_alias_keys(node)
+        merged: dict[str, dict[str, Any]] = {}
+        for key in keys["en"]:
+            slot = merged.setdefault(key, {"langs": set(), "exact": False})
+            slot["langs"].add("en")
+            slot["exact"] = True
+        for key in keys["vi"]:
+            slot = merged.setdefault(key, {"langs": set(), "exact": False})
+            slot["langs"].add("vi")
+            slot["exact"] = True
+        for key in keys["vi_stripped"]:
+            slot = merged.setdefault(key, {"langs": set(), "exact": False})
+            slot["langs"].add("vi")
+        for key in sorted(merged):
+            slot = merged[key]
+            alias_index[key] = CompiledAliasEntry(
+                node_id=node.id,
+                langs=sorted(slot["langs"]),
+                kind="exact" if slot["exact"] else "stripped",
+            )
+
+    active_edges = [edge for edge in compiled_edges if edge.status == "active"]
+    by_relation: dict[str, int] = {}
+    for edge in active_edges:
+        by_relation[edge.relation] = by_relation.get(edge.relation, 0) + 1
+    counts = CompiledCounts(
+        nodes=len(compiled_nodes),
+        edges_active=len(active_edges),
+        edges_retired=len(compiled_edges) - len(active_edges),
+        quotes=total_quotes,
+        resolved=total_quotes,
+        by_relation=dict(sorted(by_relation.items())),
+    )
+    model_bytes = canonical_json_bytes(_nfc_json(kg.model_dump(mode="json")))
+    return CompiledKG(
+        kg_compiler_version=KG_COMPILER_VERSION,
+        textnorm_version=TEXTNORM_VERSION,
+        kg_id=kg.kg_id,
+        kg_version=compute_kg_version(kg),
+        source_yaml_sha256=(
+            source_yaml_sha256 if source_yaml_sha256 is not None else sha256_hex(model_bytes)
+        ),
+        relations={
+            name: CompiledRelation(domain=list(domains), range=list(ranges), priority=priority)
+            for name, (domains, ranges, priority) in sorted(RELATIONS.items())
+        },
+        nodes=compiled_nodes,
+        edges=compiled_edges,
+        alias_index=alias_index,
+        counts=counts,
+        warnings=warnings,
+    )
+
+
+def compiled_kg_bytes(compiled: CompiledKG) -> bytes:
+    """One canonical JSON line for ``kg.json`` (byte-identical across runs)."""
+    return canonical_json_line(compiled.model_dump(mode="json"))
+
+
+def load_compiled_kg(path: Path | str) -> CompiledKG:
+    """Strict-load one ``kg.json``; schema failures raise :class:`KgValidationError`."""
+    from pydantic import ValidationError
+
+    target = Path(path)
+    try:
+        raw = target.read_bytes()
+    except OSError:
+        raise KgValidationError([KgIssue("schema_invalid", target.name, "")]) from None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise KgValidationError([KgIssue("schema_invalid", target.name, "")]) from None
+    try:
+        return CompiledKG.model_validate(data)
+    except ValidationError as exc:
+        raise KgValidationError(
+            [
+                KgIssue(
+                    "schema_invalid",
+                    "/" + "/".join(str(part) for part in err["loc"]),
+                    "",
+                )
+                for err in exc.errors()
+            ]
+        ) from None
+
+
+def validate_compiled_kg(compiled: CompiledKG, chunk_ids: Collection[str]) -> list[KgIssue]:
+    """Re-check a compiled graph at index-open time (D-32, 11-23 check 8).
+
+    Verifies the ``kg_version`` shape, that every evidence chunk id exists in
+    *chunk_ids*, and recomputes the alias keys with the running ``alias_key``
+    over all three D-08 categories.  Returns ``[]`` when the artifact is sound.
+    """
+    issues: list[KgIssue] = []
+    if KG_VERSION_PATTERN.fullmatch(compiled.kg_version) is None:
+        issues.append(KgIssue("kg_version_mismatch", "kg_version", compiled.kg_version))
+    known = set(chunk_ids)
+    for edge in compiled.edges:
+        for item in edge.evidence:
+            for chunk_id in (*item.chunk_ids, *item.chunk_ids_full):
+                if chunk_id not in known:
+                    issues.append(KgIssue("unresolved_evidence", edge.id, chunk_id))
+    key_sets = {node.id: node_alias_keys(node) for node in compiled.nodes}
+    ids = sorted(key_sets)
+    for pos, first_id in enumerate(ids):
+        for second_id in ids[pos + 1 :]:
+            hit = _pair_collision(key_sets[first_id], key_sets[second_id])
+            if hit is not None:
+                category, key = hit
+                issues.append(
+                    KgIssue("alias_collision", f"{first_id} {second_id}", f"{category}:{key}")
+                )
+    return sorted(issues, key=lambda i: (i.code, i.ref or "", i.detail))
+
+
+def glossary_vi_warnings(kg: KnowledgeGraphFile, glossary: Any) -> list[KgIssue]:
+    """Warn when a glossary VI translation is missing from its KG node (D-16).
+
+    For every glossary term whose ``alias_key`` equals a node's ``name.en``
+    key, the term's ``vi`` must appear among that node's VI names and aliases;
+    otherwise a ``glossary_vi_missing`` warning names the node and the term.
+    """
+    warnings: list[KgIssue] = []
+    for term in glossary.terms:
+        term_key = alias_key(term.en)
+        for node in kg.nodes:
+            if alias_key(node.name.en) != term_key:
+                continue
+            if term.vi not in [node.name.vi, *node.aliases.vi]:
+                warnings.append(KgIssue("glossary_vi_missing", node.id, term.id))
+    return sorted(warnings, key=lambda i: (i.code, i.ref or "", i.detail))
