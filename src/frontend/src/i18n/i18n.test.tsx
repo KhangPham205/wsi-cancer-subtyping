@@ -140,3 +140,181 @@ describe("I18nProvider", () => {
     expect(screen.getByTestId("stats")).toHaveTextContent("hold {mass} of attention");
   });
 });
+
+// Values that legitimately read the same in both languages (D-44): codes, acronyms and pure placeholder strings.
+const SAME_IN_BOTH_LANGUAGES = new Set([
+  "LUAD",
+  "LUSC",
+  "ABMIL",
+  "ID",
+  "PNG",
+  "EN",
+  "VI",
+  "UNVERIFIED",
+  "x {x}, y {y}",
+]);
+
+function isNumericOrPlaceholder(value: string): boolean {
+  return /^[\s\d.,:;·%/()–-]*$/.test(value.replace(/\{[A-Za-z_]\w*\}/g, ""));
+}
+
+const REQUIRED_KEYS = [
+  "tabs.processing",
+  "tabs.analysis",
+  "tabs.screening",
+  "lang.label",
+  "lang.review_notice",
+  "i18n.unverified",
+  "i18n.unverified_title",
+  "viewer.grid_dense_hint",
+  "viewer.heatmap_rotated",
+  "viewer.heatmap_size_mismatch",
+  "viewer.tooltip.attention",
+  "viewer.tooltip.contribution",
+  "screening.predicted_subtype",
+  "screening.class_list",
+  "screening.select_slide",
+  "screening.loading",
+  "screening.load_error",
+  "screening.no_patch_data",
+  "screening.no_inference",
+  "screening.extract_first",
+  "screening.stale",
+  "screening.inference_queued",
+  "screening.inference_running",
+  "screening.no_model",
+  "screening.card_missing",
+  "screening.card_invalid",
+  "screening.honesty_unknown",
+  "screening.honesty_meaning.trained",
+  "screening.honesty_meaning.synthetic",
+  "screening.honesty_meaning.unknown",
+  "screening.tag.calibrated",
+  "screening.tag.calibrated_t",
+  "screening.tag.uncalibrated",
+  "screening.raw_softmax",
+  "screening.calibration_note",
+  "screening.error",
+  "screening.texts_unavailable",
+  "screening.texts_unavailable_hint",
+  "heatmap.title",
+  "heatmap.toggle",
+  "heatmap.layer",
+  "heatmap.layer.attention",
+  "heatmap.layer.contribution",
+  "heatmap.norm",
+  "heatmap.norm.rank",
+  "heatmap.norm.linear",
+  "heatmap.norm_fixed_hint",
+  "heatmap.opacity",
+  "heatmap.top_pct",
+  "heatmap.outlines",
+  "heatmap.legend.low",
+  "heatmap.legend.high",
+  "heatmap.legend.pos",
+  "heatmap.legend.neg",
+  "heatmap.legend.norm_rank",
+  "heatmap.legend.norm_linear",
+  "heatmap.legend.norm_symmetric",
+  "heatmap.stats",
+  "heatmap.near_uniform",
+  "heatmap.unavailable",
+  "heatmap.reason.attention_missing",
+  "heatmap.reason.attention_invalid",
+  "heatmap.reason.manifest_missing",
+  "heatmap.reason.manifest_mismatch",
+  "heatmap.reason.grid_misaligned",
+  "heatmap.reason.no_class_contribution",
+  "heatmap.loading",
+  "heatmap.image_error",
+  "gallery.title",
+  "gallery.least",
+  "gallery.least_overlap_note",
+  "gallery.tile_alt",
+  "gallery.rank_pct",
+  "gallery.coords",
+  "gallery.supports_tab",
+  "gallery.show_in_viewer",
+  "gallery.image_unavailable",
+  "overview.original",
+  "overview.heatmap",
+  "overview.alt.original",
+  "overview.alt.heatmap",
+  "overview.unavailable",
+  "modelcard.title",
+  "modelcard.card_statement",
+  "modelcard.license_nc",
+  "modelcard.na",
+  "modelcard.row.version",
+  "modelcard.row.architecture",
+  "modelcard.row.encoders",
+  "modelcard.row.training_data",
+  "modelcard.row.patients",
+  "modelcard.row.institutions",
+  "modelcard.row.cv_roc_auc",
+  "modelcard.row.held_out_test",
+  "modelcard.row.calibration",
+  "modelcard.row.limitations",
+  "modelcard.row.protocol",
+  "modelcard.row.provenance",
+  "modelcard.row.weights_sha",
+  "modelcard.row.label_source",
+  "about.title",
+  "about.ack",
+  "about.citation",
+  "about.error",
+  "error.unknown",
+  "error.inference_not_found",
+  "error.slide_not_found",
+  "error.model_unavailable",
+  "error.patch_not_found",
+  "error.stale_inference",
+  "error.heatmap_unavailable",
+  "error.invalid_heatmap_params",
+  "error.model_card_not_found",
+  "error.model_card_invalid",
+  "error.invalid_id",
+];
+
+const enEntries = Object.entries(en) as [string, string][];
+const viEntries = Object.entries(viMessages) as [string, string][];
+
+describe("message catalogue", () => {
+  it("en catalogue covers the Phase 10 component key set", () => {
+    const keys = new Set(Object.keys(en));
+    expect(REQUIRED_KEYS.filter((key) => !keys.has(key))).toEqual([]);
+  });
+
+  it("interpolation variables avoid forbidden words", () => {
+    const forbidden = /\{(stage|staging|severity|risk|diagnosis)\}/i;
+    expect(enEntries.filter(([, value]) => forbidden.test(value)).map(([key]) => key)).toEqual([]);
+    expect(en["screening.inference_queued"]).toContain("{step}");
+    expect(en["screening.inference_running"]).toContain("{step}");
+  });
+
+  it("key parity en/vi at runtime", () => {
+    expect(Object.keys(viMessages).sort()).toEqual(Object.keys(en).sort());
+  });
+
+  it("no empty values", () => {
+    for (const [key, value] of [...enEntries, ...viEntries]) {
+      expect(value.trim().length, key).toBeGreaterThan(0);
+    }
+  });
+
+  it("all NFC", () => {
+    for (const [key, value] of [...enEntries, ...viEntries]) {
+      expect(value, key).toBe(value.normalize("NFC"));
+    }
+  });
+
+  it("no untranslated EN outside allowlist", () => {
+    const untranslated = enEntries
+      .filter(([key, value]) => (viMessages as Record<string, string>)[key] === value)
+      .filter(([, value]) => !SAME_IN_BOTH_LANGUAGES.has(value) && !isNumericOrPlaceholder(value))
+      .map(([key]) => key);
+    expect(untranslated).toEqual([]);
+    expect(en["i18n.unverified"]).toBe("UNVERIFIED");
+    expect(viMessages["i18n.unverified"]).toBe("UNVERIFIED");
+  });
+});
