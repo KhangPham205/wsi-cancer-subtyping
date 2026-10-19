@@ -132,7 +132,7 @@ Each task was committed atomically:
 2. **Task 2: Query embedder construction with the output guard (D-23)** - `c209d5b` (feat)
 3. **Task 3: open_rag_index wrapper, RagIndex and the Phase 11 failure matrix (D-20, D-21)** - `c124a44` (feat)
 
-**Plan metadata:** pending (docs: complete plan, STATE/ROADMAP update)
+**Plan metadata:** this SUMMARY + STATE/ROADMAP commit follows.
 
 ## Files Created/Modified
 
