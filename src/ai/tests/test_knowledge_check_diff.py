@@ -749,6 +749,7 @@ def _html_entry(**overrides) -> SourceEntry:
         "acquisition": "http",
         "language": "en",
         "title": "Diff page",
+        "source_version": "2025-05-15",
         "licence": Licence(id="LicenseRef-NCI-free-of-copyright"),
         "html": HtmlOptions(profile="generic"),
         "sections": (
@@ -869,6 +870,7 @@ def _jats_entry(**overrides) -> SourceEntry:
         "acquisition": "efetch",
         "language": "en",
         "title": "Diff article",
+        "source_version": "2024-01-01",
         "licence": Licence(
             id="CC-BY-4.0", url="https://creativecommons.org/licenses/by/4.0/"
         ),
