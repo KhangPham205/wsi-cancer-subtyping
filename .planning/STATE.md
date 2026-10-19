@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-16-PLAN.md
-last_updated: "2026-10-18T20:47:32.901Z"
+stopped_at: Completed 11-17-PLAN.md
+last_updated: "2026-10-19T03:27:40.813Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 5a87711456267e16237fa3b105ce69c334b90dd7
+state_head: 8a8866119ef20076b80cf16ff946709010ec66d8
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 63
+  completed_plans: 64
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 21 of 32
+Plan: 22 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -119,6 +119,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11-knowledge-base-corpus-kg P27 | 8min | 2 tasks | 3 files |
 | Phase 11-knowledge-base-corpus-kg P15 | 10min | 2 tasks | 16 files |
 | Phase 11-knowledge-base-corpus-kg P11-16 | 12min | 3 tasks | 3 files |
+| Phase 11 P11-17 | 31 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -247,6 +248,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
 - [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
 - [Phase 11-knowledge-base-corpus-kg]: 11-16: screening precedence — a section-excluded block that also hits layer-2 screening is recorded with the block reason, keeping dose/injection drops visible
+- [Phase 11]: 11-17: sources check exits 0 with ok True whenever every source produced a state; unreachable is a reported finding, retraction/correction win over byte changes
+- [Phase 11]: 11-17: sources diff normalises both sides in memory via normalize_raw_bytes; a licence-swapped JATS side uses an in-memory adjusted entry copy, extras still fail closed
 
 ### Pending Todos
 
@@ -285,9 +288,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-16-PLAN.md
+**Stopped at:** Completed 11-17-PLAN.md
 
-Last session: 2026-10-18T20:47:32.737Z
+Last session: 2026-10-19T03:27:40.587Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
