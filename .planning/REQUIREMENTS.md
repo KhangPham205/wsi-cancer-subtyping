@@ -334,15 +334,15 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Generation (GEN) — Phase 13
 
-- [ ] **GEN-01** (I,S,R): A provider protocol plus:
+- [x] **GEN-01** (I,S,R): A provider protocol plus:
   - `OllamaProvider` (raw httpx, streaming NDJSON, digest pin check against `/api/tags`, first-chunk
     / idle / total timeouts, cancellation, identical runner options on every call);
   - `FakeProvider` with scripted scenarios in EN and VI.
-- [ ] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
+- [x] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
   `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
   identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused
   for synthetic or unavailable models, except in watermarked test mode.
-- [ ] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
+- [x] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
   `repair`; IDs and sha256 logged) and a per-request JSON schema whose cite enum is built from the
   actual evidence IDs. VI output from EN evidence uses the reviewed glossary `gloss_v1`.
 - [ ] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →

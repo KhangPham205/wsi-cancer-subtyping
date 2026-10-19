@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 13-01-PLAN.md
-last_updated: "2026-10-19T15:49:25.004Z"
+stopped_at: Completed 13-grounded-generation-safety-engine-02-PLAN.md
+last_updated: "2026-10-19T16:17:25.784Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 9dc96719532794ee1122daf07bfb48f233d5e7cf
+state_head: bbb6a640f70cda5c11eb5089fa73b643d23a30df
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 165
+  completed_plans: 166
   percent: 40
 ---
 
@@ -230,6 +230,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 10 P09 | 25 min | 3 tasks | 6 files |
 | Phase 10 P10-10 | 12 min | 2 tasks | 5 files |
 | Phase 13 P13-01 | 3min | 3 tasks | 9 files |
+| Phase 13-grounded-generation-safety-engine P02 | 26min | 3 tasks | 27 files |
 
 ## Accumulated Context
 
@@ -522,6 +523,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-10: safety-texts ETag is quoted '"st1-"+sha256(texts_sha256|lang)[:16]', exact If-None-Match 304, Cache-Control private, no-cache; texts loaded once in lifespan (fail closed) into app.state.safety_texts — D-12, D-46: one startup-loaded source of safety text, revalidated on change
 - [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-43 note in 13-08)
 - [Phase 13]: Reuse gpu_lease.resolve_ollama_host for the loopback rule with a host default that never reads os.environ
+- [Phase 13-grounded-generation-safety-engine]: 13-02: stream open runs inside the reader thread so deadlines and cancel cover connection setup; poll slice 0.05 s
+- [Phase 13-grounded-generation-safety-engine]: 13-02: attribution snapshot is fallback-only; fixture gate runs before the insufficient fallback per the plan order
 
 ### Pending Todos
 
@@ -583,9 +586,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 13-01-PLAN.md
+**Stopped at:** Completed 13-grounded-generation-safety-engine-02-PLAN.md
 
-Last session: 2026-10-19T15:49:24.596Z
+Last session: 2026-10-19T16:17:25.417Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z
