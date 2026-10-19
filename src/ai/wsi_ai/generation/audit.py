@@ -762,6 +762,70 @@ class AuditStore:
                 )
         return resolved_id
 
+    #: Columns ``update_running`` may patch while a row is ``running`` (D-54).
+    _UPDATABLE_COLUMNS = frozenset(
+        {
+            "answer_id", "outcome", "outcome_detail", "output_language", "slide_id",
+            "model_id", "model_weights_sha256", "model_provenance", "honesty_level",
+            "synthetic", "task_id", "predicted_label", "model_confidence", "calibrated",
+            "index_id", "kg_version", "qf_version", "retriever_version", "embedding_model_id",
+            "evidence_packs_sha256", "retrieved_json", "dropped_json", "question_redacted",
+            "question_sha256", "question_category", "suggested_key", "router_version",
+            "route_json", "injection_flags_json", "sanitizer_json", "prompt_set_version",
+            "prompt_set_sha256", "prompt_templates_json", "system_prompt_sha256",
+            "grounded_input_json", "grounded_input_sha256", "glossary_version", "glossary_sha256",
+            "texts_version", "texts_sha256", "ruleset_version", "ruleset_sha256",
+            "schema_sha256", "identity_json", "provider", "llm_model_name", "llm_model_digest",
+            "ollama_version", "params_json", "gpu_placement_json", "n_attempts", "n_repairs",
+            "app_version", "git_commit",
+        }
+    )
+
+    def update_running(self, request_id: str, **fields: Any) -> None:
+        """Patch a ``running`` row with mid-flow provenance (pipeline owner).
+
+        The pipeline opens its row before verification but learns the
+        provider identity, retrieval components, grounded input, schema and
+        identity later; those land here.  The frozen-row trigger refuses the
+        update once the row is finalised, and unknown columns or a missing
+        row raise :class:`AuditError`.  Mapping values for ``*_json``
+        columns (or their short aliases) are serialised as in
+        :meth:`begin_request`.
+        """
+        if not fields:
+            raise AuditError("update_running needs at least one field.")
+        aliases = {
+            "retrieved": "retrieved_json",
+            "dropped": "dropped_json",
+            "route": "route_json",
+            "injection_flags": "injection_flags_json",
+            "sanitizer": "sanitizer_json",
+            "prompt_templates": "prompt_templates_json",
+            "grounded_input": "grounded_input_json",
+            "identity": "identity_json",
+            "params": "params_json",
+            "gpu_placement": "gpu_placement_json",
+        }
+        unknown = sorted(key for key in fields if aliases.get(key, key) not in self._UPDATABLE_COLUMNS)
+        if unknown:
+            raise AuditError(f"update_running refuses unknown columns: {unknown}.")
+        assignments: dict[str, Any] = {}
+        for key, value in fields.items():
+            column = aliases.get(key, key)
+            if column in _REQUEST_JSON_COLUMNS and not isinstance(value, str):
+                value = _dump_json(value)
+            if isinstance(value, bool) and column in ("synthetic", "calibrated"):
+                value = int(value)
+            assignments[column] = value
+        clause = ", ".join(f"{column} = ?" for column in assignments)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                f"UPDATE generation_requests SET {clause} WHERE request_id = ? AND status = 'running'",
+                (*assignments.values(), request_id),
+            )
+            if cursor.rowcount == 0:
+                raise AuditError(f"update_running found no running row {request_id!r}.")
+
     def finish_orphaned(self, job_id: str, error_code: str, error_message: str | None = None) -> int:
         """Close every ``running`` row of *job_id* as ``error`` (D-55).
 

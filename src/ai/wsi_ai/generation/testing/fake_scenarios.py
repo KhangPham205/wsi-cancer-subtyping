@@ -114,7 +114,8 @@ def normal_reply(messages: Any, schema: Any) -> FakeReply:
         payload = {
             "language": language,
             "screening_summary": [_sentence(first)],
-            "what_typically_happens_next": [_sentence(first)],
+            # R-STRUCT-01 needs 2-5 next-steps sentences; one falls back.
+            "what_typically_happens_next": [_sentence(first), _sentence(first)],
             "suggested_specialists": [],
             "specialist_rationale": [],
             "limitations": [{"text": "The method notes its scope in the model record.", "cites": ["M1"]}],

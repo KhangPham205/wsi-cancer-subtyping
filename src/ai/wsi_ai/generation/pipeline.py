@@ -1,0 +1,1190 @@
+"""Grounded generation pipeline: retrieval to rendered answer (D-57, GEN-04).
+
+:func:`run_generation` wires every layer in the locked 10-step order:
+preconditions (result gates plus test-double gates), follow-up
+sanitise-plus-route (passed objects are never re-sanitised), identity plus
+cache lookup, provider model verification **before** retrieval, grounded
+build plus prompt-time screen (fixture refusal happens before any ``chat()``
+call), loading/generating/validating attempts with stage callbacks, engine
+check plus repair loop, render plus invariants, audited finish, and cache
+put with the canonical evidence sha.
+
+Terminal routes (D-31) return rendered audited answers with zero provider
+and retriever calls through :func:`answer_router_terminal`; non-terminal
+routes return ``None`` and the caller keeps its ``SanitizedQuestion`` for
+the job spec.  :func:`generate_report` is the insight wrapper Phase 14
+calls; :func:`answer_followup` is the follow-up wrapper.
+
+Cache-hit note: a hit returns before verification and retrieval, so it
+writes no audit row and receives no packs — ``evidence_packs`` is empty and
+``evidence_sha256`` is ``""`` on a hit.  The sha and packs of the original
+generation live in its audit row and cache row; Phase 14 reuses the
+persisted ``evidence.json`` from the original put.
+
+Only D-02 allowlisted imports plus the same-package test doubles (for the
+explicit ``allow_fake_llm`` gates); importing this module must not import
+torch, and it never imports ``wsi_ai.retrieval``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from wsi_ai.evidence_io import sha256_hex
+from wsi_ai.generation.answer_contract import AnswerContract, Provenance, RuleApplied
+from wsi_ai.generation.attribution import RegistrySnapshotResolver
+from wsi_ai.generation.audit import AuditStore, map_decision_to_verdict
+from wsi_ai.generation.cache import AnswerCache
+from wsi_ai.generation.config import GenerationSettings
+from wsi_ai.generation.contracts import (
+    GroundedInput,
+    RouteDecision,
+    SanitizedQuestion,
+)
+from wsi_ai.generation.errors import (
+    GenerationCancelledError,
+    GenerationConfigError,
+    GenerationError,
+    ModelUnavailableError,
+    SyntheticModelRefusedError,
+    TestDoubleRefusedError,
+    error_code_for,
+)
+from wsi_ai.generation.fake_provider import FakeProvider
+from wsi_ai.generation.glossary import Glossary, glossary_block, load_glossary
+from wsi_ai.generation.grounding import build_grounded_input
+from wsi_ai.generation.identity import (
+    IdentityComponents,
+    components_for,
+    compute_insight_id,
+    new_generation_request_id,
+)
+from wsi_ai.generation.prompt_builder import (
+    build_messages,
+    build_repair_turn,
+    load_prompt_set,
+)
+from wsi_ai.generation.provider import (
+    ChatMessage,
+    RunnerOptions,
+    SamplingOptions,
+)
+from wsi_ai.generation.render import (
+    EvidenceEntry,
+    RenderContext,
+    render_fallback_answer,
+    render_insight_answer,
+)
+from wsi_ai.generation.safety.engine import SafetyEngine
+from wsi_ai.generation.safety.repair import decide, feedback_lines
+from wsi_ai.generation.safety.ruleset import RULES, RULESET_SHA256, RULESET_VERSION
+from wsi_ai.generation.safety_texts import TextSet, load_text_set
+from wsi_ai.generation.schema_builder import (
+    InsightOutput,
+    build_output_schema,
+    schema_sha256,
+)
+from wsi_ai.generation.testing.fixture_retriever import FixtureRetriever
+from wsi_ai.inference.results import (
+    INFERENCE_ID_PATTERN,
+    format_confidence_percent,
+    model_confidence,
+)
+from wsi_ai.knowledge.registry import is_fixture_source
+from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC, PROVENANCE_TRAINED
+
+__all__ = [
+    "GenerationOutcome",
+    "GenerationRequest",
+    "Retriever",
+    "TerminalAnswer",
+    "answer_followup",
+    "answer_router_terminal",
+    "generate_report",
+    "run_generation",
+]
+
+#: Retrieval intents per request kind, in Phase 12's canonical request order.
+INSIGHT_INTENTS: tuple[str, ...] = ("summary", "next_steps")
+FOLLOWUP_INTENTS: tuple[str, ...] = ("follow_up",)
+
+#: Fallback reasons that render without any LLM call (D-40 subset here).
+NO_EVIDENCE_FALLBACKS: frozenset[str] = frozenset({"insufficient_evidence", "evidence_all_dropped"})
+
+
+@runtime_checkable
+class Retriever(Protocol):
+    """The retrieval seam Phase 14 adapts over Phase 12 (D-58)."""
+
+    def index_identity(self) -> Mapping[str, Any]:
+        """The Phase 12 identity superset (five components plus signature)."""
+        ...  # pragma: no cover
+
+    def retrieve(
+        self,
+        *,
+        task_id: str,
+        predicted_label: str,
+        confidence: Mapping[str, Any] | None,
+        intent: Literal["summary", "next_steps", "follow_up"],
+        question: str | None,
+        language: Literal["en", "vi"],
+    ) -> Mapping[str, Any]:
+        """One EvidencePack-1.0 JSON mapping for *intent* (D-58)."""
+        ...  # pragma: no cover
+
+    def attribution_snapshot(self) -> Mapping[str, Any]:
+        """The ``sources.json`` snapshot the resolver reads (D-45)."""
+        ...  # pragma: no cover
+
+
+@dataclass(frozen=True)
+class GenerationRequest:
+    """One pipeline run (D-57).
+
+    A follow-up sets exactly one of ``question`` (raw) or ``sanitized``
+    (R-35; both or neither raises); an insight sets neither.  The three
+    flags default to ``False``.  ``allow_fixture_evidence`` is a request
+    field only — it has no setting, env key, or CLI flag (R-45).
+    """
+
+    kind: Literal["insight", "followup"]
+    language: Literal["en", "vi"]
+    inference_result: Mapping[str, Any]
+    question: str | None = None
+    sanitized: SanitizedQuestion | None = None
+    suggested_key: str | None = None
+    job_id: str | None = None
+    slide_id: str | None = None
+    model_weights_sha256: str | None = None
+    allow_synthetic: bool = False
+    allow_fake_llm: bool = False
+    allow_fixture_evidence: bool = False
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("insight", "followup"):
+            raise GenerationConfigError(f"kind must be 'insight' or 'followup', got {self.kind!r}.")
+        if self.language not in ("en", "vi"):
+            raise GenerationConfigError(f"language must be 'en' or 'vi', got {self.language!r}.")
+        if self.kind == "insight":
+            if self.question is not None or self.sanitized is not None:
+                raise GenerationConfigError("an insight carries no question (question and sanitized must be None).")
+        elif (self.question is None) == (self.sanitized is None):
+            raise GenerationConfigError(
+                "a follow-up sets exactly one of question (raw) or sanitized."
+            )
+
+
+@dataclass(frozen=True)
+class GenerationOutcome:
+    """The pipeline result (D-57).
+
+    ``evidence_packs`` holds the packs as received, in request order.
+    On a cache hit nothing was retrieved, so ``evidence_packs`` is empty
+    and ``evidence_sha256`` is ``""`` (see the module docstring).
+    """
+
+    answer: AnswerContract
+    answer_id: str
+    request_id: str
+    outcome: str
+    outcome_detail: str
+    honesty_level: str
+    synthetic: bool
+    evidence_packs: tuple[dict[str, Any], ...] = ()
+    evidence_sha256: str = ""
+    cache_hit: bool = False
+    identity: IdentityComponents | None = None
+
+
+@dataclass(frozen=True)
+class TerminalAnswer:
+    """A rendered router-terminal answer with zero LLM calls (D-31)."""
+
+    answer: AnswerContract
+    answer_id: str
+    request_id: str
+    decision: RouteDecision
+    sanitized: SanitizedQuestion
+
+
+def _check_result_gate(
+    inference_result: Mapping[str, Any], *, allow_synthetic: bool
+) -> tuple[bool, str]:
+    """The trained-result precondition plus the provenance gate (D-08).
+
+    Returns ``(result_synthetic, honesty_level)``.  Task and label checks
+    are deliberately absent here: they apply to the LLM path only, inside
+    the builder (D-08).
+    """
+    inference_id = inference_result.get("inference_id")
+    if (
+        inference_result.get("status") != "completed"
+        or not isinstance(inference_id, str)
+        or INFERENCE_ID_PATTERN.fullmatch(inference_id) is None
+    ):
+        raise ModelUnavailableError("No completed prediction is available for this slide.")
+    provenance = inference_result.get("model_provenance")
+    if provenance == PROVENANCE_TRAINED:
+        return False, "TRAINED-ON-REAL"
+    if provenance == PROVENANCE_SYNTHETIC:
+        if not allow_synthetic:
+            raise SyntheticModelRefusedError(
+                "This result is a synthetic test fixture, not a real prediction."
+            )
+        return True, "SYNTHETIC-TESTED"
+    raise ModelUnavailableError("No completed prediction is available for this slide.")
+
+
+def _check_test_doubles(provider: Any, retriever: Any, *, allow_fake_llm: bool) -> None:
+    """Refuse the test doubles outside test mode (D-08, D-57 step 1)."""
+    if isinstance(provider, FakeProvider) and not allow_fake_llm:
+        raise TestDoubleRefusedError("Test doubles and fixture evidence are not allowed in this run.")
+    if isinstance(retriever, FixtureRetriever) and not allow_fake_llm:
+        raise TestDoubleRefusedError("Test doubles and fixture evidence are not allowed in this run.")
+
+
+def _check_cancelled(cancel: Any) -> None:
+    if cancel is not None and cancel.is_cancelled():
+        raise GenerationCancelledError("The generation was cancelled.")
+
+
+def _stage(
+    on_stage: Callable[..., None] | None,
+    stage: str,
+    done: int | None,
+    total: int | None,
+    message: str | None = None,
+) -> None:
+    if on_stage is not None:
+        on_stage(stage, done, total, message)
+
+
+def _sampling_for(kind: str, settings: GenerationSettings) -> SamplingOptions:
+    num_predict = (
+        settings.num_predict_report if kind == "insight" else settings.num_predict_followup
+    )
+    return SamplingOptions(
+        num_predict=num_predict,
+        temperature=0.0,
+        seed=42,
+        top_k=20,
+        top_p=0.8,
+        repeat_penalty=1.0,
+    )
+
+
+def _runner_for(settings: GenerationSettings) -> RunnerOptions:
+    return RunnerOptions(
+        num_ctx=settings.num_ctx,
+        num_batch=512,
+        num_thread=settings.num_thread,
+    )
+
+
+def _lookup_components(
+    *,
+    kind: str,
+    language: str,
+    inference_id: str,
+    index_identity: Mapping[str, Any],
+    synthetic_hint: bool,
+    settings: GenerationSettings,
+    texts: TextSet,
+    glossary: Glossary,
+    question_id_text: str | None,
+) -> IdentityComponents:
+    """Identity for the pre-retrieval cache lookup (D-50, D-57 step 3)."""
+    return components_for(
+        kind,  # type: ignore[arg-type]
+        inference_id=inference_id,
+        index_identity=index_identity,
+        language=language,  # type: ignore[arg-type]
+        synthetic=synthetic_hint,
+        settings=settings,
+        texts=texts,
+        glossary=glossary,
+        question_id_text=question_id_text,
+    )
+
+
+def _pack_index_by_chunk(packs: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    index: dict[str, Mapping[str, Any]] = {}
+    for pack in packs:
+        items = pack.get("items")
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, Mapping) and isinstance(item.get("chunk_id"), str):
+                index.setdefault(str(item["chunk_id"]), item)
+    return index
+
+
+def _method_for(pack_item: Mapping[str, Any] | None) -> Literal["dense", "kg_expansion"]:
+    """``kg_expansion`` iff the pack records KG signals for the chunk.
+
+    Pass-1 facet picks and pass-2 score fills are dense retrieval; a chunk
+    with non-empty ``signals.kg`` was reached through KG expansion.  The
+    pack is the only record of which list selected the chunk, so the
+    signals are the honest discriminator.
+    """
+    if pack_item is not None:
+        signals = pack_item.get("signals")
+        if isinstance(signals, Mapping) and signals.get("kg"):
+            return "kg_expansion"
+    return "dense"
+
+
+def _evidence_entries(
+    grounded: GroundedInput,
+    key_map: Sequence[Any],
+    packs: Sequence[Mapping[str, Any]],
+) -> tuple[EvidenceEntry, ...]:
+    """Render entries in cite order from the grounded items plus pack rows."""
+    by_chunk = _pack_index_by_chunk(packs)
+    by_cite = {item.cite_id: item for item in grounded.evidence}
+    entries: list[EvidenceEntry] = []
+    for row in key_map:
+        item = by_cite[row.cite_id]
+        pack_item = by_chunk.get(row.chunk_id)
+        facet_id = None
+        evidence_type = None
+        retrieved_at = None
+        if isinstance(pack_item, Mapping):
+            raw_facet = pack_item.get("facet_id")
+            facet_id = str(raw_facet) if isinstance(raw_facet, str) else None
+            metadata = pack_item.get("metadata")
+            if isinstance(metadata, Mapping):
+                raw_type = metadata.get("evidence_type")
+                evidence_type = str(raw_type) if isinstance(raw_type, str) else None
+                raw_retrieved = metadata.get("retrieved_at")
+                retrieved_at = str(raw_retrieved) if isinstance(raw_retrieved, str) else None
+        entries.append(
+            EvidenceEntry(
+                chunk_id=row.chunk_id,
+                source_id=row.source_id,
+                text=item.text,
+                rank=row.rank,
+                score=row.fused_score,
+                doc_id=item.source.doc_id,
+                section=item.source.section,
+                guideline_context=item.source.guideline_context,
+                publication_year=item.source.publication_year,
+                language=item.source.language,
+                retrieved_at=retrieved_at,
+                method=_method_for(pack_item if isinstance(pack_item, Mapping) else None),
+                facet_id=facet_id,
+                fixture=bool(is_fixture_source(row.source_id, None)),
+                evidence_type=evidence_type,
+            )
+        )
+    return tuple(entries)
+
+
+def _serialise_grounded(grounded: GroundedInput) -> str:
+    """The D-19 byte form whose sha the audit stores for replay."""
+    return json.dumps(
+        grounded.model_dump(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+
+
+def _messages_sha(messages: Sequence[ChatMessage]) -> str:
+    payload = [{"role": message.role, "content": message.content} for message in messages]
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _drop_sentences(
+    parsed: InsightOutput, kind: str, drops: Sequence[tuple[str, int]]
+) -> InsightOutput:
+    """Remove the last-attempt redaction pairs, keeping pydantic validity (D-39)."""
+    drop_set = set(drops)
+    updates: dict[str, Any] = {}
+    sections = (
+        "screening_summary", "what_typically_happens_next", "specialist_rationale", "limitations"
+    )
+    for section in sections:
+        kept = [
+            sentence
+            for index, sentence in enumerate(getattr(parsed, section))
+            if (section, index) not in drop_set
+        ]
+        updates[section] = kept
+    return parsed.model_copy(update=updates)
+
+
+def _rules_applied(
+    *,
+    repair_rules: Sequence[str],
+    dropped: Sequence[tuple[str, int]],
+    drop_rules: Mapping[tuple[str, int], Any],
+    link_stripped: bool,
+    ref_appended: bool,
+) -> list[Any]:
+    """The user-visible safety edits for the contract (D-47, D-48)."""
+    applied: list[Any] = []
+    for rule_id in repair_rules:
+        spec = RULES.get(rule_id)
+        if spec is None:  # pragma: no cover - engine only emits registered rules
+            continue
+        applied.append(
+            RuleApplied(rule_id=rule_id, action="replaced", section="output", message_key=spec.message_key)
+        )
+    for section, _ in dropped:
+        verdict = drop_rules.get((section, _))
+        message_key = getattr(verdict, "message_key", "rule_messages.citation")
+        rule_id = getattr(verdict, "rule_id", "R-CITE-01")
+        applied.append(
+            RuleApplied(rule_id=rule_id, action="removed", section=section, message_key=message_key)
+        )
+    if link_stripped:
+        applied.append(
+            RuleApplied(
+                rule_id="R-LINK-01",
+                action="removed",
+                section="output",
+                message_key="rule_messages.link_removed",
+            )
+        )
+    if ref_appended:
+        applied.append(
+            RuleApplied(
+                rule_id="R-REF-01",
+                action="appended",
+                section="output",
+                message_key="rule_messages.specialists_added",
+            )
+        )
+    return applied
+
+
+def _section_texts(parsed: Any, kind: str) -> dict[str, tuple[str, ...]]:
+    sections = (
+        ("screening_summary", "what_typically_happens_next", "specialist_rationale", "limitations")
+        if kind == "insight"
+        else ("answer",)
+    )
+    return {
+        section: tuple(sentence.text for sentence in getattr(parsed, section)) for section in sections
+    }
+
+
+def run_generation(
+    req: GenerationRequest,
+    *,
+    retriever: Retriever,
+    provider: Any,
+    engine: SafetyEngine | None = None,
+    texts: TextSet | None = None,
+    glossary: Glossary | None = None,
+    audit: AuditStore,
+    cache: AnswerCache | None = None,
+    settings: GenerationSettings,
+    on_stage: Callable[[str, int | None, int | None, str | None], None] | None = None,
+    cancel: Any | None = None,
+    route_fn: Callable[[SanitizedQuestion, Literal["en", "vi"]], RouteDecision] | None = None,
+) -> GenerationOutcome:
+    """Run one grounded generation end to end (D-57).
+
+    ``route_fn`` is keyword-only and defaults to the deterministic router;
+    it is never a request or settings field, so no job spec can carry it
+    (Phase 17's NOROUTER hook passes its own function here).
+    """
+    if req.kind != "insight":
+        raise GenerationConfigError("follow-up generation lands in Task 2 (tracer is insight-only).")
+    resolved_texts = texts if texts is not None else load_text_set()
+    resolved_glossary = glossary if glossary is not None else load_glossary(settings.knowledge_dir)
+    resolved_engine = engine if engine is not None else SafetyEngine()
+    request_id = new_generation_request_id()
+
+    # Step 1: preconditions, including the test-double gates (D-08).
+    result_synthetic, honesty = _check_result_gate(req.inference_result, allow_synthetic=req.allow_synthetic)
+    _check_test_doubles(provider, retriever, allow_fake_llm=req.allow_fake_llm)
+    _check_cancelled(cancel)
+    inference_id = str(req.inference_result["inference_id"])
+    task_id = str(req.inference_result.get("task_id", ""))
+    predicted_label = str(req.inference_result.get("predicted_class", ""))
+    confidence_value, calibrated = model_confidence(req.inference_result)
+
+    # Step 3 (before step 4, per D-57): identity plus cache lookup.
+    # The provisional synthetic flag predicts the build outcome: a fixture
+    # retriever always serves fixture packs and a synthetic result is always
+    # synthetic.  A hit returns with no provider or retrieval call.
+    provisional_synthetic = bool(result_synthetic or isinstance(retriever, FixtureRetriever))
+    lookup_components = _lookup_components(
+        kind=req.kind,
+        language=req.language,
+        inference_id=inference_id,
+        index_identity=retriever.index_identity(),
+        synthetic_hint=provisional_synthetic,
+        settings=settings,
+        texts=resolved_texts,
+        glossary=resolved_glossary,
+        question_id_text=None,
+    )
+    lookup_id = compute_insight_id(lookup_components)
+    if cache is not None:
+        hit = cache.get(lookup_id, lookup_components)
+        if hit is not None:
+            return GenerationOutcome(
+                answer=hit,
+                answer_id=lookup_id,
+                request_id=request_id,
+                outcome=str(hit.outcome),
+                outcome_detail=str(hit.outcome_detail),
+                honesty_level=str(hit.provenance.honesty_level or honesty),
+                synthetic=bool(hit.synthetic),
+                evidence_packs=(),
+                evidence_sha256="",
+                cache_hit=True,
+                identity=lookup_components,
+            )
+
+    prompt_set = load_prompt_set()
+    started = time.perf_counter()
+    latency: dict[str, float] = {"retrieval": 0.0, "llm": 0.0, "filter": 0.0, "render": 0.0}
+    progress = {"attempts": 0, "repairs": 0}
+
+    audit.begin_request(
+        kind=req.kind,
+        request_id=request_id,
+        inference_id=inference_id,
+        model_id=req.inference_result.get("model_id"),
+        model_weights_sha256=req.model_weights_sha256,
+        model_provenance=req.inference_result.get("model_provenance"),
+        honesty_level=honesty,
+        synthetic=provisional_synthetic,
+        task_id=task_id,
+        predicted_label=predicted_label,
+        model_confidence=confidence_value,
+        calibrated=calibrated,
+        output_language=req.language,
+        job_id=req.job_id,
+        slide_id=req.slide_id,
+        suggested_key=req.suggested_key,
+        ruleset_version=RULESET_VERSION,
+        ruleset_sha256=RULESET_SHA256,
+        prompt_set_version=prompt_set.version,
+        prompt_set_sha256=prompt_set.set_sha256,
+        prompt_templates=dict(prompt_set.shas),
+        system_prompt_sha256=prompt_set.shas.get("system.v1"),
+        params={
+            "provider": settings.provider,
+            "model": settings.model,
+            "num_ctx": settings.num_ctx,
+            "num_thread": settings.num_thread,
+            "keep_alive": settings.keep_alive,
+            "max_repairs": settings.max_repairs_report,
+            "num_predict": settings.num_predict_report,
+            "allow_synthetic": req.allow_synthetic,
+            "allow_fake_llm": req.allow_fake_llm,
+            "allow_fixture_evidence": req.allow_fixture_evidence,
+        },
+    )
+
+    def _finish_error(status: str, exc: GenerationError) -> None:
+        pair = error_code_for(exc)
+        code, message = pair if pair is not None else ("internal", "The generation failed.")
+        audit.finish_request(
+            request_id=request_id,
+            status=status,  # type: ignore[arg-type]
+            error_code=code,
+            error_message=message,
+            n_attempts=progress["attempts"],
+            n_repairs=progress["repairs"],
+            latency={**dict(latency), "total_ms": (time.perf_counter() - started) * 1000.0},
+        )
+
+    try:
+        # Step 4: provider model verification before retrieval (Phase 14 D-14 order).
+        verified = provider.verify_model()
+        provider_name = str(verified.provider)
+        test_double = isinstance(provider, FakeProvider) or isinstance(retriever, FixtureRetriever)
+        audit.update_running(
+            request_id,
+            provider=provider_name,
+            llm_model_name=str(verified.model_name),
+            llm_model_digest=str(verified.model_digest),
+            ollama_version=verified.server_version,
+            gpu_placement=provider.placement(),
+        )
+
+        # Step 5: retrieval of the packs (request order).
+        _stage(on_stage, "retrieving", 0, 1)
+        retrieval_started = time.perf_counter()
+        packs: list[dict[str, Any]] = []
+        for intent in INSIGHT_INTENTS:
+            pack = retriever.retrieve(
+                task_id=task_id,
+                predicted_label=predicted_label,
+                confidence={"value": confidence_value, "calibrated": calibrated},
+                intent=intent,  # type: ignore[arg-type]
+                question=None,
+                language=req.language,
+            )
+            packs.append(dict(pack))
+        latency["retrieval"] = (time.perf_counter() - retrieval_started) * 1000.0
+
+        # Step 6: grounded build plus prompt-time screen (D-15..D-20).
+        resolver = RegistrySnapshotResolver(retriever.attribution_snapshot())
+        build = build_grounded_input(
+            kind=req.kind,
+            language=req.language,
+            inference_result=req.inference_result,
+            evidence_packs=packs,
+            question=None,
+            route=None,
+            texts=resolved_texts,
+            glossary=resolved_glossary,
+            attribution=resolver,
+            allow_synthetic=req.allow_synthetic,
+            allow_fake_llm=req.allow_fake_llm,
+            allow_fixture_evidence=req.allow_fixture_evidence,
+        )
+        audit.record_verdicts(request_id, -1, build.input_verdicts)
+        honesty = build.honesty_level
+        synthetic = build.synthetic
+        test_double = bool(test_double or build.fixture)
+        audit.update_running(
+            request_id,
+            honesty_level=honesty,
+            synthetic=synthetic,
+            index_id=build_index_id(packs),
+            evidence_packs_sha256=build.evidence_packs_sha256,
+            retrieved=[row.__dict__ for row in build.key_map],
+            dropped=[row.__dict__ for row in build.dropped],
+            grounded_input=(build_grounded_json(build) if build.grounded is not None else None),
+            grounded_input_sha256=build.grounded_input_sha256,
+            glossary_version=resolved_glossary.version,
+            glossary_sha256=resolved_glossary.sha256,
+            texts_version=resolved_texts.version,
+            texts_sha256=resolved_texts.sha256,
+        )
+
+        components = _lookup_components(
+            kind=req.kind,
+            language=req.language,
+            inference_id=inference_id,
+            index_identity=retriever.index_identity(),
+            synthetic_hint=synthetic,
+            settings=settings,
+            texts=resolved_texts,
+            glossary=resolved_glossary,
+            question_id_text=None,
+        )
+        answer_id = compute_insight_id(components)
+        audit.update_running(request_id, answer_id=answer_id, identity=components.to_dict())
+
+        label_display = resolved_texts.get(
+            f"tasks.{task_id}.class_display.{predicted_label}", req.language
+        )
+        confidence_display = format_confidence_percent(confidence_value, req.language)
+        provenance_base: dict[str, Any] = {
+            "generation_request_id": request_id,
+            "inference_id": inference_id,
+            "model_provenance": req.inference_result.get("model_provenance"),
+            "honesty_level": honesty,
+            "llm_provider": provider_name,
+            "llm_model": str(verified.model_name),
+            "llm_model_digest": str(verified.model_digest),
+            "ollama_version": verified.server_version,
+            "prompt_template": f"report.v1@{prompt_set.shas.get('report.v1', '')[:12]}",
+            "prompt_templates": {
+                key: f"{key}@{sha[:12]}" for key, sha in prompt_set.shas.items()
+            },
+            "prompt_set_version": prompt_set.version,
+            "grounded_input_sha256": build.grounded_input_sha256,
+            "ruleset_version": RULESET_VERSION,
+            "router_version": None,
+            "glossary_version": resolved_glossary.version,
+            "generation_version": components.generation_version,
+        }
+        index_identity = dict(retriever.index_identity())
+        provenance_base.update(
+            {
+                "embedding_model": index_identity.get("embedding_model_id"),
+                "index_version": index_identity.get("index_id"),
+                "kg_version": index_identity.get("kg_version"),
+                "qf_version": index_identity.get("qf_version"),
+                "retriever_version": index_identity.get("retriever_version"),
+                "retrieval_signature": index_identity.get("retrieval_signature"),
+            }
+        )
+
+        if build.grounded is None or build.fallback in NO_EVIDENCE_FALLBACKS:
+            # No evidence: zero LLM calls, straight to the fallback (D-16, D-40).
+            reason = str(build.fallback or "insufficient_evidence")
+            render_started = time.perf_counter()
+            ctx = RenderContext(
+                kind=req.kind,  # type: ignore[arg-type]
+                language=req.language,  # type: ignore[arg-type]
+                answer_id=answer_id,
+                texts=resolved_texts,
+                resolver=resolver,
+                grounded=_empty_grounded(req, resolved_texts, resolved_glossary),
+                evidence=(),
+                label_display=label_display,
+                confidence=confidence_display,
+                calibrated=bool(calibrated),
+                synthetic=synthetic,
+                test_double=test_double,
+                outcome="fallback",  # type: ignore[arg-type]
+                outcome_detail=reason,
+                fallback_reason=reason,
+                provenance=_provenance_from(provenance_base),
+            )
+            contract = render_fallback_answer(req.kind, reason, ctx)  # type: ignore[arg-type]
+            latency["render"] = (time.perf_counter() - render_started) * 1000.0
+            return _finish_ok(
+                audit=audit,
+                request_id=request_id,
+                answer_id=answer_id,
+                contract=contract,
+                components=components,
+                packs=packs,
+                evidence_sha256=build.evidence_packs_sha256,
+                honesty=honesty,
+                synthetic=synthetic,
+                cache=cache,
+                latency=latency,
+                started=started,
+                tokens_out=0,
+                n_attempts=0,
+                n_repairs=0,
+            )
+
+        grounded = build.grounded
+        entries = _evidence_entries(grounded, build.key_map, packs)
+        cite_ids = [item.cite_id for item in grounded.evidence]
+        schema = build_output_schema(req.kind, req.language, cite_ids)
+        schema_sha = schema_sha256(schema)
+        audit.update_running(request_id, schema_sha256=schema_sha)
+        grounded_json = _serialise_grounded(grounded)
+        messages = build_messages(
+            "report",
+            grounded_json,
+            glossary_block(resolved_glossary, req.language),
+            json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+            None,
+            language=req.language,
+        )
+
+        # Steps 7-8: attempts — loading_model until the first chunk, then
+        # generating, then validating (D-59).
+        max_repairs = settings.max_repairs_report
+        max_attempts = 1 + max_repairs
+        sampling = _sampling_for(req.kind, settings)
+        runner = _runner_for(settings)
+        tokens_out = 0
+        n_repairs = 0
+        check = None
+        decision = None
+        fixed: InsightOutput | None = None
+        repair_rules: list[str] = []
+        dropped: list[tuple[str, int]] = []
+        drop_rules: dict[tuple[str, int], Any] = {}
+        current_messages = messages
+        attempt = 0
+        for attempt in range(max_attempts):
+            progress["attempts"] = attempt + 1
+            _check_cancelled(cancel)
+            audit.start_attempt(
+                request_id=request_id, attempt=attempt, messages_sha256=_messages_sha(current_messages)
+            )
+            _stage(on_stage, "loading_model", None, None)
+            llm_started = time.perf_counter()
+            chat_result = provider.chat(
+                current_messages,
+                schema=dict(schema),
+                runner=runner,
+                sampling=sampling,
+                keep_alive=settings.keep_alive,
+                on_progress=None,
+                cancel=cancel,
+            )
+            latency["llm"] += (time.perf_counter() - llm_started) * 1000.0
+            _stage(on_stage, "generating", chat_result.eval_count, None, f"attempt {attempt + 1}/{max_attempts}")
+            tokens_out += int(chat_result.eval_count or 0)
+            filter_started = time.perf_counter()
+            check = resolved_engine.check(
+                chat_result.text, grounded, kind=req.kind, done_reason=chat_result.done_reason, route=None
+            )
+            latency["filter"] += (time.perf_counter() - filter_started) * 1000.0
+            _stage(on_stage, "validating", attempt + 1, max_attempts)
+            decision = decide(check, attempt, max_repairs, req.kind)
+            audit.finish_attempt(
+                request_id=request_id,
+                attempt=attempt,
+                raw_output_text=chat_result.text,
+                raw_output_sha256=sha256_hex(chat_result.text.encode("utf-8")),
+                done_reason=chat_result.done_reason,
+                prompt_eval_count=chat_result.prompt_eval_count,
+                eval_count=chat_result.eval_count,
+                first_chunk_ms=chat_result.first_chunk_ms,
+                load_ms=chat_result.load_ms,
+                prompt_eval_ms=chat_result.prompt_eval_ms,
+                eval_ms=chat_result.eval_ms,
+                total_ms=chat_result.total_ms,
+                parse_ok=True,
+                schema_ok=True,
+                verdict=map_decision_to_verdict(decision.decision, check.verdicts),
+                decision={
+                    "kind": decision.decision,
+                    "drop": [list(pair) for pair in decision.drop],
+                    "reason": decision.reason,
+                    "reason_rules": list(decision.reason_rules),
+                },
+            )
+            audit.record_verdicts(request_id, attempt, check.verdicts)
+            if decision.decision == "accept":
+                fixed = check.fixed_output if check.fixed_output is not None else check.parsed
+                break
+            if decision.decision == "accept_redacted":
+                assert check.parsed is not None  # decide guarantees a parsed output here
+                fixed = _drop_sentences(check.parsed, req.kind, decision.drop)
+                dropped = list(decision.drop)
+                for section, index in dropped:
+                    for verdict in check.verdicts:
+                        if verdict.section == section and verdict.sentence_index == index:
+                            drop_rules.setdefault((section, index), verdict)
+                break
+            if decision.decision == "repair":
+                n_repairs += 1
+                progress["repairs"] = n_repairs
+                repair_rules.extend(
+                    rule for rule in decision.reason_rules if rule not in repair_rules
+                )
+                current_messages = build_repair_turn(
+                    messages, chat_result.text, "\n".join(feedback_lines(check.verdicts))
+                )
+                continue
+            # Fallback at the limit (D-39, D-40).
+            break
+
+        assert check is not None and decision is not None  # max_attempts >= 1 by settings validation
+        if decision.decision == "fallback" or fixed is None:
+            reason = str(decision.reason or "validation_failed")
+            render_started = time.perf_counter()
+            ctx = _render_context(
+                req, resolved_texts, resolver, grounded, entries, label_display,
+                confidence_display, calibrated, synthetic, test_double, answer_id,
+                provenance_base, resolved_engine, "fallback", reason, reason,
+                _rules_applied(
+                    repair_rules=repair_rules, dropped=(), drop_rules={},
+                    link_stripped=False, ref_appended=False,
+                ), progress["attempts"], n_repairs, 0,
+            )
+            contract = render_fallback_answer(req.kind, reason, ctx)  # type: ignore[arg-type]
+            latency["render"] = (time.perf_counter() - render_started) * 1000.0
+            return _finish_ok(
+                audit=audit, request_id=request_id, answer_id=answer_id, contract=contract,
+                components=components, packs=packs, evidence_sha256=build.evidence_packs_sha256,
+                honesty=honesty, synthetic=synthetic, cache=cache, latency=latency,
+                started=started, tokens_out=tokens_out,
+                n_attempts=progress["attempts"], n_repairs=n_repairs,
+            )
+
+        # Step 9: render plus invariants (D-44, D-46).
+        assert fixed is not None and check.parsed is not None
+        before_texts = _section_texts(check.parsed, req.kind)
+        after_texts = _section_texts(fixed, req.kind)
+        link_verdicts = any(verdict.rule_id == "R-LINK-01" for verdict in check.verdicts)
+        link_stripped = bool(
+            link_verdicts
+            and any(
+                before_texts.get(section) != after_texts.get(section) for section in after_texts
+            )
+        )
+        ref_appended = any(verdict.rule_id == "R-REF-01" for verdict in check.verdicts)
+        if decision.decision == "accept_redacted":
+            outcome, detail = "repaired", "redacted"
+        elif attempt > 0 or repair_rules:
+            outcome, detail = "repaired", "repaired"
+        elif link_stripped:
+            outcome, detail = "repaired", "auto_fixed"
+        else:
+            outcome, detail = "generated", "clean"
+        render_started = time.perf_counter()
+        ctx = _render_context(
+            req, resolved_texts, resolver, grounded, entries, label_display,
+            confidence_display, calibrated, synthetic, test_double, answer_id,
+            provenance_base, resolved_engine, outcome, detail, None,
+            _rules_applied(
+                repair_rules=repair_rules, dropped=dropped, drop_rules=drop_rules,
+                link_stripped=link_stripped, ref_appended=ref_appended,
+            ), progress["attempts"], n_repairs, len(dropped),
+        )
+        contract = render_insight_answer(fixed, ctx)
+        latency["render"] = (time.perf_counter() - render_started) * 1000.0
+        # The renderer is the terminus on invariants: trust its outcome pair.
+        return _finish_ok(
+            audit=audit, request_id=request_id, answer_id=answer_id, contract=contract,
+            components=components, packs=packs, evidence_sha256=build.evidence_packs_sha256,
+            honesty=honesty, synthetic=synthetic, cache=cache, latency=latency,
+            started=started, tokens_out=tokens_out,
+            n_attempts=progress["attempts"], n_repairs=n_repairs,
+        )
+    except GenerationCancelledError as exc:
+        _finish_error("cancelled", exc)
+        raise
+    except GenerationError as exc:
+        _finish_error("error", exc)
+        raise
+
+
+def build_index_id(packs: Sequence[Mapping[str, Any]]) -> str | None:
+    """The shared pack index id, or None when packs disagree (never here)."""
+    ids = {pack.get("index_id") for pack in packs if isinstance(pack.get("index_id"), str)}
+    return next(iter(ids)) if len(ids) == 1 else None
+
+
+def build_grounded_json(build: Any) -> str:
+    """The D-19 grounded bytes for the audit row (None-safe caller side)."""
+    assert build.grounded is not None
+    return _serialise_grounded(build.grounded)
+
+
+def _empty_grounded(req: GenerationRequest, texts: TextSet, glossary: Glossary) -> GroundedInput:
+    """A minimal grounded input so the no-evidence fallback still renders (D-40)."""
+    from wsi_ai.generation.contracts import (
+        ClassEntry,
+        EvidenceItem,
+        EvidenceSource,
+        TaskBlock,
+    )
+
+    task_id = str(req.inference_result.get("task_id", "terminal"))
+    predicted = str(req.inference_result.get("predicted_class", "terminal"))
+    value, calibrated = model_confidence(req.inference_result)
+    language = req.language
+    return GroundedInput(
+        request_kind=req.kind,  # type: ignore[arg-type]
+        output_language=language,  # type: ignore[arg-type]
+        task=TaskBlock(
+            task_id=task_id if task_id != "terminal" else "synthetic_task",
+            class_list=[
+                ClassEntry(label="a", name_en="A", name_vi="A"),
+                ClassEntry(label="b", name_en="B", name_vi="B"),
+            ],
+            scope="screening",
+        ),
+        model_output={
+            "cite_id": "M1",
+            "predicted_label": predicted[:32] or "terminal",
+            "model_confidence": round(value, 2),
+            "model_confidence_meaning": texts.get(
+                f"model_confidence_meaning.{'calibrated' if calibrated else 'uncalibrated'}",
+                language,
+            ),
+            "calibrated": bool(calibrated),
+            "model_provenance": str(req.inference_result.get("model_provenance", PROVENANCE_TRAINED)),
+            "honesty_level": "SYNTHETIC-TESTED",
+            "encoder_note": texts.get("encoder_note_imagenet", language),
+            "heatmap_note": texts.get("heatmap_note", language),
+        },  # type: ignore[arg-type]
+        evidence=[
+            EvidenceItem(
+                cite_id="E1",
+                text="No evidence was available for this request.",
+                source=EvidenceSource(
+                    source_id="synthetic_pipeline_placeholder",
+                    title="Placeholder",
+                    publisher="Placeholder",
+                    publication_year=2024,
+                    section="Overview",
+                    guideline_context="Placeholder",
+                    doc_id="doc_0000000000000000",
+                    language=language,  # type: ignore[arg-type]
+                ),
+            )
+        ],
+        glossary_version=glossary.version,
+    )
+
+
+def _provenance_from(base: Mapping[str, Any]) -> Any:
+    return Provenance(**dict(base))
+
+
+def _render_context(
+    req: GenerationRequest,
+    texts: TextSet,
+    resolver: Any,
+    grounded: GroundedInput,
+    entries: tuple[EvidenceEntry, ...],
+    label_display: str,
+    confidence_display: str,
+    calibrated: bool,
+    synthetic: bool,
+    test_double: bool,
+    answer_id: str,
+    provenance_base: Mapping[str, Any],
+    engine: SafetyEngine,
+    outcome: str,
+    detail: str,
+    fallback_reason: str | None,
+    rules_applied: list[Any],
+    attempts: int,
+    repairs: int,
+    dropped: int,
+) -> RenderContext:
+    return RenderContext(
+        kind=req.kind,  # type: ignore[arg-type]
+        language=req.language,  # type: ignore[arg-type]
+        answer_id=answer_id,
+        texts=texts,
+        resolver=resolver,
+        grounded=grounded,
+        evidence=entries,
+        label_display=label_display,
+        confidence=confidence_display,
+        calibrated=bool(calibrated),
+        synthetic=synthetic,
+        test_double=test_double,
+        outcome=outcome,  # type: ignore[arg-type]
+        outcome_detail=detail,
+        rules_applied=tuple(rules_applied),
+        attempts=attempts,
+        repairs=repairs,
+        sentences_dropped=dropped,
+        router_version=None,
+        route=None,
+        fallback_reason=fallback_reason,
+        provenance=_provenance_from(provenance_base),
+        engine=engine,
+    )
+
+
+def _finish_ok(
+    *,
+    audit: AuditStore,
+    request_id: str,
+    answer_id: str,
+    contract: AnswerContract,
+    components: IdentityComponents,
+    packs: list[dict[str, Any]],
+    evidence_sha256: str,
+    honesty: str,
+    synthetic: bool,
+    cache: AnswerCache | None,
+    latency: Mapping[str, float],
+    started: float,
+    tokens_out: int,
+    n_attempts: int,
+    n_repairs: int,
+) -> GenerationOutcome:
+    """Audited finish plus cache put with the canonical evidence sha (D-57 step 10)."""
+    total_ms = (time.perf_counter() - started) * 1000.0
+    generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    provenance = contract.provenance.model_copy(
+        update={
+            "generated_at": generated_at,
+            "latency_ms": total_ms,
+            "latency_breakdown_ms": {**dict(latency), "total_ms": total_ms},
+            "tokens_out": tokens_out,
+        }
+    )
+    contract = contract.model_copy(update={"provenance": provenance})
+    audit.finish_request(
+        request_id=request_id,
+        status="completed",
+        outcome=str(contract.outcome),
+        outcome_detail=str(contract.outcome_detail),
+        final_output=contract.model_dump(mode="json"),
+        n_attempts=n_attempts,
+        n_repairs=n_repairs,
+        latency={**dict(latency), "total_ms": total_ms},
+    )
+    if cache is not None:
+        cache.put(
+            answer_id,
+            components,
+            contract,
+            [dict(pack) for pack in packs],
+            evidence_sha256=evidence_sha256,
+        )
+    return GenerationOutcome(
+        answer=contract,
+        answer_id=answer_id,
+        request_id=request_id,
+        outcome=str(contract.outcome),
+        outcome_detail=str(contract.outcome_detail),
+        honesty_level=honesty,
+        synthetic=synthetic,
+        evidence_packs=tuple(dict(pack) for pack in packs),
+        evidence_sha256=evidence_sha256,
+        cache_hit=False,
+        identity=components,
+    )
+
+
+def generate_report(
+    inference_result: Mapping[str, Any],
+    language: Literal["en", "vi"],
+    **deps: Any,
+) -> GenerationOutcome:
+    """The insight wrapper Phase 14 calls (D-57)."""
+    req = GenerationRequest(
+        kind="insight",
+        language=language,
+        inference_result=inference_result,
+        suggested_key=deps.get("suggested_key"),
+        job_id=deps.get("job_id"),
+        slide_id=deps.get("slide_id"),
+        model_weights_sha256=deps.get("model_weights_sha256"),
+        allow_synthetic=bool(deps.get("allow_synthetic", False)),
+        allow_fake_llm=bool(deps.get("allow_fake_llm", False)),
+        allow_fixture_evidence=bool(deps.get("allow_fixture_evidence", False)),
+    )
+    return run_generation(
+        req,
+        retriever=deps["retriever"],
+        provider=deps["provider"],
+        engine=deps.get("engine"),
+        texts=deps.get("texts"),
+        glossary=deps.get("glossary"),
+        audit=deps["audit"],
+        cache=deps.get("cache"),
+        settings=deps["settings"],
+        on_stage=deps.get("on_stage"),
+        cancel=deps.get("cancel"),
+    )
+
+
+def answer_followup(
+    inference_result: Mapping[str, Any],
+    question: str | SanitizedQuestion,
+    language: Literal["en", "vi"],
+    **deps: Any,
+) -> GenerationOutcome:
+    """The follow-up wrapper Phase 14 calls (D-57)."""
+    raise NotImplementedError("answer_followup lands in Task 2 (tracer is insight-only).")
+
+
+def answer_router_terminal(
+    *,
+    question_raw: str | None = None,
+    sanitized: SanitizedQuestion | None = None,
+    language: Literal["en", "vi"],
+    inference_result: Mapping[str, Any],
+    audit: AuditStore,
+    texts: TextSet | None = None,
+    allow_synthetic: bool = False,
+    allow_fake_llm: bool = False,
+    suggested_key: str | None = None,
+) -> TerminalAnswer | None:
+    """Compose sanitise, route, and terminal-only preconditions (D-31)."""
+    raise NotImplementedError("answer_router_terminal lands in Task 2 (tracer is insight-only).")
+
+
+# Phase 15 deltas (D-47) are applied in answer_contract/render; the Phase 17
+# hooks owned here are SafetyEngine.check/check_sentence, replay_request,
+# OllamaProvider.chat with optional schema, the module-level judge digest
+# helper verify_ollama_model, the route_fn keyword, fixture-evidence request
+# flag (R3-P worker only), the FP corpus, and the ruleset/router
+# fingerprints (CONTEXT interface note).
