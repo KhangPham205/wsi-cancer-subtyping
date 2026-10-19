@@ -113,7 +113,7 @@ def test_frame_half_status_names_every_dpr(rft) -> None:
     document = rft.build_document(_raw(), HARDWARE)
     assert document["frame_half_status"] == "DPR 1: MET; DPR 2: NOT MET, environment-limited"
     met = _raw()
-    met["per_dpr"][1]["status"] = "MET"
+    met["per_dpr"][1]["heatmap_on"] = _run(0.5)
     assert rft.build_document(met, HARDWARE)["frame_half_status"] == "MET at DPR 1 and DPR 2"
 
 
