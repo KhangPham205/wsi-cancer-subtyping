@@ -7,7 +7,7 @@ response model forbids extra fields, so a stray internal key cannot leak into a 
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -47,6 +47,7 @@ PatchImageSize = Annotated[
 
 SUMMARY_SCHEMA_VERSION = "attention-summary/1"
 CELLS_SCHEMA_VERSION = "attention-cells/1"
+MODEL_CARD_VIEW_SCHEMA_VERSION = "model-card-view/1"
 
 
 class _Strict(BaseModel):
@@ -135,3 +136,98 @@ class AttentionCellsResponse(_Strict):
     cell: list[int]
     rank: list[int]
     value: list[float]
+
+
+# --------------------------------------------------------------------------- model card view (D-20)
+class ArchitectureView(_Strict):
+    name: str | None = None
+    description: str | None = None
+
+
+class EncoderView(_Strict):
+    encoder_id: str | None = None
+    encoder_version: str | None = None
+    license: str | None = None
+    category: str | None = None
+    note: str | None = None
+
+
+class TaskView(_Strict):
+    """The task block; ``class_display_names`` holds one ``{lang: text}`` entry per class name, never the card's
+    string-valued ``vi_review`` sibling (research F3.1), which feeds ``vi_status`` instead."""
+
+    task_id: str | None = None
+    task_name: str | None = None
+    class_names: list[str] = Field(default_factory=list)
+    class_display_names: dict[str, dict[str, str]] = Field(default_factory=dict)
+    vi_status: str | None = None
+    scope_statement: dict[str, str | None] | None = None
+
+
+class TrainingDataView(_Strict):
+    """``n_patients`` is a per-class dict or a number and ``n_slides`` may be null on the real V0 card (research F3.4);
+    the card's ``acknowledgement`` and ``attribution`` are deliberately absent (About data renders them, R-39)."""
+
+    dataset: str | None = None
+    source: str | None = None
+    gdc_data_release: str | None = None
+    label_source: str | None = None
+    n_patients: dict[str, int] | int | None = None
+    n_slides: int | None = None
+    n_institutions: int | None = None
+
+
+class HeldOutTestSummary(_Strict):
+    """The top-level ``held_out_test`` card block, read with defaults; unknown keys are dropped (16-02 extends this
+    additively with a typed ``HeldOutTestView`` for the ``model-card/1.2`` block)."""
+
+    status: str = "not_yet_evaluated"
+    text: str | None = None
+    test_access_count: int = 0
+
+
+class MetricsView(_Strict):
+    cv: dict[str, Any] | None = None
+    held_out_test: HeldOutTestSummary
+
+
+class CvEstimateView(_Strict):
+    """``cv_estimate`` of the card (research F3.5): the CV model-selection estimate, never a held-out result."""
+
+    metric: str | None = None
+    mean: float | None = None
+    ci95: list[float] | None = None
+    label: str | None = None
+
+
+class ProvenanceView(_Strict):
+    git_commit: str | None = None
+    git_dirty: bool | None = None
+    cv_run_id: str | None = None
+    refit_run_id: str | None = None
+    task_config_sha256: str | None = None
+
+
+class ModelCardView(_Strict):
+    """``model-card-view/1``: an explicit projection of the D-20 card fields. Unknown card keys are ignored, the raw
+    file is never served and no 64-hex digest appears (weights are a 12-character prefix, D-20, D-38)."""
+
+    schema_version: Literal["model-card-view/1"]
+    model_id: str
+    model_version: str | None = None
+    created_at: str | None = None
+    weights_sha256_prefix: str | None = None
+    variant: str | None = None
+    architecture: ArchitectureView
+    encoders: list[EncoderView] = Field(default_factory=list)
+    task: TaskView
+    training_data: TrainingDataView | None = None
+    protocol: dict[str, Any] | None = None
+    metrics: MetricsView
+    cv_estimate: CvEstimateView | None = None
+    calibration: dict[str, Any] | None = None
+    bias_checks: dict[str, Any] | None = None
+    honesty_level: str | None = None
+    honesty_note: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+    provenance: ProvenanceView | None = None

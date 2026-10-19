@@ -69,6 +69,7 @@ UNKNOWN_IDS = {
     "feature_id": "feat_0000000000000000",
     "inference_id": "inf_0000000000000000",
     "job_id": "job_0000000000000000",
+    "model_id": "unknown_model_0",
     "patch_id": "0",
     "patch_index": "0",
     "level": "0",
