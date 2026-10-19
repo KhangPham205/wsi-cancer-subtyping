@@ -790,6 +790,11 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
 
     09-08 (T-09-23): the subprocess also lists a synthetic dual-path contract with its validated card and reads a
     seeded 1.1.0-shaped result, so the new model/result fields cannot pull torch or timm in.
+
+    10-01 (D-18, D-58): every data directory including the encoder weights is in tmp (``allow_synthetic_models``
+    on, no real weights needed). The subprocess seeds one synthetic inference with ``write_synthetic_inference``
+    and GETs every Phase 10 read route, each expecting 200, before checking the heavy modules. Phase 14 (14-03)
+    extends this same test and keeps these GETs.
     """
     import json
 
@@ -803,10 +808,32 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
         from fastapi.testclient import TestClient
         from app.core.config import Settings
         from app.main import create_app
+        from wsi_ai.inference.synthetic_fixture import write_synthetic_inference
+        fixture = write_synthetic_inference(
+            slide_path=Path(r"{wsi_path}"), data_dir=Path(r"{data_dir}"),
+            processed_dir=Path(r"{tmp_path / 'p'}"), models_dir=Path(r"{tmp_path / 'm'}"))
         s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
-                     encoder_weights_dir=r"{REAL_WEIGHTS}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False)
+                     encoder_weights_dir=r"{tmp_path / 'e'}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False,
+                     allow_synthetic_models=True)
         with TestClient(create_app(s)) as c:
             sid = c.get("/api/slides").json()[0]["slide_id"]
+            assert sid == fixture.slide_id
+            # Every Phase 10 read route answers 200 on the seeded synthetic inference (D-11, D-46, D-57).
+            inf = fixture.inference_id
+            for url in [
+                f"/api/inference/{{inf}}/attention/summary",
+                f"/api/inference/{{inf}}/heatmap.png",
+                f"/api/inference/{{inf}}/attention/cells",
+                f"/api/inference/{{inf}}/overview.jpg?variant=original",
+                f"/api/inference/{{inf}}/overview.jpg?variant=heatmap",
+                f"/api/inference/{{inf}}/patches/0/image",
+                f"/api/inference/{{inf}}/screening?lang=en",
+                f"/api/models/{{fixture.model_id}}/card",
+                "/api/assistant/safety-texts?lang=vi",
+                "/api/about/data",
+            ]:
+                got = c.get(url)
+                assert got.status_code == 200, (url, got.status_code, got.text[:200])
             for url in ["/api/encoders", "/api/models", f"/api/slides/{{sid}}/analysis-status"]:
                 assert c.get(url).status_code == 200, url
             # A synthetic dual-path contract and its card are listed (no torch/timm needed to read them).
@@ -838,6 +865,7 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
         assert "safetensors.torch" not in sys.modules, "safetensors.torch was imported by the API process"
         assert "qdrant_client" not in sys.modules, "qdrant_client was imported by the API process"
         assert "weasyprint" not in sys.modules, "weasyprint was imported by the API process"
+        assert "transformers" not in sys.modules, "transformers was imported by the API process"
         print("OK")
     """)
     proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,

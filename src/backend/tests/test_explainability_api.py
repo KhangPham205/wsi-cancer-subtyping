@@ -30,6 +30,7 @@ from wsi_ai.imaging.patch_manifest import load_patch_manifest
 from wsi_ai.inference.results import INFERENCE_RESULT, inference_dir
 from wsi_ai.inference.synthetic_fixture import SyntheticInferenceFixture, write_synthetic_inference
 from wsi_ai.models.model_registry import MODEL_UNAVAILABLE_MESSAGE
+from wsi_ai.privacy import scan_public_payload
 from wsi_ai.visualization.heatmap import (
     WATERMARK_OFFSET,
     cell_indices,
@@ -47,6 +48,7 @@ from wsi_ai.visualization.heatmap import (
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.conftest import make_pyramidal_tiff
 
 
 @contextmanager
@@ -118,9 +120,7 @@ def test_summary_grid_topk_bottomk(settings: Settings, wsi_path: Path) -> None:
     assert body["legend"]["contribution"]["norm"] == "symmetric_linear"
     assert body["legend"]["contribution"]["cmap"] == "puor"
 
-    text = json.dumps(body)
-    for forbidden in (str(settings.resolved_processed_dir), str(settings.resolved_data_dir), str(wsi_path), ".h5"):
-        assert forbidden not in text
+    assert scan_public_payload(body) == []  # R-28: no path, barcode, GDC UUID or URL outside an allowed field
 
 
 # --------------------------------------------------------------------------- heatmap.png
@@ -694,3 +694,78 @@ def test_image_params_422(settings: Settings, wsi_path: Path) -> None:
         assert response.status_code == 422, url
         assert isinstance(response.json()["detail"], list), url
     assert [r.status_code for r in edge] == [200, 200]
+
+
+# --------------------------------------------------------------------------- cross-route privacy scan (D-58, R-28)
+def test_public_payloads_pass_privacy_scan(settings: Settings, wsi_path: Path) -> None:
+    """Every Phase 10 JSON body and error body scans clean with ``wsi_ai.privacy.scan_public_payload``.
+
+    One isolated root holds a healthy inference, one without ``attention.h5``, one whose slide changed after the
+    inference, and one each for a missing and an invalid model card. ``url_fields`` is passed only for the
+    acknowledgement and the GDC citation of the About-data body.
+    """
+    effective = settings.model_copy(update={"allow_synthetic_models": True})
+    data_dir = effective.resolved_data_dir
+
+    def seed(path: Path, **kwargs: Any) -> SyntheticInferenceFixture:
+        return write_synthetic_inference(
+            slide_path=path,
+            data_dir=data_dir,
+            processed_dir=effective.resolved_processed_dir,
+            models_dir=effective.resolved_models_dir,
+            **kwargs,
+        )
+
+    def extra_slide(name: str) -> Path:
+        return make_pyramidal_tiff(data_dir / f"{name}.tif", base=1024, num_levels=2)
+
+    healthy = seed(wsi_path)
+    noattn = seed(extra_slide("noattn"), write_attention=False)
+    stale_path = extra_slide("stale")
+    stale = seed(stale_path)
+    os.utime(stale_path, ns=(1, 1))
+    nocard = seed(extra_slide("nocard"), model_id="synthetic_fixture_nocard", card="missing")
+    badcard = seed(extra_slide("badcard"), model_id="synthetic_fixture_badcard", card="invalid")
+    hid = healthy.inference_id
+
+    json_urls = [
+        f"/api/inference/{hid}/attention/summary",
+        f"/api/inference/{hid}/attention/summary?k=32&bottom=16",
+        f"/api/inference/{hid}/attention/cells",
+        f"/api/inference/{hid}/attention/cells?layer=contribution:LUSC",
+        f"/api/inference/{hid}/screening?lang=en",
+        f"/api/inference/{hid}/screening?lang=vi",
+        f"/api/models/{healthy.model_id}/card",
+        "/api/assistant/safety-texts?lang=en",
+        "/api/assistant/safety-texts?lang=vi",
+    ]
+    error_urls = {
+        "inference_not_found": (404, "/api/inference/inf_" + "0" * 16 + "/attention/summary"),
+        "stale_inference": (409, f"/api/inference/{stale.inference_id}/screening?lang=en"),
+        "heatmap_unavailable": (409, f"/api/inference/{noattn.inference_id}/attention/summary"),
+        "invalid_heatmap_params": (422, f"/api/inference/{hid}/attention/cells?layer=contribution:XYZ"),
+        "model_card_not_found": (404, f"/api/models/{nocard.model_id}/card"),
+        "model_card_invalid": (409, f"/api/models/{badcard.model_id}/card"),
+    }
+
+    with TestClient(create_app(effective)) as client:
+        for url in json_urls:
+            response = client.get(url)
+            assert response.status_code == 200, (url, response.text)
+            assert scan_public_payload(response.json()) == [], url
+
+        about = client.get("/api/about/data")
+        assert about.status_code == 200
+        assert scan_public_payload(about.json(), url_fields=("acknowledgement", "gdc_citation")) == []
+
+        for code, (status, url) in error_urls.items():
+            response = client.get(url)
+            assert response.status_code == status, (code, response.text)
+            body = response.json()
+            assert body["error"]["code"] == code, body
+            assert scan_public_payload(body) == [], code
+
+        # FastAPI's own 422 body (a list of validation errors) is public too.
+        validation = client.get(f"/api/inference/{hid}/attention/summary?k=0")
+        assert validation.status_code == 422
+        assert scan_public_payload(validation.json()) == []
