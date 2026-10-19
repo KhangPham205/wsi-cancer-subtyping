@@ -1,8 +1,14 @@
-"""Published RAG index writer and public verifier (KB-05, D-36, D-39).
+"""Published RAG index writer, activator and public verifier (KB-05, D-36, D-39, D-40).
 
 :func:`write_index_files` writes the four content files into a staging
 directory; the builder adds ``corpus_report.json`` and the manifest.  Publication
 is a single rename owned by :mod:`wsi_ai.knowledge.index_build` — never here.
+
+:func:`activate_index` points ``active.json`` at one verified, policy-clean
+index (tmp + ``os.replace`` under ``.lock-active``); fixture-bearing indexes
+are refused in the production indexes dir and ``evalfixture_`` sources
+everywhere (T-11-76), and unverified or audit-failing indexes never activate
+(T-11-77).
 
 :func:`verify_index` is the public collecting verifier: checks 1-2
 (publication state), then the same :data:`SHARED_CHECKS
@@ -17,6 +23,8 @@ re-exported here; ``verify_staged_index`` is deliberately absent (R-46).
 
 from __future__ import annotations
 
+import json
+import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -25,33 +33,52 @@ from types import MappingProxyType
 from typing import Any
 
 import numpy as np
+from pydantic import ValidationError
 
 from wsi_ai.knowledge import _index_checks as _checks
+from wsi_ai.knowledge._fsio import atomic_write_bytes
 from wsi_ai.knowledge._index_checks import SHARED_CHECKS, CheckFailure, VerifyReport
 from wsi_ai.knowledge.audits import AuditInputs, run_audits
 from wsi_ai.knowledge.canonical import canonical_json_line, sha256_hex
-from wsi_ai.knowledge.errors import EmbedderUnavailableError, IndexIncompatibleError, IndexUnavailableError
+from wsi_ai.knowledge.errors import (
+    ActivationError,
+    EmbedderUnavailableError,
+    IndexIncompatibleError,
+    IndexUnavailableError,
+)
 from wsi_ai.knowledge.ids import INDEX_ID_PATTERN
 from wsi_ai.knowledge.index_files import (
+    ACTIVE_FILE,
+    ACTIVE_SCHEMA,
     CHUNKS_FILE,
     KG_FILE,
     SOURCES_FILE,
     VECTORS_FILE,
+    ActivePointer,
     IndexManifest,
     SourcesSnapshot,
+    iter_chunk_rows,
     load_vectors as _load_vectors,
     read_active_index,
     read_index_manifest,
 )
 from wsi_ai.knowledge.kg import CompiledKG
 from wsi_ai.knowledge.payload import ChunkPayload
-from wsi_ai.knowledge.registry import Registry, load_registry, synthetic_corpus_allowed
+from wsi_ai.knowledge.registry import (
+    Registry,
+    is_fixture_source,
+    load_registry,
+    synthetic_corpus_allowed,
+)
+from wsi_ai.runtime import paths as paths_mod
+from wsi_ai.runtime.filelock import FileLock
 
 __all__ = [
     "INDEX_ID_PATTERN",
     "SHARED_CHECKS",
     "OpenedRagIndex",
     "VerifyReport",
+    "activate_index",
     "open_verified_index",
     "read_active_index",
     "verify_index",
@@ -383,3 +410,121 @@ def verify_index(
         audits=results,
         registry_drift=tuple(drift),
     )
+
+
+#: The casefolded source prefix refused by activation in every directory (D-40, R-32).
+_EVALFIXTURE_PREFIX = "evalfixture_"
+
+
+def _is_production_indexes_dir(
+    indexes_dir: Path, environ: Mapping[str, str] | None
+) -> bool:
+    """Whether *indexes_dir* is the production default ``paths.rag_indexes_dir()`` (D-40)."""
+    return os.path.normpath(str(indexes_dir)) == os.path.normpath(
+        str(paths_mod.rag_indexes_dir(environ))
+    )
+
+
+def activate_index(
+    indexes_dir: Path | str,
+    index_id: str,
+    *,
+    knowledge_dir: Path | str,
+    note: str | None = None,
+    by: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Point ``active.json`` at one verified, policy-clean index (D-40).
+
+    The index must pass :func:`verify_index` and every stored manifest audit,
+    else ``ActivationError("verify_failed")`` (T-11-77).  A synthetic manifest
+    or any fixture source gives ``ActivationError("index_contains_fixture")``
+    (T-11-76) unless ``synthetic_corpus_allowed(environ)`` holds **and**
+    *indexes_dir* differs from the production default
+    ``paths.rag_indexes_dir()``; an ``evalfixture_`` source is refused
+    everywhere, with or without the switch.  The pointer
+    ``{schema_version "rag-active/1.0", index_id, activated_at, activated_by,
+    note, previous_index_id}`` is written atomically (tmp + ``os.replace``)
+    under ``FileLock(indexes_dir/.lock-active)``.  Returns the pointer mapping.
+    """
+    from wsi_ai.knowledge.audits import AuditResults, failed_audits
+
+    root = Path(indexes_dir)
+    directory = root / index_id
+    try:
+        manifest = read_index_manifest(root, index_id)
+    except IndexUnavailableError as exc:
+        raise ActivationError(
+            f"index {index_id} cannot be activated",
+            reason="verify_failed",
+            detail=exc.detail or exc.reason,
+        ) from exc
+    try:
+        rows = list(iter_chunk_rows(directory))
+    except IndexUnavailableError as exc:
+        raise ActivationError(
+            f"index {index_id} cannot be activated",
+            reason="verify_failed",
+            detail=exc.detail or exc.reason,
+        ) from exc
+    if any(
+        source_id.casefold().startswith(_EVALFIXTURE_PREFIX)
+        for source_id in list(manifest.sources)
+        + [row.source_id for row in rows]
+    ):
+        raise ActivationError(
+            f"index {index_id} contains an evalfixture source",
+            reason="index_contains_fixture",
+            detail="evalfixture_source",
+        )
+    report = verify_index(directory, knowledge_dir=knowledge_dir, environ=environ)
+    if not report.ok:
+        first = report.errors[0] if report.errors else None
+        raise ActivationError(
+            f"index {index_id} failed verification",
+            reason="verify_failed",
+            detail=first.detail if first is not None else "verification_failed",
+        )
+    try:
+        stored = AuditResults.model_validate(manifest.audits)
+    except ValidationError:
+        stored = None
+    if stored is None or not stored.passed or failed_audits(stored):
+        raise ActivationError(
+            f"index {index_id} has a failing stored audit",
+            reason="verify_failed",
+            detail="audit_failed",
+        )
+    fixture = (
+        bool(manifest.synthetic)
+        or any(is_fixture_source(source_id) for source_id in manifest.sources)
+        or any(is_fixture_source(row.source_id, row.flags) for row in rows)
+    )
+    if fixture and not (
+        synthetic_corpus_allowed(environ)
+        and not _is_production_indexes_dir(root, environ)
+    ):
+        raise ActivationError(
+            f"index {index_id} contains synthetic or fixture sources",
+            reason="index_contains_fixture",
+            detail="synthetic_manifest" if manifest.synthetic else "fixture_source",
+        )
+    try:
+        previous = read_active_index(root)
+    except IndexUnavailableError:
+        previous = None
+    pointer = {
+        "schema_version": ACTIVE_SCHEMA,
+        "index_id": index_id,
+        "activated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "activated_by": by,
+        "note": note,
+        "previous_index_id": previous,
+    }
+    ActivePointer.model_validate(pointer)
+    with FileLock(root / ".lock-active"):
+        atomic_write_bytes(
+            root / ACTIVE_FILE,
+            (json.dumps(pointer, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+        )
+    return pointer

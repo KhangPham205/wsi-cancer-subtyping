@@ -448,18 +448,17 @@ def build_synthetic_index(
     (which refuses production roots), then built with
     ``environ={**os.environ, "WSI_ALLOW_SYNTHETIC_CORPUS": "1"}`` into
     *out_root* dirs.  A production *indexes_dir* is refused, the manifest is
-    marked synthetic, and nothing is ever activated here: ``activate=True`` is
-    wired in 11-26 and raises until then.
+    marked synthetic, and with ``activate=True`` the built index is activated
+    inside its own tmp indexes dir through :func:`activate_index
+    <wsi_ai.knowledge.index_store.activate_index>` with the synthetic switch
+    (11-26; the dir differs from the production default, so the fixture
+    refusal does not fire).
     """
     # Lazy: index_build pulls numpy/httpx; this module stays stdlib-light.
     from wsi_ai.knowledge.errors import ConfigError as _ConfigError
     from wsi_ai.knowledge.index_build import BuildRequest, build_index
     from wsi_ai.knowledge.settings import KnowledgeSettings
 
-    if activate:
-        raise _ConfigError(
-            "synthetic index activation is wired in 11-26.", reason="invalid_value"
-        )
     prepared = prepare_synthetic_knowledge(out_root, corpus_dir=corpus_dir)
     root = Path(prepared.knowledge_dir).parent
     indexes_dir = root / "indexes"
@@ -468,7 +467,7 @@ def build_synthetic_index(
         raise _ConfigError(
             "synthetic indexes must not target the production indexes dir",
             reason="unsafe_path",
-        )
+        ) from None
     synthetic_environ = {**os.environ, "WSI_ALLOW_SYNTHETIC_CORPUS": "1"}
     settings = KnowledgeSettings.from_env(synthetic_environ)
     settings = replace(
@@ -490,6 +489,16 @@ def build_synthetic_index(
             environ=synthetic_environ,
         )
     )
+    if activate:
+        # Lazy: index_store pulls numpy; kept out of the module top level.
+        from wsi_ai.knowledge.index_store import activate_index
+
+        activate_index(
+            indexes_dir,
+            build.index_id,
+            knowledge_dir=prepared.knowledge_dir,
+            environ=synthetic_environ,
+        )
     return SyntheticIndex(
         index_id=build.index_id,
         indexes_dir=indexes_dir,
