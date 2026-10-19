@@ -276,22 +276,33 @@ class Fetcher:
         url: str,
         *,
         params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
         backoff: tuple[float, ...] = HTTP_BACKOFF_S,
         tries: int | None = None,
+        accept_304: bool = False,
     ) -> _Fetched:
         """One logical GET: paced, retried on 429/5xx/timeout, streamed under the cap.
 
         ``TimeoutException`` becomes ``FetchError("timeout")``, any other transport
         failure ``FetchError("unreachable")``, a final non-2xx
         ``FetchError("http_status")``.  Only ``429`` and ``5xx`` are retried.
+        With *accept_304* (the ``check`` conditional GET) a ``304`` answer is
+        returned with an empty body instead of failing with ``http_status``.
         """
         attempts = len(backoff) + 1 if tries is None else tries
         for attempt in range(attempts):
             self._pace(channel)
             try:
-                with self._client.stream("GET", url, params=params) as response:
+                with self._client.stream("GET", url, params=params, headers=headers) as response:
                     if response.status_code == 429 or response.status_code >= 500:
                         pending: str | None = f"HTTP {response.status_code}"
+                    elif accept_304 and response.status_code == 304:
+                        return _Fetched(
+                            response.status_code,
+                            response.headers,
+                            str(response.url),
+                            b"",
+                        )
                     elif not response.is_success:
                         raise FetchError("request failed", reason="http_status")
                     else:
@@ -633,6 +644,112 @@ def fetch_all_auto(
         else:
             outcomes.append(FetchOutcome(entry.source_id, True, staged, None, None))
     return outcomes
+
+
+# ------------------------------------------------------------------ check (D-20)
+
+#: Every state ``sources check`` may report for one source (never anything else).
+CHECK_STATES = ("unchanged", "changed", "retracted", "correction_notice", "overdue", "unreachable")
+
+
+class CheckResult(NamedTuple):
+    """One row of :func:`check_source`: the state, a machine detail and a staging.
+
+    *staged* is set only when ``write_staging`` staged fresh bytes for a changed
+    ``http``/``efetch``/``api`` source; ``check`` never writes ``raw/``, the lock
+    or the registry (T-11-49).
+    """
+
+    source_id: str
+    state: str
+    detail: str
+    staged: StagedFetch | None
+
+
+def _check_http(
+    fetcher: Fetcher, entry: SourceEntry, pin: Pin, *, write_staging: bool
+) -> CheckResult:
+    """The ``http`` branch: conditional GET, then a sha compare (RESEARCH Pitfall 5).
+
+    ``If-None-Match``/``If-Modified-Since`` come from the pin; ``304`` is
+    ``unchanged`` without reading a body.  A ``200`` whose sha equals the pin is
+    ``unchanged``; any other accepted body is ``changed`` (different raw bytes,
+    not necessarily different content — ``diff`` decides re-review).
+    """
+    if entry.url is None:
+        raise ConfigError("entry has no url", reason="invalid_value")
+    conditional: dict[str, str] = {}
+    if pin.etag:
+        conditional["If-None-Match"] = pin.etag
+    if pin.http_last_modified:
+        conditional["If-Modified-Since"] = pin.http_last_modified
+    fetched = fetcher._get("http", entry.url, headers=conditional or None, accept_304=True)
+    fetcher._check_final_host(entry, fetched.url)
+    if fetched.status == 304:
+        return CheckResult(entry.source_id, "unchanged", "not_modified", None)
+    content_type = fetched.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "text/html":
+        raise FetchError("unexpected content type", reason="content_type")
+    fetcher.check_expected_content(entry, fetched.body)
+    if sha256_hex(fetched.body) == pin.sha256:
+        return CheckResult(entry.source_id, "unchanged", "same_sha", None)
+    staged: StagedFetch | None = None
+    if write_staging:
+        staged = fetcher.stage(
+            entry,
+            "http",
+            fetched.body,
+            url=entry.url,
+            final_url=fetched.url,
+            status=fetched.status,
+            headers=fetched.headers,
+        )
+    return CheckResult(entry.source_id, "changed", "sha_changed", staged)
+
+
+#: Fetch failures that mean "upstream could not be reached" (a reported state);
+#: any other :class:`FetchError` is a loud failure of the check itself.
+_UNREACHABLE_REASONS = frozenset({"http_status", "timeout", "unreachable"})
+
+
+def check_source(
+    fetcher: Fetcher,
+    registry: Registry,
+    source_id: str,
+    *,
+    write_staging: bool = False,
+    now: datetime | Callable[[], datetime] | None = None,
+) -> CheckResult:
+    """Report whether the pinned *source_id* changed upstream (D-20, never automatic).
+
+    The pinned ``raw/`` file, the lock and the registry are only read, never
+    written; with *write_staging* a changed ``http``/``efetch``/``api`` source is
+    staged exactly like :meth:`Fetcher.stage` from a ``fetch``.  Transport
+    failures (``http_status``/``timeout``/``unreachable``) become the
+    ``unreachable`` state so ``check --all`` still checks the other sources;
+    any other failure propagates.  *now* (a datetime, a callable or ``None``
+    for UTC now) drives only the manual/repo overdue comparison.
+    """
+    entry = registry.get(source_id)
+    if entry is None:
+        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{source_id}")])
+    if entry.status == "excluded":
+        raise ConfigError("entry is excluded", reason="invalid_value")
+    pin = registry.pin(source_id)
+    if pin is None:
+        raise RegistryError([RegistryIssue("lock_invalid", source_id, f"/pins/{source_id}")])
+    try:
+        if entry.acquisition == "http":
+            return _check_http(fetcher, entry, pin, write_staging=write_staging)
+        raise ConfigError(
+            "check is not supported for this acquisition",
+            reason="invalid_value",
+            detail=f"unsupported_acquisition:{entry.acquisition}",
+        )
+    except FetchError as exc:
+        if exc.reason in _UNREACHABLE_REASONS:
+            return CheckResult(source_id, "unreachable", exc.reason or "unreachable", None)
+        raise
 
 
 # ------------------------------------------------------------------ pin + verify

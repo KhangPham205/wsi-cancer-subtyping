@@ -57,7 +57,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The ``sources`` parser: ``validate``, ``list``, ``fetch``, ``pin`` and ``verify``."""
+    """The ``sources`` parser: ``validate``, ``list``, ``fetch``, ``pin``, ``check`` and ``verify``."""
     parser = _Parser(
         prog="python -m wsi_ai.knowledge.sources",
         description=__doc__,
@@ -197,6 +197,37 @@ def build_parser() -> argparse.ArgumentParser:
         "--source-id",
         default=None,
         help="only verify this source_id",
+    )
+
+    check = sub.add_parser(
+        "check",
+        help="report upstream changes/retractions without touching pins (network)",
+    )
+    check.add_argument(
+        "--knowledge-dir",
+        default=None,
+        help="knowledge directory; relative resolves against the repo root, never the CWD (D-05)",
+    )
+    check.add_argument(
+        "--allow-fixtures",
+        action="store_true",
+        help="allow fixture sources in the tree (R-32)",
+    )
+    check_scope = check.add_mutually_exclusive_group(required=False)
+    check_scope.add_argument(
+        "--source-id",
+        default=None,
+        help="check one source_id",
+    )
+    check_scope.add_argument(
+        "--all",
+        action="store_true",
+        help="check every pinned, non-excluded source (default when --source-id is absent)",
+    )
+    check.add_argument(
+        "--write-staging",
+        action="store_true",
+        help="stage fresh bytes for a changed http/efetch/api source (raw/, lock and registry stay untouched)",
     )
     return parser
 
@@ -658,6 +689,70 @@ def _cmd_fetch(
     return extra
 
 
+#: What "changed" means (RESEARCH Pitfall 5): documented in every check summary so
+#: a curator never reads a re-review order into raw-byte churn.
+CHANGED_NOTE = (
+    "changed means different raw bytes upstream, not necessarily different content "
+    "(e.g. cancer.gov Last-Modified churn); run `sources diff` to decide whether a "
+    "re-review is needed."
+)
+
+
+def _cmd_check(
+    args: argparse.Namespace, *, _transport: httpx.BaseTransport | None = None
+) -> dict[str, Any]:
+    """Report upstream states without modifying raw/, the lock or the registry (D-20).
+
+    ``--source-id X`` checks one source; ``--all`` (or neither flag) checks every
+    pinned, non-excluded source in ``source_id`` order.  Unpinned sources are
+    listed under ``skipped_unpinned``, never checked.  With ``--write-staging`` a
+    changed ``http``/``efetch``/``api`` source is staged like ``fetch``.
+    """
+    settings = KnowledgeSettings.from_env()
+    if args.knowledge_dir is not None:
+        knowledge_dir = resolve_dir_flag(args.knowledge_dir)
+    else:
+        knowledge_dir = settings.knowledge_dir
+    allow_fixtures = bool(args.allow_fixtures)
+    loaded = registry.load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    if args.source_id is not None:
+        wanted = [args.source_id]
+    else:
+        wanted = sorted(
+            entry.source_id for entry in loaded.entries if entry.status != "excluded"
+        )
+    skipped = sorted(sid for sid in wanted if loaded.pin(sid) is None)
+    ids = [sid for sid in wanted if loaded.pin(sid) is not None]
+    if args.source_id is not None and not ids:
+        raise RegistryError([RegistryIssue("lock_invalid", None, f"/pins/{args.source_id}")])
+    fetcher = fetch_mod.Fetcher(settings, transport=_transport)
+    try:
+        results: dict[str, str] = {}
+        details: dict[str, str] = {}
+        staged: dict[str, str] = {}
+        for sid in ids:
+            outcome = fetch_mod.check_source(
+                fetcher, loaded, sid, write_staging=bool(args.write_staging)
+            )
+            results[sid] = outcome.state
+            details[sid] = outcome.detail
+            if outcome.staged is not None:
+                staged[sid] = outcome.staged.ts
+    finally:
+        fetcher.close()
+    return {
+        "paths": {
+            "knowledge_dir": knowledge_dir,
+            "knowledge_data_dir": settings.knowledge_data_dir,
+        },
+        "results": results,
+        "details": details,
+        "staged": staged,
+        "skipped_unpinned": skipped,
+        "note": CHANGED_NOTE,
+    }
+
+
 _COMMANDS = {"validate": _cmd_validate, "list": _cmd_list, "pin": _cmd_pin, "verify": _cmd_verify}
 
 
@@ -674,6 +769,8 @@ def main(
     command = f"sources {args.command}"
     if args.command == "fetch":
         return errors.run_cli(command, lambda: _cmd_fetch(args, _transport=_transport))
+    if args.command == "check":
+        return errors.run_cli(command, lambda: _cmd_check(args, _transport=_transport))
     return errors.run_cli(command, lambda: _COMMANDS[args.command](args))
 
 
