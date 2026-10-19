@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import wsi_ai.visualization.heatmap as hm
 from wsi_ai.visualization import (
     HEATMAP_RENDERER_VERSION,
     PUOR_RGB,
@@ -158,6 +159,179 @@ def test_heatmap_error_rejects_unknown_reason() -> None:
 
 def test_renderer_version_pinned() -> None:
     assert HEATMAP_RENDERER_VERSION == "heatmap-1.0.0"
+
+
+def _attention(n: int = 6, c: int = 2, names=("LUAD", "LUSC"), with_contribution: bool = True):
+    rng = np.random.default_rng(0)
+    attention = np.full(n, 1.0 / n, dtype=np.float32)
+    contribution = rng.normal(size=(n, c)).astype(np.float32) if with_contribution else None
+    return hm.AttentionData(
+        attention=attention,
+        x_level0=np.arange(n, dtype=np.int64) * 256,
+        y_level0=np.zeros(n, dtype=np.int64),
+        width_level0=np.full(n, 256, dtype=np.int64),
+        height_level0=np.full(n, 256, dtype=np.int64),
+        class_contribution=contribution,
+        class_names=list(names) if with_contribution else None,
+    )
+
+
+def test_rank_norm_ties_and_single() -> None:
+    np.testing.assert_allclose(normalize([1, 2, 2, 3], "rank"), [0.0, 0.5, 0.5, 1.0])
+    np.testing.assert_allclose(normalize([7.0], "rank"), [1.0])
+    assert normalize([1, 2, 3], "rank").dtype == np.float32
+
+
+def test_linear_norm_constant() -> None:
+    np.testing.assert_allclose(normalize([4.0, 4.0, 4.0], "linear"), [1.0, 1.0, 1.0])
+    np.testing.assert_allclose(normalize([0, 5, 10], "linear"), [0.0, 0.5, 1.0])
+    with pytest.raises(ValueError):
+        normalize([1, 2], "zscore")  # type: ignore[arg-type]
+
+
+def test_descending_rank_tiebreak() -> None:
+    np.testing.assert_array_equal(descending_rank([0.2, 0.5, 0.5, 0.1]), [3, 1, 2, 4])
+    assert descending_rank([0.2, 0.5]).dtype == np.int64
+
+
+def test_concentration_uniform_and_peaked() -> None:
+    stats = hm.concentration(np.full(100, 0.01))
+    assert stats["n"] == 100
+    assert stats["effective_patches"] == pytest.approx(100.0)
+    assert stats["effective_fraction"] == pytest.approx(1.0)
+    assert stats["top10_mass"] == pytest.approx(0.10)
+    assert stats["uniform_attention"] == pytest.approx(0.01)
+    assert stats["near_uniform"] is True
+
+    peaked = np.full(100, 0.1 / 99)
+    peaked[7] = 0.9
+    stats = hm.concentration(peaked)
+    assert stats["near_uniform"] is False
+    assert stats["max_attention"] == pytest.approx(0.9)
+    assert stats["effective_patches"] < 2.0
+
+
+def test_top_pct_mask() -> None:
+    def kept(n: int, pct: float) -> int:
+        return int(top_pct_mask(descending_rank(np.arange(n, dtype=float)), pct).sum())
+
+    assert kept(10, 10) == 1
+    assert kept(11, 10) == 2
+    assert kept(10, 100) == 10
+    assert kept(5, 50) == 3
+    with pytest.raises(ValueError):
+        top_pct_mask(descending_rank([1.0, 2.0]), 0)
+
+
+def test_top_bottom_k_deterministic() -> None:
+    values = np.array([0.5, 0.9, 0.9, 0.1, 0.1, 0.3])
+    np.testing.assert_array_equal(hm.top_k(values, 3), [1, 2, 0])
+    np.testing.assert_array_equal(hm.bottom_k(values, 3), [3, 4, 5])
+    assert len(hm.top_k(values, 100)) == 6 and len(hm.bottom_k(values, 100)) == 6
+    np.testing.assert_array_equal(hm.top_k(values, 4), hm.top_k(values, 4))
+    assert hm.top_k(values, 2).dtype == np.int64
+
+
+def test_contribution_margin_binary_and_multiclass() -> None:
+    att = _attention(n=5, c=2)
+    values, kind = hm.layer_values(att, "contribution:LUSC")
+    assert kind == "contribution"
+    np.testing.assert_allclose(values, att.class_contribution[:, 1] - att.class_contribution[:, 0], atol=1e-6)
+    assert values.dtype == np.float32
+
+    att3 = _attention(n=5, c=3, names=("A", "B", "C"))
+    values, kind = hm.layer_values(att3, "contribution:A")
+    c = att3.class_contribution
+    np.testing.assert_allclose(values, c[:, 0] - (c[:, 1] + c[:, 2]) / 2.0, atol=1e-6)
+    assert kind == "contribution"
+
+    values, kind = hm.layer_values(att, "attention")
+    assert kind == "attention"
+    np.testing.assert_allclose(values, att.attention)
+
+
+def test_unknown_contribution_class_raises() -> None:
+    att = _attention()
+    with pytest.raises(ValueError):
+        hm.layer_values(att, "contribution:XYZ")
+    with pytest.raises(ValueError):
+        hm.layer_values(att, "saliency")
+    bare = _attention(with_contribution=False)
+    with pytest.raises(HeatmapError) as info:
+        hm.layer_values(bare, "contribution:LUAD")
+    assert info.value.reason == "no_class_contribution"
+
+
+def test_contribution_values01_symmetric_linear() -> None:
+    out = hm.contribution_values01(np.array([-2.0, 0.0, 1.0, 2.0]))
+    np.testing.assert_allclose(out, [0.0, 0.5, 0.75, 1.0])
+    np.testing.assert_allclose(hm.contribution_values01(np.zeros(4)), [0.5] * 4)
+    assert out.dtype == np.float32
+
+
+def test_legend_nine_stops() -> None:
+    info = hm.legend("viridis")
+    assert info["cmap"] == "viridis"
+    stops = info["stops"]
+    assert len(stops) == 9
+    for stop in stops:
+        assert len(stop) == 7 and stop[0] == "#" and stop == stop.lower()
+    first = np.array([int(stops[0][i : i + 2], 16) for i in (1, 3, 5)])
+    assert np.abs(first - np.array([68, 1, 84])).max() <= 2
+    for i, stop in enumerate(stops):
+        idx = round(i * 255 / 8)
+        assert stop == "#%02x%02x%02x" % tuple(int(v) for v in VIRIDIS_RGB[idx])
+    assert hm.legend("puor")["stops"][0] == "#7f3b08"
+    with pytest.raises(ValueError):
+        hm.legend("jet")  # type: ignore[arg-type]
+
+
+def test_puor_direction() -> None:
+    assert np.abs(PUOR_RGB[0].astype(int) - np.array([127, 59, 8])).max() <= 1
+    assert np.abs(PUOR_RGB[255].astype(int) - np.array([45, 0, 75])).max() <= 1
+    assert np.abs(PUOR_RGB[128].astype(int) - np.array([247, 247, 247])).max() <= 3
+
+
+def test_grid_overlap_stride_cell() -> None:
+    manifest = _manifest([0, 23, 46, 69], [0, 0, 0, 0], stride={"x": 23, "y": 23}, footprint=(32, 32))
+    grid = grid_from_manifest(manifest)
+    assert grid.cell_w == 23 and grid.footprint_w == 32
+    assert grid.overlap is True
+
+
+def test_grid_roi_origin() -> None:
+    manifest = _manifest(
+        [4056, 4056 + 507, 4056, 4056 + 507],
+        [1014, 1014, 1014 + 507, 1014 + 507],
+        stride={"x": 507, "y": 507},
+        footprint=(507, 507),
+        dims=(100000, 80000),
+    )
+    grid = grid_from_manifest(manifest)
+    assert (grid.origin_x, grid.origin_y) == (4056, 1014)
+    assert (grid.cols, grid.rows) == (2, 2)
+    cells = cell_indices(grid, manifest.x_level0, manifest.y_level0)
+    np.testing.assert_array_equal(cells, [0, 1, 2, 3])
+
+
+def test_grid_misaligned_raises() -> None:
+    manifest = _manifest([0, 256, 300], [0, 0, 0], stride={"x": 256, "y": 256})
+    with pytest.raises(HeatmapError) as info:
+        grid_from_manifest(manifest)
+    assert info.value.reason == "grid_misaligned"
+
+
+def test_grid_duplicate_cells_raise() -> None:
+    manifest = _manifest([0, 256, 256], [0, 0, 0], stride={"x": 256, "y": 256})
+    with pytest.raises(HeatmapError) as info:
+        grid_from_manifest(manifest)
+    assert info.value.reason == "grid_misaligned"
+
+
+def test_grid_empty_manifest_is_mismatch() -> None:
+    with pytest.raises(HeatmapError) as info:
+        grid_from_manifest(_manifest([], [], stride={"x": 256, "y": 256}))
+    assert info.value.reason == "manifest_mismatch"
 
 
 def test_visualization_import_is_torch_free() -> None:
