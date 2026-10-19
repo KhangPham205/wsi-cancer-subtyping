@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-18-PLAN.md
-last_updated: "2026-10-19T12:45:44.301Z"
+stopped_at: Completed 10-19-PLAN.md
+last_updated: "2026-10-19T12:52:14.156Z"
 last_activity: 2026-10-19
 last_activity_desc: Phase 10 execution started
-state_head: 5c10980f7487d3573e25ce7c5c270555d3615aaf
+state_head: 5c4ddfb04bb6d34dcd36f291047782288ad4dc67
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 153
-  completed_plans: 136
+  completed_plans: 137
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 17 of 32
+Plan: 18 of 32
 Status: Ready to execute
 Last activity: 2026-10-19 — Phase 10 execution started
 
@@ -202,6 +202,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P16 | 9 min | 2 tasks | 3 files |
 | Phase 10 P17 | 8 min | 3 tasks | 6 files |
 | Phase 10 P18 | 7 min | 3 tasks | 10 files |
+| Phase 10 P19 | 3 min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -407,6 +408,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-17: TopPct is an int with an AfterValidator, not Literal ints (pydantic does not coerce the query string to a Literal int); contribution_top reuses PatchRankEntry with rank inside the class contribution layer — Keeps FastAPI's default 422 body and the frontend PatchRankEntry type unchanged
 - [Phase 10]: 10-18: screening-pending loading row sits between no_inference and screening_error (shows no output, keeps earlier rows visible) — A re-run (inference_running) or a stale slide must not be hidden behind a spinner
 - [Phase 10]: 10-18: useHeatmap highlights depend only on showOutlines (per plan); viewer must draw them with a non-null heatmap or an explicit focus — Highlights carry attention ranks without the heatmap being enabled
+- [Phase 10]: 10-19: onSelectionChange dedupes on a JSON content signature (status identity changes every poll); Tabs testIdPrefix prop; tabs.aria_label catalogue key
 
 ### Pending Todos
 
@@ -468,9 +470,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-18-PLAN.md
+**Stopped at:** Completed 10-19-PLAN.md
 
-Last session: 2026-10-19T12:45:44.142Z
+Last session: 2026-10-19T12:52:13.989Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
