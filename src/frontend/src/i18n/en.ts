@@ -9,6 +9,7 @@ export const en = {
   "tabs.processing": "Processing",
   "tabs.analysis": "AI Analysis",
   "tabs.screening": "Screening",
+  "tabs.aria_label": "Right panel sections",
   "lang.label": "Language",
   "lang.review_notice":
     "Vietnamese text is a draft and has not been reviewed by a medical translator (UNVERIFIED).",

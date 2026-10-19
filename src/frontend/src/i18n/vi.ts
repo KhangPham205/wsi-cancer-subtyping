@@ -9,6 +9,7 @@ export const vi = {
   "tabs.processing": "Xử lý",
   "tabs.analysis": "Phân tích AI",
   "tabs.screening": "Sàng lọc",
+  "tabs.aria_label": "Các mục của bảng bên phải",
   "lang.label": "Ngôn ngữ",
   "lang.review_notice":
     "Văn bản tiếng Việt là bản nháp và chưa được dịch giả y khoa rà soát (UNVERIFIED).",

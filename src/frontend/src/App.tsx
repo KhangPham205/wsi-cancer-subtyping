@@ -7,9 +7,12 @@ import { useSlideMetadata } from "./features/slide-metadata/useSlideMetadata";
 import { ProcessingPanel } from "./features/processing/ProcessingPanel";
 import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
+import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
+import { LanguageReviewNotice, LanguageToggle, useT } from "./i18n";
 import type { TissueMaskMetadata, PatchGridPreviewResponse, ROISpec } from "./services/api";
 
 export function App() {
+  const t = useT();
   const { slides, loading, error, refresh } = useSlides();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { metadata, loading: metaLoading, error: metaError } = useSlideMetadata(selectedId);
@@ -50,7 +53,9 @@ export function App() {
       <header className="app__header">
         <h1>WSI Viewer</h1>
         <span className="app__subtitle">Phase 3 · Tissue, Patches &amp; AI Analysis</span>
+        <LanguageToggle />
       </header>
+      <LanguageReviewNotice />
 
       <div className="app__body">
         <SlideBrowser
@@ -76,27 +81,46 @@ export function App() {
           />
         </main>
         <div className="app__right">
-          <ProcessingPanel
-            slideId={selectedId}
-            slideMetadata={slideMetaForProcessing}
-            roi={roi}
-            onROIClear={() => setRoi(null)}
-            interactionMode={interactionMode}
-            onInteractionModeChange={setInteractionMode}
-            maskMetadata={maskMetadata}
-            onMaskGenerated={setMaskMetadata}
-            showOverlay={showOverlay}
-            onShowOverlayChange={setShowOverlay}
-            overlayOpacity={overlayOpacity}
-            onOverlayOpacityChange={setOverlayOpacity}
-            patchGrid={patchGrid}
-            onPatchGridChange={setPatchGrid}
-            showPatchGrid={showPatchGrid}
-            onShowPatchGridChange={setShowPatchGrid}
-            onExtractionSaved={() => setAnalysisRefreshKey((k) => k + 1)}
+          <Tabs
+            storageKey={RIGHT_TAB_STORAGE_KEY}
+            defaultId="processing"
+            ariaLabel={t("tabs.aria_label")}
+            tabs={[
+              {
+                id: "processing",
+                label: t("tabs.processing"),
+                panel: (
+                  <>
+                    <ProcessingPanel
+                      slideId={selectedId}
+                      slideMetadata={slideMetaForProcessing}
+                      roi={roi}
+                      onROIClear={() => setRoi(null)}
+                      interactionMode={interactionMode}
+                      onInteractionModeChange={setInteractionMode}
+                      maskMetadata={maskMetadata}
+                      onMaskGenerated={setMaskMetadata}
+                      showOverlay={showOverlay}
+                      onShowOverlayChange={setShowOverlay}
+                      overlayOpacity={overlayOpacity}
+                      onOverlayOpacityChange={setOverlayOpacity}
+                      patchGrid={patchGrid}
+                      onPatchGridChange={setPatchGrid}
+                      showPatchGrid={showPatchGrid}
+                      onShowPatchGridChange={setShowPatchGrid}
+                      onExtractionSaved={() => setAnalysisRefreshKey((k) => k + 1)}
+                    />
+                    <MetadataPanel metadata={metadata} loading={metaLoading} error={metaError} />
+                  </>
+                ),
+              },
+              {
+                id: "analysis",
+                label: t("tabs.analysis"),
+                panel: <AnalysisPanel slideId={selectedId} refreshKey={analysisRefreshKey} />,
+              },
+            ]}
           />
-          <AnalysisPanel slideId={selectedId} refreshKey={analysisRefreshKey} />
-          <MetadataPanel metadata={metadata} loading={metaLoading} error={metaError} />
         </div>
       </div>
 
