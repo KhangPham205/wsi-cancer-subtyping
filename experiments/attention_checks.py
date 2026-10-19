@@ -64,8 +64,9 @@ from wsi_ai.models.checkpoint import (
     load_checkpoint,
     read_contract,
 )
-from wsi_ai.runtime.gpu_lease import GpuBusyError
-from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE, gpu_session
+from wsi_ai.privacy import scan_public_payload
+from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLeaseConfigError
+from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE, gpu_session, validate_lease_mode
 from wsi_ai.runtime.paths import (
     PathConfigError,
     PathLeakError,
@@ -288,9 +289,35 @@ def _compute(
 
 
 # --------------------------------------------------------------------------- run
-def _run(args: argparse.Namespace) -> int:
-    if args.split != "dev":
+def _refuse_non_dev_split(split: str) -> None:
+    """Argument validation only: no model, label, feature or result file has been opened when this runs."""
+    if str(split).strip().lower() == "test":
+        raise CliError(EXIT_TEST_ACCESS_REFUSED, "test_access_refused",
+                       "this CLI runs on the development split only; held-out data is never read here.")
+    if split != "dev":
         raise CliError(EXIT_CONFIG, "config", "--split accepts only 'dev'.")
+
+
+def _require_dev_slides(dataset: Any, slides: list[str]) -> None:
+    """Exit 4 unless every slide's patient is in train or val (blank, absent or test: refused, fail-closed)."""
+    by_slide = dataset.by_slide_id()
+    test_patients = {dataset.patient_group_id(s) for s in dataset.samples if s.split == "test"}
+    refused = 0
+    for slide_id in slides:
+        sample = by_slide.get(slide_id)
+        if sample is None or sample.split not in DEV_SPLITS or dataset.patient_group_id(sample) in test_patients:
+            refused += 1
+    if refused:
+        raise CliError(EXIT_TEST_ACCESS_REFUSED, "test_access_refused",
+                       f"{refused} slide(s) are not in the development split of the label CSV; nothing was loaded.")
+
+
+def _run(args: argparse.Namespace) -> int:
+    _refuse_non_dev_split(args.split)
+    try:
+        validate_lease_mode(args.gpu_lease, args.device)  # before any file or CUDA call (R-26)
+    except GpuLeaseConfigError as exc:
+        raise CliError(EXIT_CONFIG, "config", str(exc)) from None
     checks = _parse_checks(args.checks)
     try:
         runs = experiments_runs_dir()
@@ -321,6 +348,9 @@ def _run(args: argparse.Namespace) -> int:
         if fold.encoders != contract.encoders or fold.label_mapping != contract.label_mapping:
             raise CliError(EXIT_INTEGRITY, "fold_mismatch", "a fold checkpoint does not match the model's task or encoders.")
 
+    if args.label_csv is None and contract.provenance != PROVENANCE_SYNTHETIC:
+        raise CliError(EXIT_CONFIG, "config", "a trained model needs --label-csv to prove the development split.")
+
     ids = _inference_ids(args)
     slides: list[str] = []
     results: list[dict[str, Any]] = []
@@ -332,6 +362,8 @@ def _run(args: argparse.Namespace) -> int:
         results.append(result)
 
     dataset = _load_labels(_resolve(args.label_csv), contract) if args.label_csv is not None else None
+    if dataset is not None:
+        _require_dev_slides(dataset, slides)
     split_check = "label_csv" if dataset is not None else "not_performed"
     keys = _group_keys(contract, slides, dataset)
 
@@ -376,6 +408,8 @@ def _run(args: argparse.Namespace) -> int:
         **computed,
         "caveat": library.CAVEAT,
     })
+    if scan_public_payload(payload):  # nothing is written when an identifier or path would leak (R-28)
+        raise CliError(EXIT_INTEGRITY, "identifier_in_output", "the result would carry an identifier or a path.")
     try:
         run_dir.mkdir(parents=True, exist_ok=False)
     except FileExistsError:
