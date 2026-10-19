@@ -39,6 +39,7 @@ __all__ = [
     "make_fake_embedder",
     "embedder_norm_tolerance",
     "kg_relation_names",
+    "payload_topics",
     "make_build_request",
     "run_build_index",
     "pin_raw_file",
@@ -165,6 +166,13 @@ def embedder_norm_tolerance() -> float:
 def kg_relation_names() -> Any:
     """The Phase 11 KG relation mapping (membership-tested by the D-20 check)."""
     return _kg.RELATIONS
+
+
+def payload_topics() -> Any:
+    """The Phase 11 payload topic tuple (membership-tested by template checks)."""
+    from wsi_ai.knowledge import payload as _payload  # noqa: PLC0415 — D-02 lazy
+
+    return _payload.TOPICS
 
 
 # ------------------------------------------------------- synthetic-build helpers
