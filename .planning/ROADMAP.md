@@ -511,7 +511,7 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 16/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 17/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
 implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
 10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
@@ -538,7 +538,7 @@ Plans (wave in brackets):
 - [x] 10-17-PLAN.md [4] — attention summary, `heatmap.png`, `attention/cells` routes (fresh-first, hm1 ETag, route gzip) (XAI-01, XAI-04)
 - [x] 10-18-PLAN.md [4] — `deriveScreeningState` (every D-36 row) + data hooks + `useHeatmap` (XAI-04, XAI-03)
 - [x] 10-19-PLAN.md [5] — right-column tabs, AnalysisPanel `onSelectionChange`, header toggle, viewer.spec tab click (XAI-04, XAI-05)
-- [ ] 10-20-PLAN.md [5] — manifest-backed patch image (survives restart) + overview thumbnails (XAI-01, XAI-02)
+- [x] 10-20-PLAN.md [5] — manifest-backed patch image (survives restart) + overview thumbnails (XAI-01, XAI-02)
 - [ ] 10-21-PLAN.md [5] — model-card projection endpoint + About data (XAI-04)
 - [ ] 10-22-PLAN.md [5] — ScreeningOutput (every D-36 row, forbidden-term rule) + fixtures + base styles (XAI-04)
 - [ ] 10-23-PLAN.md [6] — `GET /api/inference/{id}/screening` (`model_confidence`, safety-text scope, sc1 ETag) (XAI-04)
@@ -836,7 +836,7 @@ Plans:
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
-| 10. Explainability & screening output UI | v1.0 | 16/32 | In Progress|  |
+| 10. Explainability & screening output UI | v1.0 | 17/32 | In Progress|  |
 | 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
 | 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
 | 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
