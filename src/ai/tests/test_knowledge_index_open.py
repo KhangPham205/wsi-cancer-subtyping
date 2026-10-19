@@ -200,3 +200,159 @@ def test_returns_readonly_vectors_and_row_hashes(built) -> None:
     assert skipped.vectors is None
     assert skipped.embedder_verified is False
     assert skipped.verified is True
+
+
+# --------------------------------------------------------------------------- Task 2
+
+
+def _copy_index(src: Path, dest: Path) -> None:
+    import shutil
+
+    shutil.copytree(src, dest)
+
+
+def _rewrite_manifest(index_dir: Path, mutate) -> None:
+    path = index_dir / "index_manifest.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    mutate(data)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def test_public_reader_rejects_tmp_and_verifying(built, tmp_path: Path) -> None:
+    """A `.tmp-*` dir and a `verifying` manifest are refused on every public path."""
+    from wsi_ai.knowledge.index_files import list_indexes, read_index_manifest
+    from wsi_ai.knowledge.index_store import verify_index
+
+    root = tmp_path / "indexes"
+    root.mkdir()
+    staging = root / f".tmp-{built.index_id}-1234abcd"
+    _copy_index(built.indexes_dir / built.index_id, staging)
+    other_id = built.index_id[:-1] + ("0" if built.index_id[-1] != "0" else "1")
+    verifying = root / other_id
+    _copy_index(built.indexes_dir / built.index_id, verifying)
+    _rewrite_manifest(verifying, lambda data: data.update(status="verifying"))
+
+    environ = _synthetic_environ()
+    for bad_id in (staging.name, other_id):
+        with pytest.raises(IndexUnavailableError):
+            open_verified_index(root, bad_id, knowledge_dir=built.knowledge_dir, environ=environ)
+        with pytest.raises(IndexUnavailableError):
+            read_index_manifest(root, bad_id)
+    report_tmp = verify_index(staging, knowledge_dir=built.knowledge_dir, environ=environ)
+    assert report_tmp.ok is False
+    assert [(failure.check, failure.reason) for failure in report_tmp.errors] == [
+        (1, "index_missing")
+    ]
+    report_verifying = verify_index(
+        verifying, knowledge_dir=built.knowledge_dir, environ=environ
+    )
+    assert report_verifying.ok is False
+    assert [(failure.check, failure.reason) for failure in report_verifying.errors] == [
+        (2, "index_corrupt")
+    ]
+    assert report_verifying.errors[0].detail == "status_not_completed"
+    assert list_indexes(root) == []
+
+
+def test_verify_index_collects_all_errors(built, tmp_path: Path) -> None:
+    """Two planted faults give two errors in check order, never `ok`."""
+    from wsi_ai.knowledge.index_store import verify_index
+
+    import shutil
+
+    target = tmp_path / "indexes" / built.index_id
+    target.parent.mkdir(parents=True)
+    shutil.copytree(built.indexes_dir / built.index_id, target)
+    _rewrite_manifest(target, lambda data: data.update(textnorm_version="0.0-test"))
+    with open(target / "chunks.jsonl", "ab") as handle:
+        handle.write(b"\n")
+    report = verify_index(
+        target, knowledge_dir=built.knowledge_dir, environ=_synthetic_environ()
+    )
+    assert report.ok is False
+    assert [(failure.check, failure.reason) for failure in report.errors] == [
+        (4, "schema_unsupported"),
+        (5, "index_corrupt"),
+    ]
+
+
+def test_staged_and_public_share_check_functions(built, tmp_path: Path) -> None:
+    """Staged and public paths run the same check function objects in order."""
+    import shutil
+
+    from wsi_ai.knowledge._index_checks import verify_staged_index
+    from wsi_ai.knowledge import index_store
+    from wsi_ai.knowledge.registry import load_registry
+
+    assert index_store.SHARED_CHECKS is _checks.SHARED_CHECKS
+
+    staging = tmp_path / "stage" / f".tmp-{built.index_id}-1234abcd"
+    staging.parent.mkdir(parents=True)
+    shutil.copytree(built.indexes_dir / built.index_id, staging)
+    _rewrite_manifest(staging, lambda data: data.update(status="verifying"))
+    registry = load_registry(built.knowledge_dir, allow_fixtures=True)
+    kwargs = {
+        "registry": registry,
+        "embedder_spec": EMBEDDER_SPECS["fake:hash-v1"],
+        "environ": _synthetic_environ(),
+    }
+    clean = verify_staged_index(staging, built.index_id, **kwargs)
+    assert clean.ok is True
+    with open(staging / "chunks.jsonl", "ab") as handle:
+        handle.write(b"\n")
+    staged = verify_staged_index(staging, built.index_id, **kwargs)
+    assert staged.ok is False
+    assert [(failure.check, failure.reason) for failure in staged.errors] == [
+        (5, "index_corrupt")
+    ]
+
+    published = tmp_path / "indexes" / built.index_id
+    published.parent.mkdir(parents=True)
+    shutil.copytree(built.indexes_dir / built.index_id, published)
+    with open(published / "chunks.jsonl", "ab") as handle:
+        handle.write(b"\n")
+    with pytest.raises(IndexUnavailableError) as exc_info:
+        open_verified_index(
+            published.parent,
+            built.index_id,
+            knowledge_dir=built.knowledge_dir,
+            environ=_synthetic_environ(),
+        )
+    assert exc_info.value.reason == staged.errors[0].reason == "index_corrupt"
+
+
+def test_detail_codes_diagnostic_only() -> None:
+    """`.detail` never changes the exception class or the reason (D-39)."""
+    from wsi_ai.knowledge.errors import (
+        EmbedderUnavailableError,
+        IndexIncompatibleError,
+        error_payload,
+        exit_code_for,
+    )
+    from wsi_ai.knowledge._index_checks import CheckFailure
+    from wsi_ai.knowledge.index_store import _raise_for_check
+
+    cases = [
+        (IndexUnavailableError, "index_missing"),
+        (IndexUnavailableError, "index_corrupt"),
+        (IndexUnavailableError, "registry_missing"),
+        (IndexIncompatibleError, "schema_unsupported"),
+        (IndexIncompatibleError, "alias_collision"),
+        (IndexIncompatibleError, "synthetic_refused"),
+        (IndexIncompatibleError, "embedder_mismatch"),
+        (IndexIncompatibleError, "embedder_missing"),
+        (EmbedderUnavailableError, "unreachable"),
+    ]
+    for cls, reason in cases:
+        first = cls("the field failed its check", reason=reason, detail="detail_a")
+        second = cls("the field failed its check", reason=reason, detail="detail_b")
+        assert type(first) is type(second) is cls
+        assert first.reason == second.reason == reason
+        assert error_payload(first)["code"] == error_payload(second)["code"]
+        assert exit_code_for(first) == exit_code_for(second)
+    for check, reason in ((8, "alias_collision"), (5, "index_corrupt")):
+        with pytest.raises(IndexUnavailableError if "corrupt" in reason else IndexIncompatibleError) as left:
+            _raise_for_check(CheckFailure(check, reason, "detail_a"))
+        with pytest.raises(type(left.value)) as right:
+            _raise_for_check(CheckFailure(check, reason, "detail_b"))
+        assert left.value.reason == right.value.reason == reason
