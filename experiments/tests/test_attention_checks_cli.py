@@ -192,3 +192,268 @@ def test_cli_synthetic_run_writes_json_labelled_synthetic(tmp_path, capsys):
     manifest = json.loads((run_dir / "run_manifest.json").read_text())
     assert manifest["kind"] == "attention_checks" and manifest["honesty_level"] == "SYNTHETIC-TESTED"
     assert manifest["test_access_count"] == 0 and manifest["run_id"] == run_dir.name
+
+
+# --------------------------------------------------------------------------- Task 2: guards
+def _lock_spy(monkeypatch) -> list[str]:
+    """Spy on every grant/acquire entry point of the Phase 5 lock class; the CLI must never reach one."""
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    calls: list[str] = []
+    for name in ("acquire", "_grant", "_write", "from_cv_split_dict"):
+        original = getattr(TestLock, name)
+
+        def spy(*a, _name=name, _original=original, **k):
+            calls.append(_name)
+            return _original(*a, **k)
+
+        monkeypatch.setattr(TestLock, name, spy)
+    return calls
+
+
+def _eval_locks_listing(tmp_path: Path) -> list[tuple[str, str]]:
+    root = tmp_path / "eval_locks"
+    if not root.exists():
+        return []
+    return sorted(
+        (p.relative_to(root).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
+        for p in root.rglob("*") if p.is_file()
+    )
+
+
+def _run_dirs(tmp_path: Path) -> list[Path]:
+    return sorted(tmp_path.glob("*_attention_checks_*"))
+
+
+def _error(capsys) -> dict:
+    return json.loads(capsys.readouterr().err.strip().splitlines()[-1])
+
+
+def test_cli_refuses_test_split_without_grant(tmp_path, monkeypatch, capsys):
+    calls = _lock_spy(monkeypatch)
+    before = _eval_locks_listing(tmp_path)
+    missing = tmp_path / "does_not_exist"
+
+    # (a) --split test exits 4 before any file is opened: every path is missing, a file open would exit 2 or 3
+    for value in ("test", "Test", " TEST "):
+        code = cli.main(["--models-dir", str(missing), "--model-id", "m", "--processed-dir", str(missing),
+                         "--inference-id", "inf_" + "0" * 16, "--label-csv", str(missing / "labels.csv"),
+                         "--split", value])
+        assert code == cli.EXIT_TEST_ACCESS_REFUSED == 4
+        assert _error(capsys)["error"] == "test_access_refused"
+    # any other value is a usage error
+    for value in ("val", "train", "all", ""):
+        assert cli.main(["--models-dir", str(missing), "--model-id", "m", "--split", value]) == cli.EXIT_CONFIG
+        capsys.readouterr()
+
+    world = build_synthetic_world(tmp_path / "world")
+    ok = base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion")
+
+    # (b) the removed unlock flags (and their abbreviations) are argparse errors
+    assert cli.main([*ok, "--new-test-access", "--reason", "x"]) == 2
+    assert cli.main([*ok, "--new_test_access", "--reason", "x"]) == 2
+    assert cli.main([*ok, "--new-test", "--reason", "x"]) == 2
+    assert cli.main([*ok, "--allow-syn"]) == 2  # abbreviations are off, so none can alias a removed flag
+    capsys.readouterr()
+
+    # (c) a dev run whose list holds a slide whose patient is split == test exits 4, writes no run dir
+    csv_test = write_label_csv(tmp_path / "labels_test.csv", world, ["train", "val", "test"])
+    assert cli.main([*ok, "--label-csv", str(csv_test)]) == 4
+    assert _error(capsys)["error"] == "test_access_refused"
+
+    # (d) a blank split, and a slide that is absent from the CSV, also exit 4 (fail-closed)
+    csv_blank = write_label_csv(tmp_path / "labels_blank.csv", world, ["train", "val", ""])
+    assert cli.main([*ok, "--label-csv", str(csv_blank)]) == 4
+    capsys.readouterr()
+    csv_absent = tmp_path / "labels_absent.csv"
+    csv_absent.write_text("\n".join(
+        ["slide_id,slide_ref,patient_id,class_label,split"]
+        + [f"{world['slide_ids'][i]},synthetic/s{i}.tif,{world['patients'][i]},{CLASS_NAMES[i % 2]},train"
+           for i in range(2)]) + "\n")
+    assert cli.main([*ok, "--label-csv", str(csv_absent)]) == 4
+    capsys.readouterr()
+
+    assert _run_dirs(tmp_path) == []
+    assert calls == []
+    assert _eval_locks_listing(tmp_path) == before == []
+
+
+def test_cli_dev_split_check_accepts_train_and_val(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world")
+    csv = write_label_csv(tmp_path / "labels.csv", world, ["train", "val", "train"])
+    code = cli.main(base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion",
+                              "--label-csv", str(csv)))
+    assert code == 0
+    summary = json.loads(capsys.readouterr().out)
+    doc = json.loads((Path(summary["run_dir"]) / "attention_checks.json").read_text())
+    assert doc["split_check"] == "label_csv"
+    expected = {cli.patient_key(TASK_ID, p) for p in world["patients"]}
+    assert {row["patient_key"] for row in doc["deletion"]["per_slide"]} == expected
+
+
+def test_cli_does_not_import_the_lock_module():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.path.insert(0, %r); import attention_checks; "
+        "assert not [m for m in sys.modules if m.endswith('test_lock')], 'lock module imported'"
+    ) % str(Path(cli.__file__).parent)
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_cli_refuses_trained_without_labels(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world", provenance="trained_on_labeled_data")
+    code = cli.main(base_args(world, "--gpu-lease", "off", "--checks", "deletion"))
+    assert code == cli.EXIT_CONFIG
+    assert "label" in _error(capsys)["message"].lower()
+    assert _run_dirs(tmp_path) == []
+
+
+def test_cli_synthetic_model_needs_allow_synthetic(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world")
+    assert cli.main(base_args(world, "--gpu-lease", "off", "--checks", "deletion")) == cli.EXIT_CONFIG
+    assert "allow-synthetic" in _error(capsys)["message"]
+
+
+def test_cli_stability_needs_two_fold_checkpoints(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world")
+    code = cli.main(base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "stability",
+                              "--fold-checkpoint", str(world["fold_checkpoints"][0])))
+    assert code == cli.EXIT_CONFIG
+    capsys.readouterr()
+
+
+def test_cli_paths_resolve_from_repo_root_not_cwd(tmp_path, monkeypatch, capsys):
+    import shutil
+
+    tree = tmp_path / "repo"
+    (tree / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+    (tree / "experiments" / "configs").mkdir(parents=True)
+    real_protocol = Path(cli.__file__).parent / "configs" / "eval_protocol.yaml"
+    shutil.copy(real_protocol, tree / "experiments" / "configs" / "eval_protocol.yaml")
+    world = build_synthetic_world(tree / "data")
+    elsewhere = tmp_path / "elsewhere_cwd"
+    elsewhere.mkdir()
+    monkeypatch.setenv("WSI_REPO_ROOT", str(tree))
+    monkeypatch.chdir(elsewhere)
+
+    argv = ["--models-dir", "data/models", "--model-id", world["model_id"], "--processed-dir", "data/processed",
+            "--allow-synthetic", "--gpu-lease", "off", "--checks", "randomization"]
+    for inference_id in world["inference_ids"]:
+        argv += ["--inference-id", inference_id]
+    assert cli.main(argv) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["processed_dir"] == str((tree / "data" / "processed").resolve())
+    assert summary["models_dir"] == str((tree / "data" / "models").resolve())
+    for key in ("run_dir", "attention_checks", "run_manifest", "out_root"):
+        assert Path(summary[key]).is_absolute()
+
+    # an --out-root outside the runs directory is refused, absolute or resolved against the repo root
+    for out_root in (str(tmp_path.parent / "outside_runs"), "../../outside_runs"):
+        assert cli.main([*argv, "--out-root", out_root]) == cli.EXIT_CONFIG
+        capsys.readouterr()
+    assert not (tmp_path.parent / "outside_runs").exists()
+
+
+def test_cli_gpu_lease_off_requires_cpu(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world")
+    code = cli.main(base_args(world, "--allow-synthetic", "--device", "cuda", "--gpu-lease", "off"))
+    assert code == cli.EXIT_CONFIG
+    assert _run_dirs(tmp_path) == []
+    capsys.readouterr()
+
+
+def test_cli_gpu_busy_exits_5_without_cpu_fallback(tmp_path, monkeypatch, capsys):
+    from contextlib import contextmanager
+
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+
+    @contextmanager
+    def busy(**kwargs):
+        raise GpuBusyError("lease held elsewhere", reason="lease_held")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(cli, "gpu_session", busy)
+    world = build_synthetic_world(tmp_path / "world")
+    code = cli.main(base_args(world, "--allow-synthetic", "--checks", "deletion"))
+    assert code == cli.EXIT_GPU_BUSY == 5
+    assert _error(capsys)["error"] == "gpu_busy"
+    assert _run_dirs(tmp_path) == []
+
+
+def test_cli_output_passes_privacy_scan(tmp_path, capsys):
+    from wsi_ai.privacy import scan_public_payload
+
+    world = build_synthetic_world(tmp_path / "world")
+    csv = write_label_csv(tmp_path / "labels.csv", world, ["train", "val", "train"])
+    argv = base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--label-csv", str(csv),
+                     *[a for p in world["fold_checkpoints"] for a in ("--fold-checkpoint", str(p))])
+    assert cli.main(argv) == 0
+    run_dir = Path(json.loads(capsys.readouterr().out)["run_dir"])
+    text = (run_dir / "attention_checks.json").read_text()
+    doc = json.loads(text)
+    assert scan_public_payload(doc) == []
+    assert scan_public_payload(json.loads((run_dir / "run_manifest.json").read_text())) == []
+    for slide_id in world["slide_ids"]:
+        assert slide_id not in text
+    assert "synthetic/s" not in text and "P0" not in text.replace("pat_", "")
+
+    def rows(node):
+        if isinstance(node, dict):
+            if "patient_key" in node:
+                yield node
+            for value in node.values():
+                yield from rows(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from rows(value)
+
+    found = list(rows(doc))
+    assert found
+    for row in found:
+        for key, value in row.items():
+            if key in ("patient_key", "inference_id", "stage", "reason"):
+                continue
+            assert key in {"rho", "median_rho", "pairs", "stability", "base_prob", "n_patches", "drop_top",
+                           "drop_random"}, key
+
+
+def test_cli_privacy_finding_blocks_every_write(tmp_path, monkeypatch, capsys):
+    from wsi_ai.privacy import PrivacyFinding
+
+    monkeypatch.setattr(cli, "scan_public_payload", lambda obj, **k: [PrivacyFinding("/x", "PATH_LIKE")])
+    world = build_synthetic_world(tmp_path / "world")
+    code = cli.main(base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion"))
+    assert code == cli.EXIT_INTEGRITY
+    assert _run_dirs(tmp_path) == []
+    capsys.readouterr()
+
+
+def test_cli_never_overwrites_an_existing_run(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world")
+    argv = base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion")
+    assert cli.main(argv) == 0
+    first = json.loads(capsys.readouterr().out)
+    # the same arguments in the same minute map to the same run id: an integrity error, nothing changes
+    before = (Path(first["run_dir"]) / "attention_checks.json").read_bytes()
+    if cli.main(argv) == cli.EXIT_INTEGRITY:  # a minute rollover would legitimately create a second run
+        assert (Path(first["run_dir"]) / "attention_checks.json").read_bytes() == before
+    capsys.readouterr()
+
+
+def test_cli_model_mismatch_is_an_integrity_error(tmp_path, capsys):
+    world = build_synthetic_world(tmp_path / "world")
+    other = tmp_path / "world" / "models" / "other_model"
+    import shutil
+
+    shutil.copytree(world["models_dir"] / MODEL_ID, other)
+    contract_path = other / "checkpoint.json"
+    data = json.loads(contract_path.read_text())
+    data["model_id"] = "other_model"
+    contract_path.write_text(json.dumps(data))
+    argv = base_args(world, "--allow-synthetic", "--gpu-lease", "off", "--checks", "deletion")
+    argv[argv.index("--model-id") + 1] = "other_model"
+    assert cli.main(argv) == cli.EXIT_INTEGRITY
+    capsys.readouterr()
