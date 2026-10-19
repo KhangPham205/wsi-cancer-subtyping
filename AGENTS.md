@@ -24,7 +24,8 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42;
    Phase 10: explainability and the Screening tab, namely an attention heatmap over the viewer, a top-k patch gallery, a screening
    payload with a scope statement and model confidence "not severity or stage", a model card, backend-owned safety texts and typed
-   EN/VI i18n (VI UNVERIFIED); real-slide UAT (10-03) and the timed frame-time and tile-latency runs (10-30) still pending; ADR-43..45)
+   EN/VI i18n (VI UNVERIFIED); real-slide UAT screenshots captured with the user review pending (10-03); timed runs recorded in 10-30:
+   frame-time gate met at DPR 1 and 2, tile-latency gate (a) NOT MET (cmu1 ratio 16.43, dense 1.63), fix via a gap plan; ADR-43..45)
    — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
@@ -56,14 +57,14 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      316 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene; Phase 10 plan 10-32 measure, Phase 9 end 208)
+src/backend/tests/      316 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene; Phase 10 plan 10-03 exit measure, Phase 9 end 208)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
 src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free), generation/ (safety_texts.py + texts/safety_texts.v0.yaml; texts only),
                         evaluation/attention_checks.py (torch-free numerics), inference/attention_probes.py (torch, workers and experiments only),
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
-src/ai/tests/           1799 passed, 1 skipped (1800 collected; Phase 10 plan 10-32 measure, Phase 9 end 1728 + 1)
+src/ai/tests/           1799 passed, 1 skipped (1800 collected; Phase 10 plan 10-03 exit measure, Phase 9 end 1728 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
@@ -149,9 +150,9 @@ cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
 cd src/backend && .venv/bin/python -m pytest              # 316 passed (incl. the real V0 and V4 tests; each skips when its model is not registered)
 cd src/ai && ../backend/.venv/bin/python -m pytest        # 1799 passed, 1 skipped (test_filelock.py:133, Linux reads /proc)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 648 passed
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 663 passed (about 13 min)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 328 passed (20 files)
-cd src/frontend && npx playwright test                    # 19 passed (2 clean + 17 seeded) (build first: the previews serve dist/)
+cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded, incl. heatmap-perf.spec.ts) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (--project takes a list: clean | seeded)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
