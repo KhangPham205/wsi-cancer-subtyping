@@ -22,3 +22,11 @@ Neither group was fixed (scope boundary). The Phase 10 owner of the "full ai sui
   passed on this run, so they are load flakes, not regressions).
 - `ruff check` on `src/ai/tests/test_visualization_heatmap.py` reports UP031 (percent format) at the 10-04 legend
   test (`"#%02x%02x%02x" % ...`). Pre-existing, not touched by 10-09; cosmetic.
+
+## Found during 10-24 (2026-10-19)
+
+- `ScreeningOutput.tsx` `cardMessages` (10-22) splits the 409 `model_card_invalid` detail on newlines only, but the backend
+  (`screening_service._read_card`) joins the at-most-three messages with `" | "`, so a real invalid card renders as ONE
+  mono line instead of up to three. `ModelCard.tsx` (10-24) splits on both separators. Not changed here (10-22 file, out of
+  scope); the Phase 10 E2E / seeded-smoke plan should confirm the Screening-card line, and `ScreeningOutput` can adopt the
+  same `/\n| \| /` split.
