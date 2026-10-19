@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 12-08-PLAN.md
-last_updated: "2026-10-19T15:42:18.266Z"
+stopped_at: Completed 13-01-PLAN.md
+last_updated: "2026-10-19T15:49:25.004Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 8bb71ea56f331aec2bda613e34fc2d8ea3c410cf
+state_head: 9dc96719532794ee1122daf07bfb48f233d5e7cf
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 79
+  completed_plans: 165
   percent: 40
 ---
 
@@ -229,6 +229,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 10 P08 | 3 min | 2 tasks | 4 files |
 | Phase 10 P09 | 25 min | 3 tasks | 6 files |
 | Phase 10 P10-10 | 12 min | 2 tasks | 5 files |
+| Phase 13 P13-01 | 3min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -519,6 +520,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-09: load_attention/load_inference_attention wrap Phase 9 load_attention_arrays (single attention.h5 reader); no 09-06 amendment needed — 09-06 landed before 10-09; heatmap.py imports no h5py
 - [Phase 10]: 10-09: write_synthetic_inference is torch-free, byte-deterministic and labelled synthetic_test_fixture/SYNTHETIC-TESTED; model_card_v0_shape.json fixture also anonymises site/scanner levels — D-50, T-10-09-01, T-10-09-03
 - [Phase 10]: 10-10: safety-texts ETag is quoted '"st1-"+sha256(texts_sha256|lang)[:16]', exact If-None-Match 304, Cache-Control private, no-cache; texts loaded once in lifespan (fail closed) into app.state.safety_texts — D-12, D-46: one startup-loaded source of safety text, revalidated on change
+- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-43 note in 13-08)
+- [Phase 13]: Reuse gpu_lease.resolve_ollama_host for the loopback rule with a host default that never reads os.environ
 
 ### Pending Todos
 
@@ -580,9 +583,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-08-PLAN.md
+**Stopped at:** Completed 13-01-PLAN.md
 
-Last session: 2026-10-19T10:35:28.562Z
+Last session: 2026-10-19T15:49:24.596Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z
