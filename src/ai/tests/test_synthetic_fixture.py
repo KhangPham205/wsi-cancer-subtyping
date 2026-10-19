@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +32,8 @@ from wsi_ai.inference.synthetic_fixture import (
     write_synthetic_manifest,
 )
 from wsi_ai.models.checkpoint import read_contract
-from wsi_ai.models.model_card import MODEL_CARD_FILE, validate_model_card
+from wsi_ai.models.model_card import MODEL_CARD_FILE, URL_FIELDS, validate_model_card
+from wsi_ai.privacy import scan_public_payload
 from wsi_ai.visualization import (
     HeatmapError,
     check_alignment,
@@ -227,3 +229,38 @@ def test_fixture_is_torch_free(tmp_path):
         [sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, text=True, timeout=180, check=False
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+# --------------------------------------------------------------------------- Task 3: real-V0-shaped card fixture
+V0_SHAPE_CARD = Path(__file__).parent / "fixtures" / "model_card_v0_shape.json"
+
+
+def test_v0_shape_card_fixture_is_valid_and_identifier_free():
+    text = V0_SHAPE_CARD.read_text(encoding="utf-8")
+    card = json.loads(text)
+
+    assert validate_model_card(card) == []
+    assert scan_public_payload(card, url_fields=URL_FIELDS, forbid_internal_ids=True) == []
+    assert re.search(r"TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}", text) is None
+
+    task = card["task"]
+    assert isinstance(task["class_display_names"]["vi_review"], str) and task["class_display_names"]["vi_review"]
+    assert all(name in task["class_display_names"] for name in task["class_names"])
+    assert isinstance(task["task_name"], str) and task["task_name"]
+
+    held_out = card["held_out_test"]  # top-level, not metrics.held_out_test
+    assert held_out["status"] == "not_yet_evaluated" and held_out["text"] and held_out["test_access_count"] == 0
+    assert "confidence_bands" in card and card["confidence_bands"] is None
+
+    training = card["training_data"]
+    assert training["n_slides"] is None and isinstance(training["n_patients"], dict)
+    assert isinstance(training["label_source"], str) and training["label_source"]
+
+    cv = card["cv_estimate"]
+    assert {"mean", "ci95", "label"} <= set(cv) and len(cv["ci95"]) == 2
+    assert card["calibration"]["qualification"]
+
+    # every hash, commit and run id is the synthetic placeholder (T-10-09-01)
+    assert card["model"]["weights_sha256"] == "a" * 64
+    assert card["provenance"]["git_commit"] == "0000000"
+    assert card["provenance"]["cv_run_id"] == "20260101-0000_synthetic_00000000"
