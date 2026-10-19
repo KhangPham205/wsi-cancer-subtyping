@@ -29,6 +29,13 @@ URL: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
 The registry entry carries the adapted-attribution wording and
 `as_at_required: true`; displayed excerpts show the retrieved-at date.
 
+## Acquisition
+
+Method `http`: fetched automatically in 11-27 (no manual browser download was
+needed). Retrieved 2026-10-18T20:18:22Z from https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/, pinned 2026-10-18T20:18:32Z as
+`page.html` (26770 bytes), sha256 `e3e30c886c241cd3…`. Page reviewed date
+(`source_version`) 2026-08-20.
+
 ## Section rationale
 
 Included: MRI/PET/biopsy/genetic-testing passages and the specialist-team

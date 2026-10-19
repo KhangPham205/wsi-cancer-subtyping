@@ -1,4 +1,89 @@
 pins:
+  cdc_lung_cancer_basics:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.cdc.gov/lung-cancer/about/index.html
+    bytes: 53014
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:08Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: f05f2eaa81c96f58ffee0fc34ad90efd50a31317a35b257327fb3fed543b83e5
+    source_version: '2026-05-12'
+    url: https://www.cdc.gov/lung-cancer/about/index.html
+  cdc_lung_cancer_symptoms:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.cdc.gov/lung-cancer/symptoms/index.html
+    bytes: 49924
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:09Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: c12bff404cda3607f774a1ef381392761eb2fecf34d210fda71c299250039b70
+    source_version: '2026-05-12'
+    url: https://www.cdc.gov/lung-cancer/symptoms/index.html
+  cdc_lung_cancer_treatment:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.cdc.gov/lung-cancer/treatment/index.html
+    bytes: 57382
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:09Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: cb83b56ad157d24e7e22d0c9e1541a78655aaee4d15f411afde3b30c4aa54cc0
+    source_version: '2026-05-12'
+    url: https://www.cdc.gov/lung-cancer/treatment/index.html
+  firstparty_ai_output_explainer_en:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 2183
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: repo
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:10Z'
+    pinned_by: HungPham-VNU
+    raw_file: ai_output_explainer.en.md
+    retrieved_at: '2026-10-19T07:55:10Z'
+    sha256: 301debdbabbb6754327dd597e4c605635cb3fe1931b96ab34b91673432fbe5a7
+    source_version: v1
+    url: null
+  firstparty_ai_output_explainer_vi:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 3310
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: repo
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:10Z'
+    pinned_by: HungPham-VNU
+    raw_file: ai_output_explainer.vi.md
+    retrieved_at: '2026-10-19T07:55:10Z'
+    sha256: d7d04678be4c088ba8fa2f3d15ba71f0ffb8e816945d25f9059594ad42fe56a7
+    source_version: v1
+    url: null
   nci_biomarker_testing:
     acquired_by: null
     acquired_from_url: null
@@ -237,4 +322,38 @@ pins:
     sha256: 96ee9b7c7988d38811cb839906f3e0c1c3547f861c76ac7b4c3919f4d0830ccf
     source_version: '2022'
     url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=8525055&retmode=xml
+  statpearls_nbk519578_luad:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.ncbi.nlm.nih.gov/books/NBK519578/
+    bytes: 151747
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:09Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: 0a88b6215357abcf09d4d0a95b52f301812685dd136122f8f0e1ef5763f35770
+    source_version: '2026-03-23'
+    url: https://www.ncbi.nlm.nih.gov/books/NBK519578/
+  statpearls_nbk564510_lusc:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.ncbi.nlm.nih.gov/books/NBK564510/
+    bytes: 166827
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:10Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: 3caa58d912d3b109b8d91a06a90d86a67cbb725973bf27186b0c1448f8772946
+    source_version: '2024'
+    url: https://www.ncbi.nlm.nih.gov/books/NBK564510/
 schema_version: sources-lock/1.0

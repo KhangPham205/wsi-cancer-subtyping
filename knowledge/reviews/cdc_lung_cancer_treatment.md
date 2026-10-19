@@ -31,6 +31,14 @@ URL: https://www.cdc.gov/other/agencymaterials.html
 Attribution carries the no-endorsement statement from the registry entry, and
 the page is displayed verbatim only (`display_translation: false`).
 
+## Acquisition
+
+Method `manual`: the student (HungPham-VNU) saved the page in a browser
+("Save page as, HTML only") on 2026-10-19 from https://www.cdc.gov/lung-cancer/treatment/index.html ;
+the saved file's canonical link names the same URL and the file is the article, not a bot page.
+Pinned 2026-10-19T07:55:09Z as `page.html` (57382 bytes), sha256 `cb83b56ad157d24e…`. The page's
+`cdc:last_updated` meta is May 12, 2026, matching `source_version` 2026-05-12.
+
 ## Section rationale
 
 Included: modality names, the oncologist and second-opinion passages, and the

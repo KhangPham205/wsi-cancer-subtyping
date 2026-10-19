@@ -32,6 +32,13 @@ entry is `display_allowed: false` (grounding-only, R-12): the UK numbers
 999/111 must never be surfaced as advice, and the safety template supplies the
 locale number instead.
 
+## Acquisition
+
+Method `http`: fetched automatically in 11-27 (no manual browser download was
+needed). Retrieved 2026-10-18T20:18:21Z from https://www.nhs.uk/conditions/lung-cancer/symptoms/, pinned 2026-10-18T20:18:32Z as
+`page.html` (32225 bytes), sha256 `6294459c365daaa6…`. Page reviewed date
+(`source_version`) 2026-08-20.
+
 ## Section rationale
 
 The whole short page is in scope (symptoms plus the urgent/immediate-action
