@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 11
 current_phase_name: knowledge-base-corpus-kg
 status: executing
-stopped_at: Completed 11-20-PLAN.md
-last_updated: "2026-10-19T03:44:10.996Z"
+stopped_at: Completed 11-22-PLAN.md
+last_updated: "2026-10-19T04:02:29.768Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 8c0b07f5b576b24c2b4672b9a956db1a3b126e61
+state_head: f3937e0eed04820de51805558ab3b5b39ca46192
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 75
-  completed_plans: 65
+  completed_plans: 66
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 11 (knowledge-base-corpus-kg) — EXECUTING
-Plan: 23 of 32
+Plan: 24 of 32
 Status: Ready to execute
 Last activity: 2026-10-18 — Phase 11 execution started
 
@@ -121,6 +121,7 @@ Progress: [████████████████████] 43/43 e
 | Phase 11-knowledge-base-corpus-kg P11-16 | 12min | 3 tasks | 3 files |
 | Phase 11 P11-17 | 31 min | 3 tasks | 7 files |
 | Phase 11-knowledge-base-corpus-kg P20 | 15min | 3 tasks | 6 files |
+| Phase 11 P11-22 | 17min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -255,6 +256,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: 11-20: kg_version is kg_ + sha256 over NFC canonical validated-model bytes; YAML formatting never changes it
 - [Phase 11-knowledge-base-corpus-kg]: 11-20: synthetic registry template gains display_allowed:true (V7-consistent) so fixture evidence is quotable
 - [Phase 11-knowledge-base-corpus-kg]: 11-20: find-quote human context goes to stderr, machine JSON to stdout; kg CLI shares one flag definition between standalone and umbrella parsers
+- [Phase 11]: 11-22: coverage checks only sources holding >= 1 chunk; zero-chunk sources belong to the registry audit (warning for vanished fixture sources)
+- [Phase 11]: 11-22: re-embed threshold dispatches on embedder.spec.provider (fake >= 1-1e-6, Ollama >= 0.999); vector-reuse skip via AuditInputs.reembed_skipped_reason
+- [Phase 11]: 11-22: corpus report embeds audits as given, Decimal HALF_EVEN shares, synthetic render refused under docs/corpus/
 
 ### Pending Todos
 
@@ -293,9 +297,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-20-PLAN.md
+**Stopped at:** Completed 11-22-PLAN.md
 
-Last session: 2026-10-19T03:44:10.782Z
+Last session: 2026-10-19T04:02:29.544Z
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
 - All 15 contexts are present with the completion markers from the previous revision round.
