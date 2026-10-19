@@ -50,6 +50,7 @@ from wsi_ai.knowledge.embedders import (
     EMBEDDER_SPECS,
     FakeHashEmbedder,
     OllamaEmbedder,
+    make_embedder,
 )
 from wsi_ai.knowledge.errors import (
     ChunkingError,
@@ -91,11 +92,14 @@ from wsi_ai.knowledge.registry import Registry, is_fixture_source, load_registry
 from wsi_ai.knowledge.report import build_corpus_report, report_bytes
 from wsi_ai.knowledge.settings import KnowledgeSettings
 from wsi_ai.runtime.filelock import FileLock, LockBusyError
-from wsi_ai.runtime.gpu_lease import GpuLease, unload_ollama_models
+from wsi_ai.runtime.gpu_session import gpu_session
 from wsi_ai.text.normalize import TEXTNORM_VERSION
 
 #: Default embedder when neither key nor instance is given (production default).
 DEFAULT_EMBEDDER_KEY = "ollama:bge-m3:567m"
+
+#: Explicit GPU-lease wait for index builds (RESEARCH Pattern 6; never the 1800 s default).
+BUILD_LEASE_WAIT_S = 60.0
 
 #: Manifest statuses across the staging lifecycle (D-36, D-37).
 STATUS_VERIFYING = "verifying"
@@ -182,6 +186,14 @@ class _Prepared:
     compiled_edge_count: int = 0
     compiled_quote_count: int = 0
     synthetic: bool = False
+
+
+def _require_lease_config(req: BuildRequest) -> None:
+    """Refuse ``gpu_lease off`` with a non-cpu device before anything else (R-26)."""
+    if not req.gpu_lease and req.device != "cpu":
+        raise ConfigError(
+            "--gpu-lease off requires --device cpu.", reason="gpu_lease_off_requires_cpu"
+        )
 
 
 def _resolve_dirs(req: BuildRequest) -> tuple[tuple[Path, ...], Path, Path]:
@@ -298,6 +310,7 @@ def _prepare(req: BuildRequest, *, dry_run: bool) -> _Prepared:
     With *dry_run*, normalisation runs in memory; otherwise
     :func:`normalize_source` reuses or writes the normalized docs.
     """
+    _require_lease_config(req)
     environ: Mapping[str, str] = req.environ if req.environ is not None else os.environ
     raw_dirs, normalized_dir, indexes_dir = _resolve_dirs(req)
     spec, embedder = _resolve_embedder(req, environ)
@@ -467,30 +480,55 @@ def _embed_text(template: str, chunk: Any) -> str:
     return template.format(title=chunk.title, section_path=locator, text=chunk.text)
 
 
+def _audit_embedder(req: BuildRequest, prepared: _Prepared, environ: Mapping[str, str]) -> Any:
+    """The embedder for the re-embed audit: always CPU options for Ollama (D-38).
+
+    A ``cpu`` build already carries ``options {"num_gpu": 0}``; a ``gpu``
+    build gets a CPU-placed copy preserving the test transport so the audit
+    never runs on the GPU.
+    """
+    if prepared.spec.provider != "ollama":
+        return prepared.embedder
+    current = getattr(prepared.embedder, "_options", None)
+    if req.device == "cpu" and current == {"num_gpu": 0}:
+        return prepared.embedder
+    transport = getattr(prepared.embedder, "_transport", None)
+    return make_embedder(
+        prepared.spec.key,
+        host=req.settings.ollama_host,
+        timeout_s=req.settings.embed_timeout_s,
+        device="cpu",
+        environ=environ,
+        transport=transport,
+    )
+
+
 def _embed_chunks(req: BuildRequest, prepared: _Prepared) -> tuple[Any, float, int]:
-    """Verify the embedder and embed every chunk; return ``(vectors, seconds, calls)``."""
-    if not req.gpu_lease and req.device != "cpu":
-        raise ConfigError(
-            "--gpu-lease off requires --device cpu.", reason="gpu_lease_off_requires_cpu"
-        )
+    """Verify the embedder and embed every chunk; return ``(vectors, seconds, calls)``.
+
+    Ollama builds go through ``gpu_session(device="cpu")`` so the order is
+    lease → unload Ollama → verify → embed with no CUDA initialisation in
+    this process (RESEARCH Pattern 6).  The last embed request carries
+    ``final_keep_alive=0`` (int) so Ollama unloads the model.
+    """
+    _require_lease_config(req)
     texts = [_embed_text(prepared.spec.document_template, chunk) for chunk in prepared.chunks]
     started = time.monotonic()
-    if prepared.spec.provider == "ollama" and req.gpu_lease:
-        lease = GpuLease(
+    if prepared.spec.provider == "ollama":
+        with gpu_session(
+            device="cpu",
+            mode="on" if req.gpu_lease else "off",
             holder_kind="cli",
-            holder_id=f"kb-index-build-{os.getpid()}",
+            holder_id=f"kb_index_build:{prepared.index_id}",
             purpose="kb_index_build",
-        )
-        lease.acquire()
-        try:
-            unload_ollama_models(req.settings.ollama_host)
+            ollama_host=req.settings.ollama_host,
+            wait_s=BUILD_LEASE_WAIT_S,
+        ):
             prepared.embedder.verify()
-            result = prepared.embedder.embed_documents(texts, final_keep_alive="0")
-        finally:
-            lease.release()
+            result = prepared.embedder.embed_documents(texts, final_keep_alive=0)
     else:
         prepared.embedder.verify()
-        result = prepared.embedder.embed_documents(texts, final_keep_alive="0")
+        result = prepared.embedder.embed_documents(texts, final_keep_alive=0)
     seconds = time.monotonic() - started
     if result.token_counts is not None:
         if len(result.token_counts) != len(prepared.chunks):
@@ -551,6 +589,7 @@ def _manifest_dict(
     embed_seconds: float,
     embed_calls: int,
     created_at: str,
+    vectors_reused_from: str | None = None,
 ) -> dict[str, Any]:
     """The ``index-manifest/1.0`` mapping (D-36); no path field anywhere."""
     sources: dict[str, Any] = {}
@@ -648,7 +687,7 @@ def _manifest_dict(
             "build_seconds": build_seconds,
             "embed_seconds": embed_seconds,
             "embed_calls": embed_calls,
-            "vectors_reused_from": None,
+            "vectors_reused_from": vectors_reused_from,
             "ollama_version": None,
             "device": req.device,
             "batch_size": req.batch_size,
@@ -777,7 +816,7 @@ def build_index(req: BuildRequest) -> BuildResult:
             compiled_kg=compiled,
             snapshot=prepared.snapshot,
             synthetic=bool(prepared.synthetic),
-            embedder=prepared.embedder,
+            embedder=_audit_embedder(req, prepared, environ),
             document_template=prepared.spec.document_template,
         )
         audit_results = run_audits(inputs) if req.reembed is not False else run_audits(inputs, reembed=False)
