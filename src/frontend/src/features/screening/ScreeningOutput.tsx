@@ -1,0 +1,299 @@
+import { formatNumber, formatPercent, safetyText, useLang, useT } from "../../i18n";
+import type { Lang, MessageKey, TranslateFn } from "../../i18n";
+import { ApiError } from "../../services/api";
+import type { ModelCardView, SafetyTextsPayload, ScreeningResponse } from "../../services/api";
+import type { AnalysisSelection, ScreeningView } from "./screeningState";
+import { UnverifiedMark } from "./UnverifiedMark";
+
+/**
+ * The Screening output card and the honest message of every D-36 row (D-35 item 3, D-37).
+ *
+ * Only the `ready` row renders a predicted subtype and a confidence; every other row renders its own message and no percentage
+ * (P6, T-10-22-02). All strings are React text nodes (T-10-22-03), every percentage goes through `formatPercent` (R-44), and the
+ * calibrated-ness of the confidence is decided by `confidence_kind` alone, never by a method value (D-22, R-30).
+ */
+
+export interface ScreeningOutputProps {
+  view: ScreeningView;
+  selection: AnalysisSelection;
+  screening: ScreeningResponse | null;
+  card: ModelCardView | null;
+  texts: SafetyTextsPayload | null;
+  /** The screening request failure, for the code of the `screening_error` row. */
+  screeningError?: Error | null;
+  /** The model-card request failure, for the (at most 3) server messages of an invalid card. */
+  cardError?: Error | null;
+}
+
+const MAX_CARD_MESSAGES = 3;
+
+/** Percent string for one probability, or null when the value is not a finite probability (never an invented 0). */
+function percentOrNull(value: number | undefined, lang: Lang): string | null {
+  if (typeof value !== "number") {
+    return null;
+  }
+  try {
+    return formatPercent(value, lang);
+  } catch {
+    return null;
+  }
+}
+
+/** CSS width of a bar. `en` always yields a valid CSS percentage; an invalid value draws an empty bar. */
+function barWidth(value: number | undefined): string {
+  if (typeof value !== "number") {
+    return "0px";
+  }
+  try {
+    return formatPercent(value, "en");
+  } catch {
+    return "0px";
+  }
+}
+
+function isUnverified(lang: Lang, texts: SafetyTextsPayload | null, key: string | null): boolean {
+  return lang === "vi" && key !== null && (texts?.unverified_keys ?? []).includes(key);
+}
+
+/** The safety-text key behind `scope_source` ("safety_texts:scope_note" -> "scope_note"). */
+function scopeKey(source: string): string {
+  const index = source.indexOf(":");
+  return index >= 0 ? source.slice(index + 1) : source;
+}
+
+/** Up to three non-empty server messages of a card failure; shown as data, EN, in mono. */
+function cardMessages(error: Error | null | undefined): string[] {
+  if (!(error instanceof ApiError)) {
+    return [];
+  }
+  return error.message
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(0, MAX_CARD_MESSAGES);
+}
+
+function ClassChips({ names, label, unverified }: { names: string[]; label: string; unverified: boolean }) {
+  return (
+    <div className="screening-classes">
+      <p className="screening-caption muted">{label}</p>
+      <ul className="screening-chips" data-testid="screening-class-list">
+        {names.map((name, index) => (
+          <li key={`${index}-${name}`} className="screening-chip">
+            {name}
+          </li>
+        ))}
+      </ul>
+      {unverified && <UnverifiedMark />}
+    </div>
+  );
+}
+
+function honestyBadge(
+  screening: ScreeningResponse,
+  view: ScreeningView,
+  t: TranslateFn,
+): { label: string; modifier: string; meaningKey: MessageKey } {
+  const level = view.cardStatus === "missing" || view.cardStatus === "invalid" ? null : screening.honesty_level;
+  if (level === "TRAINED-ON-REAL") {
+    return { label: level, modifier: "trained", meaningKey: "screening.honesty_meaning.trained" };
+  }
+  if (level === "SYNTHETIC-TESTED") {
+    return { label: level, modifier: "synthetic", meaningKey: "screening.honesty_meaning.synthetic" };
+  }
+  return { label: t("screening.honesty_unknown"), modifier: "unknown", meaningKey: "screening.honesty_meaning.unknown" };
+}
+
+function CardStatusLine({ view, cardError, t }: { view: ScreeningView; cardError: Error | null | undefined; t: TranslateFn }) {
+  if (view.cardStatus === "missing") {
+    return (
+      <p className="analysis-unavailable screening-state" data-testid="screening-card-missing">
+        {t("screening.card_missing")}
+      </p>
+    );
+  }
+  if (view.cardStatus === "invalid") {
+    const messages = cardMessages(cardError);
+    return (
+      <div className="screening-state" data-testid="screening-card-invalid">
+        <p className="error" role="alert">
+          {t("screening.card_invalid")}
+        </p>
+        {messages.map((message, index) => (
+          <p key={index} className="screening-mono" lang="en">
+            {message}
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return null;
+}
+
+function ConfidenceBars({
+  screening,
+  values,
+  lang,
+  t,
+  testId,
+}: {
+  screening: ScreeningResponse;
+  values: Record<string, number>;
+  lang: Lang;
+  t: TranslateFn;
+  testId?: string;
+}) {
+  const { prediction } = screening;
+  // class_names order, never sorted by value, so equal probabilities cannot reorder (XAI-04 adjacency).
+  return (
+    <ul className="analysis-probs" data-testid={testId}>
+      {prediction.class_names.map((name) => {
+        const display = prediction.class_display_names[name] ?? name;
+        const shown = percentOrNull(values[name], lang);
+        return (
+          <li key={name} data-class={name} className={name === prediction.predicted_class ? "analysis-probs__top" : undefined}>
+            <span className="analysis-probs__name" title={display}>
+              {display}
+            </span>
+            <span className="analysis-probs__bar">
+              <span style={{ width: barWidth(values[name]) }} />
+            </span>
+            <span className="analysis-probs__value">{shown ?? t("modelcard.na")}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ConfidenceBlock({
+  screening,
+  card,
+  texts,
+  lang,
+  t,
+}: {
+  screening: ScreeningResponse;
+  card: ModelCardView | null;
+  texts: SafetyTextsPayload | null;
+  lang: Lang;
+  t: TranslateFn;
+}) {
+  const { prediction } = screening;
+  const label = safetyText(texts, "confidence_label");
+  if (label === null) {
+    // Without the locked label a percentage would read as an unqualified result, so none is shown.
+    return (
+      <p className="error screening-state" role="alert" data-testid="screening-confidence-unavailable">
+        {t("screening.texts_unavailable")}
+      </p>
+    );
+  }
+  const note = safetyText(texts, "confidence_note");
+  const calibrated = prediction.confidence_kind === "calibrated";
+  const temperature = prediction.calibration?.temperature;
+  let tag = t("screening.tag.uncalibrated");
+  let tagModifier = "uncalibrated";
+  if (calibrated) {
+    tagModifier = "calibrated";
+    tag =
+      typeof temperature === "number" && Number.isFinite(temperature)
+        ? t("screening.tag.calibrated_t", { t: formatNumber(temperature, lang, { significantDigits: 3 }) })
+        : t("screening.tag.calibrated");
+  }
+  const qualification = card?.calibration?.qualification;
+  const rawProbabilities = prediction.raw_probabilities;
+  return (
+    <section className="screening-confidence" data-testid="screening-confidence">
+      <p className="screening-confidence__head">
+        <strong>{label}</strong>
+        {isUnverified(lang, texts, "confidence_label") && <UnverifiedMark />}{" "}
+        <span
+          className={`analysis-badge screening-badge screening-badge--${tagModifier}`}
+          data-testid="screening-confidence-tag"
+        >
+          {tag}
+        </span>
+      </p>
+      {calibrated && typeof qualification === "string" && qualification.length > 0 && (
+        <p className="screening-caption screening-calibration-note" data-testid="screening-calibration-note" lang="en">
+          <span className="muted">{t("screening.calibration_note")}: </span>
+          {qualification}
+        </p>
+      )}
+      <ConfidenceBars screening={screening} values={prediction.confidence} lang={lang} t={t} />
+      {note !== null && (
+        <p className="screening-caption muted" data-testid="screening-confidence-note">
+          {note}
+          {isUnverified(lang, texts, "confidence_note") && <UnverifiedMark />}
+        </p>
+      )}
+      {calibrated && rawProbabilities && (
+        <details className="analysis-details" data-testid="screening-raw-softmax">
+          <summary>{t("screening.raw_softmax")}</summary>
+          <ConfidenceBars screening={screening} values={rawProbabilities} lang={lang} t={t} />
+        </details>
+      )}
+    </section>
+  );
+}
+
+interface ReadyCardProps {
+  view: ScreeningView;
+  screening: ScreeningResponse;
+  card: ModelCardView | null;
+  texts: SafetyTextsPayload | null;
+  cardError: Error | null | undefined;
+  lang: Lang;
+  t: TranslateFn;
+}
+
+function ReadyCard({ view, screening, card, texts, cardError, lang, t }: ReadyCardProps) {
+  const { prediction } = screening;
+  const headline = prediction.class_display_names[prediction.predicted_class] ?? prediction.predicted_class;
+  const badge = honestyBadge(screening, view, t);
+  const heldOut = screening.model_card.summary?.held_out_test_text;
+  const chipNames = prediction.class_names.map((name) => prediction.class_display_names[name] ?? name);
+  return (
+    <div className="screening-card" data-testid="screening-output">
+      <p className="screening-label">{t("screening.predicted_subtype")}</p>
+      <p className="screening-headline" data-testid="screening-headline">
+        {headline}
+        {prediction.class_display_unverified && <UnverifiedMark />}
+      </p>
+      <div className="screening-honesty">
+        <span
+          className={`analysis-badge screening-badge screening-badge--${badge.modifier}`}
+          data-testid="screening-honesty-badge"
+        >
+          {badge.label}
+        </span>
+        <p className="screening-caption muted">{t(badge.meaningKey)}</p>
+        {typeof heldOut === "string" && heldOut.length > 0 && (
+          <p className="screening-caption muted" lang="en" data-testid="screening-held-out">
+            {heldOut}
+          </p>
+        )}
+      </div>
+      <CardStatusLine view={view} cardError={cardError} t={t} />
+      <ClassChips names={chipNames} label={t("screening.class_list")} unverified={prediction.class_display_unverified} />
+      <p className="screening-scope" data-testid="screening-scope">
+        {screening.scope_text}
+        {isUnverified(lang, texts, scopeKey(screening.scope_source)) && <UnverifiedMark />}
+      </p>
+      <ConfidenceBlock screening={screening} card={card} texts={texts} lang={lang} t={t} />
+      <p className="analysis-disclaimer screening-caption muted" lang="en" data-testid="screening-disclaimer">
+        {screening.disclaimer}
+      </p>
+    </div>
+  );
+}
+
+export function ScreeningOutput({ view, screening, card, texts, cardError }: ScreeningOutputProps) {
+  const t = useT();
+  const [lang] = useLang();
+  if (view.state !== "ready" || !screening) {
+    return null;
+  }
+  return <ReadyCard view={view} screening={screening} card={card} texts={texts} cardError={cardError} lang={lang} t={t} />;
+}

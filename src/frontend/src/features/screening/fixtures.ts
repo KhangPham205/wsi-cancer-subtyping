@@ -1,0 +1,390 @@
+/**
+ * Typed Screening fixtures for tests (never imported by production code).
+ *
+ * The safety texts are built from the backend YAML through a raw import (it is JSON-compatible, a backend test pins that), so no
+ * wording is copied into the frontend. The TCGA acknowledgement and citation strings are About-data constants and never appear
+ * here. The disclaimer is the exact pipeline `DISCLAIMER`, which the YAML lists as an allowed data term.
+ */
+
+import safetyTextsRaw from "../../../../ai/wsi_ai/generation/texts/safety_texts.v0.yaml?raw";
+import type { Lang } from "../../i18n/format";
+import { ApiError } from "../../services/api";
+import type {
+  AnalysisStatusResponse,
+  InferenceResult,
+  JobInfo,
+  ModelCardView,
+  ModelInfo,
+  PatchExtractionSummary,
+  SafetyTextsPayload,
+  ScreeningResponse,
+} from "../../services/api";
+import { deriveScreeningState } from "./screeningState";
+import type { AnalysisSelection, ScreeningStateInput, ScreeningStateName, ScreeningView } from "./screeningState";
+
+export const INFERENCE_ID = "inf_0123456789abcdef";
+
+/** The exact pipeline disclaimer (`wsi_ai.inference.pipeline.DISCLAIMER`); EN data, rendered with lang="en". */
+export const PIPELINE_DISCLAIMER =
+  "Research software output from a machine-learning model. Not a clinical diagnosis; attention values are not validated explanations.";
+
+/** The Phase-7-shaped calibration qualification sentence (`calibration_qualification`), EN data. */
+export const CALIBRATION_QUALIFICATION =
+  "Temperature scaling was fitted on pooled out-of-fold logits of the cross-validation fold models. " +
+  "Cross-fitted on those predictions it changed Brier 0.250 before and 0.230 after, ECE (5 equal-mass bins) 0.120 before and 0.060 after, NLL 0.700 before and 0.640 after (lower is better). " +
+  "The temperature is applied to a different (refit) model, so it is an approximation, not a measured property of the registered model.";
+
+interface SafetyYaml {
+  texts: Record<string, Record<Lang, string>>;
+}
+
+const SAFETY_YAML = JSON.parse(safetyTextsRaw) as SafetyYaml;
+
+/** The backend safety texts for one language: `texts` is the flat key map the API serves; every VI key is unverified (D-44). */
+export function safetyTextsFor(lang: Lang): SafetyTextsPayload {
+  const texts: Record<string, string> = {};
+  for (const [key, perLang] of Object.entries(SAFETY_YAML.texts)) {
+    texts[key] = perLang[lang];
+  }
+  return { lang, texts, unverified_keys: lang === "vi" ? Object.keys(texts) : [] };
+}
+
+/** The language's conjunction for the class list; the VI one is unverified. */
+function conjunction(lang: Lang): string {
+  return lang === "vi" ? " và " : " and ";
+}
+
+function joinClasses(names: string[], lang: Lang): string {
+  if (names.length <= 1) {
+    return names.join("");
+  }
+  return `${names.slice(0, -1).join(", ")}${conjunction(lang)}${names[names.length - 1]}`;
+}
+
+const DISPLAY_NAMES: Record<Lang, Record<string, string>> = {
+  en: { LUAD: "Lung adenocarcinoma (LUAD)", LUSC: "Lung squamous cell carcinoma (LUSC)" },
+  vi: { LUAD: "Ung thư biểu mô tuyến phổi (LUAD)", LUSC: "Ung thư biểu mô tế bào vảy phổi (LUSC)" },
+};
+
+/** The `scope_note` safety text for `classNames`, exactly as the backend renders it into `scope_text`. */
+export function scopeTextFor(lang: Lang, classNames: string[], displayNames: Record<string, string>): string {
+  const template = safetyTextsFor(lang).texts.scope_note;
+  const list = joinClasses(
+    classNames.map((name) => displayNames[name] ?? name),
+    lang,
+  );
+  return template.replace("{class_list}", list);
+}
+
+export interface ScreeningOptions {
+  lang?: Lang;
+  /** Default 0.874 for LUAD / 0.126 for LUSC. */
+  confidence?: Record<string, number>;
+  predictedClass?: string;
+  classNames?: string[];
+  displayNames?: Record<string, string>;
+  synthetic?: boolean;
+}
+
+function baseScreening(opts: ScreeningOptions): ScreeningResponse {
+  const lang = opts.lang ?? "en";
+  const classNames = opts.classNames ?? ["LUAD", "LUSC"];
+  const displayNames = opts.displayNames ?? DISPLAY_NAMES[lang];
+  const confidence = opts.confidence ?? { LUAD: 0.874, LUSC: 0.126 };
+  const predicted = opts.predictedClass ?? "LUAD";
+  const synthetic = opts.synthetic ?? true;
+  return {
+    schema_version: "screening/1",
+    inference_id: INFERENCE_ID,
+    slide_id: "slide_a",
+    model_id: "model_v0",
+    language: lang,
+    synthetic,
+    honesty_level: synthetic ? "SYNTHETIC-TESTED" : "TRAINED-ON-REAL",
+    prediction: {
+      predicted_class: predicted,
+      class_names: classNames,
+      class_display_names: Object.fromEntries(classNames.map((name) => [name, displayNames[name] ?? name])),
+      class_display_unverified: lang === "vi",
+      confidence,
+      predicted_confidence: confidence[predicted] ?? 0,
+      confidence_kind: "uncalibrated",
+      raw_probabilities: null,
+      calibration: null,
+      band: null,
+    },
+    scope_text: scopeTextFor(lang, classNames, displayNames),
+    scope_source: "safety_texts:scope_note",
+    texts_version: "texts-0.1.0",
+    texts_sha256: "0".repeat(64),
+    model_card: {
+      available: true,
+      reason: null,
+      summary: {
+        model_version: "v0",
+        architecture_description: "Attention-based multiple-instance learning",
+        encoders: [{ encoder_id: "resnet50_trunc_imagenet", license: "BSD-3-Clause", note: null }],
+        held_out_test_text: "Held-out test: not yet evaluated",
+        cv_roc_auc: { mean: 0.739, ci95: [0.624, 0.855], label: "model-selection estimate" },
+        calibration_method: null,
+      },
+    },
+    heatmap: { available: true, reason: null, has_class_contribution: false, layers: ["attention"], patch_count: 40 },
+    pipeline_version: "1.1.0",
+    disclaimer: PIPELINE_DISCLAIMER,
+  };
+}
+
+/** screening/1 of a synthetic (test-mode) inference with the uncalibrated softmax 0.874 / 0.126. */
+export function syntheticScreening(options: ScreeningOptions = {}): ScreeningResponse {
+  return baseScreening({ ...options, synthetic: options.synthetic ?? true });
+}
+
+/** screening/1 of a real-trained model with the uncalibrated softmax (not evaluated on held-out data). */
+export function realScreening(options: ScreeningOptions = {}): ScreeningResponse {
+  return baseScreening({ ...options, synthetic: false });
+}
+
+/** screening/1 of a temperature-calibrated result (T = 1.3) with the raw softmax kept for the details block. */
+export function calibratedScreening(options: ScreeningOptions = {}): ScreeningResponse {
+  const response = baseScreening({ ...options, synthetic: options.synthetic ?? false });
+  const raw = { LUAD: 0.93, LUSC: 0.07 };
+  return {
+    ...response,
+    prediction: {
+      ...response.prediction,
+      confidence_kind: "calibrated",
+      raw_probabilities: raw,
+      calibration: { method: "temperature", temperature: 1.3, source: "checkpoint" },
+    },
+    model_card: {
+      ...response.model_card,
+      summary: response.model_card.summary
+        ? { ...response.model_card.summary, calibration_method: "temperature" }
+        : null,
+    },
+  };
+}
+
+/** A `model-card-view/1` projected from the real V0 card shape (research F3): dict n_patients, null n_slides, a qualification. */
+export function v0CardView(overrides: Partial<ModelCardView> = {}): ModelCardView {
+  return {
+    schema_version: "model-card-view/1",
+    model_id: "model_v0",
+    model_version: "v0",
+    created_at: "2026-10-01T00:00:00Z",
+    weights_sha256_prefix: "0123456789ab",
+    variant: "V0",
+    architecture: { name: "abmil", description: "Attention-based multiple-instance learning" },
+    encoders: [
+      {
+        encoder_id: "resnet50_trunc_imagenet",
+        encoder_version: "1.0.0",
+        license: "BSD-3-Clause",
+        category: "imagenet",
+        note: null,
+      },
+    ],
+    task: {
+      task_id: "nsclc_subtype",
+      task_name: "NSCLC subtype",
+      class_names: ["LUAD", "LUSC"],
+      class_display_names: {
+        LUAD: { en: DISPLAY_NAMES.en.LUAD, vi: DISPLAY_NAMES.vi.LUAD },
+        LUSC: { en: DISPLAY_NAMES.en.LUSC, vi: DISPLAY_NAMES.vi.LUSC },
+      },
+      vi_status: "UNVERIFIED",
+      // Deliberately different from the safety-text scope: it must never be rendered as the scope (D-23).
+      scope_statement: {
+        en: "CARD-ONLY scope statement: H&E diagnostic slides of one cohort.",
+        vi: "CARD-ONLY tuyên bố phạm vi.",
+      },
+    },
+    training_data: {
+      dataset: "TCGA-NSCLC",
+      source: "GDC",
+      gdc_data_release: "Data Release 41.0",
+      label_source: "Project-level diagnosis label of the cohort",
+      n_patients: { LUAD: 60, LUSC: 60 },
+      n_slides: null,
+      n_institutions: 20,
+    },
+    protocol: null,
+    metrics: {
+      cv: null,
+      held_out_test: { status: "not_yet_evaluated", text: "Held-out test: not yet evaluated", test_access_count: 0 },
+    },
+    cv_estimate: { metric: "roc_auc", mean: 0.739, ci95: [0.624, 0.855], label: "model-selection estimate" },
+    calibration: { method: "temperature", temperature: 1.3, qualification: CALIBRATION_QUALIFICATION },
+    bias_checks: null,
+    honesty_level: "TRAINED-ON-REAL",
+    honesty_note: null,
+    limitations: ["Single cohort."],
+    provenance: { git_commit: null, git_dirty: null, cv_run_id: null, refit_run_id: null, task_config_sha256: null },
+    ...overrides,
+  };
+}
+
+// ---- selections and full state inputs, one per D-36 row --------------------------------------------------------------
+
+const readyExtraction: PatchExtractionSummary = {
+  extraction_id: "ext_0123456789abcdef",
+  status: "ready",
+  patch_count: 40,
+  extraction_config: {},
+  native_level: 0,
+  native_level_downsample: 1,
+};
+const staleExtraction: PatchExtractionSummary = { ...readyExtraction, extraction_id: "ext_1111111111111111", status: "stale" };
+
+export const MODEL_UNAVAILABLE_MESSAGE = "Model unavailable — training/checkpoint required.";
+
+export const modelInfo: ModelInfo = {
+  model_id: "model_v0",
+  status: "available",
+  class_names: ["LUAD", "LUSC"],
+  encoder_id: "resnet50_trunc_imagenet",
+  provenance: "trained",
+};
+
+const inferenceResult: InferenceResult = {
+  inference_id: INFERENCE_ID,
+  status: "completed",
+  slide_id: "slide_a",
+  slide_version: "v1",
+  extraction_id: readyExtraction.extraction_id,
+  task_id: "nsclc_subtype",
+  task_name: "NSCLC subtype",
+  model_id: modelInfo.model_id,
+  model_version: "v0",
+  model_architecture: "abmil",
+  model_provenance: "trained",
+  encoder_id: "resnet50_trunc_imagenet",
+  encoder_version: "1.0.0",
+  feature_cache_id: "feat_0123456789abcdef",
+  feature_cache_hit: true,
+  class_names: ["LUAD", "LUSC"],
+  predicted_class: "LUAD",
+  predicted_index: 0,
+  class_probabilities: { LUAD: 0.874, LUSC: 0.126 },
+  patch_count: 40,
+  attention_available: true,
+  device: {},
+  runtime: {},
+  pipeline_version: "1.1.0",
+  disclaimer: PIPELINE_DISCLAIMER,
+  created_at: "2026-10-01T00:00:00Z",
+};
+
+export function runningJob(overrides: Partial<JobInfo> = {}): JobInfo {
+  return {
+    job_id: "job_0000000000000001",
+    job_type: "inference",
+    slide_id: "slide_a",
+    status: "running",
+    stage: "attention",
+    progress_done: 10,
+    progress_total: 40,
+    created_at: "2026-10-01T00:00:00Z",
+    updated_at: "2026-10-01T00:00:01Z",
+    ...overrides,
+  };
+}
+
+function analysisStatus(overrides: Partial<AnalysisStatusResponse> = {}): AnalysisStatusResponse {
+  return {
+    slide_id: "slide_a",
+    patch_extractions: [readyExtraction],
+    feature_caches: [],
+    encoders: [],
+    models: [modelInfo],
+    active_jobs: [],
+    recent_jobs: [],
+    inference_results: [inferenceResult],
+    model_unavailable_message: MODEL_UNAVAILABLE_MESSAGE,
+    ...overrides,
+  };
+}
+
+/** The AnalysisPanel selection that, together with `screeningInputFor`, derives the D-36 row `state`. */
+export function selectionFor(state: ScreeningStateName): AnalysisSelection {
+  const ready: AnalysisSelection = {
+    slideId: "slide_a",
+    status: analysisStatus(),
+    loadError: null,
+    extraction: readyExtraction,
+    model: modelInfo,
+    result: inferenceResult,
+    activeInferenceJob: null,
+    featureCacheReady: true,
+  };
+  switch (state) {
+    case "no_slide":
+      return { ...ready, slideId: null, status: null, extraction: null, model: null, result: null };
+    case "loading":
+      return { ...ready, status: null };
+    case "load_error":
+      return { ...ready, status: null, loadError: "http_error" };
+    case "stale":
+      return {
+        ...ready,
+        status: analysisStatus({ patch_extractions: [staleExtraction] }),
+        extraction: null,
+        result: null,
+      };
+    case "no_patch_data":
+      return { ...ready, status: analysisStatus({ patch_extractions: [] }), extraction: null, result: null };
+    case "no_model":
+      return { ...ready, status: analysisStatus({ models: [] }), model: null, result: null };
+    case "inference_running":
+      return { ...ready, result: null, activeInferenceJob: runningJob() };
+    case "no_inference":
+      return { ...ready, result: null, featureCacheReady: false };
+    default:
+      return ready;
+  }
+}
+
+/** A complete `deriveScreeningState` input for `state`; `overrides` replace any field (for example the screening response). */
+export function screeningInputFor(
+  state: ScreeningStateName,
+  overrides: Partial<ScreeningStateInput> = {},
+  lang: Lang = "en",
+): ScreeningStateInput {
+  const base: ScreeningStateInput = {
+    selection: selectionFor(state),
+    screening: syntheticScreening({ lang }),
+    screeningError: null,
+    summaryError: null,
+    card: v0CardView(),
+    cardError: null,
+    texts: safetyTextsFor(lang),
+    textsError: null,
+  };
+  switch (state) {
+    case "texts_unavailable":
+      return { ...base, texts: null, textsError: new ApiError("down", "http_error", 500), screening: null, ...overrides };
+    case "loading":
+      return { ...base, screening: null, ...overrides };
+    case "screening_error":
+      return { ...base, screening: null, screeningError: new ApiError("down", "http_error", 500), ...overrides };
+    case "ready":
+      return { ...base, ...overrides };
+    default:
+      return { ...base, screening: null, ...overrides };
+  }
+}
+
+/** The honest view for `state`, derived by the real state machine so the row and its inputs can never disagree. */
+export function viewFor(
+  state: ScreeningStateName,
+  overrides: Partial<ScreeningStateInput> = {},
+  lang: Lang = "en",
+): { view: ScreeningView; input: ScreeningStateInput } {
+  const input = screeningInputFor(state, overrides, lang);
+  const view = deriveScreeningState(input);
+  if (view.state !== state) {
+    throw new Error(`fixture for "${state}" derived "${view.state}"`);
+  }
+  return { view, input };
+}
