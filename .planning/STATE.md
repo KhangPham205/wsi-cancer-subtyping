@@ -5,15 +5,15 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-03-PLAN.md (UAT approved; exit checks green; XAI-03 open, gap plan pending)
-last_updated: "2026-10-19T17:36:24.729Z"
-last_activity: 2026-10-19
-last_activity_desc: Phase 10 execution started
-state_head: 2d602b62655b022c51077c5309a3540a2f3f5823
+stopped_at: Planned gap closure 10-33..10-39 (from 10-VERIFICATION.md gaps_found)
+last_updated: "2026-10-19T18:42:38.973Z"
+last_activity: 2026-10-20
+last_activity_desc: Phase 10 gap-closure plans created
+state_head: 5752af2a57f846ea227ccae8d695fd81df62b515
 progress:
   total_phases: 15
   completed_phases: 6
-  total_plans: 182
+  total_plans: 189
   completed_plans: 153
   percent: 40
 ---
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 32 of 32
-Status: all 32 Phase 10 plans executed; 10-03 done (real-slide UAT approved, exit checks green; counts in AGENTS.md). Criterion 2: frame half MET, tile half NOT MET, so XAI-03 stays open and a gap plan is needed (`/gsd-plan-phase 10 --gaps`). XAI-01, 02, 04, 05, 06 marked complete. Verification runs next. Pending: native resize grip (real mouse) and the V4 contribution-layer addendum (09-02/09-03); user to add two `.env.example` lines
-Last activity: 2026-10-19 — Phase 10 execution started
+Phase: 10 (Explainability & screening output UI) — READY TO EXECUTE
+Plan: 32 of 39 (gap-closure plans 10-33..10-39 planned, not executed)
+Status: 10-VERIFICATION.md found 4 gaps (score 5/9): SC2 tile half NOT MET (overview/patch reads hold the tile lock), CR-AI-01 attention-check CLI guard bypass, CR-FE-01 slide-switch stale selection, CR-FE-02 ghost rank labels. XAI-01..06 are Pending (commit 2f161e9 reverted the premature Complete marks; re-confirm after gap closure). Gap plans 10-33..10-39 passed the plan check; run `/gsd-execute-phase 10 --gaps-only`. 10-37, 10-38 and 10-39 run in the main checkout; 10-37 (criterion-2 decision) and 10-38 (UAT re-capture review) have user checkpoints. Pending: native resize grip (real mouse) and the V4 contribution-layer addendum (09-02/09-03); user to add two `.env.example` lines
+Last activity: 2026-10-20 — Phase 10 gap-closure plans 10-33..10-39 created and checked
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
