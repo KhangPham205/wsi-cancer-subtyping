@@ -17,6 +17,13 @@ validator runs, then 11 (live registry) and the live half of 12 (only when an
 embedder is given).  Given a ``.tmp-*`` path or a ``verifying`` manifest it
 reports check 1 or 2 and never ``ok`` (D-39).
 
+:func:`prune_indexes` is the dry-run-by-default collector (D-40): it protects
+the active, pinned, ``--protect``/``--protect-file``,
+:func:`external_reference_ids
+<wsi_ai.knowledge.index_refs.external_reference_ids>` and newest-kept ids,
+and ``--clean-tmp`` reaps old ``.tmp-idx_*`` dirs and unheld ``.lock-*``
+files (T-11-78).
+
 ``VerifyReport`` is defined in :mod:`wsi_ai.knowledge._index_checks` and
 re-exported here; ``verify_staged_index`` is deliberately absent (R-46).
 """
@@ -25,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -58,10 +66,12 @@ from wsi_ai.knowledge.index_files import (
     IndexManifest,
     SourcesSnapshot,
     iter_chunk_rows,
+    list_indexes,
     load_vectors as _load_vectors,
     read_active_index,
     read_index_manifest,
 )
+from wsi_ai.knowledge.index_refs import external_reference_ids
 from wsi_ai.knowledge.kg import CompiledKG
 from wsi_ai.knowledge.payload import ChunkPayload
 from wsi_ai.knowledge.registry import (
@@ -80,6 +90,7 @@ __all__ = [
     "VerifyReport",
     "activate_index",
     "open_verified_index",
+    "prune_indexes",
     "read_active_index",
     "verify_index",
     "write_index_files",
@@ -528,3 +539,155 @@ def activate_index(
             (json.dumps(pointer, indent=2, sort_keys=True) + "\n").encode("utf-8"),
         )
     return pointer
+
+
+def _read_protect_file(path: Path | str) -> set[str]:
+    """Index ids from *path*: one per line, blanks and ``#`` comments skipped."""
+    ids: set[str] = set()
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            ids.add(stripped)
+    return ids
+
+
+def _lock_file_is_free(path: Path) -> bool:
+    """Whether the existing lock file *path* has no live holder (D-40).
+
+    Opens the file as-is (never creates it) and probes with a non-blocking
+    ``flock``; without ``fcntl`` (non-POSIX) every lock reads as held so
+    nothing is ever reaped there.
+    """
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - non-POSIX fallback
+        return False
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:  # pragma: no cover - unlock of a held fd cannot fail
+            pass
+        return True
+    finally:
+        os.close(fd)
+
+
+def prune_indexes(
+    indexes_dir: Path | str,
+    *,
+    keep: int = 2,
+    protect: Sequence[str] | str = (),
+    protect_file: Path | str | None = None,
+    clean_tmp: bool = False,
+    min_age_hours: float = 24,
+    remove_invalid: bool = False,
+    apply: bool = False,
+    settings: Any = None,
+) -> dict[str, Any]:
+    """Collect (and with *apply*, delete) unprotected index entries (D-40).
+
+    A dry run unless *apply*: without it nothing is deleted and the removal
+    list is reported as ``would_remove``; with it the same entries are
+    deleted and reported as ``removed``.  Protected ids are the active index,
+    the pinned index (``settings.pinned_index_id``), *protect*,
+    *protect_file*, :func:`external_reference_ids
+    <wsi_ai.knowledge.index_refs.external_reference_ids>` (the Phase 14
+    hook) and the *keep* newest completed indexes (T-11-78).
+
+    With *clean_tmp*, ``.tmp-idx_*`` dirs older than *min_age_hours* and
+    ``.lock-*`` files whose flock is free (probed on existing files only)
+    are listed in ``tmp_removed`` (and deleted with *apply*).  Pattern-named
+    entries that are not completed indexes (``verifying`` or corrupt
+    manifests) are listed in ``invalid`` and deleted only when
+    *remove_invalid* and *apply* are both given.
+    """
+    root = Path(indexes_dir)
+    completed = list_indexes(root)
+    completed_ids = [manifest.index_id for manifest in completed]
+    if isinstance(protect, str):
+        protect = (protect,)
+    shielded: set[str] = set(protect or ())
+    if protect_file is not None:
+        shielded |= _read_protect_file(protect_file)
+    shielded |= external_reference_ids(settings)
+    pinned = getattr(settings, "pinned_index_id", None)
+    if pinned is not None:
+        shielded.add(pinned)
+    # A malformed active.json propagates (fail closed): pruning without knowing
+    # the active index could delete it (T-11-78).  Absent active.json gives None.
+    active = read_active_index(root)
+    if active is not None:
+        shielded.add(active)
+    shielded |= set(completed_ids[: max(0, keep)])
+
+    removal = sorted(index_id for index_id in completed_ids if index_id not in shielded)
+    kept = sorted(index_id for index_id in completed_ids if index_id in shielded)
+
+    invalid: list[str] = []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        children = []
+    known = set(completed_ids)
+    for child in children:
+        if not child.is_dir() or child.name in known:
+            continue
+        if INDEX_ID_PATTERN.fullmatch(child.name) is None:
+            continue
+        invalid.append(child.name)
+    invalid.sort()
+
+    tmp_removed: list[str] = []
+    if clean_tmp:
+        cutoff = time.time() - min_age_hours * 3600.0
+        for child in children:
+            name = child.name
+            if child.is_dir() and name.startswith(".tmp-idx_"):
+                try:
+                    aged = child.stat().st_mtime < cutoff
+                except OSError:
+                    continue
+                if aged:
+                    tmp_removed.append(name)
+                    if apply:
+                        shutil.rmtree(child, ignore_errors=True)
+            elif child.is_file() and name.startswith(".lock-"):
+                if _lock_file_is_free(child):
+                    tmp_removed.append(name)
+                    if apply:
+                        try:
+                            child.unlink()
+                        except OSError:
+                            pass
+    tmp_removed.sort()
+
+    removed: list[str] = []
+    if apply:
+        for index_id in removal:
+            shutil.rmtree(root / index_id, ignore_errors=True)
+            removed.append(index_id)
+        if remove_invalid:
+            for name in invalid:
+                shutil.rmtree(root / name, ignore_errors=True)
+                removed.append(name)
+        removed.sort()
+
+    report: dict[str, Any] = {
+        "kept": kept,
+        "protected": sorted(shielded),
+        "tmp_removed": tmp_removed,
+        "invalid": invalid,
+    }
+    if apply:
+        report["removed"] = removed
+    else:
+        report["would_remove"] = removal
+    return report

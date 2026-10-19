@@ -257,6 +257,14 @@ class EmbedderUnavailableError(KnowledgeError):
     DEFAULT_EXIT = EXIT_UNAVAILABLE
 
 
+class RetrievalUnavailableError(KnowledgeError):
+    """Phase 12's retrieval CLI is absent, so ``index search`` cannot forward (D-40)."""
+
+    error_code = "retrieval_unavailable"
+    REASONS = frozenset({"retrieval_unavailable"})
+    DEFAULT_EXIT = EXIT_USAGE
+
+
 def exit_code_for(exc: BaseException) -> int:
     """The D-06 exit code for *exc* (5 for anything without an entry)."""
     if isinstance(exc, PathConfigError):

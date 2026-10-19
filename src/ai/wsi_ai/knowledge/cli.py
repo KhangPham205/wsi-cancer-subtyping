@@ -13,6 +13,7 @@ unavailable; 5 internal error. Stdout carries exactly one JSON object.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import sys
 from collections.abc import Sequence
@@ -59,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     kgp = sub.add_parser("kg", help="knowledge-graph commands (validate, find-quote)")
     kg_mod.add_kg_commands(kgp.add_subparsers(dest="command", required=True))
     idx = sub.add_parser(
-        "index", help="RAG index commands (build, verify, activate, list)"
+        "index", help="RAG index commands (build, verify, activate, list, prune, report, search)"
     )
     add_index_commands(idx.add_subparsers(dest="command", required=True))
     return parser
@@ -80,7 +81,7 @@ def _add_index_dir_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def add_index_commands(sub: Any) -> None:
-    """Attach the ``build``, ``verify``, ``activate`` and ``list`` commands to *sub*."""
+    """Attach the ``build``, ``verify``, ``activate``, ``list``, ``prune``, ``report`` and ``search`` commands to *sub*."""
     build = sub.add_parser("build", help="build a RAG index from the pinned corpus")
     build.add_argument(
         "--embedder",
@@ -134,6 +135,69 @@ def add_index_commands(sub: Any) -> None:
 
     listed = sub.add_parser("list", help="list completed published indexes")
     _add_index_dir_flags(listed)
+
+    prune = sub.add_parser(
+        "prune", help="list (and with --apply, delete) unprotected indexes"
+    )
+    prune.add_argument(
+        "--keep",
+        type=int,
+        default=2,
+        help="newest completed indexes to protect (default 2)",
+    )
+    prune.add_argument(
+        "--protect",
+        action="append",
+        default=None,
+        help="index id to protect (repeatable)",
+    )
+    prune.add_argument(
+        "--protect-file",
+        default=None,
+        help="file with one protected index id per line (# comments allowed)",
+    )
+    prune.add_argument(
+        "--clean-tmp",
+        action="store_true",
+        help="also reap old .tmp-idx_* dirs and unheld .lock-* files",
+    )
+    prune.add_argument(
+        "--min-age-hours",
+        type=float,
+        default=24,
+        help="minimum age of reaped .tmp-idx_* dirs (default 24)",
+    )
+    prune.add_argument(
+        "--remove-invalid",
+        action="store_true",
+        help="also delete invalid pattern-named entries (with --apply only)",
+    )
+    prune.add_argument(
+        "--apply",
+        action="store_true",
+        help="delete; without it this is a dry run",
+    )
+    _add_index_dir_flags(prune)
+
+    report = sub.add_parser("report", help="render the index corpus report as Markdown")
+    report.add_argument("--index-id", required=True)
+    report.add_argument("--format", choices=("md",), default="md")
+    report.add_argument(
+        "--out",
+        required=True,
+        help="output file; relative resolves against the repo root, never the CWD",
+    )
+    _add_index_dir_flags(report)
+
+    search = sub.add_parser(
+        "search", help="forward to wsi_ai.retrieval.cli search (Phase 12)"
+    )
+    _add_index_dir_flags(search)
+    search.add_argument(
+        "search_args",
+        nargs=argparse.REMAINDER,
+        help="arguments forwarded as main(['search', *search_args])",
+    )
     return sub
 
 
@@ -325,6 +389,65 @@ def _cmd_index_list(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _cmd_index_prune(args: argparse.Namespace) -> dict[str, Any]:
+    from wsi_ai.knowledge.index_store import prune_indexes
+
+    settings, knowledge_dir, indexes_dir = _index_settings(args)
+    report = prune_indexes(
+        indexes_dir,
+        keep=args.keep,
+        protect=tuple(args.protect or ()),
+        protect_file=args.protect_file,
+        clean_tmp=args.clean_tmp,
+        min_age_hours=args.min_age_hours,
+        remove_invalid=args.remove_invalid,
+        apply=args.apply,
+        settings=settings,
+    )
+    return {"paths": _index_paths(settings, knowledge_dir, indexes_dir), **report}
+
+
+def _cmd_index_report(args: argparse.Namespace) -> dict[str, Any]:
+    import json as _json
+
+    from wsi_ai.knowledge.errors import IndexUnavailableError
+    from wsi_ai.knowledge.index_files import REPORT_FILE
+    from wsi_ai.knowledge.report import render_report_md
+    from wsi_ai.knowledge.settings import resolve_dir_flag
+
+    settings, knowledge_dir, indexes_dir = _index_settings(args)
+    paths = _index_paths(settings, knowledge_dir, indexes_dir)
+    directory = indexes_dir / args.index_id
+    if not directory.is_dir():
+        raise IndexUnavailableError(
+            f"index {args.index_id} is not a published index",
+            reason="index_missing",
+            detail="not_a_published_index",
+        )
+    try:
+        report = _json.loads((directory / REPORT_FILE).read_bytes())
+    except OSError as exc:
+        raise IndexUnavailableError(
+            f"index {args.index_id} has no corpus report",
+            reason="index_corrupt",
+            detail="report_unreadable",
+        ) from exc
+    except ValueError as exc:
+        raise IndexUnavailableError(
+            f"index {args.index_id} has no corpus report",
+            reason="index_corrupt",
+            detail="report_unparsable",
+        ) from exc
+    out_path = resolve_dir_flag(args.out)
+    render_report_md(report, out_path=out_path)
+    return {
+        "paths": {**paths, "out": out_path},
+        "index_id": args.index_id,
+        "format": args.format,
+        "out": str(out_path),
+    }
+
+
 def run_index_command(args: argparse.Namespace) -> int:
     """Run a parsed ``index`` command through ``run_cli`` (shared entry point)."""
     from wsi_ai.knowledge.errors import run_cli
@@ -338,7 +461,43 @@ def run_index_command(args: argparse.Namespace) -> int:
         return run_cli(command, lambda: _cmd_index_activate(args))
     if args.command == "list":
         return run_cli(command, lambda: _cmd_index_list(args))
+    if args.command == "prune":
+        return run_cli(command, lambda: _cmd_index_prune(args))
+    if args.command == "report":
+        return run_cli(command, lambda: _cmd_index_report(args))
+    if args.command == "search":
+        return _run_index_search(args)
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _run_index_search(args: argparse.Namespace) -> int:
+    """Forward ``index search …`` to Phase 12's retrieval CLI (D-40).
+
+    Lazily imports ``wsi_ai.retrieval.cli`` and calls
+    ``main(["search", *search_args])``; when the module is absent it exits 2
+    with error code ``retrieval_unavailable``, so Phase 12 need not edit this
+    CLI.  The forwarded command owns stdout on success.
+    """
+    from wsi_ai.knowledge.errors import RetrievalUnavailableError
+    from wsi_ai.knowledge.errors import run_cli as _run_cli
+
+    try:
+        retrieval_cli = importlib.import_module("wsi_ai.retrieval.cli")
+    except ImportError:
+        settings, knowledge_dir, indexes_dir = _index_settings(args)
+
+        def _missing() -> None:
+            raise RetrievalUnavailableError(
+                "index search needs wsi_ai.retrieval.cli (Phase 12), which is not installed",
+                reason="retrieval_unavailable",
+            )
+
+        return _run_cli(
+            "index search",
+            _missing,
+            paths=_index_paths(settings, knowledge_dir, indexes_dir),
+        )
+    return retrieval_cli.main(["search", *(args.search_args or [])])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
