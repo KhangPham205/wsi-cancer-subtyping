@@ -7,9 +7,9 @@ response model forbids extra fields, so a stray internal key cannot leak into a 
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 #: ``layer`` query parameter (D-11): the attention itself or one class's signed contribution.
 LAYER_PATTERN = r"^(attention|contribution:[A-Za-z0-9_.\-]{1,64})$"
@@ -17,8 +17,19 @@ LAYER_PATTERN = r"^(attention|contribution:[A-Za-z0-9_.\-]{1,64})$"
 #: ``norm`` query parameter of the attention layer (D-11). Contribution layers always use ``symmetric_linear``.
 HeatmapNorm = Literal["rank", "linear"]
 
-#: ``top_pct`` query parameter (D-11): the share of highest-attention cells drawn.
-TopPct = Literal[100, 50, 20, 10]
+TOP_PCT_VALUES: tuple[int, ...] = (100, 50, 20, 10)
+
+
+def _check_top_pct(value: int) -> int:
+    if value not in TOP_PCT_VALUES:
+        raise ValueError("Input should be 100, 50, 20 or 10")
+    return value
+
+
+#: ``top_pct`` query parameter (D-11): the share of highest-attention cells drawn. A ``Literal[100, ...]`` would
+#: reject the query string "10" (pydantic does not coerce str to a Literal int), so the value is parsed as an int
+#: and then checked against the allowed set; a miss is FastAPI's default 422 body.
+TopPct = Annotated[int, AfterValidator(_check_top_pct), Field(json_schema_extra={"enum": list(TOP_PCT_VALUES)})]
 
 SUMMARY_SCHEMA_VERSION = "attention-summary/1"
 CELLS_SCHEMA_VERSION = "attention-cells/1"

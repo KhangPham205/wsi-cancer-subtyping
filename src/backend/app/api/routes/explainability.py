@@ -15,6 +15,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Header, Query, Response
 
 from app.api.deps import get_explainability_service
+from app.schemas.explainability import LAYER_PATTERN, HeatmapNorm, TopPct
 from app.services.explainability_service import ExplainabilityService
 
 router = APIRouter(tags=["explainability"])
@@ -42,4 +43,27 @@ def get_attention_summary(
         content=body,
         media_type="application/json",
         headers={"ETag": etag, "Cache-Control": JSON_CACHE_CONTROL},
+    )
+
+
+@router.get("/inference/{inference_id}/heatmap.png")
+def get_heatmap_png(
+    inference_id: str,
+    layer: str = Query("attention", pattern=LAYER_PATTERN),
+    norm: HeatmapNorm = "rank",
+    top_pct: TopPct = 100,
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+    svc: ExplainabilityService = Depends(get_explainability_service),
+) -> Response:
+    fresh = svc.analysis.require_fresh_inference(inference_id)
+    att, _manifest, _grid = svc.load_validated(fresh)
+    layer, norm = svc.validate_layer(att, layer, norm)
+    etag = svc.etag(inference_id, "heatmap.png", {"layer": layer, "norm": norm, "top_pct": top_pct})
+    if if_none_match is not None and if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL})
+    body = svc.heatmap_png(fresh, layer, norm, top_pct)
+    return Response(
+        content=body,
+        media_type="image/png",
+        headers={"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL},
     )

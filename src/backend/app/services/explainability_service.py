@@ -36,14 +36,20 @@ from wsi_ai.visualization.heatmap import (
     HeatmapError,
     HeatmapGrid,
     bottom_k,
+    cell_indices,
     check_alignment,
     concentration,
+    contribution_values01,
     descending_rank,
+    encode_png,
     grid_from_manifest,
     layer_values,
     legend,
     load_inference_attention,
+    normalize,
+    render_rgba,
     top_k,
+    top_pct_mask,
 )
 
 #: How many patches ``contribution_top`` lists per class (D-13).
@@ -242,5 +248,34 @@ class ExplainabilityService:
         if cached is not None:
             return cached
         body = self.summary(fresh, k, bottom).model_dump_json().encode("utf-8")
+        self.caches.rendered.put(key, body)
+        return body
+
+    # ------------------------------------------------------------------ heatmap png
+    def heatmap_png(self, fresh: FreshInference, layer: str, norm: str, top_pct: int) -> bytes:
+        """The ``cols x rows`` RGBA PNG of one validated layer (D-06, D-07, D-11), cached after validation.
+
+        ``layer`` and ``norm`` must be the output of :meth:`validate_layer`; the cache key is built from them.
+        """
+        key = self._key(fresh, "png", (layer, norm, int(top_pct)))
+        cached = self.caches.rendered.get(key)
+        if cached is not None:
+            return cached
+        att, _manifest, grid = self.load_validated(fresh)
+        try:
+            values, kind = layer_values(att, layer)
+            if kind == "attention":
+                values01 = normalize(values, norm)  # type: ignore[arg-type]
+                cmap = "viridis"
+            else:
+                values01 = contribution_values01(values)
+                cmap = "puor"
+            mask = top_pct_mask(descending_rank(values), float(top_pct))
+            cells = cell_indices(grid, att.x_level0, att.y_level0)
+            body = encode_png(render_rgba(grid, cells, values01, mask, cmap))  # type: ignore[arg-type]
+        except HeatmapError as exc:
+            raise _unavailable(exc) from exc
+        except ValueError as exc:
+            raise HeatmapUnavailableError("attention_invalid") from exc
         self.caches.rendered.put(key, body)
         return body
