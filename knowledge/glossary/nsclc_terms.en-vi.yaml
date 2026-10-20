@@ -320,3 +320,118 @@ terms:
     en_variants: [AI]
     vi_variants: []
     kind: general
+  # --- 11-30 KG v1 additions (UNVERIFIED VI; student review pending, Task 2) ---
+  - id: lepidic_pattern
+    en: "Lepidic pattern"
+    vi: "Kiểu lepidic"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: acinar_pattern
+    en: "Acinar pattern"
+    vi: "Kiểu tuyến nang"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: papillary_pattern
+    en: "Papillary pattern"
+    vi: "Kiểu nhú"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: micropapillary_pattern
+    en: "Micropapillary pattern"
+    vi: "Kiểu vi nhú"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: solid_pattern
+    en: "Solid pattern"
+    vi: "Kiểu đặc"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: basaloid_pattern
+    en: "Basaloid pattern"
+    vi: "Kiểu basaloid"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: intercellular_bridges
+    en: "Intercellular bridges"
+    vi: "Cầu nối liên bào"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: p63
+    en: "p63"
+    vi: "p63 (dấu ấn ung thư biểu mô vảy)"
+    en_variants: []
+    vi_variants: []
+    kind: marker
+  - id: kras_testing
+    en: "KRAS testing"
+    vi: "Xét nghiệm gen KRAS"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: braf_testing
+    en: "BRAF testing"
+    vi: "Xét nghiệm gen BRAF"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: met_testing
+    en: "MET exon 14 testing"
+    vi: "Xét nghiệm gen MET exon 14"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: ret_testing
+    en: "RET testing"
+    vi: "Xét nghiệm gen RET"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: ntrk_testing
+    en: "NTRK testing"
+    vi: "Xét nghiệm gen NTRK"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: her2_testing
+    en: "HER2 testing"
+    vi: "Xét nghiệm gen HER2"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: chest_ct
+    en: "Chest CT"
+    vi: "Chụp cắt lớp vi tính lồng ngực"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: brain_mri
+    en: "Brain MRI"
+    vi: "Chụp cộng hưởng từ não"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: pathology_review
+    en: "Pathology review"
+    vi: "Đánh giá mô bệnh học"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: transthoracic_biopsy
+    en: "Transthoracic needle biopsy"
+    vi: "Sinh thiết xuyên thành ngực"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: molecular_biologist
+    en: "Molecular biologist"
+    vi: "Chuyên gia sinh học phân tử"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
