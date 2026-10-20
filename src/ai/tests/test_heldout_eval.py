@@ -785,7 +785,11 @@ def _block_inputs(temperature=1.3, *, B=60):
 def test_held_out_card_block_validates_with_model_card_1_2(tmp_path):
     from test_model_card import saved_dual_card
 
-    from wsi_ai.models.model_card import apply_held_out_results, load_model_card, validate_model_card
+    from wsi_ai.models.model_card import (
+        apply_held_out_results,
+        load_model_card,
+        validate_model_card,
+    )
     from wsi_ai.privacy import scan_public_payload
 
     contract, card, directory = saved_dual_card(tmp_path)

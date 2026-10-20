@@ -39,6 +39,7 @@ from wsi_ai.evaluation.metrics import (
     nll_from_logits,
 )
 from wsi_ai.evaluation.uncertainty import wilson_interval
+from wsi_ai.models.model_card import HELD_OUT_RUN_ID_PATTERN
 
 HELDOUT_PREDICTION_SCHEMA = "heldout-prediction/1.0"
 
@@ -80,6 +81,13 @@ MIN_DISCORDANT_ONE_DIRECTION_FOR_P05 = 6
 H2_COMPARATOR_PLACEHOLDER = "from_phase9_h2_comparator"
 #: The deployed member's held-out ROC-AUC above this value (strictly) requires a shortcut review (DATASET 7.3, D-21).
 SHORTCUT_ROC_AUC_THRESHOLD = 0.95
+BANDS_UNDEFINED_REASON = "no bands defined"
+BAND_LABELS = ("low", "moderate", "high")
+SELECTIVE_NOTE = "descriptive; the bands are the card's own, none was derived from these slides"
+HELD_OUT_COMPARISON_NOTE = "Descriptive only: the held-out set is too small to rank variants."
+ATTENTION_OTHER_WEIGHTS_REASON = "attention checks ran on another weights file"
+ATTENTION_NOT_RUN_REASON = "attention checks were not run"
+_HEX12 = re.compile(r"[0-9a-f]{12}")
 
 
 # --------------------------------------------------------------------------------------
@@ -859,3 +867,259 @@ def cv_vs_test(
         "shortcut_review_required": shortcut,
         "shortcut_roc_auc_threshold": SHORTCUT_ROC_AUC_THRESHOLD,
     }
+
+
+# --------------------------------------------------------------------------------------
+# Selective prediction (D-18): only with bands the deployed card already defines
+# --------------------------------------------------------------------------------------
+
+
+def _card_bands(card_bands: Any) -> list[tuple[float, str]]:
+    """``(min, label)`` of the usable card bands, ascending; entries that are not ``{label, min}`` are ignored."""
+    if isinstance(card_bands, (str, bytes)) or not isinstance(card_bands, Sequence):
+        return []
+    bands: list[tuple[float, str]] = []
+    for entry in card_bands:
+        if not isinstance(entry, Mapping) or entry.get("label") not in BAND_LABELS:
+            continue
+        minimum = entry.get("min")
+        if isinstance(minimum, bool) or not isinstance(minimum, (int, float)) or not np.isfinite(minimum):
+            continue
+        bands.append((float(minimum), str(entry["label"])))
+    return sorted(bands)
+
+
+def selective_prediction(
+    card_bands: Any,
+    preds: Iterable[Mapping[str, Any]],
+    *,
+    class_names: Sequence[str] = DEFAULT_CLASS_NAMES,
+    wilson_alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Per-band coverage and accuracy-when-covered on the test, only for bands the deployed card defines (D-18).
+
+    ``card_bands`` is the card's ``confidence_bands`` (``[{label: low|moderate|high, min}]``, chosen on
+    out-of-fold data). With none defined the result is ``{"bands": None, "reason": BANDS_UNDEFINED_REASON}``. This
+    function reads the card's thresholds and never searches or chooses one on the test. The confidence is the top
+    class probability, taken from ``calibrated_probabilities`` when every row has them (as ``model_confidence``
+    does for an inference) and from ``probabilities`` otherwise. Each band reports its slides, ``coverage`` (share
+    of all slides), accuracy with a Wilson interval, and the same for the slides at or above its threshold, which
+    is what abstaining below the band would leave.
+    """
+    bands = _card_bands(card_bands)
+    if not bands:
+        return {"bands": None, "reason": BANDS_UNDEFINED_REASON}
+    names = tuple(class_names)
+    ordered = _sorted_rows(preds)
+    _require_pseudonymous(ordered)
+    prep = _prepare(ordered, names, names[-1])
+    calibrated = all(row.get("calibrated_probabilities") is not None for row in ordered)
+    if calibrated:
+        probs = np.asarray(
+            [_vector(row["calibrated_probabilities"], names, "calibrated_probabilities") for row in ordered],
+            dtype=np.float64,
+        )
+    else:
+        probs = prep.probs
+    confidence = probs.max(axis=1)
+    correct = probs.argmax(axis=1) == prep.y
+    position = np.searchsorted(np.asarray([m for m, _ in bands]), confidence, side="right") - 1
+
+    def share(mask: np.ndarray) -> tuple[int, int, float | None, list[float] | None]:
+        n_rows = int(mask.sum())
+        n_right = int(correct[mask].sum())
+        interval, _ = _wilson(n_right, n_rows, wilson_alpha)
+        return n_rows, n_right, (n_right / n_rows if n_rows else None), interval
+
+    entries: list[dict[str, Any]] = []
+    for k, (minimum, label) in enumerate(bands):
+        n_in, right_in, acc_in, ci_in = share(position == k)
+        n_up, right_up, acc_up, ci_up = share(position >= k)
+        entries.append(
+            {
+                "label": label,
+                "min": minimum,
+                "n": n_in,
+                "coverage": n_in / prep.n,
+                "n_correct": right_in,
+                "accuracy": acc_in,
+                "wilson95": ci_in,
+                "n_at_or_above": n_up,
+                "coverage_at_or_above": n_up / prep.n,
+                "n_correct_at_or_above": right_up,
+                "accuracy_at_or_above": acc_up,
+                "wilson95_at_or_above": ci_up,
+            }
+        )
+    return {
+        "bands": entries,
+        "reason": None,
+        "n": prep.n,
+        "n_below_lowest_band": int((position < 0).sum()),
+        "confidence_kind": "calibrated" if calibrated else "uncalibrated",
+        "wilson_confidence": 1.0 - wilson_alpha,
+        "note": SELECTIVE_NOTE,
+    }
+
+
+# --------------------------------------------------------------------------------------
+# The model-card block (D-15, D-33)
+# --------------------------------------------------------------------------------------
+
+_BLOCK_LEAF_KEYS = ("value", "ci95", "ci_method", "reason")
+
+
+def _leaf(entry: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: entry.get(key) for key in _BLOCK_LEAF_KEYS}
+
+
+def _hex12(value: Any, what: str) -> str:
+    prefix = str(value)[:12]
+    if not _HEX12.fullmatch(prefix):
+        raise ValueError(f"{what} must start with 12 lower-case hex characters")
+    return prefix
+
+
+def _access_int(access: Mapping[str, Any], key: str, *, minimum: int) -> int:
+    value = access.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValueError(f"access {key} must be an integer >= {minimum}")
+    return value
+
+
+def _access_hash(access: Mapping[str, Any], key: str) -> str:
+    value = access.get(key)
+    if value is None:
+        value = access.get(f"{key}_prefix")
+    if value is None:
+        raise ValueError(f"access is missing {key}")
+    return _hex12(value, f"access {key}")
+
+
+def _attention_leaf(entry: Any) -> dict[str, Any]:
+    if isinstance(entry, Mapping):
+        return {"value": entry.get("value"), "ci95": entry.get("ci95"), "reason": entry.get("reason")}
+    return {"value": None, "ci95": None, "reason": "not provided"}
+
+
+def held_out_card_block(
+    member_metrics: Mapping[str, Any],
+    calibration: Mapping[str, Any],
+    attention_summary: Mapping[str, Any] | None,
+    access: Mapping[str, Any],
+    n: Mapping[str, Any],
+    *,
+    member_id: str,
+    member_weights_sha256_prefix: str,
+    shortcut_review_note: str | None = None,
+) -> dict[str, Any]:
+    """The ``held_out_test`` block of a ``model-card/1.2`` card for one member (D-33, the 16-10 field list).
+
+    ``member_metrics`` is :func:`heldout_metrics` and ``calibration`` is :func:`calibration_on_test` of the same
+    member over the same indices. ``access`` is the access record: ``test_access_count``, ``rerun_count``,
+    ``evaluated_at``, ``test_run_id`` and the subject and lock hashes (``subject_sha256`` and
+    ``lock_file_sha256_after``, full or already cut), which are reduced to 12-hex prefixes so the card never holds
+    a 64-hex string. ``n`` carries ``n_patients``, ``n_slides``, ``n_institutions`` and ``class_counts`` and must
+    agree with the metrics. The label comes from ``wording.held_out_label`` and every sentence passes
+    ``wording.check_heldout_text``.
+
+    ``attention_summary`` is ``{member_weights_sha256_prefix, randomisation_median_rho, deletion_d_q10,
+    fold_stability_median_rho, caveat}`` (the three values are ``{value, ci95}``) and is attached only when its
+    prefix equals ``member_weights_sha256_prefix``; otherwise ``attention_checks`` is null with a reason.
+    ``shortcut_review_note`` becomes ``shortcut_review``. Nothing is validated against a card here: the caller
+    applies the block with ``model_card.apply_held_out_results`` and validates the result.
+    """
+    weights_prefix = _hex12(member_weights_sha256_prefix, "member_weights_sha256_prefix")
+    count = _access_int(access, "test_access_count", minimum=1)
+    rerun = _access_int(access, "rerun_count", minimum=0)
+    evaluated_at = access.get("evaluated_at")
+    if not isinstance(evaluated_at, str) or not evaluated_at.strip():
+        raise ValueError("access evaluated_at must be a non-empty timestamp string")
+    run_id = access.get("test_run_id")
+    if not isinstance(run_id, str) or not HELD_OUT_RUN_ID_PATTERN.fullmatch(run_id):
+        raise ValueError("access test_run_id must match YYYYMMDD-HHMM_heldout_<8 hex>")
+    subject = _access_hash(access, "subject_sha256")
+    lock_after = _access_hash(access, "lock_file_sha256_after")
+
+    n_patients = int(n["n_patients"])
+    n_slides = int(n["n_slides"])
+    n_institutions = int(n["n_institutions"])
+    if n_patients != member_metrics.get("n_patients") or calibration.get("n_patients") != n_patients:
+        raise ValueError("n_patients disagrees with the member metrics or the calibration")
+    if n_slides != member_metrics.get("n_slides"):
+        raise ValueError("n_slides disagrees with the member metrics")
+    class_counts = {str(name): int(value) for name, value in dict(n["class_counts"]).items()}
+    supports = {name: int(entry["support"]) for name, entry in member_metrics["per_class"].items()}
+    if class_counts != supports:
+        raise ValueError("class_counts disagrees with the class supports of the member metrics")
+
+    label = wording.held_out_label(n_patients, n_institutions, count)
+    auc = member_metrics["roc_auc"]
+    if auc["value"] is None or auc["ci95"] is None:
+        result_text = f"ROC-AUC undefined ({auc.get('reason') or 'no reason recorded'})"
+    else:
+        result_text = f"ROC-AUC {auc['value']:.2f} (95 % CI {auc['ci95'][0]:.2f}–{auc['ci95'][1]:.2f})"
+    text = (
+        f"Held-out test (site-disjoint; {n_patients} patients, {n_institutions} institutions; "
+        f"test accessed {count} time(s)): {result_text}"
+    )
+
+    review: dict[str, str] | None = None
+    if shortcut_review_note is not None:
+        if not isinstance(shortcut_review_note, str) or not shortcut_review_note.strip():
+            raise ValueError("shortcut_review_note must be a non-empty string")
+        review = {"note": wording.check_heldout_text(shortcut_review_note.strip())}
+
+    attention: dict[str, Any] | None = None
+    attention_reason: str | None = None
+    if attention_summary is None:
+        attention_reason = ATTENTION_NOT_RUN_REASON
+    elif attention_summary.get("member_weights_sha256_prefix") != weights_prefix:
+        attention_reason = ATTENTION_OTHER_WEIGHTS_REASON
+    else:
+        attention = {
+            "randomisation_median_rho": _attention_leaf(attention_summary.get("randomisation_median_rho")),
+            "deletion_d_q10": _attention_leaf(attention_summary.get("deletion_d_q10")),
+            "fold_stability_median_rho": _attention_leaf(attention_summary.get("fold_stability_median_rho")),
+            "caveat": wording.check_heldout_text(str(attention_summary.get("caveat", ""))),
+        }
+
+    def before_after(name: str) -> dict[str, Any]:
+        return {stage: _leaf(calibration[name][stage]) for stage in ("before_t", "after_t")}
+
+    metrics: dict[str, Any] = {
+        "roc_auc": _leaf(auc),
+        "balanced_accuracy": _leaf(member_metrics["balanced_accuracy"]),
+        "accuracy": {**_leaf(member_metrics["accuracy"]), "wilson95": member_metrics["accuracy"]["wilson95"]},
+        "macro_f1": _leaf(member_metrics["macro_f1"]),
+        "pr_auc": {name: _leaf(entry) for name, entry in member_metrics["pr_auc"].items()},
+        **{name: before_after(name) for name in _CALIBRATION_METRICS},
+    }
+    block: dict[str, Any] = {
+        "status": "evaluated",
+        "label": label,
+        "text": wording.check_heldout_text(text),
+        "test_access_count": count,
+        "rerun_count": rerun,
+        "evaluated_at": evaluated_at,
+        "test_run_id": run_id,
+        "subject_sha256_prefix": subject,
+        "lock_file_sha256_after_prefix": lock_after,
+        "member_id": str(member_id),
+        "member_weights_sha256_prefix": weights_prefix,
+        "n_patients": n_patients,
+        "n_slides": n_slides,
+        "n_institutions": n_institutions,
+        "class_counts": class_counts,
+        "metrics": metrics,
+        "calibration_note": CALIBRATION_NOTE,
+        "comparison_note": wording.check_heldout_text(HELD_OUT_COMPARISON_NOTE),
+        "small_n_note": wording.check_heldout_text(
+            f"{n_patients} patients: intervals are wide; differences between variants cannot be resolved."
+        ),
+        "shortcut_review": review,
+        "attention_checks": attention,
+    }
+    if attention_reason is not None:
+        block["attention_checks_reason"] = attention_reason
+    return block
