@@ -24,6 +24,14 @@ function safeText(value: string): string {
   return value.replace(HEX64, (hex) => hex.slice(0, PREFIX_LENGTH));
 }
 
+function nonEmpty(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // ---- state resolution (UI-SPEC honesty state matrix) -----------------------------------------------------------------------------
 
 /**
@@ -67,6 +75,28 @@ export function resolveHeldOutState(view: HeldOutTestView | null | undefined, co
   }
   const guard = heldOutGuard(view, context);
   return guard.ok ? { kind: "evaluated" } : { kind: "invalid", reason: guard.reason };
+}
+
+/** The Held-out test row value of the two states that show no number: the synthetic box (S4) and the unverifiable alert (S5). */
+export function HeldOutRowState({ state }: { state: HeldOutState }): ReactNode {
+  const t = useT();
+  if (state.kind === "synthetic") {
+    return (
+      <p className="heldout-synthetic" data-testid="modelcard-held-out-synthetic">
+        {t("modelcard.held_out.synthetic")}
+      </p>
+    );
+  }
+  if (state.kind === "invalid") {
+    // The guard reason is for tests only; it is never shown to the user.
+    return (
+      <div className="heldout-invalid" role="alert" data-guard-reason={state.reason} data-testid="modelcard-held-out-invalid">
+        <p>{t("modelcard.held_out.invalid")}</p>
+        <p>{t("modelcard.held_out.invalid_hint")}</p>
+      </div>
+    );
+  }
+  return null;
 }
 
 // ---- row names -------------------------------------------------------------------------------------------------------------------
@@ -162,6 +192,78 @@ function RowsTable({ rows, caption, captionTestId, tableTestId, lang, t }: RowsT
   );
 }
 
+/** The reason of every undefined row, on a Caption line under its table (S7); the reason is backend prose, verbatim, lang="en". */
+function ReasonLines({ rows, t }: { rows: HeldOutRow[]; t: TranslateFn }) {
+  return (
+    <>
+      {rows
+        .filter((row) => row.value === null && row.reason !== null)
+        .map((row) => (
+          <p key={row.key} className="heldout-caption heldout-muted" data-testid="modelcard-held-out-reason">
+            <span>{rowName(row, t)}: </span>
+            <span lang="en">{safeText(row.reason ?? "")}</span>
+          </p>
+        ))}
+    </>
+  );
+}
+
+// ---- attention checks -----------------------------------------------------------------------------------------------------------
+
+const ATTENTION_LINES = [
+  ["randomisation_median_rho", "modelcard.held_out.attention_randomisation"],
+  ["deletion_d_q10", "modelcard.held_out.attention_deletion"],
+  ["fold_stability_median_rho", "modelcard.held_out.attention_fold"],
+] as const;
+
+/** `0.123 (95 % CI lo to hi)` for `{value, ci95}`, `0.123 (95 % CI in the held-out report)` for a bare number, n/a when missing. */
+function attentionValue(raw: unknown, lang: Lang, t: TranslateFn): string {
+  const na = t("modelcard.na");
+  const value = isRecord(raw) ? raw.value : raw;
+  const text = safeNumber(value, lang, na);
+  if (text === na) {
+    return na;
+  }
+  const ci = isRecord(raw) && Array.isArray(raw.ci95) && raw.ci95.length === 2 ? raw.ci95 : null;
+  const lo = ci ? safeNumber(ci[0], lang, na) : na;
+  const hi = ci ? safeNumber(ci[1], lang, na) : na;
+  if (lo === na || hi === na) {
+    return `${text} ${t("modelcard.held_out.ci_in_report")}`;
+  }
+  return `${text} (${t("modelcard.held_out.col.ci")} ${lo} ${t("modelcard.held_out.ci_to")} ${hi})`;
+}
+
+function AttentionChecks({ view, lang, t }: { view: HeldOutTestView; lang: Lang; t: TranslateFn }) {
+  const checks = view.attention_checks;
+  const present = isRecord(checks) ? ATTENTION_LINES.filter(([key]) => Object.prototype.hasOwnProperty.call(checks, key)) : [];
+  if (!isRecord(checks) || present.length === 0) {
+    // S8: attention checks were not run for this card's weights; no caveat, no list.
+    return (
+      <div className="heldout-attention" data-testid="modelcard-held-out-attention">
+        <p className="heldout-muted">{t("modelcard.held_out.attention_not_run")}</p>
+        {nonEmpty(view.attention_checks_reason) && (
+          <p className="heldout-caption heldout-muted" lang="en">
+            {safeText(view.attention_checks_reason)}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="heldout-attention" data-testid="modelcard-held-out-attention">
+      <p className="heldout-attention__title">{t("modelcard.held_out.attention_title")}</p>
+      <ul className="heldout-attention__list">
+        {present.map(([key, messageKey]) => (
+          <li key={key}>{t(messageKey, { value: attentionValue(checks[key], lang, t) })}</li>
+        ))}
+      </ul>
+      <p className="heldout-caveat" data-testid="modelcard-held-out-attention-caveat">
+        {t("modelcard.held_out.attention_caveat")}
+      </p>
+    </div>
+  );
+}
+
 // ---- block -----------------------------------------------------------------------------------------------------------------------
 
 export interface HeldOutBlockProps {
@@ -195,6 +297,10 @@ export function HeldOutBlock({ view, weightsPrefix, honestyLevel, classOrder }: 
     n_institutions: safeInteger(view.n_institutions, lang, na),
     count: safeInteger(count, lang, na),
   });
+  const detailRows = rows.filter((row) => row.section === "calibration_detail");
+  const methods = Array.from(new Set(rows.map((row) => row.ciMethod).filter(nonEmpty)));
+  const [methodsBefore, methodsAfter] = t("modelcard.held_out.ci_methods").split("{methods}");
+  const shortcut = view.shortcut_review;
   return (
     <section className="heldout-block" data-testid="modelcard-held-out-block">
       <div className="heldout-heading">
@@ -217,19 +323,67 @@ export function HeldOutBlock({ view, weightsPrefix, honestyLevel, classOrder }: 
           </span>
         )}
       </div>
+      {rerunCount > 0 && (
+        <p className="heldout-caption heldout-muted" data-testid="modelcard-held-out-rerun-note">
+          {t("modelcard.held_out.rerun_note")}
+        </p>
+      )}
+      {count > 1 && (
+        <p className="heldout-note heldout-note--caution" data-testid="modelcard-held-out-access-multiple">
+          {t("modelcard.held_out.access_multiple")}
+        </p>
+      )}
       {tableRows.length > 0 && (
-        <RowsTable
-          rows={tableRows}
-          caption={label}
-          captionTestId="modelcard-held-out-label"
-          tableTestId="modelcard-metrics-table"
-          lang={lang}
-          t={t}
-        />
+        <>
+          <RowsTable
+            rows={tableRows}
+            caption={label}
+            captionTestId="modelcard-held-out-label"
+            tableTestId="modelcard-metrics-table"
+            lang={lang}
+            t={t}
+          />
+          <ReasonLines rows={tableRows} t={t} />
+        </>
+      )}
+      {methods.length > 0 && (
+        <p className="heldout-caption heldout-muted" data-testid="modelcard-held-out-ci-methods">
+          {methodsBefore}
+          <span lang="en">{safeText(methods.join("; "))}</span>
+          {methodsAfter}
+        </p>
+      )}
+      {nonEmpty(view.calibration_note) && (
+        <p className="heldout-caption" data-testid="modelcard-held-out-calibration-note">
+          <span>{t("screening.calibration_note")}: </span>
+          <span lang="en">{safeText(view.calibration_note)}</span>
+        </p>
+      )}
+      {nonEmpty(view.comparison_note) && (
+        <p className="heldout-caption heldout-muted" lang="en" data-testid="modelcard-held-out-comparison-note">
+          {safeText(view.comparison_note)}
+        </p>
+      )}
+      {detailRows.length > 0 && (
+        <details className="analysis-details heldout-details" data-testid="modelcard-held-out-calibration-details">
+          <summary>{t("modelcard.held_out.calibration_details")}</summary>
+          <p className="heldout-caption heldout-muted">
+            {t("modelcard.held_out.ece_note", { n_patients: safeInteger(view.n_patients, lang, na) })}
+          </p>
+          <RowsTable rows={detailRows} caption={label} lang={lang} t={t} />
+          <ReasonLines rows={detailRows} t={t} />
+        </details>
       )}
       <p className="heldout-note heldout-note--caution" data-testid="modelcard-held-out-small-n">
         {t("modelcard.held_out.small_n", { n_patients: safeInteger(view.n_patients, lang, na) })}
       </p>
+      {isRecord(shortcut) && (
+        <p className="heldout-note heldout-note--caution" data-testid="modelcard-held-out-shortcut">
+          <span className="heldout-note__title">{t("modelcard.held_out.shortcut_title")}</span> {t("modelcard.held_out.shortcut_text")}{" "}
+          {nonEmpty(shortcut.note) && <span lang="en">{safeText(shortcut.note)}</span>}
+        </p>
+      )}
+      <AttentionChecks view={view} lang={lang} t={t} />
     </section>
   );
 }

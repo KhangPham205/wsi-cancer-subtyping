@@ -3,7 +3,7 @@ import { formatInteger, formatNumber, safetyText, useLang, useT } from "../../i1
 import type { Lang, MessageKey, TranslateFn } from "../../i18n";
 import type { ModelCardView, SafetyTextsPayload } from "../../services/api";
 import type { CardStatus } from "./screeningState";
-import { HeldOutBlock, resolveHeldOutState } from "./HeldOutBlock";
+import { HeldOutBlock, HeldOutRowState, resolveHeldOutState } from "./HeldOutBlock";
 import { UnverifiedMark } from "./UnverifiedMark";
 
 /**
@@ -377,11 +377,18 @@ function CardBody({ card, texts, lang, t }: { card: ModelCardView; texts: Safety
         <CvValue card={card} lang={lang} t={t} />
       </Row>
       <Row label={t("modelcard.row.held_out_test")} testId="modelcard-held-out" emphasis>
-        <HeldOutValue card={card} t={t} />
-        {nonEmpty(heldOutNote) && (
-          <p className="screening-caption muted" lang="en" data-testid="modelcard-held-out-note">
-            {safeText(heldOutNote)}
-          </p>
+        {heldOutState.kind === "synthetic" || heldOutState.kind === "invalid" ? (
+          // S4 and S5 show no number and not the card text (UI-SPEC honesty state matrix).
+          <HeldOutRowState state={heldOutState} />
+        ) : (
+          <>
+            <HeldOutValue card={card} t={t} />
+            {nonEmpty(heldOutNote) && (
+              <p className="screening-caption muted" lang="en" data-testid="modelcard-held-out-note">
+                {safeText(heldOutNote)}
+              </p>
+            )}
+          </>
         )}
       </Row>
     </>
