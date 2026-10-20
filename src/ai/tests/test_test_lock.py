@@ -289,3 +289,50 @@ def test_write_test_access_record_refuses_disallowed_run_dir():
     grant = acquire(lock, subject("a"))
     with pytest.raises(RunDirError):
         write_test_access_record(Path("/usr/lib/not-allowed-run-dir"), grant)
+
+
+def test_write_test_access_record_default_path_unchanged(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", grant)
+    assert out == (tmp_path / "run" / "test" / "test_access.json").resolve()
+    explicit = write_test_access_record(tmp_path / "run2", grant, relpath="test/test_access.json")
+    assert out.read_bytes() == explicit.read_bytes()
+
+
+def test_write_test_access_record_relpath_under_test_only(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    run = tmp_path / "run"
+    for ok in ("test/rerun_1/test_access.json", "test/attention_access.json"):
+        out = write_test_access_record(run, grant, relpath=ok)
+        assert out == (run / ok).resolve()
+        assert json.loads(out.read_text())["schema"] == "test-access/1.0"
+    for bad in ("../x.json", "/abs.json", "other/x.json", "test/../x.json", "test/x.txt", "test", "test/", "test\\x.json", ""):
+        with pytest.raises(ValueError):
+            write_test_access_record(run, grant, relpath=bad)
+    assert sorted(p.relative_to(run).as_posix() for p in run.rglob("*")) == [
+        "test",
+        "test/attention_access.json",
+        "test/rerun_1",
+        "test/rerun_1/test_access.json",
+    ]
+    assert not (tmp_path / "x.json").exists()
+
+
+def test_write_test_access_record_refuses_before_creating_any_directory(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    run = tmp_path / "fresh_run"
+    with pytest.raises(ValueError):
+        write_test_access_record(run, grant, relpath="other/x.json")
+    assert not run.exists()
+
+
+def test_write_test_access_record_carries_lock_key(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", grant, relpath="test/rerun_1/test_access.json")
+    rec = json.loads(out.read_text())
+    assert rec["task_id"] == lock.task_id == TASK
+    assert rec["test_set_sha256"] == lock.test_set_sha256

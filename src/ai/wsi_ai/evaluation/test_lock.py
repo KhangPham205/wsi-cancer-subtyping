@@ -22,7 +22,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from wsi_ai.evaluation.run_manifest import HONESTY_LEVELS, git_state
 from wsi_ai.runtime.filelock import FileLock
@@ -241,11 +241,40 @@ class TestLock:
             lock.release()
 
 
-def write_test_access_record(run_dir: Path, grant: TestAccessGrant) -> Path:
-    """Write ``<run_dir>/test/test_access.json`` (``test-access/1.0``)."""
+def _validated_access_relpath(relpath: str) -> PurePosixPath:
+    """Return *relpath* as a confined ``test/**.json`` path or raise ``ValueError`` (T-16-14)."""
+    if not isinstance(relpath, str) or not relpath or "\\" in relpath:
+        raise ValueError("relpath must be a non-empty POSIX path string")
+    rel = PurePosixPath(relpath)
+    if rel.is_absolute() or rel.anchor:
+        raise ValueError("relpath must be relative")
+    if ".." in rel.parts:
+        raise ValueError("relpath must not contain '..' segments")
+    if len(rel.parts) < 2 or rel.parts[0] != "test":
+        raise ValueError("relpath must lie under 'test/'")
+    if rel.suffix != ".json":
+        raise ValueError("relpath must end in '.json'")
+    return rel
+
+
+def write_test_access_record(
+    run_dir: Path, grant: TestAccessGrant, *, relpath: str = "test/test_access.json"
+) -> Path:
+    """Write ``<run_dir>/<relpath>`` (``test-access/1.0``); the default is ``test/test_access.json``.
+
+    *relpath* (16-07, D-07 amendment 2026-10-19) lets rerun and attention records live at
+    ``test/rerun_<n>/test_access.json`` and ``test/attention_access.json``. It must be a relative
+    POSIX path under ``test/`` without ``..`` segments, ending in ``.json``; anything else raises
+    ``ValueError`` before a directory is created. This stays the only access-record writer.
+    """
+    rel = _validated_access_relpath(relpath)
     record = {"schema": TEST_ACCESS_SCHEMA, **asdict(grant)}
     assert_no_absolute_paths(record, where="test_access.json")
-    out = assert_run_dir_allowed(Path(run_dir)) / "test" / "test_access.json"
+    root = assert_run_dir_allowed(Path(run_dir))
+    test_dir = (root / "test").resolve()
+    out = (root / Path(*rel.parts)).resolve()
+    if not out.is_relative_to(test_dir) or out == test_dir:
+        raise ValueError("relpath must stay inside <run_dir>/test")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return out
