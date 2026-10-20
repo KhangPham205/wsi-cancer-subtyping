@@ -58,14 +58,11 @@ PRIMARY_METRIC = "roc_auc"
 METRIC_TITLE = "ROC-AUC"
 CO_REPORTED = ("balanced_accuracy", "accuracy", "brier")
 CROSSCHECK_TOLERANCE = 1e-9  # |recomputed unit AUROC - report.json| (D-32)
-SYNTHETIC_BANNER = "SYNTHETIC FIXTURE — pipeline check only, not performance"
+SYNTHETIC_BANNER = wording.SYNTHETIC_FIXTURE_BANNER
 PARTIAL_BANNER = "PARTIAL — not every unit or analysis file of this run is present; nothing below is a complete result"
 MODEL_SELECTION_LABEL = cv_analysis.MODEL_SELECTION_LABEL
 TRAINED = "TRAINED-ON-REAL"
-R24_CONFOUND_NOTE = (
-    "Confound (R-24): V0 reads 256-native patches, V1-V5 read the 256→224 bicubic resize, so this comparison also "
-    "contains the input-size change."
-)
+R24_CONFOUND_NOTE = wording.R24_CONFOUND_NOTE
 PAPER_REFERENCE = {
     "source": "PAPER §4 Table 5",
     "label": "CT, 4 classes — not comparable",

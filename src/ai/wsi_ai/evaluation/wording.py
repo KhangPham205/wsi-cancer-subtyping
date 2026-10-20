@@ -41,6 +41,16 @@ A_PRIORI_DETECTABLE_DELTA = 0.04
 A_PRIORI_PAIRED_SE = 0.02
 A_PRIORI_N_REFERENCE = 120
 
+#: Leading words of every Phase 16 held-out number label (16 D-01).
+HELD_OUT_LABEL_PREFIX = "held-out estimate"
+#: First line of a synthetic run's report and card; a synthetic run never uses :data:`HELD_OUT_LABEL_PREFIX` (16 D-01).
+SYNTHETIC_FIXTURE_BANNER = "SYNTHETIC FIXTURE — pipeline check only, not performance"
+#: The V0 input-size confound (R-24), carried verbatim by every comparison that involves V0 (Phase 9 and Phase 16).
+R24_CONFOUND_NOTE = (
+    "Confound (R-24): V0 reads 256-native patches, V1-V5 read the 256→224 bicubic resize, so this comparison also "
+    "contains the input-size change."
+)
+
 
 def _is_number(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -176,3 +186,31 @@ def detectable_delta_statement(n_dev: int, *, observed_ci_half_width: float | No
         f"On the observed paired differences ({n_dev} development slides) the corrected 95 % CI half-width is "
         f"{observed_ci_half_width:.2f} AUROC, so differences smaller than about that size are not detectable here."
     )
+
+
+def _positive_int(value: Any, name: str, *, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+    return int(value)
+
+
+def held_out_label(n_patients: int, n_institutions: int, test_access_count: int) -> str:
+    """The label every held-out number carries (16 D-01), always rendered from the counts.
+
+    ``test_access_count`` is the number of times the held-out test has been accessed (>= 1 once any held-out number
+    exists); it is never typed into a text by hand, so a repeated access can never read "evaluated once".
+    """
+    n_patients = _positive_int(n_patients, "n_patients", minimum=0)
+    n_institutions = _positive_int(n_institutions, "n_institutions", minimum=0)
+    test_access_count = _positive_int(test_access_count, "test_access_count", minimum=1)
+    return (
+        f"{HELD_OUT_LABEL_PREFIX} (site-disjoint test; {n_patients} patients, {n_institutions} institutions; "
+        f"test accessed {test_access_count} time(s))"
+    )
+
+
+def held_out_access_line(test_access_count: int, rerun_count: int) -> str:
+    """The access and rerun line of the REPORT header and the card (16 D-02)."""
+    test_access_count = _positive_int(test_access_count, "test_access_count", minimum=1)
+    rerun_count = _positive_int(rerun_count, "rerun_count", minimum=0)
+    return f"test accessed {test_access_count} time(s); recomputed {rerun_count} time(s)"

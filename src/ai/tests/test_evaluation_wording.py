@@ -6,16 +6,25 @@ boundary. Nothing here is evidence of model performance.
 
 from __future__ import annotations
 
+import importlib
 import itertools
+import sys
+from pathlib import Path
 
 import pytest
+from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.wording import (
     BANNED_PHRASES,
     CODES,
     FAMILIES,
     comparison_wording,
     detectable_delta_statement,
+    held_out_access_line,
+    held_out_label,
 )
+from wsi_ai.privacy import scan_public_payload
+
+_EXPERIMENTS_DIR = Path(__file__).resolve().parents[3] / "experiments"
 
 
 def _word(**overrides):
@@ -128,3 +137,39 @@ def test_detectable_delta_statement_a_priori_and_observed():
         detectable_delta_statement(0)
     with pytest.raises(ValueError):
         detectable_delta_statement(120, observed_ci_half_width=-0.1)
+
+
+def test_held_out_label_renders_access_count_and_passes_privacy_scan():
+    first = held_out_label(30, 5, 1)
+    assert first == "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))"
+    second = held_out_label(30, 5, 2)
+    assert second.endswith("test accessed 2 time(s))")
+    for text in (first, second):
+        assert text.startswith(wording.HELD_OUT_LABEL_PREFIX)
+        assert scan_public_payload(text, forbid_internal_ids=True) == []
+    for bad in (0, -1, 1.5, True, "1", None):
+        with pytest.raises(ValueError):
+            held_out_label(30, 5, bad)
+    with pytest.raises(ValueError):
+        held_out_label(-1, 5, 1)
+
+
+def test_held_out_access_line_counts():
+    assert held_out_access_line(2, 1) == "test accessed 2 time(s); recomputed 1 time(s)"
+    assert held_out_access_line(1, 0) == "test accessed 1 time(s); recomputed 0 time(s)"
+    with pytest.raises(ValueError):
+        held_out_access_line(0, 0)
+    with pytest.raises(ValueError):
+        held_out_access_line(1, -1)
+
+
+def test_synthetic_banner_and_confound_single_source():
+    assert wording.SYNTHETIC_FIXTURE_BANNER == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+    assert wording.R24_CONFOUND_NOTE.startswith("Confound (R-24): V0 reads 256-native patches")
+    sys.path.insert(0, str(_EXPERIMENTS_DIR))
+    try:
+        stats_compare = importlib.import_module("stats_compare")
+    finally:
+        sys.path.remove(str(_EXPERIMENTS_DIR))
+    assert stats_compare.SYNTHETIC_BANNER is wording.SYNTHETIC_FIXTURE_BANNER
+    assert stats_compare.R24_CONFOUND_NOTE is wording.R24_CONFOUND_NOTE
