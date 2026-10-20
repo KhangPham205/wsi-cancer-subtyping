@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Phase 16 resumed at 16-06 (wave 1, 3/29 plans done) after the XAI-03 latency debug session resolved
-last_updated: "2026-10-20T17:08:42.903Z"
+stopped_at: Completed 16-06-PLAN.md
+last_updated: "2026-10-20T17:23:34.819Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 7e57b3bf0fcb512d23632be623fe2d4cf982955c
+state_head: 16db28a6fcd99a7e2221cf10fad76964380f507c
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 290
-  completed_plans: 208
+  completed_plans: 209
   percent: 40
 ---
 
@@ -31,8 +31,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 4 of 29
-Status: Executing Phase 16
+Plan: 5 of 29
+Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -281,6 +281,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P03 | 30 min | 2 tasks | 3 files |
 | Phase 16 P04 | 12 min | 2 tasks | 4 files |
 | Phase 16 P05 | 18 min | 2 tasks | 2 files |
+| Phase 16 P06 | 12 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -693,9 +694,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 16 paused after 16-05 (wave 1, 3/29 plans) while the XAI-03 tile-latency debug session measures; resume with /gsd-execute-phase 16 (starts at 16-06)
+**Stopped at:** Completed 16-06-PLAN.md
 
-Last session: 2026-10-20T15:03:28.761Z
+Last session: 2026-10-20T17:23:34.618Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
