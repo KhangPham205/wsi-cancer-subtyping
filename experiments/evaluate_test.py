@@ -85,7 +85,7 @@ from wsi_ai.runtime.paths import (
 )
 from wsi_ai.tasks.cv_freeze import FrozenSplitIntegrityError, extraction_pins
 from wsi_ai.tasks.labels import LabeledDataset, LabelValidationError, load_labeled_dataset
-from wsi_ai.tasks.splits import CrossValidationSplit, CVSplitError, load_cv_split
+from wsi_ai.tasks.splits import CrossValidationSplit, CVSplitError, load_cv_split, test_set_sha256
 from wsi_ai.tasks.task_config import TaskConfig, TaskConfigError, load_task_config
 
 RUN_KIND = "heldout"
@@ -99,6 +99,8 @@ PREFLIGHT_FILE = "preflight.json"
 PREFLIGHT_LABEL = "preflight check; no held-out result exists yet"
 DEFAULT_LEASE_TIMEOUT_S = 600.0
 DEVICES = ("cpu", "cuda")
+H2_COMPARATOR_TOKEN = "from_phase9_h2_comparator"
+FROZEN_SET_SCHEMA = "refit-set/1.0"
 GATE_NAMES = ("frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0")
 
 #: D-40 reason code -> exit code (exit 7 and 8 belong to ``update_model_card.py``).
@@ -254,9 +256,55 @@ def plan_ref(plan_path: Path | str, value: str) -> Path:
     return cv_common.resolve_ref(plan_path, value)
 
 
+def plan_protocol_problems(plan: dict[str, Any], protocol: dict[str, Any]) -> list[str]:
+    """Keys on which the plan disagrees with the frozen protocol (RESEARCH C10 mapping); ``[]`` when they agree.
+
+    ``plan.metrics.bootstrap.{B, seed}`` = ``protocol.bootstrap.{B, seed}``; ``plan.metrics.bootstrap.ci`` =
+    ``protocol.bootstrap.method``; ``plan.metrics.wilson_alpha`` = ``protocol.alpha``; ``plan.metrics.ece_bins`` =
+    ``protocol.ece_bins``; ``plan.calibration.fit_on_test`` = NOT ``protocol.calibration.never_fit_on_test``;
+    T-H1 / T-H3 = protocol H1 / H3 (``a``, ``b``); T-H2 ``a`` = protocol H2 ``a`` and its ``b`` stays the token resolved
+    from the Phase 9 comparison file; T-D1 / T-D2 = ``protocol.hypotheses.descriptive`` (in order).
+    """
+    problems: list[str] = []
+    metrics = plan["metrics"]
+    boot, pboot = metrics["bootstrap"], protocol.get("bootstrap") or {}
+    for key in ("B", "seed"):
+        if boot.get(key) != pboot.get(key):
+            problems.append(f"metrics.bootstrap.{key}")
+    if boot.get("ci") != pboot.get("method"):
+        problems.append("metrics.bootstrap.ci")
+    if metrics.get("wilson_alpha") != protocol.get("alpha"):
+        problems.append("metrics.wilson_alpha")
+    if metrics.get("ece_bins") != protocol.get("ece_bins"):
+        problems.append("metrics.ece_bins")
+    never_fit = (protocol.get("calibration") or {}).get("never_fit_on_test")
+    if plan["calibration"]["fit_on_test"] != (not never_fit):
+        problems.append("calibration.fit_on_test")
+
+    pairs = {p["id"]: p for p in plan["comparisons"]["pairs"]}
+    hypotheses = protocol.get("hypotheses") or {}
+    descriptive = hypotheses.get("descriptive") if isinstance(hypotheses.get("descriptive"), list) else []
+    expected: dict[str, tuple[Any, Any]] = {}
+    for pair_id, name in (("T-H1", "H1"), ("T-H3", "H3")):
+        hyp = hypotheses.get(name) if isinstance(hypotheses.get(name), dict) else {}
+        expected[pair_id] = (hyp.get("a"), hyp.get("b"))
+    h2 = hypotheses.get("H2") if isinstance(hypotheses.get("H2"), dict) else {}
+    expected["T-H2"] = (h2.get("a"), H2_COMPARATOR_TOKEN)
+    for pair_id, index in (("T-D1", 0), ("T-D2", 1)):
+        entry = descriptive[index] if index < len(descriptive) and isinstance(descriptive[index], list) else [None, None]
+        expected[pair_id] = (entry[0] if len(entry) > 0 else None, entry[1] if len(entry) > 1 else None)
+    for pair_id, (a, b) in expected.items():
+        pair = pairs.get(pair_id)
+        if pair is None or (pair.get("a"), pair.get("b")) != (a, b):
+            problems.append(f"comparisons.pairs.{pair_id}")
+    return problems
 
 
 # --------------------------------------------------------------------------- checks that read the plan's files
+def _frozen_set_path(plan: dict[str, Any]) -> Path:
+    """``<runs dir>/<ablation_run_id>/refit/frozen_set.json``: the Phase 9 frozen set, resolved through the runs dir."""
+    run_dir = resolve_run_dir(plan["ablation_run_id"], must_exist=False)
+    return run_dir / "refit" / "frozen_set.json"
 
 
 def _read_frozen_raw(path: Path) -> dict[str, Any] | None:
@@ -268,8 +316,89 @@ def _read_frozen_raw(path: Path) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
+def check_plan_protocol(plan: dict[str, Any], plan_path: Path) -> dict[str, Any]:
+    """Plan/protocol agreement and the protocol sha chain; exit 3 ``plan_protocol_mismatch``.
+
+    The chain compares the plan pin, the sha of the current protocol file and ``frozen_set.eval_protocol_sha256``. It never
+    compares the split's embedded protocol sha, which is the v1 sha of the amendment chain (RESEARCH C11).
+    """
+    protocol_path = plan_ref(plan_path, plan["eval_protocol"])
+    try:
+        protocol_bytes = protocol_path.read_bytes()
+    except OSError:
+        raise _config_error("The evaluation protocol file cannot be read.") from None
+    protocol_sha = _sha256_bytes(protocol_bytes)
+    if protocol_sha != plan["eval_protocol_sha256"]:
+        raise _fail(
+            EXIT_INTEGRITY, "plan_protocol_mismatch",
+            f"The protocol file ({_short(protocol_sha)}) differs from the plan pin ({_short(plan['eval_protocol_sha256'])}).",
+        )
+    frozen = _read_frozen_raw(_frozen_set_path(plan))
+    if frozen is not None and frozen.get("eval_protocol_sha256") != protocol_sha:
+        raise _fail(
+            EXIT_INTEGRITY, "plan_protocol_mismatch",
+            "The frozen set was made under another protocol than the plan pins.",
+        )
+    try:
+        protocol = cv_common.load_frozen_protocol(protocol_path)
+    except CliError as exc:
+        raise _config_error(str(exc)) from None
+    problems = plan_protocol_problems(plan, protocol)
+    if problems:
+        raise _fail(
+            EXIT_INTEGRITY, "plan_protocol_mismatch",
+            f"The plan disagrees with the frozen protocol in: {', '.join(problems)}.", keys=problems,
+        )
+    return {"protocol_sha256": protocol_sha, "protocol_version": protocol.get("protocol_version"), "agrees": True}
 
 
+def check_split_provenance(plan: dict[str, Any], plan_path: Path) -> dict[str, Any]:
+    """Split file and test-set identity from the files alone (D-03); exit 3.
+
+    The split file sha must equal its ``.sha256`` sidecar, the plan pin and ``frozen_set.cv_split_sha256`` (provenance only,
+    ``split_sha_mismatch``). The test-set sha recomputed from ``test.slide_ids`` must equal ``test.slide_ids_sha256``, the
+    plan pin and ``frozen_set.test_set_sha256`` (the TestLock key, ``test_set_sha_mismatch``).
+    """
+    split_path = plan_ref(plan_path, plan["cv_split"])
+    try:
+        raw = split_path.read_bytes()
+    except OSError:
+        raise _config_error("The frozen CV split cannot be read.") from None
+    split_sha = _sha256_bytes(raw)
+    frozen = _read_frozen_raw(_frozen_set_path(plan))
+    sidecar = _sidecar_sha(split_path)
+    if sidecar is None:
+        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", "The frozen split has no readable .sha256 sidecar.")
+    for label, expected in (
+        ("its .sha256 sidecar", sidecar),
+        ("the plan pin", plan["cv_split_sha256"]),
+        ("the frozen set", frozen.get("cv_split_sha256") if frozen is not None else split_sha),
+    ):
+        if split_sha != expected:
+            raise _fail(
+                EXIT_INTEGRITY, "split_sha_mismatch",
+                f"The split file ({_short(split_sha)}) differs from {label} ({_short(expected)}); provenance only.",
+            )
+    try:
+        document = json.loads(raw.decode("utf-8"))
+        test_block = document["test"]
+        ids = list(test_block["slide_ids"])
+        recorded = test_block["slide_ids_sha256"]
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", "The frozen split has no usable test block.") from None
+    recomputed = test_set_sha256(ids)
+    for label, expected in (
+        ("test.slide_ids_sha256", recorded),
+        ("the plan pin", plan["test_set_sha256"]),
+        ("the frozen set", frozen.get("test_set_sha256") if frozen is not None else recomputed),
+    ):
+        if recomputed != expected:
+            raise _fail(
+                EXIT_INTEGRITY, "test_set_sha_mismatch",
+                f"The test-set sha recomputed from test.slide_ids ({_short(recomputed)}) differs from {label} "
+                f"({_short(expected)}).",
+            )
+    return {"split_sha256": split_sha, "test_set_sha256": recomputed, "n_test": len(ids)}
 
 
 # --------------------------------------------------------------------------- held-out inputs
@@ -319,8 +448,80 @@ def _qc_csv_path(plan: dict[str, Any]) -> Path:
     return path if path.is_absolute() else raw_data_dir() / path
 
 
+def _check_labels_against_split(dataset: LabeledDataset, test_ids: list[str]) -> dict[str, Any]:
+    """Label-CSV side of the test identity (D-03); exit 3 ``leakage_detected``.
+
+    The ``split == test`` rows must equal the split's test ids, the test sites must be disjoint from every development
+    site, and the test set must hold one slide per patient (``n_patients == n_slides``, no patient-mean fallback).
+    """
+    by_id = dataset.by_slide_id()
+    label_test = sorted(s.slide_id for s in dataset.samples if s.split == "test")
+    if label_test != sorted(test_ids):
+        raise _fail(
+            EXIT_INTEGRITY, "leakage_detected",
+            f"The label CSV marks {len(label_test)} slide(s) as test but the split lists {len(test_ids)}.",
+        )
+    test_set = set(test_ids)
+    dev = [s for s in dataset.samples if s.slide_id not in test_set]
+    test = [by_id[sid] for sid in test_ids if sid in by_id]
+    if len(test) != len(test_ids):
+        raise _fail(EXIT_INTEGRITY, "leakage_detected", "A split test slide is not in the label CSV.")
+    test_sites = {s.site_id for s in test}
+    if None in test_sites:
+        raise _fail(EXIT_INTEGRITY, "leakage_detected", "A test slide has no site_id; site disjointness cannot be proven.")
+    shared = test_sites & {s.site_id for s in dev}
+    if shared:
+        raise _fail(
+            EXIT_INTEGRITY, "leakage_detected",
+            f"{len(shared)} test site(s) are also development sites.",
+        )
+    n_patients = len({dataset.patient_group_id(s) for s in test})
+    if n_patients != len(test):
+        raise _fail(
+            EXIT_INTEGRITY, "leakage_detected",
+            f"The test set has {len(test)} slide(s) of {n_patients} patient(s); one slide per patient is required.",
+        )
+    return {"n_test_slides": len(test), "n_test_patients": n_patients, "n_test_sites": len(test_sites),
+            "n_dev_sites": len({s.site_id for s in dev if s.site_id is not None})}
 
 
+def check_frozen_set(
+    plan: dict[str, Any], frozen_path: Path, protocol: dict[str, Any], split_sha: str, test_sha: str
+) -> tuple[str, dict[str, Any]]:
+    """The Phase 9 frozen set against its sidecar, the plan pins and the split (D-38); ``(sha256, document)``.
+
+    A missing file is exit 2 ``frozen_set_missing``; everything else is exit 3 ``frozen_set_mismatch``: the sha must equal
+    the sidecar and the plan pin ``ablation_frozen_set_sha256``, the schema and ``frozen`` flag must hold, the variants and
+    ``deployed_model_id`` must equal the plan, and the set must name this task, split, test set and protocol.
+    """
+    if not frozen_path.is_file():
+        raise _fail(EXIT_CONFIG, "frozen_set_missing", "The ablation run has no refit/frozen_set.json; run --stage freeze first.")
+    sha = _sha256_bytes(frozen_path.read_bytes())
+    sidecar = _sidecar_sha(frozen_path)
+    if sidecar is None or sha != sidecar:
+        raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", "frozen_set.json differs from its .sha256 sidecar.")
+    if sha != plan["ablation_frozen_set_sha256"]:
+        raise _fail(
+            EXIT_INTEGRITY, "frozen_set_mismatch",
+            f"frozen_set.json ({_short(sha)}) differs from the plan pin ({_short(plan['ablation_frozen_set_sha256'])}).",
+        )
+    document = _read_frozen_raw(frozen_path)
+    if document is None or document.get("schema") != FROZEN_SET_SCHEMA or document.get("frozen") is not True:
+        raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", f"frozen_set.json is not a frozen {FROZEN_SET_SCHEMA} file.")
+    variants = document.get("variants")
+    if not isinstance(variants, dict) or sorted(variants) != sorted(plan["members"]["frozen_variants"]):
+        raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", "The frozen set's variants differ from the plan's frozen_variants.")
+    if document.get("deployed_model_id") != plan["members"]["deployed_model_id"]:
+        raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", "The frozen set's deployed_model_id differs from the plan pin.")
+    if document.get("deployed_variant") != protocol.get("deployed_variant"):
+        raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", "The frozen set's deployed variant differs from the protocol's.")
+    for key, expected in (
+        ("task_id", plan["task_id"]), ("cv_split_sha256", split_sha), ("test_set_sha256", test_sha),
+        ("eval_protocol_sha256", plan["eval_protocol_sha256"]), ("ablation_run_id", plan["ablation_run_id"]),
+    ):
+        if document.get(key) != expected:
+            raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", f"The frozen set's {key} differs from the plan and split.")
+    return sha, document
 
 
 
@@ -354,10 +555,18 @@ def load_heldout_inputs(
     """Load and cross-check everything a held-out stage reads (C13); never opens a test feature or touches the lock.
 
     Built from the same blocks as :func:`cv_common.load_cv_inputs` but pinning the TEST slides as well: ``load_labeled_dataset``,
-    ``load_cv_split``, the registry the ablation run recorded, the protocol and the frozen set.
-    ``items`` collects one ``{name, status, detail}`` row per passed step for ``preflight.json``.
+    ``load_cv_split``, the registry the ablation run recorded, the protocol and the frozen set. Order and reasons (D-03, D-40):
+    split provenance and test-set identity from the files (3), the label CSV against the split (3 ``leakage_detected``), the
+    split through ``load_cv_split`` (3 ``split_sha_mismatch``), the registry and its pins (3), the frozen set (2 or 3).
+    ``items`` collects one ``{name, status, detail}`` row per passed check for ``preflight.json``.
     """
     plan_path = Path(plan_path)
+    provenance = check_split_provenance(plan, plan_path)
+    _record(items, "split_provenance", {"split_sha256_12": _short(provenance["split_sha256"]), "sidecar": "equal",
+                                        "plan_pin": "equal", "frozen_set_pin": "equal"})
+    _record(items, "test_set_identity", {"test_set_sha256_12": _short(provenance["test_set_sha256"]),
+                                         "n_test": provenance["n_test"], "plan_pin": "equal", "frozen_set_pin": "equal"})
+
     try:
         task = load_task_config(plan_ref(plan_path, plan["task_config"]))
         if task.dataset_manifest is None:
@@ -372,14 +581,14 @@ def load_heldout_inputs(
     real = is_real_cohort(task)
 
     split_path = plan_ref(plan_path, plan["cv_split"])
+    split_mapping = _read_json_file(split_path)
+    test_ids = sorted(split_mapping["test"]["slide_ids"])
+    identity = _check_labels_against_split(dataset, test_ids)
+    _record(items, "test_identity", identity)
     try:
         split = load_cv_split(split_path, dataset)
-        split_mapping = _read_json_file(split_path)
-    except (CVSplitError, OSError, ValueError) as exc:
-        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", f"The frozen split cannot be loaded: {exc}") from None
-    split_sha = _sha256_bytes(split_path.read_bytes())
-    test_ids = sorted(split.test)
-    _record(items, "test_identity", {"n_test_slides": len(test_ids), "test_set_sha256_12": _short(split.test_set_sha256)})
+    except CVSplitError as exc:
+        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", f"The frozen split does not verify against the label CSV: {exc}") from None
 
     ablation_run_dir = resolve_run_dir(plan["ablation_run_id"], must_exist=False)
     frozen_path = ablation_run_dir / "refit" / "frozen_set.json"
@@ -389,11 +598,11 @@ def load_heldout_inputs(
         protocol = cv_common.load_frozen_protocol(protocol_path)
     except CliError as exc:
         raise _config_error(str(exc)) from None
-    frozen = _read_frozen_raw(frozen_path)
-    if frozen is None:
-        raise _config_error("The ablation run has no readable refit/frozen_set.json.")
-    frozen_sha = _sha256_bytes(frozen_path.read_bytes())
-    _record(items, "frozen_set", {"sha256_12": _short(frozen_sha), "n_variants": len(frozen.get("variants") or {})})
+    frozen_sha, frozen = check_frozen_set(
+        plan, frozen_path, protocol, provenance["split_sha256"], provenance["test_set_sha256"]
+    )
+    _record(items, "frozen_set", {"sha256_12": _short(frozen_sha), "n_variants": len(frozen["variants"]),
+                                  "deployed_model_id": "equal", "sidecar": "equal", "plan_pin": "equal"})
 
     registry_path, registry_sha, registry = _load_registry(plan, ablation_run_dir, split_mapping)
     try:
@@ -413,7 +622,7 @@ def load_heldout_inputs(
     return HeldoutInputs(
         plan=plan, plan_path=plan_path, plan_sha256=_sha256_bytes(plan_path.read_bytes()), task=task, dataset=dataset,
         real=real, honesty_level="SYNTHETIC-TESTED" if allow_synthetic_fixture else "TRAINED-ON-REAL",
-        allow_synthetic_fixture=allow_synthetic_fixture, split_path=split_path, split_sha256=split_sha,
+        allow_synthetic_fixture=allow_synthetic_fixture, split_path=split_path, split_sha256=provenance["split_sha256"],
         split=split, split_mapping=split_mapping, registry_path=registry_path, registry_sha256=registry_sha,
         registry=registry, extraction_pins=dict(pins),
         dev_ids=sorted(sid for sid in by_id if sid not in test_set), test_ids=test_ids,
@@ -426,9 +635,9 @@ def load_heldout_inputs(
 
 # --------------------------------------------------------------------------- the read-only lock state (D-07)
 def read_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
-    """``{task_id, test_set_sha256, lock_file_rel, access_count}`` read from the lock under ``test_set_sha256``, READ ONLY.
+    """{task_id, test_set_sha256, lock_file_rel, access_count} read from the lock under test_set_sha256, READ ONLY.
 
-    Only ``TestLock.access_count()`` is called (it never creates a file); ``acquire`` is never used by the preflight.
+    Only TestLock.access_count() is called (it never creates a file); acquire is never used by the preflight.
     """
     lock = TestLock.from_cv_split_dict(inputs.split_mapping)
     return {
@@ -438,6 +647,10 @@ def read_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- run dir
+
+
+
+
 def _preflight_target(args: argparse.Namespace, plan_sha: str) -> tuple[Path, bool]:
     """``(run_dir, existed)``: ``--run-dir`` (repeat a preflight in it) or a fresh ``<stamp>_heldout_<plan-sha8>`` (not created)."""
     if args.run_dir is not None:
@@ -582,10 +795,18 @@ def _write_stage_manifest(
 
 
 # --------------------------------------------------------------------------- the preflight stage
+def _git_check(plan_path: Path) -> str:
+    """D-10: the plan is tracked by git and clean (also in fixture mode), else exit 3 ``plan_uncommitted``."""
+    if not cv_common.git_tracked_and_clean(plan_path):
+        raise _fail(
+            EXIT_INTEGRITY, "plan_uncommitted",
+            "The held-out plan is not tracked by git or has uncommitted changes; commit it before the preflight.",
+        )
+    return "passed"
 
 
 def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None = None) -> int:
-    """``--stage preflight`` (part 1): the held-out inputs and the read-only lock state; writes the run files.
+    """``--stage preflight`` (part 1): plan, test identity, frozen set, read-only lock state, D-38 gates; writes the run files.
 
     Never calls ``TestLock.acquire`` and never creates the lock file (D-07). A failure after the run directory exists is
     recorded in ``preflight.json`` (status ``fail``, the failing item and the exit code) before it leaves through ``_fail``.
@@ -613,6 +834,11 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
     items: list[dict[str, Any]] = []
     gates: dict[str, Any] | None = None
     try:
+        git_check = _git_check(plan_path)
+        _record(items, "plan_git_check", git_check)
+        chain = check_plan_protocol(plan, plan_path)
+        _record(items, "plan_protocol", {"protocol_sha256_12": _short(chain["protocol_sha256"]),
+                                          "protocol_version": chain["protocol_version"], "agrees": True})
         inputs = load_heldout_inputs(plan, plan_path, allow_synthetic_fixture=args.allow_synthetic_fixture, items=items)
         lock = read_lock_state(inputs)
         session["count"] = lock["access_count"]
@@ -630,6 +856,7 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         run_dir, inputs, stage="preflight", status="completed",
         test_access={"status": "locked", "test_access_count": lock["access_count"], "test_set_sha256": lock["test_set_sha256"]},
         extra={
+            "plan_git_check": git_check,
             "test_lock": {k: lock[k] for k in ("task_id", "test_set_sha256", "lock_file_rel")},
             "device": device,
             "stage_seconds": {"preflight": seconds},
