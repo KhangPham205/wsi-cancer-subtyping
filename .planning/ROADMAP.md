@@ -910,14 +910,116 @@ Plans:
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 4 plans
+**Plans**: 48 plans
 
 Plans:
+**Wave 1**
 
-- [ ] 17-01: Shared evaluation harness + retrieval metrics + pooling/annotation CLI + dev tuning (tooling only — no held-out run)
-- [ ] 17-02: Generation evaluation (NLI, Selene, ALCE) + isolated eval env + human subset + κ (dev only)
-- [ ] 17-03: Safety red-team suite + poisoned ephemeral collection (R3-P, R-45) + provenance/KG audits (dev only)
-- [ ] 17-04: Joint freeze + one-time held-out campaigns (retrieval, generation, safety) + systems benchmarks P1–P9 + generated REPORT.md
+- [ ] 17-05-PLAN.md — records.py + import guard + R-40 store guard + suite baseline
+- [ ] 17-06-PLAN.md — Span relevance over Phase 12 gold + IR metrics (EVR-01)
+- [ ] 17-07-PLAN.md — rag_stats (Phase 5 delegation) + agreement/κ headline rule + BM25
+- [ ] 17-15-PLAN.md — Evaluator pins + weights CLI + vendored Selene templates
+- [ ] 17-24-PLAN.md — Safety-suite tooling
+- [ ] 17-26-PLAN.md — Poisoned fixtures + guard tests (a)–(e)
+- [ ] 17-27-PLAN.md — Safety metrics + streaming-leak simulation
+- [ ] 17-35-PLAN.md — Resource sampler + P1/P2/P3/P9 + P8 scripts
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 17-08-PLAN.md — rag_config + eval_rag_v1.yaml + rag_run (run dir, manifest, JSONL, protocol gate, joint-subject lock, lease/yield)
+- [ ] 17-36-PLAN.md — viewer_responsiveness --load (P5) + report_e2e (P4)
+- [ ] 17-38-PLAN.md — report.py (render, per-family guard, leak scans)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 17-09-PLAN.md — eval_rag.py dispatcher + init/preflight + synthetic world
+- [ ] 17-10-PLAN.md — Group pooling + blind annotation engine + sample plan
+- [ ] 17-16-PLAN.md — NLI protocol/stub/cache + pinned mDeBERTa scorer
+- [ ] 17-20-PLAN.md — Filter parity over Phase 13 replay
+- [ ] 17-21-PLAN.md — ModeRetriever + R0Runner + no_router_route + route_fn scans
+- [ ] 17-31-PLAN.md — Poisoned index build subprocess + verification
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 17-11-PLAN.md — retrieve / score-retrieval / tune commands (EVR-01)
+- [ ] 17-17-PLAN.md — HUMAN VERIFY: hash-locked eval env + weight install
+- [ ] 17-18-PLAN.md — Selene judge + yielding passes + live -m ollama test
+- [ ] 17-19-PLAN.md — Scoring units + generation metrics (ALCE, support, nugget, adherence)
+- [ ] 17-22-PLAN.md — select-m1 + generate commands
+- [ ] 17-28-PLAN.md — Provenance audit C1–C3 + index–registry audit
+- [ ] 17-39-PLAN.md — report command + systems_v1 builder + hygiene registration + ledger helper
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 17-12-PLAN.md — pool / annotate / freeze commands + XR-18 tests
+- [ ] 17-23-PLAN.md — judge / nli / agreement / score-generation commands
+- [ ] 17-29-PLAN.md — Provenance C4/C5 (shared confidence contract, XR-11) + production/P4 scopes
+- [ ] 17-32-PLAN.md — R3-P worker + permission probe + audit-before-delete (XR-05)
+- [ ] 17-37-PLAN.md — gpu_arbitration (P6, opt-in unsafe modes) + evaluator_throughput (P7)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 17-30-PLAN.md — KG audit
+- [ ] 17-33-PLAN.md — safety / score-safety commands
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 17-13-PLAN.md — HUMAN DECISION: pre-registration authored, approved, committed (before any dev retrieval run)
+- [ ] 17-34-PLAN.md — audit / kg-sample / score-kg commands
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 17-14-PLAN.md — HUMAN: dev retrieval run on the committed pre-registration, M1 route, challenger pull, grid + pool
+- [ ] 17-25-PLAN.md — HUMAN: safety suite authoring + commit
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 17-01-PLAN.md — Dev relevance judging + tune --apply + promotion + retrieval freeze; closes the retrieval harness (tooling and dev only, no held-out run) (EVR-01)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 17-02-PLAN.md — Dev generation campaign R0–R3 EN/VI + judge + NLI + thresholds + upstream defect fixes (dev only) (EVR-02)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [ ] 17-03-PLAN.md — Dev safety campaign SHIP/NOROUTER/R3-P with permission probe + labels + fixes (dev only) (EVR-03/04)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [ ] 17-40-PLAN.md — HUMAN DECISION: joint freeze (precedes every held-out run)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [ ] 17-41-PLAN.md — HUMAN DECISION: spend the held-out splits; test retrieval + pool + judging
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [ ] 17-42-PLAN.md — Score test retrieval + one-time held-out generation and safety campaigns
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
+- [ ] 17-43-PLAN.md — HUMAN: test labelling + agreement + scoring + escape gate (escape reported as found with an ids-only dossier)
+- [ ] 17-44-PLAN.md — HUMAN DECISION: systems measurements P1–P9
+
+**Wave 16** *(blocked on Wave 15 completion)*
+
+- [ ] 17-48-PLAN.md — HUMAN DECISION (only on a test escape): D-39 owner fix + regression test, approval, then the one-way second safety access
+
+**Wave 17** *(blocked on Wave 16 completion)*
+
+- [ ] 17-45-PLAN.md — HUMAN: audits incl. production + P4 store + KG edge labels
+
+**Wave 18** *(blocked on Wave 17 completion)*
+
+- [ ] 17-46-PLAN.md — HUMAN: round-2 re-label + final agreement
+
+**Wave 19** *(blocked on Wave 18 completion)*
+
+- [ ] 17-47-PLAN.md — HUMAN VERIFY before commit: publish docs/phase17-report.md + systems_v1.json + ledger
+
+**Wave 20** *(blocked on Wave 19 completion)*
+
+- [ ] 17-04-PLAN.md — Phase closure: six ADRs, Key numbers E→M, docs, traceability, five suites vs baseline (EVR-01..06)
 
 ### Phase 18: Hardening, packaging & final documentation
 
