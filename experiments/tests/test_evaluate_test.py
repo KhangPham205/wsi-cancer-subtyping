@@ -1444,3 +1444,135 @@ def test_unlock_single_access_writes_every_evv01_artifact(heldout_world, capsys)
     assert manifest["freeze"]["subject_sha256"] == subject and manifest["run"]["n_predictions"] == len(rows)
     assert sorted(m["member_id"] for m in manifest["models"]) == sorted(members)
     assert set(manifest["run"]["outputs"]) == set(D28_FILES) - {"test_access_set.json", "test_access.json"}
+
+
+def trained_frozen_run(world, capsys, run_name: str) -> Path:
+    """Real-mode (TRAINED-ON-REAL label in a tmp world) preflight and freeze; the checkpoints are relabelled by the fixture
+    helper (a fixture label, never evidence), so ``--allow-synthetic-fixture`` is not in play (RESEARCH Pitfall 10, Q5)."""
+    hw.make_trained_provenance(world)
+    plan = prepare(world, **NO_SEEDS)
+    code, _out, err = preflight(plan, capsys, run_name=run_name, fixture=False)
+    assert code == 0, err
+    code, _out, err = run_main(stage_args(plan, "freeze", run_name, fixture=False), capsys)
+    assert code == 0, err
+    return plan
+
+
+def no_test_outputs(world, run_name: str) -> bool:
+    """Only the frozen access set may be in test/: nothing was scored or published."""
+    return sorted(p.name for p in test_dir(world, run_name).iterdir()) == ["test_access_set.json"]
+
+
+def test_run_requires_confirm_unlock_exit_4(heldout_world, capsys):
+    """A first TRAINED-ON-REAL access needs --confirm-unlock: without it exit 4 first_access_requires_confirmation, the count
+    stays 0, the lock file is never created and nothing is scored; with it the single access is granted (D-07, T-16-53)."""
+    world = heldout_world
+    plan = trained_frozen_run(world, capsys, "trn")
+    payload = stage_refused(stage_args(plan, "run", "trn", fixture=False), capsys, 4, "first_access_requires_confirmation")
+    assert payload["exit_code"] == 4 and lock_files(world) == [] and lock_count(world) == 0
+    assert no_test_outputs(world, "trn")
+    assert hw.read_json(world.root / "trn" / "run_manifest.json")["last_failure"] == {
+        "reason": "first_access_requires_confirmation", "exit_code": 4, "stage": "run"}
+
+    code, out, err = unlock(plan, "trn", capsys, "--confirm-unlock", fixture=False)
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1) and lock_count(world) == 1
+    metrics = hw.read_json(test_dir(world, "trn") / "metrics.json")
+    assert metrics["honesty_level"] == "TRAINED-ON-REAL"
+    assert metrics["label"] == (  # the held-out label, rendered from the counts (D-01)
+        f"held-out estimate (site-disjoint test; {metrics['n_patients']} patients, {metrics['n_institutions']} institutions; "
+        "test accessed 1 time(s))")
+    record = hw.read_json(test_dir(world, "trn") / "test_access.json")
+    assert record["is_new"] is True and record["test_access_count"] == 1
+
+
+def test_gpu_busy_exit_5_never_cpu_fallback(heldout_world, capsys, monkeypatch):
+    """--device cuda opens gpu_session first; a busy GPU is exit 5 gpu_busy with no predictions, no CPU scoring and the lock
+    never created (D-12, D-40, XR-12)."""
+    import contextlib
+
+    import torch
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "gpu")
+    seen, scored = {}, []
+
+    @contextlib.contextmanager
+    def busy(**kwargs):
+        seen.update(kwargs)
+        raise GpuBusyError("the lease is held", reason="lease_held")
+        yield  # pragma: no cover
+
+    def spy(*args, **kwargs):
+        scored.append(args)
+        raise AssertionError("nothing may be scored when the GPU is busy")
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(evaluate_test, "gpu_session", busy)
+    monkeypatch.setattr(evaluate_test, "predict_member", spy)
+    payload = stage_refused(stage_args(plan, "run", "gpu", "--device", "cuda", "--lease-timeout", "7"), capsys, 5, "gpu_busy")
+    assert payload["message"].startswith("The GPU cannot be used")
+    assert seen["device"] == "cuda" and seen["wait_s"] == 7.0 and seen["purpose"] == "heldout_eval" and seen["mode"] == "on"
+    assert scored == [] and lock_files(world) == [] and lock_count(world) == 0
+    assert not (test_dir(world, "gpu") / "predictions.jsonl").exists() and no_test_outputs(world, "gpu")
+
+
+def test_slide_set_mismatch_exit_6(heldout_world, capsys, monkeypatch):
+    """A cache removed after the freeze exits 6 missing_test_features, and a member whose resolved slide set differs exits 6
+    slide_set_mismatch; both before the lock exists and with nothing scored (D-11, D-40)."""
+    import shutil
+
+    from wsi_ai.inference import batch_predict
+    from wsi_ai.models.checkpoint import read_contract
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "mis")
+    scored = []
+
+    def spy(*args, **kwargs):
+        scored.append(args)
+        raise AssertionError("nothing may be scored before every bag is resolved")
+
+    monkeypatch.setattr(evaluate_test, "predict_member", spy)
+    real_resolve = batch_predict.resolve_member_bags
+
+    def drop_one(contract, slide_ids, **kwargs):
+        bags = real_resolve(contract, slide_ids, **kwargs)
+        return bags[:-1] if contract.model_id == model_id_of(world, "V3") else bags
+
+    monkeypatch.setattr(evaluate_test, "resolve_member_bags", drop_one)
+    payload = stage_refused(stage_args(plan, "run", "mis"), capsys, 6, "slide_set_mismatch")
+    assert "frozen:V3" in payload["message"] and lock_files(world) == [] and lock_count(world) == 0 and scored == []
+    monkeypatch.setattr(evaluate_test, "resolve_member_bags", real_resolve)
+
+    encoder = read_contract(world.models_dir / model_id_of(world, "V0")).encoders[0]["encoder_id"]
+    for directory in cache_dirs(world, sorted(world.test_ids)[0], encoder):
+        shutil.rmtree(directory)
+    payload = stage_refused(stage_args(plan, "run", "mis"), capsys, 6, "missing_test_features")
+    assert lock_files(world) == [] and lock_count(world) == 0 and scored == [] and no_test_outputs(world, "mis")
+    assert hw.read_json(world.root / "mis" / "run_manifest.json")["last_failure"]["stage"] == "run"
+
+
+def test_run_without_frozen_set_exit_2(heldout_world, capsys):
+    """run before freeze exits 2 frozen_set_missing; a flag the stage does not take exits 2; the lock is never touched."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "early")
+    payload = stage_refused(stage_args(plan, "run", "early"), capsys, 2, "frozen_set_missing")
+    assert "freeze" in payload["message"] and lock_files(world) == [] and not (world.root / "early" / "test").exists()
+    stage_refused(["--config", plan, "--stage", "run", "--allow-synthetic-fixture"], capsys, 2, "config_invalid")
+    for flag in (["--rerun"], ["--new-test-access"], ["--reason", "twelve chars!"]):
+        assert flag[0] in stage_refused(stage_args(plan, "run", "early", *flag), capsys, 2, "config_invalid")["message"]
+    assert lock_files(world) == []
+
+
+def test_run_outputs_exist_without_rerun_exit_2(heldout_world, capsys):
+    """A second --stage run on a published run exits 2 outputs_exist_without_rerun; outputs and count are unchanged (D-02)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "twice")
+    assert unlock(plan, "twice", capsys)[0] == 0
+    before = {p.name: p.read_bytes() for p in test_dir(world, "twice").iterdir()}
+    payload = stage_refused(stage_args(plan, "run", "twice"), capsys, 2, "outputs_exist_without_rerun")
+    assert "never overwritten" in payload["message"] and lock_count(world) == 1
+    assert {p.name: p.read_bytes() for p in test_dir(world, "twice").iterdir()} == before
