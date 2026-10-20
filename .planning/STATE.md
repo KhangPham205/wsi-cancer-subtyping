@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-14-PLAN.md
-last_updated: "2026-10-20T20:35:43.152Z"
+stopped_at: Completed 16-15-PLAN.md
+last_updated: "2026-10-20T21:05:52.335Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: b84ec13b0df872f672fda36e18b48468436d8af7
+state_head: 136811570696cfe249c646f12c693d897afe863f
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 217
+  completed_plans: 218
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 13 of 29
+Plan: 14 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -290,6 +290,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P12 | 17 min | 3 tasks | 2 files |
 | Phase 16 P13 | 37 min | 3 tasks | 2 files |
 | Phase 16 P14 | 12 min | 3 tasks | 8 files |
+| Phase 16 P15 | 27 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -647,6 +648,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-13: the preflight leakage check reads test_ids_absent from the ablation run, the refit run of each frozen entry, the run named by training.cv.cv_run_id and, for seed refits, their own aux directory; parity uses a stored dev-slide app result proven by its derived inference id, else the in-process app path on the first dev slide — Source runs must be discoverable from the member's own recorded provenance; the parity reference must be of exactly the deployed weights; float noise at the inclusive 1e-3 boundary counts as equal
 - [Phase 16]: 16-14: HeldOutTestView flattens the evaluated card block in the view (option a); unset fields are omitted so a not-yet-evaluated card serialises as in Phase 10; ModelInfo gains held_out_roc_auc, held_out_test_access_count, held_out_rerun_count — RESEARCH C1/A4 resolved: the Phase 10 projection reads the top-level held_out_test and drops unknown keys, so flattening in the view keeps the generic ModelCard table contract; presence semantics keep the 1.0 card body byte-identical
 - [Phase 16]: 16-14: the real V0 backend test expects evaluated once the read-only real lock counts >= 1 access; test_phase10_real_heatmap.py still asserts not-yet-evaluated text and must follow the lock in 16-23 or the 16-01 closure (deferred-items.md) — RESEARCH C15; the file is outside 16-14's declared files
+- [Phase 16]: 16-15: the freeze refuses (exit 3) a planned seed refit that is not on disk unless the run records evv02_partial; a plan with seed_refits.enabled false needs no seed member and the freeze records the D-08 deviation itself — A member added after the freeze would be a second access, so a freeze before --stage seed-refits must not silently omit the seed members (T-16-45).
+- [Phase 16]: 16-15: --stage seed-refits --device overrides the Phase 9 manifest device through a new optional device keyword of run_ablation.refit_variant_with_seed (default unchanged); one gpu_session is held for both refits and a busy GPU exits 5 gpu_busy — The lease and the training device must agree; the plan's own must_have says --device overrides the manifest device.
 
 ### Pending Todos
 
@@ -712,9 +715,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-14-PLAN.md
+**Stopped at:** Completed 16-15-PLAN.md
 
-Last session: 2026-10-20T20:35:42.915Z
+Last session: 2026-10-20T21:05:40.954Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
