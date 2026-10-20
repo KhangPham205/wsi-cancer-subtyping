@@ -67,7 +67,7 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      326 passed, 21 skipped, 1 environment failure (`test_explainability_api.py::test_cells_payload_and_gzip`: Starlette 1.7 adds `Vary: Origin`) (measured on this host after the Phase 10 + Phase 11-13 merge 2026-10-20; real-model/real-SVS tests skip where their prerequisites are absent; Phase 10 exit 336 on the teammate's host, Phase 9 end 208)
+src/backend/tests/      327 passed, 21 skipped (measured on this host after the Phase 10 + Phase 11-13 merge 2026-10-20; real-model/real-SVS tests skip where their prerequisites are absent; Phase 10 exit 336 on the teammate's host, Phase 9 end 208)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -183,7 +183,7 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 326 passed, 21 skipped, 1 environment failure (Starlette 1.7 `Vary: Origin`) — real-model/real-SVS tests skip without their prerequisites
+cd src/backend && .venv/bin/python -m pytest              # 327 passed, 21 skipped — real-model/real-SVS tests skip without their prerequisites
 cd src/ai && ../backend/.venv/bin/python -m pytest        # 4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
 cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 625 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 342 passed (21 files)

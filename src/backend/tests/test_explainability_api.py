@@ -324,7 +324,7 @@ def test_cells_payload_and_gzip(settings: Settings, wsi_path: Path, monkeypatch:
         status, headers, wire = _raw_body(client, url, "gzip")
         assert status == 200
         assert headers["content-encoding"] == "gzip"
-        assert headers["vary"] == "Accept-Encoding"
+        assert "Accept-Encoding" in [v.strip() for v in headers["vary"].split(",")]
         assert headers["cache-control"] == "private, no-cache"
         assert headers["etag"].startswith('"hm1-')
         assert wire[:2] == b"\x1f\x8b"
@@ -337,7 +337,7 @@ def test_cells_payload_and_gzip(settings: Settings, wsi_path: Path, monkeypatch:
         status, id_headers, identity = _raw_body(client, url, "identity")
         assert status == 200
         assert "content-encoding" not in id_headers
-        assert id_headers["vary"] == "Accept-Encoding"
+        assert "Accept-Encoding" in [v.strip() for v in id_headers["vary"].split(",")]
         assert json.loads(identity) == payload
         assert id_headers["etag"] == headers["etag"]
 
