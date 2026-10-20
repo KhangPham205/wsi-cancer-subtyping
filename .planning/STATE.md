@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-09-PLAN.md
-last_updated: "2026-10-20T18:36:25.497Z"
+stopped_at: Completed 16-10-PLAN.md
+last_updated: "2026-10-20T18:55:45.402Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: affb73a3c67b003e9225f21f213abb2961f53bbf
+state_head: 138b145e73214d15455a0aa0e5bb04ae5742dc17
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 290
-  completed_plans: 212
+  completed_plans: 213
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 8 of 29
+Plan: 9 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -285,6 +285,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P07 | 29 min | 2 tasks | 6 files |
 | Phase 16 P08 | 22 min | 2 tasks | 3 files |
 | Phase 16 P09 | 28 min | 2 tasks | 2 files |
+| Phase 16 P10 | 12 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -635,6 +636,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-06: predict_member needs an extraction pin per scored slide (unpinned is refused as misaligned_features) and a cpu or lease-resolved device (auto refused). — Fail-closed on D-11 (pin) and R-26 (lease); resolve_bags alone ignores a missing pin.
 - [Phase 16]: 16-07: write_test_access_record gained a confined relpath keyword (relative POSIX under test/, no '..', .json, resolved target inside <run_dir>/test); run_ablation.refit_variant_with_seed reads the device from the ablation run manifest and refit_from_cv_run(seed=None) keeps seed 1337 — D-07 amendment (one writer, confined path) and D-08 (seed refits through the one refit core); defaults pinned by tests
 - [Phase 16]: 16-08: heldout_world copies carry the real_dirs_unchanged guard (anchored to __file__, not suite-wide autouse); make_trained_provenance relabels members, refit and V0/V4 fold checkpoints in tmp only and re-freezes; V0 keeps its synthetic card — Every Phase 16 CLI test is guarded without making unrelated experiments tests depend on concurrent real activity; the V0 fold checkpoint cannot carry a valid trained card
+- [Phase 16]: 16-10: model-card/1.2 D-33 evaluated-block rules apply to 1.2 cards only; 1.1 rules apply to a 1.2 card that is dual-path or has licence-field encoders, so a real 1.0 V0 card moved to 1.2 still loads — Applying the 1.1 gates to every 1.2 card would drop the real V0 card (no run_honesty_levels, no licence fields) from load_model_card and the API; the pre-existing minimal evaluated test pins legacy 1.0/1.1 behaviour
 
 ### Pending Todos
 
@@ -700,9 +702,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-09-PLAN.md
+**Stopped at:** Completed 16-10-PLAN.md
 
-Last session: 2026-10-20T18:36:25.293Z
+Last session: 2026-10-20T18:55:45.178Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
