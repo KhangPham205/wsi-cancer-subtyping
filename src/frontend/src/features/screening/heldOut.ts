@@ -248,3 +248,29 @@ export function buildHeldOutRows(view: HeldOutTestView, classOrder: readonly str
   }
   return rows;
 }
+
+// ---- banned wording (D-30) -------------------------------------------------------------------------------------------------------
+
+// A clause is delimited by sentence punctuation or a line break; "validated" is allowed only in a clause that already contains
+// "not" before it ("not clinically validated"), as in the Python list.
+const CLAUSE_START = "(?:^|[.;:!?\\n])";
+const NO_NOT_BEFORE = "(?:(?!\\bnot\\b)[^.;:!?\\n])*";
+
+/**
+ * The D-30 phrase patterns for held-out text. keep equal to the wsi_ai.evaluation.wording list (D-30): `HELD_OUT_BANNED_PATTERNS` in
+ * `src/ai/wsi_ai/evaluation/wording.py` (every Phase 9 phrase, then state-of-the-art, clinically proven, diagnostic accuracy,
+ * "validated" unless negated, "severity" unless inside "not severity", and the once-phrase). Used by the catalogue tests over every
+ * new EN and VI string (T-16-51); it is not applied to backend-authored text, which the backend checks itself.
+ */
+export const HELD_OUT_BANNED_PATTERNS: readonly RegExp[] = [
+  /no difference/i,
+  /equivalent/i,
+  /outperform/i,
+  /proves/i,
+  /state-of-the-art/i,
+  /clinically proven/i,
+  /diagnostic accuracy/i,
+  new RegExp(`${CLAUSE_START}${NO_NOT_BEFORE}validated`, "im"),
+  /(?<!not )severity/i,
+  /evaluated\s+once/i,
+];

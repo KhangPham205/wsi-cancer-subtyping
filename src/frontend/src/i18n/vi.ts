@@ -269,8 +269,69 @@ export const vi = {
   "modelcard.ci95": "KTC 95%",
   "modelcard.held_out.not_evaluated": "chưa đánh giá",
   "modelcard.held_out.evaluated": "đã đánh giá",
-  // Phase 16 held-out block (UI-SPEC "New catalogue keys"; EN is the source of truth, VI is an UNVERIFIED draft)
+  // Phase 16 held-out block and panel line (UI-SPEC "New catalogue keys"; EN is the source of truth, VI is an UNVERIFIED draft)
+  "modelcard.held_out.title": "Kết quả kiểm thử giữ lại",
+  "modelcard.held_out.label":
+    "ước lượng trên tập kiểm thử giữ lại (kiểm thử tách biệt theo cơ sở; {n_patients} bệnh nhân, {n_institutions} cơ sở; tập kiểm thử đã được truy cập {count} lần)",
+  "modelcard.held_out.access_count": "tập kiểm thử đã được truy cập {count} lần",
+  "modelcard.held_out.rerun_count": "đã tính lại {count} lần",
+  "modelcard.held_out.rerun_note":
+    "Đã tính lại sau một bản sửa chỉ ở mã nguồn, với cùng một lần truy cập tập kiểm thử. Lý do của từng lần tính lại được liệt kê trong báo cáo kiểm thử giữ lại.",
+  "modelcard.held_out.access_multiple":
+    "Tập kiểm thử giữ lại đã được truy cập nhiều hơn một lần; mỗi lần truy cập được liệt kê trong báo cáo kiểm thử giữ lại. Hãy đọc các con số này với sự thận trọng hơn.",
+  "modelcard.held_out.col.metric": "Chỉ số",
+  "modelcard.held_out.col.value": "Giá trị",
+  "modelcard.held_out.col.ci": "KTC 95 %",
+  "modelcard.held_out.col.method": "Phương pháp KTC",
+  "modelcard.held_out.method.bootstrap": "Bootstrap",
+  "modelcard.held_out.method.wilson": "Wilson",
+  "modelcard.held_out.ci_methods": "Phương pháp KTC: {methods}",
   "modelcard.held_out.ci_to": "đến",
+  "modelcard.held_out.ci_in_report": "(KTC 95 % có trong báo cáo kiểm thử giữ lại)",
+  "modelcard.held_out.metric.roc_auc": "ROC-AUC",
+  "modelcard.held_out.metric.balanced_accuracy": "Độ chính xác cân bằng",
+  "modelcard.held_out.metric.accuracy": "Độ chính xác",
+  "modelcard.held_out.metric.macro_f1": "Macro-F1",
+  "modelcard.held_out.metric.pr_auc": "PR-AUC ({class})",
+  "modelcard.held_out.metric.brier": "Điểm Brier",
+  "modelcard.held_out.metric.nll": "NLL (log-likelihood âm)",
+  "modelcard.held_out.metric.ece_em5": "ECE, 5 khoảng cùng khối lượng",
+  "modelcard.held_out.metric.ece_ew10": "ECE, 10 khoảng cùng độ rộng",
+  "modelcard.held_out.variant.before_t": "softmax thô",
+  "modelcard.held_out.variant.after_t": "đã hiệu chỉnh theo nhiệt độ",
+  "modelcard.held_out.metric_variant": "{metric}, {variant}",
+  "modelcard.held_out.calibration_details": "Chi tiết hiệu chỉnh",
+  "modelcard.held_out.ece_note":
+    "Điểm Brier là thước đo hiệu chỉnh chính. Với {n_patients} bệnh nhân kiểm thử, ECE nhiễu và bị lệch lên trên.",
+  "modelcard.held_out.small_n":
+    "Tập kiểm thử nhỏ ({n_patients} bệnh nhân): khoảng tin cậy rộng, nên các kết quả này không thể dùng để xếp hạng các mô hình. Chênh lệch giữa các mô hình trên tập kiểm thử này chỉ mang tính mô tả, không mang tính xác nhận.",
+  "modelcard.held_out.shortcut_title": "Rà soát lối tắt",
+  "modelcard.held_out.shortcut_text":
+    "ROC-AUC kiểm thử giữ lại cao hơn 0,95, điều này kích hoạt việc rà soát lối tắt theo cơ sở hoặc máy quét. Ghi chú rà soát:",
+  "modelcard.held_out.attention_title": "Kiểm tra độ chú ý",
+  "modelcard.held_out.attention_randomisation":
+    "Ngẫu nhiên hóa mô hình: ρ trung vị = {value}. ρ cao nghĩa là độ chú ý gần như không đổi khi trọng số mô hình bị ngẫu nhiên hóa.",
+  "modelcard.held_out.attention_deletion":
+    "Kiểm tra loại bỏ, bỏ 10% số mảnh: d = {value}. d dương nghĩa là bỏ các mảnh được chú ý nhiều nhất làm giảm xác suất của lớp được dự đoán nhiều hơn so với bỏ ngẫu nhiên các mảnh.",
+  "modelcard.held_out.attention_fold":
+    "Độ ổn định theo fold: ρ trung vị = {value} giữa các mô hình huấn luyện trên các fold kiểm định chéo khác nhau.",
+  "modelcard.held_out.attention_not_run": "Chưa chạy các kiểm tra độ chú ý cho mô hình này.",
+  "modelcard.held_out.attention_caveat":
+    "Độ chú ý không phải là lời giải thích. Các kiểm tra này cho thấy mức độ liên hệ, không phải việc định vị. Các slide không có chú thích vùng, nên không tuyên bố độ chính xác định vị nào, và chưa có bác sĩ giải phẫu bệnh nào xem xét các mảnh được chú ý.",
+  "modelcard.held_out.provenance": "Nguồn gốc kiểm thử giữ lại",
+  "modelcard.held_out.prov.run": "Lượt kiểm thử",
+  "modelcard.held_out.prov.evaluated_at": "Đánh giá lúc",
+  "modelcard.held_out.prov.subject": "SHA-256 tập truy cập (12 ký tự đầu)",
+  "modelcard.held_out.prov.lock": "SHA-256 bản ghi khóa (12 ký tự đầu)",
+  "modelcard.held_out.prov.classes": "Các lớp của tập kiểm thử",
+  "modelcard.held_out.invalid": "Không xác minh được kết quả kiểm thử giữ lại — các con số bị ẩn.",
+  "modelcard.held_out.invalid_hint": "Hãy tải lại trang; nếu vẫn lỗi, hãy kiểm tra nhật ký backend.",
+  "modelcard.held_out.synthetic": "DỮ LIỆU TỔNG HỢP — chỉ để kiểm tra quy trình, không phải hiệu năng",
+  "analysis.held_out.line":
+    "ROC-AUC kiểm thử giữ lại {value} (KTC 95 % {lo}–{hi}) · {n_patients} bệnh nhân, tách biệt theo cơ sở · tập kiểm thử đã được truy cập {count} lần",
+  "analysis.held_out.rerun": "đã tính lại {count} lần",
+  "analysis.held_out.caption":
+    "Ước lượng trên tập kiểm thử giữ lại, tách biệt với ước lượng để chọn mô hình ở trên. Tập kiểm thử nhỏ: KTC rộng, nên không thể xếp hạng các mô hình trên tập này.",
   "modelcard.row.version": "Phiên bản",
   "modelcard.row.architecture": "Kiến trúc",
   "modelcard.row.encoders": "Bộ mã hóa đặc trưng",

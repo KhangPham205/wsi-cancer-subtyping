@@ -267,8 +267,69 @@ export const en = {
   "modelcard.ci95": "95% CI",
   "modelcard.held_out.not_evaluated": "not yet evaluated",
   "modelcard.held_out.evaluated": "evaluated",
-  // Phase 16 held-out block (UI-SPEC "New catalogue keys"; EN is the source of truth, VI is an UNVERIFIED draft)
+  // Phase 16 held-out block and panel line (UI-SPEC "New catalogue keys"; EN is the source of truth, VI is an UNVERIFIED draft)
+  "modelcard.held_out.title": "Held-out test results",
+  "modelcard.held_out.label":
+    "held-out estimate (site-disjoint test; {n_patients} patients, {n_institutions} institutions; test accessed {count} time(s))",
+  "modelcard.held_out.access_count": "test accessed {count} time(s)",
+  "modelcard.held_out.rerun_count": "recomputed {count} time(s)",
+  "modelcard.held_out.rerun_note":
+    "Recomputed after a code-only fix under the same test access. The reason for each rerun is listed in the held-out report.",
+  "modelcard.held_out.access_multiple":
+    "The held-out test set has been accessed more than once; each access is listed in the held-out report. Treat these numbers with extra care.",
+  "modelcard.held_out.col.metric": "Metric",
+  "modelcard.held_out.col.value": "Value",
+  "modelcard.held_out.col.ci": "95 % CI",
+  "modelcard.held_out.col.method": "CI method",
+  "modelcard.held_out.method.bootstrap": "Bootstrap",
+  "modelcard.held_out.method.wilson": "Wilson",
+  "modelcard.held_out.ci_methods": "CI methods: {methods}",
   "modelcard.held_out.ci_to": "to",
+  "modelcard.held_out.ci_in_report": "(95 % CI in the held-out report)",
+  "modelcard.held_out.metric.roc_auc": "ROC-AUC",
+  "modelcard.held_out.metric.balanced_accuracy": "Balanced accuracy",
+  "modelcard.held_out.metric.accuracy": "Accuracy",
+  "modelcard.held_out.metric.macro_f1": "Macro-F1",
+  "modelcard.held_out.metric.pr_auc": "PR-AUC ({class})",
+  "modelcard.held_out.metric.brier": "Brier score",
+  "modelcard.held_out.metric.nll": "NLL (negative log-likelihood)",
+  "modelcard.held_out.metric.ece_em5": "ECE, 5 equal-mass bins",
+  "modelcard.held_out.metric.ece_ew10": "ECE, 10 equal-width bins",
+  "modelcard.held_out.variant.before_t": "raw softmax",
+  "modelcard.held_out.variant.after_t": "temperature-scaled",
+  "modelcard.held_out.metric_variant": "{metric}, {variant}",
+  "modelcard.held_out.calibration_details": "Calibration details",
+  "modelcard.held_out.ece_note":
+    "Brier score is the headline calibration measure. With {n_patients} test patients, ECE is noisy and biased upward.",
+  "modelcard.held_out.small_n":
+    "Small test set ({n_patients} patients): confidence intervals are wide, so these results cannot rank the models. Differences between models on this test set are descriptive only, not confirmatory.",
+  "modelcard.held_out.shortcut_title": "Shortcut review",
+  "modelcard.held_out.shortcut_text":
+    "The held-out ROC-AUC is above 0.95, which triggers a review for site or scanner shortcuts. Review note:",
+  "modelcard.held_out.attention_title": "Attention checks",
+  "modelcard.held_out.attention_randomisation":
+    "Model randomisation: median ρ = {value}. A high ρ means attention barely changes when the model weights are randomised.",
+  "modelcard.held_out.attention_deletion":
+    "Deletion check, 10% of patches removed: d = {value}. A positive d means removing the most-attended patches lowers the predicted-class probability more than removing random patches.",
+  "modelcard.held_out.attention_fold":
+    "Fold stability: median ρ = {value} between models trained on different cross-validation folds.",
+  "modelcard.held_out.attention_not_run": "Attention checks were not run for this model.",
+  "modelcard.held_out.attention_caveat":
+    "Attention is not an explanation. These checks show association, not localisation. The slides have no region annotations, so no localisation accuracy is claimed, and no pathologist has reviewed the attended patches.",
+  "modelcard.held_out.provenance": "Held-out provenance",
+  "modelcard.held_out.prov.run": "Test run",
+  "modelcard.held_out.prov.evaluated_at": "Evaluated at",
+  "modelcard.held_out.prov.subject": "Access set SHA-256 (first 12)",
+  "modelcard.held_out.prov.lock": "Lock record SHA-256 (first 12)",
+  "modelcard.held_out.prov.classes": "Test set classes",
+  "modelcard.held_out.invalid": "Held-out results could not be verified — numbers hidden.",
+  "modelcard.held_out.invalid_hint": "Reload the page; if it persists, check the backend log.",
+  "modelcard.held_out.synthetic": "SYNTHETIC FIXTURE — pipeline check only, not performance",
+  "analysis.held_out.line":
+    "Held-out ROC-AUC {value} (95 % CI {lo}–{hi}) · {n_patients} patients, site-disjoint · test accessed {count} time(s)",
+  "analysis.held_out.rerun": "recomputed {count} time(s)",
+  "analysis.held_out.caption":
+    "Held-out estimate, separate from the model-selection estimate above. Small test set: wide CI, so models cannot be ranked on it.",
   "modelcard.row.version": "Version",
   "modelcard.row.architecture": "Architecture",
   "modelcard.row.encoders": "Encoders",
