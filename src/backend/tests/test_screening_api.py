@@ -223,6 +223,162 @@ def test_card_projection_evaluated_generic(settings: Settings, wsi_path: Path) -
         assert "roc_auc" not in response.text
 
 
+# --------------------------------------------------------------------------- Phase 16: the evaluated held-out block (16-14, D-35)
+#: Keys of the flattened view of an evaluated block next to the three Phase 10 keys (UI-SPEC "Typed data contract").
+HELD_OUT_NAMED_FIELDS = (
+    "label", "rerun_count", "evaluated_at", "test_run_id", "subject_sha256_prefix", "lock_file_sha256_after_prefix",
+    "member_weights_sha256_prefix", "n_patients", "n_slides", "n_institutions", "class_counts", "calibration_note",
+    "comparison_note", "small_n_note", "shortcut_review", "attention_checks", "attention_checks_reason",
+)
+HELD_OUT_FLAT_METRICS = (
+    "roc_auc", "balanced_accuracy", "accuracy", "accuracy_wilson", "macro_f1", "pr_auc_LUAD", "pr_auc_LUSC",
+    "brier_before_t", "brier_after_t", "nll_before_t", "nll_after_t", "ece_em5_before_t", "ece_em5_after_t",
+    "ece_ew10_before_t", "ece_ew10_after_t",
+)
+
+
+def _evaluate_v0_shape_card(effective: Settings, **overrides: Any) -> dict[str, Any]:
+    """Move the V0-shaped card of the seeded model to an evaluated 1.2 card in place; returns the block."""
+    from tests.test_analysis_api import rewrite_card_evaluated
+
+    return rewrite_card_evaluated(_model_dir(effective, V0_MODEL_ID), **overrides)
+
+
+def test_card_projection_flattens_held_out_metrics(settings: Settings) -> None:
+    """16-14 Task 2: an evaluated 1.2 card projects to named fields plus flat metric entries; unknown keys stay dropped."""
+    from tests.test_analysis_api import evaluated_block
+
+    effective = settings.model_copy(update={"allow_synthetic_models": False})
+    write_v0_shape_model_dir(effective.resolved_models_dir)
+    base = evaluated_block("a" * 12)
+    metrics = {**base["metrics"], "unknown_metric": {"value": 1.0, "ci95": [0.9, 1.0]}}
+    block = _evaluate_v0_shape_card(effective, metrics=metrics, surprise_key={"x": 1}, roc_auc_alias=0.99)
+    with TestClient(create_app(effective)) as client:
+        response = client.get(_card_url(V0_MODEL_ID))
+        assert response.status_code == 200, response.text
+        held_out = response.json()["metrics"]["held_out_test"]
+
+    assert held_out["status"] == "evaluated" and held_out["test_access_count"] == 1
+    assert held_out["text"] == block["text"]
+    for name in HELD_OUT_NAMED_FIELDS:
+        assert held_out[name] == block[name], name
+    assert held_out["shortcut_review"] is None and held_out["attention_checks"] is None
+    assert set(held_out) == {"status", "text", "test_access_count", *HELD_OUT_NAMED_FIELDS, *HELD_OUT_FLAT_METRICS}
+    keys = list(held_out)
+    assert keys.index("pr_auc_LUAD") < keys.index("pr_auc_LUSC"), "pr_auc entries follow the class order"
+    for dropped in ("surprise_key", "roc_auc_alias", "unknown_metric", "metrics", "member_id"):
+        assert dropped not in held_out, dropped
+
+    roc = held_out["roc_auc"]
+    assert roc["value"] == 0.84 and roc["ci95"] == [0.62, 0.96] and roc["ci_method"] == "stratified bootstrap"
+    assert roc["reason"] is None
+    assert held_out["accuracy"]["value"] == 0.77 and held_out["accuracy"]["ci95"] == [0.59, 0.88]
+    assert held_out["accuracy_wilson"] == {
+        "value": 0.77, "ci95": [0.59, 0.88], "ci_method": "Wilson score interval", "reason": None
+    }
+    assert held_out["pr_auc_LUAD"]["value"] == 0.83 and held_out["pr_auc_LUSC"]["ci95"] == [0.58, 0.95]
+    assert held_out["brier_before_t"]["value"] == 0.2 and held_out["brier_after_t"]["ci95"] == [0.09, 0.29]
+    assert held_out["ece_ew10_after_t"]["value"] == 0.11 and held_out["nll_before_t"]["ci95"] == [0.4, 0.8]
+    assert held_out["class_counts"] == {"LUAD": 15, "LUSC": 15}
+    assert HEX64.search(json.dumps(held_out)) is None
+
+
+def test_card_projection_held_out_entries_never_invent_numbers(settings: Settings) -> None:
+    """A leaf whose value or interval is not a finite number projects to nulls; a leaf that is not a mapping is omitted."""
+    from tests.test_analysis_api import evaluated_block
+
+    effective = settings.model_copy(update={"allow_synthetic_models": False})
+    write_v0_shape_model_dir(effective.resolved_models_dir)
+    metrics = evaluated_block("a" * 12)["metrics"]
+    metrics["roc_auc"] = {"value": None, "ci95": None, "ci_method": "stratified bootstrap", "reason": "single class"}
+    metrics["macro_f1"] = {"value": 0.7, "ci95": [0.5], "ci_method": "stratified bootstrap"}
+    metrics["balanced_accuracy"] = "0.8"
+    metrics["brier"] = {"before_t": {"value": 0.2, "ci95": [0.1, 0.3]}, "after_t": None}
+    _evaluate_v0_shape_card(effective, metrics=metrics)
+    with TestClient(create_app(effective)) as client:
+        held_out = client.get(_card_url(V0_MODEL_ID)).json()["metrics"]["held_out_test"]
+    assert held_out["roc_auc"] == {"value": None, "ci95": None, "ci_method": "stratified bootstrap", "reason": "single class"}
+    assert held_out["macro_f1"]["value"] == 0.7 and held_out["macro_f1"]["ci95"] is None
+    assert "balanced_accuracy" not in held_out and "brier_after_t" not in held_out
+    assert held_out["brier_before_t"]["value"] == 0.2
+
+
+def test_held_out_projection_cuts_full_digests_to_prefixes() -> None:
+    """T-16-42: a full 64-hex digest in any new field is cut to its 12-character prefix in the card body."""
+    from app.services.screening_service import ScreeningService
+
+    full = "ab" * 32
+    card = json.loads(V0_SHAPE_CARD.read_text(encoding="utf-8"))
+    card["held_out_test"] = {
+        "status": "evaluated", "text": "t", "test_access_count": 1, "subject_sha256_prefix": full,
+        "lock_file_sha256_after_prefix": full, "member_weights_sha256_prefix": full, "label": f"x {full}",
+    }
+    body = ScreeningService.card_body.__get__(object.__new__(ScreeningService))("m", card)
+    assert HEX64.search(body.decode()) is None
+    held_out = json.loads(body)["metrics"]["held_out_test"]
+    assert held_out["subject_sha256_prefix"] == held_out["lock_file_sha256_after_prefix"] == full[:12]
+
+
+def test_model_card_endpoint_includes_held_out_block_privacy_clean(settings: Settings) -> None:
+    from wsi_ai.models.model_card import HELD_OUT_NOT_EVALUATED
+
+    effective = settings.model_copy(update={"allow_synthetic_models": False})
+    write_v0_shape_model_dir(effective.resolved_models_dir)
+    with TestClient(create_app(effective)) as client:
+        plain = client.get(_card_url(V0_MODEL_ID))
+        assert plain.status_code == 200
+        assert plain.json()["metrics"]["held_out_test"] == {
+            "status": "not_yet_evaluated", "text": HELD_OUT_NOT_EVALUATED, "test_access_count": 0
+        }, "a not-yet-evaluated card is unchanged: no null placeholders for the Phase 16 fields"
+
+        _evaluate_v0_shape_card(effective)
+        response = client.get(_card_url(V0_MODEL_ID))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["metrics"]["held_out_test"]["status"] == "evaluated"
+        assert scan_public_payload(body, forbid_internal_ids=True, url_fields=()) == []
+        assert HEX64.search(response.text) is None
+
+        models = client.get("/api/models")
+        assert models.status_code == 200
+        assert scan_public_payload(models.json(), forbid_internal_ids=True, url_fields=()) == []
+        assert HEX64.search(models.text) is None
+
+
+def test_screening_summary_carries_evaluated_held_out_text(settings: Settings, wsi_path: Path) -> None:
+    with seeded_client(settings, wsi_path) as (client, fixture, effective):
+        before = client.get(_screening_url(fixture.inference_id)).json()["model_card"]["summary"]
+        from tests.test_analysis_api import rewrite_card_evaluated
+
+        block = rewrite_card_evaluated(_model_dir(effective, fixture.model_id))
+        response = client.get(_screening_url(fixture.inference_id))
+        assert response.status_code == 200, response.text
+        summary = response.json()["model_card"]["summary"]
+        assert summary["held_out_test_text"] == block["text"] != before["held_out_test_text"]
+        assert set(summary) == set(before), "the screening summary gains no new field"
+        assert '"roc_auc"' not in response.text and HEX64.search(response.text) is None
+
+
+def test_card_cache_refreshes_after_in_place_card_update(settings: Settings) -> None:
+    """UI-SPEC open axis 'stale data': an in-place card rewrite is served on the next GET, no restart."""
+    effective = settings.model_copy(update={"allow_synthetic_models": False})
+    write_v0_shape_model_dir(effective.resolved_models_dir)
+    with TestClient(create_app(effective)) as client:
+        (listed,) = client.get("/api/models").json()
+        assert listed["held_out_test_status"] == "not_yet_evaluated" and listed["held_out_roc_auc"] is None
+        card = client.get(_card_url(V0_MODEL_ID))
+        assert card.json()["metrics"]["held_out_test"]["status"] == "not_yet_evaluated"
+        etag = card.headers["ETag"]
+
+        _evaluate_v0_shape_card(effective)  # os.replace over the card file, as update_model_card.py does
+        (relisted,) = client.get("/api/models").json()
+        assert relisted["held_out_test_status"] == "evaluated"
+        assert relisted["held_out_test_access_count"] == 1 and relisted["held_out_roc_auc"]["value"] == 0.84
+        replaced = client.get(_card_url(V0_MODEL_ID), headers={"If-None-Match": etag})
+        assert replaced.status_code == 200 and replaced.headers["ETag"] != etag
+        assert replaced.json()["metrics"]["held_out_test"]["status"] == "evaluated"
+
+
 # --------------------------------------------------------------------------- every card error path (D-20)
 def test_card_missing_404(settings: Settings, wsi_path: Path) -> None:
     with seeded_client(settings, wsi_path, card="missing") as (client, fixture, _effective):
