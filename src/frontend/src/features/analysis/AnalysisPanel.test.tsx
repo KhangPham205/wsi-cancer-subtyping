@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AnalysisPanel, PHASE7_UI_STRINGS, PHASE9_UI_STRINGS } from "./AnalysisPanel";
-import { I18nProvider, LANG_STORAGE_KEY } from "../../i18n";
+import { en, I18nProvider, LANG_STORAGE_KEY } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { modelConfidence } from "../../services/api";
 import type { AnalysisStatusResponse, InferenceResult, JobInfo, ModelInfo } from "../../services/api";
@@ -777,5 +777,81 @@ describe("AnalysisPanel held-out line (Phase 16)", () => {
     );
     expect(caption).not.toHaveClass("analysis-held-out-caption--caution");
     expect(line.nextElementSibling).toBe(caption);
+  });
+  it("shows a recomputed count and the multiple-access caption", async () => {
+    mockFetch(() => predictionStatus(makeResult(), heldOutModel({ held_out_test_access_count: 1, held_out_rerun_count: 1 })));
+    const first = renderPanel();
+    const once = await screen.findByTestId("analysis-held-out-status");
+    expect(once).toHaveTextContent("test accessed 1 time(s) · recomputed 1 time(s)");
+    // One access: the caption is the plain two-estimate caption on no tint (S2).
+    expect(screen.getByTestId("analysis-held-out-caption")).not.toHaveClass("analysis-held-out-caption--caution");
+    expect(screen.getByTestId("analysis-held-out-caption").textContent).not.toContain(en["modelcard.held_out.access_multiple"]);
+    first.unmount();
+
+    mockFetch(() => predictionStatus(makeResult(), heldOutModel({ held_out_test_access_count: 2, held_out_rerun_count: 0 })));
+    renderPanel();
+    const twice = await screen.findByTestId("analysis-held-out-status");
+    // The real count is rendered, with no recomputed suffix at 0 reruns (S3).
+    expect(twice).toHaveTextContent("test accessed 2 time(s)");
+    expect(twice.textContent).not.toContain("recomputed");
+    const caption = screen.getByTestId("analysis-held-out-caption");
+    expect(caption).toHaveClass("analysis-held-out-caption--caution");
+    expect(caption.textContent).toContain(en["analysis.held_out.caption"]);
+    expect(caption.textContent).toContain(en["modelcard.held_out.access_multiple"]);
+  });
+
+  it("never shows numbers for a synthetic card", async () => {
+    mockFetch(() => predictionStatus(makeResult(), heldOutModel({ honesty_level: "SYNTHETIC-TESTED" })));
+    const { container } = renderPanel();
+    const span = await screen.findByTestId("analysis-held-out-status");
+    expect(span).toHaveTextContent(en["modelcard.held_out.synthetic"]);
+    expect(span.textContent).toBe(en["modelcard.held_out.synthetic"]);
+    // No digit of the held-out fixture and no caption anywhere in the panel line.
+    for (const fragment of ["0.857", "0.712", "0.951", "30 patients", "Held-out ROC-AUC"]) {
+      expect(container.textContent).not.toContain(fragment);
+    }
+    expect(screen.queryByTestId("analysis-held-out-caption")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<ModelInfo>]>([
+    ["a CI that is null", { held_out_roc_auc: { value: 0.857, ci95: null, n_patients: 30, n_institutions: 5, label: HELD_OUT_LABEL } }],
+    ["a value that is null", { held_out_roc_auc: { value: null, ci95: [0.712, 0.951], n_patients: 30, n_institutions: 5, label: HELD_OUT_LABEL } }],
+    ["no held_out_roc_auc field", { held_out_roc_auc: undefined }],
+    ["a null held_out_roc_auc", { held_out_roc_auc: null }],
+    ["an access count of 0", { held_out_test_access_count: 0 }],
+    ["an absent access count", { held_out_test_access_count: undefined }],
+    ["a non-integer access count", { held_out_test_access_count: 1.5 }],
+    ["zero patients", { held_out_roc_auc: { value: 0.857, ci95: [0.712, 0.951], n_patients: 0, n_institutions: 5, label: HELD_OUT_LABEL } }],
+    ["a label that is not the held-out label", { held_out_roc_auc: { value: 0.857, ci95: [0.712, 0.951], n_patients: 30, n_institutions: 5, label: "cv estimate" } }],
+    ["a card that is not TRAINED-ON-REAL", { honesty_level: "UNVERIFIED-ENGINEERING" }],
+  ])("keeps the unchanged evaluated string when the guard fails or the CI is missing (%s)", async (_name, overrides) => {
+    mockFetch(() => predictionStatus(makeResult(), heldOutModel(overrides)));
+    const { container } = renderPanel();
+    const span = await screen.findByTestId("analysis-held-out-status");
+    // Byte-identical to the Phase 7 string, inline after the " · " separator, no number and no caption.
+    expect(span.textContent).toBe(PHASE7_UI_STRINGS.heldOutEvaluated);
+    expect(span).not.toHaveClass("analysis-held-out");
+    expect(screen.getByTestId("analysis-model-card-line").textContent).toContain(` · ${PHASE7_UI_STRINGS.heldOutEvaluated}`);
+    expect(screen.queryByTestId("analysis-held-out-caption")).not.toBeInTheDocument();
+    for (const fragment of ["0.857", "0.712", "0.951", "Held-out ROC-AUC"]) {
+      expect(container.textContent).not.toContain(fragment);
+    }
+  });
+
+  it("renders a decimal comma and the UNVERIFIED marker in VI", async () => {
+    mockFetch(() => predictionStatus(makeResult(), heldOutModel()));
+    renderPanel("vi");
+    const span = await screen.findByTestId("analysis-held-out-status");
+    expect(span.textContent).toContain("0,857");
+    expect(span.textContent).toContain("0,712–0,951");
+    expect(span.textContent).not.toMatch(/\d\.\d/);
+    // The marker closes the evaluated line (S12); the EN line carries none (tracer test above).
+    const marker = within(span).getByTestId("unverified-marker");
+    expect(span.lastElementChild).toBe(marker);
+    // One sentence never mixes decimal separators: the CV clause of the same paragraph uses the comma too.
+    const line = screen.getByTestId("analysis-model-card-line");
+    expect(line.textContent).toContain("0,900");
+    expect(line.textContent).toContain("0,850–0,950");
+    expect(line.textContent).not.toMatch(/\d\.\d/);
   });
 });
