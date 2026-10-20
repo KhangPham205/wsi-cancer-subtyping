@@ -5,10 +5,13 @@ One command runs the single unlock of the held-out test as separate stages (D-09
     preflight -> seed-refits -> freeze -> run (unlock) -> attention
 
 This module currently holds the CLI contract, the committed-plan loader, the held-out input loader, the whole
-``preflight`` stage (16-11 and 16-13) and the two stages that complete the access set before the unlock (16-15):
+``preflight`` stage (16-11 and 16-13), the two stages that complete the access set before the unlock (16-15):
 ``seed-refits`` (the two auxiliary V4 refits on the development data only, D-08) and ``freeze`` (the hashed
-``test/test_access_set.json``, D-06; it never touches the lock). Both need ``--run-dir`` of a run with a passing
-preflight. The later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage`` choices of :func:`build_parser`.
+``test/test_access_set.json``, D-06; it never touches the lock), and the ``run`` stage (16-17), the single unlock: every
+member is scored on the identical test slides through the app path under one ``TestLock.acquire`` and every EVV-01
+artifact is published atomically with the access record and the manifest. All three later stages need ``--run-dir`` of a
+run with a passing preflight. The later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage`` choices of
+:func:`build_parser`.
 
 Run::
 
@@ -61,14 +64,18 @@ import hashlib
 import json
 import math
 import os
+import re
+import shutil
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import cv_common
+import h5py
 import numpy as np
 import run_ablation
 import torch
@@ -84,7 +91,10 @@ from cv_common import (
 )
 from wsi_ai import privacy
 from wsi_ai.datasets.cohort_batch import is_real_cohort, verify_cohort_features
+from wsi_ai.evaluation import bias, heldout, wording
 from wsi_ai.evaluation.attention_checks import CASCADE_STAGES
+from wsi_ai.evaluation.calibration import apply_temperature
+from wsi_ai.evaluation.cv_analysis import SCAN_IDENTIFIER_KINDS, scan_run_dir
 from wsi_ai.evaluation.run_manifest import (
     RunManifestError,
     load_run_manifest,
@@ -92,14 +102,23 @@ from wsi_ai.evaluation.run_manifest import (
     update_run_manifest,
     write_run_manifest,
 )
-from wsi_ai.evaluation.test_lock import TestLock, access_count_line, subject_sha256
+from wsi_ai.evaluation.test_lock import (
+    TestAccessGrant,
+    TestAccessRefused,
+    TestLock,
+    access_count_line,
+    subject_sha256,
+    write_test_access_record,
+)
 from wsi_ai.features.extractor import FeatureExtractionConfig
 from wsi_ai.inference import batch_predict
 from wsi_ai.inference.attention_probes import attention_for_bag, randomize_cascade
 from wsi_ai.inference.batch_predict import (
     BagResolutionError,
+    MemberPrediction,
     predict_member,
     resolve_member_bags,
+    torch_threads,
 )
 from wsi_ai.inference.pipeline import SlideInferenceRequest, run_slide_inference
 from wsi_ai.inference.results import compute_inference_id, list_inference_results
@@ -112,12 +131,14 @@ from wsi_ai.models.checkpoint import (
     load_checkpoint,
     read_contract,
 )
+from wsi_ai.models.model_card import load_model_card
 from wsi_ai.models.model_registry import ModelRegistry
 from wsi_ai.runtime.device import ResolvedDevice, resolve_device
 from wsi_ai.runtime.gpu_lease import GpuBusyError
 from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE, gpu_session
 from wsi_ai.runtime.paths import (
     PathConfigError,
+    PathLeakError,
     RunDirError,
     assert_no_absolute_paths,
     encoder_weights_dir,
@@ -147,9 +168,9 @@ from wsi_ai.tasks.task_config import TaskConfig, TaskConfigError, load_task_conf
 RUN_KIND = "heldout"
 PLAN_KIND = "vision_heldout"
 PLAN_VERSION = 1
-#: D-09 order. 16-15 added ``seed-refits`` and ``freeze``; 16-17 adds ``run`` and 16-21 ``attention``; each extends this
+#: D-09 order. 16-15 added ``seed-refits`` and ``freeze``, 16-17 ``run``; 16-21 adds ``attention``, which extends this
 #: tuple, STAGE_FLAGS and the ``--stage`` choices of :func:`build_parser`.
-STAGES = ("preflight", "seed-refits", "freeze")
+STAGES = ("preflight", "seed-refits", "freeze", "run")
 PREFLIGHT_SCHEMA = "heldout-preflight/1.0"
 PREFLIGHT_FILE = "preflight.json"
 PREFLIGHT_LABEL = "preflight check; no held-out result exists yet"
@@ -170,6 +191,7 @@ SEED_SKIP_MESSAGE = "seed stability not run; fold stability only"
 #: Manifest keys a stage rewrite carries forward from the prior manifest (the stages rewrite ``run_manifest.json`` whole).
 _CARRIED_MANIFEST_KEYS = (
     "plan_git_check", "test_lock", "device", "prior_test_inferences", "seed_refits", "evv02_partial", "freeze",
+    "run", "lock_file_sha256_after", "torch_threads",
 )
 RECIPE_SCHEME = (
     "Phase 10 library scheme (D-23 as amended 2026-10-19): cumulative stages, seed + stage index per stage, "
@@ -196,6 +218,7 @@ STAGE_FLAGS: dict[str, frozenset[str]] = {
     "preflight": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
     "seed-refits": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
     "freeze": frozenset({"run_dir", "allow_synthetic_fixture"}),
+    "run": frozenset({"run_dir", "confirm_unlock", "device", "lease_timeout", "allow_synthetic_fixture"}),
 }
 _FLAG_OPTIONS = {
     "run_dir": "--run-dir", "confirm_unlock": "--confirm-unlock", "new_test_access": "--new-test-access",
@@ -751,12 +774,13 @@ def load_heldout_inputs(
 
 
 # --------------------------------------------------------------------------- the read-only lock check (D-07)
-def check_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
+def check_lock_state(inputs: HeldoutInputs, *, allow_spent: bool = False) -> dict[str, Any]:
     """The lock under ``test_set_sha256``, READ ONLY (D-07): never ``acquire``, never creates the file.
 
     A lock file named after the split-FILE sha is a legacy key (exit 3 ``split_sha_mismatch``, its count is never read); a
-    count other than 0 means the test is already spent (exit 4 ``test_lock_count_nonzero``). Returns
-    ``{task_id, test_set_sha256, lock_file_rel, access_count}``.
+    count other than 0 means the test is already spent (exit 4 ``test_lock_count_nonzero``) unless ``allow_spent`` is set,
+    which only the ``run`` stage does (a restart after the unlock, and the refusal of a different subject, are decided by
+    ``TestLock.acquire`` itself). Returns ``{task_id, test_set_sha256, lock_file_rel, access_count}``.
     """
     try:
         lock = TestLock.from_cv_split_dict(inputs.split_mapping)
@@ -776,7 +800,7 @@ def check_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
             EXIT_TEST_REFUSED, "test_lock_count_nonzero",
             "The held-out lock file is unreadable, so the test cannot be shown unspent.", lock_file_rel=rel,
         ) from None
-    if count != 0:
+    if count != 0 and not allow_spent:
         raise _fail(
             EXIT_TEST_REFUSED, "test_lock_count_nonzero",
             f"The held-out test set has been accessed {count} time(s); the first unlock needs 0.",
@@ -1249,7 +1273,9 @@ def sanitisation_dry_run(inputs: HeldoutInputs, members: list[Member]) -> dict[s
 
 # --------------------------------------------------------------------------- device, parity gate and recipe dry check
 @contextlib.contextmanager
-def _inference_device(device: str, *, run_id: str, lease_timeout: float | None) -> Any:
+def _inference_device(
+    device: str, *, run_id: str, lease_timeout: float | None, purpose: str = "heldout_preflight"
+) -> Any:
     """``"cpu"`` (no lease, R-26) or a ``ResolvedDevice`` obtained UNDER ``gpu_session`` (lease, Ollama unload, headroom).
 
     A lease or headroom failure is exit 5 ``gpu_busy``; there is never a CPU fallback. ``batch_predict`` and the pipeline
@@ -1261,7 +1287,7 @@ def _inference_device(device: str, *, run_id: str, lease_timeout: float | None) 
     wait = DEFAULT_LEASE_TIMEOUT_S if lease_timeout is None else float(lease_timeout)
     try:
         with gpu_session(
-            device=device, mode="on", holder_kind="cli", holder_id=run_id, purpose="heldout_preflight", wait_s=wait
+            device=device, mode="on", holder_kind="cli", holder_id=run_id, purpose=purpose, wait_s=wait
         ):
             yield resolve_device(device)
     except GpuBusyError as exc:
@@ -1529,12 +1555,14 @@ def _write_preflight(
 def _write_stage_manifest(
     run_dir: Path, inputs: HeldoutInputs, *, stage: str, status: str, test_access: dict[str, Any] | None = None,
     deviations: list[dict[str, Any]] | None = None, extra: dict[str, Any] | None = None,
+    models: list[dict[str, Any]] | None = None, gpu_lease: dict[str, Any] | None = None,
 ) -> Path:
     """The stage-ledger rewrite of ``run_manifest.json`` (RESEARCH C6, D-29), called at the END of every stage.
 
     Core keys cannot change after ``write_run_manifest``, so each stage rewrites the manifest with the mutable state
     carried forward from the prior one: ``deviations``, ``test_access`` (and its count) and the per-stage seconds.
     ``extra`` holds the stage's own non-core keys (``test_lock``, ``plan_git_check``, ``stage_seconds`` of this stage ...).
+    ``models`` (the run stage's member weight shas, D-29) and ``gpu_lease`` replace the carried or default value when given.
     """
     prior: dict[str, Any] | None = None
     if (run_dir / "run_manifest.json").exists():
@@ -1573,10 +1601,10 @@ def _write_stage_manifest(
             "sha256": inputs.split_sha256,
             "test_set_sha256": inputs.split.test_set_sha256,
         },
-        models=list((prior or {}).get("models") or []),
+        models=list(models) if models is not None else list((prior or {}).get("models") or []),
         encoders=[],
         seeds={"bootstrap": plan["metrics"]["bootstrap"]["seed"]},
-        gpu_lease={"mode": "not_required"},
+        gpu_lease=gpu_lease if gpu_lease is not None else {"mode": "not_required"},
         test_access=test_access,
         deviations=carried_deviations,
         status=status,
@@ -1778,12 +1806,15 @@ def _check_honesty(stage: _StageRun) -> None:
         )
 
 
-def _open_stage(args: argparse.Namespace, stage: str, session: dict[str, Any]) -> _StageRun:
+def _open_stage(
+    args: argparse.Namespace, stage: str, session: dict[str, Any], *, allow_spent: bool = False
+) -> _StageRun:
     """The prelude of ``seed-refits`` and ``freeze``: a passing preflight in ``--run-dir``, then the checks that are cheap.
 
     ``--run-dir`` is required and must be an existing held-out run made from this plan. The plan git check, the plan/protocol
     agreement, the held-out inputs (split, test set, frozen set) and the read-only lock state are re-run; the lock count
-    must still be 0 (exit 4 otherwise) and nothing here acquires or creates the lock.
+    must still be 0 (exit 4 otherwise; the ``run`` stage passes ``allow_spent`` because a restart after the unlock meets
+    count 1) and nothing here acquires or creates the lock.
     """
     plan_path = cv_common.resolve_arg_path(args.config)
     plan_bytes = plan_path.read_bytes() if plan_path.is_file() else b""
@@ -1800,7 +1831,7 @@ def _open_stage(args: argparse.Namespace, stage: str, session: dict[str, Any]) -
     git_check = _git_check(plan_path)
     check_plan_protocol(plan, plan_path)
     inputs = load_heldout_inputs(plan, plan_path, allow_synthetic_fixture=args.allow_synthetic_fixture)
-    lock = check_lock_state(inputs)
+    lock = check_lock_state(inputs, allow_spent=allow_spent)
     session["count"] = lock["access_count"]
     manifest = load_run_manifest(run_dir)
     return _StageRun(plan, plan_path, plan_sha, run_dir, inputs, lock, git_check, preflight_doc, manifest)
@@ -2286,6 +2317,530 @@ def _freeze(stage: _StageRun, started: float) -> int:
     return EXIT_OK
 
 
+# --------------------------------------------------------------------------- run: the single unlock (D-02, D-07, D-12, D-14, D-28, D-29)
+TEST_DIR = "test"
+RUN_TMP_DIR = ".run_tmp"
+METRICS_FILE = "metrics.json"
+PREDICTIONS_FILE = "predictions.jsonl"
+ATTENTION_FILE = "attention.h5"
+ARTIFACT_SCHEMAS = {
+    "metrics.json": "heldout-metrics/1.0",
+    "calibration.json": "heldout-calibration/1.0",
+    "strata.json": "heldout-strata/1.0",
+    "comparisons.json": "heldout-comparisons/1.0",
+    "cv_vs_test.json": "heldout-cv-vs-test/1.0",
+    "aux_metrics.json": "heldout-aux-metrics/1.0",
+}
+_MEMBER_KEY = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def member_key(member_id: str) -> str:
+    """The HDF5 group name of a member (D-14): ``:`` becomes ``__`` and only ``[A-Za-z0-9_.-]`` may remain (T-16-56)."""
+    key = member_id.replace(":", "__")
+    if not _MEMBER_KEY.fullmatch(key) or not key.strip("."):
+        raise _mismatch("A member id holds characters that are not allowed in an attention.h5 group name.")
+    return key
+
+
+def run_label(honesty_level: str, n_patients: int, n_institutions: int, test_access_count: int) -> str:
+    """The ``label`` of every run file (D-01): the held-out label from the counts for TRAINED-ON-REAL, else the SYNTHETIC banner.
+
+    A synthetic run never carries the held-out wording (it is not an estimate of anything).
+    """
+    if honesty_level == "TRAINED-ON-REAL":
+        return wording.held_out_label(n_patients, n_institutions, test_access_count)
+    return wording.SYNTHETIC_FIXTURE_BANNER
+
+
+def _read_access_set(stage: _StageRun) -> dict[str, Any]:
+    """``test/test_access_set.json`` of the run, read from disk and never rebuilt (RESEARCH Pattern 4; T-16-52).
+
+    A missing file is exit 2 ``frozen_set_missing`` (run ``--stage freeze`` first); a file that is not a
+    ``heldout-access-set/1.0`` document, or whose subject differs from the ``subject_sha256`` the freeze recorded in the run
+    manifest, is exit 3 ``frozen_set_mismatch``.
+    """
+    path = stage.run_dir / ACCESS_SET_FILE
+    if not path.is_file():
+        raise _fail(
+            EXIT_CONFIG, "frozen_set_missing", "test/test_access_set.json is missing; run --stage freeze before --stage run."
+        )
+    try:
+        document = _read_json_file(path)
+    except (OSError, ValueError):
+        raise _mismatch("test/test_access_set.json cannot be read.") from None
+    if not isinstance(document, dict) or document.get("schema") != ACCESS_SET_SCHEMA:
+        raise _mismatch(f"test/test_access_set.json is not a {ACCESS_SET_SCHEMA} document.")
+    if subject_sha256(access_subject(document)) != stage.manifest.get("subject_sha256"):
+        raise _mismatch("test/test_access_set.json differs from the subject the freeze recorded in the run manifest.")
+    return document
+
+
+def _frozen_members(stage: _StageRun, document: dict[str, Any]) -> list[Member]:
+    """The live members in access-set order; the live subject must equal the frozen one, else exit 3 (T-16-52).
+
+    ``enumerate_members`` re-reads the registry and the run directories; the access set rebuilt from them (only to compare,
+    the subject that is used is always the one on disk) must be identical, so a model registered or a checkpoint changed
+    after the freeze can never become a second access by accident.
+    """
+    members = enumerate_members(stage.inputs, stage.plan, stage.run_dir)
+    live = access_subject(
+        build_access_set(stage.inputs, stage.plan, members, stage.plan_sha256, created_at=document.get("created_at"))
+    )
+    if live != access_subject(document):
+        raise _mismatch("The live members, aliases or recipes differ from the frozen access set; nothing was accessed.")
+    by_id = {m.member_id: m for m in members}
+    return [by_id[entry["member_id"]] for entry in document["members"]]
+
+
+def _load_phase9_stats(inputs: HeldoutInputs) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """``(comparisons.json, {variant: table5 row})`` of the Phase 9 ablation run (read only); exit 2 when unusable."""
+    stats_dir = inputs.ablation_run_dir / "stats"
+    try:
+        comparisons = _read_json_file(stats_dir / "comparisons.json")
+        table5 = _read_json_file(stats_dir / "table5.json")
+        rows = {str(row["variant"]): row for row in table5["rows"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise _config_error("The Phase 9 stats/comparisons.json and stats/table5.json cannot be read.") from None
+    if not isinstance(comparisons, dict):
+        raise _config_error("The Phase 9 stats/comparisons.json is not a mapping.")
+    missing = [v for v in inputs.plan["members"]["frozen_variants"] if v not in rows]
+    if missing:
+        raise _config_error(f"The Phase 9 stats/table5.json has no row for {missing}.")
+    return comparisons, rows
+
+
+@dataclass
+class ScoredMembers:
+    """What :func:`score_members` returns: the prediction rows (member order, then slide id) and the predictors' own outputs."""
+
+    rows: list[dict[str, Any]]
+    predictions: dict[str, list[MemberPrediction]]
+    device: str
+    slide_ids: list[str]
+
+
+def _prediction_row(
+    member: Member, prediction: MemberPrediction, inputs: HeldoutInputs, class_names: Sequence[str]
+) -> dict[str, Any]:
+    """One ``heldout-prediction/1.0`` row (D-14); the temperature is applied, never fitted (D-17)."""
+    sample = inputs.dataset.by_slide_id()[prediction.slide_id]
+    logits = [float(v) for v in prediction.logits]
+    calibrated = None
+    if member.temperature is not None:
+        calibrated = {
+            name: float(p)
+            for name, p in zip(class_names, apply_temperature(np.asarray([logits]), member.temperature)[0], strict=True)
+        }
+    return {
+        "member_id": member.member_id,
+        "variant_id": member.variant_id,
+        "model_id": member.model_id,
+        "weights_sha256_prefix": _short(member.weights_sha256),
+        "slide_id": prediction.slide_id,
+        "patient_key": inputs.dataset.patient_key(sample),
+        "site_id": sample.site_id,
+        "true_index": int(sample.label_index),
+        "true_label": sample.class_label,
+        "logits": logits,
+        "probabilities": {name: float(p) for name, p in zip(class_names, prediction.probabilities, strict=True)},
+        "temperature": member.temperature,
+        "calibrated_probabilities": calibrated,
+        "predicted_label": class_names[int(prediction.predicted_index)],
+        "patch_count": int(prediction.patch_count),
+        "bag_feature_key": prediction.bag_feature_key,
+    }
+
+
+def score_members(
+    members: Sequence[Member], slide_ids: Sequence[str], inputs: HeldoutInputs, device: ResolvedDevice | str
+) -> ScoredMembers:
+    """Score every member on the identical ``slide_ids`` through the app path (:func:`predict_member`; D-11, D-12).
+
+    ``members`` and ``slide_ids`` are explicit so the rehearsal on development slides (16-24) reuses this function. A member
+    whose predictions do not cover exactly ``slide_ids`` is exit 6 ``slide_set_mismatch``; a bag problem is exit 6 with the
+    typed reason. Rows come out in ``members`` order, then ``slide_id`` order. Nothing is fitted or selected here.
+    """
+    ordered_ids = sorted(slide_ids)
+    class_names = list(inputs.task.class_names)
+    chunk = int(inputs.plan["inference"].get("instance_chunk_size", 16384))
+    rows: list[dict[str, Any]] = []
+    predictions: dict[str, list[MemberPrediction]] = {}
+    for member in members:
+        if list(read_contract(member.checkpoint_dir).class_names) != class_names:
+            raise _mismatch(f"{member.member_id}: the checkpoint's classes differ from the task's.")
+        try:
+            predicted = predict_member(
+                member.checkpoint_dir, ordered_ids, processed_dir=processed_dir(), dataset=inputs.dataset,
+                extractions=inputs.extraction_pins, device=device, instance_chunk_size=chunk, return_attention=True,
+                allow_synthetic=inputs.allow_synthetic_fixture,
+            )
+        except BagResolutionError as exc:
+            raise _fail(EXIT_MISSING_FEATURES, exc.reason_code, f"{member.member_id}: {exc.message}") from None
+        if [p.slide_id for p in predicted] != ordered_ids:
+            raise _fail(
+                EXIT_MISSING_FEATURES, "slide_set_mismatch", f"{member.member_id}: not scored on exactly the requested slide set."
+            )
+        predictions[member.member_id] = predicted
+        rows.extend(_prediction_row(member, p, inputs, class_names) for p in predicted)
+    return ScoredMembers(rows=rows, predictions=predictions, device=_device_name(device), slide_ids=ordered_ids)
+
+
+def _member_infos(access: Mapping[str, Any], rows_by_member: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Member metadata for the artifacts: the access set's entries, or (a rehearsal) derived from the rows themselves."""
+    given = access.get("members")
+    if given:
+        return [dict(entry) for entry in given]
+    infos = []
+    for member_id, member_rows in rows_by_member.items():
+        first = member_rows[0]
+        infos.append({
+            "member_id": member_id, "role": member_id.split(":", 1)[0], "variant_id": first["variant_id"],
+            "model_id": first["model_id"], "aliases": [], "deployed": member_id == DEPLOYED_MEMBER_ID,
+            "temperature": first["temperature"],
+        })
+    return infos
+
+
+def compute_artifacts(
+    prediction_rows: Sequence[Mapping[str, Any]], inputs: HeldoutInputs, plan: dict[str, Any], access: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Every JSON artifact of the run from the prediction rows alone, over ONE shared bootstrap index list (D-15..D-21, D-28).
+
+    ``access`` carries ``run_id``, ``test_access_count``, ``rerun_count``, ``subject_sha256``, ``honesty_level`` and
+    optionally ``members`` (the access set's member entries plus ``temperature``). The bootstrap indices are generated once
+    from the first member's rows and handed unchanged to every member and comparison. A temperature is only read from the
+    rows, never fitted; the deployed card's own bands are the only bands used. Returns ``{file name: payload}`` for
+    ``metrics.json`` (with the selective prediction), ``calibration.json``, ``strata.json``, ``comparisons.json``,
+    ``cv_vs_test.json`` and ``aux_metrics.json``; each top level carries ``test_access_count``, ``rerun_count``,
+    ``subject_sha256``, ``honesty_level`` and ``label`` (:func:`run_label`).
+    """
+    rows_by_member: dict[str, list[dict[str, Any]]] = {}
+    for row in prediction_rows:
+        rows_by_member.setdefault(str(row["member_id"]), []).append(dict(row))
+    if not rows_by_member:
+        raise _config_error("There are no prediction rows to aggregate.")
+    reference = next(iter(rows_by_member.values()))
+    for member_id, member_rows in rows_by_member.items():
+        if [r["slide_id"] for r in member_rows] != [r["slide_id"] for r in reference]:
+            raise _fail(EXIT_MISSING_FEATURES, "slide_set_mismatch", f"{member_id}: its rows cover another slide set.")
+    names = list(inputs.task.class_names)
+    metrics_cfg = plan["metrics"]
+    boot = metrics_cfg["bootstrap"]
+    positive = metrics_cfg.get("positive_class_for_auc", names[-1])
+    alpha, ece_bins = metrics_cfg["wilson_alpha"], metrics_cfg["ece_bins"]
+    infos = _member_infos(access, rows_by_member)
+    frozen = [m for m in infos if m["role"] == "frozen"]
+    n_patients = len(reference)
+    n_institutions = len({r["site_id"] for r in reference})
+    count = int(access["test_access_count"])
+    label = run_label(str(access["honesty_level"]), n_patients, n_institutions, count)
+    header = {
+        "run_id": access["run_id"], "test_access_count": count, "rerun_count": int(access["rerun_count"]),
+        "subject_sha256": access["subject_sha256"], "honesty_level": access["honesty_level"], "label": label,
+    }
+
+    def head(name: str) -> dict[str, Any]:
+        return {"schema": ARTIFACT_SCHEMAS[name], **header}
+
+    indices = heldout.shared_bootstrap_indices(reference, B=int(boot["B"]), seed=int(boot["seed"]))
+    comparisons9, table5 = _load_phase9_stats(inputs)
+    metadata = bias.load_acquisition_metadata(inputs.dataset, inputs.qc_csv_path)
+
+    metric_members: dict[str, Any] = {}
+    calibration_members: dict[str, Any] = {}
+    strata_members: dict[str, Any] = {}
+    cv_members: dict[str, Any] = {}
+    for info in frozen:
+        member_id = info["member_id"]
+        member_rows = rows_by_member[member_id]
+        temperature = info.get("temperature")
+        scored = heldout.heldout_metrics(
+            member_rows, names, indices=indices, wilson_alpha=alpha, ece_bins=ece_bins, temperature=temperature,
+            positive_class=positive,
+        )
+        aliases = sorted(info.get("aliases") or [])
+        metric_members[member_id] = {
+            "member_id": member_id, "role": "frozen", "variant_id": info["variant_id"], "model_id": info["model_id"],
+            "aliases": aliases, "registered": bool(aliases), "deployed": bool(info["deployed"]),
+            "weights_sha256_prefix": member_rows[0]["weights_sha256_prefix"], **scored,
+        }
+        calibration_members[member_id] = heldout.calibration_on_test(
+            member_rows, temperature, ece_bins=ece_bins, indices=indices, class_names=names
+        )
+        strata_members[member_id] = heldout.strata_metrics(
+            member_rows, metadata, strata=plan["strata"], class_names=names, positive_class=positive
+        )
+        entry = heldout.cv_vs_test(
+            table5[info["variant_id"]], scored, n_institutions=n_institutions, test_access_count=count,
+            deployed=bool(info["deployed"]),
+        )
+        if header["honesty_level"] != "TRAINED-ON-REAL":
+            entry["test"]["label"] = wording.SYNTHETIC_FIXTURE_BANNER  # a synthetic run is never a held-out estimate
+        cv_members[info["variant_id"]] = entry
+
+    deployed = [m for m in frozen if m["deployed"]]
+    selective: dict[str, Any] | None = None
+    if deployed:
+        card = load_model_card(models_dir() / deployed[0]["model_id"])
+        bands = card.get("confidence_bands") if isinstance(card, dict) else None
+        selective = heldout.selective_prediction(
+            bands, rows_by_member[deployed[0]["member_id"]], class_names=names, wilson_alpha=alpha
+        )
+
+    predictions_by_variant = {m["variant_id"]: rows_by_member[m["member_id"]] for m in frozen}
+    comparisons = heldout.build_comparisons(
+        predictions_by_variant, plan["comparisons"]["pairs"], comparisons9, indices=indices, class_names=names,
+        positive_class=positive,
+    )
+    aux_members: dict[str, Any] = {}
+    for info in infos:
+        if info["role"] == "frozen":
+            continue
+        aux_members[info["member_id"]] = {
+            "member_id": info["member_id"], "role": info["role"], "variant_id": info["variant_id"],
+            "model_id": info["model_id"],
+            **heldout.aux_metrics(rows_by_member[info["member_id"]], names, indices=indices, positive_class=positive),
+        }
+    return {
+        "metrics.json": {
+            **head("metrics.json"), "n_patients": n_patients, "n_institutions": n_institutions, "positive_class": positive,
+            "class_names": names,
+            "bootstrap": {
+                "B": int(boot["B"]), "seed": int(boot["seed"]), "ci": boot["ci"], "n_boot": len(indices),
+                "stratify_by": boot.get("stratify_by"), "cluster_by": boot.get("cluster_by"),
+                "shared_by_every_member": True,
+            },
+            "deployed_member_id": deployed[0]["member_id"] if deployed else None,
+            "members": metric_members, "selective_prediction": selective,
+        },
+        "calibration.json": {**head("calibration.json"), "members": calibration_members},
+        "strata.json": {**head("strata.json"), "strata_fields": list(plan["strata"]), "members": strata_members},
+        "comparisons.json": {**head("comparisons.json"), **comparisons},
+        "cv_vs_test.json": {
+            **head("cv_vs_test.json"), "deployed_member_id": deployed[0]["member_id"] if deployed else None,
+            "shortcut_review_required": any(v["shortcut_review_required"] for v in cv_members.values()),
+            "variants": cv_members,
+        },
+        "aux_metrics.json": {**head("aux_metrics.json"), "members": aux_members},
+    }
+
+
+def _identifier_check(payload: Any, what: str) -> None:
+    """No TCGA barcode and no GDC UUID in an in-memory payload (R-28); exit 3 ``sanitisation_failed``, never echoing text."""
+    findings = [f for f in privacy.scan_public_payload(payload) if f.kind in SCAN_IDENTIFIER_KINDS]
+    if findings:
+        kinds = sorted({str(f.kind) for f in findings})
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(findings)} identifier finding(s) in {what} (kinds: {', '.join(kinds)}).",
+        )
+
+
+def write_attention_h5(path: Path, scored: ScoredMembers, inputs: HeldoutInputs) -> None:
+    """``attention.h5`` (D-14): ``/<member_key>/<slide_id>`` with ``attention`` float32 [N] (row i = manifest row i) and,
+    for ``frozen:V4`` only, ``channel_gate_mean`` [N, B]; attrs ``patch_count``, ``extraction_id``, ``patient_key``."""
+    by_id = inputs.dataset.by_slide_id()
+    keys: dict[str, str] = {}
+    attrs: list[dict[str, Any]] = []
+    for member_id in scored.predictions:
+        key = member_key(member_id)
+        if key in keys.values():
+            raise _mismatch("Two member ids map to the same attention.h5 group name.")
+        keys[member_id] = key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with h5py.File(path, "w") as handle:
+        for member_id, predicted in scored.predictions.items():
+            group = handle.create_group(keys[member_id])
+            for prediction in predicted:
+                if prediction.attention is None:
+                    raise _config_error("A member was scored without its attention.")
+                entry = group.create_group(prediction.slide_id)
+                entry.create_dataset("attention", data=np.asarray(prediction.attention, dtype=np.float32))
+                if member_id == DEPLOYED_MEMBER_ID and prediction.channel_gate_mean is not None:
+                    entry.create_dataset("channel_gate_mean", data=np.asarray(prediction.channel_gate_mean, dtype=np.float32))
+                values = {
+                    "patch_count": int(prediction.patch_count), "extraction_id": prediction.extraction_id or "",
+                    "patient_key": inputs.dataset.patient_key(by_id[prediction.slide_id]),
+                }
+                entry.attrs.update(values)
+                attrs.append(values)
+    _identifier_check(attrs, "the attention.h5 attributes")
+
+
+def _write_jsonl_strict(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    """The prediction rows as JSON lines through ``cv_common.write_jsonl_atomic``, after a strict (no NaN) and path-free check."""
+    for row in rows:
+        json.dumps(row, allow_nan=False)
+    assert_no_absolute_paths(list(rows), where=path.name)
+    cv_common.write_jsonl_atomic(path, [dict(row) for row in rows])
+
+
+def publish_outputs(
+    run_dir: Path, artifacts: Mapping[str, Any], *, target_rel: str = TEST_DIR
+) -> list[str]:
+    """Write ``artifacts`` under ``<target_rel>/.run_tmp`` and move them into ``<target_rel>`` with ``metrics.json`` LAST.
+
+    A value is a JSON payload (``*.json``), a list of rows (``*.jsonl``) or a callable taking the destination path
+    (``*.h5``). All files are written and scanned (barcode / UUID profile, absolute paths) in the staging directory first, so
+    a finding publishes nothing; "outputs exist" is ``metrics.json`` being present, so a crash before the last move leaves a
+    state the same stage restarts from (RESEARCH Pattern 3; T-16-54). Returns the published file names in order.
+    """
+    target = Path(run_dir) / target_rel
+    staging = target / RUN_TMP_DIR
+    order = [name for name in artifacts if name != METRICS_FILE] + ([METRICS_FILE] if METRICS_FILE in artifacts else [])
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        for name in order:
+            payload = artifacts[name]
+            path = staging / name
+            try:
+                if name.endswith(".jsonl"):
+                    _write_jsonl_strict(path, payload)
+                elif name.endswith(".h5"):
+                    payload(path)
+                else:
+                    _write_json_atomic(path, payload)
+            except PathLeakError:
+                raise _fail(EXIT_INTEGRITY, "sanitisation_failed", f"{name} holds an absolute path.") from None
+        report = scan_run_dir(staging, check_test_ids=False)
+        if report["identifier_hits"]:
+            kinds = sorted({h["kind"] for h in report["identifier_hits"]})
+            raise _fail(
+                EXIT_INTEGRITY, "sanitisation_failed",
+                f"{len(report['identifier_hits'])} identifier finding(s) in the run outputs (kinds: {', '.join(kinds)}); "
+                "nothing was published.",
+            )
+        for name in order:
+            os.replace(staging / name, target / name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return order
+
+
+def _acquire_access(
+    inputs: HeldoutInputs, subject: dict[str, Any], run_id: str, *, confirm: bool, session: dict[str, Any]
+) -> TestAccessGrant:
+    """The one lock access of the unlock under the frozen subject (D-07); a refusal is exit 4 with its ``reason_code``."""
+    lock = TestLock.from_cv_split_dict(inputs.split_mapping)
+    try:
+        return lock.acquire(
+            subject, subject_kind="heldout_access_set", run_id=run_id, honesty_level=inputs.honesty_level,
+            protocol_sha256=inputs.protocol_sha256, new_access=False, reason=None, confirm_first_access=confirm,
+        )
+    except TestAccessRefused as exc:
+        session["count"] = exc.access_count
+        raise _fail(EXIT_TEST_REFUSED, exc.reason_code, str(exc), access_count=exc.access_count) from None
+
+
+def run_run_stage(args: argparse.Namespace, session: dict[str, Any] | None = None) -> int:
+    """``--stage run``: the single unlock (D-02, D-07, D-09, D-12, D-14, D-28, D-29).
+
+    Needs a passing preflight and ``test/test_access_set.json`` in ``--run-dir``. Order: the cheap checks (frozen access set
+    read from disk, outputs absent, live members equal to the frozen ones) -> the device (``--device cuda`` opens
+    ``gpu_session`` first) -> ``TestLock.acquire`` under the frozen subject -> :func:`score_members` ->
+    :func:`compute_artifacts` -> ``test/test_access.json`` -> :func:`publish_outputs` (``metrics.json`` last) -> the
+    run-directory scan -> the manifest rewrite. A crash after the acquire leaves no ``test/metrics.json`` and the same
+    command restarts under the same subject (``is_new`` false, count unchanged).
+    """
+    started = time.monotonic()
+    session = session if session is not None else {}
+    stage = _open_stage(args, "run", session, allow_spent=True)
+    try:
+        return _unlock(args, stage, session, started)
+    except CliError as exc:
+        _record_stage_failure(stage.run_dir, exc, "run")
+        raise
+
+
+def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any], started: float) -> int:
+    inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    _check_honesty(stage)
+    document = _read_access_set(stage)
+    if (run_dir / TEST_DIR / METRICS_FILE).exists():
+        raise _fail(
+            EXIT_CONFIG, "outputs_exist_without_rerun", "test/metrics.json already exists; the unlock outputs are never overwritten."
+        )
+    members = _frozen_members(stage, document)
+    _load_phase9_stats(inputs)
+    subject = access_subject(document)
+    subject_sha = subject_sha256(subject)
+    device = args.device or plan["inference"]["device"]
+
+    with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose="heldout_eval") as resolved:
+        grant = _acquire_access(inputs, subject, run_dir.name, confirm=args.confirm_unlock, session=session)
+        session["count"] = grant.test_access_count
+        unlocked = {
+            "status": "unlocked", "test_access_count": grant.test_access_count, "test_set_sha256": grant.test_set_sha256,
+            "access_index": grant.access_index, "subject_sha256": grant.subject_sha256, "is_new": grant.is_new,
+        }
+        # the ledger follows the lock at once: a crash from here on leaves a manifest that says the access is spent
+        _write_stage_manifest(
+            run_dir, inputs, stage="run", status="running", test_access=unlocked,
+            extra={"lock_file_sha256_after": grant.lock_file_sha256_after},
+        )
+        scored = score_members(members, inputs.test_ids, inputs, resolved)
+    access = {
+        "run_id": run_dir.name, "test_access_count": grant.test_access_count, "rerun_count": 0,
+        "subject_sha256": subject_sha, "honesty_level": inputs.honesty_level,
+        "members": [{**entry, "temperature": m.temperature} for entry, m in zip(document["members"], members, strict=True)],
+    }
+    artifacts: dict[str, Any] = {PREDICTIONS_FILE: scored.rows}
+    artifacts[ATTENTION_FILE] = lambda path: write_attention_h5(path, scored, inputs)
+    artifacts.update(compute_artifacts(scored.rows, inputs, plan, access))
+    write_test_access_record(run_dir, grant)
+    published = publish_outputs(run_dir, artifacts, target_rel=TEST_DIR)
+    report = scan_run_dir(run_dir, check_test_ids=False)
+    if report["identifier_hits"]:
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(report['identifier_hits'])} identifier finding(s) in the run directory after the unlock.",
+        )
+    seconds = round(time.monotonic() - started, 3)
+    outputs = {name: _sha256_bytes((run_dir / TEST_DIR / name).read_bytes()) for name in published}
+    run_record = {
+        "file": TEST_DIR, "outputs": outputs, "is_new": grant.is_new, "access_index": grant.access_index,
+        "n_members": len(members), "n_slides": len(scored.slide_ids), "n_predictions": len(scored.rows),
+        "deployed_member_id": document["deployed_member_id"], "device": scored.device,
+        "scan": {"files_scanned": report["files_scanned"], "clean": report["clean"]},
+    }
+    _write_stage_manifest(
+        run_dir, inputs, stage="run", status="completed", test_access=unlocked,
+        models=[
+            {k: entry[k] for k in ("member_id", "role", "variant_id", "model_id", "weights_sha256", "contract_sha256")}
+            for entry in document["members"]
+        ],
+        gpu_lease={"mode": "not_required"} if scored.device == "cpu" else {"mode": "on", "purpose": "heldout_eval"},
+        extra={
+            "test_lock": {"task_id": grant.task_id, "test_set_sha256": grant.test_set_sha256, "lock_file_rel": grant.lock_file_rel},
+            "lock_file_sha256_after": grant.lock_file_sha256_after, "device": scored.device,
+            "torch_threads": torch_threads(), "run": run_record, "stage_seconds": {"run": seconds},
+        },
+    )
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "stage": "run",
+        "status": "pass",
+        "honesty_level": inputs.honesty_level,
+        "subject_sha256": subject_sha,
+        "is_new": grant.is_new,
+        "test_access_count": grant.test_access_count,
+        "rerun_count": 0,
+        "n_members": len(members),
+        "n_slides": len(scored.slide_ids),
+        "n_predictions": len(scored.rows),
+        "outputs": published,
+        "device": scored.device,
+        "torch_threads": torch_threads(),
+        "resolved_paths": resolved_paths_summary(
+            run_dir=run_dir, plan=stage.plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
+            eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
+        ),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- CLI
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2333,6 +2888,8 @@ def _run(args: argparse.Namespace, session: dict[str, Any]) -> int:
         return run_seed_refits_stage(args, session)
     if args.stage == "freeze":
         return run_freeze_stage(args, session)
+    if args.stage == "run":
+        return run_run_stage(args, session)
     raise _config_error(f"--stage {args.stage} is not available.")  # pragma: no cover - argparse restricts the choices
 
 

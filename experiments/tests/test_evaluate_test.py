@@ -1328,3 +1328,119 @@ def test_seed_refits_need_a_preflight_and_take_only_their_flags(heldout_world, c
     payload = stage_refused(stage_args(plan, "seed-refits", "flags", fixture=False), capsys, 2, "config_invalid")
     assert "SYNTHETIC-TESTED" in payload["message"] or "TRAINED-ON-REAL" in payload["message"]
     assert not (world.root / "flags" / "aux").exists() and lock_files(world) == []
+
+
+# ------------------------------------------------------------------------------------------------ 16-17: run (the unlock)
+D28_FILES = (
+    "test_access_set.json", "test_access.json", "predictions.jsonl", "attention.h5", "metrics.json", "calibration.json",
+    "strata.json", "comparisons.json", "cv_vs_test.json", "aux_metrics.json",
+)
+TOP_LEVEL = ("test_access_count", "rerun_count", "subject_sha256", "honesty_level", "label")
+JSON_ARTIFACTS = ("metrics.json", "calibration.json", "strata.json", "comparisons.json", "cv_vs_test.json", "aux_metrics.json")
+
+
+def frozen_run(world, capsys, run_name: str, *, seeds: bool = False, **overrides) -> Path:
+    """preflight (+ seed-refits when ``seeds``) + freeze in ``run_name``; returns the committed plan."""
+    plan = prepare(world, **({} if seeds else NO_SEEDS), **overrides)
+    passed_preflight(plan, capsys, run_name)
+    if seeds:
+        code, _out, err = run_main(stage_args(plan, "seed-refits", run_name), capsys)
+        assert code == 0, err
+    code, _out, err = run_main(stage_args(plan, "freeze", run_name), capsys)
+    assert code == 0, err
+    return plan
+
+
+def unlock(plan, run_name: str, capsys, *extra, fixture: bool = True):
+    """``--stage run`` in ``run_name``; ``(code, out, err)``."""
+    return run_main(stage_args(plan, "run", run_name, *extra, fixture=fixture), capsys)
+
+
+def test_dir(world, run_name: str) -> Path:
+    return world.root / run_name / "test"
+
+
+def lock_count(world) -> int:
+    return TestLock.from_cv_split_dict(split_doc(world)).access_count()
+
+
+def read_predictions(world, run_name: str) -> list[dict]:
+    path = test_dir(world, run_name) / "predictions.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_unlock_single_access_writes_every_evv01_artifact(heldout_world, capsys):
+    """Tracer: preflight, seed refits, freeze and one run spend exactly one access and leave every D-28 test/ file, the
+    access record and a manifest that mirrors the lock (D-02, D-07, D-14, D-28, D-29)."""
+    import h5py
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "unl", seeds=True)
+    assert lock_count(world) == 0 and lock_files(world) == []
+    code, out, err = unlock(plan, "unl", capsys)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    assert lines[-1] == access_count_line(1)
+    summary = json.loads("\n".join(lines[:-1]))
+    assert summary["stage"] == "run" and summary["status"] == "pass" and summary["is_new"] is True
+    assert summary["test_access_count"] == 1 and summary["rerun_count"] == 0
+
+    assert lock_count(world) == 1
+    tests = test_dir(world, "unl")
+    assert sorted(p.name for p in tests.iterdir()) == sorted(D28_FILES)  # nothing left in .run_tmp
+    document = access_set_of(world, "unl")
+    members = [m["member_id"] for m in document["members"]]
+    n_seed = sum(m["role"] == "seed" for m in document["members"])
+    assert n_seed == 2 and len(members) == 6 + 2 * world.n_repeats * world.n_folds + 2
+
+    # predictions: members x test slides, in access-set member order then slide id
+    rows = read_predictions(world, "unl")
+    assert len(rows) == len(members) * len(world.test_ids) == summary["n_predictions"]
+    assert [(r["member_id"], r["slide_id"]) for r in rows] == [(m, s) for m in members for s in sorted(world.test_ids)]
+    assert set(rows[0]) == set(evaluate_test.heldout.REQUIRED_ROW_KEYS)
+    assert all(re.fullmatch(r"pat_[0-9a-f]{16}", r["patient_key"]) for r in rows)
+
+    subject = canonical_sha({k: v for k, v in document.items() if k != "created_at"})
+    for name in JSON_ARTIFACTS:
+        payload = hw.read_json(tests / name)
+        assert all(key in payload for key in TOP_LEVEL), name
+        assert payload["test_access_count"] == 1 and payload["rerun_count"] == 0 and payload["subject_sha256"] == subject, name
+        assert payload["honesty_level"] == "SYNTHETIC-TESTED" and payload["label"].startswith("SYNTHETIC FIXTURE"), name
+    metrics = hw.read_json(tests / "metrics.json")
+    assert sorted(metrics["members"]) == [f"frozen:V{k}" for k in range(6)]
+    assert metrics["deployed_member_id"] == "frozen:V4" and metrics["members"]["frozen:V4"]["deployed"] is True
+    assert all(entry["registered"] and len(entry["aliases"]) == 1 for entry in metrics["members"].values())
+    assert metrics["members"]["frozen:V0"]["deployed"] is False and "selective_prediction" in metrics
+    assert sorted(hw.read_json(tests / "aux_metrics.json")["members"]) == sorted(m for m in members if not m.startswith("frozen:"))
+    assert sorted(hw.read_json(tests / "cv_vs_test.json")["variants"]) == [f"V{k}" for k in range(6)]
+    assert [p["id"] for p in hw.read_json(tests / "comparisons.json")["pairs"]] == ["T-H1", "T-H2", "T-H3", "T-D1", "T-D2"]
+    assert set(hw.read_json(tests / "strata.json")["members"]) == set(metrics["members"])
+    assert set(hw.read_json(tests / "calibration.json")["members"]) == set(metrics["members"])
+
+    # the access record carries the lock key (task id and test-set sha) and no absolute path
+    record = hw.read_json(tests / "test_access.json")
+    assert record["task_id"] == world.task_id and record["test_set_sha256"] == split_doc(world)["test"]["slide_ids_sha256"]
+    assert record["test_access_count"] == 1 and record["is_new"] is True and record["subject_sha256"] == subject
+    assert str(world.root) not in (tests / "test_access.json").read_text(encoding="utf-8")
+
+    # attention.h5: /<member_key>/<slide_id> with attention float32 [N]; channel_gate_mean for frozen:V4 only
+    with h5py.File(tests / "attention.h5", "r") as handle:
+        assert sorted(handle) == sorted(m.replace(":", "__") for m in members)
+        slide = min(world.test_ids)
+        v4 = handle["frozen__V4"][slide]
+        assert v4["attention"].dtype.name == "float32" and v4["attention"].ndim == 1
+        assert v4["channel_gate_mean"].shape[0] == v4["attention"].shape[0] and v4["channel_gate_mean"].ndim == 2
+        assert "channel_gate_mean" not in handle["frozen__V0"][slide] and "channel_gate_mean" not in handle["fold__V4__r0f0"][slide]
+        assert int(v4.attrs["patch_count"]) == v4["attention"].shape[0] and re.fullmatch(r"pat_[0-9a-f]{16}", v4.attrs["patient_key"])
+        assert v4.attrs["extraction_id"] == world_pins(world)[slide]
+
+    manifest = hw.read_json(world.root / "unl" / "run_manifest.json")
+    grant_sha = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    assert manifest["test_access_count"] == 1 and manifest["test_access"]["status"] == "unlocked" and manifest["status"] == "completed"
+    assert manifest["lock_file_sha256_after"] == record["lock_file_sha256_after"] == grant_sha
+    assert manifest["test_lock"]["task_id"] == world.task_id and manifest["subject_sha256"] == subject
+    assert manifest["stages_run"] == ["freeze", "preflight", "run", "seed-refits"] and "run" in manifest["stage_seconds"]
+    assert manifest["torch_threads"] >= 1 and manifest["device"] == "cpu" and "prior_test_inferences" in manifest
+    assert manifest["freeze"]["subject_sha256"] == subject and manifest["run"]["n_predictions"] == len(rows)
+    assert sorted(m["member_id"] for m in manifest["models"]) == sorted(members)
+    assert set(manifest["run"]["outputs"]) == set(D28_FILES) - {"test_access_set.json", "test_access.json"}
