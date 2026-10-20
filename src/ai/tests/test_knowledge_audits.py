@@ -502,3 +502,67 @@ def test_nli_budget_warning_only(synthetic_artifacts: SyntheticArtifacts) -> Non
     assert results.nli_budget_warnings == [target.chunk_id]
     assert f"nli_budget_exceeded:{target.chunk_id}" in results.warnings
     assert failed_audits(results) == []
+
+
+def _coverage_doc(text: str, *, block_type: str = "paragraph"):
+    """A one-block namespace doc shaped like :class:`NormalizedDoc`."""
+    from types import SimpleNamespace
+
+    assert text == text.strip() and text
+    return SimpleNamespace(
+        full_text=text,
+        blocks=[
+            SimpleNamespace(
+                block_type=block_type,
+                char_start=0,
+                char_end=len(text),
+                ordinal=0,
+            )
+        ],
+    )
+
+
+def _coverage_chunk(source_id: str, text: str, start: int, end: int):
+    """A namespace chunk shaped like :class:`ChunkPayload` for the audit."""
+    from types import SimpleNamespace
+
+    assert text[start:end] and start < end
+    return SimpleNamespace(
+        chunk_id=f"chk_{start:08x}{end:08x}",
+        source_id=source_id,
+        char_start=start,
+        char_end=end,
+        text=text[start:end],
+    )
+
+
+def test_coverage_whitespace_gap_passes() -> None:
+    """An orphaned inter-sentence space at a pack boundary is not a gap (11-31)."""
+    from wsi_ai.knowledge.audits import audit_coverage_gaps
+
+    doc = _coverage_doc("Alpha end. Beta start.")
+    text = doc.full_text
+    space = text.index(" ")
+    chunks = [
+        _coverage_chunk("src_a", text, 0, space),
+        _coverage_chunk("src_a", text, space + 1, len(text)),
+    ]
+    report = audit_coverage_gaps(chunks, {"src_a": doc})
+    assert report.gaps == 0
+    assert report.details == []
+
+
+def test_coverage_content_gap_fails() -> None:
+    """An uncovered word is still a gap."""
+    from wsi_ai.knowledge.audits import audit_coverage_gaps
+
+    doc = _coverage_doc("Alpha end. Beta start.")
+    text = doc.full_text
+    beta = text.index("Beta")
+    chunks = [
+        _coverage_chunk("src_a", text, 0, beta - 1),
+        _coverage_chunk("src_a", text, beta + 1, len(text)),
+    ]
+    report = audit_coverage_gaps(chunks, {"src_a": doc})
+    assert report.gaps == 1
+    assert report.details == ["uncovered_block:src_a:0"]
