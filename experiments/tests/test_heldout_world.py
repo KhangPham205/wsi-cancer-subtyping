@@ -11,11 +11,10 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import heldout_world as hw
 import pytest
 import yaml
 from site_cohort_fixtures import ABLATION_VARIANTS
-
-import heldout_world as hw
 from wsi_ai.models.checkpoint import read_contract
 from wsi_ai.models.model_card import load_model_card
 
@@ -192,9 +191,8 @@ def test_real_dirs_guard_detects_a_change(tmp_path, monkeypatch):
         assert before["eval_locks"] is None and before["report"] is None and set(before["model_cards"]) == {"m"}
 
     def touched(change) -> None:
-        with pytest.raises(AssertionError, match="real held-out state"):
-            with hw.guard_real_state(fake):
-                change()
+        with pytest.raises(AssertionError, match="real held-out state"), hw.guard_real_state(fake):
+            change()
 
     touched(lambda: (fake / "data" / "eval_locks").mkdir())  # a lock directory appears
     touched(lambda: (fake / "experiments" / "runs" / "20260101-0000_run").mkdir())  # a run directory appears

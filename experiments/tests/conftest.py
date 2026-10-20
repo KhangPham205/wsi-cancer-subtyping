@@ -45,7 +45,23 @@ def heldout_world_template(tmp_path_factory):
 
 
 @pytest.fixture
-def heldout_world(tmp_path, monkeypatch, heldout_world_template):
+def real_dirs_unchanged():
+    """Fail the test when it changed the REAL held-out state of the source checkout (T-16-17, R-40).
+
+    Snapshots, before the test, the listing of ``data/eval_locks/`` (absence included), the top-level entries and mtimes
+    of ``experiments/runs/``, the sha256 of ``docs/vision-heldout-report.md`` (absence included) and of every
+    ``data/models/checkpoints/*/model_card.json``, and compares them after it. The checkout is located from
+    ``heldout_world.__file__``, never from ``repo_root()`` (tests override ``WSI_REPO_ROOT``). ``heldout_world`` depends
+    on it, so every test that runs in the synthetic world is guarded.
+    """
+    import heldout_world as hw
+
+    with hw.guard_real_state(hw.real_checkout_root()):
+        yield
+
+
+@pytest.fixture
+def heldout_world(tmp_path, monkeypatch, heldout_world_template, real_dirs_unchanged):
     """A private copy of the held-out world under ``tmp_path`` with every ``WSI_*`` directory pointed at it (R-40).
 
     Every path of the returned namespace is inside ``tmp_path``. ``world.monkeypatch`` is the test's monkeypatch
