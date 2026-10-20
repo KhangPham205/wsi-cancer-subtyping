@@ -530,7 +530,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-09: load_attention/load_inference_attention wrap Phase 9 load_attention_arrays (single attention.h5 reader); no 09-06 amendment needed — 09-06 landed before 10-09; heatmap.py imports no h5py
 - [Phase 10]: 10-09: write_synthetic_inference is torch-free, byte-deterministic and labelled synthetic_test_fixture/SYNTHETIC-TESTED; model_card_v0_shape.json fixture also anonymises site/scanner levels — D-50, T-10-09-01, T-10-09-03
 - [Phase 10]: 10-10: safety-texts ETag is quoted '"st1-"+sha256(texts_sha256|lang)[:16]', exact If-None-Match 304, Cache-Control private, no-cache; texts loaded once in lifespan (fail closed) into app.state.safety_texts — D-12, D-46: one startup-loaded source of safety text, revalidated on change
-- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-43 note in 13-08)
+- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-46 note in 13-08)
 - [Phase 13]: Reuse gpu_lease.resolve_ollama_host for the loopback rule with a host default that never reads os.environ
 - [Phase 13-grounded-generation-safety-engine]: 13-02: stream open runs inside the reader thread so deadlines and cancel cover connection setup; poll slice 0.05 s
 - [Phase 13-grounded-generation-safety-engine]: 13-02: attribution snapshot is fallback-only; fixture gate runs before the insufficient fallback per the plan order

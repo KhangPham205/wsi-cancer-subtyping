@@ -1945,7 +1945,7 @@ pre-registration).
 
 ---
 
-## ADR-43: In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks
+## ADR-46: In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks
 
 **Status:** Accepted (Phase 13; implements SAFE-01, SAFE-02, SAFE-03)
 
@@ -1985,7 +1985,7 @@ UNVERIFIED.
 cannot close, a VI reviewer changes the thresholds (a ruleset bump with new
 `ins_`/`ans_`), or the Ollama floor is re-measured (see the note above).
 
-## ADR-44: Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0
+## ADR-47: Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0
 
 **Status:** Accepted (Phase 13; implements GEN-02, GEN-03, SAFE-04)
 
@@ -2018,7 +2018,7 @@ rather than best-effort prose.
 **Revisit if:** Phase 17 ablations (EN-pivot, datamarking) change the input
 shape, or the contract needs fields the UI cannot render from `answer/1.0`.
 
-## ADR-45: Append-only audit DB with local-only raw plus replay parity
+## ADR-48: Append-only audit DB with local-only raw plus replay parity
 
 **Status:** Accepted (Phase 13; implements SAFE-05, GEN-04 cache identity)
 

@@ -111,7 +111,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `runtime/memory.py` | no (`/proc` only) | `ProcessTreeMemorySampler`: process-tree RSS/PSS peak, `MemAvailable` minimum, swap delta, optional GPU probe; the only process-tree memory source (Phase 8) |
 | `workers/job_store.py` | no | SQLite job state machine |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
-| `generation/*` | no | Phase 13 (ADR-43..45): torch-free grounded generation — `pipeline` (`run_generation` 10-step flow, `generate_report`/`answer_followup`/`answer_router_terminal`, `Retriever` seam), `provider`/`ollama_provider` (digest-pinned raw-httpx client)/`fake_provider`, `grounding` (`grounded_input/1` whitelist builder), `prompt_builder`/`schema_builder` (prompts-1.0.0, per-request cite enum), `sanitize`/`router` (`router-1.0.0`, torch-free terminal path), `safety/*` (`rules_v1` engine, repair loop, safe fallback), `safety_texts` (texts v1 EN/VI), `answer_contract` (`answer/1.0`)/`render` (locked R-34 orders, invariants), `identity`/`versions`/`cache` (`ins_`/`ans_` over the full component set, exact-match seam), `audit`/`replay` (append-only DB, offline parity); the API process may import the documented subset (import-guard tested) |
+| `generation/*` | no | Phase 13 (ADR-46..48): torch-free grounded generation — `pipeline` (`run_generation` 10-step flow, `generate_report`/`answer_followup`/`answer_router_terminal`, `Retriever` seam), `provider`/`ollama_provider` (digest-pinned raw-httpx client)/`fake_provider`, `grounding` (`grounded_input/1` whitelist builder), `prompt_builder`/`schema_builder` (prompts-1.0.0, per-request cite enum), `sanitize`/`router` (`router-1.0.0`, torch-free terminal path), `safety/*` (`rules_v1` engine, repair loop, safe fallback), `safety_texts` (texts v1 EN/VI), `answer_contract` (`answer/1.0`)/`render` (locked R-34 orders, invariants), `identity`/`versions`/`cache` (`ins_`/`ans_` over the full component set, exact-match seam), `audit`/`replay` (append-only DB, offline parity); the API process may import the documented subset (import-guard tested) |
 
 ### Frontend (`src/frontend/src/`)
 
@@ -191,8 +191,8 @@ Worker: run_slide_inference
 ### Phase 13 grounded generation (I+S; live runs pending 13-09)
 
 `pipeline.run_generation` wires retrieval → grounded input → provider → engine → repair (≤2 insight, ≤1 follow-up) →
-fallback → render; a cached result is reused only on exact identity match (GEN-04, ADR-45). Decisions: ADR-43 (in-house
-engine plus router), ADR-44 (grounded input, cite enum, `answer/1.0`), ADR-45 (audit DB, replay, cache identity).
+fallback → render; a cached result is reused only on exact identity match (GEN-04, ADR-48). Decisions: ADR-46 (in-house
+engine plus router), ADR-47 (grounded input, cite enum, `answer/1.0`), ADR-48 (audit DB, replay, cache identity).
 All Phase 13 work runs on `FakeProvider` plus fixture packs (IMPLEMENTED + SYNTHETIC-TESTED); only the 13-09 CLI smoke
 and `-m ollama` suite touch a live server (REAL-VERIFIED runtime mechanics), and every VI string stays UNVERIFIED.
 
@@ -523,7 +523,7 @@ data/raw/tcga_nsclc/qc/                                   header records, slides
 data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json sidecar (+ .part while downloading)
 data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
-data/assistant/audit.sqlite3                             Phase 13 generation audit DB (git-ignored; `generation_requests`, `generation_attempts`, `filter_verdicts`, append-only triggers); smoke runs use `data/assistant/smoke/audit.sqlite3` (Phase 13, ADR-45)
+data/assistant/audit.sqlite3                             Phase 13 generation audit DB (git-ignored; `generation_requests`, `generation_attempts`, `filter_verdicts`, append-only triggers); smoke runs use `data/assistant/smoke/audit.sqlite3` (Phase 13, ADR-48)
 ```
 
 Phase 9 inference artifacts (ADR-40). Both files are written atomically into one temporary directory that is renamed into

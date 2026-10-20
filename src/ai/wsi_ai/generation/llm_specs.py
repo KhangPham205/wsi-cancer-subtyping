@@ -30,7 +30,7 @@ class LLMSpec:
 #: SPK-01 measured server in ``experiments/benchmarks/llm_runtime.json``
 #: reports 0.32.4 (Pitfall P-1): the check is never silently lowered.  The
 #: reconciled floor plus the measured version are recorded in 13-01-SUMMARY.md
-#: for the ADR-43 note in 13-08.
+#: for the ADR-46 note in 13-08.
 LLM_SPECS: dict[str, LLMSpec] = {
     "qwen2.5:7b-instruct-q4_K_M": LLMSpec(
         tag="qwen2.5:7b-instruct-q4_K_M",

@@ -42,7 +42,7 @@ key-files:
     - src/ai/tests/conftest.py
 
 key-decisions:
-  - "Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-43 note in 13-08)"
+  - "Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-46 note in 13-08)"
   - "Reuse gpu_lease.resolve_ollama_host for the loopback rule, so https loopback stays allowed and the host default never reads os.environ"
   - "Ship exit_code_for/error_payload companions mirroring knowledge/errors.py so CLI scripts match on error_code strings, never numbers"
 
@@ -109,11 +109,11 @@ status: complete
 - Settings build identically from env and job-spec mappings, round-trip exactly, reject unknown keys and non-loopback hosts, resolve paths via `data_root` (never CWD), and keep the three gates separate
 - Plan verification: `pytest -q tests/test_generation_import_guard.py tests/test_generation_config.py` → 23 passed; Task 2 pin command prints the 845dbda0 digest
 
-## Version floor reconciliation (for the ADR-43 note in 13-08)
+## Version floor reconciliation (for the ADR-46 note in 13-08)
 
 - **Chosen floor:** `min_ollama_version = "0.5.0"` (the code-reviewed D-06 pin, kept as written)
 - **Measured server:** `0.32.4` from `experiments/benchmarks/llm_runtime.json` `software.ollama_version` (SPK-01, Pitfall P-1)
-- **Consequence:** a live `-m ollama` run against that server reports `unsupported_version` (`llm_unavailable`, exit 3) until ADR-43 revisits the floor. The check was never silently lowered.
+- **Consequence:** a live `-m ollama` run against that server reports `unsupported_version` (`llm_unavailable`, exit 3) until ADR-46 revisits the floor. The check was never silently lowered.
 
 ## Task Commits
 
@@ -139,7 +139,7 @@ Each task was committed atomically:
 
 ## Decisions Made
 
-- Kept the 0.5.0 Ollama floor against the measured 0.32.4 server; recorded here for ADR-43 instead of lowering the check
+- Kept the 0.5.0 Ollama floor against the measured 0.32.4 server; recorded here for ADR-46 instead of lowering the check
 - Reused `gpu_lease.resolve_ollama_host` so the loopback rule (http/https, 127.0.0.1/localhost/::1) matches the Phase 11 precedent; fixed the host default to never read `os.environ` (the 11-01 trap: conftest sets `WSI_OLLAMA_HOST` to the :9 discard port)
 - Added `exit_code_for`/`error_payload` companions mirroring `knowledge/errors.py`; added `__test__ = False` on the error base so the `Test*` subclass names are never collected as tests
 - `fake_scenario` validates as a non-empty string only: the `FAKE_SCENARIOS` key check lands with 13-02's `fake_provider`
@@ -189,7 +189,7 @@ None - no external service configuration required.
 
 - Ready for 13-02: `errors`, `config`, `llm_specs` are importable torch-free; `GenerationSettings.to_mapping` feeds Phase 14 job specs; `audit_db` path is fixed at `<assistant_dir>/audit.sqlite3`
 - Watch item: `fake_scenario` key validation against `FAKE_SCENARIOS` arrives with 13-02's `fake_provider`/`testing/fake_scenarios`
-- Watch item: ADR-43 in 13-08 must resolve the 0.5.0 floor vs 0.32.4 measured server before live `-m ollama` runs can pass `verify_model`
+- Watch item: ADR-46 in 13-08 must resolve the 0.5.0 floor vs 0.32.4 measured server before live `-m ollama` runs can pass `verify_model`
 
 ---
 *Phase: 13-grounded-generation-safety-engine*

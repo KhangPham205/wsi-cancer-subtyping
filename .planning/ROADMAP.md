@@ -745,7 +745,7 @@ Plans:
 
 **Wave 7** *(blocked on Wave 6 completion)*:
 
-- [x] 13-08-PLAN.md — Pipeline tracer + expansion + T-INJ-01..14 suite + version pins + docs + ADR-43/44/45 (GEN-04, SAFE-06)
+- [x] 13-08-PLAN.md — Pipeline tracer + expansion + T-INJ-01..14 suite + version pins + docs + ADR-46/47/48 (GEN-04, SAFE-06)
 
 **Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
 

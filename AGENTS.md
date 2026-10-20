@@ -26,7 +26,7 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
    run_generation plus the 14 T-INJ scenarios and version pins; GEN-02/03/04 and SAFE-01..06 at I,S; live CLI plus
-   -m ollama suite pending human-gated 13-09; ADR-43..45) — re-implements
+   -m ollama suite pending human-gated 13-09; ADR-46..48) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -59,7 +59,7 @@ src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ 
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
-                        sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-43..45)
+                        sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
 src/ai/tests/           4537 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
@@ -111,7 +111,7 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   frozen protocol (V4), never chosen from the results. Every ablation number is a CV model-selection estimate on the
   120-slide development set; wording comes from `wsi_ai.evaluation.wording` (no "better/outperforms/significant" unless
   the confirmatory rule holds); the ConvNeXtV2 non-commercial licence propagates to V1, V3, V4 and V5.
-- **Generation (Phase 13, ADR-43..45):** every `wsi_ai.generation.*` module stays torch-free at import
+- **Generation (Phase 13, ADR-46..48):** every `wsi_ai.generation.*` module stays torch-free at import
   (subprocess-tested, `wsi_ai.retrieval` included); three separate test gates — `WSI_ALLOW_SYNTHETIC_MODELS`
   (model provenance only), `WSI_ALLOW_FAKE_LLM` (doubles; implies fixture evidence), request-only
   `allow_fixture_evidence` (no env/CLI surface, production never sets it); `ins_`/`ans_` hash the full component set

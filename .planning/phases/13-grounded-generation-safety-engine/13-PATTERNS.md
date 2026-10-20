@@ -73,7 +73,7 @@ Every analog path below was checked with `git ls-files -- <path>` (all tracked; 
 | `src/ai/tests/test_generation_*.py` (23 files) | test | — | `src/ai/tests/test_knowledge_import_guard.py:1-50` + `test_knowledge_version_pins.py` + `test_knowledge_live_ollama.py:1-40` + `test_retrieval_golden_packs.py:115-134` | exact |
 | `fixtures/generation/{answer_contract.schema.json,version_pins.json}` + trained/poisoned/insufficient/fixture-source fixtures + `router_cases.yaml` | test fixture | — | `src/ai/tests/fixtures/retrieval/{evidence_pack.schema.json,packs}` + `fixtures/knowledge/version_pins.json` | exact |
 | `experiments/benchmarks/{rules_v1_fp_corpus,generation_live_smoke}.json` | generated artifact | — | `experiments/benchmarks/qdrant_memory.json` (12-PATTERNS row) | role-match |
-| Docs (`ARCHITECTURE/DECISIONS/DEV_GUIDE/TODO`, `AGENTS.md`) + ADR-43..45 | docs | — | `docs/DECISIONS.md` ADR-28/29 rows (RESEARCH Sources) | role-match |
+| Docs (`ARCHITECTURE/DECISIONS/DEV_GUIDE/TODO`, `AGENTS.md`) + ADR-46..48 | docs | — | `docs/DECISIONS.md` ADR-28/29 rows (RESEARCH Sources) | role-match |
 
 ---
 
@@ -154,7 +154,7 @@ def resolve_ollama_host(host: str | None = None) -> str: ...
 
 **Analog:** `src/ai/wsi_ai/features/encoder_specs.py` spec-registry shape (11-PATTERNS: frozen spec dataclass + module dict + getter listing registered keys) + `OllamaEmbedder` digest-equality check (`embedders.py:306-317`: "`sha256:` digest prefix is stripped before comparing").
 
-**Adapt for D-06:** frozen `LLMSpec(tag, digest, model_blob_sha256, size_bytes, licence, min_ollama_version, native_context)` + `LLM_SPECS` dict with the v1 K_M pin (digest `845dbda0…697e`, RESEARCH row 15). Digest compare strips `sha256:` + lowercases (spike `normalise_digest`, `ollamalib.py:61-67`). Pitfall P-1: reconcile `min_ollama_version` floor (0.5.0) with the measured 0.32.4 server at execution; record in ADR-43.
+**Adapt for D-06:** frozen `LLMSpec(tag, digest, model_blob_sha256, size_bytes, licence, min_ollama_version, native_context)` + `LLM_SPECS` dict with the v1 K_M pin (digest `845dbda0…697e`, RESEARCH row 15). Digest compare strips `sha256:` + lowercases (spike `normalise_digest`, `ollamalib.py:61-67`). Pitfall P-1: reconcile `min_ollama_version` floor (0.5.0) with the measured 0.32.4 server at execution; record in ADR-46.
 
 ---
 

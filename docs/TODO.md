@@ -365,10 +365,10 @@ Remaining limitations and hand-offs:
 
 ## Phase 13 — Grounded generation & safety engine, I+S close (milestone v1.0)
 
-Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-43 (in-house EN/VI safety engine plus
+Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-46 (in-house EN/VI safety engine plus
 pre-LLM router; keeps the 0.5.0 Ollama floor against the measured 0.32.4 server — live runs report `unsupported_version`
-until the floor is re-measured), ADR-44 (grounded-only input, code-owned blocks, decoding-enforced cite enum,
-`answer/1.0`), ADR-45 (append-only audit DB with local-only raw plus replay parity, full-component cache identity).
+until the floor is re-measured), ADR-47 (grounded-only input, code-owned blocks, decoding-enforced cite enum,
+`answer/1.0`), ADR-48 (append-only audit DB with local-only raw plus replay parity, full-component cache identity).
 Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 **Nothing here claims clinical quality; every Vietnamese string stays UNVERIFIED (Q-F); no Fake/fixture/synthetic output
 is ever described as performance.**
