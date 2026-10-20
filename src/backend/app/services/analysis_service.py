@@ -10,6 +10,7 @@ a duplicate job detected before anything heavy starts.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -614,6 +615,44 @@ def _newest_deployed_claim(entries: list[Any], cards: dict[str, dict[str, Any]])
     return max(claims)[1] if claims else None
 
 
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _finite_or_none(value: Any) -> float | None:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return float(value) if ok else None
+
+
+def _held_out_public_fields(block: dict[str, Any]) -> dict[str, Any]:
+    """The Phase 16 ``ModelInfo`` fields of a card's top-level ``held_out_test`` block (D-35, UI-SPEC O1).
+
+    Explicit ``.get()`` projection of named fields only (the block is never copied). ``held_out_roc_auc`` exists only
+    for an ``evaluated`` block; a value or interval that is not finite numbers becomes ``None`` (the panel then shows
+    n/a, never a guess). The two counts are read whenever the block carries an integer.
+    """
+    roc: dict[str, Any] | None = None
+    if block.get("status") == "evaluated":
+        metrics = block.get("metrics")
+        entry = metrics.get("roc_auc") if isinstance(metrics, dict) else None
+        entry = entry if isinstance(entry, dict) else {}
+        raw_ci = entry.get("ci95")
+        ci = [_finite_or_none(v) for v in raw_ci] if isinstance(raw_ci, list) and len(raw_ci) == 2 else None
+        label = block.get("label")
+        roc = {
+            "value": _finite_or_none(entry.get("value")),
+            "ci95": ci if ci is not None and None not in ci else None,
+            "n_patients": _int_or_none(block.get("n_patients")),
+            "n_institutions": _int_or_none(block.get("n_institutions")),
+            "label": label if isinstance(label, str) else None,
+        }
+    return {
+        "held_out_roc_auc": roc,
+        "held_out_test_access_count": _int_or_none(block.get("test_access_count")),
+        "held_out_rerun_count": _int_or_none(block.get("rerun_count")),
+    }
+
+
 def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     """ModelInfo card fields from a validated model card (``None`` card -> no fields)."""
     if card is None:
@@ -629,6 +668,7 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
         "variant": section("model").get("variant"),
         "honesty_level": card.get("honesty_level"),
         "held_out_test_status": section("held_out_test").get("status"),
+        **_held_out_public_fields(section("held_out_test")),
         "cv_estimate": {k: cv.get(k) for k in ("metric", "mean", "ci95", "label")} if cv else None,
         "calibration_method": section("calibration").get("method"),
         "scope_statement": scope.get("en") if isinstance(scope, dict) else None,

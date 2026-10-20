@@ -87,6 +87,11 @@ class ModelInfo(BaseModel):
     honesty_level: str | None = None
     held_out_test_status: Literal["not_yet_evaluated", "evaluated"] | None = None
     cv_estimate: dict[str, Any] | None = None  # {metric, mean, ci95, label}
+    # Phase 16 (D-35, UI-SPEC O1 default applied): the evaluated held-out block of a model-card/1.2 card, projected by
+    # name. All three stay null for a card without an evaluated block, so an older client or card keeps working.
+    held_out_roc_auc: dict[str, Any] | None = None  # {value, ci95, n_patients, n_institutions, label}
+    held_out_test_access_count: int | None = None
+    held_out_rerun_count: int | None = None
     calibration_method: str | None = None
     scope_statement: str | None = None
     # Phase 9 (D-23): fusion from the checkpoint summary, the deployed flag and the card's verbatim qualifiers.
