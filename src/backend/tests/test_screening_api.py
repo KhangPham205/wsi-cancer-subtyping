@@ -283,24 +283,33 @@ def test_card_projection_flattens_held_out_metrics(settings: Settings) -> None:
     assert HEX64.search(json.dumps(held_out)) is None
 
 
-def test_card_projection_held_out_entries_never_invent_numbers(settings: Settings) -> None:
-    """A leaf whose value or interval is not a finite number projects to nulls; a leaf that is not a mapping is omitted."""
+def test_card_projection_held_out_entries_never_invent_numbers() -> None:
+    """A leaf whose value or interval is not a finite number projects to nulls; a leaf that is not a mapping is omitted.
+
+    Projection-level: ``load_model_card`` already refuses a card with such leaves, so this pins the projection's own
+    defence (D-35: n/a, never 0) for a card that reaches it through any other path.
+    """
     from tests.test_analysis_api import evaluated_block
 
-    effective = settings.model_copy(update={"allow_synthetic_models": False})
-    write_v0_shape_model_dir(effective.resolved_models_dir)
+    from app.schemas.explainability import HeldOutTestView
+    from app.services.screening_service import _held_out
+
     metrics = evaluated_block("a" * 12)["metrics"]
     metrics["roc_auc"] = {"value": None, "ci95": None, "ci_method": "stratified bootstrap", "reason": "single class"}
     metrics["macro_f1"] = {"value": 0.7, "ci95": [0.5], "ci_method": "stratified bootstrap"}
+    metrics["accuracy"] = {"value": float("nan"), "ci95": [0.1, float("inf")], "wilson95": ["a", "b"]}
     metrics["balanced_accuracy"] = "0.8"
     metrics["brier"] = {"before_t": {"value": 0.2, "ci95": [0.1, 0.3]}, "after_t": None}
-    _evaluate_v0_shape_card(effective, metrics=metrics)
-    with TestClient(create_app(effective)) as client:
-        held_out = client.get(_card_url(V0_MODEL_ID)).json()["metrics"]["held_out_test"]
+    card = {"held_out_test": {"status": "evaluated", "text": "t", "test_access_count": 1, "metrics": metrics},
+            "task": {"class_names": ["LUAD", "LUSC"]}}
+    held_out = HeldOutTestView.model_validate(_held_out(card)).model_dump(mode="json")
     assert held_out["roc_auc"] == {"value": None, "ci95": None, "ci_method": "stratified bootstrap", "reason": "single class"}
-    assert held_out["macro_f1"]["value"] == 0.7 and held_out["macro_f1"]["ci95"] is None
+    assert held_out["macro_f1"] == {"value": 0.7, "ci95": None, "ci_method": "stratified bootstrap"}
+    assert held_out["accuracy"] == {"value": None, "ci95": None}
+    assert held_out["accuracy_wilson"]["value"] is None and held_out["accuracy_wilson"]["ci95"] is None
     assert "balanced_accuracy" not in held_out and "brier_after_t" not in held_out
-    assert held_out["brier_before_t"]["value"] == 0.2
+    assert held_out["brier_before_t"] == {"value": 0.2, "ci95": [0.1, 0.3]}
+    assert json.dumps(held_out, allow_nan=False)
 
 
 def test_held_out_projection_cuts_full_digests_to_prefixes() -> None:
