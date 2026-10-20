@@ -3,6 +3,13 @@
 Status: captured 2026-10-20 (UTC); **reviewed and approved by the user** in plan 10-03 Task 3 (screenshots aligned and
 identifier-free). Committed as the Task 1 evidence of plan 10-03.
 
+Re-capture (plan 10-38, 2026-10-20 UTC; **pending the user's review at Task 2**): six images, `07`, `10`, `11`, `12`, `13`
+and `14`, were captured again on the same V0 development slide after the CR-FE-02 fix (plan 10-35), with the same file names
+and views and the same encoding. The reason is CR-FE-02: the approved 10-03 versions of `07` and `12` showed rank chips of
+outlines that lie off screen, pinned to the edges and corners of the canvas (visible as chips `8`, `4` and `2` in `07` and as
+`3`, `4`, `6`, `8` and `2` in `12`). The other 19 images are unchanged from the approved 10-03 capture (byte-identical to
+commit `a11106e`).
+
 Format: 25 JPEG files (quality 90, 4:4:4 chroma, optimised), about 12 MB in total. They were re-encoded from the original
 PNG captures after approval to keep the repository small; the PNG originals were deleted. The capture of step 6
 (gallery "Show in viewer" on rank 1) was byte-identical to the capture of `07_z3_toggle_on.jpg` and was dropped, so the
@@ -84,6 +91,18 @@ The `*_z1_*`, `*_z2_*` and `*_z3_*` file names are the plan's three zoom levels 
 
 ## Notes for the reviewer
 
+- **Re-captured images (10-38):** before each of the six captures the scratch script read the calls of the last drawn frame of
+  the overlay canvas (`fillRect`, `fillText`, `strokeRect`, `drawImage` since the last `clearRect`) and refused the capture
+  unless every rank-label pill intersected a stroked outline box that itself intersects the canvas, no outline box lay
+  outside the canvas, and the labels did not outnumber those boxes. Result (outline boxes drawn on screen / rank labels
+  drawn): `07` 2 / 2, `10` 2 / 2, `11` 2 / 2, `12` 2 / 2, `13` 2 / 2, `14` 2 / 2; no ghost label in any of them (rank 1 and
+  rank 7 only). The chips of the off-screen outlines that appeared in the 10-03 `07` and `12` are gone. The measured cell
+  size on screen was 207 px (close, `07`, `10`, `11`) and 57.8 px (mid, `12`, `13`, `14`); the HUD zoom readout agreed with the
+  cell size within 3 % in each image (a one-notch zoom in and out of the close view refreshed the readout that lags after
+  "Show in viewer", the logged Phase 1 behaviour). In these six images the right column is scrolled so that the heatmap
+  controls and the first gallery tile are in view, and the overview thumbnails sit above the controls, so it looks slightly
+  different from the 10-03 versions. `07` and `11` show the same close view (default opacity, hover on the rank-1 cell),
+  as in 10-03.
 - **Alignment:** the heatmap cells sit only on tissue patches (none over empty background), follow the tissue edge around
   lumina and tears, and the rank-1 cell in `07`/`11` shows the same tissue as gallery thumbnail #1. The numeric alignment
   (top-8 cells equal the manifest, top-1 pixel equals the top viridis colour, patch image equals `read_patch`) is asserted
