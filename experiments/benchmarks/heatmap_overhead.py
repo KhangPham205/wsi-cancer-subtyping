@@ -5,7 +5,10 @@ Deep Zoom tiles with the app idle, then samples another ``--tiles`` distinct til
 explainability routes: attention summary, heatmap PNG, per-cell values, the overview (heatmap and original) and
 12 patch thumbnails. Overview and patch reads use the explainability reader handle (``SlideManager.lease_reader``,
 its own lock, no tile lock; gap closure 10-33), so the traffic checks that these reads do not slow tile serving
-(D-54). It also records the cold and warm latency and the size of every endpoint.
+(D-54). Every cycle starts by dropping the cached overview renders and thumbnails (10-REVIEW WR-01), so each cycle's
+heatmap overview reads the slide thumbnail through the reader handle again, as well as its 12 new patch thumbnails;
+the summary, PNG and cells bodies and the parsed attention and manifest stay cached, as in a viewer session. It also
+records the cold and warm latency and the size of every endpoint.
 
 Roles (no other key ever appears in the output)::
 
@@ -91,7 +94,10 @@ DEFAULT_TILES = 100
 DEFAULT_MAX_RUNS = 3
 DEFAULT_OUTPUT = "experiments/benchmarks/heatmap_overhead.json"
 
-#: ``overview.jpg`` sizes the traffic thread walks through, largest first (each size is one new thumbnail read).
+#: ``overview.jpg`` sizes the traffic thread walks through, largest first. The route snaps ``max_size`` to the four
+#: buckets 256, 512, 1024 and 2048 (gap closure 10-33), so these 29 values reach 2048 once, 1024 sixteen times, 512
+#: eight times and 256 four times; a size alone no longer makes a read cold. ``TrafficWorker`` drops the cached overview
+#: renders and thumbnails at the start of every cycle for that (10-REVIEW WR-01).
 OVERVIEW_SIZES = tuple(range(2048, 255, -64))
 
 REPO = repo_root()
@@ -442,12 +448,14 @@ def measure_endpoints(client: TestClient, inference_id: str) -> dict[str, Any]:
 
 
 class TrafficWorker(threading.Thread):
-    """Cycles the heatmap routes until stopped; every cycle uses uncached patches and a new overview size.
+    """Cycles the heatmap routes until stopped; every cycle is cold for the overview and the patch thumbnails.
 
-    Each cycle requests the summary, heatmap PNG, cells (gzip), the heatmap and original overview at the next size
-    (largest first) and 12 patch thumbnails not requested before, so overview and patch reads keep going through the
-    explainability reader handle instead of being answered from the render cache; the traffic checks that these reads
-    do not slow tile serving.
+    Each cycle first calls :meth:`purge_overview_caches`, then requests the summary, heatmap PNG, cells (gzip), the
+    heatmap and original overview at the next size (largest first) and 12 patch thumbnails not requested before. The
+    purge makes the overview reads cold every cycle (10-REVIEW WR-01: after the bucket snap a size alone no longer
+    does), so the overview and patch reads keep going through the explainability reader handle instead of being
+    answered from the render cache; the traffic checks that these reads do not slow tile serving. The summary, PNG and
+    cells bodies stay cached after their first request, as they do in a viewer session.
     """
 
     def __init__(self, client: TestClient, inference_id: str, patch_count: int, skip: set[int]) -> None:
@@ -478,6 +486,26 @@ class TrafficWorker(threading.Thread):
         self.requests += 1
         self.started_requests.set()
 
+    def purge_overview_caches(self) -> None:
+        """Make the next overview reads cold: drop the cached overview renders and every cached thumbnail (WR-01).
+
+        Only overview entries leave the rendered cache (keys are ``(inference_id, kind, params, version)``), so the
+        summary, PNG, cells and patch bodies and the parsed attention and manifest stay. ``ByteLRU`` has no removal
+        API, so this reaches into its store under its own lock; ``test_traffic_purge_makes_overview_reads_cold`` fails
+        if that layout changes. Only the traffic thread calls this, between two of its own requests, and the tile
+        route never touches these caches.
+        """
+        caches = self.client.app.state.explainability_service.caches
+        rendered = caches.rendered
+        with rendered._lock:
+            for key in [key for key in rendered._items if key[1] == "overview"]:
+                _, size = rendered._items.pop(key)
+                rendered._total -= size
+        thumbnails = caches.thumbnails
+        with thumbnails._lock:
+            thumbnails._items.clear()
+            thumbnails._total = 0
+
     def _next_patches(self) -> list[int]:
         picked: list[int] = []
         guard = 0
@@ -493,6 +521,7 @@ class TrafficWorker(threading.Thread):
         cycle = 0
         while not self.stop_event.is_set():
             size = OVERVIEW_SIZES[cycle % len(OVERVIEW_SIZES)]
+            self.purge_overview_caches()
             self._get(f"{self.base}/attention/summary?k={GALLERY_TOP}&bottom={GALLERY_BOTTOM}")
             self._get(f"{self.base}/heatmap.png")
             self._get(f"{self.base}/attention/cells", {"Accept-Encoding": "gzip"})

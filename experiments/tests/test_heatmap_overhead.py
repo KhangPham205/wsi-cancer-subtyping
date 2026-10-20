@@ -295,6 +295,70 @@ def test_measure_cmu1_role_wiring_on_a_tiny_synthetic_slide(ho, tmp_path: Path) 
     assert "tiny" not in json.dumps(entry)
 
 
+def test_traffic_purge_makes_overview_reads_cold(ho, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """10-REVIEW WR-01: the bucket snap makes repeated overview sizes cache hits; the purge makes each cycle read again."""
+    import app.services.explainability_service as explainability
+
+    reads: list[int] = []
+    real_read_thumbnail = explainability.read_thumbnail
+
+    def counting_read_thumbnail(osr, max_size):
+        reads.append(int(max_size))
+        return real_read_thumbnail(osr, max_size)
+
+    monkeypatch.setattr(explainability, "read_thumbnail", counting_read_thumbnail)
+    data_dir, manifest_dir = _synthetic_manifest(tmp_path)
+    with ho.open_cmu1(data_dir, manifest_dir, tmp_path / "work") as context:
+        client = context.client
+        service = client.app.state.explainability_service
+        worker = ho.TrafficWorker(client, context.inference_id, context.patch_count, set())
+        base = f"/api/inference/{context.inference_id}"
+        overview = f"{base}/overview.jpg?variant=heatmap&max_size=1024"
+        assert client.get(f"{base}/attention/summary?k=8&bottom=4").status_code == 200
+        assert client.get(overview).status_code == 200
+        assert client.get(overview).status_code == 200
+        assert len(reads) == 1  # the second request is answered from the render cache: why the purge exists
+
+        caches = service.caches
+        attention_before, manifests_before = caches.attention, caches.manifests
+        assert len(caches.thumbnails) == 1 and len(caches.rendered) == 2  # summary and overview
+        worker.purge_overview_caches()
+        assert service.caches is caches
+        assert len(caches.thumbnails) == 0 and caches.thumbnails.total_bytes == 0
+        assert len(caches.rendered) == 1  # the overview left, the summary body stays
+        assert caches.attention is attention_before and caches.manifests is manifests_before
+        assert len(attention_before) == 1 and len(manifests_before) == 1  # parsed objects survive the purge
+
+        assert client.get(overview).status_code == 200
+        assert len(reads) == 2  # cold again: the slide thumbnail is read through the reader handle
+        assert len(caches.rendered) == 2
+
+
+def test_traffic_worker_purges_at_the_start_of_every_cycle(ho) -> None:
+    worker = ho.TrafficWorker(client=None, inference_id="inf", patch_count=100, skip=set())
+    log: list[str] = []
+    requests_per_cycle = 5 + ho.GALLERY_SIZE
+    cycles_wanted = 3
+
+    def purge() -> None:
+        log.append("purge")
+
+    def get(url: str, headers=None) -> None:
+        log.append("get")
+        if log.count("get") == requests_per_cycle * cycles_wanted:
+            worker.stop_event.set()
+
+    worker.purge_overview_caches = purge  # type: ignore[method-assign]
+    worker._get = get  # type: ignore[method-assign]
+    worker.run()
+
+    assert log.count("purge") == cycles_wanted
+    assert log[0] == "purge"
+    for start in range(0, len(log), requests_per_cycle + 1):
+        assert log[start] == "purge"
+        assert log[start + 1 : start + 1 + requests_per_cycle] == ["get"] * requests_per_cycle
+
+
 def test_open_dense_requires_the_minimum_cell_count(ho, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seeder = ho.load_seeder()
     monkeypatch.setattr(seeder, "DENSE_BASE_SIZE", 1024)
