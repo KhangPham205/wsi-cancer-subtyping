@@ -26,8 +26,8 @@ SOURCES = [
     ),
 ]
 
-VECTORS_ID_GOLDEN = "vec_7fbd0d980165f7fb"
-INDEX_ID_GOLDEN = "idx_62c015af4c946d84"
+VECTORS_ID_GOLDEN = "vec_729b0854a7d9c580"
+INDEX_ID_GOLDEN = "idx_b8ba4b9520a31926"
 
 
 def _vectors() -> RagVectorsIdentity:
