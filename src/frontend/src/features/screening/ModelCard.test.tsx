@@ -456,3 +456,218 @@ describe("ModelCard held-out block", () => {
     expect(screen.getAllByTestId("modelcard-metrics-table")).toHaveLength(1);
   });
 });
+
+const LABEL_TWO = "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 2 time(s))";
+
+/** The calibration entries that the collapsed details hold (NLL and both ECE variants, raw and temperature-scaled). */
+function calibrationEntries(): Partial<HeldOutTestView> {
+  return {
+    nll_before_t: entry(0.52, 0.31, 0.78),
+    nll_after_t: entry(0.46, 0.27, 0.7),
+    ece_em5_before_t: entry(0.11, 0.05, 0.2),
+    ece_em5_after_t: entry(0.08, 0.03, 0.17),
+    ece_ew10_before_t: entry(0.13, 0.06, 0.22),
+    ece_ew10_after_t: entry(0.09, 0.04, 0.19),
+  };
+}
+
+describe("ModelCard held-out block honesty states", () => {
+  it("label equals the fixture label byte for byte in EN", () => {
+    renderCard({ card: heldOutCard() });
+    expect(screen.getByTestId("modelcard-held-out-label").textContent).toBe(D01_LABEL);
+  });
+
+  it("renders the real access count and never 'evaluated once' (count 1 and 2)", () => {
+    const { container, unmount } = renderCard({ card: heldOutCard() });
+    expect(screen.getByTestId("modelcard-held-out-access")).toHaveTextContent("test accessed 1 time(s)");
+    expect(screen.getByTestId("modelcard-held-out-access")).not.toHaveClass("heldout-badge--caution");
+    expect(screen.queryByText(en["modelcard.held_out.access_multiple"])).toBeNull();
+    expect(container.textContent).not.toMatch(/evaluated once/i);
+    unmount();
+
+    const two = renderCard({ card: heldOutCard({ test_access_count: 2, label: LABEL_TWO }) });
+    expect(screen.getByTestId("modelcard-held-out-access")).toHaveTextContent("test accessed 2 time(s)");
+    expect(screen.getByTestId("modelcard-held-out-access")).toHaveClass("heldout-badge--caution");
+    expect(screen.getByTestId("modelcard-held-out-label").textContent).toBe(LABEL_TWO);
+    expect(screen.getByTestId("modelcard-held-out-access-multiple")).toHaveTextContent(en["modelcard.held_out.access_multiple"]);
+    expect(two.container.textContent).not.toMatch(/evaluated once/i);
+  });
+
+  it("rerun badge and note render for a rerun count of 1 and are absent at 0", () => {
+    const { unmount } = renderCard({ card: heldOutCard({ rerun_count: 1 }) });
+    expect(screen.getByTestId("modelcard-held-out-rerun")).toHaveTextContent("recomputed 1 time(s)");
+    expect(screen.getByTestId("modelcard-held-out-rerun")).toHaveClass("heldout-badge--caution");
+    expect(screen.getByTestId("modelcard-held-out-rerun-note")).toHaveTextContent(en["modelcard.held_out.rerun_note"]);
+    unmount();
+
+    renderCard({ card: heldOutCard() });
+    expect(screen.queryByTestId("modelcard-held-out-rerun")).toBeNull();
+    expect(screen.queryByTestId("modelcard-held-out-rerun-note")).toBeNull();
+  });
+
+  it("undefined metric keeps its row with n/a and its reason (never 0, never dropped)", () => {
+    const reason = "undefined: one class absent from the test set";
+    renderCard({ card: heldOutCard({ macro_f1: { value: null, ci95: null, ci_method: null, reason } }) });
+
+    const table = screen.getByTestId("modelcard-metrics-table");
+    const row = within(table)
+      .getAllByRole("row")
+      .find((candidate) => within(candidate).queryByRole("rowheader")?.textContent === "Macro-F1");
+    expect(row).toBeDefined();
+    expect(within(row as HTMLElement).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["n/a", "n/a", "n/a"]);
+    const reasonLine = screen.getByTestId("modelcard-held-out-reason");
+    expect(reasonLine).toHaveTextContent(reason);
+    expect(within(reasonLine).getByText(reason)).toHaveAttribute("lang", "en");
+  });
+
+  it("calibration details hold NLL, both ECE variants and the ECE note, collapsed", () => {
+    renderCard({ card: heldOutCard(calibrationEntries()) });
+
+    const details = screen.getByTestId("modelcard-held-out-calibration-details");
+    expect(details.tagName).toBe("DETAILS");
+    expect(details).not.toHaveAttribute("open");
+    expect(within(details).getByText(en["modelcard.held_out.calibration_details"])).toBeInTheDocument();
+    expect(details).toHaveTextContent("With 30 test patients, ECE is noisy and biased upward.");
+    const names = within(details)
+      .getAllByRole("rowheader")
+      .map((cell) => cell.textContent);
+    expect(names).toEqual([
+      "NLL (negative log-likelihood), raw softmax",
+      "NLL (negative log-likelihood), temperature-scaled",
+      "ECE, 5 equal-mass bins, raw softmax",
+      "ECE, 5 equal-mass bins, temperature-scaled",
+      "ECE, 10 equal-width bins, raw softmax",
+      "ECE, 10 equal-width bins, temperature-scaled",
+    ]);
+    expect(details).toHaveTextContent("0.520");
+    expect(details).toHaveTextContent("0.310–0.780");
+    // Brier stays in the main table, the NLL and ECE rows do not.
+    expect(within(screen.getByTestId("modelcard-metrics-table")).queryByText(/ECE/)).toBeNull();
+  });
+
+  it("the CI-methods caption lists the card's methods verbatim and the card notes render with lang=en", () => {
+    renderCard({
+      card: heldOutCard({ calibration_note: "T fitted on pooled CV out-of-fold logits.", comparison_note: "Descriptive comparison only." }),
+    });
+    const caption = screen.getByTestId("modelcard-held-out-ci-methods");
+    expect(caption).toHaveTextContent(`CI methods: ${BOOTSTRAP}; Wilson score interval`);
+    expect(within(caption).getByText(`${BOOTSTRAP}; Wilson score interval`)).toHaveAttribute("lang", "en");
+    const calibration = screen.getByTestId("modelcard-held-out-calibration-note");
+    expect(calibration).toHaveTextContent("Calibration note: T fitted on pooled CV out-of-fold logits.");
+    expect(within(calibration).getByText("T fitted on pooled CV out-of-fold logits.")).toHaveAttribute("lang", "en");
+    const comparison = screen.getByTestId("modelcard-held-out-comparison-note");
+    expect(comparison).toHaveTextContent("Descriptive comparison only.");
+    expect(comparison).toHaveAttribute("lang", "en");
+  });
+
+  it("attention lines render with a CI, with a bare number and with a missing number, then the caveat", () => {
+    renderCard({
+      card: heldOutCard({
+        attention_checks: {
+          randomisation_median_rho: { value: 0.412, ci95: [0.301, 0.523] },
+          deletion_d_q10: 0.15,
+          fold_stability_median_rho: null,
+          caveat: "backend caveat that the catalogue string replaces",
+        },
+      }),
+    });
+
+    const block = screen.getByTestId("modelcard-held-out-attention");
+    expect(within(block).getByText(en["modelcard.held_out.attention_title"])).toBeInTheDocument();
+    const lines = within(block).getAllByRole("listitem");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toHaveTextContent("Model randomisation: median ρ = 0.412 (95 % CI 0.301 to 0.523).");
+    expect(lines[0]).toHaveTextContent("A high ρ means attention barely changes");
+    expect(lines[1]).toHaveTextContent("d = 0.150 (95 % CI in the held-out report).");
+    expect(lines[1]).toHaveTextContent("A positive d means removing the most-attended patches");
+    expect(lines[2]).toHaveTextContent("Fold stability: median ρ = n/a between models");
+    const caveat = screen.getByTestId("modelcard-held-out-attention-caveat");
+    expect(caveat).toHaveTextContent(en["modelcard.held_out.attention_caveat"]);
+    expect(block.textContent).not.toContain("backend caveat");
+  });
+
+  it("attention_checks null renders only the not-run line and the card's reason, no caveat", () => {
+    renderCard({ card: heldOutCard({ attention_checks: null, attention_checks_reason: "No attention head in this member." }) });
+
+    const block = screen.getByTestId("modelcard-held-out-attention");
+    expect(block).toHaveTextContent(en["modelcard.held_out.attention_not_run"]);
+    expect(block).toHaveTextContent("No attention head in this member.");
+    expect(within(block).getByText("No attention head in this member.")).toHaveAttribute("lang", "en");
+    expect(within(block).queryAllByRole("listitem")).toHaveLength(0);
+    expect(screen.queryByTestId("modelcard-held-out-attention-caveat")).toBeNull();
+  });
+
+  it("the shortcut note renders only when shortcut_review is present", () => {
+    const { unmount } = renderCard({ card: heldOutCard() });
+    expect(screen.queryByTestId("modelcard-held-out-shortcut")).toBeNull();
+    unmount();
+    renderCard({ card: heldOutCard({ shortcut_review: null }) });
+    expect(screen.queryByTestId("modelcard-held-out-shortcut")).toBeNull();
+    cleanup();
+
+    renderCard({ card: heldOutCard({ shortcut_review: { note: "Reviewed: no site shortcut found." } }) });
+    const note = screen.getByTestId("modelcard-held-out-shortcut");
+    expect(note).toHaveTextContent(en["modelcard.held_out.shortcut_title"]);
+    expect(note).toHaveTextContent("The held-out ROC-AUC is above 0.95");
+    expect(within(note).getByText("Reviewed: no site shortcut found.")).toHaveAttribute("lang", "en");
+  });
+
+  it("no usable metric: the table is omitted, the block keeps its heading and the small-n note (S6)", () => {
+    renderCard({
+      card: v0CardView({
+        metrics: {
+          cv: null,
+          held_out_test: { status: "evaluated", text: "t", test_access_count: 1, label: D01_LABEL, n_patients: 30, n_institutions: 5 },
+        },
+      }),
+    });
+    expect(screen.getByTestId("modelcard-held-out-block")).toBeInTheDocument();
+    expect(screen.queryByTestId("modelcard-metrics-table")).toBeNull();
+    expect(screen.getByTestId("modelcard-held-out-small-n")).toBeInTheDocument();
+  });
+
+  it("synthetic card renders the synthetic box and no table, no label, no block", () => {
+    const { container } = renderCard({ card: heldOutCard({}, { honesty_level: "SYNTHETIC-TESTED" }) });
+
+    const row = screen.getByTestId("modelcard-held-out");
+    expect(within(row).getByTestId("modelcard-held-out-synthetic")).toHaveTextContent(en["modelcard.held_out.synthetic"]);
+    expect(screen.queryByTestId("modelcard-metrics-table")).toBeNull();
+    expect(screen.queryByTestId("modelcard-held-out-block")).toBeNull();
+    expect(container.textContent).not.toContain("held-out estimate");
+    expect(container.textContent).not.toContain("0.857");
+    expect(row).not.toHaveTextContent("ROC-AUC 0.857");
+  });
+
+  it("weights-prefix mismatch renders the alert with data-guard-reason and no numbers", () => {
+    const { container } = renderCard({ card: heldOutCard({ member_weights_sha256_prefix: "ffffffffffff" }) });
+
+    const row = screen.getByTestId("modelcard-held-out");
+    const alert = within(row).getByRole("alert");
+    expect(alert).toHaveAttribute("data-guard-reason", "weights");
+    expect(alert).toHaveTextContent(en["modelcard.held_out.invalid"]);
+    expect(alert).toHaveTextContent(en["modelcard.held_out.invalid_hint"]);
+    expect(alert.textContent).not.toContain("weights");
+    expect(screen.queryByTestId("modelcard-metrics-table")).toBeNull();
+    expect(screen.queryByTestId("modelcard-held-out-block")).toBeNull();
+    expect(container.textContent).not.toMatch(/0\.857|0,857/);
+    expect(row).not.toHaveTextContent("Held-out test (site-disjoint");
+  });
+
+  it.each([
+    ["label", { label: "model-selection estimate (30 patients)" }],
+    ["count", { test_access_count: 0 }],
+    ["n_patients", { n_patients: 0 }],
+    ["text_once", { test_access_count: 2, text: "Held-out test: evaluated once on 30 patients", label: LABEL_TWO }],
+  ] as Array<[string, Partial<HeldOutTestView>]>)("a failed %s rule renders the alert and no numbers", (reason, overrides) => {
+    const { container } = renderCard({ card: heldOutCard(overrides) });
+    expect(screen.getByRole("alert")).toHaveAttribute("data-guard-reason", reason);
+    expect(screen.queryByTestId("modelcard-metrics-table")).toBeNull();
+    expect(container.textContent).not.toMatch(/0\.857|0,857/);
+  });
+
+  it("not yet evaluated renders no block and no alert (S0)", () => {
+    renderCard();
+    expect(screen.queryByTestId("modelcard-held-out-block")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
