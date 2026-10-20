@@ -22,11 +22,11 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-19)
+See: .planning/PROJECT.md (updated 2026-10-20)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 10 — Explainability & screening output UI
+**Current focus:** Phase 11 — Knowledge base, corpus & KG
 
 ## Current Position
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [████████████████░░░░] 121/153 plans ([████░░░░░░] 40%) — 6/15 v1.0 phases complete (04–09)
+Progress: [█████████████████░░░] 160/189 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred)
 
 ## Performance Metrics
 
@@ -477,6 +477,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ### Blockers/Concerns
 
+- [Phase 10 follow-up] XAI-03 DEFERRED. Phase 10 was closed by user override on 2026-10-20. 10-VERIFICATION.md reads `status: passed` as a recorded override; the verifier's verdict was `gaps_found` 8/9.
+  - The criterion-2 tile gate is NOT MET: 10-37 measured cmu1 1.216 and dense 1.497 against a limit of 1.10. The frame half is MET.
+  - Next: finish the `/gsd-debug` session in `.planning/debug/`, then fix 10-REVIEW WR-01 so the overview traffic is cold again, then re-measure. XAI-03 becomes Complete only if gate (a) is met on cmu1 and dense.
+  - Also open: 10-REVIEW WR-02 and WR-03, IN-01..06, and the five human checks in 10-VERIFICATION.md.
 - [Review] The 19 cross-phase findings are reconciled at the planning level (R-41..R-52). Each acceptance check is a named test in a phase exit checklist and is proven only at execution. This is not execution approval.
 - [Phase 13] Qwen2.5-7B swap risk OPEN (ADR-29 accepted-amended, D2 kept as q4_K_M): re-measure SPK-01 in a quieter window before Phase 13 sets its LLMSpec pins; fold in an Ollama RSS instrument check (the recorded 241 MB peak was accepted as recorded in UAT, 2026-10-12); q4_K_S is unmeasured.
 - [Phase 6] RESOLVED 2026-10-14 at 06-18: user decisions Q-A/Q-B/Q-G = "default" (150 patients, --mag-policy auto → balance, Q-G no; pilot approved).
