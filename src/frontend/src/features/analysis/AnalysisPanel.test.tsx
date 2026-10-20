@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AnalysisPanel, PHASE7_UI_STRINGS, PHASE9_UI_STRINGS } from "./AnalysisPanel";
+import { I18nProvider, LANG_STORAGE_KEY } from "../../i18n";
+import type { Lang } from "../../i18n";
 import { modelConfidence } from "../../services/api";
 import type { AnalysisStatusResponse, InferenceResult, JobInfo, ModelInfo } from "../../services/api";
 
@@ -720,5 +722,60 @@ describe("AnalysisPanel", () => {
     expect(fetched.filter((u) => u.includes("/slide_a/")).length).toBe(aCallsAtSwitch);
     expect(screen.queryByTestId("analysis-inference-running")).not.toBeInTheDocument();
     unmount();
+  });
+});
+
+// ---- Phase 16 (16-19): the held-out ROC-AUC line on the panel (D-36, UI-SPEC "AnalysisPanel held-out line") -----------------------
+
+const HELD_OUT_LABEL = "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))";
+
+/** An evaluated, TRAINED-ON-REAL model card summary with a usable held-out block (S1); overrides turn it into the other states. */
+function heldOutModel(overrides: Partial<ModelInfo> = {}): Partial<ModelInfo> {
+  return {
+    variant: "V0",
+    honesty_level: "TRAINED-ON-REAL",
+    held_out_test_status: "evaluated",
+    held_out_roc_auc: { value: 0.857, ci95: [0.712, 0.951], n_patients: 30, n_institutions: 5, label: HELD_OUT_LABEL },
+    held_out_test_access_count: 1,
+    held_out_rerun_count: 0,
+    cv_estimate: { metric: "roc_auc", mean: 0.9, ci95: [0.85, 0.95], label: "model-selection estimate" },
+    ...overrides,
+  };
+}
+
+function renderPanel(lang: Lang = "en") {
+  window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  return render(
+    <I18nProvider>
+      <AnalysisPanel slideId="slide_a" />
+    </I18nProvider>,
+  );
+}
+
+describe("AnalysisPanel held-out line (Phase 16)", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("shows the held-out ROC-AUC with CI, n and access count when evaluated", async () => {
+    mockFetch(() => predictionStatus(makeResult(), heldOutModel()));
+    renderPanel();
+    const span = await screen.findByTestId("analysis-held-out-status");
+    expect(span).toHaveTextContent(
+      "Held-out ROC-AUC 0.857 (95 % CI 0.712–0.951) · 30 patients, site-disjoint · test accessed 1 time(s)",
+    );
+    // Block-level, un-muted line (S1): the span carries the analysis-held-out class and no " · " joins it to the CV clause.
+    expect(span).toHaveClass("analysis-held-out");
+    const line = screen.getByTestId("analysis-model-card-line");
+    expect(line.textContent).toContain("model-selection estimate");
+    expect(line.textContent).not.toMatch(/model-selection estimate\) · Held-out/);
+    expect(line.textContent).not.toContain("Held-out test: evaluated");
+    // The caption names both estimates, directly below the line.
+    const caption = screen.getByTestId("analysis-held-out-caption");
+    expect(caption).toHaveTextContent(
+      "Held-out estimate, separate from the model-selection estimate above. Small test set: wide CI, so models cannot be ranked on it.",
+    );
+    expect(caption).not.toHaveClass("analysis-held-out-caption--caution");
+    expect(line.nextElementSibling).toBe(caption);
   });
 });
