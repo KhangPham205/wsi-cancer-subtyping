@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { en, I18nProvider, LANG_STORAGE_KEY, vi as viCatalogue } from "../../i18n";
+import { en, formatDateTime, I18nProvider, LANG_STORAGE_KEY, vi as viCatalogue } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { findForbidden } from "../../test/safetyTerms";
+import { HELD_OUT_BANNED_PATTERNS } from "./heldOut";
 import { ModelCard } from "./ModelCard";
 import type { ModelCardProps } from "./ModelCard";
 import { ApiError } from "../../services/api";
@@ -669,5 +670,120 @@ describe("ModelCard held-out block honesty states", () => {
     renderCard();
     expect(screen.queryByTestId("modelcard-held-out-block")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+const RUN_ID = "20261020-1030_heldout_ab12cd34";
+const EVALUATED_AT = "2026-10-20T10:30:00Z";
+
+/** A fully populated evaluated block: every optional section present (backend prose is benign and in English). */
+function fullHeldOutCard(overrides: Partial<HeldOutTestView> = {}): ModelCardView {
+  return heldOutCard({
+    ...calibrationEntries(),
+    rerun_count: 1,
+    test_run_id: RUN_ID,
+    evaluated_at: EVALUATED_AT,
+    subject_sha256_prefix: "a1b2c3d4e5f6",
+    lock_file_sha256_after_prefix: "0f1e2d3c4b5a",
+    class_counts: { LUAD: 15, LUSC: 15 },
+    calibration_note: "Temperature fitted on pooled cross-validation out-of-fold logits, never on the test set.",
+    comparison_note: "Cross-validation and held-out estimates are different quantities.",
+    shortcut_review: { note: "Reviewed: no site shortcut found." },
+    attention_checks: {
+      randomisation_median_rho: { value: 0.412, ci95: [0.301, 0.523] },
+      deletion_d_q10: 0.15,
+      fold_stability_median_rho: { value: 0.66, ci95: [0.5, 0.78] },
+    },
+    ...overrides,
+  });
+}
+
+describe("ModelCard held-out block provenance, privacy, VI and wording", () => {
+  it("provenance is a collapsed disclosure with the run id, time, three 12-hex prefixes and the class counts", () => {
+    renderCard({ card: fullHeldOutCard() });
+
+    const provenance = screen.getByTestId("modelcard-held-out-provenance");
+    expect(provenance.tagName).toBe("DETAILS");
+    expect(provenance).not.toHaveAttribute("open");
+    expect(provenance).toHaveClass("analysis-details");
+    expect(within(provenance).getByText(en["modelcard.held_out.provenance"])).toBeInTheDocument();
+    expect(provenance).toHaveTextContent(RUN_ID);
+    expect(provenance).toHaveTextContent(formatDateTime(EVALUATED_AT, "en"));
+    expect(provenance).toHaveTextContent("a1b2c3d4e5f6");
+    expect(provenance).toHaveTextContent("0f1e2d3c4b5a");
+    expect(provenance).toHaveTextContent(WEIGHTS_PREFIX);
+    expect(provenance).toHaveTextContent("LUAD 15 · LUSC 15");
+    expect(within(provenance).getByText(en["modelcard.held_out.prov.run"])).toBeInTheDocument();
+    expect(within(provenance).getByText(en["modelcard.row.weights_sha"])).toBeInTheDocument();
+    expect(provenance.querySelector(".heldout-prov")).not.toBeNull();
+  });
+
+  it("a missing provenance value renders n/a, never 0 or an empty cell", () => {
+    renderCard({
+      card: fullHeldOutCard({ subject_sha256_prefix: null, evaluated_at: null, class_counts: null, test_run_id: undefined }),
+    });
+    const values = within(screen.getByTestId("modelcard-held-out-provenance"))
+      .getAllByRole("definition")
+      .map((cell) => cell.textContent);
+    expect(values).toEqual(["n/a", "n/a", "n/a", "0f1e2d3c4b5a", WEIGHTS_PREFIX, "n/a"]);
+  });
+
+  it("a full digest sent as a prefix is cut to 12 characters and a digest in backend prose is cut too", () => {
+    const full = "0123456789abcdef".repeat(4);
+    const { container } = renderCard({
+      card: fullHeldOutCard({
+        subject_sha256_prefix: full,
+        lock_file_sha256_after_prefix: full,
+        calibration_note: `Fitted before ${full} was written.`,
+      }),
+    });
+    expect(container.textContent).not.toMatch(/[0-9a-f]{64}/i);
+    expect(screen.getByTestId("modelcard-held-out-calibration-note")).toHaveTextContent(`Fitted before ${full.slice(0, 12)} was written.`);
+  });
+
+  it.each<Lang>(["en", "vi"])("the rendered block contains no barcode, 64-hex, slide or patient id, file extension or path (%s)", (lang) => {
+    renderCard({ card: fullHeldOutCard() }, lang);
+    const text = screen.getByTestId("modelcard-held-out-block").textContent ?? "";
+    expect(text.length).toBeGreaterThan(500);
+    expect(text).not.toMatch(/TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}/i);
+    expect(text).not.toMatch(/[0-9a-f]{64}/i);
+    expect(text).not.toMatch(/\b(?:slide|pat)_/i);
+    expect(text).not.toMatch(/\.(?:h5|pt|json|svs|npz|csv|parquet)\b/i);
+    expect(text).not.toMatch(/(?:[A-Za-z]:\\|\.{1,2}\/|~\/|\/[\w.-]+\/|\/[\w.-]+\.\w+)/);
+  });
+
+  it("VI: the unverified marker sits at the heading and numbers use the decimal comma", () => {
+    renderCard({ card: heldOutCard() }, "vi");
+    const heading = within(screen.getByTestId("modelcard-held-out-block")).getByRole("heading", { level: 3 });
+    expect(heading).toHaveTextContent(viCatalogue["modelcard.held_out.title"]);
+    expect(within(heading).getByTestId("unverified-marker")).toBeInTheDocument();
+    const table = screen.getByTestId("modelcard-metrics-table");
+    expect(table).toHaveTextContent("0,857");
+    expect(table).toHaveTextContent("0,712–0,951");
+    expect(table).not.toHaveTextContent("0.857");
+    expect(screen.getByTestId("modelcard-held-out-access")).toHaveTextContent(
+      viCatalogue["modelcard.held_out.access_count"].replace("{count}", "1"),
+    );
+  });
+
+  it("EN: no unverified marker at the heading and the decimal point", () => {
+    renderCard({ card: heldOutCard() });
+    const heading = within(screen.getByTestId("modelcard-held-out-block")).getByRole("heading", { level: 3 });
+    expect(within(heading).queryByTestId("unverified-marker")).toBeNull();
+    expect(screen.getByTestId("modelcard-metrics-table")).toHaveTextContent("0.857");
+  });
+
+  it.each<Lang>(["en", "vi"])("no string rendered in the block matches a banned pattern (%s)", (lang) => {
+    renderCard({ card: fullHeldOutCard({ test_access_count: 2, label: LABEL_TWO }) }, lang);
+    const block = screen.getByTestId("modelcard-held-out-block").cloneNode(true) as HTMLElement;
+    // Backend-authored prose (lang=en) is checked by the backend; the scope here is the catalogue strings of the block.
+    block.querySelectorAll('[lang="en"]').forEach((node) => node.remove());
+    const text = block.textContent ?? "";
+    expect(text.length).toBeGreaterThan(300);
+    for (const pattern of HELD_OUT_BANNED_PATTERNS) {
+      expect(text, `${lang}: ${String(pattern)}`).not.toMatch(pattern);
+    }
+    expect(text).not.toMatch(/\b(?:better|worse|significan\w*)\b/i);
+    expect(findForbidden(text, lang, { dataTerms: true })).toEqual([]);
   });
 });
