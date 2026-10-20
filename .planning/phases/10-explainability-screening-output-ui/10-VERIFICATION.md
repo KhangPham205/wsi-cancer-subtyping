@@ -2,55 +2,34 @@
 phase: 10-explainability-screening-output-ui
 verified: 2026-10-20T00:00:00Z
 status: gaps_found
-score: 5/9 must-haves verified
+score: 8/9 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: gaps_found
+  previous_score: 5/9
+  gaps_closed:
+    - "XAI-06 / 10-11: attention-check CLI can never touch held-out data (CR-AI-01, closed by 10-36)"
+    - "XAI-04 / T-10-18-01: no output for a stale selection on slide switch (CR-FE-01, closed by 10-34)"
+    - "SC1 / 10-16: rank chips mark only real top-k patch positions (CR-FE-02, closed by 10-35, UAT re-captured and user-approved in 10-38)"
+  gaps_remaining:
+    - "SC2 / XAI-03 tile half: tile p95 under heatmap traffic unchanged against the Phase 3 baseline (NOT MET after 10-33; ratio 1.216 on cmu1, 1.497 on dense, limit 1.10)"
+  regressions: []
 gaps:
   - truth: "Success criterion 2 (XAI-03): with a 30k-patch synthetic heatmap, pan/zoom p95 frame time < 16 ms AND tile p95 is unchanged against the Phase 3 baseline (11.4 ms idle)"
     status: failed
-    reason: "Frame half MET (DPR 1 and 2). Tile half NOT MET: D-54 gate (a) on cmu1 (REAL-VERIFIED) idle p95 11.98 ms vs 196.78 ms under heatmap traffic (ratio 16.43, limit 1.10); dense ratio 1.63 (also over 1.10); comparability (b) holds (11.98 inside 9.12..13.68). User decision, verbatim: 'Record; fix via gap plan'. Criterion text NOT changed; this is a gap, not an override."
+    reason: "Frame half MET at DPR 1 and DPR 2 (heatmap_frame_time.json, frame_half_status 'MET at DPR 1 and DPR 2'). Tile half NOT MET after the 10-33 fix, measured by 10-37 with the unchanged instrument: experiments/benchmarks/heatmap_overhead.json gates.cmu1 ratio 1.2162645218945487 (idle p95 11.19 ms, traffic p95 13.61 ms, ratio_met false, comparable true) and gates.dense ratio 1.496774193548387 (idle 3.1 ms, traffic 4.64 ms, ratio_met false), limit 1.10. The 10-33 reader-handle fix removed the dominant effect (cmu1 ratio 16.43 -> 1.216) but not the residual tail; the traffic p95 of 13.61 ms is also 19 % above the 11.4 ms Phase 3 baseline itself. The criterion text and the gate were not edited and no override exists. User decision, verbatim: 'Select: investigate' (a /gsd-debug session on the residual tile-latency tail comes before another fix). Measurement caveat (10-REVIEW WR-01, confirmed here): after the max_size bucket snap, the benchmark's 30 overview sizes (OVERVIEW_SIZES = range(2048, 255, -64), heatmap_overhead.py:94-95) hit only four buckets, so the traffic worker's two overview.jpg calls per cycle are served from the render cache after about four cycles and only the 12 uncached patch reads per cycle still reach the slide. The 10-37 'under traffic' overview load is therefore lighter than the 10-30 load, so the committed numbers understate the real residual overhead, and the instrument can no longer be taken as proof of a MET result without a fix (cold overview each cycle)."
     artifacts:
-      - path: "src/backend/app/services/explainability_service.py"
-        issue: "overview/_thumbnail (lines ~396-410) and patch_image (~370-390) read the slide under manager.lease + entry.lock, the same lock tile serving takes; a cold overview_heatmap render costs 228 ms in the committed benchmark and tiles queue behind it"
-      - path: "src/backend/app/api/routes/explainability.py"
-        issue: "max_size accepts any int in 256..2048 (1,793 distinct cold reads per slide; WR-BE-04), and _thumbnail does not re-check the cache after taking entry.lock"
       - path: "experiments/benchmarks/heatmap_overhead.json"
-        issue: "gates.cmu1.ratio_met false (16.43 vs 1.10); gates.dense ratio 1.63"
+        issue: "gates.cmu1.ratio_met false (1.2163 vs 1.10); gates.dense.ratio_met false (1.4968 vs 1.10)"
+      - path: "experiments/benchmarks/heatmap_overhead.py"
+        issue: "traffic generator no longer produces cold overview reads after the 10-33 bucket snap (WR-01); comment and TrafficWorker docstring say it does"
+      - path: "src/backend/app/services/explainability_service.py"
+        issue: "residual tile-latency tail under heatmap traffic not yet explained (GIL contention vs remaining lock or cache effect); lock isolation itself is verified (see truth 2 evidence)"
     missing:
-      - "Render the overview / thumbnail outside the tile lock (or off the shared OpenSlide handle), snap max_size to a small fixed set, and re-check the cache after acquiring entry.lock"
-      - "Re-run experiments/benchmarks/heatmap_overhead.py on an idle machine; gate (a) ratio <= 1.10 on cmu1 and dense with comparability (b) still holding; re-commit heatmap_overhead.json"
-      - "Then set XAI-03 to Complete in REQUIREMENTS.md"
-  - truth: "XAI-06 / plan 10-11: the attention-check CLI can never touch held-out data (a trained model without --label-csv exits 2; a slide whose split is test, blank or absent exits 4 before any bag is loaded)"
-    status: partial
-    reason: "CR-AI-01 confirmed by reading experiments/attention_checks.py:351-352. The only rule forcing --label-csv is `contract.provenance != PROVENANCE_SYNTHETIC`, which looks at the registered model only. With a synthetic main model, one or more trained --fold-checkpoint models (same encoders and label_mapping) and no --label-csv, `dataset` is None, `_require_dev_slides` is skipped, split_check is 'not_performed', and the trained fold models run attention_for_bag and deletion_probe on whatever slide the synthetic inference points at (a synthetic model can be run on any slide through the API, including a held-out one). The run is also labelled SYNTHETIC-TESTED although trained weights were exercised. The module docstring and the 'XR-15 / R-49' claim therefore do not hold for this path. No grant or lock is touched, and the prerequisites are deliberate misuse, but the must-have is an absolute 'never'."
-    artifacts:
-      - path: "experiments/attention_checks.py"
-        issue: "line 351: `if args.label_csv is None and contract.provenance != PROVENANCE_SYNTHETIC` ignores `provenances` (computed at line 344); honesty at lines 364-368 is SYNTHETIC-TESTED whenever any model is synthetic"
-    missing:
-      - "Change the guard to `if args.label_csv is None and provenances != {PROVENANCE_SYNTHETIC}` (exit 2)"
-      - "Compute honesty as the least honest level over all models, not SYNTHETIC-TESTED when any one is synthetic"
-      - "Regression test in experiments/tests/test_attention_checks_cli.py: synthetic main + trained fold + no --label-csv must exit 2 (or 4) and create no run directory"
-  - truth: "XAI-04 honesty (plan 10-18 / T-10-18-01, P6): a predicted subtype, confidence or heatmap is never shown for a stale selection, so slide A's output never appears for slide B"
-    status: partial
-    reason: "CR-FE-01 confirmed by reading AnalysisPanel.tsx and App.tsx. On a switch A to B, AnalysisPanel renders once with slideId=B and status still A's (the reset effect's setStatus(null) lands on the next render). The report effect runs in that same commit (slideId is in its deps) and calls onSelectionChange({slideId: B, status: A, result: A, ...}). App's guard `reportedSelection.slideId === selectedId` then passes, useScreening / useAttentionSummary / useHeatmap are still keyed by A's inference_id (settled data is reused), so deriveScreeningState can reach `ready` and App hands A's heatmap and outlines to the viewer for at least one committed render. The next render (status null) corrects it. Not reproduced at runtime (code reading), no test covers a mid-flight slide switch (App.test and AnalysisPanel.test have none), and every per-row vitest/Playwright matrix test passes because each starts from a settled selection."
-    artifacts:
-      - path: "src/frontend/src/features/analysis/AnalysisPanel.tsx"
-        issue: "lines 172-190: the selection is reported with status that does not belong to slideId; no `status.slide_id === slideId` check"
-      - path: "src/frontend/src/App.tsx"
-        issue: "lines 59-65: the guard trusts slideId equality only and does not check the payload's own slide_id"
-    missing:
-      - "Derive `statusForSlide = status !== null && status.slide_id === slideId ? status : null` in AnalysisPanel and use it for every derived value and the report effect"
-      - "Defence in depth in App: also require `reportedSelection.status === null || reportedSelection.status.slide_id === selectedId`"
-      - "App-level regression test: slide A ready, select slide B, assert `screening-output` and the viewer heatmap props are absent in every committed render"
-  - truth: "SC1 / XAI-03 outline labels: rank-label chips mark only real top-k patch locations"
-    status: partial
-    reason: "CR-FE-02 confirmed in code (WSIViewer.tsx:716-738: only `b.w < 24` is skipped, the label origin is clamped into the canvas) AND visible in the user-approved UAT evidence: uat/07_z3_toggle_on.jpg shows chips '8' (top-left), '4' (bottom-left) and '2' (bottom-right, over the navigator) at canvas edges with no outline there, and uat/12_z2_toggle_on.jpg shows '8', '3', '6' down the left edge and '4', '2' at the bottom edge. These are the rank labels of off-screen outlines pinned to the nearest canvas edge, in the primary 'Show in viewer' flow; they falsely suggest top-ranked patches at those screen positions. The UAT README describes only the on-screen outlines (1 and 7) and did not flag the ghost chips."
-    artifacts:
-      - path: "src/frontend/src/features/wsi-viewer/WSIViewer.tsx"
-        issue: "label loop at ~716-738 has no canvas-intersection test; unit test 'outlines draw dual rings and a rank label' uses only on-screen boxes"
-    missing:
-      - "Skip labels (and ideally strokes) for boxes that do not intersect the canvas: `b.x + b.w > 0 && b.y + b.h > 0 && b.x < cssW && b.y < cssH`"
-      - "Unit test with one on-screen and one off-screen outline asserting a single fillText; re-capture UAT images 07, 10, 11, 12, 13, 14 for the README"
+      - "Run the user-chosen /gsd-debug session on the residual tile-latency tail (separate GIL contention, reader/tile lock and cache effects) before planning another fix"
+      - "Make the traffic worker's overview reads cold again (purge caches per cycle or vary the key) so a re-measurement is not optimistic, correct the OVERVIEW_SIZES comment and the TrafficWorker docstring"
+      - "Re-measure on an idle machine: gate (a) ratio <= 1.10 on cmu1 and dense with comparability (b) holding; re-commit heatmap_overhead.json; then set XAI-03 to Complete in REQUIREMENTS.md"
 deferred: []
 human_verification:
   - test: "Native resize grip of the right column (UAT step 4 / plan 10-31)"
@@ -65,6 +44,9 @@ human_verification:
   - test: "Vietnamese wording review"
     expected: "VI chrome and safety texts reviewed by a Vietnamese-speaking reviewer before the UNVERIFIED markers are removed"
     why_human: "Medical wording; by design every VI string carries an UNVERIFIED marker until reviewed (D-44)"
+  - test: "Documentation honesty read of the ADR-43 amendment and the XAI rows (10-39 D6)"
+    expected: "In-sample results are never described as model performance; criterion 2 and XAI-03 wording matches the committed measurements"
+    why_human: "Tone and framing are a judgment call; identifier greps and tests do not cover them"
 ---
 
 # Phase 10: Explainability & screening output UI Verification Report
@@ -72,18 +54,24 @@ human_verification:
 **Phase Goal:** The user sees what the paper's Fig. 8 shows, adapted honestly to WSI: a model-predicted subtype with a fixed class list and scope statement; model confidence explicitly labelled "not severity"; a model card; an attention heatmap overlay with a legend and concentration statistic; a top-k patch gallery. Every unavailable state is honest. i18n scaffolding is in place for EN/VI.
 **Verified:** 2026-10-20
 **Status:** gaps_found
-**Re-verification:** No (initial verification)
+**Re-verification:** Yes, after gap closure (plans 10-33..10-39)
 
 ## Summary
 
-The phase delivers the substantial part of its goal and I could falsify neither the core output nor the honesty design on the happy path: the Screening tab, the heatmap layer, the gallery, the model card, i18n and the backend routes all exist, are wired and are visibly working on the real V0 slide (I viewed UAT images 01, 07, 12 and 21 myself). But five items prevent a `passed` verdict:
+Three of the four previous gaps are closed and I confirmed each in the code, in the tests (including one mutation check of my own) and, for the ghost labels, in the re-captured UAT images. The fourth, the tile half of success criterion 2, is not closed: the 10-33 reader-handle fix cut the cmu1 ratio from 16.43 to 1.216, but the D-54 gate (limit 1.10) still fails on both cmu1 and dense. The user chose `Select: investigate`, so the right outcome is an honest `gaps_found` with XAI-03 left Pending, which is what REQUIREMENTS.md says. Nothing was weakened to get there: the criterion text, the gate and the instrument logic are unchanged (the only change to `heatmap_overhead.py` since the 10-30 instrument is docstrings, 10 lines).
 
-1. Success criterion 2 is NOT MET (tile half). Known, user-decided, routed to gap closure (not an override).
-2. CR-AI-01 defeats the absolute "can never touch held-out data" claim for XAI-06 on one (misuse) path.
-3. CR-FE-01 violates the XAI-04 "never show output for a stale selection" invariant for at least one committed render on slide switch, and it is untested.
-4. CR-FE-02 ghost rank labels are visible in the approved UAT screenshots, in the primary flow.
+One thing weakens even the failing number: after the `max_size` bucket snap the benchmark's overview traffic is no longer cold after about four cycles (WR-01, confirmed by reading `OVERVIEW_SIZES` and the route snap). The tile half is therefore not merely unmet, it is measured under a lighter load than intended, so a later MET from this script alone would not be trustworthy until the traffic worker is fixed. This is recorded in the gap.
 
-Items 2 to 4 are one- to few-line fixes with specified tests; they belong in the same gap-closure plan as item 1.
+New warnings from the delta review (WR-02 one-render stale `loadError` on slide switch; WR-03 CLI guard ordering and test precision) are real but do not violate a must-have as worded; see the truths below.
+
+## Previous gaps, re-checked
+
+| # | Previous gap | Status now | Evidence |
+|---|--------------|------------|----------|
+| 1 | SC2 tile half NOT MET (overview/patch reads held the tile lock) | NOT CLOSED (reduced, still failing) | Code fix present and effective (below); gate still fails: cmu1 1.2163, dense 1.4968, limit 1.10 |
+| 2 | CR-AI-01 attention-check CLI guard bypass | CLOSED | `experiments/attention_checks.py:349-358` |
+| 3 | CR-FE-01 slide-switch stale selection | CLOSED (one residual, WR-02) | `AnalysisPanel.tsx:82-83, 176-194`, `App.tsx:59-65`, `App.slideSwitch.test.tsx` |
+| 4 | CR-FE-02 ghost rank labels | CLOSED | `WSIViewer.tsx:696-699`, WSIViewer tests, UAT images 07 and 12 viewed |
 
 ## Goal Achievement
 
@@ -91,119 +79,114 @@ Items 2 to 4 are one- to few-line fixes with specified tests; they belong in the
 
 | #  | Truth | Status | Evidence |
 |----|-------|--------|----------|
-| 1  | SC1: On a real TCGA prediction the heatmap aligns with level-0 patch coordinates; toggle, fade, threshold; hover shows rank and attention; gallery tile pans; tissue overlay and heatmap coexist | VERIFIED | Real backend test `test_phase10_real_heatmap.py` (ran, not skipped, per 10-26/10-03: top-8 cells equal manifest, top-1 pixel equals top viridis colour, patch image equals `read_patch`). UAT images 03-05, 07-09, 11, 15-16 (viewed 07 and 12): cells only on tissue, tooltip "Rank 1 of 19,462 - attention 0.00775", rank-1 cell matches gallery tile #1, tissue overlay and heatmap coexist (15/16 vs 17). Playwright `screening.spec.ts` has toggle/alpha at peak via getImageData, hover, top-10 %, gallery show-in-viewer, coexist tests. Caveat: in-sample development slide (alignment/plumbing, not performance), stated in the README. Ghost-label defect is tracked separately as truth 9 |
-| 2  | SC2: 30k-patch synthetic heatmap pan/zoom p95 < 16 ms AND tile p95 unchanged against the Phase 3 baseline (11.4 ms) | FAILED | Frame half: `heatmap_frame_time.json` (31,329 cells, >= 300 frames, `frame_half_status` "MET at DPR 1 and DPR 2": frame_main_ms p95 on 0.4/0.5 ms, off 0.955/1.3 ms, gate 16 ms; rAF p95 16.7-16.8 ms, 0 long animation frames). Metric caveat (WR-AI-05): `frame_main_ms` excludes style/paint/composite and tile decode, so MET is a main-thread claim; the rAF interval gives indirect support. Tile half: `heatmap_overhead.json` gates.cmu1 idle 11.98 vs traffic 196.78 ms, ratio 16.43 > 1.10; dense ratio 1.63 > 1.10; comparability holds. Recorded as NOT MET by the user. Suspected cause confirmed in code: `_thumbnail` and `patch_image` hold `entry.lock` shared with tiles |
-| 3  | SC3: Screening tab shows "model-predicted subtype", class list, scope statement, "model confidence (not severity)" calibrated or not, model card, non-diagnostic banner; every state-matrix row passes in vitest and Playwright | VERIFIED | UAT 01 and 21 show all elements (EN and VI). `screeningState.ts` implements every D-36 row with first-match precedence; `ready` requires texts, slide, status, ready extraction, model, no active job, result, no error and `screening.inference_id === result.inference_id`. I ran vitest: 20 files, 328 passed. Playwright `screening.spec.ts` (17 tests, incl. stale/no-inference/card missing/invalid/heatmap-unavailable rows and page.route rows for loading, load_error, no_model, inference_running, screening_error, texts_unavailable) plus `screening-clean.spec.ts`. The suite was measured by the orchestrator at 20 passed (not re-run by me). Honesty caveat for the transition between rows: see truth 8 |
-| 4  | SC4: EN to VI changes the UI chrome and `<html lang>`; safety texts come from the backend; VI strings carry UNVERIFIED markers until reviewed | VERIFIED | `I18nProvider.tsx:69` sets `document.documentElement.lang`; `GET /api/assistant/safety-texts` serves `generation/texts/safety_texts.v0.yaml` via `safety_texts.py`; `review.ts` hard-codes `status: "UNVERIFIED"`; EN/VI catalogues 261 keys each (review script); UAT 21-26 show UNVERIFIED markers and diacritics; Playwright "EN<->VI changes chrome, html lang and persists" |
-| 5  | XAI-01/XAI-02: torch-free `wsi_ai.visualization.heatmap`; `attention/summary`, `heatmap.png`, `attention/cells`, `overview.jpg` with ETags and 409 `stale_inference`; manifest-backed patch thumbnail that survives restart | VERIFIED | Torch/scipy/torchvision absent after importing `wsi_ai.visualization.heatmap` and `wsi_ai.evaluation.attention_checks` (run with `-I`: `[]`); all routes present in `routes/explainability.py` and `routes/screening.py`; `require_fresh_inference` is first in each route (review BE traced it); `patch_image` reads from the persisted manifest, not the in-memory preview. Heatmap unit tests passed (run). Warnings WR-BE-01/02 (summary 304 without revalidation; `sc1-` ETag omits the heatmap block and card reason) weaken ETag precision but not the 409 stale ordering |
-| 6  | XAI-06 implemented: model randomisation (Spearman), deletion test vs random removal (cluster bootstrap), fold stability; library split-agnostic, `--split test` exits 4, no grant path | VERIFIED | `wsi_ai.evaluation.attention_checks` and `inference.attention_probes` exist (tests pass: 46 passed incl. split-agnostic import guard); CLI tests with refuse/split/never selectors: 4 passed; `experiments/attention_checks.py` has no unlock option and no grant machinery (docstring line 20). Review WR-AI-01/02 (no minimum-cluster guard on the CI; the `classifier` cascade stage is a guaranteed rho = 1) are quality warnings |
-| 7  | XAI-06 / 10-11 prohibition: the CLI can never read or count a held-out slide | FAILED | CR-AI-01 (see gaps): guard bypass with synthetic main model + trained fold checkpoint + no `--label-csv` |
-| 8  | XAI-04 / T-10-18-01: output is never shown for a stale selection (slide switch) | FAILED | CR-FE-01 (see gaps): slide A's prediction, confidence and heatmap can render for slide B for >= 1 committed render; untested |
-| 9  | SC1 / 10-16: outline rank chips mark only real top-k patch positions | FAILED | CR-FE-02 (see gaps): ghost chips visible in `uat/07_z3_toggle_on.jpg` and `uat/12_z2_toggle_on.jpg` |
+| 1  | SC1: On a real TCGA prediction the heatmap aligns with level-0 patch coordinates; toggle, fade, threshold; hover shows rank and attention; gallery tile pans; tissue overlay and heatmap coexist | VERIFIED | No regression. `test_phase10_real_heatmap.py` ran unskipped in 10-39 (backend 336 passed, 0 skipped); I re-ran the three backend explainability test files (80 passed). Re-captured `uat/07_z3_toggle_on.jpg` and `uat/12_z2_toggle_on.jpg` (viewed): cells on tissue, hover tooltip "Rank 1 of 19,462 - attention 0.00775", rank-1 cell equals gallery tile #1 (57,291 / 6,084), legend and concentration statistic ("top 10% of patches hold 32.5% of attention") in the panel. In-sample development slide, plumbing not performance, stated in the UAT README |
+| 2  | SC2: 30k-patch synthetic heatmap pan/zoom p95 < 16 ms AND tile p95 unchanged against the Phase 3 baseline (11.4 ms) | FAILED | Frame half MET: `heatmap_frame_time.json` `frame_half_status` "MET at DPR 1 and DPR 2" (heatmap-on p95 0.4 / 0.5 ms, off 0.9 / 1.3 ms, gate 16 ms; rAF-interval and `frame_main_ms` caveat WR-AI-05 unchanged; the run's `competing_load.before` shows GPU util 38 %, load1 0.42, which does not affect a main-thread metric). Tile half NOT MET: `heatmap_overhead.json` cmu1 ratio 1.2162645218945487 (11.19 -> 13.61 ms), dense 1.496774193548387 (3.1 -> 4.64 ms), both `ratio_met` false, limit 1.10, comparability true on cmu1. Committed JSON read directly. The fix itself is real: `SlideManager.lease_reader` (own `_reader_lock`, `shared_cache=False`, retire-on-version-change) and `_thumbnail` / `patch_image` re-check the cache under `reader.lock` and never take `entry.lock`; `test_explainability_tile_isolation.py` plus slide-manager and API tests pass (80 passed). Residual cause unproven; user chose `investigate` |
+| 3  | SC3: Screening tab shows "model-predicted subtype", class list, scope statement, "model confidence (not severity)", model card, non-diagnostic banner; every state-matrix row passes in vitest and Playwright | VERIFIED | No regression. I re-ran vitest: 21 files, 342 passed (was 328/20 at the first verification; +14 from 10-34/10-35). `tsc --noEmit` clean. Playwright 20 passed per 10-39 (not re-run by me). UAT 01 and 21 unchanged (19 images untouched since a11106e per the README). `OverviewThumbs` now also refuses a heatmap image without `heatmap_caption` (WR-FS-01 closed, 10-34) |
+| 4  | SC4: EN to VI changes the UI chrome and `<html lang>`; safety texts come from the backend; VI strings carry UNVERIFIED markers until reviewed | VERIFIED | No regression. i18n tests in the 342 vitest pass (`i18n.test.tsx`, `chrome.test.tsx`); `test_safety_texts_api.py` is inside the backend 336; UAT 21-26 unchanged |
+| 5  | XAI-01/XAI-02: torch-free heatmap module; routes with ETags and 409 `stale_inference`; manifest-backed patch thumbnail | VERIFIED | Routes and tests pass (80 passed in the three backend files I ran; full backend 336 passed, 0 skipped per 10-39). Improvement: summary route validates attention before the 304 (WR-BE-01); `max_size` snaps to buckets (256, 512, 1024, 2048) with post-snap ETag params and route range 256..2048 unchanged. Caveat IN-01: validation is cached per process (the files are immutable per inference) |
+| 6  | XAI-06 implemented: randomisation (Spearman), deletion vs random removal, fold stability; library split-agnostic; `--split test` exits 4; no grant path | VERIFIED | No regression: `experiments/tests/test_attention_checks_cli.py` 18 passed (was 14; I ran it); experiments 667 passed per 10-39. No unlock or grant machinery in `attention_checks.py` |
+| 7  | XAI-06 / 10-11 prohibition: the CLI can never read or count a held-out slide | VERIFIED | `attention_checks.py:349-358`: a mixed-provenance run (synthetic main + trained fold) now exits 2 (`EXIT_CONFIG`) before any inference, label, feature or run directory is touched; every trained run needs `--label-csv` (exit 2) and passes `_require_dev_slides` (split / patient level, exit 4); honesty is derived from the single shared provenance (`(provenance,) = provenances`). The CR-AI-01 attack path (synthetic main, trained folds, no `--label-csv`) is refused. Regression tests exist and pass (`test_cli_refuses_trained_fold_with_synthetic_main_without_labels`, `..._mixed_provenance_even_with_labels`, `..._patient_with_a_test_slide`). Warning WR-03: the mixed guard runs after the fold-mismatch check, so a mixed run whose folds also differ in encoders or label mapping exits 4 rather than 2 (still refused before any data is read), and the main regression test pins the mixed guard, not the rewritten label rule (which is now equivalent to the old one). Neither weakens the "never" |
+| 8  | XAI-04 / T-10-18-01: output is never shown for a stale selection (slide switch) | VERIFIED (residual WR-02) | `AnalysisPanel.tsx:82-83` derives `statusForSlide` (null unless `status.slide_id === slideId`) and uses it for every derived value, render branch, polling flag and the lifted report (`:181`); `App.tsx:59-65` additionally requires `status === null \|\| status.slide_id === selectedId`. Behavioral evidence: `App.slideSwitch.test.tsx` (real AnalysisPanel, MutationObserver over `screening-output` / `screening-headline` plus every viewer props object after the switch) passes. Mutation check I ran: replacing `statusForSlide` with `status` and neutralising the App check made the slide-switch test fail (1 failed, 1 passed); files restored (`git status` shows only the pre-existing `milestone.lock`). Residual (WR-02, confirmed in `AnalysisPanel.tsx:73, 86-93, 106-108, 182`): `loadError` is not slide-tagged, so for one commit after a switch the report can carry slide A's load error with `status: null`, giving a one-render spurious `load_error` row for slide B. It never shows a prediction, confidence or heatmap and self-heals on the next render, so the must-have as worded holds; flagged as a warning |
+| 9  | SC1 / 10-16: outline rank chips mark only real top-k patch positions | VERIFIED | `WSIViewer.tsx:696-699` pushes a box only if `x + w > 0 && y + h > 0 && x < cssW && y < cssH` on the snapped box, and the one list feeds underlay, ring and label passes. Tests for off-screen, edge-touching, 1 px overlap, DPR 2 and a pill-intersection property pass in the 342. Re-captured `07_z3_toggle_on.jpg` and `12_z2_toggle_on.jpg` viewed: only ranks 7 and 1 on their outlines, no chip at any canvas edge (the previous ghost chips 8, 4, 2 and 8, 3, 6, 4, 2 are gone). README records 2 boxes / 2 labels for each of 07, 10-14 and the user's `Approved` |
 
-**Score:** 5/9 truths verified (0 present, behavior-unverified; no overrides). Truths 1, 3, 4, 5 and 6 are verified; truths 2, 7, 8 and 9 failed.
+**Score:** 8/9 truths verified (0 present, behavior-unverified; no overrides). Truth 2 failed.
 
 ### Deferred Items
 
-None. Step 9b checked Phases 11-18: none addresses the heatmap tile-lock contention, the CLI guard, the slide-switch race or the label clipping (Phase 17-04's "tile p95 during LLM" is a different measurement and was not accepted as a match). The Phase 16 held-out evaluation consumes the attention library, which makes CR-AI-01 worth closing first.
+None. Re-checked against Phases 11-18: none schedules the residual heatmap tile-latency tail (Phase 17-04's "tile p95 during LLM" is a different measurement). The `/gsd-debug` session the user selected is outside the phase plan list and is not a deferral.
 
 ### Required Artifacts
 
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
-| `src/ai/wsi_ai/visualization/{heatmap,colormaps}.py` | torch-free heatmap core | VERIFIED | Substantive, imported by the backend service, heatmap tests pass, torch-free import confirmed |
-| `src/ai/wsi_ai/generation/texts/safety_texts.v0.yaml` + `safety_texts.py` | versioned safety texts and loader | VERIFIED | Served by `/assistant/safety-texts`; consumed by `useSafetyTexts` |
-| `src/ai/wsi_ai/evaluation/attention_checks.py`, `inference/attention_probes.py` | attention-check library | VERIFIED | 46 tests pass; torch/scipy-free import confirmed |
-| `experiments/attention_checks.py` | dev-only CLI | PARTIAL | Exists and wired; guard bypass CR-AI-01 |
-| `src/backend/app/api/routes/{explainability,screening}.py`, services | routes and services | VERIFIED (with warnings) | All D-11 routes present; see WR-BE-01/02/04 |
-| `src/backend/scripts/seed_e2e_fixture.py` | single E2E seeder | VERIFIED (with warning) | Works; unguarded destructive writes (WR-BE-03) |
-| `src/frontend/src/features/screening/*` (ScreeningTab, ScreeningOutput, screeningState, hooks, ModelCard, AboutData, HeatmapControls, TopPatchGallery, OverviewThumbs) | Screening tab | VERIFIED | All present with tests; composed in `App.tsx` |
-| `src/frontend/src/features/wsi-viewer/WSIViewer.tsx` heatmap layer | keyed overlay, culling, DPR, outlines, hover | PARTIAL | Works (UAT); ghost labels CR-FE-02 |
-| `src/frontend/src/i18n/*` | typed catalogues, `formatPercent`, provider, toggle, review notice | VERIFIED | Present; parity 261/261 |
-| `src/frontend/tests/browser/{screening,screening-clean,heatmap-perf,viewer}.spec.ts` | Playwright | VERIFIED | 17 + 1 + 1 test blocks in the three Phase 10 specs |
-| `experiments/benchmarks/heatmap_frame_time.json`, `heatmap_overhead.json` | committed SC2 evidence | VERIFIED as evidence | Evidence shows tile gate NOT MET |
-| `.planning/phases/10-.../uat/` | 25 JPEG screenshots + README | VERIFIED | Present; user approved; shows ghost labels |
+| `src/backend/app/services/slide_manager.py` (`lease_reader`, `_acquire_reader`, `_release_reader`, `_evict_readers`) | Dedicated explainability handles, own lock, bounded, retire-on-change, closed in `close_all` | VERIFIED | Present and wired into `explainability_service`; no use of `entry.lock`; tests pass |
+| `src/backend/app/services/explainability_service.py` (`snap_overview_size`, `_thumbnail`, `patch_image`) | Reads off the tile lock, single cold read per key, bucket snap | VERIFIED | Cache re-check under `reader.lock`, fill before release; buckets (256, 512, 1024, 2048) |
+| `src/backend/tests/test_explainability_tile_isolation.py` | Tile does not block behind a cold read | VERIFIED | Passes (inside the 80) |
+| `experiments/attention_checks.py` | Dev-only CLI with the all-model guard | VERIFIED | See truth 7 |
+| `src/frontend/src/features/analysis/AnalysisPanel.tsx`, `src/frontend/src/App.tsx`, `src/frontend/src/App.slideSwitch.test.tsx` | Slide-consistent selection and regression test | VERIFIED | See truth 8 |
+| `src/frontend/src/features/wsi-viewer/WSIViewer.tsx` heatmap and outline layer | Keyed overlay, culling, DPR, outlines, on-canvas rank labels | VERIFIED | See truth 9 |
+| `src/frontend/src/features/screening/OverviewThumbs.tsx` | No heatmap image without caption | VERIFIED | Tests pass |
+| `experiments/benchmarks/heatmap_frame_time.json` | SC2 frame evidence | VERIFIED as evidence | MET at DPR 1 and 2 |
+| `experiments/benchmarks/heatmap_overhead.json` | SC2 tile evidence | VERIFIED as evidence | Evidence shows the tile gate NOT MET |
+| `experiments/benchmarks/heatmap_overhead.py` | Instrument | PARTIAL | Code unchanged since the 10-30 instrument (docstring-only diff, 10 lines); traffic no longer cold for overview reads after the bucket snap (WR-01) |
+| `.planning/phases/10-.../uat/` | 25 JPEGs and README | VERIFIED | Six images re-captured in 10-38 and user-approved; 19 unchanged |
+| `.planning/REQUIREMENTS.md` | Evidence-conditional XAI statuses | VERIFIED | See requirements table |
 
 ### Key Link Verification
 
 | From | To | Via | Status | Details |
 |------|----|-----|--------|---------|
-| `App.tsx` | `ScreeningTab` / `WSIViewer` | `useScreeningTabData`, `heatmap`/`highlights`/`focusRegion`/`heatmapTooltip` props | WIRED | Viewer heatmap gated on ready + shown + non-empty caption |
-| `App.tsx` | `AnalysisPanel` | `onSelectionChange` -> `reportedSelection` | PARTIAL | Wired, but the slide-id guard is bypassable (CR-FE-01) |
-| `useScreeningTabData` | backend routes | `useScreening`, `useAttentionSummary`, `useModelCard`, `useHeatmap`, `useSafetyTexts` | WIRED | Keyed resources; late responses dropped; no polling loop duplicated |
-| `explainability_service` | OpenSlide handle | `manager.lease` + `entry.lock` | WIRED but harmful | Same lock as tile serving: cause of the D-54 gate (a) failure |
-| `experiments/attention_checks.py` | `wsi_ai.evaluation.attention_checks` / `attention_probes` | library calls | WIRED | No local numerics |
+| `explainability_service` | OpenSlide | `manager.lease_reader` + `reader.lock` | WIRED | No longer shares `entry.lock` with tiles |
+| `AnalysisPanel` | `App` | `onSelectionChange` -> `reportedSelection` -> `selection` memo | WIRED | Producer derives per slide, consumer re-checks the payload slide id |
+| `App` | `ScreeningTab` / `WSIViewer` | `useScreeningTabData`, heatmap / highlights / focusRegion props | WIRED | Gated on ready + shown + caption + non-empty summary |
+| `WSIViewer.draw` | outline boxes | `boxes` filter -> underlay, ring, label passes | WIRED | One filter feeds all three passes |
+| `attention_checks.py` | `wsi_ai.evaluation.attention_checks` / `attention_probes` | library calls | WIRED | No local numerics |
 
 ### Data-Flow Trace (Level 4)
 
 | Artifact | Data Variable | Source | Produces Real Data | Status |
 |----------|---------------|--------|--------------------|--------|
-| ScreeningOutput | prediction, confidence | `/api/inference/{id}/screening` from stored `result.json` + card | Yes (UAT 01: 84.3 % / 15.7 %, T = 1.2 from the registered V0) | FLOWING |
-| WSIViewer heatmap | image, grid, cells | `heatmap.png`, `attention/summary`, `attention/cells` from `attention.h5` | Yes (19,462 cells on the real slide) | FLOWING |
-| TopPatchGallery | patch images | `/patches/{i}/image` from manifest + `read_patch` | Yes (UAT 07: gallery #1 matches rank-1 cell) | FLOWING |
-| ModelCard / AboutData | card, acknowledgement | `/models/{id}/card`, `/about/data` | Yes (UAT 19, 20) | FLOWING |
+| ScreeningOutput | prediction, confidence | `/api/inference/{id}/screening` | Yes (UAT 01) | FLOWING |
+| WSIViewer heatmap | image, grid, cells | `heatmap.png`, `attention/summary`, `attention/cells` | Yes (19,462 cells, UAT 07/12) | FLOWING |
+| TopPatchGallery | patch images | `/patches/{i}/image` via the reader handle | Yes (UAT 07: gallery #1 equals rank-1 cell) | FLOWING |
+| OverviewThumbs | overview image | `/overview.jpg` via the reader handle | Yes; no heatmap pixels without the caption | FLOWING |
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Frontend unit suite | `cd src/frontend && npx vitest run` | 20 files, 328 passed | PASS |
-| Heatmap + attention-check library | `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_visualization_heatmap.py tests/test_attention_checks.py -q` | all passed | PASS |
-| CLI held-out refusal tests | `cd experiments && ../src/backend/.venv/bin/python -m pytest tests/test_attention_checks_cli.py -q -k "refuses or split or never"` | 4 passed, 10 deselected | PASS |
-| Torch-free imports | `python -I -c "import wsi_ai.visualization.heatmap, wsi_ai.evaluation.attention_checks; ..."` | no torch/scipy/torchvision in `sys.modules` | PASS |
-| CR-AI-01 bypass | read `experiments/attention_checks.py:344-352` | guard checks only `contract.provenance`; not executed | CONFIRMED BY CODE (not run) |
-| Full ai / backend / experiments suites, tsc, vite build, Playwright | not re-run (long; orchestrator measured: 1799+1 skipped / 316 / 663 / 328 / clean / ok / 20) | n/a | SKIP |
+| Frontend unit suite | `cd src/frontend && npx vitest run` | 21 files, 342 passed | PASS |
+| Type check | `cd src/frontend && npx tsc --noEmit` | exit 0, no output | PASS |
+| Attention CLI guards | `cd experiments && ../src/backend/.venv/bin/python -m pytest tests/test_attention_checks_cli.py -q` | 18 passed | PASS |
+| Tile isolation, reader pool, explainability API | `cd src/backend && .venv/bin/python -m pytest tests/test_explainability_tile_isolation.py tests/test_slide_manager.py tests/test_explainability_api.py` | 80 passed | PASS |
+| Slide-switch test discriminates (mutation) | revert `statusForSlide` and the App payload check, run `App.slideSwitch.test.tsx` | 1 failed, 1 passed; files restored | PASS (test is a real guard) |
+| Tile gate | read `heatmap_overhead.json` gates | cmu1 1.2163, dense 1.4968, both `ratio_met` false | FAIL (gap) |
+| Frame gate | read `heatmap_frame_time.json` | MET at DPR 1 and DPR 2 | PASS |
+| Full ai / backend / experiments suites, vite build, Playwright | not re-run by me (10-39 measured: 1799+1 skipped / 336, 0 skipped / 667 / built / 20 passed) | n/a | SKIP |
 
 ### Probe Execution
 
-Step 7c: SKIPPED. No PLAN or verification criterion declares a `probe-*.sh`, and no conventional `scripts/*/tests/probe-*.sh` applies to this phase.
+Step 7c: SKIPPED. No PLAN or verification criterion declares a `probe-*.sh`, and no conventional `scripts/*/tests/probe-*.sh` applies.
 
 ### Requirements Coverage
 
 | Requirement | Source Plans | Description | Status | Evidence |
 |-------------|--------------|-------------|--------|----------|
-| XAI-01 | 10-04, 10-09, 10-14, 10-17, 10-01, 10-26, 10-32, 10-03 (and others) | Torch-free heatmap module; summary/png/cells/overview with ETags and 409 stale | SATISFIED | Truth 5; warnings WR-BE-01/02 |
-| XAI-02 | 10-09, 10-20, 10-01, 10-25, 10-26, 10-03 | Manifest-backed patch thumbnail surviving restart | SATISFIED | Truth 5, truth 1 (UAT gallery) |
-| XAI-03 | 10-08, 10-13, 10-16, 10-18, 10-02, 10-25, 10-30, 10-31, 10-03 | Viewer heatmap layer, keyed overlays, culling, DPR, 30k frame < 16 ms, tile p95 unchanged | BLOCKED | Truth 2: tile gate NOT MET; REQUIREMENTS.md correctly leaves it Pending; also CR-FE-02 |
-| XAI-04 | 10-15, 10-18, 10-22, 10-23, 10-24, 10-25, 10-02, 10-31 (and others) | Screening tab, model card, banner, gallery, honest state matrix | SATISFIED with gap | Truths 3 and 8: matrix verified; stale-selection transition CR-FE-01 should be fixed. REQUIREMENTS.md has it Complete; recommend the gap plan re-confirm it |
-| XAI-05 | 10-05, 10-07, 10-10, 10-12, 10-15, 10-19, 10-27, 10-29 (and others) | In-house i18n, `Intl` formatting, language toggle, `<html lang>`, backend safety texts v0 | SATISFIED | Truth 4 |
-| XAI-06 | 10-06, 10-11, 10-03 | Randomisation, deletion vs random, fold stability in experiments | SATISFIED with gap | Truth 6 implemented; truth 7: CR-AI-01 guard bypass. REQUIREMENTS.md has it Complete; recommend the gap plan re-confirm it |
+| XAI-01 | 10-01, 10-04, 10-09, 10-14, 10-17, 10-26, 10-32, 10-33, 10-39 (and others) | Torch-free heatmap; summary / png / cells / overview with ETags and 409 stale; 304 only after validation | SATISFIED | Truth 5; REQUIREMENTS.md Complete (consistent) |
+| XAI-02 | 10-09, 10-20, 10-25, 10-26, 10-33, 10-39 (and others) | Manifest-backed patch thumbnail surviving restart | SATISFIED | Truth 5, truth 1; REQUIREMENTS.md Complete (consistent) |
+| XAI-03 | 10-08, 10-13, 10-16, 10-18, 10-25, 10-30, 10-31, 10-33, 10-35, 10-37, 10-38, 10-39 (and others) | Viewer heatmap layer, keyed overlays, outlines and labels, 30k frame < 16 ms, tile p95 unchanged | BLOCKED | Truth 2: tile half NOT MET. REQUIREMENTS.md correctly leaves the checkbox unticked and the traceability row Pending with the 10-37 numbers; the ghost-label part (truth 9) is now satisfied |
+| XAI-04 | 10-15, 10-18, 10-22, 10-23, 10-24, 10-25, 10-31, 10-34, 10-39 (and others) | Screening tab, model card, banner, gallery, honest state matrix | SATISFIED | Truths 3 and 8; re-confirmed after the slide-switch fix (WR-02 residual noted); REQUIREMENTS.md Complete (consistent) |
+| XAI-05 | 10-05, 10-07, 10-10, 10-12, 10-15, 10-19, 10-27, 10-29, 10-39 (and others) | In-house i18n, `Intl`, language toggle, `<html lang>`, backend safety texts v0 | SATISFIED | Truth 4; REQUIREMENTS.md Complete (consistent) |
+| XAI-06 | 10-06, 10-11, 10-36, 10-39 | Randomisation, deletion vs random, fold stability; never held-out | SATISFIED | Truths 6 and 7; re-confirmed after the guard fix; REQUIREMENTS.md Complete (consistent) |
 
-All six IDs appear in at least one PLAN `requirements:` frontmatter (counts across the 32 plans: XAI-01 x9, XAI-02 x7, XAI-03 x11, XAI-04 x16, XAI-05 x13, XAI-06 x4). No orphaned requirements: REQUIREMENTS.md maps exactly XAI-01..06 to Phase 10, and each is claimed by a plan.
+All six IDs appear in at least one PLAN `requirements:` frontmatter and in `.planning/REQUIREMENTS.md` (lines 245-271 checkboxes, 587-592 traceability, one row each). No orphaned requirements: the file maps exactly XAI-01..06 to Phase 10. REQUIREMENTS.md statuses match this verification: five Complete, XAI-03 Pending. The Complete rows keep the in-sample wording (alignment and plumbing, not model performance; held-out test pending Phase 16).
 
 ### Anti-Patterns Found
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
-| `experiments/attention_checks.py` | 351 | Guard keyed on the main model only (CR-AI-01) | BLOCKER (for truth 7) | Held-out guard bypass on a misuse path |
-| `src/frontend/src/features/analysis/AnalysisPanel.tsx` / `App.tsx` | 172-190 / 59-65 | Stale selection stamped with the new slide id (CR-FE-01) | BLOCKER (for truth 8) | Transient wrong-slide prediction/heatmap |
-| `src/frontend/src/features/wsi-viewer/WSIViewer.tsx` | 716-738 | Label clamp without visibility test (CR-FE-02) | BLOCKER (for truth 9) | False rank chips at canvas edges |
-| `src/backend/app/services/explainability_service.py` | ~370-410 | Slide reads under the shared tile lock; no cache re-check after lock | BLOCKER (for truth 2) | Tile p95 16x under overview traffic |
-| `src/frontend/src/features/screening/OverviewThumbs.tsx` | 87-103 | Heatmap `<img>` rendered when `heatmap_caption` is missing (WR-FS-01) | WARNING | Edge-case breach of the "no heatmap without caption" prohibition (10-02); only if the backend payload lacks the key |
-| `src/frontend/src/features/screening/ScreeningOutput.tsx` | 349-379 | "calibrated" tag without qualification when the card is not ok (WR-FS-02) | WARNING | Overstated confidence when the card cannot be checked |
-| `src/backend/app/api/routes/explainability.py` / `screening_service.py` | 36-47 / 430 | 304 without revalidation; sc1 ETag omits heatmap block (WR-BE-01/02) | WARNING | Stale 304 for a removed/corrupt `attention.h5` |
-| `src/backend/scripts/seed_e2e_fixture.py` | 96-107 | Unguarded `unlink` / `rmtree` (WR-BE-03) | WARNING | Could delete real slides if pointed at `data/` |
-| `docs/TODO.md`, `docs/DEV_GUIDE.md` | n/a | Stale counts and open items (WR-BE-05) | WARNING | Docs contradict AGENTS.md |
-| other 10-REVIEW items | n/a | 33 warnings / 30 info total; test-adequacy gaps (WR-FS-06/07, WR-AI-09), harness isolation (WR-FE-04/05/06) | WARNING / INFO | See 10-REVIEW.md; worth folding into the gap plan only where cheap |
+| `experiments/benchmarks/heatmap_overhead.json` | gates | Tile gate false on cmu1 and dense | BLOCKER (truth 2) | Success criterion 2 not met |
+| `experiments/benchmarks/heatmap_overhead.py` | 94-95, 445-451 | Traffic overview reads cold only about four times after the bucket snap; comment and docstring claim otherwise (WR-01) | WARNING (weakens the SC2 instrument) | Re-measurements are optimistic; fix before the next measurement |
+| `src/frontend/src/features/analysis/AnalysisPanel.tsx` | 73, 106-108, 182 | `loadError` not slide-tagged; one-render stale `load_error` on slide switch (WR-02) | WARNING | Spurious error row for one commit; no prediction, confidence or heatmap |
+| `experiments/attention_checks.py` | 349-358 | Mixed-provenance guard after fold-mismatch check; label rule equivalent to the old one; main test pins the mixed guard (WR-03) | WARNING | Exit code 4 instead of 2 for some refused mixed runs; test docstring imprecise |
+| `.env.example` | n/a | `WSI_EXPLAIN_CACHE_BYTES` and `WSI_API_PROXY_TARGET` not present (grep, 0 hits) | INFO | Pending user action, not a verification item |
+| other | n/a | 10-REVIEW IN-01..IN-06 (cached summary validation, sliver strokes, whitespace caption, unreachable branch) | INFO | See 10-REVIEW.md |
 
-Debt-marker scan (`TBD|FIXME|XXX`) over the 120 phase files: no hit in code; one hit in `docs/DECISIONS.md:182` ("TBD"), a line from commit e4dc50dd (2026-09-20) that Phase 10 did not add, so it is not a phase blocker. Known cosmetic deferred items (HUD zoom lag, heatmap over the OSD navigator) are logged in `deferred-items.md` and are not counted.
+Debt-marker scan (`TBD|FIXME|XXX`) over the main source files changed by the gap closure (attention_checks, slide_manager, explainability_service, AnalysisPanel, App, WSIViewer, OverviewThumbs): no hit. The pre-existing `docs/DECISIONS.md` "TBD" line from before Phase 10 is not a phase blocker. Known cosmetic items (HUD zoom lag, heatmap over the OSD navigator, visible in the re-captured UAT images) are in `deferred-items.md` and are not counted.
 
 ### Human Verification Required
 
-See the `human_verification` frontmatter. In order: (1) native resize grip with a real mouse, still open from the 10-03 review; (2) outline contrast over the dark viridis end (not exercisable here, informational); (3) V4 contribution layer and strip scroll after 09-02/09-03; (4) Vietnamese wording review. Pending user action (not a verification item): add `WSI_EXPLAIN_CACHE_BYTES=67108864` and `WSI_API_PROXY_TARGET=http://localhost:8000` to `.env.example`; I confirmed neither string is in `.env.example` yet.
+See the `human_verification` frontmatter. In order: (1) native resize grip with a real mouse; (2) outline contrast over the dark viridis end (not exercisable, informational); (3) V4 contribution layer and strip scroll after 09-02/09-03; (4) Vietnamese wording review; (5) a human read of the ADR-43 amendment and the XAI rows for honest wording. These are tracked but do not change the status, which is already `gaps_found` from truth 2.
 
 ### Gaps Summary
 
-Run `/gsd-plan-phase 10 --gaps` with four concerns, in this priority:
+One gap remains, and it is the one the user already routed to investigation:
 
-1. **Tile latency under heatmap traffic (SC2, XAI-03).** The expected root cause is cold overview and patch reads holding `entry.lock`, which tile serving also takes. Fix the lock scope, snap `max_size`, re-check the cache after taking the lock (WR-BE-04), then re-measure with `heatmap_overhead.py` on an idle machine. Do not relax the criterion.
-2. **Slide-switch stale selection (CR-FE-01).** Slide-consistent `status` in AnalysisPanel, a payload check in App, and an App-level slide-switch regression test. This protects the phase's central honesty claim.
-3. **Ghost rank labels (CR-FE-02).** Add a canvas-intersection test, a unit test, and re-capture the affected UAT images (07, 10-14).
-4. **CLI guard bypass (CR-AI-01).** One-line guard fix plus a regression test and the honesty-level correction, ideally before Phase 16 uses the attention library.
+1. **Tile latency under heatmap traffic (SC2 tile half, XAI-03).** Reads are now off the tile lock and the effect fell from 16.4x to 1.22x on cmu1 (1.50x on dense, a 3.1 ms idle p95 that leaves 0.3 ms of headroom), but the 1.10 gate is not met on either role and the cmu1 traffic p95 is 19 % above the 11.4 ms baseline. The stability repeats in 10-37 (cmu1 1.17..1.22, dense 1.50..1.63) show the failure is stable. Next step as chosen by the user: a `/gsd-debug` session separating GIL contention from remaining lock or cache effects. Before any re-measurement, fix WR-01 so the overview traffic is cold again, otherwise a MET could be an artifact. Do not relax the criterion; if the debug session shows the 1.10 gate is unreachable for a single in-process TestClient benchmark, that is a user decision about the criterion (override or reworded gate), not something the verifier can grant.
 
-Cheap related warnings worth including: WR-FS-01 (caption gate in OverviewThumbs), WR-FS-02 (calibrated tag with an unverified card), WR-BE-01/02 (304 revalidation and ETag coverage), WR-BE-05 (stale docs). After closure, re-verify; XAI-04 and XAI-06 should be re-confirmed, and XAI-03 can then move to Complete.
+Recommended cheap follow-ups, not blocking: WR-02 (slide-tagged `loadError` plus an A to B test), WR-03 (move the mixed-provenance check ahead of the fold-mismatch loop plus a test with differing encoders), WR-01 (above). Phase 11 is not blocked by the three closed items; the phase as a whole stays at `gaps_found` until XAI-03 is resolved or the user accepts an override.
 
-What I confirmed independently versus took on trust: I re-ran vitest (328), the heatmap and attention-check library tests, four CLI refusal tests and the torch-free import check; I read the three critical code sites and viewed four UAT images. I did not re-run the full ai/backend/experiments suites, tsc, vite build or Playwright, and rely on the orchestrator's recorded counts for those. CR-FE-01 and CR-AI-01 were confirmed by reading code, not by reproducing them.
+What I confirmed independently versus took on trust: I read the code at every gap site, the committed benchmark JSON, REQUIREMENTS.md and the summaries; I re-ran vitest (342), `tsc --noEmit`, the attention CLI tests (18), the three backend explainability test files (80), ran a mutation check on the slide-switch guard, and viewed two re-captured UAT images. I did not re-run the full ai / backend / experiments suites, vite build or Playwright, and rely on the 10-39 measured counts for those.
 
 ---
 
