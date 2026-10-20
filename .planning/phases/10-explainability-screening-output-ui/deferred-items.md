@@ -47,3 +47,16 @@ Observed while capturing the real-slide screenshots; both are cosmetic, outside 
 - **Heatmap canvas paints over the OpenSeadragon navigator.** The overlay canvas (`z-index: 10`) sits above the navigator, so
   at mid zoom heatmap cells of the main view are drawn inside the mini-map (uat images 12-14 and 16). Cosmetic; the
   navigator is not interactive under the canvas (pointer-events none).
+
+## Found during 10-39 (2026-10-20)
+
+- Two pre-existing identifier-shaped strings in committed docs, both from earlier phases and not touched by 10-39 (the plan's
+  acceptance grep expects 0 per file, so the plan text did not know about them): `docs/DECISIONS.md` line 885 names a CMU-1
+  sample-slide inference id (`inf_` plus 16 hex characters) in an older ADR, and `docs/TODO.md` line 84 names a leaked synthetic
+  manifest directory (`slide_` plus 16 hex characters). Neither is a TCGA name or a patient identifier and the repo-hygiene tests
+  pass. Not fixed (scope boundary: editing historical ADR and TODO lines is not part of the Phase 10 gap closure); a docs
+  clean-up can replace them with role labels.
+- The plan's Task 1 verify ends with `pytest tests/test_phase10_real_heatmap.py -q -rs | grep -q "passed"`. The project's
+  `addopts = "-ra -q"` plus the extra `-q` is `-qq`, which prints no summary line, so that grep cannot match. The test was
+  confirmed with `pytest tests/test_phase10_real_heatmap.py -rs` (`1 passed`, no skip). The same applies to any plan command
+  that adds `-q`; use no extra `-q` to see the counts.
