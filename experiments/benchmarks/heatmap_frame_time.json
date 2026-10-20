@@ -4,11 +4,11 @@
   "competing_load": {
     "after": {
       "gpu_util_percent": 0,
-      "load1": 0.6
+      "load1": 0.81
     },
     "before": {
-      "gpu_util_percent": 0,
-      "load1": 0.64
+      "gpu_util_percent": 38,
+      "load1": 0.42
     }
   },
   "excludes": "style/paint/composite and asynchronous tile decode",
@@ -23,20 +23,20 @@
   },
   "honesty_level": "SYNTHETIC-TESTED",
   "launch_flags": [],
-  "measured_at": "2026-10-19T16:40:14Z",
+  "measured_at": "2026-10-20T03:25:35Z",
   "min_frames": 300,
   "per_dpr": [
     {
-      "delta_p95_on_minus_off_ms": -0.555,
+      "delta_p95_on_minus_off_ms": -0.5,
       "dpr": 1,
       "gate_ms": 16.0,
       "heatmap_off": {
         "blocks": 2,
         "frames": {
-          "max": 1.6,
-          "n": 390,
+          "max": 2,
+          "n": 416,
           "p50": 0.3,
-          "p95": 0.955
+          "p95": 0.9
         },
         "long_animation_frames": {
           "count": 0,
@@ -44,8 +44,8 @@
           "total_ms": 0
         },
         "overlay_ms": {
-          "max": 0.2,
-          "n": 391,
+          "max": 0.1,
+          "n": 417,
           "p50": 0,
           "p95": 0.1
         },
@@ -53,24 +53,24 @@
         "overlay_painted_samples_before": 0,
         "raf_interval_ms": {
           "max": 16.8,
-          "n": 391,
+          "n": 417,
           "p50": 16.7,
-          "p95": 16.7
+          "p95": 16.8
         },
         "t0_source": "viewport.update",
         "tile_only_frames": {
-          "max": 0.3,
+          "max": 0.4,
           "n": 1,
-          "p50": 0.3,
-          "p95": 0.3
+          "p50": 0.4,
+          "p95": 0.4
         }
       },
       "heatmap_on": {
         "blocks": 2,
         "frames": {
-          "max": 0.7,
-          "n": 378,
-          "p50": 0.3,
+          "max": 0.5,
+          "n": 403,
+          "p50": 0.2,
           "p95": 0.4
         },
         "long_animation_frames": {
@@ -80,7 +80,7 @@
         },
         "overlay_ms": {
           "max": 0.2,
-          "n": 390,
+          "n": 415,
           "p50": 0,
           "p95": 0.1
         },
@@ -88,16 +88,16 @@
         "overlay_painted_samples_before": 165,
         "raf_interval_ms": {
           "max": 16.8,
-          "n": 390,
+          "n": 415,
           "p50": 16.7,
-          "p95": 16.7
+          "p95": 16.8
         },
         "t0_source": "viewport.update",
         "tile_only_frames": {
-          "max": 0.5,
+          "max": 0.3,
           "n": 12,
-          "p50": 0.3,
-          "p95": 0.445
+          "p50": 0.25,
+          "p95": 0.3
         }
       },
       "status": "MET",
@@ -113,7 +113,7 @@
       "heatmap_off": {
         "blocks": 2,
         "frames": {
-          "max": 2.5,
+          "max": 3.5,
           "n": 436,
           "p50": 0.4,
           "p95": 1.3
@@ -124,7 +124,7 @@
           "total_ms": 0
         },
         "overlay_ms": {
-          "max": 0.2,
+          "max": 0.1,
           "n": 437,
           "p50": 0,
           "p95": 0.1
@@ -139,16 +139,16 @@
         },
         "t0_source": "viewport.update",
         "tile_only_frames": {
-          "max": 0.9,
+          "max": 0.8,
           "n": 1,
-          "p50": 0.9,
-          "p95": 0.9
+          "p50": 0.8,
+          "p95": 0.8
         }
       },
       "heatmap_on": {
         "blocks": 2,
         "frames": {
-          "max": 0.7,
+          "max": 0.9,
           "n": 419,
           "p50": 0.3,
           "p95": 0.5
@@ -160,7 +160,7 @@
         },
         "overlay_ms": {
           "max": 0.2,
-          "n": 431,
+          "n": 429,
           "p50": 0,
           "p95": 0.1
         },
@@ -168,16 +168,16 @@
         "overlay_painted_samples_before": 165,
         "raf_interval_ms": {
           "max": 16.8,
-          "n": 431,
+          "n": 429,
           "p50": 16.7,
-          "p95": 16.8
+          "p95": 16.7
         },
         "t0_source": "viewport.update",
         "tile_only_frames": {
           "max": 0.5,
-          "n": 12,
+          "n": 10,
           "p50": 0.3,
-          "p95": 0.445
+          "p95": 0.455
         }
       },
       "status": "MET",
