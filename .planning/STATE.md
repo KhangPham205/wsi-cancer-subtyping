@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-06-PLAN.md
-last_updated: "2026-10-20T17:23:49.542Z"
+stopped_at: Completed 16-07-PLAN.md
+last_updated: "2026-10-20T17:55:33.809Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 511768340addf848784c75cc7ba108686f3b0db4
+state_head: 11441f07e8442c55179794d883c5884779ff7cdb
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 290
-  completed_plans: 209
+  completed_plans: 210
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 5 of 29
+Plan: 6 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -282,6 +282,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P04 | 12 min | 2 tasks | 4 files |
 | Phase 16 P05 | 18 min | 2 tasks | 2 files |
 | Phase 16 P06 | 12 min | 2 tasks | 2 files |
+| Phase 16 P07 | 29 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -630,6 +631,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-05: heldout.py scores every held-out metric in one pass per bootstrap index array over rows sorted by patient_key; shared_bootstrap_indices makes the single stats.cluster_bootstrap_indices call and its list is reused by every member — One resampler and one row order keep paired comparisons paired (T-16-07) and make results independent of input row order; the percentile rule is the stats.cluster_bootstrap rule, cross-checked in a test on the same seed
 - [Phase 16]: 16-05: load_predictions accepts an optional per-row schema key (must equal heldout-prediction/1.0 when present); heldout_metrics records the checkpoint temperature but never fits it; BCa omitted with reason 'not provided by wsi_ai.evaluation.stats' — D-14 lists no schema field in the row, so 16-17 may add one without breaking the reader; D-15/D-16/D-17 forbid a fit function in heldout.py and allow BCa only if Phase 5 provides it
 - [Phase 16]: 16-06: predict_member needs an extraction pin per scored slide (unpinned is refused as misaligned_features) and a cpu or lease-resolved device (auto refused). — Fail-closed on D-11 (pin) and R-26 (lease); resolve_bags alone ignores a missing pin.
+- [Phase 16]: 16-07: write_test_access_record gained a confined relpath keyword (relative POSIX under test/, no '..', .json, resolved target inside <run_dir>/test); run_ablation.refit_variant_with_seed reads the device from the ablation run manifest and refit_from_cv_run(seed=None) keeps seed 1337 — D-07 amendment (one writer, confined path) and D-08 (seed refits through the one refit core); defaults pinned by tests
 
 ### Pending Todos
 
@@ -695,9 +697,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-06-PLAN.md
+**Stopped at:** Completed 16-07-PLAN.md
 
-Last session: 2026-10-20T17:23:34.618Z
+Last session: 2026-10-20T17:55:33.587Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None

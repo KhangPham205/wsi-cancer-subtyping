@@ -142,7 +142,7 @@ See `key-decisions` above. The relpath choice (RESEARCH C5) is a keyword on the 
 
 | Check | Result |
 |-------|--------|
-| `src/ai/tests/test_test_lock.py` | 24 passed (20 existing + 4 new... all green) |
+| `src/ai/tests/test_test_lock.py` | 24 passed (20 existing + 4 new) |
 | `experiments/tests/test_refit_register.py` | 49 passed (48 existing + 1 new) |
 | `test_ablation.py -k refit_variant_with_seed` | 1 passed |
 | Acceptance greps | `relpath: str = "test/test_access.json"` 1; `def write_test_access_record` 1; `def refit_variant_with_seed` 1; `seed: int \| None = None` in refit_model.py 1 |
