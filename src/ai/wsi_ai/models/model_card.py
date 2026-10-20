@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai import privacy
+from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.refit_rule import WEIGHTS_FINAL_EPOCH
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
@@ -114,6 +115,11 @@ SYNTHETIC_LIMITATIONS = (
 )
 
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_SHA256_PREFIX_HEX = re.compile(r"[0-9a-f]{12}")
+#: The phrase a held-out text must never carry once the test was accessed more than once (counts come from the label).
+_ONCE_PHRASE = re.compile(r"evaluated\s+once", re.IGNORECASE)
+#: Hash-prefix fields of an evaluated block; only 12-hex prefixes may appear in a card (10 D-38: no 64-hex string).
+_HELD_OUT_PREFIX_FIELDS = ("subject_sha256_prefix", "lock_file_sha256_after_prefix", "member_weights_sha256_prefix")
 _VARIANT = re.compile(r"V[0-9]+")
 _VALID_HELD_OUT = (HELD_OUT_NOT_EVALUATED_STATUS, HELD_OUT_EVALUATED_STATUS)
 _VALID_HONESTY = (HONESTY_SYNTHETIC, HONESTY_TRAINED)
@@ -642,7 +648,7 @@ def validate_model_card(
             "(licences and encoder count)."
         )
 
-    errors.extend(_held_out_errors(card.get("held_out_test")))
+    errors.extend(_held_out_errors(card.get("held_out_test"), card))
     limitations = card.get("limitations")
     if not (isinstance(limitations, list) and limitations and all(isinstance(x, str) for x in limitations)):
         errors.append("limitations must be a non-empty list of strings.")
@@ -826,7 +832,12 @@ def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract 
     return errors
 
 
-def _held_out_errors(held_out: Any) -> list[str]:
+def _held_out_errors(held_out: Any, card: Mapping[str, Any] | None = None) -> list[str]:
+    """The ``held_out_test`` rules. The D-33 evaluated-block rules apply to ``model-card/1.2`` cards (``card``).
+
+    A 1.0 or 1.1 card that says ``evaluated`` keeps the Phase 7 rule (``test_access_count >= 1``); only a 1.2 card is
+    written by :func:`apply_held_out_results`, which is where a real block comes from.
+    """
     if not isinstance(held_out, dict):
         return ["held_out_test must be a mapping."]
     status, count = held_out.get("status"), held_out.get("test_access_count")
@@ -841,6 +852,76 @@ def _held_out_errors(held_out: Any) -> list[str]:
         errors.append("held_out_test.status 'not_yet_evaluated' requires test_access_count == 0.")
     if status == HELD_OUT_NOT_EVALUATED_STATUS and held_out.get("text") != HELD_OUT_NOT_EVALUATED:
         errors.append(f"held_out_test.text must be {HELD_OUT_NOT_EVALUATED!r} while not evaluated.")
+    if status == HELD_OUT_EVALUATED_STATUS:
+        if _is_count(count) and count > 1 and any(_ONCE_PHRASE.search(text) for text in _block_strings(held_out)):
+            errors.append("held_out_test must not say 'evaluated once' when test_access_count > 1.")
+        if isinstance(card, Mapping) and card.get("schema") == MODEL_CARD_SCHEMA_1_2:
+            errors.extend(_evaluated_block_errors(held_out, card))
+    return errors
+
+
+def _block_strings(node: Any) -> list[str]:
+    """Every string value in a nested block (keys excluded)."""
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, Mapping):
+        return [text for value in node.values() for text in _block_strings(value)]
+    if isinstance(node, (list, tuple)):
+        return [text for value in node for text in _block_strings(value)]
+    return []
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _metric_errors(node: Any, path: str) -> list[str]:
+    """``ci95`` rule for every metric entry (a mapping with a ``value``) under ``held_out_test.metrics``.
+
+    An entry whose value is ``None`` (a metric the test set cannot support) needs no interval; it says why in ``reason``.
+    """
+    if not isinstance(node, Mapping):
+        return []
+    if "value" in node:
+        value, ci95 = node.get("value"), node.get("ci95")
+        errors: list[str] = []
+        if value is None:
+            return errors
+        if not _is_finite_number(value):
+            errors.append(f"{path}.value must be a finite number or null.")
+        if not (isinstance(ci95, (list, tuple)) and len(ci95) == 2 and all(_is_finite_number(x) for x in ci95)):
+            errors.append(f"{path}.ci95 must be a list of two numbers for a metric that has a value.")
+        return errors
+    return [error for key, child in node.items() for error in _metric_errors(child, f"{path}.{key}")]
+
+
+def _evaluated_block_errors(held_out: Mapping[str, Any], card: Mapping[str, Any]) -> list[str]:
+    """The D-33 rules of an evaluated block: label, patients, run id, weights binding, intervals, 12-hex prefixes."""
+    errors: list[str] = []
+    label = held_out.get("label")
+    if not (isinstance(label, str) and label.startswith(wording.HELD_OUT_LABEL_PREFIX)):
+        errors.append(f"held_out_test.label must start with {wording.HELD_OUT_LABEL_PREFIX!r}.")
+    n_patients = held_out.get("n_patients")
+    if not (_is_count(n_patients) and n_patients >= 1):
+        errors.append("held_out_test.n_patients must be an integer >= 1.")
+    run_id = held_out.get("test_run_id")
+    if not (isinstance(run_id, str) and HELD_OUT_RUN_ID_PATTERN.fullmatch(run_id)):
+        errors.append("held_out_test.test_run_id must match YYYYMMDD-HHMM_heldout_<8 hex>.")
+    model = _mapping(card.get("model"))
+    card_prefix = model.get("weights_sha256_prefix")
+    if card_prefix is None and isinstance(model.get("weights_sha256"), str):
+        card_prefix = model["weights_sha256"][:12]
+    member_prefix = held_out.get("member_weights_sha256_prefix")
+    if not (isinstance(member_prefix, str) and member_prefix == card_prefix):
+        errors.append("held_out_test.member_weights_sha256_prefix must equal the card's model.weights_sha256_prefix.")
+    for field in _HELD_OUT_PREFIX_FIELDS:
+        value = held_out.get(field)
+        if value is not None and not (isinstance(value, str) and _SHA256_PREFIX_HEX.fullmatch(value)):
+            errors.append(f"held_out_test.{field} must be a 12-character lower-case hex prefix.")
+    metrics = held_out.get("metrics")
+    if metrics is not None and not isinstance(metrics, Mapping):
+        errors.append("held_out_test.metrics must be a mapping.")
+    errors.extend(_metric_errors(metrics, "held_out_test.metrics"))
     return errors
 
 
