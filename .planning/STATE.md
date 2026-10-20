@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: Completed 10-37-PLAN.md
-last_updated: "2026-10-20T03:28:17.549Z"
+stopped_at: Completed 10-38-PLAN.md
+last_updated: "2026-10-20T03:40:08.101Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 10 execution started
-state_head: eeb501e71c565c6507e0809518067872f21f08ab
+state_head: 2152129c9c23ec20e9cd22a02aa351dc95f7cf59
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 189
-  completed_plans: 158
+  completed_plans: 159
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 38 of 39
+Plan: 39 of 39
 Status: Ready to execute
 Last activity: 2026-10-20 — Phase 10 gap-closure execution started
 
@@ -224,6 +224,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P35 | 4 min | 2 tasks | 3 files |
 | Phase 10 P36 | 6 min | 2 tasks | 2 files |
 | Phase 10 P37 | 8h wall-clock (checkpoint waits) | 3 tasks | 2 files |
+| Phase 10 P38 | 5min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -454,6 +455,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-35: outline visibility is one filter at box-building time on the snapped box (strict inequalities), feeding both stroke passes and the label loop; edge-touching boxes are not visible
 - [Phase 10]: 10-36: mixed synthetic and trained provenance runs of attention_checks.py are refused (exit 2); every accepted run carries one provenance level — Neither SYNTHETIC-TESTED nor TRAINED-ON-REAL is true for a mixed run; no legitimate use mixes them
 - [Phase 10]: 10-37: user selected 'investigate' - criterion 2 recorded NOT MET (tile half: cmu1 ratio 1.216, dense 1.497 vs 1.10) and MET (frame half, DPR 1 and 2); XAI-03 stays Pending; /gsd-debug on residual tile-latency tail (GIL vs lock vs cache) before another fix
+- [Phase 10]: 10-38: XAI-03 stays Pending; UAT re-capture approved (user reply 'Approved') but 10-37 tile-latency half of criterion 2 is NOT MET and user chose investigate
 
 ### Pending Todos
 
@@ -515,9 +517,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-37-PLAN.md
+**Stopped at:** Completed 10-38-PLAN.md
 
-Last session: 2026-10-20T03:28:17.367Z
+Last session: 2026-10-20T03:40:07.908Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
