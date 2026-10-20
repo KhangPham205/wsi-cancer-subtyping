@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: "Phase 10 reopened (XAI-03 deferred); merged with Phases 11-13 (in progress: 11 at 28/32, 12 at 9/12, 13 at 8/9)"
-last_updated: "2026-10-20T14:03:48.229Z"
+stopped_at: Completed 16-03-PLAN.md
+last_updated: "2026-10-20T14:26:09.117Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 16 execution started
-state_head: 98b4050462ca6b0010cd1b85db460f889e1c4774
+state_head: c8f4ed7f11f473aa8804a091abc75d36075ffd35
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 242
-  completed_plans: 205
+  completed_plans: 206
   percent: 40
 ---
 
@@ -31,8 +31,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 1 of 29
-Status: Executing Phase 16
+Plan: 2 of 29
+Status: Ready to execute
 Last activity: 2026-10-20 — Phase 16 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 205/242 plans (85%) — 6/15 v1.0 phases complete (04–09); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
+Progress: [██████████████████░░] 205/242 plans ([████░░░░░░] 40%) — 6/15 v1.0 phases complete (04–09); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -278,6 +278,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P06 | 19min | 2 tasks | 11 files |
 | Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
 | Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
+| Phase 16 P03 | 30 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -687,9 +688,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 10 reopened with XAI-03 deferred (planning/v1-clinicgraphrag); Phase 13 at 13-08 complete and Phase 11 at 11-28/11-29 (planning/phase13-clinicgraphrag); both merged 2026-10-20
+**Stopped at:** Completed 16-03-PLAN.md
 
-Last session: 2026-10-20
+Last session: 2026-10-20T14:26:08.916Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
