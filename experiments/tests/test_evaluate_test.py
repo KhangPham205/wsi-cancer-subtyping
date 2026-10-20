@@ -850,3 +850,204 @@ def test_real_heldout_plan_is_pinned():
     assert evaluate_test.plan_protocol_problems(plan, protocol) == []
     assert evaluate_test.plan_ref(REAL_PLAN, plan["eval_protocol"]).resolve() == REAL_PROTOCOL.resolve()
     assert evaluate_test.plan_ref(REAL_PLAN, plan["cv_split"]).resolve() == REAL_SPLIT.resolve()
+
+
+# ------------------------------------------------------------------------------------------------ 16-15: freeze
+def stage_args(plan, stage: str, run_name: str, *extra, fixture: bool = True) -> list:
+    args = ["--config", plan, "--stage", stage, "--run-dir", run_name, *extra]
+    if fixture:
+        args.append("--allow-synthetic-fixture")
+    return args
+
+
+def passed_preflight(plan, capsys, run_name: str) -> None:
+    code, _out, err = preflight(plan, capsys, run_name=run_name)
+    assert code == 0, err
+
+
+def stage_refused(args, capsys, expected_code: int, expected_reason: str) -> dict:
+    code, out, err = run_main(args, capsys)
+    assert code == expected_code, (code, out, err)
+    payload = stderr_json(err)
+    assert payload["error"] == payload["reason"] == expected_reason and payload["exit_code"] == expected_code, payload
+    return payload
+
+
+def canonical_sha(subject: dict) -> str:
+    return hashlib.sha256(json.dumps(subject, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def access_set_of(world, run_name: str) -> dict:
+    return hw.read_json(world.root / run_name / "test" / "test_access_set.json")
+
+
+NO_SEEDS = {"members": {"seed_refits": {"enabled": False}}}  # the user's skip decision (D-08): freeze needs no seed member
+
+
+def test_freeze_writes_access_set_with_20_recipes_and_subject_sha(heldout_world, capsys):
+    """Tracer: preflight then freeze writes test/test_access_set.json once: 36 members with aliases, 20 recipes and the
+    canonical-JSON subject sha that the manifest records (D-05, D-06, D-23)."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "frz")
+    code, out, err = run_main(stage_args(plan, "freeze", "frz"), capsys)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    assert lines[-1] == access_count_line(0)
+    summary = json.loads("\n".join(lines[:-1]))
+    run_dir = world.root / "frz"
+    document = access_set_of(world, "frz")
+    assert list(document) == [
+        "schema", "task_id", "cv_split_sha256", "test_set_sha256", "eval_protocol_sha256", "plan_sha256", "ablation_run_id",
+        "frozen_set_sha256", "deployed_member_id", "members", "derived", "created_at",
+    ]
+    split = split_doc(world)
+    frozen = hw.read_json(world.frozen_set_path)
+    assert document["schema"] == evaluate_test.ACCESS_SET_SCHEMA == "heldout-access-set/1.0"
+    assert document["task_id"] == world.task_id and document["deployed_member_id"] == "frozen:V4"
+    assert document["cv_split_sha256"] == hw.sha256_of(world.split_path)
+    assert document["test_set_sha256"] == split["test"]["slide_ids_sha256"]
+    assert document["eval_protocol_sha256"] == hw.sha256_of(world.protocol_path)
+    assert document["plan_sha256"] == hw.sha256_of(plan) and document["ablation_run_id"] == world.ablation_run_dir.name
+    assert document["frozen_set_sha256"] == hw.sha256_of(world.frozen_set_path)
+
+    members = {m["member_id"]: m for m in document["members"]}
+    assert len(members) == len(document["members"]) == 6 + 2 * world.n_repeats * world.n_folds
+    assert sorted(m for m in members if members[m]["role"] == "frozen") == [f"frozen:V{k}" for k in range(6)]
+    assert not [m for m in members.values() if m["role"] == "seed"]
+    assert [m["member_id"] for m in document["members"] if m["deployed"]] == ["frozen:V4"]
+    for variant, entry in frozen["variants"].items():
+        member = members[f"frozen:{variant}"]
+        assert member["weights_sha256"] == entry["weights_sha256"] and member["contract_sha256"] == entry["contract_sha256"]
+        assert member["model_id"] == entry["model_id"] and member["variant_id"] == variant
+        assert member["aliases"] == [f"registered:{entry['model_id']}"]  # a registered model is an alias, never a member
+    for member in members.values():
+        assert re.fullmatch(r"[0-9a-f]{64}", member["weights_sha256"]) and re.fullmatch(r"[0-9a-f]{64}", member["contract_sha256"])
+        if member["role"] == "fold":
+            assert member["aliases"] == [] and member["variant_id"] in {"V0", "V4"} and not member["deployed"]
+            assert re.fullmatch(r"fold:V[04]:r\d+f\d+", member["member_id"])
+
+    derived = document["derived"]
+    assert len(derived) == 20 and len({r["recipe_id"] for r in derived}) == 20
+    assert {(r["parent_member_id"], r["stage"], r["seed"]) for r in derived} == {
+        (f"frozen:{v}", stage, seed)
+        for v in ("V0", "V4") for stage in ("attention_uv", "instance_encoder") for seed in range(1337, 1342)
+    }
+    assert all(r["recipe_id"] == f"rand:{r['parent_member_id']}:{r['stage']}:{r['seed']}" for r in derived)
+    assert derived[0] == {
+        "recipe_id": "rand:frozen:V0:attention_uv:1337", "parent_member_id": "frozen:V0", "stage": "attention_uv", "seed": 1337,
+    }
+
+    from wsi_ai.evaluation.test_lock import subject_sha256
+
+    subject = {k: v for k, v in document.items() if k != "created_at"}
+    assert evaluate_test.access_subject(document) == subject
+    sha = subject_sha256(subject)
+    assert sha == canonical_sha(subject) == summary["subject_sha256"]
+    manifest = hw.read_json(run_dir / "run_manifest.json")
+    assert manifest["subject_sha256"] == manifest["freeze"]["subject_sha256"] == sha
+    assert manifest["freeze"]["file"] == "test/test_access_set.json" and manifest["freeze"]["n_derived"] == 20
+    assert manifest["freeze"]["sha256"] == hw.sha256_of(run_dir / "test" / "test_access_set.json")
+    assert manifest["freeze"]["n_members"] == len(members) and manifest["freeze"]["n_seed"] == 0
+    assert manifest["stages_run"] == ["freeze", "preflight"] and set(manifest["stage_seconds"]) == {"preflight", "freeze"}
+    assert manifest["test_access_count"] == 0 and manifest["test_access"]["status"] == "locked"
+    assert manifest["plan_git_check"] == "passed" and "prior_test_inferences" in manifest and manifest["test_lock"]  # carried forward
+    assert manifest["evv02_partial"] is True  # seed refits were disabled by the plan
+    assert [d["message"] for d in manifest["deviations"]] == ["seed stability not run; fold stability only"]
+    assert manifest["deviations"][0]["reason"] == "disabled_by_plan"
+    for path in (run_dir / "run_manifest.json", run_dir / "test" / "test_access_set.json"):
+        assert str(world.root) not in path.read_text(encoding="utf-8"), path.name  # repo-relative paths only (D-27)
+    assert lock_files(world) == []
+
+    # the subject is a pure function of the members, the pins and the recipes: created_at is not part of it
+    plan_doc, inputs = load_world_inputs(world, plan)
+    rebuilt = evaluate_test.enumerate_members(inputs, plan_doc, run_dir)
+    again = evaluate_test.build_access_set(inputs, plan_doc, rebuilt, hw.sha256_of(plan), created_at="1999-01-01T00:00:00Z")
+    assert evaluate_test.access_subject(again) == subject and subject_sha256(evaluate_test.access_subject(again)) == sha
+
+
+def test_freeze_refuses_overwrite(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "twice")
+    assert run_main(stage_args(plan, "freeze", "twice"), capsys)[0] == 0
+    path = world.root / "twice" / "test" / "test_access_set.json"
+    before = path.read_bytes()
+    payload = stage_refused(stage_args(plan, "freeze", "twice"), capsys, 2, "outputs_exist_without_rerun")
+    assert "never overwritten" in payload["message"]
+    assert path.read_bytes() == before and lock_files(world) == []
+
+
+def test_freeze_refuses_missing_member_exit_3(heldout_world, capsys):
+    """A fold checkpoint removed after the preflight, and a member whose weights no longer match their SHA, exit 3 and
+    leave no access set (T-16-45, T-16-48)."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "gone")
+    corrupt = next((world.ablation_run_dir / "variants" / "V4" / "cv" / "fold_1_rep_1" / "checkpoint").glob("*/model_weights.pt"))
+    with corrupt.open("ab") as handle:
+        handle.write(b"x")
+    payload = stage_refused(stage_args(plan, "freeze", "gone"), capsys, 3, "frozen_set_mismatch")
+    assert "r1f1" in payload["message"] and "weights" in payload["message"]
+    shutil.rmtree(next((world.ablation_run_dir / "variants" / "V0" / "cv" / "fold_0_rep_0" / "checkpoint").glob("*")))
+    payload = stage_refused(stage_args(plan, "freeze", "gone"), capsys, 3, "frozen_set_mismatch")
+    assert "fold:V0:r0f0" in payload["message"]
+    assert not (world.root / "gone" / "test").exists() and lock_files(world) == []
+    assert hw.read_json(world.root / "gone" / "run_manifest.json")["last_failure"]["stage"] == "freeze"
+
+
+def test_freeze_leaves_lock_untouched(heldout_world, capsys, monkeypatch):
+    """freeze never calls acquire and never creates the lock file; the count stays 0 (D-07, D-09)."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "lock")
+
+    def forbidden(self, *args, **kwargs):
+        raise AssertionError("freeze must never acquire the held-out lock")
+
+    monkeypatch.setattr(TestLock, "acquire", forbidden)
+    code, out, err = run_main(stage_args(plan, "freeze", "lock"), capsys)
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(0) and lock_files(world) == []
+    assert TestLock.from_cv_split_dict(split_doc(world)).access_count() == 0
+    assert not world.locks_dir.exists() or not any(world.locks_dir.iterdir())
+
+
+def test_freeze_needs_a_passing_preflight_of_the_same_plan_exit_2(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    stage_refused(["--config", plan, "--stage", "freeze", "--allow-synthetic-fixture"], capsys, 2, "config_invalid")
+    payload = stage_refused(stage_args(plan, "freeze", "never-made"), capsys, 2, "config_invalid")
+    assert "preflight" in payload["message"]
+    passed_preflight(plan, capsys, "pf")
+    path = world.root / "pf" / "preflight.json"
+    document = hw.read_json(path)
+    path.write_text(json.dumps({**document, "status": "fail"}), encoding="utf-8")
+    assert "did not pass" in stage_refused(stage_args(plan, "freeze", "pf"), capsys, 2, "config_invalid")["message"]
+    path.write_text(json.dumps({**document, "plan_sha256": "0" * 64}), encoding="utf-8")
+    stage_refused(stage_args(plan, "freeze", "pf"), capsys, 2, "config_invalid")
+    path.unlink()
+    stage_refused(stage_args(plan, "freeze", "pf"), capsys, 2, "config_invalid")
+    for flag in (["--confirm-unlock"], ["--device", "cpu"], ["--rerun"]):
+        assert flag[0] in stage_refused(stage_args(plan, "freeze", "pf", *flag), capsys, 2, "config_invalid")["message"]
+    assert not (world.root / "pf" / "test").exists() and lock_files(world) == []
+
+
+def test_freeze_requires_the_planned_seed_refits_exit_3(heldout_world, capsys):
+    """The default plan asks for two seed refits: a freeze without them is a missing member (exit 3), because a member
+    added after the freeze would be a second access (D-08, D-09)."""
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "noseed")
+    payload = stage_refused(stage_args(plan, "freeze", "noseed"), capsys, 3, "frozen_set_mismatch")
+    assert "seed:V4:3337" in payload["message"] and "seed-refits" in payload["message"]
+    assert not (world.root / "noseed" / "test").exists() and lock_files(world) == []
+
+
+def test_freeze_synthetic_member_in_real_mode_exit_4(heldout_world, capsys):
+    """Without --allow-synthetic-fixture the synthetic checkpoints of the world are refused with exit 4 (D-05)."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "real")
+    stage_refused(stage_args(plan, "freeze", "real", fixture=False), capsys, 4, "synthetic_member_in_real_run")
+    assert not (world.root / "real" / "test").exists() and lock_files(world) == []

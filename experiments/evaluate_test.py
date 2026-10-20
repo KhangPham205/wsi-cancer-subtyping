@@ -89,7 +89,7 @@ from wsi_ai.evaluation.run_manifest import (
     update_run_manifest,
     write_run_manifest,
 )
-from wsi_ai.evaluation.test_lock import TestLock, access_count_line
+from wsi_ai.evaluation.test_lock import TestLock, access_count_line, subject_sha256
 from wsi_ai.features.extractor import FeatureExtractionConfig
 from wsi_ai.inference import batch_predict
 from wsi_ai.inference.attention_probes import attention_for_bag, randomize_cascade
@@ -144,9 +144,9 @@ from wsi_ai.tasks.task_config import TaskConfig, TaskConfigError, load_task_conf
 RUN_KIND = "heldout"
 PLAN_KIND = "vision_heldout"
 PLAN_VERSION = 1
-#: 16-15 adds ``seed-refits`` and ``freeze``, 16-17 ``run`` and 16-21 ``attention``; each extends this tuple, STAGE_FLAGS
-#: and the ``--stage`` choices of :func:`build_parser`.
-STAGES = ("preflight",)
+#: D-09 order. 16-15 added ``seed-refits`` and ``freeze``; 16-17 adds ``run`` and 16-21 ``attention``; each extends this
+#: tuple, STAGE_FLAGS and the ``--stage`` choices of :func:`build_parser`.
+STAGES = ("preflight", "freeze")
 PREFLIGHT_SCHEMA = "heldout-preflight/1.0"
 PREFLIGHT_FILE = "preflight.json"
 PREFLIGHT_LABEL = "preflight check; no held-out result exists yet"
@@ -158,6 +158,16 @@ GATE_NAMES = ("frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0"
 COVERAGE_SCHEMA = "heldout-preflight-coverage/1.0"
 COVERAGE_FILE = "preflight_coverage.json"
 PARITY_FILE = "parity.json"
+ACCESS_SET_SCHEMA = "heldout-access-set/1.0"
+ACCESS_SET_FILE = "test/test_access_set.json"
+SEED_REFIT_SCHEMA = "heldout-seed-refit/1.0"
+SEED_REFIT_FILE = "seed_refit.json"
+SEED_REFIT_ROOT = "aux/seed_refits"
+SEED_SKIP_MESSAGE = "seed stability not run; fold stability only"
+#: Manifest keys a stage rewrite carries forward from the prior manifest (the stages rewrite ``run_manifest.json`` whole).
+_CARRIED_MANIFEST_KEYS = (
+    "plan_git_check", "test_lock", "device", "prior_test_inferences", "seed_refits", "evv02_partial", "freeze",
+)
 RECIPE_SCHEME = (
     "Phase 10 library scheme (D-23 as amended 2026-10-19): cumulative stages, seed + stage index per stage, "
     "each stage resets its own module.modules(); one instantiation per (variant, stage) on the development parity slide"
@@ -181,6 +191,7 @@ REASON_EXIT: dict[str, int] = {
 #: Flags each stage takes beyond ``--config`` and ``--stage``; a flag used with a stage that does not take it exits 2.
 STAGE_FLAGS: dict[str, frozenset[str]] = {
     "preflight": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
+    "freeze": frozenset({"run_dir", "allow_synthetic_fixture"}),
 }
 _FLAG_OPTIONS = {
     "run_dir": "--run-dir", "confirm_unlock": "--confirm-unlock", "new_test_access": "--new-test-access",
@@ -1533,7 +1544,8 @@ def _write_stage_manifest(
             "status": "locked", "test_access_count": 0, "test_set_sha256": inputs.split.test_set_sha256,
         }
     stage_seconds = dict((prior or {}).get("stage_seconds") or {})
-    block = dict(extra or {})
+    block = {key: prior[key] for key in _CARRIED_MANIFEST_KEYS if prior and key in prior}
+    block.update(extra or {})
     stage_seconds.update(block.pop("stage_seconds", {}) or {})
     dataset_meta = inputs.task.extra.get("dataset") or {}
     plan = inputs.plan
@@ -1723,6 +1735,314 @@ def _record_failure(
         update_run_manifest(run_dir, last_failure={"reason": failure["reason"], "exit_code": exc.code, "stage": "preflight"})
 
 
+# --------------------------------------------------------------------------- stages after the preflight: shared prelude
+@dataclass
+class _StageRun:
+    """What ``seed-refits`` and ``freeze`` share: the verified plan and inputs of a run that has a passing preflight."""
+
+    plan: dict[str, Any]
+    plan_path: Path
+    plan_sha256: str
+    run_dir: Path
+    inputs: HeldoutInputs
+    lock: dict[str, Any]
+    git_check: str
+    preflight: dict[str, Any]
+    manifest: dict[str, Any]
+
+
+def _read_passing_preflight(run_dir: Path, plan_sha: str) -> dict[str, Any]:
+    """``preflight.json`` of ``run_dir``, which must be a passing preflight of this very plan (else exit 2 ``config_invalid``)."""
+    try:
+        document = _read_json_file(run_dir / PREFLIGHT_FILE)
+    except (OSError, ValueError):
+        raise _config_error("The run directory has no readable preflight.json; run --stage preflight first.") from None
+    if not isinstance(document, dict) or document.get("schema") != PREFLIGHT_SCHEMA or document.get("stage") != "preflight":
+        raise _config_error("preflight.json is not a held-out preflight record; run --stage preflight first.")
+    if document.get("status") != "pass":
+        raise _config_error("The preflight of this run did not pass; fix it and repeat --stage preflight first.")
+    if document.get("plan_sha256") != plan_sha:
+        raise _config_error("The preflight of this run was made from another plan.")
+    return document
+
+
+def _check_honesty(stage: _StageRun) -> None:
+    """The stage's mode (``--allow-synthetic-fixture`` or not) must be the one of the run's preflight (exit 2)."""
+    if stage.preflight.get("honesty_level") != stage.inputs.honesty_level:
+        raise _config_error(
+            f"This stage runs as {stage.inputs.honesty_level} but the preflight of the run was {stage.preflight.get('honesty_level')}."
+        )
+
+
+def _open_stage(args: argparse.Namespace, stage: str, session: dict[str, Any]) -> _StageRun:
+    """The prelude of ``seed-refits`` and ``freeze``: a passing preflight in ``--run-dir``, then the checks that are cheap.
+
+    ``--run-dir`` is required and must be an existing held-out run made from this plan. The plan git check, the plan/protocol
+    agreement, the held-out inputs (split, test set, frozen set) and the read-only lock state are re-run; the lock count
+    must still be 0 (exit 4 otherwise) and nothing here acquires or creates the lock.
+    """
+    plan_path = cv_common.resolve_arg_path(args.config)
+    plan_bytes = plan_path.read_bytes() if plan_path.is_file() else b""
+    plan, plan_sha = load_heldout_plan(plan_path)
+    if _sha256_bytes(plan_bytes) != plan_sha:
+        raise _config_error("The plan changed while it was being read.")
+    if args.run_dir is None:
+        raise _config_error(f"--stage {stage} needs --run-dir, the run directory made by --stage preflight.")
+    run_dir = resolve_run_dir(args.run_dir, must_exist=False)
+    if not run_dir.is_dir():
+        raise _config_error("--run-dir does not exist; run --stage preflight first.")
+    _check_reusable(run_dir, plan_bytes)
+    preflight_doc = _read_passing_preflight(run_dir, plan_sha)
+    git_check = _git_check(plan_path)
+    check_plan_protocol(plan, plan_path)
+    inputs = load_heldout_inputs(plan, plan_path, allow_synthetic_fixture=args.allow_synthetic_fixture)
+    lock = check_lock_state(inputs)
+    session["count"] = lock["access_count"]
+    manifest = load_run_manifest(run_dir)
+    return _StageRun(plan, plan_path, plan_sha, run_dir, inputs, lock, git_check, preflight_doc, manifest)
+
+
+def _record_stage_failure(run_dir: Path, exc: CliError, stage: str) -> None:
+    """Remember the last failure of ``stage`` in the run manifest (best effort; a successful stage rewrite clears it)."""
+    if (run_dir / "run_manifest.json").exists():
+        with contextlib.suppress(RunManifestError):
+            update_run_manifest(
+                run_dir,
+                last_failure={"reason": exc.stderr_payload().get("reason"), "exit_code": exc.code, "stage": stage},
+            )
+
+
+@dataclass(frozen=True)
+class SeedRefitPlan:
+    """``plan.members.seed_refits`` (D-08), validated."""
+
+    enabled: bool
+    variant: str
+    seeds: tuple[int, ...]
+    max_hours: float
+
+
+def seed_refit_plan(plan: dict[str, Any]) -> SeedRefitPlan:
+    """The seed-refit block of the plan; anything unusable exits 2 ``config_invalid``.
+
+    ``enabled`` is a boolean (``false`` is the user's skip decision, 16-26). When enabled, ``variant`` must be a frozen
+    variant other than V0 (V0 is never refit, R-29), ``seeds`` a non-empty list of distinct integers and ``max_hours``
+    a positive number.
+    """
+    block = plan["members"].get("seed_refits")
+    if not isinstance(block, dict) or not isinstance(block.get("enabled"), bool):
+        raise _config_error("The plan members.seed_refits needs a boolean 'enabled'.")
+    variant = block.get("variant")
+    seeds = block.get("seeds")
+    hours = block.get("max_hours")
+    if not block["enabled"]:
+        return SeedRefitPlan(False, str(variant), (), 0.0)
+    if not isinstance(variant, str) or variant == "V0" or variant not in plan["members"]["frozen_variants"]:
+        raise _config_error("The plan members.seed_refits.variant must be a frozen variant other than V0.")
+    if (
+        not isinstance(seeds, list) or not seeds or len(set(seeds)) != len(seeds)
+        or not all(isinstance(s, int) and not isinstance(s, bool) for s in seeds)
+    ):
+        raise _config_error("The plan members.seed_refits.seeds must be a non-empty list of distinct integers.")
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not math.isfinite(hours) or hours <= 0:
+        raise _config_error("The plan members.seed_refits.max_hours must be a positive number.")
+    return SeedRefitPlan(True, variant, tuple(int(s) for s in seeds), float(hours))
+
+
+def _seed_skip_deviation(reason: str, **detail: Any) -> dict[str, Any]:
+    """The ``deviations[]`` entry of a seed-refit skip (D-08): the budget rule or the plan's own ``enabled: false``."""
+    return {"kind": "seed_refits_skipped", "decision": "D-08", "reason": reason, "message": SEED_SKIP_MESSAGE, **detail}
+
+
+# --------------------------------------------------------------------------- freeze: the hashed access set (D-05, D-06, D-09)
+def derived_recipes(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The derived randomisation recipes of the access set (D-23 as amended 2026-10-19), in a fixed order.
+
+    ``rand:<parent>:<stage>:<seed>`` for every ``attention.variants`` parent ``frozen:<V>``, every distinct stage among the
+    values of ``attention.randomisation.levels`` and every ``attention.randomisation.seeds`` value: the real plan has
+    2 variants x 2 stages x 5 seeds = 20. They describe the Phase 10 library's scheme (cumulative stages, seed + stage index,
+    each stage resets its own ``module.modules()``), so no stage or seed can be added after the freeze. A stage outside
+    ``CASCADE_STAGES`` or a malformed block exits 2 ``config_invalid``.
+    """
+    attention = plan["attention"]
+    randomisation = attention.get("randomisation") if isinstance(attention, dict) else None
+    levels = randomisation.get("levels") if isinstance(randomisation, dict) else None
+    seeds = randomisation.get("seeds") if isinstance(randomisation, dict) else None
+    variants = attention.get("variants") if isinstance(attention, dict) else None
+    if not isinstance(levels, dict) or not levels or not isinstance(seeds, list) or not seeds or not isinstance(variants, list):
+        raise _config_error("The plan attention block needs variants, randomisation.levels and randomisation.seeds.")
+    if not all(isinstance(s, int) and not isinstance(s, bool) for s in seeds):
+        raise _config_error("The plan attention.randomisation.seeds must be integers.")
+    stages = list(dict.fromkeys(levels.values()))
+    for stage in stages:
+        if stage not in CASCADE_STAGES:
+            raise _config_error(f"The plan names the unknown cascade stage '{stage}'; known: {list(CASCADE_STAGES)}.")
+    recipes: list[dict[str, Any]] = []
+    for variant in variants:
+        parent = f"frozen:{variant}"
+        for stage in stages:
+            for seed in seeds:
+                recipes.append({
+                    "recipe_id": f"rand:{parent}:{stage}:{seed}", "parent_member_id": parent, "stage": stage, "seed": int(seed),
+                })
+    return recipes
+
+
+def build_access_set(
+    inputs: HeldoutInputs, plan: dict[str, Any], members: list[Member], plan_sha256: str, *, created_at: str | None = None
+) -> dict[str, Any]:
+    """The D-06 access-set document ``heldout-access-set/1.0`` (members, aliases, derived recipes); pure, nothing is written.
+
+    The TestLock subject is this mapping WITHOUT ``created_at`` (:func:`access_subject`); every other key, including the
+    schema, is part of it, so a changed member, alias or recipe is a different subject. ``deployed_member_id`` is the
+    literal ``frozen:V4`` (D-05) and exactly one member is flagged deployed. A recipe whose parent is not a member exits 2.
+    """
+    deployed = [m.member_id for m in members if m.deployed]
+    if deployed != [DEPLOYED_MEMBER_ID]:
+        raise _mismatch(f"Exactly {DEPLOYED_MEMBER_ID} must be the deployed member (found {deployed or 'none'}).")
+    derived = derived_recipes(plan)
+    known = {m.member_id for m in members}
+    for recipe in derived:
+        if recipe["parent_member_id"] not in known:
+            raise _config_error(f"The recipe {recipe['recipe_id']} names a parent that is not an access-set member.")
+    return {
+        "schema": ACCESS_SET_SCHEMA,
+        "task_id": inputs.task.task_id,
+        "cv_split_sha256": inputs.split_sha256,
+        "test_set_sha256": inputs.split.test_set_sha256,
+        "eval_protocol_sha256": inputs.protocol_sha256,
+        "plan_sha256": plan_sha256,
+        "ablation_run_id": plan["ablation_run_id"],
+        "frozen_set_sha256": inputs.frozen_set_sha256,
+        "deployed_member_id": DEPLOYED_MEMBER_ID,
+        "members": [
+            {
+                "member_id": m.member_id, "role": m.role, "variant_id": m.variant_id, "model_id": m.model_id,
+                "weights_sha256": m.weights_sha256, "contract_sha256": m.contract_sha256,
+                "aliases": sorted(m.aliases), "deployed": m.deployed,
+            }
+            for m in members
+        ],
+        "derived": derived,
+        "created_at": created_at or _now_iso(),
+    }
+
+
+def access_subject(document: dict[str, Any]) -> dict[str, Any]:
+    """The TestLock subject of an access-set document: the document without ``created_at`` (D-06, D-07)."""
+    return {key: value for key, value in document.items() if key != "created_at"}
+
+
+def _check_seed_members(plan: dict[str, Any], members: list[Member], manifest: dict[str, Any]) -> bool:
+    """Whether EVV-02 is partial; a seed refit the plan asks for but the run lacks exits 3 (D-08, D-09).
+
+    With seed refits disabled by the plan, or recorded as skipped by the budget rule (``evv02_partial`` in the manifest),
+    no seed member is required. Otherwise every plan seed must be a member, because a member added after the freeze would
+    be a second access.
+    """
+    cfg = seed_refit_plan(plan)
+    if not cfg.enabled:
+        return True
+    present = {m.member_id for m in members if m.role == "seed"}
+    missing = [f"seed:{cfg.variant}:{seed}" for seed in cfg.seeds if f"seed:{cfg.variant}:{seed}" not in present]
+    if missing and manifest.get("evv02_partial") is not True:
+        raise _mismatch(
+            f"{len(missing)} planned seed refit(s) are missing ({', '.join(missing)}); run --stage seed-refits before the freeze."
+        )
+    return bool(missing)
+
+
+def run_freeze_stage(args: argparse.Namespace, session: dict[str, Any] | None = None) -> int:
+    """``--stage freeze``: write ``test/test_access_set.json`` once (D-06, D-09); the lock is never touched.
+
+    Needs a passing preflight in ``--run-dir``. Order: refuse an existing access set (exit 2 ``outputs_exist_without_rerun``),
+    re-run the D-38 gates, :func:`enumerate_members` (a missing or unloadable member exits 3, a synthetic one outside
+    fixture mode exits 4), the seed-member rule, :func:`check_leakage` over every member including the seed refits whose
+    inputs are ``split.refit``, and a full :func:`load_checkpoint` (weights SHA verified) of every member. The document is
+    scanned with the output-sanitisation profile (D-14), written atomically, and ``freeze`` and ``subject_sha256`` go into the
+    run manifest. A plan with ``seed_refits.enabled: false`` records the D-08 deviation and ``evv02_partial``.
+    """
+    started = time.monotonic()
+    session = session if session is not None else {}
+    stage = _open_stage(args, "freeze", session)
+    try:
+        return _freeze(stage, started)
+    except CliError as exc:
+        _record_stage_failure(stage.run_dir, exc, "freeze")
+        raise
+
+
+def _freeze(stage: _StageRun, started: float) -> int:
+    inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    target = run_dir / ACCESS_SET_FILE
+    if target.exists():
+        raise _fail(
+            EXIT_CONFIG, "outputs_exist_without_rerun",
+            "test/test_access_set.json already exists; the access set is written once and never overwritten.",
+        )
+    gates = real_data_gates(inputs)
+    members = enumerate_members(inputs, plan, run_dir)
+    _check_honesty(stage)
+    partial = _check_seed_members(plan, members, stage.manifest)
+    leakage = check_leakage(members, inputs)
+    for member in members:
+        try:
+            load_checkpoint(member.checkpoint_dir, device="cpu", allow_synthetic=inputs.allow_synthetic_fixture)
+        except (CheckpointError, OSError):
+            raise _mismatch(f"{member.member_id}: the checkpoint cannot be loaded with its weights SHA verified.") from None
+    document = build_access_set(inputs, plan, members, stage.plan_sha256)
+    findings = privacy.scan_public_payload(document)
+    if findings:
+        kinds = sorted({str(f.kind) for f in findings})
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(findings)} identifier finding(s) in the access set (kinds: {', '.join(kinds)}).",
+        )
+    subject_sha = subject_sha256(access_subject(document))
+    _write_json_atomic(target, document)
+    lock_after = check_lock_state(inputs)  # read-only again: the freeze never moves the lock
+    seconds = round(time.monotonic() - started, 3)
+    deviations = []
+    cfg = seed_refit_plan(plan)
+    if not cfg.enabled:
+        deviations.append(_seed_skip_deviation("disabled_by_plan"))
+    n_seed = sum(m.role == "seed" for m in members)
+    freeze_record = {
+        "file": ACCESS_SET_FILE, "sha256": _sha256_bytes(target.read_bytes()), "subject_sha256": subject_sha,
+        "n_members": len(members), "n_frozen": sum(m.role == "frozen" for m in members),
+        "n_fold": sum(m.role == "fold" for m in members), "n_seed": n_seed, "n_derived": len(document["derived"]),
+        "deployed_member_id": document["deployed_member_id"], "test_set_sha256": document["test_set_sha256"],
+        "n_leakage_checked": len(leakage), "gates": {name: gate["status"] for name, gate in gates.items()},
+    }
+    _write_stage_manifest(
+        run_dir, inputs, stage="freeze", status="completed",
+        test_access={"status": "locked", "test_access_count": lock_after["access_count"], "test_set_sha256": lock_after["test_set_sha256"]},
+        deviations=deviations,
+        extra={"freeze": freeze_record, "subject_sha256": subject_sha, "evv02_partial": partial, "stage_seconds": {"freeze": seconds}},
+    )
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "stage": "freeze",
+        "status": "pass",
+        "honesty_level": inputs.honesty_level,
+        "access_set": ACCESS_SET_FILE,
+        "subject_sha256": subject_sha,
+        "n_members": len(members),
+        "n_seed_members": n_seed,
+        "n_derived": len(document["derived"]),
+        "deployed_member_id": document["deployed_member_id"],
+        "evv02_partial": partial,
+        "test_set_sha256": document["test_set_sha256"],
+        "test_access_count": lock_after["access_count"],
+        "resolved_paths": resolved_paths_summary(
+            run_dir=run_dir, plan=stage.plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
+            eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
+        ),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- CLI
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1766,6 +2086,8 @@ def _run(args: argparse.Namespace, session: dict[str, Any]) -> int:
         check_fixture_dirs()
     if args.stage == "preflight":
         return run_preflight_stage(args, session)
+    if args.stage == "freeze":
+        return run_freeze_stage(args, session)
     raise _config_error(f"--stage {args.stage} is not available.")  # pragma: no cover - argparse restricts the choices
 
 
