@@ -858,6 +858,13 @@ class TestBatchPredict:
         refused(kwargs, ids, "misaligned_features")  # same extraction id, different patch table
         kwargs, ids = scenario("unpinned", [{}, {}], pins=lambda ids: {ids[0]: EXT_A})
         refused(kwargs, ids, "misaligned_features")  # a slide without a pin is never scored
+        kwargs, ids = scenario("corrupt", [{}, {}])
+        from wsi_ai.features.feature_store import FEATURES_H5, list_feature_caches
+
+        part_b = next(m for m in list_feature_caches(kwargs["processed_dir"], ids[1])
+                      if m["identity"]["encoder_id"] == "enc_b")
+        (features_root(kwargs["processed_dir"], ids[1]) / part_b["feature_id"] / FEATURES_H5).unlink()
+        refused(kwargs, ids, "missing_test_features")  # an unreadable cache is a missing part, not a skipped slide
         kwargs, ids = scenario("incompatible", [{}, {}])
         monkeypatch.setattr(batch_predict, "check_features_compatibility", lambda contract, manifests: ["problem"])
         with pytest.raises(BagResolutionError) as excinfo:
