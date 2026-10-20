@@ -57,6 +57,8 @@ MEASUREMENT_SCHEMAS = {
     "phase8-benchmark-ids/1.0",
     # Phase 10 (10-26, D-53, D-54): registered before 10-30 writes the two JSON files.
     "heatmap-overhead/1.0",
+    # D-54 (a) amended 2026-10-20: out-of-process paced paired trials, interval verdict, method block (debug session).
+    "heatmap-overhead/1.1",
     "heatmap-frame-time/1.0",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
@@ -178,7 +180,7 @@ def test_benchmark_envelope_accepts_measurement_schemas():
 
 def test_phase10_heatmap_schemas_are_registered_and_scanned():
     """10-26: the two Phase 10 measurement schemas pass the committed-JSON scan; an identifier in them still fails."""
-    overhead = next(name for name in MEASUREMENT_SCHEMAS if name.startswith("heatmap-overhead"))
+    overhead = next(name for name in sorted(MEASUREMENT_SCHEMAS, reverse=True) if name.startswith("heatmap-overhead"))
     frame_time = next(name for name in MEASUREMENT_SCHEMAS if name.startswith("heatmap-frame-time"))
     clean = {"schema": overhead, "baseline_p95_ms": 11.4, "entries": {"cmu1": {"honesty_level": "REAL-VERIFIED"}}}
     _check_benchmark("heatmap_overhead.json", clean)
