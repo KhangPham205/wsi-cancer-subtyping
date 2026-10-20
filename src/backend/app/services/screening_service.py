@@ -144,8 +144,13 @@ _HELD_OUT_ATTENTION_KEYS = ("randomisation_median_rho", "deletion_d_q10", "fold_
 
 #: ``metrics.<name>`` leaves that become one flat entry each, in the UI-SPEC order.
 _HELD_OUT_SCALAR_METRICS = ("roc_auc", "balanced_accuracy", "accuracy", "macro_f1")
-#: ``metrics.<name>`` blocks holding ``before_t`` and ``after_t`` leaves.
-_HELD_OUT_CALIBRATION_METRICS = ("brier", "nll", "ece_em5", "ece_ew10")
+#: ``metrics.<name>`` blocks holding ``before_t`` and ``after_t`` leaves, with the flat key each leaf becomes.
+_HELD_OUT_CALIBRATION_KEYS = {
+    "brier": ("brier_before_t", "brier_after_t"),
+    "nll": ("nll_before_t", "nll_after_t"),
+    "ece_em5": ("ece_em5_before_t", "ece_em5_after_t"),
+    "ece_ew10": ("ece_ew10_before_t", "ece_ew10_after_t"),
+}
 _WILSON_METHOD = "Wilson score interval"
 _CLASS_KEY = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 
@@ -210,10 +215,10 @@ def _held_out_metric_entries(block: dict[str, Any], class_order: list[str] | Non
     for name in classes:
         if isinstance(name, str) and _CLASS_KEY.fullmatch(name):
             add(f"pr_auc_{name}", _metric_entry(pr_auc[name]))
-    for name in _HELD_OUT_CALIBRATION_METRICS:
+    for name, (before_key, after_key) in _HELD_OUT_CALIBRATION_KEYS.items():
         pair = _mapping(metrics.get(name))
-        for side in ("before_t", "after_t"):
-            add(f"{name}_{side}", _metric_entry(pair.get(side)))
+        add(before_key, _metric_entry(pair.get("before_t")))
+        add(after_key, _metric_entry(pair.get("after_t")))
     return entries
 
 
