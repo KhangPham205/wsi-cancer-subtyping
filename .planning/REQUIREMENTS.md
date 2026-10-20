@@ -272,7 +272,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   excluded entries and one review record per active source. A torch-free pydantic validator checks
   the domain denylist, licence enum and permissions, review records, forbidden prefixes and the
   "no > 300-character text in `knowledge/`" rule, and runs in CI (R-12).
-- [ ] **KB-02** (I,S,R): The CLI `python -m wsi_ai.knowledge.sources {validate,fetch,pin,check,diff}`
+- [x] **KB-02** (I,S,R): The CLI `python -m wsi_ai.knowledge.sources {validate,fetch,pin,check,diff}`
   supports http, PMC E-utilities efetch (JATS), the NCI glossary API with backoff, and manual pin
   with `--acquired-by`. It stores immutable raw copies with sha256 under
   `data/knowledge/raw/<source_id>/<source_version>/`. It never runs at app start or at request time.
