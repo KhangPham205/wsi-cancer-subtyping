@@ -449,6 +449,7 @@ def refit_from_cv_run(
     held_lease: Any = None,
     session_held: bool = False,
     log: Callable[[str], None] = _log,
+    seed: int | None = None,
 ) -> dict[str, Any]:
     """The refit core (Phase 7 D-28/D-29, protocol v3): refit the variant of ``cv_run_dir`` and return the printed summary.
 
@@ -461,7 +462,9 @@ def refit_from_cv_run(
     the caller already holds the invocation's GPU session (``held_lease`` is its lease, ``None`` when none is required),
     so no second one is opened (one lease per invocation, D-29); the default opens the ONE session of this refit.
     ``run_dir`` / ``run_id`` default to ``<runs>/<stamp>_refit_v0_<config sha8>``. ``model_version`` falls back to
-    ``cfg["model_version"]``, then 1.0.0. Raises :class:`CliError` with the D-05 exit codes of the module docstring; it prints
+    ``cfg["model_version"]``, then 1.0.0. ``seed`` (16-07, D-08) overrides the refit seed: ``None`` keeps ``split.refit.seed``
+    (1337) and every existing output; an explicit value only changes init and subsampling (never the partition) and is the
+    ``training.refit.seed`` / ``seeds.refit`` that the contract and the manifest record. Raises :class:`CliError` with the D-05 exit codes of the module docstring; it prints
     nothing to stdout.
     """
     cfg_path = Path(cfg_path)
@@ -509,7 +512,7 @@ def refit_from_cv_run(
     with _runtime_errors():
         _preflight_features(ctx, inputs)  # exit 6 before the lease and before a run dir exists
 
-    seed = int(inputs.split.refit.seed)
+    seed = int(seed if seed is not None else inputs.split.refit.seed)
     started = time.monotonic()
     created = False
     try:
@@ -700,7 +703,7 @@ def _run(args: argparse.Namespace) -> int:
     cv_dir = cv_common.resolve_run_ref(args.cv_run)  # a run id or a path inside the runs dir, else exit 2
     summary = refit_from_cv_run(
         cfg, cfg_path, cv_dir, model_id=args.model_id, model_version=args.model_version, lease_cfg=lease_cfg,
-        run_dir=args.run_dir, run_id=None, log=_log,
+        run_dir=args.run_dir, run_id=None, log=_log, seed=args.seed,
     )
     print(json.dumps(summary, indent=2))
     return EXIT_OK
@@ -718,6 +721,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--run-dir", default=None, type=Path,
         help="output directory; must lie inside the experiments runs dir (Phase 9 passes <runs>/refit/<V>)",
+    )
+    ap.add_argument(
+        "--seed", default=None, type=int,
+        help="refit seed (init and subsampling only); default: the split's refit seed, today's behaviour",
     )
     add_gpu_lease_arguments(ap, default_min_free_gib=cv_common.DEFAULT_MIN_FREE_VRAM_GIB)
     # None = "not given on the command line", so the config's ``lease:`` block can apply.

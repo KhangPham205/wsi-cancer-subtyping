@@ -2195,6 +2195,59 @@ def _refit_context_hook(vr: _VariantRun) -> Any:
     return hook
 
 
+def refit_variant_with_seed(
+    abl_cfg: dict[str, Any], cfg_path: Path | str, ablation_run_dir: Path, *, variant: str, seed: int, model_id: str,
+    run_dir: Path, run_id: str, lease_cfg: tuple[str, float, str | None, float], held_lease: Any = None,
+    session_held: bool = False,
+) -> dict[str, Any]:
+    """Refit ONE variant of an analysed ablation run with another ``seed`` through the one refit core (16-07, D-08, C9).
+
+    The same calls ``run_refit_stage`` makes for one variant: the materialised variant config, ``variant_bytes``, the
+    variant's own context (``_refit_context_hook``), the cv directory ``variants/<V>`` and its calibration temperature, the
+    pre-registered protocol-v3 epoch count; only ``refit_from_cv_run(..., seed=seed)`` differs, and the output goes to
+    ``run_dir`` (a direct or nested child of the runs directory) under ``model_id``. The device is the one recorded in the
+    ablation run's manifest. V0 is never refit (R-29); nothing here reads a test slide: ``refit_from_cv_run`` trains on
+    ``split.refit`` only and scans its own run directory for test ids. Returns the refit summary of
+    :func:`refit_model.refit_from_cv_run`. Raises ``ValueError`` for V0 or an unknown variant, ``TypeError`` for a non-integer seed, and
+    :class:`CliError` (D-45 shape) for an unanalysed run.
+    """
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed must be an integer")
+    if variant == "V0":
+        raise ValueError("V0 is never refit (R-29): the registered Phase 7 model is the V0 of the frozen set.")
+    if variant not in _refit_set(abl_cfg):
+        raise ValueError(f"{variant!r} is not an enabled refit variant {_refit_set(abl_cfg)}.")
+    cfg_path = Path(cfg_path).resolve()
+    ablation_run_dir = Path(ablation_run_dir)
+    prior = _load_prior_manifest(ablation_run_dir)
+    if prior is None:
+        raise _fail(EXIT_CONFIG, "config_invalid", "The ablation run has no run_manifest.json; run --stage cv first.")
+    if prior.get("status") != "completed":
+        raise _fail(
+            EXIT_CONFIG, "incomplete_run",
+            f"The ablation run is not complete (manifest status {prior.get('status')!r}); finish --stage cv first.",
+        )
+    directory = ablation_run_dir / SCHEME_DIRS["primary"] / variant
+    if not (directory / "cv" / "summary.json").is_file() or not (directory / "calibration" / "temperature.json").is_file():
+        raise _fail(EXIT_CONFIG, "incomplete_run", f"variants/{variant} is not analysed; run --stage analyze first.")
+    device = _read_overrides(prior).get("device") or "cpu"
+    _validate_lease(lease_cfg, device)
+    _, pf = _run_preflight(abl_cfg, cfg_path, stage="refit", device=device)
+    lr = cv_common.protocol_learning_rate(pf.inputs)
+    with cv_common.runtime_errors():
+        _, vruns = _build_variants(
+            abl_cfg, cfg_path, pf, device=device, variants=[variant], run_dir=ablation_run_dir,
+            run_id=ablation_run_dir.name, lr=lr,
+        )
+    vr = vruns[variant]
+    _check_pins(vr)  # exit 6 before the lease and before any refit directory exists
+    return refit_model.refit_from_cv_run(
+        vr.cfg, cfg_path, vr.directory(ablation_run_dir), model_id=model_id, model_version=REFIT_MODEL_VERSION,
+        lease_cfg=lease_cfg, run_dir=run_dir, run_id=run_id, cfg_bytes=variant_bytes(vr.cfg),
+        context_hook=_refit_context_hook(vr), held_lease=held_lease, session_held=session_held, log=_unit_log, seed=seed,
+    )
+
+
 def _refit_completed(refit_dir: Path) -> dict[str, Any] | None:
     """The manifest of a refit run that completed (guard passed, scan clean), else ``None``."""
     if not (refit_dir / "run_manifest.json").is_file():
