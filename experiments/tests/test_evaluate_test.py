@@ -7,6 +7,7 @@ real ``data/eval_locks/``, ``experiments/runs/`` or a real test slide.
 
 from __future__ import annotations
 
+import csv
 import itertools
 import json
 import re
@@ -16,7 +17,9 @@ from pathlib import Path
 import evaluate_test
 import heldout_world as hw
 import yaml
-from wsi_ai.evaluation.test_lock import access_count_line
+from site_cohort_fixtures import CSV_COLUMNS
+from wsi_ai.evaluation.test_lock import TestLock, access_count_line
+from wsi_ai.slide_identity import compute_slide_id
 
 REPO = Path(__file__).resolve().parents[2]
 RUN_ID = re.compile(r"^\d{8}-\d{4}_heldout_[0-9a-f]{8}$")
@@ -77,10 +80,31 @@ def split_doc(world) -> dict:
     return hw.read_json(world.split_path)
 
 
+def plant_lock(world, count: int = 1) -> TestLock:
+    """A Phase 5 lock on the world's TestLock key with ``count`` recorded accesses (tmp lock dir)."""
+    lock = TestLock.from_cv_split_dict(split_doc(world))
+    for i in range(count):
+        lock.acquire(
+            subject={"checkpoint_sha256s": [f"{i}" * 64]}, subject_kind="checkpoint_set", run_id=f"plant-{i}",
+            honesty_level="SYNTHETIC-TESTED", confirm_first_access=True,
+        )
+    assert lock.access_count() == count
+    return lock
 
 
+def edit_labels(world, edit) -> None:
+    """Rewrite the world's label CSV through ``edit(rows)`` (a list of row dicts)."""
+    with world.label_csv.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    edit(rows)
+    with world.label_csv.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(CSV_COLUMNS), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
+def heldout_rows(rows) -> list[dict]:
+    return [r for r in rows if r["split"] == "test"]
 
 
 # ------------------------------------------------------------------------------------------------ the tracer
@@ -102,13 +126,14 @@ def test_preflight_passes_on_heldout_world(heldout_world, capsys):
     assert pre["status"] == "pass" and pre["test_access_count"] == 0 and pre["subject_sha256"] is None
     assert pre["honesty_level"] == "SYNTHETIC-TESTED" and pre["rerun_count"] == 0
     names = [item["name"] for item in pre["items"]]
-    assert "test_lock" in names and {i["status"] for i in pre["items"]} == {"pass"}
+    assert names[:2] == ["plan_git_check", "plan_protocol"] and "test_lock" in names
+    assert {i["status"] for i in pre["items"]} == {"pass"}
 
     manifest = hw.read_json(run_dir / "run_manifest.json")
     assert manifest["kind"] == "heldout" and manifest["status"] == "completed" and manifest["run_id"] == summary["run_id"]
     assert manifest["test_access_count"] == 0 and manifest["test_access"]["status"] == "locked"
     assert manifest["test_access"]["test_set_sha256"] == split_doc(world)["test"]["slide_ids_sha256"]
-    assert manifest["config"]["sha256"] == hw.sha256_of(plan)
+    assert manifest["plan_git_check"] == "passed" and manifest["config"]["sha256"] == hw.sha256_of(plan)
     assert manifest["test_lock"]["test_set_sha256"] == manifest["test_access"]["test_set_sha256"]
     assert manifest["test_lock"]["task_id"] == world.task_id and set(manifest["stage_seconds"]) == {"preflight"}
     assert manifest["cv_split_sha256"] == hw.sha256_of(world.split_path)
@@ -149,3 +174,89 @@ def test_unused_stage_flags_and_bad_config_exit_2(heldout_world, capsys, tmp_pat
     broken.write_text(yaml.safe_dump(document), encoding="utf-8")
     refused(broken, capsys, 2, "config_invalid", run_name=None)
     assert lock_files(world) == [] and not [p for p in world.root.iterdir() if "_heldout_" in p.name]
+
+
+# ------------------------------------------------------------------------------------------------ Task 2: refusals
+def test_plan_uncommitted_or_protocol_mismatch_exit_3(heldout_world, capsys):
+    world = heldout_world
+    # an untracked plan, then a committed plan edited afterwards (both also under --allow-synthetic-fixture)
+    untracked = prepare(world, name="untracked.yaml", commit=False)
+    hw.commit_world_repo(world, [world.protocol_path])  # the repo exists, the plan is not in it
+    refused(untracked, capsys, 3, "plan_uncommitted")
+    edited = prepare(world, name="edited.yaml")
+    edited.write_text(edited.read_text() + "# edited after the commit\n", encoding="utf-8")
+    refused(edited, capsys, 3, "plan_uncommitted")
+    assert lock_files(world) == []
+
+    cases = {
+        "bootstrap_B": {"metrics": {"bootstrap": {"B": 200}}},
+        "bootstrap_seed": {"metrics": {"bootstrap": {"seed": 7}}},
+        "bootstrap_ci": {"metrics": {"bootstrap": {"ci": "bca"}}},
+        "wilson_alpha": {"metrics": {"wilson_alpha": 0.1}},
+        "ece_bins": {"metrics": {"ece_bins": {"equal_mass": 4, "equal_width": 10}}},
+        "fit_on_test": {"calibration": {"fit_on_test": True}},
+        "t_d1_pair": {"comparisons": {"pairs": [
+            {"id": "T-H1", "a": "V4", "b": "V3"}, {"id": "T-H2", "a": "V3", "b": "from_phase9_h2_comparator"},
+            {"id": "T-H3", "a": "V4", "b": "V0"}, {"id": "T-D1", "a": "V2", "b": "V1"},
+            {"id": "T-D2", "a": "V5", "b": "V4"}]}},
+        "protocol_pin": {"eval_protocol_sha256": "0" * 64},
+    }
+    for case, overrides in cases.items():
+        plan = prepare(world, name=f"{case}.yaml", **overrides)
+        payload = refused(plan, capsys, 3, "plan_protocol_mismatch")
+        assert payload["message"], case
+    assert lock_files(world) == []
+
+
+def test_split_sha_mismatch_exit_3(heldout_world, capsys):
+    world = heldout_world
+    # plan pins first (no file is modified yet): a test-set pin and a split pin that differ
+    refused(prepare(world, name="test_pin.yaml", test_set_sha256="0" * 64), capsys, 3, "test_set_sha_mismatch")
+    refused(prepare(world, name="split_pin.yaml", cv_split_sha256="0" * 64), capsys, 3, "split_sha_mismatch")
+    # the split file re-serialised after the plan was pinned: its bytes differ from the sidecar and the plan pin
+    plan = prepare(world, name="reserialised.yaml")
+    document = split_doc(world)
+    world.split_path.write_text(json.dumps(document, indent=4) + "\n", encoding="utf-8")
+    payload = refused(plan, capsys, 3, "split_sha_mismatch")
+    assert "provenance" in payload["message"]
+    assert lock_files(world) == []
+
+
+def test_test_identity_labels_sites_and_one_slide_per_patient_exit_3(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world)
+    original = world.label_csv.read_bytes()
+
+    def extra_test_row(rows):
+        row = dict(heldout_rows(rows)[0])
+        row["patient_id"] = "SYNPAT-EXTRA-0"
+        row["slide_ref"] = "synthetic/SYNPAT-EXTRA-0_s0.tif"
+        row["slide_id"] = compute_slide_id(row["slide_ref"])
+        rows.append(row)
+
+    def shared_site(rows):
+        heldout_rows(rows)[0]["site_id"] = next(r["site_id"] for r in rows if r["split"] != "test")
+
+    def two_slides_of_one_patient(rows):
+        first, second = heldout_rows(rows)[:2]
+        second["patient_id"] = first["patient_id"]
+
+    for case, edit in (("extra_row", extra_test_row), ("shared_site", shared_site), ("one_patient", two_slides_of_one_patient)):
+        edit_labels(world, edit)
+        payload = refused(plan, capsys, 3, "leakage_detected")
+        assert payload["message"], case
+        world.label_csv.write_bytes(original)
+    code, out, err = preflight(plan, capsys)  # the restored labels pass again
+    assert code == 0, err
+    assert lock_files(world) == []
+
+
+def test_frozen_set_mismatch_exit_3(heldout_world, capsys):
+    world = heldout_world
+    refused(prepare(world, name="deployed.yaml", members={"deployed_model_id": "tcga_other_model_v1"}), capsys, 3, "frozen_set_mismatch")
+    plan = prepare(world, name="edited_set.yaml")
+    document = hw.read_json(world.frozen_set_path)
+    document["created_at"] = "2030-01-01T00:00:00Z"  # edited after its sidecar was written
+    world.frozen_set_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    refused(plan, capsys, 3, "frozen_set_mismatch")
+    assert lock_files(world) == []
