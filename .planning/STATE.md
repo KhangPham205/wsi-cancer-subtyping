@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 11-28-PLAN.md
-last_updated: "2026-10-20T04:06:00Z"
+stopped_at: Completed 11-29-PLAN.md
+last_updated: "2026-10-20T05:05:27.897Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 04af2c3109d264e5b3231a1a2a98f6e8d08e7684
+state_head: 557b2301a4113c8b22ebbece77c189ca5e3befc4
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 173
+  completed_plans: 174
   percent: 40
 ---
 
@@ -238,6 +238,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P06 | 19min | 2 tasks | 11 files |
 | Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
 | Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
+| Phase 11-knowledge-base-corpus-kg P29 | 2 sessions 2026-10-20 | 3 tasks | 38 files |
 
 ## Accumulated Context
 
@@ -364,6 +365,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-27: fixed fetch _check_final_host to allow efetch/api service hosts (Rule 1 bug); 14 real sources pinned, verify exit 0; KB-02 stays open for 11-28
 - [Phase 11]: 11-28: supervisor record signed 2026-10-20 under delegation ("Dr. Bui Cao Doanh delegated the 11-28 approval decisions to the student (HungPham-VNU) by email on 2026-10-19"); Q-C approve, Q-D defer (BYT stays pending_acquisition, EN-only v1), SA-1..SA-7 approve; verify 21/21 + validate exit 0
 - [Phase 11]: 11-28: delegated second approval is not independent of the student's own 11-29 review (honesty note in-file); KB-02 marked complete per the shared-ID gate (KB-01 blocked by 11-29/11-32)
+- [Phase 11]: 11-29: student reply recorded verbatim "aprrove all as HungPham-VNU" (typo in the original): all 21 pinned sources approved, approver HungPham-VNU; 21 sources active with second_approval from the signed supervisor rows (SA-1..SA-7 under the 2026-10-19 email delegation)
+- [Phase 11]: 11-29: NORMALIZER_VERSION bumped norm-1.0.0 -> norm-1.1.0 with pins and goldens in the Task 1 commit (D-43 bump rule: anchor-heading promotion, HTML-comment skip, dry-run-empty report); KB-03 marked complete per the shared-ID gate (KB-01 blocked by 11-32)
 - [Phase 11]: Pin-time loads tolerate missing pins (allow_missing_pins): the first pin of an active entry was unwritable
 - [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
 - [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
@@ -604,9 +607,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 13-grounded-generation-safety-engine-08-PLAN.md
+**Stopped at:** Completed 11-29-PLAN.md
 
-Last session: 2026-10-19T19:40:46.681Z
+Last session: 2026-10-20T05:05:27.550Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z

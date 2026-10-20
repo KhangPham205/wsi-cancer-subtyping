@@ -276,7 +276,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   supports http, PMC E-utilities efetch (JATS), the NCI glossary API with backoff, and manual pin
   with `--acquired-by`. It stores immutable raw copies with sha256 under
   `data/knowledge/raw/<source_id>/<source_version>/`. It never runs at app start or at request time.
-- [ ] **KB-03** (I,S,R): Normalisers (cancer.gov / CDC / NHS HTML, JATS, glossary JSON, PDF/DOC)
+- [x] **KB-03** (I,S,R): Normalisers (cancer.gov / CDC / NHS HTML, JATS, glossary JSON, PDF/DOC)
   enforce the section include and exclude lists, `unknown_heading_policy: fail`, and the removal of
   figures, references and navigation. They apply the three-layer dosage drop (section, block regex
   EN/VI, index assertion) and write `exclusions.json` with counts.
