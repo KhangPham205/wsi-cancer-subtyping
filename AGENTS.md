@@ -27,8 +27,12 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    EN/VI i18n (VI UNVERIFIED); real-slide UAT screenshots user-approved in 10-03, images 07 and 10-14 re-captured after the ghost-label fix and
    user-approved in 10-38; success criterion 2 re-measured in 10-37 after the reader-handle fix of the gap round 10-33..10-39: frame half MET at
    DPR 1 and 2, tile half NOT MET (cmu1 ratio 1.216, dense 1.497, limit 1.10; 10-30 had 16.43 and 1.63), XAI-03 stays Pending, a debug session on
-   the residual tile-latency tail is next; ADR-43..45)
-   — re-implements
+   the residual tile-latency tail is next; ADR-43..45;
+   Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
+   (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
+   engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
+   run_generation plus the 14 T-INJ scenarios and version pins; GEN-02/03/04 and SAFE-01..06 at I,S; live CLI plus
+   -m ollama suite pending human-gated 13-09; ADR-46..48) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -59,14 +63,16 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      336 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene; Phase 10 plan 10-39 exit measure, Phase 9 end 208)
+src/backend/tests/      348 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene; measured after the Phase 10 + Phase 11-13 merge 2026-10-20; Phase 10 exit 336, Phase 9 end 208)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
-src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free), generation/ (safety_texts.py + texts/safety_texts.v0.yaml; texts only),
+src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free), generation/ (Phase 10: safety_texts.py + texts/safety_texts.v0.yaml; extended by Phase 13, see below),
                         evaluation/attention_checks.py (torch-free numerics), inference/attention_probes.py (torch, workers and experiments only),
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
-src/ai/tests/           1799 passed, 1 skipped (1800 collected; Phase 10 plan 10-39 exit measure, Phase 9 end 1728 + 1)
+                        generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
+                        sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
+src/ai/tests/           4343 passed, 1 skipped (test_filelock.py:133), 218 failed or errored — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (measured after the Phase 10 + Phase 11-13 merge 2026-10-20; Phase 10 exit 1799 + 1, Phase 9 end 1728 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
@@ -131,6 +137,13 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   fixture `src/ai/tests/fixtures/confidence_format_cases.json`; Vietnamese is **UNVERIFIED** until a medical translator reviews it
   (Phase 15). `experiments/attention_checks.py` accepts the development split only (`--split test` exits 4, no unlock path).
   `WSI_EXPLAIN_CACHE_BYTES` and `WSI_API_PROXY_TARGET` are documented in `docs/DEV_GUIDE.md`.
+- **Generation (Phase 13, ADR-46..48):** every `wsi_ai.generation.*` module stays torch-free at import
+  (subprocess-tested, `wsi_ai.retrieval` included); three separate test gates — `WSI_ALLOW_SYNTHETIC_MODELS`
+  (model provenance only), `WSI_ALLOW_FAKE_LLM` (doubles; implies fixture evidence), request-only
+  `allow_fixture_evidence` (no env/CLI surface, production never sets it); `ins_`/`ans_` hash the full component set
+  and cache hits need exact equality; raw LLM text lives only in the gated audit row; version pins fail on unbumped
+  changes or unlisted `safety/` files; nothing Fake/fixture/synthetic is described as performance and every VI string
+  stays UNVERIFIED.
 - **Models:** only from the trusted registry (`WSI_MODELS_DIR`), `weights_only` loading,
   contract-checked. No trained model → "Model unavailable — training/checkpoint required."
 - **Labels:** explicit task config + validated CSV; never inferred; patient-grouped splits;
@@ -143,18 +156,22 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 - **Paths come from `WSI_*` (absolute only) or the repo root (`wsi_ai.runtime.paths`);
   never CWD-relative.** Probe: `python -m wsi_ai.runtime.paths --json`.
 - **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
-  CUDA init); `gpu_busy` (exit 5), never a silent CPU fallback.
+  CUDA init); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
+  `gpu_busy`, the knowledge and retrieval CLIs (Phases 11/12) exit 4 for `gpu_busy` /
+  `gpu_lease_unavailable` / `llm_unavailable` and 5 for internal errors — so scripts
+  must match on `error_code: "gpu_busy"`, never on the number; never a silent CPU
+  fallback (user decision 2026-10-17, 11-01 row Q3).
 
 ## Development commands (verified)
 
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 336 passed (incl. the real V0 and V4 tests; each skips when its model is not registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 1799 passed, 1 skipped (test_filelock.py:133, Linux reads /proc)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 667 passed (about 13 min)
+cd src/backend && .venv/bin/python -m pytest              # 348 passed, 0 skipped (incl. the real V0 and V4 tests; each skips when its model is not registered)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4343 passed, 1 skipped (test_filelock.py:133), 218 failed or errored — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 667 passed (about 14 min)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 342 passed (21 files)
-cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded, incl. heatmap-perf.spec.ts) (build first: the previews serve dist/)
+cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```

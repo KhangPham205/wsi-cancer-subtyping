@@ -1,0 +1,32 @@
+{
+  "schema_version": "normalized-doc/1.0",
+  "source_id": "evalfixture_mini_guideline",
+  "source_version": "2026-01-01",
+  "source_sha256": "aa7b58a8e2953568f65de58a2efc92a4fa2a4036e0259725b037fed593f60df6",
+  "doc_id": "doc_0123456789abcdef",
+  "normalizer_version": "norm-1.1.0",
+  "textnorm_version": "textnorm-1.0.0",
+  "format": "markdown",
+  "profile": null,
+  "rules_fingerprint": "mini-1",
+  "language": "en",
+  "title": "Mini guideline fixture",
+  "blocks": [
+    {
+      "ordinal": 0,
+      "section_path": [
+        "Mini"
+      ],
+      "block_type": "paragraph",
+      "text": "Lung adenocarcinoma shows glandular growth. TTF-1 is often positive. Napsin A supports the diagnosis.\n\nSquamous cell carcinoma shows keratinisation. p40 is a sensitive marker. CK5/6 is often positive.\n\nMorphology alone is not enough. Pathologist review confirms the subtype.",
+      "char_start": 0,
+      "char_end": 274,
+      "topic": "overview",
+      "applicable_labels": []
+    }
+  ],
+  "full_text": "Lung adenocarcinoma shows glandular growth. TTF-1 is often positive. Napsin A supports the diagnosis.\n\nSquamous cell carcinoma shows keratinisation. p40 is a sensitive marker. CK5/6 is often positive.\n\nMorphology alone is not enough. Pathologist review confirms the subtype.",
+  "full_text_sha256": "1f848aed073dba4a881623224751f0cc03ce1bc81843fc8880ea900cc3ce7e22",
+  "headings": [],
+  "stats": {}
+}

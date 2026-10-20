@@ -1,0 +1,38 @@
+{
+  "audience": "Patient",
+  "dictionary": "Cancer.gov",
+  "language": "en",
+  "schema": "nci-glossary-bundle/1.0",
+  "terms": [
+    {
+      "api_url": "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/en/900001",
+      "definition_text": "SYNTHETIC TEST TEXT — not medical guidance. A synthetic gland-forming lung tumour pattern used only to exercise the glossary normaliser.",
+      "term_id": 900001,
+      "term_name": "synthetic adenocarcinoma pattern"
+    },
+    {
+      "api_url": "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/en/900002",
+      "definition_text": "SYNTHETIC TEST TEXT — not medical guidance. A synthetic keratinising lung tumour pattern used only to exercise the glossary normaliser.",
+      "term_id": 900002,
+      "term_name": "synthetic squamous pattern"
+    },
+    {
+      "api_url": "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/en/900003",
+      "definition_text": "SYNTHETIC TEST TEXT — not medical guidance. A synthetic brown nuclear stain used only to exercise the glossary normaliser.",
+      "term_id": 900003,
+      "term_name": "synthetic TTF-1 stain"
+    },
+    {
+      "api_url": "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/en/900004",
+      "definition_text": "SYNTHETIC TEST TEXT — not medical guidance. A synthetic membrane stain score used only to exercise the glossary normaliser.",
+      "term_id": 900004,
+      "term_name": "synthetic PD-L1 score"
+    },
+    {
+      "api_url": "https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/en/900005",
+      "definition_text": "SYNTHETIC TEST TEXT — not medical guidance. A synthetic gene-change test used only to exercise the glossary normaliser.",
+      "term_id": 900005,
+      "term_name": "synthetic EGFR test"
+    }
+  ]
+}

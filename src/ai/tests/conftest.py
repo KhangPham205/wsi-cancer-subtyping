@@ -275,11 +275,73 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (a test run must never become evidence or overwrite a registered model, R-40).
     ``WSI_EXPERIMENTS_RUNS_DIR`` is ``tmp_path`` itself so a relative
     ``output_dir: runs`` inside a test's own tmp tree stays an allowed run dir.
+    11-03 adds ``WSI_KNOWLEDGE_DATA_DIR`` and ``WSI_INDEXES_DIR`` (the knowledge
+    store and the RAG indexes); ``WSI_KNOWLEDGE_DIR`` stays unset so tests read the
+    committed ``knowledge/`` registry, which ``_real_knowledge_state_unchanged``
+    guards.
     """
     monkeypatch.setenv("WSI_OLLAMA_HOST", "http://127.0.0.1:9")
     monkeypatch.setenv("WSI_JOBS_DIR", str(tmp_path / "jobs"))
     monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(tmp_path / "eval_locks"))
     monkeypatch.setenv("WSI_SPLITS_DIR", str(tmp_path / "splits"))
     monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(tmp_path))
+    monkeypatch.setenv("WSI_KNOWLEDGE_DATA_DIR", str(tmp_path / "knowledge_data"))
+    monkeypatch.setenv("WSI_INDEXES_DIR", str(tmp_path / "indexes_rag"))
     monkeypatch.setenv("WSI_PROCESSED_DIR", str(tmp_path / "processed"))
     monkeypatch.setenv("WSI_MODELS_DIR", str(tmp_path / "models"))
+
+
+def _knowledge_state_snapshot() -> dict[str, tuple[int, int]]:
+    """``{repo-relative path: (size, mtime_ns)}`` for the real knowledge state (R-40)."""
+    snapshot: dict[str, tuple[int, int]] = {}
+    for root in (REPO_ROOT / "data" / "knowledge", REPO_ROOT / "data" / "indexes" / "rag"):
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file() or path.is_symlink():
+                stat = path.lstat()
+                snapshot[path.relative_to(REPO_ROOT).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+    lock = REPO_ROOT / "knowledge" / "sources.lock.yaml"
+    if lock.is_file():
+        stat = lock.stat()
+        snapshot[lock.relative_to(REPO_ROOT).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+    return snapshot
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _real_knowledge_state_unchanged():
+    """Fail the run if any test changed the real knowledge store, indexes or lock (R-40, D-43)."""
+    before = _knowledge_state_snapshot()
+    yield
+    after = _knowledge_state_snapshot()
+    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    if changed:
+        raise AssertionError(f"tests changed the real knowledge state: {', '.join(changed)}")
+
+
+def _assistant_state_snapshot() -> dict[str, tuple[int, int]]:
+    """``{repo-relative path: (size, mtime_ns)}`` for the real assistant audit state (R-40)."""
+    snapshot: dict[str, tuple[int, int]] = {}
+    root = REPO_ROOT / "data" / "assistant"
+    if root.is_dir():
+        for path in root.rglob("*"):
+            if path.is_file() or path.is_symlink():
+                stat = path.lstat()
+                snapshot[path.relative_to(REPO_ROOT).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+    return snapshot
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _real_assistant_state_unchanged():
+    """Fail the run if any test changed the real assistant audit DB (R-40, 13-01).
+
+    Phase 13's audit store lives at ``data/assistant/audit.sqlite3``; tests must
+    use tmp trees (``WSI_ASSISTANT_DIR``-style isolation), never the real file.
+    """
+    before = _assistant_state_snapshot()
+    yield
+    after = _assistant_state_snapshot()
+    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    if changed:
+        raise AssertionError(f"tests changed the real assistant state: {', '.join(changed)}")
+   

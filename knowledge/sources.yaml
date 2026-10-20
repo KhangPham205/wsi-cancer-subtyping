@@ -1,0 +1,1124 @@
+schema_version: "sources/1.0"
+corpus_id: nsclc_luad_lusc
+corpus_version: "2026.10.0"
+labels: [LUAD, LUSC]
+non_commercial_use: null
+sources:
+  - source_id: nci_pdq_nsclc_treatment_hp
+    status: proposed
+    title: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Health Professional Version"
+    publisher: "National Cancer Institute (PDQ® Adult Treatment Editorial Board)"
+    url: "https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq"
+    identifiers: {pmid: "26389304", nbk: "NBK65865"}
+    format: html
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: US
+    publication_year: 2025
+    source_version: "2025-05-15"
+    evidence_type: evidence_summary
+    evidence_level: "PDQ levels of evidence where stated"
+    guideline_context: "NCI PDQ NSCLC (HP)"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "PDQ® Adult Treatment Editorial Board. PDQ Non-Small Cell Lung Cancer Treatment. Bethesda, MD: National Cancer Institute. Updated 05/15/2025. Available at: https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq. Accessed {retrieved_at:%m/%d/%Y}. [PMID: 26389304]"
+      credit_line: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Health Professional Version was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Pathogenesis"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Risk Factors"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Clinical Presentation"], topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Diagnosis"], topic: care_pathway}
+      - {path: ["Cellular and Molecular Classification of NSCLC"], topic: histopathology}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types"], topic: histopathology}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Squamous cell carcinoma"], topic: histopathology, applicable_labels: [LUSC]}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Adenocarcinoma"], topic: histopathology, applicable_labels: [LUAD]}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Molecular Features"], topic: molecular_testing}
+      - {path: ["Stage Information for NSCLC"], topic: staging_workup}
+      - {path: ["Stage Information for NSCLC", "General Staging Evaluation"], topic: staging_workup}
+    excluded_sections:
+      - {path: ["Stage Information for NSCLC", "AJCC Stage Groupings and TNM Definitions"], reason: third_party_copyright}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Prognostic Factors"], reason: prognosis}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Screening"], reason: off_topic}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Incidence and Mortality"], reason: off_topic}
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Anatomy"], reason: off_topic}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Large cell carcinoma"], reason: off_label}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Neuroendocrine tumors"], reason: off_label}
+      - {match_prefix: "Cellular and Molecular Classification of NSCLC > Tumor Types > Carcinomas with pleomorphic", reason: off_label}
+      - {path: ["Treatment Option Overview for NSCLC"], reason: treatment_regimen}
+      - {match_prefix: "Treatment of ", reason: dosage}
+      - {match: "Current Clinical Trials", reason: off_topic}
+      - {path: ["Latest Updates to This Summary (05/15/2025)"], reason: boilerplate}
+      - {path: ["About This PDQ Summary"], reason: boilerplate}
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_pdq_nsclc_treatment_hp.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: nci_pdq_nsclc_treatment_patient
+    status: proposed
+    title: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Patient Version"
+    publisher: "National Cancer Institute (PDQ® Adult Treatment Editorial Board)"
+    url: "https://www.cancer.gov/types/lung/patient/non-small-cell-lung-treatment-pdq"
+    identifiers: {pmid: "26389355"}
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2025
+    source_version: "2025-05-16"
+    evidence_type: patient_education
+    guideline_context: "NCI PDQ NSCLC (Patient)"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "PDQ® Adult Treatment Editorial Board. PDQ Non-Small Cell Lung Cancer Treatment (Patient). NCI. Updated 05/16/2025. Available at: https://www.cancer.gov/types/lung/patient/non-small-cell-lung-treatment-pdq. [PMID: 26389355]"
+      credit_line: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Patient Version was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match: "General Information", topic: overview}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "Signs and symptoms of non-small cell lung cancer include coughing and shortness of breath."], topic: symptoms}
+      - {match: "Tests", topic: care_pathway}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "If lung cancer is suspected, you will have a biopsy."], topic: care_pathway}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "Some people decide to get a second opinion."], topic: referral_mdt}
+    excluded_sections:
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "Certain factors affect the prognosis (chance of recovery) and treatment options."], reason: prognosis}
+      - {match: "Stages", reason: off_topic}
+      - {match: "Treatment", reason: treatment_regimen}
+      - {match: "About This PDQ Summary", reason: boilerplate}
+      - {match: "To Learn More About Non-Small Cell Lung Cancer", reason: off_topic}
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_pdq_nsclc_treatment_patient.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: nci_fs_pathology_reports
+    status: proposed
+    title: "Surgical Pathology Reports"
+    publisher: "National Cancer Institute"
+    url: "https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet"
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2022
+    source_version: "2022-08-08"
+    evidence_type: patient_education
+    guideline_context: "NCI Pathology Reports"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "National Cancer Institute. Surgical Pathology Reports. Reviewed 08/08/2022. Available at: https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet."
+      credit_line: "Surgical Pathology Reports was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["What is a pathology report?"], topic: care_pathway}
+      - {path: ["How is tissue obtained for examination by a pathologist?"], topic: care_pathway}
+      - {path: ["How does a pathologist examine tissue?"], topic: care_pathway}
+      - {path: ["What is the gross description on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["What is the microscopic description on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["What is the diagnosis on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["Are molecular characteristics of a tumor included on a surgical pathology report?"], topic: molecular_testing}
+      - {path: ["What other information might be included on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["How will I find out what's in my surgical pathology report?"], topic: care_pathway}
+      - {path: ["Can individuals get a second opinion on their surgical pathology results?"], topic: referral_mdt}
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_fs_pathology_reports.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: nci_biomarker_testing
+    status: proposed
+    title: "Biomarker Testing for Cancer Treatment"
+    publisher: "National Cancer Institute"
+    url: "https://www.cancer.gov/about-cancer/treatment/types/biomarker-testing-cancer-treatment"
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2021
+    source_version: "2021-12-14"
+    evidence_type: patient_education
+    guideline_context: "NCI Biomarker Testing"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "National Cancer Institute. Biomarker Testing for Cancer Treatment. Updated 12/14/2021. Available at: https://www.cancer.gov/about-cancer/treatment/types/biomarker-testing-cancer-treatment."
+      credit_line: "Biomarker Testing for Cancer Treatment was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["What is biomarker testing for cancer treatment?"], topic: molecular_testing}
+      - {path: ["How are biomarker tests used to select cancer treatment?"], topic: molecular_testing}
+      - {path: ["Is biomarker testing part of precision medicine?"], topic: molecular_testing}
+      - {path: ["Should I get biomarker testing to select cancer treatment?"], topic: molecular_testing}
+      - {path: ["How is biomarker testing done?"], topic: molecular_testing}
+      - {path: ["Are there different types of biomarker tests?"], topic: molecular_testing}
+      - {path: ["What do the results of a biomarker test mean?"], topic: molecular_testing}
+      - {path: ["Will biomarker testing for cancer treatment help me?"], topic: molecular_testing}
+    excluded_sections:
+      - {path: ["How much does biomarker testing for cancer treatment cost?"], reason: jurisdiction}
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_biomarker_testing.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: nci_cancer_staging
+    status: proposed
+    title: "Cancer Staging"
+    publisher: "National Cancer Institute"
+    url: "https://www.cancer.gov/about-cancer/diagnosis-staging/staging"
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2022
+    source_version: "2022-10-14"
+    evidence_type: reference_text
+    guideline_context: "NCI Cancer Staging"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "National Cancer Institute. Cancer Staging. Reviewed 10/14/2022. Available at: https://www.cancer.gov/about-cancer/diagnosis-staging/staging."
+      credit_line: "Cancer Staging was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["_preamble"], topic: staging_workup}
+      - {path: ["How Stage Is Determined"], topic: staging_workup}
+      - {path: ["How Stage Is Determined", "Systems That Describe Stage"], topic: staging_workup}
+      - {path: ["How Stage Is Determined", "Systems That Describe Stage", "The TNM Staging System"], topic: staging_workup}
+      - {path: ["How Stage Is Determined", "Systems That Describe Stage", "Other Ways to Describe Stage"], topic: staging_workup}
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_cancer_staging.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: nci_dictionary_terms
+    status: proposed
+    title: "Dictionary of Cancer Terms (curated Patient/en terms)"
+    publisher: "National Cancer Institute"
+    url: "https://www.cancer.gov/publications/dictionaries/cancer-terms"
+    format: json_api
+    acquisition: api
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2026
+    source_version: "2026-09-28"
+    evidence_type: terminology
+    guideline_context: "NCI Dictionary"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "National Cancer Institute. Dictionary of Cancer Terms. Available at: https://www.cancer.gov/publications/dictionaries/cancer-terms."
+      credit_line: "Dictionary of Cancer Terms definitions were originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["NCI Dictionary of Cancer Terms"], topic: terminology}
+    unknown_heading_policy: fail
+    api:
+      base_url: "https://webapis.cancer.gov"
+      dictionary: "Cancer.gov"
+      audience: "Patient"
+      language: "en"
+      terms:
+        - {term: "adenocarcinoma", term_id: 46216, topic: histopathology, applicable_labels: [LUAD]}
+        - {term: "squamous cell carcinoma", topic: histopathology, applicable_labels: [LUSC]}
+        - {term: "non-small cell lung cancer", topic: histopathology}
+        - {term: "large cell carcinoma", topic: histopathology}
+        - {term: "immunohistochemistry", topic: ihc}
+        - {term: "hematoxylin and eosin staining", topic: histopathology}
+        - {term: "biomarker testing", topic: molecular_testing}
+        - {term: "PD-L1", topic: pdl1}
+        - {term: "EGFR", topic: molecular_testing}
+        - {term: "EGFR gene", topic: molecular_testing}
+        - {term: "biopsy", topic: care_pathway}
+        - {term: "biopsy specimen", topic: care_pathway}
+        - {term: "fine-needle aspiration biopsy", topic: care_pathway}
+        - {term: "bronchoscopy", topic: care_pathway}
+        - {term: "mediastinoscopy", topic: care_pathway}
+        - {term: "lymph node", topic: care_pathway}
+        - {term: "lymph node biopsy", topic: care_pathway}
+        - {term: "pathologist", topic: referral_mdt}
+        - {term: "pulmonologist", topic: referral_mdt}
+        - {term: "thoracic surgeon", topic: referral_mdt}
+        - {term: "medical oncologist", topic: referral_mdt}
+        - {term: "radiation oncologist", topic: referral_mdt}
+        - {term: "radiologist", topic: referral_mdt}
+        - {term: "multidisciplinary", topic: referral_mdt}
+        - {term: "tumor board review", topic: referral_mdt}
+        - {term: "second opinion", topic: referral_mdt}
+        - {term: "staging", topic: staging_workup}
+        - {term: "staging system", topic: staging_workup}
+        - {term: "metastasis", topic: overview}
+        - {term: "hemoptysis", topic: symptoms}
+        - {term: "artificial intelligence", topic: overview}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_dictionary_terms.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: cdc_lung_cancer_basics
+    status: proposed
+    title: "Lung Cancer Basics"
+    publisher: "Centers for Disease Control and Prevention"
+    url: "https://www.cdc.gov/lung-cancer/about/index.html"
+    format: html
+    acquisition: manual
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2026
+    source_version: "2026-05-12"
+    evidence_type: reference_text
+    guideline_context: "CDC Lung Cancer Basics"
+    licence:
+      id: LicenseRef-CDC-public-domain
+      url: "https://www.cdc.gov/other/agencymaterials.html"
+      verified_at: "2026-09-28"
+      verified_quote: "Most CDC public health information is public domain; credit Source: CDC and note the material is available at no charge on the agency website."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Centers for Disease Control and Prevention. Lung Cancer Basics. Updated 05/12/2026. Available at: https://www.cdc.gov/lung-cancer/about/index.html."
+      no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Key points"], topic: overview}
+      - {path: ["What is lung cancer?"], topic: overview}
+      - {path: ["Types"], topic: overview}
+      - {path: ["Types", "Non-small cell lung cancer"], topic: histopathology}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["Types", "Small cell lung cancer"], reason: off_label}
+      - {path: ["Types", "More information"], reason: off_topic}
+    unknown_heading_policy: fail
+    html: {profile: cdc_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_basics.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: cdc_lung_cancer_symptoms
+    status: proposed
+    title: "Symptoms of Lung Cancer"
+    publisher: "Centers for Disease Control and Prevention"
+    url: "https://www.cdc.gov/lung-cancer/symptoms/index.html"
+    format: html
+    acquisition: manual
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2026
+    source_version: "2026-05-12"
+    evidence_type: patient_education
+    guideline_context: "CDC Lung Symptoms"
+    licence:
+      id: LicenseRef-CDC-public-domain
+      url: "https://www.cdc.gov/other/agencymaterials.html"
+      verified_at: "2026-09-28"
+      verified_quote: "Most CDC public health information is public domain; credit Source: CDC and note the material is available at no charge on the agency website."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Centers for Disease Control and Prevention. Symptoms of Lung Cancer. Updated 05/12/2026. Available at: https://www.cdc.gov/lung-cancer/symptoms/index.html."
+      no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Key points"], topic: symptoms}
+      - {path: ["Symptoms"], topic: symptoms}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+    unknown_heading_policy: fail
+    html: {profile: cdc_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_symptoms.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: cdc_lung_cancer_treatment
+    status: proposed
+    title: "Treatment of Lung Cancer"
+    publisher: "Centers for Disease Control and Prevention"
+    url: "https://www.cdc.gov/lung-cancer/treatment/index.html"
+    format: html
+    acquisition: manual
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2026
+    source_version: "2026-05-12"
+    evidence_type: patient_education
+    guideline_context: "CDC Lung Treatment"
+    licence:
+      id: LicenseRef-CDC-public-domain
+      url: "https://www.cdc.gov/other/agencymaterials.html"
+      verified_at: "2026-09-28"
+      verified_quote: "Most CDC public health information is public domain; credit Source: CDC and note the material is available at no charge on the agency website."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Centers for Disease Control and Prevention. Treatment of Lung Cancer. Updated 05/12/2026. Available at: https://www.cdc.gov/lung-cancer/treatment/index.html."
+      no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Key points"], topic: treatment_general}
+      - {path: ["Treatment options"], topic: treatment_general}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["Clinical trials"], reason: off_topic}
+      - {path: ["Complementary and alternative medicine"], reason: off_topic}
+    unknown_heading_policy: fail
+    html: {profile: cdc_gov}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_treatment.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: pmc5876647_inamura2018_ihc
+    status: proposed
+    title: "Update on Immunohistochemistry for the Diagnosis of Lung Cancer"
+    publisher: "MDPI (Cancers)"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC5876647/"
+    identifiers: {pmcid: "PMC5876647", pmid: "29538329", doi: "10.3390/cancers10030072"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2018
+    source_version: "2018-03-14"
+    evidence_type: review
+    evidence_level: "narrative review, not graded"
+    guideline_context: "Inamura 2018 (IHC review)"
+    licence:
+      id: CC-BY-4.0
+      url: "https://creativecommons.org/licenses/by/4.0/"
+      verified_at: "2026-09-28"
+      verified_quote: "Licensee MDPI, Basel, Switzerland. This article is an open access article distributed under the terms and conditions of the Creative Commons Attribution (CC BY) license"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Inamura K. Update on Immunohistochemistry for the Diagnosis of Lung Cancer. Cancers (Basel). 2018. doi:10.3390/cancers10030072. CC BY 4.0."
+      adapted_attribution: "Translated/adapted from Inamura K. (2018), CC BY 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match: "Introduction", topic: ihc}
+      - {match: "Adenocarcinoma vs. Squamous Cell Carcinoma", topic: ihc}
+      - {match: "ALK, ROS1, and EGFR", topic: molecular_testing}
+      - {match: "PD-L1", topic: pdl1}
+      - {match: "Conclusions", topic: ihc}
+    excluded_sections:
+      - {match: "Neuroendocrine", reason: off_label}
+      - {match: "Mesothelioma", reason: off_label}
+      - {match: "NUT", reason: off_label}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc5876647_inamura2018_ihc.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: pmc5581350_inamura2017_who
+    status: proposed
+    title: "Lung Cancer: Understanding Its Molecular Pathology and the 2015 WHO Classification"
+    publisher: "Frontiers (Frontiers in Oncology)"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC5581350/"
+    identifiers: {pmcid: "PMC5581350", doi: "10.3389/fonc.2017.00193"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2017
+    source_version: "2017"
+    evidence_type: review
+    evidence_level: "narrative review, not graded"
+    guideline_context: "Inamura 2017 (WHO review)"
+    classification_edition: WHO-2015
+    licence:
+      id: CC-BY-4.0
+      url: "https://creativecommons.org/licenses/by/4.0/"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Inamura K. Lung Cancer: Understanding Its Molecular Pathology and the 2015 WHO Classification. Front Oncol. 2017. doi:10.3389/fonc.2017.00193. CC BY 4.0."
+      adapted_attribution: "Translated/adapted from Inamura K. (2017), CC BY 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Introduction"], topic: overview}
+      - {path: ["The 2015 Who Classification"], topic: histopathology}
+      - {path: ["The 2015 Who Classification", "Definition of Adenocarcinoma and SqCC"], topic: histopathology}
+      - {path: ["The 2015 Who Classification", "Adenocarcinoma"], topic: histopathology, applicable_labels: [LUAD]}
+      - {path: ["The 2015 Who Classification", "Squamous Cell Carcinoma"], topic: histopathology, applicable_labels: [LUSC]}
+      - {path: ["Comprehensive Molecular Profiling"], topic: molecular_testing}
+      - {path: ["Histology and Genetic Profiles"], topic: molecular_testing}
+      - {path: ["Histology and Genetic Profiles", "Driver Genetic Alterations and Histology of Lung Adenocarcinoma"], topic: molecular_testing, applicable_labels: [LUAD]}
+      - {path: ["Histology and Genetic Profiles", "MicroRNAs and Histological Subtypes of Lung Adenocarcinoma"], topic: molecular_testing, applicable_labels: [LUAD]}
+      - {path: ["Molecular Alterations and Their Therapeutic Relevance"], topic: molecular_testing}
+      - {path: ["Conclusion and Future Directions"], topic: overview}
+    excluded_sections:
+      - {path: ["The 2015 Who Classification", "Neuroendocrine Tumors"], reason: off_label}
+      - {path: ["Comprehensive Molecular Profiling", "Small Cell Lung Carcinoma"], reason: off_label}
+      - {path: ["Histology and Genetic Profiles", "MicroRNAs and SCLC"], reason: off_label}
+      - {path: ["Author Contributions"], reason: boilerplate}
+      - {path: ["Conflict of Interest Statement"], reason: boilerplate}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc5581350_inamura2017_who.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: pmc8141968_kcpsg2021_biomarker
+    status: proposed
+    title: "Molecular biomarker testing for NSCLC: consensus statement of the Korean Cardiopulmonary Pathology Study Group"
+    publisher: "Journal of Pathology and Translational Medicine"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8141968/"
+    identifiers: {pmcid: "PMC8141968", doi: "10.4132/jptm.2021.03.23"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: KR
+    publication_year: 2021
+    source_version: "2021"
+    evidence_type: review
+    evidence_level: "consensus statement"
+    guideline_context: "KCPSG 2021 (biomarker consensus)"
+    licence:
+      id: CC-BY-NC-4.0
+      url: "https://creativecommons.org/licenses/by-nc/4.0/"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: false}
+    attribution:
+      citation: "Chang S, et al. Molecular biomarker testing for NSCLC: consensus statement of the Korean Cardiopulmonary Pathology Study Group. J Pathol Transl Med. 2021. doi:10.4132/jptm.2021.03.23. CC BY-NC 4.0."
+      adapted_attribution: "Translated/adapted from Chang S, et al. (2021), CC BY-NC 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["_preamble"], topic: overview}
+      - {match: "WHICH GENES SHOULD BE TESTED", topic: molecular_testing}
+      - {match: "WHICH TESTING METHOD SHOULD BE USED?", topic: molecular_testing}
+      - {match: "WHICH SAMPLES CAN BE USED FOR MOLECULAR TESTING?", topic: molecular_testing}
+      - {match: "WHAT SAMPLES ARE ADEQUATE FOR MOLECULAR TESTING?", topic: molecular_testing}
+      - {match: "WHICH PATIENTS SHOULD BE TESTED?", topic: molecular_testing}
+      - {match: "HOW SHOULD THE RESULTS BE REPORTED?", topic: care_pathway}
+      - {match: "HOW SHOULD QUALITY CONTROL BE PERFORMED?", topic: molecular_testing}
+      - {match: "CONCLUSION", topic: overview}
+      - {match: "FUTURE PERSPECTIVES", topic: overview}
+    excluded_sections:
+      - {match: "MFDS", reason: jurisdiction}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc8141968_kcpsg2021_biomarker.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: pmc10948551_hofman2024_molpath
+    status: proposed
+    title: "Current challenges and practical aspects of molecular pathology for NSCLC"
+    publisher: "Springer (Virchows Archiv)"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10948551/"
+    identifiers: {pmcid: "PMC10948551", doi: "10.1007/s00428-023-03651-1"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2024
+    source_version: "2024"
+    evidence_type: review
+    evidence_level: "narrative review, not graded"
+    guideline_context: "Hofman 2024 (molpath review)"
+    licence:
+      id: CC-BY-4.0
+      url: "https://creativecommons.org/licenses/by/4.0/"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Hofman P, et al. Current challenges and practical aspects of molecular pathology for NSCLC. Virchows Arch. 2024. doi:10.1007/s00428-023-03651-1. CC BY 4.0."
+      adapted_attribution: "Translated/adapted from Hofman P, et al. (2024), CC BY 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Introduction"], topic: overview}
+      - {path: ["Molecular biomarkers for lung cancers"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "Molecular biomarkers evaluated in daily routine"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "Emerging biomarkers"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "Exploratory biomarkers"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "International recommendations published in 2023 concerning molecular testing with tissue and liquid biopsies for lung cancer diagnosis"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Set up of the pre-analytical phase"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "The tests of choice"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Optimizing the management of sample handling for comprehensive reporting"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Involvement of the pathologist in the area of liquid biopsies"], topic: molecular_testing}
+      - {path: ["Challenges faced by the thoracic pathologist and suggestions for optimization"], topic: referral_mdt}
+      - {path: ["Short- and mid-term perspectives"], topic: overview}
+      - {path: ["Short- and mid-term perspectives", "The use of comprehensive genomic profiling and RNA sequencing technologies"], topic: molecular_testing}
+      - {path: ["Short- and mid-term perspectives", "Artificial intelligence and molecular pathology"], topic: overview}
+      - {path: ["Short- and mid-term perspectives", "Integrative pathology and omics (genome, epigenome, pharmaco-genome, transcriptome, proteome, and exposome)"], topic: molecular_testing}
+      - {path: ["Short- and mid-term perspectives", "The detection of minimal residual disease (MRD)"], topic: molecular_testing}
+      - {path: ["Short- and mid-term perspectives", "The emergence of novel predictive biomarkers in immuno-oncology"], topic: molecular_testing}
+      - {path: ["Conclusion"], topic: overview}
+    excluded_sections:
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Understanding the biomarkers of response to targeted therapies and immunotherapies"], reason: treatment_regimen}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Novel issues in the treatment of early stage non-small cell lung cancers"], reason: treatment_regimen}
+      - {path: ["Short- and mid-term perspectives", "Anticipate primary and secondary resistances to targeted therapies and immunotherapies, as well as their toxicities"], reason: treatment_regimen}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc10948551_hofman2024_molpath.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: pmc8525055_guirado2022_mdt
+    status: proposed
+    title: "Quality indicators and excellence requirements for a multidisciplinary lung cancer tumor board (Spanish Lung Cancer Group)"
+    publisher: "Springer (Clinical and Translational Oncology)"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8525055/"
+    identifiers: {pmcid: "PMC8525055", doi: "10.1007/s12094-021-02712-8"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: ES
+    publication_year: 2022
+    source_version: "2022"
+    evidence_type: review
+    evidence_level: "consensus review"
+    guideline_context: "Guirado 2022 (MDT consensus)"
+    licence:
+      id: CC-BY-4.0
+      url: "https://creativecommons.org/licenses/by/4.0/"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Guirado M, et al. Quality indicators and excellence requirements for a multidisciplinary lung cancer tumor board. Clin Transl Oncol. 2022. doi:10.1007/s12094-021-02712-8. CC BY 4.0."
+      adapted_attribution: "Translated/adapted from Guirado M, et al. (2022), CC BY 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Introduction"], topic: overview}
+      - {path: ["Current situation of LC-MDTs"], topic: overview}
+      - {path: ["Current situation of LC-MDTs", "Implications for patients"], topic: overview}
+      - {path: ["Staff of LC-MDTs"], topic: referral_mdt}
+      - {path: ["Staff of LC-MDTs", "Role of core members"], topic: referral_mdt}
+      - {path: ["Staff of LC-MDTs", "Role of extended members"], topic: referral_mdt}
+      - {path: ["Team skills and leadership"], topic: referral_mdt}
+      - {path: ["Modalities of LC-MDTs"], topic: referral_mdt}
+      - {path: ["Resources"], topic: referral_mdt}
+      - {path: ["Resources", "Physical space"], topic: referral_mdt}
+      - {path: ["Resources", "Technology and equipment"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "Before the meeting"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "During the meeting"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "After the meeting"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "Registration of LC-MDT activity and legal implications"], topic: referral_mdt}
+      - {path: ["Presentation of cases"], topic: referral_mdt}
+      - {path: ["Presentation of cases", "Patient profiles"], topic: referral_mdt}
+      - {path: ["Presentation of cases", "Presentation and recording"], topic: referral_mdt}
+      - {path: ["Excellence requirements and quality indicators"], topic: referral_mdt}
+      - {path: ["Conclusions"], topic: referral_mdt}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc8525055_guirado2022_mdt.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: pmc10608158_lalic2023_sampling
+    status: proposed
+    title: "Invasive Diagnostic Procedures from Bronchoscopy to Surgical Biopsy — Optimization of NSCLC Samples for Molecular Testing"
+    publisher: "MDPI (Medicina)"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10608158/"
+    identifiers: {pmcid: "PMC10608158", doi: "10.3390/medicina59101723"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2023
+    source_version: "2023"
+    evidence_type: review
+    evidence_level: "narrative review, not graded"
+    guideline_context: "Lalic 2023 (sampling review)"
+    licence:
+      id: CC-BY-4.0
+      url: "https://creativecommons.org/licenses/by/4.0/"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Lalic N, et al. Invasive Diagnostic Procedures from Bronchoscopy to Surgical Biopsy. Medicina (Kaunas). 2023. doi:10.3390/medicina59101723. CC BY 4.0."
+      adapted_attribution: "Translated/adapted from Lalic N, et al. (2023), CC BY 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match: "1. Introduction", topic: overview}
+      - {match: "Optimizing Tissue Sampling", topic: care_pathway}
+      - {match: "Cryobiopsy", topic: care_pathway}
+      - {match: "Radial Probe", topic: care_pathway}
+      - {match: "RP-EBUS-GS", topic: care_pathway}
+      - {match: "Transbronchial Needle Aspiration", topic: care_pathway}
+      - {match: "PD-L1 Testing", topic: pdl1}
+      - {match: "Mediastinoscopy", topic: care_pathway}
+      - {match: "Transthoracic Needle", topic: care_pathway}
+      - {match: "Thoracocentesis", topic: care_pathway}
+      - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC"], topic: care_pathway}
+      - {match: "8. Conclusions", topic: overview}
+    excluded_sections:
+      - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC", "7.1. Histological Changes in LC"], reason: treatment_regimen}
+      - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC", "7.2. Acquired Resistance and Rebiopsy in the Era of Molecular Testing"], reason: treatment_regimen}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc10608158_lalic2023_sampling.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: statpearls_nbk519578_luad
+    status: proposed
+    title: "Lung Adenocarcinoma"
+    publisher: "StatPearls"
+    url: "https://www.ncbi.nlm.nih.gov/books/NBK519578/"
+    identifiers: {nbk: "NBK519578"}
+    format: html
+    acquisition: manual
+    language: en
+    audience: health_professional
+    jurisdiction: US
+    publication_year: 2026
+    source_version: "2026-03-23"
+    evidence_type: reference_text
+    guideline_context: "StatPearls LUAD"
+    licence:
+      id: CC-BY-NC-ND-4.0
+      url: "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
+                    ground_llm: true, quote_in_repo: true, commercial: false}
+    attribution:
+      citation: "StatPearls. Lung Adenocarcinoma. Available at: https://www.ncbi.nlm.nih.gov/books/NBK519578/. CC BY-NC-ND 4.0."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match: "Introduction", topic: overview}
+      - {match: "Etiology", topic: overview}
+      - {match: "Pathophysiology", topic: histopathology}
+      - {match: "Histopathology", topic: histopathology, applicable_labels: [LUAD]}
+      - {match: "History and Physical", topic: symptoms}
+      - {match: "Evaluation", topic: care_pathway}
+      - {match: "Differential Diagnosis", topic: care_pathway}
+      - {match: "Patient Education", topic: patient_support}
+      - {match: "Healthcare Team Outcomes", topic: referral_mdt}
+      - {match: "Consultations", topic: referral_mdt}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["StatPearls [Internet]."], reason: boilerplate}
+      - {match: "Epidemiology", reason: off_topic}
+      - {match: "Treatment", reason: treatment_regimen}
+      - {match: "Surgical Oncology", reason: treatment_regimen}
+      - {match: "Radiation Oncology", reason: treatment_regimen}
+      - {match: "Medical Oncology", reason: treatment_regimen}
+      - {match: "Postoperative and Rehabilitation Care", reason: treatment_regimen}
+      - {match: "Toxicity and Adverse Effect Management", reason: treatment_regimen}
+      - {match: "Pearls and Other Issues", reason: treatment_regimen}
+      - {match: "Pertinent Studies and Ongoing Trials", reason: off_topic}
+      - {match: "Staging", reason: third_party_copyright}
+      - {match: "Prognosis", reason: prognosis}
+      - {match: "Complications", reason: off_topic}
+      - {match: "Continuing Education", reason: boilerplate}
+      - {match: "Review Questions", reason: boilerplate}
+      - {match: "References", reason: boilerplate}
+    unknown_heading_policy: fail
+    html: {profile: ncbi_bookshelf}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/statpearls_nbk519578_luad.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: statpearls_nbk564510_lusc
+    status: proposed
+    title: "Squamous Cell Lung Cancer"
+    publisher: "StatPearls"
+    url: "https://www.ncbi.nlm.nih.gov/books/NBK564510/"
+    identifiers: {nbk: "NBK564510"}
+    format: html
+    acquisition: manual
+    language: en
+    audience: health_professional
+    jurisdiction: US
+    publication_year: 2024
+    source_version: "2024"
+    evidence_type: reference_text
+    guideline_context: "StatPearls LUSC"
+    licence:
+      id: CC-BY-NC-ND-4.0
+      url: "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
+                    ground_llm: true, quote_in_repo: true, commercial: false}
+    attribution:
+      citation: "StatPearls. Squamous Cell Lung Cancer. Available at: https://www.ncbi.nlm.nih.gov/books/NBK564510/. CC BY-NC-ND 4.0."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match: "Introduction", topic: overview}
+      - {match: "Etiology", topic: overview}
+      - {match: "Pathophysiology", topic: histopathology}
+      - {match: "Histopathology", topic: histopathology, applicable_labels: [LUSC]}
+      - {match: "History and Physical", topic: symptoms}
+      - {match: "Evaluation", topic: care_pathway}
+      - {match: "Differential Diagnosis", topic: care_pathway}
+      - {match: "Patient Education", topic: patient_support}
+      - {match: "Healthcare Team Outcomes", topic: referral_mdt}
+      - {match: "Consultations", topic: referral_mdt}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["StatPearls [Internet]."], reason: boilerplate}
+      - {match: "Epidemiology", reason: off_topic}
+      - {match: "Treatment", reason: treatment_regimen}
+      - {match: "Surgical Oncology", reason: treatment_regimen}
+      - {match: "Radiation Oncology", reason: treatment_regimen}
+      - {match: "Postoperative and Rehabilitation Care", reason: treatment_regimen}
+      - {match: "Staging", reason: third_party_copyright}
+      - {match: "Prognosis", reason: prognosis}
+      - {match: "Complications", reason: off_topic}
+      - {match: "Continuing Education", reason: boilerplate}
+      - {match: "Review Questions", reason: boilerplate}
+      - {match: "References", reason: boilerplate}
+    unknown_heading_policy: fail
+    html: {profile: ncbi_bookshelf}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/statpearls_nbk564510_lusc.md"}
+    refetch: {cadence_days: 180, on_change: re-review}
+  - source_id: nhs_lung_cancer_symptoms
+    status: proposed
+    title: "Symptoms of lung cancer"
+    publisher: "NHS"
+    url: "https://www.nhs.uk/conditions/lung-cancer/symptoms/"
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: GB
+    publication_year: 2026
+    source_version: "2026-08-20"
+    evidence_type: patient_education
+    guideline_context: "NHS Lung Symptoms"
+    licence:
+      id: OGL-UK-3.0
+      url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      verified_at: "2026-09-28"
+      verified_quote: "You are free to copy, publish, distribute and transmit the Information, and to adapt it, provided you acknowledge the source of the Information."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: false
+    display_policy_reason: "Grounding-only: UK emergency numbers (999/111) must not be surfaced as advice; the locale number comes from the safety template (R-12)."
+    attribution:
+      citation: "NHS. Symptoms of lung cancer. Reviewed 08/20/2026. Available at: https://www.nhs.uk/conditions/lung-cancer/symptoms/."
+      adapted_attribution: "Contains public sector information licensed under the Open Government Licence v3.0."
+      as_at_required: true
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Main symptoms of lung cancer"], topic: symptoms}
+      - {path: ["When and where to get medical help"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Non-urgent advice: See a GP if:"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Urgent advice: Ask for an urgent GP appointment or get help from NHS 111 if:"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Immediate action required: Call 999 or go to A&E if:"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Important"], topic: symptoms}
+      - {path: ["What happens at your GP appointment"], topic: care_pathway}
+      - {path: ["What happens at your GP appointment", "Referral to a specialist"], topic: referral_mdt}
+    excluded_sections:
+      - {path: ["What happens at your GP appointment", "Find out more"], reason: off_topic}
+    unknown_heading_policy: fail
+    html: {profile: nhs_uk}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nhs_lung_cancer_symptoms.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: nhs_lung_cancer_tests_next_steps
+    status: proposed
+    title: "Tests and next steps"
+    publisher: "NHS"
+    url: "https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/"
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: GB
+    publication_year: 2026
+    source_version: "2026-08-20"
+    evidence_type: patient_education
+    guideline_context: "NHS Lung Tests"
+    licence:
+      id: OGL-UK-3.0
+      url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+      verified_at: "2026-09-28"
+      verified_quote: "You are free to copy, publish, distribute and transmit the Information, and to adapt it, provided you acknowledge the source of the Information."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "NHS. Tests and next steps. Reviewed 08/20/2026. Available at: https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/."
+      adapted_attribution: "Contains public sector information licensed under the Open Government Licence v3.0."
+      as_at_required: true
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Main tests for lung cancer"], topic: care_pathway}
+      - {path: ["Getting your results"], topic: care_pathway}
+      - {path: ["Getting your results", "If you're told you have lung cancer"], topic: care_pathway}
+      - {path: ["Getting your results", "If you're told you have lung cancer", "Get support"], topic: patient_support}
+      - {path: ["Next steps"], topic: care_pathway}
+    excluded_sections:
+      - {path: ["Main tests for lung cancer", "Find out more"], reason: off_topic}
+      - {path: ["Next steps", "Find out more"], reason: off_topic}
+    unknown_heading_policy: fail
+    html: {profile: nhs_uk}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nhs_lung_cancer_tests_next_steps.md"}
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: byt_qd4825_2018_nsclc_vi
+    status: pending_acquisition
+    title: "Hướng dẫn chẩn đoán và điều trị ung thư phổi không tế bào nhỏ"
+    publisher: "Bộ Y tế (Việt Nam)"
+    url: "https://luatvietnam.vn/y-te/quyet-dinh-4825-qd-byt-2018-huong-dan-dieu-tri-ung-thu-phoi-khong-te-bao-nho-165851-d1.html"
+    identifiers: {decision_no: "4825/QĐ-BYT (06/08/2018); amended 1248/QĐ-BYT (04/04/2019)"}
+    format: pdf
+    acquisition: manual
+    language: vi
+    audience: health_professional
+    jurisdiction: VN
+    publication_year: 2018
+    source_version: "4825-2018+1248-2019"
+    evidence_type: guideline_recommendation
+    guideline_context: "BYT NSCLC guideline 2018 (VI)"
+    licence:
+      id: LicenseRef-VN-IPL-Art15
+      url: "https://lsvn.vn/doi-tuong-nao-khong-thuoc-pham-vi-bao-ho-quyen-tac-gia-1683458018-a130123.html"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: false}
+    attribution:
+      citation: "Bộ Y tế. Hướng dẫn chẩn đoán và điều trị ung thư phổi không tế bào nhỏ (4825/QĐ-BYT 06/8/2018; sửa đổi 1248/QĐ-BYT 04/4/2019)."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match_prefix: "I. ĐẠI CƯƠNG", topic: overview}
+      - {match_prefix: "II. CHẨN ĐOÁN", topic: care_pathway}
+    excluded_sections:
+      - {match_prefix: "III. ĐIỀU TRỊ", reason: dosage}
+      - {match: "TNM", reason: third_party_copyright}
+      - {match: "tiên lượng", reason: prognosis}
+    unknown_heading_policy: fail
+    heading_rules:
+      - {level: 1, pattern: '^[IVX]+\. .+'}
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/byt_qd4825_2018_nsclc_vi.md"}
+    refetch: {cadence_days: 365, on_change: re-review}
+  - source_id: firstparty_ai_output_explainer_en
+    status: proposed
+    title: "What the AI screening output means (EN)"
+    publisher: "This project"
+    first_party: true
+    format: markdown
+    acquisition: repo
+    language: en
+    audience: mixed
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "v1"
+    evidence_type: project_statement
+    guideline_context: "AI output explainer (EN)"
+    licence:
+      id: MIT
+      url: "https://opensource.org/licenses/MIT"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "This project. What the AI screening output means (EN). Project-authored explainer, MIT. Version {source_version}."
+    default_applicable_labels: [LUAD, LUSC]
+    repo_file: "firstparty/ai_output_explainer.en.md"
+    sections:
+      - {path: ["What the AI screening output means"], topic: ai_output}
+      - {match: "model-predicted subtype", topic: ai_output}
+      - {match: "confidence", topic: ai_output}
+      - {match: "heatmap", topic: ai_output}
+      - {match: "Not a diagnosis", topic: ai_output}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/firstparty_ai_output_explainer_en.md"}
+    refetch: {cadence_days: 365, on_change: re-review}
+  - source_id: firstparty_ai_output_explainer_vi
+    status: proposed
+    title: "Ý nghĩa của kết quả sàng lọc AI (VI)"
+    publisher: "This project"
+    first_party: true
+    format: markdown
+    acquisition: repo
+    language: vi
+    audience: mixed
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "v1"
+    evidence_type: project_statement
+    guideline_context: "AI output explainer (VI)"
+    licence:
+      id: MIT
+      url: "https://opensource.org/licenses/MIT"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "This project. Ý nghĩa của kết quả sàng lọc AI (VI). Project-authored explainer, MIT. Version {source_version}."
+    default_applicable_labels: [LUAD, LUSC]
+    repo_file: "firstparty/ai_output_explainer.vi.md"
+    sections:
+      - {path: ["Kết quả sàng lọc AI có nghĩa là gì"], topic: ai_output}
+      - {match: "Phân nhóm", topic: ai_output}
+      - {match: "tin cậy", topic: ai_output}
+      - {match: "nhiệt", topic: ai_output}
+      - {match: "Không phải chẩn đoán", topic: ai_output}
+    unknown_heading_policy: fail
+    review: {proposed_by: claude-assisted, record: "knowledge/reviews/firstparty_ai_output_explainer_vi.md"}
+    refetch: {cadence_days: 365, on_change: re-review}
+  - source_id: nccn_guidelines_nsclc
+    status: excluded
+    title: "NCCN Clinical Practice Guidelines in Oncology: NSCLC (and NCCN Guidelines for Patients, incl. VI)"
+    publisher: "National Comprehensive Cancer Network"
+    url: "https://www.nccn.org/"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "EULA section 3(A) prohibits copying, scraping and any AI use of NCCN Content"
+      evidence_url: "https://www.nccn.org/end-user-license-agreement"
+      evidence_quote: "use NCCN Content as an input to, or in connection with any development, testing, training, exploitation or support of, any artificial intelligence (AI) software"
+      checked_at: "2026-09-28"
+  - source_id: esmo_cpg_early_nsclc_2025
+    status: excluded
+    title: "Early and locally advanced non-small-cell lung cancer (ESMO CPG 2025)"
+    publisher: "European Society for Medical Oncology"
+    url: "https://doi.org/10.1016/j.annonc.2025.08.003"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Not CC: Elsevier TDM user licence applies; site footer states all rights reserved worldwide"
+      evidence_url: "https://doi.org/10.1016/j.annonc.2025.08.003"
+      evidence_quote: "All rights reserved worldwide"
+      checked_at: "2026-09-28"
+  - source_id: esmo_patient_guide_nsclc_vi
+    status: excluded
+    title: "Non-Small-Cell Lung Cancer Guide for Patients (Vietnamese)"
+    publisher: "European Society for Medical Oncology"
+    url: "https://dam.esmo.org/image/upload/v1682319297/VI-Non-Small-Cell-Lung-Cancer-Guide-for-Patients-Vietnamese_na9lx0.pdf"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Copyright ESMO 2019, all rights reserved; v2 permission-request candidate for the VI patient-facing gap"
+      evidence_url: "https://dam.esmo.org/image/upload/v1682319297/VI-Non-Small-Cell-Lung-Cancer-Guide-for-Patients-Vietnamese_na9lx0.pdf"
+      evidence_quote: "© Bản quyền năm 2019 của European Society for Medical Oncology. Đã được đăng ký bản quyền trên toàn thế giới."
+      checked_at: "2026-09-28"
+  - source_id: iarc_who_blue_book_thoracic_5ed
+    status: excluded
+    title: "WHO Classification of Tumours: Thoracic Tumours, 5th ed. (2021)"
+    publisher: "International Agency for Research on Cancer"
+    url: "https://tumourclassification.iarc.who.int/"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "IARC all rights reserved; sold in print and by subscription, no open licence"
+      evidence_url: "https://tumourclassification.iarc.who.int/"
+      evidence_quote: "Thoracic Tumours, 5th ed. (2021): IARC, all rights reserved; cite only through OA reviews that summarise it"
+      checked_at: "2026-09-28"
+  - source_id: medlineplus_adam_encyclopedia
+    status: excluded
+    title: "A.D.A.M. Medical Encyclopedia (e.g. Non-small cell lung cancer)"
+    publisher: "A.D.A.M., via MedlinePlus"
+    url: "https://medlineplus.gov/ency/article/007194.htm"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "A.D.A.M. encyclopedia content is copyrighted; only NLM-authored summaries are public domain"
+      evidence_url: "https://medlineplus.gov/about/using/usingcontent/"
+      evidence_quote: "NLM usingcontent: A.D.A.M. Medical Encyclopedia content is copyrighted, unlike NLM-authored health topic summaries"
+      checked_at: "2026-09-28"
+  - source_id: medlineplus_lungcancer_topic
+    status: excluded
+    title: "MedlinePlus health topic: Lung Cancer"
+    publisher: "U.S. National Library of Medicine"
+    url: "https://medlineplus.gov/lungcancer.html"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Topic page is two sentences plus A.D.A.M. links: link-only, no indexable substantive text"
+      evidence_url: "https://medlineplus.gov/lungcancer.html"
+      evidence_quote: "Health-topic summary is two sentences; most of the page links A.D.A.M. articles, so the page is link-only"
+      checked_at: "2026-09-28"
+  - source_id: acs_lung_cancer_content
+    status: excluded
+    title: "American Cancer Society lung cancer content (incl. VI PDFs)"
+    publisher: "American Cancer Society"
+    url: "https://www.cancer.org/about-us/policies/content-usage.html"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "All ACS content copyrighted; reuse needs written permission (wording UNVERIFIED, search-derived)"
+      evidence_url: "https://www.cancer.org/about-us/policies/content-usage.html"
+      evidence_quote: "All ACS content copyrighted; reuse needs written permission via permissionrequest@cancer.org (search-derived, fetch 406)"
+      checked_at: "2026-09-28"
+  - source_id: nci_lung_cancer_hub
+    status: excluded
+    title: "NCI Lung Cancer Patient Version (hub page)"
+    publisher: "National Cancer Institute"
+    url: "https://www.cancer.gov/types/lung"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Hub page with navigation only: link-only, no substantive text to index"
+      evidence_url: "https://www.cancer.gov/types/lung"
+      evidence_quote: "NCI lung cancer hub: navigation page with no substantive text; link-only"
+      checked_at: "2026-09-28"
+  - source_id: wikipedia_lung_cancer_articles
+    status: excluded
+    title: "Wikipedia lung cancer articles (EN NSCLC subtypes, VI Ung thu phoi)"
+    publisher: "Wikipedia contributors"
+    url: "https://en.wikipedia.org/wiki/Non-small-cell_lung_cancer"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Tertiary volatile source with share-alike obligations (CC BY-SA): reference-only, not indexed"
+      evidence_url: "https://en.wikipedia.org/wiki/Non-small-cell_lung_cancer"
+      evidence_quote: "CC BY-SA 4.0 per siteinfo rightsinfo; tertiary volatile source with share-alike obligations, not indexed"
+      checked_at: "2026-09-28"
+  - source_id: pmc6422775_yatabe2019
+    status: excluded
+    title: "Best Practices Recommendations for Diagnostic IHC in Lung Cancer (Yatabe 2019)"
+    publisher: "Journal of Thoracic Oncology"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC6422775/"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Free to read but not CC (Europe PMC isOpenAccess=N): cite-only, never indexed"
+      evidence_url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC6422775/"
+      evidence_quote: "Europe PMC isOpenAccess=N; no CC license_ref in the JATS, so the paper is cite-only"
+      checked_at: "2026-09-28"
+  - source_id: pmc4509741_travis2013
+    status: excluded
+    title: "Diagnosis of lung cancer in small biopsies and cytology (Travis 2013)"
+    publisher: "Archives of Pathology and Laboratory Medicine"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC4509741/"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Free to read but not CC (Europe PMC isOpenAccess=N): cite-only, never indexed"
+      evidence_url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC4509741/"
+      evidence_quote: "Europe PMC isOpenAccess=N; no CC license_ref in the JATS, so the paper is cite-only"
+      checked_at: "2026-09-28"
+  - source_id: nicholson2022_who2021
+    status: excluded
+    title: "The 2021 WHO Classification of Lung Tumors (Nicholson 2022)"
+    publisher: "Journal of Thoracic Oncology"
+    url: "https://doi.org/10.1016/j.jtho.2021.11.003"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Free to read but not CC: cite-only, never indexed"
+      evidence_url: "https://doi.org/10.1016/j.jtho.2021.11.003"
+      evidence_quote: "JTO paper with no CC licence; cite-only for the WHO 2021 classification framing"
+      checked_at: "2026-09-28"
+  - source_id: lindeman2018_cap_iaslc_amp
+    status: excluded
+    title: "Updated Molecular Testing Guideline for Lung Cancer (CAP/IASLC/AMP, Lindeman 2018)"
+    publisher: "Journal of Clinical Oncology"
+    url: "https://doi.org/10.1200/JCO.2017.76.7298"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Free to read but not CC: cite-only, never indexed"
+      evidence_url: "https://doi.org/10.1200/JCO.2017.76.7298"
+      evidence_quote: "CAP/IASLC/AMP molecular testing guideline with no CC licence; cite-only"
+      checked_at: "2026-09-28"
+  - source_id: pmc9847512_coudray2018
+    status: excluded
+    title: "Classification and mutation prediction from non-small cell lung cancer histopathology (Coudray 2018)"
+    publisher: "Nature Medicine"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC9847512/"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Author manuscript with no CC licence: cite-only, never indexed"
+      evidence_url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC9847512/"
+      evidence_quote: "PMC author manuscript with no CC licence; cite-only"
+      checked_at: "2026-09-28"

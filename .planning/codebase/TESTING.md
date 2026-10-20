@@ -5,7 +5,7 @@
 ## Test Framework
 
 **Runner:**
-- Python: pytest >= 8.0, configured in `[tool.pytest.ini_options]` in `src/ai/pyproject.toml` and `src/backend/pyproject.toml` (`testpaths = ["tests"]`, `addopts = "-ra -q"`). The backend also sets `asyncio_mode = "auto"` (pytest-asyncio) and ignores DeprecationWarning.
+- Python: pytest >= 8.0, configured in `[tool.pytest.ini_options]` in `src/ai/pyproject.toml` and `src/backend/pyproject.toml` (`testpaths = ["tests"]`, `addopts = "-ra -q"`; since 11-03 `src/ai` uses `addopts = "-ra -q -m 'not ollama'"` and registers the `ollama` marker, so live-Ollama tests run only with `-m ollama`). The backend also sets `asyncio_mode = "auto"` (pytest-asyncio) and ignores DeprecationWarning.
 - Frontend unit tests: Vitest 2 with jsdom and globals. Config is in the `test` block of `src/frontend/vite.config.ts`. The setup file is `src/frontend/src/test/setup.ts`, and `tests/browser/**` is excluded.
 - Browser E2E: Playwright (`src/frontend/playwright.config.ts`). It runs Chromium with one worker, `globalSetup: ./tests/browser/global.setup.ts`, and baseURL `http://localhost:4173`, which is vite preview serving `dist/`.
 

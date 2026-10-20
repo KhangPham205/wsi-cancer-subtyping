@@ -21,17 +21,17 @@
     {
       "number": "4",
       "name": "Feasibility spikes & repo hygiene",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "5",
       "name": "Training & evaluation contracts",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "6",
       "name": "TCGA-NSCLC cohort acquisition & QC",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "7",
@@ -56,12 +56,12 @@
     {
       "number": "11",
       "name": "Knowledge base, corpus & KG",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "12",
       "name": "GraphRAG retrieval",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "13",
@@ -97,7 +97,7 @@
   "next": {
     "command": "/gsd:progress --next",
     "label": "Advance to the next step",
-    "reason": "Phase 05 of 15 · 20% · executing"
+    "reason": "Phase 13 of 15 · 40% · executing"
   },
-  "updated_at": "2026-10-10T08:39:46.469Z"
+  "updated_at": "2026-10-19T15:42:18.306Z"
 }

@@ -1,0 +1,23 @@
+schema: suggested-questions/1.0
+set: suggested_questions
+version: suggested_questions.v1
+vi_review: UNVERIFIED
+questions:
+  - key: next_steps
+    en: "What should I do right now?"
+    vi: "Tôi nên làm gì ngay bây giờ?"
+  - key: tests
+    en: "What tests or evaluations might the doctor recommend?"
+    vi: "Bác sĩ có thể đề nghị những xét nghiệm hoặc đánh giá nào?"
+  - key: subtype_meaning
+    en: "What is the difference between LUAD and LUSC?"
+    vi: "LUAD và LUSC khác nhau như thế nào?"
+  - key: heatmap_meaning
+    en: "What do the highlighted regions on the heatmap mean?"
+    vi: "Các vùng được làm nổi bật trên bản đồ nhiệt có ý nghĩa gì?"
+  - key: reliability
+    en: "How reliable is this screening result?"
+    vi: "Kết quả sàng lọc này đáng tin cậy đến mức nào?"
+  - key: specialist
+    en: "Which specialists should review this result?"
+    vi: "Những chuyên gia nào nên xem xét kết quả này?"

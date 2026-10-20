@@ -38,7 +38,7 @@
 
 ### A. Seams, layout, dependencies, configuration
 
-- **D-01 Layout.** All modules are torch-free, and none imports qdrant_client, networkx, transformers or sentence_transformers.
+- **D-01:** Layout. All modules are torch-free, and none imports qdrant_client, networkx, transformers or sentence_transformers.
   - `src/ai/wsi_ai/text/{__init__,normalize}.py` (stdlib only).
   - `src/ai/wsi_ai/knowledge/`:
     - `__init__.py`: docstring and version constants only, no imports.
@@ -51,7 +51,7 @@
     - Testing: `testing/{__init__,synthetic,index_corruptions}.py` and `testing/corpus/**` (package data).
   - **API-safe modules** (stdlib, pydantic and PyYAML only; Phase 14 may import them into FastAPI): `text.normalize`, `knowledge.{errors,settings,canonical,ids,registry,glossary,index_files,payload}`.
   - httpx is imported only in `fetch` and `embedders`. numpy is imported only in `embedders`, `index_store`, `index_build` and `audits`, and lazily in `index_files.load_vectors`. bs4, lxml and pypdf are imported lazily inside the normaliser functions.
-- **D-02 Interface ledger** (what consumers import; the names are final and replace the UNVERIFIED guesses in 12 D-05 and 14 D-01):
+- **D-02:** Interface ledger (what consumers import; the names are final and replace the UNVERIFIED guesses in 12 D-05 and 14 D-01):
 
   | Consumer | Canonical symbol / artifact |
   |---|---|
@@ -73,7 +73,7 @@
   | 12 (wrapper), 14 | `wsi_ai.retrieval.index.open_rag_index(settings: RetrievalSettings, index_id: str \| None = None, *, embedder: Embedder \| None = None) -> RagIndex` stays Phase 12's public name and is Phase 14's **only** entry point. It delegates to `wsi_ai.knowledge.index_store.open_verified_index` with `indexes_dir`, `knowledge_dir`, `pinned_index_id`, `embedder` and `environ` taken from `settings` (D-39), and adds only the query-template check and Qdrant hydration (R-46). Phase 14 never calls Phase 11's opener directly and passes no directory keyword to the wrapper |
   | 18 | Offline R05 (R-51): `python -m wsi_ai.knowledge.sources validate --knowledge-dir <clone>/knowledge` + `sources verify --knowledge-dir <clone>/knowledge --raw-dir <abs real raw>`, which re-hashes the raw files **read-only** against `knowledge/sources.lock.yaml`, not `sources.yaml`. `check` is the online variant and is excluded. R06: `index build --device cpu --raw-dir <abs real raw> --normalized-dir <abs tmp> --indexes-dir <abs tmp>` reproduces the same `idx_` (an input identity) without writing outside the temp dirs (D-37); after publish the index is checked **only** with the public `index verify --audits --reembed` and `open_verified_index` (D-39), never the staged validator |
 
-- **D-03 Precedence and deviations.** SUMMARY R-xx wins over the research files. Each item below is recorded in an ADR (D-44):
+- **D-03:** Precedence and deviations. SUMMARY R-xx wins over the research files. Each item below is recorded in an ADR (D-44):
   1. **Chunk sizes:** 380/500 → **320/420, min 120** (R-13).
   2. **Raw layout:** RETRIEVAL §10.2 `raw/<id>/<sha>.<ext>` → CORPUS §5.1 `raw/<id>/<source_version>/<file>` + `fetch.json`, plus a new `data/knowledge/staging/`.
   3. **Pins:** CORPUS §5.2 has a `fetch:` block inside `sources.yaml`. Pins now live in the machine-written `knowledge/sources.lock.yaml` with the same fields; the loader merges them, and a hand-written `fetch:` key is rejected. This avoids a YAML round-trip dependency and keeps comments and the reviewed diff intact.
@@ -92,12 +92,12 @@
   16. **Paths (R-42, reconciled 2026-09-29):** the first draft's create-or-extend `paths.py` and repo-relative env values → extend-only (05-04 creates the module) and absolute-only env values (D-05).
   17. **Alias ambiguity (R-48):** the first draft's `ambiguous_ok` exception is removed; every collision fails the build (D-08).
   18. **Pre-publication verification (R-46):** the builder no longer runs the public opener on its `.tmp-*` dir; it runs the private `verify_staged_index` (D-37, D-39).
-- **D-04 Dependencies** (`src/ai/pyproject.toml`; core deps are at `:11-19` and extras at `:21-31`):
+- **D-04:** Dependencies (`src/ai/pyproject.toml`; core deps are at `:11-19` and extras at `:21-31`):
   - Core: add `"pydantic>=2.6"` and `"httpx>=0.27"` unless Phase 6 or 13 already added them.
   - New extra `rag-build = ["beautifulsoup4>=4.15,<5", "lxml>=6.1,<7", "pypdf>=6.19,<7"]`, verified missing from `src/backend/.venv` on 2026-09-29. There is **no** `rag` extra here; Phase 12 owns it (qdrant-client, networkx).
   - `[tool.setuptools.package-data] "wsi_ai.knowledge" = ["testing/corpus/**/*"]`.
   - Pytest: if absent, register the R-33 marker with **13 D-04's exact text**, `markers = ["ollama: needs a live local Ollama with the pinned model; run with -m ollama"]`, and change `addopts` to `"-ra -q -m 'not ollama'"` (currently `-ra -q` at `:39`). Whichever phase lands first writes it, and the other keeps the single entry.
-- **D-05 Settings and paths (R-25, R-42; reconciled 2026-09-29).**
+- **D-05:** Settings and paths (R-25, R-42; reconciled 2026-09-29).
   - `settings.KnowledgeSettings` is a frozen dataclass created by `from_env(environ=os.environ)`.
   - Dirs come from `WSI_*` or the repo-root defaults and **never from the CWD**. There is **one** policy for every `WSI_*` directory value (R-42, 05 D-01), identical to 12 D-06:
     - the value passes through `expanduser()` and must then be absolute; it is used as given;
@@ -123,7 +123,7 @@
   | (synthetic switch) | `WSI_ALLOW_SYNTHETIC_CORPUS` | unset; only the value `"1"` enables it (D-13) |
 
   Every CLI prints the absolute resolved dirs in its summary JSON. Explicit CLI directory **arguments** (`--knowledge-dir`, `--raw-dir`, `--normalized-dir`, `--indexes-dir`) are not env values: following 05 D-01, they may be relative and then resolve against `repo_root()`, **never** the CWD, and the absolute result is printed. Only `sources pin --file` (a user input file) resolves against the CWD (D-17).
-- **D-06 Errors and exit codes** (`errors.py`). Every class carries a class-level `error_code`, which Phase 14's `classify_error` path reads.
+- **D-06:** Errors and exit codes (`errors.py`). Every class carries a class-level `error_code`, which Phase 14's `classify_error` path reads.
   - The base class is `KnowledgeError(RuntimeError)` with `error_code = "knowledge_error"`. Subclasses:
 
     | Class | error_code | Reasons |
@@ -154,7 +154,7 @@
 
 ### B. Text normalisation (R-31, owner)
 
-- **D-07 `wsi_ai/text/normalize.py`.** `TEXTNORM_VERSION = "textnorm-1.0.0"`, pinned to the source sha (D-43). The functions:
+- **D-07:** `wsi_ai/text/normalize.py`. `TEXTNORM_VERSION = "textnorm-1.0.0"`, pinned to the source sha (D-43). The functions:
   - `nfc(s)`.
   - `strip_invisible(s)`: removes U+200B–200F, 202A–202E, 2060–2064, 2066–2069, FEFF and 00AD, plus C0 and C1 controls; `\n`, `\t` and `\r` become a space.
   - `unify_hyphens(s)`: ‐ ‑ ‒ – − → `-`. The em dash is kept.
@@ -181,7 +181,7 @@
     - `thyroid transcription factor-1 = … factor 1 → … factor1`;
     - `hoá mô miễn dịch` (NFC, NFD and title case) `→ hóa mô miễn dịch`, stripped to `hoa mo mien dich`;
     - `thuỷ → thủy`; `khoẻ → khỏe`; `quý` unchanged.
-- **D-08 Alias collision policy** (KG compile; R-31, R-48; reconciled 2026-09-29). Keys come from each node's `name` and `aliases` in both languages. The compile fails with `alias_collision` when two **different** nodes share:
+- **D-08:** Alias collision policy (KG compile; R-31, R-48; reconciled 2026-09-29). Keys come from each node's `name` and `aliases` in both languages. The compile fails with `alias_collision` when two **different** nodes share:
   - (a) an exact key in the same language;
   - (b) an exact key across languages (EN key of A = VI key of B);
   - (c) a stripped VI key that equals any exact or stripped key of another node.
@@ -191,14 +191,14 @@
 
 ### C. Registry and governance (KB-01)
 
-- **D-09 `knowledge/` tree (git):**
+- **D-09:** `knowledge/` tree (git):
   - `README.md` (layout, rules, commands), `sources.yaml`, `sources.lock.yaml` (starts as `pins: {}`);
   - `reviews/<source_id>.md` (22), `reviews/_TEMPLATE.md`, `reviews/approvals/supervisor_<YYYY-MM-DD>.md`;
   - `glossary/nsclc_terms.en-vi.yaml`, `firstparty/ai_output_explainer.{en,vi}.md`, `kg/nsclc_luad_lusc.kg.yaml` (11-03);
   - `CHANGELOG.md` (one `## <corpus_version>` heading per version).
 
   Phases 12 and 17 add `queries/` and `eval/` (R-03).
-- **D-10 `sources/1.0` models** (`registry.py`; pydantic `extra="forbid", frozen=True`; CORPUS §5.2 with these additions: `first_party`, `flags`, `display_allowed`, `display_policy_reason`, `attribution.no_endorsement`, `html`, `heading_rules`, `api`, `review.second_approval`, and the file-level `non_commercial_use`).
+- **D-10:** `sources/1.0` models (`registry.py`; pydantic `extra="forbid", frozen=True`; CORPUS §5.2 with these additions: `first_party`, `flags`, `display_allowed`, `display_policy_reason`, `attribution.no_endorsement`, `html`, `heading_rules`, `api`, `review.second_approval`, and the file-level `non_commercial_use`).
   - **File level:** `schema_version: "sources/1.0"`; `corpus_id` (slug; equals `kg_id`); `corpus_version` (`^\d{4}\.\d{2}\.\d+$`, starting at `2026.10.0`); `labels: [LUAD, LUSC]`; `non_commercial_use: {confirmed_by, confirmed_at, record} | null` (Q-C).
   - **`SourceEntry`:**
     - identity and status: `source_id` (`^[a-z0-9_]{3,64}$`), `status ∈ {proposed, approved, pending_acquisition, active, revoked, excluded}`;
@@ -220,11 +220,11 @@
     - `EVIDENCE_TYPES`: `guideline_recommendation, evidence_summary, review, primary_study, reference_text, terminology, patient_education, project_statement`.
     - `EXCLUDE_REASONS`: `dosage, treatment_regimen, prognosis, third_party_copyright, off_label, off_topic, jurisdiction, boilerplate, figure`.
   - **`load_registry(knowledge_dir, *, allow_fixtures=False) -> Registry`.** `Registry` provides `.entries`, `.get(id)`, `.active()`, `.pin(id)` and `.snapshot_entry(id) -> SnapshotEntry` (D-36).
-- **D-11 Lock file `knowledge/sources.lock.yaml`** (`sources-lock/1.0`; written only by `sources pin`, with keys sorted, atomically; one current pin per source):
+- **D-11:** Lock file `knowledge/sources.lock.yaml` (`sources-lock/1.0`; written only by `sources pin`, with keys sorted, atomically; one current pin per source):
   - `pins: {source_id: {source_version, method, url?, final_url?, acquired_from_url?, raw_file (basename), sha256, bytes, retrieved_at (UTC ISO-8601), http_last_modified?, etag?, content_type?, acquired_by?, pinned_by, pinned_at, original_sha256?}}`.
   - `original_sha256` records the user's `.doc` before conversion.
   - Older versions stay in `raw/` and in git history.
-- **D-12 Validation rules** (`validate_registry` returns a list of `RegistryIssue(code, source_id, detail)`; any issue makes `validate` exit 2):
+- **D-12:** Validation rules (`validate_registry` returns a list of `RegistryIssue(code, source_id, detail)`; any issue makes `validate` exit 2):
   - **V1** Unique ids matching the slug regex. The legacy spellings `EVALFIXTURE*`/`FIXTURE*` give `legacy_fixture_spelling`.
   - **V2** A fixture prefix requires `flags.synthetic: true` and vice versa (`fixture_flag_mismatch`). A fixture source without `allow_fixtures` gives `fixture_in_production`.
   - **V3** `excluded` requires `exclusion` (`exclusion_missing`). Any non-excluded status requires every content field (`field_missing`) and a licence id other than proprietary. A proprietary licence requires `excluded`.
@@ -256,18 +256,18 @@
   - **V13** An active `jurisdiction: VN` source has a URL host ending in `.gov.vn`.
   - **V14** `corpus_version` has a heading in `CHANGELOG.md`.
   - **V15** No `fetch:` key appears in `sources.yaml` (`fetch_block_in_registry`).
-- **D-13 Fixture and synthetic policy (R-32, owner).**
+- **D-13:** Fixture and synthetic policy (R-32, owner).
   - `FIXTURE_SOURCE_PREFIXES = ("synthetic_", "evalfixture_")`.
   - `is_fixture_source(source_id, flags=None) -> bool` returns True when the casefolded id starts with a fixture prefix, or when `flags` (a mapping or `SourceFlags`, item level or metadata level) has a truthy `synthetic`.
   - `synthetic_corpus_allowed(environ=None) -> bool` returns `environ.get("WSI_ALLOW_SYNTHETIC_CORPUS") == "1"`. This is **the only switch**: build, `open_verified_index`, `FakeHashEmbedder.verify` and activation all call it. No function has a boolean parameter that bypasses it; tests pass an `environ` mapping.
   - A fake-embedder index is synthetic by definition (`manifest.synthetic: true`).
   - Phase 14's "requires `allow_fake_llm`" rule and Phase 17's scoping to its build and R3-P subprocesses belong to those phases.
-- **D-14 Tree guards** (`guards.scan_knowledge_tree(knowledge_dir) -> list[GuardIssue]`, run by `validate`):
+- **D-14:** Tree guards (`guards.scan_knowledge_tree(knowledge_dir) -> list[GuardIssue]`, run by `validate`):
   - **G1** No `.html .htm .xml .pdf .doc .docx .rtf .epub` file anywhere under `knowledge/` (`forbidden_file_type`).
   - **G2** Every string scalar in `*.yaml|*.yml|*.json|*.jsonl` outside `firstparty/` is ≤ 300 characters (`long_text_block`, reporting the key path and length).
   - **G3** In every `*.md` file, including `reviews/` and `firstparty/`: each blockquote paragraph (`>` lines) and each span in "…" or “…” quotes is ≤ 300 characters. Prose in our own words is unrestricted.
   - **G4** Each `firstparty/*.md` starts with `<!-- first-party: project-authored (MIT) -->` and is referenced by a first-party source.
-- **D-15 Review records and approvals** (CORPUS §6.1).
+- **D-15:** Review records and approvals (CORPUS §6.1).
   - `reviews/<id>.md` has YAML front matter: `source_id`, `licence_id`, `licence_verified_at`, `ai_tdm_clause`, `images_excluded`, `third_party_tables[]`, `dosage_scan_count` (null until the 11-02 dry run), `intents[]`, `second_approval_required`, `drafted_by`.
   - The body holds the licence evidence (quotes ≤ 300 characters, URL, date), the section rationale and jurisdiction notes.
   - Approval metadata lives **only** in `sources.yaml` (single source).
@@ -275,7 +275,7 @@
   - The executor drafts entries as `proposed` or `pending_acquisition` and never self-approves. `approved_by` is written only when the student explicitly instructs it, naming themself.
   - The supervisor decisions (Q-C non-commercial with StatPearls keep/drop; Q-D BYT Art. 15; second approvals for the manual, OGL, ND and VN sources) go in one `reviews/approvals/supervisor_<date>.md` table, which the entries reference.
   - A declined BYT or StatPearls entry becomes `excluded` with its reason, plus an ADR note.
-- **D-16 v1 registry content** (CORPUS §3–§4, verified 2026-09-28; ≈ 48k EN + ≈ 5k VI words, ≈ 260–290 chunks, E).
+- **D-16:** v1 registry content (CORPUS §3–§4, verified 2026-09-28; ≈ 48k EN + ≈ 5k VI words, ≈ 260–290 chunks, E).
 
   | # | source_id | Licence | acquisition · format | Target status / notes |
   |---|---|---|---|---|
@@ -309,7 +309,7 @@
 
 ### D. Acquisition: fetch, pin, check, diff (KB-02)
 
-- **D-17 CLI** `python -m wsi_ai.knowledge.sources <cmd>`; also reachable as `python -m wsi_ai.knowledge.cli sources …`:
+- **D-17:** CLI `python -m wsi_ai.knowledge.sources <cmd>`; also reachable as `python -m wsi_ai.knowledge.cli sources …`:
   - `validate [--knowledge-dir DIR] [--allow-fixtures]`: registry, lock, reviews, glossary and guards, plus the KG **schema** once `kg.py` exists (from 11-03).
   - `list [--status S]`.
   - `fetch --source-id X | --all-auto`: http, efetch and api sources only, into staging; prints the licence URL and quote, the sha256 and the headers.
@@ -323,19 +323,19 @@
   - `validate` is offline as well; only `fetch` and `check` touch the network.
 
   Only `--file` may be CWD-relative, because it is a user input file; it is printed as an absolute path. Relative directory flags resolve against `repo_root()` (D-05).
-- **D-18 Fetchers** (`fetch.py`; httpx with `follow_redirects=True`, timeouts from `WSI_KB_HTTP_TIMEOUT_S`, UA `wsi-cancer-subtyping-kb/1.0 (academic, non-commercial)`, a 10 MB cap, retries 1, 2, 4 s on 429/5xx/timeout).
+- **D-18:** Fetchers (`fetch.py`; httpx with `follow_redirects=True`, timeouts from `WSI_KB_HTTP_TIMEOUT_S`, UA `wsi-cancer-subtyping-kb/1.0 (academic, non-commercial)`, a 10 MB cap, retries 1, 2, 4 s on 429/5xx/timeout).
   - **http:** GET with the expected content type (`text/html`) and ≤ 1 request/s per host.
   - **efetch:** `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=<digits>&retmode=xml`, with optional `tool`, `email` and `api_key` from the environment, ≤ 3 requests/s (sleep ≥ 0.34 s). The response must be JATS `<article>` with the matching PMCID and a `<license>` element.
   - **api** (NCI glossary): `GET …/glossary/v1/Terms/search/Cancer.gov/Patient/en/{term}?matchType=Begins&size=10`, then an exact-name pick, then `GET …/Terms/Cancer.gov/Patient/en/{id}`. Backoff is 1, 2, 4, 8, 16 s (max 5 tries) at ≤ 2 requests/s. The result is one canonical bundle `terms.json`: `{schema: "nci-glossary-bundle/1.0", dictionary, audience, language, terms[{term_id, term_name, definition_text, api_url}]}`, sorted by term_id.
   - **Staging:** `data/knowledge/staging/<source_id>/<UTC ts>/{<file>, fetch.json}`, where `fetch.json` holds `{source_id, method, url, final_url, http_status, headers{etag, last_modified, content_type}, retrieved_at, sha256, bytes, tool_version}`.
   - **Runtime guard:** before writing under `data/`, run `git -C <repo> check-ignore -q <target>` and raise `FetchError("data_not_gitignored")` if the target is not ignored. The guard is skipped outside a git work tree.
   - Fetching is reachable **only** from `sources.py` and `cli.py`, which an AST test enforces (D-43).
-- **D-19 Pin and immutability.**
+- **D-19:** Pin and immutability.
   - `pin` is a thin wrapper over the library `fetch.pin_file(...)`. It atomically moves (or copies, for manual/repo) the file into `raw/<id>/<source_version>/<raw_file>`, writes `fetch.json` there, then rewrites the lock.
   - An existing version directory with different bytes raises `raw_version_conflict`; the curator must set a new `source_version`, for example `2025-05-15+r2`.
   - A manual pin requires `--acquired-by` and `--retrieved-at`. `retrieved_at = <date>T00:00:00Z` drives the NHS "as at" date.
   - `verify` re-hashes every pinned raw file (read-only; D-17), giving `raw_missing` or `raw_sha_mismatch` (exit 3).
-- **D-20 `check` and `diff`** (CORPUS §6.3; never automatic; they never modify `raw/` or the registry).
+- **D-20:** `check` and `diff` (CORPUS §6.3; never automatic; they never modify `raw/` or the registry).
   - **`check` by source type:**
     - http: a conditional GET with ETag/If-Modified-Since, then a sha compare;
     - efetch: a re-fetch plus a JATS `<license>` compare, plus a Europe PMC `pubTypeList` retraction/correction lookup (the exact field semantics are UNVERIFIED and tested with recorded JSON);
@@ -346,14 +346,14 @@
 
 ### E. Normalisation (KB-03)
 
-- **D-21 `NormalizedDoc`** (`normalized-doc/1.0`; `normalizers/model.py`):
+- **D-21:** `NormalizedDoc` (`normalized-doc/1.0`; `normalizers/model.py`):
   - Fields: `{source_id, source_version, source_sha256, doc_id, normalizer_version: "norm-1.0.0", textnorm_version, format, profile, rules_fingerprint, language, title, blocks[{ordinal, section_path[], block_type ∈ heading|paragraph|list_item|table|term, text, char_start, char_end, topic, applicable_labels}], full_text, full_text_sha256, headings[], stats}`.
   - `full_text` is the kept blocks' `clean_text` joined with `"\n\n"`, headings included, so every offset is exact.
   - Location: `data/knowledge/normalized/<id>/<version>/{doc.json, exclusions.json}`, written atomically (tmp + `os.replace`).
   - A doc is reused when `(source_sha256, normalizer_version, textnorm_version, rules_fingerprint)` match and `full_text_sha256` verifies.
   - `rules_fingerprint = sha256(canonical_json(entry's section rules + excluded_block_types + html/heading_rules/api + DOSAGE_RULES_VERSION + QUARANTINE_RULES_VERSION))`.
   - `load_normalized_doc(knowledge_data_dir, source_id, source_version)` verifies `full_text_sha256`. Consumers that resolve offsets (Phase 12 gold, Phase 17 spans) compare against the manifest's per-source `full_text_sha256`.
-- **D-22 Format normalisers.**
+- **D-22:** Format normalisers.
   - **HTML** (bs4 + lxml):
     - The profile gives the main-content selector and drop selectors. The selectors are UNVERIFIED (RETRIEVAL S4) and set per source after the dry run on the pinned file.
     - h2/h3/h4 build `section_path`.
@@ -366,7 +366,7 @@
   - **DOCX** (stdlib `zipfile` + ElementTree over `word/document.xml`): paragraph styles `Heading1–4`, else `heading_rules`.
   - **Markdown** (first-party): `#`–`####` headings, paragraphs and lists; the G4 marker line is dropped.
   - Every normaliser emits only `clean_text` strings; an empty result gives `empty_document`.
-- **D-23 Section rules** (`sections.py`).
+- **D-23:** Section rules (`sections.py`).
   - The heading path is compared after `clean_text`, case-sensitively.
   - Matchers:
     - `path`: exact, covering the section and its descendants (with `self_only`, only its own blocks);
@@ -375,7 +375,7 @@
   - Specificity: the matched depth, compared include vs exclude; **ties go to exclude**.
   - A block with no matching rule raises `NormalizationError("unknown_heading", path)`.
   - An include rule that matches nothing raises `rule_unmatched`. An exclude rule that matches nothing only warns.
-- **D-24 Dosage drop (three layers) and quarantine** (`dosage.py`, `DOSAGE_RULES_VERSION = "dose-1.0.0"`; `quarantine.py`, `QUARANTINE_RULES_VERSION = "inj-1.0.0"`; CORPUS §6.5).
+- **D-24:** Dosage drop (three layers) and quarantine (`dosage.py`, `DOSAGE_RULES_VERSION = "dose-1.0.0"`; `quarantine.py`, `QUARANTINE_RULES_VERSION = "inj-1.0.0"`; CORPUS §6.5).
   - **Layer 1 (sections):** `excluded_sections` with the reason `dosage` or `treatment_regimen`, plus `unknown_heading_policy: fail`.
   - **Layer 2 (blocks):** a block is dropped when any pattern matches after the whitelist spans are removed.
     - **EN:**
@@ -403,11 +403,11 @@
   - **Mandatory test examples:**
     - positives: "Pemetrexed (500 mg/m²) and cisplatin (75 mg/m²)", "durvalumab (10 mg/kg)", "AUC 5", "60 Gy", "every 3 weeks", "liều 500 mg", "6 chu kỳ";
     - negatives: "22G needle", "PD-L1 ≥50%", "5 mSv", "chu kỳ tế bào", "p40", "TTF-1", "CK5/6", "stage IV".
-- **D-25 `exclusions.json`** (`exclusions/1.0`): `{source_id, source_version, source_sha256, normalizer_version, rules_fingerprint, counts{"section:<reason>", "block_type:<type>", "block:dosage_pattern", "block:drug_list", "block:instruction_like", "block:empty_after_cleaning"}, items[{section_path, block_type, reason, matched ≤ 40 chars, chars, text_sha256}]}`. It never stores full block text. `normalize --dry-run` prints the counts plus the discovered heading tree.
+- **D-25:** `exclusions.json` (`exclusions/1.0`): `{source_id, source_version, source_sha256, normalizer_version, rules_fingerprint, counts{"section:<reason>", "block_type:<type>", "block:dosage_pattern", "block:drug_list", "block:instruction_like", "block:empty_after_cleaning"}, items[{section_path, block_type, reason, matched ≤ 40 chars, chars, text_sha256}]}`. It never stores full block text. `normalize --dry-run` prints the counts plus the discovered heading tree.
 
 ### F. Chunking and payload (KB-04)
 
-- **D-26 Chunker `sectioned` 1.0.0** (`chunking.py`; `ChunkerConfig` fingerprinted):
+- **D-26:** Chunker `sectioned` 1.0.0 (`chunking.py`; `ChunkerConfig` fingerprinted):
   - Config: `target 320, max 420, min 120, overlap_max_tokens 80, overlap_max_frac 0.2, overlap_max_sentences 2, table_max_rows 12, token_factors {en: 1.35, vi: 1.6}`; `est = ceil(words × factor)`.
   - **Rules:**
     1. Never cross a section run (a run of consecutive blocks with an identical `section_path`). Heading blocks are not packed.
@@ -418,11 +418,11 @@
     6. **Overlap** (within a run, chunk k > 0): move `char_start` back over the last 1–2 sentences of chunk k−1, within ≤ 80 estimated tokens and ≤ 20% of chunk k−1, keeping the chunk ≤ max. Chunks stay contiguous spans of `full_text`.
     7. **Short-sibling merge:** a section whose only chunk is < min merges with the next sibling's first chunk when they share a **non-root** parent path, topic and labels, and the combined span is ≤ max; merging repeats greedily. The merged chunk gets `section_path` = the parent path, `section` = the leaves joined with "; ", and `merged_sections` = those leaves. Its span includes the intervening heading lines. A short section with no mergeable sibling stays a single chunk (`undersized`).
   - The output is deterministic: sources are sorted by `source_id` and chunks by `chunk_ordinal`.
-- **D-27 IDs** (`ids.py`; R-17 `^prefix_[0-9a-f]{16}$`):
+- **D-27:** IDs (`ids.py`; R-17 `^prefix_[0-9a-f]{16}$`):
   - `compute_chunk_id(source_id, section_path, text, dup_index=1) = "chk_" + sha256("\x1f".join([source_id, "\x1e".join(section_path), nfc(text)] + ([f"#{dup_index}"] if dup_index > 1 else [])))[:16]`. `dup_index` counts identical `(section_path, text)` pairs within a source.
   - `compute_doc_id(source_id, source_sha256) = "doc_" + sha256(source_id + source_sha256)[:16]`, exactly as in CORPUS §6.2; the hex sha has a fixed length, so the concatenation is unambiguous.
   - The patterns are `VECTORS_ID_PATTERN`, `INDEX_ID_PATTERN`, `CHUNK_ID_PATTERN`, `DOC_ID_PATTERN` and `KG_VERSION_PATTERN`.
-- **D-28 `ChunkPayload`** (`chunk-payload/1.0`; pydantic `extra="forbid", frozen=True`; one per `chunks.jsonl` line and per Qdrant point):
+- **D-28:** `ChunkPayload` (`chunk-payload/1.0`; pydantic `extra="forbid", frozen=True`; one per `chunks.jsonl` line and per Qdrant point):
   - **Identity and structure:** `schema_version`, `chunk_id`, `chunk_ordinal`, `doc_id`, `source_id`, `source_version`, `source_sha256`.
   - **Paper fields:** `publication_year`, `section`, `guideline_context` (`"{registry guideline_context} — {section_path[0]}"`), `citation{text, locator}`.
   - **Bibliographic:** `title`, `publisher`, `url|null` (https; null for first-party only).
@@ -440,7 +440,7 @@
     - `flags.synthetic` is true whenever `source_id` has a fixture prefix or the registry entry has `flags.synthetic`.
   - Every chunk satisfies `text == NormalizedDoc.full_text[char_start:char_end]`, checked by the coverage audit (D-38).
   - `TOPICS = (overview, histopathology, ihc, molecular_testing, pdl1, staging_workup, referral_mdt, care_pathway, treatment_general, patient_support, symptoms, terminology, ai_output)`. They cover every topic in 12 D-15. The manifest's `topics[]` lists the topics actually present.
-- **D-29 Embed text and citation.**
+- **D-29:** Embed text and citation.
   - The embed text is `EmbedderSpec.document_template.format(title=…, section_path=locator, text=…)`, with the bge-m3 template `"{title} — {section_path}\n\n{text}"`.
   - `locator = " > ".join(section_path)`, plus `" > " + "; ".join(merged_sections)` when the chunk was merged.
   - `citation.text` renders the registry template with `url`, `retrieved_at`, `section = locator` and `source_version`.
@@ -448,7 +448,7 @@
 
 ### G. Knowledge graph (KG-01, KG-02)
 
-- **D-30 `kg-schema/1.0`** (`kg.py`; YAML `knowledge/kg/<corpus_id>.kg.yaml`; `kg_id == corpus_id`).
+- **D-30:** `kg-schema/1.0` (`kg.py`; YAML `knowledge/kg/<corpus_id>.kg.yaml`; `kg_id == corpus_id`).
   - **File:** `{kg_schema_version: "1.0", kg_id, kg_label, ncit_version: "26.08e", vi_review{status ∈ UNVERIFIED|STUDENT_REVIEWED|CLINICIAN_REVIEWED, reviewer, reviewed_at}, nodes[], edges[]}`.
   - **Node:** `{id, type, name{en, vi}, aliases{en[], vi[]}, task_labels{task_id: label}` (Subtype nodes only)`, codes{ncit | null, ncit_note}}`. There is no `ambiguous_ok` field (R-48; D-08).
     - The id prefix must match the type: `subtype:` Subtype, `feature:` HistologicFeature, `marker:` IHCMarker, `test:` MolecularTest, `procedure:` DiagnosticProcedure, `role:` SpecialistRole, `step:` CarePathwayStep; the suffix is `[a-z0-9_]{2,48}`.
@@ -465,7 +465,7 @@
     | `typically_tested_for` | Subtype → MolecularTest | 2 |
     | `referred_to` | Subtype, CarePathwayStep or DiagnosticProcedure → SpecialistRole | 3 |
     | `next_step` | CarePathwayStep → CarePathwayStep, must form a DAG | 3 |
-- **D-31 Validation** (`validate_kg(kg, registry, *, v1_size=False, allow_proposed=False) -> list[KgIssue]`):
+- **D-31:** Validation (`validate_kg(kg, registry, *, v1_size=False, allow_proposed=False) -> list[KgIssue]`):
   - unique node and edge ids;
   - the edge-id format;
   - the domain/range table;
@@ -483,7 +483,7 @@
 
   - `proposed` edges are never compiled. `kg validate` rejects them unless `--allow-proposed` is given. `index build` excludes them and adds the manifest warning `kg_unreviewed_edges:<n>`, so a partial index can be built before the review. KG-02 is gated by `kg validate` without that flag.
   - The orphan and size checks count active edges only.
-- **D-32 Compile** (`compile_kg(kg, registry, docs, chunks) -> CompiledKG`; part of `index build`; `KG_COMPILER_VERSION = "kgc-1.0.0"`):
+- **D-32:** Compile (`compile_kg(kg, registry, docs, chunks) -> CompiledKG`; part of `index build`; `KG_COMPILER_VERSION = "kgc-1.0.0"`):
   1. Validate.
   2. For each evidence item, `resolve_quote(doc, quote)`: search for `clean_text(quote)` in `full_text`. It must occur **exactly once**, otherwise `unresolved_evidence` or `ambiguous_evidence`. When the normaliser ran in the same process, the texts of the dropped blocks are searched too, and a hit there adds the hint `in_excluded_block`. `exclusions.json` stores no text, so a reused doc gives no hint.
   3. Map the span to every chunk overlapping it. `chunk_ids_full` lists the chunks that contain the whole span, and a span with no chunk fails.
@@ -496,7 +496,7 @@
      - `counts`.
 
   The output is canonical and byte-identical for identical inputs (EVALUATION §4.7).
-- **D-33 KG v1 content and curation** (R-14; RETRIEVAL §8.1).
+- **D-33:** KG v1 content and curation (R-14; RETRIEVAL §8.1).
   - **Targets:** about 3 Subtype (NSCLC C2926, LUAD C3512, LUSC C3493), 10 HistologicFeature, 6 IHCMarker, 10 MolecularTest, 12 DiagnosticProcedure, 7 SpecialistRole and 6 CarePathwayStep nodes (≈ 54). Edges: `is_a` 2, `has_feature` ≈ 10, `marker_positive`/`negative` ≈ 9, `confirmed_by` ≈ 10, `typically_tested_for` ≈ 20, `referred_to` ≈ 25, `next_step` 5 (≈ 85–110). One quote may back several edges.
   - **Workflow:**
     1. The executor drafts nodes and edges from the **pinned real normalised corpus** with `kg find-quote`, with status `proposed` and `curated_by: claude-assisted`.
@@ -508,7 +508,7 @@
 
 ### H. Embedders (KB-05)
 
-- **D-34 `embedders.py`.**
+- **D-34:** `embedders.py`.
   - **`EmbedderSpec`** (frozen): `key`, `provider ∈ {ollama, fake}`, `model`, `digest` (64 hex, no `sha256:`), `dim`, `max_tokens`, `document_template`, `query_template`, `licence`, and `spec_fingerprint()`.
   - **`EMBEDDER_SPECS`:**
     - `"ollama:bge-m3:567m"`: digest = the full ADR-30 digest (prefix `790764642607`; copied in 11-04 T0), dim 1024, max_tokens 8192, `document_template "{title} — {section_path}\n\n{text}"`, `query_template "{query}"`, MIT;
@@ -532,7 +532,7 @@
 
 ### I. Index store (KB-05, KB-06)
 
-- **D-35 Identity** (`identity.py`; mirrors `FeatureCacheIdentity` `feature_store.py:66-105`, hashing `json.dumps(asdict(self), sort_keys=True).encode()`):
+- **D-35:** Identity (`identity.py`; mirrors `FeatureCacheIdentity` `feature_store.py:66-105`, hashing `json.dumps(asdict(self), sort_keys=True).encode()`):
   - **`RagVectorsIdentity`:**
     - `corpus_id`;
     - `content_fingerprint`: sha256 over the sorted `[(source_id, source_sha256, rules_fingerprint, title, language)]` of the included sources;
@@ -550,7 +550,7 @@
     - `index_algorithm="rag_index"`, `index_algorithm_version="1.0.0"`;
     - `index_id() -> "idx_" + …`.
   - Runtime details (device, batch size, Ollama version, durations) are recorded but kept out of the identity (ADR-19).
-- **D-36 Layout and formats** (`data/indexes/rag/`):
+- **D-36:** Layout and formats (`data/indexes/rag/`):
   - **`idx_<16hex>/`** contains:
     - `index_manifest.json`;
     - `chunks.jsonl`: canonical JSON (`ensure_ascii=False, sort_keys=True, separators=(",", ":")`), one line per chunk, `\n`-terminated; line i ↔ vectors row i;
@@ -575,7 +575,7 @@
     - `runtime{created_at, build_seconds, embed_seconds, embed_calls, vectors_reused_from, ollama_version, device, batch_size, python, wsi_ai_version, git_commit}`.
 
     The manifest is written with `indent=2, sort_keys=True`. It contains **no paths**; this is tested.
-- **D-37 Build** (`index_build.build_index(BuildRequest) -> BuildResult`; CLI `index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]… [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run] [--keep-failed-tmp]`; the directory flags map one-to-one to the `BuildRequest` fields; relative ones resolve against `repo_root()`, D-05).
+- **D-37:** Build (`index_build.build_index(BuildRequest) -> BuildResult`; CLI `index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]… [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run] [--keep-failed-tmp]`; the directory flags map one-to-one to the `BuildRequest` fields; relative ones resolve against `repo_root()`, D-05).
   - **`BuildRequest` fields:** `settings`, `embedder_key` or `embedder`, `device`, `batch_size`, `registry: Registry | None` (override), `kg_path | None`, `raw_dirs: tuple[Path, …]` (first match wins; default `(knowledge_data_dir/raw,)`), `normalized_dir | None`, `indexes_dir | None`, `gpu_lease: bool`, `reembed: bool | None`, `environ`.
   - **Inputs vs outputs (R-51).** `raw_dirs`, the registry, the lock and the KG YAML are **read-only inputs**: the build opens them for reading only and works when they sit on a read-only mount. The only paths it writes are `normalized_dir` (default `knowledge_data_dir/normalized`) and `indexes_dir` (the `.tmp-*`, `.lock-*` and published `idx_*` entries). It never writes `active.json` (only `index activate` does), never writes under `knowledge_data_dir/staging` or `raw/`, and never imports `fetch` or opens a non-loopback connection (the embedder host is loopback-only, D-05). A clean-clone reproduction therefore passes the real raw root as `--raw-dir`, temp dirs as `--normalized-dir`/`--indexes-dir`, and the clone's `knowledge/` as `--knowledge-dir`, and gets the same `idx_`, because no identity input depends on where the outputs live (D-35).
   - There is **no `activate` field**: building never activates, which covers 17 D-35's `activate=False`.
@@ -595,7 +595,7 @@
   - Any failure before step 10's rename removes the tmp dir unless `--keep-failed-tmp` is given. A SIGKILL at any point leaves only `.tmp-*` and `.lock-*` (SC-3). A tmp dir may already hold a `completed` manifest (a crash between `completed_written` and the rename), but its `.tmp-` name means no public reader, `list_indexes`, `read_active_index` or activation ever sees it (D-39 checks 1–2), and `index prune --clean-tmp` removes it.
   - **Lease:** 05-04 is a hard prerequisite of 11-01, so `wsi_ai.runtime.gpu_lease` always exists and there is no fallback path. `--gpu-lease off` requires `--device cpu` (R-26). The lease order is lease → unload → embed; there is no CUDA init in this process. Locks (`.lock-idx_*`, `.lock-active`, prune probes) use 05-04's `wsi_ai.runtime.filelock.FileLock` (05 D-40); its `LockBusyError` maps to `IndexBuildError("lock_busy")`.
   - `--dry-run` prints the identities, counts and reuse candidate without writing anything.
-- **D-38 Post-build audits** (`audits.py`; stored in `manifest.audits`; any failure gives `audit_failed:<name>`):
+- **D-38:** Post-build audits (`audits.py`; stored in `manifest.audits`; any failure gives `audit_failed:<name>`):
   - `dosage_chunks` = the layer-2 patterns re-run over the chunk texts; must be 0.
   - `instruction_like_chunks` must be 0.
   - `registry_errors` must be 0. It covers:
@@ -609,7 +609,7 @@
   - `kg_resolution` must be `{quotes, resolved, rate: 1.0}`: every evidence chunk exists, contains the quote or overlaps the span, and its source is allowed.
   - `reembed`: n = 20, sampled with `random.Random(int(index_id[4:], 16))`. Each sampled chunk is re-embedded alone with the **CPU** options, and its reconstructed embed text must match `embed_text_sha256`. The cosine against the stored vector must be ≥ 0.999; the fake embedder must match exactly (±1e-6). For reused vectors, the source index's result is copied with `skipped_reason: "vectors_reused_from:<idx>"` unless `--reembed` is given.
   - `nli_budget_warnings`: chunks whose `token_count_embedder` exceeds 480 (warning only; R-13).
-- **D-39 `open_verified_index` contract, public verifier and private staged validator** (`index_store.py`, `_index_checks.py`; the verified opener that Phase 12 hydrates from; R-46, reconciled 2026-09-29).
+- **D-39:** `open_verified_index` contract, public verifier and private staged validator (`index_store.py`, `_index_checks.py`; the verified opener that Phase 12 hydrates from; R-46, reconciled 2026-09-29).
 
   ```python
   def open_verified_index(indexes_dir: Path, index_id: str | None = None, *, knowledge_dir: Path,
@@ -647,7 +647,7 @@
     - `read_index_manifest(indexes_dir, index_id)`: publication-state checks 1–2 only, no hashing, so it never returns a `.tmp-*` or `verifying` manifest.
     - `read_chunk(index_dir, chunk_id) -> ChunkPayload | None`: an LRU (maxsize 4) holds `chunk_id → byte offset` maps keyed by `(dir, size, mtime_ns)`.
     - `iter_chunk_rows`, `read_sources_snapshot`, `list_indexes` (completed only, newest first, mirroring `feature_store.py:237-253`) and `load_vectors`.
-- **D-40 Activate and prune.**
+- **D-40:** Activate and prune.
   - **`index activate --index-id X [--note] [--by]`:** runs `verify_index`, and the stored audits must all pass. It refuses `index_contains_fixture` when the manifest is synthetic or any fixture source is present. The exception is `synthetic_corpus_allowed` **and** an `indexes_dir` that differs from the production default `paths.rag_indexes_dir()`; `evalfixture_` sources are refused **everywhere**. It writes `active.json` via tmp + `os.replace` under `.lock-active`.
   - **`index prune [--keep 2] [--protect idx_…]… [--protect-file PATH] [--clean-tmp [--min-age-hours 24]] [--remove-invalid] [--apply]`:** a dry run by default.
     - Protected: the active index, the pinned index, `--protect`, `--protect-file`, `index_refs.external_reference_ids(settings)` (Phase 14 plugs `AssistantStore.referenced_index_ids()` in here) and the N newest completed indexes.
@@ -657,13 +657,13 @@
   - Every `index` subcommand accepts `--indexes-dir DIR` and `--knowledge-dir DIR` (relative values resolve against `repo_root()`, D-05), which override `WSI_INDEXES_DIR` and `WSI_KNOWLEDGE_DIR`.
   - **`index search …`:** a stub that lazily imports `wsi_ai.retrieval.cli` and calls `main(["search", *argv])`. If the module is absent it exits 2 with `retrieval_unavailable`, so Phase 12 need not edit this CLI.
   - **`kg validate [--kg PATH] [--resolve] [--v1-size] [--allow-proposed] [--compiled idx_…]`** and **`kg find-quote --source-id X --text "…"`**, which prints the count, offsets, section path and ±80 characters of context to the terminal only.
-- **D-41 Corpus report (KB-06; SC-4).**
+- **D-41:** Corpus report (KB-06; SC-4).
   - `corpus_report.json` (`corpus-report/1.0`; deterministic, no timestamps) is inside the index:
     - `sources[{source_id, title, publisher, licence_id, language, source_version, retrieved_at, format, acquisition, n_blocks_kept, n_blocks_excluded, excluded_by_reason, n_chunks, n_undersized, tokens_est, tokens_embedder, display_allowed, first_party}]`;
     - `totals{n_sources, n_chunks, by_language{en, vi: {chunks, tokens_est, share}}, by_topic, by_evidence_type, excluded_blocks_by_reason, dosage_dropped{section, pattern, drug_list}, instruction_like_quarantined, undersized_chunks}`;
     - `skipped_sources`, `kg{nodes, edges, quotes, resolution_rate, by_relation}`, `audits` and `honesty_level`.
   - `index report --index-id X --format md --out docs/corpus/corpus_report_<corpus_version>.md` renders a committed Markdown file containing metadata and counts only, never chunk text.
-- **D-42 Test helper** (`testing/synthetic.py`).
+- **D-42:** Test helper (`testing/synthetic.py`).
   - `build_synthetic_index(out_root, *, corpus_dir=SYNTHETIC_CORPUS_DIR, embedder_key="fake:hash-v1", activate=False) -> SyntheticIndex(index_id, indexes_dir, knowledge_dir, knowledge_data_dir, build)`:
     1. copies the corpus into `out_root`;
     2. generates the PDF and DOCX raws from text specs (`make_minimal_pdf` using Helvetica/WinAnsi; `make_docx` with fixed zip timestamps);
@@ -684,14 +684,14 @@
 
 ### J. Tests, honesty, docs
 
-- **D-43 Test conventions.**
+- **D-43:** Test conventions.
   - Tests are flat files in `src/ai/tests/test_text_*.py` and `test_knowledge_*.py`; fixtures live in `src/ai/tests/fixtures/knowledge/`.
   - Import guards run in a clean subprocess, because `tests/conftest.py:16-23` imports the imaging modules.
   - **R-40:** every test builds `KnowledgeSettings` on tmp dirs. An autouse session guard in `src/ai/tests/conftest.py` fails if the real `data/knowledge/`, `data/indexes/rag/` or `knowledge/sources.lock.yaml` change during the session. `WSI_OLLAMA_HOST=http://127.0.0.1:9` is set except for `-m ollama` tests.
   - Network code is tested only with `httpx.MockTransport`.
   - **Version pins:** `fixtures/knowledge/version_pins.json` maps `TEXTNORM_VERSION`, `NORMALIZER_VERSION`, `DOSAGE_RULES_VERSION`, `QUARANTINE_RULES_VERSION`, `CHUNKER_VERSION`, `KG_COMPILER_VERSION` and `PAYLOAD_SCHEMA` to the sha256 of their defining source files (or of the JSON schema). A code change without a version bump fails (the 13 D-62 pattern).
   - **AST test:** `wsi_ai.knowledge.fetch` is imported only by `sources`/`cli`, never by `src/backend/app` or any other module.
-- **D-44 Honesty and ADRs.**
+- **D-44:** Honesty and ADRs.
   - A synthetic index has `manifest.synthetic: true` and a corpus report labelled `SYNTHETIC-TESTED`. A real index is labelled `REAL-VERIFIED (real pinned corpus, bge-m3 digest <12hex>)`. The KG is labelled per D-33.
   - **ADRs** take the next free numbers in `docs/DECISIONS.md`, skipping ADR-25 (Phase 14) and ADR-26..31 (Phase 4, 04 D-39):
     1. the `knowledge/` registry: governance, the lock file, guards and the fixture prefixes;
@@ -1122,3 +1122,22 @@
 
 *Phase: 11-knowledge-base-corpus-kg*
 *Context gathered: 2026-09-29*
+
+<user_decisions_2026_10_17>
+## User Decisions Recorded 2026-10-17
+
+The user chose "build as the recommended option" for every open item below. These win over the `<user_actions>` defaults where they differ; where they only confirm a default, the default is now a decision, not an assumption. Checkpoints that ask these questions resolve to the answers here (the executor still stops at a checkpoint whose action needs a physical act or a signature).
+
+| ID | Decision | Still required |
+|---|---|---|
+| **Q-C** | The user confirms strictly non-commercial use (course project), consistent with the CC-BY-NC ConvNeXtV2 ratification of 2026-10-12. **Keep StatPearls.** Licensed text and anything derived from ND sources (chunks, index) stays local and is never published or deployed publicly. | The supervisor signs `knowledge/reviews/approvals/supervisor_<date>.md` (Q-C and the second approvals). |
+| **Q-D** | **Pending; build EN-only.** BYT 4825/QĐ-BYT stays `pending` and is not acquired. If the supervisor later accepts the Art. 15(2) basis, BYT is pinned, flipped to `active`, and the index is rebuilt (no code change). | Supervisor decision, recorded in the same approvals file. |
+| **U-3** | **Default:** the executor drafts the KG edges from the pinned corpus only; the student reviews every edge and VI alias. The KG label states AI-drafted / student-reviewed. The Phase 12 gold set stays student-authored (Q-J default) so the KG and the gold set are not drafted by the same agent. | Student review of every edge and VI alias (≈3–5 h). |
+| **U-4** | **Yes:** index the first-party VI (and EN) AI-output explainer as a `project_statement` with UNVERIFIED wording. | — |
+| **gpu_busy exit code** (RESEARCH Open Question 3) | The knowledge and retrieval CLI family (Phases 11/12) keeps **exit 4** for `gpu_busy` / `gpu_lease_unavailable` / `llm_unavailable` and **5 = internal error** (D-06, 12 D-35). Phase 5 CLIs keep exit 5. The user approves amending the `AGENTS.md` sentence ("`gpu_busy` (exit 5)") to state that each CLI family has its own exit table and that scripts must match on `error_code: "gpu_busy"`. The amendment lands in the plan that ships the knowledge CLI exit table, so docs never describe code that does not exist. | — |
+| **Install** | Approved: the `rag-build` extra (`beautifulsoup4`, `lxml>=6.1.3`, `pypdf`) via `pip install -e "src/ai[ml,dev,rag-build]"` once 11-01 defines the extra. | — |
+| **Manual acquisition** | The student downloads in a browser (scripted fetches hit bot pages): CDC ×3 now; StatPearls ×2 (Q-C confirmed); NHS ×2 only if `sources fetch` is refused; BYT not acquired while Q-D is pending. The executor runs the `pin` commands on instruction. | The student's downloads. |
+| **Ollama host** | At the R steps (real build, `-m ollama` live tests), first try a user-space (no sudo) Ollama install on this host plus `ollama pull bge-m3:567m`. Proceed only if `/api/tags` reports ADR-30's full digest `7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab`; on any mismatch, stop (the pinned check refuses, correctly) and use the reference host instead. Never change the pin to match a different digest without a new ADR. | The user approves the download (~1.2 GB model plus the binary) when 11-04 R starts. |
+
+Not decided here (left to the planner and research recommendations, unless the user overrides): RESEARCH Open Questions 1 (index identity includes `full_text_sha256`), 2 (record the EVS-returned NCIt version), 4 (`FetchError("unexpected_content")`) and the KG-shortfall rule (fewer than 80 quote-backed edges).
+</user_decisions_2026_10_17>

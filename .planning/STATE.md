@@ -1,20 +1,20 @@
 ---
-gsd_state_version: 1.0
+gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 11
-current_phase_name: Knowledge base, corpus & KG
-status: planning
-stopped_at: Phase 10 complete, ready to plan Phase 11
-last_updated: "2026-10-20T04:49:42.455Z"
+current_phase: 13
+current_phase_name: grounded-generation-safety-engine
+status: executing
+stopped_at: "Merged Phase 10 (complete) with Phases 11-13 (in progress: 11 at 28/32, 12 at 9/12, 13 at 8/9)"
+last_updated: "2026-10-20T00:00:00Z"
 last_activity: 2026-10-20
-last_activity_desc: Phase 10 complete, transitioned to Phase 11
-state_head: 000dc2eb177a1dde83009b7703deed440a43d05b
+last_activity_desc: Merged planning/phase13-clinicgraphrag (Phases 11-13) into planning/v1-clinicgraphrag (Phase 10 complete)
+state_head: 3438ef2
 progress:
   total_phases: 15
   completed_phases: 7
-  total_plans: 189
-  completed_plans: 160
+  total_plans: 242
+  completed_plans: 205
   percent: 47
 ---
 
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-10-20)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 11 — Knowledge base, corpus & KG
+**Current focus:** Phases 11–13 in progress (knowledge base, retrieval, generation); Phase 10 complete
 
 ## Current Position
 
-Phase: 11 — Knowledge base, corpus & KG
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-10-20 — Phase 10 complete, transitioned to Phase 11
+Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phases 11 and 12 also open)
+Plan: Phase 11 28/32 · Phase 12 9/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
+Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
+Last activity: 2026-10-20 — merged Phases 11–13 into the branch with the completed Phase 10; Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,13 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [█████████████████░░░] 160/189 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred)
+Progress: [██████████████████░░] 205/242 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
+
+**Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
+the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
+separator; only D-40/D-48/D-60 parse), so it reports `passed: false` with zero actionable uncovered items. Manual
+audit: all 65 decisions D-01..D-65 are cited in 13-01..13-09 plan objectives/actions (grep-verified 65/65).
+Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10/10 (GEN-01..04, SAFE-01..06).
 
 ## Performance Metrics
 
@@ -111,6 +117,43 @@ Progress: [█████████████████░░░] 160/189
 | Phase 06 P20 | 14 min | 3 tasks | 10 files |
 | Phase 06 P21 | 8h 55m wall (about 25 min executor work) | 3 tasks | 1 files |
 | Phase 06 P22 | 42 min | 3 tasks | 5 files |
+| Phase 11 P01 | 4 min | 1 tasks | 1 files |
+| Phase 11 P02 | 4h 33m (incl. interruption) | 3 tasks | 9 files |
+| Phase 11 P03 | 13 min | 3 tasks | 14 files |
+| Phase 11 P06 | 10 min | 2 tasks | 3 files |
+| Phase 11 P04 | 14 min | 3 tasks | 9 files |
+| Phase 11-knowledge-base-corpus-kg P08 | 17 min | 2 tasks | 1 files |
+| Phase 11 P11-05 | 13 min | 3 tasks | 10 files |
+| Phase 11 P11-07 | 22 min | 3 tasks | 2 files |
+| Phase 11 P11-10 | 15 min | 3 tasks | 10 files |
+| Phase 11 P11-12 | 11 min | 3 tasks | 7 files |
+| Phase 11 P09 | 12 min | 3 tasks | 32 files |
+| Phase 11-knowledge-base-corpus-kg P11 | 23 min | 3 tasks | 6 files |
+| Phase 11 P11-13 | 13 min | 3 tasks | 7 files |
+| Phase 11 P11-18 | 16min | 3 tasks | 5 files |
+| Phase 11 P19 | 12min | 3 tasks | 8 files |
+| Phase 11 P11-14 | 15min | 2 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P21 | 9min | 3 tasks | 5 files |
+| Phase 11-knowledge-base-corpus-kg P27 | 8min | 2 tasks | 3 files |
+| Phase 11-knowledge-base-corpus-kg P28 | T1-2 2026-10-19; T3 session 2026-10-20 | 3 tasks | 9 files |
+| Phase 11-knowledge-base-corpus-kg P15 | 10min | 2 tasks | 16 files |
+| Phase 11-knowledge-base-corpus-kg P11-16 | 12min | 3 tasks | 3 files |
+| Phase 11 P11-17 | 31 min | 3 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P20 | 15min | 3 tasks | 6 files |
+| Phase 11 P11-22 | 17min | 3 tasks | 4 files |
+| Phase 11 P11-23 | 30min | 3 tasks | 5 files |
+| Phase 11 P11-24 | 28min | 3 tasks | 3 files |
+| Phase 11 P11-25 | 23min | 3 tasks | 2 files |
+| Phase 11-knowledge-base-corpus-kg P11-26 | 1h 16m | 3 tasks | 10 files |
+| Phase 12 P01 | 28 min | 3 tasks | 17 files |
+| Phase 12 P09 | 5 min | 2 tasks | 8 files |
+| Phase 12 P04 | 2 min | 3 tasks | 2 files |
+| Phase 12-graphrag-retrieval P02 | 2 min | 2 tasks | 2 files |
+| Phase 12 P05 | 24min | 3 tasks | 19 files |
+| Phase 12-graphrag-retrieval P03 | 22min | 3 tasks | 11 files |
+| Phase 12-graphrag-retrieval P06 | 7min | 3 tasks | 9 files |
+| Phase 12-graphrag-retrieval P07 | 27min | 3 tasks | 11 files |
+| Phase 12-graphrag-retrieval P08 | 23min | 2 tasks | 11 files |
 | Phase 07 P03 | 10 min | 3 tasks | 8 files |
 | Phase 07 P04 | 15 min | 3 tasks | 2 files |
 | Phase 07 P05 | 20 min | 2 tasks | 7 files |
@@ -227,6 +270,14 @@ Progress: [█████████████████░░░] 160/189
 | Phase 10 P37 | 8h wall-clock (checkpoint waits) | 3 tasks | 2 files |
 | Phase 10 P38 | 5min | 2 tasks | 7 files |
 | Phase 10 P39 | 35 min | 3 tasks | 8 files |
+| Phase 13 P13-01 | 3min | 3 tasks | 9 files |
+| Phase 13-grounded-generation-safety-engine P02 | 26min | 3 tasks | 27 files |
+| Phase 13-grounded-generation-safety-engine P03 | 16min | 3 tasks | 19 files |
+| Phase 13-grounded-generation-safety-engine P04 | 11 min | 3 tasks | 13 files |
+| Phase 13-grounded-generation-safety-engine P05 | 13min | 2 tasks | 8 files |
+| Phase 13-grounded-generation-safety-engine P06 | 19min | 2 tasks | 11 files |
+| Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
+| Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -308,6 +359,103 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 06]: 06-22: a review reply is accepted only from the files (unreviewed over the selected ids == 0); the one manual fail was replaced from the reserve (cohort coh_992be6e06681e0e7 to coh_753356f030c51ef1), QC finalized complete, verify and loader pass; DATA-01..05 Complete at evidenced levels, DATA-06 Partial; manual_review.csv detail text is labelled "AI visual QC" — Honest traceability, nothing rounded up
 - [Phase 06]: UAT 2026-10-15: the user confirmed and adopted the manual QC review decisions (149 pass / 1 fail replaced / 150 pass); DATA-05 provenance recorded as "AI-assisted, user-confirmed" in REQUIREMENTS.md — later phases must not read it as a purely manual review
 - [Phase 06]: 06-21: full cohort download accepted as complete only from the regenerated download_status.json (150/150 verified, 0 failed); QC passed 150/150 so the replacement loop converged at zero iterations and the YAML and SHA256SUMS.v1 stayed unchanged
+- [Phase 11]: Q1=q1-fulltext: full_text_sha256 enters content_fingerprint (D-35 amendment, ADR 5 in 11-32)
+- [Phase 11]: Q2=q2-evs: ncit_version = EVS-returned version at 11-30 curation; kg.py checks format only
+- [Phase 11]: Q4=q4-unexpected: FetchError('unexpected_content'), exit 4, for bot/challenge pages
+- [Phase 11]: KGS=kgs-no-padding: <80 quote-backed edges reported as shortfall, never padded; KG-02 stays Partial
+- [Phase 11]: 11-02: canonical_json_bytes has no trailing newline (unlike Phase 6); files/JSONL use canonical_json_line
+- [Phase 11]: 11-02: alias_keys raises on a language other than en/vi so the stripped VI key cannot be dropped silently
+- [Phase 11]: 11-02: golden chunk ids pinned (chk_e608bb916ffa795d); invisible/bidi characters in source are written as \u escapes
+- [Phase 11]: Knowledge CLIs: GpuBusyError -> code gpu_busy, exit 4 (11-01 Q3); FetchError unexpected_content (Q4); AGENTS.md documents per-family exit tables
+- [Phase 11]: KnowledgeSettings passes DEFAULT_OLLAMA_HOST explicitly so from_env(mapping) never reads os.environ for the host
+- [Phase 11]: _fsio.ensure_within refuses relative targets and any '..' below the root (stricter than cohort_io)
+- [Phase 11]: 11-06: scan_dosage tries all dose patterns before the drug-list rule; DRUG_LEXICON has 45 names (nab-paclitaxel one hit); D-24 whitelist kept case-sensitive
+- [Phase 11]: 11-04: SourceEntry.repo_file added as D-10 completion (first-party file path, non-null iff first-party)
+- [Phase 11]: 11-04: D-12 completions — efetch needs pmcid; review.record must be reviews/<id>.md; pin.method equals acquisition; lock schema failures are lock_invalid; missing lock means no pins; V12 runs only when V1 is clean
+- [Phase 11]: 11-04: citation templates require a strftime spec on {retrieved_at}; Registry.get returns None, snapshot_entry raises RegistryError(pin_missing) for unpinned sources
+- [Phase 11]: 11-05: errors.run_cli merges payload_extra so validate failures print structured issues with exit 2
+- [Phase 11]: 11-05: G4 flags only existing firstparty files; KG hook reports not_available without the kg module
+- [Phase 11]: 11-07: full bge-m3 digest lives once as BGE_M3_567M_DIGEST; EMBEDDER_SPECS references the constant so the acceptance grep counts exactly 1
+- [Phase 11]: 11-07: OllamaEmbedder.verify returns the pinned spec digest in EmbedderStatus; embed_documents requires prompt_eval_count as non-negative int only when batch_size == 1
+- [Phase 11]: 11-07: non-allowlisted internal paths raise ConfigError invalid_value before any transport call; error messages are static strings without the host URL
+- [Phase 11]: 11-07: spec_fingerprint golden literals pinned (bge-m3 d04b25a9, fake 69a6d525); golden-literal rule — edit only in the commit that deliberately changes spec fields
+- [Phase 11]: 11-10: TOOL_VERSION fetch-1.0.0; staged names page.html/PMC<digits>.xml/terms.json; credential scrub in stage() choke point
+- [Phase 11]: 11-12: SectionDecision.rule_index scoped to its own list (sections vs excluded_sections); kind disambiguates, RuleUsage tracks both sets
+- [Phase 11]: 11-12: match depth = path length / prefix component count / components to first-occurrence end; all comparisons on clean_text, case-sensitive
+- [Phase 11]: 11-12: NormalizationError sites use message == reason with machine-only detail (unknown_heading detail is the joined path)
+- [Phase 11]: 11-12: term_overrides keys are clean_text names so bundle lookup compares cleaned forms on both sides
+- [Phase 11]: 11-09: BYT registry URL stays the luatvietnam page with replace-on-acquisition note (no verified .gov.vn host exists); dictionary entry carries the 31 API-verified terms, not approx 50
+- [Phase 11]: 11-09: all 22 live entries drafted proposed/pending_acquisition with zero approval fields until the student instructs (D-15)
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: whole pin read-modify-write runs under raw_root/.lock-pin with the registry reloaded inside (fixes lost update)
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: pin validates fully before touching the lock, so V12 refusals write nothing
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: only pin --file is CWD-relative; --original-file resolves at the repo root
+- [Phase 11]: 11-13: group main selectors try alternatives in order so <main> wins over <body>
+- [Phase 11]: 11-13: table rows join with '; ' because clean_text collapses newlines
+- [Phase 11]: 11-13: JATS licence check fail-closed (missing/differing/extra-CC licence raises licence_mismatch)
+- [Phase 11]: 11-13: FetchError not_jats converts to NormalizationError parse_error at the normaliser boundary
+- [Phase 11]: 11-18: term/table standalone chunks never merge and never take overlap (rule 2 unconditional over rules 6-7)
+- [Phase 11]: 11-18: chunk topic is first block topic, labels sorted union; spans trim boundary whitespace; token estimates via Fraction(str(factor))
+- [Phase 11]: 11-19: KgIssue subclasses RegistryIssue (ref aliases source_id) so validate_kg_tree output renders through the sources validate hook with no sources.py edit
+- [Phase 11]: 11-19: task-label gate allows only tcga_nsclc_luad_lusc (labels == registry labels) on production registries, plus synthetic_task on fixture registries; ncit_version format-checked only (q2-evs)
+- [Phase 11]: 11-14: shared match_heading_rule in normalizers/model.py (cleaned exact equality, re.search patterns, first rule wins) for both style-less formats
+- [Phase 11]: 11-14: repeated-line removal needs count>=2 on >=2 pages; hyphen-ending lines join spaceless when de-hyphenation does not apply; PDF generator encodes cp1252
+- [Phase 11-knowledge-base-corpus-kg]: 11-21: content_fingerprint hashes raw strings as UTF-8 with no NFC normalisation; utf8 test pins determinism only
+- [Phase 11-knowledge-base-corpus-kg]: 11-21: IndexManifest nested structures are dict[str, Any] under a forbid-extra top level; schema_version tags defaulted
+- [Phase 11]: 11-27: fixed fetch _check_final_host to allow efetch/api service hosts (Rule 1 bug); 14 real sources pinned, verify exit 0; KB-02 stays open for 11-28
+- [Phase 11]: 11-28: supervisor record signed 2026-10-20 under delegation ("Dr. Bui Cao Doanh delegated the 11-28 approval decisions to the student (HungPham-VNU) by email on 2026-10-19"); Q-C approve, Q-D defer (BYT stays pending_acquisition, EN-only v1), SA-1..SA-7 approve; verify 21/21 + validate exit 0
+- [Phase 11]: 11-28: delegated second approval is not independent of the student's own 11-29 review (honesty note in-file); KB-02 marked complete per the shared-ID gate (KB-01 blocked by 11-29/11-32)
+- [Phase 11]: Pin-time loads tolerate missing pins (allow_missing_pins): the first pin of an active entry was unwritable
+- [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
+- [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
+- [Phase 11-knowledge-base-corpus-kg]: 11-16: screening precedence — a section-excluded block that also hits layer-2 screening is recorded with the block reason, keeping dose/injection drops visible
+- [Phase 11]: 11-17: sources check exits 0 with ok True whenever every source produced a state; unreachable is a reported finding, retraction/correction win over byte changes
+- [Phase 11]: 11-17: sources diff normalises both sides in memory via normalize_raw_bytes; a licence-swapped JATS side uses an in-memory adjusted entry copy, extras still fail closed
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: compile_kg validates with allow_proposed=True, then skips proposed edges with kg_unreviewed_edges:<n>; retired edges compile evidence-free
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: kg_version is kg_ + sha256 over NFC canonical validated-model bytes; YAML formatting never changes it
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: synthetic registry template gains display_allowed:true (V7-consistent) so fixture evidence is quotable
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: find-quote human context goes to stderr, machine JSON to stdout; kg CLI shares one flag definition between standalone and umbrella parsers
+- [Phase 11]: 11-22: coverage checks only sources holding >= 1 chunk; zero-chunk sources belong to the registry audit (warning for vanished fixture sources)
+- [Phase 11]: 11-22: re-embed threshold dispatches on embedder.spec.provider (fake >= 1-1e-6, Ollama >= 0.999); vector-reuse skip via AuditInputs.reembed_skipped_reason
+- [Phase 11]: 11-22: corpus report embeds audits as given, Decimal HALF_EVEN shares, synthetic render refused under docs/corpus/
+- [Phase 11]: 11-23: default kg_path follows the build registry knowledge_dir so overrides resolve their own KG
+- [Phase 11]: 11-23: verifying manifest pins 4 staged files; corpus_report.json joins the completed manifest after audits
+- [Phase 11]: 11-23: publish is os.rename under the held lock after an existence check; os.replace never publishes
+- [Phase 11]: 11-24: revoked_sources holds snapshot rows whose live entry is missing or has status revoked (both unusable at hydration)
+- [Phase 11]: 11-24: Ollama matrix rows pair the manifest fake spec with a MockTransport so the spec half passes and the live verify half is isolated
+- [Phase 11]: 11-24: schema_unsupported matrix row mutates payload_schema_version; index_format_version Literal would fail manifest parsing at check 2
+- [Phase 11]: 11-25: Ollama builds arbitrate the GPU via gpu_session(device=cpu, purpose=kb_index_build, wait 60s) with unload-first embedding and CPU audit options
+- [Phase 11]: 11-25: vector reuse scans every idx_ dir newest-first, verifies vectors-sha plus chunk-list-sha, copies vectors with vectors_reused_from and 0 embed calls, copies the source re-embed with skipped_reason unless reembed=True
+- [Phase 11]: 11-25: SIGKILL at any publish stage or mid-embed leaves only tmp/lock with rebuild to the same idx_; read-only offline rebuild reproduces the reference idx_ (SC-3/XR-13 synthetic)
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: malformed active.json fails prune closed so the active index is never pruned blind (T-11-78)
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: lock reaping probes existing files only with non-blocking flock; non-POSIX reads locks as held
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: index search forwards argv to wsi_ai.retrieval.cli, exits 2 retrieval_unavailable when absent
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: NORMALIZER_VERSION pins every normalizers/*.py; PAYLOAD_SCHEMA pins the schema projection (D-43)
+- [Phase 12]: Placeholder index.py/retriever.py raise honest unavailable errors until 12-05/12-07 implement them
+- [Phase 12]: Seam rule enforced for runtime imports; errors.py trio (D-08) and config.py pattern import are declared test-pinned exceptions
+- [Phase 12]: 12-09 gold tooling ships models, loader, generated D-42 labels and the find-quote/resolve/validate/split/freeze/stats CLI at I,S on mini fixtures; RET-05 stays open (shared with 12-10 authoring); no gold content authored
+- [Phase 12]: 12-04: Task 2 verify used importlib.metadata instead of the plan's qdrant_client.__version__ (the module exposes no __version__); versions 1.19.1/3.7 and API surface confirmed directly.
+- [Phase 12]: 12-04: NumpyVectorStore accumulates cosine in float64 and shares _order_and_cut with Qdrant so parity holds within 1e-5 by construction.
+- [Phase 12-graphrag-retrieval]: 12-02: token-span enumeration keyed through the imported alias_key instead of literal key regexes (marker variants cannot match literally without duplicating R-31 logic)
+- [Phase 12-graphrag-retrieval]: 12-02: XR-14 open leg proven through the knowledge_io seam until 12-05 re-runs it through the wrapper
+- [Phase 12]: Wrap Phase 11 build_index (not build_synthetic_index) for the 4-source corpus; fixture assembly mirrors prepare_synthetic_knowledge shape with pin_file and fixed moments. — Wrap Phase 11 build_index (not build_synthetic_index) for the 4-source corpus; fixture assembly mirrors prepare_synthetic_knowledge shape with pin_file and fixed moments.
+- [Phase 12]: Templates check reads knowledge_dir/queries/templates.yaml with a minimal structural reader; tests ship fixture templates, 12-03 authors the real file. — Templates check reads knowledge_dir/queries/templates.yaml with a minimal structural reader; tests ship fixture templates, 12-03 authors the real file.
+- [Phase 12]: embedder_mismatch raised by the QueryEmbedder output guard; Ollama bad payloads surface as Phase 11 bad_response unmapped. — embedder_mismatch raised by the QueryEmbedder output guard; Ollama bad payloads surface as Phase 11 bad_response unmapped.
+- [Phase 12]: RagIndex.synthetic taken from OpenedRagIndex (Phase 11 derives it via is_fixture_source); seam forbids direct registry import. — RagIndex.synthetic taken from OpenedRagIndex (Phase 11 derives it via is_fixture_source); seam forbids direct registry import.
+- [Phase 12]: Fetch boundary carve-out: seam may import pin_file only (same 11-15 rationale, local repo pins, no network). — Fetch boundary carve-out: seam may import pin_file only (same 11-15 rationale, local repo pins, no network).
+- [Phase 12-graphrag-retrieval]: 12-03: templates.py takes allowed topics/relations as caller arguments so it never imports wsi_ai.knowledge; seam gains lazy payload_topics()
+- [Phase 12-graphrag-retrieval]: 12-03: formulate reads edge priority and node models from the KnowledgeGraph wrapper; forbidden re-check scoped to confidence facets, Subtype label strings and band strings
+- [Phase 12-graphrag-retrieval]: 12-06: check 10 strips invalid KG signals and keeps vector-routed candidates (D-26 'the chunk leaves the KG list'); only routeless candidates drop with kg_evidence_invalid; fused scores stay frozen post-fusion.
+- [Phase 12-graphrag-retrieval]: 12-06: check 2 defers via patch-and-revalidate so snippet_hash_mismatch and dosage_content stay reachable in check order (hash validators are whole-model errors with empty locations).
+- [Phase 12-graphrag-retrieval]: 12-06: absent store payload maps to missing_metadata, absent chunks row to payload_drift, KG id absent from by_chunk_id to floor kg_evidence_invalid; budget refusal precedence per_source_cap, budget_items, budget_tokens; strict pass-1 facet-first with one drop record per chunk.
+- [Phase 12-graphrag-retrieval]: 12-06: expand attributes nodes by min (depth, seed_rank, seed_id) via per-seed BFS, traversal hop is depth(source)+1, relation_priority defaults to the Phase 11 RELATIONS table through the seam.
+- [Phase 12-graphrag-retrieval]: 12-07: retriever normalises the compiled index KG to the traversal wrapper itself (index.py untouched)
+- [Phase 12-graphrag-retrieval]: 12-07: EvidencePack validates structure at parse time; content hash verifies through evidence_io, the single hash owner
+- [Phase 12-graphrag-retrieval]: 12-07: no cross-phase edit for the Phase 11 stub flags gap; retrieval tolerates the separator form, exact SC-1 flag commands need a Phase 11-owned stub fix in 12-11
+- [Phase 12-graphrag-retrieval]: 12-07: experiments spike-constraint failures are pre-existing dist-metadata drift, out of scope; nothing installed (T-12-SC)
+- [Phase 12-graphrag-retrieval]: 12-08: golden packs build through the real retriever over make_index plus ScriptedQueryEmbedder with repo templates and NumpyVectorStore; timings zeroed for byte identity
+- [Phase 12-graphrag-retrieval]: 12-08: regen_golden reaches Phase 11 only through the knowledge_io seam (seam gains compute_doc_id); snapshot rows are duck-typed namespaces
+- [Phase 12-graphrag-retrieval]: 12-08: version_pins.json maps retriever_version/default_config_sha256 and qf_version/templates_sha256 with the 13 D-62 bump-plus-ADR discipline
+- [Phase 12-graphrag-retrieval]: 12-08: RET-03/RET-04 boxes stay Pending per the shared-ID gate (12-11/12-12 and 12-12 unfinished); test_gdc_test_doubles one-off full-suite flake observed, unrelated
 - [Phase 07]: 07-03: build_model_card adds keyword-only contract_sha256/created_at; build_synthetic_card for --allow-synthetic (reversible) — D-30 signature kept; register_model.py supplies the contract hash
 - [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
 - [Phase 07]: 07-04: write_cohort_extractions pins exclude runtime-only patch_config keys (batch_size, precision, num_workers) so a rerun with a different worker count is not a conflict — D-09 idempotent rerun; D-10 allows 2 or 4 workers
@@ -460,6 +608,19 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-38: XAI-03 stays Pending; UAT re-capture approved (user reply 'Approved') but 10-37 tile-latency half of criterion 2 is NOT MET and user chose investigate
 - [Phase 10]: XAI-01, 02, 04, 05, 06 set Complete from the 10-39 run evidence; XAI-03 stays Pending (tile half of criterion 2 NOT MET: cmu1 1.216, dense 1.497, limit 1.10; user chose investigate) — Status edits follow per-ID rules over committed JSON and recorded user replies; generic mark-complete not run. Next: /gsd-verify-work 10, then /gsd-debug on the residual tile-latency tail.
 - [Phase 10]: Phase 10 closed by user override with XAI-03 Deferred: criterion 2 tile half NOT MET (cmu1 1.216, dense 1.497 vs 1.10); 10-VERIFICATION.md status passed is a recorded override (verifier_status gaps_found) — Carried forward: /gsd-debug on the tile-latency tail, WR-01 cold-overview benchmark fix, re-measure; XAI-03 becomes Complete only if gate (a) is then met
+- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-46 note in 13-08)
+- [Phase 13]: Reuse gpu_lease.resolve_ollama_host for the loopback rule with a host default that never reads os.environ
+- [Phase 13-grounded-generation-safety-engine]: 13-02: stream open runs inside the reader thread so deadlines and cancel cover connection setup; poll slice 0.05 s
+- [Phase 13-grounded-generation-safety-engine]: 13-02: attribution snapshot is fallback-only; fixture gate runs before the insufficient fallback per the plan order
+- [Phase 13-grounded-generation-safety-engine]: 13-04: TX_VI split into stripped-ok main plus folded-only mo pattern (stripped mo collides with mo tissue) — Per-pattern stripped flags require the mo alternative folded-only; folded union still equals the seed.
+- [Phase 13-grounded-generation-safety-engine]: 13-04: Sentence.cites parses empty to R-CITE-02 (server schema has no minItems); ChatML evidence items drop under D-18 instead of mapping — Two Rule-1 auto-fixes aligning prior artifacts with the specified rule behaviour.
+- [Phase 13-grounded-generation-safety-engine]: 13-05: decide reason_rules carries hard-rule ids on hard fallback, all repair-class ids otherwise; terminal decisions carry empty feedback_lines
+- [Phase 13-grounded-generation-safety-engine]: 13-05: render-kind rule examples pin the fixture contract only; firing semantics belong to the 13-06 renderer which consumes them
+- [Phase 13-grounded-generation-safety-engine]: 13-05: FP-corpus acceptable bar is zero repair-class verdicts; Wilson rate_report helper lives in fixture rule_cases.py for 13-09 fp-report reuse
+- [Phase 13-grounded-generation-safety-engine]: 13-07: five retrieval components are index_id/kg_version/qf_version/retriever_version/embedding_model_id with retrieval_signature alongside, so retriever and formulation bumps both change ins_/ans_
+- [Phase 13-grounded-generation-safety-engine]: 13-07: router-terminal ids hash the reduced eight-field set with settings and index inputs ignored, proving no-index/no-LLM availability by construction
+- [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
+- [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
 
 ### Pending Todos
 
@@ -525,7 +686,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 10 complete, ready to plan Phase 11
+**Stopped at:** Phase 10 complete (planning/v1-clinicgraphrag); Phase 13 at 13-08 complete and Phase 11 at 11-28/11-29 (planning/phase13-clinicgraphrag); both merged 2026-10-20
+
+Last session: 2026-10-20
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None

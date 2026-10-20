@@ -1,0 +1,22 @@
+schema: synthetic-pdf/1.0
+source_id: synthetic_pdf_note_d
+title: "SYNTHETIC TEST TEXT \u2014 not medical guidance: synthetic note"
+language: en
+header: "Synthetic Note"
+pages:
+  - lines:
+      - "SYNTHETIC TEST TEXT \u2014 not medical guidance: this note exercises the PDF path."
+      - "Background"
+      - "This synthetic note describes lung nodule follow-up."
+      - "Nodules smaller than six millimeters need no routine follow-up."
+  - lines:
+      - "Findings"
+      - "The treat-"
+      - "ment approach stays the same across visits."
+      - "PD-"
+      - "L1 staining is recorded here."
+  - lines:
+      - "Assessment"
+      - "Ki-"
+      - "67 labeling is recorded here."
+      - "The visit ends with a short summary."

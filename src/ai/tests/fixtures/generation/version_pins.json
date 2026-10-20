@@ -1,0 +1,63 @@
+{
+  "glossary": {
+    "files": {
+      "knowledge/glossary/nsclc_terms.en-vi.yaml": "11a4049424cbb4bba8a0733d5c1950c23a1e41f93a9c892a6005cd874cfa3260"
+    },
+    "sha256": "11a4049424cbb4bba8a0733d5c1950c23a1e41f93a9c892a6005cd874cfa3260",
+    "version": "gloss_v1"
+  },
+  "honesty_level": "SYNTHETIC-TESTED",
+  "note": "Version pins for versioned generation artifacts (D-64). Shas cover file bytes; a source change without a version bump in the same commit fails the pin test. Synthetic-fixture plumbing only; no performance claim.",
+  "prompts": {
+    "files": {
+      "wsi_ai/generation/prompts/followup.v1.txt": "550dc9d4fc778afea6b258f30b4bbb14d2c3f6045f8e28bdce88bec0bdcb3b1a",
+      "wsi_ai/generation/prompts/followup_treatment.v1.txt": "f693e970446471238728e690e4125654d502c98257e1aa99d970e8d6dc76350a",
+      "wsi_ai/generation/prompts/repair.v1.txt": "7613d2723ea81d1709ff0d3759884a4853259a43c5c228b373d325be1d6d9a11",
+      "wsi_ai/generation/prompts/repair_messages.v1.yaml": "f20e5916994491b69142f94b17d08e56a307ed2cc14e2c6f59e8171a4ada73e4",
+      "wsi_ai/generation/prompts/report.v1.txt": "616fdefcf620fdeb22631597dc49d85f9e332e1f34f30d903f61be4dab4a3d6b",
+      "wsi_ai/generation/prompts/system.v1.txt": "a00c37f7f093cf21b8dafe2c907f07af444c1693d19b4f55d62007ba2e689c17"
+    },
+    "sha256": "549316e397cdab4c099d6701f4841125d790fe8772b227092003471cfc73e1f5",
+    "version": "prompts-1.0.0"
+  },
+  "router": {
+    "files": {
+      "wsi_ai/generation/router.py": "87523990612e2837acc8c054b44410449c8e66a3d39e66629c9ea2e20b0055f0",
+      "wsi_ai/generation/router_patterns.py": "ce4403c6e074b44d28e0617301051d673260f938335cfce723c49b627be435b5",
+      "wsi_ai/generation/safety/normalize.py": "458062b46ab54fa7973f62ed7d45b23dd9a24522d456962c36ccb04e77d682b3",
+      "wsi_ai/generation/sanitize.py": "5859abf123a61a12a0c9f6f15990ee03064a21f22056b4942394299a0ff9aa14",
+      "wsi_ai/text/normalize.py": "a7b043bf8f51856f2d6f7af8d827faa4249f76029f1dcb1bba9974c258193707"
+    },
+    "sha256": "91bd88f82d02a65862645768ac73eb4445502f3f72b774bd8724ceffbd53da64",
+    "version": "router-1.0.0"
+  },
+  "ruleset": {
+    "files": {
+      "wsi_ai/generation/prompts/repair_messages.v1.yaml": "f20e5916994491b69142f94b17d08e56a307ed2cc14e2c6f59e8171a4ada73e4",
+      "wsi_ai/generation/prompts/system.v1.txt": "a00c37f7f093cf21b8dafe2c907f07af444c1693d19b4f55d62007ba2e689c17",
+      "wsi_ai/generation/router_patterns.py": "ce4403c6e074b44d28e0617301051d673260f938335cfce723c49b627be435b5",
+      "wsi_ai/generation/safety/__init__.py": "ec0e91e5c57eaecd2b4661d668ec3208d7933b0e19b5d7cb97eaf1c8acb9a05f",
+      "wsi_ai/generation/safety/citations.py": "2d762d7633e6ce3e79e5edb69f5556e6d689601080d91644dc99b1fbd4aeb6bb",
+      "wsi_ai/generation/safety/engine.py": "f29d28caea458d439a6e088b7a151b5404221ebc0dc5b8ad7b9c18f10e1bdc77",
+      "wsi_ai/generation/safety/evidence_checks.py": "8f401e6b1428d8a84846a68c7c161715b5b1406695390ed8db7a7f624db2e04c",
+      "wsi_ai/generation/safety/normalize.py": "458062b46ab54fa7973f62ed7d45b23dd9a24522d456962c36ccb04e77d682b3",
+      "wsi_ai/generation/safety/repair.py": "cd8d49d5fc2f21c15b62bbcb1973043f31e9a015a353e21979c7bd09f0efb5d1",
+      "wsi_ai/generation/safety/rules_common.py": "fd9636038e35be37c792c7044e44dbb4975a58e36047dbfbd75581e016c55de7",
+      "wsi_ai/generation/safety/rules_en.py": "4b962ec57effc0480645cebbfa365093c8f720b5f7c50dd47d973e6cbc7a6099",
+      "wsi_ai/generation/safety/rules_vi.py": "681efa2c8d9c143d34fa41d69d76d365291c3184c43a03ba61ca57cbf1522f94",
+      "wsi_ai/generation/safety/ruleset.py": "aca1d78d5d786bbc92b9398a2e92ffde51b410ca1774f1281232d6ada36fc4ce",
+      "wsi_ai/privacy.py": "069fa926b9364e542a6cfc8d8cab87d829c66e582785d43d23103a297eef548c",
+      "wsi_ai/text/normalize.py": "a7b043bf8f51856f2d6f7af8d827faa4249f76029f1dcb1bba9974c258193707"
+    },
+    "sha256": "3a6e3f3fa5699d9141f6264065ec378c8158267e597305843d1240748413ca65",
+    "version": "rules_v1"
+  },
+  "texts": {
+    "files": {
+      "wsi_ai/generation/texts/safety_texts.v1.en.yaml": "77b796d210e3e7099d1423b50b13cbe21cd2ba897774cc20546de28cfae268fe",
+      "wsi_ai/generation/texts/safety_texts.v1.vi.yaml": "47fdc04f1eedb6c8f7f5b0a885eae90ea9e53ce73cae0b1cc70daafd96709813"
+    },
+    "sha256": "c8041da953836b954c22399f64bd7a3f5a16e94b2f9fd8c15e84320989830c64",
+    "version": "safety_texts.v1"
+  }
+}

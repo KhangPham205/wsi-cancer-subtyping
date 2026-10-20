@@ -132,6 +132,7 @@ training/checkpoint required."
 | `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only |
 | `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
 | `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
+| `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
@@ -240,19 +241,23 @@ Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 1799 passed, 1 skipped (1800 collected; the skip is the non-Linux-only /proc test, test_filelock.py:133)
-cd src/backend && .venv/bin/python -m pytest                  # 336 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4343 passed, 1 skipped (test_filelock.py:133), 218 failed or errored — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv
+cd src/backend && .venv/bin/python -m pytest                  # 348 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 667 passed (about 13 min)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 667 passed (about 14 min)
 cd src/frontend && npx vitest run                             # 342 passed (21 files)
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded, incl. heatmap-perf.spec.ts; uses dist/: build first; ports 8000, 8001, 4173, 4174 free)
+cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+)
 ```
 
-Counts measured on 2026-10-20 at plan 10-39, the exit of the Phase 10 gap round (they are a snapshot; re-measure rather than copy them). Run the `src/ai` suite
+Counts measured on 2026-10-20 on the reference host after merging Phase 10 (`planning/v1-clinicgraphrag`) with Phases 11-13
+(`planning/phase13-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. Run the `src/ai` suite
 alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
 `tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
 parallel load; if one fails, re-run it alone before treating it as a regression.
+
+- Generation suites: `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_generation_pipeline.py tests/test_generation_injection.py tests/test_generation_versions.py` (41 passed at the 13-08 close: pipeline, T-INJ-01..14, pins). Live Ollama tests carry the `ollama` marker and deselect by default (`addopts -m 'not ollama'`); run them only with a pinned model present: `../backend/.venv/bin/python -m pytest -m ollama tests/test_generation_live_ollama.py` (13-09, human-gated). No test contacts a real Ollama unless run with `-m ollama`.
+- Generation tests point `assistant_dir` at tmp copies; a session guard fails if the real `data/assistant/*.sqlite3` change during the run (R-40).
 
 - Real-SVS tests run when `data/raw/*.svs` exists; Phase 3 real tests also need
   the encoder weights and a saved Phase 2 manifest (created by

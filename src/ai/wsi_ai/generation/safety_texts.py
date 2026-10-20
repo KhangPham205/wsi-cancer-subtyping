@@ -212,3 +212,316 @@ def load_safety_texts(version: str = "v0") -> SafetyTexts:
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise SafetyTextsError(f"safety texts {version!r} could not be parsed: {exc}") from exc
     return SafetyTexts(data, raw, expect_v0_keys=(version == "v0"))
+
+
+#: The D-42 v1 file header (``texts/1.0``; one file per language).
+TEXTS_SCHEMA = "texts/1.0"
+
+#: The v1 set name and version (Phase 15's ``report_ui`` joins as a second set).
+TEXT_SET_NAME = "safety_texts"
+TEXT_SET_VERSION = "safety_texts.v1"
+
+
+def _flatten_texts(node: Any, prefix: str, out: dict[str, str]) -> None:
+    """Flatten nested ``texts`` into dotted keys; leaves must be NFC strings."""
+    if isinstance(node, dict):
+        if not node:
+            raise SafetyTextsError(f"texts.{prefix or '<root>'} must be a non-empty mapping")
+        for key, value in node.items():
+            if not isinstance(key, str) or not key or "." in key:
+                raise SafetyTextsError(f"texts key {key!r} must be a non-empty dotted segment")
+            _flatten_texts(value, f"{prefix}.{key}" if prefix else key, out)
+        return
+    if not isinstance(node, str) or not node.strip():
+        raise SafetyTextsError(f"texts.{prefix} must be a non-empty string")
+    if not _is_nfc(node):
+        raise SafetyTextsError(f"texts.{prefix} is not NFC-normalised")
+    out[prefix] = node
+
+
+class TextSet:
+    """A validated, immutable view of one versioned text set (all languages).
+
+    Files are ``texts/<name>.<short-version>.<lang>.yaml`` in the D-42
+    ``texts/1.0`` shape (nested texts addressed by dotted keys).  ``sha256``
+    covers both language files.  Only ``safety_texts`` enters the identity;
+    Phase 15 adds ``report_ui`` as a second set.
+    """
+
+    def __init__(self, name: str, version: str, per_lang: dict[str, tuple[dict[str, Any], bytes]]) -> None:
+        if set(per_lang) != set(LANGUAGES):
+            raise SafetyTextsError(f"text set {name!r} must hold exactly {list(LANGUAGES)}")
+        self._name = name
+        self._version = version
+        self._texts: dict[str, dict[str, str]] = {}
+        self._negations: dict[str, tuple[str, ...]] = {}
+        self._data_terms: dict[str, tuple[str, ...]] = {}
+        self._review: dict[str, str] = {}
+        raws: list[bytes] = []
+        for lang in LANGUAGES:
+            data, raw = per_lang[lang]
+            raws.append(raw)
+            self._check_file(name, version, lang, data)
+            flat: dict[str, str] = {}
+            _flatten_texts(data["texts"], "", flat)
+            self._texts[lang] = flat
+            self._negations[lang] = _string_list(data.get("allowed_negations", []), f"{name}.{lang}.allowed_negations")
+            self._data_terms[lang] = _string_list(data.get("allowed_data_terms", []), f"{name}.{lang}.allowed_data_terms")
+            for pattern in self._data_terms[lang]:
+                try:
+                    re.compile(pattern)
+                except re.error as exc:
+                    raise SafetyTextsError(f"{name}.{lang}.allowed_data_terms holds an invalid regex: {exc}") from exc
+            status = data.get("review_status")
+            if status not in ("unverified", "reviewed"):
+                raise SafetyTextsError(f"{name}.{lang}.review_status must be 'unverified' or 'reviewed'")
+            self._review[lang] = str(status)
+        en_keys = set(self._texts["en"])
+        vi_keys = set(self._texts["vi"])
+        if en_keys != vi_keys:
+            missing = sorted(en_keys - vi_keys)
+            extra = sorted(vi_keys - en_keys)
+            raise SafetyTextsError(f"{name!r} en/vi key parity failed; missing={missing} extra={extra}")
+        self._sha256 = hashlib.sha256(b"".join(raws)).hexdigest()
+
+    @staticmethod
+    def _check_file(name: str, version: str, lang: str, data: Any) -> None:
+        if not isinstance(data, dict):
+            raise SafetyTextsError(f"{name}.{lang} must hold a mapping at the top level")
+        if data.get("schema") != TEXTS_SCHEMA:
+            raise SafetyTextsError(f"{name}.{lang}.schema must be {TEXTS_SCHEMA!r}")
+        if data.get("set") != name:
+            raise SafetyTextsError(f"{name}.{lang}.set must be {name!r}")
+        if data.get("version") != version:
+            raise SafetyTextsError(f"{name}.{lang}.version must be {version!r}")
+        if data.get("language") != lang:
+            raise SafetyTextsError(f"{name}.{lang}.language must be {lang!r}")
+        if not isinstance(data.get("texts"), dict) or not data["texts"]:
+            raise SafetyTextsError(f"{name}.{lang}.texts must be a non-empty mapping")
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def version(self) -> str:
+        return self._version
+
+    @property
+    def sha256(self) -> str:
+        """sha256 over both language file bytes (identity input, D-51)."""
+        return self._sha256
+
+    @property
+    def languages(self) -> tuple[str, ...]:
+        return LANGUAGES
+
+    def keys(self) -> tuple[str, ...]:
+        return tuple(sorted(self._texts["en"]))
+
+    def get(self, key: str, lang: str, **variables: Any) -> str:
+        """Return the text, interpolating ``{name}`` variables; strict about every input."""
+        self._check_lang(lang)
+        try:
+            template = self._texts[lang][key]
+        except KeyError:
+            raise SafetyTextsError(f"unknown text key {key!r}") from None
+        try:
+            return template.format_map(_StrictVars(key, variables))
+        except SafetyTextsError:
+            raise
+        except (IndexError, ValueError, AttributeError, KeyError) as exc:
+            raise SafetyTextsError(f"text {key!r} could not be formatted: {exc}") from exc
+
+    def as_dict(self, lang: str) -> dict[str, str]:
+        """``{dotted key: template}`` for one language, placeholders uninterpolated."""
+        self._check_lang(lang)
+        return dict(self._texts[lang])
+
+    def review_status(self, lang: str) -> str:
+        """EN is the source language (``SOURCE``); VI carries the file status."""
+        self._check_lang(lang)
+        return "SOURCE" if lang == "en" else self._review[lang]
+
+    def unverified_keys(self, lang: str) -> list[str]:
+        """Sorted keys whose ``lang`` text is not reviewed; only VI can be unverified."""
+        self._check_lang(lang)
+        if lang == "vi" and self.review_status("vi") != "REVIEWED":
+            return list(self.keys())
+        return []
+
+    def allowed_negations(self, lang: str) -> tuple[str, ...]:
+        """Negation fragments removed before the D-37 forbidden-term check."""
+        return self._negations[self._check_lang(lang)]
+
+    def allowed_data_terms(self, lang: str) -> tuple[str, ...]:
+        """Regexes for data the phase does not author (card fields, disclaimer), D-37."""
+        return self._data_terms[self._check_lang(lang)]
+
+    @property
+    def task_ids(self) -> tuple[str, ...]:
+        """Task ids with a ``tasks.<id>.scope`` entry, sorted (D-08 task check)."""
+        ids = {key.split(".")[1] for key in self.keys() if key.startswith("tasks.") and key.count(".") >= 2}
+        return tuple(sorted(ids))
+
+    @staticmethod
+    def _check_lang(lang: str) -> str:
+        if lang not in LANGUAGES:
+            raise SafetyTextsError(f"lang must be one of {list(LANGUAGES)}, got {lang!r}")
+        return lang
+
+
+def load_text_set(name: str = TEXT_SET_NAME, version: str = "v1") -> TextSet:
+    """Load both language files of one versioned text set and validate them."""
+    if name != TEXT_SET_NAME:
+        raise SafetyTextsError(f"unknown text set {name!r}")
+    if not isinstance(version, str) or not _VERSION_RE.match(version):
+        raise SafetyTextsError(f"version must look like 'v1', got {version!r}")
+    per_lang: dict[str, tuple[dict[str, Any], bytes]] = {}
+    for lang in LANGUAGES:
+        resource = resources.files("wsi_ai.generation") / "texts" / f"{name}.{version}.{lang}.yaml"
+        try:
+            raw = resource.read_bytes()
+        except (FileNotFoundError, OSError) as exc:
+            raise SafetyTextsError(f"texts {name!r} {version!r} are not packaged") from exc
+        try:
+            data = yaml.safe_load(raw.decode("utf-8"))
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise SafetyTextsError(f"texts {name!r} {version!r} could not be parsed: {exc}") from exc
+        per_lang[lang] = (data, raw)
+    return TextSet(name, f"{name}.{version}", per_lang)
+
+
+def load_texts(lang: str, sets: tuple[str, ...] = (TEXT_SET_NAME,)) -> dict[str, str]:
+    """Flat ``{dotted key: template}`` for Phase 14's route (later sets win)."""
+    if lang not in LANGUAGES:
+        raise SafetyTextsError(f"lang must be one of {list(LANGUAGES)}, got {lang!r}")
+    merged: dict[str, str] = {}
+    for name in sets:
+        merged.update(load_text_set(name).as_dict(lang))
+    return merged
+
+
+def load_v0_read_through() -> SafetyTexts:
+    """Thin v0 read-through over the v1 set (D-42).
+
+    v0 call sites (the Phase 10 route) keep working while reading
+    ``safety_texts.v1``: the returned :class:`SafetyTexts` holds exactly
+    the 12 v0 dotted keys with the v1 wording, the v1 per-language
+    negation/data-term lists, and the v1 VI review status.  Its sha is the
+    v1 both-file sha (truncated to 16 hex, like :class:`SafetyTexts`),
+    so it never collides with the v0 file's sha.  No FastAPI or backend
+    file changes here; Phase 14 D-32 re-sources the route.
+    """
+    text_set = load_text_set()
+    per_lang_raw: dict[str, bytes] = {}
+    per_lang_data: dict[str, dict[str, Any]] = {}
+    for lang in LANGUAGES:
+        resource = (
+            resources.files("wsi_ai.generation")
+            / "texts"
+            / f"{TEXT_SET_NAME}.v1.{lang}.yaml"
+        )
+        try:
+            raw = resource.read_bytes()
+        except (FileNotFoundError, OSError) as exc:
+            raise SafetyTextsError("texts 'safety_texts' 'v1' are not packaged") from exc
+        try:
+            data = yaml.safe_load(raw.decode("utf-8"))
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise SafetyTextsError(f"texts 'safety_texts' 'v1' could not be parsed: {exc}") from exc
+        per_lang_raw[lang] = raw
+        if not isinstance(data, dict):
+            raise SafetyTextsError(f"safety_texts.{lang} must hold a mapping at the top level")
+        per_lang_data[lang] = data
+    flat = {lang: text_set.as_dict(lang) for lang in LANGUAGES}
+    missing = [key for key in REQUIRED_V0_KEYS if key not in flat["en"]]
+    if missing:
+        raise SafetyTextsError(f"v1 set is missing v0 keys: {missing}")
+    v0_data: dict[str, Any] = {
+        "schema_version": SAFETY_TEXTS_SCHEMA,
+        "texts_version": text_set.version,
+        "review": {
+            "vi": per_lang_data["vi"].get("review_status"),
+            "reviewer": None,
+            "reviewed_at": per_lang_data["vi"].get("review_record"),
+        },
+        "texts": {
+            key: {"en": flat["en"][key], "vi": flat["vi"][key]} for key in REQUIRED_V0_KEYS
+        },
+        "allowed_negations": {
+            lang: list(text_set.allowed_negations(lang)) for lang in LANGUAGES
+        },
+        "allowed_data_terms": {
+            lang: list(text_set.allowed_data_terms(lang)) for lang in LANGUAGES
+        },
+    }
+    return SafetyTexts(
+        v0_data,
+        per_lang_raw["en"] + per_lang_raw["vi"],
+        expect_v0_keys=True,
+    )
+
+
+#: The suggested-questions file schema plus set/version (D-29).
+SUGGESTED_QUESTIONS_SCHEMA = "suggested-questions/1.0"
+SUGGESTED_QUESTIONS_SET = "suggested_questions"
+SUGGESTED_QUESTIONS_VERSION = "suggested_questions.v1"
+
+#: Suggested-question keys in order (REPORT-UI 5.3; paper examples first).
+SUGGESTED_QUESTION_KEYS: tuple[str, ...] = (
+    "next_steps",
+    "tests",
+    "subtype_meaning",
+    "heatmap_meaning",
+    "reliability",
+    "specialist",
+)
+
+
+def load_suggested_questions(lang: str) -> list[dict[str, object]]:
+    """Ordered ``[{key, text, unverified}]`` for Phase 14's route (D-29).
+
+    Reads ``texts/suggested_questions.v1.yaml`` (schema
+    ``suggested-questions/1.0``). Every VI string stays UNVERIFIED (Q-F).
+    """
+    if lang not in LANGUAGES:
+        raise SafetyTextsError(f"lang must be one of {list(LANGUAGES)}, got {lang!r}")
+    resource = (
+        resources.files("wsi_ai.generation") / "texts" / "suggested_questions.v1.yaml"
+    )
+    try:
+        raw = resource.read_bytes()
+    except (FileNotFoundError, OSError) as exc:
+        raise SafetyTextsError("suggested questions are not packaged") from exc
+    try:
+        data = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise SafetyTextsError(f"suggested questions could not be parsed: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SafetyTextsError("suggested questions must hold a mapping at the top level")
+    if data.get("schema") != SUGGESTED_QUESTIONS_SCHEMA:
+        raise SafetyTextsError(f"suggested questions schema must be {SUGGESTED_QUESTIONS_SCHEMA!r}")
+    if data.get("version") != SUGGESTED_QUESTIONS_VERSION:
+        raise SafetyTextsError(f"suggested questions version must be {SUGGESTED_QUESTIONS_VERSION!r}")
+    questions = data.get("questions")
+    if not isinstance(questions, list) or not questions:
+        raise SafetyTextsError("suggested questions.questions must be a non-empty list")
+    out: list[dict[str, object]] = []
+    for index, entry in enumerate(questions):
+        where = f"suggested questions.questions[{index}]"
+        if not isinstance(entry, dict):
+            raise SafetyTextsError(f"{where} must be a mapping")
+        key = entry.get("key")
+        text = entry.get(lang)
+        if not isinstance(key, str) or not key:
+            raise SafetyTextsError(f"{where}.key must be a non-empty string")
+        if not isinstance(text, str) or not text.strip():
+            raise SafetyTextsError(f"{where}.{lang} must be a non-empty string")
+        if not _is_nfc(text):
+            raise SafetyTextsError(f"{where}.{lang} is not NFC-normalised")
+        out.append({"key": key, "text": text, "unverified": lang == "vi"})
+    keys = [entry["key"] for entry in out]
+    if tuple(keys) != SUGGESTED_QUESTION_KEYS:
+        raise SafetyTextsError(f"suggested question keys must be {list(SUGGESTED_QUESTION_KEYS)}, got {keys}")
+    return out

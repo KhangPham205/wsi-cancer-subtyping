@@ -1,0 +1,300 @@
+# Fixture KG for the packaged synthetic corpus `synthetic_kb` (11-20).
+#
+# Project-authored test data only: every quote is a verbatim kept-block
+# sentence from the synthetic raw specs (never medical guidance), edges are
+# reviewed by fictional humans, and `curated_by` says `claude-assisted`.
+# Covers every relation, a 3-step `next_step` chain, one retired edge and one
+# proposed edge; EN hyphen (`TTF-1`) and VI old-style tone (`hoá`) alias
+# variants exercise the alias-key table without colliding.
+kg_schema_version: "1.0"
+kg_id: synthetic_kb
+kg_label: "Synthetic fixture graph for the packaged synthetic corpus; every edge reviewed by a fictional human."
+ncit_version: "26.08e"
+vi_review:
+  status: STUDENT_REVIEWED
+  reviewer: "Minh Tran"
+  reviewed_at: "2026-10-01"
+nodes:
+  - id: subtype:synthetic_adeno
+    type: Subtype
+    name:
+      en: "Synthetic adenocarcinoma pattern"
+      vi: "Mẫu ung thư tuyến giả lập"
+    aliases:
+      en: ["synthetic adeno pattern"]
+      vi: ["mẫu hoá tuyến"]
+    task_labels:
+      tcga_nsclc_luad_lusc: LUAD
+      synthetic_task: synthetic_a
+  - id: subtype:synthetic_nsclc
+    type: Subtype
+    name:
+      en: "Synthetic NSCLC parent"
+      vi: "Nhóm ung thư phổi giả lập"
+    aliases:
+      en: ["NSCLC synthetic group"]
+      vi: []
+  - id: subtype:synthetic_squamous
+    type: Subtype
+    name:
+      en: "Synthetic squamous pattern"
+      vi: "Mẫu ung thư vảy giả lập"
+    aliases:
+      en: ["synthetic sq pattern"]
+      vi: ["mẫu vảy nến giả lập"]
+    task_labels:
+      tcga_nsclc_luad_lusc: LUSC
+      synthetic_task: synthetic_b
+  - id: feature:synthetic_glandular
+    type: HistologicFeature
+    name:
+      en: "Synthetic glandular growth"
+      vi: "Tăng sinh tuyến giả lập"
+    aliases:
+      en: []
+      vi: []
+  - id: feature:synthetic_keratin
+    type: HistologicFeature
+    name:
+      en: "Synthetic keratinisation"
+      vi: "Sừng hoá giả lập"
+    aliases:
+      en: []
+      vi: []
+  - id: marker:synthetic_ttf1
+    type: IHCMarker
+    name:
+      en: "Synthetic TTF1 stain"
+      vi: "Dấu ấn TTF1 giả lập"
+    aliases:
+      en: ["TTF-1", "TTF1 stain"]
+      vi: ["nhuộm hoá mô"]
+  - id: procedure:synthetic_biopsy
+    type: DiagnosticProcedure
+    name:
+      en: "Synthetic biopsy procedure"
+      vi: "Thủ thuật sinh thiết giả lập"
+    aliases:
+      en: ["22G needle biopsy"]
+      vi: []
+  - id: role:synthetic_pathologist
+    type: SpecialistRole
+    name:
+      en: "Synthetic pathologist"
+      vi: "Bác sĩ giải phẫu bệnh giả lập"
+    aliases:
+      en: []
+      vi: []
+  - id: step:synthetic_referral_a
+    type: CarePathwayStep
+    name:
+      en: "Synthetic referral step A"
+      vi: "Bước giới thiệu A giả lập"
+    aliases:
+      en: []
+      vi: []
+  - id: step:synthetic_referral_b
+    type: CarePathwayStep
+    name:
+      en: "Synthetic referral step B"
+      vi: "Bước giới thiệu B giả lập"
+    aliases:
+      en: []
+      vi: []
+  - id: step:synthetic_referral_c
+    type: CarePathwayStep
+    name:
+      en: "Synthetic referral step C"
+      vi: "Bước giới thiệu C giả lập"
+    aliases:
+      en: []
+      vi: []
+  - id: test:synthetic_egfr
+    type: MolecularTest
+    name:
+      en: "Synthetic EGFR test"
+      vi: "Xét nghiệm EGFR giả lập"
+    aliases:
+      en: ["EGFR gene test"]
+      vi: []
+edges:
+  - id: e:synthetic_adeno.is_a.synthetic_nsclc
+    source: subtype:synthetic_adeno
+    relation: is_a
+    target: subtype:synthetic_nsclc
+    evidence:
+      - source_id: synthetic_glossary_c
+        section: "synthetic adenocarcinoma pattern"
+        quote: |-
+          synthetic adenocarcinoma pattern: SYNTHETIC TEST TEXT — not medical guidance. A synthetic gland-forming lung tumour pattern used only to exercise the glossary normaliser.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_adeno.has_feature.synthetic_glandular
+    source: subtype:synthetic_adeno
+    relation: has_feature
+    target: feature:synthetic_glandular
+    evidence:
+      - source_id: synthetic_html_guideline_a
+        section: "Overview"
+        quote: |-
+          Nodules are common incidental findings on chest imaging . Follow-up depends on size and risk , and on growth across scans . See the example guideline text for background.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_adeno.marker_positive.synthetic_ttf1
+    source: subtype:synthetic_adeno
+    relation: marker_positive
+    target: marker:synthetic_ttf1
+    evidence:
+      - source_id: synthetic_glossary_c
+        section: "synthetic TTF-1 stain"
+        quote: |-
+          synthetic TTF-1 stain: SYNTHETIC TEST TEXT — not medical guidance. A synthetic brown nuclear stain used only to exercise the glossary normaliser.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_adeno.confirmed_by.synthetic_biopsy
+    source: subtype:synthetic_adeno
+    relation: confirmed_by
+    target: procedure:synthetic_biopsy
+    evidence:
+      - source_id: synthetic_html_guideline_a
+        section: "Cough details"
+        quote: |-
+          A persistent cough lasting weeks is recorded here.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_adeno.typically_tested_for.synthetic_egfr
+    source: subtype:synthetic_adeno
+    relation: typically_tested_for
+    target: test:synthetic_egfr
+    evidence:
+      - source_id: synthetic_glossary_c
+        section: "synthetic EGFR test"
+        quote: |-
+          synthetic EGFR test: SYNTHETIC TEST TEXT — not medical guidance. A synthetic gene-change test used only to exercise the glossary normaliser.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_adeno.referred_to.synthetic_pathologist
+    source: subtype:synthetic_adeno
+    relation: referred_to
+    target: role:synthetic_pathologist
+    evidence:
+      - source_id: synthetic_docx_vi_e
+        section: "Chẩn đoán"
+        quote: |-
+          Phương pháp hoá miễn dịch tế bào.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_biopsy.referred_to.synthetic_pathologist
+    source: procedure:synthetic_biopsy
+    relation: referred_to
+    target: role:synthetic_pathologist
+    evidence:
+      - source_id: synthetic_pdf_note_d
+        section: "Findings"
+        quote: |-
+          The treatment approach stays the same across visits.
+    curated_by: "claude-assisted"
+    reviewed_by: "Sara Haddad"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_referral_a.next_step.synthetic_referral_b
+    source: step:synthetic_referral_a
+    relation: next_step
+    target: step:synthetic_referral_b
+    evidence:
+      - source_id: synthetic_md_f
+        section: "Overview"
+        quote: |-
+          Synthetic nodules are followed with repeat imaging at synthetic intervals.
+    curated_by: "claude-assisted"
+    reviewed_by: "Sara Haddad"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_referral_b.next_step.synthetic_referral_c
+    source: step:synthetic_referral_b
+    relation: next_step
+    target: step:synthetic_referral_c
+    evidence:
+      - source_id: synthetic_pdf_note_d
+        section: "Assessment"
+        quote: |-
+          The visit ends with a short summary.
+    curated_by: "claude-assisted"
+    reviewed_by: "Sara Haddad"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_squamous.is_a.synthetic_nsclc
+    source: subtype:synthetic_squamous
+    relation: is_a
+    target: subtype:synthetic_nsclc
+    evidence:
+      - source_id: synthetic_glossary_c
+        section: "synthetic squamous pattern"
+        quote: |-
+          synthetic squamous pattern: SYNTHETIC TEST TEXT — not medical guidance. A synthetic keratinising lung tumour pattern used only to exercise the glossary normaliser.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_squamous.has_feature.synthetic_keratin
+    source: subtype:synthetic_squamous
+    relation: has_feature
+    target: feature:synthetic_keratin
+    evidence:
+      - source_id: synthetic_jats_review_b
+        section: "2. Adenocarcinoma vs. squamous"
+        quote: |-
+          Feature: Band A; Finding: finding A; Feature: Band B; Finding: finding B
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_squamous.marker_negative.synthetic_ttf1
+    source: subtype:synthetic_squamous
+    relation: marker_negative
+    target: marker:synthetic_ttf1
+    evidence:
+      - source_id: synthetic_html_guideline_a
+        section: "Diagnosis"
+        quote: |-
+          Biopsy uses a 22G needle. A PD-L1 result of ≥50% guides testing, and a 5 mSv scan dose is typical. Stains p40, TTF-1 and CK5/6 are recorded as near-miss negatives.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:synthetic_squamous.marker_positive.synthetic_ttf1
+    source: subtype:synthetic_squamous
+    relation: marker_positive
+    target: marker:synthetic_ttf1
+    evidence:
+      - source_id: synthetic_html_guideline_a
+        section: "Symptoms"
+        quote: |-
+          Most nodules cause no symptoms.
+    curated_by: "claude-assisted"
+    reviewed_by: "Minh Tran"
+    reviewed_at: "2026-10-01"
+    status: retired
+  - id: e:synthetic_squamous.typically_tested_for.synthetic_egfr
+    source: subtype:synthetic_squamous
+    relation: typically_tested_for
+    target: test:synthetic_egfr
+    evidence:
+      - source_id: synthetic_jats_review_b
+        section: "1. Background"
+        quote: |-
+          SYNTHETIC TEST TEXT — not medical guidance. Nodule follow-up is described here .
+    curated_by: "claude-assisted"
+    status: proposed

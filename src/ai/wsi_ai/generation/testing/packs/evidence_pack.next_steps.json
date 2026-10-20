@@ -1,0 +1,177 @@
+{
+  "budget": {
+    "max_items": 6,
+    "max_tokens_est": 1800,
+    "per_source_cap": 3,
+    "used_items": 2,
+    "used_tokens_est": 59
+  },
+  "dropped": [],
+  "index": {
+    "corpus_version": "2026.01.0",
+    "embedding_model_id": "fake:fake-hash-v1@sha256:d8393c6695c70334b5db88b48b8b09b50d99037e853137df39b15ff66b025ce8",
+    "kg_schema_version": "1.0",
+    "payload_schema_version": "chunk-payload/1.0",
+    "vectors_id": "vec_0000000000000000"
+  },
+  "index_id": "idx_1111111111111111",
+  "input": {
+    "task_id": "tcga_nsclc_luad_lusc",
+    "predicted_label": "LUAD",
+    "label_node_id": "subtype:luad",
+    "intent": "next_steps",
+    "question": null,
+    "question_sha256": null,
+    "confidence": null,
+    "output_language": "en"
+  },
+  "items": [
+    {
+      "chunk_id": "chk_000000000000006e",
+      "facet_id": "pathway",
+      "flags": {
+        "synthetic": true
+      },
+      "fused_rank": 1,
+      "fused_score": 1.0,
+      "key": "E1",
+      "metadata": {
+        "applicable_labels": [
+          "LUAD"
+        ],
+        "char_end": 120,
+        "char_start": 0,
+        "citation": {
+          "text": "Synthetic Fixture > Overview (v1).",
+          "locator": "Overview"
+        },
+        "doc_id": "doc_000000000000006e",
+        "evidence_type": "guideline_recommendation",
+        "guideline_context": "Synthetic test guideline",
+        "jurisdiction": null,
+        "language": "en",
+        "licence": {
+          "id": "LicenseRef-synthetic-test-fixture",
+          "display_allowed": true,
+          "attribution": "Synthetic Fixture Publisher"
+        },
+        "publication_year": 2024,
+        "publisher": "Synthetic Fixture Publisher",
+        "retrieved_at": "2026-01-01T00:00:00Z",
+        "section": "Overview",
+        "section_path": [
+          "Overview"
+        ],
+        "source_id": "synthetic_fixture_pathway",
+        "source_sha256": "41669b37ee15d07d6348664cb2e8604c62ead9b7a684425b39101572bbb5edf2",
+        "source_version": "v1",
+        "text_sha256": "65a46decf69925790c4197e3dad6710221b83a7780a9815623b57552c10255b8",
+        "title": "Synthetic Fixture Pathway",
+        "token_count_est": 30,
+        "topic": "overview",
+        "url": null
+      },
+      "selected_by": "facet_first",
+      "signals": {
+        "vector": [
+          {
+            "facet_id": "pathway",
+            "rank": 1,
+            "cosine": 1.0
+          }
+        ],
+        "kg": []
+      },
+      "text": "SYNTHETIC TEST TEXT — not medical guidance. The care team may discuss confirmation by a pathologist and staging work-up."
+    },
+    {
+      "chunk_id": "chk_000000000000006f",
+      "facet_id": "pathway",
+      "flags": {
+        "synthetic": true
+      },
+      "fused_rank": 2,
+      "fused_score": 0.5,
+      "key": "E2",
+      "metadata": {
+        "applicable_labels": [
+          "LUAD"
+        ],
+        "char_end": 116,
+        "char_start": 0,
+        "citation": {
+          "text": "Synthetic Fixture > Overview (v1).",
+          "locator": "Overview"
+        },
+        "doc_id": "doc_000000000000006f",
+        "evidence_type": "guideline_recommendation",
+        "guideline_context": "Synthetic test guideline",
+        "jurisdiction": null,
+        "language": "en",
+        "licence": {
+          "id": "LicenseRef-synthetic-test-fixture",
+          "display_allowed": true,
+          "attribution": "Synthetic Fixture Publisher"
+        },
+        "publication_year": 2024,
+        "publisher": "Synthetic Fixture Publisher",
+        "retrieved_at": "2026-01-01T00:00:00Z",
+        "section": "Overview",
+        "section_path": [
+          "Overview"
+        ],
+        "source_id": "synthetic_fixture_guideline",
+        "source_sha256": "1cb57673f87c2402f94aadcafe6d29ff756ef5f8d7bae3c5499ed6f82234368d",
+        "source_version": "v1",
+        "text_sha256": "ad3a64d748c3a0f061026e9bb5205c89278d7bf1691b8bfbb71d399e67ebfd85",
+        "title": "Synthetic Fixture Guideline",
+        "token_count_est": 29,
+        "topic": "overview",
+        "url": null
+      },
+      "selected_by": "facet_first",
+      "signals": {
+        "vector": [
+          {
+            "facet_id": "pathway",
+            "rank": 1,
+            "cosine": 1.0
+          }
+        ],
+        "kg": []
+      },
+      "text": "SYNTHETIC TEST TEXT — not medical guidance. A pulmonologist may review breathing symptoms and order further imaging."
+    }
+  ],
+  "kg": {
+    "seeds": [],
+    "linked_entities": [],
+    "nodes": {},
+    "facts": []
+  },
+  "kg_version": "kg_2222222222222222",
+  "plan_sha256": "aefc45048db418638b2444ae2f495067bd14d4a52b74e16bf8a2b2d2b305da7a",
+  "qf_version": "qf-1.0.0",
+  "queries": [],
+  "retriever": {
+    "config_sha256": "a2f5843d76ea00adc4e8473e700fea3eae5a93c9784110d3e65f5a7b24972102",
+    "retrieval_signature": "qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea",
+    "templates_sha256": "a00fd288e6b1db932f4e15224fbe859659120a87ceac57227f08b1070727664f"
+  },
+  "retriever_version": "graphrag-rrf-1.0.0",
+  "schema_version": "evidence-pack/1.0",
+  "status": "ok",
+  "status_reason": "complete",
+  "synthetic": true,
+  "timings_ms": {
+    "embed": 0.0,
+    "fuse": 0.0,
+    "hydrate": 0.0,
+    "kg": 0.0,
+    "provenance": 0.0,
+    "search": 0.0,
+    "select": 0.0,
+    "total": 0.0
+  },
+  "content_sha256": "3adf0f53d3c1e3c8985fcbf4c08a897b43511dbc4b263c74637299b25cac26f9"
+}

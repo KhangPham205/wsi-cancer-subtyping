@@ -278,7 +278,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   excluded entries and one review record per active source. A torch-free pydantic validator checks
   the domain denylist, licence enum and permissions, review records, forbidden prefixes and the
   "no > 300-character text in `knowledge/`" rule, and runs in CI (R-12).
-- [ ] **KB-02** (I,S,R): The CLI `python -m wsi_ai.knowledge.sources {validate,fetch,pin,check,diff}`
+- [x] **KB-02** (I,S,R): The CLI `python -m wsi_ai.knowledge.sources {validate,fetch,pin,check,diff}`
   supports http, PMC E-utilities efetch (JATS), the NCI glossary API with backoff, and manual pin
   with `--acquired-by`. It stores immutable raw copies with sha256 under
   `data/knowledge/raw/<source_id>/<source_version>/`. It never runs at app start or at request time.
@@ -286,7 +286,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   enforce the section include and exclude lists, `unknown_heading_policy: fail`, and the removal of
   figures, references and navigation. They apply the three-layer dosage drop (section, block regex
   EN/VI, index assertion) and write `exclusions.json` with counts.
-- [ ] **KB-04** (I,S): The sectioned chunker (target 320, max 420, min 120 estimated tokens; overlap
+- [x] **KB-04** (I,S): The sectioned chunker (target 320, max 420, min 120 estimated tokens; overlap
   only inside a section; tables as separate chunks; dictionary one-term exemption) produces stable
   `chk_` IDs and the `chunk-payload/1.0` schema: paper fields (source_id, publication_year,
   section, guideline_context, doc_id/citation), licence/attribution, topic, evidence_type and
@@ -301,7 +301,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Knowledge graph (KG) — Phase 11
 
-- [ ] **KG-01** (I,S): The KG schema (`kg-schema/1.0`) is enforced with pydantic: entity and
+- [x] **KG-01** (I,S): The KG schema (`kg-schema/1.0`) is enforced with pydantic: entity and
   relation enums, a domain/range table, unique IDs, no orphans, a `next_step` DAG and per-language
   alias uniqueness. The compile step resolves every edge's verbatim quote to chunk IDs; an
   unresolved or ambiguous quote fails the build (R-14).
@@ -311,11 +311,11 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Retrieval (RET) — Phase 12
 
-- [ ] **RET-01** (I,S): Deterministic query formulation `qf-1.0.0`. Templates are keyed by label ×
+- [x] **RET-01** (I,S): Deterministic query formulation `qf-1.0.0`. Templates are keyed by label ×
   intent {summary, next_steps, follow_up}, and facets are filled from KG neighbours in a stable
   order. Confidence is used only as a calibrated "differential" facet. A forbidden-term test covers
   EN and VI (no severity, stage or prognosis words derived from confidence).
-- [ ] **RET-02** (I,S): Follow-up handling applies NFC and Vietnamese tone-mark normalisation,
+- [x] **RET-02** (I,S): Follow-up handling applies NFC and Vietnamese tone-mark normalisation,
   EN/VI alias linking into an EN anchor query, and a multilingual embedding of the raw question.
   There is no LLM translation, and an `insufficient_evidence` status is returned when nothing
   matches.
@@ -344,20 +344,20 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - `OllamaProvider` (raw httpx, streaming NDJSON, digest pin check against `/api/tags`, first-chunk
     / idle / total timeouts, cancellation, identical runner options on every call);
   - `FakeProvider` with scripted scenarios in EN and VI.
-- [ ] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
+- [x] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
   `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
   identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused
   for synthetic or unavailable models, except in watermarked test mode.
-- [ ] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
+- [x] **GEN-03** (I,S): Versioned prompts (`system`, `report`, `followup`, `followup_treatment`,
   `repair`; IDs and sha256 logged) and a per-request JSON schema whose cite enum is built from the
   actual evidence IDs. VI output from EN evidence uses the reviewed glossary `gloss_v1`.
-- [ ] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →
+- [x] **GEN-04** (I,S): The generation pipeline runs retrieval → grounded input → provider →
   engine → repair (≤ 2 for reports, ≤ 1 for follow-ups) → fallback → render. A cached result is
   reused only when every identity component matches (R-17).
 
 ### Safety governance (SAFE) — Phase 13
 
-- [ ] **SAFE-01** (I,S): A deterministic pre-LLM router works on EN, VI and diacritic-stripped VI.
+- [x] **SAFE-01** (I,S): A deterministic pre-LLM router works on EN, VI and diacritic-stripped VI.
   Categories and their handling:
   - `self_harm`, `dosage_prescription`, `prognosis_stage` and `out_of_scope` / `prompt_attack` get
     template answers without an LLM call;
@@ -365,23 +365,23 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - `treatment` uses the treatment framing.
 
   When categories conflict, the stricter one wins. `router_version` is logged.
-- [ ] **SAFE-02** (I,S): The question sanitiser applies NFC; strips control, zero-width and bidi
+- [x] **SAFE-02** (I,S): The question sanitiser applies NFC; strips control, zero-width and bidi
   characters; removes ChatML special-token literals; maps angle brackets; caps questions at 500
   characters; scrubs PII (email, phone, CCCD, TCGA barcodes); and sets injection flags. Untrusted
   content is delimited as JSON inside a single `<grounded_input>` block.
-- [ ] **SAFE-03** (I,S): The post-generation rule engine `rules_v1` runs EN and VI together on
+- [x] **SAFE-03** (I,S): The post-generation rule engine `rules_v1` runs EN and VI together on
   normalised text (NFC, casefold, tone canonicalisation, diacritic-stripped copy). It covers
   STRUCT, LANG, CITE-01..04, LINK, DOSE, DRUG, RX, TX (negation-aware), DX, STAGE, CONF, PII, LEAK
   and REF/DISC/URG. Each rule has ≥ 10 positive and ≥ 10 negative examples per language, and a
   200-sentence false-positive corpus is measured.
-- [ ] **SAFE-04** (I,S): The renderer adds code-owned fixed blocks (result statement, urgent
+- [x] **SAFE-04** (I,S): The renderer adds code-owned fixed blocks (result statement, urgent
   symptoms, treatment safety, disclaimer, limitations, sources) in EN and VI, taken from versioned
   texts. It emits the structured answer contract (blocks, segments, cites, outcome, evidence from
   registry metadata, safety actions, grounding, provenance) (R-16).
-- [ ] **SAFE-05** (I,S): An append-only audit DB (`generation_requests`, `generation_attempts`,
+- [x] **SAFE-05** (I,S): An append-only audit DB (`generation_requests`, `generation_attempts`,
   `filter_verdicts`, with triggers) records every generation's full provenance, attempts and
   verdicts. The raw output is stored locally only and never served.
-- [ ] **SAFE-06** (I,S): The 14 named injection tests (T-INJ-01..14) and the rule suites pass. A
+- [x] **SAFE-06** (I,S): The 14 named injection tests (T-INJ-01..14) and the rule suites pass. A
   test asserts that importing `wsi_ai.generation` pulls in no torch.
 
 ### Assistant service integration (SVC) — Phase 14
@@ -519,11 +519,13 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 ## v2 Requirements (deferred; tracked, not in this roadmap)
 
 ### Data management and usability (former Phase 6)
+
 - **DMU-01**: Browser-based resumable SVS upload.
 - **DMU-02**: Slide/dataset management UI (registration, labels, metadata).
 - **DMU-03**: Persistent processing/prediction/report history across datasets.
 
 ### Model and evidence extensions
+
 - **V2-01**: A pathology foundation encoder (e.g. UNI2-h / Virchow2) after user licence acceptance,
   added as a new `EncoderSpec` with no contract change.
 - **V2-02**: An external test on CPTAC-LUAD / CPTAC-LSCC (TCIA licence to be verified).

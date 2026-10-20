@@ -428,6 +428,43 @@ Open items and hand-offs:
 - [ ] Phases 14 and 15 mount their additions through the ScreeningTab `assistantSlot`, extend `routes/assistant.py` (keeping `lang`, `texts`, `unverified_keys`), extend
       the one `seed_e2e_fixture.py` and the torch-free import guard, and must keep the caption rule on every heatmap surface
 
+## Phase 13 — Grounded generation & safety engine, I+S close (milestone v1.0)
+
+Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-46 (in-house EN/VI safety engine plus
+pre-LLM router; keeps the 0.5.0 Ollama floor against the measured 0.32.4 server — live runs report `unsupported_version`
+until the floor is re-measured), ADR-47 (grounded-only input, code-owned blocks, decoding-enforced cite enum,
+`answer/1.0`), ADR-48 (append-only audit DB with local-only raw plus replay parity, full-component cache identity).
+Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
+**Nothing here claims clinical quality; every Vietnamese string stays UNVERIFIED (Q-F); no Fake/fixture/synthetic output
+is ever described as performance.**
+
+What shipped through 13-08:
+
+- [x] 13-01..13-05 Providers (digest-pinned Ollama over raw httpx, scripted `FakeProvider`), `grounded_input/1` whitelist
+      builder with honesty gates, versioned prompts plus per-request cite-enum schema, sanitiser plus deterministic router
+      with torch-free terminal path, `rules_v1` engine with repair loop and safe fallback, FP corpus — GEN-01 (I,S),
+      GEN-02 (I,S), GEN-03 (I,S), SAFE-01 (I,S), SAFE-02 (I,S), SAFE-03 (I,S)
+- [x] 13-06 Versioned texts v1 (all 12 v0 keys preserved), registry-sourced attribution, `answer/1.0` contract with the
+      Phase 15 deltas, renderer with locked R-34 orders plus invariants — SAFE-04 (I,S)
+- [x] 13-07 Deterministic `ins_`/`ans_` identities, generation versions plus fingerprints, exact-match cache seam,
+      append-only audit DB plus offline replay parity — SAFE-05 (I,S); GEN-04 held by the shared-ID gate for 13-08
+- [x] 13-08 `run_generation` (preconditions, sanitise-plus-route, identity plus cache, verify-before-retrieval, grounded
+      screen, staged attempts, decide plus repair, render plus invariants, audited finish, canonical-sha cache put) plus
+      `generate_report`/`answer_followup`/`answer_router_terminal`, the 14 locked T-INJ scenarios end to end, and
+      `version_pins.json` (prompts, ruleset, router, texts, glossary) — GEN-04 (I,S), SAFE-06 (I,S)
+
+Remaining limitations and hand-offs:
+
+- [ ] 13-09 (human-gated): generation CLI (`status`, `route`, `check`, `smoke`, `replay`, `fp-report`), the `-m ollama`
+      live suite plus smoke with the GPU lease held, and the quiet-window SPK-01 re-measure — GEN-01 (R). Needs installed
+      Ollama (11-31), the digest-verified model pull, and a free GPU; I+S work never needs the server
+- [ ] New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file,
+      so adding a key is a user action
+- [ ] Phase 14 consumes `generate_report`/`answer_followup`/`run_generation`, `GenerationRequest` (incl. the request-only
+      `allow_fixture_evidence`, which production never sets), `GenerationOutcome.evidence_packs` in request order with the
+      canonical evidence sha, `answer_router_terminal`, the `AnswerCache` protocol, `finish_orphaned`, and the version
+      fingerprints; Phase 17 consumes the engine, replay, `route_fn`, the FP corpus, and the fingerprints
+
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 
 Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data

@@ -597,19 +597,42 @@ for Phase 16) = 10-03 merged. Phase 16 may treat 10-06 (library) as the earliest
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 4 plans
+**Plans**: 28/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
-- [ ] 11-01: `knowledge/` registry (`sources.yaml`, reviews, glossary, firstparty) + pydantic
-  validator + CI guards
-
-- [ ] 11-02: Fetch/pin/check/diff CLI + normalisers (HTML, JATS, glossary JSON, PDF/DOC) + section
-  rules + dosage drop
-
-- [ ] 11-03: Sectioned chunker + payload schema + KG schema/compile + curated KG v1
-- [ ] 11-04: Embedders (Ollama bge-m3, fake) + index store (identity, atomic publish, verify,
-  activate, prune) + audits + real build
+- [x] 11-01-PLAN.md [1] — record the 2026-10-17 user decisions and planner decisions (Q-C, Q-D, U-3, U-4, exit codes, Q1/Q2/Q4, KG shortfall)
+- [x] 11-02-PLAN.md [1] — shared EN/VI `wsi_ai/text/normalize.py` + alias keys, canonical JSON, chunk/doc ids (R-31)
+- [x] 11-03-PLAN.md [2] — errors/exit codes, settings, `paths.py` extension (R-42), strict YAML, `ollama` marker, parity row, AGENTS.md exit-code amendment
+- [x] 11-06-PLAN.md [2] — layer-2 dosage drop (EN/VI) and instruction-like quarantine rules
+- [x] 11-04-PLAN.md [3] — `sources/1.0` registry models, V1–V15 rules, lock file, review records, fixture policy (R-32)
+- [x] 11-08-PLAN.md [3] — PyPI legitimacy check, then install the approved `rag-build` extra
+- [x] 11-05-PLAN.md [4] — tree guards G1–G4, glossary model, `sources validate|list`, import guard
+- [x] 11-07-PLAN.md [4] — embedders: digest-pinned bge-m3 (ADR-30) + fake embedder
+- [x] 11-10-PLAN.md [4] — fetchers (http, efetch, NCI glossary API), XXE-safe JATS, `unexpected_content` bot-page refusal
+- [x] 11-12-PLAN.md [4] — `NormalizedDoc` model, section rules, markdown + glossary-JSON normalisers
+- [x] 11-09-PLAN.md [5] — curated `knowledge/` content: 20 + 2 + 14 entries, 22 review records, glossary
+- [x] 11-11-PLAN.md [5] — pin + read-only offline verify; `sources fetch|pin|verify`
+- [x] 11-13-PLAN.md [5] — HTML + JATS normalisers; synthetic corpus start
+- [x] 11-18-PLAN.md [5] — `chunk-payload/1.0` schema + sectioned chunker (KB-04)
+- [x] 11-19-PLAN.md [5] — quote resolver + KG schema/validation, three alias-collision fixtures
+- [x] 11-14-PLAN.md [6] — PDF + DOCX normalisers with generated fixtures
+- [x] 11-21-PLAN.md [6] — two-level index identity (incl. per-source full_text sha), index readers
+- [x] 11-27-PLAN.md [6] — REAL: fetch + pin the automatable sources
+- [x] 11-15-PLAN.md [7] — synthetic corpus registry + prepare/auto-pin helper
+- [x] 11-28-PLAN.md [7] — REAL (human): browser downloads + pins, supervisor approvals record
+- [x] 11-16-PLAN.md [8] — screened normalise run, `exclusions.json`, `normalize` CLI
+- [x] 11-17-PLAN.md [9] — `sources check` and `sources diff`
+- [x] 11-20-PLAN.md [9] — KG compile → `kg.json`, synthetic KG, `kg validate|find-quote`
+- [x] 11-22-PLAN.md [10] — post-build audits + corpus report (KB-06)
+- [ ] 11-29-PLAN.md [10] — REAL (human): normalise loop, student approvals, sources → active
+- [x] 11-23-PLAN.md [11] — index builder, private staged validator, no-overwrite publish under lock, public verify
+- [ ] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
+- [x] 11-24-PLAN.md [12] — `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix
+- [x] 11-25-PLAN.md [13] — GPU lease, vector reuse, crash/kill safety, offline read-only rebuild
+- [x] 11-26-PLAN.md [14] — activate/prune, `index` CLI with `search` stub, version pins, live Ollama tests
+- [ ] 11-31-PLAN.md [15] — REAL (human approve Ollama): build, verify, activate, report, rebuild proofs
+- [ ] 11-32-PLAN.md [16] — docs, five ADRs, TODO honesty levels, Vietnamese phase report
 
 ### Phase 12: GraphRAG retrieval
 
@@ -633,22 +656,56 @@ quality numbers wait for Phase 17)
 
   4. `knowledge/eval/` holds gold set v1 (EN + VI parallel, nuggets with spans, dev/test by group)
      and its `PROTOCOL.md`.
-**Plans**: 3 plans
+**Plans**: 9/12 plans executed in 8 waves
 
 Plans:
 
-- [ ] 12-01: Query formulation `qf-1.0.0` + alias linking/normalisation + templates YAML +
-  forbidden-term tests
+**Wave 1** (no dependencies):
 
-- [ ] 12-02: VectorStore / QdrantMemoryStore + KG expansion + RRF + provenance + dedup/budget +
-  EvidencePack + CLI
+- [x] 12-01-PLAN.md — Foundation: D-05 audit, lazy skeleton, errors, strict settings, canonical bytes, knowledge_io seam, KG loader (RET-01/02/04)
+- [x] 12-09-PLAN.md — Gold tooling: models, loader, label generator, find-quote/resolve/validate/split/freeze/stats CLI (RET-05)
 
-- [ ] 12-03: Gold set v1 authoring + protocol + qrels schema + synthetic suite completion
+**Wave 2** *(blocked on Wave 1 completion)*:
+
+- [x] 12-02-PLAN.md — Question normalisation + AliasIndex + link_entities + XR-14 collision tests (RET-02)
+- [x] 12-04-PLAN.md — HUMAN APPROVAL: rag-extra install + VectorStore/QdrantMemoryStore + parity (RET-03)
+- [x] 12-05-PLAN.md — Synthetic corpus + query embedder + open_rag_index wrapper + failure matrix (RET-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*:
+
+- [x] 12-03-PLAN.md — qf-1.0.0: request contract, templates YAML, forbidden terms, pure formulate(), vector-free CLI (RET-01)
+
+**Wave 4** *(blocked on Wave 3 completion)*:
+
+- [x] 12-06-PLAN.md — KG expansion + weighted RRF + 10 provenance checks + dedup/facet-first budget (RET-03)
+
+**Wave 5** *(blocked on Wave 4 completion)*:
+
+- [x] 12-07-PLAN.md — GraphRAGRetriever + EvidencePack + evidence_io R/W + search/open CLI with freeze gate (RET-02/03/04)
+
+**Wave 6** *(blocked on Wave 5 completion)*:
+
+- [x] 12-08-PLAN.md — Suite completion: coverage meta-tests, golden packs, schema snapshot, version pins (RET-03/04)
+- [ ] 12-10-PLAN.md — HUMAN CHECKPOINTS: Q-J authorship decision + student authoring + PROTOCOL sign-off + split/freeze (RET-05)
+
+**Wave 7** *(blocked on Wave 6 completion; R-gated on 11-31 real index + bge-m3)*:
+
+- [ ] 12-11-PLAN.md — HUMAN ACTION: live R verification — smoke runs, -m ollama tests, SC-1 pair, hashes-only JSON (RET-03)
+
+**Wave 8** *(blocked on Wave 7 completion)*:
+
+- [ ] 12-12-PLAN.md — Docs closure: ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + Phase 12 ADRs (RET-03/04/05)
+
+Cross-cutting constraints:
+
+- Single `alias_key` in `wsi_ai/text/normalize.py`; no second normaliser in retrieval (D-10, R-31)
+- Every index check delegated to Phase 11's opener; wrapper owns only templates + hydration (D-20, R-46)
+- No retriever output consulted during gold authoring; test qids never run in Phase 12 (D-40, D-44)
 
 ### Phase 13: Grounded generation & safety engine
 
 **Goal**: The paper's domain-constrained LLM stage becomes a testable, torch-free library: Qwen2.5-7B via a digest-pinned Ollama provider, fed only a forbid-extra grounded input; versioned prompts with decoding-enforced citation IDs; a deterministic EN/VI router that answers the riskiest questions without the LLM; a post-generation EN+VI rule engine with a repair loop and a safe fallback; code-owned fixed safety blocks, a structured answer contract, and an append-only audit log.
-**Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack + `evidence_io`; a fixture retriever allows starting in parallel), Phase 7 07-03 (`model_confidence`, `format_confidence_percent`), Phase 10 10-01 (safety texts v0); the optional trained-model live smoke (13-04 task 8) is gated on Phase 9 09-02 (R-47)
+**Depends on**: Phase 4 (LLM spike), Phase 12 (EvidencePack + `evidence_io`; a fixture retriever allows starting in parallel), Phase 7 07-03 (`model_confidence`, `format_confidence_percent`), Phase 10 10-01 (safety texts v0); the optional trained-model live smoke (13-09) is gated on Phase 9 09-02 (R-47)
 **Requirements**: GEN-01, GEN-02, GEN-03, GEN-04, SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05,
 SAFE-06
 **Honesty target**: I+S (FakeProvider); R for the live `-m ollama` runs (no clinical-quality claims)
@@ -667,17 +724,42 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 4 plans
+**Plans**: 8/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
-- [ ] 13-01: Provider protocol + OllamaProvider + FakeProvider + GroundedInput v1 + schema builder
-- [ ] 13-02: Prompts v1 + glossary `gloss_v1` + router + sanitiser (EN/VI)
-- [ ] 13-03: Rule engine `rules_v1` (normalisation, EN/VI rules, citation/number grounding) +
-  repair loop + fallback
+**Wave 1** (no dependencies):
 
-- [ ] 13-04: Renderer (fixed blocks, answer contract) + versioned texts + audit DB + pipeline +
-  T-INJ suite + live smoke
+- [x] 13-01-PLAN.md — Foundation: skeleton, packaging, errors, LLM spec pin, GenerationSettings, R-40 guard, import-guard test (GEN-01, SAFE-06)
+
+**Wave 2** *(blocked on Wave 1 completion)*:
+
+- [x] 13-02-PLAN.md — Provider protocol + OllamaProvider + FakeProvider + GroundedInput v1 + schema builder + fixture packs; Phase 12 conformance un-skipped (GEN-01, GEN-02, GEN-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*:
+
+- [x] 13-03-PLAN.md — Prompts v1 + glossary `gloss_v1` + router + sanitiser (EN/VI) + suggested questions (GEN-03, SAFE-01, SAFE-02)
+
+**Wave 4** *(blocked on Wave 3 completion)*:
+
+- [x] 13-04-PLAN.md — Rule engine `rules_v1` (patterns, citations, engine) + prompt-time evidence screens (SAFE-03)
+
+**Wave 5** *(blocked on Wave 4 completion)*:
+
+- [x] 13-05-PLAN.md — Repair loop + fallback + rule examples + FP corpus with Wilson CIs (GEN-04, SAFE-03)
+- [x] 13-06-PLAN.md — Versioned texts v1 + answer/1.0 contract + renderer + attribution (SAFE-04)
+
+**Wave 6** *(blocked on Wave 5 completion)*:
+
+- [x] 13-07-PLAN.md — Identity + versions + cache seam + audit DB + replay (GEN-04, SAFE-05)
+
+**Wave 7** *(blocked on Wave 6 completion)*:
+
+- [x] 13-08-PLAN.md — Pipeline tracer + expansion + T-INJ-01..14 suite + version pins + docs + ADR-46/47/48 (GEN-04, SAFE-06)
+
+**Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
+
+- [ ] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R)
 
 ### Phase 14: Assistant service integration
 
@@ -847,9 +929,9 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
 | 10. Explainability & screening output UI | v1.0 | 39/39 | Complete    | 2026-10-20 |
-| 11. Knowledge base, corpus & KG | v1.0 | 0/4 | Not started | - |
-| 12. GraphRAG retrieval | v1.0 | 0/3 | Not started | - |
-| 13. Grounded generation & safety engine | v1.0 | 0/4 | Not started | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 28/32 | In Progress | - |
+| 12. GraphRAG retrieval | v1.0 | 9/12 | In Progress | - |
+| 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 0/2 | Not started | - |

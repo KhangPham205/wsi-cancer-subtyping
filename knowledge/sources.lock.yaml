@@ -1,0 +1,359 @@
+pins:
+  cdc_lung_cancer_basics:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.cdc.gov/lung-cancer/about/index.html
+    bytes: 53014
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:08Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: f05f2eaa81c96f58ffee0fc34ad90efd50a31317a35b257327fb3fed543b83e5
+    source_version: '2026-05-12'
+    url: https://www.cdc.gov/lung-cancer/about/index.html
+  cdc_lung_cancer_symptoms:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.cdc.gov/lung-cancer/symptoms/index.html
+    bytes: 49924
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:09Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: c12bff404cda3607f774a1ef381392761eb2fecf34d210fda71c299250039b70
+    source_version: '2026-05-12'
+    url: https://www.cdc.gov/lung-cancer/symptoms/index.html
+  cdc_lung_cancer_treatment:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.cdc.gov/lung-cancer/treatment/index.html
+    bytes: 57382
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:09Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: cb83b56ad157d24e7e22d0c9e1541a78655aaee4d15f411afde3b30c4aa54cc0
+    source_version: '2026-05-12'
+    url: https://www.cdc.gov/lung-cancer/treatment/index.html
+  firstparty_ai_output_explainer_en:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 2183
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: repo
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:10Z'
+    pinned_by: HungPham-VNU
+    raw_file: ai_output_explainer.en.md
+    retrieved_at: '2026-10-19T07:55:10Z'
+    sha256: 301debdbabbb6754327dd597e4c605635cb3fe1931b96ab34b91673432fbe5a7
+    source_version: v1
+    url: null
+  firstparty_ai_output_explainer_vi:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 3310
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: repo
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:10Z'
+    pinned_by: HungPham-VNU
+    raw_file: ai_output_explainer.vi.md
+    retrieved_at: '2026-10-19T07:55:10Z'
+    sha256: d7d04678be4c088ba8fa2f3d15ba71f0ffb8e816945d25f9059594ad42fe56a7
+    source_version: v1
+    url: null
+  nci_biomarker_testing:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 64980
+    content_type: text/html; charset=UTF-8
+    etag: '"1792213873-gzip"'
+    final_url: https://www.cancer.gov/about-cancer/treatment/types/biomarker-testing-cancer-treatment
+    http_last_modified: Sat, 17 Oct 2026 05:11:13 GMT
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:29Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:17:37Z'
+    sha256: ae19894cad3b8a0e52d44f2d17b3d0b6b8a148ca3a729af866bb9f33bc3cfcc7
+    source_version: '2021-12-14'
+    url: https://www.cancer.gov/about-cancer/treatment/types/biomarker-testing-cancer-treatment
+  nci_cancer_staging:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 43894
+    content_type: text/html; charset=UTF-8
+    etag: '"1791973149-gzip"'
+    final_url: https://www.cancer.gov/about-cancer/diagnosis-staging/staging
+    http_last_modified: Wed, 14 Oct 2026 10:19:09 GMT
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:30Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:17:38Z'
+    sha256: a5b9d3fb06705fd0f62b2fa758ae2fd5aafe1bec81c1616844de2643ea37ee69
+    source_version: '2022-10-14'
+    url: https://www.cancer.gov/about-cancer/diagnosis-staging/staging
+  nci_dictionary_terms:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 16189
+    content_type: application/json; charset=utf-8
+    etag: null
+    final_url: https://webapis.cancer.gov/glossary/v1/Terms/Cancer.gov/Patient/en/800823
+    http_last_modified: null
+    method: api
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:30Z'
+    pinned_by: HungPham-VNU
+    raw_file: terms.json
+    retrieved_at: '2026-10-18T20:18:11Z'
+    sha256: 13d681398d7330a88a24ca76bcb9c06dd73656d70858a522eb06e2cb1ec80431
+    source_version: '2026-09-28'
+    url: https://webapis.cancer.gov/glossary/v1/Terms/search/Cancer.gov/Patient/en/adenocarcinoma?matchType=Begins&size=10
+  nci_fs_pathology_reports:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 65914
+    content_type: text/html; charset=UTF-8
+    etag: '"1791922079-gzip"'
+    final_url: https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet
+    http_last_modified: Tue, 13 Oct 2026 20:07:59 GMT
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:29Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:17:36Z'
+    sha256: 0ae0d506655840ad344522133936ad6e24bd852e714f2f8e8d3bbaa5b7f1ff2f
+    source_version: '2022-08-08'
+    url: https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet
+  nci_pdq_nsclc_treatment_hp:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 819938
+    content_type: text/html; charset=UTF-8
+    etag: '"1791945601-gzip"'
+    final_url: https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq
+    http_last_modified: Wed, 14 Oct 2026 02:40:01 GMT
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:28Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:17:35Z'
+    sha256: 796611c716528ab060d116f8927a07d1df29b3b277dab09630ba145f2b18d976
+    source_version: '2025-05-15'
+    url: https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq
+  nci_pdq_nsclc_treatment_patient:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 209684
+    content_type: text/html; charset=UTF-8
+    etag: '"1792095099-gzip"'
+    final_url: https://www.cancer.gov/types/lung/patient/non-small-cell-lung-treatment-pdq
+    http_last_modified: Thu, 15 Oct 2026 20:11:39 GMT
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:29Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:17:35Z'
+    sha256: 725d7c928d5972fae479a5021fb1bc82d63804109f8ba348799d941ccd365c9b
+    source_version: '2025-05-16'
+    url: https://www.cancer.gov/types/lung/patient/non-small-cell-lung-treatment-pdq
+  nhs_lung_cancer_symptoms:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 32225
+    content_type: text/html; charset=utf-8
+    etag: null
+    final_url: https://www.nhs.uk/conditions/lung-cancer/symptoms/
+    http_last_modified: null
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:32Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:18:21Z'
+    sha256: 6294459c365daaa61b30e98e3de9377ec0f23f603b5a73f24dad2d4063da9de1
+    source_version: '2026-08-20'
+    url: https://www.nhs.uk/conditions/lung-cancer/symptoms/
+  nhs_lung_cancer_tests_next_steps:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 26770
+    content_type: text/html; charset=utf-8
+    etag: null
+    final_url: https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/
+    http_last_modified: null
+    method: http
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:32Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-18T20:18:22Z'
+    sha256: e3e30c886c241cd3562d835af0f8a3109b2a8e079d631b6e0aece41cd7dfc282
+    source_version: '2026-08-20'
+    url: https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/
+  pmc10608158_lalic2023_sampling:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 125406
+    content_type: text/xml; charset=UTF-8
+    etag: null
+    final_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=10608158&retmode=xml
+    http_last_modified: null
+    method: efetch
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:32Z'
+    pinned_by: HungPham-VNU
+    raw_file: PMC10608158.xml
+    retrieved_at: '2026-10-18T20:18:20Z'
+    sha256: 95bbeed33143e48cbd3438fd97dc0c127fbc1be0c21d62767e4f329ebcf53cbf
+    source_version: '2023'
+    url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=10608158&retmode=xml
+  pmc10948551_hofman2024_molpath:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 231132
+    content_type: text/xml; charset=UTF-8
+    etag: null
+    final_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=10948551&retmode=xml
+    http_last_modified: null
+    method: efetch
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:31Z'
+    pinned_by: HungPham-VNU
+    raw_file: PMC10948551.xml
+    retrieved_at: '2026-10-18T20:18:17Z'
+    sha256: 719e6bd8a018f6afd2ca103eb0a5efad77d4f969131fe9fac53101fa72238315
+    source_version: '2024'
+    url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=10948551&retmode=xml
+  pmc5581350_inamura2017_who:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 99332
+    content_type: text/xml; charset=UTF-8
+    etag: null
+    final_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=5581350&retmode=xml
+    http_last_modified: null
+    method: efetch
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:30Z'
+    pinned_by: HungPham-VNU
+    raw_file: PMC5581350.xml
+    retrieved_at: '2026-10-18T20:18:14Z'
+    sha256: 45183ad10f17976b9590e387e8f0619a4afdff74bdb20e863f8c20e1697d8bb7
+    source_version: '2017'
+    url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=5581350&retmode=xml
+  pmc5876647_inamura2018_ihc:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 182252
+    content_type: text/xml; charset=UTF-8
+    etag: null
+    final_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=5876647&retmode=xml
+    http_last_modified: null
+    method: efetch
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:30Z'
+    pinned_by: HungPham-VNU
+    raw_file: PMC5876647.xml
+    retrieved_at: '2026-10-18T20:18:13Z'
+    sha256: 07818de4878f5057bd95aaf6f859a76eabf549a604d07ffdf06eb5f9d6fdd7f2
+    source_version: '2018-03-14'
+    url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=5876647&retmode=xml
+  pmc8141968_kcpsg2021_biomarker:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 127447
+    content_type: text/xml; charset=UTF-8
+    etag: null
+    final_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=8141968&retmode=xml
+    http_last_modified: null
+    method: efetch
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:31Z'
+    pinned_by: HungPham-VNU
+    raw_file: PMC8141968.xml
+    retrieved_at: '2026-10-18T20:18:15Z'
+    sha256: a57ce4be0f20671692cc0ec2c6ccc1e7e86efedf066aa24624f6794ad583ccac
+    source_version: '2021'
+    url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=8141968&retmode=xml
+  pmc8525055_guirado2022_mdt:
+    acquired_by: null
+    acquired_from_url: null
+    bytes: 119411
+    content_type: text/xml; charset=UTF-8
+    etag: null
+    final_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=8525055&retmode=xml
+    http_last_modified: null
+    method: efetch
+    original_sha256: null
+    pinned_at: '2026-10-18T20:18:31Z'
+    pinned_by: HungPham-VNU
+    raw_file: PMC8525055.xml
+    retrieved_at: '2026-10-18T20:18:19Z'
+    sha256: 96ee9b7c7988d38811cb839906f3e0c1c3547f861c76ac7b4c3919f4d0830ccf
+    source_version: '2022'
+    url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=8525055&retmode=xml
+  statpearls_nbk519578_luad:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.ncbi.nlm.nih.gov/books/NBK519578/
+    bytes: 151747
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:09Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: 0a88b6215357abcf09d4d0a95b52f301812685dd136122f8f0e1ef5763f35770
+    source_version: '2026-03-23'
+    url: https://www.ncbi.nlm.nih.gov/books/NBK519578/
+  statpearls_nbk564510_lusc:
+    acquired_by: HungPham-VNU
+    acquired_from_url: https://www.ncbi.nlm.nih.gov/books/NBK564510/
+    bytes: 166827
+    content_type: null
+    etag: null
+    final_url: null
+    http_last_modified: null
+    method: manual
+    original_sha256: null
+    pinned_at: '2026-10-19T07:55:10Z'
+    pinned_by: HungPham-VNU
+    raw_file: page.html
+    retrieved_at: '2026-10-19T00:00:00Z'
+    sha256: 3caa58d912d3b109b8d91a06a90d86a67cbb725973bf27186b0c1448f8772946
+    source_version: '2024'
+    url: https://www.ncbi.nlm.nih.gov/books/NBK564510/
+schema_version: sources-lock/1.0

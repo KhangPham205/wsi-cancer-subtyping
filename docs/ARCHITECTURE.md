@@ -126,6 +126,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `inference/synthetic_fixture.py` | no | Phase 10: seeded synthetic inference writer (every mode) and the identifier-free model-card fixture the seeder and the tests share |
 | `workers/job_store.py` | no | SQLite job state machine |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
+| `generation/*` | no | Phase 13 (ADR-46..48): torch-free grounded generation — `pipeline` (`run_generation` 10-step flow, `generate_report`/`answer_followup`/`answer_router_terminal`, `Retriever` seam), `provider`/`ollama_provider` (digest-pinned raw-httpx client)/`fake_provider`, `grounding` (`grounded_input/1` whitelist builder), `prompt_builder`/`schema_builder` (prompts-1.0.0, per-request cite enum), `sanitize`/`router` (`router-1.0.0`, torch-free terminal path), `safety/*` (`rules_v1` engine, repair loop, safe fallback), `safety_texts` (texts v1 EN/VI), `answer_contract` (`answer/1.0`)/`render` (locked R-34 orders, invariants), `identity`/`versions`/`cache` (`ins_`/`ans_` over the full component set, exact-match seam), `audit`/`replay` (append-only DB, offline parity); the API process may import the documented subset (import-guard tested) |
 
 ### Frontend (`src/frontend/src/`)
 
@@ -205,6 +206,38 @@ Worker: run_slide_inference
   "About these numbers" element. No `best` or `validated` wording is added.
 - **No new route, error code or `WSI_*` setting.** The API process still never imports PyTorch or timm (tested with a dual-path
   contract and a 1.1.0 result).
+
+### Phase 13 grounded generation (I+S; live runs pending 13-09)
+
+`pipeline.run_generation` wires retrieval → grounded input → provider → engine → repair (≤2 insight, ≤1 follow-up) →
+fallback → render; a cached result is reused only on exact identity match (GEN-04, ADR-48). Decisions: ADR-46 (in-house
+engine plus router), ADR-47 (grounded input, cite enum, `answer/1.0`), ADR-48 (audit DB, replay, cache identity).
+All Phase 13 work runs on `FakeProvider` plus fixture packs (IMPLEMENTED + SYNTHETIC-TESTED); only the 13-09 CLI smoke
+and `-m ollama` suite touch a live server (REAL-VERIFIED runtime mechanics), and every VI string stays UNVERIFIED.
+
+```
+generate_report / answer_followup (Phase 14 calls these; terminal routes delegate to answer_router_terminal)
+ → preconditions: completed inference, provenance gate (synthetic needs allow_synthetic), test-double gates
+ → follow-up only: sanitise (or reuse the passed object, never re-sanitised) → route (keyword-only route_fn,
+   default the deterministic router); terminal → rendered audited answer, zero provider/retriever calls
+ → identity (ins_/ans_ over the five retrieval components, version-at-sha fingerprints, pinned LLM digest,
+   options hash) → cache hit returns with no provider or retrieval call
+ → provider.verify_model() BEFORE retrieval → retrieve packs (summary, next_steps / follow_up, request order)
+ → build_grounded_input (whitelist, markup pass, leak scan, fixture gate refusing before any chat call)
+ → attempts with retrieving / loading_model / generating / validating stages → engine check → decide/repair
+ → render in the locked R-34 order with invariants (failure → render_invariant_failed fallback)
+ → finish_request, then cache.put with sha256(evidence_json_bytes(packs)) — the same bytes Phase 14 persists
+```
+
+- **Import rule.** Every `wsi_ai.generation.*` module stays torch-free at import (subprocess-tested, `wsi_ai.retrieval`
+  included); the API-importable subset covers sanitize, router, contracts, safety, render, answer contract,
+  attribution, texts, identity, versions, audit, providers, config, errors, and pipeline.
+- **Test gates.** Three separate flags: `WSI_ALLOW_SYNTHETIC_MODELS` (synthetic model provenance only),
+  `WSI_ALLOW_FAKE_LLM` (test doubles; implies fixture evidence), and the request-only `allow_fixture_evidence`
+  (fixture evidence only, no env/CLI surface; production never sets it).
+- **Version pins.** `src/ai/tests/fixtures/generation/version_pins.json` pins prompts, ruleset, router, texts, and
+  glossary versions plus per-file shas (shared `privacy.py`/`text/normalize.py` included); any unbumped change or
+  unlisted `safety/` file fails the pin test, forcing new `ins_`/`ans_`.
 
 ### Phase 8 read-once multi-encoder extraction
 
@@ -601,6 +634,7 @@ data/raw/tcga_nsclc/qc/                                   header records, slides
 data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json sidecar (+ .part while downloading)
 data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
+data/assistant/audit.sqlite3                             Phase 13 generation audit DB (git-ignored; `generation_requests`, `generation_attempts`, `filter_verdicts`, append-only triggers); smoke runs use `data/assistant/smoke/audit.sqlite3` (Phase 13, ADR-48)
 ```
 
 Phase 9 inference artifacts (ADR-40). Both files are written atomically into one temporary directory that is renamed into

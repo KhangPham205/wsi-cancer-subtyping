@@ -1,0 +1,3 @@
+Your previous JSON broke these rules:
+{{FEEDBACK_LINES}}
+Rewrite the COMPLETE JSON. Fix only these problems, keep every other rule. JSON only.

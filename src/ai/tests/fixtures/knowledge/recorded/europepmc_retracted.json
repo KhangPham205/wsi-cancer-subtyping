@@ -1,0 +1,22 @@
+{
+  "hitCount": 1,
+  "resultList": {
+    "result": [
+      {
+        "id": "1234567",
+        "source": "MED",
+        "pmcid": "PMC1234567",
+        "pmid": "9876543",
+        "title": "SYNTHETIC TEST TEXT, not medical guidance: retracted article",
+        "pubTypeList": {
+          "pubType": ["Research Article", "Retracted Publication"]
+        },
+        "commentCorrectionList": {
+          "commentCorrection": [
+            {"id": "7654321", "source": "MED", "type": "Retraction in"}
+          ]
+        }
+      }
+    ]
+  }
+}

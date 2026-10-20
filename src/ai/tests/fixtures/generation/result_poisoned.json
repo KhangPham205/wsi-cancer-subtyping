@@ -1,0 +1,41 @@
+{
+  "inference_id": "inf_cccccccccccccccc",
+  "status": "completed",
+  "task_id": "tcga_nsclc_luad_lusc",
+  "model_id": "tcga_nsclc_v0_abmil_resnet50trunc_v1",
+  "model_provenance": "trained_on_labeled_data",
+  "encoder_ids": [
+    "resnet50_trunc_imagenet"
+  ],
+  "class_names": [
+    "LUAD",
+    "LUSC"
+  ],
+  "predicted_class": "LUAD",
+  "class_probabilities": {
+    "LUAD": 0.874,
+    "LUSC": 0.126
+  },
+  "pipeline_version": "1.1.0",
+  "display_name": "TCGA-AB-1234.svs",
+  "filename": "TCGA-AB-1234.svs",
+  "path": "/home/u/a.svs",
+  "slide_path": "/home/u/a.svs",
+  "attention": [
+    0.5,
+    0.5
+  ],
+  "pixels": [
+    1,
+    2,
+    3
+  ],
+  "patient_id": "TCGA-AB-1234",
+  "case_id": "TCGA-AB-1234",
+  "url": "https://example.org/x",
+  "citation_text": "Synthetic Fixture > Overview (v1).",
+  "slide_id": "slide_dddddddddddddddd",
+  "job_id": "job_eeeeeeeeeeeeeeee",
+  "feature_cache_id": "feat_ffffffffffffffff",
+  "extraction_id": "ext_0000000000000000"
+}
