@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 11-knowledge-base-corpus-kg-31-PLAN.md
-last_updated: "2026-10-20T06:17:04.284Z"
+stopped_at: Completed 11-knowledge-base-corpus-kg-32-PLAN.md
+last_updated: "2026-10-20T06:52:37.538Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 13e4365436449949f9988182dd33bad757f6a15c
+state_head: 63a232b13ded069b9362ea722062f2d587fe97b7
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 176
+  completed_plans: 177
   percent: 40
 ---
 
@@ -241,6 +241,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 11-knowledge-base-corpus-kg P29 | 2 sessions 2026-10-20 | 3 tasks | 38 files |
 | Phase 11-knowledge-base-corpus-kg P30 | 2 sessions 2026-10-20 | 3 tasks | 6 files |
 | Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -552,6 +553,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: display_allowed: true on the 18 quotable active sources under student approval (a); V7-consistent, 11-20 precedent; NHS-symptoms and first-party stay excluded — KG evidence gate requires explicit display_allowed; student scope confirmation covers the bulk assertion
 - [Phase 11-knowledge-base-corpus-kg]: KG-02 gates green at R (resolve + v1-size exit 0, 81 active edges, resolution 1.0) but formal mark-complete waits for 11-31 (shared-ID gate 0/1 ready) — 11-31 also declares KG-02 with no SUMMARY yet
 - [Phase 11-knowledge-base-corpus-kg]: 11-31: real index idx_8cf237528cb333ff active (270 chunks, bge-m3 digest-pinned); chunker rule-8 split + whitespace-tolerant coverage (CHUNKER_VERSION 1.1.0)
+- [Phase 11-knowledge-base-corpus-kg]: Phase 11 ADRs numbered ADR-49..53 (max of this branch ADR-45 and teammate-branch ADR-48 + 1); each Status line records the renumber — Avoids merge collisions with the teammate branch's ADR-43..48; ADR-25 stays reserved for Phase 14 on both
+- [Phase 11-knowledge-base-corpus-kg]: KB-01 and KB-06 marked complete via the shared-ID gate (ready-ids 2/2); Phase 11 ends 32/32 with all KB/KG requirements at evidenced levels, VI wording UNVERIFIED — 11-32-SUMMARY honesty levels: KB-01 I,S; KB-02/03/05 I,S,R; KB-04 I,S; KB-06 R; KG-01 I,S; KG-02 R
 
 ### Pending Todos
 
@@ -613,9 +616,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-knowledge-base-corpus-kg-31-PLAN.md
+**Stopped at:** Completed 11-knowledge-base-corpus-kg-32-PLAN.md
 
-Last session: 2026-10-20T06:17:03.981Z
+Last session: 2026-10-20T06:52:37.232Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z

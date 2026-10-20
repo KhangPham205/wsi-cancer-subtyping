@@ -268,7 +268,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Knowledge base (KB) — Phase 11
 
-- [ ] **KB-01** (I,S): `knowledge/sources.yaml` (`sources/1.0`) holds the 20 v1 entries, the
+- [x] **KB-01** (I,S): `knowledge/sources.yaml` (`sources/1.0`) holds the 20 v1 entries, the
   excluded entries and one review record per active source. A torch-free pydantic validator checks
   the domain denylist, licence enum and permissions, review records, forbidden prefixes and the
   "no > 300-character text in `knowledge/`" rule, and runs in CI (R-12).
@@ -290,7 +290,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   under a lock, publishes atomically, verifies, and supports activate and prune through
   `active.json`. Post-build audits check dosage = 0, index–registry consistency, and the 20-chunk
   re-embed consistency (cosine ≥ 0.999).
-- [ ] **KB-06** (R): The real corpus index is built and activated. A corpus statistics report lists
+- [x] **KB-06** (R): The real corpus index is built and activated. A corpus statistics report lists
   sources, chunks, the EN/VI share and excluded blocks per reason.
 
 ### Knowledge graph (KG) — Phase 11
@@ -581,8 +581,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | FUS-04 | Phase 9 | Complete (L,R; V1–V5 registered, V4 deployed by pre-registration, `frozen_set.json` written, 09-03/09-25; app and `GET /api/models` check, user-confirmed, 09-26; CV estimates only, held-out test pending Phase 16) |
 | FUS-05 | Phase 9 | Complete (L; `site_effect.json` V0 gap −0.029 patient_grouped_lower, V4 +0.011 no_material_gap, descriptive; patient split verified with the primary's test hash, 09-13/09-21/09-25) |
 | XAI-01, XAI-02, XAI-03, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending |
-| KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
-| KG-01, KG-02 | Phase 11 | Pending |
+| KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Complete (KB-01 I,S: 21 active + 14 excluded + 1 pending registry with review records, 11-28/11-29/11-32; KB-02 I,S,R: lock pins all obtainable sources, verify 21/21; KB-03 I,S,R: normalize 0 unknown, norm-1.1.0; KB-04 I,S: chunker 1.1.0; KB-05 I,S,R: real build under lease, audits green; KB-06 R: idx_8cf237528cb333ff active, corpus report committed) |
+| KG-01, KG-02 | Phase 11 | Complete (KG-01 I,S: kg-schema/1.0 enforced, alias collisions fail, quotes resolve exactly once; KG-02 R: 52 nodes, 81 active + 1 retired edges, EVS 26.09d, resolution 1.0, reviewer HungPham-VNU; VI wording UNVERIFIED) |
 | RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |
 | GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
