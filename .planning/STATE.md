@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 13
-current_phase_name: grounded-generation-safety-engine
+current_phase: 16
+current_phase_name: Vision held-out evaluation
 status: executing
 stopped_at: "Phase 10 reopened (XAI-03 deferred); merged with Phases 11-13 (in progress: 11 at 28/32, 12 at 9/12, 13 at 8/9)"
-last_updated: "2026-10-20T13:47:21.997Z"
+last_updated: "2026-10-20T14:03:48.229Z"
 last_activity: 2026-10-20
-last_activity_desc: Merged planning/phase13-clinicgraphrag (Phases 11-13) into planning/v1-clinicgraphrag; Phase 10 reopened with XAI-03 deferred
-state_head: 1969053d9e23a1b93a1ee90675a4870887c0e610
+last_activity_desc: Phase 16 execution started
+state_head: 98b4050462ca6b0010cd1b85db460f889e1c4774
 progress:
   total_phases: 15
   completed_phases: 6
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-10-20)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phases 11–13 in progress (knowledge base, retrieval, generation); Phase 10 reopened (XAI-03 deferred)
+**Current focus:** Phase 16 — Vision held-out evaluation
 
 ## Current Position
 
-Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phases 11 and 12 also open)
-Plan: Phase 11 28/32 · Phase 12 9/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
-Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
-Last activity: 2026-10-20 — merged Phases 11–13 into the branch with the completed Phase 10; Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
+Phase: 16 (Vision held-out evaluation) — EXECUTING
+Plan: 1 of 29
+Status: Executing Phase 16
+Last activity: 2026-10-20 — Phase 16 execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
