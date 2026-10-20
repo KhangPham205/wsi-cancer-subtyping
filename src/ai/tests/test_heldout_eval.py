@@ -694,3 +694,266 @@ def test_cv_vs_test_undefined_test_auc_gives_null_delta_with_reason():
     result = heldout.cv_vs_test(_cv_row(), metrics, n_institutions=5, test_access_count=1)
     assert result["delta_cv_minus_test"]["value"] is None and result["delta_cv_minus_test"]["reason"]
     assert result["shortcut_review_required"] is False
+
+
+# --------------------------------------------------------------------------------------
+# 16-12 Task 3: selective prediction, the card block and the pseudonymity check (D-18, D-33, R-27)
+# --------------------------------------------------------------------------------------
+
+BANDS = [
+    {"label": "low", "min": 0.5},
+    {"label": "moderate", "min": 0.75},
+    {"label": "high", "min": 0.85},
+]
+
+
+def test_selective_prediction_null_without_bands():
+    rows = _toy_rows()
+    for absent in (None, [], [{"label": "unknown", "min": 0.5}, {"label": "low"}, "low"], "low"):
+        result = heldout.selective_prediction(absent, rows)
+        assert result["bands"] is None and result["reason"] == "no bands defined", absent
+        json.dumps(result, allow_nan=False)
+
+    # confidence is max(p): 0.9, 0.6, 0.7 (wrong), 0.65 (wrong), 0.8, 0.9; correct for a, b, e, f only
+    result = heldout.selective_prediction(BANDS, rows)
+    assert result["reason"] is None and result["n"] == 6 and result["confidence_kind"] == "uncalibrated"
+    low, moderate, high = result["bands"]
+    assert [b["label"] for b in result["bands"]] == ["low", "moderate", "high"]
+    assert [b["min"] for b in result["bands"]] == [0.5, 0.75, 0.85]  # the card's own thresholds, none chosen here
+    assert (low["n"], moderate["n"], high["n"]) == (3, 1, 2)
+    assert low["coverage"] == 3 / 6 and moderate["coverage"] == 1 / 6 and high["coverage"] == 2 / 6
+    assert (low["n_correct"], moderate["n_correct"], high["n_correct"]) == (1, 1, 2)
+    assert low["accuracy"] == 1 / 3 and high["accuracy"] == 1.0
+    assert high["wilson95"] is not None and high["wilson95"][1] == pytest.approx(1.0, abs=1e-9)
+    # abstaining below a band: the slides at or above it, and their accuracy
+    assert (low["n_at_or_above"], moderate["n_at_or_above"], high["n_at_or_above"]) == (6, 3, 2)
+    assert low["accuracy_at_or_above"] == 4 / 6 and moderate["accuracy_at_or_above"] == 1.0
+    assert moderate["coverage_at_or_above"] == 0.5
+    assert result["n_below_lowest_band"] == 0
+    assert "threshold" not in json.dumps(result).replace("thresholds", "")  # no threshold is searched or reported
+
+    below = heldout.selective_prediction([{"label": "low", "min": 0.62}], rows)
+    assert below["n_below_lowest_band"] == 1 and below["bands"][0]["n"] == 5
+
+    # calibrated probabilities decide the confidence when every row has them
+    calibrated = [{**r, "calibrated_probabilities": {"LUAD": 0.5, "LUSC": 0.5}} for r in rows]
+    again = heldout.selective_prediction([{"label": "low", "min": 0.5}], calibrated)
+    assert again["confidence_kind"] == "calibrated" and again["bands"][0]["n"] == 6
+
+
+def _thirty_rows(member: str = "m0", *, errors=(3, 8, 14, 21)) -> list[dict]:
+    rows = []
+    for i in range(30):
+        truth = i % 2
+        confidence = 0.62 + 0.012 * i
+        p_lusc = confidence if truth == 1 else 1.0 - confidence
+        if i in errors:
+            p_lusc = 1.0 - p_lusc
+        rows.append(_row(member, f"pat_{i:02d}", truth, p_lusc))
+    return rows
+
+
+ACCESS = {
+    "test_access_count": 1,
+    "rerun_count": 0,
+    "evaluated_at": "2026-11-01T12:00:00Z",
+    "test_run_id": "20261101-1200_heldout_0123abcd",
+    "subject_sha256": "0123456789ab" + "c" * 52,
+    "lock_file_sha256_after": "fedcba987654" + "d" * 52,
+}
+N30 = {"n_patients": 30, "n_slides": 30, "n_institutions": 5, "class_counts": {"LUAD": 15, "LUSC": 15}}
+
+
+def _attention_summary(weights_sha: str) -> dict:
+    return {
+        "member_weights_sha256_prefix": weights_sha[:12],
+        "randomisation_median_rho": {"value": 0.12, "ci95": [0.05, 0.2]},
+        "deletion_d_q10": {"value": 0.03, "ci95": [0.0, 0.07]},
+        "fold_stability_median_rho": {"value": 0.4, "ci95": [0.3, 0.5]},
+        "caveat": "Attention is an association with the model output, not a localisation of tissue.",
+    }
+
+
+def _block_inputs(temperature=1.3, *, B=60):
+    rows = _thirty_rows()
+    indices = heldout.shared_bootstrap_indices(rows, B=B, seed=17)
+    metrics = heldout.heldout_metrics(rows, CLASSES, indices=indices, ece_bins=ECE_BINS, temperature=temperature)
+    calibration = heldout.calibration_on_test(rows, temperature, ece_bins=ECE_BINS, indices=indices)
+    return metrics, calibration
+
+
+def test_held_out_card_block_validates_with_model_card_1_2(tmp_path):
+    from test_model_card import saved_dual_card
+
+    from wsi_ai.models.model_card import apply_held_out_results, load_model_card, validate_model_card
+    from wsi_ai.privacy import scan_public_payload
+
+    contract, card, directory = saved_dual_card(tmp_path)
+    metrics, calibration = _block_inputs()
+    block = heldout.held_out_card_block(
+        metrics, calibration, _attention_summary(contract.weights_sha256), ACCESS, N30,
+        member_id="V4", member_weights_sha256_prefix=contract.weights_sha256[:12],
+    )
+
+    label = wording.held_out_label(30, 5, 1)
+    assert block["status"] == "evaluated" and block["label"] == label
+    auc = metrics["roc_auc"]
+    assert block["text"] == (
+        f"Held-out test (site-disjoint; 30 patients, 5 institutions; test accessed 1 time(s)): "
+        f"ROC-AUC {auc['value']:.2f} (95 % CI {auc['ci95'][0]:.2f}–{auc['ci95'][1]:.2f})"
+    )
+    assert block["subject_sha256_prefix"] == "0123456789ab" and block["lock_file_sha256_after_prefix"] == "fedcba987654"
+    assert block["member_weights_sha256_prefix"] == contract.weights_sha256[:12]
+    assert block["member_id"] == "V4" and block["test_run_id"] == ACCESS["test_run_id"]
+    assert block["test_access_count"] == 1 and block["rerun_count"] == 0
+    assert (block["n_patients"], block["n_slides"], block["n_institutions"]) == (30, 30, 5)
+    assert block["class_counts"] == {"LUAD": 15, "LUSC": 15}
+    assert block["calibration_note"] == "T fitted on pooled CV out-of-fold logits, never on the test"
+    for sentence in (block["text"], block["comparison_note"], block["small_n_note"]):
+        wording.check_heldout_text(sentence)
+    assert block["shortcut_review"] is None
+    assert block["metrics"]["brier"]["after_t"]["value"] == calibration["brier"]["after_t"]["value"]
+    assert block["metrics"]["accuracy"]["wilson95"] == metrics["accuracy"]["wilson95"]
+    assert set(block["metrics"]["pr_auc"]) == {"LUAD", "LUSC"}
+    assert set(block["metrics"]) == {
+        "roc_auc", "balanced_accuracy", "accuracy", "macro_f1", "pr_auc", "brier", "nll", "ece_em5", "ece_ew10",
+    }
+    assert block["attention_checks"]["randomisation_median_rho"]["value"] == 0.12
+    assert set(block["attention_checks"]) == {
+        "randomisation_median_rho", "deletion_d_q10", "fold_stability_median_rho", "caveat",
+    }
+    assert "attention_checks_reason" not in block
+    assert scan_public_payload(block, forbid_internal_ids=True) == []
+    json.dumps(block, allow_nan=False)
+
+    updated = apply_held_out_results(card, block)
+    assert validate_model_card(updated, contract=contract) == []
+    (directory / "model_card.json").write_text(json.dumps(updated))
+    loaded = load_model_card(directory)
+    assert loaded is not None and loaded["held_out_test"]["status"] == "evaluated"
+
+    # an attention summary of other weights is never attached to this card
+    other = heldout.held_out_card_block(
+        metrics, calibration, _attention_summary("9" * 64), ACCESS, N30,
+        member_id="V4", member_weights_sha256_prefix=contract.weights_sha256[:12],
+    )
+    assert other["attention_checks"] is None and other["attention_checks_reason"]
+    assert validate_model_card(apply_held_out_results(card, other), contract=contract) == []
+    none_at_all = heldout.held_out_card_block(
+        metrics, calibration, None, ACCESS, N30,
+        member_id="V4", member_weights_sha256_prefix=contract.weights_sha256[:12],
+    )
+    assert none_at_all["attention_checks"] is None and none_at_all["attention_checks_reason"]
+
+    # a second access is counted in label and text, never worded as a single access
+    second = heldout.held_out_card_block(
+        metrics, calibration, None, {**ACCESS, "test_access_count": 2, "rerun_count": 1}, N30,
+        member_id="V4", member_weights_sha256_prefix=contract.weights_sha256[:12],
+        shortcut_review_note="reviewed: no site or scanner pattern found",
+    )
+    assert "2 time(s)" in second["text"] and "2 time(s)" in second["label"]
+    assert second["shortcut_review"] == {"note": "reviewed: no site or scanner pattern found"}
+    assert validate_model_card(apply_held_out_results(card, second), contract=contract) == []
+
+
+def test_held_out_card_block_refuses_inconsistent_inputs():
+    metrics, calibration = _block_inputs()
+    common = {"member_id": "V4", "member_weights_sha256_prefix": "a" * 12}
+
+    def build(**changes):
+        arguments = {"attention": None, "access": ACCESS, "n": N30, **common, **changes}
+        return heldout.held_out_card_block(
+            metrics, calibration, arguments.pop("attention"), arguments.pop("access"), arguments.pop("n"), **arguments
+        )
+
+    build()  # the baseline is valid
+    with pytest.raises(ValueError, match="n_patients"):
+        build(n={**N30, "n_patients": 29})
+    with pytest.raises(ValueError, match="class_counts"):
+        build(n={**N30, "class_counts": {"LUAD": 14, "LUSC": 16}})
+    with pytest.raises(ValueError, match="test_access_count"):
+        build(access={**ACCESS, "test_access_count": 0})
+    with pytest.raises(ValueError, match="evaluated_at"):
+        build(access={key: v for key, v in ACCESS.items() if key != "evaluated_at"})
+    with pytest.raises(ValueError, match="hex"):
+        build(access={**ACCESS, "subject_sha256": "not-hex-at-all-0000"})
+    with pytest.raises(ValueError, match="hex"):
+        build(member_weights_sha256_prefix="zz" * 6)
+    with pytest.raises(ValueError, match="test_run_id"):
+        build(access={**ACCESS, "test_run_id": "20261101_heldout"})
+    with pytest.raises(ValueError, match="banned"):
+        build(shortcut_review_note="this was evaluated once and validated")
+
+
+def test_outputs_carry_patient_key_never_barcode_or_path(tmp_path):
+    from gdc_fixtures import PRESET_SMALL, make_cohort
+
+    from wsi_ai.evaluation.cv_analysis import scan_run_dir
+    from wsi_ai.privacy import scan_public_payload
+    from wsi_ai.tasks.labels import patient_key
+
+    gdc = make_cohort(PRESET_SMALL)
+    barcodes = [case["submitter_id"] for case in gdc.cases[:30]]
+    assert all(code.startswith("TCGA-Z") for code in barcodes)
+    keys = [patient_key("tcga_nsclc_luad_lusc", code) for code in barcodes]
+    assert all(key.startswith("pat_") for key in keys)
+
+    def rows_for(member: str, errors) -> list[dict]:
+        rows = _thirty_rows(member, errors=errors)
+        return [
+            {**row, "patient_key": keys[i], "slide_id": f"slide_{i:02d}", "site_id": f"site_{i % 5:02d}"}
+            for i, row in enumerate(rows)
+        ]
+
+    by_variant = {"V3": rows_for("V3", (3, 8, 14, 21)), "V4": rows_for("V4", (3, 8)), "V0": rows_for("V0", (1, 2, 3, 4))}
+    metadata = {
+        f"slide_{i:02d}": {
+            "site_id": f"site_{i % 5:02d}", "scanner_id": f"scanner_{i % 2}", "mag_class": "X_MAG40",
+            "compression": "jpeg",
+        }
+        for i in range(30)
+    }
+    indices = heldout.shared_bootstrap_indices(by_variant["V4"], B=40, seed=3)
+    outputs = {
+        "metrics.json": heldout.heldout_metrics(by_variant["V4"], CLASSES, indices=indices, ece_bins=ECE_BINS),
+        "calibration.json": heldout.calibration_on_test(by_variant["V4"], 1.2, ece_bins=ECE_BINS, indices=indices),
+        "strata.json": heldout.strata_metrics(
+            by_variant["V4"], metadata, strata=["site_id", "scanner_id", "mag_class", "compression"], class_names=CLASSES
+        ),
+        "comparisons.json": heldout.build_comparisons(
+            by_variant,
+            [{"id": "T-H1", "a": "V4", "b": "V3"}, {"id": "T-H3", "a": "V4", "b": "V0"}],
+            {"comparisons": [
+                {"id": "H1", "a": "V4", "b": "V3", "wording": "No detectable difference at this sample size between V4 and V3."},
+                {"id": "H3", "a": "V4", "b": "V0", "wording": "No detectable difference at this sample size between V4 and V0."},
+            ]},
+            indices=indices,
+        ),
+    }
+    run = tmp_path / "run" / "test"
+    run.mkdir(parents=True)
+    for name, payload in outputs.items():
+        (run / name).write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
+        assert scan_public_payload(payload) == [], name
+
+    report = scan_run_dir(tmp_path / "run", check_test_ids=False)
+    assert report["files_scanned"] == 4 and report["clean"] is True and report["identifier_hits"] == []
+    for name in outputs:
+        text = (run / name).read_text(encoding="utf-8")
+        assert not any(code in text for code in barcodes), name
+        assert "TCGA" not in text, name
+
+    # the scan is not vacuous: a barcode written next to them is found
+    (run / "leak.json").write_text(json.dumps({"patient": barcodes[0]}), encoding="utf-8")
+    assert scan_run_dir(tmp_path / "run", check_test_ids=False)["clean"] is False
+
+    # a barcode used as the patient key is refused by every new aggregate, and never echoed
+    leaky = [{**row, "patient_key": barcodes[i]} for i, row in enumerate(by_variant["V4"])]
+    for call in (
+        lambda: heldout.strata_metrics(leaky, metadata, strata=["site_id"], class_names=CLASSES),
+        lambda: heldout.paired_comparison(leaky, leaky, indices=indices, a="V4", b="V3"),
+        lambda: heldout.calibration_on_test(leaky, 1.0, ece_bins=ECE_BINS, indices=indices),
+    ):
+        with pytest.raises(ValueError, match="pseudonymous") as error:
+            call()
+        assert not any(code in str(error.value) for code in barcodes)
