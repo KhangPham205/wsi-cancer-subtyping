@@ -4,8 +4,8 @@ One command runs the single unlock of the held-out test as separate stages (D-09
 
     preflight -> seed-refits -> freeze -> run (unlock) -> attention
 
-This module currently holds the CLI contract, the committed-plan loader, the held-out input loader and the first half
-of the ``preflight`` stage (16-11); the later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage``
+This module currently holds the CLI contract, the committed-plan loader, the held-out input loader and the whole
+``preflight`` stage (16-11 and 16-13); the later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage``
 choices of :func:`build_parser`.
 
 Run::
@@ -20,10 +20,14 @@ refuses to run (exit 2) unless the resolved lock directory and runs directory li
 and ``experiments/runs/``. It never skips the plan git check.
 
 The preflight is READ-ONLY with respect to the held-out test (D-07, RESEARCH Pattern 2): it reads the lock only through
-``TestLock.access_count()``, never calls ``acquire``, never creates the lock file and never reads a test feature, a
-label-derived prediction or a result. It checks, in this order: the plan is tracked and clean in git, the plan agrees with
-the frozen protocol, the split provenance, the test identity (set sha, label CSV, sites, one slide per patient), the frozen
-set, the lock state and the real-data gates of D-38. Every result goes to ``preflight.json``.
+``TestLock.access_count()``, never calls ``acquire``, never creates the lock file, never scores a model on a test slide and
+never reads a test embedding. It checks, in this order: the plan is tracked and clean in git, the plan agrees with the frozen
+protocol, the split provenance, the test identity (set sha, label CSV, sites, one slide per patient), the frozen set, the
+lock state and the D-38 gates, then (16-13) the access-set members and their registry aliases (D-05), leakage from each
+member's recorded provenance (D-03), the test-cache coverage of every encoder (D-11, ``preflight_coverage.json``), the
+prior peeks (D-04), the output sanitisation dry run (D-14), the app/evaluation parity gate on a development slide (D-13,
+``parity.json``) and the recipe dry check of every pre-registered randomisation stage (D-23). Every result goes to
+``preflight.json``; ``--device cuda`` runs the parity gate and the recipe check under ``gpu_session`` (R-26).
 
 Exit codes follow the shared table of every Phase 5-9 and 16 CLI (07 D-05; D-40 lists the reason codes). Every failure
 leaves through :func:`_fail`: one JSON line on stderr ``{"error": <reason>, "reason", "message", "exit_code"}``.
@@ -50,8 +54,10 @@ file in the run directory holds repo-relative paths only (D-27, D-40).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -61,9 +67,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import cv_common
+import numpy as np
+import torch
 import yaml
 from cv_common import (
     EXIT_CONFIG,
+    EXIT_GPU_BUSY,
     EXIT_INTEGRITY,
     EXIT_MISSING_FEATURES,
     EXIT_OK,
@@ -72,6 +81,7 @@ from cv_common import (
 )
 from wsi_ai import privacy
 from wsi_ai.datasets.cohort_batch import is_real_cohort, verify_cohort_features
+from wsi_ai.evaluation.attention_checks import CASCADE_STAGES
 from wsi_ai.evaluation.run_manifest import (
     RunManifestError,
     load_run_manifest,
@@ -80,20 +90,34 @@ from wsi_ai.evaluation.run_manifest import (
     write_run_manifest,
 )
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
-from wsi_ai.inference.results import list_inference_results
+from wsi_ai.features.extractor import FeatureExtractionConfig
+from wsi_ai.inference import batch_predict
+from wsi_ai.inference.attention_probes import attention_for_bag, randomize_cascade
+from wsi_ai.inference.batch_predict import (
+    BagResolutionError,
+    predict_member,
+    resolve_member_bags,
+)
+from wsi_ai.inference.pipeline import SlideInferenceRequest, run_slide_inference
+from wsi_ai.inference.results import compute_inference_id, list_inference_results
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
     MODEL_ID_PATTERN,
     PROVENANCE_TRAINED,
     CheckpointContract,
     CheckpointError,
+    load_checkpoint,
     read_contract,
 )
 from wsi_ai.models.model_registry import ModelRegistry
+from wsi_ai.runtime.device import ResolvedDevice, resolve_device
+from wsi_ai.runtime.gpu_lease import GpuBusyError
+from wsi_ai.runtime.gpu_session import gpu_session
 from wsi_ai.runtime.paths import (
     PathConfigError,
     RunDirError,
     assert_no_absolute_paths,
+    encoder_weights_dir,
     eval_locks_dir,
     experiments_runs_dir,
     models_dir,
@@ -133,6 +157,11 @@ FROZEN_SET_SCHEMA = "refit-set/1.0"
 GATE_NAMES = ("frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0", "phase8_test_caches")
 COVERAGE_SCHEMA = "heldout-preflight-coverage/1.0"
 COVERAGE_FILE = "preflight_coverage.json"
+PARITY_FILE = "parity.json"
+RECIPE_SCHEME = (
+    "Phase 10 library scheme (D-23 as amended 2026-10-19): cumulative stages, seed + stage index per stage, "
+    "each stage resets its own module.modules(); one instantiation per (variant, stage) on the development parity slide"
+)
 
 #: D-40 reason code -> exit code (exit 7 and 8 belong to ``update_model_card.py``).
 REASON_EXIT: dict[str, int] = {
@@ -574,8 +603,8 @@ def real_data_gates(inputs: HeldoutInputs) -> dict[str, dict[str, Any]]:
 
     ``frozen_set`` (the Phase 9 freeze exists and verified), ``registrations_v1_v5`` (every frozen variant but V0 is
     registered with the frozen weights sha), ``deployed_v4`` (the deployed variant is the protocol's and registered) and
-    ``split_and_v0`` (the Phase 7 split verified and V0 registered). The Phase 8 test-cache gate belongs to the coverage
-    check of the second preflight part.
+    ``split_and_v0`` (the Phase 7 split verified and V0 registered). ``run_preflight_stage`` adds the fifth gate,
+    ``phase8_test_caches`` (N/N test caches on the pinned extraction), from :func:`check_coverage`.
     """
     variants = inputs.frozen_set["variants"]
     gates: dict[str, dict[str, Any]] = {
@@ -1203,6 +1232,197 @@ def sanitisation_dry_run(inputs: HeldoutInputs, members: list[Member]) -> dict[s
     return {"n_records": len(records), "n_members": len(members), "n_slides": len(inputs.test_ids), "n_findings": 0}
 
 
+# --------------------------------------------------------------------------- device, parity gate and recipe dry check
+@contextlib.contextmanager
+def _inference_device(device: str, *, run_id: str, lease_timeout: float | None) -> Any:
+    """``"cpu"`` (no lease, R-26) or a ``ResolvedDevice`` obtained UNDER ``gpu_session`` (lease, Ollama unload, headroom).
+
+    A lease or headroom failure is exit 5 ``gpu_busy``; there is never a CPU fallback. ``batch_predict`` and the pipeline
+    never resolve ``"auto"`` or open a GPU session themselves.
+    """
+    if device == "cpu":
+        yield "cpu"
+        return
+    wait = DEFAULT_LEASE_TIMEOUT_S if lease_timeout is None else float(lease_timeout)
+    try:
+        with gpu_session(
+            device=device, mode="on", holder_kind="cli", holder_id=run_id, purpose="heldout_preflight", wait_s=wait
+        ):
+            yield resolve_device(device)
+    except GpuBusyError as exc:
+        raise _fail(EXIT_GPU_BUSY, "gpu_busy", f"The GPU cannot be used for --device {device}: {exc}") from None
+
+
+def _device_name(device: ResolvedDevice | str) -> str:
+    return device if isinstance(device, str) else device.device
+
+
+def _within(difference: float, tolerance: float) -> bool:
+    """``difference <= tolerance`` inclusive; float noise at exactly the boundary (1e-9 relative) counts as equal."""
+    return difference <= tolerance or math.isclose(difference, tolerance, rel_tol=1e-9, abs_tol=0.0)
+
+
+def _tolerance(plan: dict[str, Any]) -> float:
+    value = plan["inference"].get("parity_tolerance_logit")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise _config_error("The plan inference.parity_tolerance_logit must be a positive number.")
+    return float(value)
+
+
+def _stored_app_result(inputs: HeldoutInputs, deployed: Member) -> tuple[str, dict[str, Any]] | None:
+    """The first development slide (sorted) holding a completed app result of exactly the deployed weights, or ``None``.
+
+    The result must name the deployed model and its ``inference_id`` must be the id derived from the result's own
+    ``bag_feature_key``, the model id and the deployed ``weights_sha256``; a result of other weights is not a reference.
+    """
+    for slide_id in inputs.dev_ids:
+        for result in list_inference_results(processed_dir(), slide_id):
+            key = result.get("bag_feature_key")
+            if result.get("model_id") != deployed.model_id or not isinstance(key, str):
+                continue
+            if compute_inference_id(key, deployed.model_id, deployed.weights_sha256) == result.get("inference_id"):
+                return slide_id, result
+    return None
+
+
+def _run_app_inference(
+    inputs: HeldoutInputs, plan: dict[str, Any], deployed: Member, slide_id: str, device: ResolvedDevice | str
+) -> dict[str, Any]:
+    """The app path in process on ONE development slide (D-13): ``run_slide_inference`` with an explicit plan device."""
+    sample = inputs.dataset.by_slide_id()[slide_id]
+    request = SlideInferenceRequest(
+        slide_id=slide_id,
+        slide_path=raw_data_dir() / sample.slide_ref,
+        extraction_dir=processed_dir() / slide_id / inputs.extraction_pins[slide_id],
+        model_id=deployed.model_id,
+        processed_dir=processed_dir(),
+        models_dir=models_dir(),
+        encoder_weights_dir=encoder_weights_dir(),
+        extraction=FeatureExtractionConfig(device=_device_name(device).split(":")[0]),
+        allow_synthetic_models=inputs.allow_synthetic_fixture,
+        instance_chunk_size=int(plan["inference"].get("instance_chunk_size", 16384)),
+    )
+    try:
+        return run_slide_inference(request)
+    except Exception as exc:  # noqa: BLE001 - any failure of the app path blocks the unlock; the type is reported, no text
+        raise _fail(
+            EXIT_INTEGRITY, "parity_failed",
+            f"The in-process app inference on the development parity slide failed ({type(exc).__name__}).",
+        ) from None
+
+
+def check_parity(
+    inputs: HeldoutInputs, plan: dict[str, Any], members: list[Member], run_dir: Path, *, device: ResolvedDevice | str
+) -> dict[str, Any]:
+    """The app/evaluation parity gate of the deployed member (D-13); exit 3 ``parity_failed``. Test slides are never used.
+
+    ``predict_member`` logits on one DEVELOPMENT slide are compared with the app's ``result.json`` ``class_logits``
+    (a dict, converted to a vector in ``class_names`` order). The reference is the first development slide (sorted
+    ``slide_id``) that already holds a completed result of the deployed weights; else the app path runs in process on the
+    first development slide with ``FeatureExtractionConfig(device=<the plan's device>)``, never ``auto``.
+    ``max |dlogit| <= parity_tolerance_logit`` (inclusive). ``parity.json`` is written before the verdict.
+    """
+    tolerance = _tolerance(plan)
+    deployed = next(m for m in members if m.deployed)
+    contract = read_contract(deployed.checkpoint_dir)
+    found = _stored_app_result(inputs, deployed)
+    if found is None:
+        if not inputs.dev_ids:
+            raise _config_error("The split has no development slide for the parity gate.")
+        slide_id = inputs.dev_ids[0]
+        result = _run_app_inference(inputs, plan, deployed, slide_id, device)
+    else:
+        slide_id, result = found
+    if slide_id in set(inputs.test_ids):
+        raise _fail(EXIT_INTEGRITY, "leakage_detected", "The parity slide is a test slide; only development slides are allowed.")
+    try:
+        stored = np.asarray([float(result["class_logits"][name]) for name in contract.class_names], dtype=np.float64)
+    except (KeyError, TypeError, ValueError):
+        raise _fail(EXIT_INTEGRITY, "parity_failed", "The app result carries no class_logits for the model's classes.") from None
+    try:
+        (prediction,) = predict_member(
+            deployed.checkpoint_dir, [slide_id], processed_dir=processed_dir(), dataset=inputs.dataset,
+            extractions=inputs.extraction_pins, device=device,
+            instance_chunk_size=int(plan["inference"].get("instance_chunk_size", 16384)), return_attention=False,
+            allow_synthetic=inputs.allow_synthetic_fixture,
+        )
+    except BagResolutionError as exc:
+        raise _fail(EXIT_MISSING_FEATURES, exc.reason_code, f"The parity slide has no usable bag: {exc.message}") from None
+    difference = float(np.max(np.abs(prediction.logits.astype(np.float64) - stored)))
+    app_device = result.get("device")
+    parity = {
+        "slide_id": slide_id,
+        "inference_id": result.get("inference_id"),
+        "max_abs_logit_diff": difference,
+        "tolerance": tolerance,
+        "device_eval": _device_name(device),
+        "device_app": str(app_device.get("device")) if isinstance(app_device, dict) else "unknown",
+    }
+    _write_json_atomic(Path(run_dir) / PARITY_FILE, parity)
+    if not _within(difference, tolerance):
+        raise _fail(
+            EXIT_INTEGRITY, "parity_failed",
+            f"The evaluation path differs from the app by {difference:.3g} in logit (tolerance {tolerance:g}).",
+        )
+    return parity
+
+
+def recipe_dry_check(
+    inputs: HeldoutInputs, plan: dict[str, Any], members: list[Member], *, slide_id: str, device: ResolvedDevice | str
+) -> list[dict[str, Any]]:
+    """Instantiate every pre-registered randomisation stage once, before the freeze (D-09, D-23 as amended; 10-03 gate).
+
+    For ``frozen:<V>`` of each ``attention.variants`` and each plan level (``attention.randomisation.levels``: level name
+    -> cascade stage), :func:`randomize_cascade` makes the randomised copy and :func:`attention_for_bag` runs it on the
+    development parity slide's bag; no test data is read. The scheme is the Phase 10 library's own (amended 2026-10-19):
+    stages are cumulative, each stage draws under ``seed + stage index`` and resets its own ``module.modules()``. A level
+    naming a stage outside ``CASCADE_STAGES`` exits 2 ``config_invalid``.
+    """
+    attention = plan["attention"]
+    randomisation = attention.get("randomisation") if isinstance(attention, dict) else None
+    levels = randomisation.get("levels") if isinstance(randomisation, dict) else None
+    seeds = randomisation.get("seeds") if isinstance(randomisation, dict) else None
+    variants = attention.get("variants") if isinstance(attention, dict) else None
+    if not isinstance(levels, dict) or not levels or not isinstance(seeds, list) or not seeds or not isinstance(variants, list):
+        raise _config_error("The plan attention block needs variants, randomisation.levels and randomisation.seeds.")
+    for level, stage in levels.items():
+        if stage not in CASCADE_STAGES:
+            raise _config_error(f"The plan level '{level}' names the unknown cascade stage '{stage}'; known: {list(CASCADE_STAGES)}.")
+    if slide_id in set(inputs.test_ids):
+        raise _fail(EXIT_INTEGRITY, "leakage_detected", "The recipe dry check slide is a test slide.")
+    chunk = int(plan["inference"].get("instance_chunk_size", 16384))
+    seed = int(seeds[0])
+    by_id = {m.member_id: m for m in members}
+    rows: list[dict[str, Any]] = []
+    for variant in variants:
+        member = by_id.get(f"frozen:{variant}")
+        if member is None:
+            raise _config_error(f"The plan attention variant '{variant}' is not a frozen member.")
+        contract, model = load_checkpoint(member.checkpoint_dir, device=_device_name(device), allow_synthetic=inputs.allow_synthetic_fixture)
+        try:
+            [record] = resolve_member_bags(
+                contract, [slide_id], processed_dir=processed_dir(), dataset=inputs.dataset, extractions=inputs.extraction_pins
+            )
+        except BagResolutionError as exc:
+            raise _fail(EXIT_MISSING_FEATURES, exc.reason_code, f"The parity slide has no usable bag: {exc.message}") from None
+        bag = torch.from_numpy(batch_predict._load_bag(record)).to(_device_name(device))  # the one bag loader of batch_predict
+        trained = attention_for_bag(model, bag, chunk)
+        for level, stage in levels.items():
+            try:
+                weights = attention_for_bag(randomize_cascade(model, stage, seed), bag, chunk)
+            except Exception as exc:  # noqa: BLE001 - an unrunnable stage must stop the run before the freeze
+                raise _config_error(f"Recipe ({variant}, {stage}) cannot be instantiated ({type(exc).__name__}).") from None
+            total = float(weights.sum())
+            if weights.shape != (int(bag.shape[0]),) or not np.all(np.isfinite(weights)) or abs(total - 1.0) > 1e-4:
+                raise _config_error(f"Recipe ({variant}, {stage}) gave attention that is not a distribution over the bag.")
+            rows.append({
+                "variant_id": variant, "member_id": member.member_id, "level": level, "stage": stage, "seed": seed,
+                "n_patches": int(bag.shape[0]), "status": "ok", "attention_sum": total,
+                "max_abs_change": float(np.max(np.abs(weights - trained))),
+            })
+    return rows
+
+
 # --------------------------------------------------------------------------- fixture mode and run dir
 def checkout_root() -> Path:
     """The source checkout this file lives in, from ``__file__`` (never ``repo_root()``, which tests override)."""
@@ -1440,6 +1660,15 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         extras["disclosure"] = disclosure
         _record(items, "prior_test_inferences", {"n_inferences": len(prior), "per_model": disclosure})
         _record(items, "sanitisation_dry_run", sanitisation_dry_run(inputs, members))
+        with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout) as resolved:
+            parity = check_parity(inputs, plan, members, run_dir, device=resolved)
+            _record(items, "parity", {
+                "slide_id_is_development": True, "max_abs_logit_diff": parity["max_abs_logit_diff"],
+                "tolerance": parity["tolerance"], "device_eval": parity["device_eval"], "device_app": parity["device_app"],
+            })
+            recipes = recipe_dry_check(inputs, plan, members, slide_id=parity["slide_id"], device=resolved)
+        extras["recipe_dry_check"] = recipes
+        _record(items, "recipe_dry_check", {"n_recipes": len(recipes), "scheme": RECIPE_SCHEME})
     except CliError as exc:
         _record_failure(run_dir, exc, items, honesty, plan_sha, device, session.get("count"), extras)
         raise
