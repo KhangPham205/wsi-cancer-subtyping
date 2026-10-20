@@ -28,7 +28,14 @@ from typing import Any
 import numpy as np
 
 from wsi_ai.evaluation import stats
-from wsi_ai.evaluation.metrics import binary_auroc
+from wsi_ai.evaluation.calibration import calibration_summary
+from wsi_ai.evaluation.metrics import (
+    binary_auroc,
+    brier_score,
+    classification_metrics,
+    nll_from_logits,
+)
+from wsi_ai.evaluation.uncertainty import wilson_interval
 
 HELDOUT_PREDICTION_SCHEMA = "heldout-prediction/1.0"
 
@@ -52,6 +59,10 @@ REQUIRED_ROW_KEYS = (
 )
 
 _CI_CONFIDENCE = 0.95
+
+AUX_LABEL = "auxiliary model; not an estimate of any deployed model"
+BCA_OMITTED_REASON = "not provided by wsi_ai.evaluation.stats"
+DEFAULT_ECE_BINS: dict[str, int] = {"equal_mass": 5, "equal_width": 10}
 
 
 # --------------------------------------------------------------------------------------
@@ -197,12 +208,48 @@ def _finite_or_none(value: Any) -> float | None:
 _Value = tuple[float | None, str | None]
 
 
-def _evaluate(prep: _Prepared, idx: np.ndarray) -> dict[str, _Value]:
-    """Every reported statistic on the rows ``idx``, each as ``(value | None, reason | None)``."""
+def _undefined_reason(value: Any, reason: str) -> str | None:
+    return None if value is not None else reason
+
+
+def _evaluate(prep: _Prepared, idx: np.ndarray, ece_bins: Mapping[str, int] | None) -> dict[str, _Value]:
+    """Every reported statistic on the rows ``idx``, each as ``(value | None, reason | None)``.
+
+    ``ece_bins=None`` selects the auxiliary set (ROC-AUC and accuracy only, D-16).
+    """
     y = prep.y[idx]
     p = prep.probs[idx]
     auc, auc_reason = binary_auroc((y == prep.positive).astype(np.int64), p[:, prep.positive])
-    return {"roc_auc": (auc, auc_reason)}
+    out: dict[str, _Value] = {
+        "roc_auc": (auc, auc_reason),
+        "accuracy": (float((p.argmax(axis=1) == y).mean()), None),
+    }
+    if ece_bins is None:
+        return out
+
+    cm = classification_metrics(y, p, list(prep.class_names))
+    out["balanced_accuracy"] = (cm["balanced_accuracy"], cm["balanced_accuracy_undefined_reason"])
+    out["macro_f1"] = (cm["macro_f1"], _undefined_reason(cm["macro_f1"], "no class has a defined F1"))
+    for entry in cm["per_class"]:
+        name = entry["class_name"]
+        out[f"precision:{name}"] = (
+            entry["precision"], _undefined_reason(entry["precision"], "class never predicted")
+        )
+        out[f"recall:{name}"] = (
+            entry["recall"], _undefined_reason(entry["recall"], "no true samples of this class")
+        )
+        out[f"f1:{name}"] = (
+            entry["f1"], _undefined_reason(entry["f1"], "class absent from y_true and never predicted")
+        )
+        out[f"pr_auc:{name}"] = (entry["average_precision"], entry["average_precision_undefined_reason"])
+    out["brier"] = brier_score(y, p)
+    out["nll"] = nll_from_logits(y, prep.logits[idx], 1.0)
+    calibration = calibration_summary(
+        y, p, equal_mass_bins=ece_bins["equal_mass"], equal_width_bins=ece_bins["equal_width"]
+    )
+    out["ece_em5"] = (calibration["ece_em5"], calibration["reason"])
+    out["ece_ew10"] = (calibration["ece_ew10"], calibration["reason"])
+    return out
 
 
 def _summarise(
@@ -250,27 +297,115 @@ def _summarise(
     return out
 
 
+def _check_ece_bins(ece_bins: Mapping[str, int] | None) -> dict[str, int]:
+    bins = dict(DEFAULT_ECE_BINS if ece_bins is None else ece_bins)
+    if set(bins) != {"equal_mass", "equal_width"}:
+        raise ValueError("ece_bins must have exactly the keys 'equal_mass' and 'equal_width'")
+    return bins
+
+
+def _wilson(successes: int, n: int, alpha: float) -> tuple[list[float] | None, str | None]:
+    interval, reason = wilson_interval(int(successes), int(n), confidence=1.0 - alpha)
+    if interval is None:
+        return None, reason
+    return [float(interval[0]), float(interval[1])], None
+
+
+def _with_wilson(metric: dict[str, Any], successes: int, n: int, alpha: float) -> dict[str, Any]:
+    interval, reason = _wilson(successes, n, alpha)
+    return {**metric, "wilson95": interval, "wilson_confidence": 1.0 - alpha, "wilson95_reason": reason}
+
+
 def heldout_metrics(
+    preds: Iterable[Mapping[str, Any]],
+    class_names: Sequence[str],
+    *,
+    indices: Sequence[np.ndarray],
+    wilson_alpha: float = 0.05,
+    ece_bins: Mapping[str, int] | None = None,
+    temperature: float | None = None,
+    positive_class: str = "LUSC",
+) -> dict[str, Any]:
+    """Held-out metrics of one member with patient-cluster bootstrap CIs over the shared ``indices`` (D-16).
+
+    ``preds`` are the prediction rows of one member in any order; they are sorted by ``patient_key`` so the
+    result does not depend on the row order, and ``indices`` must come from :func:`shared_bootstrap_indices`.
+    The scored probabilities are the member's own ``probabilities`` (before any temperature). ``temperature``
+    is the checkpoint's value, recorded for the calibration step and never fitted here. Every metric is
+    ``{value, ci95, ci_method, n_patients, n_slides, undefined_resamples, reason}``; ``accuracy`` and each
+    class recall add ``wilson95``. BCa is omitted with its reason.
+    """
+    bins = _check_ece_bins(ece_bins)
+    if temperature is not None and not (np.isfinite(float(temperature)) and float(temperature) > 0.0):
+        raise ValueError(f"temperature must be a finite number > 0 or None, got {temperature!r}")
+    prep = _prepare(preds, class_names, positive_class)
+    replicates = _check_indices(indices, prep.n)
+    point = _evaluate(prep, np.arange(prep.n, dtype=np.int64), bins)
+    sampled = [_evaluate(prep, idx, bins) for idx in replicates]
+    common = {"n_boot": len(replicates), "n_patients": prep.n, "n_slides": prep.n}
+
+    def metric(name: str) -> dict[str, Any]:
+        return _summarise(point[name], [s[name] for s in sampled], **common)
+
+    counts = classification_metrics(prep.y, prep.probs, list(prep.class_names))
+    cm = np.asarray(counts["confusion_matrix"], dtype=np.int64)
+    per_class: dict[str, Any] = {}
+    pr_auc: dict[str, Any] = {}
+    for c, name in enumerate(prep.class_names):
+        support = int(cm[c].sum())
+        per_class[name] = {
+            "support": support,
+            "precision": metric(f"precision:{name}"),
+            "recall": _with_wilson(metric(f"recall:{name}"), int(cm[c, c]), support, wilson_alpha),
+            "f1": metric(f"f1:{name}"),
+        }
+        pr_auc[name] = {**metric(f"pr_auc:{name}"), "prevalence": support / prep.n}
+
+    return {
+        "n_patients": prep.n,
+        "n_slides": prep.n,
+        "class_names": list(prep.class_names),
+        "positive_class": positive_class,
+        "temperature": None if temperature is None else float(temperature),
+        "wilson_alpha": wilson_alpha,
+        "ece_bins": bins,
+        "roc_auc": metric("roc_auc"),
+        "balanced_accuracy": metric("balanced_accuracy"),
+        "accuracy": _with_wilson(metric("accuracy"), int(np.trace(cm)), prep.n, wilson_alpha),
+        "macro_f1": metric("macro_f1"),
+        "per_class": per_class,
+        "confusion_matrix": {
+            "matrix": cm.tolist(),
+            "axes": counts["confusion_matrix_axes"],
+            "class_names": list(prep.class_names),
+        },
+        "pr_auc": pr_auc,
+        "brier": metric("brier"),
+        "nll": metric("nll"),
+        "ece_em5": metric("ece_em5"),
+        "ece_ew10": metric("ece_ew10"),
+        "bca": {"value": None, "ci95": None, "reason": BCA_OMITTED_REASON},
+    }
+
+
+def aux_metrics(
     preds: Iterable[Mapping[str, Any]],
     class_names: Sequence[str],
     *,
     indices: Sequence[np.ndarray],
     positive_class: str = "LUSC",
 ) -> dict[str, Any]:
-    """Held-out metrics of one member with patient-cluster bootstrap CIs over the shared ``indices``.
+    """ROC-AUC and accuracy only, for an auxiliary (fold or seed) member (D-16).
 
-    ``preds`` are the prediction rows of one member in any order; they are sorted by ``patient_key`` so the
-    result does not depend on the row order, and ``indices`` must come from :func:`shared_bootstrap_indices`.
+    The result is labelled :data:`AUX_LABEL`: an auxiliary model is not an estimate of any deployed model.
     """
     prep = _prepare(preds, class_names, positive_class)
     replicates = _check_indices(indices, prep.n)
-    point = _evaluate(prep, np.arange(prep.n, dtype=np.int64))
-    sampled = [_evaluate(prep, idx) for idx in replicates]
+    point = _evaluate(prep, np.arange(prep.n, dtype=np.int64), None)
+    sampled = [_evaluate(prep, idx, None) for idx in replicates]
     common = {"n_boot": len(replicates), "n_patients": prep.n, "n_slides": prep.n}
     return {
-        "n_patients": prep.n,
-        "n_slides": prep.n,
-        "class_names": list(prep.class_names),
-        "positive_class": positive_class,
         "roc_auc": _summarise(point["roc_auc"], [s["roc_auc"] for s in sampled], **common),
+        "accuracy": _summarise(point["accuracy"], [s["accuracy"] for s in sampled], **common),
+        "label": AUX_LABEL,
     }

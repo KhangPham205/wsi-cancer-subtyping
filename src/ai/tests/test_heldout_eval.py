@@ -10,9 +10,11 @@ import json
 import math
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
+
 from wsi_ai.evaluation import heldout, stats
 from wsi_ai.evaluation.metrics import binary_auroc
 
@@ -203,7 +205,7 @@ def _full(rows, *, B=60, seed=3, temperature=None, positive_class="LUSC"):
 def _walk_metric_dicts(node, path=""):
     """Yield (path, dict) for every ``{value, ci95, ...}`` metric dict in a result tree."""
     if isinstance(node, dict):
-        if "value" in node and "ci95" in node:
+        if "value" in node and "ci_method" in node:
             yield path, node
         for key, child in node.items():
             yield from _walk_metric_dicts(child, f"{path}/{key}")
@@ -346,5 +348,5 @@ def test_temperature_is_recorded_not_fitted_and_bca_is_omitted_with_reason():
     assert result["temperature"] == 2.0
     assert result["bca"] == {"value": None, "ci95": None, "reason": "not provided by wsi_ai.evaluation.stats"}
     assert not hasattr(heldout, "fit_temperature")
-    source = open(heldout.__file__, encoding="utf-8").read()
+    source = Path(heldout.__file__).read_text(encoding="utf-8")
     assert "fit_temperature(" not in source and "import fit_temperature" not in source
