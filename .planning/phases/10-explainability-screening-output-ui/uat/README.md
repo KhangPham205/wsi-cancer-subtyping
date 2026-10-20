@@ -3,7 +3,7 @@
 Status: captured 2026-10-20 (UTC); **reviewed and approved by the user** in plan 10-03 Task 3 (screenshots aligned and
 identifier-free). Committed as the Task 1 evidence of plan 10-03.
 
-Re-capture (plan 10-38, 2026-10-20 UTC; **pending the user's review at Task 2**): six images, `07`, `10`, `11`, `12`, `13`
+Re-capture (plan 10-38, 2026-10-20 UTC; **reviewed and approved by the user** at plan 10-38 Task 2, 2026-10-20, reply: `Approved`): six images, `07`, `10`, `11`, `12`, `13`
 and `14`, were captured again on the same V0 development slide after the CR-FE-02 fix (plan 10-35), with the same file names
 and views and the same encoding. The reason is CR-FE-02: the approved 10-03 versions of `07` and `12` showed rank chips of
 outlines that lie off screen, pinned to the edges and corners of the canvas (visible as chips `8`, `4` and `2` in `07` and as
