@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-03-PLAN.md
-last_updated: "2026-10-20T14:26:09.117Z"
+stopped_at: Completed 16-04-PLAN.md
+last_updated: "2026-10-20T14:40:06.921Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 16 execution started
-state_head: c8f4ed7f11f473aa8804a091abc75d36075ffd35
+state_head: 7f1ff509ecb546ffbbe9c954a1314d6800398fc5
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 242
-  completed_plans: 206
+  completed_plans: 207
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 2 of 29
+Plan: 3 of 29
 Status: Ready to execute
 Last activity: 2026-10-20 — Phase 16 execution started
 
@@ -279,6 +279,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
 | Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
 | Phase 16 P03 | 30 min | 2 tasks | 3 files |
+| Phase 16 P04 | 12 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -623,6 +624,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
 - [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
 - [Phase 10]: Phase 10 reopened by user decision (2026-10-20) with XAI-03 still Deferred; the override closure (000dc2e) is undone and 10-VERIFICATION.md is back to gaps_found 8/9 — User continues with Phase 16 while Phase 10 stays In Progress on the deferred tile-latency gap (/gsd-debug, WR-01 fix, re-measure)
+- [Phase 16]: 16-04: keep the Phase 10 attention RNG (cascade seed + stage index; deletion default_rng((seed, int(q)))); flip rates and stability Jaccard are additive options on the XAI-06 owner modules — User decision 2026-10-19 (D-22/D-23/D-24 amendments); rand:<parent>:<stage>:<seed> recipe ids describe the library scheme and REPORT.md states the deviation in 16-22
 
 ### Pending Todos
 
@@ -688,9 +690,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-03-PLAN.md
+**Stopped at:** Completed 16-04-PLAN.md
 
-Last session: 2026-10-20T14:26:08.916Z
+Last session: 2026-10-20T14:40:01.151Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
