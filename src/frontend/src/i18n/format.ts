@@ -43,6 +43,8 @@ export interface FormatNumberOptions {
   significantDigits?: number;
   /** Fixed fraction digits (min = max). Ignored when `significantDigits` is given. */
   fractionDigits?: number;
+  /** Set false to drop the thousands separator (file sizes such as "1024.0 KB" keep their pre-i18n EN shape). Default true. */
+  grouping?: boolean;
 }
 
 /** Plain decimal number (never a percent: attention values are not probabilities). */
@@ -56,6 +58,9 @@ export function formatNumber(v: number, lang: Lang, opts: FormatNumberOptions = 
   } else if (opts.fractionDigits !== undefined) {
     options.minimumFractionDigits = opts.fractionDigits;
     options.maximumFractionDigits = opts.fractionDigits;
+  }
+  if (opts.grouping === false) {
+    options.useGrouping = false;
   }
   return new Intl.NumberFormat(locale(lang), options).format(v);
 }

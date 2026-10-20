@@ -363,6 +363,71 @@ Remaining limitations and hand-offs:
 - [ ] Phase 14 consumes `src/ai/tests/fixtures/inference_pipeline_versions.json` (R-47); Phase 16 binds the frozen set by `(model_id, weights_sha256)`
       and the held-out lock key `809bb4c70f2f…`; `wsi_ai.evaluation.wording` is reused by Phase 16
 
+## Phase 10 — Explainability & screening output UI (milestone v1.0)
+
+Plan: `.planning/phases/10-explainability-screening-output-ui/`. Decisions: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and
+typed i18n), ADR-45 (attention sanity checks and wording); routes, modules and rules in `docs/ARCHITECTURE.md` ("Phase 10") and
+`docs/DEV_GUIDE.md` ("Phase 10"). Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
+Levels are the ones reached, nothing is rounded up. Everything below is output presentation: the attention is an association,
+not a localisation, no number here is a performance claim, and the Vietnamese texts are **UNVERIFIED** drafts.
+
+What shipped, per plan family (the consumer-visible identities 10-01, 10-02 and 10-03 are the closures of the backend, frontend and phase families):
+
+- [x] 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23, 10-01 Backend: `wsi_ai.visualization` (grid, viridis and PuOr, rank and linear
+      scales, 1 px/cell PNG, concentration, top and bottom k, legend, overview), safety texts v0 (12 keys) and its route, the single
+      `attention.h5` reader and seeded synthetic inference writer, `require_fresh_inference` with five error classes and the
+      `WSI_EXPLAIN_CACHE_BYTES` caches, the attention summary, heatmap, cells, overview and patch-image routes (`hm1-` ETags), the
+      screening payload (`sc1-`), the model-card view (`mc1-`) and About data, the seven-slide `seed_e2e_fixture.py`, the torch-free import
+      guard over every route and the cross-route privacy scan — XAI-01, XAI-02, XAI-04, XAI-05 (I,S)
+- [x] 10-07, 10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25, 10-02 Frontend: typed i18n with `formatPercent` pinned to the shared
+      confidence fixture, language toggle and UNVERIFIED review notice, heatmap geometry and the WSIViewer heatmap layer (sub-rectangle
+      `drawImage`, HUD caption, outlines, focus, hover), `deriveScreeningState` for every row of the state matrix, WAI-ARIA right-column tabs,
+      ScreeningOutput, ModelCard, AboutData, HeatmapControls, TopPatchGallery, OverviewThumbs and the composed ScreeningTab wired into the
+      viewer — XAI-03, XAI-04, XAI-05 (I,S); the seeded Screening tab and the heatmap following pan and zoom were approved by the user on 2026-10-19
+- [x] 10-06, 10-11 Attention sanity checks: the split-agnostic library (Spearman, cascade randomisation, deletion against random with a
+      patient-cluster bootstrap, fold stability) and the development-split-only `experiments/attention_checks.py` (`--split test` exits 4,
+      no unlock path) — XAI-06 (I,S); no real-model check has been run and no result is recorded
+- [x] 10-26 Real alignment and plumbing check of every backend route on the registered V0's in-sample development-slide inference
+      (`test_phase10_real_heatmap.py`, 1 passed, 0 skipped; not model performance) and the tile-latency benchmark script
+      `experiments/benchmarks/heatmap_overhead.py` — XAI-01..XAI-04 (R for alignment and plumbing)
+- [x] 10-27, 10-29 i18n migration of the header, status bar, slide browser, metadata panel, AnalysisPanel, ProcessingPanel and the viewer HUD with
+      byte-identical EN and VI drafts — XAI-05 (I,S)
+- [x] 10-28, 10-31 Two-backend Playwright harness (clean :8000/:4173, seeded :8001/:4174), the clean-backend Screening spec and the 17-test
+      seeded Chromium Screening and heatmap spec (heatmap pixels at the peak cell, captions, EN and VI, every state row) — XAI-03..XAI-05 (S)
+- [x] 10-32 ADR-43, ADR-44 and ADR-45, the ARCHITECTURE and DEV_GUIDE Phase 10 sections, and this list
+- [x] ADR-43, ADR-44, ADR-45 recorded in `docs/DECISIONS.md` (ADR-25 stays reserved for Phase 14)
+- [x] 10-33 Gap closure, tile isolation: overview and patch reads on the explainability reader handle (`SlideManager.lease_reader`, no tile lock),
+      `max_size` buckets 256, 512, 1024 and 2048, summary validated before a 304 (ADR-43 amendment) — XAI-01..XAI-03. 10-34 slide switch: the Screening
+      state follows the slide of the payload — XAI-04. 10-35 ghost labels: no outline stroke and no rank chip for an off-canvas box — XAI-03.
+      10-36 attention-check CLI guard: `--label-csv` required unless every model is synthetic, mixed provenance exits 2 — XAI-06
+- [x] Suites green at plan 10-39 (measured 2026-10-20 in the main checkout; Phase 9 exit in brackets): wsi_ai 1799 passed, 1 skipped [1728 + 1] · backend
+      336 passed, 0 skipped, real heatmap test passed [208] · experiments 667 passed [599] · vitest 342 in 21 files [35] · `tsc --noEmit` clean ·
+      `vite build` ok · Playwright 20 passed, 2 clean + 18 seeded [1] (see `AGENTS.md`). The only skip is `src/ai/tests/test_filelock.py:133`; the
+      `src/ai` suite was run alone and the load-sensitive timing tests passed in that run
+
+Open items and hand-offs:
+
+- [ ] **Success criterion 2: frame half MET, tile half NOT MET (10-37).** Frame half (30,000-cell dense fixture, p95 under 16 ms): MET at DPR 1 and
+      DPR 2 (heatmap-on p95 0.4 and 0.5 ms, `heatmap_frame_time.json`). Tile half (tile p95 at most 1.10 times the same-run idle p95, Phase 3 baseline
+      11.4 ms), re-measured with the unchanged instrument after the 10-33 reader-handle fix: cmu1 ratio 1.216 (idle p95 11.19 ms, comparable to the
+      baseline) and dense ratio 1.497, both above 1.10, down from 16.43 and 1.63 in 10-30 (`heatmap_overhead.json`). XAI-03 stays Pending. Open: a
+      `/gsd-debug` session on the residual tile-latency tail (GIL, lock or cache not yet separated) comes before another fix is planned (gap 1 of the
+      Phase 10 verification record). Do not write "unchanged vs 11.4 ms" for the tile half
+- [x] **Real-slide UAT (10-03, WR-BE-05):** 25 identifier-free screenshots of the registered V0's in-sample development-slide heatmap (alignment and
+      plumbing, not model performance), approved by the user in 10-03; images 07 and 10-14 re-captured after the CR-FE-02 ghost-label fix and approved in 10-38.
+      Still open from that session: the optional native resize grip was not reported on, and the VI diacritics review belongs to Phase 15
+- [ ] **V4 contribution-layer addendum:** repeat the real check on the deployed V4 with a `contribution:*` layer and record it as an addendum to the Phase 10
+      verification. Its prerequisites 09-02 (pipeline 1.1.0, `class_contribution`) and 09-03 (V4 registered) are done, so it is actionable; it is not done.
+      V0 (pipeline 1.0.0) answers a contribution layer with an honest 409 `no_class_contribution`
+- [ ] **Vietnamese review (Phase 15, UI-05):** every VI text, in the catalogue and in the 12 safety texts, is an UNVERIFIED draft until a medical translator signs it off
+- [ ] **User action, `.env.example`:** add `WSI_EXPLAIN_CACHE_BYTES=67108864` (the setting works at this default without it) and, optionally,
+      `WSI_API_PROXY_TARGET=http://localhost:8000` (agents cannot edit that file)
+- [ ] Attention checks on a real trained model (development split only) have not been run; held-out attention belongs to Phase 16 through the library (R-49)
+- [ ] The heatmap is an association, not a localisation, and a screening confidence is a model score, not severity or stage; no confidence band exists
+      until a model card defines thresholds (ADR-45)
+- [ ] Phases 14 and 15 mount their additions through the ScreeningTab `assistantSlot`, extend `routes/assistant.py` (keeping `lang`, `texts`, `unverified_keys`), extend
+      the one `seed_e2e_fixture.py` and the torch-free import guard, and must keep the caption rule on every heatmap surface
+
 ## Phase 11 — Knowledge base, corpus & KG (milestone v1.0)
 
 Plan: `.planning/phases/11-knowledge-base-corpus-kg/`. Report (Vietnamese): `docs/phase11-report.md`;
@@ -457,10 +522,10 @@ Remaining limitations and hand-offs:
 
 ## Phase 13 — Grounded generation & safety engine, I+S close (milestone v1.0)
 
-Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-43 (in-house EN/VI safety engine plus
+Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-46 (in-house EN/VI safety engine plus
 pre-LLM router; keeps the 0.5.0 Ollama floor against the measured 0.32.4 server — live runs report `unsupported_version`
-until the floor is re-measured), ADR-44 (grounded-only input, code-owned blocks, decoding-enforced cite enum,
-`answer/1.0`), ADR-45 (append-only audit DB with local-only raw plus replay parity, full-component cache identity).
+until the floor is re-measured), ADR-47 (grounded-only input, code-owned blocks, decoding-enforced cite enum,
+`answer/1.0`), ADR-48 (append-only audit DB with local-only raw plus replay parity, full-component cache identity).
 Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 **Nothing here claims clinical quality; every Vietnamese string stays UNVERIFIED (Q-F); no Fake/fixture/synthetic output
 is ever described as performance.**

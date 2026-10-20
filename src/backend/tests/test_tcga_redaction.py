@@ -69,7 +69,9 @@ UNKNOWN_IDS = {
     "feature_id": "feat_0000000000000000",
     "inference_id": "inf_0000000000000000",
     "job_id": "job_0000000000000000",
+    "model_id": "unknown_model_0",
     "patch_id": "0",
+    "patch_index": "0",
     "level": "0",
     "tile": "0_0",
 }
@@ -140,9 +142,11 @@ def test_no_barcode_uuid_filename_or_path_in_api_bodies(data_dir: Path, app, cli
             for needle in forbidden:
                 assert needle not in text, (template, response.status_code)
             if "json" in content_type:
-                # ``license_url`` (08-09, D-31) is the one intentional URL in a public body: the encoder licence terms.
-                assert scan_public_payload(response.json(), url_fields={"license_url"}) == [], (
-                    template, response.status_code)
+                # ``license_url`` (08-09, D-31) is the encoder licence terms; ``acknowledgement`` and ``gdc_citation``
+                # (10-21, D-57) are the About-data texts: the only intentional URLs and DOIs in a public body.
+                assert scan_public_payload(
+                    response.json(), url_fields={"license_url", "acknowledgement", "gdc_citation"}
+                ) == [], (template, response.status_code)
             elif "xml" in content_type:
                 assert scan_public_payload({"xml": response.text}, url_fields={"xml"}) == [], template
             else:

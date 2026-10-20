@@ -109,7 +109,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 9: AGDPF-WSI fusion & Table-5 ablation** — `dual_path_abmil`, multi-encoder (completed 2026-10-19)
   inference, ablation V0–V5 with corrected statistics, deployed V4
 
-- [ ] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening
+- [x] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening (completed 2026-10-20)
   tab, model card, i18n scaffolding
 
 - [ ] **Phase 11: Knowledge base, corpus & KG** — allowlisted registry, fetch/pin, normalise,
@@ -511,7 +511,7 @@ after Phase 9)
 
   4. Switching EN ↔ VI changes the UI chrome and `<html lang>`. Safety texts come from the
      backend, and VI strings carry UNVERIFIED markers until reviewed.
-**Plans**: 7/32 plans executed (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
+**Plans**: 39/39 plans executed (32 executed; 7 gap-closure plans 10-33..10-39 from 10-VERIFICATION.md gaps_found, in 4 waves) (fine granularity; the three CONTEXT plans split by context budget and by checkpoint, as in
 Phases 7-9. The consumer-cited identities are kept as the closure of each CONTEXT plan: 10-01 = backend closure, which
 implies 10-04, 10-05, 10-09, 10-10, 10-14, 10-17, 10-20, 10-21, 10-23; 10-02 = frontend closure, which implies 10-07,
 10-08, 10-12, 10-13, 10-15, 10-16, 10-18, 10-19, 10-22, 10-24, 10-25; 10-03 = phase closure, which implies 10-06,
@@ -529,31 +529,41 @@ Plans (wave in brackets):
 - [x] 10-08-PLAN.md [2] — pure `heatmapLayer.ts` geometry + jsdom shims (XAI-03)
 - [x] 10-09-PLAN.md [2] — single `attention.h5` reader + torch-free synthetic inference fixture + real-V0-shaped card fixture (XAI-01, XAI-02)
 - [x] 10-10-PLAN.md [2] — `GET /api/assistant/safety-texts` (startup-loaded, st1 ETag) (XAI-05)
-- [ ] 10-11-PLAN.md [2] — `experiments/attention_checks.py` dev-only CLI (`--split test` exit 4, no grant path) (XAI-06)
-- [ ] 10-12-PLAN.md [2] — language toggle, VI review notice, UNVERIFIED marker, `screening.css` tokens (XAI-05)
-- [ ] 10-13-PLAN.md [3] — WSIViewer redraw/DPR/keyed-overlay/culling refactor + D-53 frame-time hook (XAI-03)
-- [ ] 10-14-PLAN.md [3] — `require_fresh_inference`, five error classes, `WSI_EXPLAIN_CACHE_BYTES`, thread-safe caches (XAI-01)
-- [ ] 10-15-PLAN.md [3] — typed API client for every Phase 10 route + `useSafetyTexts` + backend term lists in vitest (XAI-04, XAI-05)
-- [ ] 10-16-PLAN.md [4] — WSIViewer heatmap layer: sub-rect `drawImage`, HUD caption, outlines, focus, hover (XAI-03)
-- [ ] 10-17-PLAN.md [4] — attention summary, `heatmap.png`, `attention/cells` routes (fresh-first, hm1 ETag, route gzip) (XAI-01, XAI-04)
-- [ ] 10-18-PLAN.md [4] — `deriveScreeningState` (every D-36 row) + data hooks + `useHeatmap` (XAI-04, XAI-03)
-- [ ] 10-19-PLAN.md [5] — right-column tabs, AnalysisPanel `onSelectionChange`, header toggle, viewer.spec tab click (XAI-04, XAI-05)
-- [ ] 10-20-PLAN.md [5] — manifest-backed patch image (survives restart) + overview thumbnails (XAI-01, XAI-02)
-- [ ] 10-21-PLAN.md [5] — model-card projection endpoint + About data (XAI-04)
-- [ ] 10-22-PLAN.md [5] — ScreeningOutput (every D-36 row, forbidden-term rule) + fixtures + base styles (XAI-04)
-- [ ] 10-23-PLAN.md [6] — `GET /api/inference/{id}/screening` (`model_confidence`, safety-text scope, sc1 ETag) (XAI-04)
-- [ ] 10-24-PLAN.md [6] — ModelCard + AboutData components (XAI-04)
-- [ ] 10-01-PLAN.md [7] — backend closure: `seed_e2e_fixture.py`, extended import guard, cross-route privacy scan, suites (XAI-01, XAI-02, XAI-04, XAI-05)
-- [ ] 10-25-PLAN.md [7] — HeatmapControls, TopPatchGallery (least-attended row), OverviewThumbs (XAI-03, XAI-04, XAI-02)
-- [ ] 10-02-PLAN.md [8] — frontend closure: ScreeningTab composition + App/viewer wiring + seeded visual check (XAI-03, XAI-04, XAI-05)
-- [ ] 10-26-PLAN.md [8] — REAL: `test_phase10_real_heatmap.py` on the V0 dev-slide inference + tile-latency benchmark script (XAI-01..04)
-- [ ] 10-27-PLAN.md [9] — i18n migration: header, status bar, slide browser, metadata panel, neutral title (XAI-05)
-- [ ] 10-28-PLAN.md [9] — two-backend Playwright harness (clean/seeded), `loadEnv` proxy, screening-clean.spec (XAI-04)
-- [ ] 10-29-PLAN.md [10] — i18n migration: ProcessingPanel, AnalysisPanel (`formatPercent`), viewer HUD (XAI-05)
-- [ ] 10-31-PLAN.md [11] — screening.spec: every D-36 row, heatmap interactions, captions, EN↔VI (XAI-03, XAI-04, XAI-05)
-- [ ] 10-32-PLAN.md [11] — docs + three ADRs (XAI-01..06)
-- [ ] 10-30-PLAN.md [12] — REAL: frame-time (DPR 1/2) and tile-latency measurements alone in their wave + criterion-2 decision (XAI-03)
-- [ ] 10-03-PLAN.md [13] — REAL: UAT screenshots on the V0 dev slide, exit checklist, counts (XAI-01..06)
+- [x] 10-11-PLAN.md [2] — `experiments/attention_checks.py` dev-only CLI (`--split test` exit 4, no grant path) (XAI-06)
+- [x] 10-12-PLAN.md [2] — language toggle, VI review notice, UNVERIFIED marker, `screening.css` tokens (XAI-05)
+- [x] 10-13-PLAN.md [3] — WSIViewer redraw/DPR/keyed-overlay/culling refactor + D-53 frame-time hook (XAI-03)
+- [x] 10-14-PLAN.md [3] — `require_fresh_inference`, five error classes, `WSI_EXPLAIN_CACHE_BYTES`, thread-safe caches (XAI-01)
+- [x] 10-15-PLAN.md [3] — typed API client for every Phase 10 route + `useSafetyTexts` + backend term lists in vitest (XAI-04, XAI-05)
+- [x] 10-16-PLAN.md [4] — WSIViewer heatmap layer: sub-rect `drawImage`, HUD caption, outlines, focus, hover (XAI-03)
+- [x] 10-17-PLAN.md [4] — attention summary, `heatmap.png`, `attention/cells` routes (fresh-first, hm1 ETag, route gzip) (XAI-01, XAI-04)
+- [x] 10-18-PLAN.md [4] — `deriveScreeningState` (every D-36 row) + data hooks + `useHeatmap` (XAI-04, XAI-03)
+- [x] 10-19-PLAN.md [5] — right-column tabs, AnalysisPanel `onSelectionChange`, header toggle, viewer.spec tab click (XAI-04, XAI-05)
+- [x] 10-20-PLAN.md [5] — manifest-backed patch image (survives restart) + overview thumbnails (XAI-01, XAI-02)
+- [x] 10-21-PLAN.md [5] — model-card projection endpoint + About data (XAI-04)
+- [x] 10-22-PLAN.md [5] — ScreeningOutput (every D-36 row, forbidden-term rule) + fixtures + base styles (XAI-04)
+- [x] 10-23-PLAN.md [6] — `GET /api/inference/{id}/screening` (`model_confidence`, safety-text scope, sc1 ETag) (XAI-04)
+- [x] 10-24-PLAN.md [6] — ModelCard + AboutData components (XAI-04)
+- [x] 10-01-PLAN.md [7] — backend closure: `seed_e2e_fixture.py`, extended import guard, cross-route privacy scan, suites (XAI-01, XAI-02, XAI-04, XAI-05)
+- [x] 10-25-PLAN.md [7] — HeatmapControls, TopPatchGallery (least-attended row), OverviewThumbs (XAI-03, XAI-04, XAI-02)
+- [x] 10-02-PLAN.md [8] — frontend closure: ScreeningTab composition + App/viewer wiring + seeded visual check (XAI-03, XAI-04, XAI-05)
+- [x] 10-26-PLAN.md [8] — REAL: `test_phase10_real_heatmap.py` on the V0 dev-slide inference + tile-latency benchmark script (XAI-01..04)
+- [x] 10-27-PLAN.md [9] — i18n migration: header, status bar, slide browser, metadata panel, neutral title (XAI-05)
+- [x] 10-28-PLAN.md [9] — two-backend Playwright harness (clean/seeded), `loadEnv` proxy, screening-clean.spec (XAI-04)
+- [x] 10-29-PLAN.md [10] — i18n migration: ProcessingPanel, AnalysisPanel (`formatPercent`), viewer HUD (XAI-05)
+- [x] 10-31-PLAN.md [11] — screening.spec: every D-36 row, heatmap interactions, captions, EN↔VI (XAI-03, XAI-04, XAI-05)
+- [x] 10-32-PLAN.md [11] — docs + three ADRs (XAI-01..06)
+- [x] 10-30-PLAN.md [12] — REAL: frame-time (DPR 1/2) and tile-latency measurements alone in their wave + criterion-2 decision (XAI-03)
+- [x] 10-03-PLAN.md [13] — REAL: UAT screenshots on the V0 dev slide, exit checklist, counts (XAI-01..06)
+
+Gap closure (10-VERIFICATION.md, gaps_found 5/9; wave within the gap round in brackets):
+
+- [x] 10-33-PLAN.md [G1] — tile isolation: explainability reader handle (`lease_reader`), overview/patch reads off the tile lock, cache re-check, `max_size` buckets, summary 304 after validation (XAI-03, XAI-01, XAI-02)
+- [x] 10-34-PLAN.md [G1] — slide-switch honesty: `statusForSlide` in AnalysisPanel, payload check in App, App-level regression test; OverviewThumbs caption gate (XAI-04)
+- [x] 10-35-PLAN.md [G1] — ghost rank labels: no strokes or labels for outlines off the canvas, boundary tests (XAI-03)
+- [x] 10-36-PLAN.md [G1] — attention-check CLI: split proof unless every model is synthetic, mixed provenance refused, leakage and overwrite tests (XAI-06)
+- [x] 10-37-PLAN.md [G2] — REAL: re-measure criterion 2 (tile gate on cmu1/dense, frame time) alone in its wave; user checkpoint; gate unchanged (XAI-03)
+- [x] 10-38-PLAN.md [G3] — REAL: re-capture UAT images 07 and 10-14 on the V0 dev slide with a canvas label check; user review (XAI-03)
+- [x] 10-39-PLAN.md [G4] — closure: full exit checklist in the main checkout, docs (WR-BE-05/06, ADR-43 amendment), evidence-conditional XAI-01..06 status (XAI-01..06)
 
 Consumer plan-ID map: "10-01" in Phases 13-16 (safety-texts v0 loader and route, `require_fresh_inference`,
 `StaleInferenceError`, screening/card/heatmap endpoints, `compose_overview`, `ModelCardView`, seeder) = 10-01 merged;
@@ -745,7 +755,7 @@ Plans:
 
 **Wave 7** *(blocked on Wave 6 completion)*:
 
-- [x] 13-08-PLAN.md — Pipeline tracer + expansion + T-INJ-01..14 suite + version pins + docs + ADR-43/44/45 (GEN-04, SAFE-06)
+- [x] 13-08-PLAN.md — Pipeline tracer + expansion + T-INJ-01..14 suite + version pins + docs + ADR-46/47/48 (GEN-04, SAFE-06)
 
 **Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
 
@@ -915,13 +925,13 @@ Plans:
 | 4. Feasibility spikes & repo hygiene | v1.0 | 4/4 | Complete    | 2026-10-12 |
 | 5. Training & evaluation contracts | v1.0 | 17/17 | Complete    | 2026-10-12 |
 | 6. TCGA-NSCLC cohort acquisition & QC | v1.0 | 22/22 | Complete    | 2026-10-15 |
-| 7. Baseline MIL on real data | v1.0 | 0/3 | Not started | - |
-| 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
-| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
-| 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
+| 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
+| 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
+| 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
+| 10. Explainability & screening output UI | v1.0 | 39/39 | Complete    | 2026-10-20 |
 | 11. Knowledge base, corpus & KG | v1.0 | 32/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 9/12 | In Progress | - |
-| 13. Grounded generation & safety engine | v1.0 | 7/9 | In Progress | - |
+| 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 0/2 | Not started | - |

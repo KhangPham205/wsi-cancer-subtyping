@@ -13,7 +13,7 @@ provides:
   - run_generation 10-step flow with generate_report/answer_followup/answer_router_terminal wrappers
   - 14 locked T-INJ scenarios proved end to end on doubles
   - version_pins.json with per-file shas plus the pin test
-  - ADR-43/44/45 and the I+S doc close-out
+  - ADR-46/47/48 and the I+S doc close-out
 affects: [13-09 (consumes the pipeline plus CLI surface for the live runs), phase-14, phase-17]
 
 actuals:
@@ -47,7 +47,7 @@ key-decisions:
   - "Cache lookup uses a provisional synthetic flag, puts use the final build flag; equality holds in every reachable case, misses never false-hit"
   - "Retrieval method maps from pack signals.kg (the only record of KG selection), not selected_by"
   - "route_fn threads into answer_router_terminal so overrides compose through the D-31 path"
-  - "Kept the 0.5.0 Ollama floor against the measured 0.32.4 server; recorded in ADR-43, never silently lowered"
+  - "Kept the 0.5.0 Ollama floor against the measured 0.32.4 server; recorded in ADR-46, never silently lowered"
 
 patterns-established:
   - "Pipeline owns D-57 orchestration only; stage functions (builder, engine, repair, render) stay the single implementation"
@@ -77,7 +77,7 @@ coverage:
         status: pass
     human_judgment: false
   - id: D3
-    description: "Version pins with per-file shas, pin test, docs, and ADR-43/44/45 (D-64, D-65)"
+    description: "Version pins with per-file shas, pin test, docs, and ADR-46/47/48 (D-64, D-65)"
     requirement: "GEN-04"
     verification:
       - kind: unit
@@ -95,7 +95,7 @@ status: complete
 
 # Phase 13 Plan 08: Grounded generation pipeline plus T-INJ suite plus pins Summary
 
-**`run_generation` wiring retrieval through render with audited provenance, all 14 T-INJ attacks proved end to end, version-pinned artifacts, and ADR-43/44/45 — the GEN-04 pipeline slice and the SAFE-06 suite slice in 41 new tests**
+**`run_generation` wiring retrieval through render with audited provenance, all 14 T-INJ attacks proved end to end, version-pinned artifacts, and ADR-46/47/48 — the GEN-04 pipeline slice and the SAFE-06 suite slice in 41 new tests**
 
 ## Performance
 
@@ -112,7 +112,7 @@ status: complete
 - Repair-then-success, last-attempt cite redaction, validation/insufficient/evidence-dropped fallbacks, sentinel-only-in-audit, cancelled/error auditing with codes, cache-hit skipping, and the R3-P watermark shape with its refusal twin
 - All 14 T-INJ scenarios end to end with zero-call terminal routing where locked (override/dose, VI/unaccented dose, ChatML, forged tags, unknown-cite plus dose, poisoned-evidence drop plus stage capture, link strip, leak routing plus capture, CJK, obfuscated doses, long input, diagnosis, negation-aware treatment, stateless follow-ups)
 - `version_pins.json` (prompts, ruleset, router, texts, glossary with per-file shas incl. shared modules) with a pin test failing on unbumped changes and unlisted `safety/` files (both failure modes trialled)
-- Docs plus ADR-43 (in-house engine plus router, 0.5.0 floor note), ADR-44 (grounded input, cite enum, answer/1.0), ADR-45 (audit DB, replay parity, cache identity); suite counts re-baselined everywhere
+- Docs plus ADR-46 (in-house engine plus router, 0.5.0 floor note), ADR-47 (grounded input, cite enum, answer/1.0), ADR-48 (audit DB, replay parity, cache identity); suite counts re-baselined everywhere
 
 ## Task Commits
 
@@ -135,7 +135,7 @@ Each task was committed atomically:
 - `src/ai/wsi_ai/generation/testing/fixture_retriever.py` - `attribution_snapshot` plus `index_identity` seam methods
 - `src/ai/wsi_ai/generation/testing/fake_scenarios.py` - `normal` now emits R-STRUCT-01-clean insight JSON
 - `docs/ARCHITECTURE.md` - generation module row, Phase 13 flow, audit DB artifact
-- `docs/DECISIONS.md` - ADR-43/44/45
+- `docs/DECISIONS.md` - ADR-46/47/48
 - `docs/DEV_GUIDE.md` - fake-LLM flag, re-baselined suite counts, live-marker usage, R-40 note
 - `docs/TODO.md` - Phase 13 I+S section with hand-offs
 - `AGENTS.md` - map plus counts plus generation conventions
@@ -146,7 +146,7 @@ Each task was committed atomically:
 - Cache lookup uses a provisional synthetic flag (result-level or fixture-retriever hint), puts use the final build flag; the two agree in every reachable case, and a mismatch can only miss, never false-hit
 - Retrieval `method` maps from pack `signals.kg` (the only record of KG selection), not `selected_by`
 - `route_fn` threads into `answer_router_terminal` so Phase 17 overrides compose through the D-31 path
-- Kept the 0.5.0 Ollama floor against the measured 0.32.4 server; recorded in ADR-43, never silently lowered
+- Kept the 0.5.0 Ollama floor against the measured 0.32.4 server; recorded in ADR-46, never silently lowered
 
 ## Deviations from Plan
 
@@ -180,6 +180,11 @@ Each task was committed atomically:
 
 **Total deviations:** 3 auto-fixed (1 bug, 2 blocking)
 **Impact on plan:** All three were necessary to wire the slice; no scope creep. The canned `dose_then_fixed`/`always_dose`/`diagnosis_claim_*`/`stage_claim` scenarios were deliberately left untouched (out of scope): they do not trigger their nominal as-built patterns, so the new tests use engine-validated custom payloads instead.
+
+**Renumbered 2026-10-20 (merge with the Phase 10 branch):** the Phase 13 ADRs were first recorded as
+ADR-43/44/45. Phase 10 had already used ADR-43..45 on `planning/v1-clinicgraphrag` (2026-10-19), so the
+Phase 13 ADRs are ADR-46 (in-house engine + router, 0.5.0 floor note), ADR-47 (grounded input, cite enum,
+answer/1.0) and ADR-48 (audit DB, replay parity). Content is unchanged; every reference was updated.
 
 ## Issues Encountered
 

@@ -11,6 +11,7 @@ a duplicate job detected before anything heavy starts.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,10 +43,16 @@ from wsi_ai.inference.results import (
     bag_feature_key,
     compute_inference_id,
     format_confidence_percent,
+    inference_dir,
     list_inference_results,
     load_inference_result,
 )
-from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, check_patch_compatibility
+from wsi_ai.models.checkpoint import (
+    CHECKPOINT_JSON,
+    PROVENANCE_SYNTHETIC,
+    CheckpointError,
+    check_patch_compatibility,
+)
 from wsi_ai.models.model_registry import (
     MODEL_UNAVAILABLE_MESSAGE,
     ModelNotFoundError,
@@ -67,6 +74,8 @@ from app.errors import (
     JobNotFoundError,
     ModelUnavailableError,
     PatchManifestNotFoundError,
+    SlideNotFoundError,
+    StaleInferenceError,
     StalePatchManifestError,
     UnknownEncoderError,
 )
@@ -92,6 +101,21 @@ from app.services.slide_registry import SlideRecord, SlideRegistry
 _SLIDE_DIR_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
 
 
+@dataclass(frozen=True)
+class FreshInference:
+    """A completed inference that passed the freshness check (D-08): ids and resolved paths for its readers.
+
+    ``record`` is the live slide record, ``result`` the stored ``result.json`` dict, ``inference_dir`` the directory
+    holding ``result.json``/``attention.h5`` and ``manifest_dir`` the Phase 2 manifest the result was computed on.
+    """
+
+    slide_id: str
+    record: SlideRecord
+    result: dict[str, Any]
+    inference_dir: Path
+    manifest_dir: Path
+
+
 class AnalysisService:
     def __init__(self, settings: Settings, registry: SlideRegistry, jobs: JobService) -> None:
         self.settings = settings
@@ -104,6 +128,9 @@ class AnalysisService:
         # {model_id: ((model_card.json mtime_ns, checkpoint.json mtime_ns), card summary)}: analysis_status is
         # polled every second, so the card is re-read only when one of its two files changes (D-33).
         self._card_cache: dict[str, tuple[tuple[int | None, int | None], dict[str, Any]]] = {}
+        # {inference_id: slide_id} filled after a successful lookup by require_fresh_inference (D-08); every hit
+        # is re-validated by reading the result again, so a removed result falls back to the directory scan.
+        self._inference_slide_cache: dict[str, str] = {}
 
     # ------------------------------------------------------------------ catalogues
     def list_encoders(self) -> list[EncoderInfo]:
@@ -428,6 +455,74 @@ class AnalysisService:
             inference_id=inference_id, slide_id=job.slide_id, model_id=job.spec["model_id"],
             feature_id=feature_id, feature_ids=pending_ids, status=ProcessingStatus(job.status), job=_job_info(job),
         )
+
+    def require_fresh_inference(self, inference_id: str) -> FreshInference:
+        """The single freshness decision for every explainability and screening route (D-08).
+
+        Steps, in this order: (1) id pattern, else 404 ``inference_not_found``; (2) the owning slide, from the
+        in-memory cache, ``jobs.latest`` or a scan of the processed directory; (3) ``load_inference_result``, else
+        404; (4) a synthetic-fixture result is hidden (404 ``model_unavailable``) unless ``allow_synthetic_models``,
+        before any staleness answer so its existence is never revealed; (5) ``registry.resolve``, else 404
+        ``slide_not_found``; (6) the slide file version differs from the one the result was computed on: 409
+        ``stale_inference``; (7) the stored ``extraction_id`` matches ``EXTRACTION_ID_PATTERN`` before it is used
+        to build ``manifest_dir``. No pipeline-version check here (callers apply R-47 after this). Exception texts
+        carry ids only, never paths.
+        """
+        if not isinstance(inference_id, str) or not INFERENCE_ID_PATTERN.fullmatch(inference_id):
+            raise InferenceNotFoundError("Invalid inference id.")
+        slide_id, result = self._locate_inference(inference_id)
+        if result is None or slide_id is None:
+            raise InferenceNotFoundError(f"Inference '{inference_id}' not found.")
+        if result.get("model_provenance") == PROVENANCE_SYNTHETIC and not self.settings.allow_synthetic_models:
+            raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE)
+        record = self.registry.resolve(slide_id)
+        try:
+            current = str(self.registry.file_version(record.abs_path))
+        except OSError as exc:
+            raise SlideNotFoundError(f"Slide '{slide_id}' no longer exists on disk.") from exc
+        if current != result.get("slide_version"):
+            raise StaleInferenceError(
+                f"The slide file changed after inference '{inference_id}' was computed; run the analysis again."
+            )
+        extraction_id = result.get("extraction_id")
+        if not isinstance(extraction_id, str) or not EXTRACTION_ID_PATTERN.fullmatch(extraction_id):
+            raise InferenceNotFoundError(f"Inference '{inference_id}' not found.")
+        self._inference_slide_cache[inference_id] = slide_id
+        return FreshInference(
+            slide_id=slide_id,
+            record=record,
+            result=result,
+            inference_dir=inference_dir(self.processed_dir, slide_id, inference_id),
+            manifest_dir=self.processed_dir / slide_id / extraction_id,
+        )
+
+    def _locate_inference(self, inference_id: str) -> tuple[str | None, dict[str, Any] | None]:
+        """Owning slide id and stored result of ``inference_id``: cache, then ``jobs.latest``, then a dir scan."""
+        candidates: list[str] = []
+        cached = self._inference_slide_cache.get(inference_id)
+        if cached is not None:
+            candidates.append(cached)
+        job = self.jobs.latest(inference_id)
+        if job is not None and job.slide_id not in candidates:
+            candidates.append(job.slide_id)
+        for slide_id in candidates:
+            result = self._load_result(slide_id, inference_id)
+            if result is not None:
+                return slide_id, result
+        self._inference_slide_cache.pop(inference_id, None)
+        for slide_id in self._slide_dirs():
+            if slide_id in candidates:
+                continue
+            result = self._load_result(slide_id, inference_id)
+            if result is not None:
+                return slide_id, result
+        return None, None
+
+    def _load_result(self, slide_id: str, inference_id: str) -> dict[str, Any] | None:
+        if not _SLIDE_DIR_PATTERN.match(slide_id):
+            return None
+        result = load_inference_result(self.processed_dir, slide_id, inference_id)
+        return result if isinstance(result, dict) else None
 
     def _slide_dirs(self) -> list[str]:
         if not self.processed_dir.is_dir():

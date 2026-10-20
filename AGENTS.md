@@ -22,6 +22,12 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    identical frozen folds, V4 (ConvNeXtV2-T + Swin-T with channel attention) registered and deployed by pre-registration,
    its CV model-selection estimate is ROC-AUC 0.824 (corrected 95 % CI 0.759-0.889) against V0 0.737 and H1-H3 report
    "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42;
+   Phase 10: explainability and the Screening tab, namely an attention heatmap over the viewer, a top-k patch gallery, a screening
+   payload with a scope statement and model confidence "not severity or stage", a model card, backend-owned safety texts and typed
+   EN/VI i18n (VI UNVERIFIED); real-slide UAT screenshots user-approved in 10-03, images 07 and 10-14 re-captured after the ghost-label fix and
+   user-approved in 10-38; success criterion 2 re-measured in 10-37 after the reader-handle fix of the gap round 10-33..10-39: frame half MET at
+   DPR 1 and 2, tile half NOT MET (cmu1 ratio 1.216, dense 1.497, limit 1.10; 10-30 had 16.43 and 1.63), XAI-03 stays Pending, a debug session on
+   the residual tile-latency tail is next; ADR-43..45;
    Phase 11: knowledge base, corpus & KG — 21 sources active (EN-only v1, BYT pending acquisition), normalised at
    norm-1.1.0, KG v1 (52 nodes, 81 active + 1 retired edges, reviewer HungPham-VNU; VI wording student-reviewed,
    not clinician-validated), real index `idx_8cf237528cb333ff` (270 chunks) built, verified and activated with
@@ -30,7 +36,7 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
    run_generation plus the 14 T-INJ scenarios and version pins; GEN-02/03/04 and SAFE-01..06 at I,S; live CLI plus
-   -m ollama suite pending human-gated 13-09; ADR-43..45) — re-implements
+   -m ollama suite pending human-gated 13-09; ADR-46..48) — re-implements
    `docs/s44163-026-01492-w.pdf` on WSI:
    - TCGA-NSCLC data;
    - dual-path fusion MIL;
@@ -57,8 +63,11 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 ```
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
-                        patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      209 passed, 20 skipped (real-model/real-SVS prerequisites absent on this host; Phase 9 start 196)
+                        patch_service, analysis_service (Phase 3; Phase 10 require_fresh_inference), job_service (Phase 3)
+                        Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
+  api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
+src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
+src/backend/tests/      326 passed, 21 skipped, 1 environment failure (`test_explainability_api.py::test_cells_payload_and_gzip`: Starlette 1.7 adds `Vary: Origin`) (measured on this host after the Phase 10 + Phase 11-13 merge 2026-10-20; real-model/real-SVS tests skip where their prerequisites are absent; Phase 10 exit 336 on the teammate's host, Phase 9 end 208)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -66,12 +75,18 @@ src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ 
                         knowledge/ (Phase 11: errors/settings/canonical/ids/registry/glossary/index_files/payload
                         [API-safe], guards/fetch/sources/cli, normalizers + dosage/quarantine, chunking/quotes/kg,
                         embedders/identity/index_store/_index_checks/index_build/audits/report/index_refs, testing/)
+src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free), generation/ (Phase 10: safety_texts.py + texts/safety_texts.v0.yaml; extended by Phase 13, see below),
+                        evaluation/attention_checks.py (torch-free numerics), inference/attention_probes.py (torch, workers and experiments only),
+                        inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
-                        sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-43..45)
-src/ai/tests/           4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1, 11-32 measured)
+                        sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
+src/ai/tests/           4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) (measured on this host after the Phase 10 + Phase 11-13 merge 2026-10-20; real-model/real-SVS tests skip where their prerequisites are absent; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
+                        Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
+                        heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
+src/frontend/tests/browser/  Playwright: global.setup.ts starts two backends (clean :8000/:4173, seeded :8001/:4174); projects clean and seeded
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
                         datasets/tcga_nsclc/ (cohort CLIs); 562 passed, 39 skipped, 3 pre-existing failures
                         (spike-constraints version drift; 11-32 measured)
@@ -79,6 +94,7 @@ experiments/            prepare_features.py, train_mil.py, register_model.py, co
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
                         Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
                         stats_compare.py, verify_inference.py, configs/ablation_table5.yaml
+                        Phase 10: attention_checks.py (development split only), benchmarks/heatmap_overhead.py (tile-latency gate)
 src/ai/wsi_ai/models/   dual_path.py (`dual_path_abmil`, V1-V5); evaluation/wording.py (small-n comparison wording)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
                         corpus/corpus_report_2026.10.0.md (Phase 11 REAL-VERIFIED report, metadata and counts only)
@@ -124,7 +140,17 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   frozen protocol (V4), never chosen from the results. Every ablation number is a CV model-selection estimate on the
   120-slide development set; wording comes from `wsi_ai.evaluation.wording` (no "better/outperforms/significant" unless
   the confirmatory rule holds); the ConvNeXtV2 non-commercial licence propagates to V1, V3, V4 and V5.
-- **Generation (Phase 13, ADR-43..45):** every `wsi_ai.generation.*` module stays torch-free at import
+- **Explainability and screening output (Phase 10, ADR-43..45):** every heatmap and screening route calls
+  `AnalysisService.require_fresh_inference` first (stale 409, hidden synthetic or unknown 404) and the API stays torch-free
+  (one import guard, `test_api_process_does_not_import_torch`, covers every route). Every surface that shows an attention map
+  carries "association, not localisation" from the backend safety texts (`/api/assistant/safety-texts`, 12 keys; the frontend
+  never types a safety text), never describes a region as a tumour, and shows no confidence band unless the model card defines
+  thresholds. The scope statement of the Screening tab comes from the safety texts, not from the card. UI strings go through the
+  typed catalogue (`i18n/en.ts`, EN byte-identical on migration) and probabilities through `formatPercent`, pinned to the shared
+  fixture `src/ai/tests/fixtures/confidence_format_cases.json`; Vietnamese is **UNVERIFIED** until a medical translator reviews it
+  (Phase 15). `experiments/attention_checks.py` accepts the development split only (`--split test` exits 4, no unlock path).
+  `WSI_EXPLAIN_CACHE_BYTES` and `WSI_API_PROXY_TARGET` are documented in `docs/DEV_GUIDE.md`.
+- **Generation (Phase 13, ADR-46..48):** every `wsi_ai.generation.*` module stays torch-free at import
   (subprocess-tested, `wsi_ai.retrieval` included); three separate test gates — `WSI_ALLOW_SYNTHETIC_MODELS`
   (model provenance only), `WSI_ALLOW_FAKE_LLM` (doubles; implies fixture evidence), request-only
   `allow_fixture_evidence` (no env/CLI surface, production never sets it); `ins_`/`ans_` hash the full component set
@@ -157,11 +183,12 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 209 passed, 20 skipped (real-model/real-SVS prerequisites absent)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 562 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 71 passed
-cd src/frontend && npx playwright test                    # 1 passed
+cd src/backend && .venv/bin/python -m pytest              # 326 passed, 21 skipped, 1 environment failure (Starlette 1.7 `Vary: Origin`) — real-model/real-SVS tests skip without their prerequisites
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 625 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 342 passed (21 files)
+cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
+cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
 
@@ -182,6 +209,17 @@ experiments/run_ablation.py --config ... --stage {cv,analyze,sensitivity,refit,f
 experiments/stats_compare.py --run-dir <run> [--render-report]   # H1-H3 corrected t + Holm, table5.json, REPORT.md
 experiments/verify_inference.py --inference-id inf_...           # class contributions sum to the logits, rows == patch_count
 ```
+
+Phase 10 commands (rules and exit codes in `docs/DEV_GUIDE.md`, "Phase 10"; decisions ADR-43..45):
+
+```bash
+src/backend/.venv/bin/python src/backend/scripts/seed_e2e_fixture.py --root DIR        # seven synthetic slides + fixture.json (ids only)
+src/backend/.venv/bin/python experiments/attention_checks.py --model-id ID --inference-id inf_...   # dev split only; exit 4 on --split test
+src/backend/.venv/bin/python experiments/benchmarks/heatmap_overhead.py --manifest data/processed/<slide_id>/<extraction_id>   # run alone
+```
+
+Run the `src/ai` suite on its own: the 20 s wall-time budgets in `tests/test_dual_path.py` and the request-recording test in
+`tests/test_gdc_test_doubles.py` are load-sensitive and fail under parallel load.
 
 Phase 11 knowledge CLIs (curator/CI only, never at app start or request time; flags and exit codes in `docs/DEV_GUIDE.md`, decisions ADR-49..53):
 

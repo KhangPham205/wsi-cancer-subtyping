@@ -1,3 +1,5 @@
+import type { HeatmapGrid } from "../features/wsi-viewer/heatmapLayer";
+
 // Same-origin /api requests. In dev, Vite proxies /api -> http://localhost:8000
 // (see vite.config.ts). In preview/build, serve the backend behind the same origin
 // or reverse-proxy /api to it. No hardcoded machine-specific URLs, no CDN.
@@ -487,4 +489,288 @@ export async function fetchInference(inferenceId: string): Promise<InferenceStat
 
 export async function fetchJob(jobId: string): Promise<JobInfo> {
   return jsonOrThrow(await fetch(`${API_BASE}/jobs/${encodeURIComponent(jobId)}`));
+}
+
+// ---- Phase 10: explainability, screening and safety texts -------------------
+
+/** Safety texts served by the backend (D-46). Only lang, texts and unverified_keys are required, so Phase 14's merged response still type-checks. */
+export interface SafetyTextsPayload {
+  lang: "en" | "vi";
+  texts: Record<string, string>;
+  unverified_keys: string[];
+  schema_version?: string;
+  version?: string;
+  sha256?: string;
+  review?: { status: string; reviewer: string | null; reviewed_at: string | null };
+}
+
+export async function fetchSafetyTexts(lang: "en" | "vi"): Promise<SafetyTextsPayload> {
+  return jsonOrThrow(await fetch(`${API_BASE}/assistant/safety-texts?lang=${lang}`));
+}
+
+// Types below were written contract-first from the Phase 10 CONTEXT payload specs (D-13/14/20/21/46/57); the real
+// backend cross-checks them in the Phase 10 E2E and seeded-smoke plans.
+
+/** Sanity bound on every inference id placed in a URL (path-injection guard, T-10-15-01). */
+export const INFERENCE_ID_RE = /^inf_[0-9a-f]{16}$/;
+
+/** Throws ApiError("invalid_id") for anything that is not an inference id, before any request or URL is built. */
+export function guardInferenceId(id: string): string {
+  if (typeof id !== "string" || !INFERENCE_ID_RE.test(id)) {
+    throw new ApiError("invalid_id", "invalid_id", 0);
+  }
+  return id;
+}
+
+/** Heatmap layer: the attention itself or one class's signed contribution. */
+export type HeatmapLayer = "attention" | `contribution:${string}`;
+export type HeatmapNorm = "rank" | "linear";
+
+/** Concentration statistics of the attention distribution (D-13 `stats`). */
+export interface ConcentrationStats {
+  n: number;
+  effective_patches: number;
+  effective_fraction: number;
+  top10_mass: number;
+  max_attention: number;
+  uniform_attention: number;
+  near_uniform: boolean;
+}
+
+/** One ranked patch (D-13 `top_k`, `bottom_k`, `contribution_top`). */
+export interface PatchRankEntry {
+  rank: number;
+  patch_index: number;
+  patch_id: string;
+  x_level0: number;
+  y_level0: number;
+  width_level0: number;
+  height_level0: number;
+  attention: number;
+  rank_pct: number;
+}
+
+/** Colour legend of one heatmap layer. */
+export interface LegendSpec {
+  cmap: string;
+  stops: string[];
+  norm: string;
+}
+
+export interface AttentionSummary {
+  schema_version: "attention-summary/1";
+  inference_id: string;
+  slide_id: string;
+  pipeline_version: string;
+  patch_count: number;
+  grid: HeatmapGrid;
+  layers: string[];
+  has_class_contribution: boolean;
+  stats: ConcentrationStats;
+  top_k: PatchRankEntry[];
+  bottom_k: PatchRankEntry[];
+  contribution_top: Record<string, PatchRankEntry[]> | null;
+  legend: { attention: LegendSpec; contribution: LegendSpec | null };
+  renderer_version: string;
+  synthetic: boolean;
+}
+
+/** Per-cell arrays in manifest-row order, so the array index is the patch_index (D-14). */
+export interface AttentionCells {
+  schema_version: "attention-cells/1";
+  layer: string;
+  n: number;
+  cols: number;
+  rows: number;
+  cell: number[];
+  rank: number[];
+  value: number[];
+}
+
+/** Held-out test block of the card view. Generic fields only; evaluated metrics render generically (D-20, D-38). */
+export interface HeldOutTestView {
+  status: string;
+  text: string;
+  test_access_count: number;
+  [extra: string]: unknown;
+}
+
+/** `model-card-view/1` (D-20), tolerant of the real V0 card (research F3): nullable sections, dict-or-number n_patients, null n_slides. */
+export interface ModelCardView {
+  schema_version: "model-card-view/1";
+  model_id: string;
+  model_version: string | null;
+  created_at: string | null;
+  weights_sha256_prefix: string | null;
+  variant: string | null;
+  architecture: { name: string | null; description: string | null } | null;
+  encoders: Array<{
+    encoder_id: string;
+    encoder_version: string | null;
+    license: string | null;
+    category: string | null;
+    note: string | null;
+  }>;
+  task: {
+    task_id: string | null;
+    task_name: string | null;
+    class_names: string[];
+    class_display_names: Record<string, Record<string, string>>;
+    vi_status: string | null;
+    scope_statement: { en: string | null; vi: string | null } | null;
+  } | null;
+  training_data: {
+    dataset: string | null;
+    source: string | null;
+    gdc_data_release: string | null;
+    label_source: string | null;
+    n_patients: Record<string, number> | number | null;
+    n_slides: number | null;
+    n_institutions: number | null;
+  } | null;
+  protocol: Record<string, unknown> | null;
+  metrics: { cv: Record<string, unknown> | null; held_out_test: HeldOutTestView } | null;
+  cv_estimate: {
+    metric: string | null;
+    mean: number | null;
+    ci95: [number | null, number | null] | null;
+    label: string | null;
+  } | null;
+  calibration: Record<string, unknown> | null;
+  bias_checks: Record<string, unknown> | null;
+  honesty_level: string | null;
+  honesty_note: string | null;
+  limitations: string[];
+  provenance: {
+    git_commit: string | null;
+    git_dirty: boolean | null;
+    cv_run_id: string | null;
+    refit_run_id: string | null;
+    task_config_sha256: string | null;
+  } | null;
+}
+
+export interface ScreeningPrediction {
+  predicted_class: string;
+  class_names: string[];
+  class_display_names: Record<string, string>;
+  class_display_unverified: boolean;
+  confidence: Record<string, number>;
+  predicted_confidence: number;
+  confidence_kind: "calibrated" | "uncalibrated";
+  raw_probabilities: Record<string, number> | null;
+  calibration: { method: string; temperature?: number | null; source: string } | null;
+  /** Always null in v1: no confidence bands without card thresholds (D-22). */
+  band: { label: "low" | "moderate" | "high" } | null;
+}
+
+/** `screening/1` (D-21). */
+export interface ScreeningResponse {
+  schema_version: "screening/1";
+  inference_id: string;
+  slide_id: string;
+  model_id: string;
+  language: "en" | "vi";
+  synthetic: boolean;
+  honesty_level: "TRAINED-ON-REAL" | "SYNTHETIC-TESTED" | null;
+  prediction: ScreeningPrediction;
+  scope_text: string;
+  scope_source: string;
+  texts_version: string;
+  texts_sha256: string;
+  model_card: {
+    available: boolean;
+    reason: string | null;
+    summary: {
+      model_version: string | null;
+      architecture_description: string | null;
+      encoders: Array<{ encoder_id: string; license: string | null; note: string | null }>;
+      held_out_test_text: string | null;
+      cv_roc_auc: { mean: number | null; ci95: [number | null, number | null] | null; label: string | null } | null;
+      calibration_method: string | null;
+    } | null;
+  };
+  heatmap: {
+    available: boolean;
+    reason: string | null;
+    has_class_contribution?: boolean;
+    layers?: string[];
+    patch_count?: number;
+  };
+  pipeline_version: string;
+  disclaimer: string;
+}
+
+/** `about-data/1` (D-57): rendered verbatim, never copied into the frontend. */
+export interface AboutData {
+  schema_version: "about-data/1";
+  acknowledgement: string;
+  gdc_citation: string;
+}
+
+export interface HeatmapParams {
+  layer?: HeatmapLayer;
+  norm?: HeatmapNorm;
+  topPct?: 100 | 50 | 20 | 10;
+}
+
+function heatmapQuery(params: HeatmapParams): string {
+  const layer = params.layer ?? "attention";
+  const norm = params.norm ?? "rank";
+  const topPct = params.topPct ?? 100;
+  return `layer=${encodeURIComponent(layer)}&norm=${norm}&top_pct=${topPct}`;
+}
+
+function inferenceUrl(inferenceId: string, tail: string): string {
+  return `${API_BASE}/inference/${guardInferenceId(inferenceId)}/${tail}`;
+}
+
+export async function fetchScreening(inferenceId: string, lang: "en" | "vi"): Promise<ScreeningResponse> {
+  const url = inferenceUrl(inferenceId, `screening?lang=${lang}`);
+  return jsonOrThrow(await fetch(url));
+}
+
+export async function fetchModelCard(modelId: string): Promise<ModelCardView> {
+  return jsonOrThrow(await fetch(`${API_BASE}/models/${encodeURIComponent(modelId)}/card`));
+}
+
+export async function fetchAttentionSummary(
+  inferenceId: string,
+  options: { k?: number; bottom?: number } = {},
+): Promise<AttentionSummary> {
+  const url = inferenceUrl(inferenceId, `attention/summary?k=${options.k ?? 8}&bottom=${options.bottom ?? 4}`);
+  return jsonOrThrow(await fetch(url));
+}
+
+export async function fetchAttentionCells(inferenceId: string, layer: HeatmapLayer): Promise<AttentionCells> {
+  const url = inferenceUrl(inferenceId, `attention/cells?layer=${encodeURIComponent(layer)}`);
+  return jsonOrThrow(await fetch(url));
+}
+
+export async function fetchAboutData(): Promise<AboutData> {
+  return jsonOrThrow(await fetch(`${API_BASE}/about/data`));
+}
+
+/** Same-origin URL of the RGBA heatmap PNG (cols x rows, one pixel per cell) for an <img> or canvas source. */
+export function heatmapPngUrl(inferenceId: string, params: HeatmapParams = {}): string {
+  return inferenceUrl(inferenceId, `heatmap.png?${heatmapQuery(params)}`);
+}
+
+/** Same-origin URL of the slide overview JPEG; the heatmap parameters apply only to the heatmap variant. */
+export function overviewUrl(
+  inferenceId: string,
+  options: { variant?: "original" | "heatmap"; maxSize?: number } & HeatmapParams = {},
+): string {
+  const variant = options.variant ?? "original";
+  const base = `overview.jpg?variant=${variant}&max_size=${options.maxSize ?? 1024}`;
+  return inferenceUrl(inferenceId, variant === "heatmap" ? `${base}&${heatmapQuery(options)}` : base);
+}
+
+/** Same-origin URL of one patch thumbnail (manifest-backed, D-16). */
+export function patchImageUrl(inferenceId: string, patchIndex: number, size: 128 | 256 = 128): string {
+  guardInferenceId(inferenceId);
+  if (!Number.isInteger(patchIndex) || patchIndex < 0) {
+    throw new ApiError("invalid_patch_index", "invalid_patch_index", 0);
+  }
+  return inferenceUrl(inferenceId, `patches/${patchIndex}/image?size=${size}`);
 }

@@ -1945,7 +1945,212 @@ pre-registration).
 
 ---
 
-## ADR-43: In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks
+## ADR-43: Server-rendered 1 px/cell heatmap PNG drawn into the overlay canvas; keyed DOM overlays; `update-viewport` redraw with `current = true`; why `max-age=3600` on images is safe
+
+**Status:** Accepted (Phase 10; implements XAI-01 and XAI-03; ADR-25 stays reserved for Phase 14). This record is the design.
+Whether the frame-time and tile-latency gates were met is recorded in the measurement files and the Phase 10 verification
+record; the amendment at the end of this record cites measured outcomes only as the history of why the design changed.
+
+**Context:** The attention of one inference is one value per patch, and the patches of a manifest lie on a regular level-0 grid
+(a real slide has about 19,000 cells, the dense synthetic fixture 31,329 overlapping cells). The viewer has to show that map over
+the slide while the user pans and zooms, next to the tissue overlay, without slowing Deep Zoom tile serving (Phase 3 idle p95
+11.4 ms) and without a second code path that could disagree with the patch coordinates. Measured payloads on the real slide:
+per-cell JSON 437 KB raw and 163 KB gzip, and a worst-case 186 x 172 RGBA PNG 64 KB.
+
+**Decision:**
+
+- **One PNG, one pixel per grid cell.** `wsi_ai.visualization` builds the grid from the manifest (`grid_from_manifest`, bounded by
+  `MAX_GRID_CELLS`), checks that every patch sits on it (`check_alignment`, else 409 `heatmap_unavailable` with a reason) and
+  renders an RGBA PNG whose pixel (column, row) is that cell. The default scale is the within-slide rank (`norm=rank`) through
+  viridis; a contribution layer uses a symmetric linear scale through the PuOr diverging map; `top_pct` hides all but the
+  highest-attention share. The renderer is deterministic and its version is part of every cache key and ETag.
+- **Drawn into the overlay canvas, not stacked as an element.** `WSIViewer` draws the PNG with one `drawImage` of the sub-rectangle
+  that covers the viewport, with image smoothing off, so a cell stays a hard-edged rectangle at every zoom. The canvas is sized
+  once per resize for the device pixel ratio, and the patch grid is culled to a bounded number of rectangles with an honest density hint.
+- **Redraw on `update-viewport` with `current = true`.** The viewer redraws on every OpenSeadragon `update-viewport` event with the
+  current props and converts with `current = true`, so the heatmap follows the animated state of the viewport and does not lag
+  the tiles by one animation target. The hover lookup is an O(1) grid index, throttled to one DOM write per hovered cell.
+- **Keyed DOM overlays.** The remaining DOM overlays (the tissue overlay image, the ROI rectangle) are keyed by id and updated in
+  place; `clearOverlays` is not used, so a redraw never removes an element another feature owns.
+- **Server renders, client draws.** Per-cell values for hover come from `attention/cells`, gzipped inside the route (no global
+  gzip middleware, so JPEG tiles never pay for it) and cached as raw and gzip bytes. Renders are immutable bytes in a byte-budgeted LRU
+  (`WSI_EXPLAIN_CACHE_BYTES`) under `(inference_id, kind, validated parameters, renderer version)`.
+- **Freshness before anything else.** Every handler calls `require_fresh_inference` first, so a stale (409), hidden synthetic or
+  unknown (404) inference is answered before a cache lookup or an `If-None-Match` compare. A 304 can therefore only confirm an
+  inference that is fresh right now.
+- **Why `Cache-Control: private, max-age=3600` on images is safe.** `result.json` and `attention.h5` are immutable per
+  `inference_id`, and the slide file is covered by the freshness check. The UI revalidates the `private, no-cache` screening
+  and summary JSON on every load, and a 409 `stale_inference` there hides the heatmap before any image URL is requested. The UI
+  requests an image only after the JSON said the inference is fresh, and the image URL carries every parameter.
+  Do not "fix" the images to `no-cache`: that would add a round trip per tile of the overview and gallery for no correctness gain.
+
+**Consequences:**
+
+- The browser never receives per-patch coordinates to draw: the alignment between heatmap and slide is the manifest grid, tested
+  against the manifest (and on a real registered model's development-slide inference in `test_phase10_real_heatmap.py`).
+- A renderer change must bump `HEATMAP_RENDERER_VERSION`, which changes every `hm1-` ETag and cache key at once.
+- Overview and patch reads run on the explainability reader handle (`SlideManager.lease_reader`, own OpenSlide handle and own
+  lock, no tile lock; see the amendment below), so a cold read cannot queue a tile; the tile-latency benchmark
+  (`experiments/benchmarks/heatmap_overhead.py`) measures whether heatmap traffic still slows tile serving.
+- Memory is bounded by the cache budget; a value larger than the budget is served but not stored.
+
+**Alternatives considered:**
+
+- *Heatmap as Deep Zoom tiles:* rejected. It multiplies tile requests, renders at a resolution the data does not have (one value
+  per patch), and puts the heatmap on the same slide-handle lock as the tiles it must not slow.
+- *A DOM `<img>` overlay scaled by the browser:* rejected. The browser smooths a scaled image, so cells blur into values that
+  do not exist, and a DOM image cannot be culled to the viewport or hit-tested per cell.
+- *Per-patch rectangles drawn from JSON on every frame:* rejected for 30,000 cells; the PNG sub-rectangle is one draw call.
+- *`no-cache` on images:* rejected, see the max-age reasoning above.
+- *Client-side normalisation:* rejected; the server is the single place that decides the scale, so the legend and the PNG cannot disagree.
+
+**Revisit if:** the frame-time or tile-latency gate fails on a real run, the grid stops being regular (a non-grid sampler), the
+image routes ever start serving data that can change under one `inference_id`, or a second heatmap surface needs a different scale.
+
+**Amendment (gap closure 10-33, 2026-10-20): overview and patch reads leave the tile lock; `max_size` snaps to four buckets.**
+
+- **Why.** The timed run of plan 10-30 measured the tile-latency gate as NOT MET: with heatmap traffic running, the cmu1 role's
+  tile p95 was 196.78 ms against an idle p95 of 11.98 ms (ratio 16.43) and the dense role's ratio was 1.63, the limit being 1.10.
+  The cause was the one the Consequences above named: an overview or patch read that holds the slide's per-slide lock makes a tile
+  wait behind a cold slide read. The user decided "Record; fix via gap plan", so the gate and its criterion were left as written
+  and the fix went into plan 10-33.
+- **What changed.** The decision text under "Drawn into the overlay canvas" and the plan-level wording "under `manager.lease` plus
+  `entry.lock`" (CONTEXT D-15 and D-16) are superseded for exactly two reads, the overview thumbnail and the patch image. They use
+  `SlideManager.lease_reader`: a second pool of at most `max_reader_slides` (default 2, a constructor default, no new setting)
+  OpenSlide handles, each with its own lock under a separate pool lock and opened without the shared `OpenSlideCache`, so opening
+  or blocking on a reader never delays a tile acquire. A handle leased across a slide file version change is retired and closed by
+  its last release. The render cache is re-checked after taking the reader lock and filled before releasing it, so concurrent
+  cold requests for one key read the slide once. Tile reads, the tile cache and every other route are untouched. Routes,
+  schemas, error codes and the `hm1-` formula are unchanged.
+- **`max_size` is an upper bound.** D-11 fixes the request range at 256 to 2048 (default 1024). The snap reads that value as an
+  upper bound on the served long side, not an exact size: the size read and served is the largest bucket of 256, 512, 1024 and
+  2048 not above `max_size` (`snap_overview_size`), so an overview request is at most four distinct bodies per slide and
+  parameter set instead of one per integer. The range still rejects 255 and 2049 with the FastAPI-default 422.
+- **The ETag carries the post-snap value.** D-12's sorted `hm1-` parameters are the post-snap parameters (`max_size` in the
+  ETag is the bucket), so every request that falls in one bucket gets one body, one ETag and one cache entry.
+- **Frontend values.** The frontend sends only 512 (`OverviewThumbs`, both variants) and, in the `overviewUrl` default, 1024;
+  both are buckets and are served at the size requested. The benchmark traffic requests 2048 down to 256 in steps of 64 (29
+  sizes) and they fall into the four buckets, 2048 once, 1024 sixteen times, 512 eight times and 256 four times.
+- **Summary route.** `attention/summary` validates the attention file before it compares `If-None-Match`, so a 304 can no longer
+  confirm an attention file that is unreadable (it answers 409 `heatmap_unavailable`).
+- **Outcome so far.** Plan 10-37 re-measured with the unchanged instrument after this change: the cmu1 ratio fell from 16.43
+  to 1.216 and the dense ratio from 1.63 to 1.497, both above 1.10, so the tile half of the criterion is still NOT MET; the frame half is MET at
+  DPR 1 and DPR 2. The user chose to investigate the residual tail (a debug session) before any further fix. This amendment
+  records the mechanism, not a pass; the gate verdicts live in `experiments/benchmarks/heatmap_overhead.json` and the Phase 10
+  verification record.
+
+---
+
+## ADR-44: Safety texts v0 behind a backend-owned route and an in-house typed i18n; the scope text comes from the safety texts, not from the model card; Vietnamese stays UNVERIFIED until reviewed
+
+**Status:** Accepted (Phase 10; implements XAI-04 and XAI-05; ADR-25 stays reserved for Phase 14). The Vietnamese texts are
+drafts and no review has happened; this record does not claim one.
+
+**Context:** The Screening tab, the Phase 13 to 14 assistant and the Phase 15 PDF must say the same safety things in the same
+words: the output is a screening support, the confidence is a model score that is not severity or stage, the attention is an
+association, and a synthetic result is meaningless. A string typed into three places drifts. The model card carries a
+free-text `scope_statement` written at registration, which is a per-model fact and can say anything. The UI also needs EN and VI
+chrome, and a medical Vietnamese text that looks reviewed when it was not would be worse than English.
+
+**Decision:**
+
+- **Backend-owned texts.** `wsi_ai.generation.safety_texts` loads the packaged `safety_texts.v0.yaml` once at startup (12 keys:
+  `banner`, `scope_note`, `confidence_label`, `confidence_note`, `model_confidence_meaning.uncalibrated` and `.calibrated`,
+  `heatmap_note`, `heatmap_caption`, `contribution_note`, `gallery_note`, `encoder_note_imagenet`, `synthetic_watermark`) with
+  an EN source, a VI draft per key, a content sha256 and a review record. `GET /api/assistant/safety-texts?lang=` serves them with
+  an `st1-` ETag; the frontend shows them verbatim and a failed request shows a fallback that keeps the non-diagnostic banner
+  present, never a missing one. Phase 13 extends the loader and keeps every v0 key and its meaning (a Phase 13 test guards the keys).
+- **Rules under test.** A forbidden-term list (diagnos*, detected, severity, severe, stage, staging, risk, certain* in EN; four VI phrases, itself UNVERIFIED) is applied to every
+  text and to the whole frontend catalogue after stripping an allowlist of explicit negations ("not severity or stage"); texts are
+  NFC-normalised, EN and VI have the same keys, and the sha256 changes only when the file does.
+- **Scope text from the safety texts.** `scope_text` of the screening payload is `tasks.<task_id>.scope` when that key exists,
+  else `scope_note` filled with the class list, and `scope_source` names which one. The card's `task.scope_statement` is never read for
+  the screening scope. Class display names come from the texts first, then the card.
+- **In-house typed i18n, no library.** `en.ts` is the typed catalogue whose keys are `MessageKey`; `vi.ts` must cover every key;
+  `t(key, vars)` interpolates; `formatPercent` pre-quantises with `toFixed(digits + 2)` before `Intl` so it equals the Python
+  `format_confidence_percent` on every row of the shared fixture (ICU's own rounding does not); `<html lang>` follows the choice, persisted
+  under `wsi.lang` with an allowlist.
+- **VI is UNVERIFIED until a person reviews it.** Both the route (`unverified_keys('vi')` is all 12 keys, review status
+  `UNVERIFIED`) and the frontend (`VI_REVIEW`, a notice strip, an inline mark) say so. Phase 15 (UI-05) replaces the hard-coded
+  record with a hash-bound sign-off by a medical translator. Until then, a VI string is a draft by definition.
+
+**Consequences:**
+
+- A change to a safety text changes the texts sha256, so cached `st1-` and `sc1-` responses revalidate once (the Phase 10
+  string migration did exactly this on purpose).
+- A card whose scope statement is wrong or absent cannot change what the Screening tab says the model is for.
+- Migrating a Phase 8 or 9 string into the catalogue must keep the EN text byte-identical, which keeps the existing tests unmodified.
+- Adding a language means a new catalogue plus a new review record, not a library.
+
+**Alternatives considered:**
+
+- *react-i18next (or any i18n library):* rejected. Two languages, a typed key check at compile time and one number formatter
+  are cheaper to own than a dependency, and the shared fixture must be satisfied exactly.
+- *The card's scope statement as the screening scope:* rejected; a free-text per-model field is not under the forbidden-term
+  tests and can contradict the banner.
+- *Safety texts compiled into the frontend:* rejected; Phases 13 to 15 need the same words from the backend.
+- *Marking VI as reviewed on the executor's own reading:* rejected; only a medical translator's sign-off changes the status.
+- *Raw `Intl.NumberFormat` percent:* rejected; it rounds the shortest decimal and disagrees with the Python rule on real rows.
+
+**Revisit if:** Phase 15 delivers a signed review (the record changes, the drafts stay in history), a third language is added, the
+v0 key set is extended (it must stay backward compatible), or the Python display rule changes (the shared fixture changes first).
+
+---
+
+## ADR-45: Attention sanity-check protocol, "association, not localisation" wording on every heatmap surface, and no confidence bands without model-card thresholds
+
+**Status:** Accepted (Phase 10; implements XAI-06 and the wording part of XAI-03 and XAI-04; ADR-25 stays reserved for Phase 14).
+This record is the protocol. Any result of it is written to a run directory, never here.
+
+**Context:** Attention weights are tempting to read as "where the tumour is". They are not: they are the model's pooling
+weights, they are known not to be explanations in general (Jain and Wallace, 2019), and nothing in this project annotates tumour
+regions. A heatmap that looks like a localisation, a confidence word like "high" with no calibrated threshold behind it, or a check
+that quietly reads held-out slides would each undermine the screening claim. The protocol and the wording have to be fixed
+before anyone looks at a map of a trained model.
+
+**Decision:**
+
+- **Three checks, one library.** `wsi_ai.evaluation.attention_checks` (torch-free numerics) and `wsi_ai.inference.attention_probes`
+  (torch probes) implement cumulative model randomisation (Spearman rho between the original attention and the attention of a
+  progressively re-initialised copy), top-attention deletion against random deletion in the predicted class's raw softmax probability
+  (patient-cluster bootstrap interval, method, B and seed recorded) and fold stability (pairwise Spearman rho between fold
+  checkpoints on the same bag). The library is split-agnostic by signature: it takes models, bags and arrays, never a split name,
+  a label table or a slide list, and it imports no lock.
+- **Development split only.** `experiments/attention_checks.py` accepts `--split dev` only; `test` is refused with exit 4 before any
+  file is opened, and a patient that is test, blank or absent in the label CSV exits 4 before any bag is loaded. The CLI has no
+  unlock option. Held-out attention is produced only through the library under Phase 16's own frozen evaluation subject.
+- **Wording on every heatmap surface.** Each surface that draws or shows an attention map carries "association, not localisation"
+  from the backend safety texts, and says attention is not an explanation; no copy calls a region a tumour, a lesion or a finding.
+  The result of a check is described as sensitivity to the model's parameters and to the input, not as faithfulness. A synthetic
+  inference is watermarked and a synthetic run is labelled SYNTHETIC-TESTED.
+- **No confidence bands without card thresholds.** The screening payload's `band` is `null` unless the registered model card
+  defines thresholds; the UI shows the confidence as a number with its calibrated or uncalibrated tag (decided by
+  `model_confidence()` only) and never invents "low", "moderate" or "high". A confidence is a model score, "not severity or stage".
+
+**Consequences:**
+
+- A check that passes shows the attention depends on the trained weights and the input; it does not show the attention marks a
+  disease region, and no document may say it does.
+- Phase 16 reuses the library, not the CLI, and must pass its own subject; it cannot reach test slides through this CLI.
+- A new heatmap surface in Phase 14 or 15 inherits the caption rule and must add the test that asserts it.
+- Bands appear only when a later phase pre-registers thresholds in the card; the UI needs no change for that, only the card.
+
+**Alternatives considered:**
+
+- *Gradient attribution or Grad-CAM-style maps presented as localisation:* rejected; they need annotations to be validated and
+  none exist.
+- *Reporting attention as a tumour map when the checks pass:* rejected; sensitivity to parameters is not agreement with pathology.
+- *Deletion measured on the calibrated probability:* rejected; the raw softmax is what the attention acts on and the temperature
+  is a post-hoc transfer.
+- *A grant mechanism in the CLI for held-out slides:* rejected; the held-out set is read once, by Phase 16, under the test lock.
+- *UI-defined confidence bands:* rejected; thresholds are a property of a calibrated model and belong in its card.
+
+**Revisit if:** pathologist annotations become available (a localisation study is then a new protocol, not an edit of this one),
+the card format gains thresholds, Phase 16 needs a check this library does not have, or a heatmap surface is added that cannot show a caption.
+
+---
+
+## ADR-46: In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks
 
 **Status:** Accepted (Phase 13; implements SAFE-01, SAFE-02, SAFE-03)
 
@@ -1985,7 +2190,7 @@ UNVERIFIED.
 cannot close, a VI reviewer changes the thresholds (a ruleset bump with new
 `ins_`/`ans_`), or the Ollama floor is re-measured (see the note above).
 
-## ADR-44: Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0
+## ADR-47: Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0
 
 **Status:** Accepted (Phase 13; implements GEN-02, GEN-03, SAFE-04)
 
@@ -2018,7 +2223,7 @@ rather than best-effort prose.
 **Revisit if:** Phase 17 ablations (EN-pivot, datamarking) change the input
 shape, or the contract needs fields the UI cannot render from `answer/1.0`.
 
-## ADR-45: Append-only audit DB with local-only raw plus replay parity
+## ADR-48: Append-only audit DB with local-only raw plus replay parity
 
 **Status:** Accepted (Phase 13; implements SAFE-05, GEN-04 cache identity)
 
@@ -2055,9 +2260,9 @@ columns, or Phase 14's recovery needs more than `finish_orphaned`.
 ## ADR-49: Knowledge registry — governance, lock file, guards and fixture prefixes
 
 **Status:** Accepted (Phase 11 planning and execution; implements KB-01 and the KB-02 seams; the
-D-44 item 1. Numbered ADR-49, not ADR-32+: on this branch Phase 13 holds ADR-43..45 and the
-teammate's `planning/v1-clinicgraphrag` branch holds ADR-43..48, so the next free numbers after
-the maximum of both are ADR-49..53. ADR-25 stays reserved for Phase 14.)
+D-44 item 1. Numbered ADR-49, not ADR-32+: Phase 10 holds ADR-43..45 and Phase 13 holds ADR-46..48
+(renumbered from 43..45 when the branches were merged on 2026-10-20), so the next free numbers are
+ADR-49..53. ADR-25 stays reserved for Phase 14.)
 
 **Decision:** The git-tracked `knowledge/` tree holds `sources.yaml` (`sources/1.0`, curated by hand),
 the machine-written `sources.lock.yaml` (`sources-lock/1.0`, one current pin per source, keys sorted,

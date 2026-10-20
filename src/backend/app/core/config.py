@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     ai_worker_enabled: bool = True
     # Synthetic test-fixture checkpoints are refused unless enabled (tests only).
     allow_synthetic_models: bool = False
+    # Phase 10 (D-17): byte budget of the in-memory explainability render caches (default 64 MiB).
+    explain_cache_bytes: int = 67_108_864
 
     # --- CORS ---------------------------------------------------------------
     # Comma-separated origins. The Vite dev server defaults are included.

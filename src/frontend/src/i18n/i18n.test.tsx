@@ -1,11 +1,18 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import fixture from "../../../ai/tests/fixtures/confidence_format_cases.json";
 import { en } from "./en";
 import { formatPercent } from "./format";
+import { LanguageReviewNotice } from "./LanguageReviewNotice";
+import { LanguageToggle } from "./LanguageToggle";
+import { VI_REVIEW } from "./review";
 import { I18nProvider, LANG_STORAGE_KEY, useLang, useT } from "./I18nProvider";
 import { vi as viMessages } from "./vi";
+import { UnverifiedMark } from "../features/screening/UnverifiedMark";
+import type { SafetyTextsPayload } from "../services/api";
+import { resetSafetyTextsCache, safetyText, useSafetyTexts } from "./safetyTexts";
+import { allowedDataTerms, allowedNegations, findForbidden } from "../test/safetyTerms";
 
 interface FormatCase {
   value: number;
@@ -316,5 +323,246 @@ describe("message catalogue", () => {
     expect(untranslated).toEqual([]);
     expect(en["i18n.unverified"]).toBe("UNVERIFIED");
     expect(viMessages["i18n.unverified"]).toBe("UNVERIFIED");
+  });
+});
+
+describe("LanguageToggle", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    document.documentElement.lang = "";
+  });
+
+  it("language toggle switches lang and keeps focus", () => {
+    render(
+      <I18nProvider>
+        <Probe />
+        <LanguageToggle />
+      </I18nProvider>,
+    );
+    const group = screen.getByTestId("lang-toggle");
+    expect(group).toHaveAttribute("role", "group");
+    expect(group).toHaveAttribute("aria-label", en["lang.label"]);
+    const enButton = screen.getByTestId("lang-toggle-en");
+    const viButton = screen.getByTestId("lang-toggle-vi");
+    expect(viButton).toHaveAttribute("lang", "vi");
+    expect(enButton).toHaveAttribute("aria-pressed", "true");
+    expect(viButton).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("text")).toHaveTextContent(en["tabs.analysis"]);
+
+    // A real click focuses the button first; the switch must not remount it or steal focus.
+    viButton.focus();
+    fireEvent.click(viButton);
+    expect(screen.getByTestId("text")).toHaveTextContent(viMessages["tabs.analysis"]);
+    expect(document.documentElement.lang).toBe("vi");
+    expect(screen.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("lang-toggle-en")).toHaveAttribute("aria-pressed", "false");
+    expect(document.activeElement).toBe(screen.getByTestId("lang-toggle-vi"));
+
+    // Clicking the already-active language changes nothing.
+    fireEvent.click(screen.getByTestId("lang-toggle-vi"));
+    expect(screen.getByTestId("text")).toHaveTextContent(viMessages["tabs.analysis"]);
+    expect(document.documentElement.lang).toBe("vi");
+    expect(document.activeElement).toBe(screen.getByTestId("lang-toggle-vi"));
+  });
+});
+
+describe("VI review markers", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    document.documentElement.lang = "";
+  });
+
+  it("VI_REVIEW is an UNVERIFIED record with no reviewer", () => {
+    expect(VI_REVIEW).toEqual({ status: "UNVERIFIED", reviewer: null, reviewed_at: null, en_sha256: null });
+  });
+
+  it("review notice shown for UNVERIFIED vi", () => {
+    const first = render(
+      <I18nProvider>
+        <LanguageReviewNotice />
+      </I18nProvider>,
+    );
+    expect(screen.queryByTestId("lang-review-notice")).toBeNull();
+    first.unmount();
+
+    window.localStorage.setItem(LANG_STORAGE_KEY, "vi");
+    render(
+      <I18nProvider>
+        <LanguageReviewNotice />
+      </I18nProvider>,
+    );
+    const notice = screen.getByTestId("lang-review-notice");
+    expect(notice).toHaveTextContent("UNVERIFIED");
+    expect(notice).toHaveTextContent(viMessages["lang.review_notice"]);
+  });
+
+  it("review notice appears and disappears with the toggle", () => {
+    render(
+      <I18nProvider>
+        <LanguageToggle />
+        <LanguageReviewNotice />
+      </I18nProvider>,
+    );
+    expect(screen.queryByTestId("lang-review-notice")).toBeNull();
+    fireEvent.click(screen.getByTestId("lang-toggle-vi"));
+    expect(screen.getByTestId("lang-review-notice")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("lang-toggle-en"));
+    expect(screen.queryByTestId("lang-review-notice")).toBeNull();
+  });
+
+  it("UnverifiedMark renders UNVERIFIED with a title", () => {
+    const first = render(
+      <I18nProvider>
+        <UnverifiedMark />
+      </I18nProvider>,
+    );
+    const marker = screen.getByTestId("unverified-marker");
+    expect(marker.textContent).toBe("UNVERIFIED");
+    expect(marker).toHaveAttribute("title", en["i18n.unverified_title"]);
+    first.unmount();
+
+    window.localStorage.setItem(LANG_STORAGE_KEY, "vi");
+    render(
+      <I18nProvider>
+        <UnverifiedMark />
+      </I18nProvider>,
+    );
+    const viMarker = screen.getByTestId("unverified-marker");
+    expect(viMarker.textContent).toBe("UNVERIFIED");
+    expect(viMarker).toHaveAttribute("title", viMessages["i18n.unverified_title"]);
+  });
+});
+
+describe("useSafetyTexts", () => {
+  interface Deferred {
+    resolve: (payload: SafetyTextsPayload) => void;
+  }
+
+  function stubFetch(handler: (url: string) => Promise<SafetyTextsPayload>) {
+    const fetchMock = vi.fn(async (url: string) => {
+      const payload = await handler(url);
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function payloadFor(lang: "en" | "vi"): SafetyTextsPayload {
+    return { lang, texts: { banner: `banner-${lang}`, scope_note: "Only {class_list} {missing}" }, unverified_keys: [] };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSafetyTextsCache();
+  });
+
+  it("useSafetyTexts accepts a payload with only lang/texts/unverified_keys", async () => {
+    const minimal: SafetyTextsPayload = { lang: "en", texts: { banner: "b" }, unverified_keys: [] };
+    stubFetch(async () => minimal);
+    const { result } = renderHook(() => useSafetyTexts("en"));
+    expect(result.current.status).toBe("loading");
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(safetyText(result.current.texts, "banner")).toBe("b");
+    expect(safetyText(result.current.texts, "scope_note")).toBeNull();
+    expect(safetyText(payloadFor("en"), "scope_note", { class_list: "A and B" })).toBe("Only A and B {missing}");
+    expect(safetyText(null, "banner")).toBeNull();
+  });
+
+  it("useSafetyTexts fetches each language at most once per session", async () => {
+    const fetchMock = stubFetch(async (url) => payloadFor(url.endsWith("lang=vi") ? "vi" : "en"));
+    const first = renderHook(({ lang }) => useSafetyTexts(lang), { initialProps: { lang: "en" as "en" | "vi" } });
+    const second = renderHook(() => useSafetyTexts("en"));
+    await waitFor(() => expect(first.result.current.status).toBe("ready"));
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    first.rerender({ lang: "en" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/assistant/safety-texts?lang=en");
+
+    first.rerender({ lang: "vi" });
+    await waitFor(() => expect(first.result.current.texts?.lang).toBe("vi"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    first.rerender({ lang: "en" });
+    await waitFor(() => expect(first.result.current.texts?.lang).toBe("en"));
+    first.rerender({ lang: "vi" });
+    await waitFor(() => expect(first.result.current.texts?.lang).toBe("vi"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a response for a deselected language is discarded", async () => {
+    const pending: Record<string, Deferred> = {};
+    stubFetch(
+      (url) =>
+        new Promise<SafetyTextsPayload>((resolve) => {
+          pending[url.endsWith("lang=vi") ? "vi" : "en"] = { resolve };
+        }),
+    );
+    const { result, rerender } = renderHook(({ lang }) => useSafetyTexts(lang), {
+      initialProps: { lang: "vi" as "en" | "vi" },
+    });
+    expect(result.current.status).toBe("loading");
+    rerender({ lang: "en" });
+    await waitFor(() => expect(pending.en).toBeDefined());
+    await act(async () => {
+      pending.en.resolve(payloadFor("en"));
+    });
+    await waitFor(() => expect(result.current.texts?.lang).toBe("en"));
+    await act(async () => {
+      pending.vi.resolve(payloadFor("vi"));
+    });
+    expect(result.current.status).toBe("ready");
+    expect(result.current.texts?.lang).toBe("en");
+    expect(safetyText(result.current.texts, "banner")).toBe("banner-en");
+  });
+
+  it("a failed request is evicted so a later mount retries", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => payloadFor("en") } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const first = renderHook(() => useSafetyTexts("en"));
+    await waitFor(() => expect(first.result.current.status).toBe("error"));
+    first.unmount();
+    const second = renderHook(() => useSafetyTexts("en"));
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("authored text safety terms (D-37)", () => {
+  it("authored text: no forbidden term after removing allowed negations", () => {
+    const offenders: string[] = [];
+    for (const [key, value] of Object.entries(en)) {
+      const hits = findForbidden(value, "en");
+      if (hits.length > 0) offenders.push(`en ${key}: ${hits.join(", ")}`);
+    }
+    for (const [key, value] of Object.entries(viMessages)) {
+      const hits = findForbidden(value, "vi");
+      if (hits.length > 0) offenders.push(`vi ${key}: ${hits.join(", ")}`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("safety term lists load from the backend file", () => {
+    expect(allowedNegations("en").length).toBeGreaterThan(0);
+    expect(allowedDataTerms("en").length).toBeGreaterThan(0);
+    const disclaimer =
+      "Research software output from a machine-learning model. Not a clinical diagnosis; attention values are not validated explanations.";
+    const inContext = `Prediction for slide. ${disclaimer} See the model card.`;
+    expect(findForbidden(inContext, "en")).not.toEqual([]);
+    expect(findForbidden(inContext, "en", { dataTerms: true })).toEqual([]);
+    expect(allowedDataTerms("en").some((pattern) => new RegExp(pattern, "i").test(inContext))).toBe(true);
+  });
+
+  it("findForbidden flags un-negated terms and honours negations in both languages", () => {
+    expect(findForbidden("This is a diagnosis.", "en")).toEqual(["diagnosis"]);
+    expect(findForbidden("Model confidence (not severity or stage)", "en")).toEqual([]);
+    expect(findForbidden("Risk and staging", "en")).toEqual(["Risk", "staging"]);
+    expect(findForbidden("Đây là chẩn đoán", "vi")).toEqual(["chẩn đoán"]);
+    expect(findForbidden("Độ tin cậy (không phải mức độ nặng hay giai đoạn)", "vi")).toEqual([]);
   });
 });

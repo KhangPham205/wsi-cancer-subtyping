@@ -5,41 +5,48 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 11-knowledge-base-corpus-kg-32-PLAN.md
-last_updated: "2026-10-20T06:52:37.538Z"
-last_activity: 2026-10-18
-last_activity_desc: Phase 11 execution started
+stopped_at: "Merged the completed Phase 10 into Phases 11-13 (11 at 32/32, 12 at 9/12, 13 at 8/9)"
+last_updated: "2026-10-20T00:00:00Z"
+last_activity: 2026-10-20
+last_activity_desc: Merged planning/v1-clinicgraphrag (Phase 10 complete) into planning/phase13-clinicgraphrag (Phases 11-13)
 state_head: 63a232b13ded069b9362ea722062f2d587fe97b7
 progress:
   total_phases: 15
-  completed_phases: 6
-  total_plans: 206
-  completed_plans: 177
-  percent: 40
+  completed_phases: 7
+  total_plans: 242
+  completed_plans: 209
+  percent: 47
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-19)
+See: .planning/PROJECT.md (updated 2026-10-20)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 11 — knowledge-base-corpus-kg
+**Current focus:** Phases 11–13 in progress (knowledge base, retrieval, generation); Phase 10 complete
 
 ## Current Position
 
-Phase: 13 (grounded-generation-safety-engine) — READY TO EXECUTE
-Plan: 32 of 32
-Status: Ready to execute
-Last activity: 2026-10-18 — Phase 11 execution started
+Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phases 11 and 12 also open)
+Plan: Phase 11 28/32 · Phase 12 9/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
+Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
+Last activity: 2026-10-20 — merged Phases 11–13 into the branch with the completed Phase 10; Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
+
+Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
+
+- **Phase 8:** 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05). UAT 2/2. 08-SECURITY.md has 71/71 threats closed. 08-REVIEW Critical and Warning findings are fixed (08-REVIEW-FIX.md).
+- **Phase 9:** 09-VERIFICATION.md passed (4/4 criteria, FUS-01..05).
+  - Real ablation run `20261018-1435_ablation_6369376e`, with H1–H3 showing no detectable difference. V4 CV ROC-AUC is 0.824, a model-selection estimate.
+  - V1–V5 are registered, with V4 deployed and a frozen Phase 16 set.
+  - 09-REVIEW.md: 0 critical / 4 warning / 7 info. The 09-SECURITY.md gate is still pending.
 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [████████████████████] 43/43 executable plans ([████░░░░░░] 40%); 3/15 v1.0 phases complete (Phase 04, Phase 05, Phase 06) — phases 07–18 have no executable plans yet
-Progress: [████████████████░░░░] 121/153 plans ([████░░░░░░] 40%) — 6/15 v1.0 phases complete (04–09)
+Progress: [██████████████████░░] 205/242 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -51,7 +58,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 
 **Velocity:**
 
-- Total plans completed: 121 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32, Phase 08: 18)
+- Total plans completed: 160 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32, Phase 08: 18)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -65,6 +72,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | 07 | 32 | - | - |
 | 08 | 18 | - | - |
 | 09 | 28 | - | - |
+| 10 | 39 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -230,6 +238,38 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 10 P08 | 3 min | 2 tasks | 4 files |
 | Phase 10 P09 | 25 min | 3 tasks | 6 files |
 | Phase 10 P10-10 | 12 min | 2 tasks | 5 files |
+| Phase 10 P11 | 20 min | 2 tasks | 2 files |
+| Phase 10 P12 | 9 min | 2 tasks | 9 files |
+| Phase 10 P13 | 4 min | 2 tasks | 2 files |
+| Phase 10 P14 | 14 min | 2 tasks | 5 files |
+| Phase 10 P15 | 6 min | 3 tasks | 6 files |
+| Phase 10 P16 | 9 min | 2 tasks | 3 files |
+| Phase 10 P17 | 8 min | 3 tasks | 6 files |
+| Phase 10 P18 | 7 min | 3 tasks | 10 files |
+| Phase 10 P19 | 3 min | 3 tasks | 9 files |
+| Phase 10 P20 | 10 min | 2 tasks | 5 files |
+| Phase 10 P21 | 10 min | 3 tasks | 8 files |
+| Phase 10 P22 | 10 min | 2 tasks | 4 files |
+| Phase 10 P23 | 7 min | 2 tasks | 4 files |
+| Phase 10 P24 | 5 min | 2 tasks | 9 files |
+| Phase 10 P01 | 32 min | 3 tasks | 4 files |
+| Phase 10 P25 | 7 min | 3 tasks | 8 files |
+| Phase 10 P26 | 30 min | 2 tasks | 4 files |
+| Phase 10 P02 | 4min | 3 tasks | 10 files |
+| Phase 10 P27 | 6 min | 2 tasks | 9 files |
+| Phase 10 P28 | 14 min | 2 tasks | 4 files |
+| Phase 10 P29 | 14 min | 2 tasks | 7 files |
+| Phase 10 P31 | 35min | 3 tasks | 1 files |
+| Phase 10 P32 | 25 min | 2 tasks | 5 files |
+| Phase 10 P30 | 20 min | 3 tasks | 5 files |
+| Phase 10 P03 | ~50 min | 3 tasks | 28 files |
+| Phase 10 P33 | 25 min | 3 tasks | 6 files |
+| Phase 10 P34 | 9 min | 3 tasks | 8 files |
+| Phase 10 P35 | 4 min | 2 tasks | 3 files |
+| Phase 10 P36 | 6 min | 2 tasks | 2 files |
+| Phase 10 P37 | 8h wall-clock (checkpoint waits) | 3 tasks | 2 files |
+| Phase 10 P38 | 5min | 2 tasks | 7 files |
+| Phase 10 P39 | 35 min | 3 tasks | 8 files |
 | Phase 13 P13-01 | 3min | 3 tasks | 9 files |
 | Phase 13-grounded-generation-safety-engine P02 | 26min | 3 tasks | 27 files |
 | Phase 13-grounded-generation-safety-engine P03 | 16min | 3 tasks | 19 files |
@@ -536,7 +576,45 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-09: load_attention/load_inference_attention wrap Phase 9 load_attention_arrays (single attention.h5 reader); no 09-06 amendment needed — 09-06 landed before 10-09; heatmap.py imports no h5py
 - [Phase 10]: 10-09: write_synthetic_inference is torch-free, byte-deterministic and labelled synthetic_test_fixture/SYNTHETIC-TESTED; model_card_v0_shape.json fixture also anonymises site/scanner levels — D-50, T-10-09-01, T-10-09-03
 - [Phase 10]: 10-10: safety-texts ETag is quoted '"st1-"+sha256(texts_sha256|lang)[:16]', exact If-None-Match 304, Cache-Control private, no-cache; texts loaded once in lifespan (fail closed) into app.state.safety_texts — D-12, D-46: one startup-loaded source of safety text, revalidated on change
-- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-43 note in 13-08)
+- [Phase 10]: 10-11: attention-checks CLI run id kind is attention_checks (Phase 5 writer pattern), patient with any test slide refused, held-out attention only via the 10-06 library (16-02) — XR-15/R-49: no unlock path in the CLI
+- [Phase 10]: 10-12: VI_REVIEW hard-coded UNVERIFIED; LanguageReviewNotice/UnverifiedMark driven by it until Phase 15 UI-05
+- [Phase 10]: 10-13: WSIViewer redraws via drawRef on update-viewport with current=true, canvas sized by ResizeObserver for DPR, keyed tissue overlay, patch grid culled with cullRects (MAX_RENDER 4000 plus dense hint), __WSI_PERF__ frame-time hook (t0_source unverified in a real browser until 10-31) — D-25..D-29, D-53
+- [Phase 10]: 10-14: synthetic-provenance hiding (404 model_unavailable) runs before the staleness 409 in require_fresh_inference; Phase 14 D-28 applies R-47 after it — A hidden synthetic result must never reveal its existence
+- [Phase 10]: 10-15: useSafetyTexts returns the whole SafetyTextsPayload as texts; hook state is language-stamped so a late response for a deselected language never renders — T-10-15-02; safetyText(payload,key,vars) and unverified_keys stay reachable
+- [Phase 10]: 10-15: Phase 10 TS contract types written contract-first from CONTEXT; cross-checked against the real backend by 10-31 and 10-02 seeded smoke — Frontend and backend plans proceed in parallel
+- [Phase 10]: 10-16: WSIViewer heatmap gains optional legend and syntheticLabel fields (UI-SPEC chip and synthetic badge text); tooltip position fixed per hovered cell; viewer shows heatmap.image_error when drawImage throws
+- [Phase 10]: 10-17: TopPct is an int with an AfterValidator, not Literal ints (pydantic does not coerce the query string to a Literal int); contribution_top reuses PatchRankEntry with rank inside the class contribution layer — Keeps FastAPI's default 422 body and the frontend PatchRankEntry type unchanged
+- [Phase 10]: 10-18: screening-pending loading row sits between no_inference and screening_error (shows no output, keeps earlier rows visible) — A re-run (inference_running) or a stale slide must not be hidden behind a spinner
+- [Phase 10]: 10-18: useHeatmap highlights depend only on showOutlines (per plan); viewer must draw them with a non-null heatmap or an explicit focus — Highlights carry attention ranks without the heatmap being enabled
+- [Phase 10]: 10-19: onSelectionChange dedupes on a JSON content signature (status identity changes every poll); Tabs testIdPrefix prop; tabs.aria_label catalogue key
+- [Phase 10]: 10-20: PatchImageSize is an int plus AfterValidator (a Literal of ints rejects the query string); the original overview variant ignores heatmap params in its ETag and cache key; overview level-0 size comes from the manifest grid — Same pydantic coercion limit as TopPct in 10-17; keeps original overview independent of class_contribution; thumbnail LRU holds arrays only
+- [Phase 10]: 10-21: model card is read with validate_model_card(card, contract=contract) so a stale-weights card is 409 model_card_invalid; every full 64-hex digest in the model-card-view body is cut to a 12-character prefix — Strict superset of the D-20 validator call; satisfies the no-64-hex truth for the real V0 card whose protocol and provenance blocks hold digests
+- [Phase 10]: 10-22: ScreeningOutput hides percentages when the confidence_label safety text is missing; screeningError and cardError are optional props for the error code and card messages — A percentage must never appear without the locked 'not severity or stage' label (T-10-22-01); ScreeningView carries no error detail
+- [Phase 10]: 10-23: screening scope, class display names and texts_version are read from the one app.state.safety_texts object (v1 tasks.<task_id>.* keys first, v0 scope_note fallback); PDF/Insight must reuse the same keys and precedence — R-21 single backend source; Phase 14 switching the texts switches Screening, Insight and PDF together
+- [Phase 10]: 10-24: held-out metrics table is generic over entries with a finite value/mean and two-number ci95; card strings cut any 64-hex run to a 12-char prefix; useAboutData(attempt) enables retry-on-reopen — UI-SPEC D-38/D-57 and T-10-24-02
+- [Phase 10]: 10-01: dense seeded slide uses its own model id synthetic_fixture_dense (contract differs from the 128 px slides); D-51 dense parameters (output 32, stride 23, 177x177 = 31,329) accepted unchanged and recorded in fixture notes
+- [Phase 10]: 10-25: gallery overlap note shows when patch_count <= top_k + bottom_k (spec condition); least/contribution tiles use gallery-least-tile-<rank> / gallery-contribution-<class>-tile-<rank> test ids — D-40 states the N <= k + bottom condition; ids must stay unique across lists
+- [Phase 10]: 10-25: legend stops are allow-listed to hex/rgb colours and image URLs are built in try/catch (unbuildable -> unavailable box); missing safety caption shows screening.texts_unavailable — T-10-25-02 mitigation; a caption must never be silently absent
+- [Phase 10]: 10-26: tile-latency benchmark samples idle and traffic tiles as interleaved halves of one region; re-run selection looks at 11.4 ms comparability only, never the ratio gate — Same-run ratio compares like with like and a re-run can never be used to shop for a passing ratio
+- [Phase 10]: 10-02: screening data hooks live in App via useScreeningTabData(selection) and ScreeningTab takes {selection, data, onShowInViewer, assistantSlot?}; Phases 14-16 mount via assistantSlot — Single polling loop and lifted selection; heatmap prop reaches viewer only when enabled, decoded, ready+shown, summary present and heatmap_caption non-empty
+- [Phase 10]: 10-27: formatBytes takes the UI language; formatNumber gained an additive grouping option so EN sizes stay byte-identical — Keeps '1024.0 KB' unchanged in EN while VI uses a decimal comma
+- [Phase 10]: 10-28: WSI_E2E_FIXTURE_JSON propagates to Playwright workers via process.env (verified); test-results/e2e-fixture-path.txt kept as fallback
+- [Phase 10]: 10-29: AnalysisPanel confidence values render formatPercent(numeric, lang) gated by the backend display string (absent display string reads n/a, keeping the pinned test unmodified); backend *_display fields untouched — R-44 consistency with the Screening tab and Phase 13/15 reuse of the display fields
+- [Phase 10]: 10-29: added allowed_negations fragments 'not severity' (EN) and 'không phải mức độ nặng' (VI) to safety_texts.v0.yaml; texts sha256 changed on purpose, no test pins a literal sha — Phase 7 heading 'Model confidence (not severity)' and its VI draft need a negation; narrow exact fragments only
+- [Phase 10]: 10-31: screening.spec.ts reads viewport positions through the viewer click readout (one click per reading, only while the view is still) and heatmap pixels through getImageData with outlines off — The OSD instance is not exposed to the page; a click during a pan animation cuts it short
+- [Phase 10]: 10-32: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and typed i18n), ADR-45 (attention sanity checks and wording) recorded; ADR-25 stays reserved for Phase 14 — Next free numbers after ADR-42; Phase 10 design decisions D-56
+- [Phase 10]: 10-32: success criterion 2 (30k-cell frame time, tile p95 vs 11.4 ms) recorded in TODO as an open item with no status until the 10-30 timed run — No timed run exists; claiming MET or NOT MET would be unsupported
+- [Phase 10]: Criterion 2 decision (10-30), verbatim: "Record; fix via gap plan". Frame half MET at DPR 1 and 2 (frame_main_ms p95 0.4/0.5 ms on 31k cells); tile gate (a) NOT MET (cmu1 ratio 16.43, dense 1.63 vs <=1.10; comparability (b) holds). Criterion text NOT changed; route to /gsd-plan-phase 10 --gaps for a backend fix (render overview outside tile entry.lock), then re-run heatmap_overhead.py idle. XAI-03 performance half NOT met - not marked complete. — Plan options assumed a DPR 2 frame failure that did not occur; measured status recorded honestly with a gap-closure fix instead of relaxing the criterion.
+- [Phase 10]: 10-03: real-slide UAT approved by the user; evidence stored as 25 JPEG q90 4:4:4 screenshots (06 dropped, identical to 07); model card images 19 and 25 kept (public cohort names only) — User decisions at the Task 3 checkpoint; F7: alignment/plumbing on an in-sample development slide, not model performance
+- [Phase 10]: XAI-03 left open: tile p95 vs Phase 3 baseline NOT MET (10-30: cmu1 16.43x, dense 1.63x); gap plan via /gsd-plan-phase 10 --gaps — Requirement text requires tile p95 unchanged; frame half MET, tile half NOT MET; user decision 'Record; fix via gap plan'
+- [Phase 10]: 10-33: explainability overview and patch reads use SlideManager.lease_reader (own handle and lock); D-15/D-16 lock detail superseded for these two reads per the 10-30 user decision; max_size snapped to buckets (256, 512, 1024, 2048) as an upper bound with post-snap hm1 ETag params — Gap 1 of 10-VERIFICATION: cold overview read held the tile lock (tile p95 ratio 16.43); ADR-43 amendment in 10-39
+- [Phase 10]: 10-35: outline visibility is one filter at box-building time on the snapped box (strict inequalities), feeding both stroke passes and the label loop; edge-touching boxes are not visible
+- [Phase 10]: 10-36: mixed synthetic and trained provenance runs of attention_checks.py are refused (exit 2); every accepted run carries one provenance level — Neither SYNTHETIC-TESTED nor TRAINED-ON-REAL is true for a mixed run; no legitimate use mixes them
+- [Phase 10]: 10-37: user selected 'investigate' - criterion 2 recorded NOT MET (tile half: cmu1 ratio 1.216, dense 1.497 vs 1.10) and MET (frame half, DPR 1 and 2); XAI-03 stays Pending; /gsd-debug on residual tile-latency tail (GIL vs lock vs cache) before another fix
+- [Phase 10]: 10-38: XAI-03 stays Pending; UAT re-capture approved (user reply 'Approved') but 10-37 tile-latency half of criterion 2 is NOT MET and user chose investigate
+- [Phase 10]: XAI-01, 02, 04, 05, 06 set Complete from the 10-39 run evidence; XAI-03 stays Pending (tile half of criterion 2 NOT MET: cmu1 1.216, dense 1.497, limit 1.10; user chose investigate) — Status edits follow per-ID rules over committed JSON and recorded user replies; generic mark-complete not run. Next: /gsd-verify-work 10, then /gsd-debug on the residual tile-latency tail.
+- [Phase 10]: Phase 10 closed by user override with XAI-03 Deferred: criterion 2 tile half NOT MET (cmu1 1.216, dense 1.497 vs 1.10); 10-VERIFICATION.md status passed is a recorded override (verifier_status gaps_found) — Carried forward: /gsd-debug on the tile-latency tail, WR-01 cold-overview benchmark fix, re-measure; XAI-03 becomes Complete only if gate (a) is then met
+- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-46 note in 13-08)
 - [Phase 13]: Reuse gpu_lease.resolve_ollama_host for the loopback rule with a host default that never reads os.environ
 - [Phase 13-grounded-generation-safety-engine]: 13-02: stream open runs inside the reader thread so deadlines and cancel cover connection setup; poll slice 0.05 s
 - [Phase 13-grounded-generation-safety-engine]: 13-02: attribution snapshot is fallback-only; fixture gate runs before the insufficient fallback per the plan order
@@ -572,6 +650,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ### Blockers/Concerns
 
+- [Phase 10 follow-up] XAI-03 DEFERRED. Phase 10 was closed by user override on 2026-10-20. 10-VERIFICATION.md reads `status: passed` as a recorded override; the verifier's verdict was `gaps_found` 8/9.
+  - The criterion-2 tile gate is NOT MET: 10-37 measured cmu1 1.216 and dense 1.497 against a limit of 1.10. The frame half is MET.
+  - Next: finish the `/gsd-debug` session in `.planning/debug/`, then fix 10-REVIEW WR-01 so the overview traffic is cold again, then re-measure. XAI-03 becomes Complete only if gate (a) is met on cmu1 and dense.
+  - Also open: 10-REVIEW WR-02 and WR-03, IN-01..06, and the five human checks in 10-VERIFICATION.md.
 - [Review] The 19 cross-phase findings are reconciled at the planning level (R-41..R-52). Each acceptance check is a named test in a phase exit checklist and is proven only at execution. This is not execution approval.
 - [Phase 13] Qwen2.5-7B swap risk OPEN (ADR-29 accepted-amended, D2 kept as q4_K_M): re-measure SPK-01 in a quieter window before Phase 13 sets its LLMSpec pins; fold in an Ollama RSS instrument check (the recorded 241 MB peak was accepted as recorded in UAT, 2026-10-12); q4_K_S is unmeasured.
 - [Phase 6] RESOLVED 2026-10-14 at 06-18: user decisions Q-A/Q-B/Q-G = "default" (150 patients, --mag-policy auto → balance, Q-G no; pilot approved).
@@ -616,12 +698,11 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-knowledge-base-corpus-kg-32-PLAN.md
+**Stopped at:** Phase 11 complete at 11-32 (32/32); Phase 10 complete on planning/v1-clinicgraphrag; both merged into planning/phase13-clinicgraphrag 2026-10-20. Open: 12-10..12-12, 13-09
 
-Last session: 2026-10-20T06:52:37.232Z
-**Stopped at:** Completed 10-10-PLAN.md
+Last session: 2026-10-20
 
-Last session: 2026-10-19T11:12:01.769Z
+Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 

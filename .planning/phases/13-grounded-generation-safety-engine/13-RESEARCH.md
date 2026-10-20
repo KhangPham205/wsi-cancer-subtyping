@@ -128,7 +128,7 @@ All paths relative to repo root. Every value below was read from source this ses
 | 19 | Phase 10 merged subset | 10-01 safety texts/screening endpoints; 10-02 Screening tab | PARTIAL: merged through 10-10 (10-04..10-10 SUMMARYs exist; safety-texts v0 + route landed). NOT merged: logical 10-01 closure, screening endpoints 10-23, Screening tab 10-02 (per task brief; 10-11..10-32 plans unexecuted) | Phase 13's actual needs (v0 keys + loader + route shape) are all met by the merged subset | 13-04 compat shim targets the MERGED v0 loader/route, not the unmerged endpoints; no Phase 13 task waits on 10-02/10-23 |
 | 20 | Phase 11/12 completion | 11: 28/32; 12: 9/12 (12-10/11/12 pending); real corpus/KG/index not built; 11-31 (Ollama install, `autonomous: false`, user approval) pending | Consistent with tree: Ollama NOT installed (`which ollama` empty); `test_knowledge_live_ollama.py`-style `-m ollama` markers exist and deselect by default | All I+S work uses `FakeProvider` + fixture packs/snapshots; every `-m ollama` task is R-gated | 13-04 live tasks depend on 11-31 (Ollama on host) + 04-03 model pull; NOT on 12-10/11/12 or a real index |
 | 21 | Suite sizes in CONTEXT exit checklist | "207 existing" ai tests; backend 88; experiments 4; vitest 16 | STALE: AGENTS.md (2026-10-19) records backend 208, ai 1728+1 skipped, experiments 599, frontend vitest 35 + Playwright 1 | Checklist counts must be re-baselined at execution | Each plan's verify step records actual passed/skipped counts; do not assert 207/88/4/16 |
-| 22 | Next ADR numbers | "next free numbers, skipping ADR-25" | Tree now holds ADR-28..ADR-42 (ADR-42 Table-5 ablation last) [VERIFIED: docs/DECISIONS.md:680-1798] | Phase 13 ADRs take ADR-43, ADR-44, ADR-45 | Planner assigns exactly these three numbers |
+| 22 | Next ADR numbers | "next free numbers, skipping ADR-25" | Tree now holds ADR-28..ADR-42 (ADR-42 Table-5 ablation last) [VERIFIED: docs/DECISIONS.md:680-1798] | Phase 13 ADRs take ADR-46, ADR-47, ADR-48 | Planner assigns exactly these three numbers |
 
 ## Standard Stack
 
@@ -162,7 +162,7 @@ All paths relative to repo root. Every value below was read from source this ses
 |------------|-----------|----------|
 | Raw httpx provider | `ollama` PyPI client | Rejected (CONTEXT D-04, locked): extra dep, hides streaming/timeout control, untestable without server |
 | Client-side constrained decoding (outlines/guidance/lm-format-enforcer) | — | Rejected: Ollama `format` enforces the schema server-side (proven 1.0 valid rate); any client package adds torch/transfomers weight and breaks the import guard |
-| Guardrails AI / NeMo / Llama Guard / Presidio | In-house `rules_v1` + router | Rejected (CONTEXT D-04 + ADR-43): deterministic, auditable, no model downloads, VI-tailored |
+| Guardrails AI / NeMo / Llama Guard / Presidio | In-house `rules_v1` + router | Rejected (CONTEXT D-04 + ADR-46): deterministic, auditable, no model downloads, VI-tailored |
 | `jsonschema` PyPI validation | pydantic `TypeAdapter` re-parse | Rejected: no new dep; pydantic already validates every LLM output shape |
 
 **Installation:** No new packages. `pip install -e ".[dev]"` sufficiency already holds
@@ -476,7 +476,7 @@ scan_public_payload(grounded_dict, url_fields=())               # privacy.py:240
    installed — no approval needed. Recommend closing this user action at planning.
 5. **Ollama floor vs measured server (0.5.0 vs 0.32.4).** What's unclear: which server version
    the live host will run. Recommendation: 13-01 task reconciles the floor with the installed
-   server; never silently lower a safety check — record the chosen floor in an ADR-43 note.
+   server; never silently lower a safety check — record the chosen floor in an ADR-46 note.
 6. **NEW — `gpu_busy` mapping for the generation CLI.** CONTEXT D-60 has exit 3 "LLM not ready"
    and exit 5 "internal" but no explicit busy slot, while the lease raises `GpuBusyError`
    (`gpu_busy`). Recommendation: map lease-busy during smoke to exit 3 with state printed

@@ -136,6 +136,34 @@ class JobNotFoundError(WsiError):
     status_code = 404
 
 
+# Phase 10 (D-09): explainability and screening-output errors. Details carry ids and reasons only, never paths.
+class StaleInferenceError(WsiError):
+    code = "stale_inference"
+    status_code = 409
+
+
+class HeatmapUnavailableError(WsiError):
+    """The attention heatmap cannot be built; ``detail`` is the ``HeatmapError`` reason."""
+
+    code = "heatmap_unavailable"
+    status_code = 409
+
+
+class InvalidHeatmapParamsError(WsiError):
+    code = "invalid_heatmap_params"
+    status_code = 422
+
+
+class ModelCardNotFoundError(WsiError):
+    code = "model_card_not_found"
+    status_code = 404
+
+
+class InvalidModelCardError(WsiError):
+    code = "model_card_invalid"
+    status_code = 409
+
+
 # --------------------------------------------------------------------------- #
 # Handlers
 # --------------------------------------------------------------------------- #
