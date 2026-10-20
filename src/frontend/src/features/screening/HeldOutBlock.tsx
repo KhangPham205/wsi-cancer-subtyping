@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useLang, useT, VI_REVIEW } from "../../i18n";
+import { formatDateTime, formatInteger, useLang, useT, VI_REVIEW } from "../../i18n";
 import type { Lang, MessageKey, TranslateFn } from "../../i18n";
 import type { HeldOutTestView } from "../../services/api";
 import { buildHeldOutRows, formatCi, heldOutGuard, methodTag, safeInteger, safeNumber } from "./heldOut";
@@ -264,6 +264,53 @@ function AttentionChecks({ view, lang, t }: { view: HeldOutTestView; lang: Lang;
   );
 }
 
+// ---- provenance ------------------------------------------------------------------------------------------------------------------
+
+/** A 12-character hash prefix (a longer string is cut: no 64-hex digest is ever rendered); anything else is n/a. */
+function prefixText(value: unknown, na: string): string {
+  return nonEmpty(value) ? safeText(value).slice(0, PREFIX_LENGTH) : na;
+}
+
+/** `LUAD 15 · LUSC 15` through `formatInteger`; n/a when the view carries no usable count. */
+function classCountsText(value: unknown, lang: Lang, na: string): string {
+  if (!isRecord(value)) {
+    return na;
+  }
+  const parts = Object.entries(value)
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]))
+    .map(([name, count]) => `${safeText(name)} ${formatInteger(count, lang)}`);
+  return parts.length > 0 ? parts.join(" · ") : na;
+}
+
+function evaluatedAtText(value: unknown, lang: Lang, na: string): string {
+  return nonEmpty(value) ? formatDateTime(value, lang) : na;
+}
+
+function Provenance({ view, lang, t }: { view: HeldOutTestView; lang: Lang; t: TranslateFn }) {
+  const na = t("modelcard.na");
+  const items: Array<[string, string]> = [
+    [t("modelcard.held_out.prov.run"), nonEmpty(view.test_run_id) ? safeText(view.test_run_id) : na],
+    [t("modelcard.held_out.prov.evaluated_at"), evaluatedAtText(view.evaluated_at, lang, na)],
+    [t("modelcard.held_out.prov.subject"), prefixText(view.subject_sha256_prefix, na)],
+    [t("modelcard.held_out.prov.lock"), prefixText(view.lock_file_sha256_after_prefix, na)],
+    [t("modelcard.row.weights_sha"), prefixText(view.member_weights_sha256_prefix, na)],
+    [t("modelcard.held_out.prov.classes"), classCountsText(view.class_counts, lang, na)],
+  ];
+  return (
+    <details className="analysis-details heldout-details" data-testid="modelcard-held-out-provenance">
+      <summary>{t("modelcard.held_out.provenance")}</summary>
+      <dl className="heldout-prov">
+        {items.map(([term, value]) => (
+          <div key={term}>
+            <dt>{term}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 // ---- block -----------------------------------------------------------------------------------------------------------------------
 
 export interface HeldOutBlockProps {
@@ -384,6 +431,7 @@ export function HeldOutBlock({ view, weightsPrefix, honestyLevel, classOrder }: 
         </p>
       )}
       <AttentionChecks view={view} lang={lang} t={t} />
+      <Provenance view={view} lang={lang} t={t} />
     </section>
   );
 }

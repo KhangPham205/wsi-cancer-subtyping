@@ -888,3 +888,45 @@
   border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
+/* Provenance: Caption, --mono, long run ids and prefixes wrap (no ellipsis, no clamp). */
+.heldout-prov {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.heldout-prov div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.heldout-prov dt {
+  color: var(--muted);
+}
+.heldout-prov dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+/* Panel held-out line (AnalysisPanel, built by 16-19): the evaluated span is block-level and un-muted, the caption follows. */
+.analysis-held-out {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.analysis-held-out-caption--caution {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text);
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
+  border-left: 3px solid var(--caution);
+  overflow-wrap: anywhere;
+}
