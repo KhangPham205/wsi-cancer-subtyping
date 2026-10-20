@@ -105,15 +105,62 @@ def cache_dirs(world, slide_id: str, encoder_id: str) -> list[Path]:
     return found
 
 
-def prepare(world, *, name: str = hw.PLAN_NAME, commit: bool = True, caches: bool = True, **overrides) -> Path:
+def world_pins(world) -> dict[str, str]:
+    """``{slide_id: extraction_id}`` of every slide of the world (the Phase 7 pin)."""
+    return {row["slide_id"]: row["extraction_id"] for row in hw.read_json(world.registry_path)["slides"]}
+
+
+def deployed_prediction(world, slide_id: str):
+    """``(checkpoint dir, MemberPrediction)`` of the deployed V4 on one slide through the evaluation path (cpu)."""
+    from wsi_ai.inference.batch_predict import predict_member
+
+    directory = world.models_dir / model_id_of(world, "V4")
+    (prediction,) = predict_member(
+        directory, [slide_id], processed_dir=world.processed_dir, dataset=world.dataset, extractions=world_pins(world),
+        device="cpu", return_attention=False, allow_synthetic=True,
+    )
+    return directory, prediction
+
+
+def write_app_result(world, slide_id: str, *, shift: float = 0.0) -> str:
+    """A completed app ``result.json`` of the deployed model on ``slide_id``: the evaluation path's own logits (a stand-in
+    for a real app run; the world has no raw slides), with ``shift`` added to the first class logit. Returns its id."""
+    from wsi_ai.inference.results import compute_inference_id
+    from wsi_ai.models.checkpoint import read_contract
+
+    directory, prediction = deployed_prediction(world, slide_id)
+    contract = read_contract(directory)
+    inference_id = compute_inference_id(prediction.bag_feature_key, contract.model_id, contract.weights_sha256)
+    logits = [float(value) for value in prediction.logits]
+    logits[0] += shift
+    result = {
+        "inference_id": inference_id, "status": "completed", "slide_id": slide_id, "model_id": contract.model_id,
+        "model_provenance": contract.provenance, "bag_feature_key": prediction.bag_feature_key,
+        "class_names": contract.class_names, "class_logits": dict(zip(contract.class_names, logits, strict=True)),
+        "device": {"requested": "cpu", "device": "cpu", "name": "cpu"}, "created_at": "2026-10-01T00:00:00Z",
+    }
+    path = world.processed_dir / slide_id / "inference" / inference_id / "result.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result), encoding="utf-8")
+    return inference_id
+
+
+def prepare(
+    world, *, name: str = hw.PLAN_NAME, commit: bool = True, caches: bool = True, app_result: bool = True, **overrides
+) -> Path:
     """Write the world's plan (``qc_csv`` relative to the raw data dir), commit it into the tmp repo and install the protocol.
 
     ``write_run_manifest`` reads the protocol at ``<repo root>/experiments/configs/eval_protocol.yaml``; the tmp repo gets a
     byte copy of the world's protocol there (untracked, only the plan is committed). ``caches`` installs real test-slide
-    caches (:func:`install_test_caches`) so the coverage check can pass.
+    caches (:func:`install_test_caches`) so the coverage check can pass; ``app_result`` stores a development-slide app result
+    for the deployed model (:func:`write_app_result`) so the parity gate has its reference.
     """
     if caches:
         install_test_caches(world)
+    if app_result:
+        first_dev = min(world.dev_ids)
+        if not list((world.processed_dir / first_dev).glob("inference/inf_*/result.json")):
+            write_app_result(world, first_dev)
     overrides.setdefault("qc_csv", "qc/slides_qc.csv")
     plan = hw.write_heldout_plan(world, name=name, **overrides)
     if commit:
@@ -679,6 +726,102 @@ def test_preflight_sanitisation_dry_run_blocks_a_leak(heldout_world, capsys, mon
     assert code == 0, err
     item = next(i for i in preflight_json(world, "sane")["items"] if i["name"] == "sanitisation_dry_run")
     assert item["detail"]["n_findings"] == 0 and item["detail"]["n_slides"] == len(world.test_ids)
+
+
+# ------------------------------------------------------------------------------------------------ 16-13 Task 3: parity
+def test_preflight_parity_gate_inclusive_tolerance(heldout_world, capsys, monkeypatch):
+    """The deployed member's logits equal the stored app result within 1e-3 inclusive; 2e-3 exits 3 parity_failed."""
+    world = heldout_world
+    plan = prepare(world, app_result=False)
+    slide = min(world.dev_ids)
+    monkeypatch.setattr(evaluate_test, "run_slide_inference", lambda *a, **k: pytest.fail("a stored result exists"))
+    for index, shift in enumerate((0.0, 1e-3)):  # a difference of exactly the tolerance passes
+        inference_id = write_app_result(world, slide, shift=shift)
+        code, _out, err = preflight(plan, capsys, run_name=f"parity_{index}")
+        assert code == 0, err
+        parity = hw.read_json(world.root / f"parity_{index}" / "parity.json")
+        assert set(parity) == {"slide_id", "inference_id", "max_abs_logit_diff", "tolerance", "device_eval", "device_app"}
+        assert parity["slide_id"] == slide and parity["inference_id"] == inference_id and parity["tolerance"] == 1e-3
+        assert parity["device_eval"] == parity["device_app"] == "cpu"
+        assert parity["max_abs_logit_diff"] == pytest.approx(shift, abs=1e-6)
+    write_app_result(world, slide, shift=2e-3)
+    payload = refused(plan, capsys, 3, "parity_failed", run_name="parity_fail")
+    assert "tolerance" in payload["message"]
+    failed = hw.read_json(world.root / "parity_fail" / "parity.json")
+    assert failed["max_abs_logit_diff"] == pytest.approx(2e-3, abs=1e-6)
+    assert preflight_json(world, "parity_fail")["status"] == "fail" and lock_files(world) == []
+
+
+def test_preflight_parity_uses_plan_device_and_dev_slide(heldout_world, capsys, monkeypatch):
+    """With no stored result the app path runs in process on the first development slide, on the plan's device, never auto."""
+    world = heldout_world
+    plan = prepare(world, app_result=False)
+    calls = []
+
+    def recorder(request, progress=None):
+        calls.append(request)
+        inference_id = write_app_result(world, request.slide_id)
+        return hw.read_json(world.processed_dir / request.slide_id / "inference" / inference_id / "result.json")
+
+    monkeypatch.setattr(evaluate_test, "run_slide_inference", recorder)
+    code, _out, err = preflight(plan, capsys, run_name="in_process")
+    assert code == 0, err
+    (request,) = calls
+    slide = min(world.dev_ids)
+    assert request.slide_id == slide and slide not in set(world.test_ids)
+    assert request.extraction.device == "cpu" and request.extraction.device != "auto"
+    assert request.model_id == model_id_of(world, "V4") and request.allow_synthetic_models is True
+    assert request.extraction_dir == world.processed_dir / slide / world_pins(world)[slide]
+    assert request.processed_dir.resolve() == world.processed_dir.resolve()
+    assert request.models_dir.resolve() == world.models_dir.resolve()
+    parity = hw.read_json(world.root / "in_process" / "parity.json")
+    assert parity["slide_id"] == slide and parity["device_app"] == "cpu" and parity["max_abs_logit_diff"] < 1e-6
+    assert lock_files(world) == []
+
+
+def test_preflight_cuda_busy_gpu_exits_5_without_cpu_fallback(heldout_world, capsys, monkeypatch):
+    """--device cuda runs under the GPU session; a busy GPU is exit 5 gpu_busy, never a silent CPU run (R-26)."""
+    import contextlib
+
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+
+    world = heldout_world
+    plan = prepare(world)
+    seen = {}
+
+    @contextlib.contextmanager
+    def busy(**kwargs):
+        seen.update(kwargs)
+        raise GpuBusyError("the lease is held", reason="lease_held")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(evaluate_test, "gpu_session", busy)
+    refused(plan, capsys, 5, "gpu_busy", "--device", "cuda", "--lease-timeout", "7", run_name="busy")
+    assert seen["device"] == "cuda" and seen["mode"] == "on" and seen["wait_s"] == 7.0 and seen["purpose"] == "heldout_preflight"
+    assert preflight_json(world, "busy")["failure"]["reason"] == "gpu_busy" and lock_files(world) == []
+
+
+def test_preflight_recipe_dry_check_instantiates_every_stage(heldout_world, capsys):
+    """Each plan level of V0 and V4 runs once through the Phase 10 cascade on the development parity slide's bag."""
+    world = heldout_world
+    plan = prepare(world)
+    code, _out, err = preflight(plan, capsys, run_name="recipe")
+    assert code == 0, err
+    pre = preflight_json(world, "recipe")
+    rows = pre["recipe_dry_check"]
+    assert [(r["variant_id"], r["level"], r["stage"]) for r in rows] == [
+        ("V0", "attention_head", "attention_uv"), ("V0", "encoder_and_head", "instance_encoder"),
+        ("V4", "attention_head", "attention_uv"), ("V4", "encoder_and_head", "instance_encoder"),
+    ]
+    _directory, prediction = deployed_prediction(world, min(world.dev_ids))
+    assert {r["status"] for r in rows} == {"ok"} and {r["seed"] for r in rows} == {1337}
+    assert {r["n_patches"] for r in rows} == {prediction.patch_count}
+    assert all(abs(r["attention_sum"] - 1.0) < 1e-4 for r in rows)
+    item = next(i for i in pre["items"] if i["name"] == "recipe_dry_check")
+    assert "seed + stage index" in item["detail"]["scheme"] and item["detail"]["n_recipes"] == 4
+    bad = prepare(world, name="bad_stage.yaml", attention={"randomisation": {"levels": {"encoder_and_head": "not_a_stage"}}})
+    payload = refused(bad, capsys, 2, "config_invalid", run_name="bad_stage")
+    assert "not_a_stage" in payload["message"] and lock_files(world) == []
 
 
 # ------------------------------------------------------------------------------------------------ the real plan
