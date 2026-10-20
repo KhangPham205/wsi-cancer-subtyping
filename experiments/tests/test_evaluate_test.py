@@ -1132,9 +1132,10 @@ def test_seed_refit_changes_weights_default_seed_unchanged(heldout_world, capsys
     assert [m["member_id"] for m in seeds] == [f"seed:V4:{s}" for s in SEEDS]
     assert all(m["variant_id"] == "V4" and m["aliases"] == [] and not m["deployed"] for m in seeds)
     assert {m["weights_sha256"] for m in seeds} == shas - {frozen["weights_sha256"]}
-    assert len(document["members"]) == 6 + 30 + 2
+    n_fixed = 6 + 2 * world.n_repeats * world.n_folds  # frozen V0..V5 plus the V0 and V4 fold models of the world
+    assert len(document["members"]) == n_fixed + 2
     manifest = hw.read_json(world.root / "sr" / "run_manifest.json")
-    assert manifest["freeze"]["n_seed"] == 2 and manifest["freeze"]["n_leakage_checked"] == 38
+    assert manifest["freeze"]["n_seed"] == 2 and manifest["freeze"]["n_leakage_checked"] == n_fixed + 2
     assert manifest["evv02_partial"] is False and manifest["deviations"] == [] and manifest["seed_refits"]["variant"] == "V4"
     assert lock_files(world) == []
 
@@ -1188,7 +1189,8 @@ def test_seed_refits_budget_skip_records_deviation(heldout_world, capsys):
         code, _out, err = run_main(stage_args(plan, "freeze", run_name), capsys)
         assert code == 0, err
         document = access_set_of(world, run_name)
-        assert not [m for m in document["members"] if m["role"] == "seed"] and len(document["members"]) == 36
+        assert not [m for m in document["members"] if m["role"] == "seed"]
+        assert len(document["members"]) == 6 + 2 * world.n_repeats * world.n_folds
         frozen_manifest = hw.read_json(world.root / run_name / "run_manifest.json")
         assert frozen_manifest["evv02_partial"] is True and len(frozen_manifest["deviations"]) == 1
         assert frozen_manifest["freeze"]["n_seed"] == 0

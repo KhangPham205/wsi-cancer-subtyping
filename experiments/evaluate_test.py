@@ -4,9 +4,11 @@ One command runs the single unlock of the held-out test as separate stages (D-09
 
     preflight -> seed-refits -> freeze -> run (unlock) -> attention
 
-This module currently holds the CLI contract, the committed-plan loader, the held-out input loader and the whole
-``preflight`` stage (16-11 and 16-13); the later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage``
-choices of :func:`build_parser`.
+This module currently holds the CLI contract, the committed-plan loader, the held-out input loader, the whole
+``preflight`` stage (16-11 and 16-13) and the two stages that complete the access set before the unlock (16-15):
+``seed-refits`` (the two auxiliary V4 refits on the development data only, D-08) and ``freeze`` (the hashed
+``test/test_access_set.json``, D-06; it never touches the lock). Both need ``--run-dir`` of a run with a passing
+preflight. The later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage`` choices of :func:`build_parser`.
 
 Run::
 
@@ -68,6 +70,7 @@ from typing import Any
 
 import cv_common
 import numpy as np
+import run_ablation
 import torch
 import yaml
 from cv_common import (
@@ -112,7 +115,7 @@ from wsi_ai.models.checkpoint import (
 from wsi_ai.models.model_registry import ModelRegistry
 from wsi_ai.runtime.device import ResolvedDevice, resolve_device
 from wsi_ai.runtime.gpu_lease import GpuBusyError
-from wsi_ai.runtime.gpu_session import gpu_session
+from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE, gpu_session
 from wsi_ai.runtime.paths import (
     PathConfigError,
     RunDirError,
@@ -146,7 +149,7 @@ PLAN_KIND = "vision_heldout"
 PLAN_VERSION = 1
 #: D-09 order. 16-15 added ``seed-refits`` and ``freeze``; 16-17 adds ``run`` and 16-21 ``attention``; each extends this
 #: tuple, STAGE_FLAGS and the ``--stage`` choices of :func:`build_parser`.
-STAGES = ("preflight", "freeze")
+STAGES = ("preflight", "seed-refits", "freeze")
 PREFLIGHT_SCHEMA = "heldout-preflight/1.0"
 PREFLIGHT_FILE = "preflight.json"
 PREFLIGHT_LABEL = "preflight check; no held-out result exists yet"
@@ -191,6 +194,7 @@ REASON_EXIT: dict[str, int] = {
 #: Flags each stage takes beyond ``--config`` and ``--stage``; a flag used with a stage that does not take it exits 2.
 STAGE_FLAGS: dict[str, frozenset[str]] = {
     "preflight": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
+    "seed-refits": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
     "freeze": frozenset({"run_dir", "allow_synthetic_fixture"}),
 }
 _FLAG_OPTIONS = {
@@ -1854,6 +1858,245 @@ def _seed_skip_deviation(reason: str, **detail: Any) -> dict[str, Any]:
     return {"kind": "seed_refits_skipped", "decision": "D-08", "reason": reason, "message": SEED_SKIP_MESSAGE, **detail}
 
 
+# --------------------------------------------------------------------------- seed-refits: auxiliary V4 refits (D-08)
+def seed_refit_budget(cfg: SeedRefitPlan, refit_seconds: float) -> dict[str, Any]:
+    """The D-08 budget rule: one refit per seed at the Phase 9 refit time against ``max_hours``; ``exceeded`` is strict.
+
+    ``projected_seconds`` is ``len(seeds) x refit_seconds`` (2 x for the real plan); a projection exactly at the limit is
+    inside the budget. At the measured about 6 minutes per V4 refit (RESEARCH C18) the 3 h limit never triggers.
+    """
+    projected = float(refit_seconds) * len(cfg.seeds)
+    limit = round(cfg.max_hours * 3600.0, 6)
+    return {
+        "refit_seconds": float(refit_seconds), "projected_seconds": round(projected, 6), "limit_seconds": limit,
+        "exceeded": projected > limit,
+    }
+
+
+def phase9_refit_seconds(inputs: HeldoutInputs, variant: str) -> float:
+    """Seconds of the Phase 9 refit of ``variant``: ``epoch_seconds`` times the epochs in its ``refit/<V>/report.json``."""
+    ref = (inputs.frozen_set["variants"].get(variant) or {}).get("refit_run_ref")
+    if not isinstance(ref, str) or not ref.startswith("run:"):
+        raise _config_error(f"The frozen set names no refit run for {variant}; the seed-refit budget cannot be measured.")
+    try:
+        report = _read_json_file(_confined_dir(inputs.ablation_run_dir, ref[4:], variant) / "report.json")
+        epoch_seconds, history = report["epoch_seconds"], report["history"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise _config_error(f"The Phase 9 refit report of {variant} cannot be read; the seed-refit budget cannot be measured.") from None
+    if (
+        isinstance(epoch_seconds, bool) or not isinstance(epoch_seconds, (int, float)) or not math.isfinite(epoch_seconds)
+        or epoch_seconds <= 0 or not isinstance(history, list) or not history
+    ):
+        raise _config_error(f"The Phase 9 refit report of {variant} has no usable epoch_seconds and history.")
+    return float(epoch_seconds) * len(history)
+
+
+def _phase9_device(manifest: dict[str, Any]) -> str:
+    """The device recorded in the ablation run manifest's ``overrides`` (``cpu`` when none), as the refit helper reads it."""
+    overrides = manifest.get("overrides")
+    device = overrides.get("device") if isinstance(overrides, dict) else None
+    return device if isinstance(device, str) and device else "cpu"
+
+
+def _ablation_config(inputs: HeldoutInputs) -> tuple[dict[str, Any], Path, dict[str, Any]]:
+    """``(ablation config, its path, the ablation run manifest)``; the file must be the one the Phase 9 run recorded.
+
+    The path comes from the ablation run manifest (``config.path``, resolved like every recorded path) and its bytes must
+    equal both the recorded sha and the run directory's ``config.yaml`` copy (exit 3 ``frozen_set_mismatch`` otherwise).
+    """
+    manifest = load_run_manifest(inputs.ablation_run_dir)
+    recorded = manifest.get("config") if isinstance(manifest.get("config"), dict) else {}
+    try:
+        path = cv_common.resolve_recorded_path(recorded.get("path"))
+        raw = path.read_bytes()
+        copy = (inputs.ablation_run_dir / "config.yaml").read_bytes()
+    except CliError as exc:
+        raise _config_error(str(exc)) from None
+    except OSError:
+        raise _config_error("The ablation config the Phase 9 run recorded cannot be read.") from None
+    if _sha256_bytes(raw) != recorded.get("sha256") or raw != copy:
+        raise _mismatch("The ablation config differs from the one the Phase 9 run recorded.")
+    return run_ablation.load_ablation_config(path), path, manifest
+
+
+@contextlib.contextmanager
+def _seed_refit_session(device: str, *, run_id: str, lease_timeout: float | None) -> Any:
+    """``None`` for cpu, else ONE ``gpu_session`` (lease, Ollama unload, headroom; R-26) held for every refit of the stage.
+
+    A lease or headroom failure is exit ``GPU_BUSY_EXIT_CODE`` ``gpu_busy`` (D-40); there is never a CPU fallback.
+    """
+    if device == "cpu":
+        yield None
+        return
+    wait = DEFAULT_LEASE_TIMEOUT_S if lease_timeout is None else float(lease_timeout)
+    try:
+        with gpu_session(
+            device=device, mode="on", holder_kind="cli", holder_id=run_id, purpose="heldout_seed_refits", wait_s=wait
+        ) as session:
+            yield session
+    except GpuBusyError as exc:
+        raise _fail(GPU_BUSY_EXIT_CODE, "gpu_busy", f"The GPU cannot be used for --device {device}: {exc}") from None
+
+
+def _seed_member_id(variant: str, seed: int) -> str:
+    return f"seed:{variant}:{seed}"
+
+
+def _seed_model_id(variant: str, seed: int) -> str:
+    return f"tcga_nsclc_aux_{variant.lower()}_seed{seed}"
+
+
+def _seed_refit_done(directory: Path) -> bool:
+    """A seed-refit run directory that completed (manifest ``completed``) and is therefore never trained again."""
+    if not (directory / "run_manifest.json").is_file():
+        return False
+    try:
+        return load_run_manifest(directory).get("status") == "completed"
+    except RunManifestError:
+        return False
+
+
+def _seed_refit_record(stage: _StageRun, cfg: SeedRefitPlan, seed: int, directory: Path) -> dict[str, Any]:
+    """Verify one finished seed refit and write its ``seed_refit.json`` (once); returns the record.
+
+    Asserted: the checkpoint exists and records ``training.refit.seed``, its calibration temperature equals the frozen
+    variant's (exit 3 ``frozen_set_mismatch``) and its run manifest holds ``test_ids_absent`` true (exit 3
+    ``leakage_detected``). The record repeats the D-08 note that the calibration is copied from the Phase 9 refit.
+    """
+    member_id = _seed_member_id(cfg.variant, seed)
+    checkpoint = directory / "checkpoint" / _seed_model_id(cfg.variant, seed)
+    try:
+        contract = read_contract(checkpoint)
+        contract_sha = _sha256_bytes((checkpoint / CHECKPOINT_JSON).read_bytes())
+    except (CheckpointError, OSError):
+        raise _mismatch(f"{member_id}: the seed refit has no readable checkpoint.") from None
+    refit = contract.training.get("refit") if isinstance(contract.training, dict) else None
+    if not isinstance(refit, dict) or refit.get("seed") != seed:
+        raise _mismatch(f"{member_id}: the checkpoint does not record training.refit.seed {seed}.")
+    frozen_temperature = (stage.inputs.frozen_set["variants"].get(cfg.variant) or {}).get("temperature")
+    if _temperature(contract) != frozen_temperature:
+        raise _mismatch(f"{member_id}: the calibration temperature differs from frozen:{cfg.variant}'s.")
+    try:
+        absent = _read_json_file(directory / "run_manifest.json").get("test_ids_absent")
+    except (OSError, ValueError, AttributeError):
+        absent = None
+    if absent is not True:
+        raise _fail(EXIT_INTEGRITY, "leakage_detected", f"{member_id}: its run does not record test_ids_absent true.")
+    target = directory / SEED_REFIT_FILE
+    record = {
+        "schema": SEED_REFIT_SCHEMA, "member_id": member_id, "variant_id": cfg.variant, "seed": seed,
+        "model_id": contract.model_id, "weights_sha256": contract.weights_sha256, "contract_sha256": contract_sha,
+        "temperature": _temperature(contract), "calibration_note": f"copied from {cfg.variant} refit; auxiliary",
+        "training_ids": "split.refit", "test_ids_absent": True, "registered": False, "created_at": _now_iso(),
+    }
+    if target.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            earlier = _read_json_file(target)
+            if isinstance(earlier, dict) and earlier.get("weights_sha256") == record["weights_sha256"]:
+                return earlier
+    _write_json_atomic(target, record)
+    return record
+
+
+def run_seed_refits_stage(args: argparse.Namespace, session: dict[str, Any] | None = None) -> int:
+    """``--stage seed-refits``: the two auxiliary V4 refits on the development data only (D-08, D-09).
+
+    Needs a passing preflight in ``--run-dir``. The refits go through ``run_ablation.refit_variant_with_seed`` (the one refit
+    implementation: ``split.refit`` only, the CV run's calibration, the pre-registered epoch count) into
+    ``aux/seed_refits/<V>_seed<s>/`` under the id ``tcga_nsclc_aux_<v>_seed<s>``; they are never registered. The device is the
+    one of the Phase 9 run manifest unless ``--device`` is given; with cuda ONE ``gpu_session`` is held for both refits and a
+    lease or headroom failure exits ``gpu_busy`` (no CPU fallback, D-40). Budget rule: when the projection exceeds
+    ``seed_refits.max_hours``, or the plan sets ``enabled: false``, no refit runs, ``deviations[]`` gains the D-08 message and
+    ``evv02_partial`` is true. A completed refit is reused on a repeat; a directory without a completed run exits 2
+    ``outputs_exist_without_rerun``. Each record asserts the temperature of ``frozen:<V>`` and ``test_ids_absent``.
+    """
+    started = time.monotonic()
+    session = session if session is not None else {}
+    stage = _open_stage(args, "seed-refits", session)
+    try:
+        return _seed_refits(args, stage, started)
+    except CliError as exc:
+        _record_stage_failure(stage.run_dir, exc, "seed-refits")
+        raise
+
+
+def _seed_refits(args: argparse.Namespace, stage: _StageRun, started: float) -> int:
+    inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    cfg = seed_refit_plan(plan)
+    _check_honesty(stage)
+    device = args.device or _phase9_device(load_run_manifest(inputs.ablation_run_dir))
+    if device not in DEVICES:
+        raise _config_error(f"The Phase 9 run manifest records the device '{device}'; pass --device cpu or cuda.")
+    skipped: tuple[str, dict[str, Any]] | None = None
+    detail: dict[str, Any] = {}
+    if not cfg.enabled:
+        skipped = ("disabled_by_plan", {})
+    else:
+        detail = seed_refit_budget(cfg, phase9_refit_seconds(inputs, cfg.variant))
+        if detail["exceeded"]:
+            skipped = ("budget", {**detail, "max_hours": cfg.max_hours})
+    members: list[dict[str, Any]] = []
+    status = "skipped" if skipped else "pass"
+    if skipped is None:
+        root = run_dir / SEED_REFIT_ROOT
+        todo = [s for s in cfg.seeds if not _seed_refit_done(root / f"{cfg.variant}_seed{s}")]
+        for seed in todo:
+            if (root / f"{cfg.variant}_seed{seed}").exists():
+                raise _fail(
+                    EXIT_CONFIG, "outputs_exist_without_rerun",
+                    f"aux/seed_refits/{cfg.variant}_seed{seed} exists without a completed refit; remove it deliberately to retrain.",
+                )
+        if todo:
+            abl_cfg, cfg_path, _manifest = _ablation_config(inputs)
+            wait = DEFAULT_LEASE_TIMEOUT_S if args.lease_timeout is None else float(args.lease_timeout)
+            lease_cfg = ("auto", wait, None, cv_common.DEFAULT_MIN_FREE_VRAM_GIB)
+            with _seed_refit_session(device, run_id=run_dir.name, lease_timeout=args.lease_timeout) as gpu:
+                for seed in todo:
+                    try:
+                        run_ablation.refit_variant_with_seed(
+                            abl_cfg, cfg_path, inputs.ablation_run_dir, variant=cfg.variant, seed=seed,
+                            model_id=_seed_model_id(cfg.variant, seed), run_dir=root / f"{cfg.variant}_seed{seed}",
+                            run_id=f"{run_dir.name}__seed_refit_{cfg.variant}_{seed}", lease_cfg=lease_cfg,
+                            held_lease=None if gpu is None else gpu.lease, session_held=gpu is not None, device=device,
+                        )
+                    except (ValueError, TypeError) as exc:
+                        raise _config_error(str(exc)) from None
+        for seed in cfg.seeds:
+            directory = root / f"{cfg.variant}_seed{seed}"
+            record = _seed_refit_record(stage, cfg, seed, directory)
+            members.append({
+                "member_id": record["member_id"], "seed": seed, "model_id": record["model_id"],
+                "weights_sha256_12": _short(record["weights_sha256"]), "run": f"{SEED_REFIT_ROOT}/{directory.name}",
+                "status": "completed" if seed in todo else "resumed",
+            })
+    lock_after = check_lock_state(inputs)  # read-only again: nothing here moves the lock
+    reason = skipped[0] if skipped else None
+    block: dict[str, Any] = {"device": device, "skipped": reason, "members": members}
+    if cfg.enabled:
+        block = {"variant": cfg.variant, "seeds": list(cfg.seeds), "max_hours": cfg.max_hours, **detail, **block}
+    deviations = [_seed_skip_deviation(skipped[0], **skipped[1])] if skipped else []
+    seconds = round(time.monotonic() - started, 3)
+    _write_stage_manifest(
+        run_dir, inputs, stage="seed-refits", status="completed",
+        test_access={"status": "locked", "test_access_count": lock_after["access_count"], "test_set_sha256": lock_after["test_set_sha256"]},
+        deviations=deviations,
+        extra={"seed_refits": block, "evv02_partial": skipped is not None, "stage_seconds": {"seed-refits": seconds}},
+    )
+    summary: dict[str, Any] = {
+        "run_id": run_dir.name, "run_dir": relative_to_repo(run_dir), "stage": "seed-refits", "status": status,
+        "honesty_level": inputs.honesty_level, "device": device, "evv02_partial": skipped is not None,
+        "seed_refits": members, "test_access_count": lock_after["access_count"],
+    }
+    if reason:
+        summary["reason"] = reason
+    summary["resolved_paths"] = resolved_paths_summary(
+        run_dir=run_dir, plan=stage.plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
+        eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
+    )
+    print(json.dumps(summary, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- freeze: the hashed access set (D-05, D-06, D-09)
 def derived_recipes(plan: dict[str, Any]) -> list[dict[str, Any]]:
     """The derived randomisation recipes of the access set (D-23 as amended 2026-10-19), in a fixed order.
@@ -2086,6 +2329,8 @@ def _run(args: argparse.Namespace, session: dict[str, Any]) -> int:
         check_fixture_dirs()
     if args.stage == "preflight":
         return run_preflight_stage(args, session)
+    if args.stage == "seed-refits":
+        return run_seed_refits_stage(args, session)
     if args.stage == "freeze":
         return run_freeze_stage(args, session)
     raise _config_error(f"--stage {args.stage} is not available.")  # pragma: no cover - argparse restricts the choices

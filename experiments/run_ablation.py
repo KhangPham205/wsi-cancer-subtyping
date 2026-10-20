@@ -2198,7 +2198,7 @@ def _refit_context_hook(vr: _VariantRun) -> Any:
 def refit_variant_with_seed(
     abl_cfg: dict[str, Any], cfg_path: Path | str, ablation_run_dir: Path, *, variant: str, seed: int, model_id: str,
     run_dir: Path, run_id: str, lease_cfg: tuple[str, float, str | None, float], held_lease: Any = None,
-    session_held: bool = False,
+    session_held: bool = False, device: str | None = None,
 ) -> dict[str, Any]:
     """Refit ONE variant of an analysed ablation run with another ``seed`` through the one refit core (16-07, D-08, C9).
 
@@ -2206,7 +2206,8 @@ def refit_variant_with_seed(
     variant's own context (``_refit_context_hook``), the cv directory ``variants/<V>`` and its calibration temperature, the
     pre-registered protocol-v3 epoch count; only ``refit_from_cv_run(..., seed=seed)`` differs, and the output goes to
     ``run_dir`` (a direct or nested child of the runs directory) under ``model_id``. The device is the one recorded in the
-    ablation run's manifest. V0 is never refit (R-29); nothing here reads a test slide: ``refit_from_cv_run`` trains on
+    ablation run's manifest unless ``device`` is given (16-15: ``evaluate_test.py --stage seed-refits --device``). V0 is
+    never refit (R-29); nothing here reads a test slide: ``refit_from_cv_run`` trains on
     ``split.refit`` only and scans its own run directory for test ids. Returns the refit summary of
     :func:`refit_model.refit_from_cv_run`. Raises ``ValueError`` for V0 or an unknown variant, ``TypeError`` for a non-integer seed, and
     :class:`CliError` (D-45 shape) for an unanalysed run.
@@ -2230,7 +2231,7 @@ def refit_variant_with_seed(
     directory = ablation_run_dir / SCHEME_DIRS["primary"] / variant
     if not (directory / "cv" / "summary.json").is_file() or not (directory / "calibration" / "temperature.json").is_file():
         raise _fail(EXIT_CONFIG, "incomplete_run", f"variants/{variant} is not analysed; run --stage analyze first.")
-    device = _read_overrides(prior).get("device") or "cpu"
+    device = device or _read_overrides(prior).get("device") or "cpu"
     _validate_lease(lease_cfg, device)
     _, pf = _run_preflight(abl_cfg, cfg_path, stage="refit", device=device)
     lr = cv_common.protocol_learning_rate(pf.inputs)
