@@ -8,6 +8,7 @@ real ``data/eval_locks/``, ``experiments/runs/`` or a real test slide.
 from __future__ import annotations
 
 import csv
+import hashlib
 import itertools
 import json
 import re
@@ -16,12 +17,16 @@ from pathlib import Path
 
 import evaluate_test
 import heldout_world as hw
+import pytest
 import yaml
 from site_cohort_fixtures import CSV_COLUMNS
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
 from wsi_ai.slide_identity import compute_slide_id
 
 REPO = Path(__file__).resolve().parents[2]
+REAL_PLAN = REPO / "experiments" / "configs" / "heldout_eval.yaml"
+REAL_PROTOCOL = REPO / "experiments" / "configs" / "eval_protocol.yaml"
+REAL_SPLIT = REPO / "data" / "splits" / "tcga_nsclc_luad_lusc" / "cv_split_v1.json"
 RUN_ID = re.compile(r"^\d{8}-\d{4}_heldout_[0-9a-f]{8}$")
 _RUN_COUNTER = itertools.count(1)
 
@@ -128,6 +133,8 @@ def test_preflight_passes_on_heldout_world(heldout_world, capsys):
     names = [item["name"] for item in pre["items"]]
     assert names[:2] == ["plan_git_check", "plan_protocol"] and "test_lock" in names
     assert {i["status"] for i in pre["items"]} == {"pass"}
+    assert list(pre["real_data_gates"]) == ["frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0"]
+    assert {g["status"] for g in pre["real_data_gates"].values()} == {"pass"}
 
     manifest = hw.read_json(run_dir / "run_manifest.json")
     assert manifest["kind"] == "heldout" and manifest["status"] == "completed" and manifest["run_id"] == summary["run_id"]
@@ -260,3 +267,120 @@ def test_frozen_set_mismatch_exit_3(heldout_world, capsys):
     world.frozen_set_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     refused(plan, capsys, 3, "frozen_set_mismatch")
     assert lock_files(world) == []
+
+
+# ------------------------------------------------------------------------------------------------ Task 3: the lock
+def test_lock_nonzero_before_first_unlock_exit_4(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world)
+    lock = plant_lock(world)
+    before = lock.path.read_bytes()
+    code, out, err = preflight(plan, capsys, run_name="locked")
+    assert code == 4, err
+    payload = stderr_json(err)
+    assert payload["error"] == payload["reason"] == "test_lock_count_nonzero" and payload["access_count"] == 1
+    assert out.strip().splitlines()[-1] == access_count_line(1)
+    assert lock.path.read_bytes() == before  # the lock file is unchanged
+    assert [p.name for p in lock_files(world) if p.suffix == ".json"] == [lock.path.name]
+    failed = hw.read_json(world.root / "locked" / "preflight.json")
+    assert failed["status"] == "fail" and failed["failure"]["reason"] == "test_lock_count_nonzero"
+
+
+def test_preflight_never_creates_the_lock_file(heldout_world, capsys, monkeypatch):
+    world = heldout_world
+    plan = prepare(world)
+    calls: list[tuple] = []
+
+    def spy(self, *args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("the preflight must never call TestLock.acquire")
+
+    monkeypatch.setattr(TestLock, "acquire", spy)
+    code, out, err = preflight(plan, capsys)
+    assert code == 0, err
+    assert calls == [] and lock_files(world) == []
+    assert not (world.locks_dir / world.task_id).exists() or not any((world.locks_dir / world.task_id).iterdir())
+
+
+def test_legacy_split_keyed_lock_refused_exit_3(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world)
+    legacy = world.locks_dir / world.task_id / f"{hw.sha256_of(world.split_path)}.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("{}\n", encoding="utf-8")
+    payload = refused(plan, capsys, 3, "split_sha_mismatch")
+    assert "lock key is test_set_sha256" in payload["message"]
+    assert legacy.read_text() == "{}\n"
+    assert [p for p in lock_files(world) if p != legacy] == []
+
+
+def test_run_dir_outside_experiments_runs_refused_exit_2(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world)
+    for target in (world.root.parent / "elsewhere", world.root / "nested" / "run", "../escape"):
+        refused(plan, capsys, 2, "run_dir_outside_runs", run_name=str(target))
+    assert not (world.root.parent / "elsewhere").exists() and not (world.root / "nested").exists()
+    assert lock_files(world) == []
+
+
+def test_allow_synthetic_fixture_refuses_real_dirs(real_dirs_unchanged, tmp_path, monkeypatch, capsys):
+    """Fixture mode never runs against the checkout's data/ or experiments/runs/; it exits before creating anything."""
+    real_locks = REPO / "data" / "eval_locks"
+    monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(real_locks))
+    code, out, err = run_main(["--config", tmp_path / "plan.yaml", "--stage", "preflight", "--allow-synthetic-fixture"], capsys)
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid" and "real checkout" in stderr_json(err)["message"]
+    assert not real_locks.exists()
+    monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(tmp_path / "locks"))
+    monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(REPO / "experiments" / "runs"))
+    code, out, err = run_main(["--config", tmp_path / "plan.yaml", "--stage", "preflight", "--allow-synthetic-fixture"], capsys)
+    assert code == 2 and stderr_json(err)["error"] == "config_invalid"
+    assert not (tmp_path / "locks").exists()
+
+
+def test_allow_synthetic_fixture_refuses_a_real_cohort(heldout_world, capsys, monkeypatch):
+    world = heldout_world
+    plan = prepare(world)
+    monkeypatch.setattr(evaluate_test, "is_real_cohort", lambda task: True)
+    refused(plan, capsys, 2, "synthetic_run_refused")
+    assert lock_files(world) == []
+
+
+def test_repeating_a_preflight_in_a_run_dir_keeps_the_ledger(heldout_world, capsys):
+    """``--run-dir`` repeats the preflight in its run: the manifest is rewritten with the stage seconds carried forward."""
+    world = heldout_world
+    plan = prepare(world)
+    for _ in range(2):
+        code, _, err = preflight(plan, capsys, run_name="again")
+        assert code == 0, err
+    manifest = hw.read_json(world.root / "again" / "run_manifest.json")
+    assert manifest["stages_run"] == ["preflight"] and manifest["test_access_count"] == 0
+    other = prepare(world, name="other.yaml", strata=["site_id"])  # another plan, committed
+    refused(other, capsys, 2, "config_invalid", run_name="again")  # the run dir was created from the first plan
+
+
+# ------------------------------------------------------------------------------------------------ the real plan
+def test_real_heldout_plan_is_pinned():
+    """The committed plan names the real protocol, split, test set and frozen set (read-only hashing of metadata files)."""
+    plan, plan_sha = evaluate_test.load_heldout_plan(REAL_PLAN)
+    frozen_path = REPO / "experiments" / "runs" / plan["ablation_run_id"] / "refit" / "frozen_set.json"
+    if not (REAL_SPLIT.is_file() and frozen_path.is_file() and REAL_PROTOCOL.is_file()):
+        pytest.skip("the real split, frozen set or protocol is absent")
+    assert plan["kind"] == "vision_heldout" and plan["plan_version"] == 1
+    assert hashlib.sha256(REAL_PLAN.read_bytes()).hexdigest() == plan_sha
+    protocol_sha = hashlib.sha256(REAL_PROTOCOL.read_bytes()).hexdigest()
+    split_sha = hashlib.sha256(REAL_SPLIT.read_bytes()).hexdigest()
+    frozen_sha = hashlib.sha256(frozen_path.read_bytes()).hexdigest()
+    split = json.loads(REAL_SPLIT.read_text(encoding="utf-8"))
+    frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
+    protocol = yaml.safe_load(REAL_PROTOCOL.read_text(encoding="utf-8"))
+    assert plan["eval_protocol_sha256"] == protocol_sha == frozen["eval_protocol_sha256"]
+    assert plan["cv_split_sha256"] == split_sha == frozen["cv_split_sha256"]
+    assert plan["test_set_sha256"] == split["test"]["slide_ids_sha256"] == frozen["test_set_sha256"]
+    assert plan["ablation_frozen_set_sha256"] == frozen_sha
+    assert plan["members"]["deployed_model_id"] == frozen["deployed_model_id"]
+    assert plan["members"]["frozen_variants"] == list(frozen["variants"])
+    assert plan["ablation_run_id"] == frozen["ablation_run_id"] == "20261018-1435_ablation_6369376e"
+    assert plan["attention"]["randomisation"]["levels"] == {"attention_head": "attention_uv", "encoder_and_head": "instance_encoder"}
+    assert evaluate_test.plan_protocol_problems(plan, protocol) == []
+    assert evaluate_test.plan_ref(REAL_PLAN, plan["eval_protocol"]).resolve() == REAL_PROTOCOL.resolve()
+    assert evaluate_test.plan_ref(REAL_PLAN, plan["cv_split"]).resolve() == REAL_SPLIT.resolve()
