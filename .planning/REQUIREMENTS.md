@@ -285,7 +285,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   `chk_` IDs and the `chunk-payload/1.0` schema: paper fields (source_id, publication_year,
   section, guideline_context, doc_id/citation), licence/attribution, topic, evidence_type and
   applicable_labels (R-13).
-- [ ] **KB-05** (I,S,R): The index builder has a two-level identity (`vec_`, `idx_`), an
+- [x] **KB-05** (I,S,R): The index builder has a two-level identity (`vec_`, `idx_`), an
   `OllamaEmbedder` (bge-m3, pinned digest, `truncate:false`) and a `FakeHashEmbedder`. It builds
   under a lock, publishes atomically, verifies, and supports activate and prune through
   `active.json`. Post-build audits check dosage = 0, index–registry consistency, and the 20-chunk
@@ -299,7 +299,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   relation enums, a domain/range table, unique IDs, no orphans, a `next_step` DAG and per-language
   alias uniqueness. The compile step resolves every edge's verbatim quote to chunk IDs; an
   unresolved or ambiguous quote fails the build (R-14).
-- [ ] **KG-02** (R): Curated KG v1 for LUAD/LUSC: 40–70 nodes, 80–140 edges, NCIt codes, EN/VI
+- [x] **KG-02** (R): Curated KG v1 for LUAD/LUSC: 40–70 nodes, 80–140 edges, NCIt codes, EN/VI
   names and aliases. Evidence quotes come only from `quote_in_repo` sources, and KG evidence
   resolution is 100%.
 
