@@ -6,10 +6,10 @@ current_phase: 11
 current_phase_name: Knowledge base, corpus & KG
 status: planning
 stopped_at: Phase 10 complete, ready to plan Phase 11
-last_updated: "2026-10-20T04:49:18.032Z"
+last_updated: "2026-10-20T04:49:42.455Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 10 complete, transitioned to Phase 11
-state_head: e1d85410177c68ef8d154851167e48c9e9a875d0
+state_head: 000dc2eb177a1dde83009b7703deed440a43d05b
 progress:
   total_phases: 15
   completed_phases: 7
@@ -459,6 +459,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-37: user selected 'investigate' - criterion 2 recorded NOT MET (tile half: cmu1 ratio 1.216, dense 1.497 vs 1.10) and MET (frame half, DPR 1 and 2); XAI-03 stays Pending; /gsd-debug on residual tile-latency tail (GIL vs lock vs cache) before another fix
 - [Phase 10]: 10-38: XAI-03 stays Pending; UAT re-capture approved (user reply 'Approved') but 10-37 tile-latency half of criterion 2 is NOT MET and user chose investigate
 - [Phase 10]: XAI-01, 02, 04, 05, 06 set Complete from the 10-39 run evidence; XAI-03 stays Pending (tile half of criterion 2 NOT MET: cmu1 1.216, dense 1.497, limit 1.10; user chose investigate) — Status edits follow per-ID rules over committed JSON and recorded user replies; generic mark-complete not run. Next: /gsd-verify-work 10, then /gsd-debug on the residual tile-latency tail.
+- [Phase 10]: Phase 10 closed by user override with XAI-03 Deferred: criterion 2 tile half NOT MET (cmu1 1.216, dense 1.497 vs 1.10); 10-VERIFICATION.md status passed is a recorded override (verifier_status gaps_found) — Carried forward: /gsd-debug on the tile-latency tail, WR-01 cold-overview benchmark fix, re-measure; XAI-03 becomes Complete only if gate (a) is then met
 
 ### Pending Todos
 
