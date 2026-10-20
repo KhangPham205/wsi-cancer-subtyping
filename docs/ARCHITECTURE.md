@@ -27,7 +27,7 @@ Browser (React + OpenSeadragon 4.1)
   ▼
 FastAPI process (never imports PyTorch)
   ├─ SlideRegistry     opaque slide_id ↔ file, path/symlink safety, FileVersion
-  ├─ SlideManager      bounded LRU OpenSlide pool, per-slide locks (tiles, Phase 2)
+  ├─ SlideManager      bounded LRU OpenSlide pool, per-slide locks (tiles, Phase 2); Phase 10: a second bounded reader pool (lease_reader)
   ├─ TileService       DeepZoomGenerator → JPEG on demand
   ├─ TissueService     tissue masks (in-memory cache) + overlay PNG
   ├─ PatchService      patch grids, patch preview, manifest persistence
@@ -55,7 +55,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | Settings | `core/config.py` | `WSI_` env config: data/processed/models/encoder/jobs dirs, AI defaults |
 | Schemas | `schemas/slides.py`, `tissue.py`, `analysis.py` | Pydantic contracts (no filesystem paths in Phase 3 schemas) |
 | Registry | `services/slide_registry.py` | Discovery, opaque `slide_id` (via `wsi_ai.slide_identity`), path safety |
-| Manager | `services/slide_manager.py` | LRU OpenSlide pool, per-slide locks, version invalidation |
+| Manager | `services/slide_manager.py` | LRU OpenSlide pool, per-slide locks, version invalidation; Phase 10 (gap closure 10-33): a second, bounded explainability pool behind `lease_reader` (own OpenSlide handle and own lock under a separate pool lock, opened without the shared `OpenSlideCache`, `max_reader_slides` default 2, a handle leased across a file version change is retired and closed by its last release) |
 | TileService | `services/tile_service.py` | Deep Zoom tiles, ICC→sRGB |
 | TissueService | `services/tissue_service.py` | Tissue detection via `wsi_ai`, mask cache, overlay PNG |
 | PatchService | `services/patch_service.py` | Grid preview, patch preview, manifest persistence via `wsi_ai` |
@@ -471,10 +471,10 @@ All under `/api`, all `GET`, all torch-free. Errors use the shared `{error: {cod
 
 | Route | Query parameters | ETag, Cache-Control | Notes |
 |-------|------------------|---------------------|-------|
-| `/inference/{inference_id}/attention/summary` | `k` 1 to 32 (default 8), `bottom` 0 to 16 (default 4) | `hm1-`, `private, no-cache` | `attention-summary/1`: grid, concentration statistics, top and bottom patches (rank, level-0 rectangle, attention, `rank_pct`), per-class contribution tops when the result has `class_contribution`, the nine-stop legends |
+| `/inference/{inference_id}/attention/summary` | `k` 1 to 32 (default 8), `bottom` 0 to 16 (default 4) | `hm1-`, `private, no-cache` | `attention-summary/1`: grid, concentration statistics, top and bottom patches (rank, level-0 rectangle, attention, `rank_pct`), per-class contribution tops when the result has `class_contribution`, the nine-stop legends; the attention is validated (409 `heatmap_unavailable` when it is not) before an `If-None-Match` compare, so a 304 never confirms an unreadable attention file |
 | `/inference/{inference_id}/heatmap.png` | `layer` (`attention` or `contribution:<class>`), `norm` (`rank` or `linear`, attention layer only), `top_pct` (100, 50, 20 or 10) | `hm1-`, `private, max-age=3600` | 1 px per grid cell RGBA PNG; a contribution layer always uses the symmetric linear scale |
 | `/inference/{inference_id}/attention/cells` | `layer` as above | `hm1-`, `private, no-cache`, `Vary: Accept-Encoding` | `attention-cells/1` per-cell values for hover; gzipped inside the route when the client accepts it (no global gzip middleware); the gzip body is cached |
-| `/inference/{inference_id}/overview.jpg` | `variant` (`original` or `heatmap`), `max_size` 256 to 2048 (default 1024), and for `heatmap` the `layer`, `norm` and `top_pct` above | `hm1-`, `private, max-age=3600` | thumbnail of the slide; a synthetic inference carries a server-side watermark; the `original` variant ignores the heatmap parameters |
+| `/inference/{inference_id}/overview.jpg` | `variant` (`original` or `heatmap`), `max_size` 256 to 2048 (default 1024), and for `heatmap` the `layer`, `norm` and `top_pct` above | `hm1-`, `private, max-age=3600` | thumbnail of the slide; the request range is still 256 to 2048, but the served long side is the largest of 256, 512, 1024 and 2048 not above `max_size` (`snap_overview_size`; `max_size` is an upper bound, and the ETag carries the snapped value); a synthetic inference carries a server-side watermark; the `original` variant ignores the heatmap parameters |
 | `/inference/{inference_id}/patches/{patch_index}/image` | `size` 128 or 256 | `hm1-`, `private, max-age=3600` | JPEG q85 thumbnail read from the persisted manifest (it works on a freshly started API); `patch_index` is bounded by the manifest before any 304 |
 | `/inference/{inference_id}/screening` | `lang` `en` or `vi` | `sc1-`, `private, no-cache` | `screening/1`: prediction (class names and display names, confidence per class, `confidence_kind` `calibrated` or `uncalibrated` decided by `model_confidence()` only, `band` null without card thresholds), `scope_text` and its `scope_source` from the safety texts, a card summary block and a heatmap availability block that degrade instead of failing the response |
 | `/models/{model_id}/card` | none | `mc1-`, `private, no-cache` | `model-card-view/1`: tolerant projection of the registered `model_card.json` (12-character weights prefix, digests scrubbed, validated against the checkpoint contract); the raw card is never served |
@@ -496,8 +496,8 @@ Status and error codes, shared by the five inference routes and the screening ro
 | 409 | `stale_inference` | the slide file changed after the inference was computed |
 | 409 | `heatmap_unavailable` | the heatmap cannot be built; `detail` is the reason: `attention_missing`, `attention_invalid`, `manifest_missing`, `manifest_mismatch`, `grid_misaligned` or `no_class_contribution` (a contribution layer on a pipeline-1.0.0 result) |
 | 409 | `model_card_invalid` | the card fails validation against the contract |
-| 422 | `invalid_heatmap_params` | a `contribution:<class>` layer whose class is not one of the result's classes, or an unknown layer |
-| 422 | (FastAPI default body) | `k`, `bottom`, `top_pct`, `size`, `max_size`, `norm`, `variant` or `lang` outside the allowed values |
+| 422 | `invalid_heatmap_params` | a `contribution:<class>` layer whose class is not one of the result's classes |
+| 422 | (FastAPI default body) | `layer` (not `attention` or `contribution:<name>`), `patch_index` (negative or not an integer), `k`, `bottom`, `top_pct`, `size`, `max_size`, `norm`, `variant` or `lang` outside the allowed values |
 
 ### Data flow
 
@@ -517,8 +517,12 @@ GET /api/inference/{id}/<route>?...
 - **Render caches.** Immutable `bytes` are keyed by `(inference_id, kind, validated parameters, renderer version)` and sized by
   `WSI_EXPLAIN_CACHE_BYTES`. Keys are built only from parameters that already passed validation, so a caller cannot grow a cache
   with arbitrary keys. The cells route caches the raw and the gzip body as two entries.
-- **Slide handle sharing.** Overview and patch reads take the slide's per-slide lock like tile reads, so they can queue behind
-  tiles; `experiments/benchmarks/heatmap_overhead.py` is the gate that measures whether heatmap traffic slows tile serving.
+- **Slide handle sharing.** Overview and patch reads use the explainability reader handle (`SlideManager.lease_reader`), a second
+  bounded pool with its own OpenSlide handle and its own lock, opened without the shared `OpenSlideCache`; they never hold a tile
+  lock, so a cold read cannot delay a tile. The render caches are re-checked under the reader lock and filled before it is released,
+  so concurrent cold requests for one key read the slide once. `experiments/benchmarks/heatmap_overhead.py` is the gate that
+  measures whether heatmap traffic slows tile serving (its outcome is recorded in the measurement files and the Phase 10
+  verification record, not here).
 - **Why images may use `max-age=3600`.** The UI always revalidates the `no-cache` screening and summary JSON first, and a 409
   `stale_inference` there hides the heatmap before any image URL is requested; `attention.h5` and `result.json` are immutable
   per `inference_id` (ADR-43).

@@ -3,8 +3,9 @@
 For each role the script serves a slide in-process (TestClient, as Phase 3 did), samples ``--tiles`` distinct uncached
 Deep Zoom tiles with the app idle, then samples another ``--tiles`` distinct tiles while a background thread cycles the
 explainability routes: attention summary, heatmap PNG, per-cell values, the overview (heatmap and original) and
-12 patch thumbnails. Overview and patch reads hold the slide's ``entry.lock`` (D-54), so this is the case where the
-heatmap routes could queue tile reads. It also records the cold and warm latency and the size of every endpoint.
+12 patch thumbnails. Overview and patch reads use the explainability reader handle (``SlideManager.lease_reader``,
+its own lock, no tile lock; gap closure 10-33), so the traffic checks that these reads do not slow tile serving
+(D-54). It also records the cold and warm latency and the size of every endpoint.
 
 Roles (no other key ever appears in the output)::
 
@@ -444,8 +445,9 @@ class TrafficWorker(threading.Thread):
     """Cycles the heatmap routes until stopped; every cycle uses uncached patches and a new overview size.
 
     Each cycle requests the summary, heatmap PNG, cells (gzip), the heatmap and original overview at the next size
-    (largest first) and 12 patch thumbnails not requested before, so overview and patch reads keep taking the slide's
-    ``entry.lock`` instead of being answered from the render cache.
+    (largest first) and 12 patch thumbnails not requested before, so overview and patch reads keep going through the
+    explainability reader handle instead of being answered from the render cache; the traffic checks that these reads
+    do not slow tile serving.
     """
 
     def __init__(self, client: TestClient, inference_id: str, patch_count: int, skip: set[int]) -> None:

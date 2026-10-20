@@ -396,19 +396,26 @@ What shipped, per plan family (the consumer-visible identities 10-01, 10-02 and 
       seeded Chromium Screening and heatmap spec (heatmap pixels at the peak cell, captions, EN and VI, every state row) — XAI-03..XAI-05 (S)
 - [x] 10-32 ADR-43, ADR-44 and ADR-45, the ARCHITECTURE and DEV_GUIDE Phase 10 sections, and this list
 - [x] ADR-43, ADR-44, ADR-45 recorded in `docs/DECISIONS.md` (ADR-25 stays reserved for Phase 14)
-- [x] Suites green at plan 10-32 (measured then; Phase 9 exit in brackets): wsi_ai 1799 passed, 1 skipped [1728 + 1] · backend 316 passed, 0 skipped
-      [208] · experiments 648 passed [599] · vitest 328 in 20 files [35] · `tsc --noEmit` clean · `vite build` ok · Playwright 19 passed, 2 clean + 17 seeded
-      [1] (see `AGENTS.md`). The only skip is `src/ai/tests/test_filelock.py:133`; the `src/ai` suite was run alone, and the load-sensitive timing tests
-      passed in that run. Playwright 19 is the whole run; the frame-time spec of 10-30 is not part of it yet
+- [x] 10-33 Gap closure, tile isolation: overview and patch reads on the explainability reader handle (`SlideManager.lease_reader`, no tile lock),
+      `max_size` buckets 256, 512, 1024 and 2048, summary validated before a 304 (ADR-43 amendment) — XAI-01..XAI-03. 10-34 slide switch: the Screening
+      state follows the slide of the payload — XAI-04. 10-35 ghost labels: no outline stroke and no rank chip for an off-canvas box — XAI-03.
+      10-36 attention-check CLI guard: `--label-csv` required unless every model is synthetic, mixed provenance exits 2 — XAI-06
+- [x] Suites green at plan 10-39 (measured 2026-10-20 in the main checkout; Phase 9 exit in brackets): wsi_ai 1799 passed, 1 skipped [1728 + 1] · backend
+      336 passed, 0 skipped, real heatmap test passed [208] · experiments 667 passed [599] · vitest 342 in 21 files [35] · `tsc --noEmit` clean ·
+      `vite build` ok · Playwright 20 passed, 2 clean + 18 seeded [1] (see `AGENTS.md`). The only skip is `src/ai/tests/test_filelock.py:133`; the
+      `src/ai` suite was run alone and the load-sensitive timing tests passed in that run
 
 Open items and hand-offs:
 
-- [ ] **Success criterion 2 has no recorded status yet.** The 30,000-cell frame-time gate (p95 under 16 ms) and the tile-latency gate (tile p95 at most
-      1.10 times the same-run idle p95, compared with the Phase 3 baseline of 11.4 ms) are measured by the timed runs of 10-30 (a user checkpoint).
-      The scripts exist (10-13 frame-time hook, 10-26 `heatmap_overhead.py`); no number exists. If the recorded status is NOT MET, it stays an
-      open item here and in the Phase 10 verification record; do not write "unchanged vs 11.4 ms" unless the run was comparable
-- [ ] **Real-slide UAT (10-03):** real TCGA heatmap alignment and outline contrast over both viridis ends, the 380 px EN and VI fit and compact-strip scroll,
-      VI diacritics and layout, the ModelCard and AboutData layout, with screenshots checked for barcodes before commit
+- [ ] **Success criterion 2: frame half MET, tile half NOT MET (10-37).** Frame half (30,000-cell dense fixture, p95 under 16 ms): MET at DPR 1 and
+      DPR 2 (heatmap-on p95 0.4 and 0.5 ms, `heatmap_frame_time.json`). Tile half (tile p95 at most 1.10 times the same-run idle p95, Phase 3 baseline
+      11.4 ms), re-measured with the unchanged instrument after the 10-33 reader-handle fix: cmu1 ratio 1.216 (idle p95 11.19 ms, comparable to the
+      baseline) and dense ratio 1.497, both above 1.10, down from 16.43 and 1.63 in 10-30 (`heatmap_overhead.json`). XAI-03 stays Pending. Open: a
+      `/gsd-debug` session on the residual tile-latency tail (GIL, lock or cache not yet separated) comes before another fix is planned (gap 1 of the
+      Phase 10 verification record). Do not write "unchanged vs 11.4 ms" for the tile half
+- [x] **Real-slide UAT (10-03, WR-BE-05):** 25 identifier-free screenshots of the registered V0's in-sample development-slide heatmap (alignment and
+      plumbing, not model performance), approved by the user in 10-03; images 07 and 10-14 re-captured after the CR-FE-02 ghost-label fix and approved in 10-38.
+      Still open from that session: the optional native resize grip was not reported on, and the VI diacritics review belongs to Phase 15
 - [ ] **V4 contribution-layer addendum:** repeat the real check on the deployed V4 with a `contribution:*` layer and record it as an addendum to the Phase 10
       verification. Its prerequisites 09-02 (pipeline 1.1.0, `class_contribution`) and 09-03 (V4 registered) are done, so it is actionable; it is not done.
       V0 (pipeline 1.0.0) answers a contribution layer with an honest 409 `no_class_contribution`

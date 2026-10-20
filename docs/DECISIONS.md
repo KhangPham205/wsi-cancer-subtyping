@@ -1948,8 +1948,8 @@ pre-registration).
 ## ADR-43: Server-rendered 1 px/cell heatmap PNG drawn into the overlay canvas; keyed DOM overlays; `update-viewport` redraw with `current = true`; why `max-age=3600` on images is safe
 
 **Status:** Accepted (Phase 10; implements XAI-01 and XAI-03; ADR-25 stays reserved for Phase 14). This record is the design.
-Whether the frame-time and tile-latency gates were met is recorded only in the measurement files and the Phase 10 verification
-record, never here.
+Whether the frame-time and tile-latency gates were met is recorded in the measurement files and the Phase 10 verification
+record; the amendment at the end of this record cites measured outcomes only as the history of why the design changed.
 
 **Context:** The attention of one inference is one value per patch, and the patches of a manifest lie on a regular level-0 grid
 (a real slide has about 19,000 cells, the dense synthetic fixture 31,329 overlapping cells). The viewer has to show that map over
@@ -1989,8 +1989,9 @@ per-cell JSON 437 KB raw and 163 KB gzip, and a worst-case 186 x 172 RGBA PNG 64
 - The browser never receives per-patch coordinates to draw: the alignment between heatmap and slide is the manifest grid, tested
   against the manifest (and on a real registered model's development-slide inference in `test_phase10_real_heatmap.py`).
 - A renderer change must bump `HEATMAP_RENDERER_VERSION`, which changes every `hm1-` ETag and cache key at once.
-- Overview and patch reads take the per-slide lock that tile reads use, so they can queue behind tiles; the tile-latency
-  benchmark (`experiments/benchmarks/heatmap_overhead.py`) exists to measure exactly that.
+- Overview and patch reads run on the explainability reader handle (`SlideManager.lease_reader`, own OpenSlide handle and own
+  lock, no tile lock; see the amendment below), so a cold read cannot queue a tile; the tile-latency benchmark
+  (`experiments/benchmarks/heatmap_overhead.py`) measures whether heatmap traffic still slows tile serving.
 - Memory is bounded by the cache budget; a value larger than the budget is served but not stored.
 
 **Alternatives considered:**
@@ -2005,6 +2006,38 @@ per-cell JSON 437 KB raw and 163 KB gzip, and a worst-case 186 x 172 RGBA PNG 64
 
 **Revisit if:** the frame-time or tile-latency gate fails on a real run, the grid stops being regular (a non-grid sampler), the
 image routes ever start serving data that can change under one `inference_id`, or a second heatmap surface needs a different scale.
+
+**Amendment (gap closure 10-33, 2026-10-20): overview and patch reads leave the tile lock; `max_size` snaps to four buckets.**
+
+- **Why.** The timed run of plan 10-30 measured the tile-latency gate as NOT MET: with heatmap traffic running, the cmu1 role's
+  tile p95 was 196.78 ms against an idle p95 of 11.98 ms (ratio 16.43) and the dense role's ratio was 1.63, the limit being 1.10.
+  The cause was the one the Consequences above named: an overview or patch read that holds the slide's per-slide lock makes a tile
+  wait behind a cold slide read. The user decided "Record; fix via gap plan", so the gate and its criterion were left as written
+  and the fix went into plan 10-33.
+- **What changed.** The decision text under "Drawn into the overlay canvas" and the plan-level wording "under `manager.lease` plus
+  `entry.lock`" (CONTEXT D-15 and D-16) are superseded for exactly two reads, the overview thumbnail and the patch image. They use
+  `SlideManager.lease_reader`: a second pool of at most `max_reader_slides` (default 2, a constructor default, no new setting)
+  OpenSlide handles, each with its own lock under a separate pool lock and opened without the shared `OpenSlideCache`, so opening
+  or blocking on a reader never delays a tile acquire. A handle leased across a slide file version change is retired and closed by
+  its last release. The render cache is re-checked after taking the reader lock and filled before releasing it, so concurrent
+  cold requests for one key read the slide once. Tile reads, the tile cache and every other route are untouched. Routes,
+  schemas, error codes and the `hm1-` formula are unchanged.
+- **`max_size` is an upper bound.** D-11 fixes the request range at 256 to 2048 (default 1024). The snap reads that value as an
+  upper bound on the served long side, not an exact size: the size read and served is the largest bucket of 256, 512, 1024 and
+  2048 not above `max_size` (`snap_overview_size`), so an overview request is at most four distinct bodies per slide and
+  parameter set instead of one per integer. The range still rejects 255 and 2049 with the FastAPI-default 422.
+- **The ETag carries the post-snap value.** D-12's sorted `hm1-` parameters are the post-snap parameters (`max_size` in the
+  ETag is the bucket), so every request that falls in one bucket gets one body, one ETag and one cache entry.
+- **Frontend values.** The frontend sends only 512 (`OverviewThumbs`, both variants) and, in the `overviewUrl` default, 1024;
+  both are buckets and are served at the size requested. The benchmark traffic requests 2048 down to 256 in steps of 64 (29
+  sizes) and they fall into the four buckets, 2048 once, 1024 sixteen times, 512 eight times and 256 four times.
+- **Summary route.** `attention/summary` validates the attention file before it compares `If-None-Match`, so a 304 can no longer
+  confirm an attention file that is unreadable (it answers 409 `heatmap_unavailable`).
+- **Outcome so far.** Plan 10-37 re-measured with the unchanged instrument after this change: the cmu1 ratio fell from 16.43
+  to 1.216 and the dense ratio from 1.63 to 1.497, both above 1.10, so the tile half of the criterion is still NOT MET; the frame half is MET at
+  DPR 1 and DPR 2. The user chose to investigate the residual tail (a debug session) before any further fix. This amendment
+  records the mechanism, not a pass; the gate verdicts live in `experiments/benchmarks/heatmap_overhead.json` and the Phase 10
+  verification record.
 
 ---
 

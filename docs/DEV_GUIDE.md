@@ -241,15 +241,15 @@ Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 
 ```bash
 cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 1799 passed, 1 skipped (1800 collected; the skip is the non-Linux-only /proc test, test_filelock.py:133)
-cd src/backend && .venv/bin/python -m pytest                  # 316 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene)
+cd src/backend && .venv/bin/python -m pytest                  # 336 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 648 passed
-cd src/frontend && npx vitest run                             # 328 passed (20 files)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 667 passed (about 13 min)
+cd src/frontend && npx vitest run                             # 342 passed (21 files)
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 19 passed (2 clean + 17 seeded; uses dist/: build first; ports 8000, 8001, 4173, 4174 free)
+cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded, incl. heatmap-perf.spec.ts; uses dist/: build first; ports 8000, 8001, 4173, 4174 free)
 ```
 
-Counts measured on 2026-10-19 at plan 10-32 (they are a snapshot; re-measure rather than copy them). Run the `src/ai` suite
+Counts measured on 2026-10-20 at plan 10-39, the exit of the Phase 10 gap round (they are a snapshot; re-measure rather than copy them). Run the `src/ai` suite
 alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
 `tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
 parallel load; if one fails, re-run it alone before treating it as a regression.
@@ -304,10 +304,10 @@ directory of each under its own temporary root, so a developer `.env` or the rea
 | Project | Backend | Preview (base URL) | Data | Specs |
 |---------|---------|--------------------|------|-------|
 | `clean` | A, port 8000 | 4173 | one plain synthetic slide, no patch data, no model (the honest empty states) | `viewer.spec.ts`, `screening-clean.spec.ts` |
-| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | `screening.spec.ts`; the project also matches `heatmap-perf.spec.ts`, which lands with the frame-time plan (10-30) |
+| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | `screening.spec.ts` and `heatmap-perf.spec.ts` (the frame-time measurement of 10-30; `experiments/benchmarks/record_frame_time.py` turns its output into `heatmap_frame_time.json`) |
 
 Ports 8000, 8001, 4173 and 4174 must be free (`--strictPort`). `workers` stays 1. Seeded specs read the fixture JSON path from
-`WSI_E2E_FIXTURE_JSON`, with `test-results/e2e-fixture-path.txt` as a fallback. `--project` takes a list, so a per-project run is
+`WSI_E2E_FIXTURE_JSON`, with `test-results/e2e-fixture-path.txt` as a fallback. `--project` takes a list, so a per-project run needs the equals form:
 `npx playwright test --project=seeded screening.spec.ts` (and `--project=clean` for the other two). Seeded specs open a slide
 through `openSeeded(page, name, {modelId})` and assert one specific message per state row, using `page.route` fault injection for
 the network-dependent rows.
@@ -373,6 +373,10 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
   deterministic. Randomisation checks the model, deletion compares top-attention against random deletion in the predicted
   class's raw probability, and stability compares fold checkpoints. Every number is an association; attention is not an
   explanation, and the output says so.
+- **`--label-csv` is required unless every model of the run is synthetic.** The registered model and every `--fold-checkpoint`
+  count: a run with any trained model and no label CSV exits 2 before a bag is loaded, so the split proof always runs before a
+  trained model touches a slide. A run that **mixes synthetic and trained models exits 2** as well (neither
+  `SYNTHETIC-TESTED` nor `TRAINED-ON-REAL` would be true for it), so every accepted run carries exactly one provenance label.
 - A synthetic run is labelled `SYNTHETIC-TESTED`. `build_synthetic_world` in `experiments/tests/test_attention_checks_cli.py` is the
   reusable synthetic setup.
 
@@ -387,6 +391,12 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
   idle p95 is compared with the Phase 3 value of 11.4 ms (comparable within 20 %, otherwise the run is repeated up to
   `--max-runs` and the report may only say that the ratio was met and the absolute comparison is not comparable). Run it alone on a quiet
   machine. The output keeps role labels and aggregates only and is refused if the privacy scan finds an identifier.
+- Overview and patch reads go through the explainability reader handle (`SlideManager.lease_reader`), not the tile lock (gap
+  closure 10-33; ADR-43 amendment). The recorded outcome is in `experiments/benchmarks/heatmap_overhead.json` (the 10-37
+  re-measurement, unchanged instrument): tile half of criterion 2 **NOT MET**, cmu1 ratio 1.216 (idle p95 11.19 ms, traffic p95
+  13.61 ms, comparable to the 11.4 ms baseline) and dense ratio 1.497 (idle p95 3.1 ms, traffic p95 4.64 ms) against the limit
+  1.10, down from 16.43 and 1.63 in 10-30. The frame half (`heatmap_frame_time.json`, p95 under 16 ms) is **MET** at DPR 1 and
+  DPR 2. The residual tile-latency tail is open (a `/gsd-debug` session is next); nothing here is a performance claim about the model.
 - `src/backend/tests/test_analysis_api.py::test_api_process_does_not_import_torch` is the torch-free guard for every route; a new
   route extends it instead of adding a second guard.
 
