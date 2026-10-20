@@ -516,22 +516,33 @@ For ET parsing of tool output use stdlib only; junit files are generated locally
 | A7 | pypdf's very recent release (4 days old) will be what the constraints file pins if it is installed fresh. | Package audit | Pin a prior stable version after human verification. |
 | A8 | The `v1_report_sources.json` redesign (artifact_ref shape) is acceptable to the user in place of D-42's `origin{path,...}`. | F-9 | It is a deviation from the locked wording of D-42; record it as such or ask. |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+All eight questions are settled: Q1, Q3, Q4, Q5, Q7 and Q8 by the user's decisions of 2026-10-21 at plan-phase
+("user decision N" in the plans), Q2 and Q6 by the plans themselves (planner discretion, no user decision needed).
 
 1. **Lint gate vs the frozen hashed files (F-2, Pitfall 2).**
    - Known: 2 of 76 findings are in `generation/safety/engine.py`, whose bytes are version-pinned.
    - Unclear: whether the user prefers a per-file exemption in the gate command or a U-7 bump (which re-opens Phase 17's freeze).
    - Recommendation: exemption with a recorded reason (no semantic change, no U-7), listed in DEV_GUIDE and in the frozen-tree history note.
+   - **RESOLVED (user decision 1, 2026-10-21):** per-file `--per-file-ignores` exemption for `engine.py` (F401, F841), no byte edit, no U-7 bump; implemented in 18-12 (`RUFF_GATE_ARGV`, `RUFF_GATE_EXEMPTION_REASON`), applied by the lint plans 18-17/18-18/18-33, recorded in the frozen-tree history by 18-21. Other source-hash-pinned files found later (Phase 11 `fixtures/knowledge/version_pins.json`) follow the D-03 byte-edit rule in 18-18, not this exemption.
 2. **Real corpus availability (F-3).**
    - Known: pinned raw, KG, gold and the real index are not on this host.
    - Unclear: whether 11-29..11-31 will be executed here, or whether the user copies `data/knowledge/raw` (21 files) and the KG/gold decisions from the acquiring machine.
    - Recommendation: schedule the reproduction after 11-31; before that run R05/R06 as SYNTHETIC-TESTED against the fixture corpus and say so in `repro_v1.json`.
+   - **RESOLVED (plans):** every real gate that needs the corpus depends on 11-31 and halts on an unmet precondition instead of degrading: 18-21 Task 1 (real active index readable) and 18-31 (`data/knowledge/raw` and `data/indexes/rag/active.json` present; `depends_on` includes 11-31). Until then R05/R06 are proven only at fixture level (18-15) and nothing is labelled REAL-VERIFIED.
 3. **D-24 environment completeness (F-4, Pitfall 4).** Confirm adding `WSI_SPLITS_DIR`, `WSI_EXPERIMENTS_RUNS_DIR` (real, read-only) and a temp `WSI_EVAL_LOCKS_DIR` to D-24's table. Recommendation: yes; record as a CONTEXT clarification, not a new decision.
+   - **RESOLVED (user decision 4, 2026-10-21):** added as recommended; R09's environment in 18-16 (`test_r09_env_uses_temp_eval_locks_dir`), with the full per-step environment table in 18-15.
 4. **`placeholders` and `--python` in committed JSON (F-1).** D-05a names `<repo>`, `<clone>`, `<data-root>`; the guard rejects two of those forms. Recommendation: `$REPO/$CLONE/$DATA_ROOT/$TMP`; update D-05a wording in DEV_GUIDE, keep the same intent.
+   - **RESOLVED (user decision 2, 2026-10-21):** `$REPO`, `$CLONE`, `$DATA_ROOT`, `$TMP` (plus `$RUNS`); implemented in 18-03 (`PLACEHOLDERS`, `placeholderize`, `test_angle_bracket_placeholder_forms_are_rejected_by_committed_scan`), documented in DEV_GUIDE by 18-25.
 5. **`demo` block in `release_v1.yaml` (D-02, D-44).** Slide IDs are pseudonymous but derive from a path containing the GDC file id; R-43 forbids internal IDs in committed JSON (YAML is outside that guard). Recommendation: commit role labels and a sha256 over the sorted IDs; resolve IDs at runtime with the D-44 rule. Default to CONTEXT if the user does not object.
+   - **RESOLVED (user decision 6, 2026-10-21):** roles + `slide_ids_sha256` + languages only; writer and test in 18-04 (`write_demo_block`, `test_write_demo_block_has_no_slide_ids`), selection and runtime round trip in 18-13 (`demo_smoke select --verify-release`), real block written after U-3 in 18-27.
 6. **`phase18_perf_v1.json`, `inference_e2e_v1.json` schema names.** Unspecified in CONTEXT. Recommendation: `phase18-perf/1`, `inference-e2e/1`, registered with the others.
+   - **RESOLVED (planner discretion):** `phase18-perf/1` and `inference-e2e/1`, registered with the six other Phase 18 schema names in 18-03 (`PHASE18_SCHEMAS`, `MEASUREMENT_SCHEMAS`) before any writer runs.
 7. **`docs/test-counts.json` source environment (F-7).** Main venv after an approved `[rag-build]` install, or a rebuilt venv (U-5)? Recommendation: record from a venv with all extras; keep the clone's R11 result separately in `repro_v1.json` (the clone has no `data/`, so real-data tests skip with reasons while the main checkout has 0 skipped).
+   - **RESOLVED (user decision 7, 2026-10-21):** recorded from the main venv after the user-approved `[rag-build]` install (18-20 legitimacy checkpoint and install), by 18-30; the clone's R11 result stays in `repro_v1.json` (18-31). U-5 (keep or recreate the venv) is asked last, at the end of 18-02, with a re-check if the venv is recreated.
 8. **ADR coverage table range.** D-36 says R-01..R-40; the ledger now ends at R-52. Recommendation: cover R-01..R-52 ("SUMMARY only" with a reason where no ADR exists).
+   - **RESOLVED (user decision 5, 2026-10-21):** the D-36 table covers R-01..R-52, written and tested in 18-26.
 
 ## Environment Availability
 
