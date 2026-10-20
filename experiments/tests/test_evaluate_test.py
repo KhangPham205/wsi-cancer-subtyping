@@ -8,6 +8,7 @@ real ``data/eval_locks/``, ``experiments/runs/`` or a real test slide.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import hashlib
 import itertools
 import json
@@ -19,6 +20,7 @@ import evaluate_test
 import heldout_world as hw
 import pytest
 import yaml
+from cv_common import CliError
 from site_cohort_fixtures import CSV_COLUMNS
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
 from wsi_ai.slide_identity import compute_slide_id
@@ -110,6 +112,20 @@ def edit_labels(world, edit) -> None:
 
 def heldout_rows(rows) -> list[dict]:
     return [r for r in rows if r["split"] == "test"]
+
+
+def load_world_inputs(world, plan_path):
+    """``(plan, HeldoutInputs)`` of a committed plan in the world (fixture mode), for tests that call the checks directly."""
+    plan, _ = evaluate_test.load_heldout_plan(plan_path)
+    return plan, evaluate_test.load_heldout_inputs(plan, plan_path, allow_synthetic_fixture=True)
+
+
+def preflight_json(world, run_name: str) -> dict:
+    return hw.read_json(world.root / run_name / "preflight.json")
+
+
+def model_id_of(world, variant: str) -> str:
+    return hw.read_json(world.frozen_set_path)["variants"][variant]["model_id"]
 
 
 # ------------------------------------------------------------------------------------------------ the tracer
@@ -356,6 +372,133 @@ def test_repeating_a_preflight_in_a_run_dir_keeps_the_ledger(heldout_world, caps
     assert manifest["stages_run"] == ["preflight"] and manifest["test_access_count"] == 0
     other = prepare(world, name="other.yaml", strata=["site_id"])  # another plan, committed
     refused(other, capsys, 2, "config_invalid", run_name="again")  # the run dir was created from the first plan
+
+
+# ------------------------------------------------------------------------------------------------ 16-13 Task 1: members
+def test_preflight_records_members_and_leakage(heldout_world, capsys):
+    """Tracer: the preflight lists 6 frozen + 2 x repeats x folds fold members with their aliases and a clean leakage check."""
+    world = heldout_world
+    plan = prepare(world)
+    code, _out, err = preflight(plan, capsys, run_name="members")
+    assert code == 0, err
+    pre = preflight_json(world, "members")
+    ids = [m["member_id"] for m in pre["members"]]
+    folds = [f"fold:{v}:r{r}f{k}" for v in hw.FOLD_VARIANTS for r in range(world.n_repeats) for k in range(world.n_folds)]
+    assert ids == [f"frozen:V{i}" for i in range(6)] + folds and len(ids) == 6 + 2 * world.n_repeats * world.n_folds
+    by_id = {m["member_id"]: m for m in pre["members"]}
+    assert [m["member_id"] for m in pre["members"] if m["deployed"]] == ["frozen:V4"]
+    assert f"registered:{model_id_of(world, 'V4')}" in by_id["frozen:V4"]["aliases"]
+    registered = sorted(p.name for p in world.models_dir.iterdir() if (p / "checkpoint.json").is_file())
+    assert sorted(a for m in pre["members"] for a in m["aliases"]) == sorted(f"registered:{r}" for r in registered)
+    assert all(len(m["weights_sha256_12"]) == 12 for m in pre["members"])
+    assert [r["member_id"] for r in pre["leakage"]] == ids
+    assert all(r["n_test_overlap"] == 0 and r["cv_split_sha256"] == "equal" for r in pre["leakage"])
+    assert all(run["test_ids_absent"] for r in pre["leakage"] for run in r["source_runs"])
+    assert {i["name"] for i in pre["items"]} >= {"members", "leakage"} and {i["status"] for i in pre["items"]} == {"pass"}
+    text = (world.root / "members" / "preflight.json").read_text(encoding="utf-8")
+    assert not any(sid in text for sid in world.test_ids) and str(world.root) not in text  # counts and ids of models only
+    assert lock_files(world) == []
+
+
+def test_deployed_registered_must_alias_frozen_v4_exit_3(heldout_world):
+    """The registered deployed model must be the frozen V4 weights; one that aliases another frozen member exits 3."""
+    world = heldout_world
+    plan_path = prepare(world)
+    plan, inputs = load_world_inputs(world, plan_path)
+    members = evaluate_test.enumerate_members(inputs, plan, world.root / "run")
+    assert [m.member_id for m in members if m.deployed] == ["frozen:V4"]
+    inputs.frozen_set["deployed_model_id"] = model_id_of(world, "V3")  # registered, but it is the weights of frozen:V3
+    with pytest.raises(CliError) as caught:
+        evaluate_test.enumerate_members(inputs, plan, world.root / "run")
+    payload = caught.value.stderr_payload()
+    assert caught.value.code == 3 and payload["reason"] == "frozen_set_mismatch" and "alias frozen:V4" in payload["message"]
+    inputs.frozen_set["deployed_model_id"] = "tcga_nsclc_not_registered_v1"  # not registered at all
+    with pytest.raises(CliError) as caught:
+        evaluate_test.enumerate_members(inputs, plan, world.root / "run")
+    assert caught.value.code == 3 and caught.value.stderr_payload()["reason"] == "frozen_set_mismatch"
+
+
+def test_registered_model_not_in_frozen_set_exit_3(heldout_world, capsys):
+    """A model in the registry whose full weights sha equals no frozen member is refused (T-16-37)."""
+    world = heldout_world
+    plan = prepare(world)
+    source = world.models_dir / model_id_of(world, "V1")
+    extra = world.models_dir / "tcga_nsclc_unfrozen_model_v1"
+    shutil.copytree(source, extra)
+    document = hw.read_json(extra / "checkpoint.json")
+    document["model_id"], document["weights_sha256"] = extra.name, "1" * 64
+    (extra / "checkpoint.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+    payload = refused(plan, capsys, 3, "frozen_set_mismatch", run_name="unfrozen")
+    assert "not a frozen member" in payload["message"] and extra.name in payload["message"]
+    assert preflight_json(world, "unfrozen")["status"] == "fail"
+    assert lock_files(world) == []
+
+
+def test_fold_models_pin_must_equal_the_split(heldout_world, capsys):
+    """The plan's fold_models repeats and folds are a pin against the split; a missing fold checkpoint exits 3 too."""
+    world = heldout_world
+    wrong = {"fold_models": {"variants": list(hw.FOLD_VARIANTS), "repeats": [0], "folds": list(range(world.n_folds))}}
+    refused(prepare(world, name="repeats.yaml", members=wrong), capsys, 3, "frozen_set_mismatch")
+    plan = prepare(world)
+    unit = world.ablation_run_dir / "variants" / "V0" / "cv" / "fold_0_rep_0" / "checkpoint"
+    (checkpoint_dir,) = [p for p in unit.iterdir() if p.is_dir()]
+    shutil.rmtree(checkpoint_dir)
+    payload = refused(plan, capsys, 3, "frozen_set_mismatch")
+    assert "fold:V0:r0f0" in payload["message"]
+    assert lock_files(world) == []
+
+
+def test_member_trained_on_test_slide_exit_3(heldout_world, capsys):
+    """Leakage (D-03): a source run without test_ids_absent, another split, or training ids that include a test slide."""
+    world = heldout_world
+    plan = prepare(world)
+    manifest = world.ablation_run_dir / "variants" / "V4" / "run_manifest.json"
+    original = manifest.read_bytes()
+    document = json.loads(original)
+    document.pop("test_ids_absent")
+    manifest.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    payload = refused(plan, capsys, 3, "leakage_detected", run_name="leak_flag")
+    assert "test_ids_absent" in payload["message"]
+    failed = preflight_json(world, "leak_flag")
+    assert failed["status"] == "fail" and failed["failure"]["reason"] == "leakage_detected"
+    assert failed["leakage"] and failed["leakage"][-1]["member_id"] == "frozen:V4"  # counts up to the failure
+    manifest.write_bytes(original)
+
+    (fold_checkpoint,) = (world.ablation_run_dir / "variants" / "V4" / "cv" / "fold_0_rep_0" / "checkpoint").glob("*/checkpoint.json")
+    saved = fold_checkpoint.read_bytes()
+    document = json.loads(saved)
+    document["training"]["cv"]["cv_split_sha256"] = "0" * 64
+    fold_checkpoint.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    payload = refused(plan, capsys, 3, "leakage_detected", run_name="leak_split")
+    assert "another split" in payload["message"]
+    fold_checkpoint.write_bytes(saved)
+    code, _out, err = preflight(plan, capsys, run_name="leak_clean")  # everything restored: the preflight passes again
+    assert code == 0, err
+
+    # a fold whose recorded training ids include a test slide (the pinned split cannot be edited, so the check is
+    # called on a copy of it whose first fold was widened)
+    plan_obj, inputs = load_world_inputs(world, plan)
+    members = evaluate_test.enumerate_members(inputs, plan_obj, world.root / "run")
+    first = inputs.split.folds[0]
+    test_id = inputs.test_ids[0]
+    inputs.split.folds = (dataclasses.replace(first, train=(*first.train, test_id)), *inputs.split.folds[1:])
+    with pytest.raises(CliError) as caught:
+        evaluate_test.check_leakage(members, inputs)
+    message = caught.value.stderr_payload()["message"]
+    assert caught.value.code == 3 and caught.value.stderr_payload()["reason"] == "leakage_detected"
+    assert "1 test slide" in message and test_id not in message
+    assert lock_files(world) == []
+
+
+def test_synthetic_member_in_real_run_exit_4(heldout_world, capsys):
+    """Without --allow-synthetic-fixture the synthetic world is a real-mode run and its synthetic members exit 4 (D-05)."""
+    world = heldout_world
+    plan = prepare(world)
+    payload = refused(plan, capsys, 4, "synthetic_member_in_real_run", fixture=False, run_name="real_mode")
+    assert "frozen:V0" in payload["message"]
+    failed = preflight_json(world, "real_mode")
+    assert failed["honesty_level"] == "TRAINED-ON-REAL" and failed["failure"]["reason"] == "synthetic_member_in_real_run"
+    assert lock_files(world) == []
 
 
 # ------------------------------------------------------------------------------------------------ the real plan

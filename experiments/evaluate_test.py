@@ -57,7 +57,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import cv_common
@@ -72,7 +72,14 @@ from wsi_ai.evaluation.run_manifest import (
     write_run_manifest,
 )
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
-from wsi_ai.models.checkpoint import CheckpointError, read_contract
+from wsi_ai.models.checkpoint import (
+    CHECKPOINT_JSON,
+    MODEL_ID_PATTERN,
+    CheckpointContract,
+    CheckpointError,
+    read_contract,
+)
+from wsi_ai.models.model_registry import ModelRegistry
 from wsi_ai.runtime.paths import (
     PathConfigError,
     RunDirError,
@@ -86,8 +93,17 @@ from wsi_ai.runtime.paths import (
     resolved_paths_summary,
 )
 from wsi_ai.tasks.cv_freeze import FrozenSplitIntegrityError, extraction_pins
-from wsi_ai.tasks.labels import LabeledDataset, LabelValidationError, load_labeled_dataset
-from wsi_ai.tasks.splits import CrossValidationSplit, CVSplitError, load_cv_split, test_set_sha256
+from wsi_ai.tasks.labels import (
+    LabeledDataset,
+    LabelValidationError,
+    load_labeled_dataset,
+)
+from wsi_ai.tasks.splits import (
+    CrossValidationSplit,
+    CVSplitError,
+    load_cv_split,
+    test_set_sha256,
+)
 from wsi_ai.tasks.task_config import TaskConfig, TaskConfigError, load_task_config
 
 RUN_KIND = "heldout"
@@ -712,6 +728,340 @@ def check_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
     return {"task_id": lock.task_id, "test_set_sha256": lock.test_set_sha256, "lock_file_rel": rel, "access_count": count}
 
 
+# --------------------------------------------------------------------------- access-set members (D-05)
+DEPLOYED_MEMBER_ID = "frozen:V4"
+_CHUNK = 1 << 20
+
+
+@dataclass
+class Member:
+    """One checkpoint of the access set (D-05); ``aliases`` are the registry names of the same weights.
+
+    ``provenance`` is what the checkpoint recorded about its own training (``checkpoint`` word, ``kind`` ``refit`` or
+    ``fold``, ``repeat``/``fold`` for a fold model, ``cv_split_sha256``) plus ``source_runs``, a list of
+    ``(label, run directory or None)`` whose ``run_manifest.test_ids_absent`` the leakage check reads (D-03).
+    """
+
+    member_id: str
+    role: str  # "frozen" | "fold" | "seed"
+    variant_id: str
+    model_id: str
+    checkpoint_dir: Path
+    weights_sha256: str
+    contract_sha256: str
+    temperature: float | None
+    aliases: list[str] = field(default_factory=list)
+    deployed: bool = False
+    provenance: dict[str, Any] = field(default_factory=dict)
+
+    def summary(self) -> dict[str, Any]:
+        """The ``preflight.json`` row: ids and 12-hex prefixes only, never a path or a full hash."""
+        return {
+            "member_id": self.member_id, "role": self.role, "variant_id": self.variant_id, "model_id": self.model_id,
+            "weights_sha256_12": _short(self.weights_sha256), "contract_sha256_12": _short(self.contract_sha256),
+            "temperature": self.temperature, "aliases": sorted(self.aliases), "deployed": self.deployed,
+            "checkpoint_provenance": self.provenance.get("checkpoint"), "training": self.provenance.get("kind"),
+        }
+
+
+def _mismatch(message: str) -> CliError:
+    return _fail(EXIT_INTEGRITY, "frozen_set_mismatch", message)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(_CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _confined_dir(root: Path, relative: str, what: str) -> Path:
+    """``root/relative`` for a recorded relative posix path; absolute, ``..`` or escaping references exit 3."""
+    pure = PurePosixPath(relative)
+    if not relative or pure.is_absolute() or ".." in pure.parts:
+        raise _mismatch(f"{what}: the recorded reference leaves the run directory.")
+    target = (root / Path(*pure.parts)).resolve()
+    if target != root.resolve() and root.resolve() not in target.parents:
+        raise _mismatch(f"{what}: the recorded reference leaves the run directory.")
+    return target
+
+
+def _load_member_checkpoint(directory: Path, member_id: str, *, allow_synthetic: bool) -> tuple[CheckpointContract, str]:
+    """``(contract, sha256 of checkpoint.json)`` of a member directory, with the full-weights check (D-05).
+
+    A synthetic checkpoint outside fixture mode exits 4 ``synthetic_member_in_real_run`` (D-05); an unreadable contract, a
+    missing weights file or weights that differ from ``weights_sha256`` exit 3 ``frozen_set_mismatch``.
+    """
+    try:
+        contract = read_contract(directory)
+        raw = (directory / CHECKPOINT_JSON).read_bytes()
+    except (CheckpointError, OSError):
+        raise _mismatch(f"{member_id}: no readable checkpoint contract.") from None
+    if contract.is_synthetic and not allow_synthetic:
+        raise _fail(
+            EXIT_TEST_REFUSED, "synthetic_member_in_real_run",
+            f"{member_id} is a synthetic test fixture; a real held-out run takes trained members only.",
+        )
+    weights = directory / contract.weights_file
+    try:
+        weights_ok = weights.parent == directory and _file_sha256(weights) == contract.weights_sha256
+    except OSError:
+        weights_ok = False
+    if not _is_sha(contract.weights_sha256) or not weights_ok:
+        raise _mismatch(f"{member_id}: the weights file does not match the weights_sha256 in its contract.")
+    return contract, _sha256_bytes(raw)
+
+
+def _temperature(contract: CheckpointContract) -> float | None:
+    calibration = contract.calibration if isinstance(contract.calibration, dict) else {}
+    value = calibration.get("temperature")
+    return None if value is None else float(value)
+
+
+def _single_checkpoint_dir(parent: Path, member_id: str) -> Path:
+    """The one ``<parent>/<model id>/checkpoint.json`` directory (fold and seed layouts); anything else exits 3."""
+    found = sorted(p for p in parent.glob("*") if p.is_dir() and (p / CHECKPOINT_JSON).is_file()) if parent.is_dir() else []
+    if len(found) != 1:
+        raise _mismatch(f"{member_id}: expected exactly one checkpoint, found {len(found)}.")
+    return found[0]
+
+
+def _run_label(inputs: HeldoutInputs, directory: Path) -> str:
+    root = inputs.ablation_run_dir.resolve()
+    resolved = directory.resolve()
+    if resolved == root:
+        return "ablation_run"
+    return resolved.relative_to(root).as_posix() if root in resolved.parents else directory.name
+
+
+def _cv_source_runs(inputs: HeldoutInputs, contract: CheckpointContract) -> list[tuple[str, Path | None]]:
+    """The run named by ``training.cv.cv_run_id``: an ablation variant run (``<ablation id>__v<k>``) or a runs-dir run."""
+    cv = contract.training.get("cv") if isinstance(contract.training, dict) else None
+    run_id = cv.get("cv_run_id") if isinstance(cv, dict) else None
+    if not isinstance(run_id, str):
+        return []
+    prefix = inputs.plan["ablation_run_id"] + "__"
+    if run_id.startswith(prefix) and run_id[len(prefix):]:
+        directory = inputs.ablation_run_dir / "variants" / run_id[len(prefix):].upper()
+        return [(_run_label(inputs, directory), directory)]
+    try:
+        return [(run_id, resolve_run_dir(run_id, must_exist=False))]
+    except RunDirError:
+        return [(run_id, None)]
+
+
+def _provenance_block(contract: CheckpointContract, source_runs: list[tuple[str, Path | None]]) -> dict[str, Any]:
+    cv = contract.training.get("cv") if isinstance(contract.training.get("cv"), dict) else {}
+    refit = contract.training.get("refit")
+    is_refit = isinstance(refit, dict)
+    block: dict[str, Any] = {
+        "checkpoint": contract.provenance,
+        "kind": "refit" if is_refit else "fold",
+        "cv_split_sha256": cv.get("cv_split_sha256"),
+        "test_set_sha256": cv.get("test_set_sha256"),
+        "repeat": cv.get("repeat"),
+        "fold": cv.get("fold"),
+        "source_runs": source_runs,
+    }
+    if is_refit:
+        block["refit_train_n"], block["refit_inner_val_n"] = refit.get("train_n"), refit.get("inner_val_n")
+    return block
+
+
+def enumerate_members(inputs: HeldoutInputs, plan: dict[str, Any], run_dir: Path) -> list[Member]:
+    """The access-set members and their registry aliases (D-05); read-only, nothing is scored.
+
+    ``frozen:V0..V5`` come from the frozen set (``registry:`` and ``run:`` references resolved), ``fold:<V>:r<r>f<k>`` from
+    exactly one checkpoint per ``variants/<V>/cv/fold_<k>_rep_<r>/checkpoint/*/`` (the plan's ``fold_models`` lists must
+    equal the split's repeats and folds, RESEARCH C12) and ``seed:V4:<s>`` from ``<run_dir>/aux/seed_refits/V4_seed<s>``
+    when it exists. Each frozen member's weights, contract and temperature equal its frozen-set entry. Every model in the
+    registry becomes a ``registered:<model_id>`` alias of the frozen member with the same full ``weights_sha256`` (else exit
+    3), and the deployed registered model must alias ``frozen:V4`` (exit 3). A synthetic member outside fixture mode exits 4.
+    """
+    allow = inputs.allow_synthetic_fixture
+    frozen_set = inputs.frozen_set
+    deployed_id = frozen_set["deployed_model_id"]
+    members: list[Member] = []
+
+    for variant in sorted(frozen_set["variants"]):
+        entry = frozen_set["variants"][variant]
+        member_id = f"frozen:{variant}"
+        ref = entry.get("checkpoint_ref")
+        scheme, _, rest = ref.partition(":") if isinstance(ref, str) else ("", "", "")
+        if scheme == "registry" and MODEL_ID_PATTERN.fullmatch(rest) and rest == entry.get("model_id"):
+            directory = models_dir() / rest
+        elif scheme == "run":
+            directory = _confined_dir(inputs.ablation_run_dir, rest, member_id)
+        else:
+            raise _mismatch(f"{member_id}: the frozen set's checkpoint_ref is not a registry: or run: reference.")
+        contract, contract_sha = _load_member_checkpoint(directory, member_id, allow_synthetic=allow)
+        if contract.model_id != entry.get("model_id"):
+            raise _mismatch(f"{member_id}: the checkpoint holds another model id than the frozen set.")
+        if contract.weights_sha256 != entry.get("weights_sha256"):
+            raise _mismatch(f"{member_id}: the checkpoint weights differ from the frozen set's.")
+        if contract_sha != entry.get("contract_sha256"):
+            raise _mismatch(f"{member_id}: the checkpoint contract differs from the frozen set's contract_sha256.")
+        if _temperature(contract) != entry.get("temperature"):
+            raise _mismatch(f"{member_id}: the checkpoint calibration temperature differs from the frozen set's.")
+        sources: list[tuple[str, Path | None]] = [("ablation_run", inputs.ablation_run_dir)]
+        refit_ref = entry.get("refit_run_ref")
+        if isinstance(refit_ref, str) and refit_ref.startswith("run:"):
+            refit_dir = _confined_dir(inputs.ablation_run_dir, refit_ref[4:], member_id)
+            sources.append((_run_label(inputs, refit_dir), refit_dir))
+        sources += _cv_source_runs(inputs, contract)
+        members.append(Member(
+            member_id=member_id, role="frozen", variant_id=variant, model_id=contract.model_id,
+            checkpoint_dir=directory, weights_sha256=contract.weights_sha256 or "", contract_sha256=contract_sha,
+            temperature=_temperature(contract), deployed=member_id == DEPLOYED_MEMBER_ID,
+            provenance=_provenance_block(contract, sources),
+        ))
+    frozen = list(members)
+
+    fold_cfg = plan["members"].get("fold_models")
+    if not isinstance(fold_cfg, dict) or not isinstance(fold_cfg.get("variants"), list):
+        raise _config_error("The plan members.fold_models must name variants, repeats and folds.")
+    expected_repeats = sorted({f.repeat for f in inputs.split.folds})
+    expected_folds = sorted({f.fold for f in inputs.split.folds})
+    if list(fold_cfg.get("repeats") or []) != expected_repeats or list(fold_cfg.get("folds") or []) != expected_folds:
+        raise _mismatch("The plan's fold_models repeats and folds differ from the frozen split's.")
+    for variant in fold_cfg["variants"]:
+        if variant not in frozen_set["variants"]:
+            raise _mismatch(f"fold_models names '{variant}', which is not a frozen variant.")
+        for repeat in expected_repeats:
+            for fold in expected_folds:
+                member_id = f"fold:{variant}:r{repeat}f{fold}"
+                unit = inputs.ablation_run_dir / "variants" / variant / "cv" / f"fold_{fold}_rep_{repeat}"
+                directory = _single_checkpoint_dir(unit / "checkpoint", member_id)
+                contract, contract_sha = _load_member_checkpoint(directory, member_id, allow_synthetic=allow)
+                cv = contract.training.get("cv") if isinstance(contract.training.get("cv"), dict) else {}
+                if (cv.get("repeat"), cv.get("fold")) != (repeat, fold):
+                    raise _mismatch(f"{member_id}: the checkpoint records another fold than its directory.")
+                variant_dir = inputs.ablation_run_dir / "variants" / variant
+                members.append(Member(
+                    member_id=member_id, role="fold", variant_id=variant, model_id=contract.model_id,
+                    checkpoint_dir=directory, weights_sha256=contract.weights_sha256 or "", contract_sha256=contract_sha,
+                    temperature=_temperature(contract),
+                    provenance=_provenance_block(
+                        contract, [("ablation_run", inputs.ablation_run_dir), (_run_label(inputs, variant_dir), variant_dir)]
+                    ),
+                ))
+
+    seed_cfg = plan["members"].get("seed_refits")
+    if isinstance(seed_cfg, dict) and seed_cfg.get("enabled") is True:
+        variant = str(seed_cfg.get("variant"))
+        for seed in seed_cfg.get("seeds") or []:
+            seed_dir = Path(run_dir) / "aux" / "seed_refits" / f"{variant}_seed{seed}"
+            if not (seed_dir / "checkpoint").is_dir():
+                continue
+            member_id = f"seed:{variant}:{seed}"
+            directory = _single_checkpoint_dir(seed_dir / "checkpoint", member_id)
+            contract, contract_sha = _load_member_checkpoint(directory, member_id, allow_synthetic=allow)
+            members.append(Member(
+                member_id=member_id, role="seed", variant_id=variant, model_id=contract.model_id,
+                checkpoint_dir=directory, weights_sha256=contract.weights_sha256 or "", contract_sha256=contract_sha,
+                temperature=_temperature(contract),
+                provenance=_provenance_block(
+                    contract, [("ablation_run", inputs.ablation_run_dir), (f"aux/seed_refits/{seed_dir.name}", seed_dir)]
+                ),
+            ))
+
+    by_weights = {m.weights_sha256: m for m in frozen}
+    for registered in ModelRegistry(models_dir(), allow_synthetic=allow).list_models():
+        if registered.status != "available":
+            continue
+        try:
+            contract = read_contract(models_dir() / registered.model_id)
+        except (CheckpointError, OSError):
+            continue
+        holder = by_weights.get(contract.weights_sha256 or "")
+        if holder is None:
+            raise _mismatch(f"The registered model '{registered.model_id}' is not a frozen member (no frozen member has its weights).")
+        holder.aliases.append(f"registered:{registered.model_id}")
+    aliased = [m.member_id for m in frozen if f"registered:{deployed_id}" in m.aliases]
+    if aliased != [DEPLOYED_MEMBER_ID]:
+        raise _mismatch(f"The registered deployed model must alias {DEPLOYED_MEMBER_ID} (it aliases {aliased or 'no frozen member'}).")
+    return members
+
+
+# --------------------------------------------------------------------------- leakage from recorded provenance (D-03)
+def _training_ids(member: Member, inputs: HeldoutInputs) -> tuple[list[str], int]:
+    """``(training + inner-validation ids, count of the inner-validation part)`` from the member's own recorded provenance.
+
+    A refit checkpoint (``training.refit``) and a seed refit resolve to ``split.refit``; a fold checkpoint resolves
+    ``training.cv.{repeat, fold}`` against the pinned split. Anything else cannot be resolved (exit 3).
+    """
+    prov = member.provenance
+    if prov["kind"] == "refit":
+        refit = inputs.split.refit
+        sizes = (prov.get("refit_train_n"), prov.get("refit_inner_val_n"))
+        if sizes != (len(refit.train), len(refit.inner_val)):
+            raise _fail(
+                EXIT_INTEGRITY, "leakage_detected",
+                f"{member.member_id}: the recorded refit sizes differ from the frozen split's refit sets.",
+            )
+        return [*refit.train, *refit.inner_val], len(refit.inner_val)
+    repeat, fold = prov.get("repeat"), prov.get("fold")
+    if not (isinstance(repeat, int) and isinstance(fold, int)) or isinstance(repeat, bool) or isinstance(fold, bool):
+        raise _fail(EXIT_INTEGRITY, "leakage_detected", f"{member.member_id}: the checkpoint records no resolvable training set.")
+    try:
+        unit = inputs.split.fold(repeat, fold)
+    except CVSplitError:
+        raise _fail(
+            EXIT_INTEGRITY, "leakage_detected", f"{member.member_id}: the recorded fold is not in the frozen split."
+        ) from None
+    return [*unit.train, *unit.inner_val], len(unit.inner_val)
+
+
+def check_leakage(
+    members: list[Member], inputs: HeldoutInputs, *, records: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """No member trained on a test slide (D-03); exit 3 ``leakage_detected``. Counts only in the records.
+
+    For every member: ``training.cv.cv_split_sha256`` must be the pinned split, the training and inner-validation ids
+    derived from its recorded provenance must not intersect the test ids, and every source run must carry
+    ``run_manifest.test_ids_absent`` true (a missing run or flag fails). ``records`` receives one row per checked
+    member as it goes, so ``preflight.json`` keeps the results up to a failure.
+    """
+    out = records if records is not None else []
+    test_ids = set(inputs.test_ids)
+    for member in members:
+        prov = member.provenance
+        if prov.get("cv_split_sha256") != inputs.split_sha256:
+            raise _fail(
+                EXIT_INTEGRITY, "leakage_detected",
+                f"{member.member_id}: it was trained against another split than the pinned one.",
+            )
+        ids, n_inner = _training_ids(member, inputs)
+        overlap = len(test_ids.intersection(ids))
+        runs: list[dict[str, Any]] = []
+        for label, directory in prov["source_runs"]:
+            flag = None
+            if directory is not None:
+                try:
+                    flag = _read_json_file(directory / "run_manifest.json").get("test_ids_absent")
+                except (OSError, ValueError, AttributeError):
+                    flag = None
+            runs.append({"run": label, "test_ids_absent": flag is True})
+        row = {
+            "member_id": member.member_id, "training": prov["kind"], "n_training": len(ids) - n_inner,
+            "n_inner_val": n_inner, "n_test_overlap": overlap, "cv_split_sha256": "equal", "source_runs": runs,
+        }
+        out.append(row)
+        if overlap:
+            raise _fail(
+                EXIT_INTEGRITY, "leakage_detected",
+                f"{member.member_id}: {overlap} test slide(s) are among its recorded training or inner-validation slides.",
+            )
+        bad = [r["run"] for r in runs if not r["test_ids_absent"]]
+        if bad:
+            raise _fail(
+                EXIT_INTEGRITY, "leakage_detected",
+                f"{member.member_id}: source run(s) {bad} do not record test_ids_absent true.",
+            )
+    return out
+
+
 # --------------------------------------------------------------------------- fixture mode and run dir
 def checkout_root() -> Path:
     """The source checkout this file lives in, from ``__file__`` (never ``repo_root()``, which tests override)."""
@@ -776,6 +1126,7 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
 def _write_preflight(
     run_dir: Path, *, status: str, honesty_level: str, items: list[dict[str, Any]], gates: dict[str, Any] | None,
     plan_sha: str, test_access_count: int | None, device: str, failure: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> None:
     payload: dict[str, Any] = {
         "schema": PREFLIGHT_SCHEMA,
@@ -790,6 +1141,7 @@ def _write_preflight(
         "plan_sha256": plan_sha,
         "device": device,
         "items": items,
+        **(extras or {}),
         "real_data_gates": gates if gates is not None else {name: {"status": "not_checked"} for name in GATE_NAMES},
         "finished_at": _now_iso(),
     }
@@ -911,6 +1263,7 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         (run_dir / "eval_protocol.yaml").write_bytes(protocol_file.read_bytes())
 
     items: list[dict[str, Any]] = []
+    extras: dict[str, Any] = {}
     try:
         git_check = _git_check(plan_path)
         _record(items, "plan_git_check", git_check)
@@ -925,12 +1278,23 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         gates = real_data_gates(inputs)
         for name, gate in gates.items():
             _record(items, f"gate_{name}", gate.get("detail"), status=gate["status"])
+        members = enumerate_members(inputs, plan, run_dir)
+        extras["members"] = [m.summary() for m in members]
+        _record(items, "members", {
+            "n_members": len(members), "n_frozen": sum(m.role == "frozen" for m in members),
+            "n_fold": sum(m.role == "fold" for m in members), "n_seed": sum(m.role == "seed" for m in members),
+            "deployed_member_id": DEPLOYED_MEMBER_ID,
+        })
+        leakage: list[dict[str, Any]] = []
+        extras["leakage"] = leakage
+        check_leakage(members, inputs, records=leakage)
+        _record(items, "leakage", {"n_members_checked": len(leakage), "n_test_overlap": 0, "test_ids_absent": "all source runs"})
     except CliError as exc:
-        _record_failure(run_dir, exc, items, honesty, plan_sha, device, session.get("count"))
+        _record_failure(run_dir, exc, items, honesty, plan_sha, device, session.get("count"), extras)
         raise
     _write_preflight(
         run_dir, status="pass", honesty_level=inputs.honesty_level, items=items, gates=gates, plan_sha=plan_sha,
-        test_access_count=lock["access_count"], device=device,
+        test_access_count=lock["access_count"], device=device, extras=extras,
     )
     seconds = round(time.monotonic() - started, 3)
     _write_stage_manifest(
@@ -963,7 +1327,8 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
 
 
 def _record_failure(
-    run_dir: Path, exc: CliError, items: list[dict[str, Any]], honesty: str, plan_sha: str, device: str, count: int | None
+    run_dir: Path, exc: CliError, items: list[dict[str, Any]], honesty: str, plan_sha: str, device: str, count: int | None,
+    extras: dict[str, Any] | None = None,
 ) -> None:
     """Write the failing item and ``status: fail`` into ``preflight.json`` and, when a manifest exists, its last failure."""
     payload = exc.stderr_payload()
@@ -971,7 +1336,7 @@ def _record_failure(
     items.append({"name": f"failed:{payload.get('reason')}", "status": "fail", "detail": str(exc)})
     _write_preflight(
         run_dir, status="fail", honesty_level=honesty, items=items, gates=None, plan_sha=plan_sha,
-        test_access_count=count, device=device, failure=failure,
+        test_access_count=count, device=device, failure=failure, extras=extras,
     )
     if (run_dir / "run_manifest.json").exists():
         update_run_manifest(run_dir, last_failure={"reason": failure["reason"], "exit_code": exc.code, "stage": "preflight"})
