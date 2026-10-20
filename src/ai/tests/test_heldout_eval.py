@@ -432,3 +432,268 @@ def test_calibration_refuses_a_non_positive_or_non_finite_temperature(bad):
     indices = heldout.shared_bootstrap_indices(rows, B=10, seed=1)
     with pytest.raises(ValueError, match="temperature"):
         heldout.calibration_on_test(rows, bad, ece_bins=ECE_BINS, indices=indices)
+
+
+# --------------------------------------------------------------------------------------
+# 16-12 Task 2: strata, descriptive paired comparisons, CV versus test (D-19, D-20, D-21)
+# --------------------------------------------------------------------------------------
+
+from wsi_ai.evaluation import wording  # noqa: E402
+from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL  # noqa: E402
+
+
+def _metadata(levels: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """``{slide_id: {site_id, scanner_id, ...}}`` as ``bias.load_acquisition_metadata`` returns it."""
+    return {f"slide_{key}": dict(values) for key, values in levels.items()}
+
+
+def test_strata_single_class_auc_undefined_with_reason():
+    specs = [  # site S1 holds LUAD slides only; S2 mixes; S3 holds one slide
+        ("pat_01", 0, 0.20), ("pat_02", 0, 0.60), ("pat_03", 0, 0.30),
+        ("pat_04", 1, 0.80), ("pat_05", 1, 0.40), ("pat_06", 0, 0.10),
+        ("pat_07", 1, 0.90),
+    ]
+    rows = [_row("m0", key, t, p) for key, t, p in specs]
+    sites = {"pat_01": "S1", "pat_02": "S1", "pat_03": "S1", "pat_04": "S2", "pat_05": "S2", "pat_06": "S2",
+             "pat_07": "S3"}
+    metadata = _metadata(
+        {key: {"site_id": site, "scanner_id": "scanner_a", "mag_class": "X_MAG40", "compression": "jpeg"}
+         for key, site in sites.items()}
+    )
+    result = heldout.strata_metrics(
+        rows, metadata, strata=["site_id", "scanner_id", "mag_class"], class_names=CLASSES
+    )
+
+    assert result["label"] == "descriptive; too small for inference"
+    site = result["strata"]["site_id"]
+    assert site["single_level"] is False and site["n_levels"] == 3
+
+    s1 = site["levels"]["S1"]  # three LUAD slides, 0.60 is a wrong prediction
+    assert s1["n"] == 3 and s1["class_counts"] == {"LUAD": 3, "LUSC": 0}
+    assert s1["roc_auc"] is None and s1["roc_auc_reason"] == "single-class stratum"
+    assert s1["accuracy"] == pytest.approx(2 / 3, abs=1e-12) and s1["n_correct"] == 2
+    assert s1["accuracy_wilson95"] is not None
+    assert s1["brier"] == pytest.approx(np.mean([0.2**2, 0.6**2, 0.3**2]), abs=1e-12)
+
+    s2 = site["levels"]["S2"]  # LUSC 0.80, LUSC 0.40 (wrong), LUAD 0.10: both classes present
+    assert s2["class_counts"] == {"LUAD": 1, "LUSC": 2}
+    assert s2["roc_auc"] == pytest.approx(1.0, abs=1e-12)  # both positives (0.8, 0.4) rank above the one negative (0.1)
+    assert s2["n_correct"] == 2 and s2["accuracy"] == pytest.approx(2 / 3, abs=1e-12)
+    assert s2["roc_auc_reason"] is None
+
+    s3 = site["levels"]["S3"]  # a one-slide level
+    assert s3["n"] == 1 and s3["accuracy"] == 1.0 and s3["accuracy_wilson95"] is not None
+    assert s3["roc_auc"] is None and s3["roc_auc_reason"] == "single-class stratum"
+
+    scanner = result["strata"]["scanner_id"]
+    assert scanner["single_level"] is True and scanner["n_levels"] == 1
+    assert result["strata"]["mag_class"]["single_level"] is True
+    json.dumps(result, allow_nan=False)
+
+
+def _paired_rows(correct_a: list[bool], correct_b: list[bool], *, member_a="m_a", member_b="m_b"):
+    """Rows of two members over the same patients; ``correct_x[i]`` says whether member x gets patient i right."""
+    rows_a, rows_b = [], []
+    for i, (ok_a, ok_b) in enumerate(zip(correct_a, correct_b, strict=True)):
+        truth = i % 2
+        for rows, member, ok in ((rows_a, member_a, ok_a), (rows_b, member_b, ok_b)):
+            confident = 0.85 + 0.002 * i if truth == 1 else 0.15 - 0.002 * i
+            p = confident if ok else 1.0 - confident
+            rows.append(_row(member, f"pat_{i:02d}", truth, p))
+    return rows_a, rows_b
+
+
+def test_mcnemar_exact_six_discordant_one_direction(monkeypatch):
+    calls: list[tuple[int, int]] = []
+    real = stats.mcnemar_exact
+
+    def spy(b, c):
+        calls.append((b, c))
+        return real(b, c)
+
+    monkeypatch.setattr(stats, "mcnemar_exact", spy)
+    correct_a = [True] * 12
+    correct_b = [False] * 6 + [True] * 6  # a right and b wrong on six patients, never the other way
+    rows_a, rows_b = _paired_rows(correct_a, correct_b)
+    indices = heldout.shared_bootstrap_indices(rows_a, B=60, seed=4)
+
+    result = heldout.paired_comparison(rows_a, rows_b, indices=indices, a="V4", b="V3")
+
+    assert calls == [(6, 0)]  # delegated to the Phase 5 owner
+    assert result["mcnemar"]["b"] == 6 and result["mcnemar"]["c"] == 0
+    assert result["mcnemar"]["n_discordant"] == 6
+    assert result["mcnemar"]["p_exact"] == 0.03125
+    assert result["min_discordant_one_direction_for_p05"] == 6
+    assert result["multiplicity"] == "none — descriptive"
+    assert result["delta_accuracy"]["value"] == pytest.approx(0.5, abs=1e-12)
+    assert result["a"] == "V4" and result["b"] == "V3" and result["n_patients"] == 12
+    assert result["wording"]["code"] == "descriptive"
+    assert real(5, 0).p_value == 0.0625  # five discordant pairs in one direction never reach 0.05
+
+
+def test_paired_delta_auc_identical_models_is_zero():
+    rows_a, _ = _paired_rows([True, False] * 6, [True, False] * 6)
+    rows_b = [{**r, "member_id": "m_b", "variant_id": "m_b"} for r in rows_a]
+    indices = heldout.shared_bootstrap_indices(rows_a, B=80, seed=8)
+
+    result = heldout.paired_comparison(rows_a, rows_b, indices=indices, a="V1", b="V2")
+
+    assert result["delta_auc"]["value"] == 0.0 and result["delta_auc"]["ci95"] == [0.0, 0.0]
+    assert result["delta_accuracy"]["value"] == 0.0 and result["delta_balanced_accuracy"]["value"] == 0.0
+    assert result["mcnemar"]["n_discordant"] == 0
+    assert result["mcnemar"]["p_exact"] == stats.mcnemar_exact(0, 0).p_value is None
+    assert result["mcnemar"]["reason"] == stats.mcnemar_exact(0, 0).reason
+    assert result["wording"]["code"] == "descriptive"
+    assert "+0.000" in result["wording"]["text"]
+    json.dumps(result, allow_nan=False)
+
+
+def test_paired_comparison_refuses_different_patients():
+    rows_a, rows_b = _paired_rows([True] * 8, [True] * 8)
+    renamed = [{**r, "patient_key": r["patient_key"] + "x"} for r in rows_b]
+    indices = heldout.shared_bootstrap_indices(rows_a, B=10, seed=1)
+    with pytest.raises(ValueError, match="same patients"):
+        heldout.paired_comparison(rows_a, renamed, indices=indices, a="V1", b="V2")
+
+
+def _variant_rows(quality: float, member: str) -> list[dict]:
+    """Twelve patients; the larger ``quality`` is, the more LUSC patients score above the LUAD ones."""
+    rows = []
+    for i in range(12):
+        truth = i % 2
+        score = 0.5 + (0.4 * quality + 0.01 * i) * (1 if truth else -1)
+        rows.append(_row(member, f"pat_{i:02d}", truth, min(0.97, max(0.03, score))))
+    return rows
+
+
+PHASE9_COMPARISONS = {
+    "comparisons": [
+        {"id": "H1", "a": "V4", "b": "V3", "family": "confirmatory",
+         "wording": "No detectable difference at this sample size between V4 and V3 (Δ = +0.011, 95 % CI [-0.053, 0.075], Holm-adjusted p = 1.00)."},
+        {"id": "H2", "a": "V3", "b": "V2", "family": "confirmatory",
+         "wording": "No detectable difference at this sample size between V3 and V2 (Δ = +0.006, 95 % CI [-0.046, 0.057], Holm-adjusted p = 1.00)."},
+        {"id": "H3", "a": "V4", "b": "V0", "family": "confirmatory",
+         "wording": "No detectable difference at this sample size between V4 and V0 (Δ = +0.087, 95 % CI [-0.016, 0.189], Holm-adjusted p = 0.273). " + wording.R24_CONFOUND_NOTE},
+        {"id": "X1", "a": "V1", "b": "V2", "family": "descriptive",
+         "wording": "Descriptive only: V1 versus V2 on ROC-AUC (Δ = +0.005, 95 % CI [-0.084, 0.093]); no significance claim is made."},
+    ],
+    "h2_comparator": {"variant": "V2", "rule": "V1 or V2 with higher CV mean ROC-AUC"},
+}
+PLAN_PAIRS = [
+    {"id": "T-H1", "a": "V4", "b": "V3"},
+    {"id": "T-H2", "a": "V3", "b": "from_phase9_h2_comparator"},
+    {"id": "T-H3", "a": "V4", "b": "V0"},
+    {"id": "T-D1", "a": "V1", "b": "V2"},
+    {"id": "T-D2", "a": "V5", "b": "V4"},
+]
+
+
+def _by_variant() -> dict[str, list[dict]]:
+    qualities = {"V0": 0.30, "V1": 0.50, "V2": 0.60, "V3": 0.70, "V4": 0.90, "V5": 0.80}
+    return {variant: _variant_rows(q, variant) for variant, q in qualities.items()}
+
+
+def test_descriptive_wording_never_claims_better():
+    by_variant = _by_variant()
+    indices = heldout.shared_bootstrap_indices(by_variant["V4"], B=60, seed=6)
+    result = heldout.build_comparisons(by_variant, PLAN_PAIRS, PHASE9_COMPARISONS, indices=indices)
+
+    assert result["family"] == "descriptive" and result["multiplicity"] == "none — descriptive"
+    pairs = {p["id"]: p for p in result["pairs"]}
+    assert list(pairs) == ["T-H1", "T-H2", "T-H3", "T-D1", "T-D2"]
+    for pair in pairs.values():
+        assert pair["wording"]["code"] in {"descriptive", "undefined"}
+        wording.check_heldout_text(pair["wording"]["text"])
+        assert pair["min_discordant_one_direction_for_p05"] == 6
+
+    # T-H2's comparator is the Phase 9 h2_comparator ("V2" here, never "V1"), not re-chosen on the test
+    assert pairs["T-H2"]["b"] == "V2" == PHASE9_COMPARISONS["h2_comparator"]["variant"]
+    assert result["h2_comparator"]["variant"] == "V2"
+    # every pair that involves V0 ends with the verbatim R-24 note
+    assert pairs["T-H3"]["wording"]["text"].endswith(wording.R24_CONFOUND_NOTE)
+    for pair in pairs.values():
+        assert wording.R24_CONFOUND_NOTE in pair["wording"]["text"] if "V0" in (pair["a"], pair["b"]) else True
+    # H1-H3 carry the Phase 9 confirmatory wording verbatim; the descriptive pairs have none
+    for test_id, phase9_id in (("T-H1", "H1"), ("T-H2", "H2"), ("T-H3", "H3")):
+        expected = next(r["wording"] for r in PHASE9_COMPARISONS["comparisons"] if r["id"] == phase9_id)
+        assert pairs[test_id]["cv_confirmatory_wording"] == expected
+    assert pairs["T-D1"]["cv_confirmatory_wording"] is None and pairs["T-D2"]["cv_confirmatory_wording"] is None
+
+    text = json.dumps(result, ensure_ascii=False).lower()
+    for banned in ("better", "worse", "outperform", "no difference", "equivalent"):
+        assert banned not in text, banned
+    json.dumps(result, allow_nan=False)
+
+
+def test_build_comparisons_refuses_unresolvable_or_inconsistent_comparators():
+    by_variant = _by_variant()
+    indices = heldout.shared_bootstrap_indices(by_variant["V4"], B=20, seed=6)
+    no_comparator = {key: value for key, value in PHASE9_COMPARISONS.items() if key != "h2_comparator"}
+    with pytest.raises(ValueError, match="h2_comparator"):
+        heldout.build_comparisons(by_variant, PLAN_PAIRS, no_comparator, indices=indices)
+
+    other = {**PHASE9_COMPARISONS, "h2_comparator": {"variant": "V1"}}
+    with pytest.raises(ValueError, match="T-H2"):  # the Phase 9 H2 row compares V3 with V2, not V1
+        heldout.build_comparisons(by_variant, PLAN_PAIRS, other, indices=indices)
+
+    without_v3 = {k: v for k, v in by_variant.items() if k != "V3"}
+    with pytest.raises(ValueError, match="V3"):
+        heldout.build_comparisons(without_v3, PLAN_PAIRS, PHASE9_COMPARISONS, indices=indices)
+
+
+def _cv_row() -> dict:
+    return {
+        "variant": "V4",
+        "roc_auc": {"mean": 0.824, "sd": 0.081, "ci95_corrected": [0.759, 0.889], "n_units": 15, "reason": None},
+        "pooled_oof_roc_auc": {
+            "rep_0": {"value": 0.81, "ci95": [0.72, 0.89]},
+            "rep_1": {"value": 0.80, "ci95": [0.71, 0.88]},
+        },
+    }
+
+
+def _test_metrics(auc: float) -> dict:
+    return {
+        "n_patients": 30,
+        "n_slides": 30,
+        "roc_auc": {"value": auc, "ci95": [auc - 0.1, min(1.0, auc + 0.04)], "ci_method": "bootstrap", "reason": None},
+    }
+
+
+def test_cv_vs_test_labels_and_shortcut_trigger():
+    result = heldout.cv_vs_test(_cv_row(), _test_metrics(0.80), n_institutions=5, test_access_count=1)
+
+    assert result["variant"] == "V4"
+    assert result["cv"]["label"] == MODEL_SELECTION_LABEL
+    assert result["cv"]["roc_auc"] == {
+        "mean": 0.824, "sd": 0.081, "ci95_corrected": [0.759, 0.889], "n_units": 15, "reason": None,
+    }
+    assert result["cv"]["pooled_oof_roc_auc"]["rep_0"] == {"value": 0.81, "ci95": [0.72, 0.89]}
+    assert result["test"]["label"] == wording.held_out_label(30, 5, 1)
+    assert result["test"]["roc_auc"]["value"] == 0.80 and result["test"]["roc_auc"]["ci95"] == pytest.approx([0.70, 0.84])
+    assert result["delta_cv_minus_test"]["value"] == pytest.approx(0.024, abs=1e-12)
+    assert result["delta_cv_minus_test"]["label"].startswith("descriptive")
+    assert result["shortcut_review_required"] is False
+
+    # the trigger is strict: exactly 0.95 does not fire, 0.951 does (DATASET 7.3)
+    assert heldout.cv_vs_test(_cv_row(), _test_metrics(0.95), n_institutions=5, test_access_count=1)[
+        "shortcut_review_required"
+    ] is False
+    assert heldout.cv_vs_test(_cv_row(), _test_metrics(0.951), n_institutions=5, test_access_count=1)[
+        "shortcut_review_required"
+    ] is True
+    # a member that is not the deployed one never raises the review flag
+    assert heldout.cv_vs_test(
+        _cv_row(), _test_metrics(0.99), n_institutions=5, test_access_count=1, deployed=False
+    )["shortcut_review_required"] is False
+    # a repeated access is counted in the label, never worded as a single access
+    again = heldout.cv_vs_test(_cv_row(), _test_metrics(0.80), n_institutions=5, test_access_count=2)
+    assert "2 time(s)" in again["test"]["label"]
+    json.dumps(result, allow_nan=False)
+
+
+def test_cv_vs_test_undefined_test_auc_gives_null_delta_with_reason():
+    metrics = {"n_patients": 30, "n_slides": 30, "roc_auc": {"value": None, "ci95": None, "ci_method": "b", "reason": "no positive samples"}}
+    result = heldout.cv_vs_test(_cv_row(), metrics, n_institutions=5, test_access_count=1)
+    assert result["delta_cv_minus_test"]["value"] is None and result["delta_cv_minus_test"]["reason"]
+    assert result["shortcut_review_required"] is False
