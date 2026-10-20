@@ -1,0 +1,171 @@
+# Paper reference values (Phase 16, D-31). Public numbers transcribed from the local PDF
+# docs/s44163-026-01492-w.pdf (Melon et al., Discover Artificial Intelligence 6:833, 2026), read with
+# `pdftotext -f 15 -l 19 -layout`. They are the paper's 2-D CT, 4-class results under its own 5-fold CV protocol,
+# in which "test" and validation are conflated (PAPER.md P3). EVERY entry is `comparable: false`: none of these
+# numbers is evidence for or against our WSI (TCGA-NSCLC LUAD vs LUSC, 2-class) results, and a report must show them
+# only next to our values with that label. Phase 18 consumes this file as its paper-values snapshot.
+schema: paper-reference-values/1.0
+source: docs/s44163-026-01492-w.pdf
+verified_with: "pdftotext -f 15 -l 19 -layout"
+verified_at: "2026-10-21"
+table4:
+  # Table 4 (p. 17): leakage-safe 5-fold CV, AGDPF-Net (proposed) against each baseline. The proposed column is
+  # 98.74 +- 0.19 in every row. delta and ci95 are percentage points; welch_p and holm_p are as printed.
+  - model: Swin Transformer
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 98.32
+    cv_accuracy_sd: 0.24
+    delta: 0.42
+    ci95: [0.10, 0.74]
+    welch_p: 0.01638
+    holm_p: 0.01638
+    cohens_d: 1.94
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 97.36
+    cv_accuracy_sd: 0.27
+    delta: 1.38
+    ci95: [1.03, 1.73]
+    welch_p: 2.836e-05
+    holm_p: 5.671e-05
+    cohens_d: 5.91
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 94.20
+    cv_accuracy_sd: 0.32
+    delta: 4.54
+    ci95: [4.14, 4.94]
+    welch_p: 5.888e-08
+    holm_p: 2.355e-07
+    cohens_d: 17.25
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 94.01
+    cv_accuracy_sd: 0.34
+    delta: 4.73
+    ci95: [4.31, 5.15]
+    welch_p: 9.544e-08
+    holm_p: 2.863e-07
+    cohens_d: 17.17
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+table5:
+  # Table 5 (p. 19): ablation of the AGDPF-Net components, accuracy and F1 in percent.
+  - model: Single CNN
+    components: "ConvNeXtV2"
+    accuracy: 96.85
+    f1: 96.40
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: Single transformer
+    components: "Swin"
+    accuracy: 97.42
+    f1: 96.98
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: Dual-path (no fusion learning)
+    components: "ConvNeXtV2 + Swin, concatenation only"
+    accuracy: 97.88
+    f1: 97.45
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: Dual-path + Attention (Proposed)
+    components: "ConvNeXtV2 + Swin, fusion, channel attention"
+    accuracy: 98.67
+    f1: 98.21
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+per_class_auc:
+  # Class-wise ROC-AUC of AGDPF-Net (Fig. 5, values in the text on p. 17).
+  - model: AGDPF-Net
+    class: Normal
+    auc: 1.0000
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Adenocarcinoma
+    auc: 0.9999
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Large cell carcinoma
+    auc: 0.9993
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Squamous cell carcinoma
+    auc: 0.9989
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+per_class_auprc:
+  # Class-wise AUPRC of AGDPF-Net (Fig. 6, values in the text on p. 18).
+  - model: AGDPF-Net
+    class: Normal
+    auprc: 1.0000
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Adenocarcinoma
+    auprc: 0.9959
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Large cell carcinoma
+    auprc: 0.9993
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Squamous cell carcinoma
+    auprc: 0.9953
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
