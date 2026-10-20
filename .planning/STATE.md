@@ -1,21 +1,21 @@
 ---
-gsd_state_version: "1.0"
+gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: "Merged Phase 10 (complete) with Phases 11-13 (in progress: 11 at 28/32, 12 at 9/12, 13 at 8/9)"
-last_updated: "2026-10-20T00:00:00Z"
+stopped_at: "Phase 10 reopened (XAI-03 deferred); merged with Phases 11-13 (in progress: 11 at 28/32, 12 at 9/12, 13 at 8/9)"
+last_updated: "2026-10-20T13:47:21.997Z"
 last_activity: 2026-10-20
-last_activity_desc: Merged planning/phase13-clinicgraphrag (Phases 11-13) into planning/v1-clinicgraphrag (Phase 10 complete)
-state_head: 3438ef2
+last_activity_desc: Merged planning/phase13-clinicgraphrag (Phases 11-13) into planning/v1-clinicgraphrag; Phase 10 reopened with XAI-03 deferred
+state_head: 1969053d9e23a1b93a1ee90675a4870887c0e610
 progress:
   total_phases: 15
-  completed_phases: 7
+  completed_phases: 6
   total_plans: 242
   completed_plans: 205
-  percent: 47
+  percent: 40
 ---
 
 # Project State
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-10-20)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phases 11–13 in progress (knowledge base, retrieval, generation); Phase 10 complete
+**Current focus:** Phases 11–13 in progress (knowledge base, retrieval, generation); Phase 10 reopened (XAI-03 deferred)
 
 ## Current Position
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 205/242 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
+Progress: [██████████████████░░] 205/242 plans (85%) — 6/15 v1.0 phases complete (04–09); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -621,6 +621,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: 13-07: router-terminal ids hash the reduced eight-field set with settings and index inputs ignored, proving no-index/no-LLM availability by construction
 - [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
 - [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
+- [Phase 10]: Phase 10 reopened by user decision (2026-10-20) with XAI-03 still Deferred; the override closure (000dc2e) is undone and 10-VERIFICATION.md is back to gaps_found 8/9 — User continues with Phase 16 while Phase 10 stays In Progress on the deferred tile-latency gap (/gsd-debug, WR-01 fix, re-measure)
 
 ### Pending Todos
 
@@ -638,7 +639,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ### Blockers/Concerns
 
-- [Phase 10 follow-up] XAI-03 DEFERRED. Phase 10 was closed by user override on 2026-10-20. 10-VERIFICATION.md reads `status: passed` as a recorded override; the verifier's verdict was `gaps_found` 8/9.
+- [Phase 10 follow-up] XAI-03 DEFERRED. Phase 10 was closed by override and then reopened by the user on 2026-10-20; it stays In Progress with XAI-03 deferred. 10-VERIFICATION.md reads `gaps_found` 8/9.
   - The criterion-2 tile gate is NOT MET: 10-37 measured cmu1 1.216 and dense 1.497 against a limit of 1.10. The frame half is MET.
   - Next: finish the `/gsd-debug` session in `.planning/debug/`, then fix 10-REVIEW WR-01 so the overview traffic is cold again, then re-measure. XAI-03 becomes Complete only if gate (a) is met on cmu1 and dense.
   - Also open: 10-REVIEW WR-02 and WR-03, IN-01..06, and the five human checks in 10-VERIFICATION.md.
@@ -686,7 +687,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 10 complete (planning/v1-clinicgraphrag); Phase 13 at 13-08 complete and Phase 11 at 11-28/11-29 (planning/phase13-clinicgraphrag); both merged 2026-10-20
+**Stopped at:** Phase 10 reopened with XAI-03 deferred (planning/v1-clinicgraphrag); Phase 13 at 13-08 complete and Phase 11 at 11-28/11-29 (planning/phase13-clinicgraphrag); both merged 2026-10-20
 
 Last session: 2026-10-20
 

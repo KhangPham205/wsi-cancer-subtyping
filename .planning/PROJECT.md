@@ -100,8 +100,8 @@ The tool supports screening and education; it does not diagnose.
   - Split-safe attention sanity checks; the CLI refuses unproven or mixed-provenance runs.
   - Real-slide UAT on V0 was user-approved, and the exit checklist was green.
   - ADR-43 (XAI-01 I,S,R · XAI-02 I,S,R · XAI-04 I,S,R · XAI-05 I,S · XAI-06 I,S) — Phase 10.
-  - XAI-03 is deferred: Phase 10 was closed by user override with the success-criterion-2 tile gate
-    not met (see Active).
+  - XAI-03 is deferred and Phase 10 stays open (reopened 2026-10-20 after a brief override closure):
+    the success-criterion-2 tile gate is not met (see Active).
 
 ### Active
 
@@ -136,7 +136,7 @@ The tool supports screening and education; it does not diagnose.
   - Explain or accept the V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02), which is recorded
     as a flag, not a gate.
   (emerged in Phase 9)
-- [ ] XAI-03 (deferred when Phase 10 was closed by user override on 2026-10-20). Tile p95 under heatmap
+- [ ] XAI-03 (deferred by user decision on 2026-10-20; Phase 10 stays open on it). Tile p95 under heatmap
   traffic must be ≤ 1.10× idle. 10-37 measured 1.216 on cmu1 and 1.497 on dense; the frame half is MET.
   Steps:
   - Finish the `/gsd-debug` session in `.planning/debug/`.
@@ -258,7 +258,7 @@ The tool supports screening and education; it does not diagnose.
 | ADR-40: Inference pipeline 1.1.0. Adds a composite bag key, exact class contributions and stored logits; it is the single pipeline-version bump of v1.0 | Serves multi-encoder checkpoints with per-class attention contributions; stale 1.0.0 results stay readable, and Phase 14 refuses them through the R-47 fixture | ✓ Accepted — Phase 9; real V4 prediction verified (residual 1.46e-7, user-confirmed) |
 | ADR-41: `dual_path_abmil` adapts AGDPF-Net to WSI MIL. V1–V5 are one class (V6 refused). It is built on an ABMIL instance-encoder hook, keeps `instance_encoder.0.*` keys unchanged, and validates both branches in the torch-free checkpoint 1.1 contract | One implementation of the paper's fusion on frozen ImageNet encoders, with no new training loop | ✓ Accepted — Phase 9; synthetic behaviour tests (branch-2 signal, LayerNorm control, chunk equivalence) |
 | ADR-42: Table-5 ablation protocol. V0–V5 run on identical frozen folds and are compared with a corrected repeated-CV t-test plus Holm and a labelled paper-style column. The refit set of registered checkpoints is frozen for Phase 16 by (model_id, weights_sha256). Deployment follows pre-registration | Pairing- and fold-dependence-aware comparison under small n. The deployed model is chosen before the results | ✓ Accepted — Phase 9; H1–H3 no detectable difference; V4 deployed by pre-registration |
-| ADR-43: A server-rendered 1 px/cell heatmap PNG is drawn into the overlay canvas, with keyed DOM overlays and an `update-viewport` redraw. The 10-39 amendment moves overview and patch reads to a bounded reader-handle pool off the tile lock, makes `max_size` an upper bound snapped to 256/512/1024/2048, and puts the post-snap values into the ETag params | The heatmap must not cost frame time or tile latency, and must not depend on a client-side colour pipeline | ⚠ Accepted with a gap — Phase 10. Frame half MET; tile half NOT MET (1.216/1.497 vs 1.10); XAI-03 deferred by user override |
+| ADR-43: A server-rendered 1 px/cell heatmap PNG is drawn into the overlay canvas, with keyed DOM overlays and an `update-viewport` redraw. The 10-39 amendment moves overview and patch reads to a bounded reader-handle pool off the tile lock, makes `max_size` an upper bound snapped to 256/512/1024/2048, and puts the post-snap values into the ETag params | The heatmap must not cost frame time or tile latency, and must not depend on a client-side colour pipeline | ⚠ Accepted with a gap — Phase 10. Frame half MET; tile half NOT MET (1.216/1.497 vs 1.10); XAI-03 deferred; Phase 10 open |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -276,4 +276,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-20 after Phase 10 (Explainability & screening output UI; XAI-03 deferred)*
+*Last updated: 2026-10-20 after reopening Phase 10 (XAI-03 deferred)*
