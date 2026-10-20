@@ -267,6 +267,8 @@ export const en = {
   "modelcard.ci95": "95% CI",
   "modelcard.held_out.not_evaluated": "not yet evaluated",
   "modelcard.held_out.evaluated": "evaluated",
+  // Phase 16 held-out block (UI-SPEC "New catalogue keys"; EN is the source of truth, VI is an UNVERIFIED draft)
+  "modelcard.held_out.ci_to": "to",
   "modelcard.row.version": "Version",
   "modelcard.row.architecture": "Architecture",
   "modelcard.row.encoders": "Encoders",

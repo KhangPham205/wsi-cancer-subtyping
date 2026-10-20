@@ -269,6 +269,8 @@ export const vi = {
   "modelcard.ci95": "KTC 95%",
   "modelcard.held_out.not_evaluated": "chưa đánh giá",
   "modelcard.held_out.evaluated": "đã đánh giá",
+  // Phase 16 held-out block (UI-SPEC "New catalogue keys"; EN is the source of truth, VI is an UNVERIFIED draft)
+  "modelcard.held_out.ci_to": "đến",
   "modelcard.row.version": "Phiên bản",
   "modelcard.row.architecture": "Kiến trúc",
   "modelcard.row.encoders": "Bộ mã hóa đặc trưng",
