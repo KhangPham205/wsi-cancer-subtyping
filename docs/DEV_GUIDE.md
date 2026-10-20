@@ -392,16 +392,24 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
   named reason when a prerequisite is missing. It verifies alignment and plumbing, not model quality (the slide may be in the
   refit training set). No script or app check predicts on a test-institution slide before Phase 16 (the dev-slide rule above).
 - `experiments/benchmarks/heatmap_overhead.py --manifest data/processed/<slide_id>/<extraction_id>` measures whether heatmap
-  traffic slows Deep Zoom tile serving: tile p95 under heatmap traffic must be at most 1.10 times the same-run idle p95, and the
-  idle p95 is compared with the Phase 3 value of 11.4 ms (comparable within 20 %, otherwise the run is repeated up to
-  `--max-runs` and the report may only say that the ratio was met and the absolute comparison is not comparable). Run it alone on a quiet
-  machine. The output keeps role labels and aggregates only and is refused if the privacy scan finds an identifier.
+  traffic slows Deep Zoom tile serving. Method (D-54 (a) as amended by the user on 2026-10-20, `10-CONTEXT.md`): the app runs
+  under uvicorn in its own process, the tile sampler (`http.client`) is a second process and the heatmap traffic a third, paced to at
+  most `--pace-hz` (15) requests per second with cold overviews every cycle (10-REVIEW WR-01); each role runs at least `--trials`
+  (20) interleaved paired idle/traffic trials, and the gate passes only if the **upper 95 % bootstrap bound** of the pooled
+  traffic-over-idle p95 ratio is at most 1.10 (the limit itself is unchanged). The idle p95 is compared with the Phase 3 value of
+  11.4 ms (comparable within 20 %, otherwise the run is repeated up to `--max-runs` and the report may only say that the ratio was
+  met and the absolute comparison is not comparable). Run it alone on a quiet machine (it takes about one minute); the JSON records
+  the method, the load average of every trial and the interval. The output keeps role labels and aggregates only and is refused if
+  the privacy scan finds an identifier. The old in-process TestClient instrument (back-to-back traffic, one run, point estimate) is
+  gone: a `/health` loop through one TestClient inflated the tile p95 as much as the heatmap did, so it measured the harness.
 - Overview and patch reads go through the explainability reader handle (`SlideManager.lease_reader`), not the tile lock (gap
-  closure 10-33; ADR-43 amendment). The recorded outcome is in `experiments/benchmarks/heatmap_overhead.json` (the 10-37
-  re-measurement, unchanged instrument): tile half of criterion 2 **NOT MET**, cmu1 ratio 1.216 (idle p95 11.19 ms, traffic p95
-  13.61 ms, comparable to the 11.4 ms baseline) and dense ratio 1.497 (idle p95 3.1 ms, traffic p95 4.64 ms) against the limit
-  1.10, down from 16.43 and 1.63 in 10-30. The frame half (`heatmap_frame_time.json`, p95 under 16 ms) is **MET** at DPR 1 and
-  DPR 2. The residual tile-latency tail is open (a `/gsd-debug` session is next); nothing here is a performance claim about the model.
+  closure 10-33; ADR-43 amendment). The recorded outcome is in `experiments/benchmarks/heatmap_overhead.json` (the first run
+  of the amended instrument, 20 trials per role): **cmu1 met**, ratio 1.020, 95 % interval [1.000, 1.034] (idle p95 11.65 ms,
+  traffic p95 11.88 ms, comparable to the 11.4 ms baseline); **dense not met**, ratio 1.050, interval [0.991, 1.111] (idle p95
+  2.54 ms, traffic p95 2.66 ms), so the tile half of criterion 2 is **NOT MET** and XAI-03 stays Pending. The frame half
+  (`heatmap_frame_time.json`, p95 under 16 ms) is **MET** at DPR 1 and DPR 2. A 20-trial dense verdict is noisy (with no
+  traffic at all it failed the interval rule in 2 of 4 runs); the debug session record
+  (`.planning/debug/resolved/tile-p95-heatmap-traffic.md`) holds the controls. Nothing here is a performance claim about the model.
 - `src/backend/tests/test_analysis_api.py::test_api_process_does_not_import_torch` is the torch-free guard for every route; a new
   route extends it instead of adding a second guard.
 

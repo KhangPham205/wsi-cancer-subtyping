@@ -2039,6 +2039,22 @@ image routes ever start serving data that can change under one `inference_id`, o
   records the mechanism, not a pass; the gate verdicts live in `experiments/benchmarks/heatmap_overhead.json` and the Phase 10
   verification record.
 
+**Amendment (debug session `tile-p95-heatmap-traffic`, 2026-10-20): the gate is measured out of process; the verdict is an interval.**
+
+- **Why.** The residual (cmu1 1.22, dense 1.50) was not a defect of the explainability routes. Sampler and traffic shared one
+  TestClient (one portal event loop, one GIL, a few logical CPUs) at about 150 back-to-back requests per second, and a `/health`
+  loop through the same client inflated the tile p95 as much as the heatmap did; entry-lock waits were at most 4 us and the GIL
+  switch interval changed nothing. The same heatmap traffic from a separate process against uvicorn gave 1.051 on cmu1.
+- **What changed (user-authored, CONTEXT D-54 (a)).** Only the instrument and the verdict rule: separate uvicorn server, sampler and
+  traffic processes; traffic paced to at most 15 requests per second with cold overviews every cycle (WR-01); at least 20 interleaved
+  paired trials; the gate is met when the upper 95 % bootstrap bound of the pooled p95 ratio is at most 1.10. The 1.10 limit, the
+  success-criterion sentence and the dense role's ratio form are unchanged (an absolute millisecond budget for dense was declined).
+- **Outcome.** `heatmap_overhead.json` (schema 1.1): cmu1 met (1.020, interval [1.000, 1.034]); dense not met (1.050, [0.991, 1.111]).
+  The tile half of the criterion therefore stays NOT MET and XAI-03 Pending. Controls in the debug record (informational, not the gate): with no traffic at all the
+  20-trial dense interval rule failed in 2 of 4 runs (the 2 ms tile makes a 100-sample p95 noisy) and the 60-trial rule passed in 6 of 6;
+  at 60 trials a `/health` stream at the same pace passed in 3 of 3 (ratios 1.00-1.06) while the heatmap traffic gave 1.12-1.21 in 3 of 3,
+  and traffic made only of cold overview reads gave 1.27 at 40 trials. The dense disposition is open and goes to a gap-closure plan.
+
 ---
 
 ## ADR-44: Safety texts v0 behind a backend-owned route and an in-house typed i18n; the scope text comes from the safety texts, not from the model card; Vietnamese stays UNVERIFIED until reviewed
