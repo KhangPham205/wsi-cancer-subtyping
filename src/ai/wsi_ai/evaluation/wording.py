@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
 from collections.abc import Sequence
 from typing import Any, TypeGuard
 
@@ -214,3 +215,70 @@ def held_out_access_line(test_access_count: int, rerun_count: int) -> str:
     test_access_count = _positive_int(test_access_count, "test_access_count", minimum=1)
     rerun_count = _positive_int(rerun_count, "rerun_count", minimum=0)
     return f"test accessed {test_access_count} time(s); recomputed {rerun_count} time(s)"
+
+
+def descriptive_comparison_wording(
+    a: str,
+    b: str,
+    metric: str,
+    delta: float | None,
+    ci95: Sequence[float] | None,
+    n: int,
+) -> dict[str, str]:
+    """Word a held-out test-set comparison "a minus b" (16 D-20): descriptive only, never ranked.
+
+    A thin wrapper over :func:`comparison_wording` with ``family="descriptive"`` that adds the test-set context
+    (``n`` = number of test units). The code is ``descriptive`` (never better, worse or no_detectable_difference) or
+    ``undefined`` when ``delta`` or ``ci95`` is unusable, in which case the text names why and holds no number. A
+    comparison involving V0 carries :data:`R24_CONFOUND_NOTE` verbatim. Every text passes :func:`check_heldout_text`.
+    """
+    n = _positive_int(n, "n", minimum=1)
+    base = comparison_wording(
+        a=a, b=b, metric=metric, delta=delta, ci95=ci95, p_adj=None, alpha=0.05, family="descriptive"
+    )
+    # The descriptive family never reports undefined (it simply omits what is missing), so the reason is built from the
+    # same checker with a placeholder valid p: the Holm p is not part of a descriptive comparison.
+    reasons = _missing_reasons(delta, ci95, 0.5)
+    if reasons:
+        return {
+            "code": CODE_UNDEFINED,
+            "text": check_heldout_text(f"Undefined for {a} versus {b} on {metric}: " + "; ".join(reasons) + "."),
+        }
+    assert base["code"] == CODE_DESCRIPTIVE
+    text = (
+        f"Descriptive test-set difference {a} − {b}: Δ = {_format_delta(delta)}, 95 % CI {_format_ci(ci95)} "  # type: ignore[arg-type]
+        f"(not a confirmatory test; n = {n})"
+    )
+    if "V0" in (a, b):
+        text = f"{text} {R24_CONFOUND_NOTE}"
+    return {"code": CODE_DESCRIPTIVE, "text": check_heldout_text(text)}
+
+
+# A clause is delimited by sentence punctuation or a line break; "validated" is allowed only in a clause that already
+# contains "not" before it ("not clinically validated", "not validated explanations").
+_CLAUSE_START = r"(?:^|[.;:!?\n])"
+_NO_NOT_BEFORE = r"(?:(?!\bnot\b)[^.;:!?\n])*"
+
+#: The D-30 phrase patterns for held-out text (REPORT body, published copy, card held-out block, held-out UI strings):
+#: every Phase 9 phrase, then state-of-the-art, clinically proven, diagnostic accuracy, "validated" unless negated,
+#: "severity" unless inside "not severity", and the once-phrase (never generated: the label counts accesses).
+HELD_OUT_BANNED_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern, re.IGNORECASE | re.MULTILINE)
+    for pattern in (
+        *(re.escape(phrase) for phrase in BANNED_PHRASES),
+        r"state-of-the-art",
+        r"clinically proven",
+        r"diagnostic accuracy",
+        _CLAUSE_START + _NO_NOT_BEFORE + r"validated",
+        r"(?<!not )severity",
+        r"evaluated\s+once",
+    )
+)
+
+
+def check_heldout_text(text: str) -> str:
+    """Return ``text`` unchanged, or raise ``ValueError`` naming the first D-30 pattern it matches."""
+    for pattern in HELD_OUT_BANNED_PATTERNS:
+        if pattern.search(text):
+            raise ValueError(f"held-out text matches the banned pattern {pattern.pattern!r}: {text!r}")
+    return text
