@@ -5,7 +5,7 @@ licence_verified_at: "2026-09-28"
 ai_tdm_clause: "No AI or TDM prohibition found in the CDC agency-materials policy (checked 2026-09-28)."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 0
 intents:
   - subtype-explanation
 second_approval_required: true
@@ -51,7 +51,8 @@ US source. The included type descriptions are jurisdiction-neutral.
 ## Checks
 
 - Images and figures excluded.
-- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
+- `dosage_scan_count` filled by the 11-29 dry-run normalisation (section:dosage + block:dosage_pattern + block:drug_list).
 - Manual acquisition needs a supervisor second approval (recorded in
   `reviews/approvals/` on explicit instruction, 11-28).
-- HTML selectors stay unset until the dry run confirms them.
+- HTML selectors (profile defaults) verified on the pinned file by the 11-29 dry run; no per-source override needed.
+- `sources check --all` 2026-10-20: unchanged (manual: re-acquire by hand); no retraction or correction notice.

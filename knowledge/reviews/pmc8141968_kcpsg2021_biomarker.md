@@ -5,7 +5,7 @@ licence_verified_at: "2026-09-28"
 ai_tdm_clause: "CC BY-NC 4.0 permits text and data mining with attribution for non-commercial purposes; no AI/TDM reservation found (checked 2026-09-28)."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 3
 intents:
   - testing-ihc-molecular
 second_approval_required: false
@@ -47,4 +47,5 @@ general. The jurisdiction tag records the origin for generation-time framing.
 ## Checks
 
 - Figures excluded; the JATS back matter (references) is dropped.
-- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
+- `dosage_scan_count` filled by the 11-29 dry-run normalisation (section:dosage + block:dosage_pattern + block:drug_list).
+- `sources check --all` 2026-10-20: unchanged (same_sha); no retraction or correction notice.

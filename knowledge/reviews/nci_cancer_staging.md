@@ -5,7 +5,7 @@ licence_verified_at: "2026-09-28"
 ai_tdm_clause: "No AI or TDM prohibition found in the NCI reuse policy (checked 2026-09-28)."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 0
 intents:
   - confirmation-next-steps
   - terminology
@@ -31,7 +31,7 @@ URL: https://www.cancer.gov/policies/copyright-reuse
 
 Included: what staging is and how it is determined (general, never the
 patient's own stage). Excluded: treatment mentions (treatment_regimen).
-Section headings are UNVERIFIED until the 11-02 dry run.
+Section headings are verified by the 11-29 dry run (0 unknown headings, 0 unmatched includes).
 
 ## Jurisdiction notes
 
@@ -41,5 +41,6 @@ jurisdiction-specific exclusion.
 ## Checks
 
 - Images and figures excluded.
-- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
-- HTML selectors stay unset until the dry run confirms them.
+- `dosage_scan_count` filled by the 11-29 dry-run normalisation (section:dosage + block:dosage_pattern + block:drug_list).
+- HTML selectors (profile defaults) verified on the pinned file by the 11-29 dry run; no per-source override needed.
+- `sources check --all` 2026-10-20: changed upstream (sha_changed; likely template churn — `sources diff` + re-review decision pending student); no retraction or correction notice.

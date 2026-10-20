@@ -5,7 +5,7 @@ licence_verified_at: "2026-09-28"
 ai_tdm_clause: "No AI or TDM prohibition found in the NCI reuse policy (checked 2026-09-28). The glossary API is keyless and documented at the NCI glossary-api repository."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 0
 intents:
   - specialists-mdt
   - terminology
@@ -46,5 +46,6 @@ US source. Term definitions are jurisdiction-neutral.
 ## Checks
 
 - No images or tables in API term payloads.
-- `dosage_scan_count` is null (definitions carry no dosage; the dry run confirms).
+- `dosage_scan_count` filled by the 11-29 dry run: the count is zero (definitions carry no dosage).
 - Fetch uses retries with back-off; the API timed out intermittently on 2026-09-28.
+- `sources check --all` 2026-10-20: unchanged (same_sha); no retraction or correction notice.

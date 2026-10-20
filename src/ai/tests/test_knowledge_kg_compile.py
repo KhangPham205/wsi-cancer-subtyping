@@ -198,7 +198,7 @@ def test_compile_maps_chunk_ids_full_and_partial() -> None:
                 "token_count_est": 0,
                 "token_count_embedder": None,
                 "chunker_version": "sectioned",
-                "normalizer_version": "norm-1.0.0",
+                "normalizer_version": "norm-1.1.0",
                 "flags": {
                     "synthetic": False,
                     "contains_dosage": False,
@@ -621,7 +621,7 @@ def _mini_chunks(doc, prefix_end: int):
                 "token_count_est": 0,
                 "token_count_embedder": None,
                 "chunker_version": "sectioned",
-                "normalizer_version": "norm-1.0.0",
+                "normalizer_version": "norm-1.1.0",
                 "flags": {
                     "synthetic": False,
                     "contains_dosage": False,

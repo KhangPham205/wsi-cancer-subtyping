@@ -783,6 +783,8 @@ def _section_texts(doc: Any) -> dict[str, str]:
     """Kept block texts grouped by joined section path (the ratio basis)."""
     from wsi_ai.knowledge.normalizers.sections import PATH_JOINER
 
+    if doc is None:  # dry-run side with nothing kept: no kept text anywhere
+        return {}
     groups: dict[str, list[str]] = {}
     for block in doc.blocks:
         key = PATH_JOINER.join(block.section_path)
@@ -888,7 +890,8 @@ def _diff_docs(
         "unknown_headings": unknown,
         "licence_changed": set(left_licence_urls) != set(right_licence_urls),
         "dosage_scan_delta": dosage(right_counts) - dosage(left_counts),
-        "block_delta": len(right.doc.blocks) - len(left.doc.blocks),
+        "block_delta": (len(right.doc.blocks) if right.doc is not None else 0)
+        - (len(left.doc.blocks) if left.doc is not None else 0),
         "section_change_ratio": ratios,
     }
 

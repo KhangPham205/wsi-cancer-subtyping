@@ -2,7 +2,10 @@
 
 ``parse_html(raw, entry)`` walks the selected main element in document order,
 tracking ``h2``/``h3``/``h4`` into a path stack (``h1`` is the page title, never
-a path level; text before the first ``h2`` uses ``PREAMBLE_SECTION``).  It emits
+a path level; text before the first ``h2`` uses ``PREAMBLE_SECTION``).  An
+empty heading that carries only an anchor ``id`` takes its title from the
+following ``<p>`` (NCI cgdp template; :func:`_promoted_title`), which is then
+consumed.  It emits
 heading/paragraph/list_item/table blocks through
 :func:`~wsi_ai.text.normalize.clean_text`, removes the D-22 citation markers
 and unwraps anchors (link text kept, hrefs dropped).
@@ -87,6 +90,30 @@ _REFERENCE_HEADINGS = frozenset(
 _ENLARGE_RE = re.compile(r"^enlarge\b", re.IGNORECASE)
 
 
+def _promoted_title(heading: object) -> tuple[str, object | None]:
+    """Title promotion for anchor-only section headings (NCI cgdp template).
+
+    Some NCI pages render each section as an empty ``h2`` carrying only the
+    section anchor ``id`` (the "On This Page" nav links point at these ids)
+    followed by a ``<p>`` holding the visible title text.  When *heading* has
+    an empty text and a non-empty ``id`` and its next tag sibling is a ``<p>``
+    with non-empty text, return ``(title, p_element)`` so the caller can use
+    the paragraph as the heading and consume it; otherwise ``("", None)``.
+    The ``id`` requirement keeps decorative empty headings from eating a real
+    content paragraph.
+    """
+    get = getattr(heading, "get", None)
+    if get is None or not str(get("id", "") or "").strip():
+        return "", None
+    sibling = heading.find_next_sibling()  # type: ignore[union-attr]
+    if sibling is None or getattr(sibling, "name", None) != "p":
+        return "", None
+    title = clean_text(_remove_markers(sibling.get_text(" ")))
+    if not title:
+        return "", None
+    return title, sibling
+
+
 def _remove_markers(text: str) -> str:
     """Strip the D-22 citation and level-of-evidence markers from *text*."""
     return _LEVEL_OF_EVIDENCE_RE.sub("", _CITATION_RE.sub("", text))
@@ -114,7 +141,7 @@ def render_table_rows(header: list[str], rows: list[list[str]]) -> list[str]:
 
 def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
     """Parse HTML into heading/paragraph/list_item rows for *entry*'s profile."""
-    from bs4 import BeautifulSoup
+    from bs4 import BeautifulSoup, Comment
 
     try:
         text = raw.decode("utf-8")
@@ -283,6 +310,7 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
 
     def walk(parent: object) -> None:
         pending: list[str] = []
+        consumed: set[int] = set()
 
         def flush() -> None:
             if pending:
@@ -290,6 +318,12 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
                 pending.clear()
 
         for node in parent.children:  # type: ignore[union-attr]
+            if id(node) in consumed:
+                continue
+            if isinstance(node, Comment):
+                # Template markers (e.g. NCI's "BEGIN Page Content") are not
+                # content: Comment subclasses str, so this must precede it.
+                continue
             if isinstance(node, str):
                 if node.strip():
                     pending.append(node.strip())
@@ -298,6 +332,10 @@ def parse_html(raw: bytes, entry: SourceEntry) -> ParseResult:
             if name in _HEADING_LEVEL:
                 flush()
                 title = clean_text(_remove_markers(node.get_text(" ")))
+                if not title:
+                    title, paragraph = _promoted_title(node)
+                    if paragraph is not None:
+                        consumed.add(id(paragraph))
                 if not title:
                     continue
                 level = _HEADING_LEVEL[name]

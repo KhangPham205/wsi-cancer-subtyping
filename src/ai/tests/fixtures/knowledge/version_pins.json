@@ -20,15 +20,15 @@
         "src/ai/wsi_ai/knowledge/normalizers/__init__.py": "4af30e60efa697cbfbdae80eb2df0c4bf480127f982afe997d9bb0b89f3ba8d3",
         "src/ai/wsi_ai/knowledge/normalizers/docx.py": "051e99c7634b7b4d8b75d7b9c81a71d2903e94fd833eeeda54a3ab3b90dbd53a",
         "src/ai/wsi_ai/knowledge/normalizers/glossary_json.py": "07ad77841f8b7b8a6bd03f315985c5d51815515e0cadaad11ce8ff51c799dba9",
-        "src/ai/wsi_ai/knowledge/normalizers/html.py": "c4d96f7904f81efa182045e79948d2df47de16ad6e84d4ddcd1e71cfca6bdfad",
+        "src/ai/wsi_ai/knowledge/normalizers/html.py": "c07d46bf1ffa416ac44f24f2c1922bbfc9496b1d46b057d759211619088659e6",
         "src/ai/wsi_ai/knowledge/normalizers/jats.py": "50327b6a08f424aff7f1c1446f0e5b9f8105efaa491f55c840bd748d3b055667",
         "src/ai/wsi_ai/knowledge/normalizers/markdown.py": "1148e49941b503f75003d8d00155a5a452e92d0b75745aa834c95c7b388ce844",
-        "src/ai/wsi_ai/knowledge/normalizers/model.py": "e2d626f58329b3f6f929c974594c0dfb48cda85d826840c97275719fce51ad18",
+        "src/ai/wsi_ai/knowledge/normalizers/model.py": "8215ca05df303c053e14a82d11fc51a7253e41bae53a60f62407fc8c043fc21a",
         "src/ai/wsi_ai/knowledge/normalizers/pdf.py": "b01b5d7e82b0a63427e335ae062ddd40b8aabec5ef98f12efb969d9e63cc4a36",
-        "src/ai/wsi_ai/knowledge/normalizers/run.py": "29879e2bd0be1e28b9b4ee72da4193a34d0dea2b508c3cd7895f3bd286bb5fd2",
+        "src/ai/wsi_ai/knowledge/normalizers/run.py": "d84747a68a6e5d34fadd0b50317e76b9d8d984cae3ef7d25099d50ef3e69f974",
         "src/ai/wsi_ai/knowledge/normalizers/sections.py": "285a35bd5f3554596fe8df4e7801daec4c0a31d057cd2e8e7d049f5f3a66052c"
       },
-      "value": "norm-1.0.0"
+      "value": "norm-1.1.0"
     },
     "PAYLOAD_SCHEMA": {
       "source_sha256": "4794450fb963682d63b02003169515b813a4a27d943c65fe7948cea7c6dc9f81",

@@ -81,7 +81,7 @@ def _payload_dict(source_id: str, section_path: list[str], text: str, ordinal: i
         "token_count_est": 10,
         "token_count_embedder": None,
         "chunker_version": "1.0.0",
-        "normalizer_version": "norm-1.0.0",
+        "normalizer_version": "norm-1.1.0",
         "flags": {
             "synthetic": True,
             "contains_dosage": False,

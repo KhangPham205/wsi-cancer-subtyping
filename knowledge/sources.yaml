@@ -33,17 +33,20 @@ sources:
       translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
     default_applicable_labels: [LUAD, LUSC]
     sections:
+      - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)"], topic: overview}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Pathogenesis"], topic: overview}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Risk Factors"], topic: overview}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Clinical Presentation"], topic: overview}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Diagnosis"], topic: care_pathway}
+      - {path: ["Cellular and Molecular Classification of NSCLC"], topic: histopathology}
+      - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types"], topic: histopathology}
       - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Squamous cell carcinoma"], topic: histopathology, applicable_labels: [LUSC]}
       - {path: ["Cellular and Molecular Classification of NSCLC", "Tumor Types", "Adenocarcinoma"], topic: histopathology, applicable_labels: [LUAD]}
       - {path: ["Cellular and Molecular Classification of NSCLC", "Molecular Features"], topic: molecular_testing}
+      - {path: ["Stage Information for NSCLC"], topic: staging_workup}
       - {path: ["Stage Information for NSCLC", "General Staging Evaluation"], topic: staging_workup}
     excluded_sections:
       - {path: ["Stage Information for NSCLC", "AJCC Stage Groupings and TNM Definitions"], reason: third_party_copyright}
-      - {path: ["Stage Information for NSCLC", "The Revised International System for Staging Lung Cancer"], reason: off_topic}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Prognostic Factors"], reason: prognosis}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Screening"], reason: off_topic}
       - {path: ["General Information About Non-Small Cell Lung Cancer (NSCLC)", "Incidence and Mortality"], reason: off_topic}
@@ -89,15 +92,16 @@ sources:
     default_applicable_labels: [LUAD, LUSC]
     sections:
       - {match: "General Information", topic: overview}
-      - {match: "Symptoms", topic: symptoms}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "Signs and symptoms of non-small cell lung cancer include coughing and shortness of breath."], topic: symptoms}
       - {match: "Tests", topic: care_pathway}
-      - {match: "Biopsy", topic: care_pathway}
-      - {match: "Second opinion", topic: referral_mdt}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "If lung cancer is suspected, you will have a biopsy."], topic: care_pathway}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "Some people decide to get a second opinion."], topic: referral_mdt}
     excluded_sections:
-      - {match: "Prognosis", reason: prognosis}
+      - {path: ["General Information About Non-Small Cell Lung Cancer", "Certain factors affect the prognosis (chance of recovery) and treatment options."], reason: prognosis}
       - {match: "Stages", reason: off_topic}
       - {match: "Treatment", reason: treatment_regimen}
       - {match: "About This PDQ Summary", reason: boilerplate}
+      - {match: "To Learn More About Non-Small Cell Lung Cancer", reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_pdq_nsclc_treatment_patient.md"}
@@ -129,11 +133,16 @@ sources:
       translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Pathology report", topic: care_pathway}
-      - {match: "Second opinion", topic: referral_mdt}
-      - {match: "Molecular", topic: molecular_testing}
-    excluded_sections:
-      - {match: "Treatment", reason: treatment_regimen}
+      - {path: ["What is a pathology report?"], topic: care_pathway}
+      - {path: ["How is tissue obtained for examination by a pathologist?"], topic: care_pathway}
+      - {path: ["How does a pathologist examine tissue?"], topic: care_pathway}
+      - {path: ["What is the gross description on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["What is the microscopic description on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["What is the diagnosis on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["Are molecular characteristics of a tumor included on a surgical pathology report?"], topic: molecular_testing}
+      - {path: ["What other information might be included on a surgical pathology report?"], topic: care_pathway}
+      - {path: ["How will I find out what's in my surgical pathology report?"], topic: care_pathway}
+      - {path: ["Can individuals get a second opinion on their surgical pathology results?"], topic: referral_mdt}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_fs_pathology_reports.md"}
@@ -165,11 +174,16 @@ sources:
       translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Biomarker", topic: molecular_testing}
+      - {path: ["What is biomarker testing for cancer treatment?"], topic: molecular_testing}
+      - {path: ["How are biomarker tests used to select cancer treatment?"], topic: molecular_testing}
+      - {path: ["Is biomarker testing part of precision medicine?"], topic: molecular_testing}
+      - {path: ["Should I get biomarker testing to select cancer treatment?"], topic: molecular_testing}
+      - {path: ["How is biomarker testing done?"], topic: molecular_testing}
+      - {path: ["Are there different types of biomarker tests?"], topic: molecular_testing}
+      - {path: ["What do the results of a biomarker test mean?"], topic: molecular_testing}
+      - {path: ["Will biomarker testing for cancer treatment help me?"], topic: molecular_testing}
     excluded_sections:
-      - {match: "Cost", reason: jurisdiction}
-      - {match: "Treatment", reason: treatment_regimen}
-      - {match: "Prognosis", reason: prognosis}
+      - {path: ["How much does biomarker testing for cancer treatment cost?"], reason: jurisdiction}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_biomarker_testing.md"}
@@ -201,9 +215,11 @@ sources:
       translation_notice: "The National Cancer Institute (NCI) does not endorse this translation and no endorsement by NCI should be inferred."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Staging", topic: staging_workup}
-    excluded_sections:
-      - {match: "Treatment", reason: treatment_regimen}
+      - {path: ["_preamble"], topic: staging_workup}
+      - {path: ["How Stage Is Determined"], topic: staging_workup}
+      - {path: ["How Stage Is Determined", "Systems That Describe Stage"], topic: staging_workup}
+      - {path: ["How Stage Is Determined", "Systems That Describe Stage", "The TNM Staging System"], topic: staging_workup}
+      - {path: ["How Stage Is Determined", "Systems That Describe Stage", "Other Ways to Describe Stage"], topic: staging_workup}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_cancer_staging.md"}
@@ -302,7 +318,14 @@ sources:
       no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Lung Cancer", topic: overview}
+      - {path: ["Key points"], topic: overview}
+      - {path: ["What is lung cancer?"], topic: overview}
+      - {path: ["Types"], topic: overview}
+      - {path: ["Types", "Non-small cell lung cancer"], topic: histopathology}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["Types", "Small cell lung cancer"], reason: off_label}
+      - {path: ["Types", "More information"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: cdc_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_basics.md"}
@@ -333,7 +356,10 @@ sources:
       no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Symptoms", topic: symptoms}
+      - {path: ["Key points"], topic: symptoms}
+      - {path: ["Symptoms"], topic: symptoms}
+    excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
     unknown_heading_policy: fail
     html: {profile: cdc_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_symptoms.md"}
@@ -364,10 +390,12 @@ sources:
       no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Treatment", topic: treatment_general}
-      - {match: "Molecular testing", topic: molecular_testing}
+      - {path: ["Key points"], topic: treatment_general}
+      - {path: ["Treatment options"], topic: treatment_general}
     excluded_sections:
-      - {match: "Complementary", reason: off_topic}
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["Clinical trials"], reason: off_topic}
+      - {path: ["Complementary and alternative medicine"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: cdc_gov}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_treatment.md"}
@@ -440,12 +468,23 @@ sources:
       adapted_attribution: "Translated/adapted from Inamura K. (2017), CC BY 4.0; changes were made."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Adenocarcinoma", topic: histopathology, applicable_labels: [LUAD]}
-      - {match: "Squamous cell carcinoma", topic: histopathology, applicable_labels: [LUSC]}
-      - {match: "Molecular", topic: molecular_testing}
+      - {path: ["Introduction"], topic: overview}
+      - {path: ["The 2015 Who Classification"], topic: histopathology}
+      - {path: ["The 2015 Who Classification", "Definition of Adenocarcinoma and SqCC"], topic: histopathology}
+      - {path: ["The 2015 Who Classification", "Adenocarcinoma"], topic: histopathology, applicable_labels: [LUAD]}
+      - {path: ["The 2015 Who Classification", "Squamous Cell Carcinoma"], topic: histopathology, applicable_labels: [LUSC]}
+      - {path: ["Comprehensive Molecular Profiling"], topic: molecular_testing}
+      - {path: ["Histology and Genetic Profiles"], topic: molecular_testing}
+      - {path: ["Histology and Genetic Profiles", "Driver Genetic Alterations and Histology of Lung Adenocarcinoma"], topic: molecular_testing, applicable_labels: [LUAD]}
+      - {path: ["Histology and Genetic Profiles", "MicroRNAs and Histological Subtypes of Lung Adenocarcinoma"], topic: molecular_testing, applicable_labels: [LUAD]}
+      - {path: ["Molecular Alterations and Their Therapeutic Relevance"], topic: molecular_testing}
+      - {path: ["Conclusion and Future Directions"], topic: overview}
     excluded_sections:
-      - {match: "Neuroendocrine", reason: off_label}
-      - {match: "Small cell", reason: off_label}
+      - {path: ["The 2015 Who Classification", "Neuroendocrine Tumors"], reason: off_label}
+      - {path: ["Comprehensive Molecular Profiling", "Small Cell Lung Carcinoma"], reason: off_label}
+      - {path: ["Histology and Genetic Profiles", "MicroRNAs and SCLC"], reason: off_label}
+      - {path: ["Author Contributions"], reason: boilerplate}
+      - {path: ["Conflict of Interest Statement"], reason: boilerplate}
     unknown_heading_policy: fail
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc5581350_inamura2017_who.md"}
     refetch: {cadence_days: 180, on_change: re-review}
@@ -476,9 +515,16 @@ sources:
       adapted_attribution: "Translated/adapted from Chang S, et al. (2021), CC BY-NC 4.0; changes were made."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Gene", topic: molecular_testing}
-      - {match: "Sample", topic: molecular_testing}
-      - {match: "Report", topic: care_pathway}
+      - {path: ["_preamble"], topic: overview}
+      - {match: "WHICH GENES SHOULD BE TESTED", topic: molecular_testing}
+      - {match: "WHICH TESTING METHOD SHOULD BE USED?", topic: molecular_testing}
+      - {match: "WHICH SAMPLES CAN BE USED FOR MOLECULAR TESTING?", topic: molecular_testing}
+      - {match: "WHAT SAMPLES ARE ADEQUATE FOR MOLECULAR TESTING?", topic: molecular_testing}
+      - {match: "WHICH PATIENTS SHOULD BE TESTED?", topic: molecular_testing}
+      - {match: "HOW SHOULD THE RESULTS BE REPORTED?", topic: care_pathway}
+      - {match: "HOW SHOULD QUALITY CONTROL BE PERFORMED?", topic: molecular_testing}
+      - {match: "CONCLUSION", topic: overview}
+      - {match: "FUTURE PERSPECTIVES", topic: overview}
     excluded_sections:
       - {match: "MFDS", reason: jurisdiction}
     unknown_heading_policy: fail
@@ -511,12 +557,29 @@ sources:
       adapted_attribution: "Translated/adapted from Hofman P, et al. (2024), CC BY 4.0; changes were made."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Biomarker", topic: molecular_testing}
-      - {match: "Pre-analytical", topic: molecular_testing}
-      - {match: "Pathologist", topic: referral_mdt}
+      - {path: ["Introduction"], topic: overview}
+      - {path: ["Molecular biomarkers for lung cancers"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "Molecular biomarkers evaluated in daily routine"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "Emerging biomarkers"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "Exploratory biomarkers"], topic: molecular_testing}
+      - {path: ["Molecular biomarkers for lung cancers", "International recommendations published in 2023 concerning molecular testing with tissue and liquid biopsies for lung cancer diagnosis"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Set up of the pre-analytical phase"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "The tests of choice"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Optimizing the management of sample handling for comprehensive reporting"], topic: molecular_testing}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Involvement of the pathologist in the area of liquid biopsies"], topic: molecular_testing}
+      - {path: ["Challenges faced by the thoracic pathologist and suggestions for optimization"], topic: referral_mdt}
+      - {path: ["Short- and mid-term perspectives"], topic: overview}
+      - {path: ["Short- and mid-term perspectives", "The use of comprehensive genomic profiling and RNA sequencing technologies"], topic: molecular_testing}
+      - {path: ["Short- and mid-term perspectives", "Artificial intelligence and molecular pathology"], topic: overview}
+      - {path: ["Short- and mid-term perspectives", "Integrative pathology and omics (genome, epigenome, pharmaco-genome, transcriptome, proteome, and exposome)"], topic: molecular_testing}
+      - {path: ["Short- and mid-term perspectives", "The detection of minimal residual disease (MRD)"], topic: molecular_testing}
+      - {path: ["Short- and mid-term perspectives", "The emergence of novel predictive biomarkers in immuno-oncology"], topic: molecular_testing}
+      - {path: ["Conclusion"], topic: overview}
     excluded_sections:
-      - {match: "Therap", reason: treatment_regimen}
-      - {match: "Treatment", reason: treatment_regimen}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Understanding the biomarkers of response to targeted therapies and immunotherapies"], reason: treatment_regimen}
+      - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Novel issues in the treatment of early stage non-small cell lung cancers"], reason: treatment_regimen}
+      - {path: ["Short- and mid-term perspectives", "Anticipate primary and secondary resistances to targeted therapies and immunotherapies, as well as their toxicities"], reason: treatment_regimen}
     unknown_heading_policy: fail
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc10948551_hofman2024_molpath.md"}
     refetch: {cadence_days: 180, on_change: re-review}
@@ -547,9 +610,27 @@ sources:
       adapted_attribution: "Translated/adapted from Guirado M, et al. (2022), CC BY 4.0; changes were made."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Multidisciplinary", topic: referral_mdt}
-      - {match: "Quality", topic: referral_mdt}
-      - {match: "Meeting", topic: referral_mdt}
+      - {path: ["Introduction"], topic: overview}
+      - {path: ["Current situation of LC-MDTs"], topic: overview}
+      - {path: ["Current situation of LC-MDTs", "Implications for patients"], topic: overview}
+      - {path: ["Staff of LC-MDTs"], topic: referral_mdt}
+      - {path: ["Staff of LC-MDTs", "Role of core members"], topic: referral_mdt}
+      - {path: ["Staff of LC-MDTs", "Role of extended members"], topic: referral_mdt}
+      - {path: ["Team skills and leadership"], topic: referral_mdt}
+      - {path: ["Modalities of LC-MDTs"], topic: referral_mdt}
+      - {path: ["Resources"], topic: referral_mdt}
+      - {path: ["Resources", "Physical space"], topic: referral_mdt}
+      - {path: ["Resources", "Technology and equipment"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "Before the meeting"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "During the meeting"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "After the meeting"], topic: referral_mdt}
+      - {path: ["Organization of LC-MDT meetings", "Registration of LC-MDT activity and legal implications"], topic: referral_mdt}
+      - {path: ["Presentation of cases"], topic: referral_mdt}
+      - {path: ["Presentation of cases", "Patient profiles"], topic: referral_mdt}
+      - {path: ["Presentation of cases", "Presentation and recording"], topic: referral_mdt}
+      - {path: ["Excellence requirements and quality indicators"], topic: referral_mdt}
+      - {path: ["Conclusions"], topic: referral_mdt}
     unknown_heading_policy: fail
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc8525055_guirado2022_mdt.md"}
     refetch: {cadence_days: 180, on_change: re-review}
@@ -580,12 +661,21 @@ sources:
       adapted_attribution: "Translated/adapted from Lalic N, et al. (2023), CC BY 4.0; changes were made."
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Bronchoscopy", topic: care_pathway}
-      - {match: "Biopsy", topic: care_pathway}
+      - {match: "1. Introduction", topic: overview}
+      - {match: "Optimizing Tissue Sampling", topic: care_pathway}
+      - {match: "Cryobiopsy", topic: care_pathway}
+      - {match: "Radial Probe", topic: care_pathway}
+      - {match: "RP-EBUS-GS", topic: care_pathway}
+      - {match: "Transbronchial Needle Aspiration", topic: care_pathway}
+      - {match: "PD-L1 Testing", topic: pdl1}
       - {match: "Mediastinoscopy", topic: care_pathway}
-      - {match: "Molecular testing", topic: molecular_testing}
+      - {match: "Transthoracic Needle", topic: care_pathway}
+      - {match: "Thoracocentesis", topic: care_pathway}
+      - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC"], topic: care_pathway}
+      - {match: "8. Conclusions", topic: overview}
     excluded_sections:
-      - {match: "Rebiopsy", reason: treatment_regimen}
+      - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC", "7.1. Histological Changes in LC"], reason: treatment_regimen}
+      - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC", "7.2. Acquired Resistance and Rebiopsy in the Era of Molecular Testing"], reason: treatment_regimen}
     unknown_heading_policy: fail
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc10608158_lalic2023_sampling.md"}
     refetch: {cadence_days: 180, on_change: re-review}
@@ -622,8 +712,19 @@ sources:
       - {match: "Differential Diagnosis", topic: care_pathway}
       - {match: "Patient Education", topic: patient_support}
       - {match: "Healthcare Team Outcomes", topic: referral_mdt}
+      - {match: "Consultations", topic: referral_mdt}
     excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["StatPearls [Internet]."], reason: boilerplate}
+      - {match: "Epidemiology", reason: off_topic}
       - {match: "Treatment", reason: treatment_regimen}
+      - {match: "Surgical Oncology", reason: treatment_regimen}
+      - {match: "Radiation Oncology", reason: treatment_regimen}
+      - {match: "Medical Oncology", reason: treatment_regimen}
+      - {match: "Postoperative and Rehabilitation Care", reason: treatment_regimen}
+      - {match: "Toxicity and Adverse Effect Management", reason: treatment_regimen}
+      - {match: "Pearls and Other Issues", reason: treatment_regimen}
+      - {match: "Pertinent Studies and Ongoing Trials", reason: off_topic}
       - {match: "Staging", reason: third_party_copyright}
       - {match: "Prognosis", reason: prognosis}
       - {match: "Complications", reason: off_topic}
@@ -667,8 +768,15 @@ sources:
       - {match: "Differential Diagnosis", topic: care_pathway}
       - {match: "Patient Education", topic: patient_support}
       - {match: "Healthcare Team Outcomes", topic: referral_mdt}
+      - {match: "Consultations", topic: referral_mdt}
     excluded_sections:
+      - {path: ["_preamble"], reason: boilerplate}
+      - {path: ["StatPearls [Internet]."], reason: boilerplate}
+      - {match: "Epidemiology", reason: off_topic}
       - {match: "Treatment", reason: treatment_regimen}
+      - {match: "Surgical Oncology", reason: treatment_regimen}
+      - {match: "Radiation Oncology", reason: treatment_regimen}
+      - {match: "Postoperative and Rehabilitation Care", reason: treatment_regimen}
       - {match: "Staging", reason: third_party_copyright}
       - {match: "Prognosis", reason: prognosis}
       - {match: "Complications", reason: off_topic}
@@ -708,7 +816,16 @@ sources:
       as_at_required: true
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Symptoms", topic: symptoms}
+      - {path: ["Main symptoms of lung cancer"], topic: symptoms}
+      - {path: ["When and where to get medical help"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Non-urgent advice: See a GP if:"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Urgent advice: Ask for an urgent GP appointment or get help from NHS 111 if:"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Immediate action required: Call 999 or go to A&E if:"], topic: symptoms}
+      - {path: ["When and where to get medical help", "Important"], topic: symptoms}
+      - {path: ["What happens at your GP appointment"], topic: care_pathway}
+      - {path: ["What happens at your GP appointment", "Referral to a specialist"], topic: referral_mdt}
+    excluded_sections:
+      - {path: ["What happens at your GP appointment", "Find out more"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: nhs_uk}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/nhs_lung_cancer_symptoms.md"}
@@ -740,8 +857,14 @@ sources:
       as_at_required: true
     default_applicable_labels: [LUAD, LUSC]
     sections:
-      - {match: "Tests", topic: care_pathway}
-      - {match: "Biopsy", topic: care_pathway}
+      - {path: ["Main tests for lung cancer"], topic: care_pathway}
+      - {path: ["Getting your results"], topic: care_pathway}
+      - {path: ["Getting your results", "If you're told you have lung cancer"], topic: care_pathway}
+      - {path: ["Getting your results", "If you're told you have lung cancer", "Get support"], topic: patient_support}
+      - {path: ["Next steps"], topic: care_pathway}
+    excluded_sections:
+      - {path: ["Main tests for lung cancer", "Find out more"], reason: off_topic}
+      - {path: ["Next steps", "Find out more"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: nhs_uk}
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/nhs_lung_cancer_tests_next_steps.md"}
@@ -805,6 +928,7 @@ sources:
     default_applicable_labels: [LUAD, LUSC]
     repo_file: "firstparty/ai_output_explainer.en.md"
     sections:
+      - {path: ["What the AI screening output means"], topic: ai_output}
       - {match: "model-predicted subtype", topic: ai_output}
       - {match: "confidence", topic: ai_output}
       - {match: "heatmap", topic: ai_output}
@@ -836,6 +960,7 @@ sources:
     default_applicable_labels: [LUAD, LUSC]
     repo_file: "firstparty/ai_output_explainer.vi.md"
     sections:
+      - {path: ["Kết quả sàng lọc AI có nghĩa là gì"], topic: ai_output}
       - {match: "Phân nhóm", topic: ai_output}
       - {match: "tin cậy", topic: ai_output}
       - {match: "nhiệt", topic: ai_output}

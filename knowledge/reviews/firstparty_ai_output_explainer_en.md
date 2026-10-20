@@ -5,7 +5,7 @@ licence_verified_at: "2026-09-28"
 ai_tdm_clause: "Project-authored MIT text; no third-party AI/TDM clause applies."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 0
 intents:
   - ai-output-meaning
 second_approval_required: false
@@ -40,4 +40,5 @@ INTL (project text). No jurisdiction-specific content.
 ## Checks
 
 - No images, tables or dosage content by construction.
-- `dosage_scan_count` is null (the dry run confirms zero).
+- `dosage_scan_count` filled by the 11-29 dry run: the count is zero.
+- `sources check --all` 2026-10-20: unchanged (repo: re-acquire by hand); no retraction or correction notice.

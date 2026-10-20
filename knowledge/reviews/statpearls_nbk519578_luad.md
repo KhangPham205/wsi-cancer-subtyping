@@ -5,7 +5,7 @@ licence_verified_at: "2026-10-19"
 ai_tdm_clause: "No explicit AI/TDM reservation seen; CC BY-NC-ND 4.0 forbids sharing adapted material, so LLM paraphrase of this source is a policy gray zone (R3). Licence notice seen on the acquired page 2026-10-19."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 13
 intents:
   - subtype-explanation
   - confirmation-next-steps
@@ -65,7 +65,8 @@ US source. No jurisdiction-specific exclusion beyond treatment and prognosis.
 ## Checks
 
 - Images and figures excluded.
-- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
+- `dosage_scan_count` filled by the 11-29 dry-run normalisation (section:dosage + block:dosage_pattern + block:drug_list).
 - Manual acquisition plus the ND licence need a supervisor second approval
   (recorded in `reviews/approvals/` on explicit instruction, 11-28).
-- HTML selectors stay unset until the dry run confirms them.
+- HTML selectors (profile defaults) verified on the pinned file by the 11-29 dry run; no per-source override needed.
+- `sources check --all` 2026-10-20: unchanged (manual: re-acquire by hand); no retraction or correction notice.

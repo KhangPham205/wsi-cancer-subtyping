@@ -171,7 +171,7 @@ def _payload_kwargs(**overrides) -> dict:
         "token_count_est": 11,
         "token_count_embedder": None,
         "chunker_version": "1.0.0",
-        "normalizer_version": "norm-1.0.0",
+        "normalizer_version": "norm-1.1.0",
         "flags": ChunkFlags(
             synthetic=False,
             contains_dosage=False,

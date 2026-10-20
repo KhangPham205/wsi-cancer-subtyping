@@ -5,7 +5,7 @@ licence_verified_at: "2026-09-28"
 ai_tdm_clause: "No AI or TDM reservation found in the NHS terms; OGL v3.0 permits reuse with attribution (checked 2026-09-28)."
 images_excluded: true
 third_party_tables: []
-dosage_scan_count: null
+dosage_scan_count: 0
 intents:
   - urgent-symptoms
 second_approval_required: true
@@ -52,5 +52,6 @@ GB source. The 999/111 numbers are handled by the grounding-only policy above
 ## Checks
 
 - Images and figures excluded.
-- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
-- HTML selectors stay unset until the dry run confirms them.
+- `dosage_scan_count` filled by the 11-29 dry-run normalisation (section:dosage + block:dosage_pattern + block:drug_list).
+- HTML selectors (profile defaults) verified on the pinned file by the 11-29 dry run; no per-source override needed.
+- `sources check --all` 2026-10-20: changed upstream (sha_changed; likely template churn — `sources diff` + re-review decision pending student); no retraction or correction notice.

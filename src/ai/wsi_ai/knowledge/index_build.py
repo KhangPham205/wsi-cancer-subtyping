@@ -363,6 +363,7 @@ def _prepare(req: BuildRequest, *, dry_run: bool) -> _Prepared:
         docs[source_id] = result.doc
         exclusions[source_id] = dict(result.exclusions)
         excluded.extend(result.excluded_texts)
+        assert result.doc is not None  # both branches above run wet semantics
         try:
             spans = chunk_document(result.doc, config=config)
             chunks.extend(

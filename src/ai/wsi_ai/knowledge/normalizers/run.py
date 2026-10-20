@@ -144,9 +144,13 @@ class NormalizeResult:
     only — it is never serialised, and it is empty for a reused doc.
     *unmatched_includes* holds ``sections/<index>`` details collected in
     dry-run mode instead of raising ``rule_unmatched``.
+    *doc* is ``None`` only in dry-run mode when no non-heading row was kept
+    (every block unknown, excluded or screened): the report (counts, heading
+    tree, unmatched includes) still answers the curator, while the wet path
+    keeps raising ``empty_document``.
     """
 
-    doc: NormalizedDoc
+    doc: NormalizedDoc | None
     exclusions: dict[str, Any] = field(default_factory=dict)
     reused: bool = False
     warnings: tuple[str, ...] = ()
@@ -281,6 +285,7 @@ def normalize_source(
     )
     if dry_run:
         return result
+    assert result.doc is not None  # wet path raises empty_document, never None
     write_normalized_doc(norm_root, result.doc, result.exclusions)
     return result
 
@@ -421,18 +426,27 @@ def _normalize_bytes(
         unmatched = ()
 
     profile = entry.html.profile if entry.html is not None else None
-    doc = assemble_doc(
-        source_id=source_id,
-        source_version=source_version,
-        source_sha256=source_sha256,
-        format=str(entry.format),
-        profile=profile,
-        rules_fingerprint=fingerprint,
-        language=str(entry.language),
-        title=str(entry.title),
-        kept=kept,
-        stats=dict(parsed.stats),
-    )
+    try:
+        doc = assemble_doc(
+            source_id=source_id,
+            source_version=source_version,
+            source_sha256=source_sha256,
+            format=str(entry.format),
+            profile=profile,
+            rules_fingerprint=fingerprint,
+            language=str(entry.language),
+            title=str(entry.title),
+            kept=kept,
+            stats=dict(parsed.stats),
+        )
+    except NormalizationError as exc:
+        # Dry-run exists to show the curator what the rules do: when nothing
+        # was kept (every block unknown, excluded or screened) there is no doc
+        # to assemble, but the counts/heading tree below still answer.  The
+        # wet path keeps raising so an empty corpus can never be written.
+        if not dry_run or exc.reason != "empty_document":
+            raise
+        doc = None
     ordered = sorted(items, key=lambda item: item["_pos"])
     exclusions: dict[str, Any] = {
         "schema_version": EXCLUSIONS_SCHEMA,

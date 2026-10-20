@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from wsi_ai.knowledge.registry import SourceEntry
 
 #: This normaliser generation (D-21); part of the reuse key and the rules fingerprint.
-NORMALIZER_VERSION = "norm-1.0.0"
+NORMALIZER_VERSION = "norm-1.1.0"
 #: Schema tag stored on every document (D-21).
 NORMALIZED_DOC_SCHEMA = "normalized-doc/1.0"
 
@@ -136,7 +136,7 @@ class NormalizedDoc(_Model):
     source_version: str
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     doc_id: str = Field(pattern=r"^doc_[0-9a-f]{16}$")
-    normalizer_version: Literal["norm-1.0.0"] = NORMALIZER_VERSION
+    normalizer_version: Literal["norm-1.1.0"] = NORMALIZER_VERSION
     textnorm_version: str = TEXTNORM_VERSION
     format: str
     profile: str | None = None

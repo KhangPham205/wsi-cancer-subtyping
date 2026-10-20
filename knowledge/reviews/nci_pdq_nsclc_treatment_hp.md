@@ -6,7 +6,7 @@ ai_tdm_clause: "No AI or TDM prohibition found in the NCI reuse policy (checked 
 images_excluded: true
 third_party_tables:
   - "AJCC TNM tables 1-4 (reprinted with permission, excluded)"
-dosage_scan_count: null
+dosage_scan_count: 869
 intents:
   - subtype-explanation
   - confirmation-next-steps
@@ -61,5 +61,6 @@ no jurisdiction-specific exclusion beyond the treatment sections.
 
 - Images and figures excluded (PDQ images are permission-only).
 - Third-party tables excluded (AJCC tables 1-4).
-- `dosage_scan_count` is null until the 11-02 dry-run normalisation fills it in.
-- HTML selectors stay unset until the dry run confirms them.
+- `dosage_scan_count` filled by the 11-29 dry-run normalisation (section:dosage + block:dosage_pattern + block:drug_list).
+- HTML selectors (profile defaults) verified on the pinned file by the 11-29 dry run; no per-source override needed.
+- `sources check --all` 2026-10-20: changed upstream (sha_changed; likely template churn — `sources diff` + re-review decision pending student); no retraction or correction notice.

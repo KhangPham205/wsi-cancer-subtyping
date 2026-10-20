@@ -4,7 +4,7 @@
   "source_version": "2026-01-01",
   "source_sha256": "aa7b58a8e2953568f65de58a2efc92a4fa2a4036e0259725b037fed593f60df6",
   "doc_id": "doc_0123456789abcdef",
-  "normalizer_version": "norm-1.0.0",
+  "normalizer_version": "norm-1.1.0",
   "textnorm_version": "textnorm-1.0.0",
   "format": "markdown",
   "profile": null,

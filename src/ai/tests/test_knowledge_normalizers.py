@@ -156,8 +156,8 @@ def test_write_and_load_verifies_sha(tmp_path: Path) -> None:
 def test_doc_id_and_versions() -> None:
     doc = _normalize(_tracer_raw(), _entry([["Overview"]]))
     assert doc.doc_id == compute_doc_id("firstparty_tracer", SOURCE_SHA)
-    assert doc.normalizer_version == "norm-1.0.0"
-    assert NORMALIZER_VERSION == "norm-1.0.0"
+    assert doc.normalizer_version == "norm-1.1.0"
+    assert NORMALIZER_VERSION == "norm-1.1.0"
     assert doc.textnorm_version == TEXTNORM_VERSION
 
 
@@ -419,6 +419,43 @@ def test_html_table_rows_header_value() -> None:
     assert tables[0].text.startswith("Feature: Band 01; Finding: finding 01")
     assert "Feature: Band 13; Finding: finding 13" in tables[1].text
     assert "Table 1" not in "\n\n".join(block.text for block in parsed.blocks)
+
+
+def test_html_anchor_only_heading_promotes_following_paragraph() -> None:
+    """An empty id-carrying h2 takes its title from the next <p> (NCI template)."""
+    raw = (
+        b"<html><body><main>"
+        b'<section><h2 id="synthetic-first-topic"></h2><p>Synthetic First Topic</p>'
+        b"<p>Body about the synthetic first topic.</p></section>"
+        b"<section><h2></h2><p>Paragraph after an id-less empty heading.</p></section>"
+        b"</main></body></html>"
+    )
+    parsed = html_mod.parse_html(raw, _html_entry())
+    headings = [block.text for block in parsed.blocks if block.block_type == "heading"]
+    assert headings == ["Synthetic First Topic"]
+    by_text = {block.text: block for block in parsed.blocks}
+    assert by_text["Body about the synthetic first topic."].section_path == (
+        "Synthetic First Topic",
+    )
+    # The promoted title paragraph is consumed, never emitted as a paragraph.
+    assert by_text["Synthetic First Topic"].block_type == "heading"
+    # Without an anchor id there is no promotion: the paragraph stays content.
+    stray = by_text["Paragraph after an id-less empty heading."]
+    assert stray.block_type == "paragraph"
+
+
+def test_html_comments_never_become_blocks() -> None:
+    """Template comments (NCI's BEGIN marker) are skipped, never preamble text."""
+    raw = (
+        b"<html><body><main>"
+        b"<!-- *** BEGIN Page Content *** -->"
+        b"<h2>Signs</h2><p>Body text.</p>"
+        b"</main></body></html>"
+    )
+    parsed = html_mod.parse_html(raw, _html_entry())
+    text = "\n\n".join(block.text for block in parsed.blocks)
+    assert "BEGIN" not in text
+    assert "Body text." in text
 
 
 def test_html_main_selector_override_and_drop_selectors() -> None:

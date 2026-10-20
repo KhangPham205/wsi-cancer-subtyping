@@ -458,6 +458,89 @@ def test_dry_run_reports_unknown_headings_without_failing(tmp_path) -> None:
     assert _one_json(wet)["error"]["reason"] == "unknown_heading"
 
 
+def _knowledge_without_matching_sections(prepared, dest: Path) -> Path:
+    """A copy of the fixture tree whose HTML entry rules match no block at all."""
+    import shutil
+
+    import yaml
+
+    target = dest / "knowledge-nomatch"
+    shutil.copytree(prepared.knowledge_dir, target)
+    data = yaml.safe_load((target / "sources.yaml").read_text(encoding="utf-8"))
+    for entry in data["sources"]:
+        if entry["source_id"] == HTML_ID:
+            entry["sections"] = [
+                {"path": ["No Such Synthetic Heading"], "topic": "overview"}
+            ]
+    (target / "sources.yaml").write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    return target
+
+
+def test_dry_run_empty_kept_returns_report_without_failing(tmp_path) -> None:
+    """A dry run with zero kept rows still exits 0 with the unknown-headings report."""
+    prepared = _prepare(tmp_path)
+    knowledge_dir = str(_knowledge_without_matching_sections(prepared, tmp_path))
+    _, raw_root, _ = _dirs(prepared)
+    normalized_dir = str(tmp_path / "normalized-nomatch")
+    base = [
+        "--source-id",
+        HTML_ID,
+        "--knowledge-dir",
+        knowledge_dir,
+        "--raw-dir",
+        raw_root,
+        "--normalized-dir",
+        normalized_dir,
+    ]
+    dry = _run_cli(tmp_path, *base, "--dry-run", env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"})
+    assert dry.returncode == 0, dry.stderr[-2000:] + dry.stdout[-2000:]
+    payload = _one_json(dry)
+    assert payload["ok"] is True, payload
+    (row,) = [r for r in payload["sources"] if r["source_id"] == HTML_ID]
+    assert row["unknown_headings"] != []
+    assert row["unmatched_includes"] == ["sections/0 matched no block"]
+    assert not Path(normalized_dir).exists()
+    wet = _run_cli(tmp_path, *base, env_extra={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"})
+    assert wet.returncode == 3, wet.stderr[-2000:]
+    assert _one_json(wet)["error"]["reason"] == "unknown_heading"
+
+
+def test_dry_run_all_screened_returns_report_wet_empty_document(tmp_path) -> None:
+    """Ruled-but-fully-screened content: dry run reports with doc None, wet exits 3."""
+    from wsi_ai.knowledge.errors import NormalizationError
+    from wsi_ai.knowledge.normalizers.run import _normalize_bytes, rules_fingerprint
+    from wsi_ai.knowledge.registry import Licence, SectionRule, SourceEntry
+
+    entry = SourceEntry(
+        source_id="synthetic_screened",
+        status="proposed",
+        format="markdown",
+        acquisition="repo",
+        licence=Licence(id="MIT"),
+        default_applicable_labels=("LUAD", "LUSC"),
+        sections=(SectionRule(path=("Overview",), topic="overview"),),
+    )
+    raw = b"# Overview\n\nTake 500 mg of syntheticide daily.\n"
+    kwargs = dict(
+        source_id=entry.source_id,
+        source_version="v1",
+        source_sha256="ab" * 32,
+        fingerprint=rules_fingerprint(entry),
+    )
+    dry = _normalize_bytes(entry, raw, dry_run=True, **kwargs)
+    assert dry.doc is None
+    assert dry.exclusions["counts"].get("block:dosage_pattern", 0) >= 1
+    assert [n["decision"] for n in dry.heading_tree] == ["include"]
+    try:
+        _normalize_bytes(entry, raw, dry_run=False, **kwargs)
+    except NormalizationError as exc:
+        assert exc.reason == "empty_document"
+    else:  # pragma: no cover - the wet path must refuse an empty document
+        raise AssertionError("wet _normalize_bytes did not raise empty_document")
+
+
 def test_excluded_texts_in_memory_only(tmp_path) -> None:
     """excluded_texts maps positions to dropped texts in memory, never on disk."""
     prepared = _prepare(tmp_path)
