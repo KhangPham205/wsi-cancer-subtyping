@@ -6,6 +6,7 @@ import { findForbidden } from "../../test/safetyTerms";
 import { ModelCard } from "./ModelCard";
 import type { ModelCardProps } from "./ModelCard";
 import { ApiError } from "../../services/api";
+import type { HeldOutMetricEntry, HeldOutTestView, ModelCardView } from "../../services/api";
 import { evaluatedCardView, ncEncoderCardView, safetyTextsFor, v0CardView } from "./fixtures";
 
 beforeEach(() => {
@@ -366,5 +367,92 @@ describe("ModelCard states", () => {
     }
     expect(screen.queryByTestId("modelcard-card-statement")).toBeNull();
     expect(screen.queryByTestId("modelcard-held-out-badge")).toBeNull();
+  });
+});
+
+// ---- Phase 16 held-out block (16-18; illustrative numbers only, no identifier of any kind) -------------------------------------
+
+const WEIGHTS_PREFIX = "0123456789ab";
+/** The D-01 `held_out_label` output for 30 patients, 5 institutions and one access (pinned byte for byte). */
+const D01_LABEL = "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))";
+const BOOTSTRAP = "patient-cluster stratified bootstrap, B=10000, percentile";
+
+function entry(value: number, lo: number, hi: number, ci_method = BOOTSTRAP): HeldOutMetricEntry {
+  return { value, ci95: [lo, hi], ci_method };
+}
+
+/** An evaluated block as the 16-14 backend serves it (flattened entries). */
+function heldOutView(overrides: Partial<HeldOutTestView> = {}): HeldOutTestView {
+  return {
+    status: "evaluated",
+    text: "Held-out test (site-disjoint; 30 patients, 5 institutions): ROC-AUC 0.857 (95 % CI 0.712–0.951)",
+    test_access_count: 1,
+    label: D01_LABEL,
+    rerun_count: 0,
+    n_patients: 30,
+    n_slides: 36,
+    n_institutions: 5,
+    member_weights_sha256_prefix: WEIGHTS_PREFIX,
+    roc_auc: entry(0.857, 0.712, 0.951),
+    balanced_accuracy: entry(0.8, 0.633, 0.933),
+    accuracy: entry(0.8, 0.633, 0.933),
+    accuracy_wilson: { value: 0.8, ci95: [0.627, 0.905], ci_method: "Wilson score interval" },
+    macro_f1: entry(0.79, 0.61, 0.92),
+    pr_auc_LUAD: entry(0.88, 0.7, 0.97),
+    pr_auc_LUSC: entry(0.84, 0.65, 0.95),
+    brier_before_t: entry(0.19, 0.12, 0.27),
+    brier_after_t: entry(0.17, 0.1, 0.25),
+    ...overrides,
+  };
+}
+
+function heldOutCard(overrides: Partial<HeldOutTestView> = {}, card: Partial<ModelCardView> = {}): ModelCardView {
+  return v0CardView({ metrics: { cv: null, held_out_test: heldOutView(overrides) }, ...card });
+}
+
+describe("ModelCard held-out block", () => {
+  it("renders the held-out metrics table labelled held-out estimate", () => {
+    renderCard({ card: heldOutCard() });
+
+    const block = screen.getByTestId("modelcard-held-out-block");
+    expect(within(block).getByRole("heading", { level: 3 })).toHaveTextContent(en["modelcard.held_out.title"]);
+
+    const table = within(block).getByTestId("modelcard-metrics-table");
+    expect(within(table).getByTestId("modelcard-held-out-label")).toHaveTextContent(D01_LABEL);
+    expect(table.querySelector("caption")).toBe(screen.getByTestId("modelcard-held-out-label"));
+
+    const rows = within(table).getAllByRole("row").slice(1);
+    const names = rows.map((row) => within(row).getByRole("rowheader").textContent);
+    expect(names).toEqual([
+      "ROC-AUC",
+      "Balanced accuracy",
+      "Accuracy",
+      "Accuracy",
+      "Macro-F1",
+      "PR-AUC (LUAD)",
+      "PR-AUC (LUSC)",
+      "Brier score, raw softmax",
+      "Brier score, temperature-scaled",
+    ]);
+    const first = within(rows[0]).getAllByRole("cell").map((cell) => cell.textContent);
+    expect(first).toEqual(["0.857", "0.712–0.951", "Bootstrap"]);
+    const wilson = within(rows[3]).getAllByRole("cell").map((cell) => cell.textContent);
+    expect(wilson).toEqual(["0.800", "0.627–0.905", "Wilson"]);
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Metric",
+      "Value",
+      "95 % CI",
+      "CI method",
+    ]);
+
+    const smallN = screen.getByTestId("modelcard-held-out-small-n");
+    expect(smallN).toHaveTextContent("Small test set (30 patients)");
+    // The block sits under the Held-out test row and before the Calibration row.
+    const heldOutRow = screen.getByTestId("modelcard-held-out");
+    const calibrationRow = screen.getByTestId("modelcard-row-calibration");
+    expect(heldOutRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(block.compareDocumentPosition(calibrationRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The generic Phase 10 table is replaced, not duplicated.
+    expect(screen.getAllByTestId("modelcard-metrics-table")).toHaveLength(1);
   });
 });
