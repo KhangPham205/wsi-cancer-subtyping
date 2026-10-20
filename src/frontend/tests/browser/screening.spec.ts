@@ -634,9 +634,11 @@ test("loading/load_error, no_model, inference_running, screening_error and texts
   await expect(tab).not.toContainText("%");
 });
 
-test("ready evaluated via card fixture route", async ({ page }) => {
-  // Rendering only: the real (synthetic) card of sample.tif with its held-out block replaced by an `evaluated` block shaped like
-  // the Phase 16 card view (src/features/screening/fixtures.ts evaluatedCardView). The backend projection is covered by pytest.
+test("evaluated block on a synthetic card shows the synthetic box, never numbers", async ({ page }) => {
+  // Phase 16 S4 (16-UI-SPEC.md): the real card of sample.tif is SYNTHETIC-TESTED. Even when its held-out block is replaced by an
+  // `evaluated` block shaped like the Phase 16 card view (src/features/screening/fixtures.ts evaluatedCardView), the Held-out row
+  // must show only the synthetic box: no table, no label, no "held-out estimate", no number. This supersedes the Phase 10
+  // assertion that such a block rendered a metrics table. The non-synthetic evaluated rendering is covered by unit tests.
   await page.route("**/api/models/*/card", async (route) => {
     const response = await route.fetch();
     const card = (await response.json()) as { metrics: Record<string, unknown> | null };
@@ -664,16 +666,15 @@ test("ready evaluated via card fixture route", async ({ page }) => {
   await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
 
   await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
-  const table = tab.getByTestId("modelcard-metrics-table");
-  await expect(table).toBeVisible();
-  // Two metrics carry a confidence interval; the one without is skipped by the generic table.
-  await expect(tab.getByTestId("modelcard-metric-row")).toHaveCount(2);
-  await expect(table).toContainText("roc_auc");
-  await expect(table).toContainText("0.812");
-  await expect(table).toContainText("0.703");
-  await expect(table).toContainText("0.900");
-  await expect(tab.getByTestId("modelcard-held-out-badge")).toBeVisible();
-  await expect(tab.getByTestId("modelcard")).toContainText("evaluated once on 30 patients");
+  const card = tab.getByTestId("modelcard");
+  const synthetic = tab.getByTestId("modelcard-held-out-synthetic");
+  await expect(synthetic).toBeVisible();
+  await expect(synthetic).toContainText("SYNTHETIC FIXTURE");
+  await expect(tab.getByTestId("modelcard-metrics-table")).toHaveCount(0);
+  await expect(tab.getByTestId("modelcard-held-out-block")).toHaveCount(0);
+  await expect(card).not.toContainText("0.812");
+  await expect(card).not.toContainText("0.703");
+  await expect(card).not.toContainText("held-out estimate");
 });
 
 test("right column resizes", async ({ page }) => {
