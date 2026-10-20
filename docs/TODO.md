@@ -363,6 +363,98 @@ Remaining limitations and hand-offs:
 - [ ] Phase 14 consumes `src/ai/tests/fixtures/inference_pipeline_versions.json` (R-47); Phase 16 binds the frozen set by `(model_id, weights_sha256)`
       and the held-out lock key `809bb4c70f2f…`; `wsi_ai.evaluation.wording` is reused by Phase 16
 
+## Phase 11 — Knowledge base, corpus & KG (milestone v1.0)
+
+Plan: `.planning/phases/11-knowledge-base-corpus-kg/`. Report (Vietnamese): `docs/phase11-report.md`;
+committed corpus report: `docs/corpus/corpus_report_2026.10.0.md`; decisions: ADR-49, ADR-50, ADR-51, ADR-52,
+ADR-53 (numbered after the maximum of this branch's ADR-45 and the teammate branch's ADR-48; ADR-25 stays
+reserved for Phase 14). Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on
+the real data). Levels are the ones reached, nothing is rounded up. **No Vietnamese clinical wording is
+clinician-validated (Q-F); every VI string stays UNVERIFIED. No Fake/fixture/synthetic output is ever
+described as performance.**
+
+What shipped, per plan:
+
+- [x] 11-01 Phase 11 decision record: 12 closed-list rows (Q-C keep-StatPearls, Q-D pending EN-only, U-3 AI-draft /
+      student-review, U-4 index explainers, exit-4 family, user-space Ollama, manual acquisition; planner: Q1
+      full_text_sha256 identity, Q2 EVS NCIt version, Q4 `unexpected_content`, KGS no-padding)
+- [x] 11-02 Shared EN/VI `wsi_ai/text/normalize.py` + alias keys (`TTF-1 = TTF1`, `CK5/6 → ck56`), canonical JSON,
+      chunk/doc ids — KG-01, KB-04, KB-05 tooling at I,S
+- [x] 11-03 Errors/exit codes (knowledge CLIs exit 4 for `gpu_busy`; scripts match `error_code`), settings, paths
+      extension, AGENTS.md exit-table amendment — KB-01, KB-02, KB-05 at I,S
+- [x] 11-04 `sources/1.0` registry models, V1–V15 rules, lock file, review records, fixture policy — KB-01 at I,S
+- [x] 11-05 Tree guards G1–G4, glossary model, `sources validate|list`, import guard — KB-01, KB-02 at I,S
+- [x] 11-06 Layer-2 dosage drop (EN/VI drug/dose patterns, 45-name lexicon) and instruction-like quarantine — KB-03 at I,S
+- [x] 11-07 Embedders: digest-pinned bge-m3 (ADR-30) + fake embedder — KB-05 at I,S
+- [x] 11-08 PyPI legitimacy check, then the approved `rag-build` extra (`beautifulsoup4`, `lxml>=6.1.3`, `pypdf`) —
+      KB-02, KB-03 at I,S
+- [x] 11-09 Curated `knowledge/` content: 20 + 2 first-party + 14 excluded entries, 22 review records, 31-term
+      dictionary entry, `gloss_v1` seeds — KB-01 at I,S
+- [x] 11-10 Fetchers (http, efetch, NCI glossary API), XXE-safe JATS, `unexpected_content` bot-page refusal — KB-02 at I,S
+- [x] 11-11 Pin + read-only offline verify; `sources fetch|pin|verify` — KB-02 at I,S
+- [x] 11-12 `NormalizedDoc` model, section rules, markdown + glossary-JSON normalisers — KB-03 at I,S
+- [x] 11-13 HTML + JATS normalisers; synthetic corpus start — KB-03 at I,S
+- [x] 11-14 PDF + DOCX normalisers with generated fixtures — KB-03 at I,S
+- [x] 11-15 Synthetic corpus registry + prepare/auto-pin helper — KB-03, KB-05 at I,S
+- [x] 11-16 Screened normalise run, `exclusions.json`, `normalize` CLI — KB-03 at I,S
+- [x] 11-17 `sources check` and `sources diff` (7 upstream `changed` verified template-only churn, 0.0 section
+      change, no re-pin) — KB-02 at I,S
+- [x] 11-18 `chunk-payload/1.0` schema + sectioned chunker — KB-04 at I,S
+- [x] 11-19 Quote resolver + KG schema/validation, three alias-collision fixtures — KG-01, KG-02 tooling at I,S
+- [x] 11-20 KG compile → `kg.json`, synthetic KG, `kg validate|find-quote` — KG-01 at I,S
+- [x] 11-21 Two-level index identity (incl. per-source `full_text_sha256`), index readers — KB-05 at I,S
+- [x] 11-22 Post-build audits + corpus report with honesty labels — KB-05, KB-06 tooling at I,S
+- [x] 11-23 Index builder, private staged validator, no-overwrite publish under lock, public verify — KB-05 at I,S
+- [x] 11-24 `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix — KB-05 at I,S
+- [x] 11-25 GPU lease, vector reuse, crash/kill safety, offline read-only rebuild — KB-05 at I,S
+- [x] 11-26 Activate/prune, `index` CLI with `search` stub, version pins, live Ollama tests — KB-05/KB-06 tooling at I,S
+- [x] 11-27 REAL: fetch + pin the 14 automatable sources (NCI ×6, PMC ×6, NHS ×2; no refused page) — KB-02 at I,S,R
+- [x] 11-28 REAL (human): 5 browser downloads pinned (CDC ×3, StatPearls ×2) + 2 first-party repo pins; supervisor
+      record `knowledge/reviews/approvals/supervisor_2026-10-20.md` signed 2026-10-20 under Dr. Bui Cao Doanh's
+      2026-10-19 email delegation to the student — Q-C approve, Q-D defer (BYT stays out), SA-1..SA-7 approve.
+      The delegation means the second approval is **not independent** of the student's own 11-29 review (said in-file).
+      `sources verify` 21/21 + `validate` exit 0 — KB-02 at I,S,R
+- [x] 11-29 REAL (human): dry-run loop 0 unknown / 0 unmatched on all 21 pinned sources; student reply verbatim
+      "aprrove all as HungPham-VNU"; 21 sources `active` with approvals (+ second approvals for the 7
+      manual/OGL/ND sources); `NORMALIZER_VERSION` norm-1.1.0; normalised corpus under `data/` — KB-01, KB-03 at I,S,R
+- [x] 11-30 REAL (human): curated KG v1 — 52 nodes, 81 active + 1 retired edges (one approved `next_step` edge
+      retired by the executor to keep the DAG), every active quote resolving exactly once (rate 1.0), reviewer
+      HungPham-VNU; VI names student-reviewed, **not clinician-validated**; `kg validate --resolve --v1-size` exit 0
+      (81 in 80–140, no shortfall, rule KGS) — KG-02 at R
+- [x] 11-31 REAL (human-approved Ollama): user-space Ollama 0.40.6, `bge-m3:567m` digest == ADR-30 pin; real index
+      `idx_8cf237528cb333ff` (270 chunks, 21 sources, EN 265 / VI 5, chunker 1.1.0 rule-8 fix) built, verified
+      (`--audits --reembed` exit 0: dosage 0, coverage 0, kg 1.0, re-embed 1.0) and activated; REAL-VERIFIED corpus
+      report committed; SC-3 proven on real data — KB-05 and KG-02 at I,S,R; KB-06 work done at R
+- [x] 11-32 Docs close-out: ARCHITECTURE/DEV_GUIDE/AGENTS.md entries, ADR-49..53, this section, `docs/phase11-report.md`
+- [x] KB-01 `knowledge/sources.yaml` holds 21 active + 14 excluded + 1 pending entries with one review record per
+      active source; validator + guards run in CI — I,S (11-28, 11-29, 11-32)
+- [x] KB-02 fetch/pin/check/diff/verify CLIs; lock pins every obtainable source; `verify` 21/21 exit 0 — I,S,R
+- [x] KB-03 normalisers + section rules + three-layer dosage drop + quarantine; `normalize --all-active` 0 unknown;
+      every `exclusions.json` counted — I,S,R
+- [x] KB-04 sectioned chunker 1.1.0 + `chunk-payload/1.0`; stable ids, max never exceeded — I,S
+- [x] KB-05 two-level identity, digest-pinned Ollama embedder, locked build, atomic publish, activate/prune,
+      audits green on the real index — I,S,R
+- [x] KB-06 real index `idx_8cf237528cb333ff` built and activated; `docs/corpus/corpus_report_2026.10.0.md`
+      committed (sources, chunks, EN/VI 0.9815/0.0185, excluded blocks per reason; metadata and counts only) — R
+- [x] KG-01 `kg-schema/1.0` enforced (enums, domain/range, DAG, alias collisions fail, quotes resolve exactly once) — I,S
+- [x] KG-02 curated KG v1: 52 nodes, 81 active edges in 80–140, NCIt codes (EVS `26.09d`), EN/VI names+aliases,
+      `quote_in_repo` evidence only, resolution 1.0 — R
+- [x] Suites green at 11-32: wsi_ai 4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) ·
+      backend 209 passed, 20 skipped · experiments 562 passed, 39 skipped, 3 pre-existing failures
+      (spike-constraints version drift) · vitest 71 (see `AGENTS.md`)
+
+Remaining limitations and hand-offs:
+
+- [ ] BYT 4825/QĐ-BYT stays `pending_acquisition` (Q-D deferred 2026-10-20); v1 is EN-only (VI chunks = first-party
+      explainer only). If the supervisor accepts the Art. 15(2) basis: pin, flip to `active`, rebuild the index
+- [ ] VI clinical wording needs a Vietnamese-speaking clinician (Q-F); glossary review status stays UNVERIFIED and the
+      KG `vi_review` records the student review act only
+- [ ] Phase 12 hydrates Qdrant from `idx_8cf237528cb333ff` via `open_verified_index` (needs a live Ollama when run);
+      its Qdrant ADR amends ADR-53. Phase 13 grounds on this corpus; `project_statement` evidence handling is Phase 13's
+- [ ] The delegated second approval (11-28) is not an independent review — recorded in-file and in `docs/phase11-report.md`
+- [ ] v1.1 candidates (MedlinePlus Genetics, PMC4417108, PMC11899415, PMC13171280, WHO 2021) and v2 ideas (ESMO VI guide,
+      per-chunk embedding cache, `OnnxEmbedder`) wait in 11-CONTEXT.md "Deferred Ideas"
+
 ## Phase 13 — Grounded generation & safety engine, I+S close (milestone v1.0)
 
 Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-43 (in-house EN/VI safety engine plus
