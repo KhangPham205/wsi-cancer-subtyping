@@ -1356,7 +1356,7 @@ def unlock(plan, run_name: str, capsys, *extra, fixture: bool = True):
     return run_main(stage_args(plan, "run", run_name, *extra, fixture=fixture), capsys)
 
 
-def test_dir(world, run_name: str) -> Path:
+def run_test_dir(world, run_name: str) -> Path:
     return world.root / run_name / "test"
 
 
@@ -1365,7 +1365,7 @@ def lock_count(world) -> int:
 
 
 def read_predictions(world, run_name: str) -> list[dict]:
-    path = test_dir(world, run_name) / "predictions.jsonl"
+    path = run_test_dir(world, run_name) / "predictions.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -1386,7 +1386,7 @@ def test_unlock_single_access_writes_every_evv01_artifact(heldout_world, capsys)
     assert summary["test_access_count"] == 1 and summary["rerun_count"] == 0
 
     assert lock_count(world) == 1
-    tests = test_dir(world, "unl")
+    tests = run_test_dir(world, "unl")
     assert sorted(p.name for p in tests.iterdir()) == sorted(D28_FILES)  # nothing left in .run_tmp
     document = access_set_of(world, "unl")
     members = [m["member_id"] for m in document["members"]]
@@ -1460,7 +1460,7 @@ def trained_frozen_run(world, capsys, run_name: str) -> Path:
 
 def no_test_outputs(world, run_name: str) -> bool:
     """Only the frozen access set may be in test/: nothing was scored or published."""
-    return sorted(p.name for p in test_dir(world, run_name).iterdir()) == ["test_access_set.json"]
+    return sorted(p.name for p in run_test_dir(world, run_name).iterdir()) == ["test_access_set.json"]
 
 
 def test_run_requires_confirm_unlock_exit_4(heldout_world, capsys):
@@ -1477,12 +1477,12 @@ def test_run_requires_confirm_unlock_exit_4(heldout_world, capsys):
     code, out, err = unlock(plan, "trn", capsys, "--confirm-unlock", fixture=False)
     assert code == 0, err
     assert out.strip().splitlines()[-1] == access_count_line(1) and lock_count(world) == 1
-    metrics = hw.read_json(test_dir(world, "trn") / "metrics.json")
+    metrics = hw.read_json(run_test_dir(world, "trn") / "metrics.json")
     assert metrics["honesty_level"] == "TRAINED-ON-REAL"
     assert metrics["label"] == (  # the held-out label, rendered from the counts (D-01)
         f"held-out estimate (site-disjoint test; {metrics['n_patients']} patients, {metrics['n_institutions']} institutions; "
         "test accessed 1 time(s))")
-    record = hw.read_json(test_dir(world, "trn") / "test_access.json")
+    record = hw.read_json(run_test_dir(world, "trn") / "test_access.json")
     assert record["is_new"] is True and record["test_access_count"] == 1
 
 
@@ -1515,7 +1515,7 @@ def test_gpu_busy_exit_5_never_cpu_fallback(heldout_world, capsys, monkeypatch):
     assert payload["message"].startswith("The GPU cannot be used")
     assert seen["device"] == "cuda" and seen["wait_s"] == 7.0 and seen["purpose"] == "heldout_eval" and seen["mode"] == "on"
     assert scored == [] and lock_files(world) == [] and lock_count(world) == 0
-    assert not (test_dir(world, "gpu") / "predictions.jsonl").exists() and no_test_outputs(world, "gpu")
+    assert not (run_test_dir(world, "gpu") / "predictions.jsonl").exists() and no_test_outputs(world, "gpu")
 
 
 def test_slide_set_mismatch_exit_6(heldout_world, capsys, monkeypatch):
@@ -1547,7 +1547,7 @@ def test_slide_set_mismatch_exit_6(heldout_world, capsys, monkeypatch):
     monkeypatch.setattr(evaluate_test, "resolve_member_bags", real_resolve)
 
     encoder = read_contract(world.models_dir / model_id_of(world, "V0")).encoders[0]["encoder_id"]
-    for directory in cache_dirs(world, sorted(world.test_ids)[0], encoder):
+    for directory in cache_dirs(world, min(world.test_ids), encoder):
         shutil.rmtree(directory)
     payload = stage_refused(stage_args(plan, "run", "mis"), capsys, 6, "missing_test_features")
     assert lock_files(world) == [] and lock_count(world) == 0 and scored == [] and no_test_outputs(world, "mis")
@@ -1572,7 +1572,195 @@ def test_run_outputs_exist_without_rerun_exit_2(heldout_world, capsys):
     world = heldout_world
     plan = frozen_run(world, capsys, "twice")
     assert unlock(plan, "twice", capsys)[0] == 0
-    before = {p.name: p.read_bytes() for p in test_dir(world, "twice").iterdir()}
+    before = {p.name: p.read_bytes() for p in run_test_dir(world, "twice").iterdir()}
     payload = stage_refused(stage_args(plan, "run", "twice"), capsys, 2, "outputs_exist_without_rerun")
     assert "never overwritten" in payload["message"] and lock_count(world) == 1
-    assert {p.name: p.read_bytes() for p in test_dir(world, "twice").iterdir()} == before
+    assert {p.name: p.read_bytes() for p in run_test_dir(world, "twice").iterdir()} == before
+
+
+# ------------------------------------------------------------------------------------------------ 16-17: identical slides, labels, scan, restart
+def test_all_members_scored_on_identical_test_slide_set(heldout_world, capsys):
+    """Every member's predictions cover exactly the split's test ids, once each, and score_members takes explicit members
+    and slide ids (so a rehearsal on other slides reuses it) (D-11, D-12)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "same")
+    assert unlock(plan, "same", capsys)[0] == 0
+    split_test = sorted(split_doc(world)["test"]["slide_ids"])
+    by_member: dict[str, list[str]] = {}
+    for row in read_predictions(world, "same"):
+        by_member.setdefault(row["member_id"], []).append(row["slide_id"])
+    assert len(by_member) == len(access_set_of(world, "same")["members"])
+    for member_id, slides in by_member.items():
+        assert slides == split_test, member_id  # exactly the test ids, once each, in slide-id order
+    assert evaluate_test.score_members.__code__.co_varnames[:4] == ("members", "slide_ids", "inputs", "device")
+
+    # explicit members and slides: two members on three slides, the rows follow the members' order
+    plan_doc, inputs = load_world_inputs(world, plan)
+    members = evaluate_test.enumerate_members(inputs, plan_doc, world.root / "same")
+    picked = [m for m in members if m.member_id in ("frozen:V4", "frozen:V0")]
+    slides = sorted(world.test_ids)[:3]
+    scored = evaluate_test.score_members(picked, slides, inputs, "cpu")
+    assert [(r["member_id"], r["slide_id"]) for r in scored.rows] == [(m.member_id, s) for m in picked for s in slides]
+    assert sorted(scored.predictions) == sorted(m.member_id for m in picked) and scored.device == "cpu"
+
+
+def test_synthetic_run_labelled_never_held_out_estimate(heldout_world, capsys):
+    """In fixture mode every JSON label is the SYNTHETIC banner and no test/ file contains the phrase held-out estimate (D-01)."""
+    from wsi_ai.evaluation import wording
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "syn")
+    code, out, err = unlock(plan, "syn", capsys)
+    assert code == 0, err
+    assert "held-out estimate" not in out.lower()
+    tests = run_test_dir(world, "syn")
+    for name in JSON_ARTIFACTS:
+        payload = hw.read_json(tests / name)
+        assert payload["label"] == wording.SYNTHETIC_FIXTURE_BANNER and payload["honesty_level"] == "SYNTHETIC-TESTED", name
+    cv = hw.read_json(tests / "cv_vs_test.json")
+    assert all(v["test"]["label"] == wording.SYNTHETIC_FIXTURE_BANNER for v in cv["variants"].values())
+    for path in tests.iterdir():
+        assert b"held-out estimate" not in path.read_bytes().lower(), path.name
+    assert b"held-out estimate" not in (world.root / "syn" / "run_manifest.json").read_bytes().lower()
+
+
+BARCODE = re.compile(rb"TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}")
+
+
+def test_run_outputs_pseudonymous_and_scanned_before_lock(heldout_world, capsys, monkeypatch):
+    """No test/ file holds a barcode, a patient id or an absolute path; attention.h5 carries patient_key attrs; an artifact
+    holding a barcode exits 3 sanitisation_failed and publishes nothing; the preflight already scanned the metadata of every
+    record before the lock (D-14, R-27, R-28, T-16-55)."""
+    import h5py
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "pse")
+    pre = hw.read_json(world.root / "pse" / "preflight.json")
+    dry = next(item for item in pre["items"] if item["name"] == "sanitisation_dry_run")
+    assert dry["status"] == "pass" and dry["detail"]["n_findings"] == 0 and lock_files(world) == []
+
+    real = evaluate_test.compute_artifacts
+
+    def leaking(*args, **kwargs):
+        artifacts = real(*args, **kwargs)
+        artifacts["metrics.json"] = {**artifacts["metrics.json"], "note": "see TCGA-ZZ-ZZZZ"}
+        return artifacts
+
+    monkeypatch.setattr(evaluate_test, "compute_artifacts", leaking)
+    payload = stage_refused(stage_args(plan, "run", "pse"), capsys, 3, "sanitisation_failed")
+    assert "TCGA-ZZ-ZZZZ" not in json.dumps(payload) and "TCGA_BARCODE" in payload["message"]
+    assert not (run_test_dir(world, "pse") / "metrics.json").exists() and not (run_test_dir(world, "pse") / ".run_tmp").exists()
+    assert not [p for p in run_test_dir(world, "pse").iterdir() if p.name in D28_FILES[2:] and p.name != "test_access.json"]
+    monkeypatch.setattr(evaluate_test, "compute_artifacts", real)
+
+    code, _out, err = unlock(plan, "pse", capsys)  # the access was spent by the failed attempt: the same command restarts it
+    assert code == 0, err
+    patient_ids = {s.patient_id.encode() for s in world.dataset.samples if s.patient_id}
+    for path in (*run_test_dir(world, "pse").iterdir(), world.root / "pse" / "run_manifest.json"):
+        data = path.read_bytes()
+        assert not BARCODE.search(data), path.name
+        assert str(world.root).encode() not in data, path.name
+        assert not [pid for pid in patient_ids if pid in data], path.name
+    with h5py.File(run_test_dir(world, "pse") / "attention.h5", "r") as handle:
+        keys = {handle[m][s].attrs["patient_key"] for m in handle for s in handle[m]}
+    assert keys and all(re.fullmatch(r"pat_[0-9a-f]{16}", k) for k in keys)
+    assert {r["patient_key"] for r in read_predictions(world, "pse")} == keys
+    from wsi_ai.evaluation.cv_analysis import scan_run_dir
+
+    assert scan_run_dir(world.root / "pse", check_test_ids=False)["clean"] is True
+
+
+def test_run_restart_after_crash_is_idempotent(heldout_world, capsys, monkeypatch):
+    """A crash after the acquire and before the publish leaves no test/metrics.json; the same --stage run restarts with
+    is_new false and the count unchanged (RESEARCH Pattern 3; T-16-54)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "crash")
+    real = evaluate_test.compute_artifacts
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("injected crash after the acquire")
+
+    monkeypatch.setattr(evaluate_test, "compute_artifacts", crash)
+    with pytest.raises(RuntimeError, match="injected"):
+        evaluate_test.main([str(a) for a in stage_args(plan, "run", "crash")])
+    capsys.readouterr()
+    assert lock_count(world) == 1 and not (run_test_dir(world, "crash") / "metrics.json").exists()
+    interim = hw.read_json(world.root / "crash" / "run_manifest.json")
+    assert interim["test_access_count"] == 1 and interim["status"] == "running"  # the ledger follows the lock
+    lock_doc = hw.read_json(next(world.locks_dir.rglob("*.json")))
+    assert lock_doc["access_count"] == 1 and len(lock_doc["accesses"][0]["evaluations"]) == 1
+
+    monkeypatch.setattr(evaluate_test, "compute_artifacts", real)
+    code, out, err = unlock(plan, "crash", capsys)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    summary = json.loads("\n".join(lines[:-1]))
+    assert lines[-1] == access_count_line(1) and summary["is_new"] is False and summary["test_access_count"] == 1
+    assert lock_count(world) == 1
+    lock_doc = hw.read_json(next(world.locks_dir.rglob("*.json")))
+    assert lock_doc["access_count"] == 1 and len(lock_doc["accesses"]) == 1 and lock_doc["refusals"] == []
+    assert len(lock_doc["accesses"][0]["evaluations"]) == 2  # the restart is an evaluation of the same access
+    assert sorted(p.name for p in run_test_dir(world, "crash").iterdir()) == sorted(D28_FILES)
+    manifest = hw.read_json(world.root / "crash" / "run_manifest.json")
+    assert manifest["status"] == "completed" and manifest["test_access_count"] == 1 and manifest["run"]["is_new"] is False
+    assert hw.read_json(run_test_dir(world, "crash") / "test_access.json")["is_new"] is False
+
+
+def test_publish_outputs_orders_metrics_last_and_a_finding_publishes_nothing(tmp_path, monkeypatch):
+    """publish_outputs stages every file, scans the staging directory and only then moves them, metrics.json last; an
+    identifier or an absolute path in any payload publishes nothing; a member id cannot inject an HDF5 path (T-16-54..56)."""
+    import os
+
+    artifacts = {
+        "metrics.json": {"k": 1},
+        "predictions.jsonl": [{"slide_id": "slide_0123456789abcdef", "p": 0.5}],
+        "attention.h5": lambda path: path.write_bytes(b"h5"),
+        "calibration.json": {"k": 2},
+    }
+    moved: list[str] = []
+    real_replace = os.replace
+
+    def spy(src, dst):
+        if Path(dst).parent.name == "test":
+            moved.append(Path(dst).name)
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(evaluate_test.os, "replace", spy)
+    run_dir = tmp_path / "run"
+    (run_dir / "test").mkdir(parents=True)
+    published = evaluate_test.publish_outputs(run_dir, artifacts, target_rel="test")
+    assert published == ["predictions.jsonl", "attention.h5", "calibration.json", "metrics.json"] == moved
+    assert sorted(p.name for p in (run_dir / "test").iterdir()) == sorted(published)  # no .run_tmp left behind
+
+    other = tmp_path / "other"
+    (other / "test" / "rerun_1").mkdir(parents=True)
+    leak = {"metrics.json": {"k": 1}, "calibration.json": {"note": "TCGA-ZZ-ZZZZ"}}
+    with pytest.raises(CliError) as caught:
+        evaluate_test.publish_outputs(other, leak, target_rel="test/rerun_1")
+    assert caught.value.code == 3 and caught.value.stderr_payload()["reason"] == "sanitisation_failed"
+    with pytest.raises(CliError) as caught:
+        evaluate_test.publish_outputs(other, {"metrics.json": {"path": "/etc/passwd"}}, target_rel="test/rerun_1")
+    assert caught.value.stderr_payload()["reason"] == "sanitisation_failed"
+    assert list((other / "test" / "rerun_1").iterdir()) == []  # nothing published, no staging directory
+
+    assert evaluate_test.member_key("fold:V4:r0f1") == "fold__V4__r0f1" and evaluate_test.member_key("seed:V4:3337") == "seed__V4__3337"
+    for bad in ("frozen:../V0", "a/b", "..", "frozen:V0 x", "frozen:é"):
+        with pytest.raises(CliError):
+            evaluate_test.member_key(bad)
+
+
+def test_run_against_a_lock_held_by_another_subject_is_refused_exit_4(heldout_world, capsys, monkeypatch):
+    """A lock already holding a different subject refuses this run (exit 4 with the lock's reason_code); nothing is scored,
+    the count stays 1 and no test output is published (D-07, T-16-52; the reasoned second access is 16-20)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "other")
+    plant_lock(world, 1)  # another subject, planted after the preflight (which needs count 0)
+
+    def spy(*args, **kwargs):
+        raise AssertionError("nothing may be scored when the access is refused")
+
+    monkeypatch.setattr(evaluate_test, "predict_member", spy)
+    payload = stage_refused(stage_args(plan, "run", "other"), capsys, 4, "new_test_access_requires_reason")
+    assert payload["access_count"] == 1 and lock_count(world) == 1 and no_test_outputs(world, "other")
+    lock_doc = hw.read_json(next(world.locks_dir.rglob("*.json")))
+    assert [r["reason_code"] for r in lock_doc["refusals"]] == ["new_test_access_requires_reason"]  # logged by TestLock itself
