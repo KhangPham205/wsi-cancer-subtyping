@@ -732,3 +732,59 @@ class TestPipeline:
         result = run_slide_inference(request_for(manifest, slide_path, processed_dir, tmp_path / "models"))
         assert result["device"]["device"] == resolve_device("cpu").device
         assert result["runtime"]["mil_inference_seconds"] >= 0
+
+
+# --------------------------------------------------------------------------- #
+# Phase 16 (16-06): batch_predict scores a checkpoint through the app prediction path
+# --------------------------------------------------------------------------- #
+def _heldout_dataset(slide_ids):
+    """A synthetic labelled dataset over ``slide_ids`` (plumbing only, no real labels)."""
+    from wsi_ai.tasks.labels import LabeledDataset, LabeledSample
+    from wsi_ai.tasks.task_config import TaskConfig
+
+    task = TaskConfig(task_id="synthetic_task", task_name="Synthetic plumbing test",
+                      label_mapping={"synthetic_a": 0, "synthetic_b": 1})
+    samples = [
+        LabeledSample(slide_id=sid, slide_ref=f"synthetic/s{i}.tif", class_label=task.class_names[i % 2],
+                      label_index=i % 2, patient_id=f"P{i}", split="test")
+        for i, sid in enumerate(slide_ids)
+    ]
+    return LabeledDataset(task=task, samples=samples, source_name="synthetic", sha256="0" * 64)
+
+
+def _result_logits(result: dict, class_names: list[str]) -> np.ndarray:
+    """``result.json.class_logits`` is a dict by class name; the vector is in ``class_names`` order (RESEARCH C16)."""
+    return np.asarray([result["class_logits"][name] for name in class_names], dtype=np.float64)
+
+
+class TestBatchPredict:
+    """D-11, D-12: one torch function scores any member on a slide list through the app predictor."""
+
+    def _compare(self, dual, manifest, model_id):
+        from wsi_ai.inference.batch_predict import predict_member
+
+        result = dual.run(model_id=model_id)
+        contract = dual.models / model_id
+        [member] = predict_member(
+            contract, [manifest.slide_id], processed_dir=dual.processed_dir,
+            dataset=_heldout_dataset([manifest.slide_id]), extractions={manifest.slide_id: manifest.extraction_id},
+            device="cpu", allow_synthetic=True,
+        )
+        names = result["class_names"]
+        assert sorted(result["class_logits"]) == sorted(names)
+        assert np.max(np.abs(member.logits.astype(np.float64) - _result_logits(result, names))) <= 1e-5
+        with h5py.File(inference_dir(dual.processed_dir, manifest.slide_id, result["inference_id"])
+                       / INFERENCE_ATTENTION) as f:
+            stored = f["attention"][()]
+        assert member.attention.dtype == np.float32 and member.attention.shape == stored.shape
+        assert stored.shape == (manifest.patch_count,) and manifest.patch_count > 1
+        assert np.allclose(member.attention, stored, atol=1e-6, rtol=0)
+        assert member.slide_id == manifest.slide_id and member.patch_count == manifest.patch_count
+        assert member.bag_feature_key == result["bag_feature_key"]
+        assert member.extraction_id == manifest.extraction_id
+        return member
+
+    def test_batch_predict_matches_run_slide_inference(self, dual, manifest):
+        """Tracer (16-06): a one-part V0-shaped checkpoint equals the app's stored result on the same caches."""
+        dual.save_single()
+        self._compare(dual, manifest, "synthetic_v0")
