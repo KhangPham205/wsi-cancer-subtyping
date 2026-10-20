@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-04-PLAN.md
-last_updated: "2026-10-20T14:40:06.921Z"
+stopped_at: Completed 16-05-PLAN.md
+last_updated: "2026-10-20T14:58:37.227Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 16 execution started
-state_head: 7f1ff509ecb546ffbbe9c954a1314d6800398fc5
+state_head: 8f2fb5579cd04392687c95d55edc2842a7c18965
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 242
-  completed_plans: 207
+  completed_plans: 208
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 3 of 29
+Plan: 4 of 29
 Status: Ready to execute
 Last activity: 2026-10-20 — Phase 16 execution started
 
@@ -280,6 +280,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
 | Phase 16 P03 | 30 min | 2 tasks | 3 files |
 | Phase 16 P04 | 12 min | 2 tasks | 4 files |
+| Phase 16 P05 | 18 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -625,6 +626,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
 - [Phase 10]: Phase 10 reopened by user decision (2026-10-20) with XAI-03 still Deferred; the override closure (000dc2e) is undone and 10-VERIFICATION.md is back to gaps_found 8/9 — User continues with Phase 16 while Phase 10 stays In Progress on the deferred tile-latency gap (/gsd-debug, WR-01 fix, re-measure)
 - [Phase 16]: 16-04: keep the Phase 10 attention RNG (cascade seed + stage index; deletion default_rng((seed, int(q)))); flip rates and stability Jaccard are additive options on the XAI-06 owner modules — User decision 2026-10-19 (D-22/D-23/D-24 amendments); rand:<parent>:<stage>:<seed> recipe ids describe the library scheme and REPORT.md states the deviation in 16-22
+- [Phase 16]: 16-05: heldout.py scores every held-out metric in one pass per bootstrap index array over rows sorted by patient_key; shared_bootstrap_indices makes the single stats.cluster_bootstrap_indices call and its list is reused by every member — One resampler and one row order keep paired comparisons paired (T-16-07) and make results independent of input row order; the percentile rule is the stats.cluster_bootstrap rule, cross-checked in a test on the same seed
+- [Phase 16]: 16-05: load_predictions accepts an optional per-row schema key (must equal heldout-prediction/1.0 when present); heldout_metrics records the checkpoint temperature but never fits it; BCa omitted with reason 'not provided by wsi_ai.evaluation.stats' — D-14 lists no schema field in the row, so 16-17 may add one without breaking the reader; D-15/D-16/D-17 forbid a fit function in heldout.py and allow BCa only if Phase 5 provides it
 
 ### Pending Todos
 
@@ -690,9 +693,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-04-PLAN.md
+**Stopped at:** Completed 16-05-PLAN.md
 
-Last session: 2026-10-20T14:40:01.151Z
+Last session: 2026-10-20T14:58:28.674Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
