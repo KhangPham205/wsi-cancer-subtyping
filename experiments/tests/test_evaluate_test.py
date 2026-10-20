@@ -1051,3 +1051,278 @@ def test_freeze_synthetic_member_in_real_mode_exit_4(heldout_world, capsys):
     passed_preflight(plan, capsys, "real")
     stage_refused(stage_args(plan, "freeze", "real", fixture=False), capsys, 4, "synthetic_member_in_real_run")
     assert not (world.root / "real" / "test").exists() and lock_files(world) == []
+
+
+# ------------------------------------------------------------------------------------------------ 16-15: seed refits
+SEEDS = (3337, 3338)
+
+
+def seed_dir_of(world, run_name: str, seed: int) -> Path:
+    return world.root / run_name / "aux" / "seed_refits" / f"V4_seed{seed}"
+
+
+def seed_contract(world, run_name: str, seed: int) -> dict:
+    return hw.read_json(seed_dir_of(world, run_name, seed) / "checkpoint" / f"tcga_nsclc_aux_v4_seed{seed}" / "checkpoint.json")
+
+
+def set_phase9_refit_seconds(world, seconds: float, variant: str = "V4") -> None:
+    """Make the Phase 9 refit time of the tmp world known (the synthetic refit takes milliseconds): epoch_seconds in its report."""
+    path = world.ablation_run_dir / "refit" / variant / "report.json"
+    document = hw.read_json(path)
+    document["epoch_seconds"] = seconds
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_seed_refit_changes_weights_default_seed_unchanged(heldout_world, capsys):
+    """Two V4 seed refits on split.refit only: seeds 3337 and 3338 in the contracts, other weights than frozen:V4's and
+    than each other, the temperature of frozen:V4, aux-only and unregistered; the default refit seed stays 1337; the freeze
+    afterwards lists both as role seed (D-08, D-09)."""
+    import inspect
+
+    import refit_model
+
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "sr")
+    registry_before = sorted(p.name for p in world.models_dir.iterdir())
+    code, out, err = run_main(stage_args(plan, "seed-refits", "sr"), capsys)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    assert lines[-1] == access_count_line(0)
+    summary = json.loads("\n".join(lines[:-1]))
+    assert summary["stage"] == "seed-refits" and summary["status"] == "pass" and summary["evv02_partial"] is False
+
+    frozen = hw.read_json(world.frozen_set_path)["variants"]["V4"]
+    default = hw.read_json(
+        world.ablation_run_dir / "refit" / "V4" / "checkpoint" / frozen["model_id"] / "checkpoint.json"
+    )
+    assert default["training"]["refit"]["seed"] == 1337  # the default refit seed is unchanged
+    assert hw.read_json(world.ablation_run_dir / "refit" / "V4" / "run_manifest.json")["seeds"]["refit"] == 1337
+    assert inspect.signature(refit_model.refit_from_cv_run).parameters["seed"].default is None
+
+    shas = {frozen["weights_sha256"]}
+    for seed in SEEDS:
+        directory = seed_dir_of(world, "sr", seed)
+        contract = seed_contract(world, "sr", seed)
+        assert contract["training"]["refit"]["seed"] == seed and contract["model_id"] == f"tcga_nsclc_aux_v4_seed{seed}"
+        assert contract["calibration"]["temperature"] == frozen["temperature"]
+        assert contract["training"]["refit"]["epochs"] == default["training"]["refit"]["epochs"]
+        assert contract["weights_sha256"] not in shas  # other weights than frozen:V4's and than the other seed's
+        shas.add(contract["weights_sha256"])
+        manifest = hw.read_json(directory / "run_manifest.json")
+        assert manifest["status"] == "completed" and manifest["test_ids_absent"] is True and manifest["seeds"]["refit"] == seed
+        record = hw.read_json(directory / "seed_refit.json")
+        assert record["schema"] == "heldout-seed-refit/1.0" and record["seed"] == seed and record["variant_id"] == "V4"
+        assert record["calibration_note"] == "copied from V4 refit; auxiliary" and record["registered"] is False
+        assert record["weights_sha256"] == contract["weights_sha256"] and record["test_ids_absent"] is True
+        assert record["temperature"] == frozen["temperature"] and record["model_id"] == contract["model_id"]
+        assert str(world.root) not in (directory / "seed_refit.json").read_text(encoding="utf-8")
+    assert sorted(p.name for p in world.models_dir.iterdir()) == registry_before  # seed refits are never registered
+    run_manifest = hw.read_json(world.root / "sr" / "run_manifest.json")
+    assert run_manifest["evv02_partial"] is False and run_manifest["deviations"] == []
+    assert run_manifest["seed_refits"]["variant"] == "V4" and run_manifest["seed_refits"]["seeds"] == list(SEEDS)
+    assert [m["member_id"] for m in run_manifest["seed_refits"]["members"]] == [f"seed:V4:{s}" for s in SEEDS]
+    assert run_manifest["stages_run"] == ["preflight", "seed-refits"] and "prior_test_inferences" in run_manifest
+    assert lock_files(world) == [] and run_manifest["test_access_count"] == 0
+
+    code, _out, err = run_main(stage_args(plan, "freeze", "sr"), capsys)  # the freeze now includes the seed members
+    assert code == 0, err
+    document = access_set_of(world, "sr")
+    seeds = [m for m in document["members"] if m["role"] == "seed"]
+    assert [m["member_id"] for m in seeds] == [f"seed:V4:{s}" for s in SEEDS]
+    assert all(m["variant_id"] == "V4" and m["aliases"] == [] and not m["deployed"] for m in seeds)
+    assert {m["weights_sha256"] for m in seeds} == shas - {frozen["weights_sha256"]}
+    assert len(document["members"]) == 6 + 30 + 2
+    manifest = hw.read_json(world.root / "sr" / "run_manifest.json")
+    assert manifest["freeze"]["n_seed"] == 2 and manifest["freeze"]["n_leakage_checked"] == 38
+    assert manifest["evv02_partial"] is False and manifest["deviations"] == [] and manifest["seed_refits"]["variant"] == "V4"
+    assert lock_files(world) == []
+
+
+def test_seed_refits_resume_does_not_retrain_and_refuses_a_stub(heldout_world, capsys, monkeypatch):
+    import run_ablation
+
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "res")
+    stub = seed_dir_of(world, "res", 3337)
+    stub.mkdir(parents=True)
+    payload = stage_refused(stage_args(plan, "seed-refits", "res"), capsys, 2, "outputs_exist_without_rerun")
+    assert "V4_seed3337" in payload["message"] and not any(stub.iterdir())
+    stub.rmdir()
+    assert run_main(stage_args(plan, "seed-refits", "res"), capsys)[0] == 0
+    weights = {s: seed_contract(world, "res", s)["weights_sha256"] for s in SEEDS}
+
+    def never(*args, **kwargs):
+        raise AssertionError("a completed seed refit must not be trained again")
+
+    monkeypatch.setattr(run_ablation, "refit_variant_with_seed", never)
+    code, out, err = run_main(stage_args(plan, "seed-refits", "res"), capsys)
+    assert code == 0, err
+    summary = json.loads("\n".join(out.strip().splitlines()[:-1]))
+    assert [m["status"] for m in summary["seed_refits"]] == ["resumed", "resumed"]
+    assert {s: seed_contract(world, "res", s)["weights_sha256"] for s in SEEDS} == weights
+
+
+def test_seed_refits_budget_skip_records_deviation(heldout_world, capsys):
+    """max_hours 0.0001 (the budget rule) and enabled false (the user's skip) each skip both refits, record the deviation
+    and evv02_partial true; the freeze then lists no seed member (D-08)."""
+    world = heldout_world
+    set_phase9_refit_seconds(world, 10.0)
+    budget_plan = prepare(world, name="budget.yaml", members={"seed_refits": {"max_hours": 0.0001}})
+    off_plan = prepare(world, name="off.yaml", members={"seed_refits": {"enabled": False}})
+    for plan, run_name, reason in ((budget_plan, "budget", "budget"), (off_plan, "off", "disabled_by_plan")):
+        passed_preflight(plan, capsys, run_name)
+        code, out, err = run_main(stage_args(plan, "seed-refits", run_name), capsys)
+        assert code == 0, err
+        summary = json.loads("\n".join(out.strip().splitlines()[:-1]))
+        assert summary["status"] == "skipped" and summary["evv02_partial"] is True and summary["reason"] == reason
+        assert not (world.root / run_name / "aux").exists()
+        manifest = hw.read_json(world.root / run_name / "run_manifest.json")
+        assert manifest["evv02_partial"] is True and manifest["seed_refits"]["skipped"] == reason
+        (deviation,) = manifest["deviations"]
+        assert deviation["message"] == "seed stability not run; fold stability only" and deviation["reason"] == reason
+        assert deviation["kind"] == "seed_refits_skipped" and deviation["decision"] == "D-08"
+        if reason == "budget":
+            assert deviation["projected_seconds"] > deviation["limit_seconds"] == 0.36
+        code, _out, err = run_main(stage_args(plan, "freeze", run_name), capsys)
+        assert code == 0, err
+        document = access_set_of(world, run_name)
+        assert not [m for m in document["members"] if m["role"] == "seed"] and len(document["members"]) == 36
+        frozen_manifest = hw.read_json(world.root / run_name / "run_manifest.json")
+        assert frozen_manifest["evv02_partial"] is True and len(frozen_manifest["deviations"]) == 1
+        assert frozen_manifest["freeze"]["n_seed"] == 0
+    assert lock_files(world) == []
+
+
+def test_seed_refit_budget_rule_at_the_measured_cost():
+    """At the measured cost of a V4 refit (about 6 minutes, RESEARCH C18) the 3 h budget does not trigger; it triggers only
+    when the projection strictly exceeds max_hours (D-08)."""
+    cfg = evaluate_test.SeedRefitPlan(True, "V4", SEEDS, 3.0)
+    measured = evaluate_test.seed_refit_budget(cfg, 350.0)
+    assert measured == {"refit_seconds": 350.0, "projected_seconds": 700.0, "limit_seconds": 10800.0, "exceeded": False}
+    assert evaluate_test.seed_refit_budget(cfg, 5400.0)["exceeded"] is False  # exactly the limit is inside the budget
+    assert evaluate_test.seed_refit_budget(cfg, 5401.0)["exceeded"] is True
+
+
+def test_seed_refits_gpu_busy_exit_5_no_cpu_fallback(heldout_world, capsys, monkeypatch):
+    """--device cuda holds one gpu_session; a busy GPU is exit 5 gpu_busy with no aux checkpoint and no CPU training (D-08, D-40)."""
+    import contextlib
+
+    import refit_model
+    import run_ablation
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+    from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE
+
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "busy")
+    seen = {}
+
+    @contextlib.contextmanager
+    def busy(**kwargs):
+        seen.update(kwargs)
+        raise GpuBusyError("the lease is held", reason="lease_held")
+        yield  # pragma: no cover
+
+    def trained(*args, **kwargs):
+        raise AssertionError("nothing may be trained when the GPU is busy")
+
+    monkeypatch.setattr(evaluate_test, "gpu_session", busy)
+    monkeypatch.setattr(run_ablation, "refit_variant_with_seed", trained)
+    monkeypatch.setattr(refit_model, "run_refit", trained)
+    payload = stage_refused(
+        stage_args(plan, "seed-refits", "busy", "--device", "cuda", "--lease-timeout", "7"), capsys, GPU_BUSY_EXIT_CODE, "gpu_busy"
+    )
+    assert GPU_BUSY_EXIT_CODE == 5 and evaluate_test.GPU_BUSY_EXIT_CODE is GPU_BUSY_EXIT_CODE
+    assert seen["device"] == "cuda" and seen["wait_s"] == 7.0 and seen["purpose"] == "heldout_seed_refits"
+    assert payload["message"].startswith("The GPU cannot be used")
+    assert not (world.root / "busy" / "aux").exists() and lock_files(world) == []
+    manifest = hw.read_json(world.root / "busy" / "run_manifest.json")
+    assert manifest["last_failure"] == {"reason": "gpu_busy", "exit_code": 5, "stage": "seed-refits"}
+
+
+def test_seed_refits_one_session_for_both_refits_on_the_requested_device(heldout_world, capsys, monkeypatch):
+    """With cuda one session is held for both refits: the helper gets the session's lease, session_held and the
+    requested device (the Phase 9 manifest device is only the default); the seed and model id follow the plan (D-08)."""
+    import contextlib
+    from types import SimpleNamespace
+
+    import run_ablation
+
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "one")
+    opened, calls = [], []
+
+    @contextlib.contextmanager
+    def fake_session(**kwargs):
+        opened.append(kwargs)
+        yield SimpleNamespace(lease="LEASE")
+
+    class Stop(Exception):
+        pass
+
+    def recorder(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise Stop
+
+    monkeypatch.setattr(evaluate_test, "gpu_session", fake_session)
+    monkeypatch.setattr(run_ablation, "refit_variant_with_seed", recorder)
+    with pytest.raises(Stop):
+        evaluate_test.main([str(a) for a in stage_args(plan, "seed-refits", "one", "--device", "cuda")])
+    capsys.readouterr()
+    assert len(opened) == 1 and opened[0]["device"] == "cuda" and opened[0]["holder_kind"] == "cli"
+    ((_, kwargs),) = calls
+    assert kwargs["device"] == "cuda" and kwargs["session_held"] is True and kwargs["held_lease"] == "LEASE"
+    assert kwargs["variant"] == "V4" and kwargs["seed"] == 3337 and kwargs["model_id"] == "tcga_nsclc_aux_v4_seed3337"
+    assert kwargs["run_dir"] == seed_dir_of(world, "one", 3337).resolve()
+    assert kwargs["run_id"].endswith("seed_refit_V4_3337")
+
+    calls.clear()
+    with pytest.raises(Stop):  # without --device: the device of the Phase 9 run manifest (cpu), no session, no held lease
+        evaluate_test.main([str(a) for a in stage_args(plan, "seed-refits", "one")])
+    capsys.readouterr()
+    assert len(opened) == 1 and calls[0][1]["device"] == "cpu" and calls[0][1]["session_held"] is False
+    assert calls[0][1]["held_lease"] is None
+
+
+def test_seed_refit_temperature_must_equal_frozen_v4_exit_3(heldout_world, capsys, monkeypatch):
+    """A seed refit whose calibration temperature differs from frozen:V4's is refused (D-08)."""
+    import run_ablation
+
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "temp")
+    real = run_ablation.refit_variant_with_seed
+
+    def tampered(*args, **kwargs):
+        summary = real(*args, **kwargs)
+        path = Path(kwargs["run_dir"]) / "checkpoint" / kwargs["model_id"] / "checkpoint.json"
+        contract = hw.read_json(path)
+        contract["calibration"]["temperature"] = 7.5
+        path.write_text(json.dumps(contract), encoding="utf-8")
+        return summary
+
+    monkeypatch.setattr(run_ablation, "refit_variant_with_seed", tampered)
+    payload = stage_refused_with(plan, "seed-refits", "temp", capsys, 3, "frozen_set_mismatch")
+    assert "temperature" in payload["message"] and not (seed_dir_of(world, "temp", 3337) / "seed_refit.json").exists()
+
+
+def stage_refused_with(plan, stage: str, run_name: str, capsys, code: int, reason: str, *extra) -> dict:
+    return stage_refused(stage_args(plan, stage, run_name, *extra), capsys, code, reason)
+
+
+def test_seed_refits_need_a_preflight_and_take_only_their_flags(heldout_world, capsys):
+    world = heldout_world
+    plan = prepare(world)
+    stage_refused(["--config", plan, "--stage", "seed-refits", "--allow-synthetic-fixture"], capsys, 2, "config_invalid")
+    stage_refused_with(plan, "seed-refits", "absent", capsys, 2, "config_invalid")
+    passed_preflight(plan, capsys, "flags")
+    for flag in (["--confirm-unlock"], ["--rerun"], ["--new-test-access"]):
+        assert flag[0] in stage_refused_with(plan, "seed-refits", "flags", capsys, 2, "config_invalid", *flag)["message"]
+    stage_refused_with(plan, "seed-refits", "flags", capsys, 2, "config_invalid", "--lease-timeout", "0")
+    # a run whose preflight was made in another mode is refused before anything is trained (honesty must match)
+    payload = stage_refused(stage_args(plan, "seed-refits", "flags", fixture=False), capsys, 2, "config_invalid")
+    assert "SYNTHETIC-TESTED" in payload["message"] or "TRAINED-ON-REAL" in payload["message"]
+    assert not (world.root / "flags" / "aux").exists() and lock_files(world) == []
