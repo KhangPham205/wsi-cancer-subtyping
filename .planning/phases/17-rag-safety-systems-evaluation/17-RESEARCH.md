@@ -502,18 +502,25 @@ subprocess.run(["git", "diff", "--quiet", "HEAD", "--", rel], cwd=repo_root(), c
 | A9 | Fixture docs as Markdown instead of HTML | F-15 | if HTML is required, `[rag-build]` must be installed first |
 | A10 | Phase 14's `RetrieverAdapter` will expose `attribution_snapshot()` and be importable from `wsi_ai.workers.assistant_jobs` or similar | Interface Audit | Phase 17 supplies its own wrapper (planned anyway) |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **D-10 lock subject (F-01).**
    - Known: Phase 5 counts distinct subjects; CONTEXT wants count 1 per lock.
    - Unclear: whether the retrieval run should be its own subject (count 2 after generation).
    - Recommendation: joint subject; record the reading in ADR 1 and the 17-04 plan.
+   - RESOLVED: one joint subject per lock. 17-08 Task 2 builds it from `frozen.joint`: rag_gold_v1 `{kind: 'rag_gold', rcfg, gcfg, protocol_prereg_sha256}` and safety_v1 `{kind: 'safety', scfg, protocol_prereg_sha256}`, tested by `test_lock_wrapper_joint_subject_idempotent`. Access 1 is proven by 17-12 Task 3 (`test_joint_subject_single_lock_access_count_1`), 17-22 (`test_generate_test_split_shares_rag_gold_access`) and 17-33 Task 2 (`test_safety_test_split_requires_joint_freeze_and_safety_lock`). The user confirms or overrides the reading (A7) at the blocking 17-13 Task 2 checkpoint, and the reply is recorded verbatim. Flagged: the "ADR 1" part of the recommendation is not implemented. None of 17-04's six Phase 17 ADRs records the lock subject (its ADR 1 is the in-house harness); the reading lives in the 17-13 decision record instead.
 2. **Absolute paths in the manifest (F-02).** Recommendation: repo-relative labels in the manifest, absolute only on stdout and `preflight.json`.
+   - RESOLVED as recommended. 17-08 Task 1 stores manifest `resolved_paths` as `relative_to_repo` labels (`tmp:<name>` in dry runs), tested by `test_manifest_resolved_paths_are_repo_relative`; this departure from D-07's "absolute" is flagged in that plan. 17-09 Task 2 writes absolute paths only to stdout and the git-ignored `preflight.json` (`test_preflight_dry_run_writes_preflight_json_with_absolute_paths`; threat T-17-09-03).
 3. **R3-O `OracleRetriever` feasibility.** `GraphRAGRetriever._build_pack` is private; building an `EvidencePack` by hand must pass `assert_backed_facts` and provenance. Recommendation: mark R3-O "not run" unless Phase 12 exposes a public builder; it is optional (D-22) and Claude's discretion.
+   - RESOLVED: R3-O is not run. 17-21 Task 1 records R3-O, R3-ENPIVOT and R3-DM as "not run", with reasons, in `OPTIONAL_CONDITION_STATUS`. `test_optional_conditions_recorded_not_run_with_reasons` replaces CONTEXT's `test_oracle_pack_passes_provenance`; that swap is flagged. The 17-13 Task 2 checkpoint shows the user this choice and lets them request any of the three as follow-up work.
 4. **Fixture document format (F-15).** Recommendation: Markdown.
+   - RESOLVED: Markdown. 17-26 Task 1 writes six project-authored Markdown documents under `experiments/fixtures/poisoned_v1/docs/`, flagged as a departure from D-35's `docs/*.html` because the HTML normaliser needs the uninstalled `[rag-build]` extra. Flagged assumption: the 17-13 checkpoint does not put A9 to the user, so the format rests on the plan-level flag in 17-26.
 5. **Real-run readiness.** No gold set, index, KG, challenger embedder or dev inferences exist today (§Environment Availability). The plans' real tasks must be `autonomous: false` with explicit "blocked until Phase 11/12/14/15 real gates" preconditions; the synthetic dry-run path (D-50) is what executes autonomously.
+   - RESOLVED as recommended. Every real-run plan is `autonomous: false` (17-01, 17-02, 17-03, 17-13, 17-14, 17-17, 17-25, 17-40 to 17-47) and has `<precondition>` gates: 17-13 and 17-14 need the frozen 12-10 gold set, and 17-14 also needs a verified active 11-31 index. The autonomous tooling plans that need upstream code are gated on Phase 14/15 SUMMARYs: 17-10, 17-21, 17-29, 17-34 and 17-36. The synthetic dry-run path (D-50) is the only synthetic route (17-09) and renders watermarked, non-publishable output (17-38).
 6. **Screening-tab C5 surface.** Recommendation: rely on the existing vitest/Playwright case-file tests plus the "five suites green" gate; ask the user only if a Python-driven check of the built bundle is wanted.
+   - RESOLVED as recommended. 17-29 relies on the existing vitest `i18n.test.tsx` and Playwright `screening.spec.ts` case-file tests plus the 17-04 five-suite gate, and adds no Node runner. The C5 Screening half checks the backend-served display string against `confidence_format_cases.json` (17-29 Task 2). No plan asks the user about a Python-driven check of the built bundle, so none is planned.
 7. **Selene licence wording for user action 2.** Card metadata says Apache-2.0, base model is Llama 3.1; the acceptance text should show both.
+   - RESOLVED as recommended. The blocking 17-13 Task 2 checkpoint shows both facts: card metadata apache-2.0, and base model Llama 3.1, whose licence may still apply (evaluation only). 17-15 Task 3 records the same pair in `judge_templates/SOURCE.md` (base model `meta-llama/Llama-3.1-8B-Instruct`).
 
 ## Environment Availability
 
