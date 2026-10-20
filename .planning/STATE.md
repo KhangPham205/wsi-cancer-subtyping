@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-17-PLAN.md
-last_updated: "2026-10-20T22:03:34.405Z"
+stopped_at: Completed 16-18-PLAN.md
+last_updated: "2026-10-20T22:11:39.272Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: ac88b000805ae8af779ec2086ff699cae56b53ac
+state_head: 98030929366a87a7d960fa2ab4a076f4024c715f
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 220
+  completed_plans: 221
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 16 of 29
+Plan: 17 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -293,6 +293,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P15 | 27 min | 2 tasks | 3 files |
 | Phase 16 P16 | 10 min | 3 tasks | 7 files |
 | Phase 16 P17 | 48 min | 3 tasks | 2 files |
+| Phase 16 P18 | 14 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -655,6 +656,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-16: the flattened held-out metric entries stay under HeldOutTestView's index signature (unknown) and are read only through isHeldOutMetricEntry and buildHeldOutRows; a value without a usable CI is never shown (both cells n/a) — A strict named entry type broke a Phase 10 ModelCard test that builds a malformed entry on purpose, and the UI must treat a card as untrusted input (T-16-49, T-16-50)
 - [Phase 16]: 16-17: the run stage refuses the first TRAINED-ON-REAL access from the read-only lock count, checks the frozen subject against the manifest and live members, resolves every member's bags and opens the GPU session before the single TestLock.acquire; outputs are staged, scanned and moved with metrics.json last — TestLock.acquire logs refusals into (and creates) the lock file, so every refusal that needs no lock is made before it; a crash after the acquire restarts under the same subject (is_new false) without a second access
 - [Phase 16]: 16-17: a synthetic run carries the SYNTHETIC banner on every label including the nested cv_vs_test test label; run files hold patient_key only and are scanned in staging before publish — D-01 forbids the phrase held-out estimate for SYNTHETIC-TESTED and R-27/R-28 forbid identifiers in run files; heldout.cv_vs_test renders the held-out wording itself so the run stage overrides it
+- [Phase 16]: 16-18: ModelCard treats an evaluated held-out view with no Phase 16 field as legacy (Phase 10 generic table kept); any view with a Phase 16 field is guard-checked, and a SYNTHETIC-TESTED card shows no number on any path — Keeps the pre-existing Phase 10 ModelCard tests unmodified (S11 older backend) while a stripped Phase 16 label still fails closed to the S5 alert
 
 ### Pending Todos
 
@@ -720,9 +722,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-17-PLAN.md
+**Stopped at:** Completed 16-18-PLAN.md
 
-Last session: 2026-10-20T22:03:34.161Z
+Last session: 2026-10-20T22:11:39.061Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
