@@ -4,7 +4,7 @@ import type { MessageKey } from "../../i18n/en";
 import type { Lang } from "../../i18n/format";
 import { vi as viMessages } from "../../i18n/vi";
 import type { HeldOutMetricEntry, HeldOutTestView } from "../../services/api";
-import { buildHeldOutRows, formatCi, heldOutGuard, methodTag, safeInteger, safeNumber } from "./heldOut";
+import { HELD_OUT_BANNED_PATTERNS, buildHeldOutRows, formatCi, heldOutGuard, methodTag, safeInteger, safeNumber } from "./heldOut";
 
 // ---- fixtures (illustrative numbers only; no result exists yet, no identifier of any kind) -----------------------------------------
 
@@ -283,5 +283,178 @@ describe("formatCi and the safe number helpers", () => {
     expect(safeNumber(0.857, "en", "n/a")).toBe("0.857");
     expect(formatCi(0.712, 0.951, "vi", makeT("vi"))).toBe("0,712–0,951");
     expect(safeNumber(0, "en", "n/a")).toBe("0.000");
+  });
+});
+
+// ---- catalogue (UI-SPEC "New catalogue keys", D-30, D-36) --------------------------------------------------------------------------
+
+/** Every key Phase 16 adds (the ci_to key arrived with the tracer); the two older held-out keys are Phase 10's. */
+const PHASE16_KEYS = [
+  "modelcard.held_out.title",
+  "modelcard.held_out.label",
+  "modelcard.held_out.access_count",
+  "modelcard.held_out.rerun_count",
+  "modelcard.held_out.rerun_note",
+  "modelcard.held_out.access_multiple",
+  "modelcard.held_out.col.metric",
+  "modelcard.held_out.col.value",
+  "modelcard.held_out.col.ci",
+  "modelcard.held_out.col.method",
+  "modelcard.held_out.method.bootstrap",
+  "modelcard.held_out.method.wilson",
+  "modelcard.held_out.ci_methods",
+  "modelcard.held_out.ci_to",
+  "modelcard.held_out.ci_in_report",
+  "modelcard.held_out.metric.roc_auc",
+  "modelcard.held_out.metric.balanced_accuracy",
+  "modelcard.held_out.metric.accuracy",
+  "modelcard.held_out.metric.macro_f1",
+  "modelcard.held_out.metric.pr_auc",
+  "modelcard.held_out.metric.brier",
+  "modelcard.held_out.metric.nll",
+  "modelcard.held_out.metric.ece_em5",
+  "modelcard.held_out.metric.ece_ew10",
+  "modelcard.held_out.variant.before_t",
+  "modelcard.held_out.variant.after_t",
+  "modelcard.held_out.metric_variant",
+  "modelcard.held_out.calibration_details",
+  "modelcard.held_out.ece_note",
+  "modelcard.held_out.small_n",
+  "modelcard.held_out.shortcut_title",
+  "modelcard.held_out.shortcut_text",
+  "modelcard.held_out.attention_title",
+  "modelcard.held_out.attention_randomisation",
+  "modelcard.held_out.attention_deletion",
+  "modelcard.held_out.attention_fold",
+  "modelcard.held_out.attention_not_run",
+  "modelcard.held_out.attention_caveat",
+  "modelcard.held_out.provenance",
+  "modelcard.held_out.prov.run",
+  "modelcard.held_out.prov.evaluated_at",
+  "modelcard.held_out.prov.subject",
+  "modelcard.held_out.prov.lock",
+  "modelcard.held_out.prov.classes",
+  "modelcard.held_out.invalid",
+  "modelcard.held_out.invalid_hint",
+  "modelcard.held_out.synthetic",
+  "analysis.held_out.line",
+  "analysis.held_out.rerun",
+  "analysis.held_out.caption",
+] as const;
+const LEGACY_HELD_OUT_KEYS = ["modelcard.held_out.not_evaluated", "modelcard.held_out.evaluated"];
+const ALLOWED_VARIABLES = new Set([
+  "count",
+  "n_patients",
+  "n_institutions",
+  "value",
+  "lo",
+  "hi",
+  "class",
+  "metric",
+  "variant",
+  "methods",
+]);
+
+function catalogueValues(key: string): [string, string] {
+  return [(en as Record<string, string>)[key], (viMessages as Record<string, string>)[key]];
+}
+
+describe("held-out catalogue keys", () => {
+  it("every Phase 16 key exists once in EN and VI under the two prefixes", () => {
+    for (const key of PHASE16_KEYS) {
+      expect(key.startsWith("modelcard.held_out.") || key.startsWith("analysis.held_out."), key).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(en, key), `en ${key}`).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(viMessages, key), `vi ${key}`).toBe(true);
+    }
+    expect(new Set(PHASE16_KEYS).size).toBe(PHASE16_KEYS.length);
+  });
+
+  it("no other key lives under the held-out prefixes (a stray key would escape the banned-phrase scan)", () => {
+    const underPrefix = Object.keys(en).filter((key) => key.startsWith("modelcard.held_out.") || key.startsWith("analysis.held_out."));
+    const expected = new Set<string>([...PHASE16_KEYS, ...LEGACY_HELD_OUT_KEYS]);
+    // analysis.model.held_out_* (Phase 7 strings) are not under analysis.held_out.
+    expect(underPrefix.filter((key) => !expected.has(key))).toEqual([]);
+  });
+
+  it("the EN label rendered with 30 patients, 5 institutions and count 1 equals the backend held_out_label byte for byte (D-01)", () => {
+    const rendered = makeT("en")("modelcard.held_out.label", { n_patients: 30, n_institutions: 5, count: 1 });
+    expect(rendered).toBe("held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))");
+    expect(rendered).toBe(evaluatedView().label);
+    // The label always renders the real count (never a hand-typed "once").
+    expect(makeT("en")("modelcard.held_out.label", { n_patients: 30, n_institutions: 5, count: 2 })).toContain("test accessed 2 time(s)");
+  });
+
+  it("the synthetic string is byte-equal to the D-01 constant", () => {
+    expect(en["modelcard.held_out.synthetic"]).toBe("SYNTHETIC FIXTURE — pipeline check only, not performance");
+  });
+
+  it("interpolation variables come from the UI-SPEC list only", () => {
+    for (const key of PHASE16_KEYS) {
+      for (const value of catalogueValues(key)) {
+        const names = [...value.matchAll(/\{([A-Za-z_]\w*)\}/g)].map((match) => match[1]);
+        expect(names.filter((name) => !ALLOWED_VARIABLES.has(name)), key).toEqual([]);
+      }
+      // EN and VI use the same variables.
+      const [enValue, viValue] = catalogueValues(key);
+      const vars = (value: string) => [...value.matchAll(/\{([A-Za-z_]\w*)\}/g)].map((match) => match[1]).sort();
+      expect(vars(viValue), key).toEqual(vars(enValue));
+    }
+  });
+
+  it("no EN or VI value of a new key matches a D-30 banned pattern, better, worse, significant or evaluated once", () => {
+    const offenders: string[] = [];
+    for (const key of PHASE16_KEYS) {
+      for (const [lang, value] of [["en", catalogueValues(key)[0]], ["vi", catalogueValues(key)[1]]] as const) {
+        for (const pattern of HELD_OUT_BANNED_PATTERNS) {
+          if (pattern.test(value)) offenders.push(`${lang} ${key}: ${pattern.source}`);
+        }
+        if (/\b(better|worse|significan)/i.test(value)) offenders.push(`${lang} ${key}: better/worse/significan`);
+        if (/evaluated\s+once/i.test(value)) offenders.push(`${lang} ${key}: evaluated once`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("no new value carries an identifier-shaped string (64-hex, TCGA barcode, file extension)", () => {
+    for (const key of PHASE16_KEYS) {
+      for (const value of catalogueValues(key)) {
+        expect(value, key).not.toMatch(/[0-9a-f]{64}/i);
+        expect(value, key).not.toMatch(/TCGA-[A-Z0-9]{2}-/);
+        expect(value, key).not.toMatch(/\.(svs|tif|tiff|h5|pt|json)\b/i);
+      }
+    }
+  });
+});
+
+describe("HELD_OUT_BANNED_PATTERNS (mirror of wsi_ai.evaluation.wording, D-30)", () => {
+  const hits = (text: string) => HELD_OUT_BANNED_PATTERNS.some((pattern) => pattern.test(text));
+
+  it("flags the claim phrases", () => {
+    for (const text of [
+      "It will outperform the baseline.",
+      "There is no difference between the models.",
+      "The two are equivalent.",
+      "The result proves the point.",
+      "A state-of-the-art result.",
+      "Clinically proven.",
+      "Diagnostic accuracy of 90 %.",
+      "Evaluated once on the test set.",
+      "evaluated   once",
+      "A validated model.",
+      "Severity of disease.",
+    ]) {
+      expect(hits(text), text).toBe(true);
+    }
+  });
+
+  it("allows the negated forms and ordinary held-out wording", () => {
+    for (const text of [
+      "Not validated for clinical use.",
+      "Model confidence (not severity or stage)",
+      "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 2 time(s))",
+      "Descriptive only: a gap of 0.05 on 30 patients.",
+    ]) {
+      expect(hits(text), text).toBe(false);
+    }
   });
 });
