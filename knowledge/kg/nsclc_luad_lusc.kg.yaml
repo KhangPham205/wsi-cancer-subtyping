@@ -10,8 +10,8 @@ kg_id: nsclc_luad_lusc
 kg_label: "Drafted with AI assistance from the pinned corpus; every edge reviewed by the student; quotes verified by the compiler; not clinician-validated."
 ncit_version: "26.09d"
 vi_review:
-  status: UNVERIFIED
-  reviewer: "unassigned"
+  status: STUDENT_REVIEWED
+  reviewer: "HungPham-VNU"
   reviewed_at: "2026-10-20"
 nodes:
   - id: subtype:nsclc
@@ -511,9 +511,9 @@ edges:
         section: "Introduction"
         quote: "This cancer is classified within the broader category of non-small cell lung cancer (NSCLC), which comprises roughly 85% of all lung malignancies."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.is_a.nsclc
     source: subtype:lusc
     relation: is_a
@@ -523,9 +523,9 @@ edges:
         section: "Introduction"
         quote: "Squamous cell carcinoma of the lung, also known as squamous cell lung cancer, is a type of non-small cell lung cancer (NSCLC)."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.gland_formation
     source: subtype:luad
     relation: has_feature
@@ -535,9 +535,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "a solid carcinoma without glandular structures or mucin production, but with immunohistochemical positivity for “adenocarcinoma markers”, i.e., TTF-1 (NKX2-1) and/or Napsin A, is diagnosed as an adenocarcinoma."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.mucin_production
     source: subtype:luad
     relation: has_feature
@@ -547,9 +547,9 @@ edges:
         section: "Non-small cell lung cancer"
         quote: "Adenocarcinoma begins in cells in the alveoli (tiny air sacs in the lungs) that make mucus."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.lepidic_pattern
     source: subtype:luad
     relation: has_feature
@@ -559,9 +559,9 @@ edges:
         section: "Classification according to the Extent of Invasiveness"
         quote: "Adenocarcinoma in situ is defined as an adenocarcinoma comprising a lepidic pattern with a diameter of ≤3 cm."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.acinar_pattern
     source: subtype:luad
     relation: has_feature
@@ -571,9 +571,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "Adenocarcinoma was defined as carcinoma with an acinar/tubular structure or mucin production, whereas SqCC was defined as carcinoma with keratinization or intercellular bridges."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.papillary_pattern
     source: subtype:luad
     relation: has_feature
@@ -583,9 +583,9 @@ edges:
         section: "Histopathology"
         quote: "Invasive adenocarcinoma : This category is the most common and is further subtyped by predominant pattern: lepidic, acinar, papillary, micropapillary, and solid."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.micropapillary_pattern
     source: subtype:luad
     relation: has_feature
@@ -595,9 +595,9 @@ edges:
         section: "Histopathology"
         quote: "Invasive adenocarcinoma : This category is the most common and is further subtyped by predominant pattern: lepidic, acinar, papillary, micropapillary, and solid."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.has_feature.solid_pattern
     source: subtype:luad
     relation: has_feature
@@ -607,9 +607,9 @@ edges:
         section: "Histopathology"
         quote: "Invasive adenocarcinoma : This category is the most common and is further subtyped by predominant pattern: lepidic, acinar, papillary, micropapillary, and solid."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.has_feature.keratinization
     source: subtype:lusc
     relation: has_feature
@@ -619,9 +619,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "Adenocarcinoma was defined as carcinoma with an acinar/tubular structure or mucin production, whereas SqCC was defined as carcinoma with keratinization or intercellular bridges."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.has_feature.intercellular_bridges
     source: subtype:lusc
     relation: has_feature
@@ -631,9 +631,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "Adenocarcinoma was defined as carcinoma with an acinar/tubular structure or mucin production, whereas SqCC was defined as carcinoma with keratinization or intercellular bridges."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.has_feature.basaloid_pattern
     source: subtype:lusc
     relation: has_feature
@@ -643,9 +643,9 @@ edges:
         section: "Squamous Cell Carcinoma"
         quote: "In the 2015 WHO classification, SqCCs are classified into keratinizing SqCC, non-keratinizing SqCC, and basaloid SqCC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.marker_positive.ttf1
     source: subtype:luad
     relation: marker_positive
@@ -656,9 +656,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "a solid carcinoma without glandular structures or mucin production, but with immunohistochemical positivity for “adenocarcinoma markers”, i.e., TTF-1 (NKX2-1) and/or Napsin A, is diagnosed as an adenocarcinoma."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.marker_positive.napsin_a
     source: subtype:luad
     relation: marker_positive
@@ -669,9 +669,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "a solid carcinoma without glandular structures or mucin production, but with immunohistochemical positivity for “adenocarcinoma markers”, i.e., TTF-1 (NKX2-1) and/or Napsin A, is diagnosed as an adenocarcinoma."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.marker_positive.p40
     source: subtype:lusc
     relation: marker_positive
@@ -682,9 +682,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "a solid carcinoma without keratinization or intercellular bridges, but with immunohistochemical positivity for “SqCC markers”, such as p40, CK5/6, and TP63 (p63), is diagnosed as SqCC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.marker_positive.ck56
     source: subtype:lusc
     relation: marker_positive
@@ -695,9 +695,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "a solid carcinoma without keratinization or intercellular bridges, but with immunohistochemical positivity for “SqCC markers”, such as p40, CK5/6, and TP63 (p63), is diagnosed as SqCC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.marker_positive.p63
     source: subtype:lusc
     relation: marker_positive
@@ -708,9 +708,9 @@ edges:
         section: "2. Adenocarcinoma vs. Squamous Cell Carcinoma"
         quote: "a solid carcinoma without keratinization or intercellular bridges, but with immunohistochemical positivity for “SqCC markers”, such as p40, CK5/6, and TP63 (p63), is diagnosed as SqCC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.marker_negative.p40
     source: subtype:luad
     relation: marker_negative
@@ -721,9 +721,9 @@ edges:
         section: "Histopathology"
         quote: "TTF-1 and napsin A confirm pulmonary adenocarcinoma lineage, whereas p40 and p63 expression argue against an adenocarcinoma diagnosis."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.marker_negative.p63
     source: subtype:luad
     relation: marker_negative
@@ -734,9 +734,9 @@ edges:
         section: "Histopathology"
         quote: "TTF-1 and napsin A confirm pulmonary adenocarcinoma lineage, whereas p40 and p63 expression argue against an adenocarcinoma diagnosis."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.marker_negative.ttf1
     source: subtype:lusc
     relation: marker_negative
@@ -747,9 +747,9 @@ edges:
         section: "Differential Diagnosis"
         quote: "Squamous cell carcinoma of the lung : central location, more strongly associated with smoking, p40/p63 positive, TTF-1 negative"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:nsclc.confirmed_by.biopsy
     source: subtype:nsclc
     relation: confirmed_by
@@ -759,9 +759,9 @@ edges:
         section: "If lung cancer is suspected, you will have a biopsy."
         quote: "You may have one of the following types of biopsies :"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:nsclc.confirmed_by.pathology_review
     source: subtype:nsclc
     relation: confirmed_by
@@ -771,9 +771,9 @@ edges:
         section: "What is a pathology report?"
         quote: "The pathology report provides the definitive cancer diagnosis."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:nsclc.confirmed_by.bronchoscopy
     source: subtype:nsclc
     relation: confirmed_by
@@ -783,9 +783,9 @@ edges:
         section: "General Staging Evaluation"
         quote: "Procedures used to obtain tissue samples include bronchoscopy, mediastinoscopy, or anterior mediastinotomy."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:nsclc.confirmed_by.mediastinoscopy
     source: subtype:nsclc
     relation: confirmed_by
@@ -795,9 +795,9 @@ edges:
         section: "General Staging Evaluation"
         quote: "Procedures used to obtain tissue samples include bronchoscopy, mediastinoscopy, or anterior mediastinotomy."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.pathology_review
     source: subtype:luad
     relation: confirmed_by
@@ -807,9 +807,9 @@ edges:
         section: "What is a pathology report?"
         quote: "The pathology report provides the definitive cancer diagnosis."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.bronchoscopy
     source: subtype:luad
     relation: confirmed_by
@@ -819,9 +819,9 @@ edges:
         section: "2. Optimizing Tissue Sampling for LC Diagnosis, Subtyping and Molecular Analysis"
         quote: "Bronchoscopy, with or without lymph node sampling, is often recommended as the initial diagnostic procedure for LC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.fna_biopsy
     source: subtype:luad
     relation: confirmed_by
@@ -831,9 +831,9 @@ edges:
         section: "If lung cancer is suspected, you will have a biopsy."
         quote: "Fine-needle aspiration (FNA) biopsy of the lung is the removal of tissue or fluid from the lung using a thin needle."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.mediastinoscopy
     source: subtype:luad
     relation: confirmed_by
@@ -843,9 +843,9 @@ edges:
         section: "If lung cancer is suspected, you will have a biopsy."
         quote: "Mediastinoscopy is a surgical procedure to look at the organs, tissues, and lymph nodes between the lungs for abnormal areas."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.transthoracic_biopsy
     source: subtype:luad
     relation: confirmed_by
@@ -855,9 +855,9 @@ edges:
         section: "Table"
         quote: "This approach is preferred for peripheral lesions with adequate pleural distance and an acceptable risk of pneumothorax."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.pet_scan
     source: subtype:luad
     relation: confirmed_by
@@ -867,9 +867,9 @@ edges:
         section: "Table"
         quote: "A PET/CT is recommended for all patients without overt distant metastases."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.chest_ct
     source: subtype:luad
     relation: confirmed_by
@@ -879,9 +879,9 @@ edges:
         section: "Table"
         quote: "CT of the chest and upper abdomen with IV contrast (including the adrenals) is required in all patients."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.brain_mri
     source: subtype:luad
     relation: confirmed_by
@@ -891,9 +891,9 @@ edges:
         section: "Table"
         quote: "A brain MRI with contrast is recommended for tumors stage II and above, and in any patient with neurologic symptoms."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.ebus_tbna
     source: subtype:luad
     relation: confirmed_by
@@ -903,9 +903,9 @@ edges:
         section: "Table"
         quote: "Mediastinal staging (EBUS-TBNA or mediastinoscopy) is mandatory when PET/CT suggests mediastinal nodal involvement."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.confirmed_by.surgical_biopsy
     source: subtype:luad
     relation: confirmed_by
@@ -915,9 +915,9 @@ edges:
         section: "Table"
         quote: "Surgical biopsy (VATS or thoracotomy) : When less-invasive approaches are nondiagnostic or technically infeasible, or when the surgical procedure itself is the definitive treatment."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.pathology_review
     source: subtype:lusc
     relation: confirmed_by
@@ -927,9 +927,9 @@ edges:
         section: "Histopathology"
         quote: "A diagnosis of SCC is confirmed through histologic examination when a minimum of 10% of the tumor bulk of resected samples exhibits transformation features such as keratinization or intracellular bridges."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.pet_scan
     source: subtype:lusc
     relation: confirmed_by
@@ -939,9 +939,9 @@ edges:
         section: "Figure 1"
         quote: "A Positron emission tomography (PET) scan, typically fused with a CT of the body, is utilized."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.chest_ct
     source: subtype:lusc
     relation: confirmed_by
@@ -951,9 +951,9 @@ edges:
         section: "Evaluation"
         quote: "Following the clinical examination, computed tomography (CT) imaging is frequently utilized initially to evaluate SCC, provided the tumor is sufficiently sized to be detected on the CT. The presence of a cavity, filled by either gas or fluid, within a tumor mass is a classic sign of SCC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.brain_mri
     source: subtype:lusc
     relation: confirmed_by
@@ -963,9 +963,9 @@ edges:
         section: "Figure 1"
         quote: "MRI brain imaging also becomes essential in evaluating patients for possible brain metastasis."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.ebus_tbna
     source: subtype:lusc
     relation: confirmed_by
@@ -975,9 +975,9 @@ edges:
         section: "Figure 1"
         quote: "EBUS or EUS is typically the first approach offered to patients requiring mediastinal nodal evaluation."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.mediastinoscopy
     source: subtype:lusc
     relation: confirmed_by
@@ -987,9 +987,9 @@ edges:
         section: "Figure 1"
         quote: "Surgical techniques include mediastinoscopy, video-mediastinoscopy, anterior mediastinoscopy, and video-assisted thoracic surgery."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.bronchoscopy
     source: subtype:lusc
     relation: confirmed_by
@@ -999,9 +999,9 @@ edges:
         section: "2. Optimizing Tissue Sampling for LC Diagnosis, Subtyping and Molecular Analysis"
         quote: "Bronchoscopy, with or without lymph node sampling, is often recommended as the initial diagnostic procedure for LC."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.confirmed_by.fna_biopsy
     source: subtype:lusc
     relation: confirmed_by
@@ -1011,9 +1011,9 @@ edges:
         section: "If lung cancer is suspected, you will have a biopsy."
         quote: "Fine-needle aspiration (FNA) biopsy of the lung is the removal of tissue or fluid from the lung using a thin needle."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.egfr
     source: subtype:luad
     relation: typically_tested_for
@@ -1023,9 +1023,9 @@ edges:
         section: "4. ALK, ROS1, and EGFR"
         quote: "The EGFR mutation is one of the most common driver mutations in lung adenocarcinoma, and EGFR-mutated adenocarcinoma is characterized by East Asian ethnicity, female gender, and non-/light-smoking history"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.alk
     source: subtype:luad
     relation: typically_tested_for
@@ -1035,9 +1035,9 @@ edges:
         section: "Driver Genetic Alterations and Histology of Lung Adenocarcinoma"
         quote: "In lung adenocarcinoma, rearranged genes, including ALK, ROS1, RET, NTRK1, and NRG1, have been reported."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.ros1
     source: subtype:luad
     relation: typically_tested_for
@@ -1047,9 +1047,9 @@ edges:
         section: "4. ALK, ROS1, and EGFR"
         quote: "ROS1 rearrangement is an oncogenic driver in a subset (1-2%) of lung adenocarcinomas"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.ret
     source: subtype:luad
     relation: typically_tested_for
@@ -1059,9 +1059,9 @@ edges:
         section: "EGFR, ALK, ROS1, and BRAF tests must be performed; NTRK, MET, RET, HER2, and KRAS tests are recommended when the results of EGFR, ALK, ROS1, and BRAF tests are negative or as part of broad testing panels"
         quote: "RET fusions occur in 1%-2% of NSCLC and are more frequent in young never-smokers with adenocarcinomas"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.kras
     source: subtype:luad
     relation: typically_tested_for
@@ -1071,9 +1071,9 @@ edges:
         section: "Driver Genetic Alterations and Histology of Lung Adenocarcinoma"
         quote: "For example, KRAS mutations are frequently detected in lung adenocarcinomas in smokers, whereas genetic alterations in EGFR, ALK, ROS1, and RET are frequently detected in lung adenocarcinomas in non-smokers."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.braf
     source: subtype:luad
     relation: typically_tested_for
@@ -1083,9 +1083,9 @@ edges:
         section: "Adenocarcinoma"
         quote: "Among them, mutations in KRAS, EGFR, and BRAF comprised 32, 11, and 7.0%, respectively."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.met
     source: subtype:luad
     relation: typically_tested_for
@@ -1095,9 +1095,9 @@ edges:
         section: "Adenocarcinoma"
         quote: "Other genetic alterations that promote the RTK/RAS/RAF pathway included MET exon 14 skipping (4.3%), ERBB2 (or HER2) mutation (1.7%), ROS1 fusion (1.7%), ALK fusion (1.3%), MAP2K1 mutation (0.9%), RET fusion (0.9%), NRAS mutation (0.4%), and HRAS mutation (0.4%)."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.her2
     source: subtype:luad
     relation: typically_tested_for
@@ -1107,9 +1107,9 @@ edges:
         section: "Adenocarcinoma"
         quote: "Other genetic alterations that promote the RTK/RAS/RAF pathway included MET exon 14 skipping (4.3%), ERBB2 (or HER2) mutation (1.7%), ROS1 fusion (1.7%), ALK fusion (1.3%), MAP2K1 mutation (0.9%), RET fusion (0.9%), NRAS mutation (0.4%), and HRAS mutation (0.4%)."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.ntrk
     source: subtype:luad
     relation: typically_tested_for
@@ -1119,9 +1119,9 @@ edges:
         section: "EGFR, ALK, ROS1, and BRAF tests must be performed; NTRK, MET, RET, HER2, and KRAS tests are recommended when the results of EGFR, ALK, ROS1, and BRAF tests are negative or as part of broad testing panels"
         quote: "NTRK fusions have been identified in several types of solid tumors and occur in less than 1% of NSCLC patients"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.pdl1_testing
     source: subtype:luad
     relation: typically_tested_for
@@ -1131,9 +1131,9 @@ edges:
         section: "3. PD-L1 Testing on Small Biopsies and Cytology Samples"
         quote: "Current NCCN guidelines recommend quantitative evaluation of tumor cell PD-L1 expression when advanced NSCLC is diagnosed."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.typically_tested_for.pdl1_testing
     source: subtype:lusc
     relation: typically_tested_for
@@ -1143,9 +1143,9 @@ edges:
         section: "3. PD-L1 Testing on Small Biopsies and Cytology Samples"
         quote: "Current NCCN guidelines recommend quantitative evaluation of tumor cell PD-L1 expression when advanced NSCLC is diagnosed."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:nsclc.typically_tested_for.molecular_testing
     source: subtype:nsclc
     relation: typically_tested_for
@@ -1155,9 +1155,9 @@ edges:
         section: "CONCLUSION"
         quote: "At a minimum, tests for EGFR, ALK, ROS1, and BRAF should be performed for treatment decisions in all NSCLC patients."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.typically_tested_for.molecular_testing
     source: subtype:luad
     relation: typically_tested_for
@@ -1167,9 +1167,9 @@ edges:
         section: "Molecular testing for targetable alterations should be performed in all patients with non-small cell lung cancer"
         quote: "It is uncontroversial that molecular testing for targetable alterations should be performed in all patients with adenocarcinoma or an adenocarcinoma component"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:nsclc.referred_to.pathologist
     source: subtype:nsclc
     relation: referred_to
@@ -1179,9 +1179,9 @@ edges:
         section: "Definition of Adenocarcinoma and SqCC"
         quote: "Pathologists are required to categorize lung cancer into adenocarcinoma and SqCC due to the targetable driver genetic alterations identified in lung adenocarcinoma"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.referred_to.pathologist
     source: subtype:lusc
     relation: referred_to
@@ -1191,9 +1191,9 @@ edges:
         section: "Definition of Adenocarcinoma and SqCC"
         quote: "Pathologists are required to categorize lung cancer into adenocarcinoma and SqCC due to the targetable driver genetic alterations identified in lung adenocarcinoma"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.referred_to.pathologist
     source: subtype:luad
     relation: referred_to
@@ -1203,9 +1203,9 @@ edges:
         section: "Consultations"
         quote: "Pathology: for histologic classification, IHC interpretation, and coordination of comprehensive next-generation sequencing molecular profiling"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.referred_to.pulmonologist
     source: subtype:luad
     relation: referred_to
@@ -1215,9 +1215,9 @@ edges:
         section: "Table"
         quote: "A finding of Lung-RADS 3 or 4 warrants expedited referral to pulmonology or thoracic surgery for further evaluation."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.referred_to.thoracic_surgeon
     source: subtype:luad
     relation: referred_to
@@ -1227,9 +1227,9 @@ edges:
         section: "Table"
         quote: "A finding of Lung-RADS 3 or 4 warrants expedited referral to pulmonology or thoracic surgery for further evaluation."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.referred_to.medical_oncologist
     source: subtype:luad
     relation: referred_to
@@ -1239,9 +1239,9 @@ edges:
         section: "Consultations"
         quote: "Medical oncology: for systemic therapy planning, including targeted therapy, immunotherapy, and chemotherapy selection based on molecular profile and disease stage; coordination of adjuvant therapy following surgical resection"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.referred_to.radiation_oncologist
     source: subtype:luad
     relation: referred_to
@@ -1251,9 +1251,9 @@ edges:
         section: "Consultations"
         quote: "Radiation oncology: for SBRT planning in medically inoperable early-stage disease; definitive chemoradiation planning for unresectable stage III disease; palliative radiation for symptomatic metastases"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:luad.referred_to.radiologist
     source: subtype:luad
     relation: referred_to
@@ -1263,9 +1263,9 @@ edges:
         section: "Consultations"
         quote: "Radiology and interventional radiology: for CT-guided biopsy of accessible peripheral lesions, bronchial artery embolization for massive hemoptysis, and image-guided ablation of oligometastatic disease"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.referred_to.pulmonologist
     source: subtype:lusc
     relation: referred_to
@@ -1275,9 +1275,9 @@ edges:
         section: "Enhancing Healthcare Team Outcomes"
         quote: "Given the complexity of care required to treat this condition, an interprofessional healthcare team is needed, including primary clinicians, pulmonologists, cardiothoracic surgeons, medical oncologists, radiation oncologists, surgical oncologists, and palliative care."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.referred_to.thoracic_surgeon
     source: subtype:lusc
     relation: referred_to
@@ -1287,9 +1287,9 @@ edges:
         section: "Enhancing Healthcare Team Outcomes"
         quote: "Given the complexity of care required to treat this condition, an interprofessional healthcare team is needed, including primary clinicians, pulmonologists, cardiothoracic surgeons, medical oncologists, radiation oncologists, surgical oncologists, and palliative care."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.referred_to.medical_oncologist
     source: subtype:lusc
     relation: referred_to
@@ -1299,9 +1299,9 @@ edges:
         section: "Enhancing Healthcare Team Outcomes"
         quote: "Given the complexity of care required to treat this condition, an interprofessional healthcare team is needed, including primary clinicians, pulmonologists, cardiothoracic surgeons, medical oncologists, radiation oncologists, surgical oncologists, and palliative care."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:lusc.referred_to.radiation_oncologist
     source: subtype:lusc
     relation: referred_to
@@ -1311,9 +1311,9 @@ edges:
         section: "Enhancing Healthcare Team Outcomes"
         quote: "Given the complexity of care required to treat this condition, an interprofessional healthcare team is needed, including primary clinicians, pulmonologists, cardiothoracic surgeons, medical oncologists, radiation oncologists, surgical oncologists, and palliative care."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.pathologist
     source: step:tumor_board
     relation: referred_to
@@ -1323,9 +1323,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.pulmonologist
     source: step:tumor_board
     relation: referred_to
@@ -1335,9 +1335,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.thoracic_surgeon
     source: step:tumor_board
     relation: referred_to
@@ -1347,9 +1347,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.medical_oncologist
     source: step:tumor_board
     relation: referred_to
@@ -1359,9 +1359,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.radiation_oncologist
     source: step:tumor_board
     relation: referred_to
@@ -1371,9 +1371,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.radiologist
     source: step:tumor_board
     relation: referred_to
@@ -1383,9 +1383,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.referred_to.molecular_biologist
     source: step:tumor_board
     relation: referred_to
@@ -1395,9 +1395,9 @@ edges:
         section: "Role of core members"
         quote: "Core team encompasses pulmonologists, radiologists and nuclear medicine specialists, pathologists and molecular biologists, thoracic surgeons, medical oncologists, and radiation oncologists [, , ], who must be present in all MDT meetings"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:biopsy.referred_to.pathologist
     source: procedure:biopsy
     relation: referred_to
@@ -1407,9 +1407,9 @@ edges:
         section: "If lung cancer is suspected, you will have a biopsy."
         quote: "A pathologist then views the sample under a microscope to look for cancer cells."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:bronchoscopy.referred_to.pulmonologist
     source: procedure:bronchoscopy
     relation: referred_to
@@ -1419,9 +1419,9 @@ edges:
         section: "Consultations"
         quote: "Interventional pulmonology: for advanced bronchoscopic tissue acquisition (robotic-assisted bronchoscopy, EBUS-TBNA), airway management, and pleural procedures; essential for peripheral nodule evaluation and mediastinal staging"
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:diagnosis_confirmation.referred_to.pathologist
     source: step:diagnosis_confirmation
     relation: referred_to
@@ -1431,9 +1431,9 @@ edges:
         section: "Diagnosis"
         quote: "Before a patient begins lung cancer treatment, an experienced lung cancer pathologist must review the pathological material."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:specialist_referral.next_step.diagnosis_confirmation
     source: step:specialist_referral
     relation: next_step
@@ -1443,9 +1443,9 @@ edges:
         section: "Main tests for lung cancer"
         quote: "If a GP refers you to a specialist because they think you could have lung cancer, you'll have tests to check for cancer."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:diagnosis_confirmation.next_step.staging_workup
     source: step:diagnosis_confirmation
     relation: next_step
@@ -1455,9 +1455,9 @@ edges:
         section: "Table"
         quote: "Once lung adenocarcinoma is confirmed or strongly suspected, the second step in the systematic staging evaluation is required before any treatment is initiated."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:diagnosis_confirmation.next_step.second_opinion
     source: step:diagnosis_confirmation
     relation: next_step
@@ -1467,9 +1467,9 @@ edges:
         section: "Some people decide to get a second opinion."
         quote: "You may want to get a second opinion to confirm your non-small cell lung cancer diagnosis and treatment plan."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:staging_workup.next_step.tumor_board
     source: step:staging_workup
     relation: next_step
@@ -1479,9 +1479,9 @@ edges:
         section: "Can individuals get a second opinion on their surgical pathology results?"
         quote: "For each patient, the results of all pathology examinations and any other tests ordered by the pathologists are reviewed together by the tumor review board , a group of doctors who are experts in different specialties who plan the treatment approach for a patient."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: active
   - id: e:tumor_board.next_step.specialist_referral
     source: step:tumor_board
     relation: next_step
@@ -1491,6 +1491,6 @@ edges:
         section: "After the meeting"
         quote: "The referral to specialists who will continue with the care process should also be effectively managed; this information can be communicated to LC-MDTs of other hospitals that may be involved in the care process."
     curated_by: claude-assisted
-    reviewed_by: null
-    reviewed_at: null
-    status: proposed
+    reviewed_by: HungPham-VNU
+    reviewed_at: "2026-10-20"
+    status: retired

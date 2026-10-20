@@ -27,6 +27,7 @@ sources:
       verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "PDQ® Adult Treatment Editorial Board. PDQ Non-Small Cell Lung Cancer Treatment. Bethesda, MD: National Cancer Institute. Updated 05/15/2025. Available at: https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq. Accessed {retrieved_at:%m/%d/%Y}. [PMID: 26389304]"
       credit_line: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Health Professional Version was originally published by the National Cancer Institute."
@@ -85,6 +86,7 @@ sources:
       verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "PDQ® Adult Treatment Editorial Board. PDQ Non-Small Cell Lung Cancer Treatment (Patient). NCI. Updated 05/16/2025. Available at: https://www.cancer.gov/types/lung/patient/non-small-cell-lung-treatment-pdq. [PMID: 26389355]"
       credit_line: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Patient Version was originally published by the National Cancer Institute."
@@ -127,6 +129,7 @@ sources:
       verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "National Cancer Institute. Surgical Pathology Reports. Reviewed 08/08/2022. Available at: https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet."
       credit_line: "Surgical Pathology Reports was originally published by the National Cancer Institute."
@@ -168,6 +171,7 @@ sources:
       verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "National Cancer Institute. Biomarker Testing for Cancer Treatment. Updated 12/14/2021. Available at: https://www.cancer.gov/about-cancer/treatment/types/biomarker-testing-cancer-treatment."
       credit_line: "Biomarker Testing for Cancer Treatment was originally published by the National Cancer Institute."
@@ -209,6 +213,7 @@ sources:
       verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "National Cancer Institute. Cancer Staging. Reviewed 10/14/2022. Available at: https://www.cancer.gov/about-cancer/diagnosis-staging/staging."
       credit_line: "Cancer Staging was originally published by the National Cancer Institute."
@@ -245,6 +250,7 @@ sources:
       verified_quote: "Unless otherwise indicated, all text within National Cancer Institute (NCI) products is free of copyright and may be reused without our permission."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "National Cancer Institute. Dictionary of Cancer Terms. Available at: https://www.cancer.gov/publications/dictionaries/cancer-terms."
       credit_line: "Dictionary of Cancer Terms definitions were originally published by the National Cancer Institute."
@@ -313,6 +319,7 @@ sources:
       verified_quote: "Most CDC public health information is public domain; credit Source: CDC and note the material is available at no charge on the agency website."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Centers for Disease Control and Prevention. Lung Cancer Basics. Updated 05/12/2026. Available at: https://www.cdc.gov/lung-cancer/about/index.html."
       no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
@@ -351,6 +358,7 @@ sources:
       verified_quote: "Most CDC public health information is public domain; credit Source: CDC and note the material is available at no charge on the agency website."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Centers for Disease Control and Prevention. Symptoms of Lung Cancer. Updated 05/12/2026. Available at: https://www.cdc.gov/lung-cancer/symptoms/index.html."
       no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
@@ -385,6 +393,7 @@ sources:
       verified_quote: "Most CDC public health information is public domain; credit Source: CDC and note the material is available at no charge on the agency website."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Centers for Disease Control and Prevention. Treatment of Lung Cancer. Updated 05/12/2026. Available at: https://www.cdc.gov/lung-cancer/treatment/index.html."
       no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
@@ -423,6 +432,7 @@ sources:
       verified_quote: "Licensee MDPI, Basel, Switzerland. This article is an open access article distributed under the terms and conditions of the Creative Commons Attribution (CC BY) license"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Inamura K. Update on Immunohistochemistry for the Diagnosis of Lung Cancer. Cancers (Basel). 2018. doi:10.3390/cancers10030072. CC BY 4.0."
       adapted_attribution: "Translated/adapted from Inamura K. (2018), CC BY 4.0; changes were made."
@@ -463,6 +473,7 @@ sources:
       verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Inamura K. Lung Cancer: Understanding Its Molecular Pathology and the 2015 WHO Classification. Front Oncol. 2017. doi:10.3389/fonc.2017.00193. CC BY 4.0."
       adapted_attribution: "Translated/adapted from Inamura K. (2017), CC BY 4.0; changes were made."
@@ -510,6 +521,7 @@ sources:
       verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: false}
+    display_allowed: true
     attribution:
       citation: "Chang S, et al. Molecular biomarker testing for NSCLC: consensus statement of the Korean Cardiopulmonary Pathology Study Group. J Pathol Transl Med. 2021. doi:10.4132/jptm.2021.03.23. CC BY-NC 4.0."
       adapted_attribution: "Translated/adapted from Chang S, et al. (2021), CC BY-NC 4.0; changes were made."
@@ -552,6 +564,7 @@ sources:
       verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Hofman P, et al. Current challenges and practical aspects of molecular pathology for NSCLC. Virchows Arch. 2024. doi:10.1007/s00428-023-03651-1. CC BY 4.0."
       adapted_attribution: "Translated/adapted from Hofman P, et al. (2024), CC BY 4.0; changes were made."
@@ -605,6 +618,7 @@ sources:
       verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Guirado M, et al. Quality indicators and excellence requirements for a multidisciplinary lung cancer tumor board. Clin Transl Oncol. 2022. doi:10.1007/s12094-021-02712-8. CC BY 4.0."
       adapted_attribution: "Translated/adapted from Guirado M, et al. (2022), CC BY 4.0; changes were made."
@@ -656,6 +670,7 @@ sources:
       verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "Lalic N, et al. Invasive Diagnostic Procedures from Bronchoscopy to Surgical Biopsy. Medicina (Kaunas). 2023. doi:10.3390/medicina59101723. CC BY 4.0."
       adapted_attribution: "Translated/adapted from Lalic N, et al. (2023), CC BY 4.0; changes were made."
@@ -700,6 +715,7 @@ sources:
       verified_at: "2026-10-19"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: false}
+    display_allowed: true
     attribution:
       citation: "StatPearls. Lung Adenocarcinoma. Available at: https://www.ncbi.nlm.nih.gov/books/NBK519578/. CC BY-NC-ND 4.0."
     default_applicable_labels: [LUAD, LUSC]
@@ -757,6 +773,7 @@ sources:
       verified_at: "2026-10-19"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: false}
+    display_allowed: true
     attribution:
       citation: "StatPearls. Squamous Cell Lung Cancer. Available at: https://www.ncbi.nlm.nih.gov/books/NBK564510/. CC BY-NC-ND 4.0."
     default_applicable_labels: [LUAD, LUSC]
@@ -853,6 +870,7 @@ sources:
       verified_quote: "You are free to copy, publish, distribute and transmit the Information, and to adapt it, provided you acknowledge the source of the Information."
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
     attribution:
       citation: "NHS. Tests and next steps. Reviewed 08/20/2026. Available at: https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/."
       adapted_attribution: "Contains public sector information licensed under the Open Government Licence v3.0."

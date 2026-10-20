@@ -1,9 +1,9 @@
 {
   "glossary": {
     "files": {
-      "knowledge/glossary/nsclc_terms.en-vi.yaml": "11a4049424cbb4bba8a0733d5c1950c23a1e41f93a9c892a6005cd874cfa3260"
+      "knowledge/glossary/nsclc_terms.en-vi.yaml": "d4d21120a1dc8fe11184de7e831ddc671cc7daf780b0999401ffee754951b570"
     },
-    "sha256": "11a4049424cbb4bba8a0733d5c1950c23a1e41f93a9c892a6005cd874cfa3260",
+    "sha256": "d4d21120a1dc8fe11184de7e831ddc671cc7daf780b0999401ffee754951b570",
     "version": "gloss_v1"
   },
   "honesty_level": "SYNTHETIC-TESTED",
