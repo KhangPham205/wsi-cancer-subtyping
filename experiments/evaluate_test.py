@@ -2718,6 +2718,49 @@ def publish_outputs(
     return order
 
 
+def _check_first_access(inputs: HeldoutInputs, *, confirm: bool) -> None:
+    """The first TRAINED-ON-REAL access needs ``--confirm-unlock`` (D-07, T-16-53); exit 4, read only.
+
+    ``TestLock.acquire`` refuses the same case, but it logs the refusal into (and creates) the lock file. Refusing here, from
+    the read-only count, keeps the lock absent until the access is really intended.
+    """
+    if inputs.honesty_level == "TRAINED-ON-REAL" and not confirm:
+        lock = TestLock.from_cv_split_dict(inputs.split_mapping)
+        if lock.access_count() == 0:
+            raise _fail(
+                EXIT_TEST_REFUSED, "first_access_requires_confirmation",
+                "The first access to the held-out test needs --confirm-unlock; nothing was accessed.", access_count=0,
+            )
+
+
+def _check_bags(members: Sequence[Member], inputs: HeldoutInputs) -> None:
+    """Resolve every member's bag set on the test slides BEFORE the lock (D-11, D-40); manifests only, nothing is scored.
+
+    A missing or misaligned part is exit 6 ``missing_test_features`` / ``misaligned_features`` (``BagResolutionError``); a
+    member whose resolved slides are not exactly the split's test slides is exit 6 ``slide_set_mismatch``, so all members
+    are always scored on the identical set. The attention group names are validated here too (T-16-56).
+    """
+    expected = sorted(inputs.test_ids)
+    keys: set[str] = set()
+    for member in members:
+        key = member_key(member.member_id)
+        if key in keys:
+            raise _mismatch("Two member ids map to the same attention.h5 group name.")
+        keys.add(key)
+        contract = read_contract(member.checkpoint_dir)
+        try:
+            bags = resolve_member_bags(
+                contract, expected, processed_dir=processed_dir(), dataset=inputs.dataset, extractions=inputs.extraction_pins
+            )
+        except BagResolutionError as exc:
+            raise _fail(EXIT_MISSING_FEATURES, exc.reason_code, f"{member.member_id}: {exc.message}") from None
+        if sorted(bag.slide_id for bag in bags) != expected:
+            raise _fail(
+                EXIT_MISSING_FEATURES, "slide_set_mismatch",
+                f"{member.member_id}: {len(bags)} of {len(expected)} test slides resolved; every member needs the identical set.",
+            )
+
+
 def _acquire_access(
     inputs: HeldoutInputs, subject: dict[str, Any], run_id: str, *, confirm: bool, session: dict[str, Any]
 ) -> TestAccessGrant:
@@ -2766,6 +2809,8 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
     subject = access_subject(document)
     subject_sha = subject_sha256(subject)
     device = args.device or plan["inference"]["device"]
+    _check_first_access(inputs, confirm=args.confirm_unlock)
+    _check_bags(members, inputs)  # every refusal that needs no lock comes before it: bags, then the GPU, then acquire
 
     with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose="heldout_eval") as resolved:
         grant = _acquire_access(inputs, subject, run_dir.name, confirm=args.confirm_unlock, session=session)
