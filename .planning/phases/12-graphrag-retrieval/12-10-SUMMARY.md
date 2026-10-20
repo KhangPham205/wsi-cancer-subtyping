@@ -84,7 +84,7 @@ the student with tooling only (default), or the executor drafts for student revi
 
 ## Task Commits
 
-1. **Task 1: Q-J/U-1 authorship decision** - `pending` (docs)
+1. **Task 1: Q-J/U-1 authorship decision** - `6689b69` (docs)
 
 **Plan metadata:** pending (plan in progress at the Task 2 human checkpoint; STATE/ROADMAP
 updates deferred to close-out after Task 3)
@@ -95,10 +95,15 @@ updates deferred to close-out after Task 3)
 
 ## Task 2 status (checkpoint — student review pending)
 
-Drafts were written to the git-ignored `data/eval/gold_v1_drafts/` after the Task 1 commit;
-`gold validate --require-spans` exits 0. Full counts, the validate command, the REVIEW.md path
-and the required student actions are in the executor's Task 2 checkpoint message (not in this
-file, which predates the drafts by design). No draft content has been committed to git.
+Drafts were written to the git-ignored `data/eval/gold_v1_drafts/` after the Task 1 commit
+(groups.jsonl, questions.jsonl, report_items.jsonl, manifest.json from `gold split`, REVIEW.md).
+`gold validate --gold-dir data/eval/gold_v1_drafts --normalized-dir data/knowledge/normalized
+--require-spans` exits 0 (also clean with `--expect-full --knowledge-dir knowledge`).
+Counts: 20 groups (16 Q&A + 4 report), 96 questions (48 EN + 48 VI), 8 report items,
+32 nuggets, 33 quoted spans (all resolved, NFC sha). Split: 7 dev / 13 test per D-39.
+Modes: authorship ai_assisted, VI ai_assisted. No draft content committed to git;
+`knowledge/eval/` untouched. Full checkpoint facts are in the executor's Task 2
+checkpoint message of 2026-10-20.
 
 ## Decisions Made
 
