@@ -1275,3 +1275,33 @@ def test_register_refuses_live_lock_nonzero(tmp_path, capsys):
     assert code == 7, err
     assert "held-out test lock" in err and "test_set_sha256" in err
     assert _registry_untouched(registry)
+
+
+def test_refit_seed_override_default_unchanged(tmp_path, capsys):
+    """16-07 (D-08, C9, T-16-16): without --seed the refit keeps split.refit.seed (1337) in the contract and the manifest;
+    --seed 3337 sets training.refit.seed and seeds.refit to 3337 and trains different weights. Nothing else changes."""
+    world = completed_cv_world(tmp_path, capsys)
+    default_dir, other_dir = tmp_path / "refit_default_seed", tmp_path / "refit_seed_3337"
+    code, out, err = run_refit_cli(world, capsys, "--run-dir", default_dir)
+    assert code == 0, err[-3000:]
+    default_summary = json.loads(out)
+    code, out, err = run_refit_cli(world, capsys, "--run-dir", other_dir, "--seed", 3337)
+    assert code == 0, err[-3000:]
+    other_summary = json.loads(out)
+
+    def record(run_dir: Path) -> tuple[dict, dict]:
+        contract = json.loads((run_dir / "checkpoint" / "synthetic_v0_abmil_v1" / "checkpoint.json").read_text())
+        return contract, _manifest(run_dir)
+
+    default_contract, default_manifest = record(default_dir)
+    other_contract, other_manifest = record(other_dir)
+    assert default_contract["training"]["refit"]["seed"] == 1337
+    assert default_manifest["seeds"]["refit"] == 1337
+    assert other_contract["training"]["refit"]["seed"] == 3337
+    assert other_manifest["seeds"]["refit"] == 3337
+    assert default_summary["weights_sha256"] != other_summary["weights_sha256"]
+    # the seed changes the init only: the pre-registered E and the calibration are those of the default refit
+    assert default_summary["refit_epochs"] == other_summary["refit_epochs"]
+    assert default_contract["calibration"]["temperature"] == other_contract["calibration"]["temperature"]
+    # the flag is optional: the parser default is None (= today's behaviour)
+    assert refit_model.build_parser().parse_args(["--config", "c.yaml", "--cv-run", "r"]).seed is None
