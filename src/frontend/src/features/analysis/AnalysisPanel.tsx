@@ -15,8 +15,9 @@ import type {
   PatchExtractionSummary,
 } from "../../services/api";
 import type { AnalysisSelection } from "../screening/screeningState";
-import { en, formatPercent, useLang, useT } from "../../i18n";
+import { en, formatPercent, useLang, useT, VI_REVIEW } from "../../i18n";
 import { heldOutGuard, safeInteger, safeNumber } from "../screening/heldOut";
+import { UnverifiedMark } from "../screening/UnverifiedMark";
 import type { Lang, TranslateFn } from "../../i18n";
 
 interface AnalysisPanelProps {
@@ -616,17 +617,21 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
   }
   const cv = model.cv_estimate;
   const ci = cv?.ci95 ?? null;
-  const cvText =
-    cv && typeof cv.mean === "number" && Number.isFinite(cv.mean)
-      ? cv.mean.toFixed(3)
-      : t("analysis.na");
+  const na = t("analysis.na");
+  // The CV clause goes through the same formatter as the held-out line, so one paragraph never mixes decimal separators in VI.
+  const cvText = safeNumber(cv?.mean, lang, na);
   const ciText =
     ci && ci.length === 2 && ci.every((b) => typeof b === "number" && Number.isFinite(b))
-      ? `${t("analysis.model.ci_label")} ${(ci[0] as number).toFixed(3)}–${(ci[1] as number).toFixed(3)}`
+      ? `${t("analysis.model.ci_label")} ${safeNumber(ci[0], lang, na)}–${safeNumber(ci[1], lang, na)}`
       : t("analysis.model.ci_unavailable");
   const evaluated = model.held_out_test_status === "evaluated";
-  const numbers = evaluated ? panelHeldOut(model) : null;
-  const na = t("analysis.na");
+  // S4: a synthetic card never shows a held-out number, whatever the backend sent (decided before the guard).
+  const synthetic = evaluated && model.honesty_level === "SYNTHETIC-TESTED";
+  const numbers = evaluated && !synthetic ? panelHeldOut(model) : null;
+  const rerunCount = model.held_out_rerun_count;
+  const showRerun = numbers !== null && typeof rerunCount === "number" && Number.isInteger(rerunCount) && rerunCount > 0;
+  const multiple = numbers !== null && numbers.count > 1;
+  const unverifiedVi = lang === "vi" && VI_REVIEW.status !== "REVIEWED";
   const heldOut = evaluated ? t("analysis.model.held_out_evaluated") : t("analysis.model.held_out_not_evaluated");
   return (
     <>
@@ -647,6 +652,12 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
               n_patients: safeInteger(numbers.nPatients, lang, na),
               count: safeInteger(numbers.count, lang, na),
             })}
+            {showRerun && ` · ${t("analysis.held_out.rerun", { count: safeInteger(rerunCount, lang, na) })}`}
+            {unverifiedVi && <UnverifiedMark />}
+          </span>
+        ) : synthetic ? (
+          <span className="analysis-held-out" data-testid="analysis-held-out-status">
+            {t("modelcard.held_out.synthetic")}
           </span>
         ) : (
           <>
@@ -656,8 +667,12 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
         )}
       </p>
       {numbers && (
-        <p className="processing-stat muted" data-testid="analysis-held-out-caption">
+        <p
+          className={multiple ? "processing-stat analysis-held-out-caption--caution" : "processing-stat muted"}
+          data-testid="analysis-held-out-caption"
+        >
           {t("analysis.held_out.caption")}
+          {multiple && ` ${t("modelcard.held_out.access_multiple")}`}
         </p>
       )}
     </>
