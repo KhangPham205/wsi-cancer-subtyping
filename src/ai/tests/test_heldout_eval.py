@@ -178,3 +178,173 @@ def test_load_predictions_roundtrip_and_empty_file(tmp_path):
     nan_file.write_text(json.dumps({**rows[0], "logits": [0.0, float("nan")]}) + "\n")
     with pytest.raises(ValueError, match="non-finite"):
         heldout.load_predictions(nan_file)
+
+
+# --------------------------------------------------------------------------------------
+# Task 2: the full D-16 metric set, Wilson intervals, undefined values, auxiliary members
+# --------------------------------------------------------------------------------------
+
+ECE_BINS = {"equal_mass": 5, "equal_width": 10}
+
+
+def _full(rows, *, B=60, seed=3, temperature=None, positive_class="LUSC"):
+    indices = heldout.shared_bootstrap_indices(rows, B=B, seed=seed)
+    return heldout.heldout_metrics(
+        rows,
+        CLASSES,
+        indices=indices,
+        wilson_alpha=0.05,
+        ece_bins=ECE_BINS,
+        temperature=temperature,
+        positive_class=positive_class,
+    )
+
+
+def _walk_metric_dicts(node, path=""):
+    """Yield (path, dict) for every ``{value, ci95, ...}`` metric dict in a result tree."""
+    if isinstance(node, dict):
+        if "value" in node and "ci95" in node:
+            yield path, node
+        for key, child in node.items():
+            yield from _walk_metric_dicts(child, f"{path}/{key}")
+
+
+def test_heldout_metrics_full_set_hand_computed_toy():
+    result = _full(_toy_rows(), temperature=1.7)
+
+    assert result["accuracy"]["value"] == 4 / 6  # unrounded float64, not a rounded literal
+    assert result["balanced_accuracy"]["value"] == pytest.approx(2 / 3, abs=1e-12)
+    assert result["macro_f1"]["value"] == pytest.approx(2 / 3, abs=1e-12)
+    for name in CLASSES:  # confusion [[2, 1], [1, 2]] gives 2/3 everywhere
+        per_class = result["per_class"][name]
+        assert per_class["support"] == 3
+        assert per_class["precision"]["value"] == pytest.approx(2 / 3, abs=1e-12)
+        assert per_class["recall"]["value"] == pytest.approx(2 / 3, abs=1e-12)
+        assert per_class["f1"]["value"] == pytest.approx(2 / 3, abs=1e-12)
+    assert result["confusion_matrix"]["matrix"] == [[2, 1], [1, 2]]
+    assert result["confusion_matrix"]["axes"] == "rows=true class, columns=predicted class"
+
+    # step-wise average precision: LUSC positives rank 1, 2, 5 -> (1 + 1 + 3/5) / 3; LUAD ranks 1, 3, 4
+    assert result["pr_auc"]["LUSC"]["value"] == pytest.approx((1 + 1 + 3 / 5) / 3, abs=1e-12)
+    assert result["pr_auc"]["LUAD"]["value"] == pytest.approx((1 + 2 / 3 + 3 / 4) / 3, abs=1e-12)
+
+    assert result["brier"]["value"] == pytest.approx(
+        np.mean([0.1**2, 0.4**2, 0.7**2, 0.65**2, 0.2**2, 0.1**2]), abs=1e-12
+    )
+    assert result["nll"]["value"] == pytest.approx(
+        -np.mean([math.log(p) for p in (0.9, 0.6, 0.3, 0.35, 0.8, 0.9)]), abs=1e-12
+    )
+    # equal-mass 5 bins of 6 samples (sizes 2, 1, 1, 1, 1) and equal-width 10 bins, by hand
+    assert result["ece_em5"]["value"] == pytest.approx((2 * 0.125 + 0.7 + 0.2 + 0.1 + 0.1) / 6, abs=1e-12)
+    assert result["ece_ew10"]["value"] == pytest.approx((0.4 + 2 * 0.675 + 0.2 + 2 * 0.1) / 6, abs=1e-12)
+
+    for path, metric in _walk_metric_dicts(result):
+        assert metric["n_patients"] == 6 and metric["n_slides"] == 6, path
+        assert metric["ci_method"] == "patient-cluster stratified bootstrap, B=60, percentile", path
+    assert result["temperature"] == 1.7  # recorded, never fitted
+    assert result["wilson_alpha"] == 0.05 and result["ece_bins"] == ECE_BINS
+
+
+def test_auc_symmetric_and_pr_auc_per_positive_class_with_prevalence():
+    specs = [  # 5 LUAD, 3 LUSC: prevalence 5/8 and 3/8
+        ("pat_01", 0, 0.05), ("pat_02", 0, 0.25), ("pat_03", 0, 0.45), ("pat_04", 0, 0.60),
+        ("pat_05", 0, 0.15), ("pat_06", 1, 0.55), ("pat_07", 1, 0.85), ("pat_08", 1, 0.35),
+    ]
+    rows = [_row("m0", key, t, p) for key, t, p in specs]
+    as_lusc = _full(rows, positive_class="LUSC")
+    as_luad = _full(rows, positive_class="LUAD")
+
+    assert as_lusc["roc_auc"]["value"] == pytest.approx(as_luad["roc_auc"]["value"], abs=1e-12)
+    assert as_lusc["roc_auc"]["ci95"] == pytest.approx(as_luad["roc_auc"]["ci95"], abs=1e-12)
+    assert as_lusc["positive_class"] == "LUSC" and as_luad["positive_class"] == "LUAD"
+    for result in (as_lusc, as_luad):
+        assert result["pr_auc"]["LUAD"]["prevalence"] == pytest.approx(5 / 8, abs=1e-12)
+        assert result["pr_auc"]["LUSC"]["prevalence"] == pytest.approx(3 / 8, abs=1e-12)
+        assert result["pr_auc"]["LUAD"]["value"] != result["pr_auc"]["LUSC"]["value"]
+
+
+def test_wilson_interval_reference_27_of_30():
+    rows = []
+    for i in range(30):
+        true_index = i % 2
+        wrong = i in (0, 5, 11)  # 27 correct of 30
+        correct_p = 0.9 if true_index == 1 else 0.1
+        p = 1.0 - correct_p if wrong else correct_p
+        rows.append(_row("m0", f"pat_{i:02d}", true_index, p + 0.001 * i))
+    result = _full(rows)
+
+    accuracy = result["accuracy"]
+    assert accuracy["value"] == 27 / 30
+    assert accuracy["wilson95"] == pytest.approx([0.744, 0.965], abs=1e-3)
+    for name in CLASSES:
+        recall = result["per_class"][name]["recall"]
+        assert recall["wilson95"] is not None and recall["wilson95"][0] < recall["value"] < recall["wilson95"][1]
+    assert "wilson95" not in result["roc_auc"]
+
+
+def test_metrics_invariant_to_row_order():
+    rows = _toy_rows()
+    indices = heldout.shared_bootstrap_indices(rows, B=40, seed=9)
+    kwargs = {"indices": indices, "wilson_alpha": 0.05, "ece_bins": ECE_BINS, "temperature": None}
+    base = heldout.heldout_metrics(rows, CLASSES, **kwargs)
+    rng = np.random.default_rng(0)
+    for _ in range(5):
+        shuffled = [rows[i] for i in rng.permutation(len(rows))]
+        assert heldout.heldout_metrics(shuffled, CLASSES, **kwargs) == base
+        again = heldout.shared_bootstrap_indices(shuffled, B=40, seed=9)
+        assert all(np.array_equal(a, b) for a, b in zip(indices, again, strict=True))
+
+
+def test_undefined_values_are_null_with_reason_and_json_safe():
+    single = [_row("m0", f"pat_{i}", 0, 0.1 + 0.05 * i) for i in range(5)]  # LUAD only
+    result = _full(single)
+
+    assert result["roc_auc"]["value"] is None
+    assert result["roc_auc"]["ci95"] is None
+    assert result["roc_auc"]["reason"] == binary_auroc(np.zeros(5), np.zeros(5))[1] == "no positive samples"
+    json.dumps(result, allow_nan=False)  # raises on NaN or Infinity
+    undefined = [(path, m) for path, m in _walk_metric_dicts(result) if m["value"] is None]
+    assert undefined, "a single-class set must produce undefined values"
+    for path, metric in undefined:
+        assert metric["ci95"] is None and metric["reason"], path
+    assert result["per_class"]["LUSC"]["recall"]["value"] is None
+    assert result["per_class"]["LUSC"]["recall"]["wilson95"] is None
+    assert result["per_class"]["LUSC"]["precision"]["value"] is None
+    assert result["balanced_accuracy"]["value"] is None
+    for path, metric in _walk_metric_dicts(result):
+        if metric["value"] is not None:
+            assert math.isfinite(metric["value"]), path
+
+    # a replicate-level undefined value is counted and explained, not dropped silently
+    rows = [_row("m0", key, t, p) for key, t, p in TOY]
+    rows[0] = _row("m0", "pat_a", 0, 0.9)  # the only LUSC prediction is a false positive
+    rows[3] = _row("m0", "pat_d", 1, 0.2)
+    rows[4] = _row("m0", "pat_e", 1, 0.3)
+    rows[5] = _row("m0", "pat_f", 1, 0.4)
+    rows[2] = _row("m0", "pat_c", 0, 0.1)
+    rows[1] = _row("m0", "pat_b", 0, 0.2)
+    sparse = _full(rows, B=100, seed=2)
+    precision = sparse["per_class"]["LUSC"]["precision"]
+    assert precision["value"] == 0.0 and precision["undefined_resamples"] > 0
+    assert precision["reason"] == f"{precision['undefined_resamples']} of 100 resamples undefined"
+    json.dumps(sparse, allow_nan=False)
+
+
+def test_aux_metrics_roc_auc_and_accuracy_only_labelled():
+    rows = _toy_rows("aux_fold0")
+    indices = heldout.shared_bootstrap_indices(rows, B=30, seed=4)
+    aux = heldout.aux_metrics(rows, CLASSES, indices=indices)
+
+    assert set(aux) == {"roc_auc", "accuracy", "label"}
+    assert aux["label"] == heldout.AUX_LABEL == "auxiliary model; not an estimate of any deployed model"
+    assert aux["roc_auc"]["value"] == pytest.approx(7 / 9, abs=1e-12)
+    assert aux["accuracy"]["value"] == 4 / 6
+
+
+def test_temperature_is_recorded_not_fitted_and_bca_is_omitted_with_reason():
+    result = _full(_toy_rows(), temperature=2.0)
+    assert result["temperature"] == 2.0
+    assert result["bca"] == {"value": None, "ci95": None, "reason": "not provided by wsi_ai.evaluation.stats"}
+    assert not hasattr(heldout, "fit_temperature")
+    source = open(heldout.__file__, encoding="utf-8").read()
+    assert "fit_temperature(" not in source and "import fit_temperature" not in source
