@@ -64,17 +64,17 @@ FIRST_PARTY_IDS = [
 
 
 def test_v1_allowlist_ids_present():
-    """The 20 CORPUS section 4 ids are drafted proposed (BYT pending_acquisition)."""
+    """The 20 CORPUS section 4 ids are active after 11-29 (BYT pending_acquisition)."""
     loaded = registry.load_registry(KNOWLEDGE_DIR)
     by_id = {e.source_id: e for e in loaded.entries}
     assert len(V1_ALLOWLIST_IDS) == 20
     for source_id in V1_ALLOWLIST_IDS:
         assert source_id in by_id, source_id
-        expected = "pending_acquisition" if source_id == "byt_qd4825_2018_nsclc_vi" else "proposed"
+        expected = "pending_acquisition" if source_id == "byt_qd4825_2018_nsclc_vi" else "active"
         assert by_id[source_id].status == expected, source_id
     for source_id in FIRST_PARTY_IDS:
         assert source_id in by_id, source_id
-        assert by_id[source_id].status == "proposed", source_id
+        assert by_id[source_id].status == "active", source_id
 
 
 def test_excluded_entries_present_with_evidence():

@@ -2,10 +2,10 @@ schema_version: "sources/1.0"
 corpus_id: nsclc_luad_lusc
 corpus_version: "2026.10.0"
 labels: [LUAD, LUSC]
-non_commercial_use: null
+non_commercial_use: {confirmed_by: HungPham-VNU, confirmed_at: "2026-10-17", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}
 sources:
   - source_id: nci_pdq_nsclc_treatment_hp
-    status: proposed
+    status: active
     title: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Health Professional Version"
     publisher: "National Cancer Institute (PDQ® Adult Treatment Editorial Board)"
     url: "https://www.cancer.gov/types/lung/hp/non-small-cell-lung-treatment-pdq"
@@ -61,10 +61,10 @@ sources:
       - {path: ["About This PDQ Summary"], reason: boilerplate}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_pdq_nsclc_treatment_hp.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nci_pdq_nsclc_treatment_hp.md"}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: nci_pdq_nsclc_treatment_patient
-    status: proposed
+    status: active
     title: "Non-Small Cell Lung Cancer Treatment (PDQ®)–Patient Version"
     publisher: "National Cancer Institute (PDQ® Adult Treatment Editorial Board)"
     url: "https://www.cancer.gov/types/lung/patient/non-small-cell-lung-treatment-pdq"
@@ -104,10 +104,10 @@ sources:
       - {match: "To Learn More About Non-Small Cell Lung Cancer", reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_pdq_nsclc_treatment_patient.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nci_pdq_nsclc_treatment_patient.md"}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: nci_fs_pathology_reports
-    status: proposed
+    status: active
     title: "Surgical Pathology Reports"
     publisher: "National Cancer Institute"
     url: "https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet"
@@ -145,10 +145,10 @@ sources:
       - {path: ["Can individuals get a second opinion on their surgical pathology results?"], topic: referral_mdt}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_fs_pathology_reports.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nci_fs_pathology_reports.md"}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: nci_biomarker_testing
-    status: proposed
+    status: active
     title: "Biomarker Testing for Cancer Treatment"
     publisher: "National Cancer Institute"
     url: "https://www.cancer.gov/about-cancer/treatment/types/biomarker-testing-cancer-treatment"
@@ -186,10 +186,10 @@ sources:
       - {path: ["How much does biomarker testing for cancer treatment cost?"], reason: jurisdiction}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_biomarker_testing.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nci_biomarker_testing.md"}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: nci_cancer_staging
-    status: proposed
+    status: active
     title: "Cancer Staging"
     publisher: "National Cancer Institute"
     url: "https://www.cancer.gov/about-cancer/diagnosis-staging/staging"
@@ -222,10 +222,10 @@ sources:
       - {path: ["How Stage Is Determined", "Systems That Describe Stage", "Other Ways to Describe Stage"], topic: staging_workup}
     unknown_heading_policy: fail
     html: {profile: cancer_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_cancer_staging.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nci_cancer_staging.md"}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: nci_dictionary_terms
-    status: proposed
+    status: active
     title: "Dictionary of Cancer Terms (curated Patient/en terms)"
     publisher: "National Cancer Institute"
     url: "https://www.cancer.gov/publications/dictionaries/cancer-terms"
@@ -290,10 +290,10 @@ sources:
         - {term: "metastasis", topic: overview}
         - {term: "hemoptysis", topic: symptoms}
         - {term: "artificial intelligence", topic: overview}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nci_dictionary_terms.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nci_dictionary_terms.md"}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: cdc_lung_cancer_basics
-    status: proposed
+    status: active
     title: "Lung Cancer Basics"
     publisher: "Centers for Disease Control and Prevention"
     url: "https://www.cdc.gov/lung-cancer/about/index.html"
@@ -328,10 +328,10 @@ sources:
       - {path: ["Types", "More information"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: cdc_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_basics.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/cdc_lung_cancer_basics.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-1 approve: manual browser acquisition, public-domain CDC page; decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: cdc_lung_cancer_symptoms
-    status: proposed
+    status: active
     title: "Symptoms of Lung Cancer"
     publisher: "Centers for Disease Control and Prevention"
     url: "https://www.cdc.gov/lung-cancer/symptoms/index.html"
@@ -362,10 +362,10 @@ sources:
       - {path: ["_preamble"], reason: boilerplate}
     unknown_heading_policy: fail
     html: {profile: cdc_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_symptoms.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/cdc_lung_cancer_symptoms.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-2 approve: manual browser acquisition, public-domain CDC page; decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: cdc_lung_cancer_treatment
-    status: proposed
+    status: active
     title: "Treatment of Lung Cancer"
     publisher: "Centers for Disease Control and Prevention"
     url: "https://www.cdc.gov/lung-cancer/treatment/index.html"
@@ -398,10 +398,10 @@ sources:
       - {path: ["Complementary and alternative medicine"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: cdc_gov}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/cdc_lung_cancer_treatment.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/cdc_lung_cancer_treatment.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-3 approve: manual browser acquisition, public-domain CDC page; treatment/drug content excluded by section rules; decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: pmc5876647_inamura2018_ihc
-    status: proposed
+    status: active
     title: "Update on Immunohistochemistry for the Diagnosis of Lung Cancer"
     publisher: "MDPI (Cancers)"
     url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC5876647/"
@@ -438,10 +438,10 @@ sources:
       - {match: "Mesothelioma", reason: off_label}
       - {match: "NUT", reason: off_label}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc5876647_inamura2018_ihc.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/pmc5876647_inamura2018_ihc.md"}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: pmc5581350_inamura2017_who
-    status: proposed
+    status: active
     title: "Lung Cancer: Understanding Its Molecular Pathology and the 2015 WHO Classification"
     publisher: "Frontiers (Frontiers in Oncology)"
     url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC5581350/"
@@ -486,10 +486,10 @@ sources:
       - {path: ["Author Contributions"], reason: boilerplate}
       - {path: ["Conflict of Interest Statement"], reason: boilerplate}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc5581350_inamura2017_who.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/pmc5581350_inamura2017_who.md"}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: pmc8141968_kcpsg2021_biomarker
-    status: proposed
+    status: active
     title: "Molecular biomarker testing for NSCLC: consensus statement of the Korean Cardiopulmonary Pathology Study Group"
     publisher: "Journal of Pathology and Translational Medicine"
     url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8141968/"
@@ -528,10 +528,10 @@ sources:
     excluded_sections:
       - {match: "MFDS", reason: jurisdiction}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc8141968_kcpsg2021_biomarker.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/pmc8141968_kcpsg2021_biomarker.md"}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: pmc10948551_hofman2024_molpath
-    status: proposed
+    status: active
     title: "Current challenges and practical aspects of molecular pathology for NSCLC"
     publisher: "Springer (Virchows Archiv)"
     url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10948551/"
@@ -581,10 +581,10 @@ sources:
       - {path: ["Challenges faced by molecular pathologists in thoracic oncology: major concerns and perspectives", "Novel issues in the treatment of early stage non-small cell lung cancers"], reason: treatment_regimen}
       - {path: ["Short- and mid-term perspectives", "Anticipate primary and secondary resistances to targeted therapies and immunotherapies, as well as their toxicities"], reason: treatment_regimen}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc10948551_hofman2024_molpath.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/pmc10948551_hofman2024_molpath.md"}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: pmc8525055_guirado2022_mdt
-    status: proposed
+    status: active
     title: "Quality indicators and excellence requirements for a multidisciplinary lung cancer tumor board (Spanish Lung Cancer Group)"
     publisher: "Springer (Clinical and Translational Oncology)"
     url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8525055/"
@@ -632,10 +632,10 @@ sources:
       - {path: ["Excellence requirements and quality indicators"], topic: referral_mdt}
       - {path: ["Conclusions"], topic: referral_mdt}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc8525055_guirado2022_mdt.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/pmc8525055_guirado2022_mdt.md"}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: pmc10608158_lalic2023_sampling
-    status: proposed
+    status: active
     title: "Invasive Diagnostic Procedures from Bronchoscopy to Surgical Biopsy — Optimization of NSCLC Samples for Molecular Testing"
     publisher: "MDPI (Medicina)"
     url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10608158/"
@@ -677,10 +677,10 @@ sources:
       - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC", "7.1. Histological Changes in LC"], reason: treatment_regimen}
       - {path: ["7. The Importance of Rebiopsy in the Era of Molecular Therapy for LC", "7.2. Acquired Resistance and Rebiopsy in the Era of Molecular Testing"], reason: treatment_regimen}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/pmc10608158_lalic2023_sampling.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/pmc10608158_lalic2023_sampling.md"}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: statpearls_nbk519578_luad
-    status: proposed
+    status: active
     title: "Lung Adenocarcinoma"
     publisher: "StatPearls"
     url: "https://www.ncbi.nlm.nih.gov/books/NBK519578/"
@@ -697,6 +697,7 @@ sources:
     licence:
       id: CC-BY-NC-ND-4.0
       url: "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+      verified_at: "2026-10-19"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: false}
     attribution:
@@ -733,10 +734,10 @@ sources:
       - {match: "References", reason: boilerplate}
     unknown_heading_policy: fail
     html: {profile: ncbi_bookshelf}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/statpearls_nbk519578_luad.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/statpearls_nbk519578_luad.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-4 approve: manual acquisition, CC BY-NC-ND 4.0 (verbatim display only, never published); decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: statpearls_nbk564510_lusc
-    status: proposed
+    status: active
     title: "Squamous Cell Lung Cancer"
     publisher: "StatPearls"
     url: "https://www.ncbi.nlm.nih.gov/books/NBK564510/"
@@ -753,6 +754,7 @@ sources:
     licence:
       id: CC-BY-NC-ND-4.0
       url: "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+      verified_at: "2026-10-19"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
                     ground_llm: true, quote_in_repo: true, commercial: false}
     attribution:
@@ -785,10 +787,10 @@ sources:
       - {match: "References", reason: boilerplate}
     unknown_heading_policy: fail
     html: {profile: ncbi_bookshelf}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/statpearls_nbk564510_lusc.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/statpearls_nbk564510_lusc.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-5 approve: manual acquisition, CC BY-NC-ND 4.0 (verbatim display only, never published); decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 180, on_change: re-review}
   - source_id: nhs_lung_cancer_symptoms
-    status: proposed
+    status: active
     title: "Symptoms of lung cancer"
     publisher: "NHS"
     url: "https://www.nhs.uk/conditions/lung-cancer/symptoms/"
@@ -828,10 +830,10 @@ sources:
       - {path: ["What happens at your GP appointment", "Find out more"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: nhs_uk}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nhs_lung_cancer_symptoms.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nhs_lung_cancer_symptoms.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-6 approve: OGL v3.0, grounding-only (UK 999/111 never shown as advice); decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: nhs_lung_cancer_tests_next_steps
-    status: proposed
+    status: active
     title: "Tests and next steps"
     publisher: "NHS"
     url: "https://www.nhs.uk/conditions/lung-cancer/tests-and-next-steps/"
@@ -867,7 +869,7 @@ sources:
       - {path: ["Next steps", "Find out more"], reason: off_topic}
     unknown_heading_policy: fail
     html: {profile: nhs_uk}
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/nhs_lung_cancer_tests_next_steps.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/nhs_lung_cancer_tests_next_steps.md", second_approval: {approved_by: HungPham-VNU, approved_at: "2026-10-20", basis: "SA-7 approve: OGL v3.0 licence; decision delegated by Dr. Bui Cao Doanh (email, 2026-10-19)", record: "knowledge/reviews/approvals/supervisor_2026-10-20.md"}}
     refetch: {cadence_days: 90, on_change: re-review}
   - source_id: byt_qd4825_2018_nsclc_vi
     status: pending_acquisition
@@ -905,7 +907,7 @@ sources:
     review: {proposed_by: claude-assisted, record: "knowledge/reviews/byt_qd4825_2018_nsclc_vi.md"}
     refetch: {cadence_days: 365, on_change: re-review}
   - source_id: firstparty_ai_output_explainer_en
-    status: proposed
+    status: active
     title: "What the AI screening output means (EN)"
     publisher: "This project"
     first_party: true
@@ -921,6 +923,7 @@ sources:
     licence:
       id: MIT
       url: "https://opensource.org/licenses/MIT"
+      verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
     attribution:
@@ -934,10 +937,10 @@ sources:
       - {match: "heatmap", topic: ai_output}
       - {match: "Not a diagnosis", topic: ai_output}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/firstparty_ai_output_explainer_en.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/firstparty_ai_output_explainer_en.md"}
     refetch: {cadence_days: 365, on_change: re-review}
   - source_id: firstparty_ai_output_explainer_vi
-    status: proposed
+    status: active
     title: "Ý nghĩa của kết quả sàng lọc AI (VI)"
     publisher: "This project"
     first_party: true
@@ -953,6 +956,7 @@ sources:
     licence:
       id: MIT
       url: "https://opensource.org/licenses/MIT"
+      verified_at: "2026-09-28"
       permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
                     ground_llm: true, quote_in_repo: true, commercial: true}
     attribution:
@@ -966,7 +970,7 @@ sources:
       - {match: "nhiệt", topic: ai_output}
       - {match: "Không phải chẩn đoán", topic: ai_output}
     unknown_heading_policy: fail
-    review: {proposed_by: claude-assisted, record: "knowledge/reviews/firstparty_ai_output_explainer_vi.md"}
+    review: {proposed_by: claude-assisted, approved_by: HungPham-VNU, approved_at: "2026-10-20", record: "knowledge/reviews/firstparty_ai_output_explainer_vi.md"}
     refetch: {cadence_days: 365, on_change: re-review}
   - source_id: nccn_guidelines_nsclc
     status: excluded
