@@ -1,4 +1,4 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders and the Phase 9 dual-path model, inference 1.1 path and ablation
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders, the Phase 9 dual-path model, inference 1.1 path and ablation, and the Phase 11 knowledge base, corpus, KG and RAG index
 
 > Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
 > state were added on 2026-10-12, the Phase 7 modules, CLIs and artifacts on 2026-10-16
@@ -112,6 +112,25 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `workers/job_store.py` | no | SQLite job state machine |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
 | `generation/*` | no | Phase 13 (ADR-43..45): torch-free grounded generation — `pipeline` (`run_generation` 10-step flow, `generate_report`/`answer_followup`/`answer_router_terminal`, `Retriever` seam), `provider`/`ollama_provider` (digest-pinned raw-httpx client)/`fake_provider`, `grounding` (`grounded_input/1` whitelist builder), `prompt_builder`/`schema_builder` (prompts-1.0.0, per-request cite enum), `sanitize`/`router` (`router-1.0.0`, torch-free terminal path), `safety/*` (`rules_v1` engine, repair loop, safe fallback), `safety_texts` (texts v1 EN/VI), `answer_contract` (`answer/1.0`)/`render` (locked R-34 orders, invariants), `identity`/`versions`/`cache` (`ins_`/`ans_` over the full component set, exact-match seam), `audit`/`replay` (append-only DB, offline parity); the API process may import the documented subset (import-guard tested) |
+| `text/normalize.py` | no ★ | Phase 11 (ADR-49..53): NFC/invisible-strip/hyphen/whitespace cleaning, VI tone canonicalisation, `alias_key`/`stripped_alias_key`/`alias_keys`, `syllable_count`; `TEXTNORM_VERSION`. ★ = API-safe (stdlib only; Phase 14 may import into FastAPI) |
+| `knowledge/errors.py`, `settings.py`, `canonical.py`, `ids.py`, `registry.py`, `glossary.py`, `index_files.py`, `payload.py` | no ★ | Phase 11: `KnowledgeError` subclasses with class-level `error_code`/reasons and the D-06 exit-code mapping; frozen `KnowledgeSettings.from_env` (absolute-only `WSI_*`); canonical JSON/sha256; `chk_`/`doc_`/`vec_`/`idx_`/`kg_` id patterns and computers; `sources/1.0` registry models with V1–V15 validation, lock merge and snapshot entries; `gloss_v1` glossary model; publication-state manifest/chunk/snapshot readers (`read_active_index`, `load_vectors`); `chunk-payload/1.0` schema |
+| `knowledge/guards.py`, `quarantine.py`, `dosage.py` | no | Phase 11: knowledge-tree guards G1–G4 (run by `sources validate`); instruction-like quarantine (`inj-1.0.0`); three-layer dosage drop (`dose-1.0.0`: section, block-pattern EN/VI, index assertion) |
+| `knowledge/sources.py`, `cli.py` | CLI ★-light | Phase 11: registry CLI `sources {validate\|list\|fetch\|pin\|check\|diff\|verify}` and the umbrella CLI `cli {sources\|normalize\|kg\|index}` (one implementation; `cli sources …` prints the same JSON). Curator/CI tools only — never at app start or request time |
+| `knowledge/fetch.py` | CLI (httpx) | Phase 11: http / PMC efetch (JATS) / NCI-glossary-API fetchers, staging under `data/knowledge/staging/`, `pin_file`, single-choke-point credential scrub; importable only from `sources`/`cli` (AST-tested) |
+| `knowledge/normalizers/*` | no (bs4/lxml/pypdf lazy) | Phase 11: `model` (`NormalizedDoc`, `norm-1.1.0`), `sections` (include/exclude matchers, ties to exclude, `unknown_heading_policy: fail`), `html`/`jats`/`glossary_json`/`pdf`/`docx`/`markdown` format normalisers, `run` (`normalize --source-id\|--all-active [--dry-run]`, `exclusions.json`) |
+| `knowledge/chunking.py`, `quotes.py` | no | Phase 11: sectioned chunker 1.1.0 (320/420/120 token estimates, same-section packing, rule-8 dosage-split safety net); verbatim quote resolver (exactly-once `clean_text` occurrence, else `unresolved`/`ambiguous`) |
+| `knowledge/kg.py` | no | Phase 11: `kg-schema/1.0` validation (domain/range table, no orphans, `next_step` DAG, per-language alias uniqueness with no exception), `compile_kg` → `kg.json` (`kgc-1.0.0`), `kg {validate\|find-quote}` |
+| `knowledge/embedders.py` | no (httpx/numpy) | Phase 11: digest-pinned `OllamaEmbedder` (`ollama:bge-m3:567m`, `truncate: false`, loopback only, never `/api/pull`) and deterministic `FakeHashEmbedder` (synthetic only, gated by `WSI_ALLOW_SYNTHETIC_CORPUS`) |
+| `knowledge/identity.py` | no | Phase 11: two-level identity — `RagVectorsIdentity` (`vec_`, content fingerprint incl. per-source `full_text_sha256`) and `RagIndexIdentity` (`idx_`, payload fingerprint, `kg_version`, query template) |
+| `knowledge/index_store.py`, `_index_checks.py` | no (numpy) | Phase 11: `open_verified_index` (ordered checks 1–12, R-46) returning frozen `OpenedRagIndex`; public `verify_index`; `activate_index`/`prune_indexes` via `active.json`; the private staged validator (imported only by `index_build`) |
+| `knowledge/index_build.py` | CLI (numpy) | Phase 11: locked `build_index` (validate → normalise → chunk → identities → already-built short-circuit → embed under the GPU lease → compile KG → staged validation → audits → atomic publish → post-publish public re-open); vector reuse with zero embed calls; crash leaves only `.tmp-*`/`.lock-*` |
+| `knowledge/audits.py`, `report.py` | no | Phase 11: post-build audits (`dosage_chunks` 0, `instruction_like_chunks` 0, `registry_errors` 0, `coverage_gaps` 0, `kg_resolution.rate` 1.0, re-embed cosine ≥ 0.999); deterministic corpus report with `SYNTHETIC-TESTED` / `REAL-VERIFIED` honesty labels, rendered metadata-only to `docs/corpus/` |
+| `knowledge/index_refs.py` | no | Phase 11: `external_reference_ids(settings)` — empty until Phase 14 plugs in `AssistantStore.referenced_index_ids()` |
+| `knowledge/testing/*` | no | Phase 11: `synthetic` (synthetic corpus/index builder, `WSI_ALLOW_SYNTHETIC_CORPUS=1` only, refuses production dirs) and `index_corruptions` (the shared D-39 failure matrix for Phases 11/12/14) |
+
+The Phase 11 rows above all live under `wsi_ai.knowledge` (plus `wsi_ai.text.normalize`); every module is
+torch-free at import (subprocess-tested), and the ★-marked API-safe set (stdlib, pydantic and PyYAML only)
+is what Phase 14 may import into FastAPI.
 
 ### Frontend (`src/frontend/src/`)
 
@@ -524,6 +543,14 @@ data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json
 data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
 data/assistant/audit.sqlite3                             Phase 13 generation audit DB (git-ignored; `generation_requests`, `generation_attempts`, `filter_verdicts`, append-only triggers); smoke runs use `data/assistant/smoke/audit.sqlite3` (Phase 13, ADR-45)
+knowledge/                                                  Phase 11 registry (git): `sources.yaml` (`sources/1.0`), `sources.lock.yaml` (machine-written pins), `reviews/<source_id>.md` + `reviews/approvals/`, `glossary/nsclc_terms.en-vi.yaml`, `firstparty/ai_output_explainer.{en,vi}.md`, `kg/nsclc_luad_lusc.kg.yaml`, `CHANGELOG.md` (one `## <corpus_version>` heading per version). Every string scalar ≤ 300 chars outside `firstparty/` (guard G2); every quote ≤ 300 chars (G3)
+data/knowledge/raw/<source_id>/<source_version>/            Phase 11 pinned immutable raw copies (`page.html` / `PMC<digits>.xml` / `terms.json`) + `fetch.json` (git-ignored; re-hashed read-only by `sources verify` against `knowledge/sources.lock.yaml`)
+data/knowledge/staging/<source_id>/<UTC ts>/               Phase 11 in-progress fetches + `fetch.json` (git-ignored; never an identity input)
+data/knowledge/normalized/<id>/<version>/                  Phase 11 `doc.json` (`normalized-doc/1.0`, `norm-1.1.0`) + `exclusions.json` (counts only, never block text; git-ignored)
+data/indexes/rag/idx_<16hex>/                              Phase 11 published RAG index (git-ignored): `index_manifest.json` (`index-manifest/1.0`, `status: completed`), `chunks.jsonl` (line i ↔ vectors row i), `vectors.npy` (`<f4` C-order `[N, D]`, L2-normalised), `kg.json` (`kg-compiled/1.0`), `sources.json` (`sources-snapshot/1.0`), `corpus_report.json`
+data/indexes/rag/.tmp-idx_<16hex>-<8hex>/, .lock-idx_<16hex>, .lock-active   Phase 11 in-progress builds and flock files (git-ignored; no public reader ever opens a `.tmp-*` or `verifying` manifest)
+data/indexes/rag/active.json                               Phase 11 `rag-active/1.0`: the activated index id, written only by `index activate` (git-ignored)
+docs/corpus/corpus_report_<corpus_version>.md              Phase 11 committed REAL-VERIFIED corpus report: sources, chunk/token counts, EN/VI share, excluded blocks per reason — metadata and counts only, never chunk text
 ```
 
 Phase 9 inference artifacts (ADR-40). Both files are written atomically into one temporary directory that is renamed into

@@ -22,6 +22,10 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    identical frozen folds, V4 (ConvNeXtV2-T + Swin-T with channel attention) registered and deployed by pre-registration,
    its CV model-selection estimate is ROC-AUC 0.824 (corrected 95 % CI 0.759-0.889) against V0 0.737 and H1-H3 report
    "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42;
+   Phase 11: knowledge base, corpus & KG — 21 sources active (EN-only v1, BYT pending acquisition), normalised at
+   norm-1.1.0, KG v1 (52 nodes, 81 active + 1 retired edges, reviewer HungPham-VNU; VI wording student-reviewed,
+   not clinician-validated), real index `idx_8cf237528cb333ff` (270 chunks) built, verified and activated with
+   digest-pinned bge-m3; corpus report `docs/corpus/corpus_report_2026.10.0.md`; report `docs/phase11-report.md`, ADR-49..53;
    Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
@@ -44,7 +48,7 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 |-------|-------|
 | Backend | FastAPI + OpenSlide + DeepZoom + Pydantic v2; SQLite job store; worker subprocesses |
 | Frontend | React 18 + TypeScript + Vite 5 + OpenSeadragon 4.1 |
-| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5; `[ml]` extra: PyTorch 2.14 + torchvision |
+| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5; `[ml]` extra: PyTorch 2.14 + torchvision; `[rag-build]` extra: beautifulsoup4 + lxml + pypdf (Phase 11 normalisers) |
 | Tests | pytest (wsi_ai, backend, experiments), vitest, Playwright |
 | Runtime | Python ≥3.11,<3.15 · Node 18+ · libopenslide0 3.4.1 · optional CUDA GPU |
 
@@ -54,23 +58,32 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes/, errors.py, main.py
   services/             slide_registry, slide_manager, tile_service, tissue_service,
                         patch_service, analysis_service (Phase 3), job_service (Phase 3)
-src/backend/tests/      229 passed, 20 skipped (real-model/real-SVS prerequisites absent on this host; Phase 9 start 196)
+src/backend/tests/      209 passed, 20 skipped (real-model/real-SVS prerequisites absent on this host; Phase 9 start 196)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
+                        text/normalize.py (Phase 11: shared EN/VI text normalisation + alias keys, API-safe)
+                        knowledge/ (Phase 11: errors/settings/canonical/ids/registry/glossary/index_files/payload
+                        [API-safe], guards/fetch/sources/cli, normalizers + dosage/quarantine, chunking/quotes/kg,
+                        embedders/identity/index_store/_index_checks/index_build/audits/report/index_refs, testing/)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-43..45)
-src/ai/tests/           4537 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
+src/ai/tests/           4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1, 11-32 measured)
+knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
+                        firstparty/, kg/, CHANGELOG.md, README.md
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
-                        datasets/tcga_nsclc/ (cohort CLIs)
+                        datasets/tcga_nsclc/ (cohort CLIs); 562 passed, 39 skipped, 3 pre-existing failures
+                        (spike-constraints version drift; 11-32 measured)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
                         Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
                         stats_compare.py, verify_inference.py, configs/ablation_table5.yaml
 src/ai/wsi_ai/models/   dual_path.py (`dual_path_abmil`, V1-V5); evaluation/wording.py (small-n comparison wording)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
-data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py)
+                        corpus/corpus_report_2026.10.0.md (Phase 11 REAL-VERIFIED report, metadata and counts only)
+data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py);
+                        Phase 11: data/knowledge/{raw,staging,normalized}/, data/indexes/rag/ (idx_*/, .tmp-*, .lock-*, active.json)
 ```
 
 ## Critical conventions
@@ -129,6 +142,9 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   and citation texts come from `wsi_ai.datasets.tcga_nsclc` constants, never retyped.
 - **Paths come from `WSI_*` (absolute only) or the repo root (`wsi_ai.runtime.paths`);
   never CWD-relative.** Probe: `python -m wsi_ai.runtime.paths --json`.
+- **Knowledge curator tools never run at app start or request time.** `sources fetch/pin/check`,
+  `normalize`, `kg` and `index build/verify/activate` are curator/CI CLIs (`wsi_ai.knowledge.*`);
+  only `--file` may be CWD-relative (a user input file), directory flags resolve against the repo root.
 - **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
   CUDA init); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
   `gpu_busy`, the knowledge and retrieval CLIs (Phases 11/12) exit 4 for `gpu_busy` /
@@ -141,9 +157,9 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 229 passed, 20 skipped (real-model/real-SVS prerequisites absent)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4537 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 604 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
+cd src/backend && .venv/bin/python -m pytest              # 209 passed, 20 skipped (real-model/real-SVS prerequisites absent)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 562 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 71 passed
 cd src/frontend && npx playwright test                    # 1 passed
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
@@ -165,6 +181,14 @@ experiments/run_ablation.py --config experiments/configs/ablation_table5.yaml --
 experiments/run_ablation.py --config ... --stage {cv,analyze,sensitivity,refit,freeze} --resume <run dir>   # one stage at a time
 experiments/stats_compare.py --run-dir <run> [--render-report]   # H1-H3 corrected t + Holm, table5.json, REPORT.md
 experiments/verify_inference.py --inference-id inf_...           # class contributions sum to the logits, rows == patch_count
+```
+
+Phase 11 knowledge CLIs (curator/CI only, never at app start or request time; flags and exit codes in `docs/DEV_GUIDE.md`, decisions ADR-49..53):
+
+```bash
+.venv/bin/python -m wsi_ai.knowledge.sources {validate,list,fetch,pin,check,diff,verify}   # registry + acquisition
+.venv/bin/python -m wsi_ai.knowledge.cli {sources,normalize,kg,index} ...                  # umbrella: same implementations
+.venv/bin/python -m wsi_ai.knowledge.cli index {build,verify,activate,list,prune,report,search}
 ```
 
 Details: `docs/DEV_GUIDE.md`, `experiments/README.md`.

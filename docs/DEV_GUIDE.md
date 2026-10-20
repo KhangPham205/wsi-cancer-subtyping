@@ -153,6 +153,10 @@ default is rooted at the repository, never at the current working directory.
 | `WSI_SPLITS_DIR` | `<repo>/data/splits` | `cv_split.json` files and cohort registries |
 | `WSI_EXPERIMENTS_RUNS_DIR` | `<repo>/experiments/runs` | Run directories (every run dir must sit directly inside it) |
 | `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server the GPU lease unloads models from (loopback only) |
+| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11 knowledge registry (git): `sources.yaml`, lock, reviews, glossary, KG |
+| `WSI_KNOWLEDGE_DATA_DIR` | `<repo>/data/knowledge` | Phase 11 knowledge data root: `raw/`, `staging/`, `normalized/` (git-ignored) |
+| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 11 RAG index root: `idx_*/`, `.tmp-*`, `.lock-*`, `active.json` (git-ignored) |
+| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Phase 11 pinned index id (beats `active.json`; never a fallback to another index) |
 
 - **Absolute only.** After `~` expansion every `WSI_*` directory value read by
   `wsi_ai` must be absolute. A relative value raises `PathConfigError`; a CLI
@@ -236,12 +240,92 @@ src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split da
 
 Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 
+## Knowledge base, corpus and RAG index (Phase 11)
+
+Curator/CI tools only: **fetch and index build never run at app start or at
+request time.** Every command prints one JSON object on stdout (logs on
+stderr); directory flags may be relative and resolve against the repository
+root, never the CWD; `WSI_*` directory values must be absolute. Exit codes
+(D-06): 0 ok · 2 usage/validation/refusal · 3 integrity/build/verify failure ·
+4 runtime unavailable or busy (`fetch_failed`, `llm_unavailable`,
+`embedder_*`, `gpu_busy`, `lock_busy`, `rag_build_extra_missing`) · 5 internal
+error. Scripts must match on `error_code: "gpu_busy"`, never on the number
+(the knowledge/retrieval family exits 4 where the Phase 5 family exits 5).
+
+```bash
+PY=src/backend/.venv/bin/python
+$PY -m wsi_ai.knowledge.sources validate [--knowledge-dir DIR] [--allow-fixtures]  # registry, lock, reviews, glossary, guards, KG schema
+$PY -m wsi_ai.knowledge.sources list [--status S]
+$PY -m wsi_ai.knowledge.sources fetch --source-id X | --all-auto                    # http/efetch/api only, into staging (network)
+$PY -m wsi_ai.knowledge.sources pin --source-id X --pinned-by NAME --from-staging <ts> | (--manual --file PATH --acquired-by NAME --retrieved-at YYYY-MM-DD [--acquired-from-url URL]) | --from-repo
+$PY -m wsi_ai.knowledge.sources verify [--source-id X] [--raw-dir DIR]...           # read-only offline re-hash against the lock
+$PY -m wsi_ai.knowledge.sources check [--source-id X | --all] [--write-staging]     # upstream states, never touches raw/registry (network)
+$PY -m wsi_ai.knowledge.sources diff --source-id X [--to staging:<ts> | raw:<version>]
+$PY -m wsi_ai.knowledge.cli normalize (--source-id X | --all-active) [--dry-run]    # --dry-run prints counts + heading tree, writes nothing
+$PY -m wsi_ai.knowledge.cli kg validate [--kg PATH] [--resolve] [--v1-size] [--allow-proposed]
+$PY -m wsi_ai.knowledge.cli kg find-quote --source-id X --text "..."                # count/offsets/section/±80 chars to the terminal only
+$PY -m wsi_ai.knowledge.cli index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]... [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run]
+$PY -m wsi_ai.knowledge.cli index verify --index-id <idx_> [--audits] [--reembed]   # exit 3 on any error; --reembed holds the GPU lease
+$PY -m wsi_ai.knowledge.cli index activate --index-id <idx_> [--note TEXT] [--by NAME]
+$PY -m wsi_ai.knowledge.cli index list | prune [--keep 2] [--protect idx_...]... [--clean-tmp] [--apply]
+$PY -m wsi_ai.knowledge.cli index report --index-id <idx_> --format md --out docs/corpus/corpus_report_<version>.md
+$PY -m wsi_ai.knowledge.cli index search ...                                        # stub forwarding to wsi_ai.retrieval.cli (Phase 12)
+```
+
+(`python -m wsi_ai.knowledge.cli sources …` runs the same implementation as
+`python -m wsi_ai.knowledge.sources …`.)
+
+Remaining Phase 11 env keys (all optional; set by the user, never hard-coded,
+logged or persisted):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` enables synthetic/fixture corpora, fake embedders and synthetic activation outside a non-production `indexes_dir` |
+| `WSI_NCBI_TOOL` / `WSI_NCBI_EMAIL` / `WSI_NCBI_API_KEY` | unset | E-utilities `tool`/`email`/`api_key` for PMC efetch and the NCI glossary API |
+| `WSI_KB_EMBED_TIMEOUT_S` / `WSI_KB_HTTP_TIMEOUT_S` | `120` / `30` | Ollama embed and fetch HTTP timeouts |
+| any other `WSI_KB_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
+
+Manual acquisition (student, browser): save CDC/StatPearls/NHS pages exactly as
+the plan's hand-off describes, then the executor runs the `pin --manual`
+commands on instruction; a manual pin requires `--acquired-by` and
+`--retrieved-at`, and manual/OGL/ND/VN sources need the supervisor's second
+approval in `knowledge/reviews/approvals/supervisor_<date>.md` before they can
+go `active`. BYT 4825/QĐ-BYT stays `pending_acquisition` until the supervisor
+accepts the Art. 15(2) basis (Q-D); the v1 build is EN-only. Licensed text and
+anything derived from ND sources (chunks, index) stays local and is never
+published. Procedure and per-source commands: 11-CONTEXT.md "User Actions &
+Approvals" and `knowledge/README.md`; decisions:
+ADR-49..53.
+
+`rag-build` install (approved 2026-10-17; adds `beautifulsoup4`, `lxml>=6.1.3`,
+`pypdf` for the HTML/JATS/PDF normalisers):
+
+```bash
+cd src/backend && .venv/bin/pip install -e "../ai[ml,dev,rag-build]"
+```
+
+User-space Ollama for the real build and live tests (approved per-run; no
+sudo, no system-wide changes; loopback only; only `bge-m3:567m` pulled):
+
+```bash
+export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=$HOME/.local/ollama/models
+nohup $HOME/.local/ollama/bin/ollama serve > $HOME/.local/ollama/ollama.log 2>&1 &
+curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'  # digest must equal the ADR-30 pin 7907646426070047…; never re-pin without a new ADR
+```
+
+Knowledge live tests carry the same `ollama` marker (deselected by default;
+needs the pinned model and a free GPU/CPU slot):
+
+```bash
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_knowledge_live_ollama.py
+```
+
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4537 tests, 1 pre-existing failure (timm/safetensors not installed), 29 skipped (13-08 close)
-cd src/backend && .venv/bin/python -m pytest                  # 229 passed, 0 failed, 20 skipped (real-model/real-SVS prerequisites absent on this host)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 604 tests, 3 pre-existing failures (spike-constraints version drift: torch 2.14.1/torchvision 0.29.1 vs pinned 2.14.0/0.29.0), 39 skipped
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4539 passed, 1 pre-existing failure (timm/safetensors not installed), 29 skipped (11-32 close)
+cd src/backend && .venv/bin/python -m pytest                  # 209 passed, 0 failed, 20 skipped (real-model/real-SVS prerequisites absent on this host)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 562 passed, 3 pre-existing failures (spike-constraints version drift: torch/torchvision/pydantic pins vs installed dist metadata), 39 skipped
 cd src/frontend && npx vitest run                             # 71 passed
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
 cd src/frontend && npx playwright test                        # needs Node 20+ (this host runs Node 18: unrunnable here)
