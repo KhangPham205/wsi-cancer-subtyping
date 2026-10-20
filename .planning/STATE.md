@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-11-PLAN.md
-last_updated: "2026-10-20T19:27:41.352Z"
+stopped_at: Completed 16-12-PLAN.md
+last_updated: "2026-10-20T19:46:05.495Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 28e25875edc1a4495265963e20455426bba892bd
+state_head: ced6ba1d51b9bc7c6bf9f80ea05c32e14a6898e2
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 322
-  completed_plans: 214
+  completed_plans: 215
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 10 of 29
+Plan: 11 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -287,6 +287,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P09 | 28 min | 2 tasks | 2 files |
 | Phase 16 P10 | 12 min | 2 tasks | 2 files |
 | Phase 16 P11 | 29 min | 3 tasks | 3 files |
+| Phase 16 P12 | 17 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -640,6 +641,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-10: model-card/1.2 D-33 evaluated-block rules apply to 1.2 cards only; 1.1 rules apply to a 1.2 card that is dual-path or has licence-field encoders, so a real 1.0 V0 card moved to 1.2 still loads — Applying the 1.1 gates to every 1.2 card would drop the real V0 card (no run_honesty_levels, no licence fields) from load_model_card and the API; the pre-existing minimal evaluated test pins legacy 1.0/1.1 behaviour
 - [Phase 16]: 16-11: evaluate_test preflight runs label-side leakage checks before load_cv_split and locates the extraction registry through the ablation run manifest — An edited label CSV changes the dataset sha, so load_cv_split alone would report every leak as split_sha_mismatch; the D-10 plan names no registry.
 - [Phase 16]: 16-11: preflight protocol chain is the three-way sha equality (plan pin, current protocol file, frozen_set.eval_protocol_sha256); check_protocol_chain is not called — check_protocol_chain needs the CV run byte copies of v1 and v2; Phase 9 preflight already verified the chain for the same pinned sha (RESEARCH C11).
+- [Phase 16]: 16-12: heldout.py part 2 interfaces fixed for 16-17/16-23: cv_vs_test takes n_institutions and test_access_count and a deployed flag (default true, so a forgotten flag raises the shortcut review rather than hiding it); held_out_card_block takes member_id and member_weights_sha256_prefix and an attention_summary bound to the member's own weights prefix; every new aggregate refuses a patient_key that is not a pat_ key — The plan signatures lacked class names, label counts, member identity and a clock; the safe default for the shortcut flag errs toward review; the pat_ guard is the T-16-35 input-side mitigation
 
 ### Pending Todos
 
@@ -705,9 +707,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-11-PLAN.md
+**Stopped at:** Completed 16-12-PLAN.md
 
-Last session: 2026-10-20T19:27:41.130Z
+Last session: 2026-10-20T19:46:05.282Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
