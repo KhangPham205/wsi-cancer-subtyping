@@ -267,13 +267,13 @@ def _signal_bag(n: int = 10) -> tuple[torch.Tensor, np.ndarray]:
 
 def test_deletion_count_ceil_min_one_keeps_one_patch(trained_model: ABMIL, monkeypatch: pytest.MonkeyPatch) -> None:
     sizes: list[int] = []
-    real = probes._target_prob
+    real = probes._score
 
-    def spy(model: torch.nn.Module, bag: torch.Tensor, target_index: int, chunk: int | None) -> float:
+    def spy(model: torch.nn.Module, bag: torch.Tensor, target_index: int, chunk: int | None) -> tuple[float, int]:
         sizes.append(int(bag.shape[0]))
         return real(model, bag, target_index, chunk)
 
-    monkeypatch.setattr(probes, "_target_prob", spy)
+    monkeypatch.setattr(probes, "_score", spy)
     rng = np.random.default_rng(5)
 
     def probe(n: int, qs: tuple[int, ...]) -> probes.DeletionRecord:

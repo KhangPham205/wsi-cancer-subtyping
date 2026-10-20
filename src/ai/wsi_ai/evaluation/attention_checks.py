@@ -315,6 +315,12 @@ def _record_field(record: Any, name: str) -> Any:
     return record[name] if isinstance(record, Mapping) else getattr(record, name)
 
 
+def _optional_record_entry(record: Any, name: str, index: int) -> Any:
+    """Entry ``index`` of an optional per-q tuple field, or ``None`` when the field is absent or not recorded."""
+    values = record.get(name) if isinstance(record, Mapping) else getattr(record, name, None)
+    return None if values is None else values[index]
+
+
 def summarize_deletion(
     records: Sequence[Any],
     qs: Sequence[int],
@@ -330,6 +336,11 @@ def summarize_deletion(
     the patient keys, one per record. The 95 % interval of ``mean_diff = mean(drop_top - drop_random)``
     comes from ``stats.cluster_bootstrap`` over those patient clusters (R-36); there is no resampling
     code here. Records whose q was not evaluated are left out of that q's statistics.
+
+    ``flip_rate_top`` is the share of records whose argmax class flips after removing the top-attended patches and
+    ``flip_rate_random`` the mean over records of the share of random removals that flip it. They come from the
+    optional ``flip_top`` and ``flip_random_rate`` record fields (16-04) and are ``None`` when no evaluated record
+    carries them, never 0.
     """
     if len(records) != len(groups):
         raise ValueError(f"groups has length {len(groups)} but records has length {len(records)}.")
@@ -337,6 +348,8 @@ def summarize_deletion(
     for q in qs:
         tops: list[float] = []
         randoms: list[float] = []
+        flips_top: list[float] = []
+        flips_random: list[float] = []
         clusters: list[Any] = []
         for record, group in zip(records, groups, strict=True):
             record_qs = tuple(_record_field(record, "qs"))
@@ -350,10 +363,17 @@ def summarize_deletion(
             tops.append(float(top))
             randoms.append(float(rand))
             clusters.append(group)
+            flip_top = _optional_record_entry(record, "flip_top", i)
+            flip_random = _optional_record_entry(record, "flip_random_rate", i)
+            if flip_top is not None:
+                flips_top.append(float(flip_top))
+            if flip_random is not None:
+                flips_random.append(float(flip_random))
         entry: dict[str, Any] = {
             "q": int(q), "n": len(tops), "n_clusters": len(set(clusters)),
             "mean_drop_top": None, "mean_drop_random": None, "mean_diff": None,
             "ci95": None, "ci_method": DELETION_CI_METHOD, "B": int(B), "reason": None,
+            "flip_rate_top": None, "flip_rate_random": None,
         }
         if not tops:
             entry["reason"] = "no_evaluated_records"
@@ -369,6 +389,8 @@ def summarize_deletion(
         entry["mean_drop_top"] = float(np.mean(tops))
         entry["mean_drop_random"] = float(np.mean(randoms))
         entry["mean_diff"] = float(diffs.mean())
+        entry["flip_rate_top"] = _mean_or_none(flips_top)
+        entry["flip_rate_random"] = _mean_or_none(flips_random)
         if result.ci_low is not None and result.ci_high is not None:
             entry["ci95"] = [float(result.ci_low), float(result.ci_high)]
         entry["reason"] = result.reason
@@ -381,17 +403,24 @@ def summarize_deletion(
 # --------------------------------------------------------------------------------------
 
 
-def stability(attn_by_model: Mapping[str, np.ndarray]) -> dict[str, Any]:
+def stability(attn_by_model: Mapping[str, np.ndarray], *, jaccard_fraction: float | None = None) -> dict[str, Any]:
     """Pairwise Spearman rho between the attention of different models on the same bag.
 
-    Pairs follow the sorted model names; ``median_rho`` is over the defined pairs (``None`` if none).
+    Pairs follow the sorted model names; ``median_rho`` is over the defined pairs (``None`` if none). With
+    ``jaccard_fraction`` (for example 0.10) every pair also carries ``jaccard`` and ``jaccard_reason`` from
+    ``topk_jaccard``; without it the pair records are exactly the Phase 10 ones.
     """
     names = sorted(attn_by_model)
     pairs: list[dict[str, Any]] = []
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             rho, reason = spearman(attn_by_model[a], attn_by_model[b])
-            pairs.append({"a": a, "b": b, "rho": rho, "reason": reason})
+            pair: dict[str, Any] = {"a": a, "b": b, "rho": rho, "reason": reason}
+            if jaccard_fraction is not None:
+                pair["jaccard"], pair["jaccard_reason"] = topk_jaccard(
+                    attn_by_model[a], attn_by_model[b], jaccard_fraction,
+                )
+            pairs.append(pair)
     defined = [p["rho"] for p in pairs if p["rho"] is not None]
     return {"pairs": pairs, "median_rho": float(np.median(defined)) if defined else None}
 
@@ -422,3 +451,132 @@ def summarize_stability(per_slide: Sequence[Mapping[str, Any]]) -> dict[str, Any
         "pairwise_median_rho": float(np.median(pooled)) if pooled else None,
         "per_slide": rows,
     }
+
+
+def _slide_mean_ci(
+    per_slide: Sequence[float | None],
+    clusters: Sequence[Hashable],
+    n_pairs: int,
+    n_undefined_pairs: int,
+    *,
+    B: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Median, mean and cluster-bootstrap 95 % interval of per-slide values; ``None`` slides are left out."""
+    defined = [(v, c) for v, c in zip(per_slide, clusters, strict=True) if v is not None]
+    values = [v for v, _ in defined]
+    median, mean = _summary_stats(values)
+    entry: dict[str, Any] = {
+        "n_slides": len(per_slide),
+        "n_clusters": len(set(clusters)),
+        "n_pairs": n_pairs,
+        "n_undefined_pairs": n_undefined_pairs,
+        "n_slides_undefined": len(per_slide) - len(defined),
+        "median": median,
+        "mean": mean,
+        "ci95": None,
+        "ci_method": CI_METHOD,
+        "B": int(B),
+        "reason": None,
+    }
+    if not defined:
+        entry["reason"] = "no_defined_values"
+        return entry
+    arr = np.asarray(values, dtype=np.float64)
+    result = stats.cluster_bootstrap(
+        lambda idx, arr=arr: float(arr[idx].mean()) if len(idx) else None,
+        [c for _, c in defined],
+        n_boot=B,
+        seed=seed,
+    )
+    if result.ci_low is not None and result.ci_high is not None:
+        entry["ci95"] = [float(result.ci_low), float(result.ci_high)]
+    entry["reason"] = result.reason
+    return entry
+
+
+def summarize_stability_ci(
+    per_slide: Sequence[Mapping[str, Any]],
+    *,
+    groups: Sequence[Hashable],
+    B: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Slide-level stability of rho and top-k Jaccard with patient-cluster bootstrap intervals (D-25).
+
+    Each row is ``{patient_key, stability}`` where ``stability`` is the ``stability()`` output of that slide (built
+    with ``jaccard_fraction`` for the Jaccard part); ``groups`` holds the bootstrap cluster of every row. Per slide
+    the defined pair values are averaged, then the median, the mean and the 95 % interval of the mean over slides
+    come from ``stats.cluster_bootstrap`` (R-36). A pair whose rho is undefined (a constant attention vector, for
+    example) is counted in ``n_undefined_pairs`` and never averaged as 0; a slide without a defined value is left
+    out of that statistic (``n_slides_undefined``).
+    """
+    if len(per_slide) != len(groups):
+        raise ValueError(f"groups has length {len(groups)} but per_slide has length {len(per_slide)}.")
+    models: set[str] = set()
+    values: dict[str, list[float | None]] = {"rho": [], "jaccard": []}
+    n_pairs = {"rho": 0, "jaccard": 0}
+    n_undefined = {"rho": 0, "jaccard": 0}
+    rows: list[dict[str, Any]] = []
+    for row in per_slide:
+        pairs = row["stability"]["pairs"]
+        slide: dict[str, Any] = {"patient_key": row["patient_key"], "n_pairs": len(pairs)}
+        for name in ("rho", "jaccard"):
+            pair_values = [p[name] for p in pairs if name in p]
+            defined = [float(v) for v in pair_values if v is not None]
+            n_pairs[name] += len(pair_values)
+            n_undefined[name] += len(pair_values) - len(defined)
+            mean = _mean_or_none(defined)
+            slide[name] = mean
+            values[name].append(mean)
+        for pair in pairs:
+            models.update((pair["a"], pair["b"]))
+        rows.append(slide)
+    return {
+        "models": sorted(models),
+        "rho": _slide_mean_ci(values["rho"], groups, n_pairs["rho"], n_undefined["rho"], B=B, seed=seed),
+        "jaccard": _slide_mean_ci(values["jaccard"], groups, n_pairs["jaccard"], n_undefined["jaccard"], B=B, seed=seed),
+        "per_slide": rows,
+        "caveat": CAVEAT,
+    }
+
+
+# --------------------------------------------------------------------------------------
+# Channel-gate summary (V4 only)
+# --------------------------------------------------------------------------------------
+
+CHANNEL_GATE_LABEL = "channel-gate summary, not importance; association only"
+
+
+def channel_gate_summary(gate_mean: Any, attention: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Per-branch mean channel gate of one slide and its attention-weighted mean (D-26); ``(None, reason)`` if undefined.
+
+    ``gate_mean`` is the ``[N, B]`` ``channel_gate_mean`` of a channel-attention model (``None`` for models without
+    a channel gate gives ``(None, "no_channel_gate")``), ``attention`` the ``[N]`` attention weights, renormalised
+    to sum to one. The numbers describe the learned gate, not the importance of a branch.
+    Shape mismatches and non-finite or negative values raise ``ValueError``.
+    """
+    if gate_mean is None:
+        return None, "no_channel_gate"
+    gate = np.asarray(gate_mean, dtype=np.float64)
+    if gate.ndim != 2:
+        raise ValueError(f"gate_mean must have shape [N, B], got {gate.shape}.")
+    weights = _as_vector(attention, "attention")
+    if weights.shape[0] != gate.shape[0]:
+        raise ValueError(f"attention has length {weights.shape[0]} but gate_mean has {gate.shape[0]} rows.")
+    if not np.isfinite(gate).all():
+        raise ValueError("gate_mean contains non-finite values.")
+    if bool((weights < 0).any()):
+        raise ValueError("attention contains negative values.")
+    if gate.shape[0] == 0 or gate.shape[1] == 0:
+        return None, "empty_input"
+    total = float(weights.sum())
+    if not total > 0.0:
+        return None, "attention_sum_not_positive"
+    return {
+        "n_patches": int(gate.shape[0]),
+        "n_branches": int(gate.shape[1]),
+        "mean_gate": [float(v) for v in gate.mean(axis=0)],
+        "attention_weighted_gate": [float(v) for v in (weights / total) @ gate],
+        "label": CHANNEL_GATE_LABEL,
+    }, None
