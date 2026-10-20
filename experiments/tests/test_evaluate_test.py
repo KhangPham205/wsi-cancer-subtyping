@@ -55,8 +55,15 @@ def install_test_caches(world) -> None:
     identity strings the world's checkpoints record. Development slides are untouched. Idempotent (a second call is a no-op).
     """
     import numpy as np
-    from wsi_ai.features.feature_store import FeatureCacheIdentity, FeatureCacheWriter, features_root
-    from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode, PatchExtractionConfig
+    from wsi_ai.features.feature_store import (
+        FeatureCacheIdentity,
+        FeatureCacheWriter,
+        features_root,
+    )
+    from wsi_ai.imaging.patch_extraction import (
+        ExtractionResolutionMode,
+        PatchExtractionConfig,
+    )
     from wsi_ai.imaging.patch_manifest import load_patch_manifest, write_patch_manifest
     from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
 
@@ -563,7 +570,7 @@ def test_preflight_missing_test_features_exit_6(heldout_world, capsys):
     """One encoder's cache gone for one test slide: exit 6 missing_test_features, the lock untouched, slide id only."""
     world = heldout_world
     plan = prepare(world)
-    victim = sorted(world.test_ids)[0]
+    victim = min(world.test_ids)
     encoder_id = world.encoders[-1][0]
     (cache,) = cache_dirs(world, victim, encoder_id)
     shutil.rmtree(cache)
@@ -583,7 +590,7 @@ def test_preflight_misaligned_extraction_exit_6(heldout_world, capsys):
     """A test cache recorded for another extraction than the pin is misaligned (exit 6, never 5)."""
     world = heldout_world
     plan = prepare(world)
-    victim = sorted(world.test_ids)[0]
+    victim = min(world.test_ids)
     (cache,) = cache_dirs(world, victim, world.encoders[0][0])
     manifest_file = cache / "feature_manifest.json"
     document = hw.read_json(manifest_file)
@@ -600,15 +607,17 @@ def test_preflight_coverage_passes_and_fills_the_phase8_gate(heldout_world, caps
     """N/N test caches pass: preflight_coverage.json and the phase8_test_caches gate agree, and no registry file is written."""
     world = heldout_world
     plan = prepare(world)
+    registry_file = world.root / "splits" / world.task_id / "cohort_features_v1.json"  # Phase 8's R evidence
+    before = (registry_file.read_bytes(), registry_file.stat().st_mtime_ns)
     code, _out, err = preflight(plan, capsys, run_name="covered")
     assert code == 0, err
     n = len(world.test_ids)
     coverage = hw.read_json(world.root / "covered" / "preflight_coverage.json")
     assert coverage["n_ok"] == coverage["n_slides"] == n and coverage["n_missing"] == coverage["n_misaligned"] == 0
-    assert coverage["encoders"] == [encoder for encoder, _ in world.encoders] or set(coverage["encoders"]) == {e for e, _ in world.encoders}
+    assert set(coverage["encoders"]) == {encoder for encoder, _ in world.encoders}
     gate = preflight_json(world, "covered")["real_data_gates"]["phase8_test_caches"]
     assert gate["status"] == "pass" and gate["detail"]["n_ok"] == gate["detail"]["n_slides"] == n
-    assert not list(world.root.rglob("cohort_features_v1.json"))  # prepare_features --verify-only is never run
+    assert (registry_file.read_bytes(), registry_file.stat().st_mtime_ns) == before  # --verify-only is never run
 
 
 def plant_result(world, slide_id: str, *, model_id: str, provenance: str, created_at: str) -> str:
@@ -637,7 +646,7 @@ def test_prior_test_inference_is_disclosed(heldout_world, capsys):
     deployed = model_id_of(world, "V4")
     planted = plant_result(world, test_ids[0], model_id=deployed, provenance="trained_on_labeled_data", created_at="2026-10-01T08:00:00Z")
     plant_result(world, test_ids[1], model_id=deployed, provenance="synthetic_test_fixture", created_at="2026-10-01T09:00:00Z")
-    plant_result(world, sorted(world.dev_ids)[0], model_id=deployed, provenance="trained_on_labeled_data", created_at="2026-10-01T10:00:00Z")
+    plant_result(world, min(world.dev_ids), model_id=deployed, provenance="trained_on_labeled_data", created_at="2026-10-01T10:00:00Z")
     code, _out, err = preflight(plan, capsys, run_name="peeked")
     assert code == 0, err
     manifest = hw.read_json(world.root / "peeked" / "run_manifest.json")

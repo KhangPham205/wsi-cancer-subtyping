@@ -62,8 +62,16 @@ from typing import Any
 
 import cv_common
 import yaml
-from cv_common import EXIT_CONFIG, EXIT_INTEGRITY, EXIT_OK, EXIT_TEST_REFUSED, CliError
-from wsi_ai.datasets.cohort_batch import is_real_cohort
+from cv_common import (
+    EXIT_CONFIG,
+    EXIT_INTEGRITY,
+    EXIT_MISSING_FEATURES,
+    EXIT_OK,
+    EXIT_TEST_REFUSED,
+    CliError,
+)
+from wsi_ai import privacy
+from wsi_ai.datasets.cohort_batch import is_real_cohort, verify_cohort_features
 from wsi_ai.evaluation.run_manifest import (
     RunManifestError,
     load_run_manifest,
@@ -72,9 +80,11 @@ from wsi_ai.evaluation.run_manifest import (
     write_run_manifest,
 )
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
+from wsi_ai.inference.results import list_inference_results
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
     MODEL_ID_PATTERN,
+    PROVENANCE_TRAINED,
     CheckpointContract,
     CheckpointError,
     read_contract,
@@ -87,6 +97,7 @@ from wsi_ai.runtime.paths import (
     eval_locks_dir,
     experiments_runs_dir,
     models_dir,
+    processed_dir,
     raw_data_dir,
     relative_to_repo,
     resolve_run_dir,
@@ -119,7 +130,9 @@ DEFAULT_LEASE_TIMEOUT_S = 600.0
 DEVICES = ("cpu", "cuda")
 H2_COMPARATOR_TOKEN = "from_phase9_h2_comparator"
 FROZEN_SET_SCHEMA = "refit-set/1.0"
-GATE_NAMES = ("frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0")
+GATE_NAMES = ("frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0", "phase8_test_caches")
+COVERAGE_SCHEMA = "heldout-preflight-coverage/1.0"
+COVERAGE_FILE = "preflight_coverage.json"
 
 #: D-40 reason code -> exit code (exit 7 and 8 belong to ``update_model_card.py``).
 REASON_EXIT: dict[str, int] = {
@@ -857,6 +870,15 @@ def _provenance_block(contract: CheckpointContract, source_runs: list[tuple[str,
     is_refit = isinstance(refit, dict)
     block: dict[str, Any] = {
         "checkpoint": contract.provenance,
+        "encoders": [
+            {
+                "encoder_id": part.get("encoder_id"), "encoder_version": part.get("encoder_version"),
+                "weights_sha256": part.get("encoder_weights_sha256"),
+                "preprocessing_fingerprint": part.get("preprocessing_fingerprint"),
+                "embedding_dim": part.get("embedding_dim"), "license_id": part.get("license"),
+            }
+            for part in (contract.encoders or [])
+        ],
         "kind": "refit" if is_refit else "fold",
         "cv_split_sha256": cv.get("cv_split_sha256"),
         "test_set_sha256": cv.get("test_set_sha256"),
@@ -1060,6 +1082,125 @@ def check_leakage(
                 f"{member.member_id}: source run(s) {bad} do not record test_ids_absent true.",
             )
     return out
+
+
+# --------------------------------------------------------------------------- test-cache coverage (D-11)
+def _encoder_identities(members: list[Member]) -> list[dict[str, Any]]:
+    """The encoder identities the members will read, in first-use order; two identities for one encoder id exit 3."""
+    found: dict[str, dict[str, Any]] = {}
+    for member in members:
+        for identity in member.provenance.get("encoders", []):
+            known = found.setdefault(identity["encoder_id"], identity)
+            if known != identity:
+                raise _mismatch(f"{member.member_id}: encoder '{identity['encoder_id']}' has another identity than an earlier member's.")
+    if not found:
+        raise _mismatch("No member declares an encoder; the test-cache coverage cannot be checked.")
+    return list(found.values())
+
+
+def check_coverage(inputs: HeldoutInputs, members: list[Member], run_dir: Path) -> dict[str, Any]:
+    """The Phase 8 coverage check restricted to the TEST slides (D-11, XR-12); writes ``preflight_coverage.json``.
+
+    ``verify_cohort_features`` runs on the registry rows of the test slides only; every row's extraction id must equal the
+    split's ``extra.extraction_ids`` pin as well as the registry (C13, exit 3 ``split_sha_mismatch`` otherwise). A missing
+    manifest or cache exits 6 ``missing_test_features`` and a misaligned one exits 6 ``misaligned_features`` (never 5;
+    misaligned wins when both occur). The file lists slide ids, statuses and counts only. ``prepare_features.py
+    --verify-only`` is never run, so Phase 8's registry evidence is not overwritten.
+    """
+    rows_by_id = {row.get("slide_id"): row for row in inputs.registry.get("slides", [])}
+    rows = []
+    for slide_id in inputs.test_ids:
+        row = rows_by_id.get(slide_id)
+        if row is None or row.get("extraction_id") != inputs.extraction_pins.get(slide_id):
+            raise _fail(
+                EXIT_INTEGRITY, "split_sha_mismatch",
+                "A test slide is missing from the extraction registry or its extraction id differs from the split's pin.",
+            )
+        rows.append(row)
+    encoders = _encoder_identities(members)
+    try:
+        registry = verify_cohort_features(
+            processed_dir(), rows, encoders, task_id=inputs.task.task_id, dataset_sha256=inputs.dataset.sha256,
+            cohort_extractions_sha256=inputs.registry_sha256, cv_split_sha256=inputs.split_sha256,
+        )
+    except ValueError as exc:
+        raise _fail(EXIT_INTEGRITY, "split_sha_mismatch", f"The test extraction rows cannot be verified: {exc}") from None
+    slides = [{"slide_id": s["slide_id"], "status": s["status"], "error_code": s["error_code"]} for s in registry["slides"]]
+    n_missing = sum(s["status"] == "missing" for s in slides)
+    n_misaligned = sum(s["status"] == "misaligned" for s in slides)
+    summary = {
+        "schema": COVERAGE_SCHEMA, "n_slides": len(slides), "n_ok": registry["summary"]["n_ok"], "n_missing": n_missing,
+        "n_misaligned": n_misaligned, "encoders": [e["encoder_id"] for e in encoders],
+        "extraction_pins": "equal to the split pins and the cohort_extractions registry", "slides": slides,
+    }
+    _write_json_atomic(Path(run_dir) / COVERAGE_FILE, summary)
+    if n_misaligned:
+        tail = f"; {n_missing} more slide(s) are missing" if n_missing else ""
+        raise _fail(
+            EXIT_MISSING_FEATURES, "misaligned_features",
+            f"{n_misaligned} test slide(s) have feature caches that do not match the pinned extraction{tail}.",
+        )
+    if n_missing:
+        raise _fail(EXIT_MISSING_FEATURES, "missing_test_features", f"{n_missing} test slide(s) lack a manifest or an encoder's feature cache.")
+    return {k: summary[k] for k in ("n_slides", "n_ok", "n_missing", "n_misaligned", "encoders")}
+
+
+# --------------------------------------------------------------------------- prior peeks (D-04)
+def scan_prior_test_inferences(inputs: HeldoutInputs) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Completed app inferences of a trained model on a test slide, found before the unlock (D-04); never blocks.
+
+    Returns ``([{inference_id, model_id, created_at}], {model_id: count})``. Only those three fields of a result are
+    read; no logits, probabilities or attention are looked at. The list is the manifest's ``prior_test_inferences``.
+    """
+    found: list[dict[str, Any]] = []
+    for slide_id in inputs.test_ids:
+        for result in list_inference_results(processed_dir(), slide_id):
+            if result.get("model_provenance") == PROVENANCE_TRAINED:
+                found.append({
+                    "inference_id": result.get("inference_id"), "model_id": result.get("model_id"),
+                    "created_at": result.get("created_at"),
+                })
+    found.sort(key=lambda r: (str(r["created_at"]), str(r["inference_id"])))
+    disclosure: dict[str, int] = {}
+    for record in found:
+        disclosure[str(record["model_id"])] = disclosure.get(str(record["model_id"]), 0) + 1
+    return found, dict(sorted(disclosure.items()))
+
+
+# --------------------------------------------------------------------------- output sanitisation dry run (D-14)
+def build_metadata_records(inputs: HeldoutInputs, members: list[Member]) -> list[dict[str, Any]]:
+    """The metadata part of every (member, test slide) prediction record, built without scoring any model (D-14).
+
+    ``{member_id, slide_id, patient_key, site_id, true_label}``; ``patient_key`` is the Phase 5 pseudonym (R-27), the TCGA
+    barcode (``patient_id``) is read only to derive it and never enters a record.
+    """
+    by_id = inputs.dataset.by_slide_id()
+    return [
+        {
+            "member_id": member.member_id, "slide_id": slide_id, "patient_key": inputs.dataset.patient_key(by_id[slide_id]),
+            "site_id": by_id[slide_id].site_id, "true_label": by_id[slide_id].class_label,
+        }
+        for member in members
+        for slide_id in inputs.test_ids
+    ]
+
+
+def sanitisation_dry_run(inputs: HeldoutInputs, members: list[Member]) -> dict[str, Any]:
+    """Scan the metadata records with the run-file profile of ``scan_public_payload`` BEFORE the lock (D-14, R-28).
+
+    A barcode, GDC UUID, file name or path in a record exits 3 ``sanitisation_failed``; the message carries the finding
+    count and kinds only, never the text. Internal ids (``slide_...``) are allowed: these records go to git-ignored run
+    files only. The same scan runs again on every file the later stages write.
+    """
+    records = build_metadata_records(inputs, members)
+    findings = privacy.scan_public_payload(records)
+    if findings:
+        kinds = sorted({str(f.kind) for f in findings})
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(findings)} identifier finding(s) in the output metadata records (kinds: {', '.join(kinds)}).",
+        )
+    return {"n_records": len(records), "n_members": len(members), "n_slides": len(inputs.test_ids), "n_findings": 0}
 
 
 # --------------------------------------------------------------------------- fixture mode and run dir
@@ -1289,6 +1430,16 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         extras["leakage"] = leakage
         check_leakage(members, inputs, records=leakage)
         _record(items, "leakage", {"n_members_checked": len(leakage), "n_test_overlap": 0, "test_ids_absent": "all source runs"})
+        coverage = check_coverage(inputs, members, run_dir)
+        _record(items, "coverage", coverage)
+        gates["phase8_test_caches"] = {
+            "status": "pass", "detail": {"n_ok": coverage["n_ok"], "n_slides": coverage["n_slides"], "encoders": coverage["encoders"]},
+        }
+        _record(items, "gate_phase8_test_caches", gates["phase8_test_caches"]["detail"])
+        prior, disclosure = scan_prior_test_inferences(inputs)
+        extras["disclosure"] = disclosure
+        _record(items, "prior_test_inferences", {"n_inferences": len(prior), "per_model": disclosure})
+        _record(items, "sanitisation_dry_run", sanitisation_dry_run(inputs, members))
     except CliError as exc:
         _record_failure(run_dir, exc, items, honesty, plan_sha, device, session.get("count"), extras)
         raise
@@ -1304,6 +1455,7 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
             "plan_git_check": git_check,
             "test_lock": {k: lock[k] for k in ("task_id", "test_set_sha256", "lock_file_rel")},
             "device": device,
+            "prior_test_inferences": prior,
             "stage_seconds": {"preflight": seconds},
         },
     )
