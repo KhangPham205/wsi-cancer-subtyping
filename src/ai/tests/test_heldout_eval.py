@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from wsi_ai.evaluation import heldout, stats
+from wsi_ai.evaluation import heldout, stats, wording
+from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL
 from wsi_ai.evaluation.metrics import binary_auroc
 
 CLASSES = ["LUAD", "LUSC"]
@@ -437,10 +438,6 @@ def test_calibration_refuses_a_non_positive_or_non_finite_temperature(bad):
 # --------------------------------------------------------------------------------------
 # 16-12 Task 2: strata, descriptive paired comparisons, CV versus test (D-19, D-20, D-21)
 # --------------------------------------------------------------------------------------
-
-from wsi_ai.evaluation import wording  # noqa: E402
-from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL  # noqa: E402
-
 
 def _metadata(levels: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
     """``{slide_id: {site_id, scanner_id, ...}}`` as ``bias.load_acquisition_metadata`` returns it."""

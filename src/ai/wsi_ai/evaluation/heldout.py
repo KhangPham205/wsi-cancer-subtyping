@@ -20,6 +20,7 @@ Conventions shared with the Phase 5 libraries:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,9 +28,11 @@ from typing import Any
 
 import numpy as np
 
-from wsi_ai.evaluation import stats
+from wsi_ai.evaluation import bias, stats, wording
 from wsi_ai.evaluation.calibration import apply_temperature, calibration_summary
+from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL
 from wsi_ai.evaluation.metrics import (
+    balanced_accuracy,
     binary_auroc,
     brier_score,
     classification_metrics,
@@ -68,6 +71,15 @@ DEFAULT_CLASS_NAMES: tuple[str, ...] = ("LUAD", "LUSC")
 CALIBRATION_HEADLINE_NOTE = "Brier is the headline; ECE at n≈30 is noisy and biased upward"
 CALIBRATION_NOTE = "T fitted on pooled CV out-of-fold logits, never on the test"
 NO_TEMPERATURE_REASON = "no temperature in checkpoint"
+
+STRATA_LABEL = "descriptive; too small for inference"
+SINGLE_CLASS_REASON = "single-class stratum"
+MULTIPLICITY_NOTE = "none — descriptive"
+#: Smallest number of discordant pairs, all in one direction, that reaches p <= 0.05 in the exact McNemar test.
+MIN_DISCORDANT_ONE_DIRECTION_FOR_P05 = 6
+H2_COMPARATOR_PLACEHOLDER = "from_phase9_h2_comparator"
+#: The deployed member's held-out ROC-AUC above this value (strictly) requires a shortcut review (DATASET 7.3, D-21).
+SHORTCUT_ROC_AUC_THRESHOLD = 0.95
 
 
 # --------------------------------------------------------------------------------------
@@ -439,6 +451,13 @@ def _calibration_values(
     }
 
 
+def _require_pseudonymous(rows: Iterable[Mapping[str, Any]]) -> None:
+    """Refuse a row whose ``patient_key`` is not a pseudonymous ``pat_`` key (R-27); the value is never echoed."""
+    for row in rows:
+        if not str(row["patient_key"]).startswith("pat_"):
+            raise ValueError("patient_key must be a pseudonymous 'pat_' key (R-27); an identifier-like value was refused")
+
+
 def _check_temperature(temperature: float | None) -> float | None:
     if temperature is None:
         return None
@@ -470,7 +489,9 @@ def calibration_on_test(
     bins = _check_ece_bins(ece_bins)
     t_value = _check_temperature(temperature)
     names = tuple(class_names)
-    prep = _prepare(preds, names, names[-1])
+    ordered = _sorted_rows(preds)
+    _require_pseudonymous(ordered)
+    prep = _prepare(ordered, names, names[-1])
     replicates = _check_indices(indices, prep.n)
 
     before_p = apply_temperature(prep.logits, 1.0)
@@ -523,3 +544,318 @@ def calibration_on_test(
         for key in ("ece_em5", "ece_ew10")
     }
     return result
+
+
+# --------------------------------------------------------------------------------------
+# Strata (D-19): descriptive, acquisition metadata joined on slide_id
+# --------------------------------------------------------------------------------------
+
+
+def strata_metrics(
+    preds: Iterable[Mapping[str, Any]],
+    metadata: Mapping[str, Mapping[str, Any]],
+    *,
+    strata: Sequence[str],
+    class_names: Sequence[str] = DEFAULT_CLASS_NAMES,
+    positive_class: str = "LUSC",
+) -> dict[str, Any]:
+    """Per-level accuracy, Brier and AUC of one member over acquisition strata, labelled descriptive (D-19).
+
+    ``metadata`` is ``bias.load_acquisition_metadata`` output (keyed by ``slide_id``, never by a barcode). The
+    Phase 7 :func:`bias.stratified_metrics` supplies accuracy with its Wilson interval and the AUC (the rows are fed
+    with ``repeat`` 0, RESEARCH C17); this function adds the class counts and the Brier score per level. A level
+    holding one class has ``roc_auc`` null with "single-class stratum"; a stratum with one level is flagged
+    ``single_level``; a level with one slide reports ``n`` 1. Every value is descriptive: the levels hold a handful
+    of slides, far too few for inference.
+    """
+    names = tuple(class_names)
+    ordered = _sorted_rows(preds)
+    _require_pseudonymous(ordered)
+    prep = _prepare(ordered, names, positive_class)
+    feed = [
+        {
+            "repeat": 0,
+            "slide_id": str(row["slide_id"]),
+            "probabilities": prep.probs[i].tolist(),
+            "true_index": int(prep.y[i]),
+        }
+        for i, row in enumerate(ordered)
+    ]
+    reference = bias.stratified_metrics(feed, metadata, strata=list(strata), positive_index=prep.positive)
+    out: dict[str, Any] = {}
+    for stratum in strata:
+        members: dict[str, list[int]] = {}
+        for i, row in enumerate(ordered):
+            value = metadata.get(str(row["slide_id"]), {}).get(stratum)
+            level = bias.MISSING_LEVEL if value is None else str(value)
+            members.setdefault(level, []).append(i)
+        by_level = reference[stratum]["rep_0"]
+        levels: dict[str, Any] = {}
+        for level in sorted(members):
+            idx = np.asarray(members[level], dtype=np.int64)
+            ref = by_level[level]
+            if ref["n"] != idx.size:
+                raise ValueError(f"stratum {stratum!r}: level sizes disagree with bias.stratified_metrics")
+            y = prep.y[idx]
+            counts = {name: int((y == c).sum()) for c, name in enumerate(names)}
+            single_class = sum(1 for v in counts.values() if v > 0) < 2
+            brier, _ = brier_score(y, prep.probs[idx])
+            levels[level] = {
+                "n": int(idx.size),
+                "n_correct": int(ref["n_correct"]),
+                "class_counts": counts,
+                "accuracy": float(ref["accuracy"]),
+                "accuracy_wilson95": ref["accuracy_ci95"],
+                "brier": _finite_or_none(brier),
+                "roc_auc": None if single_class else ref["roc_auc"],
+                "roc_auc_reason": SINGLE_CLASS_REASON if single_class else ref["roc_auc_reason"],
+            }
+        out[stratum] = {
+            "single_level": bool(reference[stratum]["single_level"]),
+            "n_levels": len(levels),
+            "levels": levels,
+        }
+    return {
+        "label": STRATA_LABEL,
+        "n_slides": prep.n,
+        "class_names": list(names),
+        "positive_class": positive_class,
+        "strata": out,
+    }
+
+
+# --------------------------------------------------------------------------------------
+# Descriptive paired comparisons (D-20)
+# --------------------------------------------------------------------------------------
+
+
+def _paired_values(pa: _Prepared, pb: _Prepared, idx: np.ndarray) -> dict[str, tuple[_Value, _Value]]:
+    """``{metric: (value of a, value of b)}`` on the rows ``idx``: ROC-AUC, accuracy, balanced accuracy."""
+    y = pa.y[idx]
+    positive = (y == pa.positive).astype(np.int64)
+    classes = len(pa.class_names)
+    out: dict[str, tuple[_Value, _Value]] = {}
+    sides: list[dict[str, _Value]] = []
+    for prep in (pa, pb):
+        p = prep.probs[idx]
+        pred = p.argmax(axis=1)
+        sides.append(
+            {
+                "roc_auc": binary_auroc(positive, p[:, prep.positive]),
+                "accuracy": (float((pred == y).mean()), None),
+                "balanced_accuracy": balanced_accuracy(y, pred, classes),
+            }
+        )
+    for name in ("roc_auc", "accuracy", "balanced_accuracy"):
+        out[name] = (sides[0][name], sides[1][name])
+    return out
+
+
+def _delta(pair: tuple[_Value, _Value]) -> _Value:
+    (value_a, reason_a), (value_b, reason_b) = pair
+    number_a, number_b = _finite_or_none(value_a), _finite_or_none(value_b)
+    if number_a is None or number_b is None:
+        return None, reason_a or reason_b or "a member's statistic is undefined"
+    return number_a - number_b, None
+
+
+def paired_comparison(
+    preds_a: Iterable[Mapping[str, Any]],
+    preds_b: Iterable[Mapping[str, Any]],
+    *,
+    indices: Sequence[np.ndarray],
+    a: str,
+    b: str,
+    class_names: Sequence[str] = DEFAULT_CLASS_NAMES,
+    positive_class: str = "LUSC",
+) -> dict[str, Any]:
+    """Descriptive comparison "a minus b" of two members scored on the same patients (D-20).
+
+    ``delta_auc``, ``delta_accuracy`` and ``delta_balanced_accuracy`` carry a paired percentile CI: the same shared
+    ``indices`` are applied to both members and the interval is taken over the per-replicate differences. The exact
+    McNemar test on the discordant pairs (``b`` = a right and b wrong, ``c`` = a wrong and b right) comes from
+    ``stats.mcnemar_exact``; its ``p_value`` is reported as ``p_exact`` (null with the reason when there are no
+    discordant pairs). ``multiplicity`` is "none — descriptive" and the wording is the single descriptive wording of
+    :mod:`wsi_ai.evaluation.wording`: never better, worse or ranked, and never a significance claim.
+    """
+    names = tuple(class_names)
+    rows_a, rows_b = _sorted_rows(preds_a), _sorted_rows(preds_b)
+    _require_pseudonymous(rows_a)
+    if [r["patient_key"] for r in rows_a] != [r["patient_key"] for r in rows_b]:
+        raise ValueError("both members must be scored on the same patients")
+    pa = _prepare(rows_a, names, positive_class)
+    pb = _prepare(rows_b, names, positive_class)
+    if not np.array_equal(pa.y, pb.y):
+        raise ValueError("both members must carry the same true labels for the same patients")
+    replicates = _check_indices(indices, pa.n)
+
+    everything = np.arange(pa.n, dtype=np.int64)
+    point = _paired_values(pa, pb, everything)
+    sampled = [_paired_values(pa, pb, idx) for idx in replicates]
+    common = {"n_boot": len(replicates), "n_patients": pa.n, "n_slides": pa.n}
+
+    def delta_entry(name: str) -> dict[str, Any]:
+        entry = _summarise(_delta(point[name]), [_delta(s[name]) for s in sampled], **common)
+        entry["ci_method"] = "paired " + entry["ci_method"]
+        return entry
+
+    delta_auc = delta_entry("roc_auc")
+    pred_a, pred_b = pa.probs.argmax(axis=1), pb.probs.argmax(axis=1)
+    correct_a, correct_b = pred_a == pa.y, pred_b == pb.y
+    only_a = int((correct_a & ~correct_b).sum())
+    only_b = int((~correct_a & correct_b).sum())
+    exact = stats.mcnemar_exact(only_a, only_b)
+    return {
+        "a": a,
+        "b": b,
+        "n_patients": pa.n,
+        "metric": "roc_auc",
+        "delta_auc": delta_auc,
+        "delta_accuracy": delta_entry("accuracy"),
+        "delta_balanced_accuracy": delta_entry("balanced_accuracy"),
+        "mcnemar": {
+            "b": only_a,
+            "c": only_b,
+            "n_discordant": only_a + only_b,
+            "p_exact": exact.p_value,
+            "reason": exact.reason,
+            "test": "exact two-sided McNemar on the discordant pairs",
+        },
+        "min_discordant_one_direction_for_p05": MIN_DISCORDANT_ONE_DIRECTION_FOR_P05,
+        "multiplicity": MULTIPLICITY_NOTE,
+        "wording": wording.descriptive_comparison_wording(
+            a, b, "ROC-AUC", delta_auc["value"], delta_auc["ci95"], pa.n
+        ),
+    }
+
+
+_T_HYPOTHESIS = re.compile(r"T-H(\d+)")
+
+
+def build_comparisons(
+    predictions_by_variant: Mapping[str, Iterable[Mapping[str, Any]]],
+    plan_pairs: Sequence[Mapping[str, Any]],
+    phase9_comparisons: Mapping[str, Any],
+    *,
+    indices: Sequence[np.ndarray],
+    class_names: Sequence[str] = DEFAULT_CLASS_NAMES,
+    positive_class: str = "LUSC",
+) -> dict[str, Any]:
+    """All descriptive pairs of the plan (D-10, D-20) over one shared index list.
+
+    ``plan_pairs`` is the plan's ``comparisons.pairs`` (``{id, a, b}``). The placeholder
+    ``from_phase9_h2_comparator`` is resolved from ``phase9_comparisons["h2_comparator"]["variant"]``, the Phase 9
+    choice made on development data: it is never re-chosen on the test. Each ``T-H<k>`` pair carries the Phase 9
+    ``H<k>`` confirmatory wording verbatim as ``cv_confirmatory_wording`` (after checking that the Phase 9 row
+    compares the same two variants); the descriptive pairs carry ``None``. A pair that involves V0 ends its wording
+    with the R-24 note (from :mod:`wording`).
+    """
+    h2 = phase9_comparisons.get("h2_comparator")
+    h2_variant = h2.get("variant") if isinstance(h2, Mapping) else None
+    phase9_rows = {
+        str(row.get("id")): row for row in phase9_comparisons.get("comparisons", []) if isinstance(row, Mapping)
+    }
+    rows_cache: dict[str, list[Mapping[str, Any]]] = {}
+
+    def resolve(name: str, pair_id: str) -> str:
+        if name != H2_COMPARATOR_PLACEHOLDER:
+            return name
+        if not isinstance(h2_variant, str) or not h2_variant:
+            raise ValueError(
+                f"{pair_id}: the Phase 9 comparisons carry no h2_comparator.variant, so the comparator cannot be resolved"
+            )
+        return h2_variant
+
+    def rows_of(variant: str) -> list[Mapping[str, Any]]:
+        if variant not in predictions_by_variant:
+            raise ValueError(f"no predictions for variant {variant!r}")
+        if variant not in rows_cache:
+            rows_cache[variant] = list(predictions_by_variant[variant])
+        return rows_cache[variant]
+
+    pairs: list[dict[str, Any]] = []
+    for pair in plan_pairs:
+        pair_id = str(pair["id"])
+        a, b = resolve(str(pair["a"]), pair_id), resolve(str(pair["b"]), pair_id)
+        comparison = paired_comparison(
+            rows_of(a), rows_of(b), indices=indices, a=a, b=b, class_names=class_names, positive_class=positive_class
+        )
+        confirmatory: str | None = None
+        match = _T_HYPOTHESIS.fullmatch(pair_id)
+        if match:
+            phase9_id = f"H{match.group(1)}"
+            row = phase9_rows.get(phase9_id)
+            if row is None:
+                raise ValueError(f"{pair_id}: the Phase 9 comparisons have no row {phase9_id}")
+            if (row.get("a"), row.get("b")) != (a, b):
+                raise ValueError(
+                    f"{pair_id}: the Phase 9 row {phase9_id} compares {row.get('a')} with {row.get('b')}, "
+                    f"not {a} with {b}"
+                )
+            text = row.get("wording")
+            if not isinstance(text, str):
+                raise ValueError(f"{pair_id}: the Phase 9 row {phase9_id} has no wording text")
+            confirmatory = text
+        pairs.append({"id": pair_id, **comparison, "cv_confirmatory_wording": confirmatory})
+    return {
+        "family": "descriptive",
+        "multiplicity": MULTIPLICITY_NOTE,
+        "tests": ["paired_delta_auc_bootstrap", "mcnemar_exact"],
+        "h2_comparator": {
+            "variant": h2_variant,
+            "source": "Phase 9 stats/comparisons.json h2_comparator, never re-chosen on the test",
+            "rule": h2.get("rule") if isinstance(h2, Mapping) else None,
+        },
+        "pairs": pairs,
+    }
+
+
+# --------------------------------------------------------------------------------------
+# CV versus test and the shortcut trigger (D-21)
+# --------------------------------------------------------------------------------------
+
+_CV_AUC_KEYS = ("mean", "sd", "ci95_corrected", "n_units", "reason")
+_TEST_LEAF_KEYS = ("value", "ci95", "ci_method", "reason")
+CV_VS_TEST_DELTA_LABEL = "descriptive; CV model-selection estimate minus held-out test value, from different data"
+
+
+def cv_vs_test(
+    cv_summary_variant: Mapping[str, Any],
+    test_metrics_variant: Mapping[str, Any],
+    *,
+    n_institutions: int,
+    test_access_count: int,
+    deployed: bool = True,
+) -> dict[str, Any]:
+    """One variant's CV AUROC next to its held-out AUROC, each labelled, plus the shortcut trigger (D-21).
+
+    ``cv_summary_variant`` is the variant's row of the Phase 9 ``stats/table5.json`` (CV mean, SD, corrected CI and
+    pooled out-of-fold AUROC are copied, never recomputed); ``test_metrics_variant`` is :func:`heldout_metrics`.
+    The CV label is ``cv_analysis.MODEL_SELECTION_LABEL`` and the test label is rendered by
+    ``wording.held_out_label`` from the counts. ``shortcut_review_required`` is true only for the deployed member
+    and only when its held-out ROC-AUC is strictly above 0.95 (DATASET 7.3). ``deployed`` defaults to true, so a
+    caller that forgets it raises the review flag rather than hiding it.
+    """
+    cv_auc = cv_summary_variant["roc_auc"]
+    test_auc = test_metrics_variant["roc_auc"]
+    label = wording.held_out_label(int(test_metrics_variant["n_patients"]), n_institutions, test_access_count)
+    cv_mean = _finite_or_none(cv_auc.get("mean"))
+    test_value = _finite_or_none(test_auc.get("value"))
+    if cv_mean is None or test_value is None:
+        delta_value, delta_reason = None, "the CV mean or the held-out ROC-AUC is undefined"
+    else:
+        delta_value, delta_reason = cv_mean - test_value, None
+    shortcut = bool(deployed) and test_value is not None and test_value > SHORTCUT_ROC_AUC_THRESHOLD
+    return {
+        "variant": cv_summary_variant.get("variant"),
+        "cv": {
+            "label": MODEL_SELECTION_LABEL,
+            "roc_auc": {key: cv_auc.get(key) for key in _CV_AUC_KEYS},
+            "pooled_oof_roc_auc": json.loads(json.dumps(cv_summary_variant.get("pooled_oof_roc_auc"))),
+        },
+        "test": {"label": label, "roc_auc": {key: test_auc.get(key) for key in _TEST_LEAF_KEYS}},
+        "delta_cv_minus_test": {"value": delta_value, "reason": delta_reason, "label": CV_VS_TEST_DELTA_LABEL},
+        "deployed": bool(deployed),
+        "shortcut_review_required": shortcut,
+        "shortcut_roc_auc_threshold": SHORTCUT_ROC_AUC_THRESHOLD,
+    }
