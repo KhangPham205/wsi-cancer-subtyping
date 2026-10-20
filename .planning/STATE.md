@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-10-PLAN.md
-last_updated: "2026-10-20T18:55:45.402Z"
+stopped_at: Completed 16-11-PLAN.md
+last_updated: "2026-10-20T19:27:41.352Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 138b145e73214d15455a0aa0e5bb04ae5742dc17
+state_head: 28e25875edc1a4495265963e20455426bba892bd
 progress:
   total_phases: 15
   completed_phases: 6
-  total_plans: 290
-  completed_plans: 213
+  total_plans: 322
+  completed_plans: 214
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 9 of 29
+Plan: 10 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -286,6 +286,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P08 | 22 min | 2 tasks | 3 files |
 | Phase 16 P09 | 28 min | 2 tasks | 2 files |
 | Phase 16 P10 | 12 min | 2 tasks | 2 files |
+| Phase 16 P11 | 29 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -637,6 +638,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-07: write_test_access_record gained a confined relpath keyword (relative POSIX under test/, no '..', .json, resolved target inside <run_dir>/test); run_ablation.refit_variant_with_seed reads the device from the ablation run manifest and refit_from_cv_run(seed=None) keeps seed 1337 — D-07 amendment (one writer, confined path) and D-08 (seed refits through the one refit core); defaults pinned by tests
 - [Phase 16]: 16-08: heldout_world copies carry the real_dirs_unchanged guard (anchored to __file__, not suite-wide autouse); make_trained_provenance relabels members, refit and V0/V4 fold checkpoints in tmp only and re-freezes; V0 keeps its synthetic card — Every Phase 16 CLI test is guarded without making unrelated experiments tests depend on concurrent real activity; the V0 fold checkpoint cannot carry a valid trained card
 - [Phase 16]: 16-10: model-card/1.2 D-33 evaluated-block rules apply to 1.2 cards only; 1.1 rules apply to a 1.2 card that is dual-path or has licence-field encoders, so a real 1.0 V0 card moved to 1.2 still loads — Applying the 1.1 gates to every 1.2 card would drop the real V0 card (no run_honesty_levels, no licence fields) from load_model_card and the API; the pre-existing minimal evaluated test pins legacy 1.0/1.1 behaviour
+- [Phase 16]: 16-11: evaluate_test preflight runs label-side leakage checks before load_cv_split and locates the extraction registry through the ablation run manifest — An edited label CSV changes the dataset sha, so load_cv_split alone would report every leak as split_sha_mismatch; the D-10 plan names no registry.
+- [Phase 16]: 16-11: preflight protocol chain is the three-way sha equality (plan pin, current protocol file, frozen_set.eval_protocol_sha256); check_protocol_chain is not called — check_protocol_chain needs the CV run byte copies of v1 and v2; Phase 9 preflight already verified the chain for the same pinned sha (RESEARCH C11).
 
 ### Pending Todos
 
@@ -702,9 +705,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-10-PLAN.md
+**Stopped at:** Completed 16-11-PLAN.md
 
-Last session: 2026-10-20T18:55:45.178Z
+Last session: 2026-10-20T19:27:41.130Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
