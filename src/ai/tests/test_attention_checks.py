@@ -92,6 +92,43 @@ def test_spearman_basic_and_constant_none() -> None:
         ac.spearman(x, x[:5])
 
 
+def test_topk_jaccard_identity_ties_and_mismatch() -> None:
+    x = np.random.default_rng(SEED).random(50)
+    assert ac.topk_jaccard(x, x.copy()) == (1.0, None)  # identical vectors
+    # N = 50 -> k = 5; disjoint top sets give 0.0 (defined, not None).
+    ascending = np.arange(50, dtype=float)
+    assert ac.topk_jaccard(ascending, -ascending) == (0.0, None)
+    # Partial overlap: top-5 of a = rows 45..49, top-5 of b = rows 47..49 plus 0 and 1 -> 3 / 7.
+    b = ascending.copy()
+    b[[0, 1]] = [100.0, 101.0]
+    b[[45, 46]] = -1.0
+    jac, reason = ac.topk_jaccard(ascending, b)
+    assert reason is None and jac == pytest.approx(3 / 7)
+    # Equal-valued attention picks the lowest indices: the tie rule of deletion_probe.
+    flat = np.ones(20)
+    descending = np.arange(20, 0, -1, dtype=float)  # top-2 = rows 0 and 1
+    assert ac.topk_jaccard(flat, descending) == (1.0, None)  # k = 2 -> {0, 1} on both sides
+    assert ac.topk_jaccard(flat, descending[::-1].copy()) == (0.0, None)
+    # k = max(1, ceil(fraction * N)): 0.10 * 30 must give k = 3, not 4 (floating point), and N = 7 gives k = 1.
+    thirty = np.arange(30, dtype=float)
+    assert ac.topk_jaccard(thirty, thirty + 0.0, fraction=0.10) == (1.0, None)
+    almost = thirty.copy()
+    almost[26] = 100.0  # b's top-3 becomes {26, 29, 28}; with the k = 4 float bug both sets would be equal
+    jac3, _ = ac.topk_jaccard(thirty, almost)
+    assert jac3 == pytest.approx(2 / 4)  # a top-3 {29, 28, 27}, b top-3 {26, 29, 28}: 2 shared / 4 distinct
+    seven = np.arange(7, dtype=float)
+    swapped = seven.copy()
+    swapped[[0, 6]] = swapped[[6, 0]]
+    assert ac.topk_jaccard(seven, swapped) == (0.0, None)  # k = 1: {6} vs {0}
+    # Length mismatch and empty input are undefined with a reason, never 0.
+    assert ac.topk_jaccard(x, x[:-1]) == (None, "length_mismatch")
+    assert ac.topk_jaccard(np.array([]), np.array([])) == (None, "empty_input")
+    with pytest.raises(ValueError):
+        ac.topk_jaccard(x, x, fraction=0.0)
+    with pytest.raises(ValueError):
+        ac.topk_jaccard(x, x, fraction=1.5)
+
+
 def test_randomize_cascade_changes_only_target_layers(trained_model: ABMIL) -> None:
     before = {name: p.detach().clone() for name, p in trained_model.named_parameters()}
     randomised = probes.randomize_cascade(trained_model, "attention_w", seed=SEED)

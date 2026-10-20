@@ -6,13 +6,19 @@ split data by itself (R-49). The torch probes that produce the numbers live in
 ``wsi_ai.inference.attention_probes``; callers (the Phase 10 CLI, Phase 16 under its own frozen
 evaluation subject) decide which bags are probed.
 
-Conventions follow ``stats.py``: an undefined quantity is ``None`` plus a reason, never 0 or 1, and the
-only confidence interval (deletion) comes from ``stats.cluster_bootstrap`` with patient clusters.
+Conventions follow ``stats.py``: an undefined quantity is ``None`` plus a reason, never 0 or 1, and every
+confidence interval comes from ``stats.cluster_bootstrap`` with patient clusters.
+
+Phase 16 (16-04) extends this module additively for the held-out attention checks (D-23..D-26). RNG deviation
+(D-22/D-23/D-24 amendments, user decision 2026-10-19): the randomisation cascade and the deletion baseline keep the
+Phase 10 library RNG (``seed + stage index`` per cumulative stage; ``default_rng((seed, int(q)))`` shared across
+slides), not the per-draw ``default_rng([1337, draw, slide_index])`` or ``named_modules()`` reset of the original text.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Hashable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -26,6 +32,9 @@ CASCADE_STAGES = ("classifier", "attention_w", "attention_uv", "instance_encoder
 DIFFERS_RULE = "median_rho < 0.5"
 
 CAVEAT = "attention is not explanation (Jain & Wallace 2019); association, not localisation"
+
+#: Method label of every interval in this module (``stats.BootstrapResult.method`` is plain ``percentile``).
+CI_METHOD = "cluster_bootstrap_percentile"
 
 
 # --------------------------------------------------------------------------------------
@@ -68,6 +77,31 @@ def spearman(a: Any, b: Any) -> tuple[float | None, str | None]:
     ry = _average_ranks(y) - (x.size + 1) / 2.0
     rho = float((rx @ ry) / np.sqrt((rx @ rx) * (ry @ ry)))
     return max(-1.0, min(1.0, rho)), None
+
+
+def topk_jaccard(a: Any, b: Any, fraction: float = 0.10) -> tuple[float | None, str | None]:
+    """Jaccard overlap of the top-``fraction`` patch sets of two attention vectors; ``(None, reason)`` if undefined.
+
+    ``k = max(1, ceil(fraction * N))`` rows are taken from each vector, highest value first and ties broken by the
+    lower row index (the ``deletion_probe`` order, ``np.lexsort((np.arange(n), -x))``). Identical vectors give 1.0.
+    Different lengths give ``(None, "length_mismatch")`` and empty input ``(None, "empty_input")``; non-1-D or
+    non-finite input and a ``fraction`` outside ``(0, 1]`` raise ``ValueError``.
+    """
+    if not 0.0 < fraction <= 1.0:
+        raise ValueError(f"fraction must be in (0, 1], got {fraction}.")
+    x = _as_vector(a, "a")
+    y = _as_vector(b, "b")
+    if x.shape != y.shape:
+        return None, "length_mismatch"
+    n = int(x.size)
+    if n == 0:
+        return None, "empty_input"
+    # round() first: 0.10 * 30 is 3.0000000000000004 in floating point and must not give k = 4.
+    k = max(1, math.ceil(round(fraction * n, 9)))
+    index = np.arange(n)
+    top_a = set(np.lexsort((index, -x))[:k].tolist())
+    top_b = set(np.lexsort((index, -y))[:k].tolist())
+    return len(top_a & top_b) / len(top_a | top_b), None
 
 
 # --------------------------------------------------------------------------------------
@@ -125,11 +159,156 @@ def summarize_randomization(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]
     return {"cascade": cascade, "differs_heuristic": {"rule": DIFFERS_RULE, "by_stage": differs}}
 
 
+def _summary_stats(values: Sequence[float]) -> tuple[float | None, float | None]:
+    if not values:
+        return None, None
+    arr = np.asarray(values, dtype=np.float64)
+    return float(np.median(arr)), float(arr.mean())
+
+
+def _mean_or_none(values: Sequence[float]) -> float | None:
+    return float(np.mean(values)) if values else None
+
+
+def summarize_randomization_seeded(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    groups: Sequence[Hashable],
+    B: int,
+    seed: int,
+    flag_abs_rho: float = 0.5,
+    flag_stage: str = "instance_encoder",
+) -> dict[str, Any]:
+    """Seed-averaged randomisation summary with patient-cluster CIs and the pre-registered flag (D-23).
+
+    Each row is ``{patient_key, stage, seed, rho, jaccard, reason}`` for one (slide, stage, randomisation seed);
+    ``rho`` and ``jaccard`` are ``None`` when undefined. A slide may carry an optional ``slide_id`` to separate
+    several slides of one patient; it is only used to group rows and never appears in the result. ``groups`` holds
+    the bootstrap cluster (patient) of every row and must be constant within a slide.
+
+    Per stage, ``rho`` and ``jaccard`` are first averaged over the seeds with a defined value, per slide. The stage
+    reports the median and mean of the per-slide ``rho``, the 95 % interval of that mean from
+    ``stats.cluster_bootstrap`` over patient clusters (R-36), the median ``|rho|`` and the mean per-slide Jaccard.
+    Undefined rows are counted (``n_undefined``) and never averaged as 0; a slide with no defined ``rho`` is left
+    out of the statistics (``n_slides_undefined``). ``insensitive_to_parameters`` is
+    ``median |rho| >= flag_abs_rho`` at ``flag_stage`` (a flag, not a gate; ``None`` plus a reason when that stage
+    has no defined ``rho``). The result does not depend on the order of ``rows``.
+    """
+    if len(rows) != len(groups):
+        raise ValueError(f"groups has length {len(groups)} but rows has length {len(rows)}.")
+    if flag_stage not in CASCADE_STAGES:
+        raise ValueError(f"Unknown flag stage {flag_stage!r}; expected one of {CASCADE_STAGES}.")
+
+    # stage -> slide key -> {"cluster", "patient_key", "rows": [(seed, rho, jaccard)]}
+    by_stage: dict[str, dict[tuple[str, str], dict[str, Any]]] = {stage: {} for stage in CASCADE_STAGES}
+    seeds: set[int] = set()
+    for row, group in zip(rows, groups, strict=True):
+        stage = row["stage"]
+        if stage not in by_stage:
+            raise ValueError(f"Unknown cascade stage {stage!r}; expected one of {CASCADE_STAGES}.")
+        key = (str(row["patient_key"]), str(row.get("slide_id")))
+        unit = by_stage[stage].setdefault(
+            key, {"cluster": group, "patient_key": row["patient_key"], "rows": []},
+        )
+        if unit["cluster"] != group:
+            raise ValueError(f"groups differs within slide {row['patient_key']!r} at stage {stage!r}.")
+        row_seed = int(row["seed"])
+        seeds.add(row_seed)
+        rho = row.get("rho")
+        jaccard = row.get("jaccard")
+        unit["rows"].append((
+            row_seed, None if rho is None else float(rho), None if jaccard is None else float(jaccard),
+        ))
+
+    stages: list[dict[str, Any]] = []
+    for stage in CASCADE_STAGES:
+        units = by_stage[stage]
+        if not units:
+            continue
+        per_slide: list[dict[str, Any]] = []
+        clusters: list[Hashable] = []
+        n_rows = 0
+        n_undefined = 0
+        for key in sorted(units):
+            unit = units[key]
+            ordered = sorted(unit["rows"], key=lambda r: r[0])
+            rhos = [r[1] for r in ordered if r[1] is not None]
+            jaccards = [r[2] for r in ordered if r[2] is not None]
+            n_rows += len(ordered)
+            n_undefined += len(ordered) - len(rhos)
+            per_slide.append({
+                "patient_key": unit["patient_key"],
+                "rho": _mean_or_none(rhos),
+                "jaccard": _mean_or_none(jaccards),
+                "n_seeds": len(ordered),
+                "n_seeds_defined": len(rhos),
+            })
+            clusters.append(unit["cluster"])
+
+        defined = [(s["rho"], c) for s, c in zip(per_slide, clusters, strict=True) if s["rho"] is not None]
+        rho_values = [v for v, _ in defined]
+        rho_clusters = [c for _, c in defined]
+        median_rho, mean_rho = _summary_stats(rho_values)
+        entry: dict[str, Any] = {
+            "stage": stage,
+            "n_slides": len(per_slide),
+            "n_clusters": len(set(clusters)),
+            "n_rows": n_rows,
+            "n_undefined": n_undefined,
+            "n_slides_undefined": len(per_slide) - len(defined),
+            "median": median_rho,
+            "mean": mean_rho,
+            "ci95": None,
+            "ci_method": CI_METHOD,
+            "B": int(B),
+            "median_abs_rho": _summary_stats([abs(v) for v in rho_values])[0],
+            "mean_jaccard": _mean_or_none([s["jaccard"] for s in per_slide if s["jaccard"] is not None]),
+            "reason": None,
+            "per_slide": per_slide,
+        }
+        if not defined:
+            entry["reason"] = "no_defined_rho"
+        else:
+            arr = np.asarray(rho_values, dtype=np.float64)
+            result = stats.cluster_bootstrap(
+                lambda idx, arr=arr: float(arr[idx].mean()) if len(idx) else None,
+                rho_clusters,
+                n_boot=B,
+                seed=seed,
+            )
+            if result.ci_low is not None and result.ci_high is not None:
+                entry["ci95"] = [float(result.ci_low), float(result.ci_high)]
+            entry["reason"] = result.reason
+        stages.append(entry)
+
+    flag_entry = next((e for e in stages if e["stage"] == flag_stage), None)
+    insensitive: bool | None = None
+    flag_reason: str | None = None
+    if flag_entry is None:
+        flag_reason = "flag_stage_not_run"
+    elif flag_entry["median_abs_rho"] is None:
+        flag_reason = "no_defined_rho"
+    else:
+        insensitive = bool(flag_entry["median_abs_rho"] >= flag_abs_rho)
+    return {
+        "stages": stages,
+        "seeds": sorted(seeds),
+        "flag": {
+            "rule": f"median |rho| >= {flag_abs_rho:g} at {flag_stage}",
+            "stage": flag_stage,
+            "threshold": float(flag_abs_rho),
+            "insensitive_to_parameters": insensitive,
+            "reason": flag_reason,
+        },
+        "caveat": CAVEAT,
+    }
+
+
 # --------------------------------------------------------------------------------------
 # Deletion
 # --------------------------------------------------------------------------------------
 
-DELETION_CI_METHOD = "cluster_bootstrap_percentile"
+DELETION_CI_METHOD = CI_METHOD
 
 
 def _record_field(record: Any, name: str) -> Any:
