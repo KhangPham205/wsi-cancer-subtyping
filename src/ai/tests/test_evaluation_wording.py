@@ -17,7 +17,9 @@ from wsi_ai.evaluation.wording import (
     BANNED_PHRASES,
     CODES,
     FAMILIES,
+    check_heldout_text,
     comparison_wording,
+    descriptive_comparison_wording,
     detectable_delta_statement,
     held_out_access_line,
     held_out_label,
@@ -173,3 +175,88 @@ def test_synthetic_banner_and_confound_single_source():
         sys.path.remove(str(_EXPERIMENTS_DIR))
     assert stats_compare.SYNTHETIC_BANNER is wording.SYNTHETIC_FIXTURE_BANNER
     assert stats_compare.R24_CONFOUND_NOTE is wording.R24_CONFOUND_NOTE
+
+
+def test_descriptive_comparison_wording_adds_test_context():
+    result = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.03, [-0.08, 0.14], 30)
+    assert result["code"] == "descriptive"
+    assert result["text"] == (
+        "Descriptive test-set difference V4 − V3: Δ = +0.030, 95 % CI [-0.080, 0.140] "
+        "(not a confirmatory test; n = 30)"
+    )
+    assert result["text"].startswith("Descriptive test-set difference V4 − V3")
+    assert "not a confirmatory test; n = 30" in result["text"]
+    # a zero delta, and even a CI that excludes zero, is never ranked
+    zero = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.0, [-0.1, 0.1], 30)
+    assert zero["code"] == "descriptive"
+    excluding = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.2, [0.1, 0.3], 30)
+    assert excluding["code"] == "descriptive"
+    for text in (zero["text"], excluding["text"]):
+        lowered = text.lower()
+        for word in ("better", "worse", "higher", "lower", "no detectable"):
+            assert word not in lowered
+
+
+def test_descriptive_comparison_wording_v0_pair_carries_confound():
+    for a, b in (("V4", "V0"), ("V0", "V1")):
+        result = descriptive_comparison_wording(a, b, "roc_auc", 0.03, [-0.08, 0.14], 30)
+        assert result["code"] == "descriptive"
+        assert result["text"].endswith(wording.R24_CONFOUND_NOTE)
+    other = descriptive_comparison_wording("V1", "V2", "roc_auc", 0.03, [-0.08, 0.14], 30)
+    assert wording.R24_CONFOUND_NOTE not in other["text"]
+    assert "R-24" not in other["text"]
+
+
+def test_descriptive_comparison_wording_undefined_inputs():
+    for kwargs in (
+        {"delta": None, "ci95": [-0.08, 0.14]},
+        {"delta": 0.03, "ci95": None},
+        {"delta": float("nan"), "ci95": [-0.08, 0.14]},
+        {"delta": 0.03, "ci95": [0.14, -0.08]},
+    ):
+        result = descriptive_comparison_wording("V4", "V3", "roc_auc", n=30, **kwargs)
+        assert result["code"] == "undefined"
+        assert result["text"].startswith("Undefined for V4 versus V3 on roc_auc:")
+        assert "Δ =" not in result["text"]
+        assert "nan" not in result["text"].lower().replace("finite", "")
+    with pytest.raises(ValueError):
+        descriptive_comparison_wording("V4", "V3", "roc_auc", 0.03, [-0.08, 0.14], 0)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "no difference",
+        "No Difference",
+        "equivalent",
+        "outperform",
+        "proves",
+        "state-of-the-art",
+        "clinically proven",
+        "diagnostic accuracy",
+        "The model is validated on the test set.",
+        "validated",
+        "severity",
+        "A severity estimate",
+        "evaluated once",
+        "evaluated  once",
+        "The test was Evaluated Once.",
+    ],
+)
+def test_heldout_banned_patterns_reject_d30_phrases(phrase):
+    with pytest.raises(ValueError):
+        check_heldout_text(f"Result: {phrase}")
+
+
+def test_heldout_banned_patterns_negations_allowed():
+    assert BANNED_PHRASES == ("no difference", "equivalent", "outperform", "proves")
+    for text in (
+        "not clinically validated",
+        "Not clinically validated",
+        "not validated explanations",
+        "model confidence (not severity)",
+        "Model confidence (not severity or stage).",
+    ):
+        assert check_heldout_text(text) == text
+    with pytest.raises(ValueError, match="validated"):
+        check_heldout_text("Explanations are validated. Not clinically relevant.")
