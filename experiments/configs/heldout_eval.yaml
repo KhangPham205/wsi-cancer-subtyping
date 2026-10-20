@@ -1,0 +1,83 @@
+# Frozen held-out evaluation plan of Phase 16 (16 D-10; EVV-01). kind: vision_heldout, plan_version 1.
+#
+# This file is part of the pre-registration: evaluate_test.py refuses to run unless it is tracked by git and clean
+# (exit 3 plan_uncommitted; --allow-synthetic-fixture does not skip the check). Its sha256 is recorded in every run
+# manifest. It is separate from eval_protocol.yaml, whose sha is pinned by Phases 7 and 9 and never edited: the preflight
+# asserts that the bootstrap, ece_bins, wilson_alpha and fit_on_test keys below equal the protocol (exit 3
+# plan_protocol_mismatch). The user re-confirms every pin below before the real preflight (16-26).
+#
+# File references are relative to THIS file (the train_mil.py convention), never to the working directory, except qc_csv
+# which is relative to the raw data directory (WSI_DATA_DIR, default data/raw). Data directories (processed features,
+# models, encoders, eval locks, runs) are NOT in this plan: they come from wsi_ai.runtime.paths (the WSI_* variables, else
+# the repository root). The Phase 9 ablation run is named by id and resolved under experiments_runs_dir(); its
+# refit/frozen_set.json carries the six frozen members and the extraction registry the run recorded.
+#
+# Which pin does what:
+#   test_set_sha256            THE TestLock key (D-07): the lock file is <eval_locks_dir>/<task_id>/<test_set_sha256>.json.
+#                              It equals the split's test.slide_ids_sha256 and frozen_set.test_set_sha256 (exit 3
+#                              test_set_sha_mismatch otherwise).
+#   cv_split_sha256            provenance only (D-03): the members were trained on this split file. It never feeds the lock
+#                              path, so a re-serialised or re-folded split fails the preflight (exit 3 split_sha_mismatch)
+#                              without touching the lock or its count.
+#   eval_protocol_sha256       the frozen protocol v3 (ADR-38), the same sha Phase 9 pins: plan pin = frozen_set value =
+#                              current file. The split's embedded protocol sha is the v1 sha of the amendment chain and is
+#                              never compared.
+#   ablation_frozen_set_sha256 the Phase 9 refit/frozen_set.json (09 D-36).
+#
+# Exit codes (07 D-05, Phase 16 D-40): 0 ok, 2 config/usage, 3 sha/plan/leakage mismatch, 4 lock refusal, 5 gpu_busy,
+# 6 missing or misaligned test features. Reason codes are listed in experiments/evaluate_test.py.
+plan_version: 1
+kind: vision_heldout
+task_id: tcga_nsclc_luad_lusc
+task_config: tcga_nsclc_luad_lusc.yaml
+eval_protocol: eval_protocol.yaml
+eval_protocol_sha256: "bc8594450a82f727339fe51c6ee2e53008e8b1edbb8d11b5f616f279e4e4ea17"   # frozen protocol v3 (ADR-38), as Phase 9 pins it
+cv_split: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json                            # 07 D-13; read through load_cv_split
+cv_split_sha256: "f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5"         # provenance only
+test_set_sha256: "809bb4c70f2f7f690cf13421a30cb73645e7b4c211efe004bd40a0b145f7c3aa"         # the TestLock key (R-41, D-07)
+qc_csv: tcga_nsclc/qc/slides_qc.csv                                                          # relative to the raw data directory
+ablation_run_id: "20261018-1435_ablation_6369376e"                                           # experiments_runs_dir()/<id>
+ablation_frozen_set_sha256: "6db0600fd7afe142afbe2dc48792aa1340fc5c0dea7bc6e746b82ef14639f7f5"
+
+members:
+  frozen_variants: [V0, V1, V2, V3, V4, V5]                                                  # refit/frozen_set.json (R-29)
+  deployed_model_id: tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1                      # must equal frozen_set.json (09 D-26)
+  registered: must_alias_frozen
+  fold_models: {variants: [V0, V4], repeats: [0, 1, 2], folds: [0, 1, 2, 3, 4]}
+  seed_refits: {enabled: true, variant: V4, seeds: [3337, 3338], max_hours: 3.0}
+
+inference: {device: cpu, instance_chunk_size: 16384, parity_tolerance_logit: 1.0e-3}
+
+metrics:
+  positive_class_for_auc: LUSC
+  decision_rule: argmax
+  bootstrap: {B: 10000, seed: 1337, ci: percentile, stratify_by: class, cluster_by: patient_key}   # = protocol bootstrap {B, seed, method}
+  wilson_alpha: 0.05                                                                         # = protocol alpha
+  ece_bins: {equal_mass: 5, equal_width: 10}                                                 # = protocol ece_bins
+
+calibration: {temperature_source: checkpoint, fit_on_test: false}                            # fit_on_test = not protocol calibration.never_fit_on_test
+
+strata: [site_id, scanner_id, mag_class, compression]
+
+comparisons:
+  family: descriptive
+  tests: [paired_delta_auc_bootstrap, mcnemar_exact]
+  pairs:                                                                                     # T-H1/T-H3 = protocol H1/H3; T-D1/T-D2 = protocol descriptive
+    - {id: T-H1, a: V4, b: V3}
+    - {id: T-H2, a: V3, b: from_phase9_h2_comparator}                                        # resolved from <ablation run>/stats/comparisons.json, never re-chosen
+    - {id: T-H3, a: V4, b: V0}
+    - {id: T-D1, a: V1, b: V2}
+    - {id: T-D2, a: V5, b: V4}
+
+attention:
+  variants: [V0, V4]
+  randomisation:
+    levels: {attention_head: attention_uv, encoder_and_head: instance_encoder}               # Phase 10 cascade stage names
+    seeds: [1337, 1338, 1339, 1340, 1341]
+    flag_median_abs_rho_ge: 0.5
+    flag_level: encoder_and_head
+  deletion: {q_percent: [1, 5, 10, 20], random_draws: 20, seed: 1337, score: predicted_class_probability_raw}
+  stability: {fold: true, seed: true, topk_fraction: 0.10}
+  channel_gate_summary: true
+
+shortcut_review_trigger: {test_roc_auc_gt: 0.95}                                             # this plan's own key; the protocol's trigger is CV-level

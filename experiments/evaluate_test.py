@@ -62,7 +62,7 @@ from typing import Any
 
 import cv_common
 import yaml
-from cv_common import EXIT_CONFIG, EXIT_INTEGRITY, EXIT_OK, CliError
+from cv_common import EXIT_CONFIG, EXIT_INTEGRITY, EXIT_OK, EXIT_TEST_REFUSED, CliError
 from wsi_ai.datasets.cohort_batch import is_real_cohort
 from wsi_ai.evaluation.run_manifest import (
     RunManifestError,
@@ -72,12 +72,14 @@ from wsi_ai.evaluation.run_manifest import (
     write_run_manifest,
 )
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
+from wsi_ai.models.checkpoint import CheckpointError, read_contract
 from wsi_ai.runtime.paths import (
     PathConfigError,
     RunDirError,
     assert_no_absolute_paths,
     eval_locks_dir,
     experiments_runs_dir,
+    models_dir,
     raw_data_dir,
     relative_to_repo,
     resolve_run_dir,
@@ -524,8 +526,48 @@ def check_frozen_set(
     return sha, document
 
 
+def _registered_contract(model_id: str, expected_sha: Any, what: str) -> Any:
+    """The registry contract of ``model_id`` whose full ``weights_sha256`` equals ``expected_sha`` (else exit 3)."""
+    try:
+        contract = read_contract(models_dir() / model_id)
+    except (CheckpointError, OSError):
+        raise _fail(EXIT_INTEGRITY, "frozen_set_mismatch", f"{what}: no registered checkpoint in the model registry.") from None
+    if contract.model_id != model_id or not _is_sha(contract.weights_sha256) or contract.weights_sha256 != expected_sha:
+        raise _fail(
+            EXIT_INTEGRITY, "frozen_set_mismatch",
+            f"{what}: the registered weights differ from the frozen set's ({_short(expected_sha)}).",
+        )
+    return contract
 
 
+def real_data_gates(inputs: HeldoutInputs) -> dict[str, dict[str, Any]]:
+    """The D-38 real-data gates the freeze and the unlock refuse without; exit 3 ``frozen_set_mismatch`` when one fails.
+
+    ``frozen_set`` (the Phase 9 freeze exists and verified), ``registrations_v1_v5`` (every frozen variant but V0 is
+    registered with the frozen weights sha), ``deployed_v4`` (the deployed variant is the protocol's and registered) and
+    ``split_and_v0`` (the Phase 7 split verified and V0 registered). The Phase 8 test-cache gate belongs to the coverage
+    check of the second preflight part.
+    """
+    variants = inputs.frozen_set["variants"]
+    gates: dict[str, dict[str, Any]] = {
+        "frozen_set": {"status": "pass", "detail": {"sha256_12": _short(inputs.frozen_set_sha256), "n_variants": len(variants)}},
+    }
+    registered: list[str] = []
+    for variant in sorted(variants):
+        if variant == "V0":
+            continue
+        member = variants[variant]
+        _registered_contract(member.get("model_id", ""), member.get("weights_sha256"), variant)
+        registered.append(variant)
+    gates["registrations_v1_v5"] = {"status": "pass", "detail": {"registered": registered}}
+    deployed = inputs.frozen_set["deployed_variant"]
+    member = variants.get(deployed) or {}
+    _registered_contract(inputs.frozen_set["deployed_model_id"], member.get("weights_sha256"), "deployed")
+    gates["deployed_v4"] = {"status": "pass", "detail": {"deployed_variant": deployed}}
+    v0 = variants.get("V0") or {}
+    _registered_contract(v0.get("model_id", ""), v0.get("weights_sha256"), "V0")
+    gates["split_and_v0"] = {"status": "pass", "detail": {"split_sha256_12": _short(inputs.split_sha256), "v0_registered": True}}
+    return gates
 
 
 def _load_registry(plan: dict[str, Any], run_dir: Path, split_mapping: dict[str, Any]) -> tuple[Path, str, dict[str, Any]]:
@@ -579,6 +621,8 @@ def load_heldout_inputs(
     if task.task_id != plan["task_id"]:
         raise _config_error("The task config is not the plan's task_id.")
     real = is_real_cohort(task)
+    if allow_synthetic_fixture and real:
+        raise _fail(EXIT_CONFIG, "synthetic_run_refused", "--allow-synthetic-fixture is refused for a real cohort.")
 
     split_path = plan_ref(plan_path, plan["cv_split"])
     split_mapping = _read_json_file(split_path)
@@ -633,22 +677,57 @@ def load_heldout_inputs(
     )
 
 
-# --------------------------------------------------------------------------- the read-only lock state (D-07)
-def read_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
-    """{task_id, test_set_sha256, lock_file_rel, access_count} read from the lock under test_set_sha256, READ ONLY.
+# --------------------------------------------------------------------------- the read-only lock check (D-07)
+def check_lock_state(inputs: HeldoutInputs) -> dict[str, Any]:
+    """The lock under ``test_set_sha256``, READ ONLY (D-07): never ``acquire``, never creates the file.
 
-    Only TestLock.access_count() is called (it never creates a file); acquire is never used by the preflight.
+    A lock file named after the split-FILE sha is a legacy key (exit 3 ``split_sha_mismatch``, its count is never read); a
+    count other than 0 means the test is already spent (exit 4 ``test_lock_count_nonzero``). Returns
+    ``{task_id, test_set_sha256, lock_file_rel, access_count}``.
     """
-    lock = TestLock.from_cv_split_dict(inputs.split_mapping)
-    return {
-        "task_id": lock.task_id, "test_set_sha256": lock.test_set_sha256,
-        "lock_file_rel": relative_to_repo(lock.path), "access_count": lock.access_count(),
-    }
+    try:
+        lock = TestLock.from_cv_split_dict(inputs.split_mapping)
+    except ValueError:
+        raise _fail(EXIT_INTEGRITY, "test_set_sha_mismatch", "The split's held-out block is not usable as a lock key.") from None
+    legacy = lock.path.with_name(f"{inputs.split_sha256}.json")
+    if legacy.exists():
+        raise _fail(
+            EXIT_INTEGRITY, "split_sha_mismatch",
+            "A held-out lock keyed by the split-file sha exists; the lock key is test_set_sha256.",
+        )
+    rel = relative_to_repo(lock.path)
+    try:
+        count = lock.access_count()
+    except (OSError, ValueError, KeyError, TypeError):
+        raise _fail(
+            EXIT_TEST_REFUSED, "test_lock_count_nonzero",
+            "The held-out lock file is unreadable, so the test cannot be shown unspent.", lock_file_rel=rel,
+        ) from None
+    if count != 0:
+        raise _fail(
+            EXIT_TEST_REFUSED, "test_lock_count_nonzero",
+            f"The held-out test set has been accessed {count} time(s); the first unlock needs 0.",
+            lock_file_rel=rel, access_count=count,
+        )
+    return {"task_id": lock.task_id, "test_set_sha256": lock.test_set_sha256, "lock_file_rel": rel, "access_count": count}
 
 
-# --------------------------------------------------------------------------- run dir
+# --------------------------------------------------------------------------- fixture mode and run dir
+def checkout_root() -> Path:
+    """The source checkout this file lives in, from ``__file__`` (never ``repo_root()``, which tests override)."""
+    return Path(__file__).resolve().parents[1]
 
 
+def check_fixture_dirs() -> None:
+    """``--allow-synthetic-fixture`` needs a lock dir and a runs dir OUTSIDE the checkout's ``data/`` and ``experiments/runs/``."""
+    root = checkout_root()
+    for name, path, real in (
+        ("eval locks directory", eval_locks_dir(), root / "data"),
+        ("experiments runs directory", experiments_runs_dir(), root / "experiments" / "runs"),
+    ):
+        resolved = Path(path).resolve()
+        if resolved == real or real in resolved.parents:
+            raise _config_error(f"--allow-synthetic-fixture is refused: the {name} lies inside the real checkout.")
 
 
 def _preflight_target(args: argparse.Namespace, plan_sha: str) -> tuple[Path, bool]:
@@ -832,7 +911,6 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         (run_dir / "eval_protocol.yaml").write_bytes(protocol_file.read_bytes())
 
     items: list[dict[str, Any]] = []
-    gates: dict[str, Any] | None = None
     try:
         git_check = _git_check(plan_path)
         _record(items, "plan_git_check", git_check)
@@ -840,10 +918,13 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         _record(items, "plan_protocol", {"protocol_sha256_12": _short(chain["protocol_sha256"]),
                                           "protocol_version": chain["protocol_version"], "agrees": True})
         inputs = load_heldout_inputs(plan, plan_path, allow_synthetic_fixture=args.allow_synthetic_fixture, items=items)
-        lock = read_lock_state(inputs)
+        lock = check_lock_state(inputs)
         session["count"] = lock["access_count"]
         _record(items, "test_lock", {"key": "test_set_sha256", "lock_file_rel": lock["lock_file_rel"],
                                      "access_count": lock["access_count"], "mode": "read_only"})
+        gates = real_data_gates(inputs)
+        for name, gate in gates.items():
+            _record(items, f"gate_{name}", gate.get("detail"), status=gate["status"])
     except CliError as exc:
         _record_failure(run_dir, exc, items, honesty, plan_sha, device, session.get("count"))
         raise
@@ -872,6 +953,7 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         "test_set_sha256": lock["test_set_sha256"],
         "test_access_count": lock["access_count"],
         "preflight": PREFLIGHT_FILE,
+        "real_data_gates": {name: gate["status"] for name, gate in gates.items()},
         "resolved_paths": resolved_paths_summary(
             run_dir=run_dir, plan=plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
             eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
@@ -934,6 +1016,8 @@ def _check_stage_flags(args: argparse.Namespace) -> None:
 
 def _run(args: argparse.Namespace, session: dict[str, Any]) -> int:
     _check_stage_flags(args)
+    if args.allow_synthetic_fixture:
+        check_fixture_dirs()
     if args.stage == "preflight":
         return run_preflight_stage(args, session)
     raise _config_error(f"--stage {args.stage} is not available.")  # pragma: no cover - argparse restricts the choices
