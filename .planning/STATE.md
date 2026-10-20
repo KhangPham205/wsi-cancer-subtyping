@@ -4,17 +4,17 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
-status: executing
-stopped_at: Completed 10-38-PLAN.md
-last_updated: "2026-10-20T03:40:08.101Z"
+status: verifying
+stopped_at: Completed 10-39-PLAN.md
+last_updated: "2026-10-20T04:09:04.743Z"
 last_activity: 2026-10-20
 last_activity_desc: Phase 10 execution started
-state_head: 2152129c9c23ec20e9cd22a02aa351dc95f7cf59
+state_head: 304d26fa3ed814e47e4576b85c5f1bd1ce1ef092
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 189
-  completed_plans: 159
+  completed_plans: 160
   percent: 40
 ---
 
@@ -32,7 +32,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Phase: 10 (Explainability & screening output UI) — EXECUTING
 Plan: 39 of 39
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-10-20 — Phase 10 gap-closure execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -225,6 +225,7 @@ Progress: [████████████████░░░░] 121/153
 | Phase 10 P36 | 6 min | 2 tasks | 2 files |
 | Phase 10 P37 | 8h wall-clock (checkpoint waits) | 3 tasks | 2 files |
 | Phase 10 P38 | 5min | 2 tasks | 7 files |
+| Phase 10 P39 | 35 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -456,6 +457,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 10]: 10-36: mixed synthetic and trained provenance runs of attention_checks.py are refused (exit 2); every accepted run carries one provenance level — Neither SYNTHETIC-TESTED nor TRAINED-ON-REAL is true for a mixed run; no legitimate use mixes them
 - [Phase 10]: 10-37: user selected 'investigate' - criterion 2 recorded NOT MET (tile half: cmu1 ratio 1.216, dense 1.497 vs 1.10) and MET (frame half, DPR 1 and 2); XAI-03 stays Pending; /gsd-debug on residual tile-latency tail (GIL vs lock vs cache) before another fix
 - [Phase 10]: 10-38: XAI-03 stays Pending; UAT re-capture approved (user reply 'Approved') but 10-37 tile-latency half of criterion 2 is NOT MET and user chose investigate
+- [Phase 10]: XAI-01, 02, 04, 05, 06 set Complete from the 10-39 run evidence; XAI-03 stays Pending (tile half of criterion 2 NOT MET: cmu1 1.216, dense 1.497, limit 1.10; user chose investigate) — Status edits follow per-ID rules over committed JSON and recorded user replies; generic mark-complete not run. Next: /gsd-verify-work 10, then /gsd-debug on the residual tile-latency tail.
 
 ### Pending Todos
 
@@ -517,9 +519,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 10-38-PLAN.md
+**Stopped at:** Completed 10-39-PLAN.md
 
-Last session: 2026-10-20T03:40:07.908Z
+Last session: 2026-10-20T04:09:00.302Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
