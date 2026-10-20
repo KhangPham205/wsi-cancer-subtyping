@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
+
 from wsi_ai.evaluation import attention_checks as ac
 from wsi_ai.inference import attention_probes as probes
 from wsi_ai.models.abmil import ABMIL, ABMILConfig
@@ -235,3 +236,194 @@ def test_seeded_summary_validates_inputs() -> None:
             [_row("a", "instance_encoder", 1, 0.3), _row("a", "instance_encoder", 2, 0.4)],
             groups=["g1", "g2"], B=10, seed=1,
         )
+
+
+# --------------------------------------------------------------------------------------
+# Task 2: deletion counts and flip rates, stability CIs, channel-gate summary
+# --------------------------------------------------------------------------------------
+
+
+class _Out:
+    def __init__(self, logits: torch.Tensor) -> None:
+        self.logits = logits
+
+
+class _SumModel(torch.nn.Module):
+    """Stub with known behaviour: 2-class logits ``[sum(bag[:, 0]) - 5, 0]`` (class 0 wins while the sum is > 5)."""
+
+    def forward(self, bag: torch.Tensor, instance_chunk_size: int | None = None) -> _Out:
+        return _Out(torch.stack([bag[:, 0].sum() - 5.0, torch.zeros(())]))
+
+
+def _signal_bag(n: int = 10) -> tuple[torch.Tensor, np.ndarray]:
+    """Row 0 carries almost all the class-0 signal (10.0 against 0.1 per other row); attention ranks row 0 first."""
+    bag = torch.zeros(n, 4)
+    bag[:, 0] = 0.1
+    bag[0, 0] = 10.0
+    attention = np.full(n, 0.1 / (n - 1))
+    attention[0] = 0.9
+    return bag, attention
+
+
+def test_deletion_count_ceil_min_one_keeps_one_patch(trained_model: ABMIL, monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes: list[int] = []
+    real = probes._target_prob
+
+    def spy(model: torch.nn.Module, bag: torch.Tensor, target_index: int, chunk: int | None) -> float:
+        sizes.append(int(bag.shape[0]))
+        return real(model, bag, target_index, chunk)
+
+    monkeypatch.setattr(probes, "_target_prob", spy)
+    rng = np.random.default_rng(5)
+
+    def probe(n: int, qs: tuple[int, ...]) -> probes.DeletionRecord:
+        sizes.clear()
+        bag = torch.from_numpy(rng.normal(size=(n, IN_DIM)).astype(np.float32))
+        attention = probes.attention_for_bag(trained_model, bag, None)
+        return probes.deletion_probe(trained_model, bag, attention, 0, qs=qs, n_random=2, seed=SEED)
+
+    # N=7, q=1: k = max(1, ceil(0.07)) = 1, so the reduced bag keeps 6 rows (calls: base, top, 2 random).
+    record = probe(7, (1,))
+    assert sizes == [7, 6, 6, 6] and record.drop_top[0] is not None
+    # N=50, q=10: k = 5, reduced bag 45.
+    probe(50, (10,))
+    assert sizes == [50, 45, 45, 45]
+    # N=7, q=20: k = ceil(1.4) = 2, reduced bag 5.
+    probe(7, (20,))
+    assert sizes == [7, 5, 5, 5]
+    # N=1: k >= N for every q, so nothing is removed and every entry is None (never 0).
+    single = probe(1, (1, 5, 10, 20, 100))
+    assert sizes == [1]
+    assert single.drop_top == (None,) * 5 and single.drop_random == (None,) * 5
+    assert single.flip_top == (None,) * 5 and single.flip_random_rate == (None,) * 5
+
+
+def test_deletion_top_drops_more_than_random_on_planted_signal(
+    trained_model: ABMIL, class1_bags: list[torch.Tensor], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+    real = np.random.default_rng
+
+    def spy(seed: object = None) -> np.random.Generator:
+        calls.append(seed)
+        return real(seed)
+
+    monkeypatch.setattr(np.random, "default_rng", spy)
+    diffs: list[float] = []
+    records = []
+    for bag in class1_bags:
+        with torch.inference_mode():
+            target = int(torch.argmax(trained_model(bag).logits))
+        attention = probes.attention_for_bag(trained_model, bag, None)
+        record = probes.deletion_probe(trained_model, bag, attention, target, qs=(10,), n_random=20, seed=SEED)
+        again = probes.deletion_probe(trained_model, bag, attention, target, qs=(10,), n_random=20, seed=SEED)
+        assert again == record  # repeating the call gives identical records
+        assert record.drop_top[0] is not None and record.drop_random[0] is not None
+        diffs.append(record.drop_top[0] - record.drop_random[0])
+        records.append(record)
+    assert float(np.mean(diffs)) > 0.0
+    # The random baseline comes from default_rng((seed, int(q))) as the library does (D-24 amendment).
+    assert calls and all(c == (SEED, 10) for c in calls)
+    summary = ac.summarize_deletion(records, (10,), groups=[f"p{i // 2}" for i in range(len(records))], B=100, seed=7)
+    assert summary["per_q"][0]["mean_diff"] > 0.0
+
+
+def test_deletion_flip_rates_reported_per_q() -> None:
+    model = _SumModel()
+    bag, attention = _signal_bag(10)
+    record = probes.deletion_probe(model, bag, attention, 0, qs=(10, 20, 100), n_random=20, seed=SEED)
+
+    # Removing row 0 (the top-attended patch) drops the sum below 5, so the argmax flips to class 1.
+    assert record.flip_top == (True, True, None)
+    assert record.drop_top[0] is not None and record.drop_top[0] > 0.5
+    # Random k=1 removals flip only when they pick row 0; the draws are reproducible from the library RNG.
+    rng = np.random.default_rng((SEED, 10))
+    hits = sum(int(rng.choice(10, size=1, replace=False)[0] == 0) for _ in range(20))
+    assert record.flip_random_rate[0] == pytest.approx(hits / 20)
+    assert 0.0 <= record.flip_random_rate[1] <= 1.0 and record.flip_random_rate[2] is None
+    assert record == probes.deletion_probe(model, bag, attention, 0, qs=(10, 20, 100), n_random=20, seed=SEED)
+
+    records = [record, record]
+    summary = ac.summarize_deletion(records, (10, 20, 100), groups=["a", "b"], B=50, seed=1)
+    first, second, third = summary["per_q"]
+    assert first["flip_rate_top"] == pytest.approx(1.0) and second["flip_rate_top"] == pytest.approx(1.0)
+    assert first["flip_rate_random"] == pytest.approx(hits / 20)
+    assert third["flip_rate_top"] is None and third["flip_rate_random"] is None  # not evaluated, never 0
+
+    # Legacy mappings without flip fields keep working and report no flip rate (None, never 0).
+    legacy = ac.summarize_deletion(
+        [{"qs": (10,), "drop_top": (0.4,), "drop_random": (0.2,)}] * 2, (10,), groups=["a", "b"], B=50,
+    )
+    assert legacy["per_q"][0]["flip_rate_top"] is None and legacy["per_q"][0]["flip_rate_random"] is None
+
+
+def test_stability_pairs_and_topk_jaccard() -> None:
+    rng = np.random.default_rng(11)
+    per_slide = []
+    for index in range(8):
+        by_model = {name: rng.random(30) for name in ("m3", "m1", "m2")}
+        per_slide.append({"patient_key": f"p{index // 2}", "stability": ac.stability(by_model, jaccard_fraction=0.10)})
+    pairs = per_slide[0]["stability"]["pairs"]
+    assert [(p["a"], p["b"]) for p in pairs] == [("m1", "m2"), ("m1", "m3"), ("m2", "m3")]  # 3 sorted pairs
+    assert all(0.0 <= p["jaccard"] <= 1.0 and p["jaccard_reason"] is None for p in pairs)
+    # Without the option the Phase 10 pair records are unchanged.
+    assert set(ac.stability({"a": rng.random(5), "b": rng.random(5)})["pairs"][0]) == {"a", "b", "rho", "reason"}
+
+    groups = [row["patient_key"] for row in per_slide]
+    summary = ac.summarize_stability_ci(per_slide, groups=groups, B=200, seed=7)
+    for name in ("rho", "jaccard"):
+        entry = summary[name]
+        assert entry["n_slides"] == 8 and entry["n_clusters"] == 4 and entry["n_pairs"] == 24
+        assert entry["n_undefined_pairs"] == 0 and entry["n_slides_undefined"] == 0
+        assert entry["median"] is not None and entry["mean"] is not None
+        low, high = entry["ci95"]
+        assert low <= entry["mean"] <= high
+        assert entry["ci_method"] == "cluster_bootstrap_percentile" and entry["B"] == 200
+    assert summary["models"] == ["m1", "m2", "m3"]
+    expected = np.mean([np.mean([p["rho"] for p in row["stability"]["pairs"]]) for row in per_slide])
+    assert summary["rho"]["mean"] == pytest.approx(float(expected))
+    assert summary["caveat"] == ac.CAVEAT
+
+    # A constant vector is undefined for Spearman, counted as undefined and never averaged as 0.
+    constant = {"m1": np.ones(30), "m2": rng.random(30), "m3": rng.random(30)}
+    flat = {"m1": np.ones(30), "m2": np.ones(30)}
+    rows = [
+        {"patient_key": "pa", "stability": ac.stability(constant, jaccard_fraction=0.10)},
+        {"patient_key": "pb", "stability": ac.stability(flat, jaccard_fraction=0.10)},
+        {"patient_key": "pc", "stability": per_slide[0]["stability"]},
+    ]
+    assert ac.spearman(np.ones(30), constant["m2"]) == (None, "constant_input")
+    undefined = ac.summarize_stability_ci(rows, groups=["pa", "pb", "pc"], B=50, seed=1)
+    rho = undefined["rho"]
+    assert rho["n_undefined_pairs"] == 3 and rho["n_slides_undefined"] == 1 and rho["n_pairs"] == 7
+    only_defined = [
+        constant_pair["rho"] for constant_pair in rows[0]["stability"]["pairs"] if constant_pair["rho"] is not None
+    ]
+    assert len(only_defined) == 1
+    slide_rhos = [only_defined[0], float(np.mean([p["rho"] for p in per_slide[0]["stability"]["pairs"]]))]
+    assert rho["mean"] == pytest.approx(float(np.mean(slide_rhos)))
+    assert [s["rho"] for s in undefined["per_slide"]][1] is None
+    with pytest.raises(ValueError):
+        ac.summarize_stability_ci(rows, groups=["pa"], B=50, seed=1)
+
+
+def test_channel_gate_summary_only_for_channel_attention() -> None:
+    gate = np.array([[0.2, 0.8], [0.4, 0.6], [0.6, 0.4], [0.8, 0.2]])
+    attention = np.array([0.7, 0.1, 0.1, 0.1])
+    summary, reason = ac.channel_gate_summary(gate, attention)
+    assert reason is None and summary is not None
+    assert summary["n_patches"] == 4 and summary["n_branches"] == 2
+    assert summary["mean_gate"] == pytest.approx([0.5, 0.5])
+    assert summary["attention_weighted_gate"] == pytest.approx([0.32, 0.68])
+    assert summary["label"] == "channel-gate summary, not importance; association only"
+    # Attention that does not sum to one is renormalised, not trusted.
+    scaled, _ = ac.channel_gate_summary(gate, attention * 3.0)
+    assert scaled["attention_weighted_gate"] == pytest.approx([0.32, 0.68])
+    # Models without a channel gate (V0-V3, V5) have no summary: None plus a reason, never zeros.
+    assert ac.channel_gate_summary(None, attention) == (None, "no_channel_gate")
+    assert ac.channel_gate_summary(np.zeros((0, 2)), np.zeros(0)) == (None, "empty_input")
+    assert ac.channel_gate_summary(gate, np.zeros(4)) == (None, "attention_sum_not_positive")
+    with pytest.raises(ValueError):
+        ac.channel_gate_summary(gate, attention[:-1])
+    with pytest.raises(ValueError):
+        ac.channel_gate_summary(gate[:, 0], attention)  # must be [N, B]
