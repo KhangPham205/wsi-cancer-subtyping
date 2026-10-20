@@ -45,12 +45,68 @@ def stderr_json(text: str) -> dict:
     return json.loads(text.strip().splitlines()[-1])
 
 
-def prepare(world, *, name: str = hw.PLAN_NAME, commit: bool = True, **overrides) -> Path:
+def install_test_caches(world) -> None:
+    """Give every test slide a real patch manifest and one cache per encoder, matching the registry's patch counts.
+
+    The shared world (``heldout_world.py``, 16-08) writes feature caches against a stand-in manifest, so
+    ``verify_cohort_features`` (which opens ``<processed>/<slide>/<extraction id>``) finds no manifest and the registry's
+    patch counts (20-29) differ from the caches' rows. For the TEST slides only, this helper replaces the caches by real
+    ones: a one-row grid of ``patch_count`` patches under the pinned extraction id and a cache per world encoder with the
+    identity strings the world's checkpoints record. Development slides are untouched. Idempotent (a second call is a no-op).
+    """
+    import numpy as np
+    from wsi_ai.features.feature_store import FeatureCacheIdentity, FeatureCacheWriter, features_root
+    from wsi_ai.imaging.patch_extraction import ExtractionResolutionMode, PatchExtractionConfig
+    from wsi_ai.imaging.patch_manifest import load_patch_manifest, write_patch_manifest
+    from wsi_ai.imaging.patch_sampling import PatchGridConfig, generate_patch_grid
+
+    registry = hw.read_json(world.registry_path)
+    config = PatchExtractionConfig(
+        output_width=256, output_height=256, resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL, native_level=0
+    )
+    rng = np.random.default_rng(16_13)
+    test_ids = set(world.test_ids)
+    for row in registry["slides"]:
+        sid, pin, n = row["slide_id"], row["extraction_id"], int(row["patch_count"])
+        if sid not in test_ids or (world.processed_dir / sid / pin / "patch_manifest.json").exists():
+            continue
+        shutil.rmtree(features_root(world.processed_dir, sid), ignore_errors=True)
+        result = generate_patch_grid(PatchGridConfig(extraction=config), 256 * n, 256, [1.0])
+        write_patch_manifest(
+            world.processed_dir / sid / pin, slide_id=sid, slide_version="1:1:1", slide_width=256 * n, slide_height=256,
+            extraction_id=pin, tissue_mask_id=None, config=config, result=result,
+        )
+        manifest = load_patch_manifest(world.processed_dir / sid / pin)
+        assert manifest.patch_count == n
+        for encoder_id, dim in world.encoders:
+            identity = FeatureCacheIdentity.build(
+                manifest, encoder_id=encoder_id, encoder_version="0.0.1",
+                encoder_weights_sha256=f"weights-{encoder_id}", preprocessing_fingerprint=f"fp-{encoder_id}",
+            )
+            with FeatureCacheWriter(world.processed_dir, identity, manifest, dim, {"encoder_id": encoder_id}) as writer:
+                writer.write_batch(np.arange(n), rng.normal(size=(n, dim)).astype(np.float32))
+                writer.commit({"note": "synthetic"})
+
+
+def cache_dirs(world, slide_id: str, encoder_id: str) -> list[Path]:
+    """The feature cache directories of ``encoder_id`` under one slide."""
+    root = world.processed_dir / slide_id / "features"
+    found = []
+    for manifest in sorted(root.glob("feat_*/feature_manifest.json")):
+        if hw.read_json(manifest)["identity"]["encoder_id"] == encoder_id:
+            found.append(manifest.parent)
+    return found
+
+
+def prepare(world, *, name: str = hw.PLAN_NAME, commit: bool = True, caches: bool = True, **overrides) -> Path:
     """Write the world's plan (``qc_csv`` relative to the raw data dir), commit it into the tmp repo and install the protocol.
 
     ``write_run_manifest`` reads the protocol at ``<repo root>/experiments/configs/eval_protocol.yaml``; the tmp repo gets a
-    byte copy of the world's protocol there (untracked, only the plan is committed).
+    byte copy of the world's protocol there (untracked, only the plan is committed). ``caches`` installs real test-slide
+    caches (:func:`install_test_caches`) so the coverage check can pass.
     """
+    if caches:
+        install_test_caches(world)
     overrides.setdefault("qc_csv", "qc/slides_qc.csv")
     plan = hw.write_heldout_plan(world, name=name, **overrides)
     if commit:
@@ -149,7 +205,8 @@ def test_preflight_passes_on_heldout_world(heldout_world, capsys):
     names = [item["name"] for item in pre["items"]]
     assert names[:2] == ["plan_git_check", "plan_protocol"] and "test_lock" in names
     assert {i["status"] for i in pre["items"]} == {"pass"}
-    assert list(pre["real_data_gates"]) == ["frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0"]
+    assert list(pre["real_data_gates"]) == [
+        "frozen_set", "registrations_v1_v5", "deployed_v4", "split_and_v0", "phase8_test_caches"]
     assert {g["status"] for g in pre["real_data_gates"].values()} == {"pass"}
 
     manifest = hw.read_json(run_dir / "run_manifest.json")
@@ -499,6 +556,120 @@ def test_synthetic_member_in_real_run_exit_4(heldout_world, capsys):
     failed = preflight_json(world, "real_mode")
     assert failed["honesty_level"] == "TRAINED-ON-REAL" and failed["failure"]["reason"] == "synthetic_member_in_real_run"
     assert lock_files(world) == []
+
+
+# ------------------------------------------------------------------------------------------------ 16-13 Task 2: coverage
+def test_preflight_missing_test_features_exit_6(heldout_world, capsys):
+    """One encoder's cache gone for one test slide: exit 6 missing_test_features, the lock untouched, slide id only."""
+    world = heldout_world
+    plan = prepare(world)
+    victim = sorted(world.test_ids)[0]
+    encoder_id = world.encoders[-1][0]
+    (cache,) = cache_dirs(world, victim, encoder_id)
+    shutil.rmtree(cache)
+    payload = refused(plan, capsys, 6, "missing_test_features", run_name="missing")
+    assert victim not in payload["message"] and "1 test slide" in payload["message"]
+    coverage = hw.read_json(world.root / "missing" / "preflight_coverage.json")
+    assert [s["slide_id"] for s in coverage["slides"] if s["status"] == "missing"] == [victim]
+    assert coverage["n_missing"] == 1 and coverage["n_misaligned"] == 0 and coverage["n_slides"] == len(world.test_ids)
+    assert {s["error_code"] for s in coverage["slides"] if s["slide_id"] == victim} == {"missing_features"}
+    assert set(coverage) == {"schema", "n_slides", "n_ok", "n_missing", "n_misaligned", "encoders", "extraction_pins", "slides"}
+    failed = preflight_json(world, "missing")
+    assert failed["status"] == "fail" and failed["failure"]["reason"] == "missing_test_features"
+    assert lock_files(world) == []
+
+
+def test_preflight_misaligned_extraction_exit_6(heldout_world, capsys):
+    """A test cache recorded for another extraction than the pin is misaligned (exit 6, never 5)."""
+    world = heldout_world
+    plan = prepare(world)
+    victim = sorted(world.test_ids)[0]
+    (cache,) = cache_dirs(world, victim, world.encoders[0][0])
+    manifest_file = cache / "feature_manifest.json"
+    document = hw.read_json(manifest_file)
+    document["identity"]["extraction_id"] = "ext_" + "f" * 16
+    manifest_file.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    payload = refused(plan, capsys, 6, "misaligned_features", run_name="misaligned")
+    assert victim not in payload["message"]
+    coverage = hw.read_json(world.root / "misaligned" / "preflight_coverage.json")
+    assert [s["slide_id"] for s in coverage["slides"] if s["status"] == "misaligned"] == [victim]
+    assert lock_files(world) == []
+
+
+def test_preflight_coverage_passes_and_fills_the_phase8_gate(heldout_world, capsys):
+    """N/N test caches pass: preflight_coverage.json and the phase8_test_caches gate agree, and no registry file is written."""
+    world = heldout_world
+    plan = prepare(world)
+    code, _out, err = preflight(plan, capsys, run_name="covered")
+    assert code == 0, err
+    n = len(world.test_ids)
+    coverage = hw.read_json(world.root / "covered" / "preflight_coverage.json")
+    assert coverage["n_ok"] == coverage["n_slides"] == n and coverage["n_missing"] == coverage["n_misaligned"] == 0
+    assert coverage["encoders"] == [encoder for encoder, _ in world.encoders] or set(coverage["encoders"]) == {e for e, _ in world.encoders}
+    gate = preflight_json(world, "covered")["real_data_gates"]["phase8_test_caches"]
+    assert gate["status"] == "pass" and gate["detail"]["n_ok"] == gate["detail"]["n_slides"] == n
+    assert not list(world.root.rglob("cohort_features_v1.json"))  # prepare_features --verify-only is never run
+
+
+def plant_result(world, slide_id: str, *, model_id: str, provenance: str, created_at: str) -> str:
+    """A completed ``result.json`` of an earlier app inference on ``slide_id`` (metadata only; no logits needed)."""
+    inference_id = "inf_" + hashlib.sha256(f"{slide_id}|{model_id}|{provenance}|{created_at}".encode()).hexdigest()[:16]
+    directory = world.processed_dir / slide_id / "inference" / inference_id
+    directory.mkdir(parents=True)
+    result = {
+        "inference_id": inference_id, "status": "completed", "slide_id": slide_id, "model_id": model_id,
+        "model_provenance": provenance, "created_at": created_at,
+    }
+    (directory / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    return inference_id
+
+
+def test_prior_test_inference_is_disclosed(heldout_world, capsys):
+    """Earlier trained-model inferences on a test slide never block; they are listed in the manifest and counted per model."""
+    world = heldout_world
+    plan = prepare(world)
+    code, _out, err = preflight(plan, capsys, run_name="clean")
+    assert code == 0, err
+    assert hw.read_json(world.root / "clean" / "run_manifest.json")["prior_test_inferences"] == []
+    assert preflight_json(world, "clean")["disclosure"] == {}
+
+    test_ids = sorted(world.test_ids)
+    deployed = model_id_of(world, "V4")
+    planted = plant_result(world, test_ids[0], model_id=deployed, provenance="trained_on_labeled_data", created_at="2026-10-01T08:00:00Z")
+    plant_result(world, test_ids[1], model_id=deployed, provenance="synthetic_test_fixture", created_at="2026-10-01T09:00:00Z")
+    plant_result(world, sorted(world.dev_ids)[0], model_id=deployed, provenance="trained_on_labeled_data", created_at="2026-10-01T10:00:00Z")
+    code, _out, err = preflight(plan, capsys, run_name="peeked")
+    assert code == 0, err
+    manifest = hw.read_json(world.root / "peeked" / "run_manifest.json")
+    assert manifest["prior_test_inferences"] == [{"inference_id": planted, "model_id": deployed, "created_at": "2026-10-01T08:00:00Z"}]
+    assert preflight_json(world, "peeked")["disclosure"] == {deployed: 1}
+    assert lock_files(world) == []
+
+
+def test_preflight_sanitisation_dry_run_blocks_a_leak(heldout_world, capsys, monkeypatch):
+    """The metadata of every (member, test slide) record is scanned before the lock; a barcode in one exits 3."""
+    world = heldout_world
+    plan = prepare(world)
+    barcode = "TCGA-A1-A0SB"
+    real_builder = evaluate_test.build_metadata_records
+
+    def leaky(inputs, members):
+        records = real_builder(inputs, members)
+        records[0]["patient_id"] = barcode  # the in-memory patient barcode reaching an output record
+        return records
+
+    acquired: list = []
+    monkeypatch.setattr(TestLock, "acquire", lambda self, *a, **k: acquired.append(1))
+    monkeypatch.setattr(evaluate_test, "build_metadata_records", leaky)
+    payload = refused(plan, capsys, 3, "sanitisation_failed", run_name="leaky")
+    assert barcode not in json.dumps(payload) and "finding" in payload["message"]
+    assert barcode not in (world.root / "leaky" / "preflight.json").read_text(encoding="utf-8")
+    assert acquired == [] and lock_files(world) == []
+    monkeypatch.setattr(evaluate_test, "build_metadata_records", real_builder)
+    code, _out, err = preflight(plan, capsys, run_name="sane")
+    assert code == 0, err
+    item = next(i for i in preflight_json(world, "sane")["items"] if i["name"] == "sanitisation_dry_run")
+    assert item["detail"]["n_findings"] == 0 and item["detail"]["n_slides"] == len(world.test_ids)
 
 
 # ------------------------------------------------------------------------------------------------ the real plan
