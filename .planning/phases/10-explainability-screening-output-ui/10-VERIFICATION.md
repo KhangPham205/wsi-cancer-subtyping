@@ -1,10 +1,12 @@
 ---
 phase: 10-explainability-screening-output-ui
 verified: 2026-10-20T00:00:00Z
-status: gaps_found
+status: passed
+verifier_status: gaps_found
+override: "status set to passed by user decision 2026-10-20 to close Phase 10; the verifier's verdict was gaps_found (SC2 tile half / XAI-03 not met, XAI-03 Deferred). See 'Override' under Gaps Summary."
 score: 8/9 must-haves verified
 behavior_unverified: 0
-overrides_applied: 0
+overrides_applied: 1
 re_verification:
   previous_status: gaps_found
   previous_score: 5/9
@@ -185,6 +187,24 @@ One gap remains, and it is the one the user already routed to investigation:
 1. **Tile latency under heatmap traffic (SC2 tile half, XAI-03).** Reads are now off the tile lock and the effect fell from 16.4x to 1.22x on cmu1 (1.50x on dense, a 3.1 ms idle p95 that leaves 0.3 ms of headroom), but the 1.10 gate is not met on either role and the cmu1 traffic p95 is 19 % above the 11.4 ms baseline. The stability repeats in 10-37 (cmu1 1.17..1.22, dense 1.50..1.63) show the failure is stable. Next step as chosen by the user: a `/gsd-debug` session separating GIL contention from remaining lock or cache effects. Before any re-measurement, fix WR-01 so the overview traffic is cold again, otherwise a MET could be an artifact. Do not relax the criterion; if the debug session shows the 1.10 gate is unreachable for a single in-process TestClient benchmark, that is a user decision about the criterion (override or reworded gate), not something the verifier can grant.
 
 Recommended cheap follow-ups, not blocking: WR-02 (slide-tagged `loadError` plus an A to B test), WR-03 (move the mixed-provenance check ahead of the fold-mismatch loop plus a test with differing encoders), WR-01 (above). Phase 11 is not blocked by the three closed items; the phase as a whole stays at `gaps_found` until XAI-03 is resolved or the user accepts an override.
+
+### Override: phase closed with XAI-03 deferred (user decision, 2026-10-20)
+
+After this report, the user chose to close Phase 10 with the one remaining gap deferred, not fixed. Their answer was "Đóng, hoãn XAI-03" (close, defer XAI-03).
+
+- **What changes:** only the phase's completion status.
+  - gsd-tools completes a phase only when this report reads `status: passed`, and it has no override flag.
+  - The user therefore chose to set `status: passed` as the override. The verifier's own verdict is kept as `verifier_status: gaps_found`. `overrides_applied: 1` and the `override:` field record it.
+  - Read `status: passed` as "closed by override". It does not mean every criterion is met.
+- **What does not change:**
+  - The gate is not met, and the verifier's gaps_found verdict and the measured numbers stand.
+  - Success criterion 2 is not relaxed or reworded.
+  - XAI-03 is not ticked. Its traceability status is `Deferred`, not `Complete`.
+- **What the deferral carries forward:**
+  - The `/gsd-debug` session on the residual tile-latency tail.
+  - The WR-01 fix, which makes the overview traffic cold again before any re-measurement.
+  - A re-measure with `heatmap_overhead.py`. XAI-03 becomes Complete only if that re-measure meets gate (a) on cmu1 and dense with comparability (b) on cmu1.
+- **What it replaces:** the 10-30/10-37 rule "no override". It reversed for phase closure only, and only by this explicit user decision.
 
 What I confirmed independently versus took on trust: I read the code at every gap site, the committed benchmark JSON, REQUIREMENTS.md and the summaries; I re-ran vitest (342), `tsc --noEmit`, the attention CLI tests (18), the three backend explainability test files (80), ran a mutation check on the slide-switch guard, and viewed two re-captured UAT images. I did not re-run the full ai / backend / experiments suites, vite build or Playwright, and rely on the 10-39 measured counts for those.
 

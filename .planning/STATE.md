@@ -2,20 +2,20 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 10
-current_phase_name: Explainability & screening output UI
-status: verifying
-stopped_at: "Phase 10 re-verified after gap closure 10-33..10-39: gaps_found 8/9 (SC2 tile half / XAI-03 open; user chose investigate)"
-last_updated: "2026-10-20T04:20:14.705Z"
+current_phase: 11
+current_phase_name: Knowledge base, corpus & KG
+status: planning
+stopped_at: Phase 10 complete, ready to plan Phase 11
+last_updated: "2026-10-20T04:49:18.032Z"
 last_activity: 2026-10-20
-last_activity_desc: Phase 10 execution started
-state_head: 10be8976bba4df1703f745855cb4b4bb5272b23c
+last_activity_desc: Phase 10 complete, transitioned to Phase 11
+state_head: e1d85410177c68ef8d154851167e48c9e9a875d0
 progress:
   total_phases: 15
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 189
   completed_plans: 160
-  percent: 40
+  percent: 47
 ---
 
 # Project State
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 10 (Explainability & screening output UI) — EXECUTING
-Plan: 39 of 39
-Status: Phase complete — ready for verification
-Last activity: 2026-10-20 — Phase 10 gap-closure execution started
+Phase: 11 — Knowledge base, corpus & KG
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-10-20 — Phase 10 complete, transitioned to Phase 11
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -52,7 +52,7 @@ Progress: [████████████████░░░░] 121/153
 
 **Velocity:**
 
-- Total plans completed: 121 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32, Phase 08: 18)
+- Total plans completed: 160 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32, Phase 08: 18)
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -66,6 +66,7 @@ Progress: [████████████████░░░░] 121/153
 | 07 | 32 | - | - |
 | 08 | 18 | - | - |
 | 09 | 28 | - | - |
+| 10 | 39 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -519,7 +520,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 10 re-verified after gap closure 10-33..10-39: gaps_found 8/9 (SC2 tile half / XAI-03 open; user chose investigate)
+**Stopped at:** Phase 10 complete, ready to plan Phase 11
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
