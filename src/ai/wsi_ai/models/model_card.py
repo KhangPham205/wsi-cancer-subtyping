@@ -1,4 +1,4 @@
-"""Model card ``model-card/1.0`` and ``/1.1``: build, validate and safely load (D-30, D-37, R-29, R-30; no PyTorch import).
+"""Model card ``model-card/1.0``, ``/1.1`` and ``/1.2``: build, validate and safely load (D-30, D-37, D-33, R-29, R-30; no PyTorch import).
 
 A model card is the public, human-readable description of one registered checkpoint. It sits next to
 ``checkpoint.json`` as ``model_card.json`` and is bound to that checkpoint by ``weights_sha256``: a card
@@ -8,7 +8,8 @@ Honesty rules enforced here (R-29, REPORT-UI 3.2):
 
 * the card speaks of *model confidence* and *model-selection estimates* only, never of disease probability,
   severity, diagnosis or detection;
-* ``held_out_test`` says "not yet evaluated" until Phase 16 evaluates the frozen test set;
+* ``held_out_test`` says "not yet evaluated" until Phase 16 evaluates the frozen test set, then carries the evaluated
+  block of ``model-card/1.2`` (:func:`apply_held_out_results`);
 * a trained card needs the cross-validation estimate, the calibration block and the refit block, so a fold
   checkpoint cannot be registered with a card;
 * the whole card passes ``wsi_ai.privacy.scan_public_payload`` with ``forbid_internal_ids=True``; URLs and
@@ -16,8 +17,14 @@ Honesty rules enforced here (R-29, REPORT-UI 3.2):
 
 ``model-card/1.1`` (Phase 9, D-37) is the dual-path card: it adds the encoder licences, the licence notice, the
 ablation and deployment blocks and the fusion name; it is emitted when an ablation or deployment block is given or
-the architecture is ``dual_path_abmil``, and the Phase 7 1.0 card is otherwise unchanged. The validator accepts 1.0 and
-1.1 and ignores unknown keys, so later schema versions (1.2 adds the held-out block) stay readable.
+the architecture is ``dual_path_abmil``, and the Phase 7 1.0 card is otherwise unchanged.
+
+``model-card/1.2`` (Phase 16, D-33) is additive: it is the schema of a card whose top-level ``held_out_test`` block
+holds the evaluated held-out result. It is never emitted by :func:`build_model_card` (a card is never rebuilt after the
+unlock: the run manifests would refuse it); :func:`apply_held_out_results` moves an existing 1.0 or 1.1 card to 1.2.
+The 1.1 rules (licences, encoder count, ablation, deployment) apply to a 1.2 card that is dual-path or carries the 1.1
+blocks, so a 1.2 dual-path card still loads; a Phase 7 1.0 card moved to 1.2 keeps its 1.0 shape. The validator
+ignores unknown keys, so later schema versions stay readable.
 """
 
 from __future__ import annotations
@@ -43,10 +50,13 @@ from wsi_ai.models.checkpoint import (
 
 MODEL_CARD_SCHEMA = "model-card/1.0"
 MODEL_CARD_SCHEMA_1_1 = "model-card/1.1"
+MODEL_CARD_SCHEMA_1_2 = "model-card/1.2"
 MODEL_CARD_FILE = "model_card.json"
 HELD_OUT_NOT_EVALUATED = "Held-out test: not yet evaluated"
 HELD_OUT_NOT_EVALUATED_STATUS = "not_yet_evaluated"
 HELD_OUT_EVALUATED_STATUS = "evaluated"
+#: ``held_out_test.test_run_id`` of an evaluated block (``<YYYYMMDD>-<HHMM>_heldout_<8 hex>``); match with ``fullmatch``.
+HELD_OUT_RUN_ID_PATTERN = re.compile(r"\d{8}-\d{4}_heldout_[0-9a-f]{8}")
 SCOPE_STATEMENT_EN = (
     "This model only distinguishes LUAD from LUSC on H&E diagnostic slides. "
     "It will output one of these two for any slide, including normal lung, other tumour types, "
@@ -58,6 +68,11 @@ URL_FIELDS = ("acknowledgement", "attribution", "gdc_citation")
 HONESTY_SYNTHETIC = "SYNTHETIC-TESTED"
 HONESTY_TRAINED = "TRAINED-ON-REAL"
 HONESTY_NOTE = "CV model-selection estimate; held-out test not yet evaluated"
+_HONESTY_NOT_EVALUATED_CLAUSE = "held-out test not yet evaluated"
+#: Replaces :data:`_HONESTY_NOT_EVALUATED_CLAUSE` once the held-out block is applied (the count lives in the block).
+HELD_OUT_HONESTY_CLAUSE = "held-out estimate from a counted access to the site-disjoint test set"
+#: Appended once to the limitations of a card with an evaluated held-out block (D-33).
+HELD_OUT_LIMITATION = "held-out n≈30: wide CIs; cannot rank variants"
 SYNTHETIC_HONESTY_NOTE = "Synthetic test fixture with random weights; its outputs carry no diagnostic meaning."
 #: The documented V0 example of :func:`describe_architecture`; the card text itself is always derived from the contract.
 ARCHITECTURE_DESCRIPTION = "resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head"
@@ -584,8 +599,9 @@ def validate_model_card(
             f"honesty_level {HONESTY_TRAINED} requires provenance.run_honesty_levels to record {HONESTY_TRAINED} "
             "for both the cv and the refit run (07-REVIEW CR-01)."
         )
-    if honesty == HONESTY_TRAINED and run_levels is None and schema == MODEL_CARD_SCHEMA_1_1:
-        errors.append(f"a {MODEL_CARD_SCHEMA_1_1} {HONESTY_TRAINED} card requires provenance.run_honesty_levels.")
+    v11_rules = _carries_v11_rules(card, contract)
+    if honesty == HONESTY_TRAINED and run_levels is None and v11_rules:
+        errors.append(f"a {schema} {HONESTY_TRAINED} card requires provenance.run_honesty_levels.")
     if contract is not None:
         if contract.is_synthetic and honesty != HONESTY_SYNTHETIC:
             errors.append(f"a synthetic checkpoint requires honesty_level {HONESTY_SYNTHETIC}.")
@@ -616,15 +632,52 @@ def validate_model_card(
         if model.get("architecture_description") != describe_architecture(contract):
             errors.append("model.architecture_description does not match the description derived from the checkpoint.")
 
-    if schema == MODEL_CARD_SCHEMA_1_1:
+    if v11_rules:
         errors.extend(_v11_errors(card, contract, deployed_variant))
+    elif schema == MODEL_CARD_SCHEMA_1_2:
+        errors.extend(_v12_plain_errors(card, contract))
     elif _is_dual_path(contract):
-        errors.append(f"a dual-path checkpoint requires a {MODEL_CARD_SCHEMA_1_1} card (licences and encoder count).")
+        errors.append(
+            f"a dual-path checkpoint requires a {MODEL_CARD_SCHEMA_1_1} or {MODEL_CARD_SCHEMA_1_2} card "
+            "(licences and encoder count)."
+        )
 
     errors.extend(_held_out_errors(card.get("held_out_test")))
     limitations = card.get("limitations")
     if not (isinstance(limitations, list) and limitations and all(isinstance(x, str) for x in limitations)):
         errors.append("limitations must be a non-empty list of strings.")
+    return errors
+
+
+def _carries_v11_rules(card: Mapping[str, Any], contract: CheckpointContract | None) -> bool:
+    """Whether the 1.1 rules (licences, encoder count, ablation, deployment, fusion, run levels) apply to ``card``.
+
+    Always for ``model-card/1.1``. A ``model-card/1.2`` card is the same document with an evaluated held-out block, so
+    the rules apply when it is dual-path or its encoder entries carry licence fields (it was a 1.1 card); a Phase 7
+    1.0 card moved to 1.2 by :func:`apply_held_out_results` keeps its 1.0 shape and is not held to rules it was never
+    built under (its provenance has no ``run_honesty_levels``), and unknown keys stay ignored.
+    """
+    schema = card.get("schema")
+    if schema == MODEL_CARD_SCHEMA_1_1:
+        return True
+    if schema != MODEL_CARD_SCHEMA_1_2:
+        return False
+    if _is_dual_path(contract) or _mapping(card.get("model")).get("architecture") == DUAL_PATH_ARCHITECTURE:
+        return True
+    encoders = card.get("encoders")
+    return isinstance(encoders, list) and any(
+        isinstance(entry, dict) and "license_requires_acceptance" in entry for entry in encoders
+    )
+
+
+def _v12_plain_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    """The rules of a 1.2 card that keeps its 1.0 shape: the licence notice (from the contract) and the fusion name."""
+    errors: list[str] = []
+    notice_needed = contract is not None and _license_notice_required(_encoders_block(contract, v11=True))
+    if notice_needed and card.get("license_notice") != LICENSE_NOTICE_NC:
+        errors.append(f"license_notice must be {LICENSE_NOTICE_NC!r} while an encoder requires licence acceptance.")
+    if contract is not None and _mapping(card.get("model")).get("fusion") != _contract_fusion(contract):
+        errors.append("model.fusion does not equal the checkpoint's fusion.")
     return errors
 
 
@@ -789,6 +842,39 @@ def _held_out_errors(held_out: Any) -> list[str]:
     if status == HELD_OUT_NOT_EVALUATED_STATUS and held_out.get("text") != HELD_OUT_NOT_EVALUATED:
         errors.append(f"held_out_test.text must be {HELD_OUT_NOT_EVALUATED!r} while not evaluated.")
     return errors
+
+
+# --------------------------------------------------------------------------- 1.2: apply the evaluated block (D-33)
+def _held_out_honesty_note(note: Any) -> str:
+    """``honesty_note`` with its "not yet evaluated" clause replaced by :data:`HELD_OUT_HONESTY_CLAUSE` (idempotent)."""
+    text = note if isinstance(note, str) else ""
+    if HELD_OUT_HONESTY_CLAUSE in text:
+        return text
+    if _HONESTY_NOT_EVALUATED_CLAUSE in text:
+        return text.replace(_HONESTY_NOT_EVALUATED_CLAUSE, HELD_OUT_HONESTY_CLAUSE)
+    return f"{text}; {HELD_OUT_HONESTY_CLAUSE}" if text else HELD_OUT_HONESTY_CLAUSE
+
+
+def apply_held_out_results(card: Mapping[str, Any], block: Mapping[str, Any]) -> dict[str, Any]:
+    """A new ``model-card/1.2`` card whose top-level ``held_out_test`` is ``block`` (D-33; ``card`` is not modified).
+
+    ``card`` may be 1.0, 1.1 or already 1.2 (applying the same block twice changes nothing more). The block lives at
+    the top-level key ``held_out_test`` (RESEARCH C1), not at ``metrics.held_out_test``, and keeps ``status``, ``text``
+    and ``test_access_count`` for the existing consumers. The ``honesty_note`` drops "held-out test not yet evaluated"
+    for :data:`HELD_OUT_HONESTY_CLAUSE`, and :data:`HELD_OUT_LIMITATION` is appended once. This never calls
+    :func:`build_model_card` and does not validate: the caller runs :func:`validate_model_card` (or
+    :func:`load_model_card` on a temp copy) before writing the card.
+    """
+    updated = copy.deepcopy(dict(card))
+    updated["schema"] = MODEL_CARD_SCHEMA_1_2
+    updated["held_out_test"] = copy.deepcopy(dict(block))
+    updated["honesty_note"] = _held_out_honesty_note(updated.get("honesty_note"))
+    limitations = updated.get("limitations")
+    limitations = list(limitations) if isinstance(limitations, list) else []
+    if HELD_OUT_LIMITATION not in limitations:
+        limitations.append(HELD_OUT_LIMITATION)
+    updated["limitations"] = limitations
+    return updated
 
 
 # --------------------------------------------------------------------------- note helpers (07-REVIEW WR-04)

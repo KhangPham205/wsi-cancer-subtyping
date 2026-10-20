@@ -1,4 +1,4 @@
-"""Model card ``model-card/1.0`` and ``/1.1``: build, validate, load (D-30, D-37, R-29).
+"""Model card ``model-card/1.0``, ``/1.1`` and ``/1.2``: build, validate, load (D-30, D-37, R-29; Phase 16 D-33).
 
 Only synthetic contracts and synthetic dataset summaries are used.
 """
@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 from test_abmil_and_checkpoint import make_contract, make_dual_contract
+
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.evaluation import wording
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.models import model_card as model_card_module
 from wsi_ai.models.abmil import ABMILConfig
@@ -28,12 +30,15 @@ from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig
 from wsi_ai.models.model_card import (
     DEPLOYED_SELECTED_BY,
     HELD_OUT_NOT_EVALUATED,
+    HELD_OUT_RUN_ID_PATTERN,
     LICENSE_NOTICE_NC,
     LIMITATIONS,
     MODEL_CARD_SCHEMA,
     MODEL_CARD_SCHEMA_1_1,
+    MODEL_CARD_SCHEMA_1_2,
     SCOPE_STATEMENT_EN,
     URL_FIELDS,
+    apply_held_out_results,
     build_model_card,
     build_synthetic_card,
     calibration_qualification,
@@ -970,3 +975,118 @@ def test_model_card_module_is_torch_free():
     code = "import sys, wsi_ai.models.model_card; assert 'torch' not in sys.modules"
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+
+
+# --------------------------------------------------------------------------- 1.2: the evaluated held-out block (16-10, D-33)
+HELD_OUT_RUN_ID = "20261101-1200_heldout_0123abcd"
+HELD_OUT_LIMITATION = "held-out n≈30: wide CIs; cannot rank variants"
+
+
+def _entry(value, lo, hi, method="stratified bootstrap", reason=None) -> dict:
+    return {"value": value, "ci95": [lo, hi], "ci_method": method, "reason": reason}
+
+
+def _before_after(before, after) -> dict:
+    return {"before_t": _entry(*before), "after_t": _entry(*after)}
+
+
+def evaluated_block(
+    weights_sha: str = WEIGHTS_SHA, *, n_patients: int = 30, n_institutions: int = 5, access: int = 1, **overrides
+) -> dict:
+    """A D-33 evaluated block as ``heldout.held_out_card_block`` builds it (12-hex prefixes, label from wording)."""
+    label = wording.held_out_label(n_patients, n_institutions, access)
+    block = {
+        "status": "evaluated",
+        "label": label,
+        "text": f"{label}: ROC-AUC 0.84 (95 % CI 0.62-0.96)",
+        "test_access_count": access,
+        "rerun_count": 0,
+        "evaluated_at": "2026-11-01T12:00:00Z",
+        "test_run_id": HELD_OUT_RUN_ID,
+        "subject_sha256_prefix": "0123456789ab",
+        "lock_file_sha256_after_prefix": "fedcba987654",
+        "member_id": "V4",
+        "member_weights_sha256_prefix": weights_sha[:12],
+        "n_patients": n_patients,
+        "n_slides": 30,
+        "n_institutions": n_institutions,
+        "class_counts": {"LUAD": 15, "LUSC": 15},
+        "metrics": {
+            "roc_auc": _entry(0.84, 0.62, 0.96),
+            "balanced_accuracy": _entry(0.77, 0.58, 0.9),
+            "accuracy": {**_entry(0.77, 0.59, 0.88, "Wilson score interval"), "wilson95": [0.59, 0.88]},
+            "macro_f1": _entry(0.76, 0.55, 0.89),
+            "pr_auc": {"LUAD": _entry(0.83, 0.6, 0.95), "LUSC": _entry(0.82, 0.58, 0.95)},
+            "brier": _before_after((0.2, 0.1, 0.3), (0.19, 0.09, 0.29)),
+            "nll": _before_after((0.6, 0.4, 0.8), (0.55, 0.35, 0.75)),
+            "ece_em5": _before_after((0.12, 0.05, 0.2), (0.1, 0.04, 0.18)),
+            "ece_ew10": _before_after((0.13, 0.06, 0.21), (0.11, 0.05, 0.19)),
+        },
+        "calibration_note": "T fitted on pooled CV out-of-fold logits, never on the test",
+        "comparison_note": "Descriptive only: the held-out set is too small to rank variants.",
+        "small_n_note": "30 patients: intervals are wide; differences between variants cannot be resolved.",
+        "shortcut_review": None,
+        "attention_checks": None,
+        "attention_checks_reason": "attention checks ran on another weights file",
+    }
+    block.update(overrides)
+    return block
+
+
+def saved_dual_card(tmp_path: Path, variant: str = "V4") -> tuple[CheckpointContract, dict, Path]:
+    """A saved dual-path checkpoint, its 1.1 card (real weights sha and contract sha) and the model directory."""
+    contract = dual_trained_contract(variant)
+    models = tmp_path / "models"
+    contract = save_checkpoint(models / contract.model_id, contract, DualPathABMIL(dual_config(variant)))
+    directory = models / contract.model_id
+    contract_sha = hashlib.sha256((directory / "checkpoint.json").read_bytes()).hexdigest()
+    card = build_dual(contract, variant, contract_sha256=contract_sha)
+    return contract, card, directory
+
+
+def test_apply_held_out_results_sets_evaluated_block_v1_2(tmp_path):
+    """Tracer (EVV-03): a dual-path 1.1 card plus an evaluated block is a loadable, evaluated 1.2 card."""
+    contract, card, directory = saved_dual_card(tmp_path)
+    assert card["schema"] == MODEL_CARD_SCHEMA_1_1
+    before = copy.deepcopy(card)
+    block = evaluated_block(contract.weights_sha256)
+
+    updated = apply_held_out_results(card, block)
+
+    assert card == before and updated is not card, "the input card is never mutated"
+    assert updated["schema"] == MODEL_CARD_SCHEMA_1_2 == "model-card/1.2"
+    assert updated["held_out_test"] == block and updated["held_out_test"] is not block
+    assert "held_out_test" not in updated["metrics"], "the block is the top-level key, not metrics.held_out_test (C1)"
+    assert {"status", "text", "test_access_count"} <= set(updated["held_out_test"])  # keys existing consumers read
+    assert updated["held_out_test"]["label"].startswith(wording.HELD_OUT_LABEL_PREFIX)
+    assert HELD_OUT_RUN_ID_PATTERN.fullmatch(updated["held_out_test"]["test_run_id"])
+    assert "not yet evaluated" not in updated["honesty_note"] and "held-out" in updated["honesty_note"]
+    assert updated["limitations"].count(HELD_OUT_LIMITATION) == 1
+    assert updated["limitations"][: len(card["limitations"])] == card["limitations"]
+    assert validate_model_card(updated, contract=contract) == []
+
+    (directory / "model_card.json").write_text(json.dumps(updated))
+    loaded = load_model_card(directory)
+    assert loaded == updated
+    assert loaded["schema"] == "model-card/1.2" and loaded["held_out_test"]["status"] == "evaluated"
+
+
+@pytest.mark.parametrize("variant", ["V1", "V4"])
+def test_model_card_1_2_dual_path_validates_and_loads(tmp_path, variant):
+    """C2: the 1.1 gates accept 1.2, so a 1.2 dual-path card (not yet evaluated, then evaluated) still loads."""
+    contract, card, directory = saved_dual_card(tmp_path, variant)
+    as_1_2 = {**copy.deepcopy(card), "schema": MODEL_CARD_SCHEMA_1_2}
+    assert validate_model_card(as_1_2, contract=contract) == []
+    (directory / "model_card.json").write_text(json.dumps(as_1_2))
+    assert load_model_card(directory) == as_1_2
+
+    evaluated = apply_held_out_results(card, evaluated_block(contract.weights_sha256))
+    (directory / "model_card.json").write_text(json.dumps(evaluated))
+    assert load_model_card(directory) == evaluated
+    # the 1.1 dual-path rules still bite at 1.2: a dual-path card without its licence notice does not load
+    broken = copy.deepcopy(evaluated)
+    del broken["license_notice"]
+    if any(entry["license_requires_acceptance"] for entry in broken["encoders"]):
+        assert validate_model_card(broken, contract=contract)
+        (directory / "model_card.json").write_text(json.dumps(broken))
+        assert load_model_card(directory) is None
