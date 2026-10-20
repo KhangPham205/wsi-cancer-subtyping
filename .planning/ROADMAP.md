@@ -587,7 +587,7 @@ for Phase 16) = 10-03 merged. Phase 16 may treat 10-06 (library) as the earliest
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 29/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
+**Plans**: 30/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
@@ -617,7 +617,7 @@ Plans:
 - [x] 11-22-PLAN.md [10] — post-build audits + corpus report (KB-06)
 - [x] 11-29-PLAN.md [10] — REAL (human): normalise loop, student approvals, sources → active
 - [x] 11-23-PLAN.md [11] — index builder, private staged validator, no-overwrite publish under lock, public verify
-- [ ] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
+- [x] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
 - [x] 11-24-PLAN.md [12] — `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix
 - [x] 11-25-PLAN.md [13] — GPU lease, vector reuse, crash/kill safety, offline read-only rebuild
 - [x] 11-26-PLAN.md [14] — activate/prune, `index` CLI with `search` stub, version pins, live Ollama tests
@@ -919,7 +919,7 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 0/3 | Not started | - |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 0/3 | Not started | - |
 | 10. Explainability & screening output UI | v1.0 | 0/3 | Not started | - |
-| 11. Knowledge base, corpus & KG | v1.0 | 29/32 | In Progress | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 30/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 9/12 | In Progress | - |
 | 13. Grounded generation & safety engine | v1.0 | 7/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |

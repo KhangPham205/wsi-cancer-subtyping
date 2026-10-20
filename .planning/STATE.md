@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: Completed 11-29-PLAN.md
-last_updated: "2026-10-20T05:05:27.897Z"
+stopped_at: Completed 11-knowledge-base-corpus-kg-30-PLAN.md
+last_updated: "2026-10-20T05:44:31.740Z"
 last_activity: 2026-10-18
 last_activity_desc: Phase 11 execution started
-state_head: 557b2301a4113c8b22ebbece77c189ca5e3befc4
+state_head: b61e5dda8bd5a486ce96ce434741f7ee28793a4e
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 206
-  completed_plans: 174
+  completed_plans: 175
   percent: 40
 ---
 
@@ -239,6 +239,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
 | Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
 | Phase 11-knowledge-base-corpus-kg P29 | 2 sessions 2026-10-20 | 3 tasks | 38 files |
+| Phase 11-knowledge-base-corpus-kg P30 | 2 sessions 2026-10-20 | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -546,6 +547,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 13-grounded-generation-safety-engine]: 13-07: router-terminal ids hash the reduced eight-field set with settings and index inputs ignored, proving no-index/no-LLM availability by construction
 - [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
 - [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
+- [Phase 11-knowledge-base-corpus-kg]: Student approved all 82 KG v1 draft edges (reviewer HungPham-VNU): 81 active, 1 retired to keep the next_step DAG (D-31) — KG v1 student review 2026-10-20; approve-all scope confirmed; VI wording stays UNVERIFIED (Q-F)
+- [Phase 11-knowledge-base-corpus-kg]: display_allowed: true on the 18 quotable active sources under student approval (a); V7-consistent, 11-20 precedent; NHS-symptoms and first-party stay excluded — KG evidence gate requires explicit display_allowed; student scope confirmation covers the bulk assertion
+- [Phase 11-knowledge-base-corpus-kg]: KG-02 gates green at R (resolve + v1-size exit 0, 81 active edges, resolution 1.0) but formal mark-complete waits for 11-31 (shared-ID gate 0/1 ready) — 11-31 also declares KG-02 with no SUMMARY yet
 
 ### Pending Todos
 
@@ -607,9 +611,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 11-29-PLAN.md
+**Stopped at:** Completed 11-knowledge-base-corpus-kg-30-PLAN.md
 
-Last session: 2026-10-20T05:05:27.550Z
+Last session: 2026-10-20T05:44:31.444Z
 **Stopped at:** Completed 10-10-PLAN.md
 
 Last session: 2026-10-19T11:12:01.769Z
