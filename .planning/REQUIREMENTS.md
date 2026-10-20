@@ -242,29 +242,35 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Explainability and screening output (XAI) — Phase 10
 
-- [ ] **XAI-01** (I,S,R): A torch-free `wsi_ai.visualization.heatmap` module renders the grid
+- [x] **XAI-01** (I,S,R): A torch-free `wsi_ai.visualization.heatmap` module renders the grid
   geometry, a viridis LUT, rank/linear normalisation, the concentration statistic, the PNG and the
   overview composite. Endpoints `attention/summary`, `heatmap.png`, `attention/cells` and
   `overview.jpg` use ETags and return 409 `stale_inference` when the inference is stale (R-19).
-- [ ] **XAI-02** (I,S,R): A manifest-backed patch thumbnail endpoint
+  *Complete at I,S,R (10-04, 10-05, 10-09, 10-26, 10-33; ADR-43): backend suite 336 passed, 0 skipped (`test_explainability_api.py`, `test_explainability_tile_isolation.py`, `test_phase10_real_heatmap.py`), `src/ai` 1799 passed, 1 skipped; the summary route validates the attention before a 304 (WR-BE-01). R means alignment and plumbing on the registered V0's in-sample development-slide inference, not model performance; the held-out test is pending Phase 16.*
+- [x] **XAI-02** (I,S,R): A manifest-backed patch thumbnail endpoint
   (`/api/inference/{id}/patches/{patch_index}/image`) works after an API restart. It fixes the
   in-memory preview limitation.
+  *Complete at I,S,R (10-05, 10-26, 10-33): patch-image tests in `test_explainability_api.py`, the single cold read in `test_explainability_tile_isolation.py`, `test_phase10_real_heatmap.py` passed unskipped (backend suite 336 passed, 0 skipped). R is plumbing on an in-sample development slide, not model performance.*
 - [ ] **XAI-03** (I,S,R): The viewer draws the heatmap into the overlay canvas, with opacity, a top-%
   threshold and a hover tooltip. Overlays are keyed, so the tissue mask and the heatmap coexist.
   Grid culling and DPR scaling are added. With a synthetic 30k-patch heatmap, pan/zoom p95 frame
   time is under 16 ms, and tile p95 is unchanged against the Phase 3 baseline.
-- [ ] **XAI-04** (I,S,R): A Screening tab shows:
+  *Pending (10-37, 10-39): frame half MET at DPR 1 and DPR 2 (`heatmap_frame_time.json`, heatmap-on p95 0.4 and 0.5 ms); tile half NOT MET (`heatmap_overhead.json`: `gates.cmu1.ratio_met` false at ratio 1.2162645218945487 with `gates.cmu1.comparable` true, `gates.dense.ratio_met` false at ratio 1.496774193548387, limit 1.10; 10-30 had 16.43 and 1.63). The user chose `investigate` at 10-37 (no record-met choice); the re-captured UAT images were approved in 10-38. The box stays unticked until a debug session and a further fix bring both ratios to at most 1.10 on a measured run.*
+- [x] **XAI-04** (I,S,R): A Screening tab shows:
   - the model-predicted subtype, the fixed class list and the scope statement;
   - "model confidence (not severity)", with a calibrated/uncalibrated tag;
   - the model card and a persistent non-diagnostic banner;
   - a top-k gallery with a "least attended" row.
 
   Every row of the honest state matrix (REPORT-UI §3.4) is covered by tests.
-- [ ] **XAI-05** (I,S): In-house i18n: typed `en.ts` / `vi.ts` with key parity, `Intl` formatting,
+  *Complete at I,S,R (10-15, 10-18, 10-22..10-25, 10-31, 10-34, 10-02, 10-03, 10-38): vitest 342 passed in 21 files (`App.slideSwitch.test.tsx`, `AnalysisPanel.test.tsx`, the `deriveScreeningState` tests), Playwright 20 passed (the seeded `screening.spec.ts` state rows); the Screening state follows the slide of the payload on a slide switch (CR-FE-01). R: the real-slide UAT screenshots were approved by the user in 10-03 and 10-38 (in-sample development slide, alignment and plumbing, not model performance).*
+- [x] **XAI-05** (I,S): In-house i18n: typed `en.ts` / `vi.ts` with key parity, `Intl` formatting,
   and a persisted language toggle that sets `<html lang>`. The backend serves safety texts v0 from
   versioned YAML (R-21).
-- [ ] **XAI-06** (I,S): Attention sanity checks are implemented in experiments: model randomisation
+  *Complete at I,S (10-05, 10-07, 10-10, 10-12, 10-15, 10-27, 10-29): vitest 342 passed (`i18n.test.tsx`, `chrome.test.tsx`) and the backend safety-texts tests (`test_safety_texts_api.py`, in the 336 passed, 0 skipped). Vietnamese is UNVERIFIED until a medical translator reviews it (Phase 15, UI-05).*
+- [x] **XAI-06** (I,S): Attention sanity checks are implemented in experiments: model randomisation
   (Spearman), a deletion test against random removal, and fold stability.
+  *Complete at I,S (10-06, 10-11, 10-36): `test_attention_checks_cli.py` (18 passed) inside the full experiments run, 667 passed; the CLI needs `--label-csv` unless every model is synthetic and refuses mixed provenance (exit 2). No real-model check has been run and no result is recorded; held-out attention belongs to Phase 16.*
 
 ### Knowledge base (KB) — Phase 11
 
@@ -578,8 +584,12 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | FUS-03 | Phase 9 | Complete (L; run `20261018-1435_ablation_6369376e`, V0–V5 × 15 units, `comparisons.json` complete, H1–H3 no detectable difference at this sample size, V4 mean CV ROC-AUC 0.824 model-selection estimate; held-out test pending Phase 16, 09-24) |
 | FUS-04 | Phase 9 | Complete (L,R; V1–V5 registered, V4 deployed by pre-registration, `frozen_set.json` written, 09-03/09-25; app and `GET /api/models` check, user-confirmed, 09-26; CV estimates only, held-out test pending Phase 16) |
 | FUS-05 | Phase 9 | Complete (L; `site_effect.json` V0 gap −0.029 patient_grouped_lower, V4 +0.011 no_material_gap, descriptive; patient split verified with the primary's test hash, 09-13/09-21/09-25) |
-| XAI-01, XAI-02, XAI-04, XAI-05, XAI-06 | Phase 10 | Pending (gaps_found in 10-VERIFICATION.md; re-confirm after gap closure) |
-| XAI-03 | Phase 10 | Pending (tile p95 gate NOT MET in 10-30; gap plan) |
+| XAI-01 | Phase 10 | Complete (I,S,R; backend suite 336 passed, 0 skipped incl. `test_explainability_api.py`, `test_explainability_tile_isolation.py` and the real heatmap test; summary 304 only after attention validation, 10-33/10-39; R is alignment and plumbing on an in-sample development slide, not model performance; held-out test pending Phase 16) |
+| XAI-02 | Phase 10 | Complete (I,S,R; patch-image tests, single cold read test, real heatmap test passed unskipped; backend 336 passed, 0 skipped, 10-33/10-39; R is plumbing on an in-sample development slide, not model performance) |
+| XAI-03 | Phase 10 | Pending (tile half of success criterion 2 NOT MET in 10-37: `gates.cmu1.ratio_met` false at 1.2162645218945487 with `gates.cmu1.comparable` true, `gates.dense.ratio_met` false at 1.496774193548387, limit 1.10; frame half MET at DPR 1 and 2 in `heatmap_frame_time.json`; 10-38 re-captured UAT approved; the user chose `investigate` at 10-37, not record-met; a debug session on the residual tile-latency tail precedes the next gap plan) |
+| XAI-04 | Phase 10 | Complete (I,S,R; vitest 342 passed in 21 files incl. `App.slideSwitch.test.tsx` and `AnalysisPanel.test.tsx`, Playwright 20 passed, real-slide UAT approved in 10-03 and 10-38, 10-34/10-39; R is an in-sample development slide, not model performance) |
+| XAI-05 | Phase 10 | Complete (I,S; vitest 342 passed incl. `i18n.test.tsx` and `chrome.test.tsx`, backend `test_safety_texts_api.py`, 10-39; Vietnamese UNVERIFIED until Phase 15 review) |
+| XAI-06 | Phase 10 | Complete (I,S; `test_attention_checks_cli.py` 18 passed in the full experiments run of 667 passed, 10-36/10-39; no real-model check run, held-out attention pending Phase 16) |
 | KB-01, KB-02, KB-03, KB-04, KB-05, KB-06 | Phase 11 | Pending |
 | KG-01, KG-02 | Phase 11 | Pending |
 | RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |
