@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from wsi_ai.evaluation import stats
-from wsi_ai.evaluation.calibration import calibration_summary
+from wsi_ai.evaluation.calibration import apply_temperature, calibration_summary
 from wsi_ai.evaluation.metrics import (
     binary_auroc,
     brier_score,
@@ -63,6 +63,11 @@ _CI_CONFIDENCE = 0.95
 AUX_LABEL = "auxiliary model; not an estimate of any deployed model"
 BCA_OMITTED_REASON = "not provided by wsi_ai.evaluation.stats"
 DEFAULT_ECE_BINS: dict[str, int] = {"equal_mass": 5, "equal_width": 10}
+DEFAULT_CLASS_NAMES: tuple[str, ...] = ("LUAD", "LUSC")
+
+CALIBRATION_HEADLINE_NOTE = "Brier is the headline; ECE at n≈30 is noisy and biased upward"
+CALIBRATION_NOTE = "T fitted on pooled CV out-of-fold logits, never on the test"
+NO_TEMPERATURE_REASON = "no temperature in checkpoint"
 
 
 # --------------------------------------------------------------------------------------
@@ -409,3 +414,112 @@ def aux_metrics(
         "accuracy": _summarise(point["accuracy"], [s["accuracy"] for s in sampled], **common),
         "label": AUX_LABEL,
     }
+
+
+# --------------------------------------------------------------------------------------
+# Calibration on the test (D-17): the checkpoint's own temperature, never fitted here
+# --------------------------------------------------------------------------------------
+
+_CALIBRATION_METRICS = ("brier", "nll", "ece_em5", "ece_ew10")
+
+
+def _calibration_values(
+    y: np.ndarray, logits: np.ndarray, temperature: float, bins: Mapping[str, int]
+) -> dict[str, _Value]:
+    """Brier, NLL and both ECEs of ``softmax(logits / temperature)`` on the rows ``y``/``logits``."""
+    probs = apply_temperature(logits, temperature)
+    summary = calibration_summary(
+        y, probs, equal_mass_bins=bins["equal_mass"], equal_width_bins=bins["equal_width"]
+    )
+    return {
+        "brier": (summary["brier"], summary["reason"]),
+        "nll": nll_from_logits(y, logits, temperature),
+        "ece_em5": (summary["ece_em5"], summary["reason"]),
+        "ece_ew10": (summary["ece_ew10"], summary["reason"]),
+    }
+
+
+def _check_temperature(temperature: float | None) -> float | None:
+    if temperature is None:
+        return None
+    value = float(temperature)
+    if not (np.isfinite(value) and value > 0.0):
+        raise ValueError(f"temperature must be a finite number > 0 or None, got {temperature!r}")
+    return value
+
+
+def calibration_on_test(
+    preds: Iterable[Mapping[str, Any]],
+    temperature: float | None,
+    *,
+    ece_bins: Mapping[str, int] | None,
+    indices: Sequence[np.ndarray],
+    class_names: Sequence[str] = DEFAULT_CLASS_NAMES,
+) -> dict[str, Any]:
+    """Calibration of one member on the held-out test, before and after its own checkpoint temperature (D-17).
+
+    ``temperature`` is the value stored in the member's checkpoint (fitted on pooled CV out-of-fold logits); it
+    is only applied here, never estimated: the module has no fitting path, and a test monkeypatches the fitting
+    function of ``wsi_ai.evaluation.calibration`` to raise. Before-T is ``softmax(logits)``, after-T is
+    ``calibration.apply_temperature(logits, T)``, so the argmax is unchanged for T > 0 (checked, ``ValueError``
+    otherwise). Every ``{brier, nll, ece_em5, ece_ew10}`` entry is ``{before_t, after_t}`` of the same leaf shape as
+    :func:`heldout_metrics`, with percentile CIs over the shared ``indices``; ``reliability`` holds the bins
+    ``{count, mean_confidence, accuracy}`` (plus the edges) of both ECEs. A missing ``temperature`` gives
+    ``after_t`` null with the reason "no temperature in checkpoint".
+    """
+    bins = _check_ece_bins(ece_bins)
+    t_value = _check_temperature(temperature)
+    names = tuple(class_names)
+    prep = _prepare(preds, names, names[-1])
+    replicates = _check_indices(indices, prep.n)
+
+    before_p = apply_temperature(prep.logits, 1.0)
+    if t_value is not None:
+        after_p = apply_temperature(prep.logits, t_value)
+        if not np.array_equal(before_p.argmax(axis=1), after_p.argmax(axis=1)):
+            raise ValueError("a positive temperature changed the argmax; refusing to report calibration")
+
+    common = {"n_boot": len(replicates), "n_patients": prep.n, "n_slides": prep.n}
+
+    def stage(temp: float) -> tuple[dict[str, _Value], list[dict[str, _Value]]]:
+        point = _calibration_values(prep.y, prep.logits, temp, bins)
+        sampled = [_calibration_values(prep.y[idx], prep.logits[idx], temp, bins) for idx in replicates]
+        return point, sampled
+
+    before_point, before_sampled = stage(1.0)
+    after = stage(t_value) if t_value is not None else None
+
+    result: dict[str, Any] = {
+        "n_patients": prep.n,
+        "n_slides": prep.n,
+        "class_names": list(names),
+        "temperature": t_value,
+        "temperature_source": "checkpoint calibration.temperature, " + CALIBRATION_NOTE,
+        "ece_bins": bins,
+        "argmax_unchanged": True,
+        "headline_note": CALIBRATION_HEADLINE_NOTE,
+        "calibration_note": CALIBRATION_NOTE,
+    }
+    for name in _CALIBRATION_METRICS:
+        result[name] = {
+            "before_t": _summarise(before_point[name], [s[name] for s in before_sampled], **common),
+            "after_t": (
+                _summarise(after[0][name], [s[name] for s in after[1]], **common)
+                if after is not None
+                else _summarise((None, NO_TEMPERATURE_REASON), [], **common)
+            ),
+        }
+
+    def reliability(probs: np.ndarray) -> dict[str, list[dict[str, Any]]]:
+        summary = calibration_summary(
+            prep.y, probs, equal_mass_bins=bins["equal_mass"], equal_width_bins=bins["equal_width"]
+        )
+        return {"ece_em5": summary["reliability_em5"], "ece_ew10": summary["reliability_ew10"]}
+
+    before_bins = reliability(before_p)
+    after_bins = reliability(after_p) if t_value is not None else None
+    result["reliability"] = {
+        key: {"before_t": before_bins[key], "after_t": None if after_bins is None else after_bins[key]}
+        for key in ("ece_em5", "ece_ew10")
+    }
+    return result

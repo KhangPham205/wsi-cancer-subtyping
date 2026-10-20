@@ -350,3 +350,85 @@ def test_temperature_is_recorded_not_fitted_and_bca_is_omitted_with_reason():
     assert not hasattr(heldout, "fit_temperature")
     source = Path(heldout.__file__).read_text(encoding="utf-8")
     assert "fit_temperature(" not in source and "import fit_temperature" not in source
+
+
+# --------------------------------------------------------------------------------------
+# 16-12 Task 1: calibration on the test with the checkpoint temperature, never fitted (D-17)
+# --------------------------------------------------------------------------------------
+
+
+def _sigmoid(x: float) -> float:
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def test_calibration_applies_checkpoint_temperature_and_never_fits(monkeypatch):
+    from wsi_ai.evaluation import calibration as calibration_module
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the held-out test must never fit a temperature")
+
+    monkeypatch.setattr(calibration_module, "fit_temperature", refuse)
+
+    rows = _toy_rows()
+    indices = heldout.shared_bootstrap_indices(rows, B=80, seed=21)
+    result = heldout.calibration_on_test(rows, 2.0, ece_bins=ECE_BINS, indices=indices)
+
+    # the toy logits are [0, logit(p)], so after T = 2 the LUSC probability is sigmoid(logit / 2)
+    after_lusc = [_sigmoid(math.log(p / (1 - p)) / 2.0) for _, _, p in TOY]
+    truth = [t for _, t, _ in TOY]
+    brier_after = np.mean([(q - y) ** 2 for q, y in zip(after_lusc, truth, strict=True)])
+    nll_after = -np.mean([math.log(q if y == 1 else 1 - q) for q, y in zip(after_lusc, truth, strict=True)])
+    brier_before = np.mean([0.1**2, 0.4**2, 0.7**2, 0.65**2, 0.2**2, 0.1**2])
+    assert result["brier"]["after_t"]["value"] == pytest.approx(brier_after, abs=1e-12)
+    assert result["nll"]["after_t"]["value"] == pytest.approx(nll_after, abs=1e-12)
+    assert result["brier"]["before_t"]["value"] == pytest.approx(brier_before, abs=1e-12)
+    assert result["brier"]["after_t"]["value"] != result["brier"]["before_t"]["value"]
+    assert result["temperature"] == 2.0 and result["argmax_unchanged"] is True
+    assert result["headline_note"] == "Brier is the headline; ECE at n≈30 is noisy and biased upward"
+
+    # before-T is the member's own softmax: same value and same shared-index interval as heldout_metrics
+    own = heldout.heldout_metrics(rows, CLASSES, indices=indices, ece_bins=ECE_BINS)
+    for name in ("brier", "nll", "ece_em5", "ece_ew10"):
+        before = result[name]["before_t"]
+        assert before["value"] == pytest.approx(own[name]["value"], abs=1e-12), name
+        assert before["ci95"] == pytest.approx(own[name]["ci95"], abs=1e-12), name
+        after = result[name]["after_t"]
+        assert after["ci95"] is not None and after["ci95"][0] <= after["ci95"][1], name
+        assert after["ci_method"] == before["ci_method"]
+        assert after["n_patients"] == 6 and after["n_slides"] == 6
+
+    # reliability bins {count, mean_confidence, accuracy} before and after, both over all six slides
+    for key in ("ece_em5", "ece_ew10"):
+        for stage in ("before_t", "after_t"):
+            bins = result["reliability"][key][stage]
+            assert sum(b["count"] for b in bins) == 6
+            assert all({"count", "mean_confidence", "accuracy"} <= set(b) for b in bins)
+    json.dumps(result, allow_nan=False)
+
+    # the member's own predictions are unchanged by T: the argmax of before and after agree row by row
+    assert heldout.heldout_metrics(rows, CLASSES, indices=indices, temperature=2.0)["accuracy"]["value"] == 4 / 6
+
+
+def test_missing_temperature_gives_null_after_with_reason():
+    rows = _toy_rows()
+    indices = heldout.shared_bootstrap_indices(rows, B=40, seed=2)
+    result = heldout.calibration_on_test(rows, None, ece_bins=ECE_BINS, indices=indices)
+
+    assert result["temperature"] is None
+    for name in ("brier", "nll", "ece_em5", "ece_ew10"):
+        after = result[name]["after_t"]
+        assert after["value"] is None and after["ci95"] is None
+        assert after["reason"] == "no temperature in checkpoint"
+        assert result[name]["before_t"]["value"] is not None
+    assert result["reliability"]["ece_em5"]["after_t"] is None
+    assert result["reliability"]["ece_ew10"]["after_t"] is None
+    assert result["reliability"]["ece_em5"]["before_t"]
+    json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
+def test_calibration_refuses_a_non_positive_or_non_finite_temperature(bad):
+    rows = _toy_rows()
+    indices = heldout.shared_bootstrap_indices(rows, B=10, seed=1)
+    with pytest.raises(ValueError, match="temperature"):
+        heldout.calibration_on_test(rows, bad, ece_bins=ECE_BINS, indices=indices)
