@@ -7,7 +7,7 @@ import { HELD_OUT_BANNED_PATTERNS } from "./heldOut";
 import { ModelCard } from "./ModelCard";
 import type { ModelCardProps } from "./ModelCard";
 import { ApiError } from "../../services/api";
-import type { HeldOutMetricEntry, HeldOutTestView, ModelCardView } from "../../services/api";
+import type { HeldOutAttentionChecks, HeldOutMetricEntry, HeldOutTestView, ModelCardView } from "../../services/api";
 import { evaluatedCardView, ncEncoderCardView, safetyTextsFor, v0CardView } from "./fixtures";
 
 beforeEach(() => {
@@ -630,6 +630,89 @@ describe("ModelCard held-out block honesty states", () => {
     expect(lines[2]).toHaveTextContent(`0,660 (${label}: 0,500 ${to} 0,780)`);
     expect(lines[1]).toHaveTextContent(`0,150 (${viCatalogue["modelcard.held_out.col.ci"]} 0,050 ${to} 0,250)`);
     expect(lines[0].textContent).not.toMatch(/\.\d/);
+  });
+
+  describe("randomisation level and the attention_head line", () => {
+    const levelChecks: HeldOutAttentionChecks = {
+      randomisation_median_rho: { value: 0.12, ci95: [-0.05, 0.3] as [number, number] },
+      randomisation_stage: "instance_encoder",
+      randomisation_level: "encoder_and_head",
+      attention_uv_median_rho: { value: -0.497, ci95: [-0.7, -0.2] },
+      attention_uv_level: "attention_head",
+      deletion_d_q10: { value: 0.15, ci95: [0.05, 0.25] },
+      fold_stability_median_rho: { value: 0.66, ci95: [0.5, 0.78] },
+    };
+
+    it("renders four lines in order: encoder-and-head randomisation, attention-head randomisation, deletion, fold", () => {
+      renderCard({ card: heldOutCard({ attention_checks: levelChecks }) });
+
+      const block = screen.getByTestId("modelcard-held-out-attention");
+      const lines = within(block).getAllByRole("listitem");
+      expect(lines).toHaveLength(4);
+      expect(lines[0]).toHaveTextContent("Model randomisation, instance encoder and attention head re-initialised");
+      expect(lines[0]).toHaveTextContent("median ρ = 0.120 (95 % CI of the per-slide mean: -0.050 to 0.300)");
+      expect(lines[1]).toHaveTextContent("Model randomisation, attention head re-initialised with the instance encoder kept");
+      expect(lines[1]).toHaveTextContent("median ρ = -0.497 (95 % CI of the per-slide mean: -0.700 to -0.200)");
+      expect(lines[2]).toHaveTextContent("Deletion check");
+      expect(lines[3]).toHaveTextContent("Fold stability");
+      expect(within(block).getAllByTestId("modelcard-held-out-attention-caveat")).toHaveLength(1);
+    });
+
+    it("the first line carries the pre-registered check, the attention-head line no flag and no threshold", () => {
+      renderCard({ card: heldOutCard({ attention_checks: levelChecks }) });
+
+      const lines = within(screen.getByTestId("modelcard-held-out-attention")).getAllByRole("listitem");
+      expect(lines[0]).toHaveTextContent("the pre-registered check");
+      expect(lines[1].textContent).not.toMatch(/flag/i);
+      expect(lines[1].textContent).not.toContain("0.5");
+      expect(lines[0].textContent).not.toMatch(/flag/i);
+    });
+
+    it("a view without the tokens renders three lines with the generic randomisation text (the 16-02 shape)", () => {
+      renderCard({
+        card: heldOutCard({
+          attention_checks: {
+            randomisation_median_rho: { value: 0.412, ci95: [0.301, 0.523] },
+            deletion_d_q10: 0.15,
+            fold_stability_median_rho: { value: 0.66, ci95: [0.5, 0.78] },
+          },
+        }),
+      });
+
+      const lines = within(screen.getByTestId("modelcard-held-out-attention")).getAllByRole("listitem");
+      expect(lines).toHaveLength(3);
+      expect(lines[0]).toHaveTextContent(/^Model randomisation: median ρ = 0\.412/);
+      expect(lines[0].textContent).not.toContain("instance encoder");
+    });
+
+    it("an unknown stage token selects the generic text and the raw token is never rendered", () => {
+      renderCard({
+        card: heldOutCard({
+          attention_checks: {
+            ...levelChecks,
+            randomisation_stage: "attention_w",
+            attention_uv_level: "some_other_token",
+          },
+        }),
+      });
+
+      const block = screen.getByTestId("modelcard-held-out-attention");
+      const lines = within(block).getAllByRole("listitem");
+      expect(lines[0]).toHaveTextContent(/^Model randomisation: median ρ = 0\.120/);
+      expect(block.textContent).not.toContain("attention_w");
+      expect(block.textContent).not.toContain("some_other_token");
+      expect(block.textContent).not.toContain("encoder_and_head");
+      expect(block.textContent).not.toContain("instance_encoder");
+    });
+
+    it("a null attention_uv rho renders n/a and keeps the direction sentence of the head line", () => {
+      renderCard({ card: heldOutCard({ attention_checks: { ...levelChecks, attention_uv_median_rho: { value: null } } }) });
+
+      const lines = within(screen.getByTestId("modelcard-held-out-attention")).getAllByRole("listitem");
+      expect(lines).toHaveLength(4);
+      expect(lines[1]).toHaveTextContent("median ρ = n/a.");
+      expect(lines[1]).toHaveTextContent("A ρ near 0 means attention changes when the head is randomised");
+    });
   });
 
   it("attention_checks null renders only the not-run line and the card's reason, no caveat", () => {

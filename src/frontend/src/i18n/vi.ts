@@ -312,6 +312,10 @@ export const vi = {
   "modelcard.held_out.attention_title": "Kiểm tra độ chú ý",
   "modelcard.held_out.attention_randomisation":
     "Ngẫu nhiên hóa mô hình: ρ trung vị = {value}. ρ cao nghĩa là độ chú ý gần như không đổi khi trọng số mô hình bị ngẫu nhiên hóa.",
+  "modelcard.held_out.attention_randomisation_encoder":
+    "Ngẫu nhiên hóa mô hình, khởi tạo lại bộ mã hóa thể hiện (instance encoder) và đầu chú ý (attention head) (kiểm tra đã đăng ký trước): ρ trung vị = {value}. ρ cao nghĩa là độ chú ý gần như không đổi khi trọng số mô hình bị ngẫu nhiên hóa.",
+  "modelcard.held_out.attention_randomisation_head":
+    "Ngẫu nhiên hóa mô hình, khởi tạo lại đầu chú ý (attention head) và giữ nguyên bộ mã hóa thể hiện (instance encoder): ρ trung vị = {value}. ρ gần 0 nghĩa là độ chú ý thay đổi khi đầu chú ý bị ngẫu nhiên hóa; ρ xa 0, dương hoặc âm, nghĩa là thứ hạng chú ý vẫn theo hoặc đảo ngược thứ hạng của mô hình đã huấn luyện. Kiểm tra đã đăng ký trước còn khởi tạo lại cả bộ mã hóa thể hiện.",
   "modelcard.held_out.attention_deletion":
     "Kiểm tra loại bỏ, bỏ 10% số mảnh: d = {value}. d dương nghĩa là bỏ các mảnh được chú ý nhiều nhất làm giảm xác suất của lớp được dự đoán nhiều hơn so với bỏ ngẫu nhiên các mảnh.",
   "modelcard.held_out.attention_fold":

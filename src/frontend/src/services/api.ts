@@ -636,6 +636,12 @@ export interface HeldOutAttentionChecks {
   randomisation_median_rho?: HeldOutAttentionNumber;
   deletion_d_q10?: HeldOutAttentionNumber;
   fold_stability_median_rho?: HeldOutAttentionNumber;
+  /** Median rho with the attention head re-initialised and the instance encoder kept (16-30; present on a re-applied card only). */
+  attention_uv_median_rho?: HeldOutAttentionNumber;
+  /** Level tokens of the card (16-31 allowlists them; the UI only selects a catalogue key from them, never renders one). */
+  randomisation_stage?: string | null;
+  randomisation_level?: string | null;
+  attention_uv_level?: string | null;
   caveat?: string | null;
   [extra: string]: unknown;
 }

@@ -213,11 +213,35 @@ function ReasonLines({ rows, t }: { rows: HeldOutRow[]; t: TranslateFn }) {
 /** The label in front of a bracketed interval: the rho lines show the interval of the per-slide MEAN, the deletion line the CI of d. */
 type CiLabelKey = "modelcard.held_out.ci_of_mean" | "modelcard.held_out.col.ci";
 
-const ATTENTION_LINES = [
-  ["randomisation_median_rho", "modelcard.held_out.attention_randomisation", "modelcard.held_out.ci_of_mean"],
-  ["deletion_d_q10", "modelcard.held_out.attention_deletion", "modelcard.held_out.col.ci"],
-  ["fold_stability_median_rho", "modelcard.held_out.attention_fold", "modelcard.held_out.ci_of_mean"],
-] as const;
+type AttentionLine = readonly [
+  key: string,
+  messageKey: Extract<MessageKey, `modelcard.held_out.attention_${string}`>,
+  ciKey: CiLabelKey,
+];
+
+/** The level tokens that select the encoder-and-head randomisation text; any other token falls back to the generic text. */
+const PREREGISTERED_STAGE = "instance_encoder";
+const PREREGISTERED_LEVEL = "encoder_and_head";
+
+/**
+ * The attention lines in a fixed order: randomisation (named by its level when the card carries the known tokens), the
+ * attention-head randomisation (only when the card carries its number), deletion, fold stability. A token only selects a catalogue
+ * key here; it is never rendered (T-16-112). The attention-head line names no flag and no threshold.
+ */
+function attentionLines(checks: Record<string, unknown>): AttentionLine[] {
+  const named = checks.randomisation_stage === PREREGISTERED_STAGE && checks.randomisation_level === PREREGISTERED_LEVEL;
+  const lines: AttentionLine[] = [
+    [
+      "randomisation_median_rho",
+      named ? "modelcard.held_out.attention_randomisation_encoder" : "modelcard.held_out.attention_randomisation",
+      "modelcard.held_out.ci_of_mean",
+    ],
+    ["attention_uv_median_rho", "modelcard.held_out.attention_randomisation_head", "modelcard.held_out.ci_of_mean"],
+    ["deletion_d_q10", "modelcard.held_out.attention_deletion", "modelcard.held_out.col.ci"],
+    ["fold_stability_median_rho", "modelcard.held_out.attention_fold", "modelcard.held_out.ci_of_mean"],
+  ];
+  return lines.filter(([key]) => Object.prototype.hasOwnProperty.call(checks, key));
+}
 
 /** `0.123 (<ci label>: lo to hi)` for `{value, ci95}`, `0.123 (95 % CI in the held-out report)` for a bare number, n/a when missing. */
 function attentionValue(raw: unknown, lang: Lang, t: TranslateFn, ciKey: CiLabelKey): string {
@@ -240,7 +264,7 @@ function attentionValue(raw: unknown, lang: Lang, t: TranslateFn, ciKey: CiLabel
 
 function AttentionChecks({ view, lang, t }: { view: HeldOutTestView; lang: Lang; t: TranslateFn }) {
   const checks = view.attention_checks;
-  const present = isRecord(checks) ? ATTENTION_LINES.filter(([key]) => Object.prototype.hasOwnProperty.call(checks, key)) : [];
+  const present = isRecord(checks) ? attentionLines(checks) : [];
   if (!isRecord(checks) || present.length === 0) {
     // S8: attention checks were not run for this card's weights; no caveat, no list.
     return (

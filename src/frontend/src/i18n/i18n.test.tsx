@@ -308,6 +308,8 @@ const REQUIRED_KEYS = [
   "modelcard.held_out.shortcut_text",
   "modelcard.held_out.attention_title",
   "modelcard.held_out.attention_randomisation",
+  "modelcard.held_out.attention_randomisation_encoder",
+  "modelcard.held_out.attention_randomisation_head",
   "modelcard.held_out.attention_deletion",
   "modelcard.held_out.attention_fold",
   "modelcard.held_out.attention_not_run",

@@ -310,6 +310,10 @@ export const en = {
   "modelcard.held_out.attention_title": "Attention checks",
   "modelcard.held_out.attention_randomisation":
     "Model randomisation: median ρ = {value}. A high ρ means attention barely changes when the model weights are randomised.",
+  "modelcard.held_out.attention_randomisation_encoder":
+    "Model randomisation, instance encoder and attention head re-initialised (the pre-registered check): median ρ = {value}. A high ρ means attention barely changes when the model weights are randomised.",
+  "modelcard.held_out.attention_randomisation_head":
+    "Model randomisation, attention head re-initialised with the instance encoder kept: median ρ = {value}. A ρ near 0 means attention changes when the head is randomised; a ρ far from 0, positive or negative, means the attention ranking still follows or reverses the trained one. The pre-registered check also re-initialises the instance encoder.",
   "modelcard.held_out.attention_deletion":
     "Deletion check, 10% of patches removed: d = {value}. A positive d means removing the most-attended patches lowers the predicted-class probability more than removing random patches.",
   "modelcard.held_out.attention_fold":
