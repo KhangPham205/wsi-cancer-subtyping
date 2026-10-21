@@ -130,7 +130,7 @@ from wsi_ai.evaluation.test_lock import (
 )
 from wsi_ai.features.extractor import FeatureExtractionConfig
 from wsi_ai.inference import batch_predict
-from wsi_ai.inference.attention_probes import attention_for_bag, randomize_cascade
+from wsi_ai.inference.attention_probes import attention_for_bag, deletion_probe, randomize_cascade
 from wsi_ai.inference.batch_predict import (
     BagResolutionError,
     MemberPrediction,
@@ -3154,6 +3154,11 @@ ATTENTION_CAVEATS = (
     "TCGA DX slides have no region annotations, so no localisation accuracy is claimed",
     "the top-k gallery is not pathologist-reviewed",
 )
+ATTENTION_DELETION_WORDING = (
+    "a larger drop for top-attended patches is consistent with reliance on them; it does not validate localisation"
+)
+_DELETION_SCORE = "predicted_class_probability_raw"
+_FOLD_MEMBER = re.compile(r"fold:(?P<variant>[A-Za-z0-9_]+):r(?P<repeat>[0-9]+)f(?P<fold>[0-9]+)")
 ATTENTION_RNG_SCHEME = (
     "Randomisation (D-23 as amended 2026-10-19): the Phase 10 library scheme, with cumulative stages, the seed + stage index "
     "per stage and each stage resetting its own module.modules(); the 20 recipes rand:<parent>:<stage>:<seed> describe it. "
@@ -3170,7 +3175,13 @@ class AttentionSettings:
     levels: dict[str, str]
     flag_abs_rho: float
     flag_stage: str
+    qs: tuple[int, ...]
+    n_random: int
+    deletion_seed: int
     topk_fraction: float
+    fold: bool
+    seed: bool
+    channel_gate: bool
     boot_B: int
     boot_seed: int
 
@@ -3179,10 +3190,14 @@ def attention_settings(plan: dict[str, Any]) -> AttentionSettings:
     """The plan's attention block as the stage uses it; a malformed block exits 2 ``config_invalid``."""
     attention = plan["attention"]
     randomisation = attention.get("randomisation") if isinstance(attention, dict) else None
+    deletion = attention.get("deletion") if isinstance(attention, dict) else None
     stability = attention.get("stability") if isinstance(attention, dict) else None
     variants = attention.get("variants") if isinstance(attention, dict) else None
-    if not isinstance(randomisation, dict) or not isinstance(stability, dict) or not isinstance(variants, list) or not variants:
-        raise _config_error("The plan attention block needs variants, randomisation and stability.")
+    if (
+        not isinstance(randomisation, dict) or not isinstance(deletion, dict) or not isinstance(stability, dict)
+        or not isinstance(variants, list) or not variants
+    ):
+        raise _config_error("The plan attention block needs variants, randomisation, deletion and stability.")
     levels = randomisation.get("levels")
     if not isinstance(levels, dict) or not levels or any(stage not in CASCADE_STAGES for stage in levels.values()):
         raise _config_error("The plan attention.randomisation.levels must map level names to cascade stages.")
@@ -3193,11 +3208,26 @@ def attention_settings(plan: dict[str, Any]) -> AttentionSettings:
     fraction = stability.get("topk_fraction")
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0.0 < float(fraction) <= 1.0:
         raise _config_error("The plan attention.stability.topk_fraction must be a number in (0, 1].")
+    qs, draws, seed = deletion.get("q_percent"), deletion.get("random_draws"), deletion.get("seed")
+    if (
+        not isinstance(qs, list) or not qs or not all(isinstance(q, int) and not isinstance(q, bool) and 1 <= q <= 100 for q in qs)
+        or not isinstance(draws, int) or isinstance(draws, bool) or draws < 1
+        or not isinstance(seed, int) or isinstance(seed, bool)
+    ):
+        raise _config_error("The plan attention.deletion needs q_percent (integers 1..100), random_draws (>= 1) and an integer seed.")
+    if deletion.get("score") != _DELETION_SCORE:
+        raise _config_error(f"The plan attention.deletion.score must be '{_DELETION_SCORE}' (the raw softmax probability).")
+    for key in ("fold", "seed"):
+        if not isinstance(stability.get(key), bool):
+            raise _config_error(f"The plan attention.stability.{key} must be a boolean.")
+    if not isinstance(attention.get("channel_gate_summary"), bool):
+        raise _config_error("The plan attention.channel_gate_summary must be a boolean.")
     bootstrap = plan["metrics"]["bootstrap"]
     return AttentionSettings(
         variants=tuple(str(v) for v in variants), levels=dict(levels), flag_abs_rho=float(flag_abs_rho),
-        flag_stage=str(levels[flag_level]), topk_fraction=float(fraction), boot_B=int(bootstrap["B"]),
-        boot_seed=int(bootstrap["seed"]),
+        flag_stage=str(levels[flag_level]), qs=tuple(qs), n_random=int(draws), deletion_seed=int(seed),
+        topk_fraction=float(fraction), fold=stability["fold"], seed=stability["seed"],
+        channel_gate=attention["channel_gate_summary"], boot_B=int(bootstrap["B"]), boot_seed=int(bootstrap["seed"]),
     )
 
 
@@ -3225,13 +3255,37 @@ def _h5_attention(handle: h5py.File, member_id: str, slide_id: str) -> np.ndarra
     return np.asarray(_h5_group(handle, member_id, slide_id)["attention"][...], dtype=np.float64)
 
 
-def _attention_randomisation(
+def _read_predicted_classes(path: Path, class_names: Sequence[str], member_ids: Sequence[str]) -> dict[tuple[str, str], int]:
+    """``{(member_id, slide_id): predicted class index}`` of the given members from ``test/predictions.jsonl`` (D-24: the
+    originally predicted class). The file was hash-checked against the run record; a row naming another class exits 3."""
+    wanted = set(member_ids)
+    found: dict[tuple[str, str], int] = {}
+    names = list(class_names)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("member_id") not in wanted:
+            continue
+        if row.get("predicted_label") not in names:
+            raise _mismatch("test/predictions.jsonl holds a predicted label that is not a class of the task.")
+        found[(str(row["member_id"]), str(row["slide_id"]))] = names.index(row["predicted_label"])
+    return found
+
+
+def _attention_variant(
     member: Member, recipes: Sequence[dict[str, Any]], settings: AttentionSettings, inputs: HeldoutInputs, handle: h5py.File,
-    slide_ids: Sequence[str], patient_keys: Mapping[str, str], device: ResolvedDevice | str,
-) -> dict[str, Any]:
-    """The seeded randomisation of one variant over exactly its frozen recipes (D-23): per slide the Spearman rho and the
-    top-fraction Jaccard between the trained attention of ``test/attention.h5`` and each randomised copy, then the
-    library's seed-averaged summary with patient-cluster CIs and the ``insensitive_to_parameters`` flag (a flag, not a gate)."""
+    slide_ids: Sequence[str], patient_keys: Mapping[str, str], predicted: Mapping[tuple[str, str], int],
+    device: ResolvedDevice | str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The randomisation (D-23) and deletion (D-24) checks of one variant: ``(randomisation block, deletion block)``.
+
+    The model is loaded once; each frozen recipe is randomised once; each test bag is loaded once. Per slide: the Spearman rho
+    and the top-fraction Jaccard between the trained attention of ``test/attention.h5`` and each randomised copy, and the
+    deletion probe of the trained attention against random removal (the originally predicted class's raw softmax
+    probability). Both are summarised by the Phase 10 library with patient-cluster CIs; the ``insensitive_to_parameters``
+    flag is a flag, not a gate, and nothing here is hidden when it fails.
+    """
     name = _device_name(device)
     chunk = int(inputs.plan["inference"].get("instance_chunk_size", 16384))
     contract, model = load_checkpoint(member.checkpoint_dir, device=name, allow_synthetic=inputs.allow_synthetic_fixture)
@@ -3247,6 +3301,8 @@ def _attention_randomisation(
     clones = [(recipe, randomize_cascade(model, recipe["stage"], int(recipe["seed"]))) for recipe in recipes]
     rows: list[dict[str, Any]] = []
     groups: list[str] = []
+    records = []
+    per_slide: list[dict[str, Any]] = []
     for slide_id in slide_ids:
         trained = _h5_attention(handle, member.member_id, slide_id)
         bag = torch.from_numpy(np.ascontiguousarray(batch_predict._load_bag(bags[slide_id]), dtype=np.float32)).to(name)
@@ -3264,21 +3320,167 @@ def _attention_randomisation(
                 "seed": int(recipe["seed"]), "rho": rho, "jaccard": jaccard, "reason": reason,
             })
             groups.append(patient_keys[slide_id])
-    summary = attention_lib.summarize_randomization_seeded(
+        target = predicted.get((member.member_id, slide_id))
+        if target is None:
+            raise _mismatch(f"test/predictions.jsonl has no prediction of {member.member_id} for a test slide.")
+        record = deletion_probe(
+            model, bag, trained, target, settings.qs, settings.n_random, settings.deletion_seed, chunk=chunk
+        )
+        records.append(record)
+        per_slide.append({
+            "patient_key": patient_keys[slide_id], "base_prob": record.base_prob, "n_patches": record.n_patches,
+            "drop_top": list(record.drop_top), "drop_random": list(record.drop_random),
+            "flip_top": list(record.flip_top or ()), "flip_random_rate": list(record.flip_random_rate or ()),
+        })
+    randomisation = attention_lib.summarize_randomization_seeded(
         rows, groups=groups, B=settings.boot_B, seed=settings.boot_seed, flag_abs_rho=settings.flag_abs_rho,
         flag_stage=settings.flag_stage,
     )
-    return {"member_id": member.member_id, "recipes": [r["recipe_id"] for r in recipes], "n_recipes": len(recipes), **summary}
+    deletion = attention_lib.summarize_deletion(
+        records, settings.qs, groups=[patient_keys[sid] for sid in slide_ids], B=settings.boot_B, seed=settings.deletion_seed
+    )
+    return (
+        {"member_id": member.member_id, "recipes": [r["recipe_id"] for r in recipes], "n_recipes": len(recipes), **randomisation},
+        {"member_id": member.member_id, "n_slides": len(records), **deletion, "per_slide": per_slide},
+    )
+
+
+def _merge_pairs(parts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The pairs of several ``stability`` results of one slide as one ``stability``-shaped record (median over defined rho)."""
+    pairs = [pair for part in parts for pair in part["pairs"]]
+    defined = [p["rho"] for p in pairs if p["rho"] is not None]
+    return {"pairs": pairs, "median_rho": float(np.median(defined)) if defined else None}
+
+
+def _stability_block(
+    per_slide: Sequence[dict[str, Any]], keys: Sequence[str], settings: AttentionSettings, extra: Mapping[str, Any]
+) -> dict[str, Any]:
+    summary = attention_lib.summarize_stability_ci(
+        [{"patient_key": key, "stability": stability} for key, stability in zip(keys, per_slide, strict=True)],
+        groups=list(keys), B=settings.boot_B, seed=settings.boot_seed,
+    )
+    return {**extra, "pairs_per_slide": len(per_slide[0]["pairs"]) if per_slide else 0, **summary}
+
+
+def _attention_stability(
+    plan: dict[str, Any], document: dict[str, Any], settings: AttentionSettings, handle: h5py.File, slide_ids: Sequence[str],
+    patient_keys: Mapping[str, str],
+) -> dict[str, Any]:
+    """Fold and seed stability from the stored attention alone (D-25): Spearman rho and the top-fraction Jaccard per slide
+    over (a) the fold pairs within each repeat, (b) the frozen-vs-fold pairs and (c) the seed pairs, each with patient-cluster
+    CIs. Pairs are sorted by member id. Seed stability is null with the D-08 reason when the run has no seed member."""
+    frac = settings.topk_fraction
+    keys = [patient_keys[sid] for sid in slide_ids]
+    folds: dict[str, dict[int, list[tuple[int, str]]]] = {}
+    seeds_by_variant: dict[str, list[str]] = {}
+    for entry in document["members"]:
+        if entry["role"] == "fold":
+            match = _FOLD_MEMBER.fullmatch(entry["member_id"])
+            if match is None:
+                raise _mismatch("A fold member id of the access set is not fold:<variant>:r<repeat>f<fold>.")
+            folds.setdefault(match["variant"], {}).setdefault(int(match["repeat"]), []).append((int(match["fold"]), entry["member_id"]))
+        elif entry["role"] == "seed":
+            seeds_by_variant.setdefault(entry["variant_id"], []).append(entry["member_id"])
+
+    def attention_of(member_ids: Sequence[str], slide_id: str) -> dict[str, np.ndarray]:
+        return {mid: _h5_attention(handle, mid, slide_id) for mid in member_ids}
+
+    fold_block: dict[str, Any] | None = None
+    fold_reason: str | None = None
+    if not settings.fold:
+        fold_reason = "fold stability disabled by the plan"
+    else:
+        fold_block = {}
+        for variant in settings.variants:
+            repeats = {r: [mid for _k, mid in sorted(items)] for r, items in sorted(folds.get(variant, {}).items())}
+            if not repeats:
+                continue
+            frozen_id = f"frozen:{variant}"
+            fold_ids = sorted(mid for ids in repeats.values() for mid in ids)
+            within_rows, versus_rows = [], []
+            for slide_id in slide_ids:
+                att = attention_of([frozen_id, *fold_ids], slide_id)
+                within_rows.append(_merge_pairs([
+                    attention_lib.stability({mid: att[mid] for mid in ids}, jaccard_fraction=frac) for ids in repeats.values()
+                ]))
+                versus_rows.append(_merge_pairs([
+                    attention_lib.stability({frozen_id: att[frozen_id], mid: att[mid]}, jaccard_fraction=frac) for mid in fold_ids
+                ]))
+            fold_block[variant] = {
+                "frozen_member_id": frozen_id, "n_repeats": len(repeats), "n_fold_models": len(fold_ids),
+                "within_repeat": _stability_block(within_rows, keys, settings, {"n_models": len(fold_ids)}),
+                "frozen_vs_fold": _stability_block(versus_rows, keys, settings, {"n_models": len(fold_ids) + 1}),
+            }
+    seed_block: dict[str, Any] | None = None
+    seed_reason: str | None = None
+    cfg = seed_refit_plan(plan)
+    seed_ids = sorted(seeds_by_variant.get(cfg.variant, []))
+    if not settings.seed:
+        seed_reason = "seed stability disabled by the plan"
+    elif not seed_ids:
+        seed_reason = SEED_SKIP_MESSAGE
+    else:
+        members = sorted([f"frozen:{cfg.variant}", *seed_ids])
+        rows = [
+            attention_lib.stability(attention_of(members, slide_id), jaccard_fraction=frac) for slide_id in slide_ids
+        ]
+        seed_block = _stability_block(rows, keys, settings, {"variant": cfg.variant, "members": members})
+    return {
+        "topk_fraction": frac, "fold": fold_block, "fold_reason": fold_reason, "seed": seed_block, "seed_reason": seed_reason,
+    }
+
+
+def _attention_channel_gate(
+    settings: AttentionSettings, members: Sequence[Member], handle: h5py.File, slide_ids: Sequence[str],
+    patient_keys: Mapping[str, str],
+) -> dict[str, Any] | None:
+    """The channel-gate summary of every attention variant that stores a gate (V4 only; D-26): per slide the mean gate per
+    branch and its attention-weighted mean, averaged over the slides. A description of the learned gate, not an importance."""
+    if not settings.channel_gate:
+        return None
+    by_id = {m.member_id: m for m in members}
+    by_variant: dict[str, Any] = {}
+    for variant in settings.variants:
+        member_id = f"frozen:{variant}"
+        if "channel_gate_mean" not in _h5_group(handle, member_id, slide_ids[0]):
+            continue
+        per_slide: list[dict[str, Any]] = []
+        for slide_id in slide_ids:
+            group = _h5_group(handle, member_id, slide_id)
+            if "channel_gate_mean" not in group:
+                raise _mismatch(f"test/attention.h5 has no channel gate of {member_id} for a test slide.")
+            summary, reason = attention_lib.channel_gate_summary(
+                np.asarray(group["channel_gate_mean"][...], dtype=np.float64), _h5_attention(handle, member_id, slide_id)
+            )
+            per_slide.append({
+                "patient_key": patient_keys[slide_id], "reason": reason,
+                "mean_gate": summary["mean_gate"] if summary else None,
+                "attention_weighted_gate": summary["attention_weighted_gate"] if summary else None,
+            })
+        defined = [s for s in per_slide if s["mean_gate"] is not None]
+        roles = read_contract(by_id[member_id].checkpoint_dir).model_config.get("branch_roles")
+        n_branches = len(defined[0]["mean_gate"]) if defined else 0
+        by_variant[variant] = {
+            "member_id": member_id, "n_slides": len(per_slide), "n_slides_undefined": len(per_slide) - len(defined),
+            "n_branches": n_branches, "branches": list(roles) if isinstance(roles, list) and len(roles) == n_branches else None,
+            "mean_gate": [float(v) for v in np.mean([s["mean_gate"] for s in defined], axis=0)] if defined else None,
+            "attention_weighted_gate": (
+                [float(v) for v in np.mean([s["attention_weighted_gate"] for s in defined], axis=0)] if defined else None
+            ),
+            "per_slide": per_slide,
+        }
+    return {"label": attention_lib.CHANNEL_GATE_LABEL, "by_variant": by_variant}
 
 
 def compute_attention_checks(
     stage: _StageRun, document: dict[str, Any], members: Sequence[Member], settings: AttentionSettings, handle: h5py.File,
-    device: ResolvedDevice | str,
+    predicted: Mapping[tuple[str, str], int], device: ResolvedDevice | str,
 ) -> dict[str, Any]:
     """Every attention quantity of the run from the members' test bags and ``test/attention.h5`` (D-22..D-26).
 
     The recipes are read from the access set's ``derived`` list, never from the plan, so a stage or a seed cannot be added
-    after the freeze (D-23, T-16-70). Returns the sections of ``attention_checks.json`` that hold numbers.
+    after the freeze (D-23, T-16-70). Returns the sections of ``attention_checks.json`` that hold numbers: ``randomisation``,
+    ``deletion``, ``stability`` and ``channel_gate_summary``.
     """
     inputs = stage.inputs
     by_id = inputs.dataset.by_slide_id()
@@ -3286,14 +3488,23 @@ def compute_attention_checks(
     patient_keys = {sid: inputs.dataset.patient_key(by_id[sid]) for sid in slide_ids}
     by_variant = _frozen_by_variant(members, settings.variants)
     randomisation: dict[str, Any] = {}
+    deletion: dict[str, Any] = {}
     for variant, member in by_variant.items():
         recipes = [r for r in document["derived"] if r["parent_member_id"] == member.member_id]
         if not recipes:
             raise _mismatch(f"The frozen access set has no randomisation recipe for {member.member_id}.")
-        randomisation[variant] = _attention_randomisation(
-            member, recipes, settings, inputs, handle, slide_ids, patient_keys, device
+        randomisation[variant], deletion[variant] = _attention_variant(
+            member, recipes, settings, inputs, handle, slide_ids, patient_keys, predicted, device
         )
-    return {"randomisation": randomisation}
+    return {
+        "randomisation": {"levels": dict(settings.levels), "by_variant": randomisation},
+        "deletion": {
+            "q_percent": list(settings.qs), "n_random": settings.n_random, "seed": settings.deletion_seed,
+            "score": _DELETION_SCORE, "wording": ATTENTION_DELETION_WORDING, "by_variant": deletion,
+        },
+        "stability": _attention_stability(stage.plan, document, settings, handle, slide_ids, patient_keys),
+        "channel_gate_summary": _attention_channel_gate(settings, members, handle, slide_ids, patient_keys),
+    }
 
 
 def _attention_payload(
@@ -3425,6 +3636,9 @@ def _attention(args: argparse.Namespace, stage: _StageRun, session: dict[str, An
     members = _frozen_members(stage, document)
     by_variant = _frozen_by_variant(members, settings.variants)
     _check_bags(list(by_variant.values()), inputs)
+    predicted = _read_predicted_classes(
+        run_dir / TEST_DIR / PREDICTIONS_FILE, inputs.task.class_names, [m.member_id for m in by_variant.values()]
+    )
     device = args.device or plan["inference"]["device"]
 
     with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose=ATTENTION_PURPOSE) as resolved:
@@ -3451,7 +3665,7 @@ def _attention(args: argparse.Namespace, stage: _StageRun, session: dict[str, An
         record_rel = f"{target_rel}/{ATTENTION_ACCESS_FILE}"
         write_test_access_record(run_dir, grant, relpath=record_rel)
         with h5py.File(run_dir / TEST_DIR / ATTENTION_FILE, "r") as handle:
-            sections = compute_attention_checks(stage, document, members, settings, handle, resolved)
+            sections = compute_attention_checks(stage, document, members, settings, handle, predicted, resolved)
         device_used = _device_name(resolved)
 
     access = {
