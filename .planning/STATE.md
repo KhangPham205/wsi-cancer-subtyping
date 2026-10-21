@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-24-PLAN.md
-last_updated: "2026-10-21T05:20:29.848Z"
+stopped_at: Completed 16-25-PLAN.md
+last_updated: "2026-10-21T05:31:38.950Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: ff24d214cd5d105a438cf7bcc1a4230fea592a34
+state_head: 0fa4ff389b76c17561e1badae3262bc372dc8a10
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 227
+  completed_plans: 228
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 23 of 29
+Plan: 24 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -300,6 +300,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P22 | 90 min | 3 tasks | 2 files |
 | Phase 16 P23 | 55 min | 2 tasks | 2 files |
 | Phase 16 P24 | 62 min | 3 tasks | 3 files |
+| Phase 16 P25 | 11 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -672,6 +673,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-23: the deployed member needs --shortcut-review-note when cv_vs_test says so OR its own held-out ROC-AUC is above 0.95; the before copy of a card is the one before the FIRST update of the run — An edited or stale flag cannot hide the shortcut review (T-16-78); keeping the first before copy preserves the pre-held-out card across repeated updates of one run
 - [Phase 16]: 16-24: the rehearsal of the real development slides never calls check_parity (it writes parity.json and may run the in-process app path); it compares the deployed member with every stored development result of its exact weights at 1e-3 and prints NOT COMPARED when none exists — No write under real data or processed, and no metric value printed; the real parity gate still runs in the 16-26 preflight
 - [Phase 16]: 16-24: the end-to-end test relabels the seed-refit checkpoints trained between seed-refits and freeze (fixture label, tmp only) so the full chain including seed refits runs in real mode — A real-mode freeze refuses synthetic members; make_trained_provenance only covers registered members and folds
+- [Phase 16]: 16-25: held-out runbook documents the second-access limit as decided 2026-10-21 (gap plan later): preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock, --new-test-access is reachable only for a run dir frozen before access 1, no workaround; ADR-49 (single held-out unlock) and ADR-50 (model card 1.2, descriptive comparisons, T never fitted, patient keys) landed as the next free ADR numbers — The runbook and ADR-49 must match the shipped code (16-11 implements D-07's count-0 check unconditionally); a gap plan after Phase 16 verification adds a spent-lock --new-test-access --reason path to preflight, seed-refits and freeze; the lock is never edited or deleted.
 
 ### Pending Todos
 
@@ -726,7 +728,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - Every registered card has `training_data.n_slides` null.
 - [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
-- OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. DECIDED 2026-10-21 (user): gap plan later. The code stays as it is through the real unlock; 16-25 documents today's limit and the intended flow; after verification, `/gsd-plan-phase 16 --gaps` adds a spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count >= 1, reason recorded, run labelled with the count).
+- OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. DECIDED 2026-10-21 (user): gap plan later. The code stays as it is through the real unlock; 16-25 documented today's limit and the intended flow (experiments/README.md, docs/DEV_GUIDE.md, ADR-49; done); after verification, `/gsd-plan-phase 16 --gaps` adds a spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count >= 1, reason recorded, run labelled with the count).
 
 ## Deferred Items
 
@@ -738,9 +740,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-24-PLAN.md
+**Stopped at:** Completed 16-25-PLAN.md
 
-Last session: 2026-10-21T05:20:29.604Z
+Last session: 2026-10-21T05:31:38.706Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
