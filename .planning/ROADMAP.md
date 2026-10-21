@@ -845,11 +845,11 @@ Plans:
 
   3. The attention randomisation, deletion and stability results are reported. The model card and
      the UI show the test metrics.
-**Plans**: 25/29 plans executed
+**Plans**: 26/29 plans executed
 
 Plans:
 
-- [ ] 16-01-PLAN.md
+- [x] 16-01-PLAN.md
 - [ ] 16-02-PLAN.md
 - [x] 16-03-PLAN.md
 - [x] 16-04-PLAN.md
@@ -1066,6 +1066,6 @@ Plans:
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
-| 16. Vision held-out evaluation | v1.0 | 25/29 | In Progress|  |
+| 16. Vision held-out evaluation | v1.0 | 26/29 | In Progress|  |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |
 | 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |
