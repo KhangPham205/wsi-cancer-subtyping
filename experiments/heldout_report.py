@@ -238,6 +238,12 @@ def _rerun_numbers(test_dir: Path) -> tuple[int, ...]:
     return tuple(sorted(found))
 
 
+def _completed_result_reruns(test_dir: Path, reruns: Sequence[int]) -> tuple[int, ...]:
+    """The reruns whose result files were published completely: ``metrics.json`` is moved last (``publish_outputs``), so a
+    rerun directory without it is an unfinished publish and none of its files may be read (WR-02)."""
+    return tuple(n for n in reruns if (test_dir / f"rerun_{n}" / "metrics.json").is_file())
+
+
 def _phase9_stats(manifest: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
     """The Phase 9 ``stats/comparisons.json`` and ``stats/table5.json`` of the ablation run the plan names (read only)."""
     run_id = (manifest.get("inputs") or {}).get("ablation_run_id")
@@ -276,6 +282,7 @@ def load_run_outputs(run_dir: Path) -> RunOutputs:
         raise ReportError("no_recorded_access", "This run holds no recorded access of the held-out test; nothing to report.")
     assert isinstance(manifest, dict)
     reruns = _rerun_numbers(test_dir)
+    completed = _completed_result_reruns(test_dir, reruns)
     latest: dict[str, dict[str, Any]] = {}
     access1: dict[str, dict[str, Any]] = {}
     latest_n: dict[str, int] = {}
@@ -288,7 +295,8 @@ def load_run_outputs(run_dir: Path) -> RunOutputs:
             raise _config_error(f"test/{name} is missing from the run.")
         first = _read_json(first_path, f"test/{name}")
         newest, newest_n = first, 0
-        for n in reruns:
+        # the result files come from ONE completed evaluation; the attention file is a single atomic file of its own
+        for n in reruns if name == ATTENTION_FILE else completed:
             candidate = test_dir / f"rerun_{n}" / name
             if candidate.is_file():
                 newest, newest_n = _read_json(candidate, f"test/rerun_{n}/{name}"), n

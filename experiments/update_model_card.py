@@ -172,6 +172,12 @@ def _rerun_numbers(test_dir: Path) -> list[int]:
     return sorted(found)
 
 
+def _completed_result_reruns(test_dir: Path, reruns: list[int]) -> list[int]:
+    """The reruns whose result files were published completely: ``metrics.json`` is moved last (``publish_outputs``), so a
+    rerun directory without it is an unfinished publish and none of its files may be read (WR-02)."""
+    return [n for n in reruns if (test_dir / f"rerun_{n}" / "metrics.json").is_file()]
+
+
 @dataclass
 class RunFiles:
     """The run, read once: the manifest, the access set, the access record and the LATEST rerun of each result file.
@@ -235,6 +241,7 @@ def load_run_files(run_dir: Path, manifest: dict[str, Any]) -> RunFiles:
         raise _mismatch("test/test_access.json belongs to another frozen set than the run manifest.")
 
     reruns = _rerun_numbers(test_dir)
+    completed = _completed_result_reruns(test_dir, reruns)
     latest: dict[str, dict[str, Any]] = {}
     latest_n: dict[str, int] = {}
     for name in ("metrics.json", "calibration.json", "cv_vs_test.json", "attention_checks.json"):
@@ -244,7 +251,8 @@ def load_run_files(run_dir: Path, manifest: dict[str, Any]) -> RunFiles:
                 continue  # the attention stage has not run: the card says so
             raise _config_error(f"test/{name} is missing from the run.")
         payload, number = _read_json(path, f"test/{name}"), 0
-        for n in reruns:
+        # the result files come from ONE completed evaluation; the attention file is a single atomic file of its own
+        for n in reruns if name == "attention_checks.json" else completed:
             candidate = test_dir / f"rerun_{n}" / name
             if candidate.is_file():
                 payload, number = _read_json(candidate, f"test/rerun_{n}/{name}"), n

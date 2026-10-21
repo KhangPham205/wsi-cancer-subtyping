@@ -320,6 +320,30 @@ def test_report_renders_latest_rerun_next_to_access1(trn_env):
     assert "attention checks recomputed (rerun 2)" in section(text, 7)
 
 
+def test_report_and_card_readers_ignore_an_unfinished_rerun_publish(trn_env):
+    """WR-02: ``metrics.json`` is moved last, so a rerun directory without it is an unfinished publish; the report and the
+    card never combine its files with the metrics of another evaluation (one rerun number for all result files), while the
+    attention file of an attention rerun (a single atomic file) is still taken from its own rerun."""
+    env = trn_env
+    partial = copy_run(env, "trn-partial")
+    unfinished = partial / "test" / "rerun_3"
+    unfinished.mkdir()
+    for name in ("calibration.json", "strata.json", "cv_vs_test.json"):
+        document = json.loads((partial / "test" / "rerun_1" / name).read_text(encoding="utf-8"))
+        document["test_access_count"] = 99  # the marker of the unfinished evaluation
+        (unfinished / name).write_text(json.dumps(document), encoding="utf-8")
+
+    outputs = heldout_report.load_run_outputs(partial)
+    for name in ("metrics.json", "calibration.json", "strata.json", "cv_vs_test.json"):
+        assert outputs.latest_n[name] == 1 and outputs.latest[name]["test_access_count"] == 1, name
+    assert outputs.latest_n[heldout_report.ATTENTION_FILE] == 2  # the attention rerun is complete on its own
+
+    manifest = update_model_card._load_manifest(partial)
+    files = update_model_card.load_run_files(partial, manifest)
+    assert files.latest_n == {"metrics.json": 1, "calibration.json": 1, "cv_vs_test.json": 1, "attention_checks.json": 2}
+    assert all(payload["test_access_count"] == 1 for payload in files.latest.values())
+
+
 def test_report_banned_phrases_absent_negations_allowed(syn_env, trn_env, monkeypatch):
     """No D-30 phrase is in a rendered body; a negated 'not clinically validated' passes the gate; a section that adds
     'outperforms' makes the CLI exit 3 sanitisation_failed naming the phrase and writes no REPORT.md (D-30, D-01)."""
