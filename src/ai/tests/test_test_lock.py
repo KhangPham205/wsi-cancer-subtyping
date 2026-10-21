@@ -336,3 +336,46 @@ def test_write_test_access_record_carries_lock_key(locks_root, tmp_path):
     rec = json.loads(out.read_text())
     assert rec["task_id"] == lock.task_id == TASK
     assert rec["test_set_sha256"] == lock.test_set_sha256
+
+
+def test_write_test_access_record_keeps_the_first_record_of_a_restart(locks_root, tmp_path):
+    """WR-05: a restart (same access, ``is_new`` false) never replaces the evidence of the first access; it appends to
+    ``evaluations``. A record of another access index at the same path is still replaced."""
+    lock = new_lock()
+    first = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", first)
+    original = json.loads(out.read_text())
+    assert "evaluations" not in original and original["is_new"] is True
+
+    again = acquire(lock, subject("a"), run_id="r2")
+    assert again.is_new is False
+    write_test_access_record(tmp_path / "run", again)
+    kept = json.loads(out.read_text())
+    assert {k: v for k, v in kept.items() if k != "evaluations"} == original  # the first record is untouched
+    assert kept["evaluations"] == [{
+        "acquired_at": again.acquired_at, "is_new": False, "lock_file_sha256_after": again.lock_file_sha256_after,
+    }]
+    write_test_access_record(tmp_path / "run", again)
+    assert len(json.loads(out.read_text())["evaluations"]) == 2
+
+    second = acquire(lock, subject("b"), run_id="r3", new_access=True, reason="a different frozen model set")
+    write_test_access_record(tmp_path / "run", second)
+    assert json.loads(out.read_text())["access_index"] == 2  # another access does not inherit the first one's record
+
+
+def test_write_test_access_record_is_atomic(locks_root, tmp_path, monkeypatch):
+    """WR-05: the record goes through a temporary file and ``os.replace``; a failed replace leaves the old file whole."""
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", grant)
+    before = out.read_bytes()
+    again = acquire(lock, subject("a"), run_id="r2")
+
+    def broken(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tl.os, "replace", broken)
+    with pytest.raises(OSError, match="disk full"):
+        write_test_access_record(tmp_path / "run", again)
+    assert out.read_bytes() == before
+    assert [p.name for p in out.parent.iterdir()] == ["test_access.json"]  # no temporary file is left behind

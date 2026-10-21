@@ -266,6 +266,11 @@ def write_test_access_record(
     ``test/rerun_<n>/test_access.json`` and ``test/attention_access.json``. It must be a relative
     POSIX path under ``test/`` without ``..`` segments, ending in ``.json``; anything else raises
     ``ValueError`` before a directory is created. This stays the only access-record writer.
+
+    The record of an access is evidence and is never replaced: when *relpath* already holds the record of the same
+    ``access_index`` and ``subject_sha256`` (a restart after an incomplete publish), the original record is kept and the new
+    grant is appended to its ``evaluations`` list (``acquired_at``, ``is_new``, ``lock_file_sha256_after``). The file is
+    written through a temporary file and ``os.replace``, so a crash leaves the old record or the new one, never a truncated file.
     """
     rel = _validated_access_relpath(relpath)
     record = {"schema": TEST_ACCESS_SCHEMA, **asdict(grant)}
@@ -276,7 +281,28 @@ def write_test_access_record(
     if not out.is_relative_to(test_dir) or out == test_dir:
         raise ValueError("relpath must stay inside <run_dir>/test")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    try:
+        existing = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        existing = None
+    if (
+        isinstance(existing, dict)
+        and existing.get("schema") == TEST_ACCESS_SCHEMA
+        and existing.get("access_index") == record["access_index"]
+        and existing.get("subject_sha256") == record["subject_sha256"]
+    ):
+        evaluations = list(existing.get("evaluations") or [])
+        evaluations.append({
+            "acquired_at": record["acquired_at"], "is_new": record["is_new"],
+            "lock_file_sha256_after": record["lock_file_sha256_after"],
+        })
+        record = {**existing, "evaluations": evaluations}
+    tmp = out.with_name(out.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
     return out
 
 
