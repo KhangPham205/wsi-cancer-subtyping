@@ -135,10 +135,10 @@ descriptive; too small for inference.
 | site_id | thoraxklinik_at_university_hospital_heidelberg | 6 | LUAD 3, LUSC 3 | 0.500 [0.188, 0.812] | 0.374 | 0.556 |
 | scanner_id | SS1281 | 6 | LUAD 3, LUSC 3 | 0.667 [0.300, 0.903] | 0.293 | 0.889 |
 | scanner_id | SS1302 | 7 | LUAD 4, LUSC 3 | 0.857 [0.487, 0.974] | 0.043 | 1.000 |
-| scanner_id | SS1436CNTLR | 1 | LUAD 0, LUSC 1 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
-| scanner_id | SS1552CNTLR | 2 | LUAD 0, LUSC 2 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
-| scanner_id | SS1763CNTLR | 4 | LUAD 2, LUSC 2 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
-| scanner_id | SS1764CNTLR | 4 | LUAD 3, LUSC 1 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1436CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1552CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1763CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1764CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
 | scanner_id | W1073404 | 6 | LUAD 3, LUSC 3 | 0.500 [0.188, 0.812] | 0.374 | 0.556 |
 | mag_class | 20x | 6 | LUAD 3, LUSC 3 | 0.667 [0.300, 0.903] | 0.293 | 0.889 |
 | mag_class | 40x | 24 | LUAD 12, LUSC 12 | 0.792 [0.595, 0.908] | 0.157 | 0.847 |
@@ -158,17 +158,17 @@ descriptive; too small for inference.
 | site_id | thoraxklinik_at_university_hospital_heidelberg | 6 | LUAD 3, LUSC 3 | 0.500 [0.188, 0.812] | 0.296 | 0.667 |
 | scanner_id | SS1281 | 6 | LUAD 3, LUSC 3 | 0.500 [0.188, 0.812] | 0.311 | 0.444 |
 | scanner_id | SS1302 | 7 | LUAD 4, LUSC 3 | 0.714 [0.359, 0.918] | 0.167 | 0.833 |
-| scanner_id | SS1436CNTLR | 1 | LUAD 0, LUSC 1 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
-| scanner_id | SS1552CNTLR | 2 | LUAD 0, LUSC 2 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
-| scanner_id | SS1763CNTLR | 4 | LUAD 2, LUSC 2 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
-| scanner_id | SS1764CNTLR | 4 | LUAD 3, LUSC 1 | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1436CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1552CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1763CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
+| scanner_id | SS1764CNTLR | < 5 | suppressed | suppressed (n < 5) | suppressed (n < 5) | suppressed (n < 5) |
 | scanner_id | W1073404 | 6 | LUAD 3, LUSC 3 | 0.500 [0.188, 0.812] | 0.296 | 0.667 |
 | mag_class | 20x | 6 | LUAD 3, LUSC 3 | 0.500 [0.188, 0.812] | 0.311 | 0.444 |
 | mag_class | 40x | 24 | LUAD 12, LUSC 12 | 0.625 [0.427, 0.788] | 0.206 | 0.771 |
 | compression | J2K | 7 | LUAD 4, LUSC 3 | 0.714 [0.359, 0.918] | 0.167 | 0.833 |
 | compression | JPEG | 23 | LUAD 11, LUSC 12 | 0.565 [0.368, 0.744] | 0.246 | 0.659 |
 
-Levels with fewer than 5 slides show their size only: a smaller level would be a per-slide row.
+Levels with fewer than 5 slides show neither their size nor their class counts: a smaller level would be a per-slide row.
 
 ## 7. Attention checks and caveats
 
