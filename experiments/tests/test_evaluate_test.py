@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import evaluate_test
 import heldout_world as hw
@@ -2496,3 +2497,118 @@ def test_attention_outputs_exist_without_rerun_exit_2_and_rerun_versioned(heldou
     assert code == 0, err
     assert (tests / "rerun_2" / "attention_checks.json").is_file() and flat_shas(tests) == first and lock_count(world) == 1
     assert [r["n"] for r in run_manifest_of(world, "again")["reruns"]] == [1, 2]
+
+
+# ------------------------------------------------------------------------------------------------ 16-24: the whole chain end to end
+E2E_RUN = "20261021-1300_heldout_24e2e000"  # the real run-dir shape (the card block's test_run_id needs it)
+
+
+def cli_json(main, argv, capsys, *, count: int = 1) -> tuple[int, dict | None, str]:
+    """``main(argv)`` in-process; ``(exit code, the JSON summary printed before the access line, stderr)``.
+
+    A successful call must end with the access line of ``count`` (the lock's count the caller expects after the stage)."""
+    code = main([str(a) for a in argv])
+    captured = capsys.readouterr()
+    lines = captured.out.strip().splitlines()
+    summary = json.loads("\n".join(lines[:-1])) if len(lines) > 1 else None
+    if code == 0:
+        assert lines[-1] == access_count_line(count), captured.out
+    return code, summary, captured.err
+
+
+def test_full_pipeline_synthetic_end_to_end(heldout_world, capsys):
+    """Tracer of 16-24: every real CLI of Phase 16 in order on a trained-provenance copy of the synthetic world (the labels
+    are a FIXTURE relabel in a tmp directory, RESEARCH Q5; no number here is performance): preflight, seed refits, freeze,
+    ``run --confirm-unlock``, attention, ``heldout_report --publish`` into the tmp repository, ``update_model_card`` for V4
+    and V0, then the backend projection. The lock holds 0 accesses until the run and exactly 1 after every later stage;
+    nothing outside the tmp world changes (``real_dirs_unchanged``, RESEARCH dry-run strategy step 1)."""
+    import heldout_report
+    import update_model_card
+    from app.services.analysis_service import _card_public_fields
+    from test_heldout_report import install_paper_values
+    from test_update_model_card import install_v0_card
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED
+    from wsi_ai.models.model_card import load_model_card
+
+    world = heldout_world
+    hw.make_trained_provenance(world)
+    plan = prepare(world)  # the seed refits are planned (the default): the chain runs the stage too
+    install_paper_values(world)
+    run_dir = world.root / E2E_RUN
+    docs_report = world.root / heldout_report.PUBLISHED_REPORT_REL
+
+    def stage(name: str, *extra, count: int = 1) -> dict:
+        argv = stage_args(plan, name, E2E_RUN, *extra, fixture=False)
+        code, summary, err = cli_json(evaluate_test.main, argv, capsys, count=count)
+        assert code == 0, f"{name}: {err[-1500:]}"
+        return summary
+
+    # ---- before the unlock: the lock does not exist and no stage creates it
+    stage("preflight", count=0)
+    assert (run_dir / "preflight.json").is_file() and lock_count(world) == 0 and lock_files(world) == []
+    stage("seed-refits", count=0)
+    assert sorted(p.name for p in (run_dir / "aux" / "seed_refits").iterdir()) == ["V4_seed3337", "V4_seed3338"]
+    assert lock_count(world) == 0 and lock_files(world) == []
+    # The seed refits of a fixture world are trained on synthetic labels, so their checkpoints say "synthetic" and a real-mode
+    # freeze refuses them; relabel them like make_trained_provenance relabels the registered members (FIXTURE LABEL ONLY).
+    for contract_path in sorted((run_dir / "aux" / "seed_refits").glob("*/checkpoint/*/checkpoint.json")):
+        contract = hw.read_json(contract_path)
+        contract["provenance"] = PROVENANCE_TRAINED
+        contract_path.write_text(json.dumps(contract, indent=2), encoding="utf-8")
+    stage("freeze", count=0)
+    access_set = access_set_of(world, E2E_RUN)
+    assert sorted(p.name for p in run_test_dir(world, E2E_RUN).iterdir()) == ["test_access_set.json"]
+    assert sum(m["role"] == "seed" for m in access_set["members"]) == 2
+    assert lock_count(world) == 0 and lock_files(world) == []
+
+    # ---- the one unlock
+    refusal = stage_refused(stage_args(plan, "run", E2E_RUN, fixture=False), capsys, 4, "first_access_requires_confirmation")
+    assert lock_count(world) == 0 and lock_files(world) == [] and refusal["exit_code"] == 4
+    summary = stage("run", "--confirm-unlock")
+    assert summary["is_new"] is True and summary["test_access_count"] == 1 and summary["rerun_count"] == 0
+    assert lock_count(world) == 1
+    tests = run_test_dir(world, E2E_RUN)
+    assert sorted(p.name for p in tests.iterdir()) == sorted(D28_FILES)
+    record = hw.read_json(tests / "test_access.json")
+    assert record["test_access_count"] == 1 and record["is_new"] is True
+    assert run_manifest_of(world, E2E_RUN)["honesty_level"] == "TRAINED-ON-REAL"  # the fixture relabel, never evidence
+
+    # ---- attention: the same grant, no new access
+    summary = stage("attention")
+    assert summary["is_new"] is False and summary["test_access_count"] == 1 and lock_count(world) == 1
+    assert (tests / "attention_checks.json").is_file() and (tests / "attention_access.json").is_file()
+
+    # ---- the report and its one publish (into the tmp repository only)
+    assert not docs_report.exists()
+    code, report, err = cli_json(heldout_report.main, ["--run-dir", E2E_RUN, "--publish"], capsys)
+    assert code == 0, err
+    assert report["test_access_count"] == 1 and report["rerun_count"] == 0 and report["sections"] == 14
+    assert (run_dir / "REPORT.md").is_file() and docs_report.is_file() and lock_count(world) == 1
+    published = docs_report.read_text(encoding="utf-8")
+    assert "held-out estimate" in published and "test accessed 1 time(s); recomputed 0 time(s)" in published
+    assert not any(slide in published for slide in (*world.test_ids, *world.dev_ids)), "no slide id in the published copy"
+    assert str(world.root) not in published
+
+    # ---- the cards: V4 (1.1) and the V0-shaped 1.0 card both become 1.2 and read as evaluated
+    env = SimpleNamespace(world=world, models=world.models_dir)
+    v0, v4 = install_v0_card(env), model_id_of(world, "V4")
+    assert lock_count(world) == 1
+    for model, variant in ((v4, "V4"), (v0, "V0")):
+        code, update, err = cli_json(update_model_card.main, ["--run-dir", E2E_RUN, "--model-id", model], capsys)
+        assert code == 0, f"{variant}: {err[-1500:]}"
+        assert update["member_id"] == f"frozen:{variant}" and update["schema"] == "model-card/1.2" and lock_count(world) == 1
+        assert (run_dir / update_model_card.CARDS_DIR / f"{model}.after.json").is_file()
+        card = load_model_card(world.models_dir / model)
+        assert card["schema"] == "model-card/1.2" and card["held_out_test"]["member_id"] == f"frozen:{variant}"
+        fields = _card_public_fields(card)
+        assert fields["held_out_test_status"] == "evaluated" and fields["held_out_test_access_count"] == 1
+        assert fields["held_out_rerun_count"] == 0
+        roc = fields["held_out_roc_auc"]
+        assert roc["value"] is not None and roc["label"] == card["held_out_test"]["label"]
+        assert isinstance(roc["ci95"], list) and len(roc["ci95"]) == 2 and all(isinstance(v, float) for v in roc["ci95"])
+        assert roc["ci95"][0] <= roc["ci95"][1] and roc["n_patients"] == len(world.test_ids)
+
+    # ---- one access in total: the lock and the manifest agree, no refusal was recorded
+    document = lock_document(world)
+    assert document["access_count"] == 1 and len(document["accesses"]) == 1 and document["refusals"] == []
+    assert run_manifest_of(world, E2E_RUN)["test_access_count"] == 1 and run_manifest_of(world, E2E_RUN)["reruns"] == []
