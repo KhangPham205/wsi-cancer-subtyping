@@ -2272,6 +2272,209 @@ def test_second_access_prepared_after_the_first_with_reason(heldout_world, capsy
     assert flat_shas(run_test_dir(world, "acc1")) == first  # access 1 is untouched
 
 
+def prep_refused(plan, capsys, code: int, reason: str, name: str | None, *extra, lock_file: Path, count_line: bool = True) -> dict:
+    """A preparation preflight that must be refused: the lock bytes and refusals are unchanged and, when the count is known,
+    stdout ends with the count line."""
+    before = lock_file.read_bytes()
+    refusals = json.loads(before)["refusals"]
+    got, out, err = preflight(plan, capsys, *extra, run_name=name, fixture=False)
+    assert got == code, (got, out, err)
+    payload = stderr_json(err)
+    assert payload["error"] == payload["reason"] == reason and payload["exit_code"] == code, payload
+    if count_line:
+        assert out.strip().splitlines()[-1] == access_count_line(1)
+    assert lock_file.read_bytes() == before and json.loads(lock_file.read_bytes())["refusals"] == refusals
+    return payload
+
+
+def test_prepare_new_access_refusals_leave_the_lock_untouched(heldout_world, capsys):
+    """After access 1, a preparation preflight in a new run directory: without the flag exit 4 test_lock_count_nonzero; 9
+    non-space reason characters exit 4 reason_too_short, 10 pass; the flag without --reason and a lone --reason exit 2
+    config_invalid; a reason the privacy scanner flags exits 3 sanitisation_failed. The lock never changes (EVV-01)."""
+    from wsi_ai import privacy
+
+    world = heldout_world
+    first_access_made(world, capsys)
+    plan_b = fold_variants_plan(world, "plan_b.yaml", ["V0", "V4"])
+    lock_file = lock_path_of(world)
+    before = lock_file.read_bytes()
+
+    prep_refused(plan_b, capsys, 4, "test_lock_count_nonzero", "p-none", lock_file=lock_file)
+    nine, ten = "nine ch ars", "ten chars!!"
+    assert len("".join(nine.split())) == 9 and len("".join(ten.split())) == 10
+    prep_refused(plan_b, capsys, 4, "reason_too_short", "p-nine", *new_access_flags(nine), lock_file=lock_file)
+    prep_refused(plan_b, capsys, 4, "reason_too_short", "p-blank", "--new-test-access", "--reason", "   ", lock_file=lock_file)
+    payload = prep_refused(plan_b, capsys, 2, "config_invalid", "p-noreason", "--new-test-access", lock_file=lock_file, count_line=False)
+    assert "--reason" in payload["message"]
+    payload = prep_refused(plan_b, capsys, 2, "config_invalid", "p-lone", "--reason", NEW_ACCESS_REASON, lock_file=lock_file, count_line=False)
+    assert "--new-test-access" in payload["message"]
+    leaking = "retrained TCGA-05-4244-01Z-00-DX1 after the look"
+    assert privacy.scan_public_payload({"reason": leaking})  # the scanner flags it
+    payload = prep_refused(plan_b, capsys, 3, "sanitisation_failed", "p-leak", *new_access_flags(leaking), lock_file=lock_file)
+    assert "05-4244" not in payload["message"] and "TCGA_BARCODE" in payload["message"]  # the kind, never the text
+    assert not [p for p in world.root.iterdir() if p.name.startswith("p-") and p.name != "p-none"]  # no run dir for these
+    assert lock_file.read_bytes() == before
+
+    code, out, err = preflight(plan_b, capsys, *new_access_flags(ten), run_name="p-ten", fixture=False)
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1) and lock_file.read_bytes() == before
+    assert preflight_json(world, "p-ten")["new_test_access"]["reason"] == ten
+    assert lock_document(world)["refusals"] == [] and lock_count(world) == 1
+
+
+def test_prepare_new_access_needs_a_recorded_first_access(heldout_world, capsys):
+    """The flag at lock count 0 is refused (exit 2 config_invalid): the first access is made with --confirm-unlock, so
+    --new-test-access has no earlier access to be new against; the lock file is not created."""
+    world = heldout_world
+    plan = prepare(world)
+    code, out, err = preflight(plan, capsys, *new_access_flags(), run_name="first")
+    assert code == 2, err
+    payload = stderr_json(err)
+    assert payload["reason"] == "config_invalid" and "--confirm-unlock" in payload["message"]
+    assert out.strip().splitlines()[-1] == access_count_line(0)
+    assert lock_files(world) == []
+    failed = preflight_json(world, "first")
+    assert failed["status"] == "fail" and failed["failure"]["reason"] == "config_invalid" and "new_test_access" not in failed
+    # the same preflight without the flag is the unchanged first-access path
+    passed_preflight(plan, capsys, "second")
+    assert "new_test_access" not in preflight_json(world, "second") and lock_files(world) == []
+
+
+def test_new_access_flag_never_reopens_a_spent_run_dir(heldout_world, capsys):
+    """--new-test-access --reason on the run directory that made access 1 is refused by _refuse_spent_run_dir (exit 2):
+    its passing preflight.json stays byte-identical and no failure record is written beside it."""
+    world = heldout_world
+    plan_a = first_access_made(world, capsys)
+    lock_file = lock_path_of(world)
+    before_lock = lock_file.read_bytes()
+    path = world.root / "acc1" / "preflight.json"
+    before = path.read_bytes()
+    code, _out, err = preflight(plan_a, capsys, *new_access_flags(), run_name="acc1", fixture=False)
+    assert code == 2, err
+    payload = stderr_json(err)
+    assert payload["reason"] == "config_invalid" and "frozen access set" in payload["message"]
+    assert path.read_bytes() == before and not list((world.root / "acc1").glob("preflight.failed.*.json"))
+    assert lock_file.read_bytes() == before_lock
+
+
+def test_subject_already_accessed_is_refused_at_freeze_and_run(heldout_world, capsys):
+    """A frozen set that is already a recorded access never becomes a second access and is never evaluated from another run
+    directory (exit 4 subject_already_accessed, nothing written, the lock unchanged): at --stage run for a directory frozen
+    before the unlock, and at --stage freeze for a prepared directory. A rerun in the access's own run stays the code-only path."""
+    world = heldout_world
+    hw.make_trained_provenance(world)
+    plan_a = fold_variants_plan(world, "plan_acc1.yaml", ["V0"])
+    for name in ("acc1", "dup"):  # two run directories frozen from one plan before the unlock: one subject
+        code, _out, err = preflight(plan_a, capsys, run_name=name, fixture=False)
+        assert code == 0, err
+        code, _out, err = run_main(stage_args(plan_a, "freeze", name, fixture=False), capsys)
+        assert code == 0, err
+    assert evaluate_test.subject_sha256(evaluate_test.access_subject(access_set_of(world, "acc1"))) == evaluate_test.subject_sha256(
+        evaluate_test.access_subject(access_set_of(world, "dup"))
+    )
+    code, _out, err = unlock(plan_a, "acc1", capsys, "--confirm-unlock", fixture=False)
+    assert code == 0, err
+    lock_file = lock_path_of(world)
+    before = lock_file.read_bytes()
+
+    for flags in ((), tuple(new_access_flags())):  # the flag never turns the same subject into a second access
+        payload = stage_refused(stage_args(plan_a, "run", "dup", *flags, fixture=False), capsys, 4, "subject_already_accessed")
+        assert "acc1" in payload["message"] and "--rerun" in payload["message"]
+        assert no_test_outputs(world, "dup") and lock_file.read_bytes() == before
+    assert lock_document(world)["refusals"] == [] and lock_count(world) == 1
+
+    prepared_c = preflight(plan_a, capsys, *new_access_flags(), run_name="cc", fixture=False)  # prepared from the same plan
+    assert prepared_c[0] == 0, prepared_c[2]
+    payload = stage_refused(
+        stage_args(plan_a, "freeze", "cc", *new_access_flags(), fixture=False), capsys, 4, "subject_already_accessed"
+    )
+    assert payload["access_count"] == 1
+    assert not (world.root / "cc" / "test" / "test_access_set.json").exists() and lock_file.read_bytes() == before
+
+
+def test_prepared_reason_must_match_across_stages(heldout_world, capsys):
+    """Run B prepared with reason R: freeze with another reason exits 2, freeze without the flag exits 4
+    test_lock_count_nonzero, run without the flag and run with another reason exit 2; the lock is byte-identical."""
+    world = heldout_world
+    plans: dict[str, Path] = {}
+
+    def legacy_preflight() -> None:  # a run directory preflighted at count 0, without the flag
+        plans["b"] = fold_variants_plan(world, "plan_b.yaml", ["V0", "V4"])
+        assert preflight(plans["b"], capsys, run_name="plain", fixture=False)[0] == 0
+
+    first_access_made(world, capsys, before_unlock=legacy_preflight)
+    plan_b = plans["b"]
+    code, _out, err = preflight(plan_b, capsys, *new_access_flags(), run_name="bb", fixture=False)
+    assert code == 0, err
+    lock_file = lock_path_of(world)
+    before = lock_file.read_bytes()
+    other = "another valid reason"
+
+    payload = stage_refused(stage_args(plan_b, "freeze", "bb", *new_access_flags(other), fixture=False), capsys, 2, "config_invalid")
+    assert "reason differs" in payload["message"]
+    stage_refused(stage_args(plan_b, "freeze", "bb", fixture=False), capsys, 4, "test_lock_count_nonzero")
+    assert not (world.root / "bb" / "test" / "test_access_set.json").exists() and lock_file.read_bytes() == before
+    code, _out, err = run_main(stage_args(plan_b, "freeze", "bb", *new_access_flags(), fixture=False), capsys)
+    assert code == 0, err
+
+    payload = stage_refused(stage_args(plan_b, "run", "bb", fixture=False), capsys, 2, "config_invalid")
+    assert "prepared for a new test access" in payload["message"]
+    payload = stage_refused(stage_args(plan_b, "run", "bb", *new_access_flags(other), fixture=False), capsys, 2, "config_invalid")
+    assert "reason differs" in payload["message"]
+    assert no_test_outputs(world, "bb") and lock_file.read_bytes() == before
+    assert lock_document(world)["refusals"] == [] and lock_count(world) == 1
+
+    # a run directory preflighted without the flag is refused at freeze with it (it was not prepared for a new access)
+    payload = stage_refused(stage_args(plan_b, "freeze", "plain", *new_access_flags(), fixture=False), capsys, 2, "config_invalid")
+    assert "was not prepared for a new test access" in payload["message"]
+    stage_refused(stage_args(plan_b, "freeze", "plain", fixture=False), capsys, 4, "test_lock_count_nonzero")
+    assert not (world.root / "plain" / "test" / "test_access_set.json").exists() and lock_file.read_bytes() == before
+
+
+def test_prepared_count_drift_is_refused_before_the_lock(heldout_world, capsys, monkeypatch):
+    """Two run directories prepared at count 1 would both record prepared_access_index 2. After B becomes access 2 (its
+    run crashed after the acquire, then restarted: the CR-02 restart is no drift), C's --stage run exits 2 config_invalid
+    naming both counts, before the lock: no outputs in C and the lock bytes unchanged."""
+    world = heldout_world
+    first_access_made(world, capsys)
+    plan_b = fold_variants_plan(world, "plan_b.yaml", ["V0", "V4"])
+    plan_c = fold_variants_plan(world, "plan_c.yaml", ["V4"])
+    prepared_run(plan_b, capsys, "bb")
+    prepared_run(plan_c, capsys, "cc")
+    flags = new_access_flags()
+    real = evaluate_test.write_test_access_record
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("injected crash after the acquire")
+
+    monkeypatch.setattr(evaluate_test, "write_test_access_record", crash)
+    code, _out, err = unlock(plan_b, "bb", capsys, *flags, fixture=False)
+    assert code == 3 and stderr_json(err)["reason"] == "post_unlock_failed", err
+    assert lock_count(world) == 2  # B holds access 2, its publish is incomplete
+
+    monkeypatch.setattr(evaluate_test, "write_test_access_record", real)
+    code, out, err = unlock(plan_b, "bb", capsys, *flags, fixture=False)  # the restart of B's own incomplete publish
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    summary = json.loads("\n".join(lines[:-1]))
+    assert lines[-1] == access_count_line(2) and summary["is_new"] is False and summary["test_access_count"] == 2
+    assert summary["access_index"] == 2 and lock_count(world) == 2
+    document = lock_document(world)
+    assert len(document["accesses"]) == 2 and len(document["accesses"][1]["evaluations"]) == 2
+    manifest = run_manifest_of(world, "bb")
+    assert [d["kind"] for d in manifest["deviations"]].count("unlock_restarted") == 1
+    assert manifest["new_test_access"]["prepared_access_index"] == 2
+
+    lock_file = lock_path_of(world)
+    before = lock_file.read_bytes()
+    payload = stage_refused(stage_args(plan_c, "run", "cc", *flags, fixture=False), capsys, 2, "config_invalid")
+    assert "1 time(s)" in payload["message"] and "2 time(s)" in payload["message"] and "new run directory" in payload["message"]
+    assert no_test_outputs(world, "cc") and lock_file.read_bytes() == before and lock_document(world)["refusals"] == []
+    # the freeze stage refuses the same drift before anything is written
+    stage_refused(stage_args(plan_c, "freeze", "cc", *flags, fixture=False), capsys, 2, "config_invalid")
+    assert lock_file.read_bytes() == before
+
+
 def test_lock_path_keyed_by_test_set_sha256_invariant_to_dev_folds(heldout_world, capsys):
     """XR-01 acceptance: after an unlock, a split file with the same test ids but other development folds, and a whitespace
     re-serialisation of the split, give the same TestLock path and count (still 1); the preflight on either exits 3
