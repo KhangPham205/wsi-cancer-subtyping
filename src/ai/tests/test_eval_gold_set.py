@@ -933,9 +933,13 @@ def test_gold_v1_manifest_consistent() -> None:
     assert manifest.get("authorship_label", authorship_label(*modes)) == authorship_label(
         *modes
     )
-    assert "frozen_at" not in manifest or not manifest["frozen_at"], (
-        "must stay unfrozen until sign-off"
-    )
+    if (manifest or {}).get("frozen_at"):
+        # Post-freeze: the sha gate is live; files must match the manifest.
+        assert validate_gold_set(gold_set) == []
+    else:
+        assert "frozen_at" not in manifest, (
+            "must stay unfrozen until sign-off"
+        )
 
 
 def test_gold_v1_protocol_label_and_limitations() -> None:
@@ -979,7 +983,11 @@ def test_gold_v1_freeze_gates_on_real_shape(tmp_path: Path, capsys) -> None:
     """
     _v1_set()
     frozen_copy = tmp_path / "gold"
-    shutil.copytree(GOLD_V1, frozen_copy)
+    frozen_copy.mkdir(parents=True)
+    for name in ("groups.jsonl", "questions.jsonl", "report_items.jsonl"):
+        shutil.copy(GOLD_V1 / name, frozen_copy / name)
+    assert main(["split", "--gold-dir", str(frozen_copy)]) == 0
+    capsys.readouterr()
     assert (
         main(
             [
