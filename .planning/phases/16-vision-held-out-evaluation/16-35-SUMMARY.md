@@ -114,7 +114,7 @@ status: complete
 ## Verification
 
 - Task 1 verify selection (tracer, 16-20 test, 16-11 and CR-01 tests, reason table, flag tests, restart and lock-holder tests): 10 passed.
-- Task 2 verify selection: 7 passed in the first run, then the one failing new test (my assertion matched the substring `TCGA` inside the kind name `TCGA_BARCODE`) fixed in the test and re-run: 1 passed.
+- Task 2 verify selection (8 tests): 7 passed and 1 failed in the first run, then the failing new test (my assertion matched the substring `TCGA` inside the kind name `TCGA_BARCODE`) fixed in the test and re-run: 1 passed.
 - Task 3 verify selection: 2 passed. Whole `experiments/tests/test_evaluate_test.py` in the background: `.rc` 0, junit 85 cases, 0 failed or errored (77 before plus the eight new tests), 59 min 23 s.
 - `experiments/tests/test_refit_register.py` and `test_ablation.py -k "refit or lock"`: 65 passed (the `allow_spent_lock` default keeps their behaviour).
 - Acceptance greps: `subject_already_accessed` 3 occurrences, one production `lock.acquire(`, four `_acquire_access(` occurrences.
