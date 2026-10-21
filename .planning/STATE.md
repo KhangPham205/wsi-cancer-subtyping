@@ -717,7 +717,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - Every registered card has `training_data.n_slides` null.
 - [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
-- OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. Decide before 16-25 documents it: leave, allow a spent lock with --new-test-access on those stages, or a gap plan.
+- OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. DECIDED 2026-10-21 (user): gap plan later. The code stays as it is through the real unlock; 16-25 documents today's limit and the intended flow; after verification, `/gsd-plan-phase 16 --gaps` adds a spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count >= 1, reason recorded, run labelled with the count).
 
 ## Deferred Items
 
