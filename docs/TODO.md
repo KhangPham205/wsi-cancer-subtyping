@@ -483,7 +483,7 @@ was not triggered). Evidence lives in the plan SUMMARYs and in `docs/vision-held
       patients / 30 slides / 5 institutions, LUAD 15 / LUSC 15 (key numbers in `.planning/research/SUMMARY.md`, honesty M)
 - [x] Exit checklist (16-29): lock `access_count` 1; one `INFERENCE_PIPELINE_VERSION = "1.1.0"`; the XR-12 grep over the three CLIs, their tests
       and `experiments/README.md` is empty; the suites at the counts recorded in `AGENTS.md` (src/ai: exactly the 218 known `[rag-build]` failures;
-      backend, vitest and Playwright green; experiments: 2 real-state guard tests fail, see the hand-off below, so that suite is NOT fully green)
+      backend, vitest and Playwright green; experiments: 795 passed, 1 skipped after the guard-test fix `66a0d1a`)
 
 Remaining limitations and hand-offs:
 
@@ -495,11 +495,11 @@ Remaining limitations and hand-offs:
       cards with `update_model_card.py` (no test access involved). Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`
 - [ ] **Gap plan after verification, 16-20 spent-lock path (OPEN).** A run directory for a second test access cannot be prepared after access 1 (preflight,
       seed-refits and freeze exit 4 on a spent lock); the gap plan adds a spent-lock `--new-test-access --reason` path (count >= 1, reason recorded, run labelled)
-- [ ] **Experiments suite, 2 failures (OPEN, gap plan).** `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real
+- [x] **Experiments suite, 2 failures (RESOLVED `66a0d1a`: 795 passed, 1 skipped).** `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real
       eval-locks directory does not exist and `experiments/tests/test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the
       real `docs/vision-heldout-report.md` does not exist; both held while the test was unspent and are false after the real unlock (16-01) and publish (16-02). Both
       passed at the 16-24 pre-real baseline and the code under test is unchanged since; the fix is test-only (compare the real tree before and after instead of
-      asserting absence). Found by the 16-29 full experiments run (793 passed, 1 skipped, 2 failed).
+      asserting absence), which is what `66a0d1a` did. Found by the 16-29 full experiments run (793 passed, 1 skipped, 2 failed).
 - [ ] The held-out test is spent: nothing may be re-selected, re-tuned or re-registered because of these results; a code fix is a user-approved `--rerun --reason`,
       a model change is a counted second access
 - [ ] UI observations from the 16-29 captures (by design or pre-existing, not contract failures): the backend-owned "Held-out test" row text and some notes stay English in

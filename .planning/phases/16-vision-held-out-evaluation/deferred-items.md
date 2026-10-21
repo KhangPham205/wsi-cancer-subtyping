@@ -45,7 +45,7 @@ Out-of-scope discoveries logged by plan executors; none blocks the plan that fou
 
 ## From 16-29 (closure, full experiments suite)
 
-- **OPEN (route to the gap plan, test-only).** The full experiments run (793 passed, 1 skipped, 2 failed, 39 min) fails two real-state guards that were true
+- **RESOLVED (`66a0d1a`, test-only; experiments suite now 795 passed, 1 skipped).** Both tests now snapshot the real path (existence, sha256 of each file, mtime) before the refused call and assert it identical after, through a new `real_path_state` helper in `test_evaluate_test.py` (reused by `test_heldout_report.py`). Original finding: the full experiments run (793 passed, 1 skipped, 2 failed, 39 min) fails two real-state guards that were true
   only while the test was unspent: `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` (line 462,
   `assert not real_locks.exists()` on the real eval-locks directory, which exists since the real unlock of 16-01) and
   `experiments/tests/test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` (line 433, `assert not real_report.exists()` on

@@ -175,7 +175,7 @@ Key numbers recorded (held-out estimate, site-disjoint test; 30 patients, 5 inst
 | Item | Result |
 |------|--------|
 | `test_lock status` shows access_count 1 | PASS: `"access_count": 1` (checked at the start, after the suites and again before this SUMMARY); one lock record, one access, 2 evaluations (the run, then the attention stage), 0 refusals |
-| Five suites green, counts recorded | PARTIAL: ai exactly the 218 known (as documented); backend, frontend, Playwright green; **experiments 2 failures** (above) |
+| Five suites green, counts recorded | PASS (after the post-plan fix `66a0d1a`): ai exactly the 218 known (as documented); backend, frontend, Playwright green; **experiments 795 passed, 1 skipped** (was 793 passed, 1 skipped, 2 failed, above) |
 | One `INFERENCE_PIPELINE_VERSION = ` in the library | PASS: one match, "1.1.0" |
 | API import guard green | PASS: inside the backend suite (368 passed) |
 | XR-12 grep over the three CLIs, their tests and the experiments README | PASS: empty (grep exit 1) |
@@ -201,6 +201,10 @@ Key numbers recorded (held-out estimate, site-disjoint test; 30 patients, 5 inst
 None. No deviation rule 1 to 3 fix was applied: the one failure found (two experiments real-state guard tests) is a pre-existing test-state dependence outside the plan's files, recorded as a deferred item per the instruction rather than fixed.
 
 **Total deviations:** 0 auto-fixed. **Impact on plan:** the exit checklist's "five suites green" item is PARTIAL because of the two guard tests; everything else holds. The orchestrator decides whether a test-only fix precedes verification or goes to the gap plan.
+
+## Post-plan fix
+
+The orchestrator chose "Fix now" for the two experiments guard failures above. Commit `66a0d1a` (test-only, no product code) makes `test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` and `test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` assert "unchanged" instead of "absent": a new `real_path_state` helper (existence, sha256 of every file, mtime of the path and everything under it) is snapshotted before the refused call and compared after. Every other assertion (exit 2, `config_invalid` / `synthetic_run_refused`, nothing written) is kept. The helper was checked on copies of the real lock directory and report (the real ones were not touched): a created file, a same-size byte change, a deleted sidecar, a removed directory, an absent-to-present directory and a modified or deleted report are all detected. Both tests pass alone, and the full experiments suite is **795 passed, 1 skipped** (38 min 8 s, exit 0), the 16-24 baseline. The exit-checklist item "five suites green" is therefore PASS; the lock still reports access_count 1 and `git status --porcelain data/ docs/` is empty.
 
 ## Issues Encountered
 
