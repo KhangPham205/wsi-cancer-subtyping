@@ -121,7 +121,7 @@ status: complete
 
 ## Deviations from Plan
 
-None - plan executed exactly as written. One addition beyond the listed tests: `test_card_projection_old_attention_shape_has_no_new_keys` pins the "old card projects exactly as before" truth directly at the projection level. The TDD task landed as one commit (the new test was seen failing before the schema change) because the two test-only IN-05b change and the schema change are a single small unit.
+None - plan executed exactly as written. One addition beyond the listed tests: `test_card_projection_old_attention_shape_has_no_new_keys` pins the "old card projects exactly as before" truth directly at the projection level. The TDD task landed as one commit (the new typed-model test was seen failing with an ImportError before the schema change); the IN-05b assertion change is test-only and small, so it shares that commit.
 
 ## Known Stubs
 
