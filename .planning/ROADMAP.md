@@ -845,7 +845,7 @@ Plans:
 
   3. The attention randomisation, deletion and stability results are reported. The model card and
      the UI show the test metrics.
-**Plans**: 26/29 plans executed
+**Plans**: 27/29 plans executed
 
 Plans:
 
@@ -876,10 +876,10 @@ Plans:
 - [x] 16-25-PLAN.md
 - [x] 16-26-PLAN.md
 - [x] 16-27-PLAN.md
-- [ ] 16-28-PLAN.md
+- [x] 16-28-PLAN.md
 - [ ] 16-29-PLAN.md
 
-- [ ] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run
+- [x] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run
 - [ ] 16-02: Attention checks on test + model REPORT.md vs paper + model-card/UI update
 
 ### Phase 17: RAG, safety & systems evaluation
@@ -1066,6 +1066,6 @@ Plans:
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
-| 16. Vision held-out evaluation | v1.0 | 26/29 | In Progress|  |
+| 16. Vision held-out evaluation | v1.0 | 27/29 | In Progress|  |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |
 | 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |
