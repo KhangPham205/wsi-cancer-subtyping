@@ -509,7 +509,7 @@ def test_publish_scan_failure_writes_nothing(trn_env, monkeypatch):
 
 def test_published_copy_counts_prior_peeks_per_model_and_suppresses_small_strata(trn_env, monkeypatch):
     """The disclosure of the published copy holds counts per model, never inference ids (D-04); strata levels with fewer
-    than 5 slides show their size only; the full report keeps both the ids and the numbers."""
+    than 5 slides show neither their size nor their class counts; the full report keeps both the ids and the numbers."""
     copy = copy_run(trn_env, "trn-peeks")
     peeks = [
         {"inference_id": f"inf_{i:016x}", "model_id": model, "created_at": "2026-10-01T00:00:00Z"}
@@ -524,7 +524,9 @@ def test_published_copy_counts_prior_peeks_per_model_and_suppresses_small_strata
     assert "| model_a | 2 |" in disclosure and "| model_b | 1 |" in disclosure and "inf_" not in text
     assert all(peek["inference_id"] in section(full, 13) for peek in peeks)
     assert "suppressed (n < 5)" in section(text, 6) and "suppressed" not in section(full, 6)
-    assert "J2K | 4 |" in section(text, 6) and "0.500 [0.150, 0.850]" in section(full, 6)
+    published_strata = section(text, 6)
+    assert "J2K | < 5 | suppressed |" in published_strata and "J2K | 4 |" not in published_strata  # WR-03: no size, no counts
+    assert "J2K | 4 |" in section(full, 6) and "0.500 [0.150, 0.850]" in section(full, 6)
     assert "0.500 [0.150, 0.850]" not in section(text, 6)
     assert "file(s)" in section(text, 10) and "experiments/code_fix_16_22.py" in section(full, 10)
     assert "experiments/code_fix_16_22.py" not in text

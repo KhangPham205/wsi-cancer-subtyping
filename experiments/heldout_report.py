@@ -733,8 +733,11 @@ def _section_strata(ctx: _Ctx) -> list[str]:
             note = " (single level)" if block.get("single_level") else ""
             for level, stats in (block.get("levels") or {}).items():
                 n = int(stats.get("n") or 0)
-                counts = ", ".join(f"{k} {v}" for k, v in (stats.get("class_counts") or {}).items())
+                shown_n = str(n)
+                shown_counts = ", ".join(f"{k} {v}" for k, v in (stats.get("class_counts") or {}).items())
                 if ctx.published and n < PUBLISHED_MIN_STRATUM_N:
+                    # WR-03: a level of one slide would print that slide's label, 2-4 slides bound it; size and counts go too
+                    shown_n, shown_counts = f"< {PUBLISHED_MIN_STRATUM_N}", "suppressed"
                     cells = [f"suppressed (n < {PUBLISHED_MIN_STRATUM_N})"] * 3
                 else:
                     auc = _num(stats.get("roc_auc")) if _finite(stats.get("roc_auc")) is not None else (
@@ -744,10 +747,14 @@ def _section_strata(ctx: _Ctx) -> list[str]:
                         f"{_num(stats.get('accuracy'))} {_interval(stats.get('accuracy_wilson95'))}",
                         _num(stats.get("brier")), auc,
                     ]
-                rows.append([f"{field}{note}", str(level), str(n), counts, *cells])
+                rows.append([f"{field}{note}", str(level), shown_n, shown_counts, *cells])
         lines += _table(["Stratum", "Level", "n", "Class counts", "Accuracy [Wilson 95 %]", "Brier", "ROC-AUC"], rows)
     if ctx.published:
-        lines += [f"Levels with fewer than {PUBLISHED_MIN_STRATUM_N} slides show their size only: a smaller level would be a per-slide row.", ""]
+        lines += [
+            f"Levels with fewer than {PUBLISHED_MIN_STRATUM_N} slides show neither their size nor their class counts: "
+            "a smaller level would be a per-slide row.",
+            "",
+        ]
     return lines
 
 
