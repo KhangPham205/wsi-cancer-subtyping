@@ -430,7 +430,7 @@ def test_publish_refuses_synthetic_run_and_passes_privacy_scan(syn_env, trn_env,
     (WSI_REPO_ROOT = the tmp repository) it writes docs/vision-heldout-report.md under the tmp root: aggregates only, no
     identifier, path or URL, and it passes the full privacy scan; the real docs file is untouched (D-30, RESEARCH C7)."""
     real_report = hw.real_checkout_root() / "docs" / "vision-heldout-report.md"
-    assert not real_report.exists()
+    report_before = tev.real_path_state(real_report)  # absent before the real publish, committed after it: it must not move
 
     point_world_env(monkeypatch, syn_env.world)
     copy = copy_run(syn_env, "syn-pub")
@@ -459,7 +459,7 @@ def test_publish_refuses_synthetic_run_and_passes_privacy_scan(syn_env, trn_env,
     assert text != full and text.count("\n## ") == 14 and headings(text) == headings(full)
     assert "test accessed 1 time(s); recomputed 2 time(s)" in text and "not comparable" in text
     assert wording.check_heldout_text(text) == text
-    assert not real_report.exists()  # the real docs file is never created (the real unlock happens in a later plan)
+    assert tev.real_path_state(real_report) == report_before  # the real docs file is never created, changed or deleted
 
 
 def test_publish_scan_failure_writes_nothing(trn_env, monkeypatch):

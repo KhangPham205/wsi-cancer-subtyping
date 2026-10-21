@@ -453,13 +453,27 @@ def test_run_dir_outside_experiments_runs_refused_exit_2(heldout_world, capsys):
     assert lock_files(world) == []
 
 
+def real_path_state(path: Path):
+    """What a refused call must leave identical at a REAL path: ``None`` when absent, else ``[(relative path, sha256 or None
+    for a directory, mtime_ns)]`` of the path itself and (for a directory) everything under it. The real lock and the real
+    report legitimately exist after the unlock, so the guarantee is "unchanged", never "absent"."""
+    if not path.exists():
+        return None
+    entries = []
+    for item in [path, *sorted(path.rglob("*"))] if path.is_dir() else [path]:
+        digest = hw.sha256_of(item) if item.is_file() else None
+        entries.append((item.relative_to(path).as_posix() if item != path else ".", digest, item.lstat().st_mtime_ns))
+    return entries
+
+
 def test_allow_synthetic_fixture_refuses_real_dirs(real_dirs_unchanged, tmp_path, monkeypatch, capsys):
     """Fixture mode never runs against the checkout's data/ or experiments/runs/; it exits before creating anything."""
     real_locks = REPO / "data" / "eval_locks"
+    locks_before = real_path_state(real_locks)  # absent before the real unlock, populated after it: either way it must not move
     monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(real_locks))
     code, out, err = run_main(["--config", tmp_path / "plan.yaml", "--stage", "preflight", "--allow-synthetic-fixture"], capsys)
     assert code == 2 and stderr_json(err)["error"] == "config_invalid" and "real checkout" in stderr_json(err)["message"]
-    assert not real_locks.exists()
+    assert real_path_state(real_locks) == locks_before  # nothing created, modified or deleted at the real lock directory
     monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(tmp_path / "locks"))
     monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(REPO / "experiments" / "runs"))
     code, out, err = run_main(["--config", tmp_path / "plan.yaml", "--stage", "preflight", "--allow-synthetic-fixture"], capsys)
