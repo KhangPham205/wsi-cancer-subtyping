@@ -2406,3 +2406,93 @@ def test_attention_stage_cannot_add_a_recipe(heldout_world, capsys):
     stage_refused(stage_args(edited, "attention", "norec"), capsys, 2, "config_invalid")
     assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha and lock_count(world) == 1
     assert flat_shas(run_test_dir(world, "norec")) == first
+
+
+def test_attention_before_unlock_exit_4(heldout_world, capsys):
+    """On a frozen run that has not been unlocked, --stage attention exits 4 attention_before_unlock, both for a
+    SYNTHETIC-TESTED run (fixture mode: Phase 5 would grant it a first access without confirmation) and on the
+    trained-provenance world, and the lock file is neither created nor changed; neither --confirm-unlock nor
+    --new-test-access is accepted; a lock held by another subject is not touched either (D-39, T-16-68)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "pre")
+    code, out, err = run_main(stage_args(plan, "attention", "pre"), capsys)
+    assert code == 4, (out, err)
+    payload = stderr_json(err)
+    assert payload["error"] == payload["reason"] == "attention_before_unlock" and payload["exit_code"] == 4
+    assert out.strip().splitlines()[-1] == access_count_line(0)
+    assert lock_files(world) == [] and lock_count(world) == 0  # the first access was NOT granted
+    assert no_test_outputs(world, "pre")
+    assert run_manifest_of(world, "pre")["last_failure"] == {"reason": "attention_before_unlock", "exit_code": 4, "stage": "attention"}
+    for flag in ("--confirm-unlock", "--new-test-access"):
+        assert flag in stage_refused(stage_args(plan, "attention", "pre", flag), capsys, 2, "config_invalid")["message"]
+    assert lock_files(world) == []
+
+    trained = trained_frozen_run(world, capsys, "trn")
+    stage_refused(stage_args(trained, "attention", "trn", fixture=False), capsys, 4, "attention_before_unlock")
+    assert lock_files(world) == [] and lock_count(world) == 0 and no_test_outputs(world, "trn")
+    assert "--confirm-unlock" in stage_refused(
+        stage_args(trained, "attention", "trn", "--confirm-unlock", fixture=False), capsys, 2, "config_invalid")["message"]
+    assert lock_files(world) == []
+
+    # a lock that holds only ANOTHER subject: refused read only, so nothing is logged and nothing is appended
+    plant_lock(world)
+    planted = lock_document(world)
+    lock_sha = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    stage_refused(stage_args(trained, "attention", "trn", fixture=False), capsys, 4, "attention_before_unlock")
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha and lock_document(world) == planted
+    assert planted["refusals"] == [] and no_test_outputs(world, "trn")
+
+
+def test_attention_outputs_exist_without_rerun_exit_2_and_rerun_versioned(heldout_world, capsys):
+    """A second attention stage without --rerun exits 2 outputs_exist_without_rerun; --rerun --reason recomputes into
+    test/rerun_<n>/ under the same access (count 1), listed in reruns[] with stage attention; access-1 files never change
+    (D-02, D-39)."""
+    from wsi_ai.evaluation.cv_analysis import scan_run_dir
+
+    world = heldout_world
+    plan = unlocked_run(world, capsys, "again")
+    tests = run_test_dir(world, "again")
+    stage_refused(stage_args(plan, "attention", "again", "--rerun", "--reason", "a reason of enough characters"), capsys, 2, "config_invalid")  # nothing to rerun yet
+    code, _out, err = attention_stage(plan, "again", capsys)
+    assert code == 0, err
+    first = flat_shas(tests)
+    lock_sha = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    assert len(lock_document(world)["accesses"][0]["evaluations"]) == 2
+
+    payload = stage_refused(stage_args(plan, "attention", "again"), capsys, 2, "outputs_exist_without_rerun")
+    assert "--rerun" in payload["message"] and flat_shas(tests) == first
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha  # refused before the lock
+    for extra, reason in ((["--rerun"], "config_invalid"), (["--reason", "a reason of enough characters"], "config_invalid")):
+        stage_refused(stage_args(plan, "attention", "again", *extra), capsys, 2, reason)
+    stage_refused(stage_args(plan, "attention", "again", "--rerun", "--reason", "too short"), capsys, 4, "reason_too_short")
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha and not (tests / "rerun_1").exists()
+
+    reason = "recompute after a wording fix"
+    code, out, err = attention_stage(plan, "again", capsys, "--rerun", "--reason", reason)
+    assert code == 0, err
+    summary = attention_summary(out)
+    assert summary["rerun"] == 1 and summary["rerun_count"] == 1 and summary["is_new"] is False and summary["test_access_count"] == 1
+    rerun_dir = tests / "rerun_1"
+    assert sorted(p.name for p in rerun_dir.iterdir()) == sorted(ATTENTION_FILES)  # nothing left in .run_tmp
+    assert flat_shas(tests) == first  # the access-1 attention output and every unlock file are untouched
+    again = hw.read_json(rerun_dir / "attention_checks.json")
+    assert again["rerun_count"] == 1 and again["test_access_count"] == 1 and list(again)[-1] == "caveats"
+    assert again["caveats"] == list(D26_CAVEATS)
+    record = hw.read_json(rerun_dir / "attention_access.json")
+    assert record["is_new"] is False and record["access_index"] == 1 and record["test_access_count"] == 1
+    assert record["lock_file_sha256_after"] == hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    assert not scan_run_dir(world.root / "again", check_test_ids=False)["identifier_hits"]
+
+    document = lock_document(world)
+    assert document["access_count"] == 1 and len(document["accesses"]) == 1 and document["refusals"] == []
+    assert len(document["accesses"][0]["evaluations"]) == 3
+    manifest = run_manifest_of(world, "again")
+    (entry,) = manifest["reruns"]
+    assert set(entry) == RERUN_KEYS and entry["n"] == 1 and entry["stage"] == "attention" and entry["reason"] == reason
+    assert entry["code_commit"] and entry["files_changed"] == [] and manifest["test_access_count"] == 1
+    assert manifest["attention"]["file"] == "test/attention_checks.json" and manifest["lock_file_sha256_after"] == record["lock_file_sha256_after"]
+
+    code, out, err = attention_stage(plan, "again", capsys, "--rerun", "--reason", "a second recompute")
+    assert code == 0, err
+    assert (tests / "rerun_2" / "attention_checks.json").is_file() and flat_shas(tests) == first and lock_count(world) == 1
+    assert [r["n"] for r in run_manifest_of(world, "again")["reruns"]] == [1, 2]
