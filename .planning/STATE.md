@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-22-PLAN.md
-last_updated: "2026-10-21T03:20:56.605Z"
+stopped_at: Completed 16-23-PLAN.md
+last_updated: "2026-10-21T04:14:30.672Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: db00d158f8c6dc5296acf8136f26e3bca67f3913
+state_head: 12e50054c35cf7bacc414c80fcfa4c6dc1a25af1
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 225
+  completed_plans: 226
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 21 of 29
+Plan: 22 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -298,6 +298,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P20 | 54 min | 2 tasks | 2 files |
 | Phase 16 P21 | 57 min | 3 tasks | 2 files |
 | Phase 16 P22 | 90 min | 3 tasks | 2 files |
+| Phase 16 P23 | 55 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -666,6 +667,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-21: the attention stage never makes an access: a read-only check of TestLock.accesses() for the run's frozen subject comes before any acquire (exit 4 attention_before_unlock), acquire only with new_access=False and confirm_first_access=False, no --confirm-unlock or --new-test-access flag, recipes only from derived[] of the access set on disk — D-39 and XR-15: Phase 5 would grant a first access to a SYNTHETIC-TESTED subject without confirmation, so the check must precede the grant; a tampered access set is another subject and is refused read only
 - [Phase 16]: 16-22: the 14 report sections are always present in order; section 12 (shortcut review) holds Not triggered unless cv_vs_test.json requires the review; heldout_report.py keeps its own ReportError and atomic write because cv_common and analyze_cv import torch — The tracer needs 14 headings in a run where the review is not triggered and the shortcut test wants the review text only when triggered; the torch-free import is a must-have and cv_common loads torch
 - [Phase 16]: 16-22: --publish renders and scans every text before any write (REPORT.md run profile, published copy full scan with forbid_internal_ids), shows strata levels under 5 slides by size only, disclosure as counts per model and rerun files as a count — A level of one to four slides is a per-slide row in a committed file; a failed scan must leave no file behind
+- [Phase 16]: 16-23: update_model_card.py binds a registered card to the evaluated weights by the full weights hash of a frozen access-set member and refuses every SYNTHETIC-TESTED run — A synthetic run takes the synthetic banner, never the held-out label of a card (R-29, D-01); aliases are only registry names of the same weights, so a hash match is the whole binding; the access set is re-hashed against the freeze record so it cannot be widened afterwards
+- [Phase 16]: 16-23: the deployed member needs --shortcut-review-note when cv_vs_test says so OR its own held-out ROC-AUC is above 0.95; the before copy of a card is the one before the FIRST update of the run — An edited or stale flag cannot hide the shortcut review (T-16-78); keeping the first before copy preserves the pre-held-out card across repeated updates of one run
 
 ### Pending Todos
 
@@ -732,9 +735,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-22-PLAN.md
+**Stopped at:** Completed 16-23-PLAN.md
 
-Last session: 2026-10-21T03:20:56.372Z
+Last session: 2026-10-21T04:14:30.433Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
