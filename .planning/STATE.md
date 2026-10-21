@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-35-PLAN.md
-last_updated: "2026-10-21T19:31:42.198Z"
+stopped_at: Completed 16-37-PLAN.md
+last_updated: "2026-10-21T19:57:39.212Z"
 last_activity: 2026-10-22
 last_activity_desc: Phase 16 execution started
-state_head: f194cc1831b51bccaafcfed23f4de531d4483716
+state_head: dc0ed2b9f3d80236c1a9a0b6c4f2523aa4b50aff
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 334
-  completed_plans: 236
+  completed_plans: 237
   percent: 40
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 31 of 39 (16-01..16-30 and 16-35 executed; gap closure 16-30..16-39 executing, 6 waves)
+Plan: 32 of 39 (16-01..16-30, 16-35 and 16-37 executed; gap closure 16-30..16-39 executing, 6 waves)
 Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-33, 16-34 and 16-39 stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
-Last activity: 2026-10-22 — Plan 16-35 complete (spent-lock preparation of a second test access, synthetic world only)
+Last activity: 2026-10-22 — Plan 16-37 complete (IN-01 lock timeout constant, IN-06a one synthetic banner)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -309,6 +309,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P29 | 66 min | 3 tasks | 33 files |
 | Phase 16 P30 | 25 min | 2 tasks | 6 files |
 | Phase 16 P35 | 100 min | 3 tasks | 4 files |
+| Phase 16 P37 | 25 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -691,6 +692,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-30: four additive keys (randomisation_stage, randomisation_level, attention_uv_median_rho, attention_uv_level) inside model-card/1.2, validated all-or-none and pre-registered; no 1.3 bump, the six registered cards load unchanged until 16-33 re-applies them — ADR-50 defines 1.2 as additive; all-or-none keeps the 16-02 cards valid so the API never hides a card
 - [Phase 16]: 16-35: a run prepared with --new-test-access --reason at lock count N is refused at seed-refits, freeze and run when the count is no longer N (exit 2 config_invalid, before the lock); the CR-02 restart of its own incomplete publish is not a drift — prepared_access_index must never disagree with the access the run gets; no new exit code, subject_already_accessed is exit 4 through _fail and REASON_EXIT is unchanged
 - [Phase 16]: 16-35: the seed refits read a spent lock through a default-off allow_spent_lock keyword in run_ablation and refit_model, passed only with --new-test-access; the lock is read only and training inputs stay split.refit only — Rule 3 blocking fix: run_ablation._check_lock and refit_model.lock_status refused count != 0 outside evaluate_test.py
+- [Phase 16]: 16-37: acquire reads LOCK_TIMEOUT_S and cv_analysis.SYNTHETIC_BANNER aliases wording.SYNTHETIC_FIXTURE_BANNER; both single-source refactors, no lock rule or banner text changed — IN-01 and IN-06a of 16-REVIEW.md; tests pin the constant reaching FileLock.acquire and the banner identity; cv_analysis keeps the name so importers need no edit
 
 ### Pending Todos
 
@@ -760,9 +762,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-35-PLAN.md
+**Stopped at:** Completed 16-37-PLAN.md
 
-Last session: 2026-10-21T19:31:36.622Z
+Last session: 2026-10-21T19:57:30.812Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None

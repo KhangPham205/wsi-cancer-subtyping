@@ -845,7 +845,7 @@ Plans:
 
   3. The attention randomisation, deletion and stability results are reported. The model card and
      the UI show the test metrics.
-**Plans**: 39 plans (31/39 executed; 10 gap-closure plans 16-30..16-39, 6 waves, 16-30 and 16-35 done, from 16-VERIFICATION.md gaps_found 7/8)
+**Plans**: 39 plans (32/39 executed; 10 gap-closure plans 16-30..16-39, 6 waves, 16-30, 16-35 and 16-37 done, from 16-VERIFICATION.md gaps_found 7/8)
 
 Plans:
 **Wave 1**
@@ -931,7 +931,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 - [ ] 16-34-PLAN.md — re-capture the attention screenshots, user approval, EVV-02/EVV-03 back to Complete (L) (wave 5)
 - [x] 16-35-PLAN.md — spent-lock `--new-test-access --reason` path for preflight, seed-refits and freeze; `subject_already_accessed` (synthetic only) (wave 1)
 - [ ] 16-36-PLAN.md — flag help derived from STAGE_FLAGS; IN-02, IN-03 (no number change), IN-04 (wave 2)
-- [ ] 16-37-PLAN.md — IN-01 lock timeout constant; IN-06a one synthetic banner (wave 1)
+- [x] 16-37-PLAN.md — IN-01 lock timeout constant; IN-06a one synthetic banner (wave 1)
 - [ ] 16-38-PLAN.md — runbook, DEV_GUIDE and ADR-49/ADR-50 amendments (wave 5)
 - [ ] 16-39-PLAN.md — full suites in the main checkout, user confirmation of CR-01/CR-02/WR-01/WR-05, Nyquist map and hand-offs (wave 6)
 
@@ -1224,6 +1224,6 @@ Plans:
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
-| 16. Vision held-out evaluation | v1.0 | 31/39 | In Progress|  |
+| 16. Vision held-out evaluation | v1.0 | 32/39 | In Progress|  |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |
 | 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |
