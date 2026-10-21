@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-25-PLAN.md
-last_updated: "2026-10-21T05:31:38.950Z"
+stopped_at: Completed 16-26-PLAN.md
+last_updated: "2026-10-21T05:59:41.155Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 0fa4ff389b76c17561e1badae3262bc372dc8a10
+state_head: 116b77846489e648c45c3633b57587739eb6d759
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 228
+  completed_plans: 229
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 24 of 29
+Plan: 27 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -301,6 +301,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P23 | 55 min | 2 tasks | 2 files |
 | Phase 16 P24 | 62 min | 3 tasks | 3 files |
 | Phase 16 P25 | 11 min | 2 tasks | 5 files |
+| Phase 16 P26 | 35min | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -674,6 +675,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-24: the rehearsal of the real development slides never calls check_parity (it writes parity.json and may run the in-process app path); it compares the deployed member with every stored development result of its exact weights at 1e-3 and prints NOT COMPARED when none exists — No write under real data or processed, and no metric value printed; the real parity gate still runs in the 16-26 preflight
 - [Phase 16]: 16-24: the end-to-end test relabels the seed-refit checkpoints trained between seed-refits and freeze (fixture label, tmp only) so the full chain including seed refits runs in real mode — A real-mode freeze refuses synthetic members; make_trained_provenance only covers registered members and folds
 - [Phase 16]: 16-25: held-out runbook documents the second-access limit as decided 2026-10-21 (gap plan later): preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock, --new-test-access is reachable only for a run dir frozen before access 1, no workaround; ADR-49 (single held-out unlock) and ADR-50 (model card 1.2, descriptive comparisons, T never fitted, patient keys) landed as the next free ADR numbers — The runbook and ADR-49 must match the shipped code (16-11 implements D-07's count-0 check unconditionally); a gap plan after Phase 16 verification adds a spent-lock --new-test-access --reason path to preflight, seed-refits and freeze; the lock is never edited or deleted.
+- [Phase 16]: 16-26: user approved the frozen held-out plan pins and the V4 seed refits (reply: approve) — Pins recomputed read-only and matched; real preflight run 20261021-0558_heldout_74321782 passed with test unspent; seed refits (V4 seeds 3337/3338, cpu, ~655 s) run in 16-27 so EVV-02 can close with seed stability
 
 ### Pending Todos
 
@@ -740,9 +742,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-25-PLAN.md
+**Stopped at:** Completed 16-26-PLAN.md
 
-Last session: 2026-10-21T05:31:38.706Z
+Last session: 2026-10-21T05:59:40.923Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
