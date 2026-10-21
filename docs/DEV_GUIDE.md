@@ -194,7 +194,7 @@ The GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
 Exit codes 0 to 9: **the one table shared by every CLI of Phases 5 to 9 and 16** (the Phase 5 and Phase 6 CLIs, the
 Phase 7 batch, cross-validation, refit and registration CLIs, and the later ablation and held-out CLIs; XR-12). No
 number is reused with another meaning. A CLI uses only the rows that apply to it (the cohort CLIs of Phase 6 never
-use 4 to 9; `register_model.py` is the only user of 7 and 8; the refit CLIs are the only users of 9):
+use 4 to 9; `register_model.py` and the Phase 16 `update_model_card.py` are the only users of 7 and 8; the refit CLIs are the only users of 9):
 
 | Code | Meaning |
 |------|---------|
@@ -205,8 +205,8 @@ use 4 to 9; `register_model.py` is the only user of 7 and 8; the refit CLIs are 
 | 4 | held-out test access refused, or a test id or identifier leaked into a run directory |
 | 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`), in GPU-using CLIs only |
 | 6 | missing or misaligned features, including an extraction-pin mismatch (stderr JSON with a count, never ids or paths) |
-| 7 | model card invalid or registration inputs missing (`register_model.py` only) |
-| 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py` only) |
+| 7 | model card invalid or registration inputs missing (`register_model.py`); `model_card_invalid` of `update_model_card.py` (Phase 16) |
+| 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py`); held-out ROC-AUC of the deployed member above 0.95 without a note, `shortcut_review_note_required` (`update_model_card.py`) |
 | 9 | refit only (`refit_model.py`, the Phase 9 refit stage): the protocol v3 chance-level guard refused the checkpoint (stderr JSON `refit_uninformative` with the failed checks); the run is kept as evidence with status `refused_uninformative` and is never registrable |
 
 Codes 5 and 6 never fall back to the CPU: a busy GPU is `gpu_busy`, and features that do not exist or do not match
@@ -237,6 +237,34 @@ src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split da
 ```
 
 Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
+
+**One unlock, then a spent test (Phase 16, ADR-49).** The lock file holds `accesses[]` (each with its subject sha256, its
+reason when it is not the first, and `evaluations[{run_id, at}]`) and `refusals[]`. It is advisory: it records and gates honest
+access, it is not a tamper-proof boundary, so its sha256 is also written into the run manifest, the model card block (as a 12-hex
+prefix) and the committed report, and a mismatch shows at the next run. Only `TestLock` writes it: never edit, move or delete the
+file and never repoint `WSI_EVAL_LOCKS_DIR` to get a fresh count. The access count is `1` after the single unlock
+(`experiments/evaluate_test.py --stage run --confirm-unlock`) and stays `1` through the attention stage and every rerun; it
+becomes `2` only through a reasoned new access. Read it without side effects in any of three ways: the `status` command above,
+`<run>/test/test_access.json` (`test_access_count`, `acquired_at`, `reason`, the lock sha after the access) and
+`<run>/run_manifest.json` (`test_access_count`, `reruns[]`). Every held-out CLI also ends its stdout with
+`Held-out test accessed N time(s)`.
+
+**The rule after the unlock (D-02).** The test is spent after access 1. From then on nothing is re-selected, re-tuned,
+re-calibrated or re-registered because of what the test showed: the deployed variant stays the pre-registered V4, the
+temperature is the checkpoint's and is never fitted on the test, and no threshold is chosen on it.
+
+- A **code fix** that changes no model reruns under the same access: `--stage run --rerun --reason "<why>" --run-dir <run>`
+  (or `--stage attention --rerun ...`). Outputs go to `test/rerun_<n>/`, access-1 outputs are never overwritten, the count
+  does not move, and the rerun is disclosed with its reason, commit and changed files in `run_manifest.reruns[]`, the report
+  and the card ("test accessed N time(s); recomputed R time(s)").
+- Any **model change** is evaluated only as `--stage run --new-test-access --reason "<why>"` in a new run directory, and is
+  reported as access #2 in every report and card of that run. The reason needs at least 10 non-space characters.
+- **Known limit (decided 2026-10-21, "gap plan later").** After access 1 such a second run directory cannot yet be prepared:
+  `--stage preflight`, `--stage seed-refits` and `--stage freeze` exit 4 `test_lock_count_nonzero` on a spent lock, and
+  `--new-test-access` on `--stage run` is reachable only for a run directory frozen before access 1. There is no workaround.
+  A gap plan after Phase 16 verification adds a spent-lock `--new-test-access --reason` path to those three stages.
+
+The full procedure, flags and exit codes are in `experiments/README.md`, section "Phase 16 held-out evaluation".
 
 ## Testing
 
@@ -426,6 +454,23 @@ IDs, never filesystem paths (ADR-26).
 See `experiments/README.md` (prepare features → train → register) and, for the TCGA-NSCLC V0 baseline, its
 "TCGA-NSCLC V0 runbook (Phase 7)": prepare, freeze the protocol and the split, pilot G, cross-validation,
 analysis, refit and registration, every command run from the repository root.
+
+**Held-out evaluation (Phase 16).** The single unlock of the site-disjoint test set is the "Phase 16 held-out evaluation"
+section of `experiments/README.md`: `evaluate_test.py --stage preflight → seed-refits → freeze → run → attention`, then
+`heldout_report.py` and `update_model_card.py`, with the exit table (2 to 8; 5 is `gpu_busy`, 6 is missing or misaligned
+features) and the user approvals. The rules to keep in mind while developing:
+
+- **The test is spent after access 1.** After the unlock there is no re-selection, re-tuning, re-calibration or re-registration
+  from the test. A code fix is a `--rerun --reason` (same access, versioned in `test/rerun_<n>/`); any model change is a new,
+  reasoned, counted access (`--new-test-access --reason`, access #2) in a new run directory. See "Held-out test lock" above for
+  how to read the lock read-only and for the known limit on preparing a second access.
+- **Tests never touch the real tree.** Every Phase 16 test builds a synthetic world in a temporary directory, points the
+  `WSI_*` overrides at it and uses `--allow-synthetic-fixture`, which refuses the real `data/` and `experiments/runs/`.
+  `experiments/tests/test_heldout_real_dev_rehearsal.py` is the only real-data test and is skipped unless
+  `HELDOUT_REAL_DEV_REHEARSAL=1` is set (development slides only, no metric printed).
+- **Wording.** Every held-out string (report, card block, UI) is checked by `wsi_ai.evaluation.wording`: the label is rendered from
+  the access count, and "outperform", "no difference", "equivalent", "proves", "state-of-the-art", "clinically proven",
+  "diagnostic accuracy", "evaluated once", "severity" (except in "not severity") and an unqualified "validated" are rejected.
 
 Real data for milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw,
 resumable download, QC, replacements), its operating rules (restart the backend after downloads and after prune,

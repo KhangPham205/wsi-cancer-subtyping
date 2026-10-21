@@ -13,7 +13,8 @@ encoder, or model code here.
 > (`run_ablation.py`, `stats_compare.py`) is likewise implemented and tested on synthetic fixtures; its real sequence is the
 > "Phase 9 Table-5 ablation" runbook below, which describes a pre-registered design and contains no result. A
 > cross-validation figure is a model-selection estimate on the development set, never a test result: the held-out test set
-> stays locked until Phase 16.
+> stays locked until the single unlock of Phase 16, whose written procedure is the "Phase 16 held-out evaluation"
+> section below (code implemented and tested on synthetic fixtures; no real held-out result exists yet).
 
 ## Layout
 
@@ -31,11 +32,16 @@ encoder, or model code here.
 | `freeze_cv_split.py` | Freeze the site-preserved 5x3 CV split once (`cv_split_v1.json`), `--verify` byte comparison; Phase 9: `--grouping patient --purpose sensitivity --primary-split` freezes the patient-grouped sensitivity split (`cv_split_patient_v1.json`) |
 | `run_cv.py` | V0 cross-validation, pilot G (`--pilot-g`, `--record-pilot-g`), the protocol v3 refit rule (`--record-refit-rule`), `--preflight`, `--check-protocol`, `--resume` |
 | `analyze_cv.py` | Idempotent CPU-only analysis of a completed CV run (summary, calibration, bias files, `REPORT.md`) |
-| `refit_model.py` | Refit V0 on the whole development set under the protocol v3 rule (fixed E epochs, final weights, chance-level guard; exit 9 when the guard refuses) and write the calibrated checkpoint |
+| `refit_model.py` | Refit V0 on the whole development set under the protocol v3 rule (fixed E epochs, final weights, chance-level guard; exit 9 when the guard refuses) and write the calibrated checkpoint; Phase 16: optional `--seed SEED` changes only the refit's init and subsampling seed (default: the split's refit seed, today's behaviour); the held-out `seed-refits` stage is its caller |
 | `train_mil.py` | Leakage-free split, training (val selection), held-out test evaluation, checkpoint |
 | `register_model.py` | Validate and promote a checkpoint into the trusted registry; with `--cv-run` and `--refit-run` it writes the validated model card; `--dry-run` runs every check and prints the card without writing anything; Phase 9: `--ablation-run` and `--deployed` write the `model-card/1.1` ablation and deployment blocks |
 | `run_ablation.py` | Phase 9 Table-5 ablation: `--preflight`, `--dry-run`, `--estimate`, `--stage cv`, `analyze`, `sensitivity`, `refit`, `freeze` (`--stage all` is preflight only), `--resume`; see [Phase 9 Table-5 ablation](#phase-9-table-5-ablation) |
 | `stats_compare.py` | Phase 9: aggregates an analysed ablation run into `stats/comparisons.json` and `stats/table5.json`, `--render-report` writes `REPORT.md` from the JSON only, `--allow-partial` |
+| `configs/heldout_eval.yaml` | Phase 16 frozen held-out evaluation plan (`kind: vision_heldout`): the pins (protocol, split, test-set key, Phase 9 frozen set), members, metrics, attention checks; must be tracked and clean in git (exit 3 `plan_uncommitted`), its sha256 enters every held-out run |
+| `configs/paper_reference_values.yaml` | Phase 16: the paper's Tables 3, 4, 5 and per-class AUC/AUPRC, every entry with its page and `comparable: false` (public values only) |
+| `evaluate_test.py` | Phase 16 held-out evaluation: `--stage preflight`, `seed-refits`, `freeze`, `run` (the single unlock), `attention`; reruns and a reasoned new access; see [Phase 16 held-out evaluation](#phase-16-held-out-evaluation) |
+| `heldout_report.py` | Phase 16: renders a held-out run's JSON into `REPORT.md` (14 sections) and, with `--publish`, the aggregates-only `docs/vision-heldout-report.md`; torch-free |
+| `update_model_card.py` | Phase 16: the only writer of held-out numbers into a registered `model_card.json` (`model-card/1.2`), bound to the evaluated weights; torch-free |
 | `verify_inference.py` | Phase 9: re-reads one stored inference (`result.json` 1.1.0 and `attention.h5` 1.1) and prints a verification report; exit 0 ok, 1 failed or not found, 2 invalid id or path |
 | `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, the Phase 8 multi-encoder benchmark (`benchmark_feature_extraction.py --multi` / `--auto-select 40x`; commands in `docs/DEV_GUIDE.md` section Benchmarks) and the RUN-01 live check (`gpu_lease_live_check.py`) |
 | `benchmarks/*.json` | Spike results (`spike-result/1.0`) and the real 10-slide preparation measurement (`tcga_resnet_pilot.json`, `bench-tcga-prepare/1.0`, role labels `pilot_01` to `pilot_10` only), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
@@ -525,6 +531,230 @@ Outputs of a run (all under `experiments/runs/`, git-ignored): `config.yaml`, `e
 `estimate.json`, `variants/<V>/`, `stats/`, `sensitivity/`, `refit/` (including `frozen_set.json` and its sha256 sidecar) and
 `REPORT.md`; the patient split lives under `data/splits/<task_id>/` (git-ignored). Only `ablation_table5.yaml` (with the filled
 patient-split sha) is committed.
+
+## Phase 16 held-out evaluation
+
+Phase 16 scores the registered Phase 9 members on the site-disjoint held-out test set (about 30 patients from 5 institutions)
+through ONE unlock of the Phase 5 test lock. Decisions: ADR-49 (single unlock, frozen access set, idempotent lock, versioned
+reruns, CPU evaluation through the app predictor) and ADR-50 (model card 1.2, descriptive-only test comparisons, T never fitted
+on the test, pseudonymous patient keys); the run layout and file schemas are in `docs/ARCHITECTURE.md`, section "Phase 16:
+held-out evaluation".
+
+This section is a runbook for a **pre-registered design**. It states no outcome and no number: a real run records its own in its
+run directory, and every number it produces carries the label "held-out estimate (site-disjoint test; N patients, M institutions;
+test accessed K time(s))", rendered from the lock's access count. Nothing below has been run against the real test set.
+
+**Remember: the test is spent after access 1.** The lock counts accesses; the first real `--stage run --confirm-unlock` makes access 1 and
+cannot be undone. After it, nothing may be re-selected, re-tuned, re-calibrated or re-registered because of what the test showed;
+see "After the unlock" below for the only two disclosed ways to run again.
+
+Ground rules:
+
+- **Main checkout only.** `data/` is git-ignored and absent from a worktree. Run every command from the repository root with
+  `src/backend/.venv/bin/python`; nothing depends on the working directory (a relative `--config` resolves against the repository
+  root, data directories come from `wsi_ai.runtime.paths`).
+- **The plan is frozen.** `experiments/configs/heldout_eval.yaml` must be tracked and clean in git (exit 3 `plan_uncommitted`; no
+  bypass flag), and its pins (protocol, split file, test-set key, Phase 9 frozen set, deployed model id) are re-confirmed by the user
+  before the real preflight. Its sha256 enters every run manifest and the access set. It is separate from `eval_protocol.yaml`, which
+  stays untouched.
+- **One lock, keyed by the test membership.** The lock file is `data/eval_locks/<task_id>/<test_set_sha256>.json`; changing only the
+  development folds or the split file's serialisation never changes it. It is written only by `TestLock`: never edit, move or delete
+  it, and never point `WSI_EVAL_LOCKS_DIR` somewhere else to obtain a fresh count. Read it without side effects:
+  `src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json`.
+- **CPU by default.** The plan's `inference.device` is `cpu`, which needs no GPU lease; `--device cuda` runs the R-26 order (lease,
+  Ollama unload, headroom check, then CUDA) and a contended GPU exits 5, never falling back to the CPU.
+- **Pseudonymous outputs.** Patients appear only as `patient_key` (`pat_` plus 16 hex). Internal slide ids appear only in the
+  git-ignored run files; the published report and the cards carry aggregates and 12-hex prefixes only, and every output is scanned.
+- **The user decides.** No agent runs `--stage run --confirm-unlock`, a rerun, a new test access, `update_model_card.py` without
+  `--dry-run`, or `heldout_report.py --publish` on real data without the user's explicit go (the approvals are listed at the end).
+
+Preconditions (preflight checks them and refuses otherwise): the Phase 9 real sequence is complete (`refit/frozen_set.json` and its
+sidecar exist, V1 to V5 are registered, V4 is `deployed`), the Phase 8 test-slide caches are N of N on the pinned extraction, the
+Phase 7 frozen split and registered V0 exist, `heldout_eval.yaml` is committed, and the lock count reads 0.
+
+```bash
+cd "$(git rev-parse --show-toplevel)"
+PLAN=experiments/configs/heldout_eval.yaml
+
+# 0. The lock count must read 0 (read-only); read it again after every stage below.
+src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
+
+# 1. Preflight. Read-only for the test: it never calls acquire, never creates the lock file and never scores a test slide.
+#    Without --run-dir it creates experiments/runs/<YYYYMMDD-HHMM>_heldout_<plan-sha8>/ and prints run_id on stdout.
+src/backend/.venv/bin/python experiments/evaluate_test.py --config experiments/configs/heldout_eval.yaml --stage preflight
+RUN="<run_id printed above>"      # a direct child of experiments/runs/ (a bare run id is enough)
+
+# 2. Seed refits: two auxiliary V4 trainings on the development set (user approves the compute first).
+src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage seed-refits --run-dir "$RUN"
+
+# 3. Freeze the access set (writes test/test_access_set.json once; touches no lock).
+src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage freeze --run-dir "$RUN"
+
+# 4. THE UNLOCK (irreversible; the user only). Without --confirm-unlock this exits 4 and creates nothing.
+src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage run --run-dir "$RUN" --confirm-unlock
+
+# 5. Attention checks on the test (the only route to held-out attention; reuses the grant, the count stays 1).
+src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage attention --run-dir "$RUN"
+
+# 6. Report: REPORT.md in the run dir; --publish also writes docs/vision-heldout-report.md (aggregates only). Read before committing.
+src/backend/.venv/bin/python experiments/heldout_report.py --run-dir "$RUN"
+src/backend/.venv/bin/python experiments/heldout_report.py --run-dir "$RUN" --publish
+
+# 7. Model cards, one registered frozen member at a time (V4 and V0 at least): dry run, read the card, then write.
+src/backend/.venv/bin/python experiments/update_model_card.py --run-dir "$RUN" --model-id tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1 --dry-run
+src/backend/.venv/bin/python experiments/update_model_card.py --run-dir "$RUN" --model-id tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1
+src/backend/.venv/bin/python experiments/update_model_card.py --run-dir "$RUN" --model-id tcga_nsclc_v0_abmil_resnet50trunc_v1 --dry-run
+src/backend/.venv/bin/python experiments/update_model_card.py --run-dir "$RUN" --model-id tcga_nsclc_v0_abmil_resnet50trunc_v1
+```
+
+The stages run in this order and no other: `preflight → seed-refits → freeze → run → attention`. `seed-refits`, `freeze`, `run` and
+`attention` all need `--run-dir` of a run whose preflight passed; `run` refuses without a frozen set (exit 2
+`frozen_set_missing`) and `attention` refuses unless the lock already holds this run's access (exit 4 `attention_before_unlock`).
+Whenever the lock count is known, stdout ends with `Held-out test accessed N time(s)` (a usage error reads nothing, so it prints no
+count); the summary JSON on stdout lists absolute resolved paths while every file in the run directory holds repository-relative
+paths only.
+
+| Flag | Stages that take it | Meaning |
+|------|---------------------|---------|
+| `--config PATH` | all | the committed plan (required) |
+| `--stage` | all | `preflight`, `seed-refits`, `freeze`, `run`, `attention` (required) |
+| `--run-dir RUN` | all; required after `preflight` | a run id or a direct child of `experiments/runs/`; anything else exits 2 `run_dir_outside_runs` |
+| `--device cpu\|cuda` | `preflight`, `seed-refits`, `run`, `attention` | overrides the plan's `inference.device` (cpu); `freeze` does not take it |
+| `--lease-timeout SECONDS` | same as `--device` | how long to wait for the GPU lease with `--device cuda` (default 600) |
+| `--confirm-unlock` | `run` only | the first real unlock; required for a real first access |
+| `--rerun --reason TEXT` | `run`, `attention` | recompute a code-only fix under the same access (below); the reason needs at least 10 non-space characters |
+| `--new-test-access --reason TEXT` | `run` only | a different frozen set as a counted second access (below) |
+| `--allow-synthetic-fixture` | all | tests only: forces `SYNTHETIC-TESTED` and refuses the real `data/` and `experiments/runs/` |
+
+A flag a stage does not take exits 2 `config_invalid` (for example `--confirm-unlock` with `attention`).
+
+What each stage does:
+
+| Stage | Reads / does | Writes (under the run dir) |
+|-------|--------------|----------------------------|
+| `preflight` | plan clean in git; plan equals the frozen protocol; split provenance; test identity (set sha, label rows, test sites disjoint from development sites, one slide per patient); frozen set; lock count 0; the real-data gates; every access-set member and its registry aliases; leakage from each member's recorded provenance; test-cache coverage of all three encoders; prior peeks at test slides (disclosed, not blocking); output-sanitisation dry run; app-versus-evaluation parity on a development slide (at most 1e-3 in logit); one instantiation of each pre-registered randomisation stage | `run_manifest.json`, `config.yaml`, `eval_protocol.yaml`, `preflight.json`, `preflight_coverage.json`, `parity.json` |
+| `seed-refits` | trains V4 with seeds 3337 and 3338 on the development refit split through `refit_model.py`'s refit core (`--seed`: init and subsampling only, never the partition), one GPU session for both with cuda; the checkpoints are never registered | `aux/seed_refits/V4_seed<s>/{run_manifest.json, seed_refit.json, checkpoint/tcga_nsclc_aux_v4_seed<s>/}` |
+| `freeze` | re-checks the gates, members and leakage, fully loads every checkpoint, writes the access set: 6 frozen members V0 to V5, the 30 fold models of V0 and V4, the 2 seed models (unless skipped), registry aliases, and the 20 derived randomisation recipes; records the subject sha256 | `test/test_access_set.json` (never overwritten: a second call exits 2) |
+| `run` | refusals first (no `--confirm-unlock`, frozen-subject mismatch, existing outputs, bags and GPU), then one `TestLock.acquire`, then every member on the identical test slides through the app's `MILPredictor` | `test/{test_access.json, predictions.jsonl, attention.h5, metrics.json, calibration.json, strata.json, comparisons.json, cv_vs_test.json, aux_metrics.json}`, updated `run_manifest.json`; published atomically, `metrics.json` last |
+| `attention` | randomisation (2 stages x 5 seeds per variant), deletion against random removal, fold and seed stability and the V4 channel-gate summary, through the Phase 10 attention library in process | `test/attention_access.json`, `test/attention_checks.json` |
+
+Notes on the stages:
+
+- **Seed refits and the budget.** The two refits are projected from the Phase 9 V4 refit report; if `2 x` that time exceeds the plan's
+  `seed_refits.max_hours` (3.0), or the plan sets `seed_refits.enabled: false`, both are skipped and recorded: the manifest gets the
+  deviation "seed stability not run; fold stability only" and `evv02_partial`. EVV-02 is then recorded as partial, with the user's
+  approval, never closed as complete. `freeze` refuses a plan that expects the seed models when they are missing (exit 3
+  `frozen_set_mismatch`) unless that partial status is recorded. The real stage needs `ablation_table5.yaml` unchanged and
+  git-clean. A completed refit directory is reused on a repeat; a half-written one exits 2 `outputs_exist_without_rerun`.
+- **Preflight is repeatable.** A failed check leaves the lock untouched; fix the cause and run `--stage preflight --run-dir "$RUN"`
+  again (the run directory accepts only the same plan bytes). With no stored application result of the deployed weights on a
+  development slide, the parity gate runs the app path in process on the first development slide by `slide_id`; it never uses a test
+  slide.
+- **The unlock refuses before it spends.** The first-access confirmation, the frozen subject (checked against the freeze record and
+  the live members), every member's feature bags and the GPU session are all checked before the lock file is touched. A crash after
+  the lock leaves an interim manifest and no `metrics.json`; repeating the same command is idempotent (`is_new: false`, the count
+  stays 1) and completes the outputs.
+- **Attention is slow.** The deletion probe is about 84 forwards per slide per variant on the test set; expect it to take much longer
+  than the unlock. Use `--device cuda` only with a free lease. `experiments/attention_checks.py` (Phase 10) refuses `--split test` and
+  must never be used on the test set; `--stage attention` is the one held-out attention path.
+- **`heldout_report.py --run-dir RUN [--paper-values PATH] [--publish]`** reads only the run's JSON (the latest rerun of each file,
+  access-1 files stay beside it), writes `REPORT.md` (14 sections, paper Tables 3 to 5 beside our values, every paper row marked "not
+  comparable") and, with `--publish`, the aggregates-only `docs/vision-heldout-report.md`: no slide id, patient key, inference id or
+  per-slide row, strata levels with fewer than 5 slides shown by size only. `--publish` refuses a synthetic run. A banned phrase,
+  identifier or path in any text writes nothing (exit 3). `--paper-values` defaults to `experiments/configs/paper_reference_values.yaml`.
+- **`update_model_card.py --run-dir RUN --model-id ID [--shortcut-review-note TEXT] [--dry-run]`** is the only writer of held-out numbers
+  into a registered card. The registered `weights_sha256` must equal in full a frozen member of the run's access set (else exit 3 and
+  nothing is written). It validates the new `model-card/1.2` card twice (against the checkpoint contract and by loading it from a
+  sibling temporary model directory), writes `<run>/model_cards/<model_id>.before.json` and `.after.json`, then replaces
+  `model_card.json` alone with `os.replace`; `checkpoint.json` and the weights are hashed before and after and never change, so
+  `inference_id` is unaffected. **The before copy is the card as it was before the FIRST update of this run and is never overwritten**,
+  so a second update of the same model keeps the original. `--dry-run` runs every check, prints the card and writes nothing. A deployed
+  member whose held-out ROC-AUC is above 0.95 exits 8 until a written review is passed with `--shortcut-review-note`. The real V0 card
+  is still "not yet evaluated" in `src/backend/tests/test_phase10_real_heatmap.py`; that test must follow the lock read-only once the
+  card changes (recorded in the Phase 16 `deferred-items.md`).
+
+**Exit codes** (the shared table in `docs/DEV_GUIDE.md`; stderr carries one JSON line `{error, reason, message, exit_code}`):
+
+| Code | Reasons |
+|------|---------|
+| 0 | ok |
+| 2 | `config_invalid`, `run_dir_outside_runs`, `outputs_exist_without_rerun`, `frozen_set_missing`, `synthetic_run_refused` |
+| 3 | `split_sha_mismatch`, `test_set_sha_mismatch`, `plan_uncommitted`, `plan_protocol_mismatch`, `frozen_set_mismatch`, `parity_failed`, `leakage_detected`, `sanitisation_failed` |
+| 4 | `test_lock_count_nonzero`, `first_access_requires_confirmation`, `new_test_access_requires_reason`, `reason_too_short`, `attention_before_unlock`, `synthetic_member_in_real_run`, `no_recorded_access` |
+| 5 | `gpu_busy`: a lease wait timeout or a failed headroom check, only with `--device cuda`; never a CPU fallback |
+| 6 | `missing_test_features`, `misaligned_features`, `slide_set_mismatch` (members scored on different slide sets) |
+| 7 | `model_card_invalid` (`update_model_card.py` only) |
+| 8 | `shortcut_review_note_required` (`update_model_card.py` only) |
+
+`evaluate_test.py` uses the codes 0 to 6; `heldout_report.py` uses 0, 2, 3 (`sanitisation_failed`, `frozen_set_mismatch`) and 4
+(`no_recorded_access`); `update_model_card.py` uses 0, 2, 3, 4, 7 and 8. **Exit 5 is contention and may be retried** once the other
+GPU job is done. **Exit 6 is deterministic missing or misaligned data and is never retried as contention**: a gap in the test-slide
+features goes back to Phase 8 (re-extract on the pinned extraction); a slide is never skipped and no member is scored on fewer slides
+than another. Exit 4 `test_lock_count_nonzero` before the first unlock means the test is already spent: stop and report it.
+
+### After the unlock
+
+Once access 1 exists:
+
+- **No decisions from the test.** No re-selection of the deployed variant (it stays the pre-registered V4), no threshold or
+  hyper-parameter change, no re-calibration (T is the checkpoint's temperature and is never fitted on the test) and no
+  re-registration driven by test results.
+- **Code fix, same access (a rerun).** A fix that changes no model reruns with a reason and the original run directory:
+  `src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage run --run-dir "$RUN" --rerun --reason "<why>"`
+  (and the same with `--stage attention` for an attention fix). Commit the fix first. It reuses the frozen access set and the seed
+  checkpoints (nothing is frozen or trained), calls `acquire` with the same subject (`is_new: false`, the count stays 1) and writes
+  `test/rerun_<n>/` with `rerun_count` = n; the access-1 files are never overwritten. A run rerun and an attention rerun share one
+  numbering. `run_manifest.reruns[]` records `{n, stage, reason, code_commit, files_changed, created_at}` (the changed files are
+  diffed from the commit the lock recorded at access 1). A rerun can only re-evaluate a recorded access (exit 4 `no_recorded_access`
+  otherwise), takes no `--confirm-unlock` or `--new-test-access` (exit 2), and its reason needs 10 non-space characters (exit 4
+  `reason_too_short`). Without `--rerun`, a stage whose outputs exist exits 2 `outputs_exist_without_rerun`. The report renders
+  from the latest rerun, lists every rerun with its reason, shows the access-1 deployed ROC-AUC next to the latest and prints
+  "test accessed N time(s); recomputed R time(s)".
+- **Model change, new access.** Any change to a model evaluated on the test is a new, reasoned, counted access in a **new** run
+  directory: `--stage run --run-dir "$NEWRUN" --new-test-access --reason "<why>"` on a different frozen set. A different subject
+  without the flag exits 4 `new_test_access_requires_reason`; the lock records the reason and every label of that run reads
+  "test accessed 2 time(s)". The flag is refused (exit 2) against a lock at count 0, because the first access is made with
+  `--confirm-unlock`, and in a run directory that already holds outputs.
+
+**Known limit (decided 2026-10-21: "gap plan later").** Today a reasoned second test access cannot be *prepared* after access 1.
+`--stage preflight`, `--stage seed-refits` and `--stage freeze` all require a lock count of 0 and exit 4 `test_lock_count_nonzero`
+on a spent lock (the count-0 check is implemented unconditionally), so `--new-test-access` on `--stage run` is reachable only for a
+run directory that was frozen before access 1. There is no workaround: never edit, move or delete the lock, never repoint
+`WSI_EVAL_LOCKS_DIR`, and never hand-edit run files to get past the exit. The intended flow stays the one above (a model change
+after the unlock is a new, reasoned, counted access in a new run directory), and a gap plan after Phase 16 verification will add a
+spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count 1 or more, reason recorded, run labelled
+with the count). Until that lands, an operator who needs to evaluate a changed model after access 1 stops and reports to the user.
+
+### Rehearsal on development slides (opt-in, test only)
+
+The whole chain is proven on a synthetic world by `tests/test_evaluate_test.py::test_full_pipeline_synthetic_end_to_end`. Before the
+real unlock the user runs one real rehearsal on **development** slides only: it scores the six registered members and the V0/V4
+fold checkpoints (36 members) through the same prediction path, compares the deployed member with the stored development
+inferences (at most 1e-3), times the bootstrap at B = 10000, renders the report and checks the card blocks in a temporary
+directory, and proves that the real models, runs, locks, splits and docs are unchanged. It prints no metric value (development
+numbers are in-sample for the refit members) and is skipped unless the switch is set; `HELDOUT_REAL_DEV_REHEARSAL` is a test
+switch, not a `WSI_*` setting:
+
+```bash
+cd experiments && HELDOUT_REAL_DEV_REHEARSAL=1 ../src/backend/.venv/bin/python -m pytest tests/test_heldout_real_dev_rehearsal.py -s -rs
+```
+
+### User approvals of the real sequence
+
+1. **Freeze the plan:** re-confirm and commit `experiments/configs/heldout_eval.yaml` with its pins before the real preflight (every
+   stage refuses a plan that is not tracked and clean).
+2. **Approve the seed-refit compute** (2 V4 trainings on the development set), or approve skipping it and recording EVV-02 as partial.
+3. **Approve THE unlock** (irreversible): only after Phase 9's real runs are complete, the Phase 16 code is merged and green and
+   preflight passes. No agent runs `--stage run --confirm-unlock` without the user's explicit go.
+4. **Approve the model-card updates** for every registered frozen member (at least V4 and V0).
+5. **Shortcut review:** if the deployed held-out ROC-AUC is above 0.95, write the review note (`--shortcut-review-note`) or pause.
+6. **Approve any rerun** (`--rerun --reason`) after the unlock; it is disclosed in the report and the card.
+7. **Commit** the generated `docs/vision-heldout-report.md` after reading it (aggregates only, no identifiers).
+8. Only with `--device cuda`: stop Ollama models and other GPU programs first (the default cpu needs nothing).
+9. No installs, downloads, licence acceptances or `.env`/`WSI_*` changes.
+
+Tests of this phase (all on synthetic fixtures in temporary directories):
+`cd experiments && ../src/backend/.venv/bin/python -m pytest tests/test_evaluate_test.py tests/test_heldout_report.py tests/test_update_model_card.py`.
 
 ## `train_mil.py` configuration keys and flags (Phase 5)
 
