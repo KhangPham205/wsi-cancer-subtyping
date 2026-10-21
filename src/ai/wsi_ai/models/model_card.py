@@ -927,6 +927,58 @@ def _evaluated_block_errors(held_out: Mapping[str, Any], card: Mapping[str, Any]
     if metrics is not None and not isinstance(metrics, Mapping):
         errors.append("held_out_test.metrics must be a mapping.")
     errors.extend(_metric_errors(metrics, "held_out_test.metrics"))
+    errors.extend(_attention_block_errors(held_out))
+    return errors
+
+
+_ATTENTION_LEAVES = ("randomisation_median_rho", "attention_uv_median_rho", "deletion_d_q10", "fold_stability_median_rho")
+_ATTENTION_LEVEL_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_median_rho", "attention_uv_level")
+
+
+def _attention_block_errors(held_out: Mapping[str, Any]) -> list[str]:
+    """The ``held_out_test.attention_checks`` rules of a 1.2 evaluated block (16-30, D-23, D-33).
+
+    A mapping needs a ``{value, ci95, reason}`` leaf with a two-number ``ci95`` for every present rho or deletion value
+    and a non-empty ``caveat``. The four additive keys (``randomisation_stage``, ``randomisation_level``,
+    ``attention_uv_median_rho``, ``attention_uv_level``) come all or none, and the level, stage and second level must be
+    the pre-registered ones. The 16-02 shape (no additive keys) stays valid. Without checks the block says why in
+    ``attention_checks_reason``.
+    """
+    path = "held_out_test.attention_checks"
+    attention = held_out.get("attention_checks")
+    if attention is None:
+        reason = held_out.get("attention_checks_reason")
+        if not (isinstance(reason, str) and reason.strip()):
+            return ["held_out_test.attention_checks_reason must be a non-empty string when attention_checks is null."]
+        return []
+    if not isinstance(attention, Mapping):
+        return [f"{path} must be a mapping or null."]
+    errors: list[str] = []
+    for key in _ATTENTION_LEAVES:
+        if key not in attention:
+            continue
+        leaf = attention[key]
+        if not isinstance(leaf, Mapping) or "value" not in leaf:
+            errors.append(f"{path}.{key} must be a mapping with a value.")
+            continue
+        errors.extend(_metric_errors(leaf, f"{path}.{key}"))
+    caveat = attention.get("caveat")
+    if not (isinstance(caveat, str) and caveat.strip()):
+        errors.append(f"{path}.caveat must be a non-empty string.")
+    present = [key for key in _ATTENTION_LEVEL_KEYS if key in attention]
+    if present and len(present) != len(_ATTENTION_LEVEL_KEYS):
+        missing = [key for key in _ATTENTION_LEVEL_KEYS if key not in attention]
+        errors.append(f"{path} carries only some of the randomisation level keys; missing {missing}.")
+    elif present:
+        level, stage = attention["randomisation_level"], attention["randomisation_stage"]
+        if level != HELD_OUT_RANDOMISATION_FLAG_LEVEL:
+            errors.append(f"{path}.randomisation_level must be {HELD_OUT_RANDOMISATION_FLAG_LEVEL!r}.")
+        if stage != HELD_OUT_RANDOMISATION_LEVELS[HELD_OUT_RANDOMISATION_FLAG_LEVEL]:
+            errors.append(
+                f"{path}.randomisation_stage must be {HELD_OUT_RANDOMISATION_LEVELS[HELD_OUT_RANDOMISATION_FLAG_LEVEL]!r}."
+            )
+        if attention["attention_uv_level"] != "attention_head":
+            errors.append(f"{path}.attention_uv_level must be 'attention_head'.")
     return errors
 
 

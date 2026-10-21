@@ -860,6 +860,77 @@ def test_held_out_card_block_validates_with_model_card_1_2(tmp_path):
     assert validate_model_card(apply_held_out_results(card, second), contract=contract) == []
 
 
+def _level_keys() -> dict:
+    return {
+        "randomisation_stage": "instance_encoder",
+        "randomisation_level": "encoder_and_head",
+        "attention_uv_median_rho": {"value": 0.55, "ci95": [0.45, 0.66], "reason": None},
+        "attention_uv_level": "attention_head",
+    }
+
+
+def test_held_out_card_block_carries_randomisation_level_and_attention_uv(tmp_path):
+    from test_model_card import saved_dual_card
+
+    from wsi_ai.models.model_card import apply_held_out_results, load_model_card, validate_model_card
+
+    contract, card, directory = saved_dual_card(tmp_path)
+    metrics, calibration = _block_inputs()
+    summary = {**_attention_summary(contract.weights_sha256), **_level_keys()}
+    block = heldout.held_out_card_block(
+        metrics, calibration, summary, ACCESS, N30,
+        member_id="V4", member_weights_sha256_prefix=contract.weights_sha256[:12],
+    )
+    checks = block["attention_checks"]
+    assert checks["randomisation_stage"] == "instance_encoder" and checks["randomisation_level"] == "encoder_and_head"
+    assert checks["attention_uv_level"] == "attention_head"
+    assert checks["attention_uv_median_rho"] == {"value": 0.55, "ci95": [0.45, 0.66], "reason": None}
+    assert checks["randomisation_median_rho"]["value"] == 0.12
+    assert set(checks) == {
+        "randomisation_median_rho", "deletion_d_q10", "fold_stability_median_rho", "caveat", *_level_keys(),
+    }
+    updated = apply_held_out_results(card, block)
+    assert validate_model_card(updated, contract=contract) == []
+    (directory / "model_card.json").write_text(json.dumps(updated))
+    assert load_model_card(directory) == updated
+
+    # an attention summary of other weights attaches nothing, new keys included
+    other = heldout.held_out_card_block(
+        metrics, calibration, {**summary, "member_weights_sha256_prefix": "9" * 12}, ACCESS, N30,
+        member_id="V4", member_weights_sha256_prefix=contract.weights_sha256[:12],
+    )
+    assert other["attention_checks"] is None and other["attention_checks_reason"]
+
+
+def test_held_out_card_block_partial_attention_keys_raise():
+    from wsi_ai.models.model_card import HELD_OUT_RANDOMISATION_FLAG_LEVEL, HELD_OUT_RANDOMISATION_LEVELS
+
+    assert HELD_OUT_RANDOMISATION_LEVELS == {"attention_head": "attention_uv", "encoder_and_head": "instance_encoder"}
+    assert HELD_OUT_RANDOMISATION_FLAG_LEVEL == "encoder_and_head"
+    metrics, calibration = _block_inputs()
+    weights = "a" * 64
+
+    def build(extra):
+        return heldout.held_out_card_block(
+            metrics, calibration, {**_attention_summary(weights), **extra}, ACCESS, N30,
+            member_id="V4", member_weights_sha256_prefix=weights[:12],
+        )
+
+    full = _level_keys()
+    for count in (1, 2, 3):
+        partial = dict(list(full.items())[:count])
+        with pytest.raises(ValueError, match="only some"):
+            build(partial)
+    for key, value in (
+        ("randomisation_level", "attention_head"), ("randomisation_stage", "attention_uv"), ("attention_uv_level", "encoder_and_head"),
+    ):
+        with pytest.raises(ValueError):
+            build({**full, key: value})
+    assert set(build({})["attention_checks"]) == {
+        "randomisation_median_rho", "deletion_d_q10", "fold_stability_median_rho", "caveat",
+    }
+
+
 def test_held_out_card_block_refuses_inconsistent_inputs():
     metrics, calibration = _block_inputs()
     common = {"member_id": "V4", "member_weights_sha256_prefix": "a" * 12}

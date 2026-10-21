@@ -1270,3 +1270,119 @@ def test_apply_held_out_results_v0_1_0_and_v4_1_1_to_1_2(tmp_path):
     assert v4_once["deployment"] == v4_card["deployment"] and v4_once["license_notice"] == LICENSE_NOTICE_NC
     (v4_dir / "model_card.json").write_text(json.dumps(v4_twice))
     assert load_model_card(v4_dir) == v4_twice
+
+
+# --------------------------------------------------------------------------- 1.2: the attention block (16-30, D-23, D-33)
+def _attention_leaf_fixture(value, lo=None, hi=None, reason=None) -> dict:
+    return {"value": value, "ci95": None if lo is None else [lo, hi], "reason": reason}
+
+
+def attention_block(*, new_keys: bool) -> dict:
+    """An ``attention_checks`` mapping in the 16-02 shape, plus the four additive keys when ``new_keys``."""
+    block = {
+        "randomisation_median_rho": _attention_leaf_fixture(0.31, 0.2, 0.42),
+        "deletion_d_q10": _attention_leaf_fixture(0.03, 0.0, 0.07),
+        "fold_stability_median_rho": _attention_leaf_fixture(0.4, 0.3, 0.5),
+        "caveat": "Attention is an association with the model output, not a localisation of tissue.",
+    }
+    if new_keys:
+        block.update(
+            randomisation_stage="instance_encoder",
+            randomisation_level="encoder_and_head",
+            attention_uv_median_rho=_attention_leaf_fixture(0.55, 0.45, 0.66),
+            attention_uv_level="attention_head",
+        )
+    return block
+
+
+def attention_card(attention, **extra) -> tuple[CheckpointContract, dict]:
+    contract, card = v0_evaluated_card()
+    held_out = card["held_out_test"]
+    held_out["attention_checks"] = attention
+    held_out.pop("attention_checks_reason", None)
+    held_out.update(extra)
+    return contract, card
+
+
+def _attention_errors(attention, **extra) -> list[str]:
+    contract, card = attention_card(attention, **extra)
+    return validate_model_card(card, contract=contract)
+
+
+NEW_ATTENTION_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_median_rho", "attention_uv_level")
+
+
+def test_evaluated_block_attention_old_shape_still_validates():
+    assert _attention_errors(attention_block(new_keys=False)) == []
+
+
+def test_evaluated_block_attention_new_keys_validate():
+    assert _attention_errors(attention_block(new_keys=True)) == []
+    block = attention_block(new_keys=True)
+    block["attention_uv_median_rho"] = _attention_leaf_fixture(None, reason="the attention_uv stage was not run for V4")
+    assert _attention_errors(block) == []
+
+
+@pytest.mark.parametrize("keep", [(), ("randomisation_stage",), ("randomisation_stage", "randomisation_level"), NEW_ATTENTION_KEYS[1:]])
+def test_evaluated_block_attention_keys_all_or_none(keep):
+    block = attention_block(new_keys=True)
+    for key in NEW_ATTENTION_KEYS:
+        if key not in keep:
+            del block[key]
+    errors = _attention_errors(block)
+    if len(keep) == 0:
+        assert errors == []
+        return
+    missing = [key for key in NEW_ATTENTION_KEYS if key not in keep]
+    assert errors and all(any(key in error for error in errors) for key in missing), errors
+    assert any("held_out_test.attention_checks" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("randomisation_stage", "attention_uv"),
+        ("randomisation_level", "attention_head"),
+        ("randomisation_level", "other"),
+        ("attention_uv_level", "encoder_and_head"),
+    ],
+)
+def test_evaluated_block_attention_level_must_be_preregistered(key, value):
+    block = attention_block(new_keys=True)
+    block[key] = value
+    errors = _attention_errors(block)
+    assert any(f"held_out_test.attention_checks.{key}" in error for error in errors), errors
+
+
+@pytest.mark.parametrize("leaf", ["randomisation_median_rho", "attention_uv_median_rho", "deletion_d_q10", "fold_stability_median_rho"])
+@pytest.mark.parametrize("ci", [None, [0.1], [0.1, "x"], [0.1, 0.2, 0.3]])
+def test_evaluated_block_attention_leaf_needs_ci_when_valued(leaf, ci):
+    block = attention_block(new_keys=True)
+    block[leaf]["ci95"] = ci
+    errors = _attention_errors(block)
+    assert any(f"held_out_test.attention_checks.{leaf}.ci95" in error for error in errors), errors
+    block[leaf] = _attention_leaf_fixture(None, reason="not run")
+    assert _attention_errors(block) == []
+    block[leaf] = "0.3"
+    assert any(f"held_out_test.attention_checks.{leaf}" in error for error in _attention_errors(block))
+
+
+def test_evaluated_block_attention_null_needs_reason():
+    contract, card = attention_card(None, attention_checks_reason="attention checks ran on another weights file")
+    assert validate_model_card(card, contract=contract) == []
+    for reason in (None, "", "   ", 3):
+        contract, card = attention_card(None)
+        if reason is not None:
+            card["held_out_test"]["attention_checks_reason"] = reason
+        errors = validate_model_card(card, contract=contract)
+        assert any("held_out_test.attention_checks_reason" in error for error in errors), (reason, errors)
+    for caveat in ("", "  ", None):
+        block = attention_block(new_keys=True)
+        block["caveat"] = caveat
+        errors = _attention_errors(block)
+        assert any("held_out_test.attention_checks.caveat" in error for error in errors), (caveat, errors)
+    block = attention_block(new_keys=True)
+    del block["caveat"]
+    assert any("held_out_test.attention_checks.caveat" in error for error in _attention_errors(block))
+    assert any("held_out_test.attention_checks must be" in error for error in _attention_errors("none"))
+
