@@ -13,6 +13,13 @@ artifact is published atomically with the access record and the manifest. All th
 run with a passing preflight. The later stages extend :data:`STAGES`, :data:`STAGE_FLAGS` and the ``--stage`` choices of
 :func:`build_parser`.
 
+After the unlock (16-20) the run stage has two disclosed paths and no silent one: ``--rerun --reason TEXT`` recomputes a
+code-only fix into ``test/rerun_<n>/`` under the SAME access (count unchanged, ``run_manifest.reruns[]`` with the reason, the
+commit and the files changed), and ``--new-test-access --reason TEXT`` evaluates a different frozen set, in a run directory
+of its own, as a counted second access (every label then reads "test accessed 2 time(s)"). Nothing else can touch the test
+twice: outputs that exist are never overwritten (exit 2 ``outputs_exist_without_rerun``) and the lock is keyed by the test
+membership, never by the split file.
+
 Run::
 
     python experiments/evaluate_test.py --config experiments/configs/heldout_eval.yaml --stage preflight
@@ -66,6 +73,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -97,12 +105,14 @@ from wsi_ai.evaluation.calibration import apply_temperature
 from wsi_ai.evaluation.cv_analysis import SCAN_IDENTIFIER_KINDS, scan_run_dir
 from wsi_ai.evaluation.run_manifest import (
     RunManifestError,
+    git_state,
     load_run_manifest,
     make_run_id,
     update_run_manifest,
     write_run_manifest,
 )
 from wsi_ai.evaluation.test_lock import (
+    MIN_REASON_CHARS,
     TestAccessGrant,
     TestAccessRefused,
     TestLock,
@@ -148,6 +158,7 @@ from wsi_ai.runtime.paths import (
     processed_dir,
     raw_data_dir,
     relative_to_repo,
+    repo_root,
     resolve_run_dir,
     resolved_paths_summary,
 )
@@ -191,7 +202,7 @@ SEED_SKIP_MESSAGE = "seed stability not run; fold stability only"
 #: Manifest keys a stage rewrite carries forward from the prior manifest (the stages rewrite ``run_manifest.json`` whole).
 _CARRIED_MANIFEST_KEYS = (
     "plan_git_check", "test_lock", "device", "prior_test_inferences", "seed_refits", "evv02_partial", "freeze",
-    "run", "lock_file_sha256_after", "torch_threads",
+    "run", "lock_file_sha256_after", "torch_threads", "reruns",
 )
 RECIPE_SCHEME = (
     "Phase 10 library scheme (D-23 as amended 2026-10-19): cumulative stages, seed + stage index per stage, "
@@ -218,7 +229,9 @@ STAGE_FLAGS: dict[str, frozenset[str]] = {
     "preflight": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
     "seed-refits": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
     "freeze": frozenset({"run_dir", "allow_synthetic_fixture"}),
-    "run": frozenset({"run_dir", "confirm_unlock", "device", "lease_timeout", "allow_synthetic_fixture"}),
+    "run": frozenset({
+        "run_dir", "confirm_unlock", "rerun", "new_test_access", "reason", "device", "lease_timeout", "allow_synthetic_fixture",
+    }),
 }
 _FLAG_OPTIONS = {
     "run_dir": "--run-dir", "confirm_unlock": "--confirm-unlock", "new_test_access": "--new-test-access",
@@ -2762,22 +2775,95 @@ def _check_bags(members: Sequence[Member], inputs: HeldoutInputs) -> None:
 
 
 def _acquire_access(
-    inputs: HeldoutInputs, subject: dict[str, Any], run_id: str, *, confirm: bool, session: dict[str, Any]
+    inputs: HeldoutInputs, subject: dict[str, Any], run_id: str, *, confirm: bool, session: dict[str, Any],
+    new_access: bool = False, reason: str | None = None,
 ) -> TestAccessGrant:
-    """The one lock access of the unlock under the frozen subject (D-07); a refusal is exit 4 with its ``reason_code``."""
+    """The one lock access of a run under the frozen subject (D-07); a refusal is exit 4 with its ``reason_code``.
+
+    ``new_access`` and ``reason`` are the ``--new-test-access --reason`` pair (16-20): ``TestLock`` itself decides, refuses
+    a different subject without them (``new_test_access_requires_reason``) or with a short reason (``reason_too_short``) and
+    logs the refusal. The same subject is never a new access, whatever the flags say.
+    """
     lock = TestLock.from_cv_split_dict(inputs.split_mapping)
     try:
         return lock.acquire(
             subject, subject_kind="heldout_access_set", run_id=run_id, honesty_level=inputs.honesty_level,
-            protocol_sha256=inputs.protocol_sha256, new_access=False, reason=None, confirm_first_access=confirm,
+            protocol_sha256=inputs.protocol_sha256, new_access=new_access, reason=reason, confirm_first_access=confirm,
         )
     except TestAccessRefused as exc:
         session["count"] = exc.access_count
         raise _fail(EXIT_TEST_REFUSED, exc.reason_code, str(exc), access_count=exc.access_count) from None
 
 
+_RERUN_DIR = re.compile(r"rerun_([1-9][0-9]*)")
+_GIT_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _check_run_modes(args: argparse.Namespace) -> None:
+    """The flag combinations of ``--stage run`` (exit 2 ``config_invalid``; nothing is read yet).
+
+    ``--rerun`` (a code-only fix, D-02) and ``--new-test-access`` (a model change, D-07) exclude each other; ``--reason``
+    belongs to exactly those two; a rerun is never a first access, so ``--confirm-unlock`` does not apply to it and a rerun
+    without ``--reason`` is refused.
+    """
+    if args.rerun and args.new_test_access:
+        raise _config_error(
+            "--rerun and --new-test-access exclude each other: a rerun never changes the model, a new access always does."
+        )
+    if args.rerun and args.confirm_unlock:
+        raise _config_error("--rerun is never a first access; --confirm-unlock does not apply to it.")
+    if args.reason is not None and not (args.rerun or args.new_test_access):
+        raise _config_error("--reason belongs to --rerun or --new-test-access.")
+    if args.rerun and args.reason is None:
+        raise _config_error("--rerun needs --reason TEXT (at least 10 non-space characters).")
+
+
+def _check_reason(reason: str | None) -> str:
+    """The rerun reason: at least ``MIN_REASON_CHARS`` non-space characters, else exit 4 ``reason_too_short`` (D-07)."""
+    text = reason or ""
+    if len("".join(text.split())) < MIN_REASON_CHARS:
+        raise _fail(
+            EXIT_TEST_REFUSED, "reason_too_short",
+            f"The reason needs at least {MIN_REASON_CHARS} non-space characters.",
+        )
+    return text
+
+
+def _completed_reruns(run_dir: Path) -> list[int]:
+    """The ``n`` of every ``test/rerun_<n>/`` that has its ``metrics.json`` (a published rerun), ascending."""
+    found: list[int] = []
+    for child in (run_dir / TEST_DIR).iterdir() if (run_dir / TEST_DIR).is_dir() else []:
+        match = _RERUN_DIR.fullmatch(child.name)
+        if match and child.is_dir() and (child / METRICS_FILE).is_file():
+            found.append(int(match.group(1)))
+    return sorted(found)
+
+
+def _code_changes(since_commit: Any) -> tuple[str, list[str]]:
+    """``(HEAD commit, files changed since since_commit)`` for ``reruns[]`` (D-02; T-16-67).
+
+    Fixed argv, no shell: the two commits are checked to be full hex hashes before they reach git, and the names come back
+    NUL separated (``-z``). A missing or unusable commit exits 2 ``config_invalid`` (the diff cannot be disclosed).
+    """
+    head = git_state().get("commit")
+    if not (isinstance(since_commit, str) and _GIT_COMMIT.fullmatch(since_commit)):
+        raise _config_error("The lock records no usable git commit for this access, so the files changed cannot be listed.")
+    if not (isinstance(head, str) and _GIT_COMMIT.fullmatch(head)):
+        raise _config_error("The current git commit cannot be determined, so the files changed cannot be listed.")
+    try:
+        done = subprocess.run(
+            ["git", "diff", "--name-only", "-z", since_commit, head, "--"],
+            cwd=str(repo_root()), capture_output=True, text=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise _config_error("git diff failed; the files changed since the access cannot be listed.") from None
+    if done.returncode != 0:
+        raise _config_error("git diff failed; the files changed since the access cannot be listed.")
+    return head, sorted(name for name in done.stdout.split("\0") if name)
+
+
 def run_run_stage(args: argparse.Namespace, session: dict[str, Any] | None = None) -> int:
-    """``--stage run``: the single unlock (D-02, D-07, D-09, D-12, D-14, D-28, D-29).
+    """``--stage run``: the single unlock (D-02, D-07, D-09, D-12, D-14, D-28, D-29), its reruns and a reasoned new access.
 
     Needs a passing preflight and ``test/test_access_set.json`` in ``--run-dir``. Order: the cheap checks (frozen access set
     read from disk, outputs absent, live members equal to the frozen ones) -> the device (``--device cuda`` opens
@@ -2785,15 +2871,57 @@ def run_run_stage(args: argparse.Namespace, session: dict[str, Any] | None = Non
     :func:`compute_artifacts` -> ``test/test_access.json`` -> :func:`publish_outputs` (``metrics.json`` last) -> the
     run-directory scan -> the manifest rewrite. A crash after the acquire leaves no ``test/metrics.json`` and the same
     command restarts under the same subject (``is_new`` false, count unchanged).
+
+    ``--rerun --reason TEXT`` (D-02, a code-only fix) recomputes into ``test/rerun_<n>/`` under the SAME access (see
+    :func:`_rerun`); ``--new-test-access --reason TEXT`` (D-07) evaluates a different frozen set, in a run directory of its
+    own, as a counted second access. A second access or a rerun is never presented as the first: both are counted, labelled
+    and listed.
     """
     started = time.monotonic()
     session = session if session is not None else {}
+    _check_run_modes(args)
     stage = _open_stage(args, "run", session, allow_spent=True)
     try:
+        if args.rerun:
+            return _rerun(args, stage, session, started)
         return _unlock(args, stage, session, started)
     except CliError as exc:
         _record_stage_failure(stage.run_dir, exc, "run")
         raise
+
+
+def _access_mapping(
+    stage: _StageRun, document: dict[str, Any], members: Sequence[Member], grant: TestAccessGrant, rerun_count: int
+) -> dict[str, Any]:
+    """The ``access`` mapping :func:`compute_artifacts` reads: the lock's current count, the rerun number, the frozen members."""
+    return {
+        "run_id": stage.run_dir.name, "test_access_count": grant.test_access_count, "rerun_count": rerun_count,
+        "subject_sha256": grant.subject_sha256, "honesty_level": stage.inputs.honesty_level,
+        "members": [{**entry, "temperature": m.temperature} for entry, m in zip(document["members"], members, strict=True)],
+    }
+
+
+def _publish_scored(
+    stage: _StageRun, scored: ScoredMembers, access: Mapping[str, Any], grant: TestAccessGrant, *,
+    target_rel: str, record_relpath: str | None,
+) -> tuple[list[str], dict[str, Any]]:
+    """Artifacts, the access record (through the one writer) and the atomic publish into ``target_rel``; then the scan."""
+    inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    artifacts: dict[str, Any] = {PREDICTIONS_FILE: scored.rows}
+    artifacts[ATTENTION_FILE] = lambda path: write_attention_h5(path, scored, inputs)
+    artifacts.update(compute_artifacts(scored.rows, inputs, plan, access))
+    if record_relpath is None:
+        write_test_access_record(run_dir, grant)
+    else:
+        write_test_access_record(run_dir, grant, relpath=record_relpath)
+    published = publish_outputs(run_dir, artifacts, target_rel=target_rel)
+    report = scan_run_dir(run_dir, check_test_ids=False)
+    if report["identifier_hits"]:
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(report['identifier_hits'])} identifier finding(s) in the run directory after the unlock.",
+        )
+    return published, report
 
 
 def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any], started: float) -> int:
@@ -2801,46 +2929,49 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
     _check_honesty(stage)
     document = _read_access_set(stage)
     if (run_dir / TEST_DIR / METRICS_FILE).exists():
+        if args.new_test_access:
+            raise _config_error(
+                "--new-test-access is refused in a run directory that already has access outputs; "
+                "a model change is evaluated in a new run directory."
+            )
         raise _fail(
-            EXIT_CONFIG, "outputs_exist_without_rerun", "test/metrics.json already exists; the unlock outputs are never overwritten."
+            EXIT_CONFIG, "outputs_exist_without_rerun",
+            "test/metrics.json already exists; the unlock outputs are never overwritten "
+            "(a code-only fix is recomputed with --rerun --reason).",
         )
     members = _frozen_members(stage, document)
     _load_phase9_stats(inputs)
     subject = access_subject(document)
     subject_sha = subject_sha256(subject)
     device = args.device or plan["inference"]["device"]
+    if args.new_test_access and TestLock.from_cv_split_dict(inputs.split_mapping).access_count() == 0:
+        raise _config_error(
+            "--new-test-access needs a recorded first access to be new against; the first access is made "
+            "without it (with --confirm-unlock on real data)."
+        )
     _check_first_access(inputs, confirm=args.confirm_unlock)
     _check_bags(members, inputs)  # every refusal that needs no lock comes before it: bags, then the GPU, then acquire
 
     with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose="heldout_eval") as resolved:
-        grant = _acquire_access(inputs, subject, run_dir.name, confirm=args.confirm_unlock, session=session)
+        grant = _acquire_access(
+            inputs, subject, run_dir.name, confirm=args.confirm_unlock, session=session,
+            new_access=args.new_test_access, reason=args.reason,
+        )
         session["count"] = grant.test_access_count
         unlocked = {
             "status": "unlocked", "test_access_count": grant.test_access_count, "test_set_sha256": grant.test_set_sha256,
             "access_index": grant.access_index, "subject_sha256": grant.subject_sha256, "is_new": grant.is_new,
         }
+        if grant.reason:
+            unlocked["reason"] = grant.reason
         # the ledger follows the lock at once: a crash from here on leaves a manifest that says the access is spent
         _write_stage_manifest(
             run_dir, inputs, stage="run", status="running", test_access=unlocked,
             extra={"lock_file_sha256_after": grant.lock_file_sha256_after},
         )
         scored = score_members(members, inputs.test_ids, inputs, resolved)
-    access = {
-        "run_id": run_dir.name, "test_access_count": grant.test_access_count, "rerun_count": 0,
-        "subject_sha256": subject_sha, "honesty_level": inputs.honesty_level,
-        "members": [{**entry, "temperature": m.temperature} for entry, m in zip(document["members"], members, strict=True)],
-    }
-    artifacts: dict[str, Any] = {PREDICTIONS_FILE: scored.rows}
-    artifacts[ATTENTION_FILE] = lambda path: write_attention_h5(path, scored, inputs)
-    artifacts.update(compute_artifacts(scored.rows, inputs, plan, access))
-    write_test_access_record(run_dir, grant)
-    published = publish_outputs(run_dir, artifacts, target_rel=TEST_DIR)
-    report = scan_run_dir(run_dir, check_test_ids=False)
-    if report["identifier_hits"]:
-        raise _fail(
-            EXIT_INTEGRITY, "sanitisation_failed",
-            f"{len(report['identifier_hits'])} identifier finding(s) in the run directory after the unlock.",
-        )
+    access = _access_mapping(stage, document, members, grant, 0)
+    published, report = _publish_scored(stage, scored, access, grant, target_rel=TEST_DIR, record_relpath=None)
     seconds = round(time.monotonic() - started, 3)
     outputs = {name: _sha256_bytes((run_dir / TEST_DIR / name).read_bytes()) for name in published}
     run_record = {
@@ -2870,6 +3001,7 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
         "honesty_level": inputs.honesty_level,
         "subject_sha256": subject_sha,
         "is_new": grant.is_new,
+        "access_index": grant.access_index,
         "test_access_count": grant.test_access_count,
         "rerun_count": 0,
         "n_members": len(members),
@@ -2886,16 +3018,120 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
     return EXIT_OK
 
 
+def _rerun(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any], started: float) -> int:
+    """``--stage run --rerun --reason TEXT``: a code-only fix recomputed under the SAME access (D-02, T-16-64, T-16-65).
+
+    The run must already have its access-1 outputs and its subject must be a recorded access of the lock (else exit 4
+    ``no_recorded_access``; nothing is logged). The frozen access set and the seed-refit checkpoints on disk are reused,
+    never re-frozen or retrained, so ``acquire`` returns ``is_new`` false and the count does not move; it appends one more
+    evaluation to that access. Every output goes to ``test/rerun_<n>/`` (``n`` = 1, 2, ... in order, ``rerun_count`` = ``n``
+    in each file, the access record at ``test/rerun_<n>/test_access.json`` through the one writer) and the access-1 files are
+    never touched. ``run_manifest.reruns[]`` gets ``{n, stage, reason, code_commit, files_changed, created_at}`` with the
+    files changed between the commit recorded at the access and HEAD (fixed-argv ``git diff --name-only``). The reason needs
+    at least ten non-space characters (exit 4 ``reason_too_short``).
+    """
+    inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    _check_honesty(stage)
+    document = _read_access_set(stage)
+    if not (run_dir / TEST_DIR / METRICS_FILE).is_file():
+        raise _config_error("--rerun needs the access-1 outputs of this run directory; run --stage run first.")
+    reason = _check_reason(args.reason)
+    done = _completed_reruns(run_dir)
+    if done != list(range(1, len(done) + 1)):
+        raise _config_error("The test/rerun_<n>/ directories of this run are not numbered 1, 2, ... in order.")
+    n = len(done) + 1
+    members = _frozen_members(stage, document)
+    _load_phase9_stats(inputs)
+    subject = access_subject(document)
+    subject_sha = subject_sha256(subject)
+    lock = TestLock.from_cv_split_dict(inputs.split_mapping)
+    recorded = [a for a in lock.accesses() if a.get("subject_sha256") == subject_sha]
+    if not recorded:
+        raise _fail(
+            EXIT_TEST_REFUSED, "no_recorded_access",
+            "The frozen subject of this run has no recorded access in the lock; a rerun re-evaluates a recorded access only "
+            "(a different model set is --new-test-access in a new run directory).",
+            access_count=lock.access_count(),
+        )
+    code_commit, files_changed = _code_changes(recorded[0].get("git_commit"))
+    device = args.device or plan["inference"]["device"]
+    _check_bags(members, inputs)
+
+    target_rel = f"{TEST_DIR}/rerun_{n}"
+    entry = {
+        "n": n, "stage": "run", "reason": reason, "code_commit": code_commit, "files_changed": files_changed,
+        "created_at": _now_iso(),
+    }
+    with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose="heldout_eval") as resolved:
+        grant = _acquire_access(inputs, subject, run_dir.name, confirm=False, session=session)
+        session["count"] = grant.test_access_count
+        if grant.is_new:  # impossible after the recorded-access check; never present a new access as a rerun
+            raise _fail(
+                EXIT_TEST_REFUSED, "new_test_access_requires_reason", "The rerun created a new access; this must never happen.",
+                access_count=grant.test_access_count,
+            )
+        prior = load_run_manifest(run_dir)
+        reruns = [r for r in (prior.get("reruns") or []) if r.get("n") != n] + [entry]
+        spent = {**(prior.get("test_access") or {}), "test_access_count": grant.test_access_count}
+        # the rerun is disclosed at once: a crash from here on leaves the evaluation in the lock AND this entry in the manifest
+        _write_stage_manifest(
+            run_dir, inputs, stage="run", status="running", test_access=spent,
+            extra={"reruns": reruns, "lock_file_sha256_after": grant.lock_file_sha256_after},
+        )
+        scored = score_members(members, inputs.test_ids, inputs, resolved)
+    access = _access_mapping(stage, document, members, grant, n)
+    (run_dir / target_rel).mkdir(parents=True, exist_ok=True)
+    published, report = _publish_scored(
+        stage, scored, access, grant, target_rel=target_rel, record_relpath=f"{target_rel}/test_access.json"
+    )
+    seconds = round(time.monotonic() - started, 3)
+    _write_stage_manifest(
+        run_dir, inputs, stage="run", status="completed", test_access=spent,
+        gpu_lease={"mode": "not_required"} if scored.device == "cpu" else {"mode": "on", "purpose": "heldout_eval"},
+        extra={
+            "reruns": reruns, "lock_file_sha256_after": grant.lock_file_sha256_after, "device": scored.device,
+            "torch_threads": torch_threads(), "stage_seconds": {f"rerun_{n}": seconds},
+        },
+    )
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "stage": "run",
+        "status": "pass",
+        "rerun": n,
+        "honesty_level": inputs.honesty_level,
+        "subject_sha256": subject_sha,
+        "is_new": grant.is_new,
+        "access_index": grant.access_index,
+        "test_access_count": grant.test_access_count,
+        "rerun_count": n,
+        "code_commit": code_commit,
+        "files_changed": files_changed,
+        "n_members": len(members),
+        "n_slides": len(scored.slide_ids),
+        "n_predictions": len(scored.rows),
+        "outputs": published,
+        "output_dir": target_rel,
+        "device": scored.device,
+        "scan": {"files_scanned": report["files_scanned"], "clean": report["clean"]},
+        "resolved_paths": resolved_paths_summary(
+            run_dir=run_dir, plan=stage.plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
+            eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
+        ),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- CLI
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True, type=Path, help="the committed held-out plan (kind: vision_heldout)")
     ap.add_argument("--stage", required=True, choices=STAGES, help="stage to run (D-09 order)")
     ap.add_argument("--run-dir", default=None, metavar="RUN", help="a run id or a direct child of the experiments runs dir")
-    ap.add_argument("--confirm-unlock", action="store_true", help="the first real unlock (later stages only)")
-    ap.add_argument("--new-test-access", action="store_true", help="a different subject against a used lock (later stages only)")
-    ap.add_argument("--reason", default=None, help="reason text of --new-test-access or --rerun (later stages only)")
-    ap.add_argument("--rerun", action="store_true", help="recompute outputs of a spent test (later stages only)")
+    ap.add_argument("--confirm-unlock", action="store_true", help="the first real unlock (stage run only)")
+    ap.add_argument("--new-test-access", action="store_true", help="a different frozen set against a used lock, in a new run dir (stage run only)")
+    ap.add_argument("--reason", default=None, help="reason text of --new-test-access or --rerun (at least 10 non-space characters; stage run only)")
+    ap.add_argument("--rerun", action="store_true", help="recompute a code-only fix into test/rerun_<n>/ under the same access (stage run only)")
     ap.add_argument("--device", choices=DEVICES, default=None, help="inference device (default: the plan's inference.device)")
     ap.add_argument(
         "--lease-timeout", type=float, default=None, metavar="SECONDS",

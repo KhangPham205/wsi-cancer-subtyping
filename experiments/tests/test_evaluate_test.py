@@ -14,6 +14,7 @@ import itertools
 import json
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import evaluate_test
@@ -1562,8 +1563,11 @@ def test_run_without_frozen_set_exit_2(heldout_world, capsys):
     payload = stage_refused(stage_args(plan, "run", "early"), capsys, 2, "frozen_set_missing")
     assert "freeze" in payload["message"] and lock_files(world) == [] and not (world.root / "early" / "test").exists()
     stage_refused(["--config", plan, "--stage", "run", "--allow-synthetic-fixture"], capsys, 2, "config_invalid")
-    for flag in (["--rerun"], ["--new-test-access"], ["--reason", "twelve chars!"]):
+    # 16-20: the run stage takes --rerun, --new-test-access and --reason; a lone --rerun or --reason is a usage error,
+    # --new-test-access reaches the missing access set like a plain run
+    for flag in (["--rerun"], ["--reason", "twelve chars!"]):
         assert flag[0] in stage_refused(stage_args(plan, "run", "early", *flag), capsys, 2, "config_invalid")["message"]
+    stage_refused(stage_args(plan, "run", "early", "--new-test-access", "--reason", "twelve chars!"), capsys, 2, "frozen_set_missing")
     assert lock_files(world) == []
 
 
@@ -1764,3 +1768,194 @@ def test_run_against_a_lock_held_by_another_subject_is_refused_exit_4(heldout_wo
     assert payload["access_count"] == 1 and lock_count(world) == 1 and no_test_outputs(world, "other")
     lock_doc = hw.read_json(next(world.locks_dir.rglob("*.json")))
     assert [r["reason_code"] for r in lock_doc["refusals"]] == ["new_test_access_requires_reason"]  # logged by TestLock itself
+
+
+# ------------------------------------------------------------------------------------------------ 16-20: reruns and new access
+RERUN_FILES = tuple(name for name in D28_FILES if name != "test_access_set.json")
+RERUN_KEYS = {"n", "stage", "reason", "code_commit", "files_changed", "created_at"}
+
+
+def flat_shas(directory: Path) -> dict[str, str]:
+    """``{name: sha256}`` of the files directly in ``directory`` (rerun subdirectories are not part of access-1)."""
+    return {p.name: hw.sha256_of(p) for p in sorted(directory.iterdir()) if p.is_file()}
+
+
+def tree_shas(directory: Path) -> dict[str, str]:
+    return {p.relative_to(directory).as_posix(): hw.sha256_of(p) for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+def commit_code_fix(world, relpath: str, text: str) -> str:
+    """Commit one code-only change in the world repo (fixed argv, throwaway identity); returns the new HEAD."""
+    path = world.root / relpath
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    subprocess.run([*hw._GIT, "add", "--", relpath], cwd=world.root, check=True, capture_output=True)
+    subprocess.run([*hw._GIT, "commit", "-q", "-m", "code fix"], cwd=world.root, check=True, capture_output=True)
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=world.root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def lock_document(world) -> dict:
+    return hw.read_json(next(world.locks_dir.rglob("*.json")))
+
+
+def run_manifest_of(world, run_name: str) -> dict:
+    return hw.read_json(world.root / run_name / "run_manifest.json")
+
+
+def test_unlock_single_access_and_rerun_versioned_same_access(heldout_world, capsys, monkeypatch):
+    """Tracer: after the unlock, --rerun --reason recomputes a code-only fix into test/rerun_<n>/ under the SAME access:
+    count 1, is_new false, one more evaluation, access-1 files byte-identical, the frozen set and the seed refits reused
+    (never re-frozen or retrained), reruns[] with the commit and the files changed (D-02, D-07, T-16-64, T-16-67)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "rr", seeds=True)
+    code, _out, err = unlock(plan, "rr", capsys)
+    assert code == 0, err
+    tests = run_test_dir(world, "rr")
+    first = flat_shas(tests)
+    aux_before = tree_shas(world.root / "rr" / "aux")
+    first_commit = lock_document(world)["accesses"][0]["git_commit"]
+    assert first_commit and lock_count(world) == 1
+
+    head = commit_code_fix(world, "experiments/fix_scoring.py", "# a code-only fix after the unlock\n")
+    assert head != first_commit
+
+    def never(*args, **kwargs):
+        raise AssertionError("a rerun must never retrain a seed refit")
+
+    monkeypatch.setattr(evaluate_test.run_ablation, "refit_variant_with_seed", never)
+    code, out, err = unlock(plan, "rr", capsys, "--rerun", "--reason", "fix the ROC label wording")
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    summary = json.loads("\n".join(lines[:-1]))
+    assert lines[-1] == access_count_line(1)
+    assert summary["is_new"] is False and summary["test_access_count"] == 1 and summary["rerun_count"] == 1
+    assert summary["rerun"] == 1 and summary["files_changed"] == ["experiments/fix_scoring.py"]
+
+    document = lock_document(world)
+    assert document["access_count"] == 1 and len(document["accesses"]) == 1 and document["refusals"] == []
+    assert len(document["accesses"][0]["evaluations"]) == 2  # the rerun is an evaluation of the same access
+    assert flat_shas(tests) == first  # access-1 outputs are never overwritten
+    assert tree_shas(world.root / "rr" / "aux") == aux_before  # the seed refits were reused
+
+    rerun_dir = tests / "rerun_1"
+    assert sorted(p.name for p in rerun_dir.iterdir()) == sorted(RERUN_FILES)  # complete, nothing left in .run_tmp
+    subject = canonical_sha({k: v for k, v in access_set_of(world, "rr").items() if k != "created_at"})
+    for name in JSON_ARTIFACTS:
+        payload = hw.read_json(rerun_dir / name)
+        assert payload["rerun_count"] == 1 and payload["test_access_count"] == 1 and payload["subject_sha256"] == subject, name
+    record = hw.read_json(rerun_dir / "test_access.json")
+    assert record["is_new"] is False and record["access_index"] == 1 and record["test_access_count"] == 1
+    assert record["task_id"] == world.task_id and record["test_set_sha256"] == split_doc(world)["test"]["slide_ids_sha256"]
+    assert record["lock_file_sha256_after"] == hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    assert hw.read_json(tests / "test_access.json")["lock_file_sha256_after"] != record["lock_file_sha256_after"]  # the old record stays
+
+    before = read_predictions(world, "rr")
+    after = [json.loads(line) for line in (rerun_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert [(r["member_id"], r["slide_id"]) for r in after] == [(r["member_id"], r["slide_id"]) for r in before]
+    assert all(a["logits"] == pytest.approx(b["logits"]) for a, b in zip(after, before, strict=True))
+
+    manifest = run_manifest_of(world, "rr")
+    (entry,) = manifest["reruns"]
+    assert set(entry) == RERUN_KEYS and entry["n"] == 1 and entry["stage"] == "run"
+    assert entry["reason"] == "fix the ROC label wording" and entry["code_commit"] == head
+    assert entry["files_changed"] == ["experiments/fix_scoring.py"] and entry["created_at"].endswith("Z")
+    assert manifest["status"] == "completed" and manifest["test_access_count"] == 1
+    assert manifest["run"]["is_new"] is True  # the access-1 record of the manifest is carried, not rewritten
+    assert manifest["lock_file_sha256_after"] == record["lock_file_sha256_after"]
+
+    # the second rerun is numbered 2 and lists the same change since the access
+    code, out, err = unlock(plan, "rr", capsys, "--rerun", "--reason", "a second wording fix")
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1) and lock_count(world) == 1
+    assert sorted(p.name for p in (tests / "rerun_2").iterdir()) == sorted(RERUN_FILES)
+    assert hw.read_json(tests / "rerun_2" / "metrics.json")["rerun_count"] == 2
+    assert flat_shas(tests) == first and (tests / "rerun_1" / "metrics.json").is_file()
+    manifest = run_manifest_of(world, "rr")
+    assert [r["n"] for r in manifest["reruns"]] == [1, 2] and manifest["reruns"][1]["reason"] == "a second wording fix"
+    assert len(lock_document(world)["accesses"][0]["evaluations"]) == 3 and lock_count(world) == 1
+
+
+def test_rerun_reason_boundary_9_vs_10_chars(heldout_world, capsys):
+    """A rerun reason of 9 non-space characters exits 4 reason_too_short (nothing recomputed, nothing logged); 10 is accepted,
+    every rerun output carries rerun_count n and the access count stays 1 (D-07 MIN_REASON_CHARS; EVV-01 boundary edge)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "bnd")
+    code, _out, err = unlock(plan, "bnd", capsys)
+    assert code == 0, err
+    commit_code_fix(world, "experiments/fix_label.py", "# fix\n")
+    lock_before = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    tests = run_test_dir(world, "bnd")
+    for nine in ("a b c d e f g h i", "  abcdefghi  ", "abcd\tefgh\ni"):
+        payload = stage_refused(stage_args(plan, "run", "bnd", "--rerun", "--reason", nine), capsys, 4, "reason_too_short")
+        assert payload["exit_code"] == 4
+    assert not (tests / "rerun_1").exists() and lock_count(world) == 1
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_before  # not even a refusal entry was logged
+    assert "reruns" not in run_manifest_of(world, "bnd")
+
+    code, out, err = unlock(plan, "bnd", capsys, "--rerun", "--reason", "a b c d e f g h i j")  # 10 non-space characters
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1) and lock_count(world) == 1
+    for name in JSON_ARTIFACTS:
+        payload = hw.read_json(tests / "rerun_1" / name)
+        assert payload["rerun_count"] == 1 and payload["test_access_count"] == 1, name
+    assert [r["n"] for r in run_manifest_of(world, "bnd")["reruns"]] == [1]
+
+
+def test_rerun_usage_and_state_refusals_before_the_lock(heldout_world, capsys):
+    """--rerun needs --reason and the access-1 outputs, never combines with --new-test-access or --confirm-unlock, and a
+    subject with no recorded access cannot be rerun: it is exit 4 no_recorded_access and nothing is logged (T-16-65)."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "usg")
+    reason = ("--reason", "twelve chars!")
+    assert "--reason" in stage_refused(stage_args(plan, "run", "usg", "--rerun"), capsys, 2, "config_invalid")["message"]
+    for flags in (("--rerun", "--new-test-access", *reason), ("--rerun", "--confirm-unlock", *reason), reason):
+        stage_refused(stage_args(plan, "run", "usg", *flags), capsys, 2, "config_invalid")
+    payload = stage_refused(stage_args(plan, "run", "usg", "--rerun", *reason), capsys, 2, "config_invalid")
+    assert "access-1" in payload["message"]
+    assert lock_files(world) == [] and no_test_outputs(world, "usg")
+
+    # a second frozen set (another plan, so another subject) that never had an access, next to a spent lock
+    other = prepare(world, name="plan_other.yaml", inference={"instance_chunk_size": 8192}, **NO_SEEDS)
+    passed_preflight(other, capsys, "oth")
+    code, _out, err = run_main(stage_args(other, "freeze", "oth"), capsys)
+    assert code == 0, err
+    code, _out, err = unlock(plan, "usg", capsys)
+    assert code == 0, err
+    commit_code_fix(world, "experiments/fix_x.py", "# fix\n")
+    (run_test_dir(world, "oth") / "metrics.json").write_text("{}\n", encoding="utf-8")  # looks published, was never accessed
+    lock_before = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    payload = stage_refused(stage_args(other, "run", "oth", "--rerun", *reason), capsys, 4, "no_recorded_access")
+    assert payload["access_count"] == 1 and lock_count(world) == 1
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_before and not (run_test_dir(world, "oth") / "rerun_1").exists()
+
+
+def test_manifest_count_mirrors_lock_across_stages(heldout_world, capsys):
+    """The manifest's test_access_count equals the lock after every stage: 0 after preflight and freeze, 1 after run and
+    still 1 after a rerun, which adds reruns[0]; the truth source stays test/test_access.json and the lock (RESEARCH C6)."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "mir")
+    manifest = run_manifest_of(world, "mir")
+    assert manifest["test_access_count"] == lock_count(world) == 0 and "reruns" not in manifest
+    code, _out, err = run_main(stage_args(plan, "freeze", "mir"), capsys)
+    assert code == 0, err
+    assert run_manifest_of(world, "mir")["test_access_count"] == lock_count(world) == 0
+    code, _out, err = unlock(plan, "mir", capsys)
+    assert code == 0, err
+    manifest = run_manifest_of(world, "mir")
+    record_path = run_test_dir(world, "mir") / "test_access.json"
+    assert manifest["test_access_count"] == lock_count(world) == 1 == hw.read_json(record_path)["test_access_count"]
+    assert "reruns" not in manifest
+    record_sha = hw.sha256_of(record_path)
+
+    commit_code_fix(world, "experiments/fix_mirror.py", "# fix\n")
+    code, _out, err = unlock(plan, "mir", capsys, "--rerun", "--reason", "a code-only fix")
+    assert code == 0, err
+    manifest = run_manifest_of(world, "mir")
+    assert manifest["test_access_count"] == manifest["test_access"]["test_access_count"] == lock_count(world) == 1
+    assert [r["n"] for r in manifest["reruns"]] == [1] and manifest["status"] == "completed"
+    assert hw.sha256_of(record_path) == record_sha  # the access-1 record is untouched
+    assert hw.read_json(run_test_dir(world, "mir") / "rerun_1" / "test_access.json")["test_access_count"] == 1
+    assert manifest["lock_file_sha256_after"] == hw.sha256_of(next(world.locks_dir.rglob("*.json")))
