@@ -71,6 +71,10 @@ DEFAULT_PAPER_VALUES = "experiments/configs/paper_reference_values.yaml"
 PAPER_SCHEMA = "paper-reference-values/1.0"
 PAPER_TABLES = ("table3", "table4", "table5", "per_class_auc", "per_class_auprc")
 TRAINED = "TRAINED-ON-REAL"
+PUBLISHED_NOTE = (
+    "Published copy: aggregates only. It holds no slide, patient or inference identifier, no per-slide row and no file path; "
+    "the full report stays with the run."
+)
 RERUN_DIR = re.compile(r"^rerun_(\d+)$")
 
 EXIT_OK, EXIT_CONFIG, EXIT_INTEGRITY, EXIT_TEST_REFUSED = 0, 2, 3, 4
@@ -1287,6 +1291,8 @@ def render_report(outputs: RunOutputs, paper_values: Mapping[str, Any], *, publi
     if ctx.synthetic:
         lines += [wording.SYNTHETIC_FIXTURE_BANNER, ""]
     lines += ["# Held-out evaluation report", ""]
+    if published:
+        lines += [PUBLISHED_NOTE, ""]
     for number, (title, builder) in enumerate(zip(SECTION_TITLES, SECTION_BUILDERS, strict=True), start=1):
         lines += [f"## {number}. {title}", "", *globals()[builder](ctx)]
     text = "\n".join(lines).rstrip("\n") + "\n"
@@ -1328,14 +1334,43 @@ def _scan_run_text(text: str) -> None:
         raise ReportError("sanitisation_failed", "REPORT.md would carry an absolute path.") from None
 
 
+def _scan_published_text(text: str) -> None:
+    """The FULL privacy scan of the published copy, internal ids included (RESEARCH C7); a finding writes nothing (exit 3).
+
+    The report is scanned as one string under a fixed key, so a finding names only its kind and a fixed pointer, never the
+    text. URLs are refused too: the TCGA acknowledgement and citation are cited by constant name, never retyped.
+    """
+    findings = privacy.scan_public_payload({"body": text}, forbid_internal_ids=True)
+    if findings:
+        kinds = sorted({f.kind for f in findings})
+        raise ReportError(
+            "sanitisation_failed",
+            f"The published copy would carry {', '.join(kinds)} ({len(findings)} finding(s)); nothing was written.",
+        )
+
+
 def _run(args: argparse.Namespace) -> tuple[int, int | None]:
     run_dir = resolve_run_dir(args.run_dir)
     paper = load_paper_values(_resolve_paper_values(args.paper_values))
     outputs = load_run_outputs(run_dir)
+    if args.publish and not outputs.trained:
+        raise ReportError(
+            "synthetic_run_refused",
+            "A SYNTHETIC-TESTED run is never published: its numbers are a pipeline check, not performance.",
+        )
+    # everything is rendered and scanned before anything is written: a finding in any text writes no file at all
     report = render_report(outputs, paper)
     _scan_run_text(report)
+    published = None
+    if args.publish:
+        published = render_report(outputs, paper, published=True)
+        _scan_published_text(published)
     report_path = run_dir / REPORT_FILE
     _atomic_write_text(report_path, report)
+    published_path = None
+    if published is not None:
+        published_path = repo_root() / PUBLISHED_REPORT_REL
+        _atomic_write_text(published_path, published)
     print(json.dumps({
         "run_id": outputs.run_id,
         "honesty_level": outputs.manifest.get("honesty_level"),
@@ -1343,6 +1378,7 @@ def _run(args: argparse.Namespace) -> tuple[int, int | None]:
         "rerun_count": outputs.rerun_count,
         "sections": len(SECTION_TITLES),
         "report": str(report_path.resolve()),
+        "published": None if published_path is None else str(published_path.resolve()),
         "run_dir": relative_to_repo(run_dir),
     }, indent=2))
     return EXIT_OK, outputs.access_count
@@ -1354,6 +1390,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--paper-values", default=DEFAULT_PAPER_VALUES, metavar="PATH",
         help="the transcribed paper values (default: %(default)s; a relative path resolves against the repository root)",
+    )
+    ap.add_argument(
+        "--publish", action="store_true",
+        help=f"also write the aggregates-only copy {PUBLISHED_REPORT_REL} under the repository root (refuses a synthetic run)",
     )
     return ap
 
