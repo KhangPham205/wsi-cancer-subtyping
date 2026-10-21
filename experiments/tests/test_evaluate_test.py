@@ -592,6 +592,29 @@ def test_registered_model_not_in_frozen_set_exit_3(heldout_world, capsys):
     assert lock_files(world) == []
 
 
+def test_registered_model_of_another_task_does_not_block_the_members(heldout_world, capsys):
+    """WR-04: a model registered later for ANOTHER task is never a candidate member, so it cannot make the attention stage or a
+    code-only rerun of the spent access fail; a model of this task that is not frozen is still refused."""
+    world = heldout_world
+    plan_path = prepare(world)
+    plan, inputs = load_world_inputs(world, plan_path)
+    before = [m.member_id for m in evaluate_test.enumerate_members(inputs, plan, world.root / "run")]
+    extra = world.models_dir / "other_task_unfrozen_model_v1"
+    shutil.copytree(world.models_dir / model_id_of(world, "V1"), extra)
+    document = hw.read_json(extra / "checkpoint.json")
+    document["model_id"], document["weights_sha256"] = extra.name, "1" * 64
+    document["task"]["task_id"] = "another_task"
+    (extra / "checkpoint.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+    after = evaluate_test.enumerate_members(inputs, plan, world.root / "run")
+    assert [m.member_id for m in after] == before
+    assert all(extra.name not in alias for m in after for alias in m.aliases)
+    document["task"]["task_id"] = inputs.task.task_id  # the same model in this task's registry is a refusal again
+    (extra / "checkpoint.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+    with pytest.raises(CliError) as caught:
+        evaluate_test.enumerate_members(inputs, plan, world.root / "run")
+    assert caught.value.stderr_payload()["reason"] == "frozen_set_mismatch" and "not a frozen member" in str(caught.value)
+
+
 def test_fold_models_pin_must_equal_the_split(heldout_world, capsys):
     """The plan's fold_models repeats and folds are a pin against the split; a missing fold checkpoint exits 3 too."""
     world = heldout_world

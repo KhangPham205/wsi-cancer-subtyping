@@ -1090,6 +1090,8 @@ def enumerate_members(inputs: HeldoutInputs, plan: dict[str, Any], run_dir: Path
             contract = read_contract(models_dir() / registered.model_id)
         except (CheckpointError, OSError):
             continue
+        if contract.task.get("task_id") != inputs.task.task_id:
+            continue  # WR-04: a model of another task is never a candidate member; it must not block the spent access
         holder = by_weights.get(contract.weights_sha256 or "")
         if holder is None:
             raise _mismatch(f"The registered model '{registered.model_id}' is not a frozen member (no frozen member has its weights).")
