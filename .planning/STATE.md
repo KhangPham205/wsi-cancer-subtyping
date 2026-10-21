@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-21-PLAN.md
-last_updated: "2026-10-21T01:55:55.583Z"
+stopped_at: Completed 16-22-PLAN.md
+last_updated: "2026-10-21T03:20:56.605Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 5e81b1a6adb36a84ac68b7c5a42814c3e7a3b5e7
+state_head: db00d158f8c6dc5296acf8136f26e3bca67f3913
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 224
+  completed_plans: 225
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 20 of 29
+Plan: 21 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -297,6 +297,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P19 | 12 min | 2 tasks | 2 files |
 | Phase 16 P20 | 54 min | 2 tasks | 2 files |
 | Phase 16 P21 | 57 min | 3 tasks | 2 files |
+| Phase 16 P22 | 90 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -663,6 +664,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-19: the AnalysisPanel held-out line reuses the shared heldOutGuard on a minimal view (so the label rule applies too); S4 synthetic is decided before the guard and only for an evaluated status; the CV clause moved to the same formatter as the held-out line — One guard for card and panel cannot drift; a synthetic card never shows a number; one paragraph never mixes decimal separators in VI
 - [Phase 16]: 16-20: a rerun re-evaluates a recorded access only (no_recorded_access, exit 4, nothing logged); --new-test-access needs a recorded first access (never a way around --confirm-unlock); every rerun is written to test/rerun_<n>/ and disclosed in run_manifest.reruns[] at the moment it is evaluated — D-02/D-07 honesty: a model change can only be a new, reasoned, counted access in a new run dir, and a code-only rerun is versioned and counted, never presented as the first evaluation
 - [Phase 16]: 16-21: the attention stage never makes an access: a read-only check of TestLock.accesses() for the run's frozen subject comes before any acquire (exit 4 attention_before_unlock), acquire only with new_access=False and confirm_first_access=False, no --confirm-unlock or --new-test-access flag, recipes only from derived[] of the access set on disk — D-39 and XR-15: Phase 5 would grant a first access to a SYNTHETIC-TESTED subject without confirmation, so the check must precede the grant; a tampered access set is another subject and is refused read only
+- [Phase 16]: 16-22: the 14 report sections are always present in order; section 12 (shortcut review) holds Not triggered unless cv_vs_test.json requires the review; heldout_report.py keeps its own ReportError and atomic write because cv_common and analyze_cv import torch — The tracer needs 14 headings in a run where the review is not triggered and the shortcut test wants the review text only when triggered; the torch-free import is a must-have and cv_common loads torch
+- [Phase 16]: 16-22: --publish renders and scans every text before any write (REPORT.md run profile, published copy full scan with forbid_internal_ids), shows strata levels under 5 slides by size only, disclosure as counts per model and rerun files as a count — A level of one to four slides is a per-slide row in a committed file; a failed scan must leave no file behind
 
 ### Pending Todos
 
@@ -729,9 +732,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-21-PLAN.md
+**Stopped at:** Completed 16-22-PLAN.md
 
-Last session: 2026-10-21T01:55:55.360Z
+Last session: 2026-10-21T03:20:56.372Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
