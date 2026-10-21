@@ -266,6 +266,13 @@ _FLAG_OPTIONS = {
     "reason": "--reason", "rerun": "--rerun", "device": "--device", "lease_timeout": "--lease-timeout",
     "allow_synthetic_fixture": "--allow-synthetic-fixture",
 }
+
+
+def _stages_taking(name: str) -> str:
+    """``"stages: a, b"`` for the stages whose :data:`STAGE_FLAGS` entry holds ``name`` (the --help text cannot drift)."""
+    return "stages: " + ", ".join(stage for stage in STAGES if name in STAGE_FLAGS[stage])
+
+
 #: Reasons of a usage error: nothing was read yet, so no lock count is peeked for the closing stdout line.
 _USAGE_REASONS = frozenset({"config_invalid", "run_dir_outside_runs", "synthetic_run_refused"})
 
@@ -4021,10 +4028,20 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", required=True, type=Path, help="the committed held-out plan (kind: vision_heldout)")
     ap.add_argument("--stage", required=True, choices=STAGES, help="stage to run (D-09 order)")
     ap.add_argument("--run-dir", default=None, metavar="RUN", help="a run id or a direct child of the experiments runs dir")
-    ap.add_argument("--confirm-unlock", action="store_true", help="the first real unlock (stage run only)")
-    ap.add_argument("--new-test-access", action="store_true", help="a different frozen set against a used lock, in a new run dir (stages preflight, seed-refits, freeze and run)")
-    ap.add_argument("--reason", default=None, help="reason text of --new-test-access or --rerun (at least 10 non-space characters; --rerun is stage run only)")
-    ap.add_argument("--rerun", action="store_true", help="recompute a code-only fix into test/rerun_<n>/ under the same access (stage run only)")
+    ap.add_argument("--confirm-unlock", action="store_true", help=f"the first real unlock ({_stages_taking('confirm_unlock')})")
+    ap.add_argument(
+        "--new-test-access", action="store_true",
+        help="a different frozen set against a lock that already holds an access, prepared and run in a new run dir "
+        f"({_stages_taking('new_test_access')})",
+    )
+    ap.add_argument(
+        "--reason", default=None,
+        help=f"reason text of --new-test-access or --rerun, at least 10 non-space characters ({_stages_taking('reason')})",
+    )
+    ap.add_argument(
+        "--rerun", action="store_true",
+        help=f"recompute a code-only fix into test/rerun_<n>/ under the same access ({_stages_taking('rerun')})",
+    )
     ap.add_argument("--device", choices=DEVICES, default=None, help="inference device (default: the plan's inference.device)")
     ap.add_argument(
         "--lease-timeout", type=float, default=None, metavar="SECONDS",

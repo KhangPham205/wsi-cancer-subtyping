@@ -297,6 +297,23 @@ def test_reason_exit_table_is_the_d40_table():
     assert set(table.values()) <= {2, 3, 4, 5, 6}  # 7 and 8 belong to update_model_card.py
 
 
+def test_flag_help_names_the_stages_that_take_it():
+    """16-36: the help of the four lock-related flags is derived from STAGE_FLAGS, so it cannot drift from the code."""
+    actions = {action.dest: action for action in evaluate_test.build_parser()._actions}
+    expected = {
+        "confirm_unlock": ["run"],
+        "new_test_access": ["preflight", "seed-refits", "freeze", "run"],
+        "reason": ["preflight", "seed-refits", "freeze", "run", "attention"],
+        "rerun": ["run", "attention"],
+    }
+    for dest, stages in expected.items():
+        text = evaluate_test._stages_taking(dest)
+        assert text == "stages: " + ", ".join(stages), dest
+        assert text == "stages: " + ", ".join(s for s in evaluate_test.STAGES if dest in evaluate_test.STAGE_FLAGS[s])
+        assert text in actions[dest].help, dest
+        assert "run only" not in actions[dest].help, dest
+
+
 def test_unused_stage_flags_and_bad_config_exit_2(heldout_world, capsys, tmp_path):
     """A flag the stage does not take exits 2 before anything is read; a plan with a missing key exits 2 config_invalid."""
     world = heldout_world
