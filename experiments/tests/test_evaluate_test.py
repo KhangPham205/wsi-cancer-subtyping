@@ -2475,6 +2475,39 @@ def test_prepared_count_drift_is_refused_before_the_lock(heldout_world, capsys, 
     assert lock_file.read_bytes() == before
 
 
+def test_seed_refits_accept_a_spent_lock_only_for_a_prepared_new_access(heldout_world, capsys):
+    """On a spent lock (count 1) the seed refits run only for a run prepared with --new-test-access --reason and the same
+    reason: without the flag exit 4 test_lock_count_nonzero, with another reason exit 2 config_invalid; the accepted call
+    completes both refits (split.refit only, D-08) and the lock is byte-identical afterwards."""
+    world = heldout_world
+    plan = prepare(world)
+    lock = plant_lock(world)
+    before = lock.path.read_bytes()
+    code, _out, err = preflight(plan, capsys, *new_access_flags(), run_name="sr")
+    assert code == 0, err
+    assert lock.path.read_bytes() == before
+
+    stage_refused_with(plan, "seed-refits", "sr", capsys, 4, "test_lock_count_nonzero")
+    payload = stage_refused_with(plan, "seed-refits", "sr", capsys, 2, "config_invalid", *new_access_flags("another valid reason"))
+    assert "reason differs" in payload["message"]
+    stage_refused_with(plan, "seed-refits", "sr", capsys, 2, "config_invalid", "--new-test-access")
+    assert not (world.root / "sr" / "aux").exists() and lock.path.read_bytes() == before
+
+    code, out, err = run_main(stage_args(plan, "seed-refits", "sr", *new_access_flags()), capsys)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    assert lines[-1] == access_count_line(1)
+    summary = json.loads("\n".join(lines[:-1]))
+    assert summary["stage"] == "seed-refits" and summary["status"] == "pass" and summary["test_access_count"] == 1
+    assert [m["status"] for m in summary["seed_refits"]] == ["completed"] * len(SEEDS)
+    for seed in SEEDS:
+        assert hw.read_json(seed_dir_of(world, "sr", seed) / "seed_refit.json")["registered"] is False
+    assert lock.path.read_bytes() == before and lock_document(world)["refusals"] == []
+    manifest = run_manifest_of(world, "sr")
+    assert manifest["stages_run"] == ["preflight", "seed-refits"] and manifest["test_access_count"] == 1
+    assert manifest["new_test_access"]["reason"] == NEW_ACCESS_REASON
+
+
 def test_lock_path_keyed_by_test_set_sha256_invariant_to_dev_folds(heldout_world, capsys):
     """XR-01 acceptance: after an unlock, a split file with the same test ids but other development folds, and a whitespace
     re-serialisation of the split, give the same TestLock path and count (still 1); the preflight on either exits 3

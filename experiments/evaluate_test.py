@@ -2293,6 +2293,7 @@ def _seed_refits(args: argparse.Namespace, stage: _StageRun, started: float) -> 
                             model_id=_seed_model_id(cfg.variant, seed), run_dir=root / f"{cfg.variant}_seed{seed}",
                             run_id=f"{run_dir.name}__seed_refit_{cfg.variant}_{seed}", lease_cfg=lease_cfg,
                             held_lease=None if gpu is None else gpu.lease, session_held=gpu is not None, device=device,
+                            **({"allow_spent_lock": True} if args.new_test_access else {}),  # 16-35: a prepared new access
                         )
                     except (ValueError, TypeError) as exc:
                         raise _config_error(str(exc)) from None

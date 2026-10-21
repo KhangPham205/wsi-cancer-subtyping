@@ -676,8 +676,11 @@ def _check_reference_run(
     _item(items, "d", "training_recipe", {"reference_run": manifest.get("run_id"), "equals_reference_v0": True})
 
 
-def _check_lock(inputs: cv_common.CVInputs, items: list[dict[str, Any]]) -> dict[str, Any]:
-    """(h) the held-out lock, read only under ``test_set_sha256``; a legacy split-sha key exits 3, a count != 0 exits 4."""
+def _check_lock(inputs: cv_common.CVInputs, items: list[dict[str, Any]], *, allow_spent: bool = False) -> dict[str, Any]:
+    """(h) the held-out lock, read only under ``test_set_sha256``; a legacy split-sha key exits 3, a count != 0 exits 4.
+
+    ``allow_spent`` (16-35) lets the seed refits of a prepared ``--new-test-access`` run read a spent lock; it never writes it.
+    """
     try:
         cv_common.check_no_legacy_lock(inputs)
         lock = cv_common.read_lock(inputs)
@@ -685,7 +688,7 @@ def _check_lock(inputs: cv_common.CVInputs, items: list[dict[str, Any]]) -> dict
         legacy = isinstance(exc.payload, dict) and exc.payload.get("error") == "legacy_lock_key"
         reason = "legacy_lock_key" if legacy else ("test_set_sha_mismatch" if exc.code == EXIT_INTEGRITY else "config_invalid")
         raise _fail(exc.code, reason, str(exc)) from None
-    if lock["access_count"] != 0:
+    if lock["access_count"] != 0 and not allow_spent:
         raise _fail(
             EXIT_TEST_REFUSED, "test_lock_count_nonzero",
             f"The held-out test set has been accessed {lock['access_count']} time(s); the ablation needs 0.",
@@ -885,7 +888,7 @@ def _check_sensitivity(
 
 # --------------------------------------------------------------------------- preflight
 def _run_preflight(
-    abl_cfg: dict[str, Any], cfg_path: Path | str, *, stage: str | None, device: str
+    abl_cfg: dict[str, Any], cfg_path: Path | str, *, stage: str | None, device: str, allow_spent_lock: bool = False
 ) -> tuple[dict[str, Any], SimpleNamespace]:
     cfg_path = Path(cfg_path).resolve()
     stage = stage or "cv"
@@ -935,7 +938,7 @@ def _run_preflight(
         {"protocol_version": prereg["protocol_version"], "amendment_chain": "verified", "training_defaults_sha256": prereg["training_defaults_sha256"]},
     )
     _check_reference_run(abl_cfg, paths, inputs, protocol, protocol_sha, lr, items)
-    lock = _check_lock(inputs, items)
+    lock = _check_lock(inputs, items, allow_spent=allow_spent_lock)
     _check_encoders(abl_cfg, paths, items)
     _check_coverage(abl_cfg, cfg_path, inputs, items)
     v0_reference = _check_v0_model(abl_cfg, items)
@@ -2198,7 +2201,7 @@ def _refit_context_hook(vr: _VariantRun) -> Any:
 def refit_variant_with_seed(
     abl_cfg: dict[str, Any], cfg_path: Path | str, ablation_run_dir: Path, *, variant: str, seed: int, model_id: str,
     run_dir: Path, run_id: str, lease_cfg: tuple[str, float, str | None, float], held_lease: Any = None,
-    session_held: bool = False, device: str | None = None,
+    session_held: bool = False, device: str | None = None, allow_spent_lock: bool = False,
 ) -> dict[str, Any]:
     """Refit ONE variant of an analysed ablation run with another ``seed`` through the one refit core (16-07, D-08, C9).
 
@@ -2206,7 +2209,9 @@ def refit_variant_with_seed(
     variant's own context (``_refit_context_hook``), the cv directory ``variants/<V>`` and its calibration temperature, the
     pre-registered protocol-v3 epoch count; only ``refit_from_cv_run(..., seed=seed)`` differs, and the output goes to
     ``run_dir`` (a direct or nested child of the runs directory) under ``model_id``. The device is the one recorded in the
-    ablation run's manifest unless ``device`` is given (16-15: ``evaluate_test.py --stage seed-refits --device``). V0 is
+    ablation run's manifest unless ``device`` is given (16-15: ``evaluate_test.py --stage seed-refits --device``).
+    ``allow_spent_lock`` (16-35) lets a run prepared with ``--new-test-access --reason`` refit on a spent lock: the lock is
+    read only and the refit core still refuses when its count moves. V0 is
     never refit (R-29); nothing here reads a test slide: ``refit_from_cv_run`` trains on
     ``split.refit`` only and scans its own run directory for test ids. Returns the refit summary of
     :func:`refit_model.refit_from_cv_run`. Raises ``ValueError`` for V0 or an unknown variant, ``TypeError`` for a non-integer seed, and
@@ -2233,7 +2238,7 @@ def refit_variant_with_seed(
         raise _fail(EXIT_CONFIG, "incomplete_run", f"variants/{variant} is not analysed; run --stage analyze first.")
     device = device or _read_overrides(prior).get("device") or "cpu"
     _validate_lease(lease_cfg, device)
-    _, pf = _run_preflight(abl_cfg, cfg_path, stage="refit", device=device)
+    _, pf = _run_preflight(abl_cfg, cfg_path, stage="refit", device=device, allow_spent_lock=allow_spent_lock)
     lr = cv_common.protocol_learning_rate(pf.inputs)
     with cv_common.runtime_errors():
         _, vruns = _build_variants(
@@ -2246,6 +2251,7 @@ def refit_variant_with_seed(
         vr.cfg, cfg_path, vr.directory(ablation_run_dir), model_id=model_id, model_version=REFIT_MODEL_VERSION,
         lease_cfg=lease_cfg, run_dir=run_dir, run_id=run_id, cfg_bytes=variant_bytes(vr.cfg),
         context_hook=_refit_context_hook(vr), held_lease=held_lease, session_held=session_held, log=_unit_log, seed=seed,
+        allow_spent_lock=allow_spent_lock,
     )
 
 

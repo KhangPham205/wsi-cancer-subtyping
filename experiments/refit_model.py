@@ -450,6 +450,7 @@ def refit_from_cv_run(
     session_held: bool = False,
     log: Callable[[str], None] = _log,
     seed: int | None = None,
+    allow_spent_lock: bool = False,
 ) -> dict[str, Any]:
     """The refit core (Phase 7 D-28/D-29, protocol v3): refit the variant of ``cv_run_dir`` and return the printed summary.
 
@@ -464,7 +465,9 @@ def refit_from_cv_run(
     ``run_dir`` / ``run_id`` default to ``<runs>/<stamp>_refit_v0_<config sha8>``. ``model_version`` falls back to
     ``cfg["model_version"]``, then 1.0.0. ``seed`` (16-07, D-08) overrides the refit seed: ``None`` keeps ``split.refit.seed``
     (1337) and every existing output; an explicit value only changes init and subsampling (never the partition) and is the
-    ``training.refit.seed`` / ``seeds.refit`` that the contract and the manifest record. Raises :class:`CliError` with the D-05 exit codes of the module docstring; it prints
+    ``training.refit.seed`` / ``seeds.refit`` that the contract and the manifest record. ``allow_spent_lock`` (16-35) reads a
+    lock whose count is not 0 (the seed refits of a prepared ``--new-test-access`` run); the lock is still only read and a
+    count that moves during the run still refuses. Raises :class:`CliError` with the D-05 exit codes of the module docstring; it prints
     nothing to stdout.
     """
     cfg_path = Path(cfg_path)
@@ -503,7 +506,7 @@ def refit_from_cv_run(
     model_id = model_id or cfg.get("refit_model_id")
     if not isinstance(model_id, str) or not model_id:
         raise CliError(EXIT_CONFIG, "No model id: pass --model-id or set refit_model_id in the config.")
-    lock_before = cv_common.lock_status(inputs)  # legacy key -> 3, a non-zero count -> 4
+    lock_before = cv_common.lock_status(inputs, require_unaccessed=not allow_spent_lock)  # legacy key -> 3, a non-zero count -> 4
     ctx = cv_common.build_cv_context(inputs, cfg, learning_rate=lr)
     model_version = model_version or cfg.get("model_version") or DEFAULT_MODEL_VERSION
     ctx = dataclasses.replace(ctx, model_version=str(model_version))
