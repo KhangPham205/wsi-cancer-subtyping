@@ -73,6 +73,8 @@ from wsi_ai.evaluation import heldout
 from wsi_ai.evaluation.test_lock import access_count_line, recorded_access_count, subject_sha256
 from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, read_contract
 from wsi_ai.models.model_card import (
+    HELD_OUT_RANDOMISATION_FLAG_LEVEL,
+    HELD_OUT_RANDOMISATION_LEVELS,
     MODEL_CARD_FILE,
     apply_held_out_results,
     load_model_card,
@@ -381,6 +383,13 @@ def _attention_summary(run: RunFiles, member: Mapping[str, Any]) -> tuple[dict[s
     by_id = {m.get("member_id"): m for m in run.access_set["members"] if isinstance(m, dict)}
     ran_on = _mapping(by_id.get(randomisation.get("member_id")))
     flag_stage = _mapping(randomisation.get("flag")).get("stage")
+    levels = _mapping(_mapping(payload.get("randomisation")).get("levels"))
+    expected_stage = HELD_OUT_RANDOMISATION_LEVELS[HELD_OUT_RANDOMISATION_FLAG_LEVEL]
+    if dict(levels) != HELD_OUT_RANDOMISATION_LEVELS or flag_stage != expected_stage:
+        raise _card_invalid(
+            f"The attention file's randomisation levels or flag stage are not the pre-registered ones "
+            f"(expected levels {HELD_OUT_RANDOMISATION_LEVELS}, flag stage {expected_stage!r}); nothing was written."
+        )
     stage = next((s for s in randomisation.get("stages") or [] if isinstance(s, dict) and s.get("stage") == flag_stage), None)
     rho = {"value": stage.get("median"), "ci95": stage.get("ci95"), "reason": stage.get("reason")} if stage else None
     per_q = next((q for q in deletion.get("per_q") or [] if isinstance(q, dict) and q.get("q") == DELETION_Q), None)
@@ -393,9 +402,16 @@ def _attention_summary(run: RunFiles, member: Mapping[str, Any]) -> tuple[dict[s
                                      "reason": _mapping(fold_rho).get("reason")}
     else:
         fold_leaf = {"value": None, "ci95": None, "reason": str(stability.get("fold_reason") or "fold stability was not computed")}
+    uv_stage_name = HELD_OUT_RANDOMISATION_LEVELS["attention_head"]
+    uv_stage = next((s for s in randomisation.get("stages") or [] if isinstance(s, dict) and s.get("stage") == uv_stage_name), None)
+    if uv_stage is not None:
+        uv_leaf: dict[str, Any] = {"value": uv_stage.get("median"), "ci95": uv_stage.get("ci95"), "reason": uv_stage.get("reason")}
+    else:
+        uv_leaf = {"value": None, "ci95": None, "reason": f"the {uv_stage_name} stage was not run for {variant}"}
     caveats = [str(c) for c in payload.get("caveats") or []]
     note = (
-        "randomisation and fold-stability rho are medians over slides, with the 95 % patient-cluster bootstrap interval of the "
+        "both randomisation rho values (the pre-registered encoder_and_head level and the attention_head level) and the "
+        "fold-stability rho are medians over slides, with the 95 % patient-cluster bootstrap interval of the "
         f"per-slide mean; the deletion value is the mean probability drop of top-attended minus random removal at {DELETION_Q} % of patches"
     )
     return {
@@ -404,6 +420,10 @@ def _attention_summary(run: RunFiles, member: Mapping[str, Any]) -> tuple[dict[s
         "deletion_d_q10": drop if drop is not None else {"value": None, "ci95": None, "reason": f"q = {DELETION_Q} was not run"},
         "fold_stability_median_rho": fold_leaf,
         "caveat": "; ".join([*caveats, note]),
+        "randomisation_stage": flag_stage,
+        "randomisation_level": HELD_OUT_RANDOMISATION_FLAG_LEVEL,
+        "attention_uv_median_rho": uv_leaf,
+        "attention_uv_level": "attention_head",
     }, None
 
 

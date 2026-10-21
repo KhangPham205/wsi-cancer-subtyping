@@ -58,6 +58,11 @@ HELD_OUT_NOT_EVALUATED_STATUS = "not_yet_evaluated"
 HELD_OUT_EVALUATED_STATUS = "evaluated"
 #: ``held_out_test.test_run_id`` of an evaluated block (``<YYYYMMDD>-<HHMM>_heldout_<8 hex>``); match with ``fullmatch``.
 HELD_OUT_RUN_ID_PATTERN = re.compile(r"\d{8}-\d{4}_heldout_[0-9a-f]{8}")
+#: The pre-registered randomisation levels of the held-out attention checks and the cascade stage that produces each
+#: (D-10, D-23; the frozen plan's ``attention.randomisation.levels``). ``attention_head`` is descriptive.
+HELD_OUT_RANDOMISATION_LEVELS: dict[str, str] = {"attention_head": "attention_uv", "encoder_and_head": "instance_encoder"}
+#: The level whose stage is the flagged one (the frozen plan's ``attention.randomisation.flag_level``, D-10, D-23).
+HELD_OUT_RANDOMISATION_FLAG_LEVEL = "encoder_and_head"
 SCOPE_STATEMENT_EN = (
     "This model only distinguishes LUAD from LUSC on H&E diagnostic slides. "
     "It will output one of these two for any slide, including normal lung, other tumour types, "

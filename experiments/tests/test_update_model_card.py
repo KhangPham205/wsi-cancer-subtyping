@@ -393,6 +393,59 @@ def test_update_model_card_attention_null_for_members_without_checks(env):
     assert held_out["metrics"]["roc_auc"]["value"] is not None and load_model_card(env.models / model) is not None
 
 
+def test_update_model_card_names_the_randomisation_level_and_adds_attention_uv(env):
+    """The V4 and V0 cards name the randomisation stage and level of randomisation_median_rho and carry the attention_uv rho
+    (D-23 levels; gap truth 8 a and b). Every value is copied from attention_checks.json; nothing is rounded or recomputed."""
+    attention = hw.read_json(env.run_dir / "test" / "attention_checks.json")
+    v0, v4 = install_v0_card(env), model_id(env, "V4")
+    for model, variant in ((v0, "V0"), (v4, "V4")):
+        code, _out, err = update(env, model)
+        assert code == 0, err
+        checks = card_of(env, model)["held_out_test"]["attention_checks"]
+        assert load_model_card(env.models / model) is not None
+        assert checks["randomisation_stage"] == "instance_encoder" and checks["randomisation_level"] == "encoder_and_head"
+        assert checks["attention_uv_level"] == "attention_head"
+        by_variant = attention["randomisation"]["by_variant"][variant]
+        stages = {s["stage"]: s for s in by_variant["stages"]}
+        uv, flagged = stages["attention_uv"], stages[by_variant["flag"]["stage"]]
+        assert checks["attention_uv_median_rho"] == {"value": uv["median"], "ci95": uv["ci95"], "reason": uv.get("reason")}
+        assert checks["randomisation_median_rho"]["value"] == flagged["median"]
+        assert checks["randomisation_median_rho"]["ci95"] == flagged["ci95"]
+        assert "attention_head" in checks["caveat"] and "encoder_and_head" in checks["caveat"]
+
+    v1 = model_id(env, "V1")
+    code, _out, err = update(env, v1)
+    assert code == 0, err
+    held_out = card_of(env, v1)["held_out_test"]
+    assert held_out["attention_checks"] is None and "V1" in held_out["attention_checks_reason"]
+
+    # No attention_uv stage entry: the leaf is null with a reason, never 0.
+    missing = run_copy(env, "missing_uv")
+
+    def drop_uv(document):
+        stages = document["randomisation"]["by_variant"]["V4"]["stages"]
+        document["randomisation"]["by_variant"]["V4"]["stages"] = [s for s in stages if s["stage"] != "attention_uv"]
+
+    edit_json(env.runs / missing / "test" / "attention_checks.json", drop_uv)
+    code, _out, err = update(env, v4, run=missing)
+    assert code == 0, err
+    leaf = card_of(env, v4)["held_out_test"]["attention_checks"]["attention_uv_median_rho"]
+    assert leaf["value"] is None and leaf["ci95"] is None and leaf["reason"]
+
+
+def test_update_model_card_refuses_levels_outside_the_preregistration(env):
+    """A run whose randomisation levels or flag stage differ from the pre-registered ones exits 7 and writes nothing."""
+    model = model_id(env, "V4")
+    bad_levels = run_copy(env, "bad_levels")
+    edit_json(env.runs / bad_levels / "test" / "attention_checks.json",
+              lambda d: d["randomisation"]["levels"].update(attention_head="instance_encoder"))
+    refused(env, model, 7, "model_card_invalid", run=bad_levels)
+    bad_flag = run_copy(env, "bad_flag")
+    edit_json(env.runs / bad_flag / "test" / "attention_checks.json",
+              lambda d: d["randomisation"]["by_variant"]["V4"]["flag"].update(stage="attention_uv"))
+    refused(env, model, 7, "model_card_invalid", run=bad_flag)
+
+
 def test_update_model_card_attention_of_other_weights_is_not_attached(env):
     """The attention summary is attached only when the checks ran on this member's exact weights: if the file says they ran
     on another member, the card carries null and the reason (R-29)."""

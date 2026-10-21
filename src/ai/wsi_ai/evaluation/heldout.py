@@ -39,7 +39,11 @@ from wsi_ai.evaluation.metrics import (
     nll_from_logits,
 )
 from wsi_ai.evaluation.uncertainty import wilson_interval
-from wsi_ai.models.model_card import HELD_OUT_RUN_ID_PATTERN
+from wsi_ai.models.model_card import (
+    HELD_OUT_RANDOMISATION_FLAG_LEVEL,
+    HELD_OUT_RANDOMISATION_LEVELS,
+    HELD_OUT_RUN_ID_PATTERN,
+)
 
 HELDOUT_PREDICTION_SCHEMA = "heldout-prediction/1.0"
 
@@ -1002,6 +1006,37 @@ def _attention_leaf(entry: Any) -> dict[str, Any]:
     return {"value": None, "ci95": None, "reason": "not provided"}
 
 
+_RANDOMISATION_LEVEL_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_median_rho", "attention_uv_level")
+
+
+def _randomisation_level_keys(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """The four additive keys naming the randomisation level (all or none; the pre-registered pair only, D-23).
+
+    ``{}`` when the summary carries none of them (the 16-02 shape). A partial set, or a level and stage outside the
+    pre-registered map, is a ``ValueError`` (``update_model_card`` maps it to exit 7).
+    """
+    present = [key for key in _RANDOMISATION_LEVEL_KEYS if key in summary]
+    if not present:
+        return {}
+    if len(present) != len(_RANDOMISATION_LEVEL_KEYS):
+        missing = [key for key in _RANDOMISATION_LEVEL_KEYS if key not in summary]
+        raise ValueError(f"attention summary carries only some randomisation level keys; missing {missing}")
+    stage, level = summary["randomisation_stage"], summary["randomisation_level"]
+    if level != HELD_OUT_RANDOMISATION_FLAG_LEVEL or stage != HELD_OUT_RANDOMISATION_LEVELS.get(level):
+        raise ValueError(
+            f"randomisation level {level!r} with stage {stage!r} is not the pre-registered flag level "
+            f"{HELD_OUT_RANDOMISATION_FLAG_LEVEL!r} ({HELD_OUT_RANDOMISATION_LEVELS})"
+        )
+    if summary["attention_uv_level"] != "attention_head":
+        raise ValueError("attention_uv_level must be 'attention_head'")
+    return {
+        "randomisation_stage": str(stage),
+        "randomisation_level": str(level),
+        "attention_uv_median_rho": _attention_leaf(summary["attention_uv_median_rho"]),
+        "attention_uv_level": "attention_head",
+    }
+
+
 def held_out_card_block(
     member_metrics: Mapping[str, Any],
     calibration: Mapping[str, Any],
@@ -1025,7 +1060,11 @@ def held_out_card_block(
 
     ``attention_summary`` is ``{member_weights_sha256_prefix, randomisation_median_rho, deletion_d_q10,
     fold_stability_median_rho, caveat}`` (the three values are ``{value, ci95}``) and is attached only when its
-    prefix equals ``member_weights_sha256_prefix``; otherwise ``attention_checks`` is null with a reason.
+    prefix equals ``member_weights_sha256_prefix``; otherwise ``attention_checks`` is null with a reason. It may
+    also carry the four additive keys ``randomisation_stage``, ``randomisation_level``, ``attention_uv_median_rho``
+    (``{value, ci95, reason}``) and ``attention_uv_level`` (all or none, else ``ValueError``; the pair must be the
+    pre-registered flag level and its stage, the second level is ``attention_head``, D-23); they are copied into
+    ``attention_checks`` next to ``randomisation_median_rho``.
     ``shortcut_review_note`` becomes ``shortcut_review``. Nothing is validated against a card here: the caller
     applies the block with ``model_card.apply_held_out_results`` and validates the result.
     """
@@ -1083,6 +1122,7 @@ def held_out_card_block(
             "fold_stability_median_rho": _attention_leaf(attention_summary.get("fold_stability_median_rho")),
             "caveat": wording.check_heldout_text(str(attention_summary.get("caveat", ""))),
         }
+        attention.update(_randomisation_level_keys(attention_summary))
 
     def before_after(name: str) -> dict[str, Any]:
         return {stage: _leaf(calibration[name][stage]) for stage in ("before_t", "after_t")}
