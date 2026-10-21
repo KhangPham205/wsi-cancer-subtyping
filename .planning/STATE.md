@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-28-PLAN.md
-last_updated: "2026-10-21T07:25:03.542Z"
+stopped_at: Completed 16-02-PLAN.md
+last_updated: "2026-10-21T07:42:27.328Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: 76dbaafbd174a01849995b8b5da147094f28fcec
+state_head: 4fa30c3873c47be9c4ea25eb8c99f8a2b63e2fcb
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 232
+  completed_plans: 233
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 28 of 29
+Plan: 29 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -305,6 +305,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P27 | 25min | 3 tasks | 1 files |
 | Phase 16 P01 | 17 min | 3 tasks | 1 files |
 | Phase 16 P28 | 30min | 3 tasks | 1 files |
+| Phase 16 P02 | 17 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -682,6 +683,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-27: user approved the frozen access set (38 members: 6 frozen, 30 fold, 2 seed; 6 aliases; 20 recipes; subject 226dbafcb584) before the unlock (reply: approved) — T-16-90 mitigation: the frozen subject was reviewed by the user before 16-01 so no member is added after the unlock and reported as access #2
 - [Phase 16]: 16-01: the user approved THE unlock (reply: approve); the held-out test was accessed exactly once by run 20261021-0558_heldout_74321782 (subject 226dbafcb584, test accessed 1 time(s)); shortcut_review_required false (deployed V4 held-out ROC-AUC 0.8267, 95% CI 0.6533 to 0.9600) — The unlock was authorised once at the blocking checkpoint after the 16-26 preflight pass, the 16-27 frozen access set and the 16-24 suites. Nothing may be re-selected, re-tuned, re-calibrated or re-registered from the results; a code fix is a user-approved --rerun --reason in a gap-closure plan and a model change is a counted second access (D-02).
 - [Phase 16]: 16-28: user approved the held-out attention-check summary (reply: approved); count stays 1; EVV-02 not partial (seed stability ran) — The attention stage reused the existing access (is_new false, lock access_count 1); seed refits existed so seed stability ran; the negative attention_uv rho is recorded plainly with no interpretation; attention is not explanation.
+- [Phase 16]: 16-02: user approved the six card updates with a gap item (reply: approve + gap item (Recommended)); cards V0-V5 now model-card/1.2 evaluated, test accessed 1 time(s) — The held-out report is published and the dry-run cards were shown before any write; the card attention block lacks the randomisation stage name and the attention_uv rho, so a gap plan fixes the card builder and re-applies the six cards (no new test access).
 
 ### Pending Todos
 
@@ -737,6 +739,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
 - OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. DECIDED 2026-10-21 (user): gap plan later. The code stays as it is through the real unlock; 16-25 documented today's limit and the intended flow (experiments/README.md, docs/DEV_GUIDE.md, ADR-49; done); after verification, `/gsd-plan-phase 16 --gaps` adds a spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count >= 1, reason recorded, run labelled with the count).
+- OPEN (16-02 gap item): the six registered cards were updated as the user approved (reply: "approve + gap item (Recommended)"), but the card attention block does not name its randomisation stage (instance_encoder / encoder_and_head, D-23 flag level) and does not show the attention_uv rho (V0 -0.27, V4 -0.50). Gap plan after verification (`/gsd-plan-phase 16 --gaps`): fix the card builder, then re-apply the six cards with `update_model_card.py` (no test access involved). Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`.
 
 ## Deferred Items
 
@@ -748,9 +751,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-28-PLAN.md
+**Stopped at:** Completed 16-02-PLAN.md
 
-Last session: 2026-10-21T07:25:03.305Z
+Last session: 2026-10-21T07:42:27.099Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
