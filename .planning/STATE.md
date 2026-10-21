@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 27 of 29
+Plan: 25 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
