@@ -2099,3 +2099,150 @@ def test_lock_path_keyed_by_test_set_sha256_invariant_to_dev_folds(heldout_world
     assert record["test_set_sha256"] == test_sha == split_doc(world)["test"]["slide_ids_sha256"]
     assert hw.read_json(run_test_dir(world, "xr1") / "test_access_set.json")["test_set_sha256"] == test_sha
     assert run_manifest_of(world, "xr1")["test_lock"]["test_set_sha256"] == test_sha
+
+
+# ------------------------------------------------------------------------------------------------ 16-21: attention (D-22..D-26, D-39)
+ATTENTION_FILES = ("attention_checks.json", "attention_access.json")
+
+
+def unlocked_run(world, capsys, run_name: str, *, seeds: bool = False, **overrides) -> Path:
+    """preflight (+ seed refits) + freeze + the one unlock in ``run_name``; returns the committed plan."""
+    plan = frozen_run(world, capsys, run_name, seeds=seeds, **overrides)
+    code, _out, err = unlock(plan, run_name, capsys)
+    assert code == 0, err
+    return plan
+
+
+def attention_stage(plan, run_name: str, capsys, *extra, fixture: bool = True):
+    """``--stage attention`` in ``run_name``; ``(code, out, err)``."""
+    return run_main(stage_args(plan, "attention", run_name, *extra, fixture=fixture), capsys)
+
+
+def attention_summary(out: str) -> dict:
+    lines = out.strip().splitlines()
+    assert lines[-1] == access_count_line(1)
+    return json.loads("\n".join(lines[:-1]))
+
+
+def test_attention_stage_same_subject_no_new_access(heldout_world, capsys):
+    """Tracer: after the unlock, --stage attention reuses the evaluation grant: the same subject, count still 1, one more
+    evaluation on the same access, an access record from the one writer with is_new false (D-07, D-39)."""
+    world = heldout_world
+    plan = unlocked_run(world, capsys, "att")
+    before = lock_document(world)
+    assert before["access_count"] == 1 and len(before["accesses"][0]["evaluations"]) == 1
+    tests = run_test_dir(world, "att")
+    run_files = flat_shas(tests)
+
+    code, out, err = attention_stage(plan, "att", capsys)
+    assert code == 0, err
+    summary = attention_summary(out)
+    assert summary["stage"] == "attention" and summary["status"] == "pass" and summary["is_new"] is False
+    assert summary["test_access_count"] == 1 and summary["rerun_count"] == 0 and summary["access_index"] == 1
+
+    after = lock_document(world)
+    assert after["access_count"] == 1 and len(after["accesses"]) == 1 and after["refusals"] == []
+    assert after["accesses"][0]["subject_sha256"] == before["accesses"][0]["subject_sha256"]
+    evaluations = after["accesses"][0]["evaluations"]
+    assert len(evaluations) == 2 and evaluations[1]["run_id"] == "att"  # the attention stage is an evaluation of the same access
+    assert lock_count(world) == 1 and len([p for p in lock_files(world) if p.suffix == ".json"]) == 1  # one lock document
+
+    subject = canonical_sha({k: v for k, v in access_set_of(world, "att").items() if k != "created_at"})
+    assert after["accesses"][0]["subject_sha256"] == subject
+    record = hw.read_json(tests / "attention_access.json")  # written by the one writer, beside the run's own record
+    assert record["schema"] == "test-access/1.0" and record["is_new"] is False and record["access_index"] == 1
+    assert record["test_access_count"] == 1 and record["subject_sha256"] == subject
+    assert record["task_id"] == world.task_id and record["test_set_sha256"] == split_doc(world)["test"]["slide_ids_sha256"]
+    assert record["lock_file_sha256_after"] == hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    assert str(world.root) not in (tests / "attention_access.json").read_text(encoding="utf-8")
+
+    now = flat_shas(tests)
+    assert {name: now[name] for name in run_files} == run_files  # the unlock outputs are untouched
+    assert sorted(set(now) - set(run_files)) == sorted(ATTENTION_FILES)
+    payload = hw.read_json(tests / "attention_checks.json")
+    assert payload["schema"] == "heldout-attention-checks/1.0" and all(key in payload for key in TOP_LEVEL)
+    assert payload["test_access_count"] == 1 and payload["rerun_count"] == 0 and payload["subject_sha256"] == subject
+    assert payload["honesty_level"] == "SYNTHETIC-TESTED" and payload["label"].startswith("SYNTHETIC FIXTURE")
+
+    manifest = run_manifest_of(world, "att")
+    assert manifest["status"] == "completed" and manifest["stage"] == "attention" and manifest["test_access_count"] == 1
+    assert "attention" in manifest["stages_run"] and manifest["run"]["is_new"] is True  # the run record is carried
+    assert manifest["attention"]["is_new"] is False and manifest["attention"]["file"] == "test/attention_checks.json"
+    assert manifest["lock_file_sha256_after"] == record["lock_file_sha256_after"]
+    assert manifest["run"]["outputs"] == run_manifest_of(world, "att")["run"]["outputs"]
+    assert "attention" in manifest["stage_seconds"]
+
+
+def test_attention_stage_reuses_evaluation_grant_in_process(heldout_world, capsys, monkeypatch):
+    """XR-15 acceptance (R-49): TestLock.acquire is called once, only with new_access=False and confirm_first_access=False;
+    the Phase 10 library functions run in this process; no subprocess runs experiments/attention_checks.py and the module
+    does not import that script (D-22, D-39)."""
+    import ast
+    import collections
+    import subprocess as sp
+
+    from wsi_ai.evaluation import attention_checks as attention_lib
+
+    world = heldout_world
+    plan = unlocked_run(world, capsys, "inproc")
+    derived = access_set_of(world, "inproc")["derived"]
+
+    acquires: list[dict] = []
+    real_acquire = TestLock.acquire
+
+    def acquire_spy(self, subject, **kwargs):
+        acquires.append(kwargs)
+        return real_acquire(self, subject, **kwargs)
+
+    monkeypatch.setattr(TestLock, "acquire", acquire_spy)
+    cascades: list[tuple[str, int]] = []
+    real_cascade = evaluate_test.randomize_cascade
+    monkeypatch.setattr(
+        evaluate_test, "randomize_cascade", lambda model, stage, seed: (cascades.append((stage, seed)), real_cascade(model, stage, seed))[1]
+    )
+    summaries: list[int] = []
+    real_summary = attention_lib.summarize_randomization_seeded
+    monkeypatch.setattr(
+        attention_lib, "summarize_randomization_seeded", lambda rows, **kw: (summaries.append(len(rows)), real_summary(rows, **kw))[1]
+    )
+
+    def guarded(real):
+        def inner(argv, *args, **kwargs):
+            assert "attention_checks.py" not in " ".join(map(str, argv if isinstance(argv, (list, tuple)) else [argv])), argv
+            return real(argv, *args, **kwargs)
+
+        return inner
+
+    monkeypatch.setattr(sp, "run", guarded(sp.run))
+
+    class GuardedPopen(sp.Popen):
+        def __init__(self, argv, *args, **kwargs):
+            assert "attention_checks.py" not in " ".join(map(str, argv if isinstance(argv, (list, tuple)) else [argv])), argv
+            super().__init__(argv, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "Popen", GuardedPopen)
+
+    code, out, err = attention_stage(plan, "inproc", capsys)
+    assert code == 0, err
+    assert len(acquires) == 1
+    assert acquires[0]["new_access"] is False and acquires[0]["confirm_first_access"] is False
+    assert acquires[0]["subject_kind"] == "heldout_access_set" and acquires[0].get("reason") is None
+    assert lock_count(world) == 1 and attention_summary(out)["is_new"] is False
+
+    wanted = collections.Counter((recipe["stage"], recipe["seed"]) for recipe in derived)
+    variants = {recipe["parent_member_id"] for recipe in derived}
+    assert len(derived) == 20 and len(variants) == 2
+    assert collections.Counter(cascades) == wanted  # exactly the frozen recipes (both variants), each randomised once
+    assert len(summaries) == len(variants) and all(n == 5 * 2 * len(world.test_ids) for n in summaries)  # recipes x slides per variant
+
+    tree = ast.parse(Path(evaluate_test.__file__).read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module or "")
+            if node.module in (None, "", "attention_checks"):
+                imported |= {alias.name for alias in node.names}
+    assert "attention_checks" not in imported and not any(name.endswith("attention_checks.py") for name in imported)
+    assert "wsi_ai.evaluation" in imported and "wsi_ai.inference.attention_probes" in imported

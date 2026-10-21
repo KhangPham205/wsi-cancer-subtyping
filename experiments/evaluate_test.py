@@ -20,6 +20,13 @@ of its own, as a counted second access (every label then reads "test accessed 2 
 twice: outputs that exist are never overwritten (exit 2 ``outputs_exist_without_rerun``) and the lock is keyed by the test
 membership, never by the split file.
 
+The ``attention`` stage (16-21, D-22..D-26, D-39) is the ONLY route to held-out attention: after the unlock it reuses the
+evaluation grant in process (``TestLock.acquire`` with ``new_access=False`` and ``confirm_first_access=False`` under the
+frozen subject, so the count stays 1) and runs the Phase 10 attention library on the members' test bags. Read only, it first
+checks that the lock already holds an access of this run's subject (else exit 4 ``attention_before_unlock``; it never makes
+an access) and it accepts neither ``--confirm-unlock`` nor ``--new-test-access``. ``--rerun --reason TEXT`` recomputes into
+``test/rerun_<n>/`` under the same access, like the run stage. ``experiments/attention_checks.py`` is never imported or spawned.
+
 Run::
 
     python experiments/evaluate_test.py --config experiments/configs/heldout_eval.yaml --stage preflight
@@ -99,6 +106,7 @@ from cv_common import (
 )
 from wsi_ai import privacy
 from wsi_ai.datasets.cohort_batch import is_real_cohort, verify_cohort_features
+from wsi_ai.evaluation import attention_checks as attention_lib
 from wsi_ai.evaluation import bias, heldout, wording
 from wsi_ai.evaluation.attention_checks import CASCADE_STAGES
 from wsi_ai.evaluation.calibration import apply_temperature
@@ -179,9 +187,8 @@ from wsi_ai.tasks.task_config import TaskConfig, TaskConfigError, load_task_conf
 RUN_KIND = "heldout"
 PLAN_KIND = "vision_heldout"
 PLAN_VERSION = 1
-#: D-09 order. 16-15 added ``seed-refits`` and ``freeze``, 16-17 ``run``; 16-21 adds ``attention``, which extends this
-#: tuple, STAGE_FLAGS and the ``--stage`` choices of :func:`build_parser`.
-STAGES = ("preflight", "seed-refits", "freeze", "run")
+#: D-09 order: preflight, seed-refits, freeze, run (the unlock), attention (16-21; it reuses the run's grant, D-39).
+STAGES = ("preflight", "seed-refits", "freeze", "run", "attention")
 PREFLIGHT_SCHEMA = "heldout-preflight/1.0"
 PREFLIGHT_FILE = "preflight.json"
 PREFLIGHT_LABEL = "preflight check; no held-out result exists yet"
@@ -202,7 +209,7 @@ SEED_SKIP_MESSAGE = "seed stability not run; fold stability only"
 #: Manifest keys a stage rewrite carries forward from the prior manifest (the stages rewrite ``run_manifest.json`` whole).
 _CARRIED_MANIFEST_KEYS = (
     "plan_git_check", "test_lock", "device", "prior_test_inferences", "seed_refits", "evv02_partial", "freeze",
-    "run", "lock_file_sha256_after", "torch_threads", "reruns",
+    "run", "lock_file_sha256_after", "torch_threads", "reruns", "attention",
 )
 RECIPE_SCHEME = (
     "Phase 10 library scheme (D-23 as amended 2026-10-19): cumulative stages, seed + stage index per stage, "
@@ -232,6 +239,8 @@ STAGE_FLAGS: dict[str, frozenset[str]] = {
     "run": frozenset({
         "run_dir", "confirm_unlock", "rerun", "new_test_access", "reason", "device", "lease_timeout", "allow_synthetic_fixture",
     }),
+    # no --confirm-unlock and no --new-test-access: the attention stage can neither make the first access nor a second one
+    "attention": frozenset({"run_dir", "rerun", "reason", "device", "lease_timeout", "allow_synthetic_fixture"}),
 }
 _FLAG_OPTIONS = {
     "run_dir": "--run-dir", "confirm_unlock": "--confirm-unlock", "new_test_access": "--new-test-access",
@@ -2336,6 +2345,9 @@ RUN_TMP_DIR = ".run_tmp"
 METRICS_FILE = "metrics.json"
 PREDICTIONS_FILE = "predictions.jsonl"
 ATTENTION_FILE = "attention.h5"
+ATTENTION_CHECKS_FILE = "attention_checks.json"
+ATTENTION_ACCESS_FILE = "attention_access.json"
+ATTENTION_CHECKS_SCHEMA = "heldout-attention-checks/1.0"
 ARTIFACT_SCHEMAS = {
     "metrics.json": "heldout-metrics/1.0",
     "calibration.json": "heldout-calibration/1.0",
@@ -2365,12 +2377,14 @@ def run_label(honesty_level: str, n_patients: int, n_institutions: int, test_acc
     return wording.SYNTHETIC_FIXTURE_BANNER
 
 
-def _read_access_set(stage: _StageRun) -> dict[str, Any]:
+def _read_access_set(stage: _StageRun, *, verify_freeze: bool = True) -> dict[str, Any]:
     """``test/test_access_set.json`` of the run, read from disk and never rebuilt (RESEARCH Pattern 4; T-16-52).
 
     A missing file is exit 2 ``frozen_set_missing`` (run ``--stage freeze`` first); a file that is not a
     ``heldout-access-set/1.0`` document, or whose subject differs from the ``subject_sha256`` the freeze recorded in the run
-    manifest, is exit 3 ``frozen_set_mismatch``.
+    manifest, is exit 3 ``frozen_set_mismatch``. ``verify_freeze=False`` skips the manifest comparison: the attention stage
+    reads the document first and lets the lock decide whether its subject was ever accessed (D-39, exit 4), then calls
+    :func:`_check_freeze_record`.
     """
     path = stage.run_dir / ACCESS_SET_FILE
     if not path.is_file():
@@ -2383,9 +2397,15 @@ def _read_access_set(stage: _StageRun) -> dict[str, Any]:
         raise _mismatch("test/test_access_set.json cannot be read.") from None
     if not isinstance(document, dict) or document.get("schema") != ACCESS_SET_SCHEMA:
         raise _mismatch(f"test/test_access_set.json is not a {ACCESS_SET_SCHEMA} document.")
+    if verify_freeze:
+        _check_freeze_record(stage, document)
+    return document
+
+
+def _check_freeze_record(stage: _StageRun, document: dict[str, Any]) -> None:
+    """The subject of ``document`` must equal the ``subject_sha256`` the freeze recorded in the run manifest (exit 3)."""
     if subject_sha256(access_subject(document)) != stage.manifest.get("subject_sha256"):
         raise _mismatch("test/test_access_set.json differs from the subject the freeze recorded in the run manifest.")
-    return document
 
 
 def _frozen_members(stage: _StageRun, document: dict[str, Any]) -> list[Member]:
@@ -2830,11 +2850,15 @@ def _check_reason(reason: str | None) -> str:
 
 
 def _completed_reruns(run_dir: Path) -> list[int]:
-    """The ``n`` of every ``test/rerun_<n>/`` that has its ``metrics.json`` (a published rerun), ascending."""
+    """The ``n`` of every ``test/rerun_<n>/`` that holds a published rerun, ascending.
+
+    A run rerun is published when its ``metrics.json`` exists (it is moved last), an attention rerun (16-21) when its
+    ``attention_checks.json`` exists; both share one numbering, so a rerun directory never has two owners.
+    """
     found: list[int] = []
     for child in (run_dir / TEST_DIR).iterdir() if (run_dir / TEST_DIR).is_dir() else []:
         match = _RERUN_DIR.fullmatch(child.name)
-        if match and child.is_dir() and (child / METRICS_FILE).is_file():
+        if match and child.is_dir() and ((child / METRICS_FILE).is_file() or (child / ATTENTION_CHECKS_FILE).is_file()):
             found.append(int(match.group(1)))
     return sorted(found)
 
@@ -3122,6 +3146,371 @@ def _rerun(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any], 
     return EXIT_OK
 
 
+# --------------------------------------------------------------------------- attention: the held-out attention checks (D-22..D-26, D-39)
+ATTENTION_PURPOSE = "heldout_attention"
+ATTENTION_CAVEATS = (
+    "attention is not explanation (Jain & Wallace 2019)",
+    "association, not localisation",
+    "TCGA DX slides have no region annotations, so no localisation accuracy is claimed",
+    "the top-k gallery is not pathologist-reviewed",
+)
+ATTENTION_RNG_SCHEME = (
+    "Randomisation (D-23 as amended 2026-10-19): the Phase 10 library scheme, with cumulative stages, the seed + stage index "
+    "per stage and each stage resetting its own module.modules(); the 20 recipes rand:<parent>:<stage>:<seed> describe it. "
+    "Deletion (D-24 as amended 2026-10-19): the random baseline keeps the Phase 10 library RNG, numpy "
+    "default_rng((seed, q)) shared across slides, with the mean taken over the random draws."
+)
+
+
+@dataclass(frozen=True)
+class AttentionSettings:
+    """``plan.attention`` validated for the attention stage (D-22..D-26): what to compute, never which recipes (frozen)."""
+
+    variants: tuple[str, ...]
+    levels: dict[str, str]
+    flag_abs_rho: float
+    flag_stage: str
+    topk_fraction: float
+    boot_B: int
+    boot_seed: int
+
+
+def attention_settings(plan: dict[str, Any]) -> AttentionSettings:
+    """The plan's attention block as the stage uses it; a malformed block exits 2 ``config_invalid``."""
+    attention = plan["attention"]
+    randomisation = attention.get("randomisation") if isinstance(attention, dict) else None
+    stability = attention.get("stability") if isinstance(attention, dict) else None
+    variants = attention.get("variants") if isinstance(attention, dict) else None
+    if not isinstance(randomisation, dict) or not isinstance(stability, dict) or not isinstance(variants, list) or not variants:
+        raise _config_error("The plan attention block needs variants, randomisation and stability.")
+    levels = randomisation.get("levels")
+    if not isinstance(levels, dict) or not levels or any(stage not in CASCADE_STAGES for stage in levels.values()):
+        raise _config_error("The plan attention.randomisation.levels must map level names to cascade stages.")
+    flag_level = randomisation.get("flag_level")
+    flag_abs_rho = randomisation.get("flag_median_abs_rho_ge")
+    if flag_level not in levels or isinstance(flag_abs_rho, bool) or not isinstance(flag_abs_rho, (int, float)):
+        raise _config_error("The plan attention.randomisation needs flag_level (a level) and flag_median_abs_rho_ge (a number).")
+    fraction = stability.get("topk_fraction")
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0.0 < float(fraction) <= 1.0:
+        raise _config_error("The plan attention.stability.topk_fraction must be a number in (0, 1].")
+    bootstrap = plan["metrics"]["bootstrap"]
+    return AttentionSettings(
+        variants=tuple(str(v) for v in variants), levels=dict(levels), flag_abs_rho=float(flag_abs_rho),
+        flag_stage=str(levels[flag_level]), topk_fraction=float(fraction), boot_B=int(bootstrap["B"]),
+        boot_seed=int(bootstrap["seed"]),
+    )
+
+
+def _frozen_by_variant(members: Sequence[Member], variants: Sequence[str]) -> dict[str, Member]:
+    """``{variant: frozen member}`` of the plan's attention variants (D-22); an absent member exits 3."""
+    by_id = {m.member_id: m for m in members}
+    found: dict[str, Member] = {}
+    for variant in variants:
+        member = by_id.get(f"frozen:{variant}")
+        if member is None:
+            raise _mismatch(f"The plan attention variant '{variant}' is not a frozen member of the access set.")
+        found[variant] = member
+    return found
+
+
+def _h5_group(handle: h5py.File, member_id: str, slide_id: str) -> h5py.Group:
+    """``/<member_key>/<slide_id>`` of ``test/attention.h5``; an absent group exits 3 (the run outputs are incomplete)."""
+    try:
+        return handle[member_key(member_id)][slide_id]
+    except KeyError:
+        raise _mismatch(f"test/attention.h5 has no attention of {member_id} for a test slide.") from None
+
+
+def _h5_attention(handle: h5py.File, member_id: str, slide_id: str) -> np.ndarray:
+    return np.asarray(_h5_group(handle, member_id, slide_id)["attention"][...], dtype=np.float64)
+
+
+def _attention_randomisation(
+    member: Member, recipes: Sequence[dict[str, Any]], settings: AttentionSettings, inputs: HeldoutInputs, handle: h5py.File,
+    slide_ids: Sequence[str], patient_keys: Mapping[str, str], device: ResolvedDevice | str,
+) -> dict[str, Any]:
+    """The seeded randomisation of one variant over exactly its frozen recipes (D-23): per slide the Spearman rho and the
+    top-fraction Jaccard between the trained attention of ``test/attention.h5`` and each randomised copy, then the
+    library's seed-averaged summary with patient-cluster CIs and the ``insensitive_to_parameters`` flag (a flag, not a gate)."""
+    name = _device_name(device)
+    chunk = int(inputs.plan["inference"].get("instance_chunk_size", 16384))
+    contract, model = load_checkpoint(member.checkpoint_dir, device=name, allow_synthetic=inputs.allow_synthetic_fixture)
+    try:
+        bags = {
+            bag.slide_id: bag
+            for bag in resolve_member_bags(
+                contract, list(slide_ids), processed_dir=processed_dir(), dataset=inputs.dataset, extractions=inputs.extraction_pins
+            )
+        }
+    except BagResolutionError as exc:
+        raise _fail(EXIT_MISSING_FEATURES, exc.reason_code, f"{member.member_id}: {exc.message}") from None
+    clones = [(recipe, randomize_cascade(model, recipe["stage"], int(recipe["seed"]))) for recipe in recipes]
+    rows: list[dict[str, Any]] = []
+    groups: list[str] = []
+    for slide_id in slide_ids:
+        trained = _h5_attention(handle, member.member_id, slide_id)
+        bag = torch.from_numpy(np.ascontiguousarray(batch_predict._load_bag(bags[slide_id]), dtype=np.float32)).to(name)
+        if trained.shape != (int(bag.shape[0]),):
+            raise _fail(
+                EXIT_MISSING_FEATURES, "misaligned_features",
+                f"{member.member_id}: the stored attention does not match the bag of a test slide.",
+            )
+        for recipe, clone in clones:
+            randomised = attention_for_bag(clone, bag, chunk)
+            rho, reason = attention_lib.spearman(trained, randomised)
+            jaccard, _ = attention_lib.topk_jaccard(trained, randomised, settings.topk_fraction)
+            rows.append({
+                "patient_key": patient_keys[slide_id], "slide_id": slide_id, "stage": recipe["stage"],
+                "seed": int(recipe["seed"]), "rho": rho, "jaccard": jaccard, "reason": reason,
+            })
+            groups.append(patient_keys[slide_id])
+    summary = attention_lib.summarize_randomization_seeded(
+        rows, groups=groups, B=settings.boot_B, seed=settings.boot_seed, flag_abs_rho=settings.flag_abs_rho,
+        flag_stage=settings.flag_stage,
+    )
+    return {"member_id": member.member_id, "recipes": [r["recipe_id"] for r in recipes], "n_recipes": len(recipes), **summary}
+
+
+def compute_attention_checks(
+    stage: _StageRun, document: dict[str, Any], members: Sequence[Member], settings: AttentionSettings, handle: h5py.File,
+    device: ResolvedDevice | str,
+) -> dict[str, Any]:
+    """Every attention quantity of the run from the members' test bags and ``test/attention.h5`` (D-22..D-26).
+
+    The recipes are read from the access set's ``derived`` list, never from the plan, so a stage or a seed cannot be added
+    after the freeze (D-23, T-16-70). Returns the sections of ``attention_checks.json`` that hold numbers.
+    """
+    inputs = stage.inputs
+    by_id = inputs.dataset.by_slide_id()
+    slide_ids = sorted(inputs.test_ids)
+    patient_keys = {sid: inputs.dataset.patient_key(by_id[sid]) for sid in slide_ids}
+    by_variant = _frozen_by_variant(members, settings.variants)
+    randomisation: dict[str, Any] = {}
+    for variant, member in by_variant.items():
+        recipes = [r for r in document["derived"] if r["parent_member_id"] == member.member_id]
+        if not recipes:
+            raise _mismatch(f"The frozen access set has no randomisation recipe for {member.member_id}.")
+        randomisation[variant] = _attention_randomisation(
+            member, recipes, settings, inputs, handle, slide_ids, patient_keys, device
+        )
+    return {"randomisation": randomisation}
+
+
+def _attention_payload(
+    stage: _StageRun, access: Mapping[str, Any], settings: AttentionSettings, sections: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``attention_checks.json`` (``heldout-attention-checks/1.0``; D-26, D-28): the D-28 header, the sections, the RNG note and
+    the caveats LAST. Nothing here describes a result as an explanation or a localisation."""
+    inputs = stage.inputs
+    by_id = inputs.dataset.by_slide_id()
+    samples = [by_id[sid] for sid in inputs.test_ids]
+    n_patients = len({inputs.dataset.patient_key(s) for s in samples})
+    n_institutions = len({s.site_id for s in samples})
+    count = int(access["test_access_count"])
+    return {
+        "schema": ATTENTION_CHECKS_SCHEMA,
+        "run_id": access["run_id"], "test_access_count": count, "rerun_count": int(access["rerun_count"]),
+        "subject_sha256": access["subject_sha256"], "honesty_level": access["honesty_level"],
+        "label": run_label(str(access["honesty_level"]), n_patients, n_institutions, count),
+        "variants": list(settings.variants), "deployed_member_id": DEPLOYED_MEMBER_ID,
+        "n_slides": len(samples), "n_patients": n_patients,
+        **sections,
+        "rng_scheme": ATTENTION_RNG_SCHEME,
+        "caveats": list(ATTENTION_CAVEATS),
+    }
+
+
+def _check_attention_modes(args: argparse.Namespace) -> None:
+    """The flag combinations of ``--stage attention`` (exit 2; nothing is read yet): ``--rerun`` and ``--reason`` go together."""
+    if args.rerun and args.reason is None:
+        raise _config_error("--rerun needs --reason TEXT (at least 10 non-space characters).")
+    if args.reason is not None and not args.rerun:
+        raise _config_error("--reason belongs to --rerun; the first attention stage needs no reason.")
+
+
+def _check_unlocked_outputs(stage: _StageRun) -> Path:
+    """The run's own unlock outputs must exist and match the hashes the run stage recorded; returns ``test/attention.h5``.
+
+    A run directory whose run stage did not complete (no ``run`` record in the manifest, a missing file) has no unlock of its
+    own: exit 4 ``attention_before_unlock``. A file that differs from its recorded hash exits 3 ``frozen_set_mismatch``.
+    """
+    test_dir = stage.run_dir / TEST_DIR
+    record = stage.manifest.get("run")
+    outputs = record.get("outputs") if isinstance(record, dict) else None
+    needed = (METRICS_FILE, ATTENTION_FILE, PREDICTIONS_FILE)
+    if not isinstance(outputs, dict) or not all((test_dir / name).is_file() for name in needed):
+        raise _fail(
+            EXIT_TEST_REFUSED, "attention_before_unlock",
+            "This run directory has no completed run stage; the attention stage needs the unlock outputs of its own run.",
+            access_count=stage.lock["access_count"],
+        )
+    for name in (ATTENTION_FILE, PREDICTIONS_FILE):
+        if outputs.get(name) != _file_sha256(test_dir / name):
+            raise _mismatch(f"test/{name} differs from the hash the run stage recorded.")
+    return test_dir / ATTENTION_FILE
+
+
+def run_attention_stage(args: argparse.Namespace, session: dict[str, Any] | None = None) -> int:
+    """``--stage attention``: the attention checks on the test bags under the EXISTING evaluation grant (D-22..D-26, D-39).
+
+    Held-out attention exists only here (XR-15, R-49): the Phase 10 library runs in this process; ``experiments/
+    attention_checks.py`` is never imported or spawned. Order: the frozen access set is read from disk and, read only, the
+    lock must already hold an access with ITS subject (else exit 4 ``attention_before_unlock``; Phase 5 would grant a first
+    access to a SYNTHETIC-TESTED subject without confirmation, so this check comes before any ``acquire``) -> the freeze
+    record and this run's unlock outputs -> existing outputs (exit 2 ``outputs_exist_without_rerun``, or
+    ``--rerun --reason`` into ``test/rerun_<n>/``) -> live members equal to the frozen ones -> every bag -> the device ->
+    ``acquire`` with ``new_access=False`` and ``confirm_first_access=False`` (the same subject: ``is_new`` false, one more
+    evaluation, count unchanged) -> ``test/attention_access.json`` through the one writer -> the checks ->
+    ``attention_checks.json`` (scanned before it is published) -> the manifest.
+    """
+    started = time.monotonic()
+    session = session if session is not None else {}
+    _check_attention_modes(args)
+    stage = _open_stage(args, "attention", session, allow_spent=True)
+    try:
+        return _attention(args, stage, session, started)
+    except CliError as exc:
+        _record_stage_failure(stage.run_dir, exc, "attention")
+        raise
+
+
+def _attention(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any], started: float) -> int:
+    inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    _check_honesty(stage)
+    document = _read_access_set(stage, verify_freeze=False)
+    subject = access_subject(document)
+    subject_sha = subject_sha256(subject)
+    lock = TestLock.from_cv_split_dict(inputs.split_mapping)
+    recorded = [a for a in lock.accesses() if a.get("subject_sha256") == subject_sha]
+    if not recorded:  # read only, before any acquire: the first access is never made by this stage (D-39, T-16-68)
+        raise _fail(
+            EXIT_TEST_REFUSED, "attention_before_unlock",
+            "The lock holds no access of this run's frozen subject; held-out attention needs the unlock first "
+            "(--stage run), and this stage never makes an access.",
+            access_count=lock.access_count(),
+        )
+    _check_freeze_record(stage, document)
+    _check_unlocked_outputs(stage)
+    settings = attention_settings(plan)
+
+    checks_file = run_dir / TEST_DIR / ATTENTION_CHECKS_FILE
+    rerun_entry: dict[str, Any] | None = None
+    target_rel = TEST_DIR
+    if args.rerun:
+        if not checks_file.is_file():
+            raise _config_error("--rerun needs the attention outputs of this run directory; run --stage attention first.")
+        reason = _check_reason(args.reason)
+        done = _completed_reruns(run_dir)
+        if done != list(range(1, len(done) + 1)):
+            raise _config_error("The test/rerun_<n>/ directories of this run are not numbered 1, 2, ... in order.")
+        n = len(done) + 1
+        target_rel = f"{TEST_DIR}/rerun_{n}"
+        leftovers = [
+            p.name for p in (run_dir / target_rel).iterdir() if p.name not in (RUN_TMP_DIR, ATTENTION_ACCESS_FILE)
+        ] if (run_dir / target_rel).is_dir() else []
+        if leftovers:
+            raise _config_error(f"{target_rel}/ holds an unfinished run rerun; finish it with --stage run --rerun first.")
+        code_commit, files_changed = _code_changes(recorded[0].get("git_commit"))
+        rerun_entry = {
+            "n": n, "stage": "attention", "reason": reason, "code_commit": code_commit, "files_changed": files_changed,
+            "created_at": _now_iso(),
+        }
+    elif checks_file.exists():
+        raise _fail(
+            EXIT_CONFIG, "outputs_exist_without_rerun",
+            "test/attention_checks.json already exists; it is never overwritten "
+            "(a code-only fix is recomputed with --rerun --reason).",
+        )
+
+    members = _frozen_members(stage, document)
+    by_variant = _frozen_by_variant(members, settings.variants)
+    _check_bags(list(by_variant.values()), inputs)
+    device = args.device or plan["inference"]["device"]
+
+    with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose=ATTENTION_PURPOSE) as resolved:
+        grant = _acquire_access(inputs, subject, run_dir.name, confirm=False, session=session)
+        session["count"] = grant.test_access_count
+        if grant.is_new:  # impossible after the recorded-access check; an attention stage never makes an access
+            raise _fail(
+                EXIT_TEST_REFUSED, "attention_before_unlock", "The attention stage created a new access; this must never happen.",
+                access_count=grant.test_access_count,
+            )
+        prior = load_run_manifest(run_dir)
+        spent = {**(prior.get("test_access") or {}), "test_access_count": grant.test_access_count}
+        reruns = list(prior.get("reruns") or [])
+        if rerun_entry is not None:
+            reruns = [r for r in reruns if not (r.get("n") == rerun_entry["n"] and r.get("stage") == "attention")] + [rerun_entry]
+        lease = prior.get("gpu_lease") if (prior.get("gpu_lease") or {}).get("mode") == "on" else None
+        if lease is None:
+            lease = {"mode": "not_required"} if _device_name(resolved) == "cpu" else {"mode": "on", "purpose": ATTENTION_PURPOSE}
+        # the ledger follows the lock at once (a rerun is disclosed when it is evaluated), then the record of the access
+        _write_stage_manifest(
+            run_dir, inputs, stage="attention", status="running", test_access=spent, gpu_lease=lease,
+            extra={"reruns": reruns, "lock_file_sha256_after": grant.lock_file_sha256_after},
+        )
+        record_rel = f"{target_rel}/{ATTENTION_ACCESS_FILE}"
+        write_test_access_record(run_dir, grant, relpath=record_rel)
+        with h5py.File(run_dir / TEST_DIR / ATTENTION_FILE, "r") as handle:
+            sections = compute_attention_checks(stage, document, members, settings, handle, resolved)
+        device_used = _device_name(resolved)
+
+    access = {
+        "run_id": run_dir.name, "test_access_count": grant.test_access_count,
+        "rerun_count": rerun_entry["n"] if rerun_entry else 0, "subject_sha256": grant.subject_sha256,
+        "honesty_level": inputs.honesty_level,
+    }
+    payload = _attention_payload(stage, access, settings, sections)
+    _identifier_check(payload, "attention_checks.json")
+    published = publish_outputs(run_dir, {ATTENTION_CHECKS_FILE: payload}, target_rel=target_rel)
+    report = scan_run_dir(run_dir, check_test_ids=False)
+    if report["identifier_hits"]:
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(report['identifier_hits'])} identifier finding(s) in the run directory after the attention stage.",
+        )
+    seconds = round(time.monotonic() - started, 3)
+    file_sha = _sha256_bytes((run_dir / target_rel / ATTENTION_CHECKS_FILE).read_bytes())
+    extra: dict[str, Any] = {
+        "reruns": reruns, "lock_file_sha256_after": grant.lock_file_sha256_after,
+        "stage_seconds": {f"attention_rerun_{rerun_entry['n']}" if rerun_entry else "attention": seconds},
+    }
+    if rerun_entry is None:  # the access record of the attention stage itself; a rerun is disclosed in reruns[] only
+        extra["attention"] = {
+            "file": f"{TEST_DIR}/{ATTENTION_CHECKS_FILE}", "sha256": file_sha, "access_record": record_rel,
+            "is_new": grant.is_new, "access_index": grant.access_index, "variants": list(settings.variants),
+            "n_recipes": len(document["derived"]), "device": device_used,
+            "scan": {"files_scanned": report["files_scanned"], "clean": report["clean"]},
+        }
+    _write_stage_manifest(
+        run_dir, inputs, stage="attention", status="completed", test_access=spent, gpu_lease=lease, extra=extra,
+    )
+    print(json.dumps({
+        "run_id": run_dir.name,
+        "run_dir": relative_to_repo(run_dir),
+        "stage": "attention",
+        "status": "pass",
+        **({"rerun": rerun_entry["n"], "code_commit": rerun_entry["code_commit"], "files_changed": rerun_entry["files_changed"]}
+           if rerun_entry else {}),
+        "honesty_level": inputs.honesty_level,
+        "subject_sha256": subject_sha,
+        "is_new": grant.is_new,
+        "access_index": grant.access_index,
+        "test_access_count": grant.test_access_count,
+        "rerun_count": access["rerun_count"],
+        "variants": list(settings.variants),
+        "n_recipes": len(document["derived"]),
+        "outputs": published,
+        "output_dir": target_rel,
+        "device": device_used,
+        "scan": {"files_scanned": report["files_scanned"], "clean": report["clean"]},
+        "resolved_paths": resolved_paths_summary(
+            run_dir=run_dir, plan=stage.plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
+            eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
+        ),
+    }, indent=2))
+    return EXIT_OK
+
+
 # --------------------------------------------------------------------------- CLI
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3171,6 +3560,8 @@ def _run(args: argparse.Namespace, session: dict[str, Any]) -> int:
         return run_freeze_stage(args, session)
     if args.stage == "run":
         return run_run_stage(args, session)
+    if args.stage == "attention":
+        return run_attention_stage(args, session)
     raise _config_error(f"--stage {args.stage} is not available.")  # pragma: no cover - argparse restricts the choices
 
 
