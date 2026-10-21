@@ -464,18 +464,21 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Vision held-out evaluation (EVV) — Phase 16
 
-- [ ] **EVV-01** (L): The test is unlocked once for every frozen variant refit (V0–V5). Reported:
+- [x] **EVV-01** (L): The test is unlocked once for every frozen variant refit (V0–V5). Reported:
   - accuracy, balanced accuracy, macro-F1, ROC-AUC and PR-AUC per class, with patient-cluster
     bootstrap CIs and Wilson intervals;
   - Brier/ECE before and after temperature scaling;
   - per-institution, per-scanner and per-magnification strata;
   - McNemar and a paired ΔAUC bootstrap, descriptive only;
   - the access count.
-- [ ] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
+  - *Recorded at L (16-01, 2026-10-21): one access, the lock count is 1; V4 (deployed) ROC-AUC 0.8267 (95 % CI 0.6533–0.9600), V0 0.7156 (0.5111–0.8844); held-out estimate, site-disjoint test; 30 patients, 5 institutions; descriptive only, cannot rank models.*
+- [x] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
   fold/seed stability) are reported with the "attention is not explanation" caveat.
-- [ ] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
+  - *Recorded at L (16-28, under the same access, count stays 1): seed stability ran, so this is not partial.*
+- [x] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
   paper's Tables 3–5 honestly. The model card is updated with the test metrics, and the UI shows
   them.
+  - *Recorded at L (16-02 report, published aggregates and six evaluated cards; 16-29 UI screenshots approved by the user). Open gap items: card and UI attention labelling; see `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`.*
 
 ### RAG, safety and systems evaluation (EVR) — Phase 17
 
@@ -600,7 +603,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
 | UI-01, UI-02, UI-03, UI-04, UI-05 | Phase 15 | Pending |
 | RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
-| EVV-01, EVV-02, EVV-03 | Phase 16 | Pending |
+| EVV-01, EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
 | DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
 

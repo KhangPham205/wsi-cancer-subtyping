@@ -35,3 +35,22 @@ Out-of-scope discoveries logged by plan executors; none blocks the plan that fou
   `experiments/update_model_card.py`** (the before copy of the first update is kept, the after copy is rewritten). Route:
   `/gsd-plan-phase 16 --gaps` after verification. The cards stay as written until then; they say nothing false, they omit the
   stage name and the attention_uv value. No access is involved (the lock stays at 1; a card rewrite reads the run files only).
+  **EXTENDED at 16-29 (user reply "approved + extend gap item (Recommended)", 2026-10-21):** (c) the UI attention lines (EN and
+  VI frontend catalogue keys `modelcard.held_out.attention_randomisation` and `modelcard.held_out.attention_fold`) must label the
+  bracket as the 95 % CI of the per-slide mean, not imply a CI of the median. Today they read "median rho = 0.013 (95 % CI -0.020
+  to 0.051)" (the fold-stability line likewise, EN and VI), which reads as a CI of the median, while the interval is the 95 %
+  patient-cluster bootstrap CI of the per-slide MEAN (REPORT.md and the card JSON label it correctly). This is a frontend
+  catalogue (i18n) fix in addition to the card-builder fix above; the plan for it must keep the EN/VI catalogue parity test green
+  and update the vitest fixtures that assert the lines. No access is involved.
+
+## From 16-29 (closure, full experiments suite)
+
+- **OPEN (route to the gap plan, test-only).** The full experiments run (793 passed, 1 skipped, 2 failed, 39 min) fails two real-state guards that were true
+  only while the test was unspent: `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` (line 462,
+  `assert not real_locks.exists()` on the real eval-locks directory, which exists since the real unlock of 16-01) and
+  `experiments/tests/test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` (line 433, `assert not real_report.exists()` on
+  `docs/vision-heldout-report.md`, which exists since the 16-02 publish). Both re-ran in isolation with the same result (deterministic). No product code is involved:
+  both passed at the 16-24 pre-real baseline (795 passed, 1 skipped), nothing in the code under test changed since, and the first test's refusal assertions (exit 2, the
+  message) pass before the failing line; the second test stops at its first assertion, before it exercises the refusal. Fix: snapshot the real path (existence, and size or hash
+  when present) before the call and assert it is unchanged after, the pattern `real_dirs_unchanged` already uses. The src/ai, backend, frontend and Playwright suites
+  are green (src/ai: exactly the 218 known failures).
