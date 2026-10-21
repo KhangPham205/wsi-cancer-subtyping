@@ -2205,6 +2205,19 @@ def test_attention_stage_reuses_evaluation_grant_in_process(heldout_world, capsy
     monkeypatch.setattr(
         attention_lib, "summarize_randomization_seeded", lambda rows, **kw: (summaries.append(len(rows)), real_summary(rows, **kw))[1]
     )
+    deletions: list[tuple] = []
+    real_probe = evaluate_test.deletion_probe
+
+    def probe_spy(model, bag, attention, target, *args, **kwargs):
+        deletions.append((target, args, kwargs))
+        return real_probe(model, bag, attention, target, *args, **kwargs)
+
+    monkeypatch.setattr(evaluate_test, "deletion_probe", probe_spy)
+    library_calls: collections.Counter = collections.Counter()
+    for name in ("stability", "summarize_deletion", "summarize_stability_ci", "channel_gate_summary"):
+        monkeypatch.setattr(
+            attention_lib, name, (lambda real, label: lambda *a, **kw: (library_calls.update([label]), real(*a, **kw))[1])(getattr(attention_lib, name), name)
+        )
 
     def guarded(real):
         def inner(argv, *args, **kwargs):
@@ -2234,6 +2247,10 @@ def test_attention_stage_reuses_evaluation_grant_in_process(heldout_world, capsy
     assert len(derived) == 20 and len(variants) == 2
     assert collections.Counter(cascades) == wanted  # exactly the frozen recipes (both variants), each randomised once
     assert len(summaries) == len(variants) and all(n == 5 * 2 * len(world.test_ids) for n in summaries)  # recipes x slides per variant
+    assert len(deletions) == len(variants) * len(world.test_ids)  # one deletion probe per variant and test slide, in process
+    assert all(args[:3] == ((1, 5, 10, 20), 20, 1337) for _target, args, _kw in deletions)  # the plan's q, draws and seed
+    assert library_calls["summarize_deletion"] == len(variants) and library_calls["stability"] > 0
+    assert library_calls["summarize_stability_ci"] > 0 and library_calls["channel_gate_summary"] == len(world.test_ids)
 
     tree = ast.parse(Path(evaluate_test.__file__).read_text(encoding="utf-8"))
     imported = set()
@@ -2246,3 +2263,146 @@ def test_attention_stage_reuses_evaluation_grant_in_process(heldout_world, capsy
                 imported |= {alias.name for alias in node.names}
     assert "attention_checks" not in imported and not any(name.endswith("attention_checks.py") for name in imported)
     assert "wsi_ai.evaluation" in imported and "wsi_ai.inference.attention_probes" in imported
+
+
+SEED_NULL_REASON = "seed stability not run; fold stability only"
+D26_CAVEATS = (
+    "attention is not explanation (Jain & Wallace 2019)",
+    "association, not localisation",
+    "TCGA DX slides have no region annotations, so no localisation accuracy is claimed",
+    "the top-k gallery is not pathologist-reviewed",
+)
+DELETION_WORDING = "a larger drop for top-attended patches is consistent with reliance on them; it does not validate localisation"
+
+
+def read_attention_checks(world, run_name: str, *parts: str) -> dict:
+    return hw.read_json(run_test_dir(world, run_name).joinpath(*parts, "attention_checks.json"))
+
+
+def test_attention_checks_json_schema_recipes_and_caveats(heldout_world, capsys):
+    """attention_checks.json: schema and D-28 header, the 20 frozen recipes, deletion with CIs and flip rates, fold and seed
+    stability pair counts, the V4-only channel-gate summary, the RNG note and the four D-26 caveats LAST (D-22..D-26)."""
+    from wsi_ai.evaluation.cv_analysis import scan_run_dir
+
+    world = heldout_world
+    plan = unlocked_run(world, capsys, "sch", seeds=True)
+    code, out, err = attention_stage(plan, "sch", capsys)
+    assert code == 0, err
+    assert attention_summary(out)["n_recipes"] == 20
+    path = run_test_dir(world, "sch") / "attention_checks.json"
+    payload = hw.read_json(path)
+    document = access_set_of(world, "sch")
+    n_slides = len(world.test_ids)
+    assert payload["schema"] == "heldout-attention-checks/1.0" and all(key in payload for key in TOP_LEVEL)
+    assert payload["variants"] == ["V0", "V4"] and payload["deployed_member_id"] == "frozen:V4"
+    assert payload["n_slides"] == n_slides and payload["n_patients"] == n_slides
+    assert list(payload)[-1] == "caveats" and list(payload)[-2] == "rng_scheme"  # the caveats end the file (D-26)
+
+    # randomisation: exactly the frozen recipes, 2 stages x 5 seeds per variant, the flag reported as it came out
+    rand = payload["randomisation"]
+    assert rand["levels"] == {"attention_head": "attention_uv", "encoder_and_head": "instance_encoder"}
+    assert sorted(rand["by_variant"]) == ["V0", "V4"]
+    for variant, block in rand["by_variant"].items():
+        mine = [r["recipe_id"] for r in document["derived"] if r["parent_member_id"] == f"frozen:{variant}"]
+        assert block["recipes"] == mine and block["n_recipes"] == 10 and block["seeds"] == [1337, 1338, 1339, 1340, 1341]
+        assert [s["stage"] for s in block["stages"]] == ["attention_uv", "instance_encoder"]
+        for entry in block["stages"]:
+            assert entry["n_slides"] == n_slides and entry["n_rows"] == 5 * n_slides and entry["ci_method"]
+            assert entry["median"] is None or -1.0 <= entry["median"] <= 1.0
+        assert block["flag"]["stage"] == "instance_encoder" and block["flag"]["threshold"] == 0.5
+        assert block["flag"]["insensitive_to_parameters"] in (True, False, None) and block["caveat"]
+
+    # deletion: 4 removal fractions, the CI of d and both flip rates, the D-24 wording
+    deletion = payload["deletion"]
+    assert deletion["q_percent"] == [1, 5, 10, 20] and deletion["n_random"] == 20 and deletion["seed"] == 1337
+    assert deletion["score"] == "predicted_class_probability_raw" and deletion["wording"] == DELETION_WORDING
+    for variant, block in deletion["by_variant"].items():
+        assert [q["q"] for q in block["per_q"]] == [1, 5, 10, 20] and variant in ("V0", "V4")
+        for q in block["per_q"]:
+            assert q["n"] == n_slides and len(q["ci95"]) == 2 and q["ci95"][0] <= q["mean_diff"] <= q["ci95"][1] or q["ci95"] == [None, None]
+            assert q["mean_diff"] == pytest.approx(q["mean_drop_top"] - q["mean_drop_random"])
+            assert 0.0 <= q["flip_rate_top"] <= 1.0 and 0.0 <= q["flip_rate_random"] <= 1.0
+        assert len(block["per_slide"]) == n_slides and block["n_slides"] == n_slides
+
+    # stability: fold pairs within each repeat and frozen-vs-fold, the seed pairs, rho and Jaccard with CIs
+    stab = payload["stability"]
+    within = world.n_repeats * world.n_folds * (world.n_folds - 1) // 2
+    versus = world.n_repeats * world.n_folds
+    assert stab["topk_fraction"] == 0.10 and sorted(stab["fold"]) == ["V0", "V4"]
+    for block in stab["fold"].values():
+        assert block["within_repeat"]["pairs_per_slide"] == within and block["frozen_vs_fold"]["pairs_per_slide"] == versus
+        for part in ("within_repeat", "frozen_vs_fold"):
+            for metric in ("rho", "jaccard"):
+                assert block[part][metric]["n_slides"] == n_slides and block[part][metric]["ci_method"]
+            assert block[part]["rho"]["n_pairs"] == n_slides * block[part]["pairs_per_slide"]
+    seed = stab["seed"]
+    assert stab["seed_reason"] is None and seed["variant"] == "V4" and seed["pairs_per_slide"] == 3
+    assert seed["members"] == ["frozen:V4", "seed:V4:3337", "seed:V4:3338"]
+    assert seed["rho"]["n_pairs"] == 3 * n_slides and seed["jaccard"]["n_slides"] == n_slides
+
+    # the channel gate summary exists for V4 only and is labelled
+    gate = payload["channel_gate_summary"]
+    assert gate["label"] == "channel-gate summary, not importance; association only" and list(gate["by_variant"]) == ["V4"]
+    v4 = gate["by_variant"]["V4"]
+    assert v4["n_slides"] == n_slides and v4["n_branches"] == 2 == len(v4["mean_gate"]) == len(v4["attention_weighted_gate"])
+    assert all(0.0 <= v <= 1.0 for v in v4["mean_gate"]) and len(v4["per_slide"]) == n_slides
+
+    # the RNG deviation and the four caveats are in the file
+    assert "default_rng((seed, q))" in payload["rng_scheme"] and "seed + stage index" in payload["rng_scheme"]
+    assert payload["rng_scheme"].count("2026-10-19") == 2
+    assert payload["caveats"] == list(D26_CAVEATS)
+
+    text = path.read_text(encoding="utf-8")
+    assert str(world.root) not in text and not scan_run_dir(world.root / "sch", check_test_ids=False)["identifier_hits"]
+    assert all(re.fullmatch(r"pat_[0-9a-f]{16}", s["patient_key"]) for s in deletion["by_variant"]["V4"]["per_slide"])
+
+
+def test_attention_seed_stability_null_when_seed_refits_skipped(heldout_world, capsys):
+    """A world frozen without seed members (the user's D-08 skip) has seed stability null with the reason; fold stability
+    is still computed (D-25, D-08)."""
+    world = heldout_world
+    plan = unlocked_run(world, capsys, "noseed")
+    assert run_manifest_of(world, "noseed")["evv02_partial"] is True
+    assert not [m for m in access_set_of(world, "noseed")["members"] if m["role"] == "seed"]
+    code, _out, err = attention_stage(plan, "noseed", capsys)
+    assert code == 0, err
+    stab = read_attention_checks(world, "noseed")["stability"]
+    assert stab["seed"] is None and stab["seed_reason"] == SEED_NULL_REASON
+    assert sorted(stab["fold"]) == ["V0", "V4"] and stab["fold"]["V4"]["within_repeat"]["rho"]["n_slides"] == len(world.test_ids)
+    assert run_manifest_of(world, "noseed")["evv02_partial"] is True and lock_count(world) == 1
+
+
+def test_attention_stage_cannot_add_a_recipe(heldout_world, capsys):
+    """The recipes come from the access set's derived[] and nothing else: the run holds exactly the 20 frozen ones; a recipe
+    added to the access set is another subject (exit 4 attention_before_unlock, no evaluation appended); a plan edited
+    after the freeze to add a seed is refused before anything is read (D-23, D-39, T-16-70)."""
+    world = heldout_world
+    plan = unlocked_run(world, capsys, "norec")
+    document = access_set_of(world, "norec")
+    code, _out, err = attention_stage(plan, "norec", capsys)
+    assert code == 0, err
+    payload = read_attention_checks(world, "norec")
+    ran = [r for block in payload["randomisation"]["by_variant"].values() for r in block["recipes"]]
+    assert ran == [r["recipe_id"] for r in document["derived"]] and len(ran) == 20
+    assert sorted({s for block in payload["randomisation"]["by_variant"].values() for s in block["seeds"]}) == [1337, 1338, 1339, 1340, 1341]
+    lock_sha = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    assert len(lock_document(world)["accesses"][0]["evaluations"]) == 2
+    first = flat_shas(run_test_dir(world, "norec"))
+
+    set_path = run_test_dir(world, "norec") / "test_access_set.json"
+    original = set_path.read_text(encoding="utf-8")
+    tampered = json.loads(original)
+    tampered["derived"].append({
+        "recipe_id": "rand:frozen:V4:attention_uv:1342", "parent_member_id": "frozen:V4", "stage": "attention_uv", "seed": 1342,
+    })
+    set_path.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
+    payload_err = stage_refused(stage_args(plan, "attention", "norec"), capsys, 4, "attention_before_unlock")
+    assert payload_err["exit_code"] == 4
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha  # nothing logged, nothing appended
+    assert flat_shas(run_test_dir(world, "norec")) == {**first, "test_access_set.json": hw.sha256_of(set_path)}
+    set_path.write_text(original, encoding="utf-8")
+
+    edited = prepare(world, **NO_SEEDS, attention={"randomisation": {"seeds": [1337, 1338, 1339, 1340, 1341, 1342]}})
+    stage_refused(stage_args(edited, "attention", "norec"), capsys, 2, "config_invalid")
+    assert hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha and lock_count(world) == 1
+    assert flat_shas(run_test_dir(world, "norec")) == first
