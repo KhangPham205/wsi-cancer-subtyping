@@ -5,11 +5,11 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Planned Phase 16 gap closure (16-30..16-39, 10 plans, 6 waves)
-last_updated: "2026-10-21T17:31:35.024Z"
+stopped_at: Executing Phase 16 gap closure (16-30..16-39, 10 plans, 6 waves)
+last_updated: "2026-10-21T17:37:40.272Z"
 last_activity: 2026-10-22
-last_activity_desc: Phase 16 gap closure planned (10 plans, 6 waves)
-state_head: b860a55b07b3d2904896035b8a6bc09e4506adb7
+last_activity_desc: Phase 16 execution started
+state_head: d2fe3495860f9c048cdaf8ce4c4ecc1f7dc7c7f9
 progress:
   total_phases: 15
   completed_phases: 6
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 16 (Vision held-out evaluation) — READY TO EXECUTE
-Plan: 29 of 39 (16-01..16-29 executed; gap plans 16-30..16-39 planned, not executed)
-Status: Ready to execute the Phase 16 gap closure: `/gsd-execute-phase 16 --gaps-only`. The gap plans close the 16-VERIFICATION.md gap (card and UI attention labelling), add the 16-20 spent-lock `--new-test-access --reason` path (synthetic worlds only), fold in 16-REVIEW IN-01..IN-06 and the 16-25 help strings, and confirm the review-fix round with the full suites. They passed the plan check on iteration 2 (`/gsd-plan-phase 16 --gaps`). 16-33, 16-34 and 16-39 run in the main checkout and stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
-Last activity: 2026-10-22 — Phase 16 gap closure planned (10 plans, 6 waves)
+Phase: 16 (Vision held-out evaluation) — EXECUTING
+Plan: 29 of 39 (16-01..16-29 executed; gap closure 16-30..16-39 executing, 6 waves)
+Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-33, 16-34 and 16-39 stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
+Last activity: 2026-10-22 — Phase 16 gap closure execution started
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
