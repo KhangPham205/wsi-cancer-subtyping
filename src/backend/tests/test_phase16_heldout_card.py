@@ -5,9 +5,10 @@ Two kinds of test live here:
 * unit tests of the read-only lock helpers (always run, tmp dirs only): the status a real V0 card is expected to carry
   is a function of the lock count, never of a guess (RESEARCH C15);
 * ``test_registered_deployed_card_evaluated_access_count_1`` (skip-guarded): after the one counted access of plan 16-01
-  and the card update of 16-23, ``GET /api/models`` serves V4 and V0 as ``evaluated`` with ``held_out_test_access_count``
-  1 and a held-out ROC-AUC with a two-number interval. Until then it SKIPS with a reason, because no evaluated real card
-  exists.
+  and the card update of 16-23, ``GET /api/models`` serves V4 and V0 as ``evaluated`` with a ``held_out_test_access_count``
+  equal to the lock's own count (``real_test_lock_access_count()``, 1 today, not a literal: it follows a counted second
+  access, 16-31 IN-05b) and a held-out ROC-AUC with a two-number interval. Until then it SKIPS with a reason, because no
+  evaluated real card exists.
 
 Nothing here can spend the held-out test (T-16-44): the lock is only read, through ``TestLock.access_count()`` on a lock
 path that is never created, and no function in this module acquires, runs an ``evaluate_test`` stage or scores a test
@@ -99,6 +100,8 @@ def test_registered_deployed_card_evaluated_access_count_1(tmp_path: Path) -> No
     if reason is not None:
         pytest.skip(reason)
 
+    lock_count = real_test_lock_access_count()
+    assert lock_count >= 1
     models = tmp_path / "models"
     for model_id in (V4_MODEL_ID, V0_MODEL_ID):
         shutil.copytree(data_root() / "models" / "checkpoints" / model_id, models / model_id)
@@ -117,7 +120,9 @@ def test_registered_deployed_card_evaluated_access_count_1(tmp_path: Path) -> No
         entry = by_id[model_id]
         assert entry["status"] == "available", entry
         assert entry["held_out_test_status"] == "evaluated", model_id
-        assert entry["held_out_test_access_count"] == 1, model_id
+        # IN-05b: the count follows the lock, so a counted second access is not hidden by a literal; a card that still
+        # carries the older count then fails here until the cards are re-applied (T-16-109).
+        assert entry["held_out_test_access_count"] == lock_count, model_id
         roc = entry["held_out_roc_auc"]
         assert roc is not None and isinstance(roc["value"], float), model_id
         assert isinstance(roc["ci95"], list) and len(roc["ci95"]) == 2, model_id

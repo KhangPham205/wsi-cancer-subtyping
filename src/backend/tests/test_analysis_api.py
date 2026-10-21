@@ -416,6 +416,31 @@ def test_models_list_exposes_held_out_metrics_when_evaluated(client, settings):
     assert "test_run_id" not in body and "member_weights" not in body  # named projection, never the raw block
 
 
+def test_held_out_roc_auc_is_a_typed_model(client, settings):
+    """16-31 IN-06b: ``held_out_roc_auc`` is a closed five-key model; the GET /api/models JSON keeps its shape (D-35)."""
+    from app.schemas.analysis import HeldOutRocAuc, ModelInfo
+    from pydantic import ValidationError
+
+    assert ModelInfo.model_fields["held_out_roc_auc"].annotation == (HeldOutRocAuc | None)
+    assert set(HeldOutRocAuc.model_fields) == {"value", "ci95", "n_patients", "n_institutions", "label"}
+    with pytest.raises(ValidationError):
+        HeldOutRocAuc.model_validate({"value": 0.8, "ci95": [0.6, 0.9], "n_patients": 30, "n_institutions": 5,
+                                      "label": "x", "extra": 1})
+    assert HeldOutRocAuc().model_dump() == {
+        "value": None, "ci95": None, "n_patients": None, "n_institutions": None, "label": None,
+    }
+
+    directory = write_trained_model_dir(settings.models_dir)
+    (before,) = client.get("/api/models").json()
+    assert before["held_out_roc_auc"] is None
+    block = rewrite_card_evaluated(directory)
+    (entry,) = client.get("/api/models").json()
+    assert entry["held_out_roc_auc"] == {
+        "value": 0.84, "ci95": [0.62, 0.96], "n_patients": 30, "n_institutions": 5, "label": block["label"],
+    }
+    assert list(entry["held_out_roc_auc"]) == ["value", "ci95", "n_patients", "n_institutions", "label"]
+
+
 @pytest.mark.parametrize("metrics, expected_value, expected_ci", [
     ({"roc_auc": {"value": None, "ci95": None, "reason": "single class"}}, None, None),
     ({"roc_auc": {"value": 0.8, "ci95": [0.6]}}, 0.8, None),
