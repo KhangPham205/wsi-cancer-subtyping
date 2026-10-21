@@ -15,6 +15,8 @@ import io
 import json
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +27,7 @@ import pytest
 import test_evaluate_test as tev
 import yaml
 from test_ablation import point_env
+from wsi_ai import privacy
 from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL
 from wsi_ai.evaluation.test_lock import access_count_line
@@ -405,3 +408,111 @@ def test_report_refusals_run_dir_no_access_and_comparable_paper_values(syn_env, 
     comparable.write_text(yaml.safe_dump(document), encoding="utf-8")
     code, _out, err = render(syn_env.run, "--paper-values", str(comparable))
     assert code == 2 and json.loads(err.strip().splitlines()[-1])["reason"] == "config_invalid"
+
+
+# ------------------------------------------------------------------------------------------------ 16-22 task 3
+INTERNAL_ID = re.compile(r"(?:slide|inf|job|ext|feat)_[0-9a-f]{16}|pat_[0-9a-f]{16}")
+BARCODE = re.compile(r"TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}", re.IGNORECASE)
+
+
+def published_path(env) -> Path:
+    return env.world.root / heldout_report.PUBLISHED_REPORT_REL
+
+
+def error_of(err: str) -> dict:
+    return json.loads(err.strip().splitlines()[-1])
+
+
+def test_publish_refuses_synthetic_run_and_passes_privacy_scan(syn_env, trn_env, monkeypatch):
+    """--publish on a SYNTHETIC-TESTED run exits 2 synthetic_run_refused and writes nothing; on a trained-provenance tmp run
+    (WSI_REPO_ROOT = the tmp repository) it writes docs/vision-heldout-report.md under the tmp root: aggregates only, no
+    identifier, path or URL, and it passes the full privacy scan; the real docs file is untouched (D-30, RESEARCH C7)."""
+    real_report = hw.real_checkout_root() / "docs" / "vision-heldout-report.md"
+    assert not real_report.exists()
+
+    point_world_env(monkeypatch, syn_env.world)
+    copy = copy_run(syn_env, "syn-pub")
+    code, out, err = render("syn-pub", "--publish")
+    assert code == 2 and error_of(err)["reason"] == "synthetic_run_refused" and out == ""
+    assert not published_path(syn_env).exists() and not (copy / "REPORT.md").exists()
+
+    point_world_env(monkeypatch, trn_env.world)
+    target = published_path(trn_env)
+    assert not target.exists()
+    code, out, err = render(trn_env.run, "--publish")
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1)
+    text = target.read_text(encoding="utf-8")
+    assert sorted(p.relative_to(trn_env.world.root).as_posix() for p in trn_env.world.root.rglob("vision-heldout-report.md")) == [
+        heldout_report.PUBLISHED_REPORT_REL
+    ]
+    assert (trn_env.world.root / trn_env.run / "REPORT.md").is_file()  # the full report stays with the run
+
+    assert privacy.scan_public_payload({"body": text}, forbid_internal_ids=True) == []
+    assert not INTERNAL_ID.search(text) and not BARCODE.search(text)
+    for forbidden in ("attention.h5", "model_weights.pt", "data/", "experiments/runs/", "http", str(trn_env.world.root), ".jsonl"):
+        assert forbidden not in text, forbidden
+    full = (trn_env.world.root / trn_env.run / "REPORT.md").read_text(encoding="utf-8")
+    assert "test/attention.h5" in full and "test/attention.h5" not in text  # the provenance file list is not published
+    assert text != full and text.count("\n## ") == 14 and headings(text) == headings(full)
+    assert "test accessed 1 time(s); recomputed 2 time(s)" in text and "not comparable" in text
+    assert wording.check_heldout_text(text) == text
+    assert not real_report.exists()  # the real docs file is never created (the real unlock happens in a later plan)
+
+
+def test_publish_scan_failure_writes_nothing(trn_env, monkeypatch):
+    """A path in an aggregate exits 3 sanitisation_failed naming only the finding kind, and an identifier in the REPORT does
+    the same: no REPORT.md and no published file is written (T-16-72)."""
+    target = published_path(trn_env)
+    target.unlink(missing_ok=True)
+    copy = copy_run(trn_env, "trn-leak")
+    monkeypatch.setattr(
+        heldout_report, "_section_small_n", lambda ctx: ["The files are kept under data/eval_locks/leak.json.", ""]
+    )
+    code, _out, err = render("trn-leak", "--publish")
+    payload = error_of(err)
+    assert code == 3 and payload["reason"] == "sanitisation_failed" and "PATH_LIKE" in payload["message"]
+    assert "leak.json" not in err and not target.exists() and not (copy / "REPORT.md").exists()
+
+    monkeypatch.setattr(heldout_report, "_section_small_n", lambda ctx: ["The patient TCGA-AB-1234 is listed.", ""])
+    code, _out, err = render("trn-leak")
+    payload = error_of(err)
+    assert code == 3 and payload["reason"] == "sanitisation_failed" and "TCGA_BARCODE" in payload["message"]
+    assert "AB-1234" not in err and not (copy / "REPORT.md").exists()
+
+
+def test_published_copy_counts_prior_peeks_per_model_and_suppresses_small_strata(trn_env, monkeypatch):
+    """The disclosure of the published copy holds counts per model, never inference ids (D-04); strata levels with fewer
+    than 5 slides show their size only; the full report keeps both the ids and the numbers."""
+    copy = copy_run(trn_env, "trn-peeks")
+    peeks = [
+        {"inference_id": f"inf_{i:016x}", "model_id": model, "created_at": "2026-10-01T00:00:00Z"}
+        for i, model in enumerate(("model_a", "model_a", "model_b"), start=1)
+    ]
+    edit_json(copy / "run_manifest.json", lambda document: document.update(prior_test_inferences=peeks))
+    code, _out, err = render("trn-peeks", "--publish")
+    assert code == 0, err
+    text = published_path(trn_env).read_text(encoding="utf-8")
+    full = (copy / "REPORT.md").read_text(encoding="utf-8")
+    disclosure = section(text, 13)
+    assert "| model_a | 2 |" in disclosure and "| model_b | 1 |" in disclosure and "inf_" not in text
+    assert all(peek["inference_id"] in section(full, 13) for peek in peeks)
+    assert "suppressed (n < 5)" in section(text, 6) and "suppressed" not in section(full, 6)
+    assert "J2K | 4 |" in section(text, 6) and "0.500 [0.150, 0.850]" in section(full, 6)
+    assert "0.500 [0.150, 0.850]" not in section(text, 6)
+    assert "file(s)" in section(text, 10) and "experiments/code_fix_16_22.py" in section(full, 10)
+    assert "experiments/code_fix_16_22.py" not in text
+
+
+def test_report_is_torch_free():
+    """Importing heldout_report leaves torch out of sys.modules (the CLI must not import cv_common or analyze_cv)."""
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(EXPERIMENTS)!r})\n"
+        "import heldout_report\n"
+        "assert heldout_report.PUBLISHED_REPORT_REL == 'docs/vision-heldout-report.md'\n"
+        "loaded = sorted(m for m in sys.modules if m.split('.')[0] in ('torch', 'cv_common', 'analyze_cv', 'h5py', 'timm'))\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
