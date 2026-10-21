@@ -1534,6 +1534,19 @@ def _check_reusable(run_dir: Path, plan_bytes: bytes) -> None:
         raise _config_error("--run-dir was created from another plan.")
 
 
+def _refuse_spent_run_dir(run_dir: Path) -> None:
+    """A preflight is never repeated in a run directory that holds a frozen access set or unlock outputs (CR-01, exit 2).
+
+    Repeating it there would run against a spent lock, fail with ``test_lock_count_nonzero`` and leave a failing record where
+    the passing one of the run was; the attention stage and the code-only rerun need that passing record.
+    """
+    for relpath in (ACCESS_SET_FILE, f"{TEST_DIR}/{METRICS_FILE}", f"{TEST_DIR}/test_access.json"):
+        if (run_dir / relpath).exists():
+            raise _config_error(
+                "--run-dir already holds a frozen access set or unlock outputs; a preflight is not repeated in it."
+            )
+
+
 # --------------------------------------------------------------------------- run files
 def _write_json_atomic(path: Path, payload: Any) -> None:
     """One atomic strict-JSON write; a run-dir file holds no absolute path (D-27)."""
@@ -1550,7 +1563,7 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
 def _write_preflight(
     run_dir: Path, *, status: str, honesty_level: str, items: list[dict[str, Any]], gates: dict[str, Any] | None,
     plan_sha: str, test_access_count: int | None, device: str, failure: dict[str, Any] | None = None,
-    extras: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None, file_name: str = PREFLIGHT_FILE,
 ) -> None:
     payload: dict[str, Any] = {
         "schema": PREFLIGHT_SCHEMA,
@@ -1571,7 +1584,7 @@ def _write_preflight(
     }
     if failure is not None:
         payload["failure"] = failure
-    _write_json_atomic(run_dir / PREFLIGHT_FILE, payload)
+    _write_json_atomic(run_dir / file_name, payload)
 
 
 def _write_stage_manifest(
@@ -1679,6 +1692,7 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
     run_dir, existed = _preflight_target(args, plan_sha)
     if existed:
         _check_reusable(run_dir, plan_bytes)
+        _refuse_spent_run_dir(run_dir)
     device = args.device or plan["inference"]["device"]
     honesty = "SYNTHETIC-TESTED" if args.allow_synthetic_fixture else "TRAINED-ON-REAL"
 
@@ -1777,13 +1791,22 @@ def _record_failure(
     run_dir: Path, exc: CliError, items: list[dict[str, Any]], honesty: str, plan_sha: str, device: str, count: int | None,
     extras: dict[str, Any] | None = None,
 ) -> None:
-    """Write the failing item and ``status: fail`` into ``preflight.json`` and, when a manifest exists, its last failure."""
+    """Write the failing item and ``status: fail`` into ``preflight.json`` and, when a manifest exists, its last failure.
+
+    An existing passing ``preflight.json`` is never replaced by a failure (CR-01): the failing record is written beside it as
+    ``preflight.failed.<time>.json`` and the pass record stays the one the later stages read.
+    """
     payload = exc.stderr_payload()
     failure = {"reason": payload.get("reason"), "exit_code": exc.code, "message": str(exc)}
     items.append({"name": f"failed:{payload.get('reason')}", "status": "fail", "detail": str(exc)})
+    file_name = PREFLIGHT_FILE
+    with contextlib.suppress(OSError, ValueError):
+        existing = _read_json_file(run_dir / PREFLIGHT_FILE)
+        if isinstance(existing, dict) and existing.get("status") == "pass":
+            file_name = f"preflight.failed.{_now_iso().replace(':', '')}.json"
     _write_preflight(
         run_dir, status="fail", honesty_level=honesty, items=items, gates=None, plan_sha=plan_sha,
-        test_access_count=count, device=device, failure=failure, extras=extras,
+        test_access_count=count, device=device, failure=failure, extras=extras, file_name=file_name,
     )
     if (run_dir / "run_manifest.json").exists():
         update_run_manifest(run_dir, last_failure={"reason": failure["reason"], "exit_code": exc.code, "stage": "preflight"})

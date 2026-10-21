@@ -416,6 +416,36 @@ def test_lock_nonzero_before_first_unlock_exit_4(heldout_world, capsys):
     assert failed["status"] == "fail" and failed["failure"]["reason"] == "test_lock_count_nonzero"
 
 
+def test_repeated_preflight_on_a_spent_lock_keeps_the_passing_record(heldout_world, capsys):
+    """CR-01: a repeated preflight in a run whose lock is spent never replaces its passing ``preflight.json`` (the attention
+    stage and the code-only rerun read it); the failure is written beside it."""
+    world = heldout_world
+    plan = prepare(world)
+    passed_preflight(plan, capsys, "kept")
+    path = world.root / "kept" / "preflight.json"
+    before = path.read_bytes()
+    plant_lock(world)
+    code, _out, err = preflight(plan, capsys, run_name="kept")
+    assert code == 4 and stderr_json(err)["reason"] == "test_lock_count_nonzero", err
+    assert path.read_bytes() == before and hw.read_json(path)["status"] == "pass"
+    beside = sorted((world.root / "kept").glob("preflight.failed.*.json"))
+    assert len(beside) == 1 and hw.read_json(beside[0])["failure"]["reason"] == "test_lock_count_nonzero"
+
+
+def test_preflight_refuses_a_run_dir_with_a_frozen_access_set(heldout_world, capsys):
+    """CR-01: a run directory that already holds the frozen access set (or unlock outputs) takes no further preflight."""
+    world = heldout_world
+    plan = prepare(world, **NO_SEEDS)
+    passed_preflight(plan, capsys, "frozen")
+    assert run_main(stage_args(plan, "freeze", "frozen"), capsys)[0] == 0
+    plant_lock(world)
+    path = world.root / "frozen" / "preflight.json"
+    before = path.read_bytes()
+    payload = refused(plan, capsys, 2, "config_invalid", run_name="frozen")
+    assert "frozen access set" in payload["message"]
+    assert path.read_bytes() == before and not list((world.root / "frozen").glob("preflight.failed.*.json"))
+
+
 def test_preflight_never_creates_the_lock_file(heldout_world, capsys, monkeypatch):
     world = heldout_world
     plan = prepare(world)
