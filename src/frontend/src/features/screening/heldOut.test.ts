@@ -136,13 +136,33 @@ describe("heldOutGuard: each rule failing alone gives its reason", () => {
     }
   });
 
-  it("member weights prefix differing from the card prefix -> weights; absent on either side skips the rule", () => {
+  it("member weights prefix differing from the card prefix or missing -> weights; a card prefix null or undefined skips the rule", () => {
     expect(
       heldOutGuard(evaluatedView({ member_weights_sha256_prefix: "ffffffffffff" }), GUARD_CONTEXT),
     ).toEqual({ ok: false, reason: "weights", synthetic: false });
-    expect(heldOutGuard(evaluatedView({ member_weights_sha256_prefix: null }), GUARD_CONTEXT)).toEqual({ ok: true });
+    expect(heldOutGuard(evaluatedView({ member_weights_sha256_prefix: null }), GUARD_CONTEXT)).toEqual({
+      ok: false,
+      reason: "weights",
+      synthetic: false,
+    });
     expect(heldOutGuard(evaluatedView(), { ...GUARD_CONTEXT, weightsPrefix: null })).toEqual({ ok: true });
     expect(heldOutGuard(evaluatedView(), { ...GUARD_CONTEXT, weightsPrefix: undefined })).toEqual({ ok: true });
+  });
+
+  it("rule 5 fails when the card has a weights prefix and the block has none", () => {
+    const { member_weights_sha256_prefix: _prefix, ...removed } = evaluatedView();
+    const missing: HeldOutTestView[] = [
+      removed as HeldOutTestView,
+      evaluatedView({ member_weights_sha256_prefix: undefined }),
+      evaluatedView({ member_weights_sha256_prefix: "" }),
+    ];
+    for (const view of missing) {
+      expect(heldOutGuard(view, GUARD_CONTEXT), String(view.member_weights_sha256_prefix)).toEqual({
+        ok: false,
+        reason: "weights",
+        synthetic: false,
+      });
+    }
   });
 
   it("the once-phrase in text fails only when the count is above 1", () => {

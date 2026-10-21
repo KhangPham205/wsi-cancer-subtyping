@@ -30,7 +30,7 @@ export type HeldOutGuardReason = "label" | "count" | "honesty" | "n_patients" | 
 export type HeldOutGuardResult = { ok: true } | { ok: false; reason: HeldOutGuardReason; synthetic: boolean };
 
 export interface HeldOutGuardContext {
-  /** `ModelCardView.weights_sha256_prefix` (null or absent: rule 5 is skipped). */
+  /** `ModelCardView.weights_sha256_prefix` (null or undefined: rule 5 is skipped; a non-empty prefix requires the block to carry the same one). */
   weightsPrefix: string | null | undefined;
   /** `ModelCardView.honesty_level`. */
   honestyLevel: string | null | undefined;
@@ -68,12 +68,10 @@ export function heldOutGuard(view: HeldOutTestView, context: HeldOutGuardContext
   if (typeof nPatients !== "number" || !Number.isFinite(nPatients) || nPatients < 1) {
     return fail("n_patients");
   }
-  // 5. The block was computed for the weights this card describes (checked only when both prefixes are present).
-  if (
-    isNonEmptyString(view.member_weights_sha256_prefix) &&
-    isNonEmptyString(context.weightsPrefix) &&
-    view.member_weights_sha256_prefix !== context.weightsPrefix
-  ) {
+  // 5. The block was computed for the weights this card describes. Fail closed (IN-05a): when the card has a weights prefix, the
+  //    block must carry the same one; a missing, empty or differing block prefix fails. A card without a prefix (null or undefined,
+  //    as the AnalysisPanel passes) skips the rule.
+  if (isNonEmptyString(context.weightsPrefix) && view.member_weights_sha256_prefix !== context.weightsPrefix) {
     return fail("weights");
   }
   // 6. A repeated access never reads "evaluated once".

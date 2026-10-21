@@ -38,6 +38,39 @@ inherits: ../10-explainability-screening-output-ui/10-UI-SPEC.md
 | E16-3 | D-36 "held-out table (metric, value, CI, method)" | Four columns with short method tags plus one full-method caption | 351px usable column width; see "ModelCard held-out block" |
 | E16-4 | Panel strings for `evaluated` | When `held_out_roc_auc` is absent or fails the guard, the existing Phase 7 string "Held-out test: evaluated" is kept byte-identical | `AnalysisPanel.test.tsx` "states CI n/a and an evaluated held-out status without inventing numbers" must keep passing unmodified |
 
+### Amendment (gap closure 16-32, 2026-10)
+
+Closes gap truth 8 item (c) in the UI and shows the two new card fields (items a and b). Every earlier line of this file
+stays; where an earlier line differs, this block wins. Exact wording is Claude's discretion within D-36; VI drafts are
+UNVERIFIED (the global VI_REVIEW).
+
+- **Copywriting table, three new keys (EN):**
+  - `modelcard.held_out.ci_of_mean`: `95 % CI of the per-slide mean`;
+  - `modelcard.held_out.attention_randomisation_encoder`: `Model randomisation, instance encoder and attention head
+    re-initialised (the pre-registered check): median ρ = {value}. A high ρ means attention barely changes when the model
+    weights are randomised.`;
+  - `modelcard.held_out.attention_randomisation_head`: `Model randomisation, attention head re-initialised with the instance
+    encoder kept: median ρ = {value}. A ρ near 0 means attention changes when the head is randomised; a ρ far from 0,
+    positive or negative, means the attention ranking still follows or reverses the trained one. The pre-registered check
+    also re-initialises the instance encoder.`
+  - `attention_randomisation` stays as the generic line for a card without level tokens. The only variable is `{value}`.
+- **Component item 8 (attention checks):** up to four lines in a fixed order: randomisation (`attention_randomisation_encoder`
+  when the card carries `randomisation_stage = instance_encoder` and `randomisation_level = encoder_and_head`, else the generic
+  `attention_randomisation`), the attention-head randomisation (`attention_randomisation_head`, only when
+  `attention_uv_median_rho` is present), deletion, fold stability. The rho lines render the interval as `{number} ({ci_of_mean}:
+  {lo} to {hi})`, because the 95 % interval is of the per-slide mean, not of the median (never `(95 % CI <number>` after a rho).
+  The deletion line keeps `{number} (95 % CI lo to hi)`, its value being the mean d. A bare number keeps `ci_in_report`; a
+  missing number is `modelcard.na`. A level token only selects a catalogue key and is never rendered; an unknown token selects
+  the generic text. The attention-head line states no flag and no threshold; the pre-registered flag is named only on the
+  encoder-and-head line.
+- **Typed data contract:** `attention_checks` gains four optional keys: `attention_uv_median_rho` (a number or `{ value, ci95 }`),
+  `randomisation_stage`, `randomisation_level` and `attention_uv_level` (strings or null, allowlisted by the backend).
+- **H6 (attention-check list):** populated and zero-one-many read "one to four lines, then the caveat once"; partial, error,
+  empty and overflow are unchanged.
+- **Client guard rule 5 (IN-05a):** fails closed. When the card view has a non-empty `weights_sha256_prefix`, the block's
+  `member_weights_sha256_prefix` must be present and equal; a missing, empty or differing block prefix gives `weights` (S5, no
+  numbers). A card prefix that is null or undefined (as `AnalysisPanel` passes) skips the rule.
+
 ---
 
 ## Scope and attachment points

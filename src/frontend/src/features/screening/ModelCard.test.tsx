@@ -746,7 +746,15 @@ describe("ModelCard held-out block honesty states", () => {
       card: v0CardView({
         metrics: {
           cv: null,
-          held_out_test: { status: "evaluated", text: "t", test_access_count: 1, label: D01_LABEL, n_patients: 30, n_institutions: 5 },
+          held_out_test: {
+            status: "evaluated",
+            text: "t",
+            test_access_count: 1,
+            label: D01_LABEL,
+            n_patients: 30,
+            n_institutions: 5,
+            member_weights_sha256_prefix: WEIGHTS_PREFIX,
+          },
         },
       }),
     });
