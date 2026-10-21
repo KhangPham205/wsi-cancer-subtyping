@@ -71,6 +71,22 @@ def test_first_synthetic_access_granted(locks_root):
     assert len(doc["accesses"]) == 1
 
 
+def test_acquire_uses_the_module_lock_timeout(locks_root, monkeypatch):
+    """IN-01: the file-lock wait comes from ``LOCK_TIMEOUT_S``, the one value in effect."""
+    monkeypatch.setattr(tl, "LOCK_TIMEOUT_S", 7)
+    seen: list[float] = []
+    real_acquire = tl.FileLock.acquire
+
+    def recording_acquire(self, timeout_s=0.0, poll_s=0.1):
+        seen.append(timeout_s)
+        return real_acquire(self, timeout_s=timeout_s, poll_s=poll_s)
+
+    monkeypatch.setattr(tl.FileLock, "acquire", recording_acquire)
+    grant = acquire(new_lock(), subject("a"))
+    assert seen == [7]
+    assert (grant.access_index, grant.test_access_count, grant.is_new) == (1, 1, True)
+
+
 def test_grant_and_access_record_carry_task_id_and_test_set_sha256(locks_root, tmp_path):
     lock = new_lock()
     for i, run_id in enumerate(["r1", "r2"]):

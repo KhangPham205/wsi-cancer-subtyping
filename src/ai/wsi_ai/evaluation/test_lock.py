@@ -178,7 +178,7 @@ class TestLock:
         sub_sha = subject_sha256(subject)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = FileLock(self.path.with_name(self.path.name + ".lock"))
-        lock.acquire(timeout_s=30)
+        lock.acquire(timeout_s=LOCK_TIMEOUT_S)
         try:
             doc = self._read() or {
                 "schema": TEST_LOCK_SCHEMA,
