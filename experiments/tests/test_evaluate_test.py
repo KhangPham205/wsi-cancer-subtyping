@@ -2160,6 +2160,118 @@ def test_new_member_refused_then_second_access_with_reason(heldout_world, capsys
     assert "new run directory" in payload["message"] and lock_count(world) == 2
 
 
+# ------------------------------------------------------------------------------------------------ 16-35: a prepared second access
+NEW_ACCESS_REASON = "retrained after the first test look"
+
+
+def new_access_flags(reason: str = NEW_ACCESS_REASON) -> list[str]:
+    return ["--new-test-access", "--reason", reason]
+
+
+def lock_path_of(world) -> Path:
+    return next(world.locks_dir.rglob("*.json"))
+
+
+def first_access_made(world, capsys, *, variants=("V0",), name: str = "acc1", before_unlock=None) -> Path:
+    """Real-mode world (fixture label) with access 1 made by run ``name`` of a plan whose fold members are ``variants``;
+    ``before_unlock()`` runs after the freeze and before the unlock (a run directory prepared at count 0)."""
+    hw.make_trained_provenance(world)
+    plan = fold_variants_plan(world, f"plan_{name}.yaml", list(variants))
+    code, _out, err = preflight(plan, capsys, run_name=name, fixture=False)
+    assert code == 0, err
+    code, _out, err = run_main(stage_args(plan, "freeze", name, fixture=False), capsys)
+    assert code == 0, err
+    if before_unlock is not None:
+        before_unlock()
+    code, _out, err = unlock(plan, name, capsys, "--confirm-unlock", fixture=False)
+    assert code == 0, err
+    assert lock_count(world) == 1
+    return plan
+
+
+def prepared_run(plan, capsys, name: str, *flags: str, reason: str = NEW_ACCESS_REASON) -> None:
+    """preflight and freeze of ``name`` with ``--new-test-access --reason`` (real mode); both must pass."""
+    for stage in ("preflight", "freeze"):
+        if stage == "preflight":
+            code, _out, err = preflight(plan, capsys, *new_access_flags(reason), *flags, run_name=name, fixture=False)
+        else:
+            code, _out, err = run_main(stage_args(plan, stage, name, *new_access_flags(reason), *flags, fixture=False), capsys)
+        assert code == 0, err
+
+
+def test_second_access_prepared_after_the_first_with_reason(heldout_world, capsys, monkeypatch):
+    """Tracer (16-35, D-02, D-07): after access 1 a NEW run directory is prepared (preflight, freeze) and run with
+    --new-test-access --reason R and becomes access 2. Preflight and freeze never call TestLock.acquire and leave the lock
+    bytes alone; the run stage makes the one acquire; every label reads 'test accessed 2 time(s)'; access 1 is untouched."""
+    world = heldout_world
+    first_access_made(world, capsys)
+    plan_b = fold_variants_plan(world, "plan_b.yaml", ["V0", "V4"])
+    first = flat_shas(run_test_dir(world, "acc1"))
+    lock_file = lock_path_of(world)
+    calls: list[str] = []
+    real_acquire = TestLock.acquire
+
+    def spy(self, *args, **kwargs):
+        calls.append(kwargs.get("run_id"))
+        return real_acquire(self, *args, **kwargs)
+
+    monkeypatch.setattr(TestLock, "acquire", spy)
+    before = lock_file.read_bytes()
+    refusals = lock_document(world)["refusals"]
+
+    code, out, err = preflight(plan_b, capsys, *new_access_flags(), run_name=None, fixture=False)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    assert lines[-1] == access_count_line(1)
+    summary = json.loads("\n".join(lines[:-1]))
+    run_b = summary["run_id"]
+    assert RUN_ID.fullmatch(run_b) and run_b.endswith("_heldout_" + hw.sha256_of(plan_b)[:8])
+    assert summary["new_test_access"]["lock_access_count_at_preparation"] == 1 and summary["test_access_count"] == 1
+    assert lock_file.read_bytes() == before and calls == []
+
+    pre = preflight_json(world, run_b)
+    prepared = pre["new_test_access"]
+    assert set(prepared) == {"reason", "lock_access_count_at_preparation", "prepared_access_index", "prepared_at"}
+    assert prepared["reason"] == NEW_ACCESS_REASON and prepared["lock_access_count_at_preparation"] == 1
+    assert prepared["prepared_access_index"] == 2 and prepared["prepared_at"]
+    assert pre["status"] == "pass" and pre["test_access_count"] == 1
+    assert pre["label"] == evaluate_test.PREFLIGHT_NEW_ACCESS_LABEL.format(count=1)
+    assert "the held-out test has been accessed 1 time(s)" in pre["label"]
+    assert run_manifest_of(world, run_b)["new_test_access"] == prepared
+
+    code, out, err = run_main(stage_args(plan_b, "freeze", run_b, *new_access_flags(), fixture=False), capsys)
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1)
+    assert lock_file.read_bytes() == before and lock_document(world)["refusals"] == refusals and calls == []
+    assert run_manifest_of(world, run_b)["new_test_access"] == prepared  # carried across the stage rewrite
+
+    code, out, err = unlock(plan_b, run_b, capsys, *new_access_flags(), fixture=False)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    run_summary = json.loads("\n".join(lines[:-1]))
+    assert lines[-1] == access_count_line(2) and calls == [run_b]  # the run stage makes the one acquire
+    assert run_summary["is_new"] is True and run_summary["access_index"] == 2 and run_summary["test_access_count"] == 2
+
+    document = lock_document(world)
+    assert document["access_count"] == 2 and [a["access_index"] for a in document["accesses"]] == [1, 2]
+    shas = [a["subject_sha256"] for a in document["accesses"]]  # the invariant: one access per distinct frozen subject
+    assert len(set(shas)) == 2 == len(shas)
+    assert shas[1] == evaluate_test.subject_sha256(evaluate_test.access_subject(access_set_of(world, run_b)))
+    assert document["accesses"][1]["reason"] == NEW_ACCESS_REASON and document["accesses"][1]["new_access_flag"] is True
+    assert document["accesses"][1]["first_run_id"] == run_b and document["refusals"] == refusals
+
+    tests = run_test_dir(world, run_b)
+    record = hw.read_json(tests / "test_access.json")
+    assert record["access_index"] == 2 and record["test_access_count"] == 2 and record["reason"] == NEW_ACCESS_REASON
+    for name in JSON_ARTIFACTS:
+        payload = hw.read_json(tests / name)
+        assert payload["test_access_count"] == 2 and "test accessed 2 time(s)" in payload["label"], name
+    manifest = run_manifest_of(world, run_b)
+    assert manifest["test_access_count"] == 2 and manifest["test_access"]["reason"] == NEW_ACCESS_REASON
+    assert manifest["new_test_access"] == prepared and manifest["status"] == "completed"
+    assert flat_shas(run_test_dir(world, "acc1")) == first  # access 1 is untouched
+
+
 def test_lock_path_keyed_by_test_set_sha256_invariant_to_dev_folds(heldout_world, capsys):
     """XR-01 acceptance: after an unlock, a split file with the same test ids but other development folds, and a whitespace
     re-serialisation of the split, give the same TestLock path and count (still 1); the preflight on either exits 3

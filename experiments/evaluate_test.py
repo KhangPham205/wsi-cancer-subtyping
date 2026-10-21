@@ -48,6 +48,15 @@ prior peeks (D-04), the output sanitisation dry run (D-14), the app/evaluation p
 ``parity.json``) and the recipe dry check of every pre-registered randomisation stage (D-23). Every result goes to
 ``preflight.json``; ``--device cuda`` runs the parity gate and the recipe check under ``gpu_session`` (R-26).
 
+A model change after the unlock is PREPARED the same way it is run (16-35, D-02, D-07): ``--stage preflight``,
+``--stage seed-refits`` and ``--stage freeze`` of a new run directory take ``--new-test-access --reason TEXT`` and then
+accept a spent lock (count >= 1; with the flag a count of 0 is refused, the first access is made with ``--confirm-unlock``).
+They stay read-only: the lock is read through ``TestLock.access_count()`` and ``accesses()`` only, and the one ``acquire``
+is the run stage's. The preflight records ``new_test_access`` (reason, lock count at preparation, prepared access index) and
+every later stage of that run needs the flag with the same reason and the same lock count (a drift is exit 2, before the
+lock). A frozen set that is already a recorded access is never a second access from another run directory (exit 4
+``subject_already_accessed``); a code-only fix is ``--rerun`` in the run of that access.
+
 Exit codes follow the shared table of every Phase 5-9 and 16 CLI (07 D-05; D-40 lists the reason codes). Every failure
 leaves through :func:`_fail`: one JSON line on stderr ``{"error": <reason>, "reason", "message", "exit_code"}``.
 
@@ -62,7 +71,7 @@ exit  reason codes
 3     (also) ``post_unlock_failed`` (an unexpected error after the lock recorded the access; no result was published)
 4     ``test_lock_count_nonzero``, ``first_access_requires_confirmation``, ``new_test_access_requires_reason``,
       ``reason_too_short``, ``attention_before_unlock``, ``synthetic_member_in_real_run``, ``no_recorded_access``,
-      ``test_lock_busy``
+      ``test_lock_busy``, ``subject_already_accessed``
 5     ``gpu_busy`` (lease or headroom failure with ``--device cuda``; never a CPU fallback)
 6     ``missing_test_features``, ``misaligned_features``, ``slide_set_mismatch``
 ====  ==============================================================================================================
@@ -196,6 +205,11 @@ STAGES = ("preflight", "seed-refits", "freeze", "run", "attention")
 PREFLIGHT_SCHEMA = "heldout-preflight/1.0"
 PREFLIGHT_FILE = "preflight.json"
 PREFLIGHT_LABEL = "preflight check; no held-out result exists yet"
+#: The label of a preflight that prepares a new test access (16-35); ``{count}`` is the lock count at preparation.
+PREFLIGHT_NEW_ACCESS_LABEL = (
+    "preflight check for a new test access; the held-out test has been accessed {count} time(s); "
+    "no held-out result of this run exists yet"
+)
 DEFAULT_LEASE_TIMEOUT_S = 600.0
 DEVICES = ("cpu", "cuda")
 H2_COMPARATOR_TOKEN = "from_phase9_h2_comparator"
@@ -213,7 +227,7 @@ SEED_SKIP_MESSAGE = "seed stability not run; fold stability only"
 #: Manifest keys a stage rewrite carries forward from the prior manifest (the stages rewrite ``run_manifest.json`` whole).
 _CARRIED_MANIFEST_KEYS = (
     "plan_git_check", "test_lock", "device", "prior_test_inferences", "seed_refits", "evv02_partial", "freeze",
-    "run", "lock_file_sha256_after", "torch_threads", "reruns", "attention",
+    "run", "lock_file_sha256_after", "torch_threads", "reruns", "attention", "new_test_access",
 )
 RECIPE_SCHEME = (
     "Phase 10 library scheme (D-23 as amended 2026-10-19): cumulative stages, seed + stage index per stage, "
@@ -237,9 +251,10 @@ REASON_EXIT: dict[str, int] = {
 
 #: Flags each stage takes beyond ``--config`` and ``--stage``; a flag used with a stage that does not take it exits 2.
 STAGE_FLAGS: dict[str, frozenset[str]] = {
-    "preflight": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
-    "seed-refits": frozenset({"run_dir", "device", "lease_timeout", "allow_synthetic_fixture"}),
-    "freeze": frozenset({"run_dir", "allow_synthetic_fixture"}),
+    # 16-35: the three preparation stages take --new-test-access --reason to prepare a model change after the first access
+    "preflight": frozenset({"run_dir", "new_test_access", "reason", "device", "lease_timeout", "allow_synthetic_fixture"}),
+    "seed-refits": frozenset({"run_dir", "new_test_access", "reason", "device", "lease_timeout", "allow_synthetic_fixture"}),
+    "freeze": frozenset({"run_dir", "new_test_access", "reason", "allow_synthetic_fixture"}),
     "run": frozenset({
         "run_dir", "confirm_unlock", "rerun", "new_test_access", "reason", "device", "lease_timeout", "allow_synthetic_fixture",
     }),
@@ -811,8 +826,9 @@ def check_lock_state(inputs: HeldoutInputs, *, allow_spent: bool = False) -> dic
 
     A lock file named after the split-FILE sha is a legacy key (exit 3 ``split_sha_mismatch``, its count is never read); a
     count other than 0 means the test is already spent (exit 4 ``test_lock_count_nonzero``) unless ``allow_spent`` is set,
-    which only the ``run`` stage does (a restart after the unlock, and the refusal of a different subject, are decided by
-    ``TestLock.acquire`` itself). Returns ``{task_id, test_set_sha256, lock_file_rel, access_count}``.
+    which the ``run`` stage does (a restart after the unlock, and the refusal of a different subject, are decided by
+    ``TestLock.acquire`` itself) and the three preparation stages do with ``--new-test-access --reason`` (16-35).
+    Returns ``{task_id, test_set_sha256, lock_file_rel, access_count}``.
     """
     try:
         lock = TestLock.from_cv_split_dict(inputs.split_mapping)
@@ -1559,6 +1575,35 @@ def _refuse_spent_run_dir(run_dir: Path) -> None:
             )
 
 
+def _check_prepare_modes(args: argparse.Namespace) -> None:
+    """``--new-test-access`` and ``--reason`` of the preparation stages come as a pair (exit 2 ``config_invalid``; nothing is read)."""
+    if args.reason is not None and not args.new_test_access:
+        raise _config_error("--reason belongs to --new-test-access at this stage.")
+    if args.new_test_access and args.reason is None:
+        raise _config_error("--new-test-access needs --reason TEXT (at least 10 non-space characters).")
+
+
+def _scan_reason(text: str) -> None:
+    """The reason enters recorded evidence, so the privacy scanner sees it first (exit 3 ``sanitisation_failed``).
+
+    The message names the finding kinds only, never the text (T-16-124).
+    """
+    findings = privacy.scan_public_payload({"reason": text})
+    if findings:
+        kinds = sorted({str(f.kind) for f in findings})
+        raise _fail(
+            EXIT_INTEGRITY, "sanitisation_failed",
+            f"{len(findings)} identifier finding(s) in the reason (kinds: {', '.join(kinds)}); reword it.",
+        )
+
+
+def _check_new_access_reason(text: str | None) -> str:
+    """The reason of a prepared new access: the ``TestLock`` length rule (exit 4 ``reason_too_short``), then the privacy scan."""
+    reason = _check_reason(text)
+    _scan_reason(reason)
+    return reason
+
+
 # --------------------------------------------------------------------------- run files
 def _write_json_atomic(path: Path, payload: Any) -> None:
     """One atomic strict-JSON write; a run-dir file holds no absolute path (D-27)."""
@@ -1575,7 +1620,7 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
 def _write_preflight(
     run_dir: Path, *, status: str, honesty_level: str, items: list[dict[str, Any]], gates: dict[str, Any] | None,
     plan_sha: str, test_access_count: int | None, device: str, failure: dict[str, Any] | None = None,
-    extras: dict[str, Any] | None = None, file_name: str = PREFLIGHT_FILE,
+    extras: dict[str, Any] | None = None, file_name: str = PREFLIGHT_FILE, label: str = PREFLIGHT_LABEL,
 ) -> None:
     payload: dict[str, Any] = {
         "schema": PREFLIGHT_SCHEMA,
@@ -1586,7 +1631,7 @@ def _write_preflight(
         "rerun_count": 0,
         "subject_sha256": None,
         "honesty_level": honesty_level,
-        "label": PREFLIGHT_LABEL,
+        "label": label,
         "plan_sha256": plan_sha,
         "device": device,
         "items": items,
@@ -1701,6 +1746,8 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
     plan, plan_sha = load_heldout_plan(plan_path)
     if _sha256_bytes(plan_bytes) != plan_sha:
         raise _config_error("The plan changed while it was being read.")
+    _check_prepare_modes(args)
+    new_reason = _check_new_access_reason(args.reason) if args.new_test_access else None
     run_dir, existed = _preflight_target(args, plan_sha)
     if existed:
         _check_reusable(run_dir, plan_bytes)
@@ -1724,8 +1771,19 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
         _record(items, "plan_protocol", {"protocol_sha256_12": _short(chain["protocol_sha256"]),
                                           "protocol_version": chain["protocol_version"], "agrees": True})
         inputs = load_heldout_inputs(plan, plan_path, allow_synthetic_fixture=args.allow_synthetic_fixture, items=items)
-        lock = check_lock_state(inputs)
+        lock = check_lock_state(inputs, allow_spent=args.new_test_access)
         session["count"] = lock["access_count"]
+        if new_reason is not None:
+            if lock["access_count"] == 0:
+                raise _config_error(
+                    "--new-test-access needs a recorded first access to be new against; the first access is made "
+                    "with --confirm-unlock."
+                )
+            prepared = {
+                "reason": new_reason, "lock_access_count_at_preparation": lock["access_count"],
+                "prepared_access_index": lock["access_count"] + 1, "prepared_at": _now_iso(),
+            }
+            extras["new_test_access"] = prepared
         _record(items, "test_lock", {"key": "test_set_sha256", "lock_file_rel": lock["lock_file_rel"],
                                      "access_count": lock["access_count"], "mode": "read_only"})
         gates = real_data_gates(inputs)
@@ -1767,20 +1825,24 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
     _write_preflight(
         run_dir, status="pass", honesty_level=inputs.honesty_level, items=items, gates=gates, plan_sha=plan_sha,
         test_access_count=lock["access_count"], device=device, extras=extras,
+        label=PREFLIGHT_LABEL if new_reason is None else PREFLIGHT_NEW_ACCESS_LABEL.format(count=lock["access_count"]),
     )
     seconds = round(time.monotonic() - started, 3)
+    manifest_extra: dict[str, Any] = {
+        "plan_git_check": git_check,
+        "test_lock": {k: lock[k] for k in ("task_id", "test_set_sha256", "lock_file_rel")},
+        "device": device,
+        "prior_test_inferences": prior,
+        "stage_seconds": {"preflight": seconds},
+    }
+    if new_reason is not None:
+        manifest_extra["new_test_access"] = extras["new_test_access"]
     _write_stage_manifest(
         run_dir, inputs, stage="preflight", status="completed",
         test_access={"status": "locked", "test_access_count": lock["access_count"], "test_set_sha256": lock["test_set_sha256"]},
-        extra={
-            "plan_git_check": git_check,
-            "test_lock": {k: lock[k] for k in ("task_id", "test_set_sha256", "lock_file_rel")},
-            "device": device,
-            "prior_test_inferences": prior,
-            "stage_seconds": {"preflight": seconds},
-        },
+        extra=manifest_extra,
     )
-    print(json.dumps({
+    summary: dict[str, Any] = {
         "run_id": run_dir.name,
         "run_dir": relative_to_repo(run_dir),
         "stage": "preflight",
@@ -1795,7 +1857,10 @@ def run_preflight_stage(args: argparse.Namespace, session: dict[str, Any] | None
             run_dir=run_dir, plan=plan_path, cv_split=inputs.split_path, frozen_set=inputs.frozen_set_path,
             eval_locks=eval_locks_dir(), experiments_runs=experiments_runs_dir(),
         ),
-    }, indent=2))
+    }
+    if new_reason is not None:
+        summary["new_test_access"] = extras["new_test_access"]
+    print(json.dumps(summary, indent=2))
     return EXIT_OK
 
 
@@ -1892,6 +1957,84 @@ def _open_stage(
     session["count"] = lock["access_count"]
     manifest = load_run_manifest(run_dir)
     return _StageRun(plan, plan_path, plan_sha, run_dir, inputs, lock, git_check, preflight_doc, manifest)
+
+
+def _first_run_id(access: Mapping[str, Any]) -> str | None:
+    """The run directory that made an access: ``first_run_id``, else the run of its first evaluation."""
+    first = access.get("first_run_id")
+    if isinstance(first, str):
+        return first
+    evaluations = access.get("evaluations")
+    if isinstance(evaluations, list) and evaluations and isinstance(evaluations[0], Mapping):
+        run_id = evaluations[0].get("run_id")
+        return run_id if isinstance(run_id, str) else None
+    return None
+
+
+def _refuse_accessed_subject(inputs: HeldoutInputs, subject_sha: str, run_dir: Path, *, allow_restart: bool) -> None:
+    """A frozen set that is already a recorded access is never evaluated from another run directory (exit 4, 16-35, D-07).
+
+    Reads the lock through ``TestLock.accesses()`` only. ``allow_restart`` lets the run stage restart the incomplete
+    publish of its OWN access (CR-02: the access was first made by this very run directory); the freeze never allows it.
+    A code-only fix is ``--rerun`` in the run of that access, a model change needs a different frozen set.
+    """
+    lock = TestLock.from_cv_split_dict(inputs.split_mapping)
+    for access in lock.accesses():
+        if access.get("subject_sha256") != subject_sha:
+            continue
+        first = _first_run_id(access)
+        if allow_restart and first == run_dir.name:
+            return
+        raise _fail(
+            EXIT_TEST_REFUSED, "subject_already_accessed",
+            f"This frozen set is already access {access.get('access_index')} of the held-out test (first run {first}); "
+            "a code-only fix is --rerun --reason TEXT in that run and a model change needs a different frozen set. "
+            "Nothing was accessed.",
+            access_count=lock.access_count(),
+        )
+
+
+def _check_prepared_reason(
+    stage_name: str, stage: _StageRun, args: argparse.Namespace, *, own_subject_sha: str | None = None
+) -> None:
+    """A run prepared with ``--new-test-access --reason`` keeps that pair at every later stage (exit 2, before the lock; 16-35).
+
+    The run's ``preflight.json`` holds ``new_test_access``. With the flag the reason must equal the recorded one and the lock
+    count (read only) must still equal ``lock_access_count_at_preparation``: two run directories prepared at the same count
+    would otherwise record the same ``prepared_access_index`` while the second one becomes the next access. Without the
+    flag a prepared run is refused. A run without that record is refused with the flag at ``seed-refits`` and ``freeze``;
+    at ``run`` it keeps the earlier path (prepared before the first unlock, the flag decided by ``TestLock``).
+    ``own_subject_sha`` (run stage) names the run's frozen subject: when the lock already holds it with this run directory
+    as first run id, the count moved by this run's own access (the CR-02 restart) and is not a drift.
+    """
+    prepared = stage.preflight.get("new_test_access")
+    if not args.new_test_access:
+        if prepared is not None:
+            raise _config_error(
+                "This run was prepared for a new test access; repeat --new-test-access --reason with the reason of its preflight."
+            )
+        return
+    if not isinstance(prepared, dict):
+        if stage_name == "run":
+            return
+        raise _config_error(
+            "This run was not prepared for a new test access; its preflight was made without --new-test-access --reason."
+        )
+    if prepared.get("reason") != args.reason:
+        raise _config_error("The reason differs from the one its preflight recorded; repeat the reason of the preflight.")
+    lock = TestLock.from_cv_split_dict(stage.inputs.split_mapping)
+    now = lock.access_count()
+    was = prepared.get("lock_access_count_at_preparation")
+    if now == was:
+        return
+    if own_subject_sha is not None and any(
+        a.get("subject_sha256") == own_subject_sha and _first_run_id(a) == stage.run_dir.name for a in lock.accesses()
+    ):
+        return
+    raise _config_error(
+        f"The held-out test was accessed {was} time(s) when this run was prepared and {now} time(s) now; "
+        "prepare a new run directory."
+    )
 
 
 def _record_stage_failure(run_dir: Path, exc: CliError, stage: str) -> None:
@@ -2100,7 +2243,11 @@ def run_seed_refits_stage(args: argparse.Namespace, session: dict[str, Any] | No
     """
     started = time.monotonic()
     session = session if session is not None else {}
-    stage = _open_stage(args, "seed-refits", session)
+    _check_prepare_modes(args)
+    if args.new_test_access:
+        _check_new_access_reason(args.reason)
+    stage = _open_stage(args, "seed-refits", session, allow_spent=args.new_test_access)
+    _check_prepared_reason("seed-refits", stage, args)
     try:
         return _seed_refits(args, stage, started)
     except CliError as exc:
@@ -2157,7 +2304,7 @@ def _seed_refits(args: argparse.Namespace, stage: _StageRun, started: float) -> 
                 "weights_sha256_12": _short(record["weights_sha256"]), "run": f"{SEED_REFIT_ROOT}/{directory.name}",
                 "status": "completed" if seed in todo else "resumed",
             })
-    lock_after = check_lock_state(inputs)  # read-only again: nothing here moves the lock
+    lock_after = check_lock_state(inputs, allow_spent=args.new_test_access)  # read-only again: nothing here moves the lock
     reason = skipped[0] if skipped else None
     block: dict[str, Any] = {"device": device, "skipped": reason, "members": members}
     if cfg.enabled:
@@ -2295,15 +2442,19 @@ def run_freeze_stage(args: argparse.Namespace, session: dict[str, Any] | None = 
     """
     started = time.monotonic()
     session = session if session is not None else {}
-    stage = _open_stage(args, "freeze", session)
+    _check_prepare_modes(args)
+    if args.new_test_access:
+        _check_new_access_reason(args.reason)
+    stage = _open_stage(args, "freeze", session, allow_spent=args.new_test_access)
+    _check_prepared_reason("freeze", stage, args)
     try:
-        return _freeze(stage, started)
+        return _freeze(stage, started, allow_spent=args.new_test_access)
     except CliError as exc:
         _record_stage_failure(stage.run_dir, exc, "freeze")
         raise
 
 
-def _freeze(stage: _StageRun, started: float) -> int:
+def _freeze(stage: _StageRun, started: float, *, allow_spent: bool = False) -> int:
     inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
     target = run_dir / ACCESS_SET_FILE
     if target.exists():
@@ -2330,8 +2481,9 @@ def _freeze(stage: _StageRun, started: float) -> int:
             f"{len(findings)} identifier finding(s) in the access set (kinds: {', '.join(kinds)}).",
         )
     subject_sha = subject_sha256(access_subject(document))
+    _refuse_accessed_subject(inputs, subject_sha, run_dir, allow_restart=False)  # 16-35: never the same subject twice
     _write_json_atomic(target, document)
-    lock_after = check_lock_state(inputs)  # read-only again: the freeze never moves the lock
+    lock_after = check_lock_state(inputs, allow_spent=allow_spent)  # read-only again: the freeze never moves the lock
     seconds = round(time.monotonic() - started, 3)
     deviations = []
     cfg = seed_refit_plan(plan)
@@ -3088,6 +3240,10 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
     _load_phase9_stats(inputs)
     subject = access_subject(document)
     subject_sha = subject_sha256(subject)
+    _refuse_accessed_subject(inputs, subject_sha, run_dir, allow_restart=True)  # 16-35; the CR-02 restart is unchanged
+    _check_prepared_reason("run", stage, args, own_subject_sha=subject_sha)
+    if args.new_test_access and args.reason:
+        _scan_reason(args.reason)  # the length rule stays with TestLock; the privacy scan comes before the acquire (T-16-124)
     device = args.device or plan["inference"]["device"]
     if args.new_test_access and TestLock.from_cv_split_dict(inputs.split_mapping).access_count() == 0:
         raise _config_error(
@@ -3865,8 +4021,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--stage", required=True, choices=STAGES, help="stage to run (D-09 order)")
     ap.add_argument("--run-dir", default=None, metavar="RUN", help="a run id or a direct child of the experiments runs dir")
     ap.add_argument("--confirm-unlock", action="store_true", help="the first real unlock (stage run only)")
-    ap.add_argument("--new-test-access", action="store_true", help="a different frozen set against a used lock, in a new run dir (stage run only)")
-    ap.add_argument("--reason", default=None, help="reason text of --new-test-access or --rerun (at least 10 non-space characters; stage run only)")
+    ap.add_argument("--new-test-access", action="store_true", help="a different frozen set against a used lock, in a new run dir (stages preflight, seed-refits, freeze and run)")
+    ap.add_argument("--reason", default=None, help="reason text of --new-test-access or --rerun (at least 10 non-space characters; --rerun is stage run only)")
     ap.add_argument("--rerun", action="store_true", help="recompute a code-only fix into test/rerun_<n>/ under the same access (stage run only)")
     ap.add_argument("--device", choices=DEVICES, default=None, help="inference device (default: the plan's inference.device)")
     ap.add_argument(
