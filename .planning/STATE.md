@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Executing Phase 16 gap closure (16-30..16-39, 10 plans, 6 waves)
-last_updated: "2026-10-21T17:37:40.272Z"
+stopped_at: Completed 16-30-PLAN.md
+last_updated: "2026-10-21T17:50:01.951Z"
 last_activity: 2026-10-22
 last_activity_desc: Phase 16 execution started
-state_head: d2fe3495860f9c048cdaf8ce4c4ecc1f7dc7c7f9
+state_head: c0b474d8cc90898cea1e0b9d1f01d0ff2b17d5f1
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 334
-  completed_plans: 234
+  completed_plans: 235
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 29 of 39 (16-01..16-29 executed; gap closure 16-30..16-39 executing, 6 waves)
+Plan: 30 of 39 (16-01..16-29 executed; gap closure 16-30..16-39 executing, 6 waves)
 Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-33, 16-34 and 16-39 stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
 Last activity: 2026-10-22 — Phase 16 gap closure execution started
 
@@ -307,6 +307,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P28 | 30min | 3 tasks | 1 files |
 | Phase 16 P02 | 17 min | 3 tasks | 2 files |
 | Phase 16 P29 | 66 min | 3 tasks | 33 files |
+| Phase 16 P30 | 25 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -686,6 +687,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-28: user approved the held-out attention-check summary (reply: approved); count stays 1; EVV-02 not partial (seed stability ran) — The attention stage reused the existing access (is_new false, lock access_count 1); seed refits existed so seed stability ran; the negative attention_uv rho is recorded plainly with no interpretation; attention is not explanation.
 - [Phase 16]: 16-02: user approved the six card updates with a gap item (reply: approve + gap item (Recommended)); cards V0-V5 now model-card/1.2 evaluated, test accessed 1 time(s) — The held-out report is published and the dry-run cards were shown before any write; the card attention block lacks the randomisation stage name and the attention_uv rho, so a gap plan fixes the card builder and re-applies the six cards (no new test access).
 - [Phase 16]: 16-29: user approved the real UI evidence (reply: approved + extend gap item (Recommended)); EVV-01..03 recorded at L; gap item extended to the UI attention CI label — The 24 barcode-checked screenshots show the evaluated held-out block honestly on the real cards; the UI attention lines imply a CI of the median where the bracket is the CI of the per-slide mean, so the 16-02 gap item (card stage name, attention_uv rho) now also covers the catalogue wording; EVV-02 is not partial because seed stability ran in 16-28; two experiments real-state guard tests are recorded for the gap plan
+- [Phase 16]: 16-30: four additive keys (randomisation_stage, randomisation_level, attention_uv_median_rho, attention_uv_level) inside model-card/1.2, validated all-or-none and pre-registered; no 1.3 bump, the six registered cards load unchanged until 16-33 re-applies them — ADR-50 defines 1.2 as additive; all-or-none keeps the 16-02 cards valid so the API never hides a card
 
 ### Pending Todos
 
@@ -755,9 +757,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-29-PLAN.md
+**Stopped at:** Completed 16-30-PLAN.md
 
-Last session: 2026-10-21T08:52:13.826Z
+Last session: 2026-10-21T17:49:53.436Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
