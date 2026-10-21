@@ -679,8 +679,8 @@ Notes on the stages:
 |------|---------|
 | 0 | ok |
 | 2 | `config_invalid`, `run_dir_outside_runs`, `outputs_exist_without_rerun`, `frozen_set_missing`, `synthetic_run_refused` |
-| 3 | `split_sha_mismatch`, `test_set_sha_mismatch`, `plan_uncommitted`, `plan_protocol_mismatch`, `frozen_set_mismatch`, `parity_failed`, `leakage_detected`, `sanitisation_failed` |
-| 4 | `test_lock_count_nonzero`, `first_access_requires_confirmation`, `new_test_access_requires_reason`, `reason_too_short`, `attention_before_unlock`, `synthetic_member_in_real_run`, `no_recorded_access` |
+| 3 | `split_sha_mismatch`, `test_set_sha_mismatch`, `plan_uncommitted`, `plan_protocol_mismatch`, `frozen_set_mismatch`, `parity_failed`, `leakage_detected`, `sanitisation_failed`, `post_unlock_failed` (an unexpected error after the lock recorded the access; no result was published) |
+| 4 | `test_lock_count_nonzero`, `first_access_requires_confirmation`, `new_test_access_requires_reason`, `reason_too_short`, `attention_before_unlock`, `synthetic_member_in_real_run`, `no_recorded_access`, `test_lock_busy` |
 | 5 | `gpu_busy`: a lease wait timeout or a failed headroom check, only with `--device cuda`; never a CPU fallback |
 | 6 | `missing_test_features`, `misaligned_features`, `slide_set_mismatch` (members scored on different slide sets) |
 | 7 | `model_card_invalid` (`update_model_card.py` only) |
@@ -691,6 +691,17 @@ Notes on the stages:
 GPU job is done. **Exit 6 is deterministic missing or misaligned data and is never retried as contention**: a gap in the test-slide
 features goes back to Phase 8 (re-extract on the pinned extraction); a slide is never skipped and no member is scored on fewer slides
 than another. Exit 4 `test_lock_count_nonzero` before the first unlock means the test is already spent: stop and report it.
+
+**Before the lock and after it.** Everything that is first read after the access is spent (the QC CSV, the deployed card, the
+aggregation and the publish scan) runs once on label-derived rows before `TestLock.acquire`; a failure there exits 2 or 3 and
+spends nothing. From the scoring on, the raw prediction rows are kept at `test/.scored.jsonl` (removed after the publish). An
+error after the acquire exits 3 `post_unlock_failed` with the closing line "Held-out test accessed N time(s)": the access stays
+spent, and the same command restarts under the same subject (`is_new: false`, count unchanged), scores again and records an
+`unlock_restarted` entry in `run_manifest.deviations` (with the checksum of the first attempt's rows). A preflight is never
+repeated in a run directory that holds `test/test_access_set.json` or unlock outputs (exit 2), and a failing repeated preflight
+never replaces a passing `preflight.json` (the failure is written to `preflight.failed.<time>.json`). The card and the report state
+the larger of the run manifest's count and the lock's, and `update_model_card.py` refuses (exit 7) to replace a card block that
+records a later evaluation.
 
 ### After the unlock
 
