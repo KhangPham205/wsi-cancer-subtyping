@@ -845,7 +845,7 @@ Plans:
 
   3. The attention randomisation, deletion and stability results are reported. The model card and
      the UI show the test metrics.
-**Plans**: 29/29 plans executed
+**Plans**: 39 plans (29/29 executed; 10 gap-closure plans 16-30..16-39 planned, 6 waves, from 16-VERIFICATION.md gaps_found 7/8)
 
 Plans:
 
@@ -878,6 +878,19 @@ Plans:
 - [x] 16-27-PLAN.md
 - [x] 16-28-PLAN.md
 - [x] 16-29-PLAN.md
+
+Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-01..06; deferred-items 16-25):
+
+- [ ] 16-30-PLAN.md — card builder names the randomisation level and adds the attention_uv rho; validator extended (wave 1)
+- [ ] 16-31-PLAN.md — backend serves the new attention keys; IN-05b real-state count from the lock; IN-06b typed held_out_roc_auc (wave 2)
+- [ ] 16-32-PLAN.md — UI attention lines: level named, attention-head line, 95 % CI of the per-slide mean (EN/VI); IN-05a (wave 3)
+- [ ] 16-33-PLAN.md — re-apply the six registered cards after a user-approved dry-run diff (main checkout, no test access) (wave 4)
+- [ ] 16-34-PLAN.md — re-capture the attention screenshots, user approval, EVV-02/EVV-03 back to Complete (L) (wave 5)
+- [ ] 16-35-PLAN.md — spent-lock `--new-test-access --reason` path for preflight, seed-refits and freeze; `subject_already_accessed` (synthetic only) (wave 1)
+- [ ] 16-36-PLAN.md — flag help derived from STAGE_FLAGS; IN-02, IN-03 (no number change), IN-04 (wave 2)
+- [ ] 16-37-PLAN.md — IN-01 lock timeout constant; IN-06a one synthetic banner (wave 1)
+- [ ] 16-38-PLAN.md — runbook, DEV_GUIDE and ADR-49/ADR-50 amendments (wave 5)
+- [ ] 16-39-PLAN.md — full suites in the main checkout, user confirmation of CR-01/CR-02/WR-01/WR-05, Nyquist map and hand-offs (wave 6)
 
 - [x] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run
 - [x] 16-02: Attention checks on test + model REPORT.md vs paper + model-card/UI update
