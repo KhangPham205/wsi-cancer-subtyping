@@ -36,6 +36,7 @@ from typing import Any
 
 import numpy as np
 
+from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.calibration import (
     apply_temperature,
     calibration_summary,
@@ -63,7 +64,7 @@ OOF_KEYS = frozenset({
 MODEL_SELECTION_LABEL = "model-selection estimate (site-preserved 5×3 CV on the development set)"
 
 #: First line of every synthetic report (D-01): a pipeline check, never a performance claim.
-SYNTHETIC_BANNER = "SYNTHETIC FIXTURE — pipeline check only, not performance"
+SYNTHETIC_BANNER = wording.SYNTHETIC_FIXTURE_BANNER
 
 #: Metrics summarised per unit and pooled (D-20).
 HEADLINE_METRICS = (

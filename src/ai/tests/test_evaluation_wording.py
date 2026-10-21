@@ -177,6 +177,14 @@ def test_synthetic_banner_and_confound_single_source():
     assert stats_compare.R24_CONFOUND_NOTE is wording.R24_CONFOUND_NOTE
 
 
+def test_cv_analysis_banner_is_the_wording_constant():
+    """IN-06a: ``cv_analysis`` keeps the name but holds the one wording object, text unchanged."""
+    from wsi_ai.evaluation import cv_analysis
+
+    assert cv_analysis.SYNTHETIC_BANNER is wording.SYNTHETIC_FIXTURE_BANNER
+    assert cv_analysis.SYNTHETIC_BANNER == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+
+
 def test_descriptive_comparison_wording_adds_test_context():
     result = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.03, [-0.08, 0.14], 30)
     assert result["code"] == "descriptive"
