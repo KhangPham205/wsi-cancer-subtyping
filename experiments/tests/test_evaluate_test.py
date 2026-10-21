@@ -337,11 +337,14 @@ def test_plan_uncommitted_or_protocol_mismatch_exit_3(heldout_world, capsys):
             {"id": "T-H3", "a": "V4", "b": "V0"}, {"id": "T-D1", "a": "V2", "b": "V1"},
             {"id": "T-D2", "a": "V5", "b": "V4"}]}},
         "protocol_pin": {"eval_protocol_sha256": "0" * 64},
+        "shortcut_trigger": {"shortcut_review_trigger": {"test_roc_auc_gt": 0.9}},  # WR-06: the plan must say the code's 0.95
     }
     for case, overrides in cases.items():
         plan = prepare(world, name=f"{case}.yaml", **overrides)
         payload = refused(plan, capsys, 3, "plan_protocol_mismatch")
         assert payload["message"], case
+        if case == "shortcut_trigger":
+            assert payload["keys"] == ["shortcut_review_trigger.test_roc_auc_gt"]
     assert lock_files(world) == []
 
 

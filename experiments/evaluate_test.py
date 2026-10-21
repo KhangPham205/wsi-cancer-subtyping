@@ -387,7 +387,8 @@ def plan_protocol_problems(plan: dict[str, Any], protocol: dict[str, Any]) -> li
     ``protocol.bootstrap.method``; ``plan.metrics.wilson_alpha`` = ``protocol.alpha``; ``plan.metrics.ece_bins`` =
     ``protocol.ece_bins``; ``plan.calibration.fit_on_test`` = NOT ``protocol.calibration.never_fit_on_test``;
     T-H1 / T-H3 = protocol H1 / H3 (``a``, ``b``); T-H2 ``a`` = protocol H2 ``a`` and its ``b`` stays the token resolved
-    from the Phase 9 comparison file; T-D1 / T-D2 = ``protocol.hypotheses.descriptive`` (in order).
+    from the Phase 9 comparison file; T-D1 / T-D2 = ``protocol.hypotheses.descriptive`` (in order);
+    ``plan.shortcut_review_trigger.test_roc_auc_gt`` = ``heldout.SHORTCUT_ROC_AUC_THRESHOLD`` (the one threshold the code applies).
     """
     problems: list[str] = []
     metrics = plan["metrics"]
@@ -404,6 +405,11 @@ def plan_protocol_problems(plan: dict[str, Any], protocol: dict[str, Any]) -> li
     never_fit = (protocol.get("calibration") or {}).get("never_fit_on_test")
     if plan["calibration"]["fit_on_test"] != (not never_fit):
         problems.append("calibration.fit_on_test")
+    trigger = plan.get("shortcut_review_trigger")
+    trigger_value = trigger.get("test_roc_auc_gt") if isinstance(trigger, dict) else None
+    if isinstance(trigger_value, bool) or trigger_value != heldout.SHORTCUT_ROC_AUC_THRESHOLD:
+        # WR-06: the threshold in effect is the code's; the pre-registered plan must say the same number, never another one
+        problems.append("shortcut_review_trigger.test_roc_auc_gt")
 
     pairs = {p["id"]: p for p in plan["comparisons"]["pairs"]}
     hypotheses = protocol.get("hypotheses") or {}
