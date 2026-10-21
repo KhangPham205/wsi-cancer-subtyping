@@ -39,6 +39,7 @@ from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC, CheckpointContract, C
 from wsi_ai.models.model_card import (
     HELD_OUT_NOT_EVALUATED,
     HELD_OUT_NOT_EVALUATED_STATUS,
+    HELD_OUT_RANDOMISATION_LEVELS,
     HONESTY_SYNTHETIC,
     MODEL_CARD_FILE,
     validate_model_card,
@@ -141,6 +142,11 @@ _HELD_OUT_TEXT_FIELDS = (
 )
 _HELD_OUT_COUNT_FIELDS = ("rerun_count", "n_patients", "n_slides", "n_institutions")
 _HELD_OUT_ATTENTION_KEYS = ("randomisation_median_rho", "deletion_d_q10", "fold_stability_median_rho")
+#: The additive leaf of the 16-30 card shape; projected only when the card carries it, so an older card is unchanged.
+_HELD_OUT_ATTENTION_UV_KEY = "attention_uv_median_rho"
+#: The additive level and stage tokens of the 16-30 card shape; a value outside the pre-registered tokens becomes null.
+_HELD_OUT_ATTENTION_TOKEN_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_level")
+_HELD_OUT_LEVEL_TOKENS = frozenset(HELD_OUT_RANDOMISATION_LEVELS) | frozenset(HELD_OUT_RANDOMISATION_LEVELS.values())
 
 #: ``metrics.<name>`` leaves that become one flat entry each, in the UI-SPEC order.
 _HELD_OUT_SCALAR_METRICS = ("roc_auc", "balanced_accuracy", "accuracy", "macro_f1")
@@ -223,18 +229,31 @@ def _held_out_metric_entries(block: dict[str, Any], class_order: list[str] | Non
 
 
 def _held_out_attention_checks(value: Any) -> dict[str, Any] | None:
-    """The attention-check summary by named keys: each rho is a finite number or ``{value, ci95}``; ``caveat`` is text."""
+    """The attention-check summary by named keys: each rho is a finite number or ``{value, ci95}``; ``caveat`` is text.
+
+    The three 16-02 leaves are always emitted (null when absent). ``attention_uv_median_rho`` and the level and stage
+    tokens (16-30, D-35) are emitted only when the card carries them; a token outside
+    :data:`HELD_OUT_RANDOMISATION_LEVELS` projects as null, so no raw card string reaches the body through them."""
     if not isinstance(value, dict):
         return None
     out: dict[str, Any] = {}
     for key in _HELD_OUT_ATTENTION_KEYS:
-        item = value.get(key)
-        if isinstance(item, dict):
-            out[key] = {"value": _finite(item.get("value")), "ci95": _interval(item.get("ci95"))}
-        else:
-            out[key] = _finite(item)
+        out[key] = _attention_leaf(value.get(key))
+    if _HELD_OUT_ATTENTION_UV_KEY in value:
+        out[_HELD_OUT_ATTENTION_UV_KEY] = _attention_leaf(value[_HELD_OUT_ATTENTION_UV_KEY])
+    for key in _HELD_OUT_ATTENTION_TOKEN_KEYS:
+        if key in value:
+            token = value[key]
+            out[key] = token if isinstance(token, str) and token in _HELD_OUT_LEVEL_TOKENS else None
     out["caveat"] = _text(value.get("caveat"))
     return out
+
+
+def _attention_leaf(item: Any) -> dict[str, Any] | float | None:
+    """One attention rho: ``{value, ci95}`` for a mapping, else a finite number or null."""
+    if isinstance(item, dict):
+        return {"value": _finite(item.get("value")), "ci95": _interval(item.get("ci95"))}
+    return _finite(item)
 
 
 def _held_out(card: dict[str, Any]) -> dict[str, Any]:

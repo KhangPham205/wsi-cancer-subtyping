@@ -283,6 +283,73 @@ def test_card_projection_flattens_held_out_metrics(settings: Settings) -> None:
     assert HEX64.search(json.dumps(held_out)) is None
 
 
+def _attention_checks_16_30() -> dict[str, Any]:
+    """An ``attention_checks`` mapping in the 16-30 card shape (passes ``_attention_block_errors``)."""
+    def leaf(value: float, lo: float, hi: float) -> dict[str, Any]:
+        return {"value": value, "ci95": [lo, hi], "reason": None}
+
+    return {
+        "randomisation_stage": "instance_encoder",
+        "randomisation_level": "encoder_and_head",
+        "randomisation_median_rho": leaf(0.31, 0.12, 0.47),
+        "attention_uv_median_rho": leaf(0.52, 0.33, 0.66),
+        "attention_uv_level": "attention_head",
+        "deletion_d_q10": leaf(0.08, 0.02, 0.15),
+        "fold_stability_median_rho": leaf(0.61, 0.4, 0.78),
+        "caveat": "Attention is not an explanation; the interval is a patient-cluster bootstrap of the per-slide mean.",
+    }
+
+
+def test_card_projection_carries_the_randomisation_level_and_attention_uv(settings: Settings) -> None:
+    """16-31 Task 1 (D-35): a 1.2 card with the 16-30 keys serves the uv leaf and the three allowlisted tokens."""
+    effective = settings.model_copy(update={"allow_synthetic_models": False})
+    write_v0_shape_model_dir(effective.resolved_models_dir)
+    checks = _attention_checks_16_30()
+    _evaluate_v0_shape_card(effective, attention_checks=checks, attention_checks_reason=None)
+    with TestClient(create_app(effective)) as client:
+        response = client.get(_card_url(V0_MODEL_ID))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        attention = body["metrics"]["held_out_test"]["attention_checks"]
+
+    assert attention["randomisation_median_rho"] == {"value": 0.31, "ci95": [0.12, 0.47]}
+    assert attention["attention_uv_median_rho"] == {"value": 0.52, "ci95": [0.33, 0.66]}
+    assert attention["deletion_d_q10"] == {"value": 0.08, "ci95": [0.02, 0.15]}
+    assert attention["randomisation_stage"] == "instance_encoder"
+    assert attention["randomisation_level"] == "encoder_and_head"
+    assert attention["attention_uv_level"] == "attention_head"
+    assert attention["caveat"] == checks["caveat"]
+    assert set(attention) == set(checks)
+    assert scan_public_payload(body, forbid_internal_ids=True, url_fields=()) == []
+    assert HEX64.search(json.dumps(body)) is None
+
+
+def test_card_projection_drops_an_unknown_level_token() -> None:
+    """16-31 Task 1 (T-16-108): a level or stage token outside the pre-registered map projects as null."""
+    from app.schemas.explainability import HeldOutTestView
+    from app.services.screening_service import _held_out
+
+    checks = {**_attention_checks_16_30(), "attention_uv_level": "attention_w", "randomisation_stage": "x" * 80}
+    card = {"held_out_test": {"status": "evaluated", "text": "t", "test_access_count": 1, "attention_checks": checks}}
+    held_out = HeldOutTestView.model_validate(_held_out(card)).model_dump(mode="json")
+    attention = held_out["attention_checks"]
+    assert attention["attention_uv_level"] is None and attention["randomisation_stage"] is None
+    assert attention["randomisation_level"] == "encoder_and_head"
+    assert attention["attention_uv_median_rho"] == {"value": 0.52, "ci95": [0.33, 0.66]}
+
+
+def test_card_projection_old_attention_shape_has_no_new_keys() -> None:
+    """16-31 Task 1: a 16-02 attention mapping projects without the uv leaf or any token key."""
+    from app.schemas.explainability import HeldOutTestView
+    from app.services.screening_service import _held_out
+
+    old = {key: value for key, value in _attention_checks_16_30().items()
+           if key not in ("randomisation_stage", "randomisation_level", "attention_uv_median_rho", "attention_uv_level")}
+    card = {"held_out_test": {"status": "evaluated", "text": "t", "test_access_count": 1, "attention_checks": old}}
+    attention = HeldOutTestView.model_validate(_held_out(card)).model_dump(mode="json")["attention_checks"]
+    assert set(attention) == {"randomisation_median_rho", "deletion_d_q10", "fold_stability_median_rho", "caveat"}
+
+
 def test_card_projection_held_out_entries_never_invent_numbers() -> None:
     """A leaf whose value or interval is not a finite number projects to nulls; a leaf that is not a mapping is omitted.
 
