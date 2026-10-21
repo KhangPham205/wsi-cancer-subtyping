@@ -10,18 +10,44 @@ Nothing here touches the real ``data/eval_locks/``, ``experiments/runs/`` or the
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 import shutil
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import heldout_world as hw
 import pytest
 import test_evaluate_test as tev
-import update_model_card
 from test_heldout_report import point_world_env, quiet, stage
+
+# The V0-shaped trained card is built from the Phase 7 card tests' synthetic run pieces (one shared copy, no duplicates).
+from test_model_card import (
+    BIAS,
+    CALIBRATION,
+    CV,
+    CV_MANIFEST,
+    CV_SUMMARY,
+    REFIT,
+    REFIT_MANIFEST,
+    TEMPERATURE,
+    trained_task,
+)
 from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.test_lock import access_count_line
-from wsi_ai.models.model_card import load_model_card
+from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, read_contract
+from wsi_ai.models.model_card import (
+    build_model_card,
+    load_model_card,
+    validate_model_card,
+)
+
+import update_model_card
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
 
 #: A run directory name of the real shape (the block's ``test_run_id`` must match ``YYYYMMDD-HHMM_heldout_<8 hex>``).
 RUN_NAME = "20261021-1200_heldout_0a1b2c3d"
@@ -132,3 +158,300 @@ def test_update_model_card_atomic_with_before_copy_and_full_sha_match(env):
     assert shas(env, model) == shas_before, "checkpoint.json and the weights keep their sha256"
     assert sorted(p.name for p in env.models.iterdir() if p.name.startswith(".")) == [], "no temporary directory is left"
     assert sorted(p.name for p in directory.iterdir() if "tmp" in p.name) == []
+
+
+# ------------------------------------------------------------------------------------------------ 16-23 task 2
+def run_copy(env, name: str) -> str:
+    """A fresh copy of the module's run as another direct child of the private runs directory."""
+    shutil.copytree(env.world.root / RUN_NAME, env.runs / name, ignore=shutil.ignore_patterns("*.h5", "predictions.jsonl", "aux"))
+    return name
+
+
+def edit_json(path: Path, edit) -> None:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    edit(document)
+    path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+
+
+def refused(env, model: str, code: int, reason: str, *extra, run: str | None = None) -> dict:
+    """The tabled refusal: the exit status, the one-line stderr JSON and nothing written (card, copies, temporary directories)."""
+    run = run or env.run
+    card_path = env.models / model / CARD_FILE
+    before = card_path.read_bytes() if card_path.is_file() else None
+    shas_before = shas(env, model)
+    got, out, err = update(env, model, *extra, run=run)
+    assert got == code, (got, out, err)
+    payload = stderr_json(err)
+    assert payload["error"] == payload["reason"] == reason and payload["exit_code"] == code, payload
+    assert (card_path.read_bytes() if card_path.is_file() else None) == before, "the registered card is unchanged"
+    assert shas(env, model) == shas_before
+    assert not (env.runs / run / update_model_card.CARDS_DIR).exists(), "no before or after copy is written"
+    assert [p.name for p in env.models.iterdir() if p.name.startswith(".")] == [], "no temporary directory is left"
+    return payload
+
+
+def test_update_model_card_requires_shortcut_note_when_triggered(env):
+    """A deployed held-out ROC-AUC above 0.95 (here: cv_vs_test.json says so) needs --shortcut-review-note: exit 8 and nothing
+    written without it; with it the block's shortcut_review carries the note (D-21, D-34, T-16-78)."""
+    model = model_id(env, "V4")
+
+    def trigger(document):
+        document["shortcut_review_required"] = True
+        document["variants"]["V4"]["shortcut_review_required"] = True
+
+    edit_json(env.run_dir / "test" / "cv_vs_test.json", trigger)
+    refused(env, model, 8, "shortcut_review_note_required")
+    refused(env, model, 8, "shortcut_review_note_required", "--shortcut-review-note", "   ")
+
+    note = "reviewed: scanner and site tables and the strata of the run were read, no shortcut found"
+    code, _out, err = update(env, model, "--shortcut-review-note", note)
+    assert code == 0, err
+    assert card_of(env, model)["held_out_test"]["shortcut_review"] == {"note": note}
+
+
+def test_update_model_card_shortcut_trigger_is_the_value_above_the_threshold(env):
+    """The gate does not rely on the flag alone: a deployed member whose own held-out ROC-AUC is above 0.95 needs the note
+    even when cv_vs_test.json says nothing (a stale or edited flag cannot hide it)."""
+    model = model_id(env, "V4")
+
+    def raise_auc(document):
+        document["members"]["frozen:V4"]["roc_auc"]["value"] = 0.97
+
+    edit_json(env.run_dir / "test" / "metrics.json", raise_auc)
+    refused(env, model, 8, "shortcut_review_note_required")
+
+
+def test_update_model_card_invalid_card_exit_7(env, monkeypatch):
+    """An apply that yields an invalid card (a block without its label) exits 7 model_card_invalid; model_card.json is
+    byte-identical and no copy is written (T-16-77)."""
+    model = model_id(env, "V4")
+    real = update_model_card.apply_held_out_results
+
+    def without_label(card, block):
+        updated = real(card, block)
+        del updated["held_out_test"]["label"]
+        return updated
+
+    monkeypatch.setattr(update_model_card, "apply_held_out_results", without_label)
+    payload = refused(env, model, 7, "model_card_invalid")
+    assert "label" in payload["message"]
+
+
+def test_update_model_card_card_that_does_not_load_exit_7(env, monkeypatch):
+    """The sibling temporary directory is the last gate: a card that validates in memory but does not load next to its
+    checkpoint is refused with exit 7 and the registered file stays as it was."""
+    model = model_id(env, "V4")
+    monkeypatch.setattr(update_model_card, "load_model_card", lambda _directory: None)
+    refused(env, model, 7, "model_card_invalid")
+
+
+def swap_weights(env, model: str, *, record: bool) -> None:
+    """Change the registered weights file; ``record`` also rewrites the hash in checkpoint.json and the card."""
+    directory = env.models / model
+    contract = hw.read_json(directory / CHECKPOINT_FILE)
+    weights = directory / contract["weights_file"]
+    weights.write_bytes(weights.read_bytes() + b"\0")
+    if record:
+        new = hw.sha256_of(weights)
+        edit_json(directory / CHECKPOINT_FILE, lambda d: d.update(weights_sha256=new))
+        edit_json(
+            directory / CARD_FILE,
+            lambda d: d["model"].update(weights_sha256=new, weights_sha256_prefix=new[:12]),
+        )
+
+
+def test_update_model_card_weights_mismatch_exit_3(env):
+    """R-29: held-out numbers never go into a card whose weights are not a frozen member of the evaluated access set, and a
+    weights file that does not hash to its record is refused; nothing is written (T-16-76)."""
+    first, second = model_id(env, "V4"), model_id(env, "V3")
+    swap_weights(env, first, record=True)  # consistent registry entry, but its weights were never evaluated
+    payload = refused(env, first, 3, "frozen_set_mismatch")
+    assert "not a frozen member" in payload["message"]
+
+    swap_weights(env, second, record=False)  # the weights file no longer hashes to checkpoint.json
+    payload = refused(env, second, 3, "frozen_set_mismatch")
+    assert "does not hash" in payload["message"]
+
+    # a card bound to other weights than its checkpoint is refused too
+    third = model_id(env, "V2")
+    edit_json(
+        env.models / third / CARD_FILE,
+        lambda d: d["model"].update(weights_sha256="0" * 64, weights_sha256_prefix="0" * 12),
+    )
+    payload = refused(env, third, 3, "frozen_set_mismatch")
+    assert "other weights" in payload["message"]
+
+
+def test_update_model_card_tampered_access_set_exit_3(env):
+    """The access set must still be the subject the freeze recorded: a member added or changed afterwards is refused."""
+    model = model_id(env, "V4")
+    edit_json(env.run_dir / "test" / "test_access_set.json", lambda d: d["members"][0].update(role="frozen", variant_id="V9"))
+    refused(env, model, 3, "frozen_set_mismatch")
+
+
+def test_update_model_card_refuses_synthetic_run_and_unaccessed_run(env):
+    """A SYNTHETIC-TESTED run is never written into a card (exit 2), in the manifest or in a result file; a run without a
+    recorded access (no test/test_access.json, or a manifest count of 0) exits 4."""
+    model = model_id(env, "V4")
+    synthetic = run_copy(env, "syn-manifest")
+    edit_json(env.runs / synthetic / "run_manifest.json", lambda d: d.update(honesty_level="SYNTHETIC-TESTED"))
+    refused(env, model, 2, "synthetic_run_refused", run=synthetic)
+
+    mixed = run_copy(env, "syn-metrics")
+    edit_json(env.runs / mixed / "test" / "metrics.json", lambda d: d.update(honesty_level="SYNTHETIC-TESTED"))
+    refused(env, model, 2, "synthetic_run_refused", run=mixed)
+
+    unaccessed = run_copy(env, "no-record")
+    (env.runs / unaccessed / "test" / "test_access.json").unlink()
+    refused(env, model, 4, "no_recorded_access", run=unaccessed)
+
+    zero = run_copy(env, "zero-count")
+    edit_json(env.runs / zero / "run_manifest.json", lambda d: d.update(test_access_count=0))
+    refused(env, model, 4, "no_recorded_access", run=zero)
+
+    bare = env.runs / "bare-run"
+    bare.mkdir()
+    refused(env, model, 4, "no_recorded_access", run="bare-run")
+
+
+def test_update_model_card_run_dir_and_model_id_are_confined(env, tmp_path):
+    """--run-dir must be a direct child of the experiments runs dir (exit 2 run_dir_outside_runs) and --model-id a direct
+    child of the registry (exit 2 config_invalid, T-16-80)."""
+    model = model_id(env, "V4")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    shutil.copytree(env.run_dir, outside / RUN_NAME)
+    refused(env, model, 2, "run_dir_outside_runs", run=str(outside / RUN_NAME))
+    refused(env, model, 2, "run_dir_outside_runs", run="no-such-run")
+    for bad in ("../" + model, "does_not_exist_v1", ""):
+        got, _out, err = update(env, bad)
+        assert got == 2 and stderr_json(err)["reason"] == "config_invalid", (bad, err)
+
+
+def install_v0_card(env) -> str:
+    """Give the registered V0 of the tmp registry a trained ``model-card/1.0`` card in the real V0 shape (no run levels).
+
+    The world's V0 is a synthetic fold checkpoint: its contract gets a refit and a calibration block (the weights file is not
+    touched, so its sha256 is the one the access set froze) and the card comes from ``build_model_card`` with the Phase 7
+    synthetic pieces. FIXTURE ONLY.
+    """
+    model = env.world.v0_model_id
+    directory = env.models / model
+    contract = read_contract(directory)
+    trained = dataclasses.replace(
+        contract, training={"cv": copy.deepcopy(CV), "refit": dict(REFIT)}, calibration=copy.deepcopy(CALIBRATION),
+        provenance=PROVENANCE_TRAINED,
+    )
+    (directory / CHECKPOINT_FILE).write_text(json.dumps(trained.to_dict()), encoding="utf-8")
+    card = build_model_card(
+        trained, cv_summary=CV_SUMMARY, calibration=TEMPERATURE, bias=BIAS, cv_manifest=CV_MANIFEST,
+        refit_manifest=REFIT_MANIFEST, task=trained_task(), contract_sha256=hw.sha256_of(directory / CHECKPOINT_FILE),
+    )
+    del card["provenance"]["run_honesty_levels"]  # the Phase 7 V0 card predates the run levels
+    assert card["schema"] == "model-card/1.0" and validate_model_card(card, contract=trained) == []
+    (directory / CARD_FILE).write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
+    assert load_model_card(directory) == card
+    return model
+
+
+def test_update_model_card_v0_and_v4_reach_1_2_and_load(env):
+    """A V0-shaped model-card/1.0 card and the V4-shaped 1.1 card both become 1.2, evaluated, load next to their checkpoints
+    and read as evaluated through the backend projection (RESEARCH Q6, D-35)."""
+    from app.services.analysis_service import _card_public_fields
+
+    v0, v4 = install_v0_card(env), model_id(env, "V4")
+    for model, schema, variant in ((v0, "model-card/1.0", "V0"), (v4, "model-card/1.1", "V4")):
+        assert card_of(env, model)["schema"] == schema
+        shas_before = shas(env, model)
+        code, out, err = update(env, model)
+        assert code == 0, err
+        assert out.strip().splitlines()[-1] == access_count_line(1)
+        card = card_of(env, model)
+        held_out = card["held_out_test"]
+        assert card["schema"] == "model-card/1.2" and held_out["status"] == "evaluated"
+        assert held_out["member_id"] == f"frozen:{variant}" and held_out["attention_checks"] is not None
+        assert load_model_card(env.models / model) == card
+        assert shas(env, model) == shas_before
+        assert wording.HELD_OUT_LABEL_PREFIX in held_out["label"] and held_out["label"] == _card_public_fields(card)["held_out_roc_auc"]["label"]
+        fields = _card_public_fields(load_model_card(env.models / model))
+        assert fields["held_out_test_status"] == "evaluated" and fields["held_out_test_access_count"] == 1
+        assert fields["held_out_rerun_count"] == 0 and fields["held_out_roc_auc"]["n_patients"] == held_out["n_patients"]
+    v0_card = card_of(env, v0)
+    assert "fusion" not in v0_card["model"], "a 1.0-shaped V0 card keeps its shape and moves to 1.2 only by the block"
+    assert card_of(env, v4)["deployment"]["status"] == "deployed"
+
+
+def test_update_model_card_attention_null_for_members_without_checks(env):
+    """A member the attention checks did not cover (V1) gets attention_checks null with its reason; the rest of the block is
+    complete and the card loads."""
+    model = model_id(env, "V1")
+    code, _out, err = update(env, model)
+    assert code == 0, err
+    held_out = card_of(env, model)["held_out_test"]
+    assert held_out["attention_checks"] is None
+    assert "V1" in held_out["attention_checks_reason"] and held_out["member_id"] == "frozen:V1"
+    assert held_out["metrics"]["roc_auc"]["value"] is not None and load_model_card(env.models / model) is not None
+
+
+def test_update_model_card_attention_of_other_weights_is_not_attached(env):
+    """The attention summary is attached only when the checks ran on this member's exact weights: if the file says they ran
+    on another member, the card carries null and the reason (R-29)."""
+    model = model_id(env, "V4")
+
+    def other_member(document):
+        document["randomisation"]["by_variant"]["V4"]["member_id"] = "frozen:V0"
+
+    edit_json(env.run_dir / "test" / "attention_checks.json", other_member)
+    code, _out, err = update(env, model)
+    assert code == 0, err
+    held_out = card_of(env, model)["held_out_test"]
+    assert held_out["attention_checks"] is None and held_out["attention_checks_reason"] == "attention checks ran on another weights file"
+
+
+def test_update_model_card_dry_run_writes_nothing(env):
+    """--dry-run prints the card that would be written and creates nothing: the card, the copies and the temporary
+    directories are as before, and a real run then writes exactly the printed card."""
+    model = model_id(env, "V4")
+    directory = env.models / model
+    before = (directory / CARD_FILE).read_bytes()
+    listing = sorted(p.name for p in env.models.iterdir())
+    code, out, err = update(env, model, "--dry-run")
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(1)
+    printed = summary_of(out)
+    assert printed["dry_run"] is True and printed["card"]["schema"] == "model-card/1.2"
+    assert printed["card"]["held_out_test"]["status"] == "evaluated"
+    assert validate_model_card(printed["card"], contract=read_contract(directory)) == []
+    assert (directory / CARD_FILE).read_bytes() == before
+    assert not (env.run_dir / update_model_card.CARDS_DIR).exists()
+    assert sorted(p.name for p in env.models.iterdir()) == listing
+
+    code, _out, err = update(env, model)
+    assert code == 0, err
+    assert card_of(env, model) == printed["card"]
+
+
+def test_update_model_card_rerun_update_keeps_the_first_before_copy(env):
+    """A second update in the same run (a rerun lands later) keeps the before copy of the card as it was before the first
+    update, and the card says what the access count and rerun count of the latest files are."""
+    model = model_id(env, "V4")
+    original = (env.models / model / CARD_FILE).read_bytes()
+    assert update(env, model)[0] == 0
+    assert update(env, model)[0] == 0, "applying the same block again is allowed"
+    copies = env.run_dir / update_model_card.CARDS_DIR
+    assert (copies / f"{model}.before.json").read_bytes() == original
+    assert (copies / f"{model}.after.json").read_bytes() == (env.models / model / CARD_FILE).read_bytes()
+
+
+def test_update_model_card_is_torch_free():
+    """Importing update_model_card leaves torch out of sys.modules (the CLI must not import cv_common or analyze_cv)."""
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(EXPERIMENTS)!r})\n"
+        "import update_model_card\n"
+        "assert update_model_card.REASON_EXIT['model_card_invalid'] == 7\n"
+        "loaded = sorted(m for m in sys.modules if m.split('.')[0] in ('torch', 'cv_common', 'analyze_cv', 'h5py', 'timm'))\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
