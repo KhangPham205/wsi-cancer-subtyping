@@ -210,14 +210,17 @@ function ReasonLines({ rows, t }: { rows: HeldOutRow[]; t: TranslateFn }) {
 
 // ---- attention checks -----------------------------------------------------------------------------------------------------------
 
+/** The label in front of a bracketed interval: the rho lines show the interval of the per-slide MEAN, the deletion line the CI of d. */
+type CiLabelKey = "modelcard.held_out.ci_of_mean" | "modelcard.held_out.col.ci";
+
 const ATTENTION_LINES = [
-  ["randomisation_median_rho", "modelcard.held_out.attention_randomisation"],
-  ["deletion_d_q10", "modelcard.held_out.attention_deletion"],
-  ["fold_stability_median_rho", "modelcard.held_out.attention_fold"],
+  ["randomisation_median_rho", "modelcard.held_out.attention_randomisation", "modelcard.held_out.ci_of_mean"],
+  ["deletion_d_q10", "modelcard.held_out.attention_deletion", "modelcard.held_out.col.ci"],
+  ["fold_stability_median_rho", "modelcard.held_out.attention_fold", "modelcard.held_out.ci_of_mean"],
 ] as const;
 
-/** `0.123 (95 % CI lo to hi)` for `{value, ci95}`, `0.123 (95 % CI in the held-out report)` for a bare number, n/a when missing. */
-function attentionValue(raw: unknown, lang: Lang, t: TranslateFn): string {
+/** `0.123 (<ci label>: lo to hi)` for `{value, ci95}`, `0.123 (95 % CI in the held-out report)` for a bare number, n/a when missing. */
+function attentionValue(raw: unknown, lang: Lang, t: TranslateFn, ciKey: CiLabelKey): string {
   const na = t("modelcard.na");
   const value = isRecord(raw) ? raw.value : raw;
   const text = safeNumber(value, lang, na);
@@ -230,7 +233,9 @@ function attentionValue(raw: unknown, lang: Lang, t: TranslateFn): string {
   if (lo === na || hi === na) {
     return `${text} ${t("modelcard.held_out.ci_in_report")}`;
   }
-  return `${text} (${t("modelcard.held_out.col.ci")} ${lo} ${t("modelcard.held_out.ci_to")} ${hi})`;
+  // The mean label reads as a phrase and takes a colon; the plain "95 % CI" label of the deletion line does not.
+  const label = ciKey === "modelcard.held_out.ci_of_mean" ? `${t(ciKey)}:` : t(ciKey);
+  return `${text} (${label} ${lo} ${t("modelcard.held_out.ci_to")} ${hi})`;
 }
 
 function AttentionChecks({ view, lang, t }: { view: HeldOutTestView; lang: Lang; t: TranslateFn }) {
@@ -253,8 +258,8 @@ function AttentionChecks({ view, lang, t }: { view: HeldOutTestView; lang: Lang;
     <div className="heldout-attention" data-testid="modelcard-held-out-attention">
       <p className="heldout-attention__title">{t("modelcard.held_out.attention_title")}</p>
       <ul className="heldout-attention__list">
-        {present.map(([key, messageKey]) => (
-          <li key={key}>{t(messageKey, { value: attentionValue(checks[key], lang, t) })}</li>
+        {present.map(([key, messageKey, ciKey]) => (
+          <li key={key}>{t(messageKey, { value: attentionValue(checks[key], lang, t, ciKey) })}</li>
         ))}
       </ul>
       <p className="heldout-caveat" data-testid="modelcard-held-out-attention-caveat">

@@ -286,6 +286,7 @@ export const en = {
   "modelcard.held_out.ci_methods": "CI methods: {methods}",
   "modelcard.held_out.ci_to": "to",
   "modelcard.held_out.ci_in_report": "(95 % CI in the held-out report)",
+  "modelcard.held_out.ci_of_mean": "95 % CI of the per-slide mean",
   "modelcard.held_out.metric.roc_auc": "ROC-AUC",
   "modelcard.held_out.metric.balanced_accuracy": "Balanced accuracy",
   "modelcard.held_out.metric.accuracy": "Accuracy",

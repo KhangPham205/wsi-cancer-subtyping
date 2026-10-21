@@ -288,6 +288,7 @@ export const vi = {
   "modelcard.held_out.ci_methods": "Phương pháp KTC: {methods}",
   "modelcard.held_out.ci_to": "đến",
   "modelcard.held_out.ci_in_report": "(KTC 95 % có trong báo cáo kiểm thử giữ lại)",
+  "modelcard.held_out.ci_of_mean": "KTC 95 % của giá trị trung bình theo slide",
   "modelcard.held_out.metric.roc_auc": "ROC-AUC",
   "modelcard.held_out.metric.balanced_accuracy": "Độ chính xác cân bằng",
   "modelcard.held_out.metric.accuracy": "Độ chính xác",

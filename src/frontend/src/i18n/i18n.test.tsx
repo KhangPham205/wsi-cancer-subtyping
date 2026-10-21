@@ -288,6 +288,7 @@ const REQUIRED_KEYS = [
   "modelcard.held_out.ci_methods",
   "modelcard.held_out.ci_to",
   "modelcard.held_out.ci_in_report",
+  "modelcard.held_out.ci_of_mean",
   "modelcard.held_out.metric.roc_auc",
   "modelcard.held_out.metric.balanced_accuracy",
   "modelcard.held_out.metric.accuracy",

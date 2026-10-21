@@ -577,7 +577,7 @@ describe("ModelCard held-out block honesty states", () => {
     expect(within(block).getByText(en["modelcard.held_out.attention_title"])).toBeInTheDocument();
     const lines = within(block).getAllByRole("listitem");
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toHaveTextContent("Model randomisation: median ρ = 0.412 (95 % CI 0.301 to 0.523).");
+    expect(lines[0]).toHaveTextContent("Model randomisation: median ρ = 0.412 (95 % CI of the per-slide mean: 0.301 to 0.523).");
     expect(lines[0]).toHaveTextContent("A high ρ means attention barely changes");
     expect(lines[1]).toHaveTextContent("d = 0.150 (95 % CI in the held-out report).");
     expect(lines[1]).toHaveTextContent("A positive d means removing the most-attended patches");
@@ -585,6 +585,51 @@ describe("ModelCard held-out block honesty states", () => {
     const caveat = screen.getByTestId("modelcard-held-out-attention-caveat");
     expect(caveat).toHaveTextContent(en["modelcard.held_out.attention_caveat"]);
     expect(block.textContent).not.toContain("backend caveat");
+  });
+
+  it("labels the rho intervals as the CI of the per-slide mean and keeps the deletion CI plain", () => {
+    renderCard({
+      card: heldOutCard({
+        attention_checks: {
+          randomisation_median_rho: { value: 0.412, ci95: [0.301, 0.523] },
+          deletion_d_q10: { value: 0.15, ci95: [0.05, 0.25] },
+          fold_stability_median_rho: { value: 0.66, ci95: [0.5, 0.78] },
+        },
+      }),
+    });
+
+    const lines = within(screen.getByTestId("modelcard-held-out-attention")).getAllByRole("listitem");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toHaveTextContent("median ρ = 0.412 (95 % CI of the per-slide mean: 0.301 to 0.523)");
+    expect(lines[2]).toHaveTextContent("median ρ = 0.660 (95 % CI of the per-slide mean: 0.500 to 0.780)");
+    expect(lines[1]).toHaveTextContent("d = 0.150 (95 % CI 0.050 to 0.250)");
+    expect(lines[1].textContent).not.toContain("per-slide mean");
+    // No rho line brackets a bare "(95 % CI <number>": the interval is of the mean, not of the median.
+    expect(lines[0].textContent).not.toMatch(/\(95 % CI [-−\d]/);
+    expect(lines[2].textContent).not.toMatch(/\(95 % CI [-−\d]/);
+  });
+
+  it("VI: the rho interval label uses the VI catalogue and the decimal comma", () => {
+    renderCard(
+      {
+        card: heldOutCard({
+          attention_checks: {
+            randomisation_median_rho: { value: 0.412, ci95: [0.301, 0.523] },
+            deletion_d_q10: { value: 0.15, ci95: [0.05, 0.25] },
+            fold_stability_median_rho: { value: 0.66, ci95: [0.5, 0.78] },
+          },
+        }),
+      },
+      "vi",
+    );
+
+    const lines = within(screen.getByTestId("modelcard-held-out-attention")).getAllByRole("listitem");
+    const label = viCatalogue["modelcard.held_out.ci_of_mean"];
+    const to = viCatalogue["modelcard.held_out.ci_to"];
+    expect(lines[0]).toHaveTextContent(`0,412 (${label}: 0,301 ${to} 0,523)`);
+    expect(lines[2]).toHaveTextContent(`0,660 (${label}: 0,500 ${to} 0,780)`);
+    expect(lines[1]).toHaveTextContent(`0,150 (${viCatalogue["modelcard.held_out.col.ci"]} 0,050 ${to} 0,250)`);
+    expect(lines[0].textContent).not.toMatch(/\.\d/);
   });
 
   it("attention_checks null renders only the not-run line and the card's reason, no caveat", () => {
