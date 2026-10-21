@@ -59,8 +59,10 @@ exit  reason codes
       ``synthetic_run_refused``
 3     ``split_sha_mismatch``, ``test_set_sha_mismatch``, ``plan_uncommitted``, ``plan_protocol_mismatch``,
       ``frozen_set_mismatch``, ``parity_failed``, ``leakage_detected``, ``sanitisation_failed``
+3     (also) ``post_unlock_failed`` (an unexpected error after the lock recorded the access; no result was published)
 4     ``test_lock_count_nonzero``, ``first_access_requires_confirmation``, ``new_test_access_requires_reason``,
-      ``reason_too_short``, ``attention_before_unlock``, ``synthetic_member_in_real_run``, ``no_recorded_access``
+      ``reason_too_short``, ``attention_before_unlock``, ``synthetic_member_in_real_run``, ``no_recorded_access``,
+      ``test_lock_busy``
 5     ``gpu_busy`` (lease or headroom failure with ``--device cuda``; never a CPU fallback)
 6     ``missing_test_features``, ``misaligned_features``, ``slide_set_mismatch``
 ====  ==============================================================================================================
@@ -82,6 +84,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -152,6 +155,7 @@ from wsi_ai.models.checkpoint import (
 from wsi_ai.models.model_card import load_model_card
 from wsi_ai.models.model_registry import ModelRegistry
 from wsi_ai.runtime.device import ResolvedDevice, resolve_device
+from wsi_ai.runtime.filelock import LockBusyError
 from wsi_ai.runtime.gpu_lease import GpuBusyError
 from wsi_ai.runtime.gpu_session import GPU_BUSY_EXIT_CODE, gpu_session
 from wsi_ai.runtime.paths import (
@@ -2829,13 +2833,80 @@ def _acquire_access(
     """
     lock = TestLock.from_cv_split_dict(inputs.split_mapping)
     try:
-        return lock.acquire(
+        grant = lock.acquire(
             subject, subject_kind="heldout_access_set", run_id=run_id, honesty_level=inputs.honesty_level,
             protocol_sha256=inputs.protocol_sha256, new_access=new_access, reason=reason, confirm_first_access=confirm,
         )
     except TestAccessRefused as exc:
         session["count"] = exc.access_count
         raise _fail(EXIT_TEST_REFUSED, exc.reason_code, str(exc), access_count=exc.access_count) from None
+    except LockBusyError:
+        raise _fail(
+            EXIT_TEST_REFUSED, "test_lock_busy", "The held-out test lock is held by another process; nothing was accessed."
+        ) from None
+    session["access_recorded"] = True  # from here on an unexpected error is a post-unlock failure (CR-02)
+    return grant
+
+
+SCORED_ROWS_FILE = ".scored.jsonl"
+
+
+def _dry_run_rows(members: Sequence[Member], inputs: HeldoutInputs) -> list[dict[str, Any]]:
+    """Prediction rows of every member on the test slides built from the labels alone, never from a model (CR-02).
+
+    The true class gets the larger logit, except on every fourth slide where the next class does, so both outcomes occur.
+    Only the dry run before the lock reads them; they are never written into the run.
+    """
+    class_names = list(inputs.task.class_names)
+    n_classes = len(class_names)
+    by_id = inputs.dataset.by_slide_id()
+    rows: list[dict[str, Any]] = []
+    for member in members:
+        for position, slide_id in enumerate(sorted(inputs.test_ids)):
+            truth = int(by_id[slide_id].label_index)
+            winner = (truth + 1) % n_classes if position % 4 == 3 else truth
+            logits = np.zeros(n_classes, dtype=np.float32)
+            logits[winner] = 1.5
+            probabilities = np.exp(logits) / np.exp(logits).sum()
+            prediction = MemberPrediction(
+                slide_id=slide_id, logits=logits, probabilities=probabilities.astype(np.float32), predicted_index=winner,
+                attention=None, channel_gate_mean=None, patch_count=1, bag_feature_key="dry_run", extraction_id=None,
+            )
+            rows.append(_prediction_row(member, prediction, inputs, class_names))
+    return rows
+
+
+def _post_unlock_dry_run(
+    stage: _StageRun, document: dict[str, Any], members: Sequence[Member], *, rerun_count: int = 0
+) -> None:
+    """Everything that is first read after the lock, run once BEFORE it (CR-02): nothing is accessed and nothing is kept.
+
+    ``compute_artifacts`` (the QC metadata, the deployed card, every ``heldout.*`` aggregation) and ``publish_outputs``
+    (strict JSON, no absolute path, the identifier scan) run on label-derived rows into a throw-away directory. A failure
+    here is a refusal before the access is spent; the same failure after the acquire would burn the single access and leave no
+    result. Any non-tabled error is exit 2 ``config_invalid`` naming only the exception type.
+    """
+    inputs, plan = stage.inputs, stage.plan
+    count = max(TestLock.from_cv_split_dict(inputs.split_mapping).access_count(), 1)
+    access = {
+        "run_id": stage.run_dir.name, "test_access_count": count, "rerun_count": rerun_count,
+        "subject_sha256": subject_sha256(access_subject(document)), "honesty_level": inputs.honesty_level,
+        "members": [{**entry, "temperature": m.temperature} for entry, m in zip(document["members"], members, strict=True)],
+    }
+    rows = _dry_run_rows(members, inputs)
+    try:
+        artifacts: dict[str, Any] = {PREDICTIONS_FILE: rows, **compute_artifacts(rows, inputs, plan, access)}
+        with tempfile.TemporaryDirectory(prefix="heldout_dry_run_") as scratch:
+            (Path(scratch) / TEST_DIR).mkdir()
+            publish_outputs(Path(scratch), artifacts, target_rel=TEST_DIR)
+    except CliError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - any failure here is a refusal before the lock, never a traceback after it
+        detail = f" ({Path(exc.filename).name})" if isinstance(exc, OSError) and exc.filename else ""
+        raise _config_error(
+            f"The pre-lock dry run of the result artifacts failed with {type(exc).__name__}{detail}; "
+            "nothing was accessed. Fix the input (the QC CSV, the deployed card or the label data) first."
+        ) from None
 
 
 _RERUN_DIR = re.compile(r"rerun_([1-9][0-9]*)")
@@ -2935,6 +3006,17 @@ def run_run_stage(args: argparse.Namespace, session: dict[str, Any] | None = Non
     except CliError as exc:
         _record_stage_failure(stage.run_dir, exc, "run")
         raise
+    except Exception as exc:  # noqa: BLE001 - CR-02: an unexpected error after the lock recorded the access is never a bare traceback
+        if not session.get("access_recorded"):
+            raise
+        failure = _fail(
+            EXIT_INTEGRITY, "post_unlock_failed",
+            f"{type(exc).__name__} after the lock recorded the access; no result was published and the access stays spent "
+            "(count unchanged). Fix the cause and repeat the same command: it restarts under the same subject, scores "
+            "again and discloses the restart.",
+        )
+        _record_stage_failure(stage.run_dir, failure, "run")
+        raise failure from None
 
 
 def _access_mapping(
@@ -2952,8 +3034,15 @@ def _publish_scored(
     stage: _StageRun, scored: ScoredMembers, access: Mapping[str, Any], grant: TestAccessGrant, *,
     target_rel: str, record_relpath: str | None,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Artifacts, the access record (through the one writer) and the atomic publish into ``target_rel``; then the scan."""
+    """Artifacts, the access record (through the one writer) and the atomic publish into ``target_rel``; then the scan.
+
+    The raw rows are written to ``<target_rel>/.scored.jsonl`` first (CR-02): from the scoring on, the access is spent, and an
+    error in the artifacts or the publish must not discard what the models produced. The file is removed once the rows are
+    published as ``predictions.jsonl``; a restart reads its checksum into the deviation that discloses the restart.
+    """
     inputs, plan, run_dir = stage.inputs, stage.plan, stage.run_dir
+    scored_path = run_dir / target_rel / SCORED_ROWS_FILE
+    _write_jsonl_strict(scored_path, scored.rows)
     artifacts: dict[str, Any] = {PREDICTIONS_FILE: scored.rows}
     artifacts[ATTENTION_FILE] = lambda path: write_attention_h5(path, scored, inputs)
     artifacts.update(compute_artifacts(scored.rows, inputs, plan, access))
@@ -2962,6 +3051,7 @@ def _publish_scored(
     else:
         write_test_access_record(run_dir, grant, relpath=record_relpath)
     published = publish_outputs(run_dir, artifacts, target_rel=target_rel)
+    scored_path.unlink(missing_ok=True)
     report = scan_run_dir(run_dir, check_test_ids=False)
     if report["identifier_hits"]:
         raise _fail(
@@ -2998,13 +3088,24 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
         )
     _check_first_access(inputs, confirm=args.confirm_unlock)
     _check_bags(members, inputs)  # every refusal that needs no lock comes before it: bags, then the GPU, then acquire
+    _post_unlock_dry_run(stage, document, members)  # CR-02: what is first read after the lock is read once before it
 
+    first_attempt_rows = run_dir / TEST_DIR / SCORED_ROWS_FILE
+    first_attempt_sha = _sha256_bytes(first_attempt_rows.read_bytes()) if first_attempt_rows.is_file() else None
     with _inference_device(device, run_id=run_dir.name, lease_timeout=args.lease_timeout, purpose="heldout_eval") as resolved:
         grant = _acquire_access(
             inputs, subject, run_dir.name, confirm=args.confirm_unlock, session=session,
             new_access=args.new_test_access, reason=args.reason,
         )
         session["count"] = grant.test_access_count
+        restart: list[dict[str, Any]] = []
+        if not grant.is_new:  # no metrics.json yet and the subject is already accessed: this restarts an incomplete publish
+            restart.append({
+                "kind": "unlock_restarted", "decision": "D-02", "reason": "incomplete_publish",
+                "message": "the unlock restarted after an incomplete publish; the test was scored again under the same access",
+                "code_commit": git_state().get("commit"), "created_at": _now_iso(),
+                "first_attempt_rows_sha256": first_attempt_sha,
+            })
         unlocked = {
             "status": "unlocked", "test_access_count": grant.test_access_count, "test_set_sha256": grant.test_set_sha256,
             "access_index": grant.access_index, "subject_sha256": grant.subject_sha256, "is_new": grant.is_new,
@@ -3013,7 +3114,7 @@ def _unlock(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any],
             unlocked["reason"] = grant.reason
         # the ledger follows the lock at once: a crash from here on leaves a manifest that says the access is spent
         _write_stage_manifest(
-            run_dir, inputs, stage="run", status="running", test_access=unlocked,
+            run_dir, inputs, stage="run", status="running", test_access=unlocked, deviations=restart,
             extra={"lock_file_sha256_after": grant.lock_file_sha256_after},
         )
         scored = score_members(members, inputs.test_ids, inputs, resolved)
@@ -3103,6 +3204,7 @@ def _rerun(args: argparse.Namespace, stage: _StageRun, session: dict[str, Any], 
     code_commit, files_changed = _code_changes(recorded[0].get("git_commit"))
     device = args.device or plan["inference"]["device"]
     _check_bags(members, inputs)
+    _post_unlock_dry_run(stage, document, members, rerun_count=n)  # CR-02
 
     target_rel = f"{TEST_DIR}/rerun_{n}"
     entry = {

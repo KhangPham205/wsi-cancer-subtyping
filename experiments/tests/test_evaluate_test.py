@@ -1701,10 +1701,12 @@ def test_run_outputs_pseudonymous_and_scanned_before_lock(heldout_world, capsys,
     assert "TCGA-ZZ-ZZZZ" not in json.dumps(payload) and "TCGA_BARCODE" in payload["message"]
     assert not (run_test_dir(world, "pse") / "metrics.json").exists() and not (run_test_dir(world, "pse") / ".run_tmp").exists()
     assert not [p for p in run_test_dir(world, "pse").iterdir() if p.name in D28_FILES[2:] and p.name != "test_access.json"]
+    assert lock_count(world) == 0 and lock_files(world) == []  # CR-02: the dry run refused it BEFORE the access was spent
     monkeypatch.setattr(evaluate_test, "compute_artifacts", real)
 
-    code, _out, err = unlock(plan, "pse", capsys)  # the access was spent by the failed attempt: the same command restarts it
+    code, _out, err = unlock(plan, "pse", capsys)  # nothing was spent: the corrected run is the first access
     assert code == 0, err
+    assert lock_count(world) == 1
     patient_ids = {s.patient_id.encode() for s in world.dataset.samples if s.patient_id}
     for path in (*run_test_dir(world, "pse").iterdir(), world.root / "pse" / "run_manifest.json"):
         data = path.read_bytes()
@@ -1721,26 +1723,37 @@ def test_run_outputs_pseudonymous_and_scanned_before_lock(heldout_world, capsys,
 
 
 def test_run_restart_after_crash_is_idempotent(heldout_world, capsys, monkeypatch):
-    """A crash after the acquire and before the publish leaves no test/metrics.json; the same --stage run restarts with
-    is_new false and the count unchanged (RESEARCH Pattern 3; T-16-54)."""
+    """A failure after the acquire and before the publish leaves no test/metrics.json but the raw scored rows; it exits 3
+    ``post_unlock_failed`` (CR-02, never a bare traceback); the same --stage run restarts with is_new false and the count
+    unchanged, and the restart is disclosed in the manifest (RESEARCH Pattern 3; T-16-54)."""
     world = heldout_world
     plan = frozen_run(world, capsys, "crash")
-    real = evaluate_test.compute_artifacts
+    real = evaluate_test.write_test_access_record
 
     def crash(*args, **kwargs):
-        raise RuntimeError("injected crash after the acquire")
+        raise RuntimeError("injected crash after the acquire TCGA-ZZ-ZZZZ")
 
-    monkeypatch.setattr(evaluate_test, "compute_artifacts", crash)
-    with pytest.raises(RuntimeError, match="injected"):
-        evaluate_test.main([str(a) for a in stage_args(plan, "run", "crash")])
-    capsys.readouterr()
+    monkeypatch.setattr(evaluate_test, "write_test_access_record", crash)
+    code, out, err = unlock(plan, "crash", capsys)
+    assert code == 3 and out.strip().splitlines()[-1] == access_count_line(1), (out, err)
+    payload = stderr_json(err)
+    assert payload["reason"] == "post_unlock_failed" and "RuntimeError" in payload["message"]
+    assert "TCGA-ZZ-ZZZZ" not in err  # the exception text is never echoed
     assert lock_count(world) == 1 and not (run_test_dir(world, "crash") / "metrics.json").exists()
     interim = hw.read_json(world.root / "crash" / "run_manifest.json")
     assert interim["test_access_count"] == 1 and interim["status"] == "running"  # the ledger follows the lock
+    assert interim["last_failure"] == {"reason": "post_unlock_failed", "exit_code": 3, "stage": "run"}
     lock_doc = hw.read_json(next(world.locks_dir.rglob("*.json")))
     assert lock_doc["access_count"] == 1 and len(lock_doc["accesses"][0]["evaluations"]) == 1
+    document = access_set_of(world, "crash")
+    scored_rows = [
+        json.loads(line)
+        for line in (run_test_dir(world, "crash") / ".scored.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(scored_rows) == len(document["members"]) * len(world.test_ids)  # the models' output survived the failure
+    first_sha = hw.sha256_of(run_test_dir(world, "crash") / ".scored.jsonl")
 
-    monkeypatch.setattr(evaluate_test, "compute_artifacts", real)
+    monkeypatch.setattr(evaluate_test, "write_test_access_record", real)
     code, out, err = unlock(plan, "crash", capsys)
     assert code == 0, err
     lines = out.strip().splitlines()
@@ -1750,10 +1763,40 @@ def test_run_restart_after_crash_is_idempotent(heldout_world, capsys, monkeypatc
     lock_doc = hw.read_json(next(world.locks_dir.rglob("*.json")))
     assert lock_doc["access_count"] == 1 and len(lock_doc["accesses"]) == 1 and lock_doc["refusals"] == []
     assert len(lock_doc["accesses"][0]["evaluations"]) == 2  # the restart is an evaluation of the same access
-    assert sorted(p.name for p in run_test_dir(world, "crash").iterdir()) == sorted(D28_FILES)
+    assert sorted(p.name for p in run_test_dir(world, "crash").iterdir()) == sorted(D28_FILES)  # .scored.jsonl is gone
     manifest = hw.read_json(world.root / "crash" / "run_manifest.json")
     assert manifest["status"] == "completed" and manifest["test_access_count"] == 1 and manifest["run"]["is_new"] is False
     assert hw.read_json(run_test_dir(world, "crash") / "test_access.json")["is_new"] is False
+    restarted = [d for d in manifest["deviations"] if d["kind"] == "unlock_restarted"]
+    assert len(restarted) == 1 and restarted[0]["first_attempt_rows_sha256"] == first_sha  # the restart is disclosed
+
+
+def test_run_dry_run_refuses_before_the_lock_when_an_artifact_input_is_unreadable(heldout_world, capsys):
+    """CR-02: the QC CSV is first read when the artifacts are computed, after the access; the dry run before the lock reads
+    it, so a missing file is a refusal (exit 2) that spends nothing."""
+    world = heldout_world
+    plan = frozen_run(world, capsys, "dry")
+    world.qc_csv.unlink()
+    code, out, err = unlock(plan, "dry", capsys)
+    assert code == 2 and stderr_json(err)["reason"] == "config_invalid", err
+    assert "FileNotFoundError" in stderr_json(err)["message"] and "nothing was accessed" in stderr_json(err)["message"]
+    assert lock_count(world) == 0 and lock_files(world) == [] and no_test_outputs(world, "dry")
+    assert hw.read_json(world.root / "dry" / "run_manifest.json")["status"] != "running"
+
+
+def test_run_lock_busy_is_a_tabled_refusal_exit_4(heldout_world, capsys, monkeypatch):
+    """CR-02: a lock held by another process (``LockBusyError`` after 30 s) leaves as exit 4 ``test_lock_busy``, not a traceback."""
+    from wsi_ai.runtime.filelock import LockBusyError
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "busy_lock")
+
+    def busy(self, *args, **kwargs):
+        raise LockBusyError("held by another process")
+
+    monkeypatch.setattr(TestLock, "acquire", busy)
+    payload = stage_refused(stage_args(plan, "run", "busy_lock"), capsys, 4, "test_lock_busy")
+    assert "nothing was accessed" in payload["message"] and lock_count(world) == 0 and no_test_outputs(world, "busy_lock")
 
 
 def test_publish_outputs_orders_metrics_last_and_a_finding_publishes_nothing(tmp_path, monkeypatch):
