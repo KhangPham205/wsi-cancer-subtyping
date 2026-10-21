@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 18
-current_phase_name: Hardening, packaging & final documentation
+current_phase: 16
+current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Planned Phase 18 (34 plans, 24 waves)
-last_updated: "2026-10-21T09:07:22.955Z"
-last_activity: 2026-10-21
-last_activity_desc: Phase 18 planned (34 plans, 24 waves)
-state_head: 5664ea02b4cf28610b09c3eede84a8a88d0bf22c
+stopped_at: Planned Phase 16 gap closure (16-30..16-39, 10 plans, 6 waves)
+last_updated: "2026-10-21T17:31:35.024Z"
+last_activity: 2026-10-22
+last_activity_desc: Phase 16 gap closure planned (10 plans, 6 waves)
+state_head: b860a55b07b3d2904896035b8a6bc09e4506adb7
 progress:
   total_phases: 15
   completed_phases: 6
-  total_plans: 324
+  total_plans: 334
   completed_plans: 234
   percent: 40
 ---
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 18 (Hardening, packaging & final documentation) — READY TO EXECUTE
-Plan: 0 of 34 (planned, not executed)
-Status: Ready to execute once its upstream lands: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31, and Phase 16 verification. Phase 16 had completed all 29 plans and was in verification when this position was recorded. Phase 18 plans passed the plan check on iteration 3 (`/gsd-plan-phase 18 --reviews`; XR-06 and XR-13 incorporated).
-Last activity: 2026-10-21 — Phase 18 planned (34 plans, 24 waves)
+Phase: 16 (Vision held-out evaluation) — READY TO EXECUTE
+Plan: 29 of 39 (16-01..16-29 executed; gap plans 16-30..16-39 planned, not executed)
+Status: Ready to execute the Phase 16 gap closure: `/gsd-execute-phase 16 --gaps-only`. The gap plans close the 16-VERIFICATION.md gap (card and UI attention labelling), add the 16-20 spent-lock `--new-test-access --reason` path (synthetic worlds only), fold in 16-REVIEW IN-01..IN-06 and the 16-25 help strings, and confirm the review-fix round with the full suites. They passed the plan check on iteration 2 (`/gsd-plan-phase 16 --gaps`). 16-33, 16-34 and 16-39 run in the main checkout and stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
+Last activity: 2026-10-22 — Phase 16 gap closure planned (10 plans, 6 waves)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -740,7 +740,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - Every registered card has `training_data.n_slides` null.
 - [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
-- OPEN (Phase 16 verification, 2026-10-21): 16-VERIFICATION.md is gaps_found, 7/8. The gap is the card and UI attention labelling (the 16-02 gap item and its 16-29 extension). The user scoped the requirement revert to EVV-02 and EVV-03, which are now Pending. EVV-01 stays Complete (L). Fold the 16-REVIEW.md hardening findings into the same gap plan: CR-01 (never run --stage preflight on the spent run 20261021-0558_heldout_74321782, because it would overwrite its passing preflight.json), CR-02, and WR-01 to WR-06. Add the 16-20 second-access path. Next: `/gsd-plan-phase 16 --gaps`, then `/gsd-execute-phase 16 --gaps-only`.
+- OPEN (Phase 16 verification, 2026-10-21): 16-VERIFICATION.md is gaps_found, 7/8. The gap is the card and UI attention labelling (the 16-02 gap item and its 16-29 extension). The user scoped the requirement revert to EVV-02 and EVV-03, which are now Pending. EVV-01 stays Complete (L). Fold the 16-REVIEW.md hardening findings into the same gap plan: CR-01 (never run --stage preflight on the spent run 20261021-0558_heldout_74321782, because it would overwrite its passing preflight.json), CR-02, and WR-01 to WR-06. Add the 16-20 second-access path. Next: `/gsd-plan-phase 16 --gaps`, then `/gsd-execute-phase 16 --gaps-only`. PLANNED 2026-10-22: gap plans 16-30..16-39 (CR-01, CR-02 and WR-01..WR-06 were already fixed by the `/gsd-code-review 16 --fix` round, commits 380b255..a40eddc; 16-39 confirms them with the full suites and asks the user to confirm the four logic changes). Next: `/gsd-execute-phase 16 --gaps-only`.
 - OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. DECIDED 2026-10-21 (user): gap plan later. The code stays as it is through the real unlock; 16-25 documented today's limit and the intended flow (experiments/README.md, docs/DEV_GUIDE.md, ADR-49; done); after verification, `/gsd-plan-phase 16 --gaps` adds a spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count >= 1, reason recorded, run labelled with the count).
 - RESOLVED (`66a0d1a`, experiments suite now 795 passed, 1 skipped): two real-state guard tests failed on the post-unlock tree (`test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real eval-locks directory does not exist; `test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the real published report does not exist); the full run was 793 passed, 1 skipped, 2 failed; the tests now compare the real path before and after instead of asserting absence. Details: deferred-items.md.
 - OPEN (16-02 gap item): the six registered cards were updated as the user approved (reply: "approve + gap item (Recommended)"), but the card attention block does not name its randomisation stage (instance_encoder / encoder_and_head, D-23 flag level) and does not show the attention_uv rho (V0 -0.27, V4 -0.50). EXTENDED at 16-29 (user reply: "approved + extend gap item (Recommended)"): the UI attention lines (EN and VI catalogue keys `modelcard.held_out.attention_randomisation` / `attention_fold`) must label the bracket as the 95 % CI of the per-slide mean, not imply a CI of the median. Gap plan after verification (`/gsd-plan-phase 16 --gaps`): fix the card builder and the frontend catalogue, then re-apply the six cards with `update_model_card.py` (no test access involved). Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`.

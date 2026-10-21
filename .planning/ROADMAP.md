@@ -848,9 +848,8 @@ Plans:
 **Plans**: 39 plans (29/29 executed; 10 gap-closure plans 16-30..16-39 planned, 6 waves, from 16-VERIFICATION.md gaps_found 7/8)
 
 Plans:
+**Wave 1**
 
-- [x] 16-01-PLAN.md
-- [x] 16-02-PLAN.md
 - [x] 16-03-PLAN.md
 - [x] 16-04-PLAN.md
 - [x] 16-05-PLAN.md
@@ -858,25 +857,69 @@ Plans:
 - [x] 16-07-PLAN.md
 - [x] 16-08-PLAN.md
 - [x] 16-09-PLAN.md
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [x] 16-10-PLAN.md
 - [x] 16-11-PLAN.md
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [x] 16-12-PLAN.md
 - [x] 16-13-PLAN.md
 - [x] 16-14-PLAN.md
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [x] 16-15-PLAN.md
 - [x] 16-16-PLAN.md
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
 - [x] 16-17-PLAN.md
 - [x] 16-18-PLAN.md
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
 - [x] 16-19-PLAN.md
 - [x] 16-20-PLAN.md
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
 - [x] 16-21-PLAN.md
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
 - [x] 16-22-PLAN.md
 - [x] 16-23-PLAN.md
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
 - [x] 16-24-PLAN.md
 - [x] 16-25-PLAN.md
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
 - [x] 16-26-PLAN.md
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
 - [x] 16-27-PLAN.md
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [x] 16-01-PLAN.md
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
 - [x] 16-28-PLAN.md
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [x] 16-02-PLAN.md
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
 - [x] 16-29-PLAN.md
 
 Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-01..06; deferred-items 16-25):
