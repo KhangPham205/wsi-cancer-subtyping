@@ -191,7 +191,7 @@ See `key-decisions`. In short: a rerun can only re-evaluate a recorded access (s
 ## Issues Encountered
 
 - **Open question for the user (not decided here): a run directory for a second access cannot be prepared after the first access.** `--stage preflight`, `seed-refits` and `freeze` all call `check_lock_state` without `allow_spent`, so once `data/eval_locks/.../<test_set_sha256>.json` is at count 1 they exit 4 `test_lock_count_nonzero` (that is D-07 and the 16-11 test `test_lock_nonzero_before_first_unlock_exit_4`). A new model evaluated after seeing the test therefore has no way to reach `--stage run --new-test-access` in real use; the new run dir's preflight and freeze would have to run BEFORE access 1, which defeats the point of a model change made after the unlock. The tests of this plan prepare both run dirs before the first unlock. The honest options are (a) leave it: after the unlock no second access is possible, which is stricter than D-07 intends, (b) let preflight, seed-refits and freeze accept a spent lock when `--new-test-access` is given (a small change, but it alters the pinned D-07/16-11 contract), or (c) a follow-up gap plan. I did not change preflight, seed-refits or freeze (outside this plan and a D-07 change); the orchestrator or user should decide before 16-25 documents the new-access workflow.
-- Each test that builds a frozen world takes 20-100 s; the module takes about 12 minutes and the suite 27 min 52 s (the earlier 19 min figure was measured on a quieter host and without two concurrent test runs).
+- Each test that builds a frozen world takes 20-100 s; the suite took 27 min 52 s (16-17 measured 19 min 32 s; host load differed).
 - Ruff reports the three RUF059 warnings of 16-11 tests only (found before this plan, left as they were); the new code is clean.
 - `code_commit` is HEAD; whether the working tree was dirty is not recorded (the plan fixes the six keys). A code fix must be committed to be disclosed through `files_changed`.
 
@@ -226,7 +226,7 @@ Task 2 has a `test(16-20)` commit (`3f77874`) and no later `feat(16-20)` commit:
 
 ## Test Counts
 
-- `experiments/tests/test_evaluate_test.py`: 63 passed (57 before, 6 new); the three tracer tests plus `test_manifest_count_mirrors_lock_across_stages` and the 16-17 `test_run_without_frozen_set_exit_2` passed in 7 min 07 s, the two Task 2 tests in 3 min 11 s.
+- `experiments/tests/test_evaluate_test.py`: 63 passed (57 before, 6 new); the three tracer tests plus `test_manifest_count_mirrors_lock_across_stages` and the 16-17 `test_run_without_frozen_set_exit_2` passed in 7 min 05 s (with the 16-17 test I updated), the two Task 2 tests in 3 min 11 s.
 - Full experiments suite: 758 passed in 27 min 52 s (752 after 16-17 plus 6). The `src/ai` suite was not run: no `src/ai` file was touched and the XR-01 tests only call `TestLock` through `evaluate_test.py`.
 
 ## Self-Check: PASSED

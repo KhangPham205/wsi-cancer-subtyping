@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-19-PLAN.md
-last_updated: "2026-10-20T23:56:34.708Z"
+stopped_at: Completed 16-20-PLAN.md
+last_updated: "2026-10-21T00:52:41.003Z"
 last_activity: 2026-10-21
 last_activity_desc: Phase 16 execution started
-state_head: fb75d14b6660ff3d67456e13541a8971b3b6f5f9
+state_head: bdcd72f60b922d2afe2cede17080ef237bbf0bd7
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 324
-  completed_plans: 222
+  completed_plans: 223
   percent: 40
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 18 of 29
+Plan: 19 of 29
 Status: Ready to execute
 Last activity: 2026-10-21 — Phase 16 execution started
 
@@ -295,6 +295,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P17 | 48 min | 3 tasks | 2 files |
 | Phase 16 P18 | 14 min | 3 tasks | 4 files |
 | Phase 16 P19 | 12 min | 2 tasks | 2 files |
+| Phase 16 P20 | 54 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -659,6 +660,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-17: a synthetic run carries the SYNTHETIC banner on every label including the nested cv_vs_test test label; run files hold patient_key only and are scanned in staging before publish — D-01 forbids the phrase held-out estimate for SYNTHETIC-TESTED and R-27/R-28 forbid identifiers in run files; heldout.cv_vs_test renders the held-out wording itself so the run stage overrides it
 - [Phase 16]: 16-18: ModelCard treats an evaluated held-out view with no Phase 16 field as legacy (Phase 10 generic table kept); any view with a Phase 16 field is guard-checked, and a SYNTHETIC-TESTED card shows no number on any path — Keeps the pre-existing Phase 10 ModelCard tests unmodified (S11 older backend) while a stripped Phase 16 label still fails closed to the S5 alert
 - [Phase 16]: 16-19: the AnalysisPanel held-out line reuses the shared heldOutGuard on a minimal view (so the label rule applies too); S4 synthetic is decided before the guard and only for an evaluated status; the CV clause moved to the same formatter as the held-out line — One guard for card and panel cannot drift; a synthetic card never shows a number; one paragraph never mixes decimal separators in VI
+- [Phase 16]: 16-20: a rerun re-evaluates a recorded access only (no_recorded_access, exit 4, nothing logged); --new-test-access needs a recorded first access (never a way around --confirm-unlock); every rerun is written to test/rerun_<n>/ and disclosed in run_manifest.reruns[] at the moment it is evaluated — D-02/D-07 honesty: a model change can only be a new, reasoned, counted access in a new run dir, and a code-only rerun is versioned and counted, never presented as the first evaluation
 
 ### Pending Todos
 
@@ -713,6 +715,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - Every registered card has `training_data.n_slides` null.
 - [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
+- OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. Decide before 16-25 documents it: leave, allow a spent lock with --new-test-access on those stages, or a gap plan.
 
 ## Deferred Items
 
@@ -724,9 +727,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-19-PLAN.md
+**Stopped at:** Completed 16-20-PLAN.md
 
-Last session: 2026-10-20T23:56:34.491Z
+Last session: 2026-10-21T00:52:40.781Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
