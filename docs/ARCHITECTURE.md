@@ -9,7 +9,10 @@
 > prediction" and "Phase 9 inference artifacts"), and the dual-path model, the ablation CLIs and their on-disk layout on
 > 2026-10-18 (section "Phase 9: the dual-path model and the ablation"). Rationale: `docs/DECISIONS.md`
 > (ADR-40 to ADR-42). The Phase 10 explainability routes, the Screening tab, the safety texts and the typed i18n were added
-> on 2026-10-19 (section "Phase 10: explainability and the Screening tab"; ADR-43 to ADR-45).
+> on 2026-10-19 (section "Phase 10: explainability and the Screening tab"; ADR-43 to ADR-45). The Phase 16 held-out
+> evaluation (the single unlock, the frozen access set, the run layout and model-card 1.2) was added on 2026-10-21
+> (section "Phase 16: held-out evaluation" and the On-disk artifacts entries; ADR-49 and ADR-50); it is implemented and
+> tested on synthetic fixtures and contains no real result.
 > Roadmap/status: `docs/PLAN.md`.
 
 ## System overview
@@ -238,6 +241,80 @@ generate_report / answer_followup (Phase 14 calls these; terminal routes delegat
 - **Version pins.** `src/ai/tests/fixtures/generation/version_pins.json` pins prompts, ruleset, router, texts, and
   glossary versions plus per-file shas (shared `privacy.py`/`text/normalize.py` included); any unbumped change or
   unlisted `safety/` file fails the pin test, forcing new `ins_`/`ans_`.
+
+### Phase 16: held-out evaluation
+
+Phase 16 scores the frozen Phase 9 members on the site-disjoint test set through ONE unlock of the Phase 5 test lock. It adds no
+route, no job kind, no `WSI_*` setting and no `INFERENCE_PIPELINE_VERSION` change (still `1.1.0`). Decisions: ADR-49 (single
+unlock, frozen access set, idempotent lock, versioned reruns, CPU evaluation through the app predictor) and ADR-50 (model card
+1.2, descriptive-only comparisons, T never fitted on the test, pseudonymous patient keys). The commands in order, the flags and the
+exit table are the runbook in `experiments/README.md`; the rule after the unlock is in `docs/DEV_GUIDE.md`, "Held-out test lock".
+Everything here is implemented and synthetic-tested; no real held-out number exists.
+
+```
+evaluate_test.py --stage preflight    read-only for the test (never acquire, never creates the lock file, never scores a test slide):
+                                      plan clean in git, plan = protocol, split provenance, test identity, frozen set, lock count 0,
+                                      members + registry aliases, leakage, test-cache coverage, prior peeks, sanitisation dry run,
+                                      app/evaluation parity <= 1e-3 on a development slide, recipe dry check → preflight.json etc.
+              --stage seed-refits     two V4 refits (seeds 3337, 3338) on the development refit split only → aux/seed_refits/ (or a recorded skip)
+              --stage freeze          test/test_access_set.json (heldout-access-set/1.0), written once, subject_sha256; no lock access
+              --stage run             read-only refusals (confirmation, subject, bags, GPU) → TestLock.acquire(subject): count 0 → 1 →
+                                      predict_member for every member on the identical test slides → heldout.py aggregates over ONE
+                                      shared bootstrap index matrix → atomic publish into test/, metrics.json last
+              --stage attention       read-only: does the lock hold this run's subject? → acquire(new_access=False): is_new false, count 1
+                                      → Phase 10 attention library in process → test/attention_checks.json
+heldout_report.py                     torch-free: REPORT.md from the JSON; --publish → docs/vision-heldout-report.md (aggregates only)
+update_model_card.py                  torch-free: model_card.json → model-card/1.2 for each registered frozen member, weights-bound
+```
+
+- **The lock is keyed by the test membership.** `TestLock` stores `data/eval_locks/<task_id>/<test_set_sha256>.json`, where
+  `test_set_sha256` is the split's `test.slide_ids_sha256` (equal to the plan pin and `frozen_set.json.test_set_sha256`).
+  `cv_split_sha256` is provenance only: preflight checks that the members were trained on that split (exit 3 otherwise) but it never
+  reaches the lock path, so changing only the development folds or the split file's serialisation leaves the lock path and the
+  count unchanged. The same subject is idempotent (`is_new: false`, count unchanged, one more evaluation `{run_id, at}`: reruns and
+  the attention stage); a different subject is refused unless `--new-test-access --reason` is given, which counts access 2 and
+  stores the reason. The first real access needs `--confirm-unlock`, checked read-only before the lock exists. Only `TestLock` writes
+  the file. Records go through the one writer `write_test_access_record(run_dir, grant, *, relpath="test/test_access.json")`
+  (`relpath` stays under `<run>/test/`): `test/test_access.json`, `test/rerun_<n>/test_access.json` and `test/attention_access.json`,
+  each carrying `task_id` and `test_set_sha256` next to `access_index`, `test_access_count`, `subject_sha256`, `is_new`,
+  `acquired_at`, `reason`, `lock_file_rel` and `lock_file_sha256_after`.
+- **The access set and its subject.** `test/test_access_set.json` holds `{task_id, cv_split_sha256, test_set_sha256,
+  eval_protocol_sha256, plan_sha256, ablation_run_id, frozen_set_sha256, deployed_member_id, members[], derived[], created_at}`.
+  Members are the six frozen V0 to V5 (R-29: V0 is the Phase 7 registered checkpoint, V1 to V5 the Phase 9 refits; a registered
+  model is an `aliases[]` entry of the frozen member with the same `weights_sha256`, never an extra member, and the registered
+  deployed model must alias `frozen:V4`), the 30 fold models of V0 and V4 (3 repeats x 5 folds each) and, unless skipped under the
+  budget rule, the two seed models. `derived[]` holds the 20 randomisation recipes `rand:<parent>:<stage>:<seed>` (2 variants x 2
+  cascade stages x 5 seeds). `subject_sha256` is the sha256 of the canonical JSON (sorted keys, compact separators) of the document
+  without `created_at`; it is the `subject` of `acquire`, so no member, stage or seed can be added after the freeze without becoming a
+  different subject, that is a new counted access.
+- **One prediction path.** `wsi_ai.inference.batch_predict.predict_member` builds the application's `MILPredictor` (chunk size
+  16384) from `load_checkpoint` and scores full multi-part bags; `trainer.evaluate_bags` is not used. The default device is `cpu`
+  (no lease); `--device cuda` runs `gpu_session` first and a contended GPU exits 5, never a CPU fallback. Missing or misaligned test
+  features exit 6, and every member is scored on the identical slide set. `wsi_ai.evaluation.heldout` (torch-free) only wraps Phase 5
+  `metrics`, `calibration`, `uncertainty` and `stats`; T is the checkpoint's temperature and no fit function is imported.
+- **One route to held-out attention (D-39).** Held-out attention exists only as `evaluate_test.py --stage attention`, which calls the
+  Phase 10 library (`wsi_ai.evaluation.attention_checks`, `wsi_ai.inference.attention_probes`) in process under the evaluation's own
+  subject and count. It first checks, read-only, that the lock already holds this run's subject (exit 4 `attention_before_unlock`),
+  then `acquire(new_access=False, confirm_first_access=False)` returns `is_new: false` and the count stays 1. The Phase 10 CLI
+  `experiments/attention_checks.py` refuses `--split test` without acquiring anything and is never imported or spawned by Phase 16.
+- **Pseudonymous outputs.** Patients appear only as `patient_key = "pat_" + sha256(task_id|patient_id)[:16]`; the barcode exists
+  only in memory. Every written file is scanned with `wsi_ai.privacy.scan_public_payload`; internal slide ids are allowed only in
+  the git-ignored run files. The published report and the cards carry aggregates and 12-hex prefixes.
+- **Model card 1.2 and the API.** `update_model_card.py` binds a registered card to the evaluated weights (the registered
+  `weights_sha256` must equal a frozen member of the access set in full), then `model_card.apply_held_out_results` sets the
+  top-level block `held_out_test`: `status: "evaluated"`, `label`, `text`, `test_access_count`, `rerun_count`, `evaluated_at`,
+  `test_run_id`, `subject_sha256_prefix`, `lock_file_sha256_after_prefix`, `member_id`, `member_weights_sha256_prefix` (hashes are
+  12-hex prefixes), `n_patients`, `n_slides`, `n_institutions`, `class_counts`, `metrics` (ROC-AUC, balanced accuracy, accuracy with
+  Wilson interval, macro-F1, per-class PR-AUC, Brier, ECE and NLL before and after T, each with a patient-cluster bootstrap
+  interval), the calibration, comparison and small-n notes, `shortcut_review` and `attention_checks` (only when the checks ran on
+  this card's exact weights, otherwise null with a reason). The schema is `model-card/1.2`, additive: 1.0 and 1.1 cards still
+  validate, and `validate_model_card` rejects an `evaluated` block without a count of at least 1, with a label that does not start
+  with "held-out estimate", with a `test_run_id` outside `YYYYMMDD-HHMM_heldout_<8 hex>`, with weights that differ from the card's,
+  or whose text says "evaluated once" when the count exceeds 1. The card is replaced atomically (`os.replace` of
+  `model_card.json` only; `checkpoint.json` and the weights keep their sha256, so `inference_id` is unaffected). The API stays
+  torch-free and additive: `ModelInfo` gains `held_out_roc_auc` and `held_out_test_access_count`, `held_out_test_status` becomes
+  `evaluated`, and Phase 10's `ModelCardView` gains a typed `held_out_test` view. The AnalysisPanel line
+  `analysis-held-out-status` and the ModelCard held-out block render them (display verified by the real-run plans, level R).
 
 ### Phase 8 read-once multi-encoder extraction
 
@@ -620,6 +697,9 @@ experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/   Phase 9 ablation run 
 experiments/runs/<run>/report.json, split.json, checkpoint/<model_id>/
 experiments/runs/<run>/run_manifest.json                  run-manifest/1.0 (repo-relative paths only)
 experiments/runs/<run>/test/test_access.json              test-access/1.0 record of a held-out access
+experiments/runs/<YYYYMMDD-HHMM>_heldout_<plan-sha8>/       Phase 16 held-out run (layout and schemas below; git-ignored)
+data/models/checkpoints/<model_id>/model_card.json        Phase 16: model-card/1.2 with the top-level held_out_test block, written only by update_model_card.py
+docs/vision-heldout-report.md                             Phase 16 aggregates-only published report (the only committed Phase 16 result file; written by heldout_report.py --publish after the real run)
 experiments/runs/<YYYYMMDD-HHMM>_attention_checks_<sha8>/{run_manifest.json, attention_checks.json}   Phase 10 attention sanity-check run (`attention-checks/1`, development split only; git-ignored)
 experiments/runs/<run>/{pilot_g.json, cv/, calibration/, bias/, REPORT.md}   Phase 7 pilot-G and CV runs (see "Phase 7: baseline MIL on real data")
 data/models/checkpoints/<model_id>/model_card.json        Phase 7 model card next to the unchanged checkpoint.json
@@ -636,6 +716,32 @@ data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed 
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
 data/assistant/audit.sqlite3                             Phase 13 generation audit DB (git-ignored; `generation_requests`, `generation_attempts`, `filter_verdicts`, append-only triggers); smoke runs use `data/assistant/smoke/audit.sqlite3` (Phase 13, ADR-48)
 ```
+
+Phase 16 held-out run layout (D-28; `experiments/runs/<YYYYMMDD-HHMM>_heldout_<plan-sha8>/`, repository-relative paths only):
+
+```
+run_manifest.json  config.yaml  eval_protocol.yaml        run_manifest kind heldout: commit, plan/protocol/split/frozen-set/subject shas, plan_git_check,
+                                                          test_lock{task_id, test_set_sha256, lock_file_rel}, test_access_count, lock_file_sha256_after,
+                                                          reruns[], deviations[], prior_test_inferences[], member weight shas, software, device, threads, per-stage seconds
+preflight.json  preflight_coverage.json  parity.json      the gate results (heldout-preflight/1.0, heldout-preflight-coverage/1.0, parity at most 1e-3 logit)
+aux/seed_refits/V4_seed3337|3338/{run_manifest.json, seed_refit.json, checkpoint/tcga_nsclc_aux_v4_seed<s>/}   never registered
+test/test_access_set.json                                 heldout-access-set/1.0, written once by --stage freeze (above)
+test/test_access.json  test/attention_access.json         test-access/1.0 records (same task_id and test_set_sha256 as the lock)
+test/predictions.jsonl                                    heldout-prediction/1.0: one line per (member, slide): logits, probabilities, temperature, calibrated probabilities, patient_key, site_id
+test/attention.h5                                         /<member_key>/<slide_id>/attention float32 [N] (+ channel_gate_mean [N, B] for frozen V4); attrs patch_count, extraction_id, patient_key
+test/metrics.json  calibration.json  strata.json  comparisons.json  cv_vs_test.json  aux_metrics.json
+                                                          heldout-metrics|calibration|strata|comparisons|cv-vs-test|aux-metrics/1.0; metrics.json is published last
+test/attention_checks.json                                heldout-attention-checks/1.0 (--stage attention), ends with the four caveats
+test/rerun_<n>/...                                        the same files of a --rerun, with test_access.json; access-1 files are never overwritten
+model_cards/<model_id>.before.json  .after.json           written by update_model_card.py (the before copy is never overwritten)
+REPORT.md                                                 written by heldout_report.py from the JSON only
+```
+
+Every result JSON under `test/` (metrics, calibration, strata, comparisons, cv_vs_test, aux_metrics, attention_checks) carries `schema`,
+`run_id`, `test_access_count`, `rerun_count`, `subject_sha256`, `honesty_level` and `label` at its top level. The
+label is the held-out label rendered from the access count for a `TRAINED-ON-REAL` run, and the synthetic banner for a
+`SYNTHETIC-TESTED` run (which never uses "held-out estimate" and is never published). The lock file, the run directory, the
+processed features and the models are located through `wsi_ai.runtime.paths`; none of them is committed.
 
 Phase 9 inference artifacts (ADR-40). Both files are written atomically into one temporary directory that is renamed into
 place, so an interrupted write leaves no inference directory. `INFERENCE_PIPELINE_VERSION` is `1.1.0`; nothing deletes or
