@@ -2758,6 +2758,60 @@ def read_attention_checks(world, run_name: str, *parts: str) -> dict:
     return hw.read_json(run_test_dir(world, run_name).joinpath(*parts, "attention_checks.json"))
 
 
+def test_positive_class_must_be_the_last_task_class_exit_2(heldout_world, capsys):
+    """IN-02: calibration and selective prediction score names[-1], so a plan whose positive_class_for_auc is another
+    class exits 2 config_invalid at preflight, before the lock is read or written; the failing preflight.json says why."""
+    world = heldout_world
+    last = list(evaluate_test.load_task_config(world.task_path).class_names)[-1]
+    other = next(name for name in evaluate_test.load_task_config(world.task_path).class_names if name != last)
+    plan = prepare(world, name="wrong_positive.yaml", metrics={"positive_class_for_auc": other})
+    payload = refused(plan, capsys, 2, "config_invalid", run_name="wrong_positive")
+    assert last in payload["message"] and "positive_class_for_auc" in payload["message"]
+    failed = preflight_json(world, "wrong_positive")
+    assert failed["status"] == "fail" and failed["failure"]["reason"] == "config_invalid" and last in failed["failure"]["message"]
+    assert lock_files(world) == []
+    ok = prepare(world, name="right_positive.yaml", metrics={"positive_class_for_auc": last})
+    code, _out, err = preflight(ok, capsys, run_name="right_positive")
+    assert code == 0, err
+
+
+def test_deletion_bootstrap_uses_the_protocol_bootstrap_seed(heldout_world, capsys, monkeypatch):
+    """IN-03: summarize_deletion gets the protocol bootstrap seed (plan metrics.bootstrap.seed, D-24 'B = protocol B,
+    seed = 1337'); deletion_probe keeps the plan's deletion seed as its RNG seed; both are recorded."""
+    world = heldout_world
+    bootstrap_seed = int(yaml.safe_load(world.protocol_path.read_text(encoding="utf-8"))["bootstrap"]["seed"])
+    assert bootstrap_seed != 4242
+    plan = unlocked_run(world, capsys, "dseed", attention={"deletion": {"seed": 4242}})
+    summary_seeds: list[int] = []
+    probe_seeds: list[int] = []
+    real_summary, real_probe = evaluate_test.attention_lib.summarize_deletion, evaluate_test.deletion_probe
+
+    def spy_summary(*args, **kwargs):
+        summary_seeds.append(kwargs["seed"])
+        return real_summary(*args, **kwargs)
+
+    def spy_probe(model, bag, trained, target, qs, n_random, seed, **kwargs):
+        probe_seeds.append(seed)
+        return real_probe(model, bag, trained, target, qs, n_random, seed, **kwargs)
+
+    monkeypatch.setattr(evaluate_test.attention_lib, "summarize_deletion", spy_summary)
+    monkeypatch.setattr(evaluate_test, "deletion_probe", spy_probe)
+    code, _out, err = attention_stage(plan, "dseed", capsys)
+    assert code == 0, err
+    assert summary_seeds and set(summary_seeds) == {bootstrap_seed}
+    assert probe_seeds and set(probe_seeds) == {4242}
+    deletion = hw.read_json(run_test_dir(world, "dseed") / "attention_checks.json")["deletion"]
+    assert deletion["seed"] == 4242 and deletion["bootstrap_seed"] == bootstrap_seed
+
+
+def test_branch_roles_tolerates_a_contract_without_model_config():
+    """IN-04: a contract whose model_config is None has no branch roles (the channel-gate summary shows branches null)."""
+    assert evaluate_test._branch_roles(SimpleNamespace(model_config=None)) is None
+    assert evaluate_test._branch_roles(SimpleNamespace(model_config={})) is None
+    assert evaluate_test._branch_roles(SimpleNamespace(model_config={"branch_roles": "cnn"})) is None
+    assert evaluate_test._branch_roles(SimpleNamespace(model_config={"branch_roles": ["a", "b"]})) == ["a", "b"]
+
+
 def test_attention_checks_json_schema_recipes_and_caveats(heldout_world, capsys):
     """attention_checks.json: schema and D-28 header, the 20 frozen recipes, deletion with CIs and flip rates, fold and seed
     stability pair counts, the V4-only channel-gate summary, the RNG note and the four D-26 caveats LAST (D-22..D-26)."""

@@ -770,6 +770,14 @@ def load_heldout_inputs(
         raise _config_error("The task config or its label table cannot be read.") from None
     if task.task_id != plan["task_id"]:
         raise _config_error("The task config is not the plan's task_id.")
+    # IN-02 (D-16): calibration_on_test and selective_prediction score the LAST class; a plan that names another positive
+    # class for the AUC would leave the artifacts of one run on two classes. Every stage reads the plan through this loader.
+    positive = plan["metrics"].get("positive_class_for_auc") if isinstance(plan.get("metrics"), dict) else None
+    if positive is not None and positive != task.class_names[-1]:
+        raise _config_error(
+            f"metrics.positive_class_for_auc must be {task.class_names[-1]!r}, the last class of the task "
+            "(calibration and selective prediction score it)."
+        )
     real = is_real_cohort(task)
     if allow_synthetic_fixture and real:
         raise _fail(EXIT_CONFIG, "synthetic_run_refused", "--allow-synthetic-fixture is refused for a real cohort.")
@@ -3634,8 +3642,8 @@ def _attention_variant(
         flag_stage=settings.flag_stage,
     )
     deletion = attention_lib.summarize_deletion(
-        records, settings.qs, groups=[patient_keys[sid] for sid in slide_ids], B=settings.boot_B, seed=settings.deletion_seed
-    )
+        records, settings.qs, groups=[patient_keys[sid] for sid in slide_ids], B=settings.boot_B, seed=settings.boot_seed
+    )  # IN-03: the CI bootstrap uses the protocol seed; settings.deletion_seed stays the RNG seed of deletion_probe (D-24)
     return (
         {"member_id": member.member_id, "recipes": [r["recipe_id"] for r in recipes], "n_recipes": len(recipes), **randomisation},
         {"member_id": member.member_id, "n_slides": len(records), **deletion, "per_slide": per_slide},
@@ -3727,6 +3735,12 @@ def _attention_stability(
     }
 
 
+def _branch_roles(contract: Any) -> list | None:
+    """The ``branch_roles`` list of a model contract, ``None`` when the contract has no ``model_config`` or no such list (IN-04)."""
+    roles = (contract.model_config or {}).get("branch_roles")
+    return roles if isinstance(roles, list) else None
+
+
 def _attention_channel_gate(
     settings: AttentionSettings, members: Sequence[Member], handle: h5py.File, slide_ids: Sequence[str],
     patient_keys: Mapping[str, str],
@@ -3755,7 +3769,7 @@ def _attention_channel_gate(
                 "attention_weighted_gate": summary["attention_weighted_gate"] if summary else None,
             })
         defined = [s for s in per_slide if s["mean_gate"] is not None]
-        roles = read_contract(by_id[member_id].checkpoint_dir).model_config.get("branch_roles")
+        roles = _branch_roles(read_contract(by_id[member_id].checkpoint_dir))
         n_branches = len(defined[0]["mean_gate"]) if defined else 0
         by_variant[variant] = {
             "member_id": member_id, "n_slides": len(per_slide), "n_slides_undefined": len(per_slide) - len(defined),
@@ -3797,7 +3811,7 @@ def compute_attention_checks(
         "randomisation": {"levels": dict(settings.levels), "by_variant": randomisation},
         "deletion": {
             "q_percent": list(settings.qs), "n_random": settings.n_random, "seed": settings.deletion_seed,
-            "score": _DELETION_SCORE, "wording": ATTENTION_DELETION_WORDING, "by_variant": deletion,
+            "bootstrap_seed": settings.boot_seed, "score": _DELETION_SCORE, "wording": ATTENTION_DELETION_WORDING, "by_variant": deletion,
         },
         "stability": _attention_stability(stage.plan, document, settings, handle, slide_ids, patient_keys),
         "channel_gate_summary": _attention_channel_gate(settings, members, handle, slide_ids, patient_keys),
