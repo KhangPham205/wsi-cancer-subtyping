@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-31-PLAN.md
-last_updated: "2026-10-21T20:21:02.789Z"
+stopped_at: Completed 16-36-PLAN.md
+last_updated: "2026-10-21T21:31:28.153Z"
 last_activity: 2026-10-22
 last_activity_desc: Phase 16 execution started
-state_head: 77590490673aff223a05a78b84cb7ffccdfa3d94
+state_head: 7bbf43b48451b21070d2f9d391bc07e969e01c53
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 334
-  completed_plans: 238
+  completed_plans: 239
   percent: 40
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 33 of 39 (16-01..16-31, 16-35 and 16-37 executed; gap closure 16-30..16-39 executing, 6 waves)
+Plan: 34 of 39 (16-01..16-31, 16-35, 16-36 and 16-37 executed; gap closure 16-30..16-39 executing, 6 waves)
 Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-33, 16-34 and 16-39 stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
-Last activity: 2026-10-22 — Plan 16-31 complete (card attention keys served, typed held_out_roc_auc, real-state test follows the lock)
+Last activity: 2026-10-22 — Plan 16-36 complete (lock flag help derived from STAGE_FLAGS; IN-02 positive class, IN-03 deletion bootstrap seed, IN-04 branch roles; no real number changed)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -311,6 +311,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P35 | 100 min | 3 tasks | 4 files |
 | Phase 16 P37 | 25 min | 2 tasks | 4 files |
 | Phase 16 P31 | 15 min | 2 tasks | 5 files |
+| Phase 16 P36 | 100min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -695,6 +696,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-35: the seed refits read a spent lock through a default-off allow_spent_lock keyword in run_ablation and refit_model, passed only with --new-test-access; the lock is read only and training inputs stay split.refit only — Rule 3 blocking fix: run_ablation._check_lock and refit_model.lock_status refused count != 0 outside evaluate_test.py
 - [Phase 16]: 16-37: acquire reads LOCK_TIMEOUT_S and cv_analysis.SYNTHETIC_BANNER aliases wording.SYNTHETIC_FIXTURE_BANNER; both single-source refactors, no lock rule or banner text changed — IN-01 and IN-06a of 16-REVIEW.md; tests pin the constant reaching FileLock.acquire and the banner identity; cv_analysis keeps the name so importers need no edit
 - [Phase 16]: 16-31: held_out_roc_auc is typed as a closed five-key HeldOutRocAuc model (extra=forbid), superseding only the dict typing of D-35 (field name, keys, values and JSON unchanged; 16-38 records the ADR-50 amendment); the card endpoint projects attention_uv_median_rho and the three level tokens only when the card carries them, tokens allowlisted from HELD_OUT_RANDOMISATION_LEVELS (else null); the real-state test compares the served count with real_test_lock_access_count() — IN-06b and IN-05b of 16-REVIEW.md; the D-35 amendment is a typing refinement only; an older card projects byte-identically; a card still carrying count 1 fails the real-state test against lock count 2 until 16-33 re-applies the cards
+- [Phase 16]: 16-36: deletion CI bootstrap uses the protocol bootstrap seed (plan metrics.bootstrap.seed); deletion_probe keeps the plan deletion seed; both recorded in attention_checks.json (future runs only, real plan has 1337 for both) — IN-03 (D-24): CI resampling seed is the protocol seed, RNG seed is separate
+- [Phase 16]: 16-36: IN-02 positive-class check lives in load_heldout_inputs, so every stage fails with exit 2 config_invalid before any lock access — calibration_on_test and selective_prediction score the last class; the shared loader is the one place all stages read the plan
 
 ### Pending Todos
 
@@ -764,9 +767,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-31-PLAN.md
+**Stopped at:** Completed 16-36-PLAN.md
 
-Last session: 2026-10-21T20:20:55.890Z
+Last session: 2026-10-21T21:31:27.917Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
