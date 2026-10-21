@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 16
-current_phase_name: Vision held-out evaluation
-status: verifying
-stopped_at: Completed 16-29-PLAN.md
-last_updated: "2026-10-21T08:52:14.047Z"
+current_phase: 18
+current_phase_name: Hardening, packaging & final documentation
+status: executing
+stopped_at: Planned Phase 18 (34 plans, 24 waves)
+last_updated: "2026-10-21T09:07:22.955Z"
 last_activity: 2026-10-21
-last_activity_desc: Phase 16 execution started
-state_head: 2bd2877b4c5f8a6c43f05018bea0d76162688ff6
+last_activity_desc: Phase 18 planned (34 plans, 24 waves)
+state_head: 5664ea02b4cf28610b09c3eede84a8a88d0bf22c
 progress:
   total_phases: 15
   completed_phases: 6
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 29 of 29
-Status: Phase complete — ready for verification
-Last activity: 2026-10-21 — Phase 16 execution started
+Phase: 18 (Hardening, packaging & final documentation) — READY TO EXECUTE
+Plan: 0 of 34 (planned, not executed)
+Status: Ready to execute once its upstream lands: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31, and Phase 16 verification. Phase 16 had completed all 29 plans and was in verification when this position was recorded. Phase 18 plans passed the plan check on iteration 3 (`/gsd-plan-phase 18 --reviews`; XR-06 and XR-13 incorporated).
+Last activity: 2026-10-21 — Phase 18 planned (34 plans, 24 waves)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
