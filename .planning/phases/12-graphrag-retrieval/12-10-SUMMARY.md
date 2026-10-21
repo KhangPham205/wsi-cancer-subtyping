@@ -33,6 +33,7 @@ key-files:
 
 key-decisions:
   - "Q-J/U-1 gold-set authorship is ai_assisted (user, 2026-10-19): executor drafts from the pinned corpus only, student reviews/edits/signs off; VI translations AI-drafted and student-corrected"
+  - "Freeze with real pins (student sign-off 2026-10-22): corpus 2026.10.0, index idx_8cf237528cb333ff, retrieval signature qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea; attestation no_system_outputs_viewed yes"
 
 patterns-established: []
 
@@ -42,22 +43,22 @@ requirements-completed: [RET-05]
 coverage: []
 
 # Metrics
-duration: 0min
-completed: 2026-10-20
-status: in-progress
+duration: 3 sessions
+completed: 2026-10-22
+status: complete
 ---
 
-# Phase 12 Plan 10: Gold Set v1 Summary (IN PROGRESS — stopped at the Task 3 sign-off checkpoint)
+# Phase 12 Plan 10: Gold Set v1 Summary
 
-**Q-J authorship decision recorded as ai_assisted; reviewed gold v1 transcribed to knowledge/eval/gold_v1/ unfrozen, PROTOCOL.md drafted, content tests added — awaiting student sign-off for split/freeze**
+**Frozen gold v1 (ai_assisted, student-signed) with tooling-generated label, split/freeze refusals live, and 42 green content tests**
 
 ## Performance
 
-- **Duration:** 0 min (Task 1 only; Task 2 drafting + Task 3 transcription sessions recorded at the checkpoints)
+- **Duration:** 3 sessions (2026-10-20 Task 1 + Task 2 drafts; 2026-10-21 review receipt + transcription; 2026-10-22 sign-off + freeze + close-out)
 - **Started:** 2026-10-20
-- **Completed:** in progress (Task 2 review received 2026-10-21; Task 3 stopped at sign-off checkpoint)
-- **Tasks:** 2.5/3 (Tasks 1–2 done; Task 3 transcription + PROTOCOL draft + content tests done, sign-off pending)
-- **Files modified:** 1 (+ Task 3 files, committed separately — see Task Commits)
+- **Completed:** 2026-10-22
+- **Tasks:** 3/3 (Q-J recorded; drafts validated + reviewed; transcribed + PROTOCOL + content tests + frozen)
+- **Files modified:** see Task Commits + Files Created/Modified
 
 ## Task 1: Q-J/U-1 gold-set authorship decision — RECORDED (2026-10-20)
 
@@ -86,16 +87,18 @@ the student with tooling only (default), or the executor drafts for student revi
 
 1. **Task 1: Q-J/U-1 authorship decision** - `6689b69` (docs)
 2. **Task 1b: in-progress summary touch-up** - `66c0d39` (docs)
-3. **Task 2 review receipt + Task 3 transcription/PROTOCOL/tests (unfrozen)** - `pending` (see checkpoint message)
-
-**Plan metadata:** pending (plan in progress at the Task 3 sign-off checkpoint; STATE/ROADMAP
-updates deferred to close-out after freeze)
+3. **Task 3a: transcription + PROTOCOL draft + content tests (unfrozen)** - `f1f9d59` (feat)
+4. **Task 3b: freeze with sign-off + frozen-state test fixes** - `e1eff79` (feat)
+5. **Plan metadata (this close-out)** - `pending` (docs: SUMMARY + STATE + ROADMAP)
 
 ## Accomplishments
 
 - Q-J answer recorded verbatim with date before any authoring (Task 1 acceptance criterion met)
-- Reviewed gold v1 transcribed byte-identical into `knowledge/eval/gold_v1/`, PROTOCOL.md drafted
-  with the tooling-generated label, content-half tests added (Task 3, awaiting sign-off)
+- 20-group / 96-question / 8-item gold v1 drafted from the pinned corpus only, validated,
+  student-reviewed with no changes, transcribed byte-identical, and frozen with real pins
+- PROTOCOL.md carries the tooling-generated authorship label verbatim plus all D-42 sections
+  and fixed limitations; manifest has frozen_at, the label, and a non-null
+  retrieval_signature_at_freeze; split/freeze now refuse; 42 content tests green
 
 ## Task 2: student review — RECEIVED 2026-10-21, no edits
 
@@ -121,6 +124,39 @@ Modes: authorship ai_assisted, VI ai_assisted. No draft content committed to git
 `knowledge/eval/` untouched. Full checkpoint facts are in the executor's Task 2
 checkpoint message of 2026-10-20.
 
+## Task 3: transcription, PROTOCOL, content tests, sign-off, freeze — DONE (2026-10-21..22)
+
+- Transcription: reviewed drafts copied byte-identical (sha256-verified per file) into
+  `knowledge/eval/gold_v1/` (groups/questions/report_items/manifest). No content altered.
+- PROTOCOL.md drafted per D-42; first body line is the tooling-generated label verbatim
+  (from `gold stats`, never hand-typed).
+- Content tests: 16 new tests in `src/ai/tests/test_eval_gold_set.py` (counts, ids, parallels,
+  behavior, caps, D-39 split, partition + intents-in-test, determinism, spans, quotable gate,
+  drafted_by/modes, manifest consistency, PROTOCOL label + limitations, full validate,
+  freeze-gate semantics on tmp copies, frozen-state). Freeze-only assertions skip cleanly
+  while unfrozen; after freeze all 42 pass.
+- Sign-off reply verbatim (received 2026-10-22):
+
+  **"Sign off, HungPham-VNU, 21-10, yes"**
+
+  Interpretation: sign off; reviewer HungPham-VNU; review date 2026-10-21; attestation "no
+  system outputs viewed: yes". The review date is the student's stated date; the freeze
+  execution below is tooling-stamped.
+- Freeze (absolute paths, tooling-filled `authoring.reviewed_*`):
+
+  `gold freeze --reviewed-by HungPham-VNU --attest-no-system-outputs-viewed yes
+  --corpus-version 2026.10.0 --index-id idx_8cf237528cb333ff
+  --retrieval-signature qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea`
+
+  (signature computed offline with the retriever's own functions over the real
+  `templates.yaml` + default config; no index open, no embedder, no search.)
+- Freeze record: `frozen_at` 2026-10-21T17:52:33Z, `reviewed_by` HungPham-VNU,
+  `no_system_outputs_viewed` true, `authorship_label` = the generated ai_assisted label,
+  `retrieval_signature_at_freeze` non-null, file shas match.
+- Post-freeze verification: `validate --require-spans` exit 0; `split` and `freeze` refuse
+  (exit 3); gold tests 42/42 green (frozen-state test passes, nothing skips); full `src/ai`
+  suite 4555 passed / 29 skipped / 1 pre-existing timm failure.
+
 ## Decisions Made
 
 - Q-J/U-1 = ai_assisted (user, 2026-10-19, words "use ai_assisted gold set"); VI AI-drafted +
@@ -141,11 +177,21 @@ None - no external service configuration required.
 
 ## Next Phase Readiness
 
-- Task 3 transcription, PROTOCOL.md draft and content tests are done and committed unfrozen.
-- Blocked on student sign-off (name, date, "no system outputs viewed: yes/no" attestation),
-  then `gold split` (if needed) + `gold freeze` + final close-out.
-- The Task 3 sign-off checkpoint message lists the exact reply format required.
+- Gold v1 frozen; 12-11 (live R verification) is unblocked on the gold side (it brings its own
+  human action + Ollama + real-index runs).
+- No blockers. Plan 12-10 acceptance criteria all met (see verification above).
+
+## Self-Check: PASSED
+
+- Key files exist: `knowledge/eval/gold_v1/{groups,questions,report_items}.jsonl`,
+  `manifest.json` (frozen_at set), `PROTOCOL.md`, `src/ai/tests/test_eval_gold_set.py`,
+  this SUMMARY.md — all present on disk.
+- Commits `6689b69`, `66c0d39`, `f1f9d59`, `e1eff79` are ancestors of HEAD (verified via
+  `git merge-base --is-ancestor` before the metadata commit); the metadata commit hash is
+  recorded in the completion message.
+- `gold validate --require-spans` exit 0 post-freeze; split/freeze refuse with exit 3;
+  manifest shas match; PROTOCOL first body line equals the manifest label.
 
 ---
 *Phase: 12-graphrag-retrieval*
-*Completed: in progress*
+*Completed: 2026-10-22*

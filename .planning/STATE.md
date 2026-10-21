@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phases 11 and 12 also open)
-Plan: Phase 11 28/32 · Phase 12 9/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
+Plan: Phase 11 28/32 · Phase 12 10/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
 Last activity: 2026-10-20 — merged Phases 11–13 into the branch with the completed Phase 10; Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 205/242 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (9/12), 13 (8/9); planned: 16 (0/29)
+Progress: [██████████████████░░] 206/242 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (10/12), 13 (8/9); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
