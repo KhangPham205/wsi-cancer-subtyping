@@ -12,6 +12,7 @@ import dataclasses
 import hashlib
 import itertools
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1959,3 +1960,142 @@ def test_manifest_count_mirrors_lock_across_stages(heldout_world, capsys):
     assert hw.sha256_of(record_path) == record_sha  # the access-1 record is untouched
     assert hw.read_json(run_test_dir(world, "mir") / "rerun_1" / "test_access.json")["test_access_count"] == 1
     assert manifest["lock_file_sha256_after"] == hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+
+
+def fold_variants_plan(world, name: str, variants: list[str]) -> Path:
+    """A committed plan whose fold-stability members are ``variants`` (a different member set means a different subject)."""
+    return prepare(
+        world, name=name, members={"seed_refits": {"enabled": False}, "fold_models": {"variants": variants}},
+    )
+
+
+def test_new_member_refused_then_second_access_with_reason(heldout_world, capsys):
+    """XR-01 acceptance: after access 1 a new checkpoint set against the same test ids (here V4's fold models as one extra
+    group of members, frozen in a run directory of its own) exits 4 new_test_access_requires_reason on --stage run with the
+    count unchanged and the refusal logged; a short reason exits 4 reason_too_short; --new-test-access --reason grants
+    access 2, records the reason in the lock and in that run's test_access.json, and every label renders 'test accessed
+    2 time(s)'. --new-test-access is refused in a run directory that already has outputs and as a first access (D-02, D-07)."""
+    world = heldout_world
+    hw.make_trained_provenance(world)  # real mode in the tmp world, so the label is the held-out label (a fixture label)
+    plan_a = fold_variants_plan(world, "plan_a.yaml", ["V0"])
+    plan_b = fold_variants_plan(world, "plan_b.yaml", ["V0", "V4"])
+    for plan, name in ((plan_a, "acc1"), (plan_b, "acc2")):
+        code, _out, err = preflight(plan, capsys, run_name=name, fixture=False)
+        assert code == 0, err
+        code, _out, err = run_main(stage_args(plan, "freeze", name, fixture=False), capsys)
+        assert code == 0, err
+    subjects = {n: evaluate_test.subject_sha256(evaluate_test.access_subject(access_set_of(world, n))) for n in ("acc1", "acc2")}
+    assert subjects["acc1"] != subjects["acc2"]
+    assert len(access_set_of(world, "acc2")["members"]) > len(access_set_of(world, "acc1")["members"])
+
+    reason = "retrained after the first test look"
+    # the first access is never a new access: nothing is created in the lock
+    payload = stage_refused(
+        stage_args(plan_b, "run", "acc2", "--new-test-access", "--reason", reason, "--confirm-unlock", fixture=False),
+        capsys, 2, "config_invalid",
+    )
+    assert "first access" in payload["message"] and lock_files(world) == []
+
+    code, _out, err = unlock(plan_a, "acc1", capsys, "--confirm-unlock", fixture=False)
+    assert code == 0, err
+    first = flat_shas(run_test_dir(world, "acc1"))
+    assert lock_count(world) == 1
+
+    # access 2 without the flag, with a short reason, and without any reason: refused, counted, logged, never scored
+    payload = stage_refused(stage_args(plan_b, "run", "acc2", fixture=False), capsys, 4, "new_test_access_requires_reason")
+    assert payload["access_count"] == 1
+    payload = stage_refused(
+        stage_args(plan_b, "run", "acc2", "--new-test-access", "--reason", "too short", fixture=False), capsys, 4, "reason_too_short"
+    )
+    assert payload["access_count"] == 1
+    stage_refused(stage_args(plan_b, "run", "acc2", "--new-test-access", fixture=False), capsys, 4, "reason_too_short")
+    document = lock_document(world)
+    assert document["access_count"] == 1 and no_test_outputs(world, "acc2")
+    assert [r["reason_code"] for r in document["refusals"]] == [
+        "new_test_access_requires_reason", "reason_too_short", "reason_too_short"]
+
+    code, out, err = unlock(plan_b, "acc2", capsys, "--new-test-access", "--reason", reason, fixture=False)
+    assert code == 0, err
+    lines = out.strip().splitlines()
+    summary = json.loads("\n".join(lines[:-1]))
+    assert lines[-1] == access_count_line(2)
+    assert summary["is_new"] is True and summary["test_access_count"] == 2 and summary["access_index"] == 2
+    assert lock_count(world) == 2
+    document = lock_document(world)
+    assert [a["access_index"] for a in document["accesses"]] == [1, 2] and document["accesses"][1]["reason"] == reason
+    assert document["accesses"][1]["new_access_flag"] is True and document["accesses"][1]["subject_sha256"] == subjects["acc2"]
+
+    tests = run_test_dir(world, "acc2")
+    record = hw.read_json(tests / "test_access.json")
+    assert record["access_index"] == 2 and record["test_access_count"] == 2 and record["reason"] == reason and record["is_new"] is True
+    assert record["test_set_sha256"] == split_doc(world)["test"]["slide_ids_sha256"]
+    for name in JSON_ARTIFACTS:
+        payload = hw.read_json(tests / name)
+        assert payload["test_access_count"] == 2 and payload["rerun_count"] == 0, name
+        assert payload["honesty_level"] == "TRAINED-ON-REAL" and "test accessed 2 time(s)" in payload["label"], name
+    assert "test accessed 2 time(s)" in hw.read_json(tests / "cv_vs_test.json")["variants"]["V4"]["test"]["label"]
+    manifest = run_manifest_of(world, "acc2")
+    assert manifest["test_access_count"] == 2 and manifest["test_access"]["reason"] == reason and manifest["status"] == "completed"
+    assert flat_shas(run_test_dir(world, "acc1")) == first  # access 1 is untouched
+    assert hw.read_json(run_test_dir(world, "acc1") / "metrics.json")["label"].endswith("test accessed 1 time(s))")
+
+    # a model change is never evaluated into a run directory that already has outputs
+    payload = stage_refused(
+        stage_args(plan_b, "run", "acc2", "--new-test-access", "--reason", reason, fixture=False), capsys, 2, "config_invalid"
+    )
+    assert "new run directory" in payload["message"] and lock_count(world) == 2
+
+
+def test_lock_path_keyed_by_test_set_sha256_invariant_to_dev_folds(heldout_world, capsys):
+    """XR-01 acceptance: after an unlock, a split file with the same test ids but other development folds, and a whitespace
+    re-serialisation of the split, give the same TestLock path and count (still 1); the preflight on either exits 3
+    split_sha_mismatch without writing the lock; no lock is named after a split-file sha; the access record carries
+    test_set_sha256 equal to the split's test.slide_ids_sha256 (D-03, D-07, R-41)."""
+    import copy
+
+    world = heldout_world
+    plan = frozen_run(world, capsys, "xr1")
+    code, _out, err = unlock(plan, "xr1", capsys)
+    assert code == 0, err
+    original = split_doc(world)
+    test_sha = original["test"]["slide_ids_sha256"]
+    original_lock = TestLock.from_cv_split_dict(original)
+
+    refolded = copy.deepcopy(original)
+    refolded["repeats"][0]["folds"] = list(reversed(refolded["repeats"][0]["folds"]))
+    assert refolded["repeats"][0]["folds"] != original["repeats"][0]["folds"]  # the development folds really differ
+    assert refolded["test"] == original["test"]
+    split_dir = world.split_path.parent
+    alt_files = {
+        "refolded": split_dir / "cv_split_refolded.json",
+        "reserialised": split_dir / "cv_split_reserialised.json",
+    }
+    alt_files["refolded"].write_text(json.dumps(refolded, sort_keys=True), encoding="utf-8")
+    alt_files["reserialised"].write_text(json.dumps(original, sort_keys=True, indent=4) + "\n", encoding="utf-8")
+    shas = {"original": hw.sha256_of(world.split_path)}
+    for name, path in alt_files.items():
+        shas[name] = hw.sha256_of(path)
+        path.with_name(path.name + ".sha256").write_text(f"{shas[name]}  {path.name}\n", encoding="utf-8")
+    assert len(set(shas.values())) == 3  # three different split-file shas
+
+    lock_sha = hw.sha256_of(next(world.locks_dir.rglob("*.json")))
+    for name, path in alt_files.items():
+        lock = TestLock.from_cv_split_dict(json.loads(path.read_text(encoding="utf-8")))
+        assert lock.path == original_lock.path and lock.test_set_sha256 == test_sha, name
+        assert lock.access_count() == 1, name  # the same counter under every split layout
+
+        def rel(target: Path) -> str:
+            return Path(os.path.relpath(target, world.root)).as_posix()
+
+        pinned = prepare(world, name=f"plan_{name}.yaml", cv_split=rel(path))  # the pins still name the ORIGINAL split sha
+        payload = refused(pinned, capsys, 3, "split_sha_mismatch", run_name=f"xr_{name}")
+        assert payload["exit_code"] == 3 and hw.sha256_of(next(world.locks_dir.rglob("*.json"))) == lock_sha, name
+
+    names = {p.name for p in lock_files(world)}
+    assert f"{test_sha}.json" in names
+    assert not [n for n in names if any(n == f"{sha}.json" or n.startswith(sha) for sha in shas.values())]
+    assert original_lock.path.name == f"{test_sha}.json" and lock_count(world) == 1
+    record = hw.read_json(run_test_dir(world, "xr1") / "test_access.json")
+    assert record["test_set_sha256"] == test_sha == split_doc(world)["test"]["slide_ids_sha256"]
+    assert hw.read_json(run_test_dir(world, "xr1") / "test_access_set.json")["test_set_sha256"] == test_sha
+    assert run_manifest_of(world, "xr1")["test_lock"]["test_set_sha256"] == test_sha
