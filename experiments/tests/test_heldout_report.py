@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -25,6 +26,7 @@ import heldout_report
 import heldout_world as hw
 import pytest
 import test_evaluate_test as tev
+import update_model_card
 import yaml
 from test_ablation import point_env
 from wsi_ai import privacy
@@ -516,3 +518,55 @@ def test_report_is_torch_free():
     )
     result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+# ------------------------------------------------------------------------------------------------ 16-24 task 2
+def test_report_and_card_cli_refuse_run_dir_outside_experiments_runs(tmp_path, monkeypatch, real_dirs_unchanged):
+    """heldout_report.py and update_model_card.py share the run-dir rule of ``paths.resolve_run_dir`` (D-27, T-16-75, T-16-80):
+    a sibling of the runs directory, a path nested under it, a ``..`` escape and a symlink inside it that resolves outside
+    all exit 2 ``run_dir_outside_runs`` and create no file; a direct child passes the check (the refusals are not blanket)."""
+    runs, models, name = tmp_path / "runs", tmp_path / "models", "20261021-1400_heldout_beef0001"
+    runs.mkdir()
+    models.mkdir()
+    monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(runs))
+    monkeypatch.setenv("WSI_MODELS_DIR", str(models))
+
+    sibling = tmp_path / "runs_sibling" / name
+    nested = runs / "nest" / name
+    outside = tmp_path / "outside" / name
+    for directory in (sibling, nested, outside):
+        directory.mkdir(parents=True)
+    (outside / "run_manifest.json").write_text("{}", encoding="utf-8")
+    link = runs / "linked"
+    os.symlink(outside, link, target_is_directory=True)  # a direct child by name, a foreign directory by resolution
+    cases = {
+        "sibling": str(sibling), "nested": str(nested), "dotdot": str(runs / ".." / "runs_sibling" / name),
+        "symlink": str(link), "symlink_by_id_path": str(runs / "linked" / ".."),
+    }
+
+    def tree(root: Path) -> list[str]:
+        return sorted(p.relative_to(tmp_path).as_posix() for p in root.rglob("*"))
+
+    before = tree(tmp_path)
+    for label, ref in cases.items():
+        for tool, argv in (
+            ("heldout_report", ["--run-dir", ref]),
+            ("update_model_card", ["--run-dir", ref, "--model-id", "any_model"]),
+        ):
+            main = heldout_report.main if tool == "heldout_report" else update_model_card.main
+            code, out, err = quiet(main, argv)
+            payload = json.loads(err.strip().splitlines()[-1])
+            assert code == 2, (tool, label, code, err)
+            assert payload["error"] == payload["reason"] == "run_dir_outside_runs" and payload["exit_code"] == 2, (tool, label, payload)
+            assert out == "", (tool, label)
+            assert str(tmp_path) not in payload["message"], "the message names no path"
+    assert tree(tmp_path) == before, "a refusal writes nothing, anywhere"
+
+    # control: a real direct child passes the run-dir check and is refused later for another reason
+    (runs / name).mkdir()
+    for main, argv in (
+        (heldout_report.main, ["--run-dir", name]),
+        (update_model_card.main, ["--run-dir", name, "--model-id", "any_model"]),
+    ):
+        code, _out, err = quiet(main, argv)
+        assert code != 0 and json.loads(err.strip().splitlines()[-1])["reason"] != "run_dir_outside_runs", err
