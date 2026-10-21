@@ -447,6 +447,14 @@ def build_block(run: RunFiles, model: RegisteredModel, member: Mapping[str, Any]
 
 def build_card(run: RunFiles, model: RegisteredModel, member: Mapping[str, Any], note: str | None) -> dict[str, Any]:
     """The new card (``apply_held_out_results`` over the current one), validated against the checkpoint contract; exit 7 otherwise."""
+    entry = _mapping(_mapping(run.latest["metrics.json"].get("members")).get(str(member["member_id"])))
+    if note is None and shortcut_triggered(run, member, entry):
+        raise UpdateError(
+            "shortcut_review_note_required",
+            f"Shortcut review required: the deployed member's held-out ROC-AUC is above {SHORTCUT_AUC}. Review the scanner and "
+            "magnification x class tables, the probes and the strata of the run REPORT.md, then rerun with "
+            "--shortcut-review-note \"...\".",
+        )
     block = build_block(run, model, member, note)
     try:
         card = apply_held_out_results(model.card, block)
@@ -543,6 +551,10 @@ def _run(args: argparse.Namespace) -> tuple[int, int | None]:
         "rerun_count": run.rerun_count,
         "attention_checks": card["held_out_test"].get("attention_checks") is not None,
     }
+    if args.dry_run:
+        # Nothing is created: no temporary directory, no copy. The card passed validate_model_card (privacy scan included).
+        print(json.dumps({**summary, "card": card}, indent=2, allow_nan=False))
+        return EXIT_OK, run.access_count
     before, after = write_card(run_dir, model, card)
     print(json.dumps(
         {**summary, "before": relative_to_repo(before), "after": relative_to_repo(after), "run_dir": relative_to_repo(run_dir)},
