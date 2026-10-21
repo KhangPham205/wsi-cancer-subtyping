@@ -379,3 +379,15 @@ def test_write_test_access_record_is_atomic(locks_root, tmp_path, monkeypatch):
         write_test_access_record(tmp_path / "run", again)
     assert out.read_bytes() == before
     assert [p.name for p in out.parent.iterdir()] == ["test_access.json"]  # no temporary file is left behind
+
+
+def test_recorded_access_count_reads_the_lock_of_a_manifest(locks_root):
+    """WR-01: the count of the lock, found through the manifest's ``test_lock`` block, read only; unknown when absent."""
+    lock = new_lock()
+    block = {"test_lock": {"task_id": lock.task_id, "test_set_sha256": lock.test_set_sha256}}
+    assert tl.recorded_access_count(block) == 0 and not locks_root.exists()  # read only: nothing is created
+    acquire(lock, subject("a"))
+    acquire(lock, subject("b"), run_id="r2", new_access=True, reason="a different frozen model set")
+    assert tl.recorded_access_count(block) == 2
+    assert tl.recorded_access_count({}) is None and tl.recorded_access_count({"test_lock": "x"}) is None
+    assert tl.recorded_access_count({"test_lock": {"task_id": "Not A Task!", "test_set_sha256": "x"}}) is None

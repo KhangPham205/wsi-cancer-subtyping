@@ -320,6 +320,28 @@ def test_report_renders_latest_rerun_next_to_access1(trn_env):
     assert "attention checks recomputed (rerun 2)" in section(text, 7)
 
 
+def test_report_takes_the_access_count_from_the_lock(trn_env, tmp_path, monkeypatch):
+    """WR-01: the manifest of this run says 1; after a counted second access in another run directory the lock says 2, and the
+    report states the lock's count (the larger of the two) without calling this run access 2."""
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    env = trn_env
+    private = tmp_path / "locks"
+    shutil.copytree(env.world.locks_dir, private)  # the module's lock keeps its one access for the other tests
+    monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(private))
+    TestLock.from_cv_split_dict(tev.split_doc(env.world)).acquire(
+        {"checkpoint_sha256s": ["2" * 64]}, subject_kind="heldout_access_set", run_id="other-run",
+        honesty_level="TRAINED-ON-REAL", new_access=True, reason="a different frozen model set",
+    )
+    copy_run(env, "trn-second")
+    code, out, err = render("trn-second")
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == access_count_line(2)
+    text = report_text(env, "trn-second")
+    assert "test accessed 2 time(s); recomputed 2 time(s)" in text and "test accessed 1 time(s)" not in text
+    assert "This run is test access" not in text  # its own access is still the first
+
+
 def test_report_and_card_readers_ignore_an_unfinished_rerun_publish(trn_env):
     """WR-02: ``metrics.json`` is moved last, so a rerun directory without it is an unfinished publish; the report and the
     card never combine its files with the metrics of another evaluation (one rerun number for all result files), while the

@@ -443,6 +443,54 @@ def test_update_model_card_rerun_update_keeps_the_first_before_copy(env):
     assert (copies / f"{model}.after.json").read_bytes() == (env.models / model / CARD_FILE).read_bytes()
 
 
+def plant_second_access(env, tmp_path, monkeypatch) -> None:
+    """A counted second access of the same test (another frozen subject, with a reason) in a PRIVATE copy of the world's lock
+    directory, so the module's lock keeps its one access for the other tests."""
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    private = tmp_path / "locks"
+    shutil.copytree(env.world.locks_dir, private)
+    monkeypatch.setenv("WSI_EVAL_LOCKS_DIR", str(private))
+    lock = TestLock.from_cv_split_dict(tev.split_doc(env.world))
+    lock.acquire(
+        {"checkpoint_sha256s": ["2" * 64]}, subject_kind="heldout_access_set", run_id="other-run",
+        honesty_level="TRAINED-ON-REAL", new_access=True, reason="a different frozen model set",
+    )
+    assert lock.access_count() == 2
+
+
+def test_update_model_card_takes_the_access_count_from_the_lock(env, tmp_path, monkeypatch):
+    """WR-01: the manifest of this run still says 1 after a counted second access in another run directory; the card says
+    what the LOCK says (the larger of the two), never fewer accesses than the lock holds."""
+    model = model_id(env, "V4")
+    assert hw.read_json(env.run_dir / "run_manifest.json")["test_access_count"] == 1
+    plant_second_access(env, tmp_path, monkeypatch)
+    code, out, err = update(env, model)
+    assert code == 0, err
+    held_out = card_of(env, model)["held_out_test"]
+    assert held_out["test_access_count"] == 2 and "test accessed 2 time(s)" in held_out["label"]
+    assert out.strip().splitlines()[-1] == access_count_line(2)
+
+
+def test_update_model_card_never_replaces_a_later_evaluation(env):
+    """WR-01: a card that already records a higher access count, or a later ``evaluated_at``, is refused (exit 7) and left as
+    it was; the same evaluation applied again is still allowed."""
+    model = model_id(env, "V4")
+    assert update(env, model)[0] == 0
+    assert update(env, model)[0] == 0
+    card_path = env.models / model / CARD_FILE
+    for key, value in (("test_access_count", 2), ("evaluated_at", "2999-01-01T00:00:00Z")):
+        pristine = card_path.read_bytes()
+        edit_json(card_path, lambda d: d["held_out_test"].update({key: value}))
+        edited = card_path.read_bytes()
+        code, _out, err = update(env, model)
+        payload = stderr_json(err)
+        assert code == 7 and payload["reason"] == "model_card_invalid" and "later evaluation" in payload["message"], err
+        assert card_path.read_bytes() == edited
+        card_path.write_bytes(pristine)
+    assert update(env, model)[0] == 0
+
+
 def test_update_model_card_is_torch_free():
     """Importing update_model_card leaves torch out of sys.modules (the CLI must not import cv_common or analyze_cv)."""
     code = (

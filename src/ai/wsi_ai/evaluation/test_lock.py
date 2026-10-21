@@ -306,6 +306,23 @@ def write_test_access_record(
     return out
 
 
+def recorded_access_count(manifest: Mapping) -> int | None:
+    """The access count the LOCK records for the test of a held-out run manifest (read only), or ``None`` when unknown.
+
+    A run manifest carries the count of the moment its last stage ran, so after a counted second access in another run
+    directory it is stale. The card and report writers take the larger of the two, so a label can never say fewer
+    accesses than the lock holds (16-REVIEW WR-01). The lock is located by the manifest's ``test_lock`` block
+    (``task_id`` and ``test_set_sha256``); nothing is created and no lock is taken.
+    """
+    block = manifest.get("test_lock") if isinstance(manifest, Mapping) else None
+    if not isinstance(block, Mapping):
+        return None
+    try:
+        return TestLock(block.get("task_id"), block.get("test_set_sha256")).access_count()
+    except (ValueError, OSError, KeyError, TypeError):  # ValueError covers PathConfigError and bad JSON
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m wsi_ai.evaluation.test_lock")
     sub = parser.add_subparsers(dest="command", required=True)

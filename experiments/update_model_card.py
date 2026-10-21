@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai.evaluation import heldout
-from wsi_ai.evaluation.test_lock import access_count_line, subject_sha256
+from wsi_ai.evaluation.test_lock import access_count_line, recorded_access_count, subject_sha256
 from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, read_contract
 from wsi_ai.models.model_card import (
     MODEL_CARD_FILE,
@@ -194,10 +194,13 @@ class RunFiles:
     latest: dict[str, dict[str, Any]]
     latest_n: dict[str, int]
     attention: dict[str, Any] | None
+    lock_count: int | None = None
 
     @property
     def access_count(self) -> int:
-        return int(self.manifest["test_access_count"])
+        """The larger of the run manifest's count and the lock's (WR-01): the manifest of a run is stale after a counted
+        second access in another run directory, and a card must never say fewer accesses than the lock holds."""
+        return max(int(self.manifest["test_access_count"]), self.lock_count or 0)
 
     @property
     def rerun_count(self) -> int:
@@ -280,6 +283,7 @@ def load_run_files(run_dir: Path, manifest: dict[str, Any]) -> RunFiles:
         latest={k: v for k, v in latest.items() if k != "attention_checks.json"},
         latest_n=latest_n,
         attention=latest.get("attention_checks.json"),
+        lock_count=recorded_access_count(manifest),
     )
 
 
@@ -453,6 +457,26 @@ def build_block(run: RunFiles, model: RegisteredModel, member: Mapping[str, Any]
     return block
 
 
+def _refuse_older_evaluation(card: Mapping[str, Any], block: Mapping[str, Any]) -> None:
+    """A card that already records a later evaluation is never rewritten with an earlier one (WR-01, exit 7).
+
+    Later means a higher ``test_access_count`` or a later ``evaluated_at`` (both ISO-8601 UTC, so they compare as text).
+    The same evaluation applied again is allowed.
+    """
+    existing = card.get("held_out_test")
+    if not isinstance(existing, Mapping) or existing.get("status") != "evaluated":
+        return
+    old_count, new_count = existing.get("test_access_count"), block.get("test_access_count")
+    old_at, new_at = existing.get("evaluated_at"), block.get("evaluated_at")
+    if (_is_count(old_count) and _is_count(new_count) and old_count > new_count) or (
+        isinstance(old_at, str) and isinstance(new_at, str) and old_at > new_at
+    ):
+        raise _card_invalid(
+            f"The card already records a later evaluation (test accessed {old_count} time(s), evaluated at {old_at}); "
+            "it is never replaced by an earlier one. Nothing was written."
+        )
+
+
 def build_card(run: RunFiles, model: RegisteredModel, member: Mapping[str, Any], note: str | None) -> dict[str, Any]:
     """The new card (``apply_held_out_results`` over the current one), validated against the checkpoint contract; exit 7 otherwise."""
     entry = _mapping(_mapping(run.latest["metrics.json"].get("members")).get(str(member["member_id"])))
@@ -464,6 +488,7 @@ def build_card(run: RunFiles, model: RegisteredModel, member: Mapping[str, Any],
             "--shortcut-review-note \"...\".",
         )
     block = build_block(run, model, member, note)
+    _refuse_older_evaluation(model.card, block)
     try:
         card = apply_held_out_results(model.card, block)
     except (ValueError, KeyError, TypeError) as exc:

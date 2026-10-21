@@ -54,7 +54,7 @@ from wsi_ai import privacy
 from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL, SCAN_IDENTIFIER_KINDS
 from wsi_ai.evaluation.heldout import HELD_OUT_COMPARISON_NOTE
-from wsi_ai.evaluation.test_lock import access_count_line
+from wsi_ai.evaluation.test_lock import access_count_line, recorded_access_count
 from wsi_ai.runtime.paths import (
     PathConfigError,
     PathLeakError,
@@ -213,6 +213,7 @@ class RunOutputs:
     phase9_table5: dict[str, Any] | None
     phase9_reason: str | None
     rerun_numbers: tuple[int, ...]
+    lock_count: int | None = None
 
     @property
     def trained(self) -> bool:
@@ -222,6 +223,13 @@ class RunOutputs:
 
     @property
     def access_count(self) -> int:
+        """The larger of the run manifest's count and the lock's (WR-01): the manifest of a run is stale after a counted
+        second access in another run directory, and a report must never say fewer accesses than the lock holds."""
+        return max(int(self.manifest["test_access_count"]), self.lock_count or 0)
+
+    @property
+    def own_access_index(self) -> int:
+        """The access this run itself is (its manifest's count), which is below ``access_count`` after a later access."""
         return int(self.manifest["test_access_count"])
 
     @property
@@ -323,6 +331,7 @@ def load_run_outputs(run_dir: Path) -> RunOutputs:
         phase9_table5=table5,
         phase9_reason=reason9,
         rerun_numbers=reruns,
+        lock_count=recorded_access_count(manifest),
     )
 
 
@@ -1134,10 +1143,10 @@ def _section_deviations(ctx: _Ctx) -> list[str]:
         lines += ["Run-level deviations recorded in the run manifest:", ""]
         lines += [f"- {d.get('kind')} ({d.get('decision')}): {d.get('message')}" for d in deviations]
         lines += [""]
-    if out.access_count > 1:
+    if out.own_access_index > 1:
         record = out.access_record or {}
         lines += [
-            f"This run is test access {out.access_count}; the reason recorded for it: {record.get('reason') or 'undefined'}.",
+            f"This run is test access {out.own_access_index}; the reason recorded for it: {record.get('reason') or 'undefined'}.",
             "",
         ]
     reruns = [r for r in out.manifest.get("reruns") or [] if isinstance(r, Mapping)]
