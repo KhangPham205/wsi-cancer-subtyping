@@ -52,7 +52,8 @@ from typing import Any
 import yaml
 from wsi_ai import privacy
 from wsi_ai.evaluation import wording
-from wsi_ai.evaluation.cv_analysis import SCAN_IDENTIFIER_KINDS
+from wsi_ai.evaluation.cv_analysis import MODEL_SELECTION_LABEL, SCAN_IDENTIFIER_KINDS
+from wsi_ai.evaluation.heldout import HELD_OUT_COMPARISON_NOTE
 from wsi_ai.evaluation.test_lock import access_count_line
 from wsi_ai.runtime.paths import (
     PathConfigError,
@@ -103,6 +104,53 @@ SECTION_TITLES = (
     "Shortcut review",
     "Disclosure",
     "Provenance",
+)
+
+#: Smallest stratum level whose numbers the published copy shows: a smaller level would be a per-slide row.
+PUBLISHED_MIN_STRATUM_N = 5
+SOFTWARE_SHOWN = ("python", "numpy", "scipy", "torch", "timm")
+#: The four D-26 caveats of the attention checks (the run's own ``caveats`` list is rendered when present).
+ATTENTION_CAVEATS = (
+    "attention is not explanation (Jain & Wallace 2019)",
+    "association, not localisation",
+    "TCGA DX slides have no region annotations, so no localisation accuracy is claimed",
+    "the top-k gallery is not pathologist-reviewed",
+)
+#: The one-line deviation from 16-CONTEXT D-23/D-24 (the two amendments of 2026-10-19; the user decided them at plan-phase).
+RNG_DEVIATION = (
+    "Randomisation and deletion use the Phase 10 library RNG (cumulative cascade stages seeded seed + stage index; "
+    "deletion baseline default_rng((seed, q)) shared across slides), not the per-draw scheme first written in "
+    "16-CONTEXT D-23/D-24 (user decision 2026-10-19)"
+)
+#: PAPER.md §8 and R-24 (16-CONTEXT "Deviations"); the texts avoid every D-30 banned phrase.
+PAPER_DEVIATIONS = (
+    ("P1", (
+        "The task is whole-slide multiple-instance learning (two frozen ImageNet encoders fused per patch inside the ABMIL "
+        "instance encoder), not the paper's 2-D CT image classifier."
+    )),
+    ("P2", (
+        "The learning rate comes from the pre-registered pilot G (grid 1e-4 and 5e-4 on V0, repeat 0) and is shared by every "
+        "variant; the optimiser, learning-rate and batch-size grid of Table 3 is not reproduced."
+    )),
+    ("P3", (
+        "A real held-out test (site-disjoint, one lock keyed by the test membership, every access and rerun counted and "
+        "disclosed) replaces the paper's conflation of \"test\" and validation; CV scores here are model-selection estimates."
+    )),
+    ("P4", (
+        "Folds and the test are grouped by institution and patient with leakage checks, unlike the paper's image-level 5-fold "
+        "CV; there is one DX slide per patient, so slides are patients."
+    )),
+    ("P5", (
+        "No image augmentation: class-weighted loss and seeded instance subsampling on frozen features."
+    )),
+    ("P6", (
+        "Attention checks (parameter randomisation, deletion against random removal, fold and seed stability) replace "
+        "Grad-CAM; attention is an association, not a localisation."
+    )),
+    ("R-24", (
+        "Test comparisons are descriptive (paired cluster bootstrap and exact McNemar), claims stay with the Phase 9 "
+        "corrected CV test and no paired DeLong is used. " + wording.R24_CONFOUND_NOTE
+    )),
 )
 
 
@@ -334,6 +382,11 @@ def _short(sha: Any, length: int = 12) -> str:
     return str(sha)[:length] if isinstance(sha, str) and sha else "undefined"
 
 
+def _cell(value: Any) -> str:
+    """Free text in a table cell: no pipe and no line break."""
+    return " ".join(str(value).replace("|", "/").split())
+
+
 def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     out += ["| " + " | ".join(row) + " |" for row in rows]
@@ -431,6 +484,17 @@ def _metric_row(variant: str, entry: Mapping[str, Any], deployed: bool) -> list[
     ]
 
 
+def _by_variant(ctx: _Ctx, name: str) -> dict[str, dict[str, Any]]:
+    """``{variant: member entry}`` of a file whose ``members`` are keyed by member id (calibration, strata)."""
+    members = ctx.out.latest[name].get("members") or {}
+    result = {}
+    for variant, entry in ctx.frozen():
+        member = members.get(entry.get("member_id"))
+        if isinstance(member, Mapping):
+            result[variant] = dict(member)
+    return result
+
+
 def _section_results(ctx: _Ctx) -> list[str]:
     metrics = ctx.metrics
     boot = metrics.get("bootstrap") or {}
@@ -443,22 +507,762 @@ def _section_results(ctx: _Ctx) -> list[str]:
         ),
         "",
     ]
-    rows = [_metric_row(v, e, bool(e.get("deployed"))) for v, e in ctx.frozen()]
+    frozen = ctx.frozen()
     lines += _table(
         ["Variant", "Registered", "ROC-AUC [95 % CI]", "Balanced acc. [95 % CI]", "Accuracy [95 % CI]", "Macro-F1 [95 % CI]"],
+        [_metric_row(v, e, bool(e.get("deployed"))) for v, e in frozen],
+    )
+    classes = list(metrics.get("class_names") or [])
+    rows = []
+    for variant, entry in frozen:
+        for name in classes:
+            block = (entry.get("per_class") or {}).get(name) or {}
+            recall = block.get("recall") or {}
+            wilson = recall.get("wilson95")
+            rows.append([
+                variant, name, str(int(block.get("support") or 0)),
+                f"{_leaf(recall)}; Wilson {_interval(wilson)}" if wilson is not None else _leaf(recall),
+                _leaf(block.get("precision")), _leaf(block.get("f1")), _leaf((entry.get("pr_auc") or {}).get(name)),
+            ])
+    lines += ["Per-class results:", ""]
+    lines += _table(["Variant", "Class", "Support", "Recall [95 % CI]", "Precision [95 % CI]", "F1 [95 % CI]", "PR-AUC [95 % CI]"], rows)
+
+    first_metrics = ctx.out.access1["metrics.json"]
+    latest_n = ctx.out.latest_n["metrics.json"]
+    member_id = metrics.get("deployed_member_id")
+    if latest_n > 0 and member_id:
+        a = (first_metrics.get("members", {}).get(member_id) or {}).get("roc_auc")
+        b = (metrics.get("members", {}).get(member_id) or {}).get("roc_auc")
+        lines += [
+            f"Deployed variant ROC-AUC: access 1 {_leaf(a)}; latest recompute (rerun {latest_n}) {_leaf(b)}.",
+            "The table above shows the latest recompute; the access-1 files stay on disk unchanged (D-02).",
+            "",
+        ]
+    elif ctx.out.rerun_count:
+        lines += ["No rerun recomputed the held-out table: it is the access-1 result.", ""]
+
+    _variant, deployed = ctx.deployed()
+    if deployed is not None:
+        confusion = deployed.get("confusion_matrix") or {}
+        matrix = confusion.get("matrix") or []
+        names = list(confusion.get("class_names") or classes)
+        if matrix:
+            lines += [f"Confusion matrix of the deployed variant ({confusion.get('axes')}):", ""]
+            lines += _table(
+                ["True \\ predicted", *names], [[name, *[str(int(v)) for v in row]] for name, row in zip(names, matrix, strict=False)]
+            )
+    lines += _selective_lines(metrics.get("selective_prediction"))
+    lines += _aux_lines(ctx)
+    return lines
+
+
+def _selective_lines(selective: Any) -> list[str]:
+    lines = ["Selective prediction (deployed variant):", ""]
+    if not isinstance(selective, Mapping) or not selective.get("bands"):
+        reason = selective.get("reason") if isinstance(selective, Mapping) else None
+        return [
+            *lines,
+            f"No bands are reported ({reason or 'no bands defined'}): none is derived from these slides.",
+            "",
+        ]
+    rows = [
+        [
+            str(b.get("label")), _num(b.get("min")), str(b.get("n")), _num(b.get("coverage")),
+            f"{_num(b.get('accuracy'))} {_interval(b.get('wilson95'))}",
+            f"{_num(b.get('accuracy_at_or_above'))} {_interval(b.get('wilson95_at_or_above'))}",
+        ]
+        for b in selective["bands"]
+    ]
+    lines += _table(
+        ["Band", "Minimum confidence", "Slides", "Coverage", "Accuracy in band [Wilson 95 %]", "Accuracy at or above [Wilson 95 %]"],
+        rows,
+    )
+    return [*lines, f"{selective.get('note')}", ""]
+
+
+def _aux_lines(ctx: _Ctx) -> list[str]:
+    members = ctx.out.latest["aux_metrics.json"].get("members") or {}
+    groups: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for entry in members.values():
+        if isinstance(entry, Mapping):
+            groups.setdefault((str(entry.get("role")), str(entry.get("variant_id"))), []).append(entry)
+    if not groups:
+        return []
+
+    def spread(entries: Sequence[Mapping[str, Any]], key: str) -> str:
+        values = sorted(v for e in entries if (v := _finite((e.get(key) or {}).get("value"))) is not None)
+        if not values:
+            return "undefined"
+        middle = values[len(values) // 2] if len(values) % 2 else (values[len(values) // 2 - 1] + values[len(values) // 2]) / 2
+        return f"{_num(values[0])} / {_num(middle)} / {_num(values[-1])}"
+
+    rows = [
+        [role, variant, str(len(entries)), spread(entries, "roc_auc"), spread(entries, "accuracy")]
+        for (role, variant), entries in sorted(groups.items(), key=lambda item: (item[0][0], _variant_order(item[0][1])))
+    ]
+    label = next(iter(members.values())).get("label")
+    return [
+        f"Auxiliary models (fold and seed refits; {label}):",
+        "",
+        *_table(["Role", "Variant", "Models", "ROC-AUC min / median / max", "Accuracy min / median / max"], rows),
+    ]
+
+
+def _section_cv_vs_test(ctx: _Ctx) -> list[str]:
+    payload = ctx.out.latest["cv_vs_test.json"]
+    variants = payload.get("variants") or {}
+    rows, delta_label = [], None
+    for variant in sorted(variants, key=_variant_order):
+        entry = variants[variant]
+        cv = (entry.get("cv") or {}).get("roc_auc") or {}
+        mean, sd = _finite(cv.get("mean")), _finite(cv.get("sd"))
+        cv_text = f"{_num(mean)} ± {_num(sd)} {_interval(cv.get('ci95_corrected'))}" if mean is not None else (
+            f"undefined ({cv.get('reason')})" if cv.get("reason") else "undefined"
+        )
+        delta = entry.get("delta_cv_minus_test") or {}
+        delta_label = delta.get("label") or delta_label
+        rows.append([
+            f"{variant} (deployed)" if entry.get("deployed") else variant,
+            cv_text,
+            _leaf((entry.get("test") or {}).get("roc_auc")),
+            _value_only(delta),
+        ])
+    return [
+        f"CV values: {MODEL_SELECTION_LABEL}.",
+        f"Test values: {ctx.label()}.",
+        "",
+        *_table(
+            ["Variant", "CV ROC-AUC mean ± SD [corrected 95 % CI]", "Held-out ROC-AUC [95 % CI]", "CV minus test"], rows
+        ),
+        f"CV minus test is {delta_label or 'descriptive'}.",
+        "",
+    ]
+
+
+def _section_comparisons(ctx: _Ctx) -> list[str]:
+    payload = ctx.out.latest["comparisons.json"]
+    pairs = [p for p in payload.get("pairs") or [] if isinstance(p, Mapping)]
+    lines = [
+        (
+            "Descriptive paired comparisons on the held-out test (paired patient-cluster bootstrap and the exact McNemar "
+            f"test on the discordant pairs; multiplicity: {payload.get('multiplicity')}). {HELD_OUT_COMPARISON_NOTE}"
+        ),
+        "",
+    ]
+    rows = []
+    for pair in pairs:
+        mcnemar = pair.get("mcnemar") or {}
+        p_exact = _finite(mcnemar.get("p_exact"))
+        test = f"p = {_num(p_exact)}" if p_exact is not None else f"p undefined ({mcnemar.get('reason')})"
+        rows.append([
+            str(pair.get("id")), f"{pair.get('a')} − {pair.get('b')}", _leaf(pair.get("delta_auc")),
+            _leaf(pair.get("delta_accuracy")), f"b = {mcnemar.get('b')}, c = {mcnemar.get('c')}; {test}",
+        ])
+    lines += _table(["ID", "Comparison (a − b)", "ΔAUC [95 % CI]", "ΔAccuracy [95 % CI]", "Exact McNemar"], rows)
+    for pair in pairs:
+        text = str((pair.get("wording") or {}).get("text") or "undefined")
+        involves_v0 = "V0" in (pair.get("a"), pair.get("b"))
+        if involves_v0 and wording.R24_CONFOUND_NOTE not in text:
+            text = f"{text} {wording.R24_CONFOUND_NOTE}"
+        lines += [f"- {pair.get('id')} ({pair.get('a')} − {pair.get('b')}): {text}"]
+        confirmatory = pair.get("cv_confirmatory_wording")
+        if confirmatory:
+            lines += [f"  - Phase 9 CV, confirmatory wording: {confirmatory}"]
+    floor = next((p.get("min_discordant_one_direction_for_p05") for p in pairs), None)
+    comparator = payload.get("h2_comparator") or {}
+    lines += [""]
+    if floor is not None:
+        lines += [f"The exact McNemar test needs at least {floor} discordant slides in one direction to reach p < 0.05.", ""]
+    if comparator.get("variant"):
+        lines += [f"H2 comparator: {comparator['variant']} ({comparator.get('rule')}); it is never re-chosen on the test.", ""]
+    return lines
+
+
+def _section_calibration(ctx: _Ctx) -> list[str]:
+    members = _by_variant(ctx, "calibration.json")
+    sample = next(iter(members.values()), {})
+    lines = [
+        f"{sample.get('headline_note')}. {sample.get('calibration_note')}.",
+        "",
+    ]
+    rows = []
+    for variant, member in members.items():
+        brier, nll = member.get("brier") or {}, member.get("nll") or {}
+        em5, ew10 = member.get("ece_em5") or {}, member.get("ece_ew10") or {}
+        rows.append([
+            variant, _num(member.get("temperature")), _leaf(brier.get("before_t")), _leaf(brier.get("after_t")),
+            f"{_value_only(nll.get('before_t'))} / {_value_only(nll.get('after_t'))}",
+            f"{_value_only(em5.get('before_t'))} / {_value_only(em5.get('after_t'))}",
+            f"{_value_only(ew10.get('before_t'))} / {_value_only(ew10.get('after_t'))}",
+        ])
+    lines += _table(
+        [
+            "Variant", "T", "Brier before T [95 % CI]", "Brier after T [95 % CI]", "NLL before / after",
+            "ECE (5 equal-mass bins) before / after", "ECE (10 equal-width bins) before / after",
+        ],
+        rows,
+    )
+    lines += ["The intervals of NLL and ECE are in the calibration file of the run.", ""]
+    return lines
+
+
+def _section_strata(ctx: _Ctx) -> list[str]:
+    members = _by_variant(ctx, "strata.json")
+    deployed_variant, _entry = ctx.deployed()
+    lines = []
+    for variant in dict.fromkeys([deployed_variant or "", "V0"]):
+        member = members.get(variant)
+        if not member:
+            continue
+        role = " (deployed)" if variant == deployed_variant else " (baseline)"
+        lines += [f"### {variant}{role}", "", f"{member.get('label')}.", ""]
+        rows = []
+        for field, block in (member.get("strata") or {}).items():
+            note = " (single level)" if block.get("single_level") else ""
+            for level, stats in (block.get("levels") or {}).items():
+                n = int(stats.get("n") or 0)
+                counts = ", ".join(f"{k} {v}" for k, v in (stats.get("class_counts") or {}).items())
+                if ctx.published and n < PUBLISHED_MIN_STRATUM_N:
+                    cells = [f"suppressed (n < {PUBLISHED_MIN_STRATUM_N})"] * 3
+                else:
+                    auc = _num(stats.get("roc_auc")) if _finite(stats.get("roc_auc")) is not None else (
+                        f"undefined ({stats.get('roc_auc_reason')})" if stats.get("roc_auc_reason") else "undefined"
+                    )
+                    cells = [
+                        f"{_num(stats.get('accuracy'))} {_interval(stats.get('accuracy_wilson95'))}",
+                        _num(stats.get("brier")), auc,
+                    ]
+                rows.append([f"{field}{note}", str(level), str(n), counts, *cells])
+        lines += _table(["Stratum", "Level", "n", "Class counts", "Accuracy [Wilson 95 %]", "Brier", "ROC-AUC"], rows)
+    if ctx.published:
+        lines += [f"Levels with fewer than {PUBLISHED_MIN_STRATUM_N} slides show their size only: a smaller level would be a per-slide row.", ""]
+    return lines
+
+
+def _stage_rows(stages: Sequence[Mapping[str, Any]], levels: Mapping[str, str]) -> list[list[str]]:
+    by_stage = {stage: level for level, stage in levels.items()}
+    rows = []
+    for entry in stages:
+        stage = str(entry.get("stage"))
+        name = f"{by_stage[stage]} ({stage})" if stage in by_stage else stage
+        mean = _finite(entry.get("mean"))
+        rows.append([
+            name, _num(entry.get("median")),
+            f"{_num(mean)} {_interval(entry.get('ci95'))}" if mean is not None else (
+                f"undefined ({entry.get('reason')})" if entry.get("reason") else "undefined"
+            ),
+            _num(entry.get("median_abs_rho")), _num(entry.get("mean_jaccard")), str(entry.get("n_slides")),
+        ])
+    return rows
+
+
+def _pair_cell(block: Any, key: str) -> str:
+    entry = (block or {}).get(key) or {}
+    mean = _finite(entry.get("mean"))
+    if mean is None:
+        return f"undefined ({entry.get('reason')})" if entry.get("reason") else "undefined"
+    return f"{_num(entry.get('median'))} / {_num(mean)} {_interval(entry.get('ci95'))}"
+
+
+def _section_attention(ctx: _Ctx) -> list[str]:
+    payload = ctx.out.latest.get(ATTENTION_FILE)
+    if payload is None:
+        return ["Attention checks were not run for this run (the attention stage has produced no file).", ""]
+    number = ctx.out.latest_n[ATTENTION_FILE]
+    source = (
+        "attention checks of access 1"
+        if number == 0
+        else f"attention checks recomputed (rerun {number}) under the same access; the access-1 file is kept"
+    )
+    lines = [
+        f"- Source: {source}.",
+        f"- Label: {ctx.label()}.",
+        f"- {payload.get('rng_scheme')}",
+        "",
+    ]
+    randomisation = payload.get("randomisation") or {}
+    by_variant = randomisation.get("by_variant") or {}
+    variants = [v for v in payload.get("variants") or sorted(by_variant, key=_variant_order) if v in by_variant]
+    lines += ["### Parameter randomisation", ""]
+    for variant in variants:
+        block = by_variant[variant]
+        lines += [f"{variant}: {block.get('n_recipes')} frozen recipes (cumulative stages, seeds {block.get('seeds')}).", ""]
+        lines += _table(
+            ["Stage", "Median rho", "Mean rho [95 % CI of the mean]", "Median abs. rho", "Mean top-10 % Jaccard", "Slides"],
+            _stage_rows(block.get("stages") or [], randomisation.get("levels") or {}),
+        )
+        flag = block.get("flag") or {}
+        verdict = flag.get("insensitive_to_parameters")
+        reason = f" ({flag.get('reason')})" if flag.get("reason") else ""
+        shown = verdict if verdict is not None else "undefined"
+        lines += [f"Flag (a flag, not a gate): {flag.get('rule')}; insensitive_to_parameters = {shown}{reason}.", ""]
+    deletion = payload.get("deletion") or {}
+    lines += [
+        "### Deletion",
+        "",
+        f"Reading: {deletion.get('wording')}. Score: {deletion.get('score')}; random draws: {deletion.get('n_random')}.",
+        "",
+    ]
+    for variant, block in (deletion.get("by_variant") or {}).items():
+        rows = [
+            [
+                f"{q.get('q')} %", _num(q.get("mean_drop_top")), _num(q.get("mean_drop_random")),
+                _leaf({"value": q.get("mean_diff"), "ci95": q.get("ci95"), "reason": q.get("reason")}),
+                _num(q.get("flip_rate_top")), _num(q.get("flip_rate_random")),
+            ]
+            for q in block.get("per_q") or []
+        ]
+        lines += [f"{variant}:", ""]
+        lines += _table(
+            ["Removed", "Mean drop (top-attended)", "Mean drop (random)", "Mean d [95 % CI]", "Flip rate (top)", "Flip rate (random)"], rows
+        )
+    stability = payload.get("stability") or {}
+    lines += ["### Stability", "", f"Top-k fraction for the Jaccard overlap: {_num(stability.get('topk_fraction'))}.", ""]
+    rows = []
+    for variant, block in (stability.get("fold") or {}).items():
+        for pairing in ("within_repeat", "frozen_vs_fold"):
+            part = block.get(pairing) or {}
+            rows.append([
+                f"{variant} fold, {pairing.replace('_', ' ')}", str(part.get("n_models")), str(part.get("pairs_per_slide")),
+                _pair_cell(part, "rho"), _pair_cell(part, "jaccard"),
+            ])
+    seed = stability.get("seed")
+    if isinstance(seed, Mapping):
+        rows.append([
+            f"{seed.get('variant')} seed", str(len(seed.get("models") or [])), str(seed.get("pairs_per_slide")),
+            _pair_cell(seed, "rho"), _pair_cell(seed, "jaccard"),
+        ])
+    lines += _table(["Pairing", "Models", "Pairs per slide", "rho: median / mean [95 % CI]", "Jaccard: median / mean [95 % CI]"], rows)
+    if not isinstance(seed, Mapping):
+        lines += [f"Seed stability: {stability.get('seed_reason') or 'not run'}.", ""]
+    gate = payload.get("channel_gate_summary") or {}
+    for variant, block in (gate.get("by_variant") or {}).items():
+        lines += [f"### Channel gate ({variant})", "", f"{gate.get('label')}.", ""]
+        names = list(block.get("branches") or [])
+        rows = [
+            [str(name), _num(mean), _num(weighted)]
+            for name, mean, weighted in zip(names, block.get("mean_gate") or [], block.get("attention_weighted_gate") or [], strict=False)
+        ]
+        lines += _table(["Branch", "Mean gate", "Attention-weighted mean gate"], rows)
+    lines += ["### Caveats", ""]
+    lines += [f"- {caveat}" for caveat in payload.get("caveats") or ATTENTION_CAVEATS]
+    return [*lines, ""]
+
+
+# --------------------------------------------------------------------------- section 8: the paper (D-31, D-32)
+def _source(*pages: Any) -> str:
+    return f"{' and '.join(f'p. {p}' for p in pages)}, not comparable"
+
+
+def _our_cv(ctx: _Ctx, variant: str) -> Mapping[str, Any] | None:
+    table5 = ctx.out.phase9_table5
+    rows = {str(r.get("variant")): r for r in (table5 or {}).get("rows") or [] if isinstance(r, Mapping)}
+    return rows.get(variant)
+
+
+def _cv_cell(ctx: _Ctx, variant: str) -> str:
+    row = _our_cv(ctx, variant)
+    if row is None:
+        return f"undefined ({ctx.out.phase9_reason or 'no CV row for ' + variant})"
+    auc, accuracy = row.get("roc_auc") or {}, row.get("accuracy") or {}
+    return f"ROC-AUC {_num(auc.get('mean'))} ± {_num(auc.get('sd'))}; accuracy {_num(accuracy.get('mean'))}"
+
+
+def _test_cell(ctx: _Ctx, variant: str) -> str:
+    entry = dict(ctx.frozen()).get(variant)
+    if entry is None:
+        return "undefined (no frozen member)"
+    return f"ROC-AUC {_leaf(entry.get('roc_auc'))}; accuracy {_leaf(entry.get('accuracy'))}"
+
+
+def _phase9_row(ctx: _Ctx, a: str, b: str) -> Mapping[str, Any] | None:
+    for item in (ctx.out.phase9_comparisons or {}).get("comparisons") or []:
+        if isinstance(item, Mapping) and (item.get("a"), item.get("b")) == (a, b):
+            return item
+    return None
+
+
+def _our_cv_statistic(ctx: _Ctx, a: str, b: str) -> str:
+    item = _phase9_row(ctx, a, b)
+    if item is None:
+        return f"not computed: {a} versus {b} is not in the pre-registered family H1 to H3"
+    delta = _finite(item.get("mean_delta"))
+    t_value = _finite(item.get("t"))
+    return (
+        f"{item.get('id')} {a} vs {b}: mean Δ {f'{delta:+.3f}' if delta is not None else 'undefined'} "
+        f"{_interval(item.get('ci95'))}, corrected t = {_num(t_value)} (df {item.get('df')}), "
+        f"Holm p = {_num(item.get('p_holm'))}, d_z = {_num(item.get('d_z'))}"
+    )
+
+
+def _our_test_statistic(ctx: _Ctx, a: str, b: str) -> str:
+    for pair in ctx.out.latest["comparisons.json"].get("pairs") or []:
+        if isinstance(pair, Mapping) and (pair.get("a"), pair.get("b")) == (a, b):
+            return f"{pair.get('id')} {a} − {b}: ΔAUC {_leaf(pair.get('delta_auc'))} (descriptive)"
+    return f"not computed: {a} − {b} is not a pair of the plan"
+
+
+def _pilot_g_lines(ctx: _Ctx) -> list[str]:
+    protocol = ctx.out.protocol or {}
+    selection = protocol.get("lr_selection") or {}
+    shared = protocol.get("shared_hparams") or {}
+    if not selection or not shared:
+        return ["Our counterpart: undefined (the run holds no copy of the evaluation protocol).", ""]
+    grid = ", ".join(f"{float(v):g}" for v in selection.get("grid") or [])
+    rate = shared.get("learning_rate")
+    return [
+        (
+            f"Our counterpart is the Phase 7 pilot G (model-selection, not test): learning-rate grid {{{grid}}} on "
+            f"{selection.get('variant')}, repeat {selection.get('repeat')}, metric {selection.get('metric')}; chosen learning "
+            f"rate {float(rate):g} ({shared.get('selected_by')}), shared by every variant; one bag per optimiser step "
+            "replaces a batch size."
+            if isinstance(rate, (int, float))
+            else "Our counterpart: undefined (the protocol copy records no learning rate)."
+        ),
+        "",
+    ]
+
+
+def _section_paper(ctx: _Ctx) -> list[str]:
+    paper = ctx.paper
+    table3, table4, table5 = paper["table3"], paper["table4"], paper["table5"]
+    sample = table3[0]
+    lines = [
+        (
+            f"Every paper value below is a result for the modality \"{sample['modality']}\" under this protocol: "
+            f"{sample['protocol_note']}. "
+            "None is comparable with these whole-slide, 2-class results; each row names its page and is marked not comparable."
+        ),
+        "",
+        f"Config note (Tables 3 and 4): {sample['config_note']}.",
+        "",
+        f"Our CV values carry the label: {MODEL_SELECTION_LABEL}. Our test values carry the label: {ctx.label()}.",
+        "Our accuracies and AUCs are fractions between 0 and 1; the paper's are percentages (Tables 3 to 5) or fractions (AUC, AUPRC).",
+        "",
+        "### Table 3: paper train and \"test\" accuracy per optimiser, learning rate and batch size",
+        "",
+        "The paper's \"test\" column is its CV validation figure: model-selection, not test (PAPER.md P3).",
+        "",
+    ]
+    lines += _table(
+        ["Model", "Optimiser", "Learning rate", "Batch size", "Train acc. (%)", "\"Test\" acc. (%)", "Source"],
+        [
+            [
+                str(e["model"]), str(e["optimizer"]), f"{e['learning_rate']:g}", str(e["batch_size"]),
+                f"{e['train_accuracy']:.2f}", f"{e['test_accuracy']:.2f}", _source(e["page"]),
+            ]
+            for e in table3
+        ],
+    )
+    lines += _pilot_g_lines(ctx)
+
+    ours = {"ResNet50": "V0", "ConvNeXt-Tiny": "V1", "Swin Transformer": "V2"}
+    labels = {"ConvNeXt-Tiny": "V1 (ours ConvNeXtV2-T)"}
+    proposed = table4[0]
+    lines += ["### Table 4: paper CV accuracy against our CV and held-out test values", ""]
+    rows = []
+    for entry in table4:
+        variant = ours.get(entry["model"])
+        paper_cell = f"{entry['cv_accuracy_mean']:.2f} ± {entry['cv_accuracy_sd']:.2f}"
+        if variant is None:
+            rows.append([entry["model"], "not reproduced", paper_cell, "not reproduced", "not reproduced", _source(entry["page"])])
+        else:
+            rows.append([
+                entry["model"], labels.get(entry["model"], variant), paper_cell, _cv_cell(ctx, variant), _test_cell(ctx, variant),
+                _source(entry["page"]),
+            ])
+    rows.append([
+        "AGDPF-Net (proposed)", "V4", f"{proposed['proposed_cv_accuracy_mean']:.2f} ± {proposed['proposed_cv_accuracy_sd']:.2f}",
+        _cv_cell(ctx, "V4"), _test_cell(ctx, "V4"), _source(proposed["page"]),
+    ])
+    lines += _table(
+        ["Paper row", "Our variant", "Paper CV acc. (%) ± SD", "Our CV (Phase 9; model-selection)", "Our test [95 % CI]", "Source"], rows
+    )
+    lines += ["Paper statistics next to ours (the paper compares AGDPF-Net with each row):", ""]
+    rows = []
+    for entry in table4:
+        variant = ours.get(entry["model"])
+        if variant is None:
+            ours_cv, ours_test = "not reproduced", "not reproduced"
+        else:
+            ours_cv, ours_test = _our_cv_statistic(ctx, "V4", variant), _our_test_statistic(ctx, "V4", variant)
+        rows.append([
+            f"AGDPF-Net vs {entry['model']}",
+            f"{entry['delta']:.2f} [{entry['ci95'][0]:.2f}, {entry['ci95'][1]:.2f}]",
+            f"{entry['welch_p']:g}", f"{entry['holm_p']:g}", f"{entry['cohens_d']:.2f}",
+            ours_cv, ours_test, _source(entry["page"]),
+        ])
+    lines += _table(
+        [
+            "Paper comparison", "Paper Δ (pp) [95 % CI]", "Paper Welch p", "Paper Holm p", "Paper d",
+            "Our CV statistic (Phase 9, corrected t and Holm)", "Our test ΔAUC (descriptive)", "Source",
+        ],
+        rows,
+    )
+
+    lines += ["### Table 5: paper ablation next to ours", ""]
+    mapping = ("V1", "V2", "V3", "V4")
+    rows = []
+    for entry, variant in zip(table5, mapping, strict=True):
+        cv = _our_cv(ctx, variant)
+        cv_cell = (
+            f"{_num((cv.get('accuracy') or {}).get('mean'))} / {_num((cv.get('macro_f1') or {}).get('mean'))} / "
+            f"{_num((cv.get('roc_auc') or {}).get('mean'))}"
+            if cv is not None
+            else f"undefined ({ctx.out.phase9_reason})"
+        )
+        metrics = dict(ctx.frozen()).get(variant) or {}
+        test_cell = f"{_leaf(metrics.get('accuracy'))} / {_leaf(metrics.get('macro_f1'))} / {_leaf(metrics.get('roc_auc'))}"
+        rows.append([
+            f"{entry['model']} ({entry['components']})", variant, f"{entry['accuracy']:.2f} / {entry['f1']:.2f}", cv_cell, test_cell,
+            _source(entry["page"]),
+        ])
+    cv5 = _our_cv(ctx, "V5")
+    metrics5 = dict(ctx.frozen()).get("V5") or {}
+    rows.append([
+        "V5 control (parameter-matched residual MLP; no paper row)", "V5", "no paper row",
+        (
+            f"{_num((cv5.get('accuracy') or {}).get('mean'))} / {_num((cv5.get('macro_f1') or {}).get('mean'))} / "
+            f"{_num((cv5.get('roc_auc') or {}).get('mean'))}"
+            if cv5 is not None
+            else f"undefined ({ctx.out.phase9_reason})"
+        ),
+        f"{_leaf(metrics5.get('accuracy'))} / {_leaf(metrics5.get('macro_f1'))} / {_leaf(metrics5.get('roc_auc'))}",
+        "ours only; no paper row",
+    ])
+    lines += _table(
+        [
+            "Paper row", "Our variant", "Paper acc. / F1 (%)", "Our CV acc. / macro-F1 / ROC-AUC (Phase 9; model-selection)",
+            "Our test acc. / macro-F1 / ROC-AUC [95 % CI]", "Source",
+        ],
+        rows,
+    )
+
+    lines += [
+        "### Per-class AUC and AUPRC",
+        "",
+        (
+            "The paper's classes are one-versus-rest on 4 CT classes; ours is the deployed variant V4 on LUAD versus LUSC "
+            "(binary ROC-AUC with LUSC positive, PR-AUC per class)."
+        ),
+        "",
+    ]
+    counterpart = {"Adenocarcinoma": "LUAD", "Squamous cell carcinoma": "LUSC"}
+    deployed_variant, deployed = ctx.deployed()
+    deployed = deployed or {}
+    rows = []
+    for auc_entry, auprc_entry in zip(paper["per_class_auc"], paper["per_class_auprc"], strict=True):
+        name = auc_entry["class"]
+        ours_class = counterpart.get(name)
+        rows.append([
+            name, f"{auc_entry['auc']:.4f}", f"{auprc_entry['auprc']:.4f}",
+            ours_class or "no counterpart (2-class task)",
+            _leaf(deployed.get("roc_auc")) if ours_class else "no counterpart",
+            _leaf((deployed.get("pr_auc") or {}).get(ours_class)) if ours_class else "no counterpart",
+            _source(auc_entry["page"], auprc_entry["page"]),
+        ])
+    lines += _table(
+        ["Paper class", "Paper AUC", "Paper AUPRC", "Our class", f"Our binary ROC-AUC ({deployed_variant or 'deployed'}) [95 % CI]", "Our PR-AUC [95 % CI]", "Source"],
         rows,
     )
     return lines
 
 
-def _section_pending(ctx: _Ctx) -> list[str]:
-    return ["This section is rendered by a later step of plan 16-22.", ""]
+# --------------------------------------------------------------------------- sections 9 to 14
+def _section_small_n(ctx: _Ctx) -> list[str]:
+    _variant, deployed = ctx.deployed()
+    deployed = deployed or {}
+    accuracy = deployed.get("accuracy") or {}
+    classes = ", ".join(
+        f"{name} {int((block or {}).get('support', 0))}" for name, block in (deployed.get("per_class") or {}).items()
+    )
+    floor = next(
+        (p.get("min_discordant_one_direction_for_p05") for p in ctx.out.latest["comparisons.json"].get("pairs") or []), None
+    )
+    return [
+        "The test cannot rank variants.",
+        "",
+        (
+            f"- This run has {ctx.n_patients} test patients ({classes or 'class counts undefined'}). The deployed variant's accuracy has "
+            f"a Wilson 95 % interval of {_interval(accuracy.get('wilson95'))} and its ROC-AUC a bootstrap 95 % interval of "
+            f"{_interval((deployed.get('roc_auc') or {}).get('ci95'))}: these widths are what the data allow."
+        ),
+        (
+            "- Planning values for 30 test patients, 15 per class (EVALUATION §3.8, DATASET §7.2; a-priori, not measured from "
+            "these data): the Wilson accuracy interval is about ±11 to ±13 percentage points (27 of 30 correct gives "
+            "[0.744, 0.965]); the ROC-AUC half-width is about ±0.117 at an AUC of 0.90 (Hanley-McNeil); the smallest "
+            "detectable paired ΔAUC is about 0.149."
+        ),
+        (
+            f"- The exact McNemar test needs at least {floor if floor is not None else 'undefined'} discordant slides in one "
+            "direction to reach p < 0.05."
+        ),
+        (
+            "- Every comparison here is descriptive: differences between variants are not ranked, and claims about variants "
+            "stay with the Phase 9 corrected CV tests (section 4)."
+        ),
+        "",
+    ]
+
+
+def _section_deviations(ctx: _Ctx) -> list[str]:
+    out = ctx.out
+    lines = ["Deviations from the paper (PAPER.md §8) and the design choices of R-24:", ""]
+    lines += [f"- {ident}: {text}" for ident, text in PAPER_DEVIATIONS]
+    lines += ["", "Amendment of D-23 and D-24:", "", f"- {RNG_DEVIATION}.", ""]
+    deviations = [d for d in out.manifest.get("deviations") or [] if isinstance(d, Mapping)]
+    if deviations:
+        lines += ["Run-level deviations recorded in the run manifest:", ""]
+        lines += [f"- {d.get('kind')} ({d.get('decision')}): {d.get('message')}" for d in deviations]
+        lines += [""]
+    if out.access_count > 1:
+        record = out.access_record or {}
+        lines += [
+            f"This run is test access {out.access_count}; the reason recorded for it: {record.get('reason') or 'undefined'}.",
+            "",
+        ]
+    reruns = [r for r in out.manifest.get("reruns") or [] if isinstance(r, Mapping)]
+    lines += ["Reruns (each recomputed under the same access):", ""]
+    if not reruns:
+        return [*lines, "None: the held-out files are those of access 1.", ""]
+    rows = []
+    for entry in reruns:
+        files = entry.get("files_changed") or []
+        shown = f"{len(files)} file(s)" if ctx.published else (", ".join(str(f) for f in files) or "none")
+        rows.append([
+            str(entry.get("n")), str(entry.get("stage")), _cell(entry.get("reason")), _short(entry.get("code_commit")),
+            _cell(shown), str(entry.get("created_at")),
+        ])
+    lines += _table(["n", "Stage", "Reason", "Code commit", "Files changed", "Created"], rows)
+    return lines
+
+
+def _section_limitations(ctx: _Ctx) -> list[str]:
+    items = [
+        "TCGA-NSCLC is a research cohort, not a clinical screening population; the model is not clinically validated.",
+        "Only FFPE diagnostic slides are used.",
+        "The encoders are ImageNet-trained backbones, not pathology foundation models.",
+        "There is no external test set: the held-out test is site-disjoint inside TCGA-NSCLC.",
+        "Site and scanner effects may remain in the features; the strata tables are descriptive only.",
+        f"The held-out test has {ctx.n_patients} patients: every interval is wide and the test cannot rank variants.",
+        (
+            "Attention weights are an association with the prediction, not an explanation of it; there is no gallery review "
+            "(the top-k patch gallery is not reviewed by a pathologist) and no localisation accuracy (TCGA DX slides carry no "
+            "region annotations)."
+        ),
+        (
+            "The temperature comes from pooled out-of-fold logits of the CV fold models and is applied to the refit model as an "
+            "approximation; it was never fitted on the test."
+        ),
+        (
+            "V1, V3, V4 and V5 use ConvNeXtV2 features (CC-BY-NC-4.0): the non-commercial restriction propagates to every "
+            "checkpoint trained on them."
+        ),
+        "The paper values are 2-D CT, 4-class numbers; none is comparable with these whole-slide, 2-class results.",
+    ]
+    if ctx.synthetic:
+        items.append("This run is a synthetic fixture: nothing in it is a performance claim.")
+    return [*[f"- {item}" for item in items], ""]
+
+
+def _section_shortcut(ctx: _Ctx) -> list[str]:
+    payload = ctx.out.latest["cv_vs_test.json"]
+    variants = payload.get("variants") or {}
+    triggered = [v for v in sorted(variants, key=_variant_order) if (variants[v] or {}).get("shortcut_review_required")]
+    threshold = next((e.get("shortcut_roc_auc_threshold") for e in variants.values() if isinstance(e, Mapping)), None)
+    limit = f"{threshold:g}" if _finite(threshold) is not None else "the threshold"
+    if not payload.get("shortcut_review_required") and not triggered:
+        return [
+            f"Not triggered: the deployed variant's held-out ROC-AUC is not above {limit}.",
+            "",
+        ]
+    names = ", ".join(triggered) or "the deployed variant"
+    return [
+        (
+            f"Shortcut review required: the held-out ROC-AUC of {names} is above {limit}. Before this result is relied on, "
+            "check that the model does not read the scanner, the magnification or the site instead of the tissue; the strata "
+            "tables of section 6 are the starting point."
+        ),
+        "",
+    ]
+
+
+def _section_disclosure(ctx: _Ctx) -> list[str]:
+    out = ctx.out
+    manifest = out.manifest
+    peeks = [p for p in manifest.get("prior_test_inferences") or [] if isinstance(p, Mapping)]
+    lines = [
+        f"- {wording.held_out_access_line(out.access_count, out.rerun_count)}.",
+        (
+            "- The deployed variant was fixed by the pre-registered protocol before the test; no threshold, temperature or "
+            "hyper-parameter was chosen or fitted on the test slides."
+        ),
+    ]
+    seed = manifest.get("seed_refits") or {}
+    if seed.get("skipped") or manifest.get("evv02_partial"):
+        lines += ["- Seed stability was not run (seed refits skipped); fold stability only."]
+    if not peeks:
+        lines += ["- Prior peeks (D-04): none; no result of a trained model on a test slide existed before this run."]
+        return [*lines, ""]
+    per_model: dict[str, int] = {}
+    for peek in peeks:
+        per_model[str(peek.get("model_id"))] = per_model.get(str(peek.get("model_id")), 0) + 1
+    lines += [
+        (
+            f"- Prior peeks (D-04): {len(peeks)} result(s) of trained models on test slides existed before this run; the run "
+            "was not blocked, but they cannot be undone."
+        ),
+        "",
+    ]
+    lines += _table(["Model", "Results on test slides"], [[m, str(n)] for m, n in sorted(per_model.items())])
+    if not ctx.published:
+        lines += _table(
+            ["Inference", "Model", "Created"],
+            [[str(p.get("inference_id")), str(p.get("model_id")), str(p.get("created_at"))] for p in peeks],
+        )
+    return lines
+
+
+def _section_provenance(ctx: _Ctx) -> list[str]:
+    out = ctx.out
+    manifest = out.manifest
+    git = manifest.get("git") if isinstance(manifest.get("git"), Mapping) else {}
+    freeze = manifest.get("freeze") if isinstance(manifest.get("freeze"), Mapping) else {}
+    software = manifest.get("software") if isinstance(manifest.get("software"), Mapping) else {}
+    boot = ctx.metrics.get("bootstrap") or {}
+    lines = [
+        (
+            "This report is rendered from the JSON files of the run, the paper values file and the Phase 9 stats; the JSON keeps "
+            "the unrounded values and every number here is rounded to 3 decimals at render time only."
+        ),
+        "",
+        f"- Code commit: {_short(git.get('commit'))}{' (dirty working tree)' if git.get('dirty') else ''}",
+        f"- Plan sha256: {_short(manifest.get('plan_sha256'))}",
+        f"- Evaluation protocol sha256: {_short(manifest.get('eval_protocol_sha256'))}",
+        f"- CV split sha256: {_short(manifest.get('cv_split_sha256'))}",
+        f"- Test set sha256: {_short(freeze.get('test_set_sha256') or (manifest.get('split') or {}).get('test_set_sha256'))}",
+        f"- Frozen set sha256: {_short(manifest.get('frozen_set_sha256'))}",
+        f"- Access subject sha256: {_short(manifest.get('subject_sha256'))}",
+        (
+            f"- Members: {freeze.get('n_frozen')} frozen, {freeze.get('n_fold')} fold, {freeze.get('n_seed')} seed; "
+            f"bootstrap B = {boot.get('B')}, seed {boot.get('seed')}"
+        ),
+        f"- Device: {manifest.get('device')}; torch threads: {manifest.get('torch_threads')}",
+        f"- Software: {', '.join(f'{k} {v}' for k, v in sorted(software.items()) if k in SOFTWARE_SHOWN) or 'undefined'}",
+    ]
+    if not ctx.published:
+        lines += [f"- Lock file sha256 after the last access: {manifest.get('lock_file_sha256_after') or 'undefined'}"]
+        outputs = (manifest.get("run") or {}).get("outputs") or {}
+        if outputs:
+            lines += ["", "Run files (sha256 prefixes of the access-1 outputs):", ""]
+            lines += _table(["File", "sha256"], [[f"test/{name}", _short(sha)] for name, sha in sorted(outputs.items())])
+    return [*lines, ""]
 
 
 SECTION_BUILDERS = (
-    "_section_header", "_section_results", "_section_pending", "_section_pending", "_section_pending",
-    "_section_pending", "_section_pending", "_section_pending", "_section_pending", "_section_pending",
-    "_section_pending", "_section_pending", "_section_pending", "_section_pending",
+    "_section_header", "_section_results", "_section_cv_vs_test", "_section_comparisons", "_section_calibration",
+    "_section_strata", "_section_attention", "_section_paper", "_section_small_n", "_section_deviations",
+    "_section_limitations", "_section_shortcut", "_section_disclosure", "_section_provenance",
 )
 
 
