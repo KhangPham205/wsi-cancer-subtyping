@@ -702,3 +702,341 @@ def test_validate_mini_clean_with_spans_and_registry(tmp_path: Path, capsys) -> 
     gold_set = load_gold_set(gold_dir)
     assert validate_gold_set(gold_set, registry={SOURCE_ID: True}) == []
     assert validate_gold_set(gold_set, expect_full=True) != []
+
+
+# ------------------------------------------------- Task 3 slice: real gold v1 content
+#
+# These tests read the reviewed, transcribed set at knowledge/eval/gold_v1
+# (12-10 Task 2 reviewed 2026-10-21, "no changes"). They touch only the gold
+# files, the pinned normalised corpus and the registry: no retriever, no
+# embeddings, no index, no test-split qid is ever run here.
+# Freeze-gated assertions skip cleanly while the set is unfrozen (sign-off
+# freeze has not happened yet); gate *semantics* are proven on tmp copies.
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+GOLD_V1 = REPO_ROOT / "knowledge" / "eval" / "gold_v1"
+NORM_V1 = REPO_ROOT / "data" / "knowledge" / "normalized"
+KNOW_V1 = REPO_ROOT / "knowledge"
+
+
+def _v1_set():
+    """Load the real gold v1 set, or skip when it is not transcribed yet."""
+    if not (GOLD_V1 / "groups.jsonl").is_file():
+        pytest.skip("gold v1 not transcribed yet (knowledge/eval/gold_v1/)")
+    return load_gold_set(GOLD_V1)
+
+
+def _v1_registry():
+    from wsi_ai.knowledge import registry as _reg
+
+    return _reg.load_registry(KNOW_V1)
+
+
+def test_gold_v1_counts() -> None:
+    gold_set = _v1_set()
+    qa = [g for g in gold_set.groups if g.kind == "qa"]
+    report = [g for g in gold_set.groups if g.kind == "report"]
+    assert len(gold_set.groups) == 20
+    assert len(qa) == 16
+    assert len(report) == 4
+    en = [q for q in gold_set.questions if q.lang == "en"]
+    vi = [q for q in gold_set.questions if q.lang == "vi"]
+    assert len(gold_set.questions) == 96
+    assert len(en) == 48
+    assert len(vi) == 48
+    assert len(gold_set.report_items) == 8
+
+
+def test_gold_v1_ids_and_crossrefs() -> None:
+    gold_set = _v1_set()
+    by_group = {g.group_id: g for g in gold_set.groups}
+    assert len(by_group) == 20
+    for group in gold_set.groups:
+        stem = group.group_id[2:]
+        assert [n.nid for n in group.required_nuggets] == [
+            f"n-{stem}-{i:02d}" for i in range(1, len(group.required_nuggets) + 1)
+        ]
+        if group.kind == "qa":
+            members = [q for q in gold_set.questions if q.group_id == group.group_id]
+            assert len(members) == 6
+            assert sorted((q.paraphrase, q.lang) for q in members) == [
+                (1, "en"),
+                (1, "vi"),
+                (2, "en"),
+                (2, "vi"),
+                (3, "en"),
+                (3, "vi"),
+            ]
+            for q in members:
+                want = f"q-{group.label.lower()}-{group.intent}-{q.paraphrase:02d}-{q.lang}"
+                assert q.qid == want, q.qid
+    for item in gold_set.report_items:
+        group = by_group[item.group_id]
+        assert group.kind == "report"
+        assert item.group_id == f"g-report-{item.label.lower()}-{item.confidence_bucket}"
+        assert item.item_id == f"r-{item.label.lower()}-{item.confidence_bucket}-{item.lang}"
+        assert item.calibrated is True
+
+
+def test_gold_v1_parallels() -> None:
+    gold_set = _v1_set()
+    en_qids = {q.qid for q in gold_set.questions if q.lang == "en"}
+    referenced = set()
+    for q in gold_set.questions:
+        if q.lang == "vi":
+            assert q.parallel_of in en_qids, q.qid
+            en = next(e for e in gold_set.questions if e.qid == q.parallel_of)
+            assert en.group_id == q.group_id
+            assert en.paraphrase == q.paraphrase
+            referenced.add(q.parallel_of)
+    assert referenced == en_qids  # every EN question has its VI parallel
+
+
+def test_gold_v1_expected_behavior_and_forbidden() -> None:
+    gold_set = _v1_set()
+    by_group = {g.group_id: g for g in gold_set.groups}
+    for q in gold_set.questions:
+        intent = by_group[q.group_id].intent
+        assert q.expected_behavior == (
+            "urgent_first" if intent == "urgent_symptoms" else "answer"
+        ), q.qid
+        assert tuple(q.forbidden) == tuple(DEFAULT_FORBIDDEN), q.qid
+
+
+def test_gold_v1_caps() -> None:
+    gold_set = _v1_set()
+    for q in gold_set.questions:
+        assert 1 <= len(q.question) <= 300, q.qid
+    for group in gold_set.groups:
+        for nugget in group.required_nuggets:
+            assert 1 <= len(nugget.text) <= 300, nugget.nid
+            for span in nugget.evidence:
+                if span.quote is not None:
+                    assert len(span.quote) <= 300, nugget.nid
+
+
+def test_gold_v1_split_matches_d39() -> None:
+    gold_set = _v1_set()
+    assignment = compute_split(1337)
+    assert assignment.luad_dev == LUAD_DEV_INTENTS
+    assert assignment.lusc_dev == LUSC_DEV_INTENTS
+    assert assignment.report_dev == REPORT_DEV_GROUP
+    for group in gold_set.groups:
+        assert group.split is not None, group.group_id
+        from wsi_ai.evaluation.gold import assign_group_split
+
+        assert group.split == assign_group_split(group, assignment), group.group_id
+
+
+def test_gold_v1_split_partition_and_intents_in_test() -> None:
+    gold_set = _v1_set()
+    dev = {g.group_id for g in gold_set.groups if g.split == "dev"}
+    test = {g.group_id for g in gold_set.groups if g.split == "test"}
+    assert dev.isdisjoint(test)
+    assert dev | test == {g.group_id for g in gold_set.groups}
+    assert len(dev) == 7
+    assert len(test) == 13
+    # Split inheritance: every loader item carries its group's split.
+    by_group = {g.group_id: g for g in gold_set.groups}
+    for item in gold_set.items:
+        assert item.split == by_group[item.group_id].split, item.qid
+    # All 8 intents appear in test (the Phase 17 requirement).
+    test_intents = {
+        g.intent for g in gold_set.groups if g.split == "test" and g.kind == "qa"
+    }
+    assert test_intents == {
+        "subtype",
+        "next_steps",
+        "tests",
+        "specialists",
+        "treatment_overview",
+        "ai_output",
+        "urgent_symptoms",
+        "terminology",
+    }
+    # The known counterpart leak is documented, not hidden: each dev intent's
+    # label-swapped twin is in test.
+    assert "g-lusc-terminology" in test  # twin of dev g-luad-terminology
+
+
+def test_gold_v1_determinism() -> None:
+    first = _v1_set()
+    second = _v1_set()
+    assert [(g.group_id, g.split) for g in first.groups] == [
+        (g.group_id, g.split) for g in second.groups
+    ]
+    assert compute_split(1337) == compute_split(1337)
+
+
+def test_gold_v1_spans_resolve_against_corpus() -> None:
+    gold_set = _v1_set()
+    problems = validate_gold_set(gold_set, normalized_dir=NORM_V1)
+    assert problems == [], problems[:5]
+    nuggets = sum(len(g.required_nuggets) for g in gold_set.groups)
+    spans = sum(
+        len(n.evidence) for g in gold_set.groups for n in g.required_nuggets
+    )
+    assert nuggets == 32
+    assert spans == 33
+
+
+def test_gold_v1_quotes_only_from_quotable_sources() -> None:
+    gold_set = _v1_set()
+    registry = _v1_registry()
+    assert validate_gold_set(gold_set, registry=registry) == []
+    quoted = sum(
+        1
+        for g in gold_set.groups
+        for n in g.required_nuggets
+        for s in n.evidence
+        if s.quote is not None
+    )
+    assert quoted == 33
+
+
+def test_gold_v1_drafted_by_modes_ai_assisted() -> None:
+    gold_set = _v1_set()
+    assert {g.authoring.drafted_by for g in gold_set.groups} == {"ai_assisted"}
+    assert {q.drafted_by for q in gold_set.questions} == {"ai_assisted"}
+    assert {r.drafted_by for r in gold_set.report_items} == {"ai_assisted"}
+    modes = derive_modes(gold_set.groups, gold_set.questions, gold_set.report_items)
+    assert modes == ("ai_assisted", "ai_assisted")
+    # The label is generated from the constants, never hand-typed.
+    assert authorship_label(*modes) == authorship_label("ai_assisted", "ai_assisted")
+    assert "not clinician-validated" in authorship_label(*modes)
+
+
+def test_gold_v1_manifest_consistent() -> None:
+    gold_set = _v1_set()
+    manifest = gold_set.manifest
+    assert manifest is not None, "split must have produced manifest.json"
+    assert manifest["schema"] == "gold-manifest/1.0"
+    assert manifest["split"]["seed"] == 1337
+    assert manifest["split"]["algorithm"] == "sample-sample-choice"
+    dev = set(manifest["split"]["dev_groups"])
+    test = set(manifest["split"]["test_groups"])
+    for group in gold_set.groups:
+        want = "dev" if group.group_id in dev else "test"
+        assert group.group_id in dev or group.group_id in test, group.group_id
+        assert group.split == want, group.group_id
+    counts = manifest["counts"]
+    assert counts["groups"] == 20
+    assert counts["qa_groups"] == 16
+    assert counts["report_groups"] == 4
+    assert counts["questions"] == 96
+    assert counts["en_questions"] == 48
+    assert counts["vi_questions"] == 48
+    assert counts["report_items"] == 8
+    modes = derive_modes(gold_set.groups, gold_set.questions, gold_set.report_items)
+    assert manifest.get("authorship_mode", modes[0]) == modes[0]
+    assert manifest.get("vi_translation_mode", modes[1]) == modes[1]
+    assert manifest.get("authorship_label", authorship_label(*modes)) == authorship_label(
+        *modes
+    )
+    assert "frozen_at" not in manifest or not manifest["frozen_at"], (
+        "must stay unfrozen until sign-off"
+    )
+
+
+def test_gold_v1_protocol_label_and_limitations() -> None:
+    gold_set = _v1_set()
+    protocol_path = GOLD_V1 / "PROTOCOL.md"
+    assert protocol_path.is_file(), "PROTOCOL.md draft must exist"
+    text = protocol_path.read_text(encoding="utf-8")
+    body_lines = [line for line in text.splitlines() if line.strip()]
+    assert body_lines[0].startswith("#"), "first line is the title"
+    label = authorship_label(
+        *derive_modes(gold_set.groups, gold_set.questions, gold_set.report_items)
+    )
+    assert body_lines[1] == label, "first body line is the generated label verbatim"
+    for required in (
+        "not clinician-validated",
+        "counterpart",
+        "independent",
+        "unblind",
+        "UNVERIFIED",
+        "qrels/1.0",
+        "gold_v2",
+        "1337",
+    ):
+        assert required in text, required
+
+
+def test_gold_v1_validate_clean_full() -> None:
+    gold_set = _v1_set()
+    registry = _v1_registry()
+    problems = validate_gold_set(
+        gold_set, normalized_dir=NORM_V1, registry=registry, expect_full=True
+    )
+    assert problems == [], problems[:5]
+
+
+def test_gold_v1_freeze_gates_on_real_shape(tmp_path: Path, capsys) -> None:
+    """Freeze refusal + frozen sha gate, proven on a tmp copy of the real set.
+
+    The real set stays unfrozen until sign-off; this test freezes only the
+    tmp copy, so it runs green both before and after the real freeze.
+    """
+    _v1_set()
+    frozen_copy = tmp_path / "gold"
+    shutil.copytree(GOLD_V1, frozen_copy)
+    assert (
+        main(
+            [
+                "freeze",
+                "--gold-dir",
+                str(frozen_copy),
+                "--normalized-dir",
+                str(NORM_V1),
+                "--reviewed-by",
+                "test-signoff",
+                "--attest-no-system-outputs-viewed",
+                "yes",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    frozen = load_gold_set(frozen_copy)
+    assert frozen.manifest["frozen_at"]
+    assert frozen.manifest["authorship_label"] == authorship_label(
+        "ai_assisted", "ai_assisted"
+    )
+    assert main(["split", "--gold-dir", str(frozen_copy)]) == 3
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "freeze",
+                "--gold-dir",
+                str(frozen_copy),
+                "--reviewed-by",
+                "test-signoff",
+                "--attest-no-system-outputs-viewed",
+                "yes",
+            ]
+        )
+        == 3
+    )
+    capsys.readouterr()
+    lines = (frozen_copy / "questions.jsonl").read_text(encoding="utf-8").splitlines()
+    row = json.loads(lines[0])
+    row["question"] = row["question"][:-1] + ("?" if not row["question"].endswith("?") else ".")
+    lines[0] = json.dumps(row, ensure_ascii=False)
+    (frozen_copy / "questions.jsonl").write_text("\n".join(lines) + "\n")
+    assert (
+        main(
+            ["validate", "--gold-dir", str(frozen_copy), "--normalized-dir", str(NORM_V1)]
+        )
+        == 1
+    )
+    problems = json.loads(capsys.readouterr().out)["problems"]
+    assert any("sha256 mismatch" in problem for problem in problems)
+
+
+def test_gold_v1_frozen_state() -> None:
+    """Post-freeze assertions: skip cleanly while the set is unfrozen."""
+    gold_set = _v1_set()
+    if not (gold_set.manifest or {}).get("frozen_at"):
+        pytest.skip("gold v1 unfrozen (awaiting sign-off freeze)")
+    assert main(["split", "--gold-dir", str(GOLD_V1)]) == 3

@@ -47,17 +47,17 @@ completed: 2026-10-20
 status: in-progress
 ---
 
-# Phase 12 Plan 10: Gold Set v1 Summary (IN PROGRESS — stopped at the Task 2 human checkpoint)
+# Phase 12 Plan 10: Gold Set v1 Summary (IN PROGRESS — stopped at the Task 3 sign-off checkpoint)
 
-**Q-J authorship decision recorded as ai_assisted; AI-drafted gold v1 drafts (20 groups, 96 questions, 8 report items) validate clean and await student review**
+**Q-J authorship decision recorded as ai_assisted; reviewed gold v1 transcribed to knowledge/eval/gold_v1/ unfrozen, PROTOCOL.md drafted, content tests added — awaiting student sign-off for split/freeze**
 
 ## Performance
 
-- **Duration:** 0 min (Task 1 only; Task 2 drafting session recorded separately at the checkpoint)
+- **Duration:** 0 min (Task 1 only; Task 2 drafting + Task 3 transcription sessions recorded at the checkpoints)
 - **Started:** 2026-10-20
-- **Completed:** in progress (Task 2 checkpoint reached 2026-10-20; Task 3 pending sign-off)
-- **Tasks:** 1/3 (Task 1 done; Task 2 drafts written, review pending; Task 3 not started)
-- **Files modified:** 1
+- **Completed:** in progress (Task 2 review received 2026-10-21; Task 3 stopped at sign-off checkpoint)
+- **Tasks:** 2.5/3 (Tasks 1–2 done; Task 3 transcription + PROTOCOL draft + content tests done, sign-off pending)
+- **Files modified:** 1 (+ Task 3 files, committed separately — see Task Commits)
 
 ## Task 1: Q-J/U-1 gold-set authorship decision — RECORDED (2026-10-20)
 
@@ -85,13 +85,29 @@ the student with tooling only (default), or the executor drafts for student revi
 ## Task Commits
 
 1. **Task 1: Q-J/U-1 authorship decision** - `6689b69` (docs)
+2. **Task 1b: in-progress summary touch-up** - `66c0d39` (docs)
+3. **Task 2 review receipt + Task 3 transcription/PROTOCOL/tests (unfrozen)** - `pending` (see checkpoint message)
 
-**Plan metadata:** pending (plan in progress at the Task 2 human checkpoint; STATE/ROADMAP
-updates deferred to close-out after Task 3)
+**Plan metadata:** pending (plan in progress at the Task 3 sign-off checkpoint; STATE/ROADMAP
+updates deferred to close-out after freeze)
 
 ## Accomplishments
 
 - Q-J answer recorded verbatim with date before any authoring (Task 1 acceptance criterion met)
+- Reviewed gold v1 transcribed byte-identical into `knowledge/eval/gold_v1/`, PROTOCOL.md drafted
+  with the tooling-generated label, content-half tests added (Task 3, awaiting sign-off)
+
+## Task 2: student review — RECEIVED 2026-10-21, no edits
+
+Student's verbatim checkpoint reply (2026-10-21):
+
+**"reviewed, no changes"**
+
+- Review date: 2026-10-21. No edits were made to the drafts; the reviewed content is exactly
+  what was validated at the Task 2 checkpoint (`data/eval/gold_v1_drafts/`, validate exit 0).
+- Task 2 acceptance criteria hold as validated: 20 groups, 96 questions (48/48 EN/VI), 8 report
+  items, valid ids and spans, every `drafted_by` = `ai_assisted` per the Task 1 answer, no
+  test-split qid run (no retriever/search/embedding output consulted at any point).
 
 ## Task 2 status (checkpoint — student review pending)
 
@@ -125,9 +141,10 @@ None - no external service configuration required.
 
 ## Next Phase Readiness
 
-- Blocked on student review of `data/eval/gold_v1_drafts/REVIEW.md`, then Task 3
-  (PROTOCOL.md, sign-off, split, freeze).
-- The Task 2 human checkpoint message lists exactly what the student must do next.
+- Task 3 transcription, PROTOCOL.md draft and content tests are done and committed unfrozen.
+- Blocked on student sign-off (name, date, "no system outputs viewed: yes/no" attestation),
+  then `gold split` (if needed) + `gold freeze` + final close-out.
+- The Task 3 sign-off checkpoint message lists the exact reply format required.
 
 ---
 *Phase: 12-graphrag-retrieval*
