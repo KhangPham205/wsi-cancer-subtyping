@@ -2612,3 +2612,36 @@ def test_full_pipeline_synthetic_end_to_end(heldout_world, capsys):
     document = lock_document(world)
     assert document["access_count"] == 1 and len(document["accesses"]) == 1 and document["refusals"] == []
     assert run_manifest_of(world, E2E_RUN)["test_access_count"] == 1 and run_manifest_of(world, E2E_RUN)["reruns"] == []
+
+
+def test_development_rehearsal_logic_on_the_synthetic_world(heldout_world, tmp_path):
+    """The code of the opt-in real rehearsal (``test_heldout_real_dev_rehearsal.rehearse``, 16-24) runs here on the synthetic
+    world, so the real run in 16-26 is not its first execution: every member is scored on the development slides only, the
+    scored set is disjoint from the test ids, the parity, statistics, report, both scan profiles and the card validation
+    pass, nothing but the tmp output directory is written, the lock is never touched and no metric value is emitted."""
+    import test_heldout_real_dev_rehearsal as rehearsal
+    from test_heldout_report import install_paper_values
+
+    world = heldout_world
+    plan = prepare(world)
+    install_paper_values(world)
+    lines: list[str] = []
+    out_dir = tmp_path / "rehearsal"
+    result = rehearsal.rehearse(plan, out_dir, allow_synthetic_fixture=True, card_members=("frozen:V4",), emit=lines.append)
+
+    assert result["slide_ids"] == sorted(world.dev_ids) and set(result["slide_ids"]).isdisjoint(world.test_ids)
+    assert result["n_members"] == 6 + 2 * world.n_repeats * world.n_folds and result["roles"] == {
+        "frozen": 6, "fold": 2 * world.n_repeats * world.n_folds, "seed": 0,
+    }
+    assert result["n_rows"] == result["n_members"] * len(world.dev_ids)
+    assert result["parity_slides"] >= 1 and result["parity_max_abs_logit_diff"] <= rehearsal.PARITY_TOLERANCE
+    assert result["report_sections"] == 14 and result["card_members_validated"] == ["frozen:V4"]
+    assert result["predict_seconds"] > 0 and result["artifact_seconds"] > 0 and result["peak_rss_mb"] > 0
+
+    assert sorted(p.name for p in out_dir.iterdir()) == ["REHEARSAL_NOT_PERFORMANCE.txt", "REPORT.md", "published_copy.md"]
+    assert (out_dir / "REHEARSAL_NOT_PERFORMANCE.txt").read_text(encoding="utf-8").strip() == rehearsal.LABEL
+    assert lines[0] == f"[rehearsal] {rehearsal.LABEL}"
+    emitted = "\n".join(lines)
+    assert not re.search(r"auc|roc|accuracy|sensitivity|specificity|\bf1\b", emitted, flags=re.IGNORECASE), emitted
+    assert lock_count(world) == 0 and lock_files(world) == [], "the rehearsal never touches the lock"
+    assert not (world.root / "docs").exists(), "no published file was written"
