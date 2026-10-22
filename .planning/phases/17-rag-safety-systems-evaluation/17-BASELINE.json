@@ -1,0 +1,52 @@
+{
+  "schema": "phase17-suite-baseline/1.0",
+  "commit": "fc7b1af46233af2589c0483a38d576a6d2c7b099",
+  "measured_at": "2026-10-22T11:02:00Z",
+  "suites": {
+    "backend": {
+      "passed": 384,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "ai": {
+      "passed": 4791,
+      "failed": 3,
+      "errors": 0,
+      "skipped": 2
+    },
+    "experiments": {
+      "passed": 831,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 1
+    },
+    "vitest": {
+      "passed": 421,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "test_files": 22,
+      "tsc": "clean",
+      "vite_build": "ok"
+    },
+    "playwright": {
+      "passed": 20,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "failing_ids": {
+    "backend": [],
+    "ai": [
+      "src/ai/tests/test_eval_gold_set.py::test_gold_v1_freeze_gates_on_real_shape",
+      "src/ai/tests/test_eval_gold_set.py::test_gold_v1_spans_resolve_against_corpus",
+      "src/ai/tests/test_eval_gold_set.py::test_gold_v1_validate_clean_full"
+    ],
+    "experiments": [
+      "experiments/tests/test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze"
+    ]
+  },
+  "note": "Measured 2026-10-22 on the main tree at the commit above (Phase 17 Wave 1, after 17-05 tasks 1-2 only), one suite at a time. Tasks 1-2 of 17-05 added 8 src/ai tests (test_eval_records.py 4, test_eval_import_guard.py 4) and 3 experiments tests (test_eval_store_guard.py) plus the session autouse _real_production_stores_unchanged guard; it did not trip (0 errors in the experiments run). src/ai: 4791 passed vs the AGENTS.md reference 4783 (+8 new). experiments: 831 passed vs the AGENTS.md reference 821 (+10: Task 2 accounts for 3; no other experiments file changed since 21177c3, so the other 7 are most likely a stale reference count, not itemised or verified). Pre-existing failures, not fixed: the 3 Phase 12 gold-set tests in src/ai/tests/test_eval_gold_set.py read the real normalised corpus under git-ignored data/knowledge/ (absent on this host); experiments test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze needs the real RAG index under git-ignored data/indexes/rag/. Skipped: src/ai 2, experiments 1 (opt-in rehearsal). backend has no failures. The 17-04 phase gate compares against failing_ids, not against stale CONTEXT counts (F-17)."
+}
