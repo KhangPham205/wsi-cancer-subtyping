@@ -259,10 +259,11 @@ temperature is the checkpoint's and is never fitted on the test, and no threshol
   and the card ("test accessed N time(s); recomputed R time(s)").
 - Any **model change** is evaluated only as `--stage run --new-test-access --reason "<why>"` in a new run directory, and is
   reported as access #2 in every report and card of that run. The reason needs at least 10 non-space characters.
-- **Known limit (decided 2026-10-21, "gap plan later").** After access 1 such a second run directory cannot yet be prepared:
-  `--stage preflight`, `--stage seed-refits` and `--stage freeze` exit 4 `test_lock_count_nonzero` on a spent lock, and
-  `--new-test-access` on `--stage run` is reachable only for a run directory frozen before access 1. There is no workaround.
-  A gap plan after Phase 16 verification adds a spent-lock `--new-test-access --reason` path to those three stages.
+- **Second access after access 1 (gap plans 16-35 and 16-36).** After access 1, a new run directory is prepared with
+  `--new-test-access --reason "<why>"` at `--stage preflight`, `--stage seed-refits` and `--stage freeze` (the lock stays read-only)
+  and evaluated with the same flags at `--stage run` as access #2; the reason is recorded and must repeat unchanged at every stage.
+  A frozen set that is already recorded as an access is refused (exit 4 `subject_already_accessed`); the commands and every
+  refusal are in the runbook, and the capability is proven on synthetic worlds only (no second access of the real test exists).
 
 The full procedure, flags and exit codes are in `experiments/README.md`, section "Phase 16 held-out evaluation".
 
@@ -463,7 +464,7 @@ features) and the user approvals. The rules to keep in mind while developing:
 - **The test is spent after access 1.** After the unlock there is no re-selection, re-tuning, re-calibration or re-registration
   from the test. A code fix is a `--rerun --reason` (same access, versioned in `test/rerun_<n>/`); any model change is a new,
   reasoned, counted access (`--new-test-access --reason`, access #2) in a new run directory. See "Held-out test lock" above for
-  how to read the lock read-only and for the known limit on preparing a second access.
+  how to read the lock read-only.
 - **Tests never touch the real tree.** Every Phase 16 test builds a synthetic world in a temporary directory, points the
   `WSI_*` overrides at it and uses `--allow-synthetic-fixture`, which refuses the real `data/` and `experiments/runs/`.
   `experiments/tests/test_heldout_real_dev_rehearsal.py` is the only real-data test and is skipped unless

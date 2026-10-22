@@ -570,7 +570,8 @@ Ground rules:
 
 Preconditions (preflight checks them and refuses otherwise): the Phase 9 real sequence is complete (`refit/frozen_set.json` and its
 sidecar exist, V1 to V5 are registered, V4 is `deployed`), the Phase 8 test-slide caches are N of N on the pinned extraction, the
-Phase 7 frozen split and registered V0 exist, `heldout_eval.yaml` is committed, and the lock count reads 0.
+Phase 7 frozen split and registered V0 exist, `heldout_eval.yaml` is committed, and the lock count reads 0 (the first access; a
+reasoned second access after access 1 is prepared as described under "Model change, new access" below).
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
@@ -623,7 +624,7 @@ paths only.
 | `--lease-timeout SECONDS` | same as `--device` | how long to wait for the GPU lease with `--device cuda` (default 600) |
 | `--confirm-unlock` | `run` only | the first real unlock; required for a real first access |
 | `--rerun --reason TEXT` | `run`, `attention` | recompute a code-only fix under the same access (below); the reason needs at least 10 non-space characters |
-| `--new-test-access --reason TEXT` | `run` only | a different frozen set as a counted second access (below) |
+| `--new-test-access --reason TEXT` | `preflight`, `seed-refits`, `freeze`, `run` | prepare (the first three, read-only) and run (`run`) a different frozen set as a counted second access (below); the same pair at every stage of that run directory |
 | `--allow-synthetic-fixture` | all | tests only: forces `SYNTHETIC-TESTED` and refuses the real `data/` and `experiments/runs/` |
 
 A flag a stage does not take exits 2 `config_invalid` (for example `--confirm-unlock` with `attention`).
@@ -632,7 +633,7 @@ What each stage does:
 
 | Stage | Reads / does | Writes (under the run dir) |
 |-------|--------------|----------------------------|
-| `preflight` | plan clean in git; plan equals the frozen protocol; split provenance; test identity (set sha, label rows, test sites disjoint from development sites, one slide per patient); frozen set; lock count 0; the real-data gates; every access-set member and its registry aliases; leakage from each member's recorded provenance; test-cache coverage of all three encoders; prior peeks at test slides (disclosed, not blocking); output-sanitisation dry run; app-versus-evaluation parity on a development slide (at most 1e-3 in logit); one instantiation of each pre-registered randomisation stage | `run_manifest.json`, `config.yaml`, `eval_protocol.yaml`, `preflight.json`, `preflight_coverage.json`, `parity.json` |
+| `preflight` | plan clean in git; plan equals the frozen protocol; split provenance; test identity (set sha, label rows, test sites disjoint from development sites, one slide per patient); frozen set; lock count 0, or at least 1 with `--new-test-access --reason`; the real-data gates; every access-set member and its registry aliases; leakage from each member's recorded provenance; test-cache coverage of all three encoders; prior peeks at test slides (disclosed, not blocking); output-sanitisation dry run; app-versus-evaluation parity on a development slide (at most 1e-3 in logit); one instantiation of each pre-registered randomisation stage | `run_manifest.json`, `config.yaml`, `eval_protocol.yaml`, `preflight.json`, `preflight_coverage.json`, `parity.json` |
 | `seed-refits` | trains V4 with seeds 3337 and 3338 on the development refit split through `refit_model.py`'s refit core (`--seed`: init and subsampling only, never the partition), one GPU session for both with cuda; the checkpoints are never registered | `aux/seed_refits/V4_seed<s>/{run_manifest.json, seed_refit.json, checkpoint/tcga_nsclc_aux_v4_seed<s>/}` |
 | `freeze` | re-checks the gates, members and leakage, fully loads every checkpoint, writes the access set: 6 frozen members V0 to V5, the 30 fold models of V0 and V4, the 2 seed models (unless skipped), registry aliases, and the 20 derived randomisation recipes; records the subject sha256 | `test/test_access_set.json` (never overwritten: a second call exits 2) |
 | `run` | refusals first (no `--confirm-unlock`, frozen-subject mismatch, existing outputs, bags and GPU), then one `TestLock.acquire`, then every member on the identical test slides through the app's `MILPredictor` | `test/{test_access.json, predictions.jsonl, attention.h5, metrics.json, calibration.json, strata.json, comparisons.json, cv_vs_test.json, aux_metrics.json}`, updated `run_manifest.json`; published atomically, `metrics.json` last |
@@ -670,8 +671,8 @@ Notes on the stages:
   `inference_id` is unaffected. **The before copy is the card as it was before the FIRST update of this run and is never overwritten**,
   so a second update of the same model keeps the original. `--dry-run` runs every check, prints the card and writes nothing. A deployed
   member whose held-out ROC-AUC is above 0.95 exits 8 until a written review is passed with `--shortcut-review-note`. The real V0 card
-  is still "not yet evaluated" in `src/backend/tests/test_phase10_real_heatmap.py`; that test must follow the lock read-only once the
-  card changes (recorded in the Phase 16 `deferred-items.md`).
+  test `src/backend/tests/test_phase10_real_heatmap.py` follows the lock read-only (the card reads "not yet evaluated" at lock count 0
+  and the evaluated wording with the same count from 1); that was resolved in plan 16-02 (commit 4fa30c3).
 
 **Exit codes** (the shared table in `docs/DEV_GUIDE.md`; stderr carries one JSON line `{error, reason, message, exit_code}`):
 
@@ -680,7 +681,7 @@ Notes on the stages:
 | 0 | ok |
 | 2 | `config_invalid`, `run_dir_outside_runs`, `outputs_exist_without_rerun`, `frozen_set_missing`, `synthetic_run_refused` |
 | 3 | `split_sha_mismatch`, `test_set_sha_mismatch`, `plan_uncommitted`, `plan_protocol_mismatch`, `frozen_set_mismatch`, `parity_failed`, `leakage_detected`, `sanitisation_failed`, `post_unlock_failed` (an unexpected error after the lock recorded the access; no result was published) |
-| 4 | `test_lock_count_nonzero`, `first_access_requires_confirmation`, `new_test_access_requires_reason`, `reason_too_short`, `attention_before_unlock`, `synthetic_member_in_real_run`, `no_recorded_access`, `test_lock_busy` |
+| 4 | `test_lock_count_nonzero`, `first_access_requires_confirmation`, `new_test_access_requires_reason`, `reason_too_short`, `attention_before_unlock`, `synthetic_member_in_real_run`, `no_recorded_access`, `test_lock_busy`, `subject_already_accessed` |
 | 5 | `gpu_busy`: a lease wait timeout or a failed headroom check, only with `--device cuda`; never a CPU fallback |
 | 6 | `missing_test_features`, `misaligned_features`, `slide_set_mismatch` (members scored on different slide sets) |
 | 7 | `model_card_invalid` (`update_model_card.py` only) |
@@ -722,19 +723,44 @@ Once access 1 exists:
   from the latest rerun, lists every rerun with its reason, shows the access-1 deployed ROC-AUC next to the latest and prints
   "test accessed N time(s); recomputed R time(s)".
 - **Model change, new access.** Any change to a model evaluated on the test is a new, reasoned, counted access in a **new** run
-  directory: `--stage run --run-dir "$NEWRUN" --new-test-access --reason "<why>"` on a different frozen set. A different subject
+  directory, prepared and run with the same `--new-test-access --reason "<why>"` on a different frozen set. A different subject
   without the flag exits 4 `new_test_access_requires_reason`; the lock records the reason and every label of that run reads
   "test accessed 2 time(s)". The flag is refused (exit 2) against a lock at count 0, because the first access is made with
-  `--confirm-unlock`, and in a run directory that already holds outputs.
+  `--confirm-unlock`, and in a run directory that already holds outputs. Commit the changed plan first (every stage refuses a plan
+  that is not tracked and clean), then, for a new run directory `"$NEWRUN"`:
 
-**Known limit (decided 2026-10-21: "gap plan later").** Today a reasoned second test access cannot be *prepared* after access 1.
-`--stage preflight`, `--stage seed-refits` and `--stage freeze` all require a lock count of 0 and exit 4 `test_lock_count_nonzero`
-on a spent lock (the count-0 check is implemented unconditionally), so `--new-test-access` on `--stage run` is reachable only for a
-run directory that was frozen before access 1. There is no workaround: never edit, move or delete the lock, never repoint
-`WSI_EVAL_LOCKS_DIR`, and never hand-edit run files to get past the exit. The intended flow stays the one above (a model change
-after the unlock is a new, reasoned, counted access in a new run directory), and a gap plan after Phase 16 verification will add a
-spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count 1 or more, reason recorded, run labelled
-with the count). Until that lands, an operator who needs to evaluate a changed model after access 1 stops and reports to the user.
+  ```bash
+  # 1. Preflight creates the run directory (no --run-dir) and prints run_id; it only reads the lock.
+  src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage preflight --new-test-access --reason "<why>"
+  NEWRUN="<run_id printed above>"
+  # 2. to 4. The same reason at every later stage of this run directory.
+  src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage seed-refits --run-dir "$NEWRUN" --new-test-access --reason "<why>"
+  src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage freeze --run-dir "$NEWRUN" --new-test-access --reason "<why>"
+  src/backend/.venv/bin/python experiments/evaluate_test.py --config "$PLAN" --stage run --run-dir "$NEWRUN" --new-test-access --reason "<why>"
+  ```
+
+  `preflight`, `seed-refits` and `freeze` stay read-only: they read the lock and never call `acquire`; the one `acquire` is the
+  `run` stage's and makes access #2. The user decides each of these commands like the first sequence.
+
+**Second access after access 1 (gap plans 16-35 and 16-36).** The earlier limit (decided 2026-10-21, "gap plan later"), that a
+reasoned second access could not be *prepared* after access 1, is lifted: `--stage preflight`, `--stage seed-refits` and
+`--stage freeze` accept a lock count of 1 or more when given `--new-test-access --reason TEXT`. This is proven on synthetic worlds
+only; no second access of the real test exists or is planned, and the lock is still never edited, moved or deleted, nor
+`WSI_EVAL_LOCKS_DIR` repointed, to obtain a count or get past an exit. What the path refuses and records:
+
+- **Refused, exit 4:** no flag against a spent lock (`test_lock_count_nonzero`); a reason shorter than 10 non-space characters
+  (`reason_too_short`); a frozen set that is already recorded as an access (`subject_already_accessed`), at `freeze` and, from
+  another run directory, at `run` (a code-only fix is `--rerun --reason` in the run of that access; a model change needs a
+  different frozen set).
+- **Refused, exit 3:** a reason that carries an identifier (`sanitisation_failed`; the message names the finding kinds, never the text).
+- **Refused, exit 2 (`config_invalid`, before the lock):** the flag at lock count 0; `--new-test-access` without `--reason` or
+  `--reason` without the flag at a preparation stage; a reason that differs from the one the run's preflight recorded; a lock count
+  that moved since the preparation (prepare a new run directory); a run directory that already holds outputs (a spent run
+  directory is never reopened). The `run` stage still restarts its own incomplete publish under the same subject.
+- **Recorded:** `new_test_access` (`reason`, `lock_access_count_at_preparation`, `prepared_access_index`, `prepared_at`) in the run's
+  `preflight.json` and `run_manifest.json`; the reason in the lock and in `test/test_access.json`; every label of the run reads
+  "test accessed 2 time(s)" (the preflight label says the test has been accessed N time(s) and that no result of this run exists yet).
+  The `attention` stage of that run takes no `--new-test-access`.
 
 ### Rehearsal on development slides (opt-in, test only)
 
