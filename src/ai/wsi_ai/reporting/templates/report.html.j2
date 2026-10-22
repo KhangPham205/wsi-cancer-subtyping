@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<title>AI Screening Support Report</title>
+</head>
+<body>
+<div class="run-footer">
+  <div class="foot-line">{{ doc.acknowledgements.tcga_acknowledgement }}</div>
+  <div class="foot-line">{{ t['report.footer.page'] }} <span class="pg"></span> {{ t['report.footer.of'] }} <span class="pgs"></span> &#183; {{ meta.report_id }} &#183; {{ t['report.footer.not_diagnostic'] }}</div>
+</div>
+<div class="run-watermark">{% if doc.synthetic %}{{ t['synthetic_watermark'] }}{% endif %}</div>
+
+<section data-section="header">
+  <h1>{{ t['report.title'] }}</h1>
+  {% if lang == 'vi' %}<p class="subtitle-en">{{ t['report.subtitle_en'] }}</p>{% endif %}
+  <p class="badge-line">{{ t['report.badge'] }}</p>
+  <p>{{ t['report.generated_at'].replace('{generated_at}', meta.created_at_utc) }}</p>
+  <p>Report ID: <span class="mono">{{ meta.report_id }}</span></p>
+  {% if lang == 'vi' and doc.language_review != 'reviewed' %}<p class="review-note">{{ t['report.language_review_note'] }}</p>{% endif %}
+  <p class="banner">{{ t['banner'] }}</p>
+</section>
+
+<section data-section="slide">
+  <h2>{{ t['report.section.slide'] }}</h2>
+  <div class="overview-row">
+    <figure>
+      {% if assets.overview_original %}<img src="{{ assets.overview_original }}" alt="slide overview">{% endif %}
+      <figcaption>Slide overview</figcaption>
+    </figure>
+    <figure>
+      {% if assets.overview_heatmap %}<img src="{{ assets.overview_heatmap }}" alt="attention heatmap">{% endif %}
+      {% if doc.heatmap.available %}<figcaption>{{ t['heatmap_caption'] }}</figcaption>{% endif %}
+    </figure>
+  </div>
+  {% if doc.heatmap.available %}<p>{{ t['heatmap_note'] }}</p>
+  {% if doc.heatmap.stats %}<p>Top-10 attention mass: {{ doc.heatmap.stats.top10_mass | percent }}</p>{% endif %}{% endif %}
+  {% if doc.heatmap.legend_stops %}<div class="legend">{% for stop in doc.heatmap.legend_stops %}<span class="legend-stop" style="background: {{ stop }};"></span>{% endfor %}</div>{% endif %}
+</section>
+
+{% if assets.top_patches %}
+<section data-section="top_patches">
+  <h2>{{ t['report.section.top_patches'] }}</h2>
+  <div class="patch-grid">
+  {% for patch_url in assets.top_patches %}
+    {% set patch = doc.top_patches[loop.index0] %}
+    <figure>
+      <img src="{{ patch_url }}" alt="patch {{ patch.rank }}">
+      <figcaption>#{{ patch.rank }} &#183; ({{ patch.x_level0 }}, {{ patch.y_level0 }})</figcaption>
+    </figure>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section data-section="screening">
+  <h2>{{ t['report.section.screening'] }}</h2>
+  <p>Model-predicted subtype: <strong>{{ doc.screening.predicted_class }}</strong></p>
+  <ul>
+  {% for name in doc.screening.class_names %}
+    <li>{{ doc.screening.class_display_names.get(name, name) }}: {{ doc.screening.confidence[name] | percent }}</li>
+  {% endfor %}
+  </ul>
+  <p>Model confidence (not severity or stage): <strong>{{ doc.model_confidence.value | percent }}</strong> &#183; {{ doc.screening.confidence_kind }}</p>
+  <p>{{ doc.screening.scope_text }}</p>
+  <p>Honesty: {{ doc.screening.honesty_level or doc.honesty_level }}</p>
+  {% if doc.model_card %}
+  <h3>{{ t['report.section.model_card'] }}</h3>
+  <ul>
+    {% if doc.model_card.model_version %}<li>Version: {{ doc.model_card.model_version }}</li>{% endif %}
+    {% if doc.model_card.architecture_description %}<li>{{ doc.model_card.architecture_description }}</li>{% endif %}
+    {% if doc.model_card.encoders %}<li>Encoders: {{ doc.model_card.encoders | join(', ') }}</li>{% endif %}
+    {% if doc.model_card.calibration_method %}<li>Calibration: {{ doc.model_card.calibration_method }}</li>{% endif %}
+    {% if doc.model_card.held_out_test_text %}<li>Held-out test: {{ doc.model_card.held_out_test_text }}</li>{% endif %}
+  </ul>
+  {% endif %}
+</section>
+
+<section data-section="insight">
+  <h2>{{ t['report.section.insight'] }}</h2>
+  {% if insight_view %}
+    {% for badge in insight_view.badges %}<p class="badge">{{ badge.label }}: {{ badge.description }}</p>{% endfor %}
+    {% for block in insight_view.blocks %}
+      {% if block.title %}<h4>{{ block.title }}</h4>{% endif %}
+      {% for row in block.rows %}
+      <div role="note" data-variant="{{ block.variant or 'info' }}" data-role="{{ block.role }}">
+        {% for seg in row %}{% if seg.text is defined %}{{ seg.text }}{% elif seg.cite is defined %}[{{ seg.cite }}]{% else %}[M]{% endif %}{% endfor %}
+      </div>
+      {% endfor %}
+    {% endfor %}
+    {% for rule in insight_view.rules %}<p class="rule-message">{{ rule }}</p>{% endfor %}
+  {% else %}
+    <p>{{ t['report.insight_unavailable.' + doc.insight.unavailable_reason] if doc.insight.unavailable_reason else t['report.insight_unavailable.not_generated'] }}</p>
+  {% endif %}
+</section>
+
+{% if qa_views %}
+<section data-section="qa">
+  <h2>{{ t['report.section.qa'] }}</h2>
+  {% for qa in qa_views %}
+  <div class="qa-pair">
+    <p><strong>{{ t['report.qa.user_question'] }}:</strong> {{ qa.question_text }}</p>
+    <p><strong>{{ t['report.qa.ai_reply'] }}:</strong></p>
+    {% for badge in qa.view.badges %}<p class="badge">{{ badge.label }}: {{ badge.description }}</p>{% endfor %}
+    {% for block in qa.view.blocks %}
+      {% if block.title %}<h4>{{ block.title }}</h4>{% endif %}
+      {% for row in block.rows %}
+      <div role="note" data-variant="{{ block.variant or 'info' }}" data-role="{{ block.role }}">
+        {% for seg in row %}{% if seg.text is defined %}{{ seg.text }}{% elif seg.cite is defined %}[{{ seg.cite }}]{% else %}[M]{% endif %}{% endfor %}
+      </div>
+      {% endfor %}
+    {% endfor %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section data-section="references">
+  <h2>{{ t['report.section.references'] }}</h2>
+  <ol>
+  {% for ref in cited %}
+    <li lang="{{ ref.language or lang }}">
+      [{{ ref.n }}] {{ ref.citation_text or ref.title }} {{ ref.publisher }}{% if ref.year %}, {{ ref.year }}{% endif %} &#183; {{ ref.licence_label }}
+      {% if ref.fixture %}<span class="fixture">{{ t['evidence.fixture_warning'] }}</span>{% endif %}
+      <br>{{ ref.credit_line }}
+      {% if lang == 'vi' and ref.translation_notice %}<br>{{ ref.translation_notice }}{% endif %}
+      {% if ref.no_endorsement %}<br>{{ ref.no_endorsement }}{% endif %}
+      {% if ref.as_at %}<br>{{ ref.as_at }}{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  {% if not_cited %}
+  <h3>{{ t['report.references.not_cited'] }}</h3>
+  <ol>
+  {% for ref in not_cited %}
+    <li lang="{{ ref.language or lang }}">
+      [{{ ref.n }}] {{ ref.citation_text or ref.title }} {{ ref.publisher }}{% if ref.year %}, {{ ref.year }}{% endif %} &#183; {{ ref.licence_label }}
+      {% if ref.fixture %}<span class="fixture">{{ t['evidence.fixture_warning'] }}</span>{% endif %}
+      <br>{{ ref.credit_line }}
+    </li>
+  {% endfor %}
+  </ol>
+  {% endif %}
+</section>
+
+<section data-section="provenance">
+  <h2>{{ t['report.section.provenance'] }}</h2>
+  <dl>
+    {% if doc.provenance.llm_model %}<dt>{{ t['report.provenance.llm_model'] }}</dt><dd>{{ doc.provenance.llm_model }}</dd>{% endif %}
+    {% if doc.provenance.index_id %}<dt>{{ t['report.provenance.index_version'] }}</dt><dd class="mono">{{ doc.provenance.index_id }}</dd>{% endif %}
+    {% if doc.provenance.kg_version %}<dt>{{ t['report.provenance.kg_version'] }}</dt><dd>{{ doc.provenance.kg_version }}</dd>{% endif %}
+    {% if doc.provenance.ruleset_version %}<dt>{{ t['report.provenance.ruleset_version'] }}</dt><dd>{{ doc.provenance.ruleset_version }}</dd>{% endif %}
+    {% if doc.provenance.router_version %}<dt>{{ t['report.provenance.router_version'] }}</dt><dd>{{ doc.provenance.router_version }}</dd>{% endif %}
+    {% if doc.provenance.texts_versions %}<dt>{{ t['report.provenance.texts_version'] }}</dt><dd>{% for name, version in doc.provenance.texts_versions.items() %}{{ name }} {{ version }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
+    <dt>{{ t['report.provenance.generated_at'] }}</dt><dd>{{ meta.created_at_utc }}</dd>
+    <dt>Report ID</dt><dd class="mono">{{ meta.report_id }}</dd>
+    <dt>Pipeline</dt><dd class="mono">{{ doc.inference.pipeline_version }}</dd>
+  </dl>
+  <h3>{{ t['report.provenance.data_acknowledgement'] }}</h3>
+  <p>{{ doc.acknowledgements.tcga_acknowledgement }}</p>
+  <p>{{ doc.acknowledgements.gdc_citation }}</p>
+  <p>{{ t['about.nci_credit'] }}</p>
+  <p>{{ t['about.cdc_statement'] }}</p>
+  <p>{{ t['about.ogl_statement'] }}</p>
+  <p class="closing">{{ t['closing_statement'] }}</p>
+</section>
+
+</body>
+</html>

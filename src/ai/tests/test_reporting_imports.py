@@ -18,7 +18,7 @@ AI_ROOT = Path(__file__).resolve().parents[1]
 def test_api_safe_modules_import_without_weasyprint_or_torch() -> None:
     script = (
         "import sys; "
-        "from wsi_ai.reporting import snapshot, references, formatting, text_parity, paths; "
+        "from wsi_ai.reporting import snapshot, references, formatting, text_parity, paths; import wsi_ai.reporting.pdf_checks; "
         "assert 'weasyprint' not in sys.modules, 'weasyprint leaked into the import set'; "
         "assert 'torch' not in sys.modules, 'torch leaked into the import set'; "
         "print('OK')"
