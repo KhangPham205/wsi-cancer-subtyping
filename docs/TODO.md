@@ -621,6 +621,44 @@ Remaining limitations and hand-offs:
       canonical evidence sha, `answer_router_terminal`, the `AnswerCache` protocol, `finish_orphaned`, and the version
       fingerprints; Phase 17 consumes the engine, replay, `route_fn`, the FP corpus, and the fingerprints
 
+## Phase 14 — Assistant service integration, I+S close (milestone v1.0)
+
+Plan: `.planning/phases/14-assistant-service-integration/`. Decision: ADR-25 (assistant workloads are
+lane-scheduled worker jobs). Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R**
+verified on the real data). Levels are the ones reached, nothing is rounded up. **Assistant work runs
+only in worker jobs; the FastAPI process never imports torch, retrieval, or test doubles (import-guard
+tested). No Fake/fixture/synthetic output is ever described as performance.**
+
+What shipped:
+
+- [x] 14-01 Job-kind registry (5 kinds, gpu/cpu lanes, priorities 0/0/10/20/10), errors taxonomy, jobs v1
+      migration, registry dispatch, central lease with low-priority deferral, cooperative batch-CLI yield,
+      hermetic test isolation — SVC-01 (I,S), SVC-02 (I,S), SVC-05 (I,S)
+- [x] 14-02 Assistant settings block, versioned `assistant.sqlite3`, checksum-parity `FileAnswerCache`, R-47
+      pipeline gate, R-46 worker runners, full insight/Q&A/conversation/evidence route table with merged
+      safety texts — SVC-01 (I,S), SVC-04 (I,S), SVC-05 (I,S; `.env.example` edit pending-user)
+- [x] 14-03 `LLMStatusService` (GET-only probe, 5 s TTL single-flight, state precedence, fixture-mode ready)
+      with `assistant-status/1` plus preflight gating, the extended import guard, the minimal status panel
+      through the Screening `assistantSlot` (5 s visible-only polling), ADR-25, and the live test files —
+      SVC-02 (I,S), SVC-03 (I,S), SVC-06 (I,S)
+- [x] Suites green at 14-03: wsi_ai 4649 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not
+      installed) · backend 424 passed, 21 skipped (3 `-m ollama` live tests deselect by default) ·
+      experiments 636 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift) ·
+      vitest 371 passed (24 files) · `tsc --noEmit` clean · `vite build` ok. Playwright is not runnable on
+      this host (Node 18; needs Node 20+), so the status panel review ran through the vitest component
+      tests (ten states plus VI); the screenshot capture stays open with the reason recorded.
+
+Remaining limitations and hand-offs:
+
+- [ ] R parts of SVC-02, SVC-03 and SVC-06 stay open (user reply "defer live", 2026-10-22; all live checks
+      run together later): the pinned Qwen pull (about 4.7 GB, user approval), a running Ollama, the
+      activated real index, CMU-1 plus one more slide, the resnet weights, and an idle machine. No live
+      JSON was written; nothing is recorded REAL-VERIFIED for D-42
+- [ ] Phase 15 consumes the `assistant-status/1` schemas, `types.ts` plus `assistantApi.ts` seams,
+      `FileAnswerCache.read_answer`, the `pipeline_test_mode` spec field, and the Phase 15 deltas recorded
+      in `14-03-SUMMARY.md` (index `corrupt` not `index_invalid`, no `stale` state, `assistant_disabled`
+      with `enabled:false`, message keys in `assistant.status.*`, final VRAM/swap bounds for 15 D-01/D-31)
+
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 
 Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data

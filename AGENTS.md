@@ -67,7 +67,7 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      327 passed, 21 skipped (measured on this host 2026-10-22 at the 12-12 close; real-model/real-SVS tests skip where their prerequisites are absent; Phase 10 exit 336 on the teammate's host, Phase 9 end 208)
+src/backend/tests/      424 passed, 21 skipped, 3 live-deselected (measured on this host 2026-10-22 at the 14-03 close; real-model/real-SVS tests skip where their prerequisites are absent; 14-02 387, Phase 12 close 327; Phase 10 exit 336 on the teammate's host)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -87,7 +87,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
-src/ai/tests/           4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) (measured on this host 2026-10-22 at the 12-12 close; real-model/real-SVS tests skip where their prerequisites are absent; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
+src/ai/tests/           4649 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) (measured on this host 2026-10-22 at the 14-03 close; real-model/real-SVS tests skip where their prerequisites are absent; Phase 12 close 4556 + 14-02 assistant files)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
                         queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
@@ -99,9 +99,8 @@ src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
 src/frontend/tests/browser/  Playwright: global.setup.ts starts two backends (clean :8000/:4173, seeded :8001/:4174); projects clean and seeded
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
-                        datasets/tcga_nsclc/ (cohort CLIs); 629 passed, 39 skipped, 3 pre-existing failures
-                        (spike-constraints version drift; measured 2026-10-22 after registering the
-                        retrieval-real-smoke/1.0 schema in the benchmark hygiene test)
+                        datasets/tcga_nsclc/ (cohort CLIs); 636 passed, 39 skipped, 3 pre-existing failures
+                        (spike-constraints version drift; measured 2026-10-22 at the 14-03 close)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
                         Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
@@ -127,6 +126,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   `experiments/` imports. The FastAPI process must not import torch (tested).
 - **Heavy AI work** runs only in worker processes (`wsi_ai.workers.analysis_worker`),
   each owning its OpenSlide handles and CUDA context; max 1 concurrent by default.
+  Assistant work (retrieval, generation, PDF) runs only in lane-scheduled worker jobs
+  (`insight_report`/`insight_followup` gpu, `report_pdf` cpu); the API serves only
+  validated results plus router-terminal answers, and imports neither torch, nor
+  `wsi_ai.retrieval`, nor test doubles (import-guard tested, ADR-25).
 - **Phase 2 manifests** are read/written only via `wsi_ai/imaging/patch_manifest.py`.
 - **Feature caches** are keyed by slide version + manifest fingerprint + encoder weights
   + preprocessing; written atomically; row i == manifest row i.
@@ -207,10 +210,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 327 passed, 21 skipped — real-model/real-SVS tests skip without their prerequisites
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 629 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift; measured 2026-10-22)
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 342 passed (21 files)
+cd src/backend && .venv/bin/python -m pytest              # 424 passed, 21 skipped, 3 live-deselected — real-model/real-SVS tests skip without their prerequisites
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4649 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 636 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift; measured 2026-10-22)
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 371 passed (24 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend

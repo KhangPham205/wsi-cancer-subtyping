@@ -421,20 +421,86 @@ plan+content hashes equal, τ rule silent (τ stays 0.40, no version bump). Reco
 the real index; no quality claim)`). Decisions: ADR-54..56. No retrieval-quality claim belongs here;
 that is Phase 17.
 
+## Assistant service integration (Phase 14)
+
+Assistant work runs **only in worker jobs**; the FastAPI process stays free of
+torch, timm, qdrant-client, weasyprint, transformers, sentence-transformers,
+safetensors.torch, `wsi_ai.workers.analysis_worker`,
+`wsi_ai.workers.assistant_jobs`, `wsi_ai.retrieval` and `wsi_ai.testing`
+(`src/backend/tests/test_import_guard.py`, subprocess-tested in two
+configurations: fake components with a real worker running the full
+insight-poll-followup-conversation-delete cycle, and the real provider against
+the dead-port host asserting the status plus preflight 503s). No new CLI ships
+in Phase 14, so no exit-code row is added: worker jobs report codes in their
+rows, and the per-family tables above (Phase 5 CLIs, knowledge/retrieval CLIs)
+are unchanged.
+
+Lanes and scheduling: `gpu`/`cpu` lanes (max 1 each), priorities
+followup 20 > report 10 > batch 0; every gpu-lane job holds the central lease,
+CUDA kinds unload Ollama first, and `prepare_features.py` yields at slide
+boundaries to queued jobs with priority ≥ 10
+(`--yield-to-jobs/--no-yield-to-jobs`, `--jobs-db`, `--yield-min-priority`;
+the jobs DB is never created by the yielder). Q&A is job plus polling with no
+token streaming; router-terminal answers are served by the API with no job.
+
+Status and preflight: `GET /api/assistant/status?lang=en|vi` always answers
+200 (`assistant-status/1`: LLM/embedder/index/GPU/queue snapshot,
+`can_generate`, D-38 `reasons`, backend-owned message with an `ollama pull`
+admin hint only for `model_missing`; no host, port, path or PID). One probe
+set (`GET /api/version`, `/api/tags`, `/api/ps`, each bounded by
+`WSI_OLLAMA_PROBE_TIMEOUT_S`) per `WSI_ASSISTANT_STATUS_TTL_S` window behind a
+single-flight lock. Preflight maps the cached snapshot to the locked table
+(disabled/unreachable/unsupported/missing/mismatch/index states to their 503
+codes; busy or cold to 202 queued), creates no job on failure, and runs only
+when a job must be submitted (router-terminal answers and valid cached
+artifacts skip it). The Screening tab mounts `AssistantStatusPanel` through
+its `assistantSlot` (5 s polling while mounted and visible).
+
+Live runs (all human-gated; user reply "defer live", 2026-10-22 — run together
+later). Prerequisites: the pinned `qwen2.5:7b-instruct-q4_K_M` pull (about
+4.7 GB, user approval, digest must match the `LLM_SPECS` pin), `bge-m3:567m`,
+a running Ollama, the activated real index, `data/raw/CMU-1.svs` plus one more
+slide, the resnet weights, the cohort task YAML under `data/`, CUDA, and an
+otherwise idle machine. The machine must stay idle: a yield run that breaks a
+bound is recorded FAIL with numbers, never passed.
+
+```bash
+cd src/backend && .venv/bin/python -m pytest -m ollama tests/test_assistant_live_ollama.py   # status cold-then-warm, CMU-1 E2E, batch-CLI yield (all skip naming the gap until "run live")
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_gpu_arbitration_live.py   # unload proof (14-01, same gate)
+WSI_E2E_REPORT=../../experiments/benchmarks/assistant_e2e_cmu1.json .venv/bin/python -m pytest -m ollama tests/test_assistant_live_ollama.py  # default E2E record path
+```
+
+The E2E uses a 16-patch ROI with resnet features plus a synthetic checkpoint
+with the real task id and LUAD/LUSC labels (`allow_synthetic_models`,
+watermarked, R-47-exempt), so generated content stays SYNTHETIC-TESTED and
+only the runtime mechanics are REAL-VERIFIED
+(`assistant_e2e_cmu1.json` honesty field). The yield run asserts the D-42
+bounds (CLI `memory_reserved()` ≤ 64 MiB after release, process VRAM ≤ 600
+MiB, SwapFree drop ≤ 256 MiB) into `assistant_arbitration_live_yield.json`
+with `honesty_level`. Live tests read the real index/knowledge/slides but
+write only to tmp assistant, audit and jobs directories (R-40); `$WSI_E2E_REPORT`
+must stay under `experiments/` (committed records carry pointers and hashes
+only — never chunk text, question text, paths or PIDs).
+
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone
-cd src/backend && .venv/bin/python -m pytest                  # 327 passed, 21 skipped; real-model/real-SVS tests skip without their prerequisites
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 629 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
-cd src/frontend && npx vitest run                             # 342 passed (21 files)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4649 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone
+cd src/backend && .venv/bin/python -m pytest                  # 424 passed, 21 skipped (3 -m ollama live tests deselect by default); real-model/real-SVS tests skip without their prerequisites
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 636 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
+cd src/frontend && npx vitest run                             # 371 passed (24 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+)
+cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+; not runnable on the Node 18 reference host)
 ```
 
-Counts measured on 2026-10-22 on the reference host at the Phase 12 close
-(12-12); they are a snapshot, re-measure rather than copy them. Run the `src/ai` suite
+Counts measured on 2026-10-22 on the reference host at the Phase 14 close
+(14-03); they are a snapshot, re-measure rather than copy them. The plan's
+`-k "not ollama"` form additionally deselects unmarked tests whose names
+contain "ollama" (49 in `src/ai`, all green individually; 2 in
+`src/backend/tests/test_assistant_settings.py`, both green): the canonical
+non-live suite is the marker filter (`addopts -m 'not ollama'`), which is what
+the counts above use. Run the `src/ai` suite
 alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
 `tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
 parallel load; if one fails, re-run it alone before treating it as a regression.

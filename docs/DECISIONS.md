@@ -340,11 +340,51 @@ the UI shows that state — never an example distribution.
 
 ## Decisions for milestone v1.0 (Phase 4)
 
-ADR-25 is reserved for Phase 14; ADR-26 and ADR-27 are implementation decisions
+ADR-25 was reserved for Phase 14 and taken by it on 2026-10-22 (below);
+ADR-26 and ADR-27 are implementation decisions
 accepted when their plans merge. ADR-28..ADR-31 (the spike go/fallback
 decisions) were drafts until the user decided on them on 2026-10-11: ADR-28, 30
 and 31 were accepted as written and ADR-29 was accepted with an amendment that
 keeps D2.
+
+## ADR-25: Assistant workloads are lane-scheduled worker jobs
+
+**Status:** Accepted (Phase 14; implements SVC-01 to SVC-06 at I+S; the R
+parts of SVC-02/03/06 stay open until the deferred live runs)
+
+**Decision:** Retrieval and generation run only as registry-dispatched worker
+jobs, never in the FastAPI process. The `gpu` and `cpu` lanes (max 1 each)
+schedule five kinds (`feature_extraction`/`inference` at priority 0,
+`insight_report` at 10, `insight_followup` at 20, `report_pdf` on the cpu
+lane); Q&A is job plus polling with no token streaming (R-01). Every gpu-lane
+job holds the Phase 5 flock lease; CUDA kinds unload Ollama first (R-26
+order: lease, unload, headroom, runner), and the batch CLI yields
+cooperatively at slide boundaries to queued jobs with priority ≥ 10.
+Router-terminal answers (self-harm crisis, urgent-only, dosage, prognosis,
+out-of-scope) are served by the API with no job and no LLM call, and stay
+available even for stale pipelines or while dependencies are down. Models
+loaded by other applications are unloaded too, with a warning that names them
+(the foreign-model unload policy, 14-CONTEXT D-14). One cheap cached status
+(`GET /api/assistant/status`, `assistant-status/1`, GET-only probe, 5 s TTL
+single-flight) shares its vocabulary with the HTTP errors and gates
+submissions through preflight; the API process stays free of torch, timm,
+qdrant-client, weasyprint, transformers, sentence-transformers and
+safetensors.torch with every assistant route present (import-guard tested).
+
+**Rationale:** A 4 GB GPU cannot hold Qwen, the query embedder and an encoder
+at once, and the app must stay responsive while long jobs run. Lane priorities
+plus the central lease plus cooperative yield give follow-up questions a
+bounded wait without pre-emption; the status vocabulary keeps the UI, the
+errors and the operator view consistent.
+
+**Trade-off:** Running jobs are never pre-empted, so a follow-up still waits
+for the current slide boundary; the live unload, yield and end-to-end proofs
+(D-42) are deferred to a human-gated run and recorded FAIL/BLOCKED rather
+than passed on this host.
+
+**Revisit if:** a cancel endpoint or streaming is requested (v2 scope), or the
+VRAM/swap bounds fail on the live host (the SUMMARY records the final
+bounds).
 
 ## ADR-26: Repository data boundary and benchmark JSON policy
 
