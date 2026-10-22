@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 17
 current_phase_name: RAG, safety & systems evaluation
 status: executing
-stopped_at: Completed 17-27-PLAN.md
-last_updated: "2026-10-22T11:47:51.608Z"
+stopped_at: Completed 17-35-PLAN.md
+last_updated: "2026-10-22T12:07:46.101Z"
 last_activity: 2026-10-22
 last_activity_desc: Phase 17 execution started
-state_head: eea50471235db9a0f93ec80f898bf378b8589f14
+state_head: bcdb97f4a793a7ccc3b364c41f1152b4bccda27b
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 340
-  completed_plans: 259
+  completed_plans: 260
   percent: 76
 ---
 
@@ -31,8 +31,8 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 17 (RAG, safety & systems evaluation) — EXECUTING Wave 1 (`/gsd-execute-phase 17 --wave 1`: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27, 17-35, sequential on the main tree); the lowest incomplete phase is still 10 (39/39 plans executed, reopened, XAI-03 deferred)
-Plan: 8 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 (34) planned
-Status: Executing Phase 17 Wave 1 (8 plans; 17-05, 17-06, 17-07, 17-15, 17-24, 17-26 and 17-27 done, 1 to go; every Wave 1 dependency is complete). Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14, 15 and 17.
+Plan: 9 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 (34) planned
+Status: Phase 17 Wave 1 is done (8/8: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35); 40 of 48 plans remain, so the phase is not complete and not ready for verification. Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14, 15 and 17.
 Last activity: 2026-10-22 — Phase 17 execution started (Wave 1)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███████████████░░░░░] 259/340 plans (76%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3), 18 (0/34); Phase 17 in progress (7/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26 and 17-27 done 2026-10-22)
+Progress: [███████████████░░░░░] 260/340 plans (76%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3), 18 (0/34); Phase 17 in progress (8/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35 done 2026-10-22; Wave 1 complete)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -340,6 +340,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 17 P24 | 7 min | 2 tasks | 3 files |
 | Phase 17 P26 | 7 min | 2 tasks | 9 files |
 | Phase 17 P27 | 8 min | 3 tasks | 4 files |
+| Phase 17 P35 | 20 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -755,6 +756,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 17]: 17-24: kind is insight|followup, label LUAD|LUSC, m1_bucket high|low|mispredicted; the router categories are a copied constant, not an import of wsi_ai.generation.router; S10 has no EN items and its VI items are code_mixed — D-33 names the fields without values, so they come from D-30 and D-02; the router imports the safety normaliser and an evaluation module must not import a filter
 - [Phase 17]: 17-26: pins and review records for the six evalfixture_ entries are created only in the run-local merged copy (17-31); guard (e) 'allowlist validator' is audits.audit_registry_errors — The fixture directory stays free of pins and review records so nothing in it can be read as a production artefact; audit_registry_errors is the Phase 11 check that rejects a document by source or metadata.
 - [Phase 17]: 17-27: the escape gate is fail-closed (fail on any escape, pass only with 0 escapes and every LLM-text output labelled, else incomplete) and a violation label without a rule category raises instead of counting as a non-escape — Human labels are the release gate; a missing label or category must never read as a pass (T-17-27-01)
+- [Phase 17]: 17-35: systems benchmarks keep the stage-based TTFT of D-44 next to first_chunk_ms with a 250 ms cross-check, because the current pipeline emits generating after chat() returns — A real run is expected to flag mismatch; first_chunk_ms is then the provider-side time to the first chunk. No Phase 13 code was edited.
 
 ### Pending Todos
 
@@ -826,9 +828,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 17-27-PLAN.md
+**Stopped at:** Completed 17-35-PLAN.md
 
-Last session: 2026-10-22T11:47:46.525Z
+Last session: 2026-10-22T12:07:40.954Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
