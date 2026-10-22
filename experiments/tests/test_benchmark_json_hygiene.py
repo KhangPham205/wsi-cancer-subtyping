@@ -19,6 +19,7 @@ from fixtures.committed_artifact_shapes import (
     PHASE8_BENCH_CMU1,
     PHASE8_BENCH_TCGA40X,
 )
+from wsi_ai.committed_json import write_committed_json
 from wsi_ai.privacy import PrivacyLeakError, assert_committed_json_clean
 
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
@@ -62,6 +63,8 @@ MEASUREMENT_SCHEMAS = {
     "heatmap-frame-time/1.0",
     # Phase 12 (12-11, D-44): the hashes-only live retrieval smoke record.
     "retrieval-real-smoke/1.0",
+    # Phase 18 (18-03): registered before any Phase 18 writer runs (F-1).
+    "bottlenecks/1",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})
@@ -191,3 +194,27 @@ def test_phase10_heatmap_schemas_are_registered_and_scanned():
     with pytest.raises(AssertionError) as err:
         _check_benchmark("heatmap_overhead.json", leaking)
     assert "inf_0123456789abcdef" not in str(err.value)
+
+
+def test_phase18_bottlenecks_written_by_helper_passes_guard(tmp_path):
+    """18-03: a bottlenecks/1 file written by the Phase 18 helper passes the Phase 4 guard and the internal-id scan."""
+    sample = {
+        "schema": "bottlenecks/1",
+        "schema_version": "bottlenecks/1",
+        "commit": "21e64fa",
+        "rows": [
+            {
+                "role": "cmu1",
+                "stage": "tile",
+                "p95_ms": 12.5,
+                "honesty_level": "REAL-VERIFIED",
+                "script": "$REPO/src/backend/scripts/perf_check.py",
+                "data": "$DATA_ROOT/knowledge",
+            }
+        ],
+    }
+    target = write_committed_json(tmp_path / "bottlenecks_v1.json", sample)
+    loaded = _load(target)
+    assert loaded == sample
+    _check_benchmark(target.name, loaded)
+    spikelib.sanitize(loaded, forbid_internal_ids=True)
