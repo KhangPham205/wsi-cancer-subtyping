@@ -5,6 +5,7 @@ import { AboutLicences } from "./AboutLicences";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { InsightPanel } from "./InsightPanel";
 import { QAChat } from "./QAChat";
+import { ReportPanel } from "./ReportPanel";
 import { useAssistantStatus } from "./useAssistantStatus";
 
 /**
@@ -71,7 +72,19 @@ export function AssistantSection({
           onStaleConflict={() => setFlags((prev) => ({ ...prev, stale: true }))}
         />
       )}
-      {reportSlot}
+      {reportSlot ?? (
+        <ReportPanel
+          inferenceId={inferenceId}
+          screening={screening}
+          modelAvailable={modelAvailable}
+          status={status}
+          statusError={error !== null}
+          pipelineStale={flags.inferenceId === inferenceId && flags.pipeline}
+          inferenceStale={flags.inferenceId === inferenceId && flags.stale}
+          onPipelineConflict={() => setFlags((prev) => ({ ...prev, pipeline: true }))}
+          onStaleConflict={() => setFlags((prev) => ({ ...prev, stale: true }))}
+        />
+      )}
       <AboutLicences />
     </div>
   );

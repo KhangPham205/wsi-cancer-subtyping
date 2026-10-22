@@ -372,3 +372,38 @@ export interface SuggestedQuestion {
   text: string;
   unverified: boolean;
 }
+
+/** One report row for the history plus the create/get poll cycle (Phase 15, D-56/D-57). */
+export interface ReportJobView {
+  job_id: string;
+  status: string;
+  stage: string | null;
+}
+
+export interface ReportInfo {
+  report_id: string;
+  inference_id: string;
+  slide_id: string;
+  language: "en" | "vi";
+  status: "queued" | "running" | "completed" | "failed";
+  stage: string | null;
+  job: ReportJobView | null;
+  pages: number | null;
+  pdf_bytes: number | null;
+  pdf_sha256: string | null;
+  content_sha256: string;
+  synthetic: boolean;
+  honesty_level: string | null;
+  insight_included: boolean;
+  qa_count: number;
+  created_at: string | null;
+  finished_at: string | null;
+  error: { code: string; message: string } | null;
+  download_url: string | null;
+}
+
+export interface ReportCreateRequest {
+  language: "en" | "vi";
+  insight_id?: string | null;
+  qa_ids?: string[] | null;
+}

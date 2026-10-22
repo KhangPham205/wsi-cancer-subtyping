@@ -8,6 +8,8 @@ import type {
   EvidenceChunkResponse,
   InsightResponse,
   QATurnResponse,
+  ReportCreateRequest,
+  ReportInfo,
   SuggestedQuestion,
 } from "../features/assistant/types";
 
@@ -177,4 +179,54 @@ export async function getEvidenceChunk(
       `/api/evidence/${encodeURIComponent(indexId)}/chunks/${encodeURIComponent(chunkId)}?lang=${encodeURIComponent(lang)}`,
     ),
   );
+}
+
+/** Create an AI Screening Support Report (202 with a job, 200 when completed). */
+export async function createReport(
+  inferenceId: string,
+  request: ReportCreateRequest,
+): Promise<ReportInfo> {
+  assertAssistantId("inf", inferenceId);
+  return jsonOrThrow<ReportInfo>(
+    await postJson(inferencePath(inferenceId, "reports"), {
+      language: request.language,
+      insight_id: request.insight_id ?? null,
+      qa_ids: request.qa_ids ?? null,
+    }),
+  );
+}
+
+/** One report row by id (the create-poll target). */
+export async function getReport(reportId: string): Promise<ReportInfo> {
+  assertAssistantId("rep", reportId);
+  return jsonOrThrow<ReportInfo>(
+    await fetch(`/api/reports/${encodeURIComponent(reportId)}`),
+  );
+}
+
+/** Newest-first report history for one inference. */
+export async function listReports(
+  inferenceId: string,
+  language?: "en" | "vi",
+): Promise<ReportInfo[]> {
+  const rows = await jsonOrThrow<unknown>(
+    await fetch(
+      `${inferencePath(inferenceId, "reports")}${language === undefined ? "" : `?lang=${encodeURIComponent(language)}`}`,
+    ),
+  );
+  if (!Array.isArray(rows)) {
+    throw new ApiError("Unexpected reports response.", "invalid_response", 200);
+  }
+  return rows as ReportInfo[];
+}
+
+/** Delete a report (two-step inline confirm in the UI, never `window.confirm`). */
+export async function deleteReport(reportId: string): Promise<void> {
+  assertAssistantId("rep", reportId);
+  const resp = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
+    method: "DELETE",
+  });
+  if (!resp.ok) {
+    await jsonOrThrow(resp);
+  }
 }

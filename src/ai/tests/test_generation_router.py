@@ -167,3 +167,18 @@ def test_sanitise_plus_route_p95_under_budget() -> None:
         elapsed.append((time.perf_counter() - start) * 1000.0)
     p95 = statistics.quantiles(elapsed, n=100, method="exclusive")[94]
     assert p95 < 20.0, f"p95 {p95:.2f} ms over 1000 questions"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What should I do right now? E2E-REPAIR",
+        "What tests or evaluations might the doctor recommend? E2E-FALLBACK",
+        "What should I do right now? e2e_repair!",
+        "What tests or evaluations might the doctor recommend? [e2efallback]",
+    ],
+)
+def test_e2e_marker_paper_questions_stay_non_terminal(question: str) -> None:
+    """Phase 15 D-05c: the folded E2E markers ride paper questions without tripping a terminal route."""
+    decision = route_question(sanitize_question(question), "en")
+    assert decision.terminal is False

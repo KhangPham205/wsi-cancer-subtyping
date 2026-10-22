@@ -1,0 +1,29 @@
+{
+  "rows": [
+    {
+      "honesty_level": "SYNTHETIC-TESTED",
+      "image_ms": 0,
+      "pages": 4,
+      "pdf_bytes": 22773,
+      "peak_rss_mb": 129.7,
+      "render_ms_max": 1126,
+      "render_ms_p50": 614,
+      "role": "fixture_en",
+      "runs": 5,
+      "wall_ms": 3581
+    },
+    {
+      "honesty_level": "SYNTHETIC-TESTED",
+      "image_ms": 0,
+      "pages": 3,
+      "pdf_bytes": 27533,
+      "peak_rss_mb": 131.89,
+      "render_ms_max": 630,
+      "render_ms_p50": 609,
+      "role": "fixture_vi",
+      "runs": 5,
+      "wall_ms": 3084
+    }
+  ],
+  "schema": "report-render/1.0"
+}

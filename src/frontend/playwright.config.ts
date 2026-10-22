@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
 //             patch data, no model (the honest empty states).
 //   seeded -> backend B (:8001) behind preview :4174: the seed_e2e_fixture.py slides
 //             and synthetic models (WSI_ALLOW_SYNTHETIC_MODELS=1).
-// workers stays 1: two backends, two previews and Chromium share little RAM.
+// workers stays 1: four backends, four previews and Chromium share little RAM.
 export default defineConfig({
   testDir: "./tests/browser",
   globalSetup: "./tests/browser/global.setup.ts",
@@ -27,7 +27,23 @@ export default defineConfig({
     {
       name: "seeded",
       use: { baseURL: "http://localhost:4174" },
-      testMatch: /(screening|heatmap-perf)\.spec\.ts/,
+      testMatch: /(screening|heatmap-perf|assistant|report|a11y)\.spec\.ts/,
+    },
+    // Phase 15 (15-03 D-64): the assistant-state backends, one spec each by
+    // grep tag. Backend C (:8002 -> :4175) is llm-offline; D (:8003 -> :4176)
+    // is index-missing. Both seed --only sample with synthetic models plus
+    // fake LLM allowed, and never write into the repository data/ tree.
+    {
+      name: "llm-offline",
+      use: { baseURL: "http://localhost:4175" },
+      testMatch: /assistant-states\.spec\.ts/,
+      grep: /@llm-offline/,
+    },
+    {
+      name: "index-missing",
+      use: { baseURL: "http://localhost:4176" },
+      testMatch: /assistant-states\.spec\.ts/,
+      grep: /@index-missing/,
     },
   ],
 });

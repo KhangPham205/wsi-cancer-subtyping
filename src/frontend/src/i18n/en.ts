@@ -395,6 +395,17 @@ export const en = {
   "report.ui.delete_cancel": "Cancel",
   "report.ui.creating": "Creating report…",
   "report.ui.failed": "Report creation failed.",
+  "report.ui.stage.loading_snapshot": "Loading snapshot",
+  "report.ui.stage.rendering_images": "Rendering images",
+  "report.ui.stage.rendering_pdf": "Rendering PDF",
+  "report.ui.stage.verifying": "Verifying",
+  "report.ui.stage.publishing": "Publishing",
+  "report.ui.include_heading": "Include in the report",
+  "report.ui.history_heading": "Report history",
+  "report.ui.status.queued": "Queued",
+  "report.ui.status.running": "Running",
+  "report.ui.status.completed": "Completed",
+  "report.ui.status.failed": "Failed",
 } as const;
 
 export type MessageKey = keyof typeof en;
