@@ -121,8 +121,8 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
   router, EN/VI rule engine, repair/fallback, renderer, audit
 
-- [ ] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
-  Ollama, status and insight/Q&A APIs, assistant store
+- [x] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
+  Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S, live R deferred)
 
 - [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up
   chat, "AI Screening Support Report", E2E and a11y, VI review
@@ -782,7 +782,7 @@ Plans:
 
   4. The extended import-guard test passes. The live `-m ollama` E2E on CMU-1 with a watermarked
      synthetic model completes a report and a follow-up.
-**Plans**: 3 plans
+**Plans**: 3/3 plans executed
 
 Plans:
 - [x] 14-01: Job kinds + lanes + priority migration + lease holding + Ollama unload in CUDA jobs +
@@ -791,7 +791,7 @@ Plans:
 - [x] 14-02: Assistant store (migrations) + insight/follow-up/conversation/evidence/suggested/
   safety-text endpoints + error codes + settings (done 2026-10-22; I+S, SVC-01/04 done, SVC-05 open on .env confirmation)
 
-- [ ] 14-03: `LLMStatusService` + `/api/assistant/status` + extended import guard + live E2E + ADR-25
+- [x] 14-03: `LLMStatusService` + `/api/assistant/status` + extended import guard + status panel + ADR-25 (done 2026-10-22; I+S, SVC-02/03/06 R deferred by user "defer live"; panel screenshots open — Playwright unrunnable on Node 18 host)
 
 ### Phase 15: AI Insight, follow-up Q&A & PDF report UI
 
@@ -935,7 +935,7 @@ Plans:
 | 11. Knowledge base, corpus & KG | v1.0 | 32/32 | In Progress | - |
 | 12. GraphRAG retrieval | v1.0 | 10/12 | In Progress | - |
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
-| 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
+| 14. Assistant service integration | v1.0 | 3/3 | In Progress | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 0/2 | Not started | - |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |

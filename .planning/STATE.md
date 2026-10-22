@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 15
 current_phase_name: ai-insight-follow-up-q-a-pdf-report-ui
 status: executing
-stopped_at: Completed 12-graphrag-retrieval-11-PLAN.md
-last_updated: "2026-10-22T04:35:41.050Z"
+stopped_at: Completed 14-03-PLAN.md
+last_updated: "2026-10-22T09:56:10.902Z"
 last_activity: 2026-10-22
 last_activity_desc: Merged planning/v1-clinicgraphrag (Phase 10 complete) into planning/phase13-clinicgraphrag (Phases 11-13)
-state_head: 7cadbb62e5276b5dcf3a46ee142ed7f5a9245f90
+state_head: 410d96969f6647c6d27f8760d78473a9e0bec70f
 progress:
   total_phases: 15
   completed_phases: 10
   total_plans: 248
-  completed_plans: 212
+  completed_plans: 215
   percent: 67
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — READY TO EXECUTE
-Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure) · Phase 14 2/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 pending)
+Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure) · Phase 14 3/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
-Last activity: 2026-10-22 — 14-02 assistant persistence/serving complete (store, cache parity, R-47 gate, R-46 runners, route table with real-worker tests; 3 commits; SVC-01/04 done, SVC-05 open on .env confirmation)
+Last activity: 2026-10-22 — 14-03 assistant status/guard/panel complete (status service plus preflight, extended import guard, status panel with Phase 15 seams, ADR-25, measured counts; 4 commits; I+S closed, SVC-02/03/06 R deferred by user "defer live")
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 214/242 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); in progress: 11 (32/32 executed, verification pending), 13 (8/9), 14 (2/3); planned: 16 (0/29)
+Progress: [██████████████████░░] 215/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 14 (3/3); in progress: 13 (8/9); planned: 15 (0/3), 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -714,9 +714,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-graphrag-retrieval-12-PLAN.md
+**Stopped at:** Completed 14-03-PLAN.md
 
-Last session: 2026-10-22T03:27:14.909Z
+Last session: 2026-10-22T09:56:10.543Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
