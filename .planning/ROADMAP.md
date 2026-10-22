@@ -115,7 +115,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 11: Knowledge base, corpus & KG** — allowlisted registry, fetch/pin, normalise,
   chunk, evidence-quoted KG, immutable RAG index
 
-- [ ] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG
+- [x] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG (completed 2026-10-22)
   expansion + RRF, provenance checks, EvidencePack, gold set
 
 - [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
@@ -656,7 +656,7 @@ quality numbers wait for Phase 17)
 
   4. `knowledge/eval/` holds gold set v1 (EN + VI parallel, nuggets with spans, dev/test by group)
      and its `PROTOCOL.md`.
-**Plans**: 10/12 plans executed in 8 waves
+**Plans**: 12/12 plans executed in 8 waves
 
 Plans:
 
@@ -694,7 +694,7 @@ Plans:
 
 **Wave 8** *(blocked on Wave 7 completion)*:
 
-- [ ] 12-12-PLAN.md — Docs closure: ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + Phase 12 ADRs (RET-03/04/05)
+- [x] 12-12-PLAN.md — Docs closure: ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + Phase 12 ADRs (RET-03/04/05)
 
 Cross-cutting constraints:
 

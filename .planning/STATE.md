@@ -14,7 +14,7 @@ progress:
   total_phases: 15
   completed_phases: 10
   total_plans: 242
-  completed_plans: 211
+  completed_plans: 212
   percent: 67
 ---
 
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phases 11 and 12 also open)
-Plan: Phase 11 28/32 · Phase 12 11/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
+Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phase 11 executed 32/32, verification pending; Phase 12 complete)
+Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
-Last activity: 2026-10-22 — 12-11 live R verification complete (REAL-VERIFIED mechanics, tau silent, SC-1 pair exit 0); Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
+Last activity: 2026-10-22 — 12-12 docs closure complete (ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + ADR-54..56); Phase 12 complete 12/12, verification deferred to another model per user choice
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 206/242 plans ([███████░░░] 67%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (10/12), 13 (8/9); planned: 16 (0/29)
+Progress: [██████████████████░░] 212/242 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); in progress: 11 (32/32 executed, verification pending), 13 (8/9); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -463,6 +463,10 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 12-graphrag-retrieval]: 12-08: regen_golden reaches Phase 11 only through the knowledge_io seam (seam gains compute_doc_id); snapshot rows are duck-typed namespaces
 - [Phase 12-graphrag-retrieval]: 12-08: version_pins.json maps retriever_version/default_config_sha256 and qf_version/templates_sha256 with the 13 D-62 bump-plus-ADR discipline
 - [Phase 12-graphrag-retrieval]: 12-08: RET-03/RET-04 boxes stay Pending per the shared-ID gate (12-11/12-12 and 12-12 unfinished); test_gdc_test_doubles one-off full-suite flake observed, unrelated
+- [Phase 12-graphrag-retrieval]: 12-12: Phase 12 ADRs take numbers ADR-54..56 (this branch max was ADR-53, teammate branch `planning/v1-clinicgraphrag` max ADR-48; ADR-25 stays reserved for Phase 14) — ADR-54 deterministic retrieval, ADR-55 `:memory:` hydration amending ADR-53, ADR-56 gold v1; no τ ADR (D-44 exception silent)
+- [Phase 12-graphrag-retrieval]: 12-12: gold ADR cites the manifest `authorship_label` only; the verbatim label was removed from the ADR draft to keep the prohibition (no hand-typed label in docs; verified by grep)
+- [Phase 12-graphrag-retrieval]: 12-12: experiments suite re-measured 628 passed / 39 skipped / 4 failed — 3 pre-existing spike-constraints drift plus 1 pre-existing `test_spike_results_have_valid_envelope` unknown-schema for 12-11's committed `retrieval_real_smoke.json` (pre-dates 12-12; fix belongs to the hygiene owner, not this docs plan)
+- [Phase 12-graphrag-retrieval]: 12-12: Phase 12 complete 12/12 (verification deferred to another model per user choice); RET-01/02/04 at I,S, RET-03 at I,S,R-mechanics (no quality claim), RET-05 at I,S,R
 - [Phase 07]: 07-03: build_model_card adds keyword-only contract_sha256/created_at; build_synthetic_card for --allow-synthetic (reversible) — D-30 signature kept; register_model.py supplies the contract hash
 - [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
 - [Phase 07]: 07-04: write_cohort_extractions pins exclude runtime-only patch_config keys (batch_size, precision, num_workers) so a rerun with a different worker count is not a conflict — D-09 idempotent rerun; D-10 allows 2 or 4 workers
@@ -699,7 +703,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 12-graphrag-retrieval-11-PLAN.md
+**Stopped at:** Completed 12-graphrag-retrieval-12-PLAN.md
 
 Last session: 2026-10-22T03:27:14.909Z
 
