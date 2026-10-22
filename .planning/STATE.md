@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 13
-current_phase_name: grounded-generation-safety-engine
+current_phase: 14
+current_phase_name: assistant-service-integration
 status: executing
 stopped_at: Completed 12-graphrag-retrieval-11-PLAN.md
-last_updated: "2026-10-22T03:27:15.261Z"
-last_activity: 2026-10-20
+last_updated: "2026-10-22T04:31:56.396Z"
+last_activity: 2026-10-22
 last_activity_desc: Merged planning/v1-clinicgraphrag (Phase 10 complete) into planning/phase13-clinicgraphrag (Phases 11-13)
-state_head: 986529ec96082567912d82552bce569851962001
+state_head: 011f6f759de88f8a000ede327fef737df70f1e0b
 progress:
   total_phases: 15
   completed_phases: 10
-  total_plans: 242
+  total_plans: 245
   completed_plans: 212
   percent: 67
 ---
@@ -30,7 +30,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phase 11 executed 32/32, verification pending; Phase 12 complete)
+Phase: 14 (assistant-service-integration) — READY TO EXECUTE
 Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
 Last activity: 2026-10-22 — 12-12 docs closure complete (ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + ADR-54..56); Phase 12 complete 12/12, verification deferred to another model per user choice
@@ -53,6 +53,11 @@ the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.
 separator; only D-40/D-48/D-60 parse), so it reports `passed: false` with zero actionable uncovered items. Manual
 audit: all 65 decisions D-01..D-65 are cited in 13-01..13-09 plan objectives/actions (grep-verified 65/65).
 Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10/10 (GEN-01..04, SAFE-01..06).
+
+**Planning override (Phase 14, 2026-10-22, same parser limitation as Phase 13 — re-surface at verify-phase):**
+the decision-coverage gate cannot parse 14-CONTEXT.md's `- **D-NN Title.**` bullets and reports `passed: false`
+with zero uncovered items. Manual audit: all 43 decisions D-01..D-43 are cited in 14-01..14-03 (grep-verified 43/43).
+Requirements gate: 6/6 (SVC-01..06). Plan-checker skipped (user choice: plan → execute only).
 
 ## Performance Metrics
 

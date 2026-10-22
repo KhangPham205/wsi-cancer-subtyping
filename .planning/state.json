@@ -36,22 +36,22 @@
     {
       "number": "7",
       "name": "Baseline MIL on real data",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "8",
       "name": "Dual-path encoders & cohort features",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "9",
       "name": "AGDPF-WSI fusion & Table-5 ablation",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "10",
       "name": "Explainability & screening output UI",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "11",
@@ -66,7 +66,7 @@
     {
       "number": "13",
       "name": "Grounded generation & safety engine",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "14",
@@ -97,7 +97,7 @@
   "next": {
     "command": "/gsd:progress --next",
     "label": "Advance to the next step",
-    "reason": "Phase 13 of 15 · 40% · executing"
+    "reason": "Phase 14 of 15 · 67% · executing"
   },
-  "updated_at": "2026-10-19T15:42:18.306Z"
+  "updated_at": "2026-10-22T04:31:56.420Z"
 }
