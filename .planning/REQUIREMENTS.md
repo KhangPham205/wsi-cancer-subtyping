@@ -413,13 +413,18 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Insight and Q&A UI (UI) — Phase 15
 
-- [ ] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
+- [x] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
   progress and a provenance footer. The `AnswerRenderer` outputs text nodes and cite chips only;
   there is no HTML or markdown rendering, and an XSS test covers this.
-- [ ] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
+  (15-01, 2026-10-22: parseAnswer whitelist plus contractKeys pin, text-node renderer plus
+  noUnsafeHtml gate, user-initiated InsightPanel with stage-plus-tokens polling, report_ui texts;
+  synthetic fixtures only, held-out test pending Phase 16.)
+- [x] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
   attribute, the citation, section, licence badge, credit line, retrieval signals and the KG path.
   It follows the attribution rules (NCI translation notice in VI, CDC no-endorsement, NHS "as at")
   and focus management (Esc returns to the chip).
+  (15-01, 2026-10-22: non-modal aside, verbatim snippets, lazy revoked check, heading focus plus
+  Esc focus return; synthetic fixtures only.)
 - [ ] **UI-03** (I,S): The follow-up chat polls, and includes:
   - suggested questions, starting with the paper's two examples;
   - a 500-character limit and a stateless-answer notice;
@@ -598,7 +603,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
 | SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
-| UI-01, UI-02, UI-03, UI-04, UI-05 | Phase 15 | Pending |
+| UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
+| UI-03, UI-04, UI-05 | Phase 15 | Pending |
 | RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
 | EVV-01, EVV-02, EVV-03 | Phase 16 | Pending |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |

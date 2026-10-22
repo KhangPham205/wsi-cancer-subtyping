@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 15
 current_phase_name: ai-insight-follow-up-q-a-pdf-report-ui
 status: executing
-stopped_at: Completed 14-03-PLAN.md
-last_updated: "2026-10-22T09:56:10.902Z"
+stopped_at: Completed 15-01-PLAN.md
+last_updated: "2026-10-22T18:36:35Z"
 last_activity: 2026-10-22
-last_activity_desc: Merged planning/v1-clinicgraphrag (Phase 10 complete) into planning/phase13-clinicgraphrag (Phases 11-13)
+last_activity_desc: 15-01 assistant foundation complete (renderer, drawer, insight UX, report_ui texts, Task 0 audit; 7 commits; I+S, axe vitest gate green)
 state_head: 410d96969f6647c6d27f8760d78473a9e0bec70f
 progress:
   total_phases: 15
   completed_phases: 10
   total_plans: 248
-  completed_plans: 215
+  completed_plans: 216
   percent: 67
 ---
 
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — READY TO EXECUTE
+Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — 15-01 DONE, 15-02 NEXT
 Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure) · Phase 14 3/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
-Last activity: 2026-10-22 — 14-03 assistant status/guard/panel complete (status service plus preflight, extended import guard, status panel with Phase 15 seams, ADR-25, measured counts; 4 commits; I+S closed, SVC-02/03/06 R deferred by user "defer live")
+Last activity: 2026-10-22 — 15-01 assistant foundation complete (whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX with availability matrix, report_ui texts, Task 0 seam audit; 7 commits; I+S, axe vitest gate green, Playwright not runnable on Node 18 host)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 215/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 14 (3/3); in progress: 13 (8/9); planned: 15 (0/3), 16 (0/29)
+Progress: [██████████████████░░] 216/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 14 (3/3); in progress: 13 (8/9), 15 (1/3); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -293,6 +293,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |
 | Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
 | Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
+| Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P01 | 59 min | 6 tasks | 45 files |
 
 ## Accumulated Context
 
@@ -649,6 +650,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: 11-31: real index idx_8cf237528cb333ff active (270 chunks, bge-m3 digest-pinned); chunker rule-8 split + whitespace-tolerant coverage (CHUNKER_VERSION 1.1.0)
 - [Phase 11-knowledge-base-corpus-kg]: Phase 11 ADRs numbered ADR-49..53 (max of this branch ADR-45 and teammate-branch ADR-48 + 1); each Status line records the renumber — Avoids merge collisions with the teammate branch's ADR-43..48; ADR-25 stays reserved for Phase 14 on both
 - [Phase 11-knowledge-base-corpus-kg]: KB-01 and KB-06 marked complete via the shared-ID gate (ready-ids 2/2); Phase 11 ends 32/32 with all KB/KG requirements at evidenced levels, VI wording UNVERIFIED — 11-32-SUMMARY honesty levels: KB-01 I,S; KB-02/03/05 I,S,R; KB-04 I,S; KB-06 R; KG-01 I,S; KG-02 R
+- [Phase 15-ai-insight-follow-up-q-a-pdf-report-ui]: 15-01: screening/1 carries no stale field, so D-31 reason 3 fires from a per-inference inferenceStale 409 flag (adapters-only, no backend change); D-05f/D-05a/D-08 are verified no-ops; qa stays enabled under inference_pipeline_stale (R-47 exemption)
+- [Phase 15-ai-insight-follow-up-q-a-pdf-report-ui]: 15-01: axe-core plus @axe-core/playwright pinned exactly at 4.13.0 (dev-only) under the standing HungPham-VNU auto-approval; vitest axe gate green; Playwright unrunnable on the Node 18 host (recorded not run, never faked)
 
 ### Pending Todos
 
@@ -714,9 +717,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 14-03-PLAN.md
+**Stopped at:** Completed 15-01-PLAN.md
 
-Last session: 2026-10-22T09:56:10.543Z
+Last session: 2026-10-22T18:36:35Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None

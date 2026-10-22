@@ -822,7 +822,7 @@ user-initiated)
 
 Plans:
 **Wave 1**
-- [ ] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX
+- [x] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX (done 2026-10-22; I+S, axe vitest gate green, Playwright not runnable on Node 18 host)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
