@@ -183,3 +183,13 @@ class InferencePipelineStaleError(RuntimeError):
     """A trained-provenance result from an outdated pipeline (R-47)."""
 
     error_code: ClassVar[str] = "inference_pipeline_stale"
+
+
+class StaleSlideError(RuntimeError):
+    """The slide file changed after the inference was computed (14-02 D-30).
+
+    Carries the ``stale_inference`` code; the backend maps it onto Phase 10's
+    ``StaleInferenceError`` HTTP 409 (XR-10: separate classes, one code).
+    """
+
+    error_code: ClassVar[str] = "stale_inference"
