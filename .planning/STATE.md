@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-33-PLAN.md
-last_updated: "2026-10-22T02:07:22.904Z"
+stopped_at: Completed 16-34-PLAN.md
+last_updated: "2026-10-22T02:18:14.740Z"
 last_activity: 2026-10-22
 last_activity_desc: Phase 16 execution started
-state_head: 5e2e22b4d3c23d33a0a5e8b626322705d4662fe2
+state_head: 06998d86689d9142e726f6aff0823898af9ede46
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 334
-  completed_plans: 241
+  completed_plans: 242
   percent: 40
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 36 of 39 (16-01..16-33, 16-35, 16-36 and 16-37 executed; gap closure 16-30..16-39 executing, 6 waves)
-Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-34 and 16-39 stop at blocking user checkpoints; no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
-Last activity: 2026-10-22 — Plan 16-33 complete (the six registered cards re-applied V4 first after the user's approval; V0 and V4 name the randomisation level and carry the attention_uv rho, V1/V2/V3/V5 byte-identical, lock count stays 1; backend 373 passed, no held-out access)
+Plan: 37 of 39 (16-01..16-37 executed; gap closure 16-30..16-39 executing, 6 waves)
+Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-39 stops at a blocking user checkpoint (16-34 is done); no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
+Last activity: 2026-10-22 — Plan 16-34 complete (eight re-captured attention screenshots approved by the user and committed in 195e4b1; EVV-02 and EVV-03 back to Complete (L); the 16-02 card and UI attention gap item RESOLVED; lock count stays 1, real trees unchanged)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -314,6 +314,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P36 | 100min | 2 tasks | 2 files |
 | Phase 16 P32 | 7min | 3 tasks | 10 files |
 | Phase 16 P33 | 25min | 3 tasks | 1 files |
+| Phase 16 P34 | 15min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -703,6 +704,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-32: the 95 % bracket after a median rho is labelled 'of the per-slide mean' on the randomisation, attention_head and fold lines (the deletion line keeps '95 % CI'); the attention_head line names no flag and no threshold, the pre-registered flag only the encoder_and_head line; level tokens only select catalogue keys and are never rendered; heldOutGuard rule 5 fails closed when the card has a weights prefix — Gap truth 8 item (c) and IN-05a of 16-REVIEW.md; VI wording of the three new keys is an UNVERIFIED draft; UI-SPEC amended (gap closure 16-32)
 - [Phase 16]: Gap-closure tracer gates (orchestrator, 2026-10-22): with auto-advance off, execute-plan.md stops after each `type="tracer"` task for a human-verify checkpoint. 16-30, 16-31, 16-35, 16-36, 16-37 and 16-32 skipped that stop (each re-ran its tracer verify, which passed, and continued). The user accepted them on the evidence (tracer verify, plan verification, wave test gates green) and chose to stop at the tracer of 16-33, 16-34, 16-38 and 16-39
 - [Phase 16]: 16-33: the six registered cards were re-applied V4 first after the user's approval; each write matched its dry run, V0 and V4 changed only under held_out_test.attention_checks, V1/V2/V3/V5 are byte-identical, the lock stays at access_count 1, and the 16-02 after copies are kept as <id>.after-16-02.json for rollback
+- [Phase 16]: [Phase 16]: 16-34: the user approved the eight re-captured V4 and V0 attention screenshots (replies "Approved" and "approved") before they moved into uat/; EVV-02 and EVV-03 returned to Complete (L) although requirements.ready-ids reported them blocked by 16-38 and 16-39, because the plan requires it after the approval; requirements.mark-complete reformatted REQUIREMENTS.md and could not match the combined traceability row, so the file was restored to its committed content and edited by hand — The sibling plans 16-38 and 16-39 are documentation only; the tool's side effect would have added about 90 unrelated blank lines
 
 ### Pending Todos
 
@@ -772,9 +774,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-33-PLAN.md
+**Stopped at:** Completed 16-34-PLAN.md
 
-Last session: 2026-10-22T02:07:22.661Z
+Last session: 2026-10-22T02:18:14.450Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
