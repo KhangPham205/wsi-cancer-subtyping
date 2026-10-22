@@ -132,6 +132,6 @@ def test_retrieval_metrics_import_stays_light() -> None:
         "assert not {'torch', 'qdrant_client'} & set(sys.modules)"
     )
     result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, cwd=str(AI_ROOT)
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, cwd=str(AI_ROOT), check=False
     )
     assert result.returncode == 0, result.stderr[-2000:]
