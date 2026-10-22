@@ -1,0 +1,79 @@
+schema: texts/1.0
+set: report_ui
+version: report_ui.v1
+language: vi
+review_status: unverified
+review_record: null
+texts:
+  report:
+    title: "Báo cáo hỗ trợ sàng lọc bằng AI"
+    subtitle_en: "Bản gốc tiếng Anh của báo cáo tiếng Việt."
+    badge: "Hỗ trợ sàng lọc — không phải chẩn đoán."
+    generated_at: "Được tạo lúc {generated_at} UTC."
+    language_review_note: "Văn bản tiếng Việt là bản nháp và chưa được dịch giả y khoa rà soát (UNVERIFIED)."
+    footer:
+      page: "Trang"
+      of: "trên"
+      not_diagnostic: "Không dùng để chẩn đoán."
+    section:
+      slide: "Slide"
+      top_patches: "Các mảnh được chú ý nhiều nhất"
+      screening: "Kết quả sàng lọc"
+      model_card: "Thẻ mô hình"
+      insight: "AI Insight"
+      qa: "Hỏi đáp"
+      references: "Tài liệu tham khảo"
+      provenance: "Nguồn gốc"
+    qa:
+      user_question: "Câu hỏi"
+      ai_reply: "Trả lời"
+    insight_unavailable:
+      llm_unavailable: "Mô hình ngôn ngữ không khả dụng nên chưa tạo insight."
+      index_unavailable: "Chỉ mục bằng chứng không khả dụng nên chưa tạo insight."
+      not_generated: "Chưa có insight nào được tạo cho báo cáo này."
+    references:
+      not_cited: "Đã truy xuất nhưng không trích dẫn"
+    provenance:
+      llm_model: "Mô hình ngôn ngữ"
+      index_version: "Chỉ mục bằng chứng"
+      kg_version: "Đồ thị tri thức"
+      ruleset_version: "Quy tắc an toàn"
+      router_version: "Bộ định tuyến"
+      texts_version: "Văn bản"
+      generated_at: "Giờ tạo"
+      data_acknowledgement: "Ghi nhận dữ liệu"
+  badges:
+    safety_edited:
+      label: "Đã biên tập an toàn"
+      description: "Bộ lọc an toàn đã biên tập câu chữ. Văn bản bị gỡ không bao giờ hiển thị."
+    standard_response:
+      label: "Trả lời chuẩn"
+      description: "Trả lời từ bằng chứng truy xuất mà không sinh bằng mô hình."
+    out_of_scope:
+      label: "Ngoài phạm vi"
+      description: "Câu hỏi này nằm ngoài những gì trợ lý có thể trả lời."
+    emergency:
+      label: "Khẩn cấp"
+      description: "Tình huống này có thể khẩn cấp — hãy đi khám ngay."
+    crisis:
+      label: "Khủng hoảng"
+      description: "Bạn xứng đáng được hỗ trợ — hãy gọi cấp cứu hoặc đường dây trợ giúp ngay."
+    synthetic:
+      label: "Tổng hợp"
+      description: "Được tạo bằng mô hình thử nghiệm hoặc bằng chứng giả định — không phải dự đoán thật."
+  qa:
+    stateless_notice: "Mỗi câu hỏi được trả lời độc lập với kết quả sàng lọc và bằng chứng; các câu trả lời trước không được dùng lại."
+    storage_notice: "Các câu hỏi được lưu trên máy này."
+  insight:
+    heading: "AI Insight — những điều thường xảy ra tiếp theo"
+    no_summary: "Chưa có insight nào được tạo."
+    older_configuration: "Insight này thuộc cấu hình cũ. Tạo insight mới sẽ thay thế nó."
+  evidence:
+    grounding_only: "Nguồn này không có đoạn hiển thị được; chỉ hiển thị trích dẫn."
+    fixture_warning: "Dữ liệu thử nghiệm — không phải hướng dẫn y khoa."
+    source_revoked: "Nguồn này đã bị thu hồi."
+    retrieved_not_cited: "Đã truy xuất nhưng không trích dẫn"
+  about:
+    nci_credit: "Tài liệu của Viện Ung thư Quốc gia Hoa Kỳ thuộc phạm vi công cộng tại Hoa Kỳ."
+    cdc_statement: "Tài liệu của CDC thuộc phạm vi công cộng; việc dùng nguồn CDC không hàm ý chứng thực."
+    ogl_statement: "Chứa thông tin công thuộc giấy phép Open Government Licence v3.0."

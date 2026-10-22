@@ -553,7 +553,9 @@ def test_merged_safety_texts_single_route(client, app):
     body = resp.json()
     assert body["schema_version"] == "safety-texts/0"
     assert body["lang"] == "en"
-    assert {entry["name"] for entry in body["sets"]} == {"safety_texts", "assistant_ui"}
+    assert {entry["name"] for entry in body["sets"]} == {"safety_texts", "assistant_ui", "report_ui"}
+    by_name = {entry["name"]: entry for entry in body["sets"]}
+    assert by_name["report_ui"]["version"] == "report_ui.v1"
     from wsi_ai.generation.safety_texts import REQUIRED_V0_KEYS
 
     assert set(REQUIRED_V0_KEYS) <= set(body["texts"])

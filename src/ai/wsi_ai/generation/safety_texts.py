@@ -378,7 +378,7 @@ class TextSetConflictError(SafetyTextsError):
 #: Text sets loadable by :func:`load_text_set` (14-02 D-32: Phase 14's
 #: ``assistant_ui`` joins Phase 13's ``safety_texts``; Phase 15 appends its
 #: report set here). Files are ``texts/<name>.v1.<lang>.yaml``.
-TEXT_SET_NAMES: tuple[str, ...] = (TEXT_SET_NAME, "assistant_ui")
+TEXT_SET_NAMES: tuple[str, ...] = (TEXT_SET_NAME, "assistant_ui", "report_ui")
 
 
 def load_text_set(name: str = TEXT_SET_NAME, version: str = "v1") -> TextSet:

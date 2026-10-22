@@ -100,8 +100,9 @@ from app.schemas.assistant import (
 
 logger = logging.getLogger(__name__)
 
-#: Merged text sets for the safety-texts route (D-32).
-TEXT_SETS = ("safety_texts", "assistant_ui")
+#: Merged text sets for the safety-texts route (D-32; Phase 15 D-05b appends
+#: ``report_ui`` so its version, sha and review status travel in ``sets``).
+TEXT_SETS = ("safety_texts", "assistant_ui", "report_ui")
 
 #: Fields where citation/attribution URLs may appear (D-33 privacy scan).
 EVIDENCE_URL_FIELDS = frozenset({"url", "citation", "locator", "attribution"})

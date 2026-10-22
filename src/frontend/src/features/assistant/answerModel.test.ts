@@ -15,18 +15,34 @@ import followupRepairedEn from "./__fixtures__/answers/followup_repaired_en.json
 import followupUrgentEn from "./__fixtures__/answers/followup_urgent_en.json";
 import insightGeneratedEn from "./__fixtures__/answers/insight_generated_en.json";
 import insightSyntheticEn from "./__fixtures__/answers/insight_synthetic_en.json";
+import renderOrderCases from "../../../../ai/tests/fixtures/reporting/render_order_cases.json";
 
-function block(role: string, variant: AnswerBlock["variant"], title = ""): AnswerBlock {
-  return {
-    block_id: "b00-x",
-    type: "callout",
-    role,
-    owner: "code",
-    variant,
-    title,
-    segments: [{ text: title || role }],
+interface RenderOrderCase {
+  name: string;
+  blocks: Array<{ role: string; variant: AnswerBlock["variant"] }>;
+  expected_roles: string[];
+  moved: boolean;
+}
+
+function blocksFromCase(blocks: RenderOrderCase["blocks"]): AnswerBlock[] {
+  return blocks.map((entry, index) => ({
+    block_id: `b${String(index).padStart(2, "0")}-${entry.role}`,
+    type: "callout" as const,
+    role: entry.role,
+    owner: "code" as const,
+    variant: entry.variant,
+    title: entry.role,
+    segments: [{ text: entry.role }],
     items: null,
-  };
+  }));
+}
+
+function renderCase(name: string): RenderOrderCase {
+  const found = (renderOrderCases.cases as RenderOrderCase[]).find((entry) => entry.name === name);
+  if (!found) {
+    throw new Error(`render_order_cases.json has no case ${name}`);
+  }
+  return found;
 }
 
 describe("mergeAdjacentCites", () => {
@@ -64,35 +80,33 @@ describe("flattenAnswerText", () => {
 });
 
 describe("hoistEmergencyFirst", () => {
-  it("moves the emergency callout after the synthetic callout (inline render-order case)", () => {
+  it("moves the emergency callout after the synthetic callout (shared render-order case)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    // Inline copy of the Task 5 render_order_cases.json synthetic-first case
-    // (reconciled on merge per the 15-01 Task 3 read_first note).
-    const blocks = [
-      block("synthetic", "synthetic", "Synthetic"),
-      { ...block("result", null, ""), type: "paragraph" as const, segments: [{ text: "result" }] },
-      block("urgent", "emergency", "Seek urgent care"),
-    ];
+    // Reconciled with Task 5: the case lives in render_order_cases.json,
+    // shared with the 15-03 PDF path.
+    const shared = renderCase("synthetic-first-then-emergency");
+    const blocks = blocksFromCase(shared.blocks);
     const hoisted = hoistEmergencyFirst(blocks);
-    expect(hoisted.map((entry) => entry.role)).toEqual(["synthetic", "urgent", "result"]);
-    expect(warn).toHaveBeenCalledOnce();
+    expect(hoisted.map((entry) => entry.role)).toEqual(shared.expected_roles);
+    expect(warn).toHaveBeenCalledTimes(shared.moved ? 1 : 0);
     warn.mockRestore();
   });
 
-  it("leaves the insight urgent-symptoms block untouched", () => {
+  it("leaves the insight urgent-symptoms block untouched (shared render-order case)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const blocks = [
-      { ...block("result", null, ""), type: "paragraph" as const, segments: [{ text: "result" }] },
-      block("urgent-symptoms", "emergency", "Urgent symptoms"),
-    ];
+    const shared = renderCase("insight-urgent-block-untouched");
+    const blocks = blocksFromCase(shared.blocks);
     expect(hoistEmergencyFirst(blocks)).toBe(blocks);
+    expect(blocks.map((entry) => entry.role)).toEqual(shared.expected_roles);
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
   it("keeps an already-ordered answer identical", () => {
-    const blocks = [block("synthetic", "synthetic"), block("urgent", "emergency")];
-    expect(hoistEmergencyFirst(blocks)).toBe(blocks);
+    const shared = renderCase("synthetic-first-then-emergency");
+    const ordered = blocksFromCase(shared.blocks);
+    const hoisted = hoistEmergencyFirst(ordered);
+    expect(hoistEmergencyFirst(hoisted)).toBe(hoisted);
   });
 });
 

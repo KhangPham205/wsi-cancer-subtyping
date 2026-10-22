@@ -26,10 +26,20 @@ export interface UseInsight {
   /** Live stage label while generating, plus token count while `generating`. */
   stage: string | null;
   tokensOut: number | null;
+  /** Latest `job.message` while generating (drives the repair-attempt line). */
+  jobMessage: string | null;
   /** The last Generate failure (409 `inference_pipeline_stale` included). */
   generateError: { code: string | null; message: string } | null;
   /** POST once: a 200 renders at once, a 202 polls `GET /insights/{id}`. */
   generate: (language: "en" | "vi") => Promise<void>;
+}
+
+function jobMessageOf(row: InsightResponse): string | null {
+  const job = row.job as { message?: unknown } | null;
+  if (job !== null && typeof job === "object" && typeof job.message === "string") {
+    return job.message;
+  }
+  return null;
 }
 
 function toLoad(row: InsightResponse): InsightLoad {
@@ -67,6 +77,7 @@ export function useInsight(inferenceId: string | null): UseInsight {
   const [generating, setGenerating] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
   const [tokensOut, setTokensOut] = useState<number | null>(null);
+  const [jobMessage, setJobMessage] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<{ code: string | null; message: string } | null>(null);
   const pollIdRef = useRef<string | null>(null);
   const pollLangRef = useRef<"en" | "vi">("en");
@@ -77,6 +88,7 @@ export function useInsight(inferenceId: string | null): UseInsight {
     setGenerating(false);
     setStage(null);
     setTokensOut(null);
+    setJobMessage(null);
     setGenerateError(null);
     if (inferenceId === null) {
       setEn({ state: "none" });
@@ -122,6 +134,7 @@ export function useInsight(inferenceId: string | null): UseInsight {
       }
       setStage(row.stage);
       setTokensOut(row.tokens_out);
+      setJobMessage(jobMessageOf(row));
       return false;
     },
     [],
@@ -140,6 +153,7 @@ export function useInsight(inferenceId: string | null): UseInsight {
           pollIdRef.current = null;
           setGenerating(false);
           setStage(null);
+          setJobMessage(null);
           return "stop";
         }
         return "continue";
@@ -154,6 +168,7 @@ export function useInsight(inferenceId: string | null): UseInsight {
         pollIdRef.current = null;
         setGenerating(false);
         setStage(null);
+        setJobMessage(null);
         return "stop";
       }
     },
@@ -170,16 +185,19 @@ export function useInsight(inferenceId: string | null): UseInsight {
       setGenerateError(null);
       setStage(null);
       setTokensOut(null);
+      setJobMessage(null);
       try {
         const row = await createInsight(inferenceId, language);
         if (applyCompleted(row, language)) {
           pollIdRef.current = null;
           setGenerating(false);
           setStage(null);
+          setJobMessage(null);
         } else {
           pollIdRef.current = row.insight_id;
           setStage(row.stage);
           setTokensOut(row.tokens_out);
+          setJobMessage(jobMessageOf(row));
         }
       } catch (error: unknown) {
         setGenerateError({
@@ -189,10 +207,11 @@ export function useInsight(inferenceId: string | null): UseInsight {
         pollIdRef.current = null;
         setGenerating(false);
         setStage(null);
+        setJobMessage(null);
       }
     },
     [inferenceId, generating, applyCompleted],
   );
 
-  return { en, vi, generating, stage, tokensOut, generateError, generate };
+  return { en, vi, generating, stage, tokensOut, jobMessage, generateError, generate };
 }

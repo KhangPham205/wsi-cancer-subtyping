@@ -309,3 +309,58 @@
   cursor: pointer;
   padding: 0 8px;
 }
+
+/* ---- insight panel ---- */
+.insight-panel {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 16px;
+}
+
+.insight-panel h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.insight-panel__stage {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0;
+}
+
+.insight-panel__busy,
+.insight-panel__cold {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+
+.insight-panel__empty {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+
+.insight-panel__older {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+
+.insight-panel__provenance {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+
+/* ---- about licences ---- */
+.about-licences {
+  font-size: 11px;
+}
+
+.about-licences p {
+  margin: 4px 0;
+}

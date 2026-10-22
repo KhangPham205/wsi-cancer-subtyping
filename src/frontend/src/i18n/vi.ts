@@ -323,4 +323,77 @@ export const vi = {
   "evidence.drawer_close": "Đóng ngăn nguồn",
   "evidence.copy_ids": "Sao chép mã tài liệu và mã đoạn",
   "evidence.original_language": "Ngôn ngữ gốc: {language}",
+
+  // Lý do trợ lý không khả dụng (Giai đoạn 15, D-31/D-32; UNVERIFIED)
+  "assistant.reason.model_unavailable": "Chưa có mô hình — cần huấn luyện hoặc checkpoint.",
+  "assistant.reason.no_inference": "Chưa chọn dự đoán nào. Hãy chạy một dự đoán ở tab Phân tích AI.",
+  "assistant.reason.inference_stale": "Kết quả này đã cũ — hãy chạy lại xử lý và dự đoán.",
+  "assistant.reason.synthetic_refused": "Máy chủ này từ chối kết quả tổng hợp. Hãy chạy một dự đoán thật.",
+  "assistant.reason.inference_pipeline_stale":
+    "Kết quả này thuộc pipeline suy luận cũ. Hãy chạy lại dự đoán để dùng trợ lý hoặc tạo báo cáo.",
+  "assistant.reason.assistant_disabled": "Máy chủ này đã tắt AI Insight.",
+  "assistant.reason.llm_unavailable":
+    "Dịch vụ mô hình ngôn ngữ chưa chạy. Dự đoán mô hình ở trên không bị ảnh hưởng.",
+  "assistant.reason.llm_unsupported_version":
+    "Phiên bản dịch vụ mô hình ngôn ngữ không được hỗ trợ. Dự đoán mô hình ở trên không bị ảnh hưởng.",
+  "assistant.reason.llm_model_missing":
+    "Chưa cài mô hình ngôn ngữ theo yêu cầu. Dự đoán mô hình ở trên không bị ảnh hưởng.",
+  "assistant.reason.llm_digest_mismatch":
+    "Mô hình ngôn ngữ đã cài không khớp bản dựng đã duyệt. Dự đoán mô hình ở trên không bị ảnh hưởng.",
+  "assistant.reason.index_unavailable": "Chưa dựng chỉ mục bằng chứng — không có insight có căn cứ.",
+  "assistant.reason.index_incompatible": "Chỉ mục tri thức đang dùng không tương thích với phần mềm này.",
+  "assistant.reason.status_unknown": "Không tải được trạng thái trợ lý.",
+  "assistant.reason.path_config": "Lỗi cấu hình đường dẫn máy chủ — hãy liên hệ quản trị viên.",
+
+  // Các bước của tác vụ trợ lý (Giai đoạn 15, D-04/D-20; UNVERIFIED)
+  "assistant.stage.queued": "Đang xếp hàng",
+  "assistant.stage.starting": "Đang bắt đầu",
+  "assistant.stage.waiting_gpu": "Đang chờ GPU",
+  "assistant.stage.retrieving": "Đang truy xuất bằng chứng",
+  "assistant.stage.loading_model": "Đang nạp mô hình",
+  "assistant.stage.generating": "Đang sinh",
+  "assistant.stage.validating": "Đang kiểm tra",
+  "assistant.stage.persisting": "Đang lưu",
+  "assistant.stage.completed": "Hoàn tất",
+  "assistant.stage.failed": "Thất bại",
+  "assistant.stage.working": "Đang xử lý",
+  "assistant.stage.repair_attempt": "Lần sửa {done} trên {total}.",
+  "assistant.stage.waiting_gpu_holder": "Đang chờ GPU — {purpose} ({done}/{total}).",
+  "assistant.stage_tokens": "{stage} · {count} token",
+  "assistant.cold_hint": "Mô hình ngôn ngữ sẽ nạp ở lần dùng đầu, có thể mất một lúc.",
+
+  // Hành động insight của trợ lý (Giai đoạn 15, D-19/D-20/D-21; UNVERIFIED)
+  "assistant.insight_generate": "Tạo AI Insight",
+  "assistant.generate_in_language": "Tạo bằng {language}",
+  "assistant.retry": "Thử lại",
+  "assistant.provenance":
+    "Được tạo bởi {model} từ {count} đoạn bằng chứng · {at} · Đối chiếu {cited}/{total} câu được trích dẫn",
+  "assistant.provenance_fallback": "Được tạo bởi {model} từ {count} đoạn bằng chứng · {at} · {standard}",
+  "assistant.about_licences": "Về nguồn và giấy phép",
+
+  // Chrome khung chat hỏi tiếp (Giai đoạn 15, D-24/D-25/D-26/D-30; UNVERIFIED)
+  "qa.empty_history": "Chưa có câu hỏi nào. Các câu hỏi gợi ý bên dưới được trả lời kèm trích dẫn.",
+  "qa.ask": "Hỏi",
+  "qa.question_label": "Câu hỏi tiếp theo",
+  "qa.counter": "{count} / {max}",
+  "qa.question_too_long": "Câu hỏi quá dài. Hãy giữ dưới {max} ký tự.",
+  "qa.limit_reached": "Cuộc trò chuyện đã tới giới hạn lượt.",
+  "qa.turn_failed": "Lượt này thất bại.",
+  "qa.stale_readonly": "Kết quả này đã cũ — lịch sử chỉ đọc.",
+  "qa.delete": "Xóa cuộc trò chuyện",
+  "qa.delete_confirm": "Xóa cuộc trò chuyện này? Không thể hoàn tác.",
+  "qa.delete_cancel": "Hủy",
+  "qa.suggested_title": "Câu hỏi gợi ý",
+
+  // Chrome báo cáo của trợ lý (Giai đoạn 15, D-60; UNVERIFIED)
+  "report.ui.heading": "Báo cáo hỗ trợ sàng lọc bằng AI (PDF)",
+  "report.ui.create": "Tạo Báo cáo hỗ trợ sàng lọc bằng AI (PDF)",
+  "report.ui.language": "Ngôn ngữ báo cáo",
+  "report.ui.empty_history": "Chưa có báo cáo nào.",
+  "report.ui.download": "Tải PDF",
+  "report.ui.delete": "Xóa báo cáo",
+  "report.ui.delete_confirm": "Xóa báo cáo này? Không thể hoàn tác.",
+  "report.ui.delete_cancel": "Hủy",
+  "report.ui.creating": "Đang tạo báo cáo…",
+  "report.ui.failed": "Tạo báo cáo thất bại.",
 } satisfies Record<MessageKey, string>;

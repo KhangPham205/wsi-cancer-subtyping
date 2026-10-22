@@ -11,7 +11,7 @@ import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
 import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
 import { ScreeningTab } from "./features/screening/ScreeningTab";
-import { AssistantStatusPanel } from "./features/assistant/AssistantStatusPanel";
+import { AssistantSection } from "./features/assistant/AssistantSection";
 import { EvidenceDrawer } from "./features/assistant/EvidenceDrawer";
 import { EvidenceDrawerProvider } from "./features/assistant/EvidenceDrawerContext";
 import { safeStops } from "./features/screening/HeatmapControls";
@@ -235,7 +235,14 @@ export function App() {
                     selection={selection}
                     data={screeningData}
                     onShowInViewer={handleShowInViewer}
-                    assistantSlot={<AssistantStatusPanel />}
+                    assistantSlot={
+                      <AssistantSection
+                        inferenceId={selection.result?.inference_id ?? null}
+                        slideId={selectedId}
+                        screening={screeningData.screening}
+                        modelAvailable={selection.model?.status === "available"}
+                      />
+                    }
                   />
                 ),
               },

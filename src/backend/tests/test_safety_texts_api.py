@@ -27,7 +27,7 @@ from wsi_ai.generation.safety_texts import (
 )
 
 URL = "/api/assistant/safety-texts"
-TEXT_SETS = ("safety_texts", "assistant_ui")
+TEXT_SETS = ("safety_texts", "assistant_ui", "report_ui")
 
 
 def test_en_and_vi_payload(client):

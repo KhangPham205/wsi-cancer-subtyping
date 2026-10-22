@@ -17,24 +17,33 @@ import { getAssistantStatus } from "../../services/assistantApi";
 
 const POLL_MS = 5000;
 
-export function AssistantStatusPanel() {
+/**
+ * When `status` is given, the panel renders it and never polls (15-01
+ * D-05e: `AssistantSection` owns the single `useAssistantStatus` poll).
+ * Without it the panel polls on its own as in Phase 14.
+ */
+export function AssistantStatusPanel(props: { status?: AssistantStatus | null; statusError?: boolean } = {}) {
   const [lang] = useLang();
   const t = useT();
-  const [snapshot, setSnapshot] = useState<AssistantStatus | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [internal, setInternal] = useState<AssistantStatus | null>(null);
+  const [internalFailed, setInternalFailed] = useState(false);
+  const external = props.status !== undefined;
 
   useEffect(() => {
+    if (external) {
+      return;
+    }
     let cancelled = false;
     const load = async () => {
       try {
         const next = await getAssistantStatus(lang);
         if (!cancelled) {
-          setSnapshot(next);
-          setFailed(false);
+          setInternal(next);
+          setInternalFailed(false);
         }
       } catch {
         if (!cancelled) {
-          setFailed(true);
+          setInternalFailed(true);
         }
       }
     };
@@ -55,7 +64,10 @@ export function AssistantStatusPanel() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [lang]);
+  }, [lang, external]);
+
+  const snapshot = external ? (props.status ?? null) : internal;
+  const failed = external ? (props.statusError ?? false) : internalFailed;
 
   if (snapshot === null && !failed) {
     return (

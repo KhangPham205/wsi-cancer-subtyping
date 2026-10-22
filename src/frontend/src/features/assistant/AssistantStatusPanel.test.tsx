@@ -63,6 +63,18 @@ describe("AssistantStatusPanel", () => {
     }
   });
 
+  it("renders a passed status without polling (D-05e)", async () => {
+    const passed = snapshotFor({
+      message: { key: "assistant.status.ready_warm", text: "Passed in.", unverified: false, admin_hint: null },
+    });
+    const fetchMock = vi.fn(() => Promise.reject(new Error("poll must not run")));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AssistantStatusPanel status={passed} />);
+    expect(await screen.findByTestId("assistant-status-message")).toBeDefined();
+    expect(screen.getByTestId("assistant-status-message").textContent).toContain("Passed in.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each(CASES.map((entry) => [entry.key, entry.snapshot] as const))(
     "renders %s verbatim with lang and data-unverified",
     async (_key, snapshot) => {
