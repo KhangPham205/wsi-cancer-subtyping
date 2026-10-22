@@ -22,11 +22,11 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-20)
+See: .planning/PROJECT.md (updated 2026-10-22)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 16 — Vision held-out evaluation
+**Current focus:** Phase 16 complete — next work to pick among the open phases (see Current Position)
 
 ## Current Position
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: 244/334 plans — 7/15 v1.0 phases complete (04–09, 16); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 11 (28/32), 12 (9/12), 13 (8/9); planned: 17, 18; unplanned: 14, 15
+Progress: [███████████████░░░░░] 244/334 plans (73%) — 7/15 v1.0 phases complete (04–09, 16); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 11 (28/32), 12 (9/12), 13 (8/9); planned: 17, 18; unplanned: 14, 15
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -765,10 +765,12 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - Every registered card has `training_data.n_slides` null.
 - [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
 - [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
-- OPEN (Phase 16 verification, 2026-10-21): 16-VERIFICATION.md is gaps_found, 7/8. The gap is the card and UI attention labelling (the 16-02 gap item and its 16-29 extension). The user scoped the requirement revert to EVV-02 and EVV-03, which are now Pending. EVV-01 stays Complete (L). Fold the 16-REVIEW.md hardening findings into the same gap plan: CR-01 (never run --stage preflight on the spent run 20261021-0558_heldout_74321782, because it would overwrite its passing preflight.json), CR-02, and WR-01 to WR-06. Add the 16-20 second-access path. Next: `/gsd-plan-phase 16 --gaps`, then `/gsd-execute-phase 16 --gaps-only`. PLANNED 2026-10-22: gap plans 16-30..16-39 (CR-01, CR-02 and WR-01..WR-06 were already fixed by the `/gsd-code-review 16 --fix` round, commits 380b255..a40eddc; 16-39 confirms them with the full suites and asks the user to confirm the four logic changes). Next: `/gsd-execute-phase 16 --gaps-only`.
-- OPEN (16-20): a run dir for a second test access cannot be prepared after access 1, because preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock (D-07, 16-11); --new-test-access on --stage run is reachable only if the new run dir was frozen before access 1. DECIDED 2026-10-21 (user): gap plan later. The code stays as it is through the real unlock; 16-25 documented today's limit and the intended flow (experiments/README.md, docs/DEV_GUIDE.md, ADR-49; done); after verification, `/gsd-plan-phase 16 --gaps` adds a spent-lock `--new-test-access --reason` path to preflight, seed-refits and freeze (count >= 1, reason recorded, run labelled with the count).
+- RESOLVED 2026-10-22 (Phase 16 verification): the gap closure 16-30..16-39 closed truth 8 (card and UI attention labelling); 16-VERIFICATION.md re-verification passed 8/8 with no regressions. EVV-02 and EVV-03 are back to Complete (L) (16-34, user-approved screenshots, commit 195e4b1); the review-fix round CR-01, CR-02, WR-01..WR-06 (380b255..a40eddc) was confirmed by the user at 16-39 with the full suites green.
+- RESOLVED 2026-10-22 (16-20, KNOWN-LIMIT-A): a reasoned second access can now be prepared after access 1 with `--new-test-access --reason` at preflight, seed-refits and freeze, read-only on the lock (16-35, 16-36; runbook, DEV_GUIDE and ADR-49 amendment in 16-38). Proven on synthetic worlds only; no second access of the real test exists (lock count 1).
 - RESOLVED (`66a0d1a`, experiments suite now 795 passed, 1 skipped): two real-state guard tests failed on the post-unlock tree (`test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real eval-locks directory does not exist; `test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the real published report does not exist); the full run was 793 passed, 1 skipped, 2 failed; the tests now compare the real path before and after instead of asserting absence. Details: deferred-items.md.
-- OPEN (16-02 gap item): the six registered cards were updated as the user approved (reply: "approve + gap item (Recommended)"), but the card attention block does not name its randomisation stage (instance_encoder / encoder_and_head, D-23 flag level) and does not show the attention_uv rho (V0 -0.27, V4 -0.50). EXTENDED at 16-29 (user reply: "approved + extend gap item (Recommended)"): the UI attention lines (EN and VI catalogue keys `modelcard.held_out.attention_randomisation` / `attention_fold`) must label the bracket as the 95 % CI of the per-slide mean, not imply a CI of the median. Gap plan after verification (`/gsd-plan-phase 16 --gaps`): fix the card builder and the frontend catalogue, then re-apply the six cards with `update_model_card.py` (no test access involved). Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`.
+- RESOLVED 2026-10-22 (16-02 gap item and its 16-29 extension): the card builder names the randomisation level and carries the attention_uv rho (16-30), the backend serves them (16-31), the UI labels the bracket as the 95 % CI of the per-slide mean (16-32), the six cards were re-applied with the user's approval and no test access (16-33), and the eight re-captured screenshots were approved (16-34).
+- [Phase 16] OPEN (gap-round code review, 16-REVIEW.md 009756f, 0 critical): WR-01 the `--new-test-access` reason is scanned before the lock with the default privacy profile while the report scans with `forbid_internal_ids=True`, so an internal-id-like reason could spend an access whose report cannot publish (fix before any real second access; `--rerun` reasons get only a length check); WR-02 a null attention_uv leaf loses its reason in the backend projection and the UI shows "n/a" without a not-run statement (not reachable on the current real cards). Fix with `/gsd-code-review 16 --fix`.
+- [Phase 16] OPEN (security): 16-SECURITY.md (threats_open 0) predates the gap round; the gap plans' threats T-16-104..T-16-137 are not yet audited. Run `/gsd-secure-phase 16`.
 
 ## Deferred Items
 
@@ -782,7 +784,7 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 **Stopped at:** Phase 16 complete (re-verification passed 8/8); next work to pick, see Current Position
 
-Last session: 2026-10-22T04:14:28.919Z
+Last session: 2026-10-22T04:43:16Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
