@@ -358,7 +358,7 @@ export const en = {
   "assistant.stage.working": "Working",
   "assistant.stage.repair_attempt": "Repair attempt {done} of {total}.",
   "assistant.stage.waiting_gpu_holder": "Waiting for the GPU — {purpose} ({done}/{total}).",
-  "assistant.stage_tokens": "{stage} · {count} tokens",
+  "assistant.stage_tokens": "{phase} · {count} tokens",
   "assistant.cold_hint": "The language model will load on first use, which may take a moment.",
 
   // Assistant insight actions (Phase 15, D-19/D-20/D-21)

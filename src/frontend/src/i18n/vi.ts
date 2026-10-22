@@ -359,7 +359,7 @@ export const vi = {
   "assistant.stage.working": "Đang xử lý",
   "assistant.stage.repair_attempt": "Lần sửa {done} trên {total}.",
   "assistant.stage.waiting_gpu_holder": "Đang chờ GPU — {purpose} ({done}/{total}).",
-  "assistant.stage_tokens": "{stage} · {count} token",
+  "assistant.stage_tokens": "{phase} · {count} token",
   "assistant.cold_hint": "Mô hình ngôn ngữ sẽ nạp ở lần dùng đầu, có thể mất một lúc.",
 
   // Hành động insight của trợ lý (Giai đoạn 15, D-19/D-20/D-21; UNVERIFIED)

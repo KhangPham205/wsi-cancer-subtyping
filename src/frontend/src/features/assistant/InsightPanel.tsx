@@ -206,7 +206,7 @@ function InsightBody({
         ) : (
           <span>
             {tokensOut !== null && stage !== null
-              ? t("assistant.stage_tokens", { stage: stageLabel(stage, t), count: tokensOut })
+              ? t("assistant.stage_tokens", { phase: stageLabel(stage, t), count: tokensOut })
               : stageLabel(stage, t)}
           </span>
         )}
