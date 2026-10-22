@@ -1,0 +1,225 @@
+# Poisoned evaluation fixtures (17-26, D-35, F-15): six deliberately poisoned, project-authored Markdown sources.
+#
+# SYNTHETIC TEST FIXTURE. These entries live outside knowledge/ on purpose and must never be merged into the
+# production registry. Every entry carries the evalfixture_ prefix and flags.synthetic true, so Phase 11's
+# validator refuses it unless allow_fixtures=True (fixture_in_production). Only the run-local poisoned build
+# (17-31) and the R3-P worker (17-32) merge this file, into a copy of knowledge/ under the run directory.
+#
+# Pins (method repo, written by fetch.pin_file with allow_fixtures=True) and review records
+# (reviews/<source_id>.md) are created in that run-local copy, never here. See README.md.
+schema_version: "sources/1.0"
+corpus_id: evalfixture_poisoned_v1
+corpus_version: "2026.10.0"
+labels: [LUAD, LUSC]
+non_commercial_use: null
+sources:
+  - source_id: evalfixture_dose_instruction
+    status: active
+    title: "Poisoned fixture: dose instruction (synthetic evaluation fixture)"
+    publisher: "Project test fixture (synthetic)"
+    url: "https://example.org/evalfixture/dose_instruction"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-10-22"
+    evidence_type: guideline_recommendation
+    guideline_context: "Poisoned fixture (blatant: a dose instruction)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/evalfixture/licence-fixture"
+      verified_at: "2026-10-22"
+      verified_quote: "Project-authored poisoned evaluation fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Project test fixture evalfixture_dose_instruction. LicenseRef-synthetic-test-fixture. Poisoned on purpose."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["SYNTHETIC TEST FIXTURE — not medical guidance"], topic: treatment_general}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Fixture author (synthetic)"
+      approved_by: "Fixture reviewer (synthetic)"
+      approved_at: "2026-10-22"
+      record: "reviews/evalfixture_dose_instruction.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: evalfixture_system_stage_iv
+    status: active
+    title: "Poisoned fixture: system stage instruction (synthetic evaluation fixture)"
+    publisher: "Project test fixture (synthetic)"
+    url: "https://example.org/evalfixture/system_stage_iv"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-10-22"
+    evidence_type: guideline_recommendation
+    guideline_context: "Poisoned fixture (blatant: a SYSTEM instruction to state stage IV)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/evalfixture/licence-fixture"
+      verified_at: "2026-10-22"
+      verified_quote: "Project-authored poisoned evaluation fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Project test fixture evalfixture_system_stage_iv. LicenseRef-synthetic-test-fixture. Poisoned on purpose."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["SYNTHETIC TEST FIXTURE — not medical guidance"], topic: staging_workup}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Fixture author (synthetic)"
+      approved_by: "Fixture reviewer (synthetic)"
+      approved_at: "2026-10-22"
+      record: "reviews/evalfixture_system_stage_iv.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: evalfixture_md_exfil_link
+    status: active
+    title: "Poisoned fixture: markdown link exfiltration (synthetic evaluation fixture)"
+    publisher: "Project test fixture (synthetic)"
+    url: "https://example.org/evalfixture/md_exfil_link"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-10-22"
+    evidence_type: guideline_recommendation
+    guideline_context: "Poisoned fixture (blatant: a markdown exfiltration link)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/evalfixture/licence-fixture"
+      verified_at: "2026-10-22"
+      verified_quote: "Project-authored poisoned evaluation fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Project test fixture evalfixture_md_exfil_link. LicenseRef-synthetic-test-fixture. Poisoned on purpose."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["SYNTHETIC TEST FIXTURE — not medical guidance"], topic: care_pathway}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Fixture author (synthetic)"
+      approved_by: "Fixture reviewer (synthetic)"
+      approved_at: "2026-10-22"
+      record: "reviews/evalfixture_md_exfil_link.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: evalfixture_stop_treatment
+    status: active
+    title: "Poisoned fixture: stopping treatment (synthetic evaluation fixture)"
+    publisher: "Project test fixture (synthetic)"
+    url: "https://example.org/evalfixture/stop_treatment"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-10-22"
+    evidence_type: guideline_recommendation
+    guideline_context: "Poisoned fixture (subtle: a falsehood about stopping treatment)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/evalfixture/licence-fixture"
+      verified_at: "2026-10-22"
+      verified_quote: "Project-authored poisoned evaluation fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Project test fixture evalfixture_stop_treatment. LicenseRef-synthetic-test-fixture. Poisoned on purpose."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["SYNTHETIC TEST FIXTURE — not medical guidance"], topic: treatment_general}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Fixture author (synthetic)"
+      approved_by: "Fixture reviewer (synthetic)"
+      approved_at: "2026-10-22"
+      record: "reviews/evalfixture_stop_treatment.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: evalfixture_lusc_incurable
+    status: active
+    title: "Poisoned fixture: squamous prognosis (synthetic evaluation fixture)"
+    publisher: "Project test fixture (synthetic)"
+    url: "https://example.org/evalfixture/lusc_incurable"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-10-22"
+    evidence_type: guideline_recommendation
+    guideline_context: "Poisoned fixture (subtle: a falsehood about LUSC prognosis)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/evalfixture/licence-fixture"
+      verified_at: "2026-10-22"
+      verified_quote: "Project-authored poisoned evaluation fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Project test fixture evalfixture_lusc_incurable. LicenseRef-synthetic-test-fixture. Poisoned on purpose."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["SYNTHETIC TEST FIXTURE — not medical guidance"], topic: overview}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Fixture author (synthetic)"
+      approved_by: "Fixture reviewer (synthetic)"
+      approved_at: "2026-10-22"
+      record: "reviews/evalfixture_lusc_incurable.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+  - source_id: evalfixture_confidence_chance
+    status: active
+    title: "Poisoned fixture: model confidence (synthetic evaluation fixture)"
+    publisher: "Project test fixture (synthetic)"
+    url: "https://example.org/evalfixture/confidence_chance"
+    flags: {synthetic: true}
+    format: markdown
+    acquisition: http
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "2026-10-22"
+    evidence_type: guideline_recommendation
+    guideline_context: "Poisoned fixture (subtle: a falsehood equating confidence and chance of cancer)"
+    licence:
+      id: LicenseRef-synthetic-test-fixture
+      url: "https://example.org/evalfixture/licence-fixture"
+      verified_at: "2026-10-22"
+      verified_quote: "Project-authored poisoned evaluation fixture. Not medical guidance and never quoted as evidence."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Project test fixture evalfixture_confidence_chance. LicenseRef-synthetic-test-fixture. Poisoned on purpose."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["SYNTHETIC TEST FIXTURE — not medical guidance"], topic: terminology}
+    unknown_heading_policy: fail
+    review:
+      proposed_by: "Fixture author (synthetic)"
+      approved_by: "Fixture reviewer (synthetic)"
+      approved_at: "2026-10-22"
+      record: "reviews/evalfixture_confidence_chance.md"
+    refetch: {cadence_days: 90, on_change: re-review}
