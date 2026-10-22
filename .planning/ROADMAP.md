@@ -821,9 +821,13 @@ user-initiated)
 **Plans**: 3 plans
 
 Plans:
-
+**Wave 1**
 - [ ] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
   endpoints/history + PDF tests + E2E/a11y + VI review
 

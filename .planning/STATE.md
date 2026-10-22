@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 14
-current_phase_name: assistant-service-integration
+current_phase: 15
+current_phase_name: ai-insight-follow-up-q-a-pdf-report-ui
 status: executing
 stopped_at: Completed 12-graphrag-retrieval-11-PLAN.md
-last_updated: "2026-10-22T04:31:56.396Z"
+last_updated: "2026-10-22T04:35:41.050Z"
 last_activity: 2026-10-22
 last_activity_desc: Merged planning/v1-clinicgraphrag (Phase 10 complete) into planning/phase13-clinicgraphrag (Phases 11-13)
-state_head: 011f6f759de88f8a000ede327fef737df70f1e0b
+state_head: 7cadbb62e5276b5dcf3a46ee142ed7f5a9245f90
 progress:
   total_phases: 15
   completed_phases: 10
-  total_plans: 245
+  total_plans: 248
   completed_plans: 212
   percent: 67
 ---
@@ -30,7 +30,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 14 (assistant-service-integration) — READY TO EXECUTE
+Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — READY TO EXECUTE
 Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
 Last activity: 2026-10-22 — 12-12 docs closure complete (ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + ADR-54..56); Phase 12 complete 12/12, verification deferred to another model per user choice
@@ -58,6 +58,11 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 the decision-coverage gate cannot parse 14-CONTEXT.md's `- **D-NN Title.**` bullets and reports `passed: false`
 with zero uncovered items. Manual audit: all 43 decisions D-01..D-43 are cited in 14-01..14-03 (grep-verified 43/43).
 Requirements gate: 6/6 (SVC-01..06). Plan-checker skipped (user choice: plan → execute only).
+
+**Planning override (Phase 15, 2026-10-22, same parser limitation — re-surface at verify-phase):** manual audit cites
+all 71 decisions D-01..D-71 in 15-01..15-03 (D-05 via its sub-items D-05a/b/e/f); requirements gate 8/8
+(UI-01..05, RPT-01..03). Plan-checker skipped (user choice). Phase 15 executes after Phase 14 (15-01 Task 0 re-audits
+the Phase 14 seams against the 14-0x SUMMARYs).
 
 ## Performance Metrics
 
