@@ -4,18 +4,18 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 15
 current_phase_name: ai-insight-follow-up-q-a-pdf-report-ui
-current_plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 NEXT)
+current_plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 DONE I+S; phase held open on UI-05 + R rows)
 status: executing
-stopped_at: Completed 15-02-PLAN.md
-last_updated: "2026-10-22T19:29:15.290Z"
+stopped_at: Completed 15-03-PLAN.md
+last_updated: "2026-10-22T20:51:13.000Z"
 last_activity: 2026-10-22
-last_activity_desc: 15-02 follow-up QA chat complete (useConversation, QuestionInput, SuggestedQuestions, QAChat, badge rule expander, chat axe gate; 5 commits incl. experiments assistant-isolation cause-fix; I+S, Playwright not runnable on Node 18 host)
-state_head: c086ee0a026cb9958fda616b22eefd7a0765a396
+last_activity_desc: 15-03 report plus gates complete (reporting package, R-47-first API, ReportPanel, 4-backend E2E specs, benchmark, VI packet; 11 commits; I+S, Playwright not runnable on Node 18 host; real UAT + VI review BLOCKED, phase held open)
+state_head: 6b20bca266f3aeffc7a2a71fbbb47c345562ffdc
 progress:
   total_phases: 15
   completed_phases: 10
   total_plans: 248
-  completed_plans: 217
+  completed_plans: 218
   percent: 67
 ---
 
@@ -31,7 +31,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Current Plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 NEXT)
+Current Plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 DONE I+S; phase held open on UI-05 + R rows)
 Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — 15-01 DONE, 15-02 DONE, 15-03 NEXT
 Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure) · Phase 14 3/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
@@ -48,7 +48,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 216/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 14 (3/3); in progress: 13 (8/9), 15 (1/3); planned: 16 (0/29)
+Progress: [██████████████████░░] 216/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 14 (3/3); in progress: 13 (8/9); 15 (3/3, held open on UI-05 + R rows); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -297,6 +297,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
 | Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P01 | 59 min | 6 tasks | 45 files |
 | Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P02 | 49min | 4 tasks | 15 files |
+| Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P03 | 79min | 8 tasks | 84 files |
 
 ## Accumulated Context
 

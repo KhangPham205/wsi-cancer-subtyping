@@ -818,7 +818,7 @@ user-initiated)
 
   4. Playwright E2E (fake provider) and the axe WCAG 2.1 AA scans pass. The VI strings and safety
      texts are signed off, or explicitly still marked UNVERIFIED with the phase not closed.
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans executed
 
 Plans:
 **Wave 1**
@@ -828,8 +828,10 @@ Plans:
 - [x] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
-  endpoints/history + PDF tests + E2E/a11y + VI review
+- [x] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
+  endpoints/history + PDF tests + E2E/a11y + VI review (done 2026-10-22; I+S, 11 commits; Playwright
+  not runnable on Node 18 host; real-data UAT BLOCKED — no trained model, no TCGA slides, Qwen not
+  pulled, Ollama stopped; VI review BLOCKED — no reviewer arranged yet; UI-05 holds the phase open)
 
 ### Phase 16: Vision held-out evaluation
 

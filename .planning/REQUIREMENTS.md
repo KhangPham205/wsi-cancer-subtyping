@@ -454,9 +454,9 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - closing statement.
 
   Every page has a "Page X of Y · report_id · Not for diagnostic use" footer.
-- [ ] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
+- [x] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
   deterministic `rep_` ID from `content_sha256` and atomic files. The UI provides history and
-  download.
+  download. (15-03)
 - [ ] **RPT-03** (I,S,R): PDF tests check:
   - `pdftotext` finds the banner, closing statement, report_id, the data acknowledgement and a VI
     probe string;
@@ -605,8 +605,10 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
 | UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
 | UI-03 | Phase 15 | Complete (I,S; 15-02: per-language conversation hook with 200/202 poll plus urgent-first, paper-order suggestions, NFC 500-char limit, badge precedence with rule expander, disabled matrix with XR-07 path, history plus two-step delete; synthetic fixtures only) |
-| UI-04, UI-05 | Phase 15 | Pending |
-| RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
+| UI-04 | Phase 15 | I+S (15-01/15-02/15-03 vitest plus axe gates green; Playwright specs written, unwitnessed on the Node 18 host) |
+| UI-05 | Phase 15 | BLOCKED (no native Vietnamese medical reviewer arranged yet; packet toolchain ready, markers UNVERIFIED) |
+| RPT-01, RPT-03 | Phase 15 | I+S (fixture PDFs pass every D-61 check; R rows BLOCKED on the real-data gate) |
+| RPT-02 | Phase 15 | Complete (I,S; 15-03: R-47-first service, five routes, reconciled history, ReportPanel) |
 | EVV-01, EVV-02, EVV-03 | Phase 16 | Pending |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
 | DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
