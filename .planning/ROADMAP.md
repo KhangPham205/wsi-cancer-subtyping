@@ -788,8 +788,8 @@ Plans:
 - [x] 14-01: Job kinds + lanes + priority migration + lease holding + Ollama unload in CUDA jobs +
   cooperative yield (done 2026-10-22; I+S, SVC-02 R deferred by user "defer live")
 
-- [ ] 14-02: Assistant store (migrations) + insight/follow-up/conversation/evidence/suggested/
-  safety-text endpoints + error codes + settings
+- [x] 14-02: Assistant store (migrations) + insight/follow-up/conversation/evidence/suggested/
+  safety-text endpoints + error codes + settings (done 2026-10-22; I+S, SVC-01/04 done, SVC-05 open on .env confirmation)
 
 - [ ] 14-03: `LLMStatusService` + `/api/assistant/status` + extended import guard + live E2E + ADR-25
 

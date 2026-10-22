@@ -386,7 +386,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Assistant service integration (SVC) — Phase 14
 
-- [ ] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
+- [x] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
   optionally `kb_index_build`) have lazy imports, a `sys.modules`-guarded torch release, new error
   codes (`llm_unavailable`, `llm_model_missing`, `llm_timeout`, `index_unavailable`,
   `index_incompatible`, `grounding_failed`, `gpu_busy`, `synthetic_model_refused`), and a sentinel
@@ -399,7 +399,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   / busy_gpu / server_unreachable / model_missing / digest_mismatch), the index state, the
   languages and the ruleset version. Probes are cached and never load a model into the API. The UI
   messages are honest.
-- [ ] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
+- [x] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
   chunks (licence-aware), suggested questions and safety texts. They validate IDs, cache and
   deduplicate by deterministic IDs, and answer router-terminal questions immediately. Raw LLM
   output never appears in any response (schema test).
