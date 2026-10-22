@@ -192,6 +192,18 @@ def test_index_search_delegation_with_separator(cli_env, capsys: pytest.CaptureF
     assert payload["status"] == "insufficient_evidence"
 
 
+def test_index_search_bare_flags_forwarded(cli_env, capsys: pytest.CaptureFixture) -> None:
+    """The exact SC-1 flag spelling forwards verbatim (12-11 stub fix, D-35)."""
+    from wsi_ai.knowledge import cli as knowledge_cli
+
+    code = knowledge_cli.main(["index", "search", "--label", "LUAD", "--intent", "summary"])
+    captured = capsys.readouterr()
+    assert code == 0
+    payload = json.loads(captured.out)
+    assert payload["status"] == "insufficient_evidence"
+    assert payload["index_id"].startswith("idx_")
+
+
 def test_exit_code_3_index_missing(cli_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                    capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setenv("WSI_INDEXES_DIR", str(tmp_path / "empty-indexes"))

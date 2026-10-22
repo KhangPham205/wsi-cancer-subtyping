@@ -500,8 +500,54 @@ def _run_index_search(args: argparse.Namespace) -> int:
     return retrieval_cli.main(["search", *(args.search_args or [])])
 
 
+def _run_index_search_raw(tail: Sequence[str]) -> int:
+    """Forward an ``index search`` tail verbatim to the retrieval CLI (D-35 SC-1).
+
+    ``argparse.REMAINDER`` only captures positionals after ``--``, so the
+    exact SC-1 flag commands (``index search --label …``) died in this CLI's
+    own parser with ``unrecognized arguments`` and never reached retrieval.
+    Slicing the tail here forwards every spelling — bare flags and the
+    ``--``-separated form — unchanged, including ``--indexes-dir`` /
+    ``--knowledge-dir`` (which the old stub silently dropped).
+    """
+    forwarded = list(tail)
+    if forwarded[:1] == ["--"]:
+        forwarded = forwarded[1:]
+    try:
+        retrieval_cli = importlib.import_module("wsi_ai.retrieval.cli")
+    except ImportError:
+        from wsi_ai.knowledge.errors import RetrievalUnavailableError
+        from wsi_ai.knowledge.errors import run_cli as _run_cli
+
+        probe = argparse.ArgumentParser(prog="index search", add_help=False)
+        _add_index_dir_flags(probe)
+        known, _ = probe.parse_known_args(forwarded)
+        settings, knowledge_dir, indexes_dir = _index_settings(
+            argparse.Namespace(
+                indexes_dir=known.indexes_dir,
+                knowledge_dir=known.knowledge_dir,
+            )
+        )
+
+        def _missing() -> None:
+            raise RetrievalUnavailableError(
+                "index search needs wsi_ai.retrieval.cli (Phase 12), which is not installed",
+                reason="retrieval_unavailable",
+            )
+
+        return _run_cli(
+            "index search",
+            _missing,
+            paths=_index_paths(settings, knowledge_dir, indexes_dir),
+        )
+    return retrieval_cli.main(["search", *forwarded])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point: delegate each group to its module's ``main``."""
+    raw = list(argv) if argv is not None else sys.argv[1:]
+    if len(raw) >= 2 and raw[0] == "index" and raw[1] == "search":
+        return _run_index_search_raw(raw[2:])
     args = build_parser().parse_args(argv)
     if args.group == "sources":
         return sources.main(args.sources_args)
