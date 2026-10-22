@@ -754,17 +754,17 @@ def test_run_job_unknown_kind_fails_with_code(store):
 
 
 def test_report_pdf_honest_refusal(store):
-    """The Phase 15 runner is absent: an honest refusal, never an import crash."""
-    from wsi_ai.workers.errors import ReportRendererUnavailableError
+    """The Phase 15 runner is present: an empty spec fails honestly, never with an import crash."""
+    from wsi_ai.workers.errors import ReportSnapshotInvalidError
 
     store.submit("report_pdf", "s", "k-pdf", {})
     job = store.claim_next()
-    with pytest.raises(ReportRendererUnavailableError) as exc_info:
+    with pytest.raises(ReportSnapshotInvalidError) as exc_info:
         analysis_worker.run_job(job, lambda *a: None)
-    assert exc_info.value.error_code == "report_renderer_unavailable"
+    assert exc_info.value.error_code == "report_snapshot_invalid"
     assert classify_error(exc_info.value, torch_free=True) == (
-        "report_renderer_unavailable",
-        PUBLIC_MESSAGES["report_renderer_unavailable"],
+        "report_snapshot_invalid",
+        PUBLIC_MESSAGES["report_snapshot_invalid"],
     )
 
 
@@ -779,15 +779,15 @@ def test_torch_free_kinds_finish_without_torch():
         import sys
         from types import SimpleNamespace
         from wsi_ai.workers import analysis_worker
-        from wsi_ai.workers.errors import ReportRendererUnavailableError, UnknownJobKindError
+        from wsi_ai.workers.errors import ReportSnapshotInvalidError, UnknownJobKindError
 
         record = SimpleNamespace(job_type="report_pdf", job_id="job_1234567890abcd", spec={})
         try:
             analysis_worker.run_job(record, lambda *a: None)
-        except ReportRendererUnavailableError as exc:
-            assert exc.error_code == "report_renderer_unavailable"
+        except ReportSnapshotInvalidError as exc:
+            assert exc.error_code == "report_snapshot_invalid"
         else:
-            raise AssertionError("expected ReportRendererUnavailableError")
+            raise AssertionError("expected ReportSnapshotInvalidError")
         record2 = SimpleNamespace(job_type="nope", job_id="job_1234567890abcd", spec={})
         try:
             analysis_worker.run_job(record2, lambda *a: None)
