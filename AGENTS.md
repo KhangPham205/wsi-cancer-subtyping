@@ -33,7 +33,8 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    accuracy 0.6000, a held-out estimate that is descriptive only and cannot rank models; held-out attention checks for V0 and V4
    under the same access (attention is not explanation); the six registered cards carry the evaluated block and the UI shows it
    (EN/VI, user-approved screenshots; the attention lines re-captured at the 16-30..16-34 gap plan); report
-   `docs/vision-heldout-report.md`, EVV-01..03 at L; open gap item: the spent-lock second-access path;
+   `docs/vision-heldout-report.md`, EVV-01..03 at L; no open gap items (a reasoned second access can be prepared after access 1 with
+   `--new-test-access --reason`, proven on synthetic worlds only, gap plans 16-35, 16-36 and 16-38; the review-fix round was confirmed by the user at 16-39);
    Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
@@ -69,7 +70,7 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      368 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test, the evaluated-card test and repo-hygiene; measured at the Phase 16 close 2026-10-21; Phase 10 + 11-13 merge 348, Phase 10 exit 336, Phase 9 end 208)
+src/backend/tests/      373 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test, the evaluated-card tests and repo-hygiene; measured at the Phase 16 gap-round close 2026-10-22, 368 at the Phase 16 close 2026-10-21; Phase 10 + 11-13 merge 348, Phase 10 exit 336, Phase 9 end 208)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -78,7 +79,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
-src/ai/tests/           4466 passed, 1 skipped (test_filelock.py:133), 218 failed or errored (124 failed + 94 errors) — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (measured at the Phase 16 close 2026-10-21; Phase 10 + 11-13 merge 4343 + 1, Phase 10 exit 1799 + 1, Phase 9 end 1728 + 1)
+src/ai/tests/           4500 passed, 1 skipped (test_filelock.py:133), 218 failed or errored (124 failed + 94 errors) — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (measured at the Phase 16 gap-round close 2026-10-22, 4466 + 1 at the Phase 16 close 2026-10-21; Phase 10 + 11-13 merge 4343 + 1, Phase 10 exit 1799 + 1, Phase 9 end 1728 + 1)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
@@ -173,10 +174,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 368 passed, 0 skipped (incl. the real V0 and V4 tests and the evaluated-card test; each skips when its model is not registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4466 passed, 1 skipped (test_filelock.py:133), 218 failed or errored (124 failed + 94 errors) — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (pass `-o addopts=""` to print the summary line)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 795 passed, 1 skipped (about 38 min); the skip is the opt-in rehearsal; the two real-path guard tests compare the real lock directory and published report before and after instead of asserting absence
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 413 passed (22 files)
+cd src/backend && .venv/bin/python -m pytest              # 373 passed, 0 skipped (incl. the real V0 and V4 tests and the evaluated-card tests; each skips when its model is not registered)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4500 passed, 1 skipped (test_filelock.py:133), 218 failed or errored (124 failed + 94 errors) — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (pass `-o addopts=""` to print the summary line)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 818 passed, 1 skipped (about 79 min in the 16-39 run; about 38 min before the gap round); the skip is the opt-in rehearsal; the two real-path guard tests compare the real lock directory and published report before and after instead of asserting absence
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 421 passed (22 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend

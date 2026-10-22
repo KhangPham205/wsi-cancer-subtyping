@@ -485,6 +485,15 @@ was not triggered). Evidence lives in the plan SUMMARYs and in `docs/vision-held
 - [x] Exit checklist (16-29): lock `access_count` 1; one `INFERENCE_PIPELINE_VERSION = "1.1.0"`; the XR-12 grep over the three CLIs, their tests
       and `experiments/README.md` is empty; the suites at the counts recorded in `AGENTS.md` (src/ai: exactly the 218 known `[rag-build]` failures;
       backend, vitest and Playwright green; experiments: 795 passed, 1 skipped after the guard-test fix `66a0d1a`)
+- [x] Exit checklist re-run after the gap round (16-39, main checkout, one suite at a time, 2026-10-22): src/ai 4500 passed, 1 skipped, exactly the 218 known
+      `[rag-build]` failures (124 failed + 94 errors, none outside `test_knowledge_*` and `test_retrieval_linking*`); experiments 818 passed, 1 skipped (the opt-in rehearsal;
+      the two `-I` torch-free tests pass); backend 373 passed, 0 skipped; vitest 421 passed (22 files), `tsc` clean, `vite build` ok; Playwright 20 passed; lock
+      `access_count` 1 with an unchanged sha256; one `INFERENCE_PIPELINE_VERSION = "1.1.0"`; the XR-12 grep empty; one production `lock.acquire(`
+- [x] Review-fix round of `/gsd-code-review 16 --fix` (16-REVIEW-FIX.md) confirmed by the user at the 16-39 blocking checkpoint (reply "confirmed"): CR-01 `380b255`
+      (a spent run directory keeps its passing preflight record), CR-02 `73e5426` and `7c89956` (the pre-lock dry run, the restart disclosure, exit 3 `post_unlock_failed`,
+      exit 4 `test_lock_busy`), WR-01 `d333932` (the card and report access count read from the lock), WR-05 `31fb0cc` (the first access record is kept on a restart); WR-03
+      (small-strata suppression in the published report) was regenerated in `a40eddc`. Accepted limits: a restart is a `deviations[]` entry, the access count is the `max()` of
+      manifest and lock, and a restart whose first attempt died before the record was written shows `is_new: false`
 
 Remaining limitations and hand-offs:
 
@@ -494,8 +503,12 @@ Remaining limitations and hand-offs:
       `modelcard.held_out.attention_fold`) read "median ρ (95 % CI ...)", which implies a CI of the median, while the interval is the 95 % patient-cluster
       bootstrap CI of the per-slide mean: the lines must label it as the 95 % CI of the mean. Fix the card builder and the catalogue, then re-apply the six
       cards with `update_model_card.py` (no test access involved). Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`
-- [ ] **Gap plan after verification, 16-20 spent-lock path (OPEN).** A run directory for a second test access cannot be prepared after access 1 (preflight,
-      seed-refits and freeze exit 4 on a spent lock); the gap plan adds a spent-lock `--new-test-access --reason` path (count >= 1, reason recorded, run labelled)
+- [x] **Gap plan after verification, 16-20 spent-lock path (RESOLVED by the Phase 16 gap plan, 2026-10-22).** A run directory for a second test access could not be
+      prepared after access 1 (preflight, seed-refits and freeze exit 4 on a spent lock). 16-35 adds the spent-lock `--new-test-access --reason` path at preflight,
+      seed-refits and freeze (count >= 1, reason recorded in `preflight.json` and the manifest, run labelled, the lock only read; one acquire at the run stage; a frozen set
+      that is already an access is refused as `subject_already_accessed`), 16-36 derives the help of the lock flags from `STAGE_FLAGS` (closes the 16-25 help-text item), and
+      16-38 documents it in the runbook, the DEV_GUIDE and the ADR-49 amendment. Proven on synthetic worlds only: the real lock stays at count 1 and no real second access
+      exists or is planned. Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`
 - [x] **Experiments suite, 2 failures (RESOLVED `66a0d1a`: 795 passed, 1 skipped).** `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real
       eval-locks directory does not exist and `experiments/tests/test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the
       real `docs/vision-heldout-report.md` does not exist; both held while the test was unspent and are false after the real unlock (16-01) and publish (16-02). Both
