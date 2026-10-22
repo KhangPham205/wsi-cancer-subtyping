@@ -26,10 +26,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
+
+import httpx
 
 from wsi_ai.evaluation.evaluator_specs import (
     EVALUATOR_SPECS,
@@ -41,7 +44,10 @@ from wsi_ai.evaluation.evaluator_specs import (
 __all__ = [
     "DEFAULT_DEST_PARTS",
     "DirVerification",
+    "EvaluatorInstallError",
     "evaluator_dir",
+    "install_evaluator",
+    "is_allowed_download_url",
     "main",
     "verify_evaluator_dir",
 ]
@@ -53,6 +59,11 @@ EXIT_INTEGRITY = 3
 
 DEFAULT_DEST_PARTS = ("data", "models", "evaluators")
 _HASH_CHUNK = 1024 * 1024
+_HF_ROOT = "https://huggingface.co"
+_MAX_REDIRECTS = 5
+_TIMEOUT = httpx.Timeout(30.0, read=120.0)
+_ALLOWED_HOST = "huggingface.co"
+_ALLOWED_HOST_SUFFIXES = (".hf.co", ".huggingface.co")
 
 
 def _fail(code: int, error: str, reason: str, message: str) -> int:
@@ -139,6 +150,120 @@ def verify_evaluator_dir(spec: EvaluatorSpec, directory: Path, *, quick: bool = 
     return DirVerification(status=status, files=per_file)
 
 
+# ------------------------------------------------------------------ install
+class EvaluatorInstallError(Exception):
+    """An install step failed; ``exit_code`` follows the shared exit-code table."""
+
+    def __init__(self, exit_code: int, error: str, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.error = error
+        self.reason = reason
+        self.message = message
+
+
+def is_allowed_download_url(url: httpx.URL) -> bool:
+    """True for https on ``huggingface.co`` or a host ending in ``.hf.co`` / ``.huggingface.co`` (RESEARCH A4).
+
+    The resolve URLs redirect to a CDN host; anything else, a plain-http hop or a non-default port is refused.
+    """
+    host = (url.host or "").lower()
+    if url.scheme != "https" or url.port not in (None, 443):
+        return False
+    return host == _ALLOWED_HOST or host.endswith(_ALLOWED_HOST_SUFFIXES)
+
+
+def _guard_request(request: httpx.Request) -> None:
+    """Request hook: runs before every hop, so a foreign redirect target never receives a request."""
+    if not is_allowed_download_url(request.url):
+        raise EvaluatorInstallError(
+            EXIT_DOWNLOAD_FAILED,
+            "download_failed",
+            "foreign_redirect_host",
+            f"Refused a download hop to host '{request.url.host}': only huggingface.co, *.hf.co and "
+            "*.huggingface.co are allowed.",
+        )
+
+
+def _download_file(client: httpx.Client, url: str, target: Path, sha256_hex: str, expected_size: int | None) -> None:
+    """Stream ``url`` into ``<dir>/.tmp-<name>``, verify the sha256, rename atomically; always clean up."""
+    tmp = target.with_name(f".tmp-{target.name}")
+    try:
+        digest = hashlib.sha256()
+        written = 0
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            if not is_allowed_download_url(response.url):  # defence in depth: the final URL, after all redirects
+                raise EvaluatorInstallError(
+                    EXIT_DOWNLOAD_FAILED, "download_failed", "foreign_redirect_host", "The final download host is not allowed."
+                )
+            with open(tmp, "wb") as handle:
+                for chunk in response.iter_bytes(_HASH_CHUNK):
+                    written += len(chunk)
+                    if expected_size is not None and written > expected_size:
+                        raise EvaluatorInstallError(
+                            EXIT_INTEGRITY, "checksum_failed", "download_size_mismatch", f"'{target.name}' is larger than pinned."
+                        )
+                    digest.update(chunk)
+                    handle.write(chunk)
+                handle.flush()
+                os.fsync(handle.fileno())
+        if digest.hexdigest() != sha256_hex:
+            raise EvaluatorInstallError(
+                EXIT_INTEGRITY, "checksum_failed", "download_digest_mismatch", f"'{target.name}' failed the pinned sha256."
+            )
+        os.replace(tmp, target)
+    except EvaluatorInstallError:
+        raise
+    except httpx.HTTPError as exc:
+        raise EvaluatorInstallError(
+            EXIT_DOWNLOAD_FAILED, "download_failed", "transport", f"Download of '{target.name}' failed ({type(exc).__name__})."
+        ) from None
+    except OSError as exc:
+        raise EvaluatorInstallError(
+            EXIT_DOWNLOAD_FAILED, "download_failed", "filesystem", f"Writing '{target.name}' failed ({type(exc).__name__})."
+        ) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def install_evaluator(spec: EvaluatorSpec, dest: Path, *, transport: httpx.BaseTransport | None = None) -> dict[str, str]:
+    """Download every pinned file of ``spec`` into ``<dest>/<evaluator_id>/``; verify each, never keep a bad file.
+
+    Returns ``{file: "already_verified" | "installed"}``. One ``httpx.Client`` with ``follow_redirects=True`` (the resolve
+    URLs redirect to the CDN) and ``trust_env=False`` (no proxy or netrc credentials); a request hook refuses any hop
+    outside the Hugging Face host allow-list. Raises ``EvaluatorInstallError`` (exit 1 transport/host, 3 integrity).
+    """
+    if spec.kind != "nli":
+        raise EvaluatorInstallError(
+            EXIT_USAGE,
+            "not_installable",
+            "ollama_model",
+            f"'{spec.evaluator_id}' is an Ollama model; install it with: ollama pull {spec.ollama_tag}",
+        )
+    directory = evaluator_dir(spec, dest)
+    directory.mkdir(parents=True, exist_ok=True)
+    results: dict[str, str] = {}
+    with httpx.Client(
+        follow_redirects=True,
+        trust_env=False,
+        transport=transport,
+        timeout=_TIMEOUT,
+        max_redirects=_MAX_REDIRECTS,
+        event_hooks={"request": [_guard_request]},
+    ) as client:
+        for name, sha256_hex in spec.files.items():
+            target = directory / name
+            if target.is_file() and _sha256_file(target) == sha256_hex:
+                results[name] = "already_verified"
+                continue
+            url = f"{_HF_ROOT}/{spec.repo}/resolve/{spec.revision}/{name}"
+            _note(f"Downloading {name} ({spec.licence})")
+            _download_file(client, url, target, sha256_hex, spec.file_sizes.get(name))
+            results[name] = "installed"
+    return results
+
+
 def _status_entry(spec: EvaluatorSpec, dest: Path, *, quick: bool) -> dict[str, Any]:
     if spec.kind == "judge":
         return {
@@ -192,14 +317,34 @@ def _resolve_spec(evaluator_id: str) -> EvaluatorSpec | int:
         )
 
 
-def main(argv: list[str] | None = None) -> int:
+def cmd_install(evaluator_id: str, dest: Path | None, *, transport: httpx.BaseTransport | None) -> int:
+    spec = _resolve_spec(evaluator_id)
+    if isinstance(spec, int):
+        return spec
+    resolved = _resolve_dest(dest)
+    if isinstance(resolved, int):
+        return resolved
+    try:
+        results = install_evaluator(spec, resolved, transport=transport)
+    except EvaluatorInstallError as exc:
+        return _fail(exc.exit_code, exc.error, exc.reason, exc.message)
+    print(json.dumps({"evaluator_id": spec.evaluator_id, "status": "verified", "files": results}, indent=2))
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None, *, transport: httpx.BaseTransport | None = None) -> int:
     parser = _JsonArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
+    p_in = sub.add_parser("install", help="Download and verify the pinned files of one evaluator")
+    p_in.add_argument("--evaluator", required=True)
+    p_in.add_argument("--dest", type=Path, default=None, help="default: <repo>/data/models/evaluators")
     p_st = sub.add_parser("status", help="Show the state of every registered evaluator (no paths printed)")
     p_st.add_argument("--dest", type=Path, default=None, help="default: <repo>/data/models/evaluators")
     p_st.add_argument("--quick", action="store_true", help="compare file sizes only instead of re-hashing")
     args = parser.parse_args(argv)
 
+    if args.command == "install":
+        return cmd_install(args.evaluator, args.dest, transport=transport)
     dest = _resolve_dest(args.dest)
     if isinstance(dest, int):
         return dest
