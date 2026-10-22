@@ -172,7 +172,7 @@ def test_state_ready_warm_index_ready(tmp_path, data_dir, built_index):
     assert snap["llm"]["other_models_loaded"] == 0
     assert snap["embedder"] == {"model": "fake-hash-v1", "state": "ready"}
     assert snap["index"]["state"] == "ready"
-    assert snap["index"]["reason_code"] == "fixture"
+    assert snap["index"]["reason_code"] is None
     assert snap["index"]["index_id"] == built_index.index_id
     manifest = index_files.read_index_manifest(built_index.indexes_dir, built_index.index_id)
     assert snap["index"]["chunk_count"] == manifest.counts["n_chunks"]
@@ -355,6 +355,25 @@ def test_fake_provider_scenarios(tmp_path, data_dir, scenario, state, reasons):
     assert snap["llm"]["state"] == state
     assert snap["reasons"] == reasons
     assert snap["test_mode"]["fake_provider"] is True
+
+
+def test_fixture_retriever_reports_ready_fixture(tmp_path, data_dir):
+    """Fixture mode has no manifest by design: index ready/fixture, jobs unblocked."""
+    settings = make_test_settings(
+        tmp_path, data_dir,
+        llm_provider="fake", llm_fake_scenario="normal", allow_fake_llm=True,
+        allow_synthetic_corpus=True, retriever="fixture",
+        assistant_query_embedder="fake", ollama_host=DEAD_PORT_HOST,
+    )
+    snap = _service(settings).snapshot("en")
+    assert snap["llm"]["state"] == "ready_warm"
+    assert snap["index"]["state"] == "ready"
+    assert snap["index"]["reason_code"] == "fixture"
+    assert snap["index"]["index_id"] == "idx_synthetic_fixture"
+    assert snap["embedder"] == {"model": "synthetic-fixture-embedder", "state": "ready"}
+    assert snap["reasons"] == []
+    assert snap["can_generate"] is True
+    assert snap["test_mode"]["fixture_retriever"] is True
 
 
 # ------------------------------------------------------------ mechanics

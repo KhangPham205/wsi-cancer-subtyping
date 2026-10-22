@@ -136,6 +136,7 @@ class LLMStatusService:
         provider = make_provider(generation)
         spec = LLM_SPECS[settings.llm_model]
         fake = generation.provider == "fake"
+        fixture_mode = settings.retriever == "fixture"
 
         if fake:
             status = provider.status()
@@ -161,19 +162,34 @@ class LLMStatusService:
                 if (entry.get("name") or entry.get("model")) != settings.llm_model
             )
 
-        index_state, index_reason, index_detail = self._index_state(tags if not fake else None)
+        if fixture_mode:
+            # FixtureRetriever serves fixed markers (test mode); no manifest
+            # exists by design, so the index reports ready/fixture instead of
+            # missing and preflight lets fixture jobs through.
+            index_state, index_reason = "ready", "fixture"
+            index_detail = {
+                "index_id": "idx_synthetic_fixture",
+                "kg_version": "kg_synthetic_fixture",
+                "chunk_count": None,
+                "doc_count": None,
+                "evidence_languages": [],
+                "built_at": None,
+            }
+            embedder_model, embedder_state = "synthetic-fixture-embedder", "ready"
+        else:
+            index_state, index_reason, index_detail = self._index_state(tags if not fake else None)
+            embedder_model, embedder_state = self._embedder_state(
+                index_detail, tags if not fake else None)
+            if embedder_state in ("missing", "mismatch") and index_state == "ready":
+                index_state = "incompatible"
+                index_reason = (
+                    "embedder_missing"
+                    if embedder_state == "missing"
+                    else "embedder_digest_mismatch"
+                )
         gpu_state, holder_view, llm_busy = self._gpu_state()
         if llm_state in ("ready_warm", "ready_cold") and llm_busy:
             llm_state = "busy_gpu"
-
-        embedder_model, embedder_state = self._embedder_state(index_detail, tags if not fake else None)
-        if embedder_state in ("missing", "mismatch") and index_state == "ready":
-            index_state = "incompatible"
-            index_reason = (
-                "embedder_missing"
-                if embedder_state == "missing"
-                else "embedder_digest_mismatch"
-            )
 
         reasons = self._reasons(enabled, llm_state, index_state)
         message = self._message(lang, enabled, llm_state, index_state, settings.llm_model)
@@ -302,7 +318,9 @@ class LLMStatusService:
             "_synthetic": bool(manifest.synthetic),
         })
         if bool(manifest.synthetic):
-            return "ready", "fixture", detail
+            # Allowed synthetic corpus (test and evaluation only): no
+            # reason_code; "fixture" is reserved for FixtureRetriever mode.
+            return "ready", None, detail
         return "ready", None, detail
 
     def _embedder_state(
