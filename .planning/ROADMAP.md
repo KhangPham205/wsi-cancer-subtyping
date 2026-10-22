@@ -845,7 +845,7 @@ Plans:
 
   3. The attention randomisation, deletion and stability results are reported. The model card and
      the UI show the test metrics.
-**Plans**: 39 plans (38/39 executed; 10 gap-closure plans 16-30..16-39, 6 waves, 16-30, 16-31, 16-32, 16-33, 16-34, 16-35, 16-36, 16-37 and 16-38 done, from 16-VERIFICATION.md gaps_found 7/8)
+**Plans**: 39 plans (39/39 executed; 10 gap-closure plans 16-30..16-39, 6 waves, all done, from 16-VERIFICATION.md gaps_found 7/8; ready for phase verification)
 
 Plans:
 **Wave 1**
@@ -933,7 +933,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 - [x] 16-36-PLAN.md — flag help derived from STAGE_FLAGS; IN-02, IN-03 (no number change), IN-04 (wave 2)
 - [x] 16-37-PLAN.md — IN-01 lock timeout constant; IN-06a one synthetic banner (wave 1)
 - [x] 16-38-PLAN.md — runbook, DEV_GUIDE and ADR-49/ADR-50 amendments (wave 5)
-- [ ] 16-39-PLAN.md — full suites in the main checkout, user confirmation of CR-01/CR-02/WR-01/WR-05, Nyquist map and hand-offs (wave 6)
+- [x] 16-39-PLAN.md — full suites in the main checkout, user confirmation of CR-01/CR-02/WR-01/WR-05, Nyquist map and hand-offs (wave 6)
 
 - [x] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run
 - [x] 16-02: Attention checks on test + model REPORT.md vs paper + model-card/UI update
@@ -1224,6 +1224,6 @@ Plans:
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
-| 16. Vision held-out evaluation | v1.0 | 38/39 | In Progress|  |
+| 16. Vision held-out evaluation | v1.0 | 39/39 | In Progress|  |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |
 | 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |

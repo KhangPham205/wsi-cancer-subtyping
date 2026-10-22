@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 16
 current_phase_name: Vision held-out evaluation
 status: executing
-stopped_at: Completed 16-38-PLAN.md
-last_updated: "2026-10-22T02:26:11.038Z"
+stopped_at: Completed 16-39-PLAN.md
+last_updated: "2026-10-22T04:14:29.166Z"
 last_activity: 2026-10-22
-last_activity_desc: Phase 16 execution started
-state_head: b4c086b445b92150b28369042a286c61cb243c78
+last_activity_desc: Plan 16-39 complete, Phase 16 ready for verification
+state_head: 3e51920c04747b89f4e430a19c60e372622400dc
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 334
-  completed_plans: 243
+  completed_plans: 244
   percent: 40
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 16 (Vision held-out evaluation) — EXECUTING
-Plan: 38 of 39 (16-01..16-38 executed; gap closure 16-30..16-39 executing, 6 waves)
-Status: Executing the Phase 16 gap closure (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree: the worktree base check degrades on this branch). 16-39 stops at a blocking user checkpoint (16-34 and 16-38 are done); no plan accesses the held-out test (lock count stays 1). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 gap closure.
-Last activity: 2026-10-22 — Plan 16-38 complete (runbook, DEV_GUIDE and the ADR-49/ADR-50 gap-closure amendments written, three dated pointers in 16-CONTEXT.md; the README command lines parse against evaluate_test.build_parser; documentation only, lock count stays 1, no held-out access)
+Plan: 39 of 39 (16-01..16-39 executed; the gap closure 16-30..16-39 is complete, 6 waves), ready for phase verification
+Status: Phase 16 gap closure executed (`/gsd-execute-phase 16 --gaps-only`, sequential on the main working tree); all 39 plans have a SUMMARY. The five suites are green on the main checkout (src/ai exactly the 218 known failures, experiments 818, backend 373, vitest 421, Playwright 20), the user confirmed the four review-fix logic changes, lock count stays 1. Next: `/gsd-verify-work 16` and `/gsd-secure-phase 16`; the phase is not marked complete here. Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned), Phase 11 plans 11-29..11-31 and the Phase 16 verification.
+Last activity: 2026-10-22 — Plan 16-39 complete (full suites on the main checkout, review-fix round confirmed by the user, Nyquist map extended with nine rows, TODO, AGENTS and deferred-items updated; no held-out access, lock count stays 1)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -316,6 +316,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P33 | 25min | 3 tasks | 1 files |
 | Phase 16 P34 | 15min | 3 tasks | 14 files |
 | Phase 16 P38 | 25min | 2 tasks | 4 files |
+| Phase 16 P39 | 106 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -707,6 +708,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-33: the six registered cards were re-applied V4 first after the user's approval; each write matched its dry run, V0 and V4 changed only under held_out_test.attention_checks, V1/V2/V3/V5 are byte-identical, the lock stays at access_count 1, and the 16-02 after copies are kept as <id>.after-16-02.json for rollback
 - [Phase 16]: [Phase 16]: 16-34: the user approved the eight re-captured V4 and V0 attention screenshots (replies "Approved" and "approved") before they moved into uat/; EVV-02 and EVV-03 returned to Complete (L) although requirements.ready-ids reported them blocked by 16-38 and 16-39, because the plan requires it after the approval; requirements.mark-complete reformatted REQUIREMENTS.md and could not match the combined traceability row, so the file was restored to its committed content and edited by hand — The sibling plans 16-38 and 16-39 are documentation only; the tool's side effect would have added about 90 unrelated blank lines
 - [Phase 16]: 16-38: ADR-49 and ADR-50 carry dated gap-closure amendments (16-35/16-36 prepared second access; 16-30 to 16-33 card attention block with the IN-06b HeldOutRocAuc typing); the ADR-49 Known limit bullet is kept and marked superseded; 16-CONTEXT.md got three dated pointers (D-07, D-35, deferred second access), no new decision; runbook command lines parse against build_parser (10 lines, 0 unknown flags, 0 stage-flag refusals); the user approved the tracer ('Approved')
+- [Phase 16]: 16-39: closing suites measured on the main checkout: src/ai 4500 passed, 1 skipped, the known 218 failures only; experiments 818 passed, 1 skipped; backend 373; vitest 421; Playwright 20 — Counts come from the kept exit codes and junit or summary output; lock sha256 and access_count 1 unchanged
+- [Phase 16]: 16-39: the user confirmed the four logic-change fixes of the review round (CR-01, CR-02, WR-01, WR-05) with their limits — Accepted limits: restart recorded as deviations[], access count is max() of manifest and lock, a restart before the first record shows is_new false; no new gap item
 
 ### Pending Todos
 
@@ -776,9 +779,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 16-38-PLAN.md
+**Stopped at:** Completed 16-39-PLAN.md
 
-Last session: 2026-10-22T02:26:10.790Z
+Last session: 2026-10-22T04:14:28.919Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
