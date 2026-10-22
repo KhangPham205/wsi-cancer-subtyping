@@ -472,15 +472,17 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - McNemar and a paired ΔAUC bootstrap, descriptive only;
   - the access count.
   - *Recorded at L (16-01, 2026-10-21): one access, the lock count is 1; V4 (deployed) ROC-AUC 0.8267 (95 % CI 0.6533–0.9600), V0 0.7156 (0.5111–0.8844); held-out estimate, site-disjoint test; 30 patients, 5 institutions; descriptive only, cannot rank models.*
-- [ ] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
+- [x] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
   fold/seed stability) are reported with the "attention is not explanation" caveat.
   - *Recorded at L (16-28, under the same access, count stays 1): seed stability ran, so this is not partial.*
   - *Reverted to pending by 16-VERIFICATION.md (gaps_found, 2026-10-21): the card and UI presentation of the attention checks is incomplete (no stage name, no attention_uv rho, CI of the per-slide mean labelled like a CI of the median). Closes with the Phase 16 gap plan.*
-- [ ] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
+  - *Closed by the Phase 16 gap plan (16-30..16-34), 2026-10-22: the card builder and validator name the randomisation level and carry the attention_uv rho (16-30, commits 3728852, 1c06b6c); the card endpoint serves them (16-31); the UI lines label the bracket as the 95 % CI of the per-slide mean and add the attention_head line (16-32, commits 636bcf9, 62e5ded, 576db9d); the six registered cards were re-applied with no test access, the lock stays at 1 (16-33, user-approved; real-state test d0e46a3); the eight re-captured screenshots (V4 and V0, EN and VI, 380 px and 640 px) were approved by the user at 16-34 (reply, verbatim: "approved") and committed in 195e4b1 under `.planning/phases/16-vision-held-out-evaluation/uat/`. Complete (L) again.*
+- [x] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
   paper's Tables 3–5 honestly. The model card is updated with the test metrics, and the UI shows
   them.
   - *Recorded at L (16-02 report, published aggregates and six evaluated cards; 16-29 UI screenshots approved by the user). Open gap items: card and UI attention labelling; see `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`.*
   - *Reverted to pending by 16-VERIFICATION.md (gaps_found, 2026-10-21): "the UI shows them" is partial for the attention lines. Closes with the Phase 16 gap plan.*
+  - *Closed by the Phase 16 gap plan (16-30..16-34), 2026-10-22: the cards (re-applied at 16-33) and the UI (16-32) now show the attention lines correctly (level named, attention_head rho, 95 % CI of the per-slide mean); the user approved the re-captured screenshots at 16-34 (reply, verbatim: "approved"), committed in 195e4b1. Complete (L) again.*
 
 ### RAG, safety and systems evaluation (EVR) — Phase 17
 
@@ -606,7 +608,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | UI-01, UI-02, UI-03, UI-04, UI-05 | Phase 15 | Pending |
 | RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
 | EVV-01 | Phase 16 | Complete (L) |
-| EVV-02, EVV-03 | Phase 16 | Pending (gap: card/UI attention labelling, 16-VERIFICATION.md) |
+| EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
 | DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
 

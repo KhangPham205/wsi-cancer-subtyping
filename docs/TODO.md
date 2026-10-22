@@ -479,6 +479,7 @@ was not triggered). Evidence lives in the plan SUMMARYs and in `docs/vision-held
 - [x] EVV-03 (L): `REPORT.md` generated from JSON and the aggregates-only `docs/vision-heldout-report.md` (16-02, commit `3dc8e60`); the six registered
       cards (V0-V5) at model-card/1.2 with the evaluated block (16-02); the backend serves it; the UI shows it on the real cards, EN and VI, at 380 px
       and a widened column (16-29, commit `0521438`, 24 screenshots in `.planning/phases/16-vision-held-out-evaluation/uat/`, barcode-checked, user-approved)
+      EVV-02 and EVV-03 were reverted to pending by 16-VERIFICATION.md for the attention lines and returned to Complete (L) by the gap plan 16-30..16-34 (cards re-applied at 16-33, UI lines 16-32, eight screenshots re-captured and user-approved at 16-34, commit `195e4b1`)
 - [x] Deployed V4: held-out ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), accuracy 0.7667; V0: ROC-AUC 0.7156 (0.5111-0.8844), accuracy 0.6000; test set 30
       patients / 30 slides / 5 institutions, LUAD 15 / LUSC 15 (key numbers in `.planning/research/SUMMARY.md`, honesty M)
 - [x] Exit checklist (16-29): lock `access_count` 1; one `INFERENCE_PIPELINE_VERSION = "1.1.0"`; the XR-12 grep over the three CLIs, their tests
@@ -487,7 +488,7 @@ was not triggered). Evidence lives in the plan SUMMARYs and in `docs/vision-held
 
 Remaining limitations and hand-offs:
 
-- [ ] **Gap plan after verification (`/gsd-plan-phase 16 --gaps`), card and UI attention labelling (user-approved, OPEN).** The V0 and V4 card attention block
+- [x] **Gap plan after verification (`/gsd-plan-phase 16 --gaps`), card and UI attention labelling (user-approved; RESOLVED by the Phase 16 gap plan 16-30..16-34, 2026-10-22: card builder and validator 3728852 and 1c06b6c, card endpoint 6cf1d48 and 0d6fae7, UI lines 636bcf9, 62e5ded and 576db9d, six cards re-applied at 16-33 with no test access, eight re-captured screenshots approved by the user and committed in 195e4b1).** The V0 and V4 card attention block
       does not name its randomisation stage (`instance_encoder`, the D-23 `encoder_and_head` flag level) and does not show the `attention_uv` rho
       (V0 -0.27, V4 -0.50); the UI attention lines (EN and VI catalogue keys `modelcard.held_out.attention_randomisation` and
       `modelcard.held_out.attention_fold`) read "median ρ (95 % CI ...)", which implies a CI of the median, while the interval is the 95 % patient-cluster

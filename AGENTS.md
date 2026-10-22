@@ -32,8 +32,8 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    "test accessed 1 time(s)"); deployed V4 held-out ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), accuracy 0.7667, V0 0.7156 (0.5111-0.8844),
    accuracy 0.6000, a held-out estimate that is descriptive only and cannot rank models; held-out attention checks for V0 and V4
    under the same access (attention is not explanation); the six registered cards carry the evaluated block and the UI shows it
-   (EN/VI, user-approved screenshots); report `docs/vision-heldout-report.md`, EVV-01..03 at L; open gap items: the card
-   and UI attention labelling (stage name, attention_uv rho, CI of the mean) and the spent-lock second-access path;
+   (EN/VI, user-approved screenshots; the attention lines re-captured at the 16-30..16-34 gap plan); report
+   `docs/vision-heldout-report.md`, EVV-01..03 at L; open gap item: the spent-lock second-access path;
    Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,

@@ -25,7 +25,7 @@ Out-of-scope discoveries logged by plan executors; none blocks the plan that fou
 
 ## From 16-02 (post-unlock closure, user decision at the card checkpoint)
 
-- **OPEN (gap plan, user reply "approve + gap item (Recommended)").** The six registered cards were updated as shown by the dry
+- **RESOLVED by the Phase 16 gap plan (16-30..16-34)** (commits 3728852, 1c06b6c, 6cf1d48, 0d6fae7, 636bcf9, 62e5ded, 576db9d, d0e46a3 and the screenshot commit 195e4b1; the six cards re-applied at 16-33 with no test access, lock count 1; the user approved the re-captured screenshots at 16-34). Original item (opened at 16-02, extended at 16-29): The six registered cards were updated as shown by the dry
   runs, with this known presentation gap: the attention block on the V0 and V4 cards should (a) name its randomisation stage
   (`instance_encoder`, the pre-registered `encoder_and_head` flag-level stage, D-23) next to `randomisation_median_rho`, which
   today carries no stage name, and (b) also show the `attention_uv` rho (V0 -0.27, V4 -0.50, absolute value 0.497), which is in
@@ -42,6 +42,7 @@ Out-of-scope discoveries logged by plan executors; none blocks the plan that fou
   patient-cluster bootstrap CI of the per-slide MEAN (REPORT.md and the card JSON label it correctly). This is a frontend
   catalogue (i18n) fix in addition to the card-builder fix above; the plan for it must keep the EN/VI catalogue parity test green
   and update the vitest fixtures that assert the lines. No access is involved.
+  **16-29 extension also RESOLVED by the Phase 16 gap plan (16-30..16-34)** (UI lines 636bcf9, 62e5ded, 576db9d; screenshots 195e4b1).
 
 ## From 16-29 (closure, full experiments suite)
 
