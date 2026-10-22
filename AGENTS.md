@@ -74,7 +74,7 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      373 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test, the evaluated-card tests and repo-hygiene; measured on the reference host after the Phase 16 + Phase 11-15 planning merge 2026-10-22)
+src/backend/tests/      384 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test, the evaluated-card tests and repo-hygiene; measured on the reference host after the 14-01 merge 2026-10-22)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -94,7 +94,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
-src/ai/tests/           4738 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after installing the `[rag-build]` extra)
+src/ai/tests/           4783 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after the 14-01 merge, `[rag-build]` extra installed)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
                         queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
@@ -214,8 +214,8 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 373 passed, 0 skipped (incl. the real V0 and V4 tests and the evaluated-card tests; each skips when its model is not registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4738 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after installing the `[rag-build]` extra); run it alone (load-sensitive timing tests)
+cd src/backend && .venv/bin/python -m pytest              # 384 passed, 0 skipped (incl. the real V0 and V4 tests and the evaluated-card tests; each skips when its model is not registered)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4783 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after the 14-01 merge, `[rag-build]` extra installed); run it alone (load-sensitive timing tests)
 cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 821 passed, 1 skipped (the opt-in rehearsal), 1 failed — `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`, absent on this host (about 80 min)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 421 passed (22 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
