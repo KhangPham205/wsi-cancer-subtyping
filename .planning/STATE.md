@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: executing
-stopped_at: "Merged Phase 16 (complete) with Phases 11-12 (executed, verification pending) and the Phase 14-15 plans"
+stopped_at: "Merged 14-01 (scheduling/arbitration) from planning/phase13-clinicgraphrag into Phase 16 branch"
 last_updated: "2026-10-22T00:00:00Z"
 last_activity: 2026-10-22
-last_activity_desc: Merged planning/phase13-clinicgraphrag (Phase 11-12 closes, Phase 14-15 plans) into planning/v1-clinicgraphrag (Phase 16 complete)
+last_activity_desc: Merged planning/phase13-clinicgraphrag (14-01 scheduling/arbitration complete) into planning/v1-clinicgraphrag
 state_head: 8c9bb7a
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 340
-  completed_plans: 251
+  completed_plans: 252
   percent: 74
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 10 (Explainability & screening output UI) — the lowest incomplete phase: 39/39 plans executed, reopened, XAI-03 deferred
-Plan: Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phases 14 and 15 planned (3 plans each) · Phase 16 complete 39/39 · Phases 17 (48) and 18 (34) planned
-Status: Phase 16 complete. The gap closure 16-30..16-39 closed truth 8 (card and UI attention labelling) and KNOWN-LIMIT-A (prepared second access, synthetic worlds only); the lock count stays 1. Open follow-ups for Phase 16: `/gsd-secure-phase 16` (the gap plans' threats T-16-104..T-16-137 are not yet audited; 16-SECURITY.md predates them), the gap-round code review 16-REVIEW.md (0 critical, WR-01 reason scan profile, WR-02 attention_uv null reason; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phase 11 (28/32; plans 11-29..11-31), Phase 12 (9/12), Phase 13 (8/9; 13-09 human-gated), Phases 14 and 15 (unplanned), Phase 17 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned) and Phase 11 plans 11-29..11-31; the Phase 16 gap closure is done.
-Last activity: 2026-10-22 — merged `planning/phase13-clinicgraphrag` (Phase 11 close 11-29..11-32, Phase 12 close 12-10..12-12, Phase 14 and 15 plans); Phase 16 ADRs renumbered 49–50 → 57–58 (Phase 11 holds ADR-49..53, Phase 12 ADR-54..56)
+Plan: Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phases 17 (48) and 18 (34) planned
+Status: Phase 16 complete. The gap closure 16-30..16-39 closed truth 8 (card and UI attention labelling) and KNOWN-LIMIT-A (prepared second access, synthetic worlds only); the lock count stays 1. Open follow-ups for Phase 16: `/gsd-secure-phase 16` (the gap plans' threats T-16-104..T-16-137 are not yet audited; 16-SECURITY.md predates them), the gap-round code review 16-REVIEW.md (0 critical, WR-01 reason scan profile, WR-02 attention_uv null reason; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned), Phase 17 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14, 15 and 17; the Phase 16 gap closure is done.
+Last activity: 2026-10-22 — merged `planning/phase13-clinicgraphrag` again (14-01 scheduling/arbitration: registry, lanes, central lease, yield, isolation; SVC-02 R open)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███████████████░░░░░] 251/340 plans (74%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9); planned: 14 (0/3), 15 (0/3), 17 (0/48), 18 (0/34)
+Progress: [███████████████░░░░░] 252/340 plans (74%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3), 17 (0/48), 18 (0/34)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`

@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 
 import pytest
-from app.services.job_service import JobService, pid_alive
+from app.services.job_service import JobService
+from wsi_ai.runtime.filelock import pid_alive
 from wsi_ai.workers.job_store import JobStore
 
 FAKE_WORKER = [sys.executable, str(Path(__file__).with_name("fake_worker.py"))]
@@ -101,3 +102,154 @@ def test_launch_failure_is_recorded(tmp_path):
         assert svc.get(job.job_id).error_code == "worker_launch_failed"
     finally:
         svc.stop()
+
+
+# ------------------------------------------------------- 14-01 Task 3 (D-07)
+def test_submit_validates_kind_and_scope(tmp_path):
+    from wsi_ai.workers.errors import UnknownJobKindError
+    from wsi_ai.workers.job_kinds import GLOBAL_SLIDE_ID
+
+    svc = JobService(JobStore(tmp_path / "jobs.sqlite3"), tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    try:
+        with pytest.raises(UnknownJobKindError):
+            svc.submit("no_such_kind", "slide_a", "k0", {})
+        with pytest.raises(ValueError):
+            svc.submit("feature_extraction", GLOBAL_SLIDE_ID, "k0", {})
+        job, created = svc.submit("feature_extraction", "slide_a", "k1", {"behavior": "complete"})
+        assert created and job.priority == 0
+        follow, _ = svc.submit("insight_followup", "slide_a", "k2", {})
+        assert follow.priority == 20
+    finally:
+        svc.stop(timeout=5)
+
+
+def test_start_fails_queued_unknown_kinds(tmp_path):
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    store.submit("no_such_kind", "slide_a", "k-unk", {})
+    known, _ = store.submit("feature_extraction", "slide_a", "k-ok", {"behavior": "complete"})
+    svc = JobService(store, tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc.start()
+    try:
+        failed = [job for job in store.list_jobs() if job.job_type == "no_such_kind"]
+        assert len(failed) == 1
+        assert wait_for(lambda: store.get(failed[0].job_id).status == "failed", timeout=10)
+        assert store.get(failed[0].job_id).error_code == "unknown_job_kind"
+        assert wait_for(lambda: store.get(known.job_id).status == "completed", timeout=20)
+    finally:
+        svc.stop(timeout=5)
+
+
+def test_concurrent_gpu_and_cpu_lanes(tmp_path):
+    """Gpu and cpu lanes each run at most 1 job, concurrently with each other."""
+    svc = JobService(JobStore(tmp_path / "jobs.sqlite3"), tmp_path / "logs",
+                     max_concurrent=1, cpu_max_concurrent=1,
+                     worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc.start()
+    try:
+        gpu, _ = svc.submit("inference", "s", "k-gpu", {"behavior": "complete", "duration": 0.5})
+        cpu, _ = svc.submit("report_pdf", "s", "k-cpu", {"behavior": "complete", "duration": 0.5})
+        assert wait_for(lambda: svc.get(gpu.job_id).status == "running", timeout=10)
+        assert wait_for(lambda: svc.get(cpu.job_id).status == "running", timeout=10)
+        assert svc.active_count("gpu") == 1 and svc.active_count("cpu") == 1
+        assert svc.active_worker_count == 2
+        assert wait_for(lambda: svc.get(gpu.job_id).status == "completed", timeout=20)
+        assert wait_for(lambda: svc.get(cpu.job_id).status == "completed", timeout=20)
+    finally:
+        svc.stop(timeout=5)
+
+
+def test_bounded_gpu_lane(tmp_path):
+    """The second gpu-lane job waits while the first occupies the lane."""
+    svc = JobService(JobStore(tmp_path / "jobs.sqlite3"), tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc.start()
+    try:
+        first, _ = svc.submit("inference", "s", "k1", {"behavior": "complete", "duration": 1.0})
+        second, _ = svc.submit("inference", "s", "k2", {"behavior": "complete", "duration": 0.1})
+        assert wait_for(lambda: svc.get(first.job_id).status == "running", timeout=10)
+        time.sleep(0.3)
+        assert svc.get(second.job_id).status == "queued"
+        assert svc.active_count("gpu") == 1 and svc.active_count("cpu") == 0
+        assert wait_for(lambda: svc.get(second.job_id).status == "completed", timeout=20)
+    finally:
+        svc.stop(timeout=5)
+
+
+def test_cli_holder_holds_low_priority_jobs_queued(tmp_path):
+    """While a live CLI holds the lease, priority-0 gpu jobs stay queued but a follow-up runs."""
+    from wsi_ai.runtime.gpu_lease import GpuLease
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    lock = tmp_path / "gpu.lock"
+    holder = GpuLease(lock, holder_kind="cli", holder_id="batch-1", purpose="prepare_features")
+    holder.acquire(timeout_s=0)
+    svc = JobService(store, tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc.start()
+    try:
+        low, _ = svc.submit("feature_extraction", "s", "k-low", {"behavior": "complete", "duration": 0.5})
+        high, _ = svc.submit("insight_followup", "s", "k-high", {"behavior": "complete", "duration": 0.5})
+        assert wait_for(lambda: svc.get(high.job_id).status == "completed", timeout=20)
+        assert svc.get(low.job_id).status == "queued"  # held, never inverted
+        holder.release()
+        assert wait_for(lambda: svc.get(low.job_id).status == "completed", timeout=20)
+    finally:
+        if holder.held:
+            holder.release()
+        svc.stop(timeout=5)
+
+
+def test_orphan_lane_accounting(tmp_path):
+    """Orphan workers keep their lane (gpu and cpu) across a backend restart."""
+    import os
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    store.submit("inference", "s", "k-orph-gpu", {"behavior": "sleep"})
+    store.submit("report_pdf", "s", "k-orph-cpu", {"behavior": "sleep"})
+    gpu_job = store.claim_next(("inference",))
+    cpu_job = store.claim_next(("report_pdf",))
+    store.set_worker_pid(gpu_job.job_id, os.getpid())  # live: tracked as orphans
+    store.set_worker_pid(cpu_job.job_id, os.getpid())
+    svc = JobService(store, tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc.start()
+    try:
+        assert svc.active_count("gpu") == 1
+        assert svc.active_count("cpu") == 1
+        assert svc.active_worker_count == 2
+    finally:
+        svc.stop(timeout=5)
+
+
+def test_heartbeat_write_and_removal(tmp_path):
+    import json
+    import os
+
+    svc = JobService(JobStore(tmp_path / "jobs.sqlite3"), tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc.start()
+    try:
+        path = tmp_path / "dispatcher.json"
+        assert wait_for(path.exists, timeout=10)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        assert payload["schema"] == "job-dispatcher/1" and payload["pid"] == os.getpid()
+        assert payload["started_at"] and payload["updated_at"]
+    finally:
+        svc.stop(timeout=5)
+    assert not (tmp_path / "dispatcher.json").exists()
+
+
+def test_heartbeat_removal_keeps_foreign_pid(tmp_path):
+    import json
+    import os
+
+    path = tmp_path / "dispatcher.json"
+    path.write_text(json.dumps({"schema": "job-dispatcher/1", "pid": os.getpid() + 999999,
+                                "started_at": "x", "updated_at": "x"}), encoding="utf-8")
+    svc = JobService(JobStore(tmp_path / "jobs.sqlite3"), tmp_path / "logs",
+                     max_concurrent=1, worker_command=FAKE_WORKER, poll_interval=0.05)
+    svc._remove_heartbeat()
+    assert path.exists()  # another dispatcher's heartbeat is never deleted
+    svc.stop(timeout=5)

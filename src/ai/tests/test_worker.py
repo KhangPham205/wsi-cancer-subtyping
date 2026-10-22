@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import subprocess
 import sys
 import time
@@ -38,6 +39,9 @@ def extraction_spec(manifest, slide_path, processed_dir, weights_dir=REAL_ENCODE
         "encoder_id": "resnet50_trunc_imagenet",
         "encoder_weights_dir": str(weights_dir),
         "processed_dir": str(processed_dir),
+        # 14-01 D-14/D-17: worker specs point Ollama at the dead port; legacy
+        # runners read only named keys and ignore the extra entry.
+        "ollama_host": "http://127.0.0.1:9",
         "extraction": {"batch_size": 8, "num_workers": 0, "device": "cpu", "precision": "auto", **extraction},
     }
 
@@ -483,6 +487,79 @@ def test_worker_releases_encoders_on_failure(synthetic, manifest, slide_path, pr
     assert synthetic.loaded == ["syn_enc_a", "syn_enc_b"]
     assert released == [1]
     assert list_feature_caches(processed_dir, manifest.slide_id) == []
+
+
+class TestFakeOllamaServer:
+    """The shared stdlib fake Ollama (14-01 D-17): endpoints, unload eviction, recording."""
+
+    def _get(self, url):
+        import urllib.request
+
+        with urllib.request.urlopen(url, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def _post(self, url, payload):
+        import urllib.request
+
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def test_serves_version_tags_ps_generate(self):
+        from wsi_ai.testing.fake_ollama import FakeOllamaServer
+
+        with FakeOllamaServer(loaded=["qwen2.5:7b-instruct-q4_K_M"]) as server:
+            assert server.port != 11434
+            assert self._get(server.url + "/api/version")["version"] == "0.40.6"
+            tags = self._get(server.url + "/api/tags")["models"]
+            assert {tag["name"] for tag in tags} >= {"qwen2.5:7b-instruct-q4_K_M", "bge-m3:567m"}
+            loaded = self._get(server.url + "/api/ps")["models"]
+            assert [entry["name"] for entry in loaded] == ["qwen2.5:7b-instruct-q4_K_M"]
+            answer = self._post(
+                server.url + "/api/generate",
+                {"model": "bge-m3:567m", "prompt": "hello", "keep_alive": "5m"},
+            )
+            assert answer["done"] is True and answer["response"] == "fake response"
+            methods = {(entry["method"], entry["path"]) for entry in server.requests()}
+            assert ("GET", "/api/version") in methods
+            assert ("GET", "/api/tags") in methods
+            assert ("GET", "/api/ps") in methods
+            assert ("POST", "/api/generate") in methods
+
+    def test_keep_alive_zero_evicts_from_ps(self):
+        from wsi_ai.testing.fake_ollama import FakeOllamaServer
+
+        with FakeOllamaServer(loaded=["qwen2.5:7b-instruct-q4_K_M", "bge-m3:567m"]) as server:
+            self._post(server.url + "/api/generate", {"model": "bge-m3:567m", "keep_alive": 0})
+            remaining = self._get(server.url + "/api/ps")["models"]
+            assert [entry["name"] for entry in remaining] == ["qwen2.5:7b-instruct-q4_K_M"]
+
+    def test_recorder_observes_no_call_to_port_11434(self):
+        from wsi_ai.testing.fake_ollama import REAL_OLLAMA_PORT, FakeOllamaServer
+
+        with FakeOllamaServer() as server:
+            assert server.port not in (9, REAL_OLLAMA_PORT)
+            self._get(server.url + "/api/version")
+            self._get(server.url + "/api/tags")
+            self._post(server.url + "/api/generate", {"model": "bge-m3:567m", "keep_alive": 0})
+            for entry in server.requests():
+                assert entry["port"] == server.port
+                assert entry["port"] != REAL_OLLAMA_PORT
+
+    def test_unknown_model_answers_404(self):
+        import urllib.error
+
+        from wsi_ai.testing.fake_ollama import FakeOllamaServer
+
+        with FakeOllamaServer() as server:
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                self._post(server.url + "/api/generate", {"model": "no-such-model"})
+            assert exc_info.value.code == 404
 
 
 # --------------------------------------------------------------------------- SC2 (real weights, real CUDA)

@@ -785,8 +785,8 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 14-01: Job kinds + lanes + priority migration + lease holding + Ollama unload in CUDA jobs +
-  cooperative yield
+- [x] 14-01: Job kinds + lanes + priority migration + lease holding + Ollama unload in CUDA jobs +
+  cooperative yield (done 2026-10-22; I+S, SVC-02 R deferred by user "defer live")
 
 - [ ] 14-02: Assistant store (migrations) + insight/follow-up/conversation/evidence/suggested/
   safety-text endpoints + error codes + settings
@@ -1225,7 +1225,7 @@ Plans:
 | 11. Knowledge base, corpus & KG | v1.0 | 32/32 | Executed (verification pending) | - |
 | 12. GraphRAG retrieval | v1.0 | 12/12 | Executed (verification pending) | - |
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
-| 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
+| 14. Assistant service integration | v1.0 | 1/3 | In Progress | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |

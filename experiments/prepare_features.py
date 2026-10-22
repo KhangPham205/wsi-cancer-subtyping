@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import csv
 import functools
+import gc
 import hashlib
 import json
 import os
@@ -47,6 +48,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -100,6 +102,7 @@ from wsi_ai.runtime.paths import (
     encoder_weights_dir,
     experiments_runs_dir,
     gpu_lock_path,
+    jobs_dir,
     raw_data_dir,
     relative_to_repo,
     repo_root,
@@ -320,6 +323,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--preflight", action="store_true",
                     help="print PASS/FAIL lines per item and exit 0 or 2; never initialises CUDA, never writes")
     ap.add_argument("--report", type=Path, default=None, help="write the prepare-report/1.0 JSON here")
+    ap.add_argument("--yield-to-jobs", dest="yield_to_jobs", action=argparse.BooleanOptionalAction, default=True,
+                    help="yield the lease at slide boundaries to queued jobs with priority >= --yield-min-priority "
+                    "(default: on; --no-yield-to-jobs disables)")
+    ap.add_argument("--jobs-db", type=Path, default=None,
+                    help="jobs.sqlite3 to watch for high-priority waiters (default: <jobs_dir>/jobs.sqlite3)")
+    ap.add_argument("--yield-min-priority", type=int, default=10,
+                    help="minimum job priority that triggers a yield (default: 10)")
     add_gpu_lease_arguments(ap, default_min_free_gib=2.0)
     return ap
 
@@ -1120,6 +1130,114 @@ def _load_encoders(ctx: SimpleNamespace, args: argparse.Namespace, device: Any) 
     return encoders
 
 
+# ------------------------------------------------- cooperative yield (14-01 D-16)
+class EncoderSlot:
+    """Lazily loaded encoder list with drop/reload for cooperative yield.
+
+    The encoders load once before the loop today; the slot keeps that shape
+    (``get()`` loads on first use) and adds ``drop()`` (``del`` + gc +
+    ``empty_cache``) for ``on_release`` plus an offline pinned ``reload()``
+    from the local weights for ``on_reacquire``.
+    """
+
+    def __init__(self, ctx: SimpleNamespace, args: argparse.Namespace, device: Any) -> None:
+        self._ctx = ctx
+        self._args = args
+        self._device = device
+        self._encoders: list[Any] | None = None
+        self.reload_s: float | None = None
+
+    def get(self) -> list[Any]:
+        if self._encoders is None:
+            self._encoders = _load_encoders(self._ctx, self._args, self._device)
+        return self._encoders
+
+    def drop(self) -> None:
+        if self._encoders is not None:
+            del self._encoders
+            self._encoders = None
+            gc.collect()
+            try:
+                import torch
+            except ImportError:
+                return
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    def reload(self) -> list[Any]:
+        started = time.perf_counter()
+        encoders = self.get()
+        self.reload_s = time.perf_counter() - started
+        return encoders
+
+
+def _jobs_db_for(args: argparse.Namespace) -> Path:
+    """The watched jobs DB: ``--jobs-db`` (repo-rooted) or ``<jobs_dir>/jobs.sqlite3`` (D-16, R-25)."""
+    if args.jobs_db is not None:
+        return _resolve(args.jobs_db)
+    return jobs_dir() / "jobs.sqlite3"
+
+
+def _build_yielder(args: argparse.Namespace, session: Any, slot: EncoderSlot, device: Any):
+    """The slide-boundary yielder, or None with a NOTE when yielding is off or the DB is missing (D-16).
+
+    The jobs DB is never created here: a missing file prints the missing-DB
+    note and the run continues without yielding.
+    """
+    lock_path = getattr(session.lease, "lock_path", None)
+    if lock_path is None:
+        lock_path = gpu_lock_path()
+    jobs_db = _jobs_db_for(args)
+    print(f"NOTE: gpu lock {lock_path}; jobs DB {jobs_db}")
+    if session.lease is None or not args.yield_to_jobs:
+        return None
+    if not jobs_db.is_file():
+        print(f"NOTE: jobs DB not found at {jobs_db}; not yielding")
+        return None
+    from wsi_ai.runtime.lease_yield import PriorityYielder, YieldPolicy
+
+    def on_release() -> dict[str, Any]:
+        slot.drop()
+        reserved: int | None = None
+        used_mib: int | None = None
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                reserved = int(torch.cuda.memory_reserved())
+        except ImportError:
+            pass
+        from wsi_ai.runtime.gpu_lease import query_gpu_memory
+
+        memory = query_gpu_memory()
+        if memory is not None:
+            free, total = memory
+            used_mib = int((total - free) // (1024 * 1024))
+        return {
+            "cli_reserved_bytes_after_release": reserved,
+            "gpu_used_mib_after_release": used_mib,
+        }
+
+    def on_reacquire() -> float | None:
+        # R-26 on the way back in: unload Ollama, then headroom, then reload.
+        from wsi_ai.runtime.gpu_lease import check_cuda_headroom, unload_ollama_models
+
+        started = time.perf_counter()
+        unload_ollama_models(args.ollama_host)
+        if getattr(device, "is_cuda", False):
+            check_cuda_headroom(int(args.min_free_vram_gib * 1024**3))
+        slot.reload()
+        return time.perf_counter() - started
+
+    return PriorityYielder(
+        session.lease,
+        jobs_db,
+        YieldPolicy(min_priority=args.yield_min_priority),
+        on_release=on_release,
+        on_reacquire=on_reacquire,
+    )
+
+
 def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[Any],
                   roles: dict[str, str]) -> SimpleNamespace:
     """The single GPU session of an invocation: lease -> unload -> headroom -> device -> encoders -> per-slide loop."""
@@ -1150,12 +1268,13 @@ def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[
                     "pass --allow-cpu to accept a slow CPU run or choose --device cpu explicitly",
                 )
             print(f"NOTE: device={args.device} fell back to CPU ({device.fallback_reason}); extraction will be slow.")
-        encoders = _load_encoders(ctx, args, device)
+        slot = EncoderSlot(ctx, args, device)
+        yielder = _build_yielder(args, session, slot, device)
         with ProcessTreeMemorySampler(gpu_probe=_gpu_probe(device)) as sampler:
             for i, sample in enumerate(samples, start=1):
                 row = process_slide(
                     sample, dataset=ctx.dataset, args=args, data_dir=ctx.data_dir, processed_dir=ctx.processed,
-                    patch_cfg=patch_cfg, tissue_cfg=tissue_cfg, encoders=encoders, extract_cfg=extract_cfg,
+                    patch_cfg=patch_cfg, tissue_cfg=tissue_cfg, encoders=slot.get(), extract_cfg=extract_cfg,
                     qc=ctx.qc_by_id.get(sample.slide_id), registry_row=pinned.get(sample.slide_id),
                 )
                 if sample.slide_id in roles:
@@ -1165,10 +1284,15 @@ def _extract_rows(ctx: SimpleNamespace, args: argparse.Namespace, samples: list[
                 print(f"[{i}/{total}] {sample.slide_id}: {outcome}")
                 if session.lease is not None:
                     session.lease.update_holder(progress={"done": i, "total": total})
+                    if yielder is not None:
+                        yielder.maybe_yield(boundary=f"slide {i}/{total}")
         hold_s = time.perf_counter() - hold_start
+    lock_path = getattr(session.lease, "lock_path", None) or gpu_lock_path()
     return SimpleNamespace(
         rows=rows, device=device, session=session, hold_s=hold_s, tissue_cfg=tissue_cfg,
         seconds=round(time.perf_counter() - started, 1), memory=sampler.summary(),
+        yields=[asdict(event) for event in yielder.events] if yielder is not None else [],
+        gpu_lock_path=str(lock_path), jobs_db_path=str(_jobs_db_for(args)),
     )
 
 
@@ -1187,6 +1311,9 @@ def _final_summary(ctx: SimpleNamespace, args: argparse.Namespace, passed: Simpl
     for name in ("report_path", "benchmark_out", "extractions_out"):
         if getattr(ctx, name) is not None:
             resolved[name.removesuffix("_path")] = getattr(ctx, name)
+    # D-16: the actual arbitration paths of this run (the yielder's watched DB, the held lock).
+    resolved["gpu_lock"] = getattr(passed, "gpu_lock_path", None) or resolved["gpu_lock"]
+    resolved["jobs_db"] = getattr(passed, "jobs_db_path", None)
     return {
         "task_id": ctx.task.task_id,
         "honesty_level": "REAL-VERIFIED" if ctx.real else "SYNTHETIC-TESTED",
@@ -1196,8 +1323,9 @@ def _final_summary(ctx: SimpleNamespace, args: argparse.Namespace, passed: Simpl
         "failed": sum(r["status"] == "failed" for r in rows),
         "error_codes": _error_codes(rows),
         "seconds": passed.seconds,
+        "yields": getattr(passed, "yields", []),
         **extra,
-        "resolved_paths": resolved_paths_summary(**resolved),
+        "resolved_paths": resolved_paths_summary(**{k: v for k, v in resolved.items() if v is not None}),
     }
 
 

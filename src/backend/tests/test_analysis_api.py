@@ -54,14 +54,16 @@ def make_client(settings: Settings):
 
 
 def ai_settings(tmp_path, data_dir, **kw) -> Settings:
+    # Delegates to the one test builder (14-01 D-17); the reviewed read-only
+    # REAL_WEIGHTS exception is passed explicitly (never the factory default).
+    from tests.settings_factory import make_test_settings
+
     base = dict(
-        data_dir=data_dir, processed_dir=tmp_path / "processed", models_dir=tmp_path / "models",
-        encoder_weights_dir=REAL_WEIGHTS, jobs_dir=tmp_path / "jobs", ai_worker_enabled=False,
-        ai_device="cpu", ai_num_workers=0, ai_batch_size=8, max_open_slides=2,
-        openslide_cache_bytes=0, cors_origins="*",
+        encoder_weights_dir=REAL_WEIGHTS,
+        ai_device="cpu", ai_num_workers=0, ai_batch_size=8,
     )
     base.update(kw)
-    return Settings(**base)
+    return make_test_settings(tmp_path, data_dir, **base)
 
 
 def write_synthetic_checkpoint(models_dir: Path, client, slide_id, extraction_id, *, model_id="synthetic_abmil",
@@ -1032,3 +1034,32 @@ def test_pipeline_version_fixture_cases_validate_in_backend():
         parsed = InferenceResult.model_validate(case["result"])
         assert parsed.inference_id == case["inference_id"] and parsed.slide_id == case["slide_id"]
         assert parsed.pipeline_version == case["result"]["pipeline_version"]
+
+
+# ------------------------------------------------------- 14-01 Task 3 (D-08)
+def test_job_info_priority_and_lane_fields(tmp_path, data_dir):
+    """JobInfo carries the lane plus the stored priority (D-08)."""
+    from app.schemas.analysis import JobInfo
+    from app.services.analysis_service import _job_info
+    from wsi_ai.workers.job_store import JobStore
+
+    store = JobStore(tmp_path / "jobs" / "jobs.sqlite3")
+    plain, _ = store.submit("feature_extraction", "slide_x", "k-plain", {})
+    followed, _ = store.submit("insight_followup", "slide_x", "k-follow", {}, priority=20)
+    pdf, _ = store.submit("report_pdf", "slide_x", "k-pdf", {}, priority=10)
+    assert _job_info(plain).model_dump() == {
+        **plain.public_dict(), "priority": 0, "lane": "gpu",
+    }
+    info = _job_info(followed)
+    assert (info.priority, info.lane) == (20, "gpu")
+    assert _job_info(pdf).lane == "cpu"
+    assert JobInfo.model_fields["priority"].default == 0
+    assert "lane" in JobInfo.model_fields
+    # Specs carry the arbitration keys the worker central order reads (D-14).
+    settings = ai_settings(tmp_path, data_dir)
+    # The dead-port test env wins (R-40); the field default is the loopback server.
+    assert settings.ollama_host == "http://127.0.0.1:9"
+    assert Settings.model_fields["ollama_host"].default == "http://127.0.0.1:11434"
+    assert settings.gpu_lease_wait_s == 1800.0
+    assert settings.ai_max_concurrent_cpu_jobs == 1
+    assert settings.gpu_lock_path is None
