@@ -818,14 +818,14 @@ user-initiated)
 
   4. Playwright E2E (fake provider) and the axe WCAG 2.1 AA scans pass. The VI strings and safety
      texts are signed off, or explicitly still marked UNVERIFIED with the phase not closed.
-**Plans**: 3 plans
+**Plans**: 2/3 plans executed
 
 Plans:
 **Wave 1**
 - [x] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX (done 2026-10-22; I+S, axe vitest gate green, Playwright not runnable on Node 18 host)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
+- [x] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
@@ -936,7 +936,7 @@ Plans:
 | 12. GraphRAG retrieval | v1.0 | 10/12 | In Progress | - |
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress | - |
-| 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
+| 15. AI Insight, Q&A & PDF report UI | v1.0 | 2/3 | In Progress | - |
 | 16. Vision held-out evaluation | v1.0 | 0/2 | Not started | - |
 | 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |
 | 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |

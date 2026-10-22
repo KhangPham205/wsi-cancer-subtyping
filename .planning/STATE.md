@@ -4,17 +4,18 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 15
 current_phase_name: ai-insight-follow-up-q-a-pdf-report-ui
+current_plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 NEXT)
 status: executing
-stopped_at: Completed 15-01-PLAN.md
-last_updated: "2026-10-22T18:36:35Z"
+stopped_at: Completed 15-02-PLAN.md
+last_updated: "2026-10-22T19:29:15.290Z"
 last_activity: 2026-10-22
-last_activity_desc: 15-01 assistant foundation complete (renderer, drawer, insight UX, report_ui texts, Task 0 audit; 7 commits; I+S, axe vitest gate green)
-state_head: 410d96969f6647c6d27f8760d78473a9e0bec70f
+last_activity_desc: 15-02 follow-up QA chat complete (useConversation, QuestionInput, SuggestedQuestions, QAChat, badge rule expander, chat axe gate; 5 commits incl. experiments assistant-isolation cause-fix; I+S, Playwright not runnable on Node 18 host)
+state_head: c086ee0a026cb9958fda616b22eefd7a0765a396
 progress:
   total_phases: 15
   completed_phases: 10
   total_plans: 248
-  completed_plans: 216
+  completed_plans: 217
   percent: 67
 ---
 
@@ -30,10 +31,11 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — 15-01 DONE, 15-02 NEXT
+Current Plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 NEXT)
+Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — 15-01 DONE, 15-02 DONE, 15-03 NEXT
 Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure) · Phase 14 3/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
-Last activity: 2026-10-22 — 15-01 assistant foundation complete (whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX with availability matrix, report_ui texts, Task 0 seam audit; 7 commits; I+S, axe vitest gate green, Playwright not runnable on Node 18 host)
+Last activity: 2026-10-22 — 15-02 follow-up Q&A chat complete (hook, input, suggestions, QAChat, badge expander, chat axe gate; 5 commits incl. the experiments assistant-isolation cause-fix; I+S, Playwright not runnable on Node 18 host)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -294,6 +296,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
 | Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
 | Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P01 | 59 min | 6 tasks | 45 files |
+| Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P02 | 49min | 4 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -717,9 +720,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 15-01-PLAN.md
+**Stopped at:** Completed 15-02-PLAN.md
 
-Last session: 2026-10-22T18:36:35Z
+Last session: 2026-10-22T19:29:14.935Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None

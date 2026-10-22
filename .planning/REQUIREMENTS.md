@@ -425,7 +425,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   and focus management (Esc returns to the chip).
   (15-01, 2026-10-22: non-modal aside, verbatim snippets, lazy revoked check, heading focus plus
   Esc focus return; synthetic fixtures only.)
-- [ ] **UI-03** (I,S): The follow-up chat polls, and includes:
+- [x] **UI-03** (I,S): The follow-up chat polls, and includes:
   - suggested questions, starting with the paper's two examples;
   - a 500-character limit and a stateless-answer notice;
   - badges for repaired, fallback, refused and emergency answers, and removed text is never shown;
@@ -604,7 +604,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
 | SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
 | UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
-| UI-03, UI-04, UI-05 | Phase 15 | Pending |
+| UI-03 | Phase 15 | Complete (I,S; 15-02: per-language conversation hook with 200/202 poll plus urgent-first, paper-order suggestions, NFC 500-char limit, badge precedence with rule expander, disabled matrix with XR-07 path, history plus two-step delete; synthetic fixtures only) |
+| UI-04, UI-05 | Phase 15 | Pending |
 | RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
 | EVV-01, EVV-02, EVV-03 | Phase 16 | Pending |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
