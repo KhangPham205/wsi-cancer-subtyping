@@ -314,4 +314,9 @@ export const vi = {
   "error.model_card_not_found": "Chưa đăng ký thẻ mô hình — chưa rõ hiệu năng",
   "error.model_card_invalid": "Không xác thực được thẻ mô hình — chưa rõ hiệu năng.",
   "error.invalid_id": "Mã định danh đó không hợp lệ. Hãy tải lại trang và chọn lại slide.",
+
+  // Chrome bằng chứng của trợ lý (Giai đoạn 15, D-33; UNVERIFIED)
+  "evidence.chip_aria": "Nguồn {n}: {title} ({year})",
+  "evidence.model_ref_aria": "Câu kết quả của mô hình",
+  "evidence.retrieved_not_cited": "Đã truy xuất nhưng không trích dẫn",
 } satisfies Record<MessageKey, string>;

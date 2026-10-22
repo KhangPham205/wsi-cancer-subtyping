@@ -312,6 +312,11 @@ export const en = {
   "error.model_card_not_found": "No model card registered — performance unknown",
   "error.model_card_invalid": "Model card could not be validated — performance unknown.",
   "error.invalid_id": "That identifier is not valid. Reload the page and select the slide again.",
+
+  // Assistant evidence chrome (Phase 15, D-33: frontend-owned; backend attribution stays verbatim)
+  "evidence.chip_aria": "Evidence {n}: {title} ({year})",
+  "evidence.model_ref_aria": "Model result statement",
+  "evidence.retrieved_not_cited": "Retrieved but not cited",
 } as const;
 
 export type MessageKey = keyof typeof en;
