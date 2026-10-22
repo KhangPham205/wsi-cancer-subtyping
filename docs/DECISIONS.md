@@ -2474,6 +2474,120 @@ re-measured.
 
 ---
 
+## ADR-54: Deterministic GraphRAG retrieval — qf-1.0.0, KG expansion, weighted RRF k=60, facet-first budget, backed facts, EvidencePack-only contract
+
+**Status:** Accepted (Phase 12; implements RET-01, RET-02 and RET-04 at I,S and RET-03 at I,S plus
+R-mechanics. No retrieval-quality claim; that belongs to Phase 17.)
+
+**Decision:** Retrieval is `graphrag-rrf-1.0.0` over the Phase 11 verified index. `formulate()` is pure:
+`knowledge/queries/templates.yaml` (`query-templates/1.0`, `qf-1.0.0`) expands per-intent facets
+(summary / next_steps / follow_up anchor plus the calibrated-low differential facet only) with
+`{label_en}` / `{other_labels_en}` / `{kg.<rel>}` / `{linked_entities_en}` substitution; alias linking
+uses only Phase 11's `alias_key` (longest-first, word boundaries, VI stripped fallback for ≥2-syllable
+keys; collisions fail the KG build, never link ambiguously); forbidden terms are re-checked at runtime
+(`QueryFormulationError`). One batched `/api/embed` call per request (`num_gpu: 0`, `truncate: false`,
+norm 1 ± 1e-3 else `embedder_mismatch`); per-facet vector lists fuse with the intent-scoped KG-expansion
+list by weighted RRF (k=60, `w_question` 1.0 / `w_kg` 0.7) with τ = 0.40 floor; 10 provenance checks with
+reason codes (source allowlist plus live revocation without rebuild, payload, snippet hash, snapshot,
+section, store drift, label with the question-linked KG-route exception, topic, dosage, KG evidence);
+span/vector dedup; facet-first budget (`max_items` 6 / `max_tokens_est` 1800 / `per_source_cap` 3, never
+truncated); backed KG facts only (`BackedFactsInvariantError` otherwise); output is `EvidencePack 1.0`
+with timings-free `content_sha256`. `retrieval_signature =
+qf_version|RETRIEVER_VERSION|tpl:<12>|cfg:<12>` folds into Phase 13's `ins_`/`ans_`. There is no reranker
+(`reranker: none` is the only v1 value), no LLM translation (only `/api/tags` + `/api/embed` are ever
+called), and no second `evidence.json` serialiser: `wsi_ai.evidence_io` (stdlib only) is the single
+reader/writer (canonical intent order `summary`, `next_steps`, `follow_up`), owned by Phase 12 and
+imported by Phases 13/14 without importing `wsi_ai.retrieval`. Defaults are hash-pinned
+(`version_pins.json`: config sha `a2f5843d…`, templates sha `a00fd288…`); changing a default bumps
+`RETRIEVER_VERSION` and needs an ADR. The FastAPI process never imports `wsi_ai.retrieval`; retrieval
+runs in workers and the CLI only, and the retriever never holds the GPU lease (Phase 14 holds it
+centrally). Real record: 114/114 `ok` packs over 3 fresh processes on the real active index,
+684/684 offline provenance, backed facts true, plan+content hashes equal, SC-1 pair exit 0
+(`experiments/benchmarks/retrieval_real_smoke.json`, honesty `REAL-VERIFIED (retrieval mechanics on
+the real index; no quality claim)`).
+
+**Rationale:** Determinism makes retrieval a citable input to generation: the same request always yields
+the same `plan_sha256` and `content_sha256`, the pins fail loudly on template/config drift, and the
+EvidencePack-only contract keeps Phases 13/14 from depending on retriever internals.
+
+**Trade-off:** τ = 0.40 is an UNVERIFIED placeholder that bound nothing in the R run; tuning it (or any
+weight/budget) belongs to Phase 17 on dev only, with a version bump plus ADR per the D-44 rule. The
+`vector_only` / `kg_only` modes exist for Phase 17 ablation, not for production.
+
+**Revisit if:** Phase 17 tunes τ/weights/`k_vec`, the embedder pin changes, or a v2 reranker/server store
+is proposed.
+
+---
+
+## ADR-55: Qdrant `:memory:` hydration for GraphRAG retrieval (amends ADR-53)
+
+**Status:** Accepted (Phase 12; retrieval half of RET-03 at I,S plus R-mechanics. Amends ADR-53's
+"open-then-hydrate splits at `open_verified_index`, Phase 12 owns hydration".)
+
+**Decision:** `open_rag_index` resolves the index id (explicit > `WSI_RAG_INDEX_ID` > `active.json`, never
+a fallback), builds the pinned query embedder from the manifest when none is supplied (so Phase 11's
+embedder-digest check always runs), delegates every artifact/identity/hash/schema/fixture/registry/digest
+check to Phase 11's `open_verified_index` (checks 1–12, same class objects/reasons/codes through the
+shared `INDEX_CORRUPTION_CASES` matrix), runs the one retrieval-owned check (templates `qf_version`
+supported, topics/relations known, else `templates_incompatible`), then hydrates a `QdrantMemoryStore`
+(`QdrantClient(location=":memory:")`, `VectorParams(size=dim, distance=COSINE)`, point id
+`uuid5(chunk_id)`, `upload_points(batch_size=256)`, `query_points` with `MatchAny` on
+`source_id`/`applicable_labels`/`topic`, over-fetch + 6-dp round + (−score, chunk_id) cut). `qdrant_client`
+is imported only inside the store constructor and `networkx` only inside `kg_runtime.load_kg`, so a plain
+`import wsi_ai.retrieval` loads neither. Parity with the `NumpyVectorStore` double holds within 1e-5 by
+construction (float64 cosine, shared `_order_and_cut`). Phase 12 adds no index check of its own: any
+missing check belongs in Phase 11's `_index_checks.py` with a failure-matrix row.
+
+**Rationale:** The split keeps one owner per concern — Phase 11 owns what is stored, Phase 12 owns how it
+is searched — while the shared failure matrix gives Phases 11/12/14 identical error behaviour.
+
+**Trade-off:** `:memory:` hydration reloads per process (no `QdrantServerStore` in v1); `path=` mode and
+payload indexes are deliberately unused (the 1.16/1.19-safe `upload_points`/`query_points` surface only).
+
+**Revisit if:** a server store, a reranker, or a second vector backend is proposed (v2).
+
+---
+
+## ADR-56: Gold set v1 — span nuggets, sample/sample/choice seed 1337, pre-tuning freeze, ai_assisted label
+
+**Status:** Accepted (Phase 12; implements RET-05 at I,S,R. The authorship label below is cited from
+`knowledge/eval/gold_v1/manifest.json` (`authorship_label`), never retyped.)
+
+**Decision:** Gold v1 (`gold_v1`, guideline 1.0) holds 20 groups (16 Q&A + 4 report), 96 questions (48 EN /
+48 VI, 3 paraphrases per group per language), 8 report items and 32 nuggets with exactly-once NFC spans
+(`span_sha256`) into Phase 11's `NormalizedDoc.full_text` (same coordinates as payload
+`char_start`/`char_end`); quotes (≤300 chars) only from `quote_in_repo` sources. Q-J/U-1 authorship is
+`ai_assisted` (user words "use ai_assisted gold set", 2026-10-19): every item carries `drafted_by:
+ai_assisted`, the derived `authorship_mode` and `vi_translation_mode` are both `ai_assisted`, and the
+tooling-generated `authorship_label` (ai_assisted clause + unconditional "not clinician-validated" +
+AI-drafted-VI clause, per the D-42 constants in `gold.py`) opens PROTOCOL.md verbatim and sits in the
+manifest — quoted there, cited here. The split is
+`sample/sample/choice` at seed 1337 (7 dev / 13 test groups; all 8 intents in test; the known
+label-counterpart leak is a stated PROTOCOL limitation, as are the single annotator, translated
+questions, EN-dominant evidence, non-independence from the retriever author, and unblinded report
+groups). Authoring consulted no retriever output (CLI refused real-index `search` before the freeze);
+drafts lived git-ignored and were transcribed sha-verified. Freeze required the student sign-off
+("Sign off, HungPham-VNU, 21-10, yes"), the explicit `no_system_outputs_viewed` attestation, and real
+pins (corpus 2026.10.0, index `idx_8cf237528cb333ff`, `retrieval_signature_at_freeze`
+`qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea`); after `frozen_at`, `validate` fails on
+any sha mismatch and `split`/`freeze` refuse. R verification ran dev only (36 follow-ups EN/VI + dev
+report group, 3 repeats) plus mechanics-only configs and the SC-1 pair; test Q&A qids were never run.
+The D-44 τ exception did not fire (0 `insufficient_evidence` anywhere), so τ stays 0.40 with no version
+bump and no τ ADR. Phase 17 prints the manifest label and treats report groups unblinded.
+
+**Rationale:** A generated (never hand-typed) label plus per-item `drafted_by` makes the authorship claim
+truthful by construction; the freeze gate plus the split/test refusals keep the test set unseen until
+Phase 17.
+
+**Trade-off:** ai_assisted authorship plus the student-as-retriever-author non-independence limits how
+strongly dev results can argue quality — one more reason quality claims wait for Phase 17.
+
+**Revisit if:** any gold content changes (that mints `gold_v2`), the corpus is re-fetched (`resolve
+--rebase` or `gold_span_stale`), or a second annotator re-labels 20% after 7 days (Phase 17 agreement
+plan).
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
