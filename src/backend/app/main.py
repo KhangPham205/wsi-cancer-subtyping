@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -73,6 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             JobStore(jobs_dir / "jobs.sqlite3"),
             jobs_dir / "logs",
             max_concurrent=settings.ai_max_concurrent_jobs,
+            cpu_max_concurrent=settings.ai_max_concurrent_cpu_jobs,
+            gpu_lock_path=settings.gpu_lock_path,
         )
         app.state.job_service = job_service
         app.state.analysis_service = AnalysisService(settings, registry, job_service)
@@ -84,6 +87,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.screening_service = ScreeningService(settings, app.state.analysis_service, app.state.safety_texts)
         if settings.ai_worker_enabled:
             job_service.start()
+        # Phase 14 (14-01 D-13): one-time log-only signal when the resolved
+        # jobs-dir lock and the dispatcher lock path diverge (a relative
+        # WSI_JOBS_DIR from another CWD would silently lose mutual exclusion).
+        from wsi_ai.runtime import paths as _paths
+
+        _configured_lock = (
+            Path(settings.gpu_lock_path)
+            if settings.gpu_lock_path is not None
+            else settings.resolved_jobs_dir / "gpu.lock"
+        ).resolve()
+        try:
+            _divergent = _paths.gpu_lock_path() != _configured_lock
+        except Exception:
+            _divergent = True  # e.g. a relative WSI_JOBS_DIR: definitely divergent
+        if _divergent:
+            logger.warning(
+                "gpu_lock_divergent: resolved jobs-dir lock %s differs from dispatcher lock %s;"
+                " use an absolute WSI_JOBS_DIR so CLIs and the backend lock the same file.",
+                settings.resolved_jobs_dir / "gpu.lock",
+                _configured_lock,
+            )
 
         logger.info("WSI data dir: %s", data_dir)
         logger.info("WSI processed dir: %s", processed_dir)

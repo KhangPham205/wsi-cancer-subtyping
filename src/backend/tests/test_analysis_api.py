@@ -889,3 +889,32 @@ def test_pipeline_version_fixture_cases_validate_in_backend():
         parsed = InferenceResult.model_validate(case["result"])
         assert parsed.inference_id == case["inference_id"] and parsed.slide_id == case["slide_id"]
         assert parsed.pipeline_version == case["result"]["pipeline_version"]
+
+
+# ------------------------------------------------------- 14-01 Task 3 (D-08)
+def test_job_info_priority_and_lane_fields(tmp_path, data_dir):
+    """JobInfo carries the lane plus the stored priority (D-08)."""
+    from app.schemas.analysis import JobInfo
+    from app.services.analysis_service import _job_info
+    from wsi_ai.workers.job_store import JobStore
+
+    store = JobStore(tmp_path / "jobs" / "jobs.sqlite3")
+    plain, _ = store.submit("feature_extraction", "slide_x", "k-plain", {})
+    followed, _ = store.submit("insight_followup", "slide_x", "k-follow", {}, priority=20)
+    pdf, _ = store.submit("report_pdf", "slide_x", "k-pdf", {}, priority=10)
+    assert _job_info(plain).model_dump() == {
+        **plain.public_dict(), "priority": 0, "lane": "gpu",
+    }
+    info = _job_info(followed)
+    assert (info.priority, info.lane) == (20, "gpu")
+    assert _job_info(pdf).lane == "cpu"
+    assert JobInfo.model_fields["priority"].default == 0
+    assert "lane" in JobInfo.model_fields
+    # Specs carry the arbitration keys the worker central order reads (D-14).
+    settings = ai_settings(tmp_path, data_dir)
+    # The dead-port test env wins (R-40); the field default is the loopback server.
+    assert settings.ollama_host == "http://127.0.0.1:9"
+    assert Settings.model_fields["ollama_host"].default == "http://127.0.0.1:11434"
+    assert settings.gpu_lease_wait_s == 1800.0
+    assert settings.ai_max_concurrent_cpu_jobs == 1
+    assert settings.gpu_lock_path is None

@@ -337,6 +337,9 @@ export interface JobInfo {
   started_at?: string | null;
   finished_at?: string | null;
   updated_at: string;
+  // Phase 14 (14-01 D-08): lane scheduling metadata (optional so older backends keep working).
+  priority?: number | null;
+  lane?: "gpu" | "cpu" | null;
 }
 
 export interface FeatureCacheInfo {

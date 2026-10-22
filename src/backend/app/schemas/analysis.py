@@ -112,6 +112,9 @@ class JobInfo(BaseModel):
     started_at: str | None = None
     finished_at: str | None = None
     updated_at: str
+    # Phase 14 (14-01 D-08): lane scheduling metadata (filled in _job_info).
+    priority: int = 0
+    lane: Literal["gpu", "cpu"] | None = None
 
 
 class ExtractionOverrides(BaseModel):

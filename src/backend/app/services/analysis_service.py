@@ -60,7 +60,7 @@ from wsi_ai.models.model_registry import (
 )
 from wsi_ai.models import model_card
 from wsi_ai.models.model_card import MODEL_CARD_FILE, load_model_card
-from wsi_ai.workers.analysis_worker import JOB_FEATURE_EXTRACTION, JOB_INFERENCE
+from wsi_ai.workers.job_kinds import JOB_FEATURE_EXTRACTION, JOB_INFERENCE
 from wsi_ai.workers.job_store import JOB_ID_PATTERN, JobRecord
 
 from app.core.config import Settings
@@ -332,6 +332,8 @@ class AnalysisService:
             "encoder_weights_dir": str(self.encoder_weights_dir),
             "processed_dir": str(self.processed_dir),
             "extraction": self._extraction_settings(req),
+            "ollama_host": self.settings.ollama_host,
+            "gpu_lease_wait_s": self.settings.gpu_lease_wait_s,
         })
         return FeatureStatusResponse(**base, status=ProcessingStatus(job.status), cache=first_cache, job=_job_info(job))
 
@@ -427,6 +429,8 @@ class AnalysisService:
             "processed_dir": str(self.processed_dir),
             "extraction": self._extraction_settings(req),
             "allow_synthetic_models": self.settings.allow_synthetic_models,
+            "ollama_host": self.settings.ollama_host,
+            "gpu_lease_wait_s": self.settings.gpu_lease_wait_s,
             "feature_id": feature_ids[0],
             "feature_ids": feature_ids,
         })
@@ -558,7 +562,9 @@ class AnalysisService:
 # Conversions
 # --------------------------------------------------------------------------- #
 def _job_info(job: JobRecord) -> JobInfo:
-    return JobInfo(**job.public_dict())
+    from wsi_ai.workers.job_kinds import lane_of
+
+    return JobInfo(**{**job.public_dict(), "lane": lane_of(job.job_type)})
 
 
 def _job_encoder_id(spec: dict[str, Any], feature_id: str) -> str:
