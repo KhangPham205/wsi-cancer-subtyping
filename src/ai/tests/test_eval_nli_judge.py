@@ -245,3 +245,46 @@ def test_evaluator_weights_install_rejects_unknown_and_judge(capsys: pytest.Capt
     assert ew.main(["install", "--evaluator", "nope", "--dest", str(tmp_path)]) == 2
     assert ew.main(["install", "--evaluator", "selene_1_mini_q4km", "--dest", str(tmp_path)]) == 2
     assert "ollama pull" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- vendored Selene templates (D-30, F-13, T-17-15-04)
+_AI_ROOT = Path(__file__).resolve().parents[1]
+_TEMPLATE_DIR = _AI_ROOT / "wsi_ai" / "evaluation" / "judge_templates"
+_COMMON_VARIABLES = ("{user_input}", "{assistant_response}", "{rubric_objective}")
+_TEMPLATE_VARIABLES = {
+    "selene_classification.v1.yaml": ("{rubric_yes_description}", "{rubric_no_description}"),
+    "selene_absolute.v1.yaml": tuple(f"{{rubric_score_{n}_description}}" for n in range(1, 6)),
+}
+
+
+def _source_hashes() -> dict[str, str]:
+    text = (_TEMPLATE_DIR / "SOURCE.md").read_text(encoding="utf-8")
+    rows = re.findall(r"\|\s*`(selene_[a-z_]+\.v1\.yaml)`\s*\|[^\n]*?\|\s*`?([0-9a-f]{64})`?\s*\|", text)
+    return dict(rows)
+
+
+def test_judge_templates_match_source_sha256() -> None:
+    import yaml
+
+    recorded = _source_hashes()
+    assert set(recorded) == set(_TEMPLATE_VARIABLES)
+    for name, extra in _TEMPLATE_VARIABLES.items():
+        path = _TEMPLATE_DIR / name
+        data = path.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == recorded[name], f"{name} differs from the upstream bytes in SOURCE.md"
+        template = yaml.safe_load(data)["user_template"]
+        for variable in (*_COMMON_VARIABLES, *extra):
+            assert variable in template, f"{name} lacks {variable}"
+        assert "**Reasoning:**" in template and "**Result:**" in template
+    text = (_TEMPLATE_DIR / "SOURCE.md").read_text(encoding="utf-8")
+    assert re.search(r"\b[0-9a-f]{40}\b", text), "SOURCE.md must record the upstream commit"
+    for fact in ("github.com/atla-ai/selene-mini", "raw.githubusercontent.com", "unmodified", "apache-2.0", "llama3.1"):
+        assert fact in text
+
+
+def test_judge_templates_ship_as_package_data() -> None:
+    import tomllib
+
+    config = tomllib.loads((_AI_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    patterns = config["tool"]["setuptools"]["package-data"]["wsi_ai.evaluation"]
+    assert "judge_templates/*.yaml" in patterns and "judge_templates/*.md" in patterns
