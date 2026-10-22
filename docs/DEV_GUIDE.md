@@ -155,6 +155,10 @@ default is rooted at the repository, never at the current working directory.
 | `WSI_SPLITS_DIR` | `<repo>/data/splits` | `cv_split.json` files and cohort registries |
 | `WSI_EXPERIMENTS_RUNS_DIR` | `<repo>/experiments/runs` | Run directories (every run dir must sit directly inside it) |
 | `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server the GPU lease unloads models from (loopback only) |
+| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11 knowledge registry (git): `sources.yaml`, lock, reviews, glossary, KG |
+| `WSI_KNOWLEDGE_DATA_DIR` | `<repo>/data/knowledge` | Phase 11 knowledge data root: `raw/`, `staging/`, `normalized/` (git-ignored) |
+| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 11 RAG index root: `idx_*/`, `.tmp-*`, `.lock-*`, `active.json` (git-ignored) |
+| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Phase 11 pinned index id (beats `active.json`; never a fallback to another index) |
 
 - **Absolute only.** After `~` expansion every `WSI_*` directory value read by
   `wsi_ai` must be absolute. A relative value raises `PathConfigError`; a CLI
@@ -267,20 +271,169 @@ temperature is the checkpoint's and is never fitted on the test, and no threshol
 
 The full procedure, flags and exit codes are in `experiments/README.md`, section "Phase 16 held-out evaluation".
 
+## Knowledge base, corpus and RAG index (Phase 11)
+
+Curator/CI tools only: **fetch and index build never run at app start or at
+request time.** Every command prints one JSON object on stdout (logs on
+stderr); directory flags may be relative and resolve against the repository
+root, never the CWD; `WSI_*` directory values must be absolute. Exit codes
+(D-06): 0 ok · 2 usage/validation/refusal · 3 integrity/build/verify failure ·
+4 runtime unavailable or busy (`fetch_failed`, `llm_unavailable`,
+`embedder_*`, `gpu_busy`, `lock_busy`, `rag_build_extra_missing`) · 5 internal
+error. Scripts must match on `error_code: "gpu_busy"`, never on the number
+(the knowledge/retrieval family exits 4 where the Phase 5 family exits 5).
+
+```bash
+PY=src/backend/.venv/bin/python
+$PY -m wsi_ai.knowledge.sources validate [--knowledge-dir DIR] [--allow-fixtures]  # registry, lock, reviews, glossary, guards, KG schema
+$PY -m wsi_ai.knowledge.sources list [--status S]
+$PY -m wsi_ai.knowledge.sources fetch --source-id X | --all-auto                    # http/efetch/api only, into staging (network)
+$PY -m wsi_ai.knowledge.sources pin --source-id X --pinned-by NAME --from-staging <ts> | (--manual --file PATH --acquired-by NAME --retrieved-at YYYY-MM-DD [--acquired-from-url URL]) | --from-repo
+$PY -m wsi_ai.knowledge.sources verify [--source-id X] [--raw-dir DIR]...           # read-only offline re-hash against the lock
+$PY -m wsi_ai.knowledge.sources check [--source-id X | --all] [--write-staging]     # upstream states, never touches raw/registry (network)
+$PY -m wsi_ai.knowledge.sources diff --source-id X [--to staging:<ts> | raw:<version>]
+$PY -m wsi_ai.knowledge.cli normalize (--source-id X | --all-active) [--dry-run]    # --dry-run prints counts + heading tree, writes nothing
+$PY -m wsi_ai.knowledge.cli kg validate [--kg PATH] [--resolve] [--v1-size] [--allow-proposed]
+$PY -m wsi_ai.knowledge.cli kg find-quote --source-id X --text "..."                # count/offsets/section/±80 chars to the terminal only
+$PY -m wsi_ai.knowledge.cli index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]... [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run]
+$PY -m wsi_ai.knowledge.cli index verify --index-id <idx_> [--audits] [--reembed]   # exit 3 on any error; --reembed holds the GPU lease
+$PY -m wsi_ai.knowledge.cli index activate --index-id <idx_> [--note TEXT] [--by NAME]
+$PY -m wsi_ai.knowledge.cli index list | prune [--keep 2] [--protect idx_...]... [--clean-tmp] [--apply]
+$PY -m wsi_ai.knowledge.cli index report --index-id <idx_> --format md --out docs/corpus/corpus_report_<version>.md
+$PY -m wsi_ai.knowledge.cli index search ...                                        # stub forwarding to wsi_ai.retrieval.cli (Phase 12)
+```
+
+(`python -m wsi_ai.knowledge.cli sources …` runs the same implementation as
+`python -m wsi_ai.knowledge.sources …`.)
+
+Remaining Phase 11 env keys (all optional; set by the user, never hard-coded,
+logged or persisted):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` enables synthetic/fixture corpora, fake embedders and synthetic activation outside a non-production `indexes_dir` |
+| `WSI_NCBI_TOOL` / `WSI_NCBI_EMAIL` / `WSI_NCBI_API_KEY` | unset | E-utilities `tool`/`email`/`api_key` for PMC efetch and the NCI glossary API |
+| `WSI_KB_EMBED_TIMEOUT_S` / `WSI_KB_HTTP_TIMEOUT_S` | `120` / `30` | Ollama embed and fetch HTTP timeouts |
+| any other `WSI_KB_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
+
+Manual acquisition (student, browser): save CDC/StatPearls/NHS pages exactly as
+the plan's hand-off describes, then the executor runs the `pin --manual`
+commands on instruction; a manual pin requires `--acquired-by` and
+`--retrieved-at`, and manual/OGL/ND/VN sources need the supervisor's second
+approval in `knowledge/reviews/approvals/supervisor_<date>.md` before they can
+go `active`. BYT 4825/QĐ-BYT stays `pending_acquisition` until the supervisor
+accepts the Art. 15(2) basis (Q-D); the v1 build is EN-only. Licensed text and
+anything derived from ND sources (chunks, index) stays local and is never
+published. Procedure and per-source commands: 11-CONTEXT.md "User Actions &
+Approvals" and `knowledge/README.md`; decisions:
+ADR-49..53.
+
+`rag-build` install (approved 2026-10-17; adds `beautifulsoup4`, `lxml>=6.1.3`,
+`pypdf` for the HTML/JATS/PDF normalisers):
+
+```bash
+cd src/backend && .venv/bin/pip install -e "../ai[ml,dev,rag-build]"
+```
+
+User-space Ollama for the real build and live tests (approved per-run; no
+sudo, no system-wide changes; loopback only; only `bge-m3:567m` pulled):
+
+```bash
+export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=$HOME/.local/ollama/models
+nohup $HOME/.local/ollama/bin/ollama serve > $HOME/.local/ollama/ollama.log 2>&1 &
+curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'  # digest must equal the ADR-30 pin 7907646426070047…; never re-pin without a new ADR
+```
+
+Knowledge live tests carry the same `ollama` marker (deselected by default;
+needs the pinned model and a free GPU/CPU slot):
+
+```bash
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_knowledge_live_ollama.py
+```
+
+## GraphRAG retrieval (Phase 12)
+
+Workers/CLI only: **retrieval never runs at app start or at request time.**
+The FastAPI process never imports `wsi_ai.retrieval` (import-guard tested); Phase 14 holds the GPU
+lease centrally, so `GraphRAGRetriever` never acquires it. Exit codes follow the knowledge/retrieval
+family table above (0 ok incl. `insufficient_evidence` unless `--fail-on-insufficient`, which exits 6;
+2 usage/refusal; 3 index unavailable/incompatible; 4 `llm_unavailable`/`gpu_busy`/`gpu_lease_unavailable`;
+5 internal). Scripts must match on `error_code`, never on the number.
+
+```bash
+PY=src/backend/.venv/bin/python
+$PY -m wsi_ai.retrieval.cli formulate --label LUAD --intent next_steps [--confidence X --calibrated]   # QueryPlan only: no vectors, no Ollama, no gate
+$PY -m wsi_ai.retrieval.cli link --question "..."                                                       # linked entities only
+$PY -m wsi_ai.retrieval.cli check-templates                                                             # templates vs KG schema + forbidden terms
+$PY -m wsi_ai.retrieval.cli open [--index-id idx_...]                                                  # D-20 open + template check; prints index status JSON
+$PY -m wsi_ai.retrieval.cli search --label LUAD --intent next_steps [--intent summary] [--question Q --intent follow_up] [--lang en|vi]
+    [--task-id tcga_nsclc_luad_lusc] [--confidence X --calibrated | --result PATH | --slide-id S --inference-id inf_... --processed-dir DIR]
+    [--index-id idx_...] [--mode hybrid|vector_only|kg_only] [--set key=value]... [--trace] [--out DIR] [--lease-wait-s 600]
+    [--gold-dir DIR --gold-split dev [--qid Q]] [--before-gold-freeze] [--fail-on-insufficient]
+$PY -m wsi_ai.knowledge.cli index search --label LUAD --intent next_steps                               # exact SC-1 command: same implementation, bare flags forwarded
+$PY -m wsi_ai.knowledge.cli index search --label LUAD --question "<VI dev question>" --lang vi          # = --intent follow_up
+$PY -m wsi_ai.evaluation.gold ...                                                                        # gold CLI: find-quote | resolve | validate | split | freeze | stats
+```
+
+Retrieval env keys (all optional; set by the user, never hard-coded, logged or persisted):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Pinned index id (beats `active.json`; never a fallback to another index) |
+| `WSI_RAG_EMBED_TIMEOUT_S` | `60` | Ollama embed timeout for the one batched `/api/embed` call per request |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only, otherwise `ConfigError`) |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` opens a synthetic/fixture index (tests and evaluation only; no CLI flag duplicates it) |
+| any other `WSI_RAG_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
+
+`WSI_INDEXES_DIR` / `WSI_KNOWLEDGE_DIR` keep their Phase 11 meaning (absolute only); explicit CLI
+directory arguments may be relative and resolve against the repo root, never the CWD, and are printed
+as one `resolved_paths` JSON line on stderr. New `WSI_RAG_*` keys for the retrieval CLI live in
+`.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key
+here when the user adds it).
+
+Freeze gate: non-synthetic `search` exits 2 (`gold_not_frozen`) until
+`knowledge/eval/gold_v1/manifest.json` carries `frozen_at`; `--before-gold-freeze` overrides with a
+warning recorded as `before_gold_freeze: true` in `run.json`. `open`, `formulate`, `link` and
+`check-templates` show no retrieval outputs and skip the gate. `--gold-split test` is always refused
+(the test split belongs to Phase 17); `--result`/`--inference-id` read `(value, calibrated)` only from
+`model_confidence(result)`. Every gold mention cites the manifest `authorship_label`, never a hand-typed
+label. `--out DIR` must resolve inside `experiments/runs_dir()` (git-ignored, so
+licensed chunk text never lands in a tracked path).
+
+Opt-in live tests (deselected by default; need the pinned bge-m3 digest, the frozen gold manifest and a
+non-synthetic active index, read-only; they skip with a reason otherwise):
+
+```bash
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_retrieval_live_ollama.py   # pinned-digest open, dev provenance, VI link + pack (3 passed at the 12-11 close)
+```
+
+The full R mechanics run (human-approved Ollama + free GPU; repeats 3× in fresh processes, decision
+dev + mechanics-only configs + SC-1 pair, hashes-only committed record):
+
+```bash
+src/backend/.venv/bin/python experiments/benchmarks/retrieval_real_smoke.py --gold-dir knowledge/eval/gold_v1 --split dev --repeat 3 --out experiments/benchmarks/retrieval_real_smoke.json
+```
+
+Result at the Phase 12 close: 114/114 packs `ok`, 684/684 offline provenance, backed facts true,
+plan+content hashes equal, τ rule silent (τ stays 0.40, no version bump). Record: `D-44`
+(`experiments/benchmarks/retrieval_real_smoke.json`, honesty `REAL-VERIFIED (retrieval mechanics on
+the real index; no quality claim)`). Decisions: ADR-54..56. No retrieval-quality claim belongs here;
+that is Phase 17.
+
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4343 passed, 1 skipped (test_filelock.py:133), 218 failed or errored — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv
-cd src/backend && .venv/bin/python -m pytest                  # 348 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test and repo-hygiene)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4520 passed, 2 skipped, 221 failed or errored — all host-environment: 218 Phase 11 knowledge tests need the uninstalled `[rag-build]` extra (beautifulsoup4, lxml, pypdf) and 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone
+cd src/backend && .venv/bin/python -m pytest                  # 373 passed, 0 skipped; real-model/real-SVS tests skip without their prerequisites
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 821 passed, 1 skipped (the opt-in rehearsal), 1 failed — `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`, absent on this host (about 80 min)
+cd src/frontend && npx vitest run                             # 421 passed (22 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 667 passed (about 14 min)
-cd src/frontend && npx vitest run                             # 342 passed (21 files)
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
 cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+)
 ```
 
-Counts measured on 2026-10-20 on the reference host after merging Phase 10 (`planning/v1-clinicgraphrag`) with Phases 11-13
-(`planning/phase13-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. Run the `src/ai` suite
+Counts measured on 2026-10-22 on the reference host after merging Phase 16 (`planning/v1-clinicgraphrag`) with the
+Phase 11-12 closes and the Phase 14-15 plans (`planning/phase13-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. Run the `src/ai` suite
 alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
 `tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
 parallel load; if one fails, re-run it alone before treating it as a regression.

@@ -115,7 +115,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 11: Knowledge base, corpus & KG** — allowlisted registry, fetch/pin, normalise,
   chunk, evidence-quoted KG, immutable RAG index
 
-- [ ] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG
+- [x] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG (completed 2026-10-22)
   expansion + RRF, provenance checks, EvidencePack, gold set
 
 - [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
@@ -597,7 +597,7 @@ for Phase 16) = 10-03 merged. Phase 16 may treat 10-06 (library) as the earliest
 
   4. A corpus report lists sources, chunk counts, the EN/VI share and excluded blocks per reason.
 
-**Plans**: 28/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
+**Plans**: 32/32 plans executed (fine granularity; the four CONTEXT plans split into 32 across 16 waves — `[N]` is the wave; REAL = real-data plans that run in the main checkout)
 
 Plans:
 
@@ -625,14 +625,14 @@ Plans:
 - [x] 11-17-PLAN.md [9] — `sources check` and `sources diff`
 - [x] 11-20-PLAN.md [9] — KG compile → `kg.json`, synthetic KG, `kg validate|find-quote`
 - [x] 11-22-PLAN.md [10] — post-build audits + corpus report (KB-06)
-- [ ] 11-29-PLAN.md [10] — REAL (human): normalise loop, student approvals, sources → active
+- [x] 11-29-PLAN.md [10] — REAL (human): normalise loop, student approvals, sources → active
 - [x] 11-23-PLAN.md [11] — index builder, private staged validator, no-overwrite publish under lock, public verify
-- [ ] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
+- [x] 11-30-PLAN.md [11] — REAL (human): curated KG v1, executor-drafted, student-reviewed
 - [x] 11-24-PLAN.md [12] — `open_verified_index` checks 1–12 + shared `INDEX_CORRUPTION_CASES` matrix
 - [x] 11-25-PLAN.md [13] — GPU lease, vector reuse, crash/kill safety, offline read-only rebuild
 - [x] 11-26-PLAN.md [14] — activate/prune, `index` CLI with `search` stub, version pins, live Ollama tests
-- [ ] 11-31-PLAN.md [15] — REAL (human approve Ollama): build, verify, activate, report, rebuild proofs
-- [ ] 11-32-PLAN.md [16] — docs, five ADRs, TODO honesty levels, Vietnamese phase report
+- [x] 11-31-PLAN.md [15] — REAL (human approve Ollama): build, verify, activate, report, rebuild proofs
+- [x] 11-32-PLAN.md [16] — docs, five ADRs, TODO honesty levels, Vietnamese phase report
 
 ### Phase 12: GraphRAG retrieval
 
@@ -656,7 +656,7 @@ quality numbers wait for Phase 17)
 
   4. `knowledge/eval/` holds gold set v1 (EN + VI parallel, nuggets with spans, dev/test by group)
      and its `PROTOCOL.md`.
-**Plans**: 9/12 plans executed in 8 waves
+**Plans**: 12/12 plans executed in 8 waves
 
 Plans:
 
@@ -686,15 +686,15 @@ Plans:
 **Wave 6** *(blocked on Wave 5 completion)*:
 
 - [x] 12-08-PLAN.md — Suite completion: coverage meta-tests, golden packs, schema snapshot, version pins (RET-03/04)
-- [ ] 12-10-PLAN.md — HUMAN CHECKPOINTS: Q-J authorship decision + student authoring + PROTOCOL sign-off + split/freeze (RET-05)
+- [x] 12-10-PLAN.md — HUMAN CHECKPOINTS: Q-J authorship decision + student authoring + PROTOCOL sign-off + split/freeze (RET-05)
 
 **Wave 7** *(blocked on Wave 6 completion; R-gated on 11-31 real index + bge-m3)*:
 
-- [ ] 12-11-PLAN.md — HUMAN ACTION: live R verification — smoke runs, -m ollama tests, SC-1 pair, hashes-only JSON (RET-03)
+- [x] 12-11-PLAN.md — HUMAN ACTION: live R verification — smoke runs, -m ollama tests, SC-1 pair, hashes-only JSON (RET-03)
 
 **Wave 8** *(blocked on Wave 7 completion)*:
 
-- [ ] 12-12-PLAN.md — Docs closure: ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + Phase 12 ADRs (RET-03/04/05)
+- [x] 12-12-PLAN.md — Docs closure: ARCHITECTURE/DEV_GUIDE/TODO/AGENTS + Phase 12 ADRs (RET-03/04/05)
 
 Cross-cutting constraints:
 
@@ -785,7 +785,6 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-
 - [ ] 14-01: Job kinds + lanes + priority migration + lease holding + Ollama unload in CUDA jobs +
   cooperative yield
 
@@ -822,9 +821,13 @@ user-initiated)
 **Plans**: 3 plans
 
 Plans:
-
+**Wave 1**
 - [ ] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
   endpoints/history + PDF tests + E2E/a11y + VI review
 
@@ -1219,8 +1222,8 @@ Plans:
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
 | 10. Explainability & screening output UI | v1.0 | 39/39 | In Progress (XAI-03 deferred) | - |
-| 11. Knowledge base, corpus & KG | v1.0 | 28/32 | In Progress | - |
-| 12. GraphRAG retrieval | v1.0 | 9/12 | In Progress | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 32/32 | Executed (verification pending) | - |
+| 12. GraphRAG retrieval | v1.0 | 12/12 | Executed (verification pending) | - |
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
 | 14. Assistant service integration | v1.0 | 0/3 | Not started | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |

@@ -2273,6 +2273,337 @@ columns, or Phase 14's recovery needs more than `finish_orphaned`.
 
 ---
 
+## ADR-49: Knowledge registry — governance, lock file, guards and fixture prefixes
+
+**Status:** Accepted (Phase 11 planning and execution; implements KB-01 and the KB-02 seams; the
+D-44 item 1. Numbered ADR-49, not ADR-32+: Phase 10 holds ADR-43..45 and Phase 13 holds ADR-46..48
+(renumbered from 43..45 when the branches were merged on 2026-10-20), so the next free numbers are
+ADR-49..53. ADR-25 stays reserved for Phase 14.)
+
+**Decision:** The git-tracked `knowledge/` tree holds `sources.yaml` (`sources/1.0`, curated by hand),
+the machine-written `sources.lock.yaml` (`sources-lock/1.0`, one current pin per source, keys sorted,
+atomic rewrite), `reviews/<source_id>.md` plus `reviews/approvals/`, the `gloss_v1` glossary, the
+MIT first-party explainers, the KG YAML and a `CHANGELOG.md` with one `## <corpus_version>` heading
+per version. Pins live only in the lock: the loader merges them and a hand-written `fetch:` key in
+`sources.yaml` is rejected (D-03 item 3 — avoids a YAML round-trip dependency and keeps review
+comments and diffs intact). Raw files live at `data/knowledge/raw/<id>/<source_version>/<file>`
+plus `fetch.json` (D-03 item 2), with a separate `data/knowledge/staging/` for in-progress fetches.
+Validation (`V1..V15`) checks slugs, the licence-class permission ceilings, first-party consistency,
+section-rule shape, the `active` conjunction (approvals, matching review record, matching pin,
+`licence.verified_at`, second approval for manual/OGL/ND/VN sources), the AI-name denylist, lock
+provenance per acquisition method, and the `CHANGELOG.md` heading. Tree guards `G1..G4` enforce no
+source bytes under `knowledge/` (no `.html/.xml/.pdf/.docx`, ≤ 300-char scalars outside
+`firstparty/`, ≤ 300-char quotes in Markdown). Fixture sources use the lowercase prefixes
+`synthetic_`/`evalfixture_` (D-03 item 8), require `flags.synthetic: true` and vice versa, and are
+refused in production without `allow_fixtures`; the only synthetic switch anywhere is
+`WSI_ALLOW_SYNTHETIC_CORPUS=1` (D-13). `knowledge/safety/` is not created and the `kb/`/`data/kb`/
+`wsi_ai/rag`/`kbi_`/`vectors.h5` spellings are superseded (D-03 items 9–10).
+
+**D-06 reason completion (recorded here):** the planned reason set gained exactly one reason during
+execution — `FetchError("unexpected_content")`, exit 4, when the profile marker is missing
+(bot/challenge pages; 11-01 Q4 = `q4-unexpected`, implemented 11-03/11-10). No other D-06 class or
+reason changed.
+
+**Rationale:** Reviewability beats convenience: the curator's prose and the machine's pins never
+share a file, so `git diff` on `sources.yaml` shows only human decisions. The 300-char rules keep
+licensed text out of the repo while review records still carry ≤ 300-char licence evidence. The
+single synthetic switch means no function has a bypass boolean to audit.
+
+**Trade-off:** Manual pins need `--acquired-by`/`--retrieved-at` and second approvals, so the five
+browser downloads plus supervisor record cost two human sessions (11-28); the v1 registry carries 21
+active + 14 excluded + 1 pending (BYT) instead of the planned 20 + ≥14, because the two first-party
+explainers are active but uncounted.
+
+**Revisit if:** a source needs a non-listed licence class (new `LICENCE_IDS` entry plus its V5
+ceiling), BYT is acquired (Q-D accepted: pin, flip to `active`, rebuild — no code change), or the
+v1.1 sources land.
+
+---
+
+## ADR-50: Normalisation — section rules, three-layer dosage drop and quarantine
+
+**Status:** Accepted (Phase 11; implements KB-03; the D-44 item 2)
+
+**Decision:** Every format normaliser (HTML profiles, JATS, glossary JSON, PDF, DOCX, first-party
+Markdown) emits only `clean_text` strings into `NormalizedDoc` (`normalized-doc/1.0`,
+`norm-1.1.0`) with exact `full_text` offsets; empty results fail with `empty_document`. Section
+membership is decided by exact/cleaned `path` | `match_prefix` | `match` rules with
+`unknown_heading_policy: fail` — an unmatched heading or an include rule matching nothing fails
+the build, an unmatched exclude only warns, and include/exclude ties go to exclude. Safety is three
+layers that must all agree: layer 1 drops `dosage`/`treatment_regimen` sections; layer 2 (`dose-1.0.0`)
+drops blocks matching the EN/VI dose patterns or naming ≥ 3 `DRUG_LEXICON` drugs after whitelist
+spans (mSv, PD-L1/TPS percentages, needle gauges) are removed; layer 3 asserts
+`ChunkPayload.flags.contains_dosage == False` and the post-build audit re-scans every chunk text
+(must be 0). Prompt-injection-shaped blocks are quarantined (`inj-1.0.0`, applied to `fold(text)`;
+Phase 17's "blatant" poisoned documents therefore vanish at build). `exclusions.json`
+(`exclusions/1.0`) records counts and ≤ 40-char matches per reason — never block text. A doc is
+reused only when `(source_sha256, normalizer_version, textnorm_version, rules_fingerprint)` match
+and `full_text_sha256` verifies.
+
+**Amendments recorded here:** the `rag-build` extra pins `lxml>=6.1.3` (INSTALL row, 11-01) —
+`beautifulsoup4`, `lxml` and `pypdf` install once via `pip install -e "src/ai[ml,dev,rag-build]"`,
+are imported lazily inside the normaliser functions, and `wsi_ai.knowledge` stays torch-free.
+`NORMALIZER_VERSION` went `norm-1.0.0` → `norm-1.1.0` in 11-29 with pins and goldens in the same
+commits (the D-43 bump rule): anchor-only NCI headings promote the following paragraph, HTML
+comments never become blocks, and an all-screened dry run returns its report instead of raising.
+
+**Rationale:** Fail-closed headings mean a site-template change (the 7 upstream `changed` sources in
+11-29, all verified template-only churn at 0.0 section change by `sources diff`, no re-pin) can
+never silently reclassify treatment text as keepable. Dosage safety is defence in depth because no
+single layer sees every form (sections miss inline doses, patterns miss regimen lists — the 11-31
+merger that reconstituted drug lists from clean blocks, fixed by the chunker rule-8 split, is why
+layer 3 exists).
+
+**Trade-off:** Strictness costs curation time (the 11-29 dry-run loop over all 21 pinned sources,
+0 unknown / 0 unmatched) and drops legitimate biomarker prose that names ≥ 3 drugs; the drops are
+counted per reason in `exclusions.json`, never silent.
+
+**Revisit if:** a new source format appears (no binary `.doc` parser — the user converts to
+`.docx`/`.pdf`), `DRUG_LEXICON` needs entries (≥ 40 names, curator-owned), or the v1.1 WHO-2021
+sources change the section inventory.
+
+---
+
+## ADR-51: Sectioned chunker and chunk payload, with the D-03 deviations
+
+**Status:** Accepted (Phase 11; implements KB-04 at I,S; the D-44 item 3)
+
+**Decision:** The `sectioned` chunker (1.1.0) packs to target 320 / max 420 / min 120 estimated
+tokens (`ceil(words × factor)`, en 1.35 / vi 1.6) and never crosses a section run, never exceeds
+max, and is deterministic across processes with stable `chk_` ids. `term` and `table` blocks are
+always standalone; the tail merges only when the result stays ≤ max (else `undersized`); overlap
+(≤ 80 tokens, ≤ 20 %, ≤ 2 sentences) stays inside a run; short-sibling merging stays within a
+non-root parent path, topic and labels. Rule 8 (11-31 invariant): packing/overlap/merge must never
+emit a chunk tripping `scan_dosage` — offending merges split at block boundaries, lone tripping
+spans stay for the layer-3 refusal. Every chunk validates as `chunk-payload/1.0` (`extra="forbid"`:
+NFC text, recomputed shas and `chunk_id`, `full_text[char_start:char_end] == text`, per-contract
+scope fields) and carries the paper fields (publication year, section, guideline context,
+citation), licence/attribution, topic, evidence type and applicable labels. Chunks stay KG-
+independent: the optional `kg_entities` field is dropped and the KG→chunk map lives in `kg.json`
+(D-03 item 5).
+
+**D-03 deviations recorded here:** chunk sizes 380/500 → 320/420 min 120 (item 1, R-13); rule 2
+merging narrowed to same-parent/same-topic siblings with `section_path` = parent path, short roots
+stay `undersized` (item 4, D-26); chunk-ID hash uses `\x1f`/`\x1e` separators so headings like
+"CK5/6" cannot collide (item 6); topics gain `symptoms`, `terminology`, `ai_output` (item 14).
+
+**Rationale:** Retrieval-grade chunks need stable ids (the KG resolves quotes to chunk spans, so a
+re-chunk must not silently move evidence) and a hard max (the bge-m3 8192-token window with the
+480-token NLI-budget warning). Rule 8 closes the composition gap the 11-31 real build proved:
+individually clean blocks can merge into a regimen list, so the merge output is re-screened.
+
+**Trade-off:** The 1.0.0 → 1.1.0 bump re-chunked the corpus (267 → 270 chunks) and recomputed the
+`vec_`/`idx_` goldens by design (identity pins the chunker version); KG quote resolution is
+doc-span based and unaffected.
+
+**Revisit if:** the embedder window changes (max/target re-tune with a chunker bump and golden
+refresh), or Phase 12's recall gate needs different overlap/merge behaviour.
+
+---
+
+## ADR-52: Curated evidence-quoted KG with alias-collision compile
+
+**Status:** Accepted (Phase 11; implements KG-01 at I,S and KG-02 at R; the D-44 item 4)
+
+**Decision:** `kg-schema/1.0` enforces the entity/relation enums, the domain/range table, unique
+ids, no orphans (active edges only), an acyclic `next_step` subgraph, `task_labels` restricted to
+`tcga_nsclc_luad_lusc` on production registries, `reviewed_by`/`reviewed_at` with the V11 AI-name
+denylist on `active`, evidence only from `active` + `quote_in_repo` + `display_allowed`
+non-first-party sources, and alias uniqueness with **no exception**: any exact-key collision in
+one language, across languages, or against a stripped VI key fails the build (`alias_collision`,
+D-08; the drafted `ambiguous_ok` escape was removed, R-48). `compile_kg` (`kgc-1.0.0`) resolves
+every evidence quote to exactly one `clean_text` occurrence in `full_text` (else
+`unresolved`/`ambiguous_evidence`), maps spans to overlapping chunks, and writes canonical
+byte-identical `kg.json` with `kg_version` over the NFC canonical validated model (YAML comments
+never affect it); retired edges compile evidence-free and Phase 12 ignores them. KG v1
+(`nsclc_luad_lusc`, label "AI-drafted / student-reviewed; quotes verified by the compiler; not
+clinician-validated"): 52 nodes / 81 active + 1 retired edges (the executor retired one approved
+`next_step` edge to keep the DAG), every active quote resolving exactly once (rate 1.0), reviewer
+HungPham-VNU 2026-10-20, `vi_review STUDENT_REVIEWED`. VI clinical wording stays UNVERIFIED (Q-F)
+until a Vietnamese-speaking clinician reviews it; `display_allowed: true` holds on exactly the 18
+quotable actives (NHS-symptoms and first-party stay excluded from evidence).
+
+**Amendments recorded here:** `ncit_version` is the version string EVS returns at curation time
+(`26.09d` for v1; 11-01 Q2 = `q2-evs`) — `kg.py` checks the format only, nothing is hard-coded, and
+NCIt lookups use the CC-BY-4.0 EVS REST API, never UMLS. **KG shortfall (11-30, rule KGS):** none
+needed — 81 active edges sit inside the 80–140 v1-size gate, so no `## KG shortfall` section and no
+user shortfall decision; 11 drafted candidates were dropped with reasons (never padded), and any
+future < 80 outcome is reported as a shortfall with KG-02 Partial, never rounded up.
+
+**Rationale:** A medical KG must be quotable or nothing: exactly-once resolution plus the
+student's per-edge review (verbatim "Yes, all of it", 82/82 decided) is the evidence chain Phase
+12 hydrates and Phase 13 grounds on. Collision-failure (not disambiguation) keeps Phase 12 linking
+total: one key, one node, by construction.
+
+**Trade-off:** Curation is human-expensive (≈3–5 h student review) and EN-only in v1 (Q-D defers
+BYT); 19 KG-driven glossary terms ship UNVERIFIED.
+
+**Revisit if:** a shortfall occurs (< 80 quote-backed edges: user decision + ADR, never padding),
+the VI clinician review lands (`CLINICIAN_REVIEWED`), or v1.1 sources add nodes/edges.
+
+---
+
+## ADR-53: Immutable RAG index — two-level identity, staged validation vs strict public opener, single exception owner, activation, Ollama embedder pin
+
+**Status:** Accepted (Phase 11; implements KB-05 at I,S,R and KB-06 at R; the D-44 item 5.
+Phase 12's Qdrant ADR amends this record when hydration lands.)
+
+**Decision:** Index identity is two levels: `vec_` over the corpus content (per-source sha,
+rules fingerprint, normalizer/textnorm/screening/chunker versions and config, embedder
+provider/model/digest/dim/document template) plus per-source `full_text_sha256` (11-01 Q1 =
+`q1-fulltext`, so the same `idx_` implies the same chunk text); `idx_` over `vec_` plus the
+payload fingerprint, `kg_version`, schema/compiler versions and the embedder query template, so
+metadata-only and query-template changes reuse vectors. The build validates the registry, reuses
+vectors on `vectors_id` match (verified sha + chunk-list sha, else re-embed), compiles the KG,
+runs the **private** `verify_staged_index` on the `.tmp-*` dir plus the post-build audits
+(dosage 0, instruction-like 0, registry 0, coverage 0, `kg_resolution.rate` 1.0, re-embed cosine
+≥ 0.999 fake-exact), then rewrites the manifest `completed` and atomically publishes — never
+overwrites, never activates (R-46, D-03 item 18). The **public** `open_verified_index` /
+`verify_index` enforce the strict publication-state checks (pattern, directory, `completed`
+status) and the ordered checks 1–12; the staged validator and the public readers share check
+functions but neither runs the other (D-03 item 11: open-then-hydrate splits at `open_verified_index`,
+Phase 12 owns hydration). `wsi_ai.knowledge.errors` is the **single owner** of
+`IndexUnavailableError` / `IndexIncompatibleError` / `EmbedderUnavailableError` and their reason
+codes (consumers re-export the same objects; AST-tested; D-03's CLI duality — both `sources …`
+and `cli sources …` — shares one implementation, item 12). `index activate` requires passing
+stored audits and refuses fixture content; `prune` is dry-run by default and protects
+active/pinned/external/newest. The embedder is `ollama:bge-m3:567m` at the full ADR-30 digest
+(`truncate: false`, batch 1, loopback only, never `/api/pull`): the 11-31 user-space Ollama 0.40.6
+install reported exactly that digest, so the reference-host fallback was not needed and the pin
+was never edited. Real index `idx_8cf237528cb333ff` (270 chunks, 21 sources, chunker 1.1.0,
+`kg_8a3ad06db42a11b8`, EN 265 / VI 5) verified exit 0, activated by HungPham-VNU, with the
+REAL-VERIFIED corpus report committed and SC-3 proven on real data (already-built rerun +
+KG-only rebuild with full vector reuse + prune).
+
+**Rationale:** Immutability makes the index a citable artifact: an `idx_` names exact bytes, a
+published directory is never mutated, and the one failure matrix (`INDEX_CORRUPTION_CASES`,
+XR-10) gives Phases 11/12/14 identical classes, reasons and codes. Staged-vs-public split keeps
+the builder from "verifying" its own unfinished output while readers never see it.
+
+**Trade-off:** Any content change — even a qualifier rewording — mints a new `idx_` (cheap by
+vector reuse, but activation is a deliberate act); `--reembed` and live `-m ollama` tests need a
+running Ollama and the GPU lease.
+
+**Revisit if:** Phase 12's Qdrant hydration amends this record, the embedder digest ever mismatches
+(stop and use the reference host; never re-pin without a new ADR), or the Ollama floor/version is
+re-measured.
+
+---
+
+## ADR-54: Deterministic GraphRAG retrieval — qf-1.0.0, KG expansion, weighted RRF k=60, facet-first budget, backed facts, EvidencePack-only contract
+
+**Status:** Accepted (Phase 12; implements RET-01, RET-02 and RET-04 at I,S and RET-03 at I,S plus
+R-mechanics. No retrieval-quality claim; that belongs to Phase 17.)
+
+**Decision:** Retrieval is `graphrag-rrf-1.0.0` over the Phase 11 verified index. `formulate()` is pure:
+`knowledge/queries/templates.yaml` (`query-templates/1.0`, `qf-1.0.0`) expands per-intent facets
+(summary / next_steps / follow_up anchor plus the calibrated-low differential facet only) with
+`{label_en}` / `{other_labels_en}` / `{kg.<rel>}` / `{linked_entities_en}` substitution; alias linking
+uses only Phase 11's `alias_key` (longest-first, word boundaries, VI stripped fallback for ≥2-syllable
+keys; collisions fail the KG build, never link ambiguously); forbidden terms are re-checked at runtime
+(`QueryFormulationError`). One batched `/api/embed` call per request (`num_gpu: 0`, `truncate: false`,
+norm 1 ± 1e-3 else `embedder_mismatch`); per-facet vector lists fuse with the intent-scoped KG-expansion
+list by weighted RRF (k=60, `w_question` 1.0 / `w_kg` 0.7) with τ = 0.40 floor; 10 provenance checks with
+reason codes (source allowlist plus live revocation without rebuild, payload, snippet hash, snapshot,
+section, store drift, label with the question-linked KG-route exception, topic, dosage, KG evidence);
+span/vector dedup; facet-first budget (`max_items` 6 / `max_tokens_est` 1800 / `per_source_cap` 3, never
+truncated); backed KG facts only (`BackedFactsInvariantError` otherwise); output is `EvidencePack 1.0`
+with timings-free `content_sha256`. `retrieval_signature =
+qf_version|RETRIEVER_VERSION|tpl:<12>|cfg:<12>` folds into Phase 13's `ins_`/`ans_`. There is no reranker
+(`reranker: none` is the only v1 value), no LLM translation (only `/api/tags` + `/api/embed` are ever
+called), and no second `evidence.json` serialiser: `wsi_ai.evidence_io` (stdlib only) is the single
+reader/writer (canonical intent order `summary`, `next_steps`, `follow_up`), owned by Phase 12 and
+imported by Phases 13/14 without importing `wsi_ai.retrieval`. Defaults are hash-pinned
+(`version_pins.json`: config sha `a2f5843d…`, templates sha `a00fd288…`); changing a default bumps
+`RETRIEVER_VERSION` and needs an ADR. The FastAPI process never imports `wsi_ai.retrieval`; retrieval
+runs in workers and the CLI only, and the retriever never holds the GPU lease (Phase 14 holds it
+centrally). Real record: 114/114 `ok` packs over 3 fresh processes on the real active index,
+684/684 offline provenance, backed facts true, plan+content hashes equal, SC-1 pair exit 0
+(`experiments/benchmarks/retrieval_real_smoke.json`, honesty `REAL-VERIFIED (retrieval mechanics on
+the real index; no quality claim)`).
+
+**Rationale:** Determinism makes retrieval a citable input to generation: the same request always yields
+the same `plan_sha256` and `content_sha256`, the pins fail loudly on template/config drift, and the
+EvidencePack-only contract keeps Phases 13/14 from depending on retriever internals.
+
+**Trade-off:** τ = 0.40 is an UNVERIFIED placeholder that bound nothing in the R run; tuning it (or any
+weight/budget) belongs to Phase 17 on dev only, with a version bump plus ADR per the D-44 rule. The
+`vector_only` / `kg_only` modes exist for Phase 17 ablation, not for production.
+
+**Revisit if:** Phase 17 tunes τ/weights/`k_vec`, the embedder pin changes, or a v2 reranker/server store
+is proposed.
+
+---
+
+## ADR-55: Qdrant `:memory:` hydration for GraphRAG retrieval (amends ADR-53)
+
+**Status:** Accepted (Phase 12; retrieval half of RET-03 at I,S plus R-mechanics. Amends ADR-53's
+"open-then-hydrate splits at `open_verified_index`, Phase 12 owns hydration".)
+
+**Decision:** `open_rag_index` resolves the index id (explicit > `WSI_RAG_INDEX_ID` > `active.json`, never
+a fallback), builds the pinned query embedder from the manifest when none is supplied (so Phase 11's
+embedder-digest check always runs), delegates every artifact/identity/hash/schema/fixture/registry/digest
+check to Phase 11's `open_verified_index` (checks 1–12, same class objects/reasons/codes through the
+shared `INDEX_CORRUPTION_CASES` matrix), runs the one retrieval-owned check (templates `qf_version`
+supported, topics/relations known, else `templates_incompatible`), then hydrates a `QdrantMemoryStore`
+(`QdrantClient(location=":memory:")`, `VectorParams(size=dim, distance=COSINE)`, point id
+`uuid5(chunk_id)`, `upload_points(batch_size=256)`, `query_points` with `MatchAny` on
+`source_id`/`applicable_labels`/`topic`, over-fetch + 6-dp round + (−score, chunk_id) cut). `qdrant_client`
+is imported only inside the store constructor and `networkx` only inside `kg_runtime.load_kg`, so a plain
+`import wsi_ai.retrieval` loads neither. Parity with the `NumpyVectorStore` double holds within 1e-5 by
+construction (float64 cosine, shared `_order_and_cut`). Phase 12 adds no index check of its own: any
+missing check belongs in Phase 11's `_index_checks.py` with a failure-matrix row.
+
+**Rationale:** The split keeps one owner per concern — Phase 11 owns what is stored, Phase 12 owns how it
+is searched — while the shared failure matrix gives Phases 11/12/14 identical error behaviour.
+
+**Trade-off:** `:memory:` hydration reloads per process (no `QdrantServerStore` in v1); `path=` mode and
+payload indexes are deliberately unused (the 1.16/1.19-safe `upload_points`/`query_points` surface only).
+
+**Revisit if:** a server store, a reranker, or a second vector backend is proposed (v2).
+
+---
+
+## ADR-56: Gold set v1 — span nuggets, sample/sample/choice seed 1337, pre-tuning freeze, ai_assisted label
+
+**Status:** Accepted (Phase 12; implements RET-05 at I,S,R. The authorship label below is cited from
+`knowledge/eval/gold_v1/manifest.json` (`authorship_label`), never retyped.)
+
+**Decision:** Gold v1 (`gold_v1`, guideline 1.0) holds 20 groups (16 Q&A + 4 report), 96 questions (48 EN /
+48 VI, 3 paraphrases per group per language), 8 report items and 32 nuggets with exactly-once NFC spans
+(`span_sha256`) into Phase 11's `NormalizedDoc.full_text` (same coordinates as payload
+`char_start`/`char_end`); quotes (≤300 chars) only from `quote_in_repo` sources. Q-J/U-1 authorship is
+`ai_assisted` (user words "use ai_assisted gold set", 2026-10-19): every item carries `drafted_by:
+ai_assisted`, the derived `authorship_mode` and `vi_translation_mode` are both `ai_assisted`, and the
+tooling-generated `authorship_label` (ai_assisted clause + unconditional "not clinician-validated" +
+AI-drafted-VI clause, per the D-42 constants in `gold.py`) opens PROTOCOL.md verbatim and sits in the
+manifest — quoted there, cited here. The split is
+`sample/sample/choice` at seed 1337 (7 dev / 13 test groups; all 8 intents in test; the known
+label-counterpart leak is a stated PROTOCOL limitation, as are the single annotator, translated
+questions, EN-dominant evidence, non-independence from the retriever author, and unblinded report
+groups). Authoring consulted no retriever output (CLI refused real-index `search` before the freeze);
+drafts lived git-ignored and were transcribed sha-verified. Freeze required the student sign-off
+("Sign off, HungPham-VNU, 21-10, yes"), the explicit `no_system_outputs_viewed` attestation, and real
+pins (corpus 2026.10.0, index `idx_8cf237528cb333ff`, `retrieval_signature_at_freeze`
+`qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea`); after `frozen_at`, `validate` fails on
+any sha mismatch and `split`/`freeze` refuse. R verification ran dev only (36 follow-ups EN/VI + dev
+report group, 3 repeats) plus mechanics-only configs and the SC-1 pair; test Q&A qids were never run.
+The D-44 τ exception did not fire (0 `insufficient_evidence` anywhere), so τ stays 0.40 with no version
+bump and no τ ADR. Phase 17 prints the manifest label and treats report groups unblinded.
+
+**Rationale:** A generated (never hand-typed) label plus per-item `drafted_by` makes the authorship claim
+truthful by construction; the freeze gate plus the split/test refusals keep the test set unseen until
+Phase 17.
+
+**Trade-off:** ai_assisted authorship plus the student-as-retriever-author non-independence limits how
+strongly dev results can argue quality — one more reason quality claims wait for Phase 17.
+
+**Revisit if:** any gold content changes (that mints `gold_v2`), the corpus is re-fetched (`resolve
+--rebase` or `gold_span_stale`), or a second annotator re-labels 20% after 7 days (Phase 17 agreement
+plan).
+
+---
+
 ## ADR-57: Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor
 
 **Status:** Accepted (Phase 16; implements EVV-01, EVV-02 and the procedure of EVV-03; ADR-25 stays reserved for Phase 14). This

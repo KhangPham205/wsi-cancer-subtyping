@@ -25,6 +25,7 @@ from fractions import Fraction
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from wsi_ai.knowledge.canonical import canonical_json_bytes, sha256_hex
+from wsi_ai.knowledge.dosage import scan_dosage
 from wsi_ai.knowledge.ids import compute_chunk_id
 from wsi_ai.knowledge.normalizers.model import BLOCK_SEPARATOR, NormalizedDoc
 from wsi_ai.knowledge.payload import (
@@ -43,8 +44,9 @@ from wsi_ai.knowledge.registry import (
 
 #: Chunker identity (D-26).
 CHUNKER_ID = "sectioned"
-#: Chunker version (D-26); stored on every payload.
-CHUNKER_VERSION = "1.0.0"
+#: Chunker version (D-26); stored on every payload.  1.1.0 adds the rule-8
+#: dosage-split invariant: no emitted chunk trips layer-2 dosage screening.
+CHUNKER_VERSION = "1.1.0"
 
 #: Sentence-boundary guard: terminal punctuation after one of these never ends
 #: a sentence (D-26 rule 4).  Checked case-sensitively on the token before the
@@ -407,7 +409,14 @@ def _pack_run(doc: NormalizedDoc, start: int, end: int, *, config: ChunkerConfig
 
 
 def chunk_document(doc: NormalizedDoc, *, config: ChunkerConfig | None = None) -> list[ChunkSpan]:
-    """Pack *doc* into ordered chunk spans (D-26 rules 1-7)."""
+    """Pack *doc* into ordered chunk spans (D-26 rules 1-7, plus rule 8).
+
+    Rule 8 (11-31): after overlap and sibling merging, every span whose text
+    trips :func:`~wsi_ai.knowledge.dosage.scan_dosage` is split back at block
+    boundaries, so no emitted chunk carries a dose amount, a regimen schedule
+    or a drug-regimen list.  Layer 2 screens every normalised block, so only
+    packing, overlap or merging can create such a span.
+    """
     cfg = config if config is not None else ChunkerConfig()
     run_paths: list[list[str]] = []
     run_spans: list[list[ChunkSpan]] = []
@@ -430,7 +439,77 @@ def chunk_document(doc: NormalizedDoc, *, config: ChunkerConfig | None = None) -
     overlapped = [
         _apply_overlap(doc, spans, config=cfg) for spans in run_spans
     ]
-    return _merge_short_siblings(doc, run_paths, overlapped, config=cfg)
+    merged = _merge_short_siblings(doc, run_paths, overlapped, config=cfg)
+    return _split_dosage_hits(doc, merged, config=cfg)
+
+
+def _split_dosage_hits(
+    doc: NormalizedDoc, spans: list[ChunkSpan], *, config: ChunkerConfig
+) -> list[ChunkSpan]:
+    """Split merged spans whose text trips layer-2 dosage screening (rule 8).
+
+    Layer 2 (:mod:`wsi_ai.knowledge.normalizers.run`) runs
+    :func:`~wsi_ai.knowledge.dosage.scan_dosage` over every kept block, so a
+    span covering one block always passes; only packing (rules 3/5), overlap
+    (rule 6) or sibling merging (rule 7) can combine individually clean blocks
+    into a drug-regimen list (11-31: two real-corpus merges named three
+    distinct drugs each while every block named fewer).  Such a span is split
+    greedily at block boundaries into the longest passing pieces: each
+    emitted piece end is an exactly-verified passing prefix, cuts after a
+    verified region fall on block ends, and the pieces keep the span's
+    hard-split flag with re-derived metadata, so the union still covers every
+    non-whitespace character exactly once.  A span whose single block trips is
+    kept as is: layer 3 refuses the build fail-closed rather than dropping
+    indexed text silently.
+    """
+    full = doc.full_text
+    out: list[ChunkSpan] = []
+    for span in spans:
+        if scan_dosage(full[span.char_start : span.char_end]) is None:
+            out.append(span)
+            continue
+        covered = [
+            ordinal
+            for ordinal, block in enumerate(doc.blocks)
+            if block.char_start < span.char_end and span.char_start < block.char_end
+        ]
+        if len(covered) <= 1:
+            out.append(span)
+            continue
+        piece_start = span.char_start
+        piece_end = span.char_start
+        for ordinal in covered[1:]:
+            candidate_end = min(doc.blocks[ordinal].char_end, span.char_end)
+            if scan_dosage(full[piece_start:candidate_end]) is None:
+                piece_end = candidate_end
+                continue
+            if piece_end <= piece_start:
+                # The first extension already trips: close at the head
+                # block's end.  That tail is provably passing — any dose
+                # or drug hit inside it would already trip its block —
+                # and both bounds sit inside the block.
+                piece_end = doc.blocks[covered[0]].char_end
+            out.append(
+                _make_span(
+                    doc,
+                    piece_start,
+                    piece_end,
+                    config=config,
+                    hard_split=span.hard_split,
+                )
+            )
+            piece_start = doc.blocks[ordinal].char_start
+            piece_end = candidate_end
+        out.append(
+            _make_span(
+                doc,
+                piece_start,
+                span.char_end,
+                config=config,
+                hard_split=span.hard_split,
+            )
+        )
+    return out
 
 
 def _apply_overlap(

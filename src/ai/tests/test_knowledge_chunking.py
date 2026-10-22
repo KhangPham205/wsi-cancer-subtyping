@@ -483,3 +483,50 @@ def test_single_block_doc_one_chunk() -> None:
     term = _doc([(("Guide", "A"), "term", "TTF-1 positive")])
     (term_span,) = chunking_mod.chunk_document(term)
     assert term_span.undersized is False
+
+
+# ------------------------------------------------- rule 8: dosage split (11-31)
+
+
+def test_merged_drug_lists_split_back() -> None:
+    """Rule 7 must not reconstitute a drug-regimen list from clean blocks."""
+    from wsi_ai.knowledge.dosage import scan_dosage
+
+    para_a = "Cohort one received osimertinib and sotorasib with tissue review."
+    para_b = "Cohort two received larotrectinib and selpercatinib with tissue review."
+    assert scan_dosage(para_a) is None
+    assert scan_dosage(para_b) is None
+    doc = _doc(
+        [
+            (("G", "X"), "heading", "X"),
+            (("G", "X"), "paragraph", para_a),
+            (("G", "Y"), "heading", "Y"),
+            (("G", "Y"), "paragraph", para_b),
+        ],
+        language="en",
+    )
+    spans = chunking_mod.chunk_document(doc)
+    # Rule 7 merges the two short sibling sections (four distinct drugs), then
+    # rule 8 splits the merged span back: no emitted chunk trips screening.
+    assert len(spans) == 2
+    for span in spans:
+        assert scan_dosage(doc.full_text[span.char_start : span.char_end]) is None
+    assert spans[0].section_path == ["G", "X"]
+    assert spans[1].section_path == ["G", "Y"]
+    assert [span.merged_sections for span in spans] == [[], []]
+    assert para_a in doc.full_text[spans[0].char_start : spans[0].char_end]
+    assert para_b in doc.full_text[spans[1].char_start : spans[1].char_end]
+
+
+def test_single_tripping_block_kept_for_layer_3() -> None:
+    """A lone tripping block is kept as is; layer 3 refuses fail-closed."""
+    from wsi_ai.knowledge.dosage import scan_dosage
+
+    text = (
+        "Cohort three received osimertinib, sotorasib and larotrectinib "
+        "with tissue review."
+    )
+    assert scan_dosage(text) is not None
+    doc = _doc([(("G", "X"), "heading", "X"), (("G", "X"), "paragraph", text)], language="en")
+    (span,) = chunking_mod.chunk_document(doc)
+    assert scan_dosage(doc.full_text[span.char_start : span.char_end]) is not None

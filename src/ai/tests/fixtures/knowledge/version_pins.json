@@ -2,8 +2,8 @@
   "pins": {
     "CHUNKER_VERSION": {
       "file": "src/ai/wsi_ai/knowledge/chunking.py",
-      "source_sha256": "e1094749241bf6a614464a320133b54f17bf64ba7750f89203961e215286b9fe",
-      "value": "1.0.0"
+      "source_sha256": "d3174d357baa6c873614365099503cd8541db20acd8ce5a7861e1c304a4f011e",
+      "value": "1.1.0"
     },
     "DOSAGE_RULES_VERSION": {
       "file": "src/ai/wsi_ai/knowledge/dosage.py",

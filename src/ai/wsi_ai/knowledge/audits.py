@@ -13,6 +13,9 @@ Audit thresholds (D-38, R-13):
   chunk lines, no fixture source unless synthetic; 0.
 * ``coverage_gaps`` — every kept content (non-heading) block span covered by
   the chunk-span union and ``full_text[char_start:char_end] == text``; 0.
+  Sentence splitting orphans single inter-sentence spaces at pack boundaries,
+  so uncovered ranges holding only whitespace are not gaps (11-31: all 15
+  real-corpus ranges were one space each); any uncovered non-whitespace is.
 * ``kg_resolution`` — every evidence chunk exists, holds the quote or overlaps
   the span, from an allowed source; rate 1.0.
 * ``reembed`` — ``n = min(20, n_chunks)`` sampled chunks re-embedded alone;
@@ -255,8 +258,25 @@ def _merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
-def _covers(merged: list[tuple[int, int]], start: int, end: int) -> bool:
-    return any(low <= start and end <= high for low, high in merged)
+def _has_uncovered_content(
+    merged: list[tuple[int, int]], text: str, start: int, end: int
+) -> bool:
+    """Whether ``text[start:end]`` holds non-whitespace outside *merged*.
+
+    Sentence splitting leaves single inter-sentence spaces at pack
+    boundaries, and span trimming widens them; such whitespace-only ranges
+    carry no content, so only uncovered non-whitespace counts (11-31).
+    """
+    cursor = start
+    for low, high in merged:
+        if high <= cursor:
+            continue
+        if low > cursor and text[cursor : min(low, end)].strip():
+            return True
+        cursor = max(cursor, high)
+        if cursor >= end:
+            return False
+    return bool(cursor < end and text[cursor:end].strip())
 
 
 def audit_coverage_gaps(chunks: Sequence[Any], docs: Mapping[str, Any] | None) -> CoverageAudit:
@@ -265,6 +285,8 @@ def audit_coverage_gaps(chunks: Sequence[Any], docs: Mapping[str, Any] | None) -
     Sources with zero chunks are the registry audit's business (an error for a
     non-fixture source, a warning for a vanished fixture source), so block
     coverage is checked only for sources holding at least one chunk.
+    Uncovered whitespace-only ranges (orphaned inter-sentence spaces) are not
+    gaps; any uncovered non-whitespace is (11-31).
     """
     details: list[str] = []
     lookup = dict(docs) if docs else {}
@@ -295,7 +317,9 @@ def audit_coverage_gaps(chunks: Sequence[Any], docs: Mapping[str, Any] | None) -
         for block in doc.blocks:
             if getattr(block, "block_type", None) == "heading":
                 continue
-            if not _covers(merged, block.char_start, block.char_end):
+            if _has_uncovered_content(
+                merged, doc.full_text, block.char_start, block.char_end
+            ):
                 details.append(f"uncovered_block:{source_id}:{block.ordinal}")
 
     return CoverageAudit(gaps=len(details), details=details)

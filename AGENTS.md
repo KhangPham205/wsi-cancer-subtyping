@@ -28,6 +28,10 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    user-approved in 10-38; success criterion 2 re-measured in 10-37 after the reader-handle fix of the gap round 10-33..10-39: frame half MET at
    DPR 1 and 2, tile half NOT MET (cmu1 ratio 1.216, dense 1.497, limit 1.10; 10-30 had 16.43 and 1.63), XAI-03 stays Pending, a debug session on
    the residual tile-latency tail is next; ADR-43..45;
+   Phase 11: knowledge base, corpus & KG — 21 sources active (EN-only v1, BYT pending acquisition), normalised at
+   norm-1.1.0, KG v1 (52 nodes, 81 active + 1 retired edges, reviewer HungPham-VNU; VI wording student-reviewed,
+   not clinician-validated), real index `idx_8cf237528cb333ff` (270 chunks) built, verified and activated with
+   digest-pinned bge-m3; corpus report `docs/corpus/corpus_report_2026.10.0.md`; report `docs/phase11-report.md`, ADR-49..53;
    Phase 16 (vision held-out evaluation): the site-disjoint test (30 patients, 5 institutions) was accessed exactly once (lock count 1,
    "test accessed 1 time(s)"); deployed V4 held-out ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), accuracy 0.7667, V0 0.7156 (0.5111-0.8844),
    accuracy 0.6000, a held-out estimate that is descriptive only and cannot rank models; held-out attention checks for V0 and V4
@@ -57,7 +61,7 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 |-------|-------|
 | Backend | FastAPI + OpenSlide + DeepZoom + Pydantic v2; SQLite job store; worker subprocesses |
 | Frontend | React 18 + TypeScript + Vite 5 + OpenSeadragon 4.1 |
-| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5; `[ml]` extra: PyTorch 2.14 + torchvision |
+| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5; `[ml]` extra: PyTorch 2.14 + torchvision; `[rag-build]` extra: beautifulsoup4 + lxml + pypdf (Phase 11 normalisers) |
 | Tests | pytest (wsi_ai, backend, experiments), vitest, Playwright |
 | Runtime | Python ≥3.11,<3.15 · Node 18+ · libopenslide0 3.4.1 · optional CUDA GPU |
 
@@ -70,30 +74,54 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      373 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test, the evaluated-card tests and repo-hygiene; measured at the Phase 16 gap-round close 2026-10-22, 368 at the Phase 16 close 2026-10-21; Phase 10 + 11-13 merge 348, Phase 10 exit 336, Phase 9 end 208)
+src/backend/tests/      373 passed, 0 skipped (incl. real-SVS tests, the real V0 and V4 tests, the Phase 10 real heatmap test, the evaluated-card tests and repo-hygiene; measured on the reference host after the Phase 16 + Phase 11-15 planning merge 2026-10-22)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
+                        text/normalize.py (Phase 11: shared EN/VI text normalisation + alias keys, API-safe)
+                        knowledge/ (Phase 11: errors/settings/canonical/ids/registry/glossary/index_files/payload
+                        [API-safe], guards/fetch/sources/cli, normalizers + dosage/quarantine, chunking/quotes/kg,
+                        embedders/identity/index_store/_index_checks/index_build/audits/report/index_refs, testing/)
+                        retrieval/ (Phase 12, ADR-54..55: request/templates/linking/forbidden_terms/query_formulation,
+                        embedding/vector_store/index/kg_runtime/fusion/provenance/selection/evidence_pack/retriever/cli,
+                        knowledge_io seam-only Phase 11 reach, testing/{synthetic,regen_golden}; torch-free, qdrant_client
+                        lazy in QdrantMemoryStore, networkx lazy in kg_runtime; never imported by the API process)
+                        evidence_io.py (Phase 12: the only evidence.json I/O, stdlib-only, API-safe)
+                        evaluation/gold.py (Phase 12, ADR-56: gold-set/1.0 + qrels/1.0 tooling — find-quote/resolve/
+                        validate/split/freeze/stats; drafts under git-ignored data/eval/gold_v1_drafts/)
 src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free), generation/ (Phase 10: safety_texts.py + texts/safety_texts.v0.yaml; extended by Phase 13, see below),
                         evaluation/attention_checks.py (torch-free numerics), inference/attention_probes.py (torch, workers and experiments only),
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
-src/ai/tests/           4500 passed, 1 skipped (test_filelock.py:133), 218 failed or errored (124 failed + 94 errors) — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (measured at the Phase 16 gap-round close 2026-10-22, 4466 + 1 at the Phase 16 close 2026-10-21; Phase 10 + 11-13 merge 4343 + 1, Phase 10 exit 1799 + 1, Phase 9 end 1728 + 1)
+src/ai/tests/           4520 passed, 2 skipped, 221 failed or errored — all host-environment: 218 Phase 11 knowledge tests need the uninstalled `[rag-build]` extra (beautifulsoup4, lxml, pypdf) and 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host
+knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
+                        firstparty/, kg/, CHANGELOG.md, README.md
+                        queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
+                        src/ai/tests/fixtures/retrieval/version_pins.json)
+                        eval/gold_v1/ (Phase 12, frozen 2026-10-21, reviewer HungPham-VNU, ai_assisted — cite the
+                        manifest authorship_label, never retype it; "not clinician-validated" always)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
 src/frontend/tests/browser/  Playwright: global.setup.ts starts two backends (clean :8000/:4173, seeded :8001/:4174); projects clean and seeded
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
-                        datasets/tcga_nsclc/ (cohort CLIs)
+                        datasets/tcga_nsclc/ (cohort CLIs); 629 passed, 39 skipped, 3 pre-existing failures
+                        (spike-constraints version drift; measured 2026-10-22 after registering the
+                        retrieval-real-smoke/1.0 schema in the benchmark hygiene test)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
                         Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
                         stats_compare.py, verify_inference.py, configs/ablation_table5.yaml
                         Phase 10: attention_checks.py (development split only), benchmarks/heatmap_overhead.py (tile-latency gate)
+                        Phase 12: benchmarks/retrieval_real_smoke.py (fresh-process R repeats, hashes-only record;
+                        human-approved Ollama + free GPU) + benchmarks/retrieval_real_smoke.json (committed
+                        REAL-VERIFIED mechanics record, IDs/counts/hashes only)
 src/ai/wsi_ai/models/   dual_path.py (`dual_path_abmil`, V1-V5); evaluation/wording.py (small-n comparison wording)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
-data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py)
+                        corpus/corpus_report_2026.10.0.md (Phase 11 REAL-VERIFIED report, metadata and counts only)
+data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py);
+                        Phase 11: data/knowledge/{raw,staging,normalized}/, data/indexes/rag/ (idx_*/, .tmp-*, .lock-*, active.json)
 ```
 
 ## Critical conventions
@@ -162,6 +190,18 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   and citation texts come from `wsi_ai.datasets.tcga_nsclc` constants, never retyped.
 - **Paths come from `WSI_*` (absolute only) or the repo root (`wsi_ai.runtime.paths`);
   never CWD-relative.** Probe: `python -m wsi_ai.runtime.paths --json`.
+- **Knowledge curator tools never run at app start or request time.** `sources fetch/pin/check`,
+  `normalize`, `kg` and `index build/verify/activate` are curator/CI CLIs (`wsi_ai.knowledge.*`);
+  only `--file` may be CWD-relative (a user input file), directory flags resolve against the repo root.
+- **Retrieval runs in workers and the CLI only — never at app start or request time.**
+  `python -m wsi_ai.retrieval.cli {search,open,formulate,link,check-templates}` and the gold CLI
+  (`python -m wsi_ai.evaluation.gold {find-quote,resolve,validate,split,freeze,stats}`) hold no state
+  outside their process; the FastAPI process never imports `wsi_ai.retrieval` (tested). Non-synthetic
+  `search` is refused before the gold freeze (`gold_not_frozen`, `--before-gold-freeze` override recorded
+  in `run.json`); `--gold-split test` is always refused (test split belongs to Phase 17). No pack, run file
+  or committed record carries chunk text, quotes, question text, paths or internal ids — counts, `chunk_id`,
+  `source_id`, statuses, reason codes and hashes only. Nothing synthetic is reported as retrieval quality;
+  every gold mention cites the manifest `authorship_label`, never a hand-typed label.
 - **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
   CUDA init); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
   `gpu_busy`, the knowledge and retrieval CLIs (Phases 11/12) exit 4 for `gpu_busy` /
@@ -175,8 +215,8 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
 cd src/backend && .venv/bin/python -m pytest              # 373 passed, 0 skipped (incl. the real V0 and V4 tests and the evaluated-card tests; each skips when its model is not registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4500 passed, 1 skipped (test_filelock.py:133), 218 failed or errored (124 failed + 94 errors) — all Phase 11 knowledge tests that need the `[rag-build]` extra (beautifulsoup4, lxml, pypdf), not installed on this host; the identical 218 fail on the unmerged Phase 11-13 branch in the same venv (pass `-o addopts=""` to print the summary line)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 818 passed, 1 skipped (about 79 min in the 16-39 run; about 38 min before the gap round); the skip is the opt-in rehearsal; the two real-path guard tests compare the real lock directory and published report before and after instead of asserting absence
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4520 passed, 2 skipped, 221 failed or errored — all host-environment: 218 Phase 11 knowledge tests need the uninstalled `[rag-build]` extra (beautifulsoup4, lxml, pypdf) and 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone (load-sensitive timing tests)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 821 passed, 1 skipped (the opt-in rehearsal), 1 failed — `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`, absent on this host (about 80 min)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 421 passed (22 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)
@@ -211,6 +251,23 @@ src/backend/.venv/bin/python experiments/benchmarks/heatmap_overhead.py --manife
 
 Run the `src/ai` suite on its own: the 20 s wall-time budgets in `tests/test_dual_path.py` and the request-recording test in
 `tests/test_gdc_test_doubles.py` are load-sensitive and fail under parallel load.
+
+Phase 11 knowledge CLIs (curator/CI only, never at app start or request time; flags and exit codes in `docs/DEV_GUIDE.md`, decisions ADR-49..53):
+
+```bash
+.venv/bin/python -m wsi_ai.knowledge.sources {validate,list,fetch,pin,check,diff,verify}   # registry + acquisition
+.venv/bin/python -m wsi_ai.knowledge.cli {sources,normalize,kg,index} ...                  # umbrella: same implementations
+.venv/bin/python -m wsi_ai.knowledge.cli index {build,verify,activate,list,prune,report,search}
+```
+
+Phase 12 retrieval CLIs (workers/CLI only, never at app start or request time; flags, gates and exit codes in `docs/DEV_GUIDE.md`, decisions ADR-54..56):
+
+```bash
+.venv/bin/python -m wsi_ai.retrieval.cli {formulate,link,check-templates} ...              # vector-free: no Ollama, no freeze gate
+.venv/bin/python -m wsi_ai.retrieval.cli open [--index-id idx_...]                         # D-20 open + template check
+.venv/bin/python -m wsi_ai.retrieval.cli search --label LUAD --intent next_steps ...       # gold-freeze gate, GPU lease, --out under experiments/runs/ only
+.venv/bin/python -m wsi_ai.evaluation.gold {find-quote,resolve,validate,split,freeze,stats} # gold authoring (freeze needs sign-off + attestation + pins)
+```
 
 Details: `docs/DEV_GUIDE.md`, `experiments/README.md`.
 

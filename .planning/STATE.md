@@ -4,18 +4,18 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
-status: planning
-stopped_at: Phase 16 complete (re-verification passed 8/8); next work to pick, see Current Position
-last_updated: "2026-10-22T04:41:06.709Z"
+status: executing
+stopped_at: "Merged Phase 16 (complete) with Phases 11-12 (executed, verification pending) and the Phase 14-15 plans"
+last_updated: "2026-10-22T00:00:00Z"
 last_activity: 2026-10-22
-last_activity_desc: Phase 16 complete, transitioned to Phase 10
-state_head: 009756fe73062a4a03b52139c8b4f6c95bfcb313
+last_activity_desc: Merged planning/phase13-clinicgraphrag (Phase 11-12 closes, Phase 14-15 plans) into planning/v1-clinicgraphrag (Phase 16 complete)
+state_head: 8c9bb7a
 progress:
   total_phases: 15
   completed_phases: 7
-  total_plans: 334
-  completed_plans: 244
-  percent: 47
+  total_plans: 340
+  completed_plans: 251
+  percent: 74
 ---
 
 # Project State
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 10 (Explainability & screening output UI) — the lowest incomplete phase, set by `phase.complete 16`: 39/39 plans executed, reopened, XAI-03 deferred (not "ready to plan")
-Plan: — (Phase 16 complete: 39/39 plans, 16-VERIFICATION.md re-verification passed 8/8 on 2026-10-22)
+Phase: 10 (Explainability & screening output UI) — the lowest incomplete phase: 39/39 plans executed, reopened, XAI-03 deferred
+Plan: Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phases 14 and 15 planned (3 plans each) · Phase 16 complete 39/39 · Phases 17 (48) and 18 (34) planned
 Status: Phase 16 complete. The gap closure 16-30..16-39 closed truth 8 (card and UI attention labelling) and KNOWN-LIMIT-A (prepared second access, synthetic worlds only); the lock count stays 1. Open follow-ups for Phase 16: `/gsd-secure-phase 16` (the gap plans' threats T-16-104..T-16-137 are not yet audited; 16-SECURITY.md predates them), the gap-round code review 16-REVIEW.md (0 critical, WR-01 reason scan profile, WR-02 attention_uv null reason; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phase 11 (28/32; plans 11-29..11-31), Phase 12 (9/12), Phase 13 (8/9; 13-09 human-gated), Phases 14 and 15 (unplanned), Phase 17 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14 and 15 (unplanned), 17 (planned) and Phase 11 plans 11-29..11-31; the Phase 16 gap closure is done.
-Last activity: 2026-10-22 — Phase 16 complete (gap closure executed, re-verification passed 8/8)
+Last activity: 2026-10-22 — merged `planning/phase13-clinicgraphrag` (Phase 11 close 11-29..11-32, Phase 12 close 12-10..12-12, Phase 14 and 15 plans); Phase 16 ADRs renumbered 49–50 → 57–58 (Phase 11 holds ADR-49..53, Phase 12 ADR-54..56)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,13 +46,23 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███████████████░░░░░] 244/334 plans (73%) — 7/15 v1.0 phases complete (04–09, 16); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 11 (28/32), 12 (9/12), 13 (8/9); planned: 17, 18; unplanned: 14, 15
+Progress: [███████████████░░░░░] 251/340 plans (74%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9); planned: 14 (0/3), 15 (0/3), 17 (0/48), 18 (0/34)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
 separator; only D-40/D-48/D-60 parse), so it reports `passed: false` with zero actionable uncovered items. Manual
 audit: all 65 decisions D-01..D-65 are cited in 13-01..13-09 plan objectives/actions (grep-verified 65/65).
 Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10/10 (GEN-01..04, SAFE-01..06).
+
+**Planning override (Phase 14, 2026-10-22, same parser limitation as Phase 13 — re-surface at verify-phase):**
+the decision-coverage gate cannot parse 14-CONTEXT.md's `- **D-NN Title.**` bullets and reports `passed: false`
+with zero uncovered items. Manual audit: all 43 decisions D-01..D-43 are cited in 14-01..14-03 (grep-verified 43/43).
+Requirements gate: 6/6 (SVC-01..06). Plan-checker skipped (user choice: plan → execute only).
+
+**Planning override (Phase 15, 2026-10-22, same parser limitation — re-surface at verify-phase):** manual audit cites
+all 71 decisions D-01..D-71 in 15-01..15-03 (D-05 via its sub-items D-05a/b/e/f); requirements gate 8/8
+(UI-01..05, RPT-01..03). Plan-checker skipped (user choice). Phase 15 executes after Phase 14 (15-01 Task 0 re-audits
+the Phase 14 seams against the 14-0x SUMMARYs).
 
 ## Performance Metrics
 
@@ -318,6 +328,11 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 16 P34 | 15min | 3 tasks | 14 files |
 | Phase 16 P38 | 25min | 2 tasks | 4 files |
 | Phase 16 P39 | 106 min | 3 tasks | 4 files |
+| Phase 11-knowledge-base-corpus-kg P29 | 2 sessions 2026-10-20 | 3 tasks | 38 files |
+| Phase 11-knowledge-base-corpus-kg P30 | 2 sessions 2026-10-20 | 3 tasks | 6 files |
+| Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
+| Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -444,6 +459,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11]: 11-27: fixed fetch _check_final_host to allow efetch/api service hosts (Rule 1 bug); 14 real sources pinned, verify exit 0; KB-02 stays open for 11-28
 - [Phase 11]: 11-28: supervisor record signed 2026-10-20 under delegation ("Dr. Bui Cao Doanh delegated the 11-28 approval decisions to the student (HungPham-VNU) by email on 2026-10-19"); Q-C approve, Q-D defer (BYT stays pending_acquisition, EN-only v1), SA-1..SA-7 approve; verify 21/21 + validate exit 0
 - [Phase 11]: 11-28: delegated second approval is not independent of the student's own 11-29 review (honesty note in-file); KB-02 marked complete per the shared-ID gate (KB-01 blocked by 11-29/11-32)
+- [Phase 11]: 11-29: student reply recorded verbatim "aprrove all as HungPham-VNU" (typo in the original): all 21 pinned sources approved, approver HungPham-VNU; 21 sources active with second_approval from the signed supervisor rows (SA-1..SA-7 under the 2026-10-19 email delegation)
+- [Phase 11]: 11-29: NORMALIZER_VERSION bumped norm-1.0.0 -> norm-1.1.0 with pins and goldens in the Task 1 commit (D-43 bump rule: anchor-heading promotion, HTML-comment skip, dry-run-empty report); KB-03 marked complete per the shared-ID gate (KB-01 blocked by 11-32)
 - [Phase 11]: Pin-time loads tolerate missing pins (allow_missing_pins): the first pin of an active entry was unwritable
 - [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
 - [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
@@ -496,6 +513,11 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 12-graphrag-retrieval]: 12-08: regen_golden reaches Phase 11 only through the knowledge_io seam (seam gains compute_doc_id); snapshot rows are duck-typed namespaces
 - [Phase 12-graphrag-retrieval]: 12-08: version_pins.json maps retriever_version/default_config_sha256 and qf_version/templates_sha256 with the 13 D-62 bump-plus-ADR discipline
 - [Phase 12-graphrag-retrieval]: 12-08: RET-03/RET-04 boxes stay Pending per the shared-ID gate (12-11/12-12 and 12-12 unfinished); test_gdc_test_doubles one-off full-suite flake observed, unrelated
+- [Phase 12-graphrag-retrieval]: 12-12: Phase 12 ADRs take numbers ADR-54..56 (this branch max was ADR-53, teammate branch `planning/v1-clinicgraphrag` max ADR-48; ADR-25 stays reserved for Phase 14) — ADR-54 deterministic retrieval, ADR-55 `:memory:` hydration amending ADR-53, ADR-56 gold v1; no τ ADR (D-44 exception silent)
+- [Phase 12-graphrag-retrieval]: 12-12: gold ADR cites the manifest `authorship_label` only; the verbatim label was removed from the ADR draft to keep the prohibition (no hand-typed label in docs; verified by grep)
+- [Phase 12-graphrag-retrieval]: 12-12: experiments suite re-measured 628 passed / 39 skipped / 4 failed — 3 pre-existing spike-constraints drift plus 1 pre-existing `test_spike_results_have_valid_envelope` unknown-schema for 12-11's committed `retrieval_real_smoke.json` (pre-dates 12-12; fix belongs to the hygiene owner, not this docs plan)
+- [Phase 12-graphrag-retrieval]: post-12-12 fix (2026-10-22): `retrieval-real-smoke/1.0` registered in `experiments/tests/test_benchmark_json_hygiene.py` MEASUREMENT_SCHEMAS (the failure was introduced by 12-11, not pre-existing); experiments now 629 passed / 39 skipped / 3 pre-existing failures
+- [Phase 12-graphrag-retrieval]: 12-12: Phase 12 complete 12/12 (verification deferred to another model per user choice); RET-01/02/04 at I,S, RET-03 at I,S,R-mechanics (no quality claim), RET-05 at I,S,R
 - [Phase 07]: 07-03: build_model_card adds keyword-only contract_sha256/created_at; build_synthetic_card for --allow-synthetic (reversible) — D-30 signature kept; register_model.py supplies the contract hash
 - [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
 - [Phase 07]: 07-04: write_cohort_extractions pins exclude runtime-only patch_config keys (batch_size, precision, num_workers) so a rerun with a different worker count is not a conflict — D-09 idempotent rerun; D-10 allows 2 or 4 workers
@@ -711,6 +733,12 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 16]: 16-38: ADR-57 and ADR-58 carry dated gap-closure amendments (16-35/16-36 prepared second access; 16-30 to 16-33 card attention block with the IN-06b HeldOutRocAuc typing); the ADR-57 Known limit bullet is kept and marked superseded; 16-CONTEXT.md got three dated pointers (D-07, D-35, deferred second access), no new decision; runbook command lines parse against build_parser (10 lines, 0 unknown flags, 0 stage-flag refusals); the user approved the tracer ('Approved')
 - [Phase 16]: 16-39: closing suites measured on the main checkout: src/ai 4500 passed, 1 skipped, the known 218 failures only; experiments 818 passed, 1 skipped; backend 373; vitest 421; Playwright 20 — Counts come from the kept exit codes and junit or summary output; lock sha256 and access_count 1 unchanged
 - [Phase 16]: 16-39: the user confirmed the four logic-change fixes of the review round (CR-01, CR-02, WR-01, WR-05) with their limits — Accepted limits: restart recorded as deviations[], access count is max() of manifest and lock, a restart before the first record shows is_new false; no new gap item
+- [Phase 11-knowledge-base-corpus-kg]: Student approved all 82 KG v1 draft edges (reviewer HungPham-VNU): 81 active, 1 retired to keep the next_step DAG (D-31) — KG v1 student review 2026-10-20; approve-all scope confirmed; VI wording stays UNVERIFIED (Q-F)
+- [Phase 11-knowledge-base-corpus-kg]: display_allowed: true on the 18 quotable active sources under student approval (a); V7-consistent, 11-20 precedent; NHS-symptoms and first-party stay excluded — KG evidence gate requires explicit display_allowed; student scope confirmation covers the bulk assertion
+- [Phase 11-knowledge-base-corpus-kg]: KG-02 gates green at R (resolve + v1-size exit 0, 81 active edges, resolution 1.0) but formal mark-complete waits for 11-31 (shared-ID gate 0/1 ready) — 11-31 also declares KG-02 with no SUMMARY yet
+- [Phase 11-knowledge-base-corpus-kg]: 11-31: real index idx_8cf237528cb333ff active (270 chunks, bge-m3 digest-pinned); chunker rule-8 split + whitespace-tolerant coverage (CHUNKER_VERSION 1.1.0)
+- [Phase 11-knowledge-base-corpus-kg]: Phase 11 ADRs numbered ADR-49..53 (max of this branch ADR-45 and teammate-branch ADR-48 + 1); each Status line records the renumber — Avoids merge collisions with the teammate branch's ADR-43..48; ADR-25 stays reserved for Phase 14 on both
+- [Phase 11-knowledge-base-corpus-kg]: KB-01 and KB-06 marked complete via the shared-ID gate (ready-ids 2/2); Phase 11 ends 32/32 with all KB/KG requirements at evidenced levels, VI wording UNVERIFIED — 11-32-SUMMARY honesty levels: KB-01 I,S; KB-02/03/05 I,S,R; KB-04 I,S; KB-06 R; KG-01 I,S; KG-02 R
 
 ### Pending Todos
 
@@ -782,9 +810,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 16 complete (re-verification passed 8/8); next work to pick, see Current Position
+**Stopped at:** Phase 16 complete (re-verification passed 8/8, planning/v1-clinicgraphrag); Phase 12 12-12 docs closure complete and Phases 14-15 planned (planning/phase13-clinicgraphrag); merged 2026-10-22
 
-Last session: 2026-10-22T04:43:16Z
+Last session: 2026-10-22
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
