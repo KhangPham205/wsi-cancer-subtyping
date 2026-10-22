@@ -15,7 +15,7 @@ progress:
   completed_phases: 7
   total_plans: 340
   completed_plans: 257
-  percent: 47
+  percent: 76
 ---
 
 # Project State
