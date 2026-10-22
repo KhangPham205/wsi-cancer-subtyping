@@ -19,7 +19,7 @@ from fixtures.committed_artifact_shapes import (
     PHASE8_BENCH_CMU1,
     PHASE8_BENCH_TCGA40X,
 )
-from wsi_ai.committed_json import write_committed_json
+from wsi_ai.committed_json import PHASE18_SCHEMAS, write_committed_json
 from wsi_ai.privacy import PrivacyLeakError, assert_committed_json_clean
 
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
@@ -65,6 +65,13 @@ MEASUREMENT_SCHEMAS = {
     "retrieval-real-smoke/1.0",
     # Phase 18 (18-03): registered before any Phase 18 writer runs (F-1).
     "bottlenecks/1",
+    "api-latency/1",
+    "inference-e2e/1",
+    "phase18-perf/1",
+    "repro-run/1",
+    "demo-smoke/1",
+    "report-sources/1",
+    "test-counts/1",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})
@@ -218,3 +225,61 @@ def test_phase18_bottlenecks_written_by_helper_passes_guard(tmp_path):
     assert loaded == sample
     _check_benchmark(target.name, loaded)
     spikelib.sanitize(loaded, forbid_internal_ids=True)
+
+
+#: Leak samples of research Pitfall 1 (F-1): each must fail the committed-JSON scan without echoing its text.
+_PHASE18_LEAKS = (
+    "inf_0123456789abcdef",
+    "<data-root>/knowledge/raw",
+    "http://127.0.0.1:8000",
+    "--python /usr/bin/python3.12",
+)
+
+
+def test_phase18_schemas_are_registered_and_scanned():
+    """18-03 (F-1): every Phase 18 schema is registered; a clean $-placeholder sample passes, the four leak shapes fail."""
+    assert PHASE18_SCHEMAS <= MEASUREMENT_SCHEMAS
+    assert len(PHASE18_SCHEMAS) == 8
+    for schema in sorted(PHASE18_SCHEMAS):
+        clean = {
+            "schema": schema,
+            "rows": [{"role": "cmu1", "honesty_level": "REAL-VERIFIED", "p95_ms": 1.5}],
+            "command": "$REPO/src/backend/scripts/doctor.py --data $DATA_ROOT/knowledge",
+            "clone": "$CLONE/knowledge",
+        }
+        _check_benchmark(f"{schema.split('/')[0]}.json", copy.deepcopy(clean))
+        spikelib.sanitize(clean, forbid_internal_ids=True)
+        for leak in _PHASE18_LEAKS:
+            leaking = {**copy.deepcopy(clean), "note": leak}
+            with pytest.raises(AssertionError) as err:
+                _check_benchmark("leak.json", leaking)
+            assert leak not in str(err.value)  # the pointer is named, never the matched text
+    with pytest.raises(AssertionError, match="unknown schema"):
+        _check_benchmark("mystery.json", {"schema": "phase18-mystery/1", "rows": []})
+
+
+def test_angle_bracket_placeholder_forms_are_rejected_by_committed_scan():
+    """User decision 2: D-05a's <repo>/<clone>/<data-root> spelling fails the scan; the $ placeholders pass."""
+    for old in ("<data-root>/knowledge/raw", "<repo>/src/ai", "<clone>/knowledge/raw"):
+        with pytest.raises(PrivacyLeakError) as err:
+            assert_committed_json_clean({"schema": "bottlenecks/1", "path": old})
+        assert old not in str(err.value)
+    for new in ("$DATA_ROOT/knowledge/raw", "$REPO/src/ai", "$CLONE/knowledge", "$TMP/x", "$RUNS/r1"):
+        assert_committed_json_clean({"schema": "bottlenecks/1", "path": new})
+
+
+def test_docs_test_counts_json_is_clean():
+    """18-03 (F-1, D-47): docs/test-counts.json (outside the benchmarks glob) is scanned and carries test-counts/1."""
+    path = Path(__file__).resolve().parents[2] / "docs" / "test-counts.json"
+    if not path.exists():
+        return  # written by a later Phase 18 plan; vacuous until then
+    data = _load(path)
+    assert isinstance(data, dict) and data.get("schema") == "test-counts/1"
+    try:
+        assert_committed_json_clean(data)
+    except PrivacyLeakError as err:
+        raise AssertionError(f"{path.name}: {err}") from None
+    try:
+        spikelib.sanitize(data, forbid_internal_ids=True)
+    except spikelib.SanitizeError as err:
+        raise AssertionError(f"{path.name}: {err}") from None
