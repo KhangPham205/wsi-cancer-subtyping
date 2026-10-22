@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fake_ollama import FakeOllama
 
-from wsi_ai.runtime import gpu_lease, gpu_session
+from wsi_ai.runtime import gpu_lease
 from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLease, read_holder
 from wsi_ai.runtime.paths import PathConfigError
 from wsi_ai.workers import analysis_worker
@@ -114,7 +114,9 @@ def test_worker_headroom_failure_never_runs_on_cpu(store, monkeypatch):
     def busy(required, device_index=0):
         raise GpuBusyError("GPU busy: low", reason="insufficient_vram")
 
-    monkeypatch.setattr(gpu_session, "check_cuda_headroom", busy)
+    # 14-01: the central order in main() calls the canonical Phase 5
+    # primitive (wsi_ai.runtime.gpu_lease), not the gpu_session alias.
+    monkeypatch.setattr(gpu_lease, "check_cuda_headroom", busy)
     assert _run(store, job) == 1
     rec = store.get(job.job_id)
     assert rec.error_code == "gpu_busy" and not called
