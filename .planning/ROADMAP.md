@@ -1096,12 +1096,12 @@ Plans:
 
   3. `docs/v1-report.md` (Vietnamese) contains the paper-vs-ours table, honesty levels, deviations
      P1–P11, limitations and the demo script.
-**Plans**: 34 plans
+**Plans**: 1/34 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 18-03-PLAN.md — Committed-JSON helper, Phase 18 schema registration, active_test_doubles, suite baseline
+- [x] 18-03-PLAN.md — Committed-JSON helper, Phase 18 schema registration, active_test_doubles, suite baseline
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -1229,4 +1229,4 @@ Plans:
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |
-| 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |
+| 18. Hardening, packaging & final docs | v1.0 | 1/34 | In Progress|  |
