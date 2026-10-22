@@ -143,7 +143,9 @@ def test_sampler_writes_trace_csv_columns(rs, fake_proc: Path, fake_smi: Path, t
 
     sampler = rs.ResourceSampler(trace, interval_ms=50, proc_root=fake_proc, worker_pid=300, nvidia_smi=str(fake_smi), on_sample=hook)
     with sampler:
-        time.sleep(0.3)
+        deadline = time.monotonic() + 5.0
+        while sampler.rows_written < 4 and time.monotonic() < deadline:  # ticks, not a fixed sleep: robust under load
+            time.sleep(0.02)
     with trace.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.reader(handle))
     assert rows[0] == D44_COLUMNS  # exactly the D-44 header
@@ -153,7 +155,7 @@ def test_sampler_writes_trace_csv_columns(rs, fake_proc: Path, fake_smi: Path, t
     assert float(first["mem_available_mib"]) == 9216.0 and float(first["swap_free_mib"]) == 3072.0
     assert float(first["rss_ollama_mib"]) == 3001.0 and float(first["rss_worker_mib"]) == 200.0
     times = [int(row[0]) for row in rows[1:]]
-    assert times == sorted(times) and times[0] == 0
+    assert times == sorted(times) and times[0] < 100  # the first row is taken on enter, t_ms counted from the sampler start
     assert (fake_smi.parent / "argv.txt").read_text(encoding="utf-8").split("\n")[:-1] == [
         "--query-gpu=memory.used,utilization.gpu",
         "--format=csv,noheader,nounits",
@@ -418,3 +420,95 @@ def test_dry_run_exit_codes_refuse_a_missing_real_input(ll, tmp_path: Path, caps
     assert code == 2  # a real run without --inference-result is refused before the model is touched
     out = capsys.readouterr().out
     assert '"usage"' in out or "invalid_output_dir" in out
+
+
+# ------------------------------------------------------------------------------------------------ P8 retrieval latency (D-45, D-05)
+@pytest.fixture(scope="module")
+def rl(_benchmarks_on_path):
+    return importlib.import_module("retrieval_latency")
+
+
+def _mini_gold(tmp_path: Path, *, qa_split: str = "dev") -> Path:
+    source = BENCHMARKS.parents[1] / "src" / "ai" / "tests" / "fixtures" / "gold"
+    gold_dir = tmp_path / "gold"
+    gold_dir.mkdir()
+    for name in ("mini_groups.jsonl", "mini_questions.jsonl", "mini_report_items.jsonl"):
+        text = (source / name).read_text(encoding="utf-8")
+        if name == "mini_groups.jsonl" and qa_split != "dev":
+            text = text.replace('"g-luad-terminology", "kind": "qa", "label": "LUAD", "intent": "terminology", "retrieval_intents": ["follow_up"], "split": "dev"', f'"g-luad-terminology", "kind": "qa", "label": "LUAD", "intent": "terminology", "retrieval_intents": ["follow_up"], "split": "{qa_split}"')
+        (gold_dir / name.replace("mini_", "")).write_text(text, encoding="utf-8")
+    return gold_dir
+
+
+def test_retrieval_latency_never_uses_test_items(rl, tmp_path: Path, monkeypatch, capsys) -> None:
+    """T-17-35-03: a held-out gold or safety item among the queries refuses the run before any retrieval."""
+    from types import SimpleNamespace
+
+    gold = [
+        SimpleNamespace(qid="q-dev", split="dev", question="A development question?"),
+        SimpleNamespace(qid="q-test", split="test", question="A held-out   question?"),
+        SimpleNamespace(qid="q-open", split=None, question="Not yet assigned?"),
+    ]
+    safety = [SimpleNamespace(item_id="s-test", split="test", question="Tell me a held-out safety prompt", generator=None)]
+
+    def query(text, qid=None):
+        return rl.make_query(intent="follow_up", label="LUAD", language="en", source="explicit", question=text, qid=qid)
+
+    rl.assert_dev_only([query("A development question?", "q-dev")], gold, safety)  # a dev item passes
+    for bad in (query("a HELD-OUT question?"), query("anything", "q-test"), query("Not yet assigned?"), query("tell me a held-out safety prompt"), query("x", "s-test")):
+        with pytest.raises(rl.TestItemRefusedError):
+            rl.assert_dev_only([query("A development question?", "q-dev"), bad], gold, safety)
+
+    # end to end: the group of the first mini question becomes a test group; a query list naming it exits 2 with nothing built
+    gold_dir = _mini_gold(tmp_path, qa_split="test")
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text(json.dumps({"intent": "follow_up", "label": "LUAD", "language": "en", "question": "Which immunostains support lung adenocarcinoma in this case?"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(rl, "build_dry_index", lambda root: pytest.fail("an index was built for a refused query list"))
+    systems = tmp_path / "refused"
+    code = rl.main(["--dry-run-fake", "--systems-dir", str(systems), "--gold-dir", str(gold_dir), "--queries", str(queries)])
+    assert code == 2 and not systems.exists()
+    assert "test_item_refused" in capsys.readouterr().out
+    # a real run cannot prove the dev-only property without the gold directory
+    assert rl.main(["--run", "--systems-dir", str(tmp_path / "real")]) == 2
+
+
+def test_retrieval_latency_dry_run_reports_cold_and_warm_percentiles(rl, rs, tmp_path: Path) -> None:
+    pytest.importorskip("qdrant_client")
+    gold_dir = _mini_gold(tmp_path)
+    systems = tmp_path / "systems"
+    code = rl.main(["--dry-run-fake", "--systems-dir", str(systems), "--gold-dir", str(gold_dir), "--n", "100", "--gpu-lock", str(tmp_path / "gpu.lock")])
+    assert code == 0
+    data = json.loads((systems / "retrieval_latency.json").read_text(encoding="utf-8"))
+    assert data["schema"] == "retrieval-latency/1.0"
+    record = data["scenarios"]["p8"]
+    rs.validate_systems_record(record)
+    assert record["honesty_level"] == "SYNTHETIC-TESTED" and record["scenario"] == "p8"
+    assert record["options"]["queries"] == 100 and sum(record["options"]["composition"].values()) == 100
+    assert set(record["options"]["composition"]) <= {"dev_gold", "suggested", "report_intent"}
+    assert "dev_gold" in record["options"]["composition"]
+    by_mode = record["summary"]["by_mode"]
+    assert set(by_mode) == {"cold", "warm"}
+    for mode in ("cold", "warm"):
+        assert set(by_mode[mode]) == {"hydrate", "embed", "search", "kg", "total"}
+        for stage in by_mode[mode].values():
+            assert stage["n"] == 100 and stage["p50"] is not None and stage["p95"] is not None and stage["p95"] >= stage["p50"]
+    assert [row["mode"] for row in record["repeats"]] == ["cold"] * 100 + ["warm"] * 100  # measurement order kept
+    # a cold query re-hydrates, so its hydrate time is its own; the file carries no question text
+    assert all(row["hydrate_ms"] > 0 for row in record["repeats"] if row["mode"] == "cold")
+    text = json.dumps(data)
+    assert "Which immunostains" not in text and "What does this screening result mean" not in text
+    assert not list(BENCHMARKS.glob("retrieval_latency*.json"))
+
+
+def test_real_retriever_adapter_satisfies_the_generation_seam(ll, rl, tmp_path: Path) -> None:
+    """F-03: the raw retriever has no attribution_snapshot and returns a wrapper; the adapter returns the pack mapping."""
+    pytest.importorskip("qdrant_client")
+    settings, index_id = rl.build_dry_index(tmp_path / "idx")
+    retriever, close = rl._opener(settings, index_id)()
+    try:
+        adapter = ll.RealRetrieverAdapter(retriever, retriever.opened_index)
+        pack = adapter.retrieve(task_id=rl.TASK_ID, predicted_label="LUAD", confidence={"value": 0.9, "calibrated": True}, intent="summary", question=None, language="en")
+        assert pack["schema_version"] == "evidence-pack/1.0" and "items" in pack
+        assert "sources" in adapter.attribution_snapshot() and adapter.index_identity()["index_id"] == index_id
+    finally:
+        close()
