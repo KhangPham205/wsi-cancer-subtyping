@@ -85,20 +85,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         app.state.job_service = job_service
         app.state.analysis_service = AnalysisService(settings, registry, job_service)
-        # Phase 14 (14-02 D-35): assistant store (migrations run here, at
-        # startup) plus the text-set conflict check. The status service
-        # arrives in 14-03; the seam attribute stays None until then.
+        # Phase 14 (14-03 D-35/D-37): the status service is constructed
+        # before AssistantService (preflight seam) and contacts nothing at
+        # startup; its close runs first at shutdown.
         from wsi_ai.generation.safety_texts import check_text_sets_disjoint
         from wsi_ai.workers.assistant_store import AssistantStore
 
         from app.services.assistant_service import AssistantService
+        from app.services.assistant_status import LLMStatusService
 
         assistant_store = AssistantStore(settings.assistant_db_path)
         check_text_sets_disjoint("safety_texts", "assistant_ui")
         app.state.assistant_store = assistant_store
-        app.state.assistant_status = None
+        app.state.assistant_status = LLMStatusService(settings, job_service.store)
         app.state.assistant_service = AssistantService(
-            settings, app.state.analysis_service, job_service, assistant_store, status=None
+            settings, app.state.analysis_service, job_service, assistant_store,
+            status=app.state.assistant_status,
         )
         # Phase 10 (D-10, D-17): explainability renders are cached in-process under WSI_EXPLAIN_CACHE_BYTES.
         app.state.explainability_service = ExplainabilityService(
@@ -140,6 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            app.state.assistant_status.close()
             job_service.stop()
             manager.close_all()
 

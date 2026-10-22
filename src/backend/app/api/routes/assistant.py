@@ -12,8 +12,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 
-from app.api.deps import get_assistant_service, get_safety_texts
+from app.api.deps import (
+    get_assistant_service,
+    get_assistant_status_service,
+    get_safety_texts,
+)
 from app.schemas.assistant import (
+    AssistantStatusResponse,
     ConversationResponse,
     EvidenceChunkResponse,
     FollowupRequest,
@@ -26,6 +31,7 @@ from app.schemas.assistant import (
     SuggestedQuestion,
 )
 from app.services.assistant_service import AssistantService
+from app.services.assistant_status import LLMStatusService
 from wsi_ai.generation.safety_texts import SafetyTexts
 
 router = APIRouter(tags=["assistant"])
@@ -72,6 +78,15 @@ def get_safety_texts_route(
         media_type="application/json",
         headers=headers,
     )
+
+
+@router.get("/assistant/status", response_model=AssistantStatusResponse)
+def get_assistant_status(
+    lang: Literal["en", "vi"] = Query("en"),
+    service: LLMStatusService = Depends(get_assistant_status_service),
+) -> AssistantStatusResponse:
+    """Cheap cached runtime status (D-37); answers even while disabled."""
+    return AssistantStatusResponse.model_validate(service.snapshot(lang))
 
 
 @router.get("/assistant/suggested-questions", response_model=list[SuggestedQuestion])
