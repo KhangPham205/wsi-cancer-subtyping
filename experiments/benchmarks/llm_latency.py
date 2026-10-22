@@ -622,7 +622,7 @@ def build_real_rig(args: argparse.Namespace, systems_dir: Path, gold_questions: 
     identity = provider.verify_model()
     retrieval_settings = RetrievalSettings.from_env(
         os.environ,
-        indexes_dir=args.indexes_dir,
+        indexes_dir=resolve_dir_flag(args.indexes_dir) if args.indexes_dir is not None else None,
         knowledge_dir=knowledge_dir,
         ollama_host=host,
     )
