@@ -15,6 +15,7 @@ from wsi_ai.workers.assistant_store import (
     INSIGHT_ID_PATTERN,
     MIGRATIONS,
     QA_ID_PATTERN,
+    REPORT_ID_PATTERN,
     AssistantStore,
     AssistantStoreVersionError,
 )
@@ -43,20 +44,19 @@ def _insight_kwargs(insight_id: str = "ins_0123456789abcdef") -> dict:
     }
 
 
-def test_fresh_db_migrates_to_v1(tmp_path):
+def test_fresh_db_migrates_to_v2(tmp_path):
     store = _store(tmp_path)
     with sqlite3.connect(str(store.db_path)) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == ASSISTANT_USER_VERSION == 1
-    assert [version for version, _ddl in MIGRATIONS] == [1]
+    assert version == ASSISTANT_USER_VERSION == 2
+    assert [version for version, _ddl in MIGRATIONS] == [1, 2]
     tables = {
         row[0]
         for row in sqlite3.connect(str(store.db_path))
         .execute("SELECT name FROM sqlite_master WHERE type='table'")
         .fetchall()
     }
-    assert {"insights", "conversations", "qa_turns"} <= tables
-    assert "reports" not in tables
+    assert {"insights", "conversations", "qa_turns", "reports"} <= tables
 
 
 def test_reopen_is_idempotent(tmp_path):
@@ -76,16 +76,88 @@ def test_newer_user_version_refused(tmp_path):
         AssistantStore(path)
 
 
-def test_v2_append_extensibility(tmp_path):
-    """A simulated Phase 15 v2 append (reports table) survives reopen (SVC-05)."""
+def test_migration_v2_creates_reports_table_idempotently(tmp_path):
+    """Phase 15 D-42: migration 2 creates the reports table, idempotently."""
+    first = _store(tmp_path)
+    first.insert_report(
+        report_id="rep_0123456789abcdef",
+        inference_id="inf_0123456789abcdef",
+        slide_id="slide_0123456789abcd",
+        language="en",
+        content_sha256="0" * 64,
+        synthetic=True,
+        honesty_level="SYNTHETIC-TESTED",
+    )
+    second = _store(tmp_path)
+    row = second.get_report("rep_0123456789abcdef")
+    assert row is not None and row["status"] == "queued"
+    # Re-insert is idempotent on the content-addressed id.
+    again = second.insert_report(
+        report_id="rep_0123456789abcdef",
+        inference_id="inf_0123456789abcdef",
+        slide_id="slide_0123456789abcd",
+        language="en",
+        content_sha256="0" * 64,
+        synthetic=True,
+        honesty_level="SYNTHETIC-TESTED",
+    )
+    assert again["report_id"] == "rep_0123456789abcdef"
+
+
+def test_v1_rows_survive_migration_v2(tmp_path):
+    """Phase 15 D-42: v1 insight/conversation/turn rows stay intact under v2."""
     store = _store(tmp_path)
-    with sqlite3.connect(str(store.db_path)) as conn:
-        conn.execute("CREATE TABLE reports (report_id TEXT PRIMARY KEY)")
-        conn.execute("INSERT INTO reports VALUES ('rep_test')")
+    store.upsert_insight_queued(**_insight_kwargs())
+    conv = store.get_or_create_conversation(
+        inference_id="inf_0123456789abcdef", slide_id="slide_0123456789abcd", language="en"
+    )
+    assert conv["conversation_id"].startswith("conv_")
     reopened = _store(tmp_path)
-    assert reopened.get_insight("ins_0123456789abcdef") is None
-    with sqlite3.connect(str(store.db_path)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 1
+    assert reopened.get_insight("ins_0123456789abcdef") is not None
+    assert reopened.get_conversation(conv["conversation_id"]) is not None
+
+
+def test_reports_dao_lifecycle(tmp_path):
+    store = _store(tmp_path)
+    assert store.get_report("rep_aaaaaaaaaaaaaaaa") is None
+    row = store.insert_report(
+        report_id="rep_aaaaaaaaaaaaaaaa",
+        inference_id="inf_0123456789abcdef",
+        slide_id="slide_0123456789abcd",
+        language="vi",
+        content_sha256="1" * 64,
+        synthetic=False,
+        honesty_level="TRAINED-ON-REAL",
+        insight_id="ins_0123456789abcdef",
+        insight_included=True,
+        qa_count=2,
+        job_id="job_0123456789abcdef",
+        stage="rendering_pdf",
+    )
+    assert row["language"] == "vi" and row["qa_count"] == 2
+    running = store.set_report_status("rep_aaaaaaaaaaaaaaaa", "running", stage="verifying")
+    assert running is not None and running["status"] == "running"
+    done = store.complete_report(
+        "rep_aaaaaaaaaaaaaaaa", pages=5, pdf_bytes=1024, pdf_sha256="2" * 64,
+        render_ms=1200, renderer="weasyprint",
+    )
+    assert done is not None and done["status"] == "completed" and done["pages"] == 5
+    history = store.list_reports("inf_0123456789abcdef")
+    assert [entry["report_id"] for entry in history] == ["rep_aaaaaaaaaaaaaaaa"]
+    assert store.set_report_status("rep_missing00000000", "failed") is None
+    with pytest.raises(ValueError):
+        store.insert_report(
+            report_id="bad-id", inference_id="inf_0123456789abcdef",
+            slide_id="slide_0123456789abcd", language="en", content_sha256="0" * 64,
+            synthetic=True, honesty_level="SYNTHETIC-TESTED",
+        )
+    with pytest.raises(ValueError):
+        store.set_report_status("rep_aaaaaaaaaaaaaaaa", "bogus")
+    assert REPORT_ID_PATTERN.fullmatch("rep_0123456789abcdef")
+    assert not REPORT_ID_PATTERN.fullmatch("rep_SHORT")
+    assert store.delete_report("rep_aaaaaaaaaaaaaaaa") is True
+    assert store.get_report("rep_aaaaaaaaaaaaaaaa") is None
+    assert store.delete_report("rep_aaaaaaaaaaaaaaaa") is False
 
 
 def test_insight_state_transitions(tmp_path):
@@ -227,7 +299,7 @@ def test_schema_holds_no_raw_column(tmp_path):
     """No raw/prompt/spec/path/host/pid column anywhere (triple no-raw guarantee)."""
     store = _store(tmp_path)
     with sqlite3.connect(str(store.db_path)) as conn:
-        for table in ("insights", "conversations", "qa_turns"):
+        for table in ("insights", "conversations", "qa_turns", "reports"):
             columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
             for column in columns:
                 lowered = column.lower()

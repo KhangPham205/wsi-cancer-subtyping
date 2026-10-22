@@ -8,8 +8,7 @@ WAL, ``busy_timeout=30000`` and ``BEGIN IMMEDIATE``, plus
 
 Migrations run under ``PRAGMA user_version``; a newer version raises
 :class:`AssistantStoreVersionError` and the app fails loudly at startup.
-Phase 15 appends ``(2, reports DDL)`` — this module creates no ``reports``
-table.
+Phase 15's ``(2, reports DDL)`` creates the ``reports`` table (D-42).
 
 There is no raw-output column anywhere: raw LLM text lives only in
 ``audit.sqlite3 generation_attempts.raw_output_text`` (R-18), and raw
@@ -37,9 +36,12 @@ INSIGHT_ID_PATTERN = re.compile(r"^ins_[0-9a-f]{16}$")
 ANSWER_ID_PATTERN = re.compile(r"^ans_[0-9a-f]{16}$")
 CONVERSATION_ID_PATTERN = re.compile(r"^conv_[0-9a-f]{16}$")
 QA_ID_PATTERN = re.compile(r"^qa_[0-9a-f]{16}$")
+#: Content-addressed report ids (Phase 15, D-39; the pattern lives here so the
+#: stdlib-only store owns it — ``reporting.snapshot`` imports it).
+REPORT_ID_PATTERN = re.compile(r"^rep_[0-9a-f]{16}$")
 
-#: The ``PRAGMA user_version`` this code reads and writes (schema v1).
-ASSISTANT_USER_VERSION = 1
+#: The ``PRAGMA user_version`` this code reads and writes (schema v2).
+ASSISTANT_USER_VERSION = 2
 
 #: Rows younger than this with a NULL job id count as pending, never missing (D-26).
 YOUNG_ROW_PENDING_S = 30.0
@@ -115,8 +117,39 @@ CREATE TABLE IF NOT EXISTS qa_turns (
 CREATE INDEX IF NOT EXISTS idx_qa_answer ON qa_turns (answer_id, status);
 """
 
+#: Phase 15 reports table (D-42): one row per content-addressed report. No
+#: question text and no path is stored (R-18) — only ids, hashes and counters.
+SCHEMA_V2_REPORTS = """
+CREATE TABLE IF NOT EXISTS reports (
+    report_id      TEXT PRIMARY KEY,
+    inference_id   TEXT NOT NULL,
+    slide_id       TEXT NOT NULL,
+    language       TEXT NOT NULL CHECK (language IN ('en','vi')),
+    content_sha256 TEXT NOT NULL,
+    status         TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')),
+    stage          TEXT,
+    job_id         TEXT,
+    insight_id     TEXT,
+    insight_included INTEGER NOT NULL DEFAULT 0,
+    qa_count       INTEGER NOT NULL DEFAULT 0,
+    synthetic      INTEGER NOT NULL DEFAULT 0,
+    honesty_level  TEXT NOT NULL,
+    pages          INTEGER,
+    pdf_bytes      INTEGER,
+    pdf_sha256     TEXT,
+    render_ms      INTEGER,
+    renderer       TEXT,
+    error_code     TEXT,
+    error_message  TEXT,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    finished_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reports_inf ON reports (inference_id, language, created_at);
+"""
+
 #: ``(version, ddl)`` pairs applied in order (D-21). Phase 15 appends v2.
-MIGRATIONS: list[tuple[int, str]] = [(1, SCHEMA_V1)]
+MIGRATIONS: list[tuple[int, str]] = [(1, SCHEMA_V1), (2, SCHEMA_V2_REPORTS)]
 
 
 def _now() -> str:
@@ -461,6 +494,141 @@ class AssistantStore:
                 (*updates.values(), status, now, now, answer_id),
             )
             return cursor.rowcount
+
+    # -------------------------------------------------------------- reports
+    def insert_report(
+        self,
+        *,
+        report_id: str,
+        inference_id: str,
+        slide_id: str,
+        language: str,
+        content_sha256: str,
+        synthetic: bool,
+        honesty_level: str,
+        insight_id: str | None = None,
+        insight_included: bool = False,
+        qa_count: int = 0,
+        job_id: str | None = None,
+        stage: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a queued report row, or return the existing row for the id."""
+        if REPORT_ID_PATTERN.fullmatch(report_id) is None:
+            raise ValueError(f"invalid report id {report_id!r}.")
+        if language not in ("en", "vi"):
+            raise ValueError(f"language must be 'en' or 'vi', got {language!r}.")
+        now = _now()
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            if row is not None:
+                return _row_to_dict(row)
+            conn.execute(
+                "INSERT INTO reports (report_id, inference_id, slide_id, language,"
+                " content_sha256, status, stage, job_id, insight_id, insight_included,"
+                " qa_count, synthetic, honesty_level, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    report_id, inference_id, slide_id, language, content_sha256,
+                    stage, job_id, insight_id, int(bool(insight_included)),
+                    int(qa_count), int(bool(synthetic)), honesty_level, now, now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            return _row_to_dict(row)
+
+    def get_report(self, report_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+        return _row_to_dict(row) if row is not None else None
+
+    def list_reports(
+        self, inference_id: str, language: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """Newest-first report history for one inference (D-56: capped at 50)."""
+        with self._connect() as conn:
+            if language is None:
+                rows = conn.execute(
+                    "SELECT * FROM reports WHERE inference_id = ?"
+                    " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (inference_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM reports WHERE inference_id = ? AND language = ?"
+                    " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (inference_id, language, int(limit)),
+                ).fetchall()
+        return [_row_to_dict(row) for row in rows]
+
+    def set_report_status(self, report_id: str, status: str, **fields: Any) -> dict[str, Any] | None:
+        """Update a report's status plus stage/job/error columns."""
+        if status not in ("queued", "running", "completed", "failed"):
+            raise ValueError(f"invalid report status {status!r}.")
+        allowed = {"stage", "job_id", "error_code", "error_message"}
+        updates = {key: value for key, value in fields.items() if key in allowed}
+        now = _now()
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            assignments = ", ".join(["status = ?"] + [f"{key} = ?" for key in updates])
+            finished = ", finished_at = ?" if status in ("completed", "failed") else ""
+            params: list[Any] = [status, *updates.values()]
+            if finished:
+                params.append(now)
+            params.extend([now, report_id])
+            conn.execute(
+                f"UPDATE reports SET {assignments}{finished}, updated_at = ?"
+                " WHERE report_id = ?",
+                params,
+            )
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            return _row_to_dict(row)
+
+    def complete_report(
+        self,
+        report_id: str,
+        *,
+        pages: int,
+        pdf_bytes: int,
+        pdf_sha256: str,
+        render_ms: int,
+        renderer: str,
+    ) -> dict[str, Any] | None:
+        """Mark a report completed with its render measurements (D-43)."""
+        now = _now()
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "UPDATE reports SET status = 'completed', pages = ?, pdf_bytes = ?,"
+                " pdf_sha256 = ?, render_ms = ?, renderer = ?, finished_at = ?,"
+                " updated_at = ? WHERE report_id = ?",
+                (int(pages), int(pdf_bytes), pdf_sha256, int(render_ms), renderer, now, now, report_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            return _row_to_dict(row)
+
+    def delete_report(self, report_id: str) -> bool:
+        """Delete one report row; True when a row existed (D-56)."""
+        with self._transaction() as conn:
+            cursor = conn.execute("DELETE FROM reports WHERE report_id = ?", (report_id,))
+            return cursor.rowcount > 0
 
     # -------------------------------------------------------------- pruning
     def referenced_index_ids(self) -> list[str]:
