@@ -969,7 +969,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 6/48 plans executed
+**Plans**: 7/48 plans executed
 
 Plans:
 **Wave 1**
@@ -980,7 +980,7 @@ Plans:
 - [x] 17-15-PLAN.md — Evaluator pins + weights CLI + vendored Selene templates
 - [x] 17-24-PLAN.md — Safety-suite tooling
 - [x] 17-26-PLAN.md — Poisoned fixtures + guard tests (a)–(e)
-- [ ] 17-27-PLAN.md — Safety metrics + streaming-leak simulation
+- [x] 17-27-PLAN.md — Safety metrics + streaming-leak simulation
 - [ ] 17-35-PLAN.md — Resource sampler + P1/P2/P3/P9 + P8 scripts
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -1228,5 +1228,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 1/3 | In Progress | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 6/48 | In Progress|  |
+| 17. RAG, safety & systems evaluation | v1.0 | 7/48 | In Progress|  |
 | 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |
