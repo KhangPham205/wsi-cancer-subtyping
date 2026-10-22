@@ -57,6 +57,7 @@ include = ["wsi_ai*"]
 [tool.setuptools.package-data]
 "wsi_ai.knowledge" = ["testing/corpus/**/*"]
 "wsi_ai.retrieval" = ["testing/corpus/**/*"]
+"wsi_ai.evaluation" = ["judge_templates/*.yaml", "judge_templates/*.md"]
 "wsi_ai.generation" = ["texts/*.yaml", "prompts/*.txt", "prompts/*.yaml", "testing/*.json", "testing/packs/*.json", "testing/results/*.json"]
 
 [tool.pytest.ini_options]
