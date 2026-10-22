@@ -230,3 +230,102 @@ def test_dry_run_refuses_an_output_dir_under_the_committed_benchmarks(ll, fake_p
     code = ll.main(["--scenario", "p2", "--dry-run-fake", "--systems-dir", str(BENCHMARKS / "tmp_systems")])
     assert code == 2 and not (BENCHMARKS / "tmp_systems").exists()
     assert "invalid_output_dir" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------------------------------ timing sources (F-04, D-44)
+class _Chat:
+    """A ChatResult stand-in: the ms fields Phase 13 exposes (there is no raw_final)."""
+
+    def __init__(self, **fields) -> None:
+        self.text = "x"
+        self.done_reason = "stop"
+        self.prompt_eval_count = 0
+        self.eval_count = 0
+        self.first_chunk_ms = 0.0
+        self.load_ms = 0.0
+        self.prompt_eval_ms = 0.0
+        self.eval_ms = 0.0
+        self.total_ms = 0.0
+        self.__dict__.update(fields)
+
+
+class _Outcome:
+    outcome = "generated"
+    cache_hit = False
+
+
+def test_tok_per_s_from_eval_count_and_ms(ll) -> None:
+    """F-04: decode tok/s = eval_count / (eval_ms / 1000); prefill from the prompt_eval fields; never total_ms."""
+    assert ll.rate_per_s(120, 20000.0) == (6.0, None)
+    value, reason = ll.rate_per_s(0, 0.0)
+    assert value is None and reason  # a zero duration is null with a stated reason, not a division error
+    assert ll.rate_per_s(50, None)[0] is None
+    chat = _Chat(eval_count=120, eval_ms=20000.0, prompt_eval_count=900, prompt_eval_ms=3000.0, load_ms=4000.0, total_ms=99999.0, first_chunk_ms=7450.0)
+    entry = ll.build_repeat(outcome=_Outcome(), events=[("loading_model", 0.0, None), ("generating", 7470.0, 120)], calls=[chat], total_ms=30000.0, label="LUAD", language="en", kind="insight")
+    assert entry["decode_tok_per_s"] == 6.0 and entry["prefill_tok_per_s"] == 300.0
+    assert entry["load_ms"] == 4000.0  # load comes from load_ms
+    dead = ll.build_repeat(outcome=_Outcome(), events=[], calls=[_Chat(eval_count=5, eval_ms=0.0)], total_ms=1.0, label="LUAD", language="en", kind="insight")
+    assert dead["decode_tok_per_s"] is None and dead["decode_tok_per_s_reason"]
+
+
+def test_ttft_first_nonempty_chunk(ll) -> None:
+    """TTFT = chat() start (loading_model) to the first non-empty generating stage; flagged when first_chunk_ms disagrees."""
+    agreed = ll.ttft_from_stage_events([("loading_model", 0.0), ("generating", 7470.0)], first_chunk_ms=7400.0)
+    assert agreed["ttft_ms"] == 7470.0 and agreed["ttft_first_chunk_ms"] == 7400.0
+    assert agreed["ttft_crosscheck"] == "ok"
+    flagged = ll.ttft_from_stage_events([("loading_model", 0.0), ("generating", 7470.0)], first_chunk_ms=7000.0)  # delta 470 > 250 ms
+    assert flagged["ttft_ms"] == 7470.0 and flagged["ttft_crosscheck"] == "mismatch" and flagged["ttft_delta_ms"] == 470.0
+    edge = ll.ttft_from_stage_events([("loading_model", 0.0), ("generating", 7720.0)], first_chunk_ms=7470.0)  # exactly 250 ms is ok
+    assert edge["ttft_crosscheck"] == "ok"
+    # only the first attempt counts; a repair attempt's later pair is ignored
+    repaired = ll.ttft_from_stage_events(
+        [("retrieving", 0.0), ("loading_model", 100.0), ("generating", 900.0), ("validating", 905.0), ("loading_model", 910.0), ("generating", 5000.0)],
+        first_chunk_ms=800.0,
+    )
+    assert repaired["ttft_ms"] == 800.0
+    # an empty generating stage (0 tokens) is not a first non-empty chunk
+    empty = ll.ttft_from_stage_events([("loading_model", 0.0, None), ("generating", 50.0, 0)], first_chunk_ms=10.0)
+    assert empty["ttft_ms"] is None and empty["ttft_reason"]
+    assert ll.ttft_from_stage_events([], first_chunk_ms=None)["ttft_ms"] is None
+
+
+def test_percentile_rule_and_empty_summary(rs, ll) -> None:
+    """EVR-05 edges: sorted(values)[int(q * (n - 1))] on a sorted copy, repeats keep order, n = 0 is null with a reason."""
+    shuffled = [((i * 37) % 100) + 1 for i in range(100)]  # a permutation of 1..100
+    assert sorted(shuffled) == list(range(1, 101))
+    before = list(shuffled)
+    summary = rs.summarize(shuffled)
+    assert summary == {"n": 100, "p50": 50.0, "p95": 95.0, "max": 100.0}  # sorted[49], sorted[94], sorted[99]
+    assert shuffled == before  # the caller's (measurement-order) list is untouched
+    assert rs.summarize([7.5]) == {"n": 1, "p50": 7.5, "p95": 7.5, "max": 7.5}
+    empty = rs.summarize([])
+    assert empty == {"n": 0, "p50": None, "p95": None, "max": None, "reason": "n = 0"}
+    assert rs.summarize([None, None])["reason"] == "n = 0"  # a null is not a measurement
+    repeats = [{"total_ms": v} for v in (30.0, 10.0, 20.0)]
+    block = ll.summary_for(repeats, "total_ms", ())
+    assert [item["total_ms"] for item in repeats] == [30.0, 10.0, 20.0] and block["p50"] == 20.0
+    with pytest.raises(ValueError):
+        rs.summarize([1.0, float("nan")])
+
+
+def test_systems_record_schema_fields(rs, ll, fake_proc: Path, fake_smi: Path, tmp_path: Path) -> None:
+    """Every record has the D-44 top-level keys and an honesty level, for all four scenarios and for a bare builder call."""
+    record = rs.build_systems_record(
+        scenario="p2", run_id="r", commit="abc1234", measured_at="2026-10-22T00:00:00Z", host={}, background={},
+        ollama={"version": "0.0.0", "models": []}, options={}, repeats=[{"total_ms": 1.0}], summary=rs.summarize([1.0]),
+        honesty_level="SYNTHETIC-TESTED",
+    )
+    assert D44_RECORD_KEYS <= set(record) and record["schema"] == "systems-benchmark/1.0"
+    for broken in ({"honesty_level": "SOMEWHAT-VERIFIED"}, {"summary": {"n": 0, "p50": 1.0, "p95": None, "max": None, "reason": "n = 0"}}):
+        with pytest.raises(rs.SystemsRecordError):
+            rs.validate_systems_record({**record, **broken})
+    with pytest.raises(rs.SystemsRecordError):
+        rs.validate_systems_record({key: value for key, value in record.items() if key != "options"})
+    for scenario in ("p1", "p2", "p3", "p9"):
+        code, systems = _dry_run(ll, tmp_path, fake_proc, fake_smi, "--scenario", scenario, "--repeats", "1", "--num-threads", "4", "8", "12")
+        assert code == 0, scenario
+    data = json.loads((systems / "llm_latency.json").read_text(encoding="utf-8"))
+    for scenario, item in data["scenarios"].items():
+        rs.validate_systems_record(item)
+        assert D44_RECORD_KEYS <= set(item) and item["honesty_level"] == "SYNTHETIC-TESTED" and item["scenario"] == scenario
+        assert item["summary"]["n"] > 0 and "status" not in item
